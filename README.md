@@ -267,8 +267,8 @@ domains, and natural-language input.
   verification tiers and first callers, and the design rules of the
   foundations: term representation, coefficient fields, the context and
   error kinds. Of the library components, only the errors and result
-  states, the shared result types `Evidence` and `Truth`, the context and
-  limits, the exact numbers with the coefficient-field trait and the prime
+  states, the shared result types `Evidence`, `Truth` and `Completeness`,
+  the context and limits, the exact numbers with the coefficient-field trait and the prime
   fields, the term core, the parser, the univariate polynomials, the
   function registry, the elimination skeleton and the command entry are
   implemented yet.

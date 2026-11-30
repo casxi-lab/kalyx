@@ -1,8 +1,9 @@
-//! The shared result types: the evidence of a decision, [`Evidence`], and a
-//! three-valued truth value, [`Truth`].
+//! The shared result types: the evidence of a decision, [`Evidence`], a
+//! three-valued truth value, [`Truth`], and the completeness of a result,
+//! [`Completeness`].
 //!
 //! Each type is defined once for the whole crate, here, and reaches callers
-//! only through the crate root, since this module is private. Both are
+//! only through the crate root, since this module is private. All three are
 //! values of an answer, never request failures. Building and combining them
 //! takes no context and charges nothing. The rules are stated in the
 //! component contract, `docs/components/shared-results/contract.md`.
@@ -144,6 +145,80 @@ impl Truth {
     }
 }
 
+/// The completeness of a result: whether a method found everything that it
+/// looks for, found a part of it and left a residual, or left only a
+/// residual.
+///
+/// `Complete` is given only when the method guarantees that it found
+/// everything, such as every root of a polynomial or every case of a
+/// condition. `PartialWithResidual` is a result that holds what was found
+/// together with a residual that was not solved, and `Unsolved` is a result
+/// that is only a residual: unsolved does not mean that there is nothing to
+/// find. There is no variant for "everything": a request whose answer would
+/// be every point, such as the roots of the zero polynomial, is a request
+/// failure of its own entry. A `Completeness` is a value of an answer, never
+/// a request failure, and [`and`](Completeness::and) never turns a part that
+/// is partial or unsolved into a complete whole.
+///
+/// ```
+/// use kalyx::Completeness;
+///
+/// let both = Completeness::Complete.and(Completeness::Unsolved);
+/// assert_eq!(both, Completeness::PartialWithResidual);
+/// assert_ne!(both, Completeness::Complete);
+/// ```
+///
+/// The enum is `#[non_exhaustive]`, so code outside the library matches it
+/// with a wildcard arm; a `match` that lists the three variants and nothing
+/// else does not compile:
+///
+/// ```compile_fail,E0004
+/// use kalyx::Completeness;
+///
+/// fn found_everything(completeness: Completeness) -> bool {
+///     match completeness {
+///         Completeness::Complete => true,
+///         Completeness::PartialWithResidual | Completeness::Unsolved => false,
+///     }
+/// }
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Completeness {
+    /// The method guarantees that the result holds everything it looks for.
+    Complete,
+    /// The result holds what was found and a residual that was not solved.
+    PartialWithResidual,
+    /// The result is only a residual that was not solved.
+    Unsolved,
+}
+
+impl Completeness {
+    /// The completeness of a result made of two parts, one with the
+    /// completeness `self` and one with `other`, such as the roots of a
+    /// product gathered from the roots of its factors.
+    ///
+    /// The whole is `Complete` only when both parts are, and `Unsolved` only
+    /// when both parts are; otherwise a part was solved, or solved in part,
+    /// and a residual remains, so the whole is `PartialWithResidual`, also
+    /// when the solved part has no members. A part that is partial or
+    /// unsolved never makes the whole complete, so no residual is dropped.
+    /// The combination is commutative and associative and has no neutral
+    /// element: a fold over several parts starts from the first part. Takes
+    /// no context and charges nothing.
+    #[must_use]
+    pub const fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Complete, Self::Complete) => Self::Complete,
+            (Self::Unsolved, Self::Unsolved) => Self::Unsolved,
+            (
+                Self::Complete | Self::PartialWithResidual | Self::Unsolved,
+                Self::Complete | Self::PartialWithResidual | Self::Unsolved,
+            ) => Self::PartialWithResidual,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,5 +245,27 @@ mod tests {
         assert_eq!(Evidence::Refuted.truth(), Truth::False);
         assert_eq!(Evidence::NumericEvidence.truth(), Truth::Unknown);
         assert_eq!(Evidence::Unknown.truth(), Truth::Unknown);
+    }
+
+    // Completeness, positive: each of the three variants comes out of a
+    // combination. No public entry of the library produces a completeness
+    // yet, so this test combines the variants themselves, as the tests of
+    // `Evidence` do. The `match` of `code` lists exactly the three variants
+    // without a wildcard arm, so a fourth variant would fail to compile here.
+    #[test]
+    fn each_completeness_comes_out_of_a_combination() {
+        fn code(completeness: Completeness) -> u8 {
+            match completeness {
+                Completeness::Complete => 0,
+                Completeness::PartialWithResidual => 1,
+                Completeness::Unsolved => 2,
+            }
+        }
+        let produced = [
+            Completeness::Complete.and(Completeness::Complete),
+            Completeness::Complete.and(Completeness::Unsolved),
+            Completeness::Unsolved.and(Completeness::Unsolved),
+        ];
+        assert_eq!(produced.map(code), [0, 1, 2]);
     }
 }

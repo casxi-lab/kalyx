@@ -15,6 +15,7 @@
 # change.
 
 Answer src/command.rs
+Completeness src/shared.rs
 CrtResult src/number/integer.rs
 ErrorClass src/error.rs
 ErrorKind src/error.rs

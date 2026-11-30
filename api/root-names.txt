@@ -8,6 +8,7 @@
 # the same change. The public API conventions say which names belong here.
 
 CauseFrame
+Completeness
 Context
 Error
 ErrorClass
