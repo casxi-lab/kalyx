@@ -21,7 +21,7 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use kalyx::coefficient::{CoefficientRing, ZeroTest};
+use kalyx::coefficient::{CoefficientRing, MapResult, ZeroTest};
 use kalyx::context::{CancelProbe, Clock, Storage};
 use kalyx::number::Integer;
 use kalyx::polynomial::{Polynomial, PolynomialRing};
@@ -558,6 +558,48 @@ pub fn ring_accounting<A: Inspect>(
         runs += 1;
     }
     runs
+}
+
+/// A map into the parent of an adapter `A`, from a source value, on a
+/// context.
+pub type MapRun<'a, S, A> = &'a dyn Fn(&S, &mut Context) -> Result<MapResult<Element<A>>>;
+
+/// Applies `check` to the map `map` into the parent of `target` on each of
+/// `sources`, given with its text: the image of an element in the domain,
+/// whose stored form must be canonical, or the result state `NotInDomain`.
+/// Returns the number of runs.
+pub fn map_accounting<S, A: Inspect>(
+    check: Check,
+    target: &A,
+    limits: &Limits,
+    map: MapRun<'_, S, A>,
+    sources: &[(String, S)],
+) -> usize {
+    let into = format!("the map into {}", target.label());
+    let show = |result: &MapResult<Element<A>>| match result {
+        MapResult::Mapped(image) => format!("mapped to {}", target.representation(image)),
+        MapResult::NotInDomain => "not in the domain".into(),
+        _ => panic!("{into}: an outcome other than Mapped and NotInDomain"),
+    };
+    let canonical = |result: &MapResult<Element<A>>| match result {
+        MapResult::Mapped(image) => target.canonical(image),
+        _ => true,
+    };
+    for (text, source) in sources {
+        let label = format!("{into}: {text}");
+        let inputs = || text.clone();
+        check.apply(
+            limits,
+            &Run {
+                label: &label,
+                run: &|c: &mut Context| map(source, c),
+                show: &show,
+                canonical: &canonical,
+                inputs: &inputs,
+            },
+        );
+    }
+    sources.len()
 }
 
 /// Applies `check` to the arithmetic of the polynomials over a coefficient

@@ -36,6 +36,37 @@ fn elements_of_different_prime_fields_fail_with_variable_mismatch() {
     assert_eq!(context.work_used(), 0);
 }
 
+// Negative: the residue rings Z/6 and Z/9 are different parents, so their
+// pair check fails with `VariableMismatch`, a fault of the input, in either
+// order, under a work limit of 0 and without a charge; and the quotient of a
+// residue modulo 6 by the residue 0 modulo 9 fails with `VariableMismatch`,
+// not `DivisionByZero`, since the pair check comes before the zero divisor.
+// Each ring with itself, and with another ring of the same modulus, passes.
+#[test]
+fn residues_of_different_moduli_fail_with_variable_mismatch() {
+    let built = &mut Context::new(Limits::new(), CancelFlag::new());
+    let six = ResidueRing::new(&Integer::from(6_i64), built).unwrap();
+    let nine = ResidueRing::new(&Integer::from(9_i64), built).unwrap();
+    let context = &mut Context::new(Limits::new().with_max_work(0), CancelFlag::new());
+    for (left, right) in [(&six, &nine), (&nine, &six)] {
+        let error = require_same_parent(left, right, context).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::VariableMismatch));
+        assert_eq!(error.kind().class(), ErrorClass::Input);
+        assert_eq!(error.span(), None);
+        assert!(error.exceeded().is_none());
+    }
+    require_same_parent(&six, &six, context).unwrap();
+    require_same_parent(&nine, &nine, context).unwrap();
+    let other_six = ResidueRing::new(&Integer::from(6_i64), built).unwrap();
+    require_same_parent(&six, &other_six, context).unwrap();
+    assert_eq!(context.work_used(), 0);
+    let roomy = &mut Context::new(Limits::new(), CancelFlag::new());
+    let error = tagged_quotient((6, 1), (9, 0), roomy).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::VariableMismatch));
+    let error = tagged_quotient((9, 1), (9, 0), roomy).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::DivisionByZero));
+}
+
 /// The quotient of the pairs $(m, a)$ and $(n, b)$ of a modulus and a
 /// residue, as the witnesses of the earlier implementation's specification
 /// compose it: the residue rings of the two moduli, built in `context`, the
