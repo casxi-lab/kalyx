@@ -11,8 +11,10 @@ request. It applies to the module `src/polynomial.rs` with its submodules in
 `src/polynomial/`, and, for `expand` and `diff`, to their functions in
 `src/command/dispatch.rs`. The
 [architecture](../../architecture.md#coefficient-field-trait) places the
-component among the components of release 0.1 and states the design rules of
-the coefficient-field trait that the polynomials are built on, and the
+component among the components of release 0.1 and its extension of release
+0.2 among the [later foundations](../../architecture.md#later-foundations),
+and states the design rules of the coefficient-field trait that the
+polynomials are built on, and the
 [public API conventions](../../conventions/public-api.md) state the rules that
 every public interface follows. The limits and the charges belong to the
 [context](../context/contract.md), the errors to the
@@ -21,18 +23,20 @@ trait and $\mathbb{Q}$ to the [exact numbers](../numbers/contract.md), and the
 terms to the [term core](../terms/contract.md).
 
 **Status.** Implemented in `src/polynomial.rs` and `src/polynomial/`, at tier
-A0 (tested); planned for tier A2 in release 0.2. Their Lean specification is
-in `verification/Kalyx/Spec/Polynomials/`, and `verification/statements.json`
+A0 (tested), with the parts of release 0.2 at tier A1 (tested with a written
+contract): the polynomial ring as a coefficient ring, which
+[POL-R15](#pol-r15), [FLD-R05](#fld-r05) and [FLD-R20](#fld-r20) state, the
+maps of polynomials coefficient by coefficient, which [FLD-R11](#fld-r11)
+states, and division with remainder, the GCDs, modular powers and
+evaluation, which [FLD-R08](#fld-r08), [FLD-R09](#fld-r09) and
+[POL-R12](#pol-r12) to [POL-R14](#pol-r14) state. The polynomials are planned
+for tier A2 in release 0.2. Their Lean specification is in
+`verification/Kalyx/Spec/Polynomials/`, and `verification/statements.json`
 records the state of its statements, as
 [requirements and statements](#requirements-and-statements) lists. The
-polynomial ring as a coefficient ring, which [POL-R15](#pol-r15),
-[FLD-R05](#fld-r05) and [FLD-R20](#fld-r20) state, the maps of polynomials
-coefficient by coefficient, which [FLD-R11](#fld-r11) states, and division
-with remainder, the GCDs, modular powers and evaluation, which
-[FLD-R08](#fld-r08), [FLD-R09](#fld-r09) and [POL-R12](#pol-r12) to
-[POL-R14](#pol-r14) state, are implemented. The polynomials are written anew
-for kalyx after the design rules of the architecture: no code and no test is
-taken over from the earlier implementation, which served as a reference.
+polynomials are written anew for kalyx after the design rules of the
+architecture: no code and no test is taken over from the earlier
+implementation, which served as a reference.
 [PORTING](../../../PORTING.md) records the two test fixtures of their
 algorithms that are taken over, `tests/fixtures/polynomial_algorithms.tsv`
 and `tests/fixtures/coefficients.tsv`, whose rows are unchanged, and the
@@ -41,7 +45,9 @@ specification of the earlier implementation. Their first caller in the
 library is the [command entry](../command/contract.md), with its operations
 `expand` and `diff`, which
 [expansion and differentiation of a request](#expansion-and-differentiation-of-a-request)
-states.
+states. The parts of release 0.2 have no caller in the library yet: their
+first production callers are planned to be the GCD, the resultant and the
+Berlekamp factorization of polynomials over $\mathbb{Q}$, in release 0.2.
 
 ## Scope
 

@@ -25,10 +25,12 @@ kernel, the two layers of the coefficient-field trait with `Rationals`, the
 prime fields, the integers and the residue rings, with the result-state
 subtraits and the maps of the integers and the rationals, the term core with
 its canonical forms, the parser of the [input syntax](semantics.md), the
-univariate polynomials with expansion and differentiation, the crate-internal
-function registry with the records of the eleven functions of function
-expressions, the crate-internal elimination skeleton and the command entry
-with the [output lines](semantics.md#output-lines) are implemented, each with
+univariate polynomials with expansion and differentiation, their shared
+algorithms, their maps coefficient by coefficient and the polynomial ring as
+a coefficient ring, the crate-internal function registry with the records of
+the eleven functions of function expressions, the crate-internal elimination
+skeleton and the command entry with the
+[output lines](semantics.md#output-lines) are implemented, each with
 its contract ([errors](components/errors/contract.md), [shared result
 types](components/shared-results/contract.md),
 [context](components/context/contract.md),
@@ -130,6 +132,7 @@ when each release is planned, except where the plan already fixes them.
 | Term core extension: constants (the named constants $\pi$ and $i$: implemented, [contract](components/terms/contract.md#trm-r13)), function-call nodes and the call constructor (the calls of the registered functions: implemented, [contract](components/terms/contract.md#trm-r14)), conditions and assumptions | 0.2 | A2 for canonical forms | the function-expression baseline (elementary functions, $\pi$, $i$, conditions and `piecewise`), 0.2 |
 | Integer kernel: the arithmetic of `Integer`, GCD, LCM, extended GCD, modular inverse, modular power and Chinese remaindering (`number`; implemented, [contract](components/numbers/contract.md#the-integer-kernel)) | 0.2 | A1; Chinese remaindering is planned for A2 in 0.4, with the fast arithmetic; no A3 upgrade | the GCD and the factorization of polynomials over $\mathbb{Q}$, 0.2 |
 | Coefficient-field interface and fields beyond $\mathbb{Q}[x]$: $\mathbb F_p$ (`PrimeField` in `coefficient`; implemented, [contract](components/numbers/contract.md#prime-fields)), $\mathbb{Z}$ and $\mathbb{Z}/n$ (`Integers`, `ResidueRing`; implemented, [integers](components/numbers/contract.md#integers), [residue rings](components/numbers/contract.md#residue-rings)), homomorphisms (`CoefficientMap`; the maps of the integers and the rationals implemented, [maps](components/numbers/contract.md#maps)), $\mathbb{Q}(a)$ | 0.2 | A2 for the interface; A1 for $\mathbb F_p$, $\mathbb{Z}$, $\mathbb{Z}/n$ and the maps; A3 upgrades in 0.2 for prime fields and monomial orders | $\mathbb F_p$: the multimodular GCD over $\mathbb{Q}$ and the Berlekamp factorization, 0.2; $\mathbb{Z}$: the primitive part of the GCD of polynomials over $\mathbb{Q}$, 0.2; the reduction $\mathbb{Q} \to \mathbb F_p$: the multimodular GCD over $\mathbb{Q}$, 0.2; $\mathbb{Z}/n$: the Hensel lifting, 0.2; the interface, the maps of the integers and $\mathbb{Q}(a)$: real root isolation and algebraic numbers, and basic polynomial algorithms over $\mathbb{Q}$, 0.2 |
+| Univariate polynomials over a coefficient ring: the shared algorithms, each implemented once (division with remainder, the remainder alone, the monic form, the monic GCD, the extended GCD and modular powers over a coefficient field; differentiation and evaluation over a coefficient ring), the polynomial ring as a coefficient ring, the maps of polynomials coefficient by coefficient, and the marks of the context that such a map restores (`polynomial`, with `mark` and `restore` of `Context`; implemented, [contract](components/polynomials/contract.md), [marks](components/context/contract.md#frames-and-temporaries)) | 0.2 | A1; A2 for the specification of the univariate polynomials, with the polynomial ring as a coefficient ring | the GCD, the resultant and the Berlekamp factorization of polynomials over $\mathbb{Q}$, 0.2 |
 | Multivariate polynomials and monomial orders: multivariate rings over a coefficient ring, the monomial orders `lex`, `grlex`, `grevlex` and the block elimination orders, the ring operations, and the expansion of terms and the conversion back to terms over $\mathbb{Q}$ ([contract](components/multivariate/contract.md)) | 0.2 | A2 | basic polynomial algorithms over $\mathbb{Q}$, 0.2 |
 | Elimination skeleton: Gauss–Jordan elimination over a coefficient field (`elimination`, crate-internal; implemented, [contract](components/elimination/contract.md)) | 0.2 | A1; no A3 upgrade | the null space computation of the Berlekamp factorization over $\mathbb F_p$, 0.2 |
 | Function registry: the records of the eleven functions of function expressions and the identity list (`registry`, crate-internal; implemented, [contract](components/registry/contract.md)) | 0.2 | A1; A3 upgrade in 0.3 | the function-expression baseline, with the derivatives and the Taylor series of function expressions, 0.2; the call constructor of the term core reads the records in the same release and is not counted as the first caller |
@@ -1008,9 +1011,14 @@ pub struct Polynomial<K: CoefficientRing = Rationals> {
   parent structures have no lifetime parameters; no closures as callbacks.
 - **What 0.1 delivers.** The two traits, `Rationals`,
   `PolynomialRing<Rationals>` with its inherent methods, and
-  `Polynomial<K = Rationals>`. The other subtraits and structures, and the
-  implementation of `CoefficientRing` for `PolynomialRing<K>`, arrive with
-  their first users from 0.2 on.
+  `Polynomial<K = Rationals>`. Release 0.2 adds the other parts ahead of
+  their first production callers in the same release, which the
+  [later foundations](#later-foundations) list: the result-state subtraits
+  `ExactDivision` and `UnitInverse`, the prime fields, the integers, the
+  residue rings, the maps of the integers and the rationals, and the
+  implementation of `CoefficientRing` for `PolynomialRing<K>` are
+  implemented, and the number fields and `MultivariateRing<K>` are planned;
+  `FractionField<K>` is planned for 0.4.
 
 ## Algebraic numbers
 
