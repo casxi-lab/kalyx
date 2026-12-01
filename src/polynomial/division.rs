@@ -310,6 +310,11 @@ where
 /// One step of [`subtract_shifted`] at the cursor: the term of `working` of
 /// lower degree is copied, the term of the shifted divisor of lower degree is
 /// subtracted from nothing, and two terms of the same degree are subtracted.
+///
+/// In a step of long division both operands end at the degree of the working
+/// remainder, so neither runs out before the other and the two arms for one
+/// operand alone are not reached; they keep the difference right for any
+/// operands, as the arms of a merge do.
 fn shifted_step<K>(
     ring: &PolynomialRing<K>,
     operands: (&PolynomialTerms<K::Element>, &PolynomialTerms<K::Element>),
