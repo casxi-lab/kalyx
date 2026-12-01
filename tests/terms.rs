@@ -1030,8 +1030,11 @@ fn constants_charge_the_amounts_of_the_charge_table() {
 // from the table: the content of a sum, the inverse of a content other than
 // 1, the scaling of a sum by a number, the product of a content and a
 // coefficient, also the coefficient 0, the power of a content, the power of
-// a product with a sum among its factors, and the assembly of a product with
-// one factor, which scales a sum for a coefficient other than 0 and 1 only.
+// a product with a sum among its factors, and a product of numbers and a
+// single sum, which scales the sum by a coefficient other than 0 and 1,
+// gives the sum itself for the coefficient 1 and the zero witness of the
+// sum for the coefficient 0, without the content and the primitive part of
+// the sum.
 #[test]
 fn scaling_and_primitive_parts_charge_the_amounts_of_the_charge_table() {
     let c = &mut default_context();
@@ -1042,18 +1045,15 @@ fn scaling_and_primitive_parts_charge_the_amounts_of_the_charge_table() {
     let pair = sum(&[x.clone(), y.clone()], c);
     let doubled = product(&[two.clone(), pair.clone()], c);
     // $2 (x + y)$: 2 operands; the coefficient 2, as a product with 1, 1;
-    // the content 1 of the sum 1 and its product with the coefficient 1; the
-    // merge of 1 item 1; the factors of the merged items 1; the scaling of
-    // the sum by 2: the constant 1, and 1 and the product 1 for each of its
-    // 2 monomials 4; and a node with 2 children 3.
+    // the scaling of the sum by 2: the constant 1, and 1 and the product 1
+    // for each of its 2 monomials 4; and a node with 2 children 3.
     assert_eq!(
         work(c, |c| drop(product(&[two.clone(), pair.clone()], c))),
-        15
+        11
     );
-    // $-(x + y)$: 1 operand; the content 1 of the sum 1 and its product with
-    // the coefficient $-1$ 1; the merge 1; the factors 1; the scaling by $-1$:
-    // the constant 1 and 2 for each of 2 monomials 4; and a node 3.
-    assert_eq!(work(c, |c| drop(pair.negate(c).unwrap())), 13);
+    // $-(x + y)$: 1 operand; the scaling by $-1$: the constant 1 and 2 for
+    // each of 2 monomials 4; and a node 3.
+    assert_eq!(work(c, |c| drop(pair.negate(c).unwrap())), 9);
     // $(2x + 2y) z$: 2 operands; the content 2 of the sum 1, its inverse 1,
     // the scaling of the sum by $1/2$ 8 (the constant 1, 2 for each of 2
     // monomials, and a node with 2 children 3), and the product of the
@@ -1069,24 +1069,22 @@ fn scaling_and_primitive_parts_charge_the_amounts_of_the_charge_table() {
     // $(x + y)^2$: 1; the content 1 of the sum 1; and the power node 2.
     assert_eq!(work(c, |c| drop(power(&pair, 2, c))), 4);
     // $(x + y) / 2$: the power $2^{-1}$ 5 (1, `Rational::power` 3 and the
-    // number node 1); 2 operands; the content 1 of the sum 1 and its product
-    // with the coefficient 1; the product of the coefficient and $1/2$ 1; the
-    // merge 1; the factors 1; the scaling of the sum by $1/2$: the constant 1
-    // and 2 for each of 2 monomials 4; and a node with 2 children 3.
-    assert_eq!(work(c, |c| drop(pair.divide(&two, c).unwrap())), 20);
+    // number node 1); 2 operands; the product of the coefficient and $1/2$
+    // 1; the scaling of the sum by $1/2$: the constant 1 and 2 for each of 2
+    // monomials 4; and a node with 2 children 3.
+    assert_eq!(work(c, |c| drop(pair.divide(&two, c).unwrap())), 16);
     // $\frac{1}{2} (2x + 2y)$: 2 operands; the coefficient $1/2$, as a
-    // product with 1, 1; the content 2 of the sum 1, its inverse 1, the
-    // scaling of the sum by $1/2$ 8 and the product of the content and $1/2$
-    // 1; the merge 1; the factors 1; and the coefficient 1 with the single
-    // sum gives that sum, with no scaling and no node.
+    // product with 1, 1; and the scaling of the sum by $1/2$ 8 (the constant
+    // 1, 2 for each of 2 monomials and a node with 2 children 3), which
+    // gives $x + y$ without the content and the primitive part of
+    // $2x + 2y$.
     let half = rational(1, 2, c);
     let operands = [half, doubled.clone()];
-    assert_eq!(work(c, |c| drop(product(&operands, c))), 16);
-    // $x + y$ alone: 1 operand; the content 1 of the sum 1 and its product
-    // with the coefficient 1; the merge 1; the factors 1; and the sum itself.
+    assert_eq!(work(c, |c| drop(product(&operands, c))), 11);
+    // $x + y$ alone: 1 operand, and the sum itself.
     assert_eq!(
         work(c, |c| drop(product(std::slice::from_ref(&pair), c))),
-        5
+        1
     );
     // $(z (x + y))^2$: 1; the power $1^2$ of the coefficient 4; 1 and a node
     // with 1 child per factor 6, with no content for the factor $x + y$,
@@ -1096,13 +1094,17 @@ fn scaling_and_primitive_parts_charge_the_amounts_of_the_charge_table() {
     let z_pair = product(&[z.clone(), pair.clone()], c);
     assert_eq!(work(c, |c| drop(power(&z_pair, 2, c))), 28);
     // $0 (2x + 2y)$: 2 operands; the coefficient 0, as a product with 1, 1;
-    // the content 2 of the sum 1, its inverse 1, the scaling of the sum by
-    // $1/2$ 8 and the product of the content and 0 1, as for any other
-    // coefficient; the merge 1; the factors 1; $N$ of the factor, 1 node
-    // visited; and the number 0 1.
+    // $N$ of the sum, 1 node visited; and the number 0 1.
     let zero = integer(0, c);
-    let operands = [zero, doubled.clone()];
-    assert_eq!(work(c, |c| drop(product(&operands, c))), 18);
+    let operands = [zero.clone(), doubled.clone()];
+    assert_eq!(work(c, |c| drop(product(&operands, c))), 5);
+    // $0 (2x + 2y) z$: 3 operands; the coefficient 0, as a product with 1,
+    // 1; the content 2 of the sum 1, its inverse 1, the scaling of the sum
+    // by $1/2$ 8 and the product of the content and 0 1, as for any other
+    // coefficient; a sort of 2 items 3 and their merge 3; the factors 2; $N$
+    // of the factors, 2 nodes visited; and the number 0 1.
+    let operands = [zero, doubled.clone(), z.clone()];
+    assert_eq!(work(c, |c| drop(product(&operands, c))), 26);
 }
 
 // Sharing does not bypass `max_nodes`: a term whose tree doubles at every
@@ -1338,6 +1340,90 @@ fn numbers_of_max_integer_bits_pass_through_sums_and_products() {
     let one = integer(1, c);
     let error = Term::sum(&[big, one], c).unwrap_err();
     assert_limit(&error, LimitField::IntegerBits);
+}
+
+// A number times a single sum scales the sum directly, so only the scaled
+// sum is checked against `max_integer_bits`: one example on each side of the
+// limit, close to it. Under a limit of 64, $-(2^{63} y + z)$ is
+// $-2^{63} y - z$, whose numbers have at most 64 bits; the primitive part
+// $y + 2^{-63} z$ of the sum is not built, whose scaling of the coefficient
+// $2^{63}$ by $2^{-63}$ has a bound of 65 bits. A number times a sum cannot
+// need more bits than the limit through a negation, which keeps the bits of
+// its operand, so the other side is $3 ((2^{63} - 1) y + z)$, whose operands
+// fit the limit and whose coefficient $3 (2^{63} - 1)$ needs 65 bits: it
+// fails with `IntegerBits` and the amount 65, the bits of that coefficient.
+#[test]
+fn scaling_a_sum_near_the_integer_bit_limit() {
+    let c = &mut context(Limits::new().with_max_integer_bits(64));
+    let y = symbol("y", c);
+    let z = symbol("z", c);
+    let top = Rational::from(2_i64).power(63, c).unwrap();
+    let large = Term::number(top.clone(), c).unwrap();
+    let operand = sum(&[product(&[large, y.clone()], c), z.clone()], c);
+    let negated = operand.negate(c).unwrap();
+    assert_eq!(show(&negated, c), "-9223372036854775808*y - z");
+    let minus_top = Term::number(top.negate(c).unwrap(), c).unwrap();
+    let expected = sum(
+        &[product(&[minus_top, y.clone()], c), z.negate(c).unwrap()],
+        c,
+    );
+    assert!(equal(&negated, &expected, c));
+
+    let below = integer(i64::MAX, c);
+    let operand = sum(&[product(&[below, y.clone()], c), z.clone()], c);
+    let three = integer(3, c);
+    let error = Term::product(&[three.clone(), operand.clone()], c).unwrap_err();
+    assert_limit(&error, LimitField::IntegerBits);
+    let exceeded = error.exceeded().unwrap();
+    assert_eq!(exceeded.allowed(), 64);
+    // The scaled sum, built under the default limits, needs 65 bits.
+    let roomy = &mut default_context();
+    let scaled = product(&[three, operand], roomy);
+    let (_, coefficients, _) = scaled.as_sum().unwrap();
+    let needed = coefficients[0].numerator().bits();
+    assert_eq!(needed, 65);
+    assert_eq!(exceeded.amount(), LimitAmount::Required(needed));
+}
+
+// A number times a single sum builds no other term than the scaled sum: no
+// primitive part of the sum, whose bytes can exceed those of the result, and
+// no number beyond those of the result. The negation of $4095 x + y + z$ is
+// $-4095 x - y - z$, 49 bytes, while its primitive part
+// $x + \frac{1}{4095} y + \frac{1}{4095} z$ has 51: the negation passes
+// under a `max_storage_bytes` of 49 and fails under 48 with the amount 49.
+// The constant 0 of a sum scaled by a number checks the bits of the number,
+// not the bound of a product: $(y + z) / 2^{63}$, whose constant
+// $0 \cdot 2^{-63}$ has the bound 65, passes under a `max_integer_bits` of 64.
+#[test]
+fn scaling_a_sum_checks_only_the_scaled_sum() {
+    let built = &mut default_context();
+    let x = symbol("x", built);
+    let y = symbol("y", built);
+    let z = symbol("z", built);
+    let steep = product(&[integer(4095, built), x.clone()], built);
+    let operand = sum(&[steep, y.clone(), z.clone()], built);
+    let result = operand.negate(built).unwrap();
+    assert_eq!(show(&result, built), "-4095*x - y - z");
+    let bytes = result.storage().bytes;
+    assert_eq!(bytes, 49);
+    let tight = &mut context(Limits::new().with_max_storage_bytes(bytes));
+    let negated = operand.negate(tight).unwrap();
+    assert!(equal(&negated, &result, built));
+    let short = &mut context(Limits::new().with_max_storage_bytes(bytes - 1));
+    let error = operand.negate(short).unwrap_err();
+    assert_limit(&error, LimitField::StorageBytes);
+    let exceeded = error.exceeded().unwrap();
+    assert_eq!(exceeded.scope(), Some(LimitScope::Value));
+    assert_eq!(exceeded.amount(), LimitAmount::Required(bytes));
+
+    let narrow = &mut context(Limits::new().with_max_integer_bits(64));
+    let pair = sum(&[y, z], narrow);
+    let divisor = Term::number(Rational::from(2_i64).power(63, narrow).unwrap(), narrow).unwrap();
+    let quotient = pair.divide(&divisor, narrow).unwrap();
+    assert_eq!(
+        show(&quotient, narrow),
+        "1/9223372036854775808*y + 1/9223372036854775808*z"
+    );
 }
 
 // The fixed charges: a number one unit, a symbol one unit and one per byte

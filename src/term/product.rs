@@ -20,6 +20,12 @@
 //! single factor that is a sum is that sum scaled by the coefficient, so no
 //! product has a sum as its only factor.
 //!
+//! Operands that are numbers and one sum $s$ are not collected: the product
+//! $a$ of the numbers scales $s$ directly, which gives the term that the
+//! collection gives, without the content and the primitive part of $s$, so
+//! only the scaled sum is checked against the limits, and $-s$, $c s$ and
+//! $s / c$ need no more bits and bytes than their result.
+//!
 //! The merging runs in rounds. A merged item whose base is a root of a
 //! literal degree $n$, `sqrt(u)` or `rootn(u, n)`, and whose exponent is
 //! $k \ge n$ keeps the exponent $k \bmod n$, and the parts of
@@ -136,12 +142,23 @@ enum ProductRound {
     Again(ProductState),
 }
 
-/// The canonical product of `coefficient` and `operands`.
+/// The canonical product of `coefficient` and `operands`: the scaling of
+/// [`lone_sum_product`] when the operands are numbers and one sum, and
+/// otherwise their [`collection`].
 pub(super) fn product(
     coefficient: Rational,
     operands: &[Term],
     context: &mut Context,
 ) -> Result<Term> {
+    if let Some(sum) = lone_sum(operands) {
+        return lone_sum_product(coefficient, operands, &sum, context);
+    }
+    collection(coefficient, operands, context)
+}
+
+/// The canonical product of `coefficient` and `operands` collected from the
+/// work list: the flattening, the rounds of merging and the assembly.
+fn collection(coefficient: Rational, operands: &[Term], context: &mut Context) -> Result<Term> {
     let mut state = ProductState {
         coefficient,
         constants: Vec::new(),
@@ -152,6 +169,85 @@ pub(super) fn product(
     push_reversed(&mut pending, operands);
     drain(&mut state, pending, context)?;
     settle_and_finish(state, context)
+}
+
+/// The only sum among `operands` when every other operand is a number, and
+/// `None` when an operand is neither, or when there is no sum or more than
+/// one. Reads the shape of each operand up to the first that rules the case
+/// out, as `push_reversed` reads them; both product paths then charge each
+/// operand one unit.
+fn lone_sum(operands: &[Term]) -> Option<Term> {
+    let mut found = None;
+    let mut fits = true;
+    let mut index = 0;
+    while fits && index < operands.len() {
+        let operand = &operands[index];
+        match &operand.0.shape {
+            TermShape::Number(_) => {}
+            TermShape::Sum(_, _) => match found {
+                Some(_) => fits = false,
+                None => found = Some(operand.clone()),
+            },
+            TermShape::Constant(_)
+            | TermShape::Symbol(_)
+            | TermShape::Call(_)
+            | TermShape::Power(_)
+            | TermShape::Product(_) => fits = false,
+        }
+        index += 1;
+    }
+    if fits { found } else { None }
+}
+
+/// The product of `coefficient`, the numbers among `operands` and their only
+/// sum `sum` $= s$: the coefficient $a$ of the numbers, the exponent 1 of
+/// the item of the sum checked as an exponent, and then the zero witness of
+/// $\max N(s)$ for $a = 0$, $s$ itself for $a = 1$, and otherwise $s$ scaled
+/// by $a$. [`collection`] gives the same term: it takes $s = c \cdot p$
+/// with its content $c$ and its primitive part $p = s/c$, checks the item
+/// $(p, 1)$, and assembles the coefficient $a c$ with the single factor $p$;
+/// $p$ has the cores of $s$, so $\max N(p) = \max N(s)$, and $p$ scaled by
+/// $a c$ is $s$ scaled by $a$, coefficient by coefficient. Only the result is
+/// built and checked, never the primitive part, whose numbers and bytes can
+/// exceed those of the result: under a `max_integer_bits` of 64,
+/// $-(2^{63} y + z) = -2^{63} y - z$, while the primitive part
+/// $y + 2^{-63} z$ of the sum, which the collection computes first, needs
+/// the product $2^{-63} \cdot 2^{63}$, whose bound is 65 bits.
+fn lone_sum_product(
+    coefficient: Rational,
+    operands: &[Term],
+    sum: &Term,
+    context: &mut Context,
+) -> Result<Term> {
+    let scale = numbers_into(coefficient, operands, context)?;
+    exponent::check(1, context)?;
+    if scale.is_zero() {
+        return zero_product(vec![sum.clone()], &[], context);
+    }
+    if is_one(&scale) {
+        return Ok(sum.clone());
+    }
+    sum::scaled(&scale, sum, context)
+}
+
+/// `coefficient` times the numbers among `operands`, in their order: one
+/// unit per operand, as the work list of a product takes it, and each number
+/// multiplied into the coefficient as a product of two coefficients.
+fn numbers_into(
+    coefficient: Rational,
+    operands: &[Term],
+    context: &mut Context,
+) -> Result<Rational> {
+    let mut scale = coefficient;
+    let mut index = 0;
+    while index < operands.len() {
+        context.charge(1)?;
+        if let TermShape::Number(value) = &operands[index].0.shape {
+            scale = multiply_rationals(&scale, value, context)?;
+        }
+        index += 1;
+    }
+    Ok(scale)
 }
 
 /// The canonical power $b^k$ of a root `base` $= b$ of a literal degree
@@ -954,5 +1050,169 @@ mod rewrite_copies {
                 &|t| texts(t),
             );
         }
+    }
+}
+
+/// The products of numbers and a single sum, scaled directly, against the
+/// collection of the same operands, which built them before.
+#[cfg(test)]
+mod lone_sums {
+    use super::*;
+    use crate::context::{CancelFlag, StorageCost};
+    use crate::term::tests::text;
+    use crate::{Limits, number::Integer};
+
+    fn context(limits: Limits) -> Context {
+        Context::new(limits, CancelFlag::new())
+    }
+
+    fn number(numerator: i64, denominator: i64, c: &mut Context) -> Term {
+        let value = Rational::new(Integer::from(numerator), Integer::from(denominator), c).unwrap();
+        Term::number(value, c).unwrap()
+    }
+
+    /// The outcome as a text: the display of a term, or the kind of the
+    /// error with the limit that it names.
+    fn outcome(result: &Result<Term>) -> String {
+        match result {
+            Ok(term) => text(term),
+            Err(error) => format!(
+                "{:?} {:?}",
+                error.kind(),
+                error.exceeded().map(|limit| limit.id().clone())
+            ),
+        }
+    }
+
+    /// Sums of every shape that a single sum among numbers can take: the
+    /// content 1 and 2, a witness monomial, a witness as the only monomial,
+    /// whose content is the constant, constants, calls, negative powers,
+    /// large coefficients and coefficients whose primitive part has larger
+    /// numbers than the sum.
+    fn sums(c: &mut Context) -> Vec<Term> {
+        let x = Term::symbol("x", c).unwrap();
+        let y = Term::symbol("y", c).unwrap();
+        let z = Term::symbol("z", c).unwrap();
+        let pi = Term::constant("pi", c).unwrap();
+        let i = Term::constant("i", c).unwrap();
+        let inverse = x.power(-1, c).unwrap();
+        let minus_inverse = inverse.negate(c).unwrap();
+        let sine = Term::call("sin", std::slice::from_ref(&x), c).unwrap();
+        let large = Term::number(Rational::from(2_i64).power(40, c).unwrap(), c).unwrap();
+        let small = large.power(-1, c).unwrap();
+        let parts: [Vec<Term>; 9] = [
+            vec![x.clone(), y.clone()],
+            vec![
+                Term::product(&[number(2, 1, c), x.clone()], c).unwrap(),
+                Term::product(&[number(2, 1, c), y.clone()], c).unwrap(),
+            ],
+            vec![
+                number(3, 1, c),
+                Term::product(&[number(2, 1, c), y.clone()], c).unwrap(),
+                inverse.clone(),
+                minus_inverse.clone(),
+            ],
+            vec![number(-4, 1, c), inverse.clone(), minus_inverse],
+            vec![
+                Term::product(&[number(2, 1, c), pi], c).unwrap(),
+                Term::product(&[number(-3, 1, c), i, x.clone()], c).unwrap(),
+            ],
+            vec![
+                sine,
+                Term::product(&[number(-4095, 1, c), y.clone()], c).unwrap(),
+            ],
+            vec![
+                Term::product(&[number(4095, 1, c), x.clone()], c).unwrap(),
+                y.clone(),
+                z,
+            ],
+            vec![inverse, number(-1, 3, c), y.clone()],
+            vec![
+                Term::product(&[large, x], c).unwrap(),
+                Term::product(&[small, y], c).unwrap(),
+            ],
+        ];
+        let mut sums = Vec::new();
+        for operands in &parts {
+            sums.push(Term::sum(operands, c).unwrap());
+        }
+        sums
+    }
+
+    // Under the default limits and under a `max_exponent` of 0, the scaling
+    // of a single sum by numbers and the collection of the same operands
+    // give the same outcome: the same term, by structure, display and
+    // storage, or an error naming the same limit. The coefficients are 1
+    // and the -1 of a negation, the numbers 0, 1, -1, 2, -1/3, 2^40 and
+    // several in a row, and the sum stands first, among and after them.
+    #[test]
+    fn the_scaling_of_a_lone_sum_is_the_product_that_the_collection_gives() {
+        let c = &mut context(Limits::new());
+        let sums = sums(c);
+        let numbers: [Vec<Term>; 9] = [
+            vec![],
+            vec![number(0, 1, c)],
+            vec![number(1, 1, c)],
+            vec![number(-1, 1, c)],
+            vec![number(2, 1, c)],
+            vec![number(-1, 3, c)],
+            vec![number(2, 1, c), number(-1, 2, c)],
+            vec![number(3, 1, c), number(0, 1, c), number(5, 1, c)],
+            vec![Term::number(Rational::from(2_i64).power(40, c).unwrap(), c).unwrap()],
+        ];
+        let mut cases = 0;
+        for sum in &sums {
+            for list in &numbers {
+                for position in 0..=list.len() {
+                    let mut operands = list.clone();
+                    operands.insert(position, sum.clone());
+                    assert!(lone_sum(&operands).is_some());
+                    for start in [1_i64, -1] {
+                        for limits in [Limits::new(), Limits::new().with_max_exponent(0)] {
+                            let first = &mut context(limits);
+                            let direct =
+                                lone_sum_product(Rational::from(start), &operands, sum, first);
+                            let second = &mut context(limits);
+                            let collected = collection(Rational::from(start), &operands, second);
+                            let what = format!("{start} {}", texts_of(&operands));
+                            assert_eq!(outcome(&direct), outcome(&collected), "{what}");
+                            if let (Ok(direct), Ok(collected)) = (&direct, &collected) {
+                                assert!(direct.equals(collected, c).unwrap(), "{what}");
+                                assert_eq!(direct.storage(), collected.storage(), "{what}");
+                            }
+                            cases += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(cases, 9 * 20 * 4);
+    }
+
+    // Only numbers and exactly one sum take the direct scaling.
+    #[test]
+    fn only_numbers_and_one_sum_are_a_lone_sum() {
+        let c = &mut context(Limits::new());
+        let sums = sums(c);
+        let x = Term::symbol("x", c).unwrap();
+        let two = number(2, 1, c);
+        let lists: [Vec<Term>; 5] = [
+            vec![],
+            vec![two.clone()],
+            vec![sums[0].clone(), x],
+            vec![sums[0].clone(), two, sums[1].clone()],
+            vec![sums[0].clone(), sums[0].clone()],
+        ];
+        for operands in &lists {
+            assert!(lone_sum(operands).is_none(), "{}", texts_of(operands));
+        }
+    }
+
+    fn texts_of(terms: &[Term]) -> String {
+        let mut parts = Vec::new();
+        for term in terms {
+            parts.push(text(term));
+        }
+        parts.join(", ")
     }
 }

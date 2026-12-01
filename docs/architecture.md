@@ -245,7 +245,11 @@ The constructors keep every term in canonical form:
   [constant](#constants) base. Factors are sorted, and a product contains no
   number and no product as a factor. A product with coefficient 1 and a single
   factor is that factor, and a coefficient other than 0 and 1 times a single
-  sum is that sum scaled by the coefficient.
+  sum is that sum scaled by the coefficient. Numbers and one sum are not
+  collected: the sum is scaled by the product of the numbers directly, so
+  $-s$, $c s$ and $s / c$ build no term but their result, and no limit is
+  checked on a primitive part that the result does not hold
+  ([scaling](components/terms/contract.md#scaling-and-primitive-parts-of-sums)).
 - **Powers.** The exponent is an integer. A numeric base is evaluated
   strictly, and the exponent limit is checked before the value is computed.
   An exponent of 1 returns the base. An integer power distributes over a
@@ -267,7 +271,8 @@ The constructors keep every term in canonical form:
   part of $s$ is $p = s / c$, whose content is 1, so
   $(3x + 2y) z = 3 (x + \frac{2}{3} y) z$. It takes only the division of
   rationals, never a greatest common divisor. A sum that is a factor of a
-  product or the base of a power is always taken by its primitive part.
+  product with other operands than numbers, or the base of a power, is
+  always taken by its primitive part.
 
 The canonical form does not depend on the order in which a term was built:
 under associativity and commutativity the result is the same, and rebuilding a

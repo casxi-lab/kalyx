@@ -283,6 +283,16 @@ and the power of a product returns its factors here.
    coefficient and one factor that is a sum, it is that sum scaled by the
    coefficient, so $2 (x + y) = 2x + 2y$; otherwise it is a product node.
 
+Operands that are numbers and exactly one sum $s$ are not collected. Each
+operand is taken and charged in order, the numbers multiply into the
+coefficient $a$, and the exponent 1 of the item of $s$ is checked as an
+[exponent](#exponents), as step 2 checks it; then the product is the zero
+witness of $\max N(s)$ for $a = 0$, $s$ itself for $a = 1$, and otherwise
+$s$ [scaled](#scaling-and-primitive-parts-of-sums) by $a$. This is the
+term that steps 1 to 8 give, which take $s = c \cdot p$ and scale $p$ by
+$a c$, but neither the content nor the primitive part of $s$ is computed:
+$-s$, $c s$ and $s / c$ build no term but their result.
+
 ### Powers
 
 `Term::power` builds the canonical power $b^k$:
@@ -378,7 +388,29 @@ their grouping.
   the witness monomial of $s$ stay, and no other coefficient becomes 0, so
   the scaled sum is canonical as it is built. $1 \cdot s$ is $s$, and
   $0 \cdot s$ follows the witnesses: it is the zero witness of
-  $\max N(s)$.
+  $\max N(s)$. A product of numbers and one sum scales the sum itself,
+  from its own constant and coefficients, never through its primitive
+  part, and the constant 0 times $c$ is 0 after a check of the bits of
+  $c$ alone, so a scaling checks only the numbers and the node of its
+  result.
+- **Near the limits.** Scaling a sum directly changes the behaviour of
+  release 0.1, which took the content $c$ and the primitive part $p$ of
+  every sum in a product first and scaled $p$ by the product of $c$ and
+  the coefficient, so that a scaling could fail on numbers or bytes that
+  only $p$ has. Under a `max_integer_bits` of 64, $-(2^{63} y + z)$ failed
+  with `IntegerBits` and the amount 65, the bound of
+  $2^{-63} \cdot 2^{63}$ in $p = y + 2^{-63} z$, and $(y + z) / 2^{63}$
+  with the bound 65 of the constant $0 \cdot 2^{-63}$; under a
+  `max_storage_bytes` of 49, the negation of $4095 x + y + z$ failed on the
+  51 bytes of $p = x + \frac{1}{4095} y + \frac{1}{4095} z$, although its
+  result $-4095 x - y - z$ has 49. These now give their results, and no
+  canonical form changes. A scaling still fails where its result exceeds a
+  limit, with the amount that the result needs, such as the 65 bits of
+  $3 (2^{63} - 1)$ in $3 ((2^{63} - 1) y + z)$ under a limit of 64. Each
+  product of the coefficient and a number other than 0, 1 and $-1$ keeps
+  the bound of `Rational::multiply`, which can exceed the bits of the
+  product by one: under a limit of 64, $2 (2^{62} y + z)$ fails with the
+  amount 65 although $2 \cdot 2^{62}$ has 64 bits.
 - **Content.** The content of a sum is the coefficient of its first
   monomial, in the order of the cores, whose coefficient is not 0, or its
   constant when its only monomial is the witness monomial. A sum has at
@@ -822,6 +854,20 @@ per byte of the name.
   `max_integer_bits` when they are computed. The size of one
   term is a special case of the retained total; there is no separate limit
   on a single term.
+- **Scaling.** A product of numbers and one sum builds no term but the
+  scaled sum, whose numbers are checked as they are computed and whose node
+  is checked as every node, so it passes wherever its result fits, near the
+  limits too, but for the bound of `Rational::multiply` on each product of
+  two coefficients
+  ([scaling and primitive parts](#scaling-and-primitive-parts-of-sums)).
+  Under a `max_integer_bits` of 64, $-(2^{63} y + z)$ is $-2^{63} y - z$,
+  while $3 ((2^{63} - 1) y + z)$, whose operands fit the limit and whose
+  coefficient $3 (2^{63} - 1)$ has 65 bits, fails with `IntegerBits` and
+  the amount 65 (`scaling_a_sum_near_the_integer_bit_limit`); the negation
+  of $4095 x + y + z$ passes under a `max_storage_bytes` of 49, the bytes of
+  its result, and fails under 48 with `StorageBytes` and the amount 49, and
+  $(y + z) / 2^{63}$ passes under a `max_integer_bits` of 64
+  (`scaling_a_sum_checks_only_the_scaled_sum`).
 - **Receiving limits.** A term built under one context and used under
   another is checked against the receiving context: its numbers against
   `max_integer_bits` where they take part in arithmetic, in a comparison that
@@ -847,7 +893,7 @@ in every run.
 | A number node, after the bit check of its value | 1 |
 | An operand taken from the work list of a sum or a product | 1 |
 | A sum of two constants or coefficients | as `Rational::add`; with an operand 0, the bits of the other are checked, then 1 |
-| A product of two coefficients | as `Rational::multiply`; with an operand 1, the bits of the other are checked, then 1; with an operand $-1$, as `Rational::negate` |
+| A product of two coefficients | as `Rational::multiply`; with an operand 1, the bits of the other are checked, then 1; with an operand $-1$, as `Rational::negate`; with an operand 0, the bits of the other are checked, then 1 |
 | Sorting items | each comparison, and 1 per item placed in each pass of a bottom-up merge sort |
 | Merging sorted items | 1 per item, the comparison with the last item kept, and for monomials with equal cores the sum of their coefficients |
 | The removal of zero monomials, the collection of the remaining cores when a cancelled monomial holds a negative power, and the split of the monomials into coefficients and cores | 1 per monomial each |
@@ -856,8 +902,9 @@ in every run.
 | The content of a sum that is a factor or a base | 1 |
 | The primitive part of a sum whose content $c$ is not 1 | the inverse $1/c$ as `Rational::inverse`, then the scaling of the sum by $1/c$ |
 | The scaling of a sum by a number $c$ | the product of $c$ and the constant, then for each monomial 1 and the product of $c$ and its coefficient, each as a product of two coefficients |
-| A sum taken as a factor of a product | its content, its primitive part, then the product of the content and the coefficient |
+| A sum taken as a factor of a product that is collected | its content, its primitive part, then the product of the content and the coefficient |
 | A coefficient other than 0 and 1 times a single factor that is a sum | the scaling of the sum by the coefficient, in place of a product node |
+| A product of numbers and one sum | 1 per operand and the product of the coefficient and each number; then for the coefficient 0 the zero witness of the sum, for 1 nothing, and otherwise the scaling of the sum by the coefficient; no content and no primitive part |
 | A power | 1 after the exponent check; for a numeric base `Rational::power`; for a product the power of the coefficient and 1 per factor; for a sum its content and its primitive part, and when the content $c$ is not 1, $c^k$ as `Rational::power`; 1 per merge of a power of a power |
 | $N$ of a list of terms | 1 per node visited (the roots, and the children of the nodes that hold a negative power), then sorting and merging the bases found; for the maximal bases of a witness, the inner bases, those found inside the base of a negative power, are collected in the same traversal, sorted and merged as well, and removed by a set difference |
 | A set difference of sorted bases | 1 per element, and the comparisons of a binary search |
@@ -1000,10 +1047,11 @@ is planned. The Lean specification states every
 requirement, as [requirements and statements](#requirements-and-statements)
 lists. Tests are in `tests/terms.rs` unless the entry names
 `tests/term_properties.rs`, `tests/term_call_properties.rs`,
-`src/term/tests.rs`, `src/term/exponent.rs`, `src/term/root.rs` or
-`tests/command.rs`. Each canonical-form invariant also has a property test of
-1,000 cases in `tests/term_properties.rs`, as [testing obligation
-2](#testing-obligations) states, which its evidence names.
+`src/term/tests.rs`, `src/term/exponent.rs`, `src/term/product.rs`,
+`src/term/root.rs` or `tests/command.rs`. Each canonical-form invariant also
+has a property test of 1,000 cases in `tests/term_properties.rs`, as
+[testing obligation 2](#testing-obligations) states, which its evidence
+names.
 
 ### TRM-R01
 
@@ -1031,8 +1079,12 @@ $x \cdot (x^{-2} \cdot x^2)$ are both $x^3 x^{-2}$.
   `uniqueness_every_grouping_of_opposite_signs_gives_one_form`,
   `sums_as_factors_and_bases_are_primitive`,
   `construction_order_does_not_change_the_display_bytes`,
-  `sums_built_in_different_orders_merge_as_bases_and_cores` and, in
-  `src/term/tests.rs`, `equal_terms_built_apart_are_separate_nodes`.
+  `sums_built_in_different_orders_merge_as_bases_and_cores`, in
+  `src/term/tests.rs`, `equal_terms_built_apart_are_separate_nodes`, and, in
+  `src/term/product.rs`,
+  `the_scaling_of_a_lone_sum_is_the_product_that_the_collection_gives`, which
+  compares the direct scaling of a sum by numbers with the collection of the
+  same operands.
 
 ### TRM-R02
 
@@ -1168,6 +1220,9 @@ broken internal invariant is a `Fault(Internal)`, never a panic
   `constructions_comparisons_and_displays_charge_fixed_amounts`,
   `construction_steps_charge_the_amounts_of_the_charge_table`,
   `scaling_and_primitive_parts_charge_the_amounts_of_the_charge_table`,
+  `scaling_a_sum_near_the_integer_bit_limit`, which checks one scaling on
+  each side of `max_integer_bits`, close to it,
+  `scaling_a_sum_checks_only_the_scaled_sum`,
   `a_display_beyond_max_output_bytes_returns_no_text` and, in
   `src/term/tests.rs`, `cached_measures_match_a_recursive_count`,
   `the_cost_of_a_call_counts_its_name_and_arguments` and
@@ -1539,6 +1594,16 @@ examples.
     displayed under the default limits or with one limit lowered, do not
     panic, repeat their outcomes and fail only with the errors that their
     draws admit (`seeded_random_calls_and_constants_do_not_panic`).
+15. **Scaling near the limits.** A number times a single sum is checked
+    only as its result, with one example on each side of
+    `max_integer_bits`, close to it: under a limit of 64, $-(2^{63} y + z)$
+    is $-2^{63} y - z$, and $3 ((2^{63} - 1) y + z)$ fails with
+    `IntegerBits` and the amount 65 that its coefficient needs
+    (`scaling_a_sum_near_the_integer_bit_limit`). A negation whose sum has a
+    primitive part of more bytes than its result passes under a
+    `max_storage_bytes` equal to the bytes of the result and fails one byte
+    below with that amount, and the constant 0 of a sum scaled by $2^{-63}$
+    passes under a limit of 64 (`scaling_a_sum_checks_only_the_scaled_sum`).
 
 ## Extractability
 

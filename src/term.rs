@@ -384,7 +384,11 @@ impl Term {
     /// its constant when it has none, joins the coefficient, and the sum
     /// divided by its content is the factor. A coefficient other than 0 and
     /// 1 times a single sum is that sum with its constant and coefficients
-    /// multiplied by the coefficient.
+    /// multiplied by the coefficient. Numbers and a single sum give that
+    /// sum scaled by the product of the numbers directly, without its
+    /// primitive part, so only the scaled sum is checked against the
+    /// limits: under a `max_integer_bits` of 64, $-(2^{63} y + z)$ is
+    /// $-2^{63} y - z$.
     ///
     /// ```
     /// use kalyx::context::CancelFlag;
