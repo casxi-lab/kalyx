@@ -339,8 +339,9 @@ for the variable $x$ of the ring.
    - A call fails with `Fault(NotPolynomial)`, before its arguments, and so do
      a named constant, which the term core builds, and a condition, which it
      plans for release 0.2: a constant is not a rational number, and a
-     condition is not a value (`constants_are_not_polynomials`). No term of
-     this release is a call or a condition.
+     condition is not a value (`constants_are_not_polynomials`). A call is
+     built by `Term::call`, as [POL-R05](#pol-r05) tests it; no term of this
+     release is a condition.
 4. **Cancellation.** Coefficients that cancel leave no term, so
    $(x + 1)^2 - x^2 - 2x - 1$, which the term core keeps as a sum of a
    constant and three monomials, expands to the zero polynomial.

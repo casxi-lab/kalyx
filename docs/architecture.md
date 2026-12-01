@@ -156,10 +156,11 @@ the registered functions are implemented as well, with the rules of the call
 constructor and the powers of roots. The algebraic constants, the formal calls
 and the conditions are planned for release 0.2 and not implemented: no
 constructor builds an algebraic constant, a formal call or a condition yet.
-The subsections [constants](#constants), [rules of the call
-constructor](#rules-of-the-call-constructor) and [conditions](#conditions), and
-the parts of the other subsections that are marked as planned, state the design
-rules that their code follows when it lands; the contract writes them out then.
+The subsections [constants](#constants) and [conditions](#conditions), and
+the parts of the other subsections that are marked as planned, such as the
+formal calls of the [rules of the call
+constructor](#rules-of-the-call-constructor), state the design rules that their
+code follows when it lands; the contract writes them out then.
 
 ### One shared immutable tree
 
@@ -388,14 +389,13 @@ an exact number other than 0, and the term core uses this:
 
 ### Call nodes
 
-Function calls arrive in 0.2, but their shape and place are fixed now so
-that the canonical forms of 0.1 terms do not change when they arrive. A call
-is `Call(Head { name, class }, args)`. The class is `Registered` or `Formal`
-and is `#[non_exhaustive]`; the arguments are canonical terms in their given
-order and are not sorted. Calls are ordered by head name, not by registry
-index, so registering a new function never reorders existing calls. A call
-costs the bytes of its head name, its arguments and 4 bytes per argument,
-as the [terms contract](components/terms/contract.md#size-depth-and-storage)
+A call is `Call(Head { name, class }, args)`. The class is `Registered` or
+`Formal` and is `#[non_exhaustive]`; the arguments are canonical terms in
+their given order and are not sorted. Calls are ordered by head name, not by
+registry index, so registering a new function never reorders existing calls.
+A call costs the bytes of its head name, its arguments and 4 bytes per
+argument, as the
+[terms contract](components/terms/contract.md#size-depth-and-storage)
 states.
 
 A call is an atom for the rules of sums, products and powers: it can be a
@@ -430,9 +430,13 @@ does not enter $u$ in `derivative(u, x, n)`.
 
 **Status:** implemented in the term core for the registered calls, reading the
 [function registry](components/registry/contract.md): the rules of the table
-below that apply in the call constructor and the powers of roots and of $i$;
-the rule of `piecewise`, the formal calls and the checks of their arguments
-are planned with the conditions. The [contract of the term
+below that apply in the call constructor and the powers of roots and of $i$.
+The row of an argument `undefined` has no case, since `undefined` is not a
+term. Planned: with the conditions, the rule of `piecewise`, the formal calls
+and the checks of their arguments; and with the
+[function values](#function-values), the conditions that the table leaves to
+the function value and the failure of a function value that the examples
+name. The [contract of the term
 core](components/terms/contract.md#the-call-constructor) fixes the rules
 below once, with their charges.
 

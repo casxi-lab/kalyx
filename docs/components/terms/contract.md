@@ -1,13 +1,13 @@
 # Terms
 
 This contract states the term core of kalyx: the one representation of
-numbers, constants, symbols, integer powers, products and sums that parsing,
-canonicalization, expansion and differentiation produce; the canonical forms
-that its constructors keep; the total order and the equality of terms; their
-display text; their cost in storage and in work; and the operation `eval` of
-the command entry, which evaluates the canonical term of its input. It
-applies to the module `src/term.rs` with its submodules in `src/term/`, and,
-for `eval`, to its function in `src/command/dispatch.rs`. The
+numbers, constants, symbols, calls, integer powers, products and sums that
+parsing, canonicalization, expansion and differentiation produce; the
+canonical forms that its constructors keep; the total order and the equality
+of terms; their display text; their cost in storage and in work; and the
+operation `eval` of the command entry, which evaluates the canonical term of
+its input. It applies to the module `src/term.rs` with its submodules in
+`src/term/`, and, for `eval`, to its function in `src/command/dispatch.rs`. The
 [architecture](../../architecture.md#term-representation) places the
 component among the foundations and states its design rules, which this
 contract writes out as invariants, and the
@@ -28,15 +28,14 @@ named constants $\pi$ and $i$ and the principal roots of rationals of
 [call constructor](#the-call-constructor), are implemented; the algebraic
 constants of [TRM-R13](#trm-r13), the formal calls of [TRM-R14](#trm-r14) and
 the conditions of [TRM-R15](#trm-r15) are planned for release 0.2. The term
-core is written anew
-for kalyx after the design rules of the architecture: no code and no test is
-taken over from the earlier implementation, so [PORTING](../../../PORTING.md)
-has no row for it. Its first caller in the library is the
-[parser](../syntax/contract.md), which builds the term of every input through
-its constructors; the [command entry](../command/contract.md) reads the terms
-of its results and writes their display text, and its operation `eval`, which
-[evaluation of a request](#evaluation-of-a-request) states, gives the number
-of a canonical term.
+core is written anew for kalyx after the design rules of the architecture: no
+code and no test is taken over from the earlier implementation, so
+[PORTING](../../../PORTING.md) has no row for it. Its first caller in the
+library is the [parser](../syntax/contract.md), which builds the term of every
+input through its constructors; the [command entry](../command/contract.md)
+reads the terms of its results and writes their display text, and its
+operation `eval`, which [evaluation of a request](#evaluation-of-a-request)
+states, gives the number of a canonical term.
 
 ## Scope
 
@@ -680,12 +679,14 @@ $\cos(0 \cdot x^{-1})$, which would otherwise lose $x$ from $N$, and
 $\arcsin(2 + 0 \cdot x^{-1})$ stays as it is. The constructor infers no
 property of its arguments: $\lvert \sqrt{2} \rvert$, $\lvert 2 x \rvert$
 and $\arcsin \pi$ stay calls. The principal root of a rational is
-normalized by the steps of the architecture: for $q \gt 0$ the divisors $d$
-of the degree are tried from 2 upwards, each as long as $q$ is a $d$-th
-power, and only those below the bit length of $q$, since a $d$-th power
-other than 1 has more than $d$ bits; a rational is a $d$-th power when its
-numerator and its denominator are. The integer $d$-th root of $a$, the
-largest $r$ with $r^d \le a$, has exactly $m + 1$ bits, where
+normalized by the steps of the architecture: for $q \gt 0$ the integers $d$
+from 2 upwards are tried while $d$ is at most the degree and below the bit
+length of $q$, since a $d$-th power other than 1 has more than $d$ bits, and
+each $d$ that divides the degree is taken as long as $q$ is a $d$-th power;
+a rational is a $d$-th power when its numerator and its denominator are. The
+composite divisors give the result of the primes, as the architecture states
+it, and cost the integer roots that they try. The integer $d$-th root of $a$,
+the largest $r$ with $r^d \le a$, has exactly $m + 1$ bits, where
 $m = \lfloor (\lvert a \rvert - 1) / d \rfloor$. Its highest bit is set,
 and the next $s = \min(\lceil \log_2 d \rceil, m)$ bits are chosen from the
 highest down: a bit is kept when the number $x$ of the bits chosen with it
@@ -846,7 +847,7 @@ in every run.
 | The checks of a call: its name, its number of arguments, its degree and the shapes of its arguments | nothing, but the domain check of `asin` and `acos` at a negative number, which takes the magnitude of its numerator as `Integer::absolute` |
 | The terms that a rule of a call builds | as their constructors: the negation of the operand and of the value of an odd function as a product with $-1$, the reflection $\pi - \arccos(-u)$ as a constant node, that negation and a sum, a value $q \pi$ as `Rational::new` of $q$, a constant node and the product of the two by the constructor of [products](#products), and the numbers and constants of the tables as their nodes |
 | A quarter turn | nothing for the index $2q \bmod 4$, which reads the low bits of the numerator of $q$ |
-| A principal root of a rational | 1 per divisor of the degree tried; for each integer root of $a$, with $m$, $s$, $x$ and $t$ as [the call constructor](#the-call-constructor) states, its highest bit $2^m$ as $m$ doublings, each as `Integer::add`; 1 per bit chosen, with the halving of the bit as `Integer::divide_with_remainder`, the sum of the candidate as `Integer::add` and the divisions of $t$, which stop at the quotient 0, as `Integer::divide_with_remainder`; when bits remain, the start of Newton's method as `Integer::subtract` and `Integer::add`, and 1 per step, with the divisions of $t$ as `Integer::divide_with_remainder`, and for a step that continues, the difference $t - x$, its quotient by $d$ and the sum with $x$ as `Integer::subtract`, `Integer::divide_with_remainder` and `Integer::add`; then the exact divisions of the check as `Integer::exact_quotient`; `Rational::new` of a rational root; the negation of a negative rational and its quotient by $-4$ as `Rational::negate` and `Rational::divide`; and the result: the nodes of a number or a call, the product $c i$ or $i \sqrt{-q}$ by the constructor of [products](#products), and $t + t i$ as the node of $t$, the product $t i$ and their sum by the constructors of products and [sums](#sums) |
+| A principal root of a rational | 1 per step of the search of divisors: per integer $d$ from 2 that it reaches while $d$ is at most the degree and below the bit length of $q$, a divisor of the degree or not, and once more after each reduction by $d$; for each integer root of $a$, with $m$, $s$, $x$ and $t$ as [the call constructor](#the-call-constructor) states, its highest bit $2^m$ as $m$ doublings, each as `Integer::add`; 1 per bit chosen, with the halving of the bit as `Integer::divide_with_remainder`, the sum of the candidate as `Integer::add` and the divisions of $t$, which stop at the quotient 0, as `Integer::divide_with_remainder`; when bits remain, the start of Newton's method as `Integer::subtract` and `Integer::add`, and 1 per step, with the divisions of $t$ as `Integer::divide_with_remainder`, and for a step that continues, the difference $t - x$, its quotient by $d$ and the sum with $x$ as `Integer::subtract`, `Integer::divide_with_remainder` and `Integer::add`; then the exact divisions of the check as `Integer::exact_quotient`; `Rational::new` of a rational root; the negation of a negative rational and its quotient by $-4$ as `Rational::negate` and `Rational::divide`; and the result: the nodes of a number or a call, the constant node of $i$, which $i$, $c i$, $i \sqrt{-q}$ and $t i$ hold, the product $c i$ or $i \sqrt{-q}$ by the constructor of [products](#products), and $t + t i$ as the node of $t$, the product $t i$ and their sum by the constructors of products and [sums](#sums) |
 | A merged item of a product whose base is a root of a literal degree $n$ and whose exponent is $k \ge n$ | 1, then the parts of $u^{\lfloor k/n \rfloor}$: the power of a number or of a coefficient as `Rational::power`, the content of a sum, the products of coefficients, and the product of two exponents checked as an exponent; then each further round of the merging, charged as the first |
 
 The exponent and name checks, the checks of a call that this table does not
@@ -979,7 +980,8 @@ roots of rationals and the registered calls are implemented, and the rest
 is planned. The Lean specification states every
 requirement, as [requirements and statements](#requirements-and-statements)
 lists. Tests are in `tests/terms.rs` unless the entry names
-`tests/term_properties.rs`, `src/term/tests.rs`, `src/term/exponent.rs` or
+`tests/term_properties.rs`, `tests/term_call_properties.rs`,
+`src/term/tests.rs`, `src/term/exponent.rs`, `src/term/root.rs` or
 `tests/command.rs`. Each canonical-form invariant also has a property test of
 1,000 cases in `tests/term_properties.rs`, as [testing obligation
 2](#testing-obligations) states, which its evidence names.
@@ -1236,7 +1238,10 @@ holds an algebraic constant only for a number that no closed form covers.
   `exponents_of_a_constant_merge_whatever_their_signs`,
   `a_constant_is_a_leaf_of_the_bytes_of_its_name`,
   `constants_charge_the_amounts_of_the_charge_table` and
-  `principal_roots_of_rationals_are_calls`. Negative:
+  `principal_roots_of_rationals_are_calls`; in `src/term/tests.rs`,
+  `values_c_i_are_built_by_the_product_constructor`; and in
+  `src/term/root.rs`, `integer_roots_are_the_largest_whose_power_fits` and
+  `integer_roots_stay_within_the_bits_of_the_radicand`. Negative:
   `powers_of_constant_powers_follow_the_power_rule`,
   `a_negative_power_of_a_nonzero_constant_is_not_a_negative_power` and
   `the_reserved_name_undefined_is_not_a_term`. The statements of the
@@ -1273,8 +1278,10 @@ bindings of `substitute`, which are formal atoms of the term core.
 - **Evidence.** In `src/term/tests.rs`:
   `calls_order_by_head_name_class_and_arguments`,
   `calls_are_atoms_of_sums_products_and_powers`,
-  `the_cost_of_a_call_counts_its_name_and_arguments` and
-  `the_call_constructor_reads_its_rules_from_the_registry`. Positive, in
+  `the_cost_of_a_call_counts_its_name_and_arguments`,
+  `the_call_constructor_reads_its_rules_from_the_registry`,
+  `values_q_pi_are_built_by_the_product_constructor` and
+  `calls_charge_the_amounts_of_the_charge_table`. Positive, in
   `tests/terms.rs`: `a_call_is_an_atom_of_sums_products_and_powers`,
   `rule_results_return_to_the_merging_worklist`,
   `powers_of_roots_reduce_by_the_degree`, `rootn_of_degree_one_or_two`,
@@ -1491,9 +1498,11 @@ constructs R1 to R7, the provable design rules 1 to 9 and the loop shapes.
   given to a combinator or an adapter (R4): searches and walks are index loops
   or loops over an explicit stack, and the sort is generic over the
   crate-private trait `SortItem`, whose `&self` methods it calls. A mutable
-  borrow of the last merged item is taken by `last_mut` in a `match` whose arms
-  both end the function, and no mutable borrow is held across a write to
-  another value (R5). The enumerations have names that are unique in kalyx:
+  borrow of the last merged item is taken by `last_mut`, and of the first
+  argument of a call whose operand parity negates by `first_mut`, each after
+  the new value is computed and in a `match` whose arms both end the
+  function, and no mutable borrow is held across a write to another value
+  (R5). The enumerations have names that are unique in kalyx:
   `TermKind`, `TermShape`, `NamedConstant`, `CallClass`, `TermOrderStep`,
   `TermDisplayStep`, `TermDisplayToken`, `SumOperand` and `ProductRound`
   (R6). R7 concerns Lean
@@ -1542,7 +1551,9 @@ constructs R1 to R7, the provable design rules 1 to 9 and the loop shapes.
   size of a term, except the check of a symbol, constant or function name, which
   reads the name before any charge, so a rejected name charges nothing (4). The
   loops of the principal roots and of the rounds of a product take each step
-  through a charge or through an operation of the exact numbers, which charges.
+  through a charge or through an operation of the exact numbers, which charges;
+  the loops over the roles of a record and over the records of an entry of the
+  identity list are bounded by the constants of the registry.
   The size, the depth, the logical bytes and the negative flag are fields of the
   node (5). The fields of `Term` and of its node are private, and a compile-time
   assertion keeps `Term` from being `Send` (6). The only `cfg` is `#[cfg(test)]`
@@ -1563,8 +1574,9 @@ constructs R1 to R7, the provable design rules 1 to 9 and the loop shapes.
   `is_empty`, `append`, `std::mem::take` with `Default` for `Vec`, and
   `slice::from_ref` are recorded as external; `push`, indexing and `len` are
   recorded as translated with library models; and `new`, `with_capacity`,
-  `extend_from_slice`, `insert`, `clone`, `swap`, `reverse`, `first`, `last`,
-  `last_mut`, `get` and the `vec!` macro are not recorded.
+  `extend_from_slice`, `insert`, `clone`, `swap`, `reverse`, `first`,
+  `first_mut`, `last`, `last_mut`, `get`, `to_vec` and the `vec!` macro are
+  not recorded.
   `usize::saturating_mul`, with which the merge sort doubles the width of its
   runs, is recorded as external, while the other machine-integer operations of
   the term core, such as `checked_add`, `checked_mul`, `saturating_add` and
@@ -1576,10 +1588,15 @@ constructs R1 to R7, the provable design rules 1 to 9 and the loop shapes.
   treat as a comparison of discriminants that translates, and on the
   identifiers `FunctionId` of the function registry, in the same way;
   `str::from_utf8`, with which the call constructor reads the name of a
-  record as the head of a call, which is not recorded; `i128::checked_add`,
+  record as the head of a call, which is not recorded; the accessors
+  `lookup`, `resolve`, `record`, `items` and `identity` of the function
+  registry, which are code of the module list of its
+  [contract](../registry/contract.md#extractability); `i128::checked_add`,
   with which the exponents of a constant are summed, which is not recorded; the
   operations of `Rational` and `Integer`, which wrap num-bigint and
-  num-rational; the methods of the context; and `Error::new`, which copies its
+  num-rational, with the crate-internal `residue_remainder` of the exact
+  numbers, with which the quarter turns read the residue of a numerator
+  modulo 4; the methods of the context; and `Error::new`, which copies its
   message into a `String`. Every string literal of an error message adds a
   `decide +native` axiom, and no qualification case covers the byte-string
   literals of the reserved names or the string literals of the names of the

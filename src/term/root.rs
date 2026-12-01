@@ -8,10 +8,11 @@
 //!
 //! 1. $n = 1$ gives $q$;
 //! 2. $q = 0$ gives 0;
-//! 3. for $q \gt 0$, the divisors $d$ of $n$ are tried from 2 upwards, each
-//!    as long as $q$ is the $d$-th power of a rational, which replaces $q$
-//!    and $n$ by $q^{1/d}$ and $n / d$; a divisor that is not prime never
-//!    applies, so the end is that of the primes;
+//! 3. for $q \gt 0$, the integers $d$ from 2 upwards are tried, and each
+//!    that divides $n$ is taken as long as $q$ is the $d$-th power of a
+//!    rational, which replaces $q$ and $n$ by $q^{1/d}$ and $n / d$; a
+//!    divisor that is not prime never applies, so the end is that of the
+//!    primes;
 //! 4. for $q \lt 0$ and $n = 2$, $\sqrt{q} = i \sqrt{-q}$, with $\sqrt{-q}$
 //!    normalized by step 3, so $\sqrt{-4} = 2i$;
 //! 5. for $q = -4t^4$ with a rational $t \gt 0$ and $n = 4$, the root is
@@ -31,10 +32,12 @@
 //! $r / d$, Newton's method descends to $r$. Both compare $x^d$ with $a$
 //! through $\lfloor a / x^{d-1} \rfloor$, computed by $d - 1$ divisions
 //! rounded down, so no number larger than $a$ is formed. A $d$-th power
-//! other than 1 has at least $d + 1$ bits, so only the divisors below the
-//! bit length of $q$ are tried. Each divisor tried, each bit chosen and each
-//! step of Newton's method charges one unit, besides the operations of the
-//! exact numbers.
+//! other than 1 has at least $d + 1$ bits, so the search stops at the
+//! degree or at the bit length of $q$, whichever comes first. Each step of
+//! the search charges one unit: each integer $d$ that it reaches, a divisor
+//! of the degree or not, and $d$ again after each reduction by it. Each bit
+//! chosen and each step of Newton's method charges one unit as well,
+//! besides the operations of the exact numbers.
 //!
 //! A root of a literal degree $n$ is `sqrt(u)`, of the degree 2, or
 //! `rootn(u, n)` whose degree is an integer $n \ge 2$, a registered call;
@@ -55,7 +58,10 @@ use super::sum;
 
 /// The principal root of the rational `value`, the number `operand`, of
 /// the literal degree `degree`, normalized by the steps of the module; `None`
-/// when the root stays the call of the operand as it is.
+/// when the root stays the call of the operand as it is. The call
+/// constructor applies $\mathrm{rootn}(u, 1) = u$ and the point values at 0
+/// before this step, so its first two steps are not reached from there;
+/// they keep the steps whole.
 pub(super) fn principal_root(
     value: &Rational,
     operand: &Term,
@@ -147,10 +153,11 @@ fn positive_root(value: &Rational, degree: i64, context: &mut Context) -> Result
     reduce_root(value.clone(), degree, context)
 }
 
-/// The divisors $d$ of `degree` tried from 2 upwards, each as long as
-/// `value`, which is positive and not 1, is a $d$-th power, while $d$ is at
-/// most the degree and below the bit length of the value; one unit for each
-/// divisor tried.
+/// The integers $d$ from 2 upwards, while $d$ is at most the degree and
+/// below the bit length of `value`, which is positive and not 1: each $d$
+/// that divides `degree` is taken as long as the value is a $d$-th power.
+/// One unit for each step, that is for each $d$ reached, a divisor of the
+/// degree or not, and for $d$ again after each reduction by it.
 fn reduce_root(value: Rational, degree: i64, context: &mut Context) -> Result<(Rational, i64)> {
     let mut value = value;
     let mut degree = degree;

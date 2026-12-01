@@ -297,10 +297,13 @@ impl Term {
     /// $\sin(-x) = -\sin(x)$, $\cos \pi = -1$, $\sqrt{-12} = i \sqrt{12}$
     /// and $\mathrm{rootn}(64, 6) = 2$. The rules match the shape of an
     /// argument, never a property, so $\lvert \sqrt{2} \rvert$ and
-    /// $\arcsin \pi$ stay calls. The checks charge nothing; the nodes are
-    /// checked and charged as every constructor does, and a principal root
-    /// charges one unit per divisor of its degree tried and, for an integer
-    /// root, per bit chosen and per step of Newton's method.
+    /// $\arcsin \pi$ stay calls. The checks charge nothing, except the
+    /// domain check of `asin` and `acos` at a negative number, which takes
+    /// the magnitude of its numerator. The nodes are checked and charged as
+    /// every constructor does, and a principal root charges one unit per
+    /// step of its search of the divisors of its degree, that is per
+    /// integer from 2 that the search reaches, a divisor or not, and, for
+    /// an integer root, per bit chosen and per step of Newton's method.
     ///
     /// ```
     /// use kalyx::context::CancelFlag;
@@ -332,9 +335,10 @@ impl Term {
     ///
     /// `Fault(Syntax)` for a name that is not of the form of a symbol name,
     /// with the span of its first character that the form does not allow,
-    /// or that the registry does not hold, `pi`, `i` and `undefined`
-    /// included, with the span of the whole name; `Fault(Syntax)` without a
-    /// span for a number of arguments other than the arity of the function;
+    /// or an empty span at 0 for the empty name, or that the registry does
+    /// not hold, `pi`, `i` and `undefined` included, with the span of the
+    /// whole name; `Fault(Syntax)` without a span for a number of arguments
+    /// other than the arity of the function;
     /// `Fault(OutsideDomain)` without a span for a degree of `rootn` that is
     /// 0, a negative integer, a rational that is not an integer, $\pi$ or
     /// $i$, and for the exact arguments outside the domain of the function:
@@ -342,8 +346,13 @@ impl Term {
     /// a rational beyond $\pm 1$, and `asin`, `acos` and `atan` at $c i$ for
     /// a rational $c \ne 0$, a zero witness counting as 0; `ResourceLimit`
     /// with `LimitField::Exponent` for a degree beyond `max_exponent` or
-    /// $2^{63} - 1$; and the errors of [`product`](Term::product) and
-    /// [`sum`](Term::sum) for the terms that the rules build.
+    /// $2^{63} - 1$; `ResourceLimit` when the call node does not fit, and
+    /// with `LimitField::IntegerBits` when a number that a check or a rule
+    /// computes, such as the magnitude of a negative argument of `asin` or
+    /// `acos`, exceeds `max_integer_bits`, as it can for an argument built
+    /// under wider limits; the errors of [`product`](Term::product) and
+    /// [`sum`](Term::sum) for the terms that the rules build; and the
+    /// request failures of the charges.
     pub fn call(name: &str, arguments: &[Self], context: &mut Context) -> Result<Self> {
         call::call(name, arguments, context)
     }
