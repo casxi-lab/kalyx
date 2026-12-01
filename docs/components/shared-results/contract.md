@@ -117,20 +117,19 @@ The types have these four operations:
   refers to it here; no three-valued equality exists yet. So an `Unknown`
   from a three-valued equality is never promoted: one `Unknown` component
   without a `False` one keeps the equality `Unknown`.
-- **Combining never raises the completeness.** A result made of parts,
-  such as the union or the intersection of solution sets or the roots
-  gathered from the factors of a product, is `Complete` exactly when every
-  part is, so a part that is `PartialWithResidual` or `Unsolved` never makes
-  the whole `Complete`: no residual is dropped. It is `Unsolved` only when
-  every part is: when some part was solved, even in part, the whole holds
-  what was found together with every residual that remains, also when the
-  solved part has no members. `Completeness::and` is commutative and associative
-  and has no neutral element, so a fold over several parts starts from the
-  first part, and the producer states the completeness of a result with no
-  parts. `Completeness::and` does not follow
-  [convention 17](../../conventions/public-api.md#17-no-implicit-conventions):
-  it states this rule only in its documentation, and its result does not
-  name it.
+- **Combining never raises the completeness.** A result made of parts, such as
+  the union or the intersection of solution sets or the roots gathered from
+  the factors of a product, is `Complete` exactly when every part is, so a
+  part that is `PartialWithResidual` or `Unsolved` never makes the whole
+  `Complete`: no residual is dropped. It is `Unsolved` only when every part
+  is: when some part was solved, even in part, the whole holds what was found
+  together with every residual that remains, also when the solved part has no
+  members. `Completeness::and` is commutative and associative and has no
+  neutral element, so a fold over several parts starts from the first part,
+  and the producer states the completeness of a result with no parts.
+  `Completeness::and` does not follow [convention
+  17](../../conventions/public-api.md#17-no-implicit-conventions): it states
+  this rule only in its documentation, and its result does not name it.
 - **Not charged.** Building a value and the four operations take no
   context, allocate nothing and charge nothing. They have no charge point,
   so the limits, the deadline and cancellation of a request do not apply to
@@ -152,8 +151,7 @@ the reason `std::convert::Infallible`.
 
 The shared result types had no requirement identifiers in the earlier
 implementation, which had no shared evidence or completeness type, so the
-requirements of
-this component are named after what they state. Tests are in
+requirements of this component are named after what they state. Tests are in
 `tests/shared_results.rs` unless the entry names `src/shared.rs`,
 `tests/root_names.rs` or a documentation test.
 

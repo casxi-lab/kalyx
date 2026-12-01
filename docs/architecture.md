@@ -2085,16 +2085,16 @@ the terminal state of a job of several requests.
 
 A value of any variant of `Answer` has a `value` line for a term and an
 [`answer` line](#answers-and-output-lines) otherwise, and an error has an
-`error` or `error-at` line; these lines are implemented, and every answer
-of this release is a term. The classes take in what later releases add: a
-new variant of `Answer` or of `MathState`, and a new `FaultKind` of the
-class `Input` or `Internal`, fall into an existing class and leave Table 1
-as it is; Table 1 changes only for a new request failure (a new kind of
-the class `Context`), a new variant of `Settled`, a new fault kind of
-another class or a new terminal state for an existing class. An answer whose
-completeness is partial or unsolved, such as a list of roots with a
-residual, is a value, and its job completes: the terminal state says whether the request finished,
-not whether its answer is complete.
+`error` or `error-at` line; these lines are implemented, and every answer of
+this release is a term. The classes take in what later releases add: a new
+variant of `Answer` or of `MathState`, and a new `FaultKind` of the class
+`Input` or `Internal`, fall into an existing class and leave Table 1 as it is;
+Table 1 changes only for a new request failure (a new kind of the class
+`Context`), a new variant of `Settled`, a new fault kind of another class or a
+new terminal state for an existing class. An answer whose completeness is
+partial or unsolved, such as a list of roots with a residual, is a value, and
+its job completes: the terminal state says whether the request finished, not
+whether its answer is complete.
 
 In 0.1, function-call syntax, the reserved names `pi`, `i` and `undefined`,
 an unknown operation and a non-default setting fail with `Unsupported`, and
