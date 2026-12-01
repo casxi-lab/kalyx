@@ -21,14 +21,15 @@ parser, the univariate polynomials over $\mathbb{Q}$, the command entry with
 its output lines, the command-line program `kalyx` and the repository checks.
 The errors and result states, the shared result types `Evidence`, `Truth` and
 `Completeness`, the context and limits, the exact numbers with the integer
-kernel, the two layers of the coefficient-field trait with `Rationals` and the
-prime fields, the term core with its canonical forms, the parser of the [input
-syntax](semantics.md), the univariate polynomials with expansion and
-differentiation, the crate-internal function registry with the records of the
-eleven functions of function expressions, the crate-internal elimination
-skeleton and the command entry with the [output
-lines](semantics.md#output-lines) are implemented, each with its contract
-([errors](components/errors/contract.md), [shared result
+kernel, the two layers of the coefficient-field trait with `Rationals`, the
+prime fields, the integers and the residue rings, with the result-state
+subtraits and the maps of the integers and the rationals, the term core with
+its canonical forms, the parser of the [input syntax](semantics.md), the
+univariate polynomials with expansion and differentiation, the crate-internal
+function registry with the records of the eleven functions of function
+expressions, the crate-internal elimination skeleton and the command entry
+with the [output lines](semantics.md#output-lines) are implemented, each with
+its contract ([errors](components/errors/contract.md), [shared result
 types](components/shared-results/contract.md),
 [context](components/context/contract.md),
 [numbers](components/numbers/contract.md),

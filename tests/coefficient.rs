@@ -37,14 +37,17 @@ mod support;
 use std::convert::Infallible;
 
 use kalyx::coefficient::{
-    CoefficientField, CoefficientRing, PrimeField, PrimeResidue, Rationals, ZeroTest,
+    CoefficientField, CoefficientMap, CoefficientRing, ExactDivision, IntegerEmbedding,
+    Integers as IntegerRing, MapResult, PrimeField, PrimeResidue, Rationals, ResidueRing,
+    RingInverse, RingQuotient, UnitInverse, ZeroTest,
 };
 use kalyx::context::{CancelFlag, Storage, StorageCost};
 use kalyx::number::{Integer, Rational};
 use kalyx::{Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, Result};
 
 use field_properties::accounting::{
-    Check, Run, cancellation, element_accounting, polynomial_accounting, work_accounting,
+    Check, Run, cancellation, element_accounting, polynomial_accounting, ring_accounting,
+    work_accounting,
 };
 use field_properties::elements::{
     additive_frobenius, associativity, canonical_uniqueness, characteristic_prime,
@@ -56,6 +59,9 @@ use field_properties::primes::{self, PRIMES, PrimeAdapter};
 use field_properties::rationals::{
     Fraction, INTEGERS, RATIONALS, accounting_elements, accounting_polynomials, canonical, gcd,
     polynomial_inputs, polynomial_ring, q, rationals, small_rationals,
+};
+use field_properties::rings::{
+    IntegerAdapter, integer_accounting_elements, residue_accounting_elements, residue_rings,
 };
 use field_properties::univariate::{polynomial_laws, polynomial_model_agreement};
 use field_properties::{Inspect, Integers, RingLayer, integer_of, pairs, roomy, triples};
@@ -1181,4 +1187,491 @@ fn a_residue_beyond_the_modulus_is_outside_the_domain() {
     assert_eq!(five.measure(&six), Storage::new(1, 3 + 4));
     let sum = five.add(&three, &one, c).unwrap();
     assert_eq!(sum.value(), 4);
+}
+
+// ---------------------------------------------------------------------------
+// The integers and the residue rings
+
+/// The integer of `n`.
+fn int(n: i64) -> Integer {
+    Integer::from(n)
+}
+
+/// The residue ring $\mathbb{Z}/n$.
+fn residues(n: i64, c: &mut Context) -> ResidueRing {
+    ResidueRing::new(&int(n), c).unwrap()
+}
+
+// Exact division in the integers gives the quotient when the divisor
+// divides the dividend and the result state `Inexact` otherwise; a zero
+// divisor, 0 / 0 included, fails with `DivisionByZero` before any check or
+// charge, under no bits and no work.
+#[test]
+fn integer_exact_division_gives_a_quotient_or_inexact() {
+    let c = &mut roomy();
+    assert_eq!(
+        IntegerRing.exact_divide(&int(12), &int(4), c).unwrap(),
+        RingQuotient::Quotient(int(3))
+    );
+    assert_eq!(
+        IntegerRing.exact_divide(&int(-12), &int(4), c).unwrap(),
+        RingQuotient::Quotient(int(-3))
+    );
+    assert_eq!(
+        IntegerRing.exact_divide(&int(12), &int(5), c).unwrap(),
+        RingQuotient::Inexact
+    );
+    let none = &mut Context::new(
+        Limits::new().with_max_integer_bits(0).with_max_work(0),
+        CancelFlag::new(),
+    );
+    for a in [5, 0] {
+        let error = IntegerRing
+            .exact_divide(&int(a), &int(0), none)
+            .unwrap_err();
+        assert_eq!(outcome(&error), (DIVISION_BY_ZERO, None), "{a} / 0");
+    }
+    assert_eq!(none.work_used(), 0);
+}
+
+// The units of the integers are 1 and -1, each its own inverse; any other
+// nonzero integer is not a unit, shown by its absolute value; zero fails
+// with `DivisionByZero` before any check or charge.
+#[test]
+fn integer_unit_inverse_gives_the_inverse_or_a_non_unit() {
+    let c = &mut roomy();
+    for unit in [1, -1] {
+        assert_eq!(
+            IntegerRing.unit_inverse(&int(unit), c).unwrap(),
+            RingInverse::Inverse(int(unit))
+        );
+    }
+    for other in [6, -6] {
+        assert_eq!(
+            IntegerRing.unit_inverse(&int(other), c).unwrap(),
+            RingInverse::NonUnit(int(6))
+        );
+    }
+    let none = &mut Context::new(Limits::new().with_max_work(0), CancelFlag::new());
+    let error = IntegerRing.unit_inverse(&int(0), none).unwrap_err();
+    assert_eq!(outcome(&error), (DIVISION_BY_ZERO, None));
+}
+
+// In Z/9 the unit 2 has the inverse 5, the non-unit 3 gives its factor
+// gcd(3, 9) = 3, and zero fails with `DivisionByZero`; in the zero ring Z/1
+// the residue 0 is a unit with the inverse 0.
+#[test]
+fn residue_inverses_give_the_inverse_a_factor_or_division_by_zero() {
+    let c = &mut roomy();
+    let z9 = residues(9, c);
+    assert_eq!(
+        z9.unit_inverse(&int(2), c).unwrap(),
+        RingInverse::Inverse(int(5))
+    );
+    assert_eq!(
+        z9.unit_inverse(&int(3), c).unwrap(),
+        RingInverse::NonUnit(int(3))
+    );
+    let none = &mut Context::new(Limits::new().with_max_work(0), CancelFlag::new());
+    let error = z9.unit_inverse(&int(0), none).unwrap_err();
+    assert_eq!(outcome(&error), (DIVISION_BY_ZERO, None));
+    let z1 = residues(1, c);
+    assert_eq!(z1.one(c).unwrap(), int(0));
+    assert_eq!(
+        z1.unit_inverse(&int(0), c).unwrap(),
+        RingInverse::Inverse(int(0))
+    );
+}
+
+// A residue ring rejects a modulus of 0 or below, and every method of Z/9
+// rejects a residue at or above 9 or below 0, all with `OutsideDomain`
+// before any check or charge.
+#[test]
+fn residue_rings_reject_non_positive_moduli_and_unreduced_residues() {
+    let context = &mut cancelled(Limits::new().with_max_integer_bits(0).with_max_work(0));
+    for n in [0, -3] {
+        let error = ResidueRing::new(&int(n), context).unwrap_err();
+        assert_eq!(outcome(&error), (OUTSIDE_DOMAIN, None), "Z/{n}");
+    }
+    let z9 = residues(9, &mut roomy());
+    let one = int(1);
+    for bad in [int(9), int(-1)] {
+        let failures = [
+            z9.negate(&bad, context).map(|_| ()),
+            z9.add(&bad, &one, context).map(|_| ()),
+            z9.add(&one, &bad, context).map(|_| ()),
+            z9.subtract(&bad, &one, context).map(|_| ()),
+            z9.multiply(&one, &bad, context).map(|_| ()),
+            z9.zero_test(&bad, context).map(|_| ()),
+            z9.unit_inverse(&bad, context).map(|_| ()),
+        ];
+        for (index, result) in failures.into_iter().enumerate() {
+            let error = result.unwrap_err();
+            assert_eq!(outcome(&error), (OUTSIDE_DOMAIN, None), "{bad}: {index}");
+        }
+    }
+    assert_eq!(context.work_used(), 0);
+}
+
+// The storage cost of an integer element is one node and |z| + 4 bytes,
+// read without a charge.
+#[test]
+fn integer_elements_are_measured_by_their_bits() {
+    let c = &mut roomy();
+    let used = c.work_used();
+    for (z, bytes) in [(0, 4), (1, 5), (-12, 4 + 4), (1 << 40, 41 + 4)] {
+        assert_eq!(IntegerRing.measure(&int(z)), Storage::new(1, bytes), "{z}");
+    }
+    assert_eq!(c.work_used(), used);
+}
+
+// The storage cost of a residue is one node and |a| + 4 bytes, the cost of
+// the integer a, read without a charge.
+#[test]
+fn residues_are_measured_by_their_bits() {
+    let c = &mut roomy();
+    let z9 = residues(9, c);
+    let large = ResidueRing::new(&integer_of(1_i128 << 70), c).unwrap();
+    let minus_one = large.from_integer(&int(-1), c).unwrap();
+    let used = c.work_used();
+    assert_eq!(z9.measure(&int(0)), Storage::new(1, 4));
+    assert_eq!(z9.measure(&int(8)), Storage::new(1, 4 + 4));
+    assert_eq!(large.measure(&minus_one), Storage::new(1, 70 + 4));
+    assert_eq!(c.work_used(), used);
+}
+
+// The zero tests of the integers and of a residue ring decide every element
+// without a charge.
+#[test]
+fn zero_tests_of_integers_and_residues_are_exact() {
+    let context = &mut Context::new(Limits::new().with_max_work(0), CancelFlag::new());
+    assert_eq!(
+        IntegerRing.zero_test(&int(0), context).unwrap(),
+        ZeroTest::Zero
+    );
+    assert_eq!(
+        IntegerRing.zero_test(&int(-3), context).unwrap(),
+        ZeroTest::Nonzero
+    );
+    let z6 = residues(6, &mut roomy());
+    assert_eq!(z6.zero_test(&int(0), context).unwrap(), ZeroTest::Zero);
+    assert_eq!(z6.zero_test(&int(3), context).unwrap(), ZeroTest::Nonzero);
+    assert_eq!(context.work_used(), 0);
+}
+
+/// The sources of the integers, the residue rings and the maps, searched
+/// for the names of the frames and temporaries of the context.
+const RING_SOURCES: [&str; 3] = [
+    include_str!("../src/coefficient/integers.rs"),
+    include_str!("../src/coefficient/residue.rs"),
+    include_str!("../src/coefficient/maps.rs"),
+];
+
+// The scalar operations of the integers and the residue rings, and the maps,
+// open no frame and reserve no temporary: they succeed under no frames and
+// leave nothing retained.
+#[test]
+fn scalar_operations_and_maps_hold_no_frame_or_reservation() {
+    let roomy = &mut roomy();
+    let z6 = residues(6, roomy);
+    let f7 = PrimeField::new(7, roomy).unwrap();
+    let half = Rational::new(int(1), int(2), roomy).unwrap();
+    let nothing = Storage::new(0, 0);
+    let c = &mut Context::new(Limits::new().with_max_frames(0), CancelFlag::new());
+    let (a, b) = (int(5), int(-3));
+    IntegerRing.zero(c).unwrap();
+    IntegerRing.one(c).unwrap();
+    IntegerRing.from_integer(&a, c).unwrap();
+    IntegerRing.negate(&a, c).unwrap();
+    IntegerRing.add(&a, &b, c).unwrap();
+    IntegerRing.subtract(&a, &b, c).unwrap();
+    IntegerRing.multiply(&a, &b, c).unwrap();
+    IntegerRing.exact_divide(&a, &b, c).unwrap();
+    IntegerRing.unit_inverse(&b, c).unwrap();
+    let (r, s) = (int(5), int(3));
+    z6.zero(c).unwrap();
+    z6.one(c).unwrap();
+    z6.from_integer(&b, c).unwrap();
+    z6.negate(&r, c).unwrap();
+    z6.add(&r, &s, c).unwrap();
+    z6.subtract(&s, &r, c).unwrap();
+    z6.multiply(&r, &s, c).unwrap();
+    z6.unit_inverse(&r, c).unwrap();
+    z6.unit_inverse(&s, c).unwrap();
+    IntegerEmbedding::new(Rationals).map(&b, c).unwrap();
+    IntegerEmbedding::new(f7).map(&b, c).unwrap();
+    IntegerEmbedding::new(z6.clone()).map(&b, c).unwrap();
+    field_properties::ok(
+        "Q -> F_7",
+        kalyx::coefficient::RationalReduction::new(f7).map(&half, c),
+    );
+    assert_eq!(c.retained(), nothing);
+    assert_eq!(c.open_frames(), 0);
+    for name in [
+        "reserve",
+        "release",
+        "enter_frame",
+        "set_frame_cost",
+        "leave_frame",
+    ] {
+        for source in RING_SOURCES {
+            assert!(!source.contains(name), "the rings name {name}");
+        }
+    }
+}
+
+/// The outcome of a witness: the text of its value, or the kind of its
+/// failure.
+fn witness_text<T: std::fmt::Display>(result: Result<T>) -> String {
+    match result {
+        Ok(value) => value.to_string(),
+        Err(error) => match error.kind() {
+            ErrorKind::Fault(FaultKind::OutsideDomain) => "OutsideDomain".into(),
+            ErrorKind::Fault(FaultKind::DivisionByZero) => "DivisionByZero".into(),
+            ErrorKind::ResourceLimit => "ResourceLimit".into(),
+            other => format!("{other:?}"),
+        },
+    }
+}
+
+/// A context with the stated bounds of a witness: `max_integer_bits`,
+/// `max_nodes` and `max_storage_bytes`, every other limit at its default.
+fn witness_context(bits: u64, nodes: u64, bytes: u64) -> Context {
+    Context::new(
+        Limits::new()
+            .with_max_integer_bits(bits)
+            .with_max_nodes(nodes)
+            .with_max_storage_bytes(bytes),
+        CancelFlag::new(),
+    )
+}
+
+/// The quotient $a / b$ in $\mathbb{Z}/n$ as the witnesses compose it: the
+/// unit inverse of the divisor, then the product.
+fn residue_quotient(
+    ring: &ResidueRing,
+    a: &Integer,
+    b: &Integer,
+    c: &mut Context,
+) -> Result<Integer> {
+    match ring.unit_inverse(b, c)? {
+        RingInverse::Inverse(inverse) => ring.multiply(a, &inverse, c),
+        other => panic!("{b} is not a unit: {other:?}"),
+    }
+}
+
+// The witnesses of the frozen specification that the parents of the
+// integers and of the residue rings run (W20 and H01 to H05 of the witness
+// table), each at its stated bounds recomputed by the storage formulas of
+// kalyx, and, where the table names one, one bit below them without a
+// value: the map of the integers into the rationals at -12; the residue
+// rings of the moduli -3 and 7; 5 + 4, 5 - 4 and 3 * 5 in Z/7; -3 in Z/7;
+// 1 / 3 and 3 / 0 in Z/7; and the inverse of 0 in Z/9. The witnesses of
+// the pair check, H06 and H07, run in `src/coefficient/tests.rs`.
+#[test]
+fn the_stated_bounds_of_the_residue_and_map_witnesses_admit_their_results() {
+    let roomy = &mut roomy();
+    let z7 = residues(7, roomy);
+    let z9 = residues(9, roomy);
+    let into_q = IntegerEmbedding::new(Rationals);
+    let map = |c: &mut Context| match into_q.map(&int(-12), c)? {
+        MapResult::Mapped(image) => Ok(image),
+        other => panic!("the map of the integers is total: {other:?}"),
+    };
+    let rows: [(&str, u64, u64, u64, String, &str); 10] = [
+        (
+            "W20",
+            4,
+            1,
+            8,
+            witness_text(map(&mut witness_context(4, 1, 8))),
+            "-12",
+        ),
+        (
+            "W20 below",
+            3,
+            1,
+            8,
+            witness_text(map(&mut witness_context(3, 1, 8))),
+            "ResourceLimit",
+        ),
+        (
+            "H01 -3",
+            2,
+            1,
+            7,
+            witness_text(
+                ResidueRing::new(&int(-3), &mut witness_context(2, 1, 7))
+                    .map(|r| r.modulus().clone()),
+            ),
+            "OutsideDomain",
+        ),
+        (
+            "H01 7",
+            3,
+            1,
+            7,
+            witness_text(
+                ResidueRing::new(&int(7), &mut witness_context(3, 1, 7))
+                    .map(|r| r.modulus().clone()),
+            ),
+            "7",
+        ),
+        (
+            "H02 5 + 4",
+            3,
+            3,
+            21,
+            witness_text(z7.add(&int(5), &int(4), &mut witness_context(3, 3, 21))),
+            "2",
+        ),
+        (
+            "H02 5 - 4",
+            3,
+            3,
+            21,
+            witness_text(z7.subtract(&int(5), &int(4), &mut witness_context(3, 3, 21))),
+            "1",
+        ),
+        (
+            "H02 3 * 5",
+            5,
+            3,
+            21,
+            witness_text(z7.multiply(&int(3), &int(5), &mut witness_context(5, 3, 21))),
+            "1",
+        ),
+        (
+            "H03",
+            3,
+            2,
+            13,
+            witness_text(z7.negate(&int(3), &mut witness_context(3, 2, 13))),
+            "4",
+        ),
+        (
+            "H04 1 / 3",
+            5,
+            6,
+            42,
+            witness_text(residue_quotient(
+                &z7,
+                &int(1),
+                &int(3),
+                &mut witness_context(5, 6, 42),
+            )),
+            "5",
+        ),
+        (
+            "H04 3 / 0",
+            3,
+            3,
+            17,
+            witness_text(
+                z7.unit_inverse(&int(0), &mut witness_context(3, 3, 17))
+                    .map(|_| 0),
+            ),
+            "DivisionByZero",
+        ),
+    ];
+    for (name, _, _, _, got, expected) in &rows {
+        assert_eq!(got, expected, "{name}");
+    }
+    let below = witness_text(z7.negate(&int(3), &mut witness_context(2, 2, 13)));
+    assert_eq!(below, "ResourceLimit", "H03 below");
+    let h05 = witness_text(
+        z9.unit_inverse(&int(0), &mut witness_context(4, 2, 12))
+            .map(|_| 0),
+    );
+    assert_eq!(h05, "DivisionByZero", "H05");
+}
+
+// ---------------------------------------------------------------------------
+// The integers and the residue rings under the property-testing tool
+
+fn integer_and_residue_ring_laws(seed: u64) {
+    let integers = IntegerAdapter::new();
+    associativity(&integers, seed);
+    commutativity(&integers, seed ^ 1);
+    distributivity(&integers, seed ^ 2);
+    for ring in residue_rings() {
+        associativity(&ring, seed);
+        commutativity(&ring, seed ^ 1);
+        distributivity(&ring, seed ^ 2);
+    }
+}
+
+// The ring part of the property tests: associativity, commutativity and
+// distributivity from fixed seeds, 1,000 cases each against the model and
+// 50 of large operands, the ring axioms on fixed inputs and the agreement
+// with the model, for Z and for Z/n with the moduli of the tool's `rings`
+// module. The zero ring and the checks of the characteristic are not run,
+// as that module states.
+#[test]
+fn integer_and_residue_rings_satisfy_the_ring_laws() {
+    integer_and_residue_ring_laws(0x2A71_0B5E);
+    let mut sequence = Sequence::new(0x2A71_0B60);
+    let integers = IntegerAdapter::new();
+    let values: Vec<Integer> = [-7_i64, -2, -1, 0, 1, 2, 3, 12, 1 << 33]
+        .iter()
+        .map(|&n| int(n))
+        .collect();
+    let all = triples(values.len(), 2_000, &mut sequence);
+    ring_axioms(&integers, &values, &all);
+    let pairs_of_integers = pairs(values.len(), 81, &mut sequence);
+    ring_model_agreement(
+        &integers,
+        &values,
+        &pairs_of_integers,
+        &[0, 1, -1, 7, -65_521],
+        60,
+    );
+    for ring in residue_rings() {
+        let n = ring.modulus();
+        let drawn: Vec<u64> = (0..30)
+            .map(|_| u64::try_from(sequence.next_in(0, i64::try_from(n - 1).unwrap())).unwrap())
+            .collect();
+        let mut residues: Vec<u64> = [0, 1 % n, n - 1, n / 2].to_vec();
+        residues.extend(drawn);
+        let values: Vec<Integer> = residues.iter().map(|&r| Integer::from(r)).collect();
+        let all = triples(values.len(), 2_000, &mut sequence);
+        ring_axioms(&ring, &values, &all);
+        let some = pairs(values.len(), 400, &mut sequence);
+        let integers = [
+            0,
+            1,
+            -1,
+            7,
+            -65_521,
+            i64::try_from(n).unwrap(),
+            -i64::try_from(n).unwrap(),
+        ];
+        ring_model_agreement(&ring, &values, &some, &integers, 120);
+    }
+}
+
+fn ring_accounting_of_integers_and_residues(check: Check) {
+    let limits = Limits::new();
+    let runs = ring_accounting(
+        check,
+        &IntegerAdapter::new(),
+        &limits,
+        &integer_accounting_elements(),
+    );
+    assert_eq!(runs, 5 + 4 * 4 + 4);
+    for ring in residue_rings() {
+        let elements = residue_accounting_elements(&ring);
+        let runs = ring_accounting(check, &ring, &limits, &elements);
+        assert_eq!(runs, 5 + 5 * 4 + 5, "{}", ring.label());
+    }
+}
+
+#[test]
+fn integer_and_residue_rings_are_charged_exactly_and_roll_back() {
+    ring_accounting_of_integers_and_residues(Check::Work);
+}
+
+#[test]
+fn integer_and_residue_rings_are_cancelled_at_every_charge_point() {
+    ring_accounting_of_integers_and_residues(Check::Cancellation);
 }

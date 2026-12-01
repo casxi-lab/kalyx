@@ -26,8 +26,11 @@ LimitAmount src/error.rs
 LimitField src/error.rs
 LimitId src/error.rs
 LimitScope src/error.rs
+MapResult src/coefficient.rs
 MathState src/error.rs
 ModularInverse src/number/integer.rs
+RingInverse src/coefficient.rs
+RingQuotient src/coefficient.rs
 Settled src/error.rs
 TermKind src/term.rs
 Truth src/shared.rs

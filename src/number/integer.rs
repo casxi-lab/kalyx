@@ -161,6 +161,42 @@ fn modular_product(a: &BigInt, b: &BigInt, m: &BigInt, context: &mut Context) ->
 }
 
 // ---------------------------------------------------------------------------
+// The residues of the residue rings
+//
+// Pure functions of residues $0 \le a, b \lt n$ and a modulus $n \ge 1$ for
+// `ResidueRing` in `crate::coefficient`, which tests the residues, checks
+// the bound of each operation and charges before it calls them: a sum, a
+// difference and a negation never leave the bits of $n$, and a product
+// needs $\lvert a \rvert + \lvert b \rvert$ bits before its remainder.
+
+/// $(a + b) \bmod n$ without leaving the bits of $n$: $a - (n - b)$ when
+/// $a \ge n - b$, and otherwise $a + b$, which is then below $n$.
+pub(crate) fn residue_sum(a: &Integer, b: &Integer, n: &Integer) -> Integer {
+    let complement = &n.0 - &b.0;
+    if a.0 >= complement {
+        Integer(&a.0 - complement)
+    } else {
+        Integer(&a.0 + &b.0)
+    }
+}
+
+/// $(a - b) \bmod n$ without leaving the bits of $n$: $a - b$ when
+/// $a \ge b$, and otherwise $a + (n - b)$, which is then below $n$.
+pub(crate) fn residue_difference(a: &Integer, b: &Integer, n: &Integer) -> Integer {
+    if a.0 >= b.0 {
+        Integer(&a.0 - &b.0)
+    } else {
+        Integer(&a.0 + (&n.0 - &b.0))
+    }
+}
+
+/// $a b \bmod n$: the product, of at most $\lvert a \rvert + \lvert b \rvert$
+/// bits, then its least nonnegative remainder.
+pub(crate) fn residue_product(a: &Integer, b: &Integer, n: &Integer) -> Integer {
+    Integer(Euclid::rem_euclid(&(&a.0 * &b.0), &n.0))
+}
+
+// ---------------------------------------------------------------------------
 // The arithmetic of `Integer`
 
 impl Integer {

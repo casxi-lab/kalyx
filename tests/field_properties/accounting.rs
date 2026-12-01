@@ -483,6 +483,72 @@ where
     runs
 }
 
+/// Applies `check` to the element operations of a ring that is not a field:
+/// zero, one, the images of $-7$, 0 and 12, and for each pair $(a, b)$
+/// $a + b$, $a - b$, $a b$ and $-a$, and the zero test of $a$. Returns the
+/// number of runs.
+pub fn ring_accounting<A: Inspect>(
+    check: Check,
+    adapter: &A,
+    limits: &Limits,
+    pairs: &[(Element<A>, Element<A>)],
+) -> usize {
+    let ring = adapter.ring();
+    let label = adapter.label();
+    let show = |a: &Element<A>| adapter.representation(a);
+    let canonical = |a: &Element<A>| adapter.canonical(a);
+    let mut runs = 0;
+    let mut apply = |what: String,
+                     run: &dyn Fn(&mut Context) -> Result<Element<A>>,
+                     inputs: &dyn Fn() -> String| {
+        let label = format!("{label}: {what}");
+        check.apply(
+            limits,
+            &Run {
+                label: &label,
+                run,
+                show: &show,
+                canonical: &canonical,
+                inputs,
+            },
+        );
+        runs += 1;
+    };
+    let none = String::new;
+    apply("0".into(), &|c| ring.zero(c), &none);
+    apply("1".into(), &|c| ring.one(c), &none);
+    for n in [-7_i64, 0, 12] {
+        let n = Integer::from(n);
+        let inputs = || n.to_string();
+        apply(format!("{n} * 1"), &|c| ring.from_integer(&n, c), &inputs);
+    }
+    for (a, b) in pairs {
+        let (x, y) = (adapter.representation(a), adapter.representation(b));
+        let inputs = || format!("{x} {y}");
+        apply(format!("{x} + {y}"), &|c| ring.add(a, b, c), &inputs);
+        apply(format!("{x} - {y}"), &|c| ring.subtract(a, b, c), &inputs);
+        apply(format!("{x} * {y}"), &|c| ring.multiply(a, b, c), &inputs);
+        apply(format!("-{x}"), &|c| ring.negate(a, c), &inputs);
+    }
+    for (a, b) in pairs {
+        let (x, y) = (adapter.representation(a), adapter.representation(b));
+        let inputs = || format!("{x} {y}");
+        let label = format!("{label}: zero test of {x}");
+        check.apply(
+            limits,
+            &Run {
+                label: &label,
+                run: &|c: &mut Context| ring.zero_test(a, c),
+                show: &decision,
+                canonical: &decided,
+                inputs: &inputs,
+            },
+        );
+        runs += 1;
+    }
+    runs
+}
+
 /// Applies `check` to the arithmetic of the polynomials over a coefficient
 /// ring: zero, one, the generator and the constant `factor`, and for each
 /// pair $(a, b)$ $a + b$, $a - b$, $a b$, $a^3$, $a'$ and $-a$. Returns the
