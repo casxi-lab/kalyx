@@ -4,9 +4,9 @@
 //! order, the conversion back to terms, the expansions and derivatives of
 //! `vectors/r02.tsv`, deep terms on a small stack, the shared algorithms
 //! instantiated through a generic helper, the polynomial ring as a
-//! coefficient ring with its comparison of parents and its measure, and the
-//! maps of polynomials coefficient by coefficient along the maps of the
-//! exact numbers. The rules are those of
+//! coefficient ring with its comparison of parents, its measure and the
+//! charges of its methods, and the maps of polynomials coefficient by
+//! coefficient along the maps of the exact numbers. The rules are those of
 //! `docs/components/polynomials/contract.md`. The property tests of the
 //! arithmetic against an independent reference are a separate file.
 
@@ -21,7 +21,7 @@ use std::convert::Infallible;
 
 use kalyx::coefficient::{
     CoefficientMap, CoefficientRing, IntegerEmbedding, Integers, MapResult, PrimeField,
-    PrimeResidue, RationalReduction, Rationals, ResidueRing,
+    PrimeResidue, RationalReduction, Rationals, ResidueRing, ZeroTest,
 };
 use kalyx::context::{CancelFlag, Storage};
 use kalyx::number::{Integer, Rational};
@@ -1637,6 +1637,78 @@ fn polynomial_rings_measure_by_the_storage_formula() {
     let sum = residues.add(&product, &one, c).unwrap();
     assert_eq!(residues.measure(&sum), Storage::new(5, 21));
     assert_eq!(residues.measure(&sum), residues.storage(&sum));
+}
+
+// The charges of the trait methods that the contract states by amount, and
+// a product whose coefficient cancels in the coefficient ring. The zero test
+// of a polynomial ring charges nothing, for the zero polynomial and for any
+// other. `from_integer` charges 2 in $\mathbb{Q}[x]$, 3 in $\mathbb F_7[x]$
+// for an integer of at most 64 bits and 3 in $\mathbb{Q}[x][y]$, under the
+// default and the wide limits. `same_parent` compares the coefficient rings
+// before it charges the variable names: of $\mathbb{Q}[abc][y]$ and
+// $\mathbb{Q}[abd][y]$, a budget of 3 covers the inner names and stops
+// after them, and smaller budgets stop before them. In $\mathbb{Q}[x][y]$,
+// $(y + x)(y - x) = y^2 - x^2$: the coefficient $x - x$ of $y$ is zero in
+// $\mathbb{Q}[x]$, so the term is dropped, with the same charge under both
+// limits.
+#[test]
+fn polynomial_rings_charge_their_trait_methods_as_the_contract_states() {
+    let c = &mut default_context();
+    let q_x = polynomial_ring("x", c);
+    let f7 = PrimeField::new(7, c).unwrap();
+    let f7_x = PolynomialRing::new(f7, "x", c).unwrap();
+    let q_x_y = PolynomialRing::new(q_x.clone(), "y", c).unwrap();
+
+    let zero = q_x.zero(c).unwrap();
+    let x = q_x.generator(c).unwrap();
+    for (polynomial, expected) in [(&zero, ZeroTest::Zero), (&x, ZeroTest::Nonzero)] {
+        let before = c.work_used();
+        let test = CoefficientRing::zero_test(&q_x, polynomial, c).unwrap();
+        assert_eq!(test, expected);
+        assert_eq!(c.work_used(), before);
+    }
+    let outer_zero = q_x_y.zero(c).unwrap();
+    let before = c.work_used();
+    let test = CoefficientRing::zero_test(&q_x_y, &outer_zero, c).unwrap();
+    assert_eq!(test, ZeroTest::Zero);
+    assert_eq!(c.work_used(), before);
+
+    for limits in [Limits::new(), wide()] {
+        let c = &mut context(limits);
+        for value in [0_i64, 7, 12, -1, i64::MAX] {
+            let n = Integer::from(value);
+            let q = work(c, |c| CoefficientRing::from_integer(&q_x, &n, c).unwrap());
+            let f = work(c, |c| CoefficientRing::from_integer(&f7_x, &n, c).unwrap());
+            let nested = work(c, |c| CoefficientRing::from_integer(&q_x_y, &n, c).unwrap());
+            assert_eq!((q, f, nested), (2, 3, 3), "{value}");
+        }
+    }
+
+    let left = PolynomialRing::new(polynomial_ring("abc", c), "y", c).unwrap();
+    let right = PolynomialRing::new(polynomial_ring("abd", c), "y", c).unwrap();
+    assert_eq!(compare(&left, &right, false, "Q[abc][y], Q[abd][y]"), 4);
+    for (budget, stopped) in [(0, 0), (2, 0), (3, 3)] {
+        let c = &mut context(Limits::new().with_max_work(budget));
+        let error = left.same_parent(&right, c).unwrap_err();
+        assert_limit(&error, LimitField::Work);
+        assert_eq!(c.work_used(), stopped, "{budget}");
+    }
+
+    let y = q_x_y.generator(c).unwrap();
+    let inner = q_x_y.constant(&x, c).unwrap();
+    let sum = q_x_y.add(&y, &inner, c).unwrap();
+    let difference = q_x_y.subtract(&y, &inner, c).unwrap();
+    let mut charges = Vec::new();
+    for limits in [Limits::new(), wide()] {
+        let c = &mut context(limits);
+        let before = c.work_used();
+        let product = q_x_y.multiply(&sum, &difference, c).unwrap();
+        charges.push(c.work_used() - before);
+        assert_eq!(product.degrees(), [0, 2]);
+        assert_eq!(pairs(&product.coefficients()[0]), expected(&[(2, "-1")]));
+        assert_eq!(pairs(&product.coefficients()[1]), expected(&[(0, "1")]));
+    }
+    assert_eq!(charges[0], charges[1]);
 }
 
 // ---------------------------------------------------------------------------

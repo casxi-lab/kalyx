@@ -1047,8 +1047,10 @@ division nor the inverse of a unit. The charges of the methods, which
   call, with the seal of the trait in `src/coefficient.rs`.
 - **Evidence.** Positive:
   `polynomial_rings_satisfy_the_ring_axioms_under_the_tool` in
-  `tests/coefficient.rs`, and
-  `polynomial_rings_measure_by_the_storage_formula`. Negative: the
+  `tests/coefficient.rs`, `polynomial_rings_measure_by_the_storage_formula`
+  and `polynomial_rings_charge_their_trait_methods_as_the_contract_states`,
+  with a product in $\mathbb{Q}[x][y]$ whose coefficient cancels in
+  $\mathbb{Q}[x]$. Negative: the
   `compile_fail` documentation test in `src/polynomial/ring.rs`, which fails
   to pass a polynomial ring where a `CoefficientField` is required
   (`E0277`). Also, in `tests/coefficient.rs`,
@@ -1261,9 +1263,14 @@ of their operands.
    compare the kind, the span and the exceeded limit.
 10. **The polynomial ring as a coefficient ring.**
     `polynomial_rings_compare_their_coefficient_rings_and_variables` checks
-    the results and the charges of `same_parent`, and
+    the results and the charges of `same_parent`,
     `polynomial_rings_measure_by_the_storage_formula` that `measure` is the
-    storage cost. In `tests/coefficient.rs`, the property-testing tool of
+    storage cost, and
+    `polynomial_rings_charge_their_trait_methods_as_the_contract_states` the
+    amounts of `zero_test` and `from_integer` that the
+    [charges](#charges) state, the order of the charges of `same_parent` and
+    a product in $\mathbb{Q}[x][y]$ whose coefficient cancels. In
+    `tests/coefficient.rs`, the property-testing tool of
     the coefficient fields runs the methods of the trait on
     $\mathbb{Q}[x]$ and on $\mathbb F_p[x]$ for its five primes, with
     elements built only through the operations of the ring: the ring axioms
