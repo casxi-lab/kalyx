@@ -531,14 +531,16 @@ operation:
   after `Cancelled` and `DeadlineExceeded`. After it, a `Frame` issued since
   the mark is stale, and a `Reserved` issued since the mark must not be
   released; its holder drops it. When, between the mark and the restore, no
-  frame open at the mark is closed or given a new cost and no reservation
-  made before the mark is released or given back by the restore of another
-  mark, the restore gives back exactly the costs of the reservations issued
-  since the mark, and `retained()` and `open_frames()` return to their
-  values at the mark. Otherwise part of those costs may stay counted until
-  the request ends. While no such `Reserved` is released, the temporaries
-  are never below the sum of the live reservations, though they may be
-  above it; nothing detects such a release, which may take them below. The
+  frame open at the mark is closed or given a new cost, no reservation made
+  before the mark is released and no mark taken before it is restored, the
+  restore gives back what the reservations issued since the mark still
+  count, and `retained()` and `open_frames()` return to their values at the
+  mark. Otherwise part of those costs may stay counted until the restore of
+  an earlier mark or the end of the request. While no such `Reserved` is
+  released, the temporaries are never below the sum of the reservations
+  held, those neither released nor issued since a mark that has been
+  restored, though they may be above it; nothing detects such a release,
+  which may take them below. The
   first such method is the map coefficient by coefficient of the
   [polynomials](../polynomials/contract.md#maps-coefficient-by-coefficient),
   which restores the mark of its entry when it stops outside the domain of
@@ -612,9 +614,14 @@ library starts no threads.
    (`a_frame_issued_after_a_mark_is_stale_after_its_restore`), that the
    temporaries return to the mark and are never raised, also for a mark
    restored twice
-   (`a_restore_returns_the_temporaries_and_never_raises_them`), and that
-   `mark` and `restore` charge and poll nothing, also after `Cancelled` and
-   after an observed expiry (`mark_and_restore_charge_and_poll_nothing`);
+   (`a_restore_returns_the_temporaries_and_never_raises_them`), that a
+   restore of a later mark after that of an earlier one closes the frames
+   opened since the later mark and does not count again a reservation that
+   the earlier restore gave back
+   (`crossing_marks_restore_the_frames_and_temporaries_of_each`), and that
+   `mark` and `restore` charge and poll nothing and keep the polling state,
+   also after `Cancelled` and after an observed expiry
+   (`mark_and_restore_charge_and_poll_nothing`);
    `a_map_stopped_outside_its_domain_restores_the_entry_mark` in
    `src/polynomial/tests.rs` reads `retained()` at each step of a map of
    polynomials that stops outside its domain and after it.

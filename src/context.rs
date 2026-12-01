@@ -870,17 +870,18 @@ impl Context {
     ///
     /// A `Reserved` issued since the mark must not be released afterwards;
     /// its holder drops it. When, between the mark and the restore, no frame
-    /// open at the mark was closed or given a new cost and no reservation
-    /// made before the mark was released or given back by the restore of
-    /// another mark, the restore gives back exactly the costs of the
-    /// reservations issued since the mark, and
-    /// [`retained`](Context::retained) and
+    /// open at the mark was closed or given a new cost, no reservation made
+    /// before the mark was released and no mark taken before it was
+    /// restored, the restore gives back what the reservations issued since
+    /// the mark still count, and [`retained`](Context::retained) and
     /// [`open_frames`](Context::open_frames) return to their values at the
-    /// mark. Otherwise part of those costs may stay counted until the request
-    /// ends. While no such `Reserved` is released, the temporaries are never
-    /// below the sum of the live reservations. A mark can be restored more
-    /// than once; each restore closes the frames opened since the mark and
-    /// never raises the temporaries.
+    /// mark. Otherwise part of those costs may stay counted until the
+    /// restore of an earlier mark or the end of the request. While no such
+    /// `Reserved` is released, the temporaries are never below the sum of the
+    /// reservations held, those neither released nor issued since a mark
+    /// that has been restored. A mark can be restored more than once; each
+    /// restore closes the frames opened since the mark and never raises the
+    /// temporaries.
     pub fn restore(&mut self, mark: Mark) {
         let Mark {
             frames,

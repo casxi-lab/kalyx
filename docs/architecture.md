@@ -845,8 +845,9 @@ operations exist for coefficient rings whose zero test always decides.
 ring, in `src/polynomial/ring.rs`, so that a polynomial ring is in turn a
 coefficient ring, and `PolynomialRing::map` maps a polynomial coefficient by
 coefficient along a `CoefficientMap`, in `src/polynomial/maps.rs`, as the
-[polynomials](components/polynomials/contract.md#the-polynomial-ring-as-a-coefficient-ring)
-state.
+polynomials state in
+[The polynomial ring as a coefficient ring](components/polynomials/contract.md#the-polynomial-ring-as-a-coefficient-ring)
+and [Maps coefficient by coefficient](components/polynomials/contract.md#maps-coefficient-by-coefficient).
 `Context` and `Result` are those of
 [the context](#context-api) and [the errors](#error-kinds), and `Integer` is
 the library's exact integer, `kalyx::number::Integer`.

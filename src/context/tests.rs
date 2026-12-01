@@ -852,9 +852,10 @@ fn mark_and_restore_charge_and_poll_nothing() {
 // later restore then closes the frames opened since the later mark, also
 // those opened after the earlier restore, and keeps the frames open before
 // both. A reservation made before the later mark and given back by the
-// restore of the earlier mark is not counted again: the later restore
-// leaves the temporaries below their value at the later mark, as
-// `Context::restore` states.
+// restore of the earlier mark is not counted again: the earlier mark is
+// restored between the later mark and its restore, so the condition under
+// which `Context::restore` returns to the value at its mark does not hold,
+// and the later restore leaves the temporaries below that value.
 #[test]
 fn crossing_marks_restore_the_frames_and_temporaries_of_each() {
     let mut c = work(1_000, &FakeClock::at(0));
