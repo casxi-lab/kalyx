@@ -242,7 +242,8 @@ fn rules(
 }
 
 /// $f(-u)$: the call of `id` on the negation of its operand, through the
-/// value tables and the absolute value of an absolute value.
+/// value tables and the absolute value of an absolute value. The negation
+/// is computed first and then written into a copy of the arguments.
 fn reflected(
     id: FunctionId,
     items: &FunctionItems,
@@ -250,15 +251,26 @@ fn reflected(
     degree: Option<i64>,
     context: &mut Context,
 ) -> Result<Term> {
-    let mut negated = arguments.to_vec();
-    match negated.first_mut() {
-        Some(operand) => {
-            let flipped = operand.negate(context)?;
-            *operand = flipped;
-        }
+    let flipped = match arguments.first() {
+        Some(operand) => operand.negate(context)?,
         None => return Err(internal("a call without its operand")),
-    }
+    };
+    let negated = with_operand(arguments, flipped)?;
     valued(id, items, &negated, degree, context)
+}
+
+/// A copy of `arguments` whose first argument is `operand`: the mutable
+/// borrow of the first argument lasts for one assignment, in a `match`
+/// whose arms both end the function.
+fn with_operand(arguments: &[Term], operand: Term) -> Result<Vec<Term>> {
+    let mut copy = arguments.to_vec();
+    match copy.first_mut() {
+        Some(first) => {
+            *first = operand;
+            Ok(copy)
+        }
+        None => Err(internal("a call without its operand")),
+    }
 }
 
 /// Steps 6 and 7: the value of the call from the value tables, the
@@ -390,7 +402,7 @@ fn multiple_of(term: &Term, constant: NamedConstant) -> Option<Rational> {
         }
         TermShape::Product(coefficient) => {
             if term.0.children.len() == 1
-                && node::constant_of(&term.0.children[0]) == Some(constant)
+                && matches!(node::constant_of(&term.0.children[0]), Some(found) if found == constant)
             {
                 Some(coefficient.clone())
             } else {
@@ -408,7 +420,7 @@ fn multiple_of(term: &Term, constant: NamedConstant) -> Option<Rational> {
 /// Whether `term` is $q \pi$ with $2q$ an odd integer: its denominator is 2.
 fn is_odd_half_pi(term: &Term) -> bool {
     match multiple_of(term, NamedConstant::Pi) {
-        Some(q) => q.denominator().magnitude_u64() == Some(2),
+        Some(q) => matches!(q.denominator().magnitude_u64(), Some(2)),
         None => false,
     }
 }
@@ -508,6 +520,12 @@ fn point_value(
 
 /// The point-value slot of `items` for `operand`: `at_zero`, `at_one` and
 /// `at_minus_one` for the numbers 0, 1 and $-1$, and `at_unit` for $i$.
+///
+/// Two slots give no value that another step would not give: the records
+/// with a value at $-1$, `asin`, `acos` and `atan`, have a parity, which
+/// negates $-1$ before this step, so their value comes from `at_one`; and
+/// the one value at $i$, $\lvert i \rvert = 1$, is also the modulus
+/// $\lvert 1 \cdot i \rvert$. Both are read as the records hold them.
 fn point_slot(items: &FunctionItems, operand: &Term) -> Option<FunctionPointValue> {
     match &operand.0.shape {
         TermShape::Number(value) => {
@@ -630,7 +648,10 @@ pub(super) fn quarter_term(
 
 /// The modulus of an exact constant: $\lvert q \rvert$ for a number,
 /// $\lvert c \rvert \pi$ for $c \pi$ and $\lvert c \rvert$ for $c i$;
-/// `None` for any other operand.
+/// `None` for any other operand. Only `abs` has this family, and its parity
+/// negates a negative $q$ or $c$ before this step, so the branches of a
+/// negative $q$ or $c$ are not reached from the constructor; they keep the
+/// modulus whole.
 fn modulus(operand: &Term, context: &mut Context) -> Result<Option<Term>> {
     if let TermShape::Number(value) = &operand.0.shape {
         if value.is_negative() {
