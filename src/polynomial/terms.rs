@@ -150,6 +150,17 @@ impl<E> PolynomialTerms<E> {
         }
     }
 
+    /// The degree and the coefficient of the last term, the leading term,
+    /// or `None` for no terms.
+    pub(super) fn last_term(&self) -> Option<(u64, &E)> {
+        let length = self.degrees.len();
+        if length == 0 {
+            None
+        } else {
+            self.term(length - 1)
+        }
+    }
+
     /// The storage cost of the polynomial for a variable name of
     /// `variable_length` bytes: the nodes and the bytes, `None` when the
     /// amount does not fit in a `u64`.
