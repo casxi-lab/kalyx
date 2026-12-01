@@ -1515,6 +1515,30 @@ examples.
     example, the call constructor reads its rules from the records of the
     registry, and the rules outside the constructor are not applied, as
     [TRM-R14](#trm-r14) names the tests.
+14. **Resource bounds of calls and constants.** In `tests/terms.rs`, seven
+    representative inputs of the call constructor and of the products and
+    powers that hold constants or roots, $\sin(-2x)$,
+    $\mathrm{rootn}(64, 6)$, $\sqrt{-12}$, $\mathrm{rootn}(-4, 4)$,
+    $i \cdot i \cdot x$, $(\pi x)^3$ and $\sqrt{x}^5$, each run on inputs
+    built beforehand while the context holds a temporary. With exactly the
+    work, the nodes and the bytes that it needs, which the test measures in
+    the run, each passes, and with one unit, node or byte less it fails with
+    `ResourceLimit` naming that limit with the amount that it needed
+    (`representative_calls_and_constants_succeed_at_exact_limits_and_fail_one_below`);
+    a cancellation injected at each of its charge points in turn stops it
+    there with `Cancelled`
+    (`cancellation_at_every_charge_point_of_calls_and_constants`); and after
+    every failure its inputs and `Context::retained()` are unchanged. 100,000
+    nested calls of $\sin$ around $\pi x$ are built, compared, displayed and
+    dropped on a thread with a stack of 2 MiB, with `max_depth` set above
+    their depth, and under a `max_depth` one below it the last call fails
+    with the depth that it needs
+    (`deeply_nested_calls_build_on_a_two_mebibyte_stack`). 1,000 cases from
+    the fixed seed `0x5EED_0000_0000_0018`, each two random terms with calls
+    and constants built through the public constructors, compared and
+    displayed under the default limits or with one limit lowered, do not
+    panic, repeat their outcomes and fail only with the errors that their
+    draws admit (`seeded_random_calls_and_constants_do_not_panic`).
 
 ## Extractability
 
