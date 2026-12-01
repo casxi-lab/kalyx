@@ -1675,8 +1675,8 @@ of their operands.
     check after the frame is left does not count the cost of the frame
     again, and checks that each passes at exactly these limits and fails
     with one unit, node, byte or frame less (the maps; division and the GCD
-    need no frame), with the exceeded limit,
-    `allowed`, the amount needed and the scope.
+    need no frame), with the exceeded limit, `allowed`, the amount needed
+    and the scope.
     `cancellation_at_every_charge_point_of_polynomial_algorithms` cancels
     each run at its $k$-th charge point for every $k$ from 1 to its number
     $K$ of charge points, and the run fails with `Cancelled` after $k$ polls
@@ -1688,10 +1688,12 @@ of their operands.
     a second run gives the same outcome and work, every result is checked,
     the errors are `ResourceLimit` and, for a zero divisor only,
     `DivisionByZero`, and values, `NotInDomain`, both errors and each of the
-    six limits all occur, each failure naming the lowered limit or the
-    exponent. After every run, failed or cancelled, the inputs, the open
-    frames and `Context::retained()` are unchanged. The operations
-    have no recursion, so there is no case of depth.
+    six limits all occur. Each `ResourceLimit` names the lowered limit, or a
+    limit that the inputs exceed under the default limits too, where the
+    same case fails with the same limit, allowance and amount. After every
+    run, failed or cancelled, the inputs, the open frames and
+    `Context::retained()` are unchanged. The operations have no recursion,
+    so there is no case of depth.
 
 ## Extractability
 
