@@ -17,12 +17,13 @@ written contract); an upgrade to tier A3 is planned for release 0.3. The
 registry is a crate-internal module: it has no public interface, and the
 public names of the crate root do not change. It is ported from the
 registry of the earlier implementation, as [PORTING](../../../PORTING.md)
-records. No code outside the module reads it yet. Its first production
-caller is planned to be the function-expression baseline of release 0.2,
-with the derivatives and Taylor series of function expressions; the call
-constructor of the term core is planned to read its records in the same
-release. The registry fixes all its slots at once, an exception that the
-[architecture](../../architecture.md#components) lists.
+records. The call constructor of the term core reads its records and its
+identity list ([terms](../terms/contract.md#the-call-constructor)); its first
+production caller is planned to be the function-expression baseline of
+release 0.2, with the derivatives and Taylor series of function
+expressions, and the call constructor, in the same release, is not counted
+as the first caller. The registry fixes all its slots at once, an exception
+that the [architecture](../../architecture.md#components) lists.
 
 ## Scope
 
@@ -32,11 +33,9 @@ release. The registry fixes all its slots at once, an exception that the
   entries; the exemption list of 15 slots; lookup by name and the entry
   that reports a name that the registry does not hold; the representation
   of the records for proof.
-- **Planned.** The checks of a call, the number of arguments before the
-  domain and the degree of `rootn` by the class of its value, in the call
-  constructor of the term core; the readers of the records and of the
-  identity list: the call table of the parser, the call constructor, the
-  builder of function values, the scoped rewriting `f-refine`,
+- **Planned.** The readers of the records and of the identity list besides
+  the call constructor of the term core, which reads them: the call table of
+  the parser, the builder of function values, the scoped rewriting `f-refine`,
   differentiation, the Taylor and Laurent series of function expressions
   and the assumption system; the regular-point method of `asin`, `acos` and
   `atan`, which the Taylor series of function expressions are to fill in
@@ -146,10 +145,10 @@ translate:
 | Arity | The fixed number of arguments: 2 for `rootn`, 1 for every other record | `arity` |
 | Argument roles | `Operand`, a complex argument, at the first position of every record; `Degree`, the degree $n$ of `rootn`, at its second position: an ordinary value argument, like the operand, and the call is defined only where its value is a positive integer, as the domain label `PositiveDegree` states. The positions from the arity on are unused and hold `Operand` | `roles` |
 
-The checks of a call that read the arity and the roles, a wrong number of
-arguments as `Syntax` before any domain and the degree by the class of its
-value, are planned for the call constructor of the term core
-([rules of the call constructor](../../architecture.md#rules-of-the-call-constructor)).
+The call constructor of the term core makes the checks of a call that read
+the arity and the roles, a wrong number of arguments as `Syntax` before any
+domain and the degree by the class of its value
+([the call constructor](../terms/contract.md#the-call-constructor)).
 
 ### The record schema
 
@@ -342,7 +341,7 @@ The other slots of the group:
   domain. A record without the family `QuarterTurns` holds `NoQuarterTurns`
   at each of the four positions.
 - **Undefined points.** The exact arguments outside the domain that the call
-  constructor is planned to reject with `OutsideDomain`; they are domain
+  constructor rejects with `OutsideDomain`; they are domain
   facts, never values. `NoPoints`: none. `OddHalfPiMultiples`: $q \pi$ with
   $2q$ an odd integer. `BeyondOneOrImaginary`: a rational $q$ with
   $\lvert q \rvert \gt 1$, and $c i$ with a rational $c \ne 0$.
@@ -644,9 +643,14 @@ and a degree that is not a positive integer is outside the domain.
 - **Implemented here.** The part of the record: the arity and the argument
   roles of the [identity fields](#identity-fields), with the degree as an
   ordinary value argument, and the domain label `PositiveDegree`. The checks
-  of a call are planned for the call constructor of the term core.
+  of a call are made by the call constructor of the term core, in
+  `src/term/call.rs`.
 - **Evidence.** `only_rootn_takes_a_degree`; the labels in
-  `items_are_those_of_the_contract`.
+  `items_are_those_of_the_contract`; and, in `tests/terms.rs`,
+  `unknown_names_and_wrong_arities_fail_with_syntax_before_the_domain`,
+  `rootn_degrees_outside_the_positive_integers_fail`,
+  `rootn_degree_beyond_max_exponent_is_a_resource_limit` and
+  `calls_outside_their_domain_on_exact_arguments_fail`.
 
 ### FUN-R03
 
@@ -708,7 +712,7 @@ fact of the registry is verified yet.
 ## Deviations of the earlier implementation
 
 The contract of the registry of the earlier implementation listed seven
-deviations of its code from its rules. Four are corrected here, each with a
+deviations of its code from its rules. Five are corrected here, each with a
 test that rejects it:
 
 - **The cut, its side and its value.** The value on the cut and the
@@ -731,12 +735,22 @@ test that rejects it:
   now; `unregistered_names_are_not_resolved` checks that names a user might
   declare, such as `f`, `g` and `foo`, fail with `Syntax` at the entry, with
   the span of the caller.
+- **The degree of a root** was held only as an integer literal of the call
+  node, so a degree that did not normalize to a number, and that its class
+  did not decide, failed as unsupported, and the degree had a bound of its
+  own. The record gives the degree as an ordinary value argument, and the
+  call constructor of the term core checks it by the class of its value: a
+  degree that is 0, a negative integer, a rational that is not an integer,
+  $\pi$ or $i$ fails with `OutsideDomain`, and any other degree that is not
+  a number, such as a symbol, builds the call
+  (`rootn_degrees_outside_the_positive_integers_fail` in `tests/terms.rs`).
+  The bound of a degree is now `max_exponent`, a change of behaviour: a
+  degree beyond the smaller of `max_exponent` and $2^{63} - 1$ fails with
+  `ResourceLimit` naming `max_exponent`, as an exponent does
+  (`rootn_degree_beyond_max_exponent_is_a_resource_limit`).
 
-The other three are corrected as part of later work, which is planned:
+The other two are corrected as part of later work, which is planned:
 
-- **The degree of a root** was held only as an integer literal. The record
-  gives the degree as an ordinary value argument; the call constructor of
-  the term core is planned to check it by the class of its value.
 - **Slots with markers.** Slots carried the markers *not implemented* and
   *not applicable*. Every slot is now filled or in the exemption list, the
   parity of `asin`, `acos`, `atan` and `abs` included, but the regular-point
@@ -771,8 +785,10 @@ The other three are corrected as part of later work, which is planned:
    named by an entry.
 5. **Negative examples of the corrected deviations.**
    `log_value_on_the_cut_is_not_from_below`,
-   `exp_log_keeps_the_domain_of_its_left_side`, `abs_is_not_analytic` and
-   `unregistered_names_are_not_resolved`.
+   `exp_log_keeps_the_domain_of_its_left_side`, `abs_is_not_analytic`,
+   `unregistered_names_are_not_resolved`, and, in `tests/terms.rs`,
+   `rootn_degrees_outside_the_positive_integers_fail` and
+   `rootn_degree_beyond_max_exponent_is_a_resource_limit`.
 6. **No context.** `lookup_and_record_access_take_no_context` binds lookup,
    the entry and the three accessors to function types without a request
    context, and looks up one registered and one unregistered name through
@@ -811,9 +827,9 @@ loop shapes.
   loop (4). Every fact of a record is a field (5). The tables are private to
   the module, so only its accessors read them (6). The only `cfg` is
   `#[cfg(test)]` on the test module; the lint expectation of the module,
-  which holds while no code outside it reads the registry, is selected by
-  `cfg_attr` and changes no shape (7). There is no `Cell` or `RefCell` (8).
-  The library forbids `unsafe` code (9).
+  which holds while no record holds the variant `Empty` of a slot that every
+  record fills, is selected by `cfg_attr` and changes no shape (7). There
+  is no `Cell` or `RefCell` (8). The library forbids `unsafe` code (9).
 - **External declarations.** An extraction needs the length and the
   indexing of byte slices and arrays, and `Error::new`, which copies its
   message into a `String`; the string literal of the message adds a

@@ -24,7 +24,7 @@
 //!   to it, for each monomial in turn, the product of the constant of its
 //!   coefficient and the polynomial of its core;
 //! - a call fails with `NotPolynomial` when it is entered, before its
-//!   arguments; no term of this release is a call.
+//!   arguments.
 //!
 //! The first failure in this order ends the expansion. Since a base is
 //! never a number, a base whose expansion succeeds holds the variable, so

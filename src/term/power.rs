@@ -14,7 +14,10 @@
 //! of a witness $(b^{-1})^0$ is therefore the witness itself. A constant is
 //! a base like a symbol, except that a power of $i$ reduces by its exponent
 //! modulo 4 to 1, $i$, $-1$ or $(-1) \cdot i$, and that a constant is never
-//! a base of $N$, so $c^0 = 1$.
+//! a base of $N$, so $c^0 = 1$. A power $k \ge n$ of a root of a literal
+//! degree $n$, `sqrt(u)` or `rootn(u, n)`, reduces as the products do,
+//! $(\sqrt[n]{u})^k = u^{\lfloor k/n \rfloor} (\sqrt[n]{u})^{k \bmod n}$, so
+//! $\mathrm{rootn}(x, 3)^6 = x^2$; a negative power of a root stays.
 
 use crate::number::Rational;
 use crate::{Context, Result};
@@ -23,6 +26,7 @@ use super::Term;
 use super::exponent;
 use super::node::{self, TermShape, first_child, is_one};
 use super::product;
+use super::root;
 use super::sum;
 use super::witness;
 
@@ -142,7 +146,9 @@ fn merge_step(base: &Term, exponent: i64, context: &Context) -> Result<Option<(T
 }
 
 /// The power node of a base that is not a number or a product and does not
-/// merge with the exponent; a power of $i$ reduces instead.
+/// merge with the exponent; a power of $i$ reduces instead, and so does a
+/// power of a root of a literal degree $n$ with an exponent $k \ge n$, as
+/// the product of the one item $(b, k)$.
 fn finish(base: Term, exponent: i64, context: &mut Context) -> Result<Term> {
     if exponent == 1 {
         return Ok(base);
@@ -152,6 +158,9 @@ fn finish(base: Term, exponent: i64, context: &mut Context) -> Result<Term> {
     }
     if node::is_imaginary_unit(&base) {
         return power_of_i(base, exponent, context);
+    }
+    if root::reduces(&base, exponent) {
+        return product::power_of_root(base, exponent, context);
     }
     node::make(TermShape::Power(exponent), vec![base], context)
 }

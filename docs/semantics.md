@@ -211,10 +211,11 @@ term with $\pi$ or $i$ fails with `Unsupported`:
   `-3/4 + x - 1/2*y`, and keeps a witness monomial with the coefficient 0,
   `5 + 0*x^(-1)`, which reads back as the same witness.
 
-The display grammar also has a reserved form for calls, `f(a, b)`. No
-constructor of this release builds a call, so no display text of this release
-holds one; the form is function-call syntax, which fails with `Unsupported`
-until calls arrive and the grammar adds them.
+The display grammar also has a form for calls, `f(a, b)`, such as `sin(x)`
+and `rootn(x, 3)`, in which the display writes the calls that `Term::call`
+builds. The input grammar does not read function-call syntax yet: it fails
+with `Unsupported` until the grammar adds calls, so the display text of a call
+does not read back.
 
 Display text is read under the limits of the request like any other input,
 and it can need more than its term. Its syntax depth can exceed the depth of

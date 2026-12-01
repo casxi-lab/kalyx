@@ -151,13 +151,16 @@ when each release is planned, except where the plan already fixes them.
 **Status:** implemented in `src/term.rs` for numbers, the named constants $\pi$
 and $i$, symbols, powers, products and sums; its
 [contract](components/terms/contract.md) writes the rules of these kinds out as
-invariants, with the display grammar, the charges and the tests. The algebraic
-constants, the rules of calls and the conditions are planned for release 0.2
-and not implemented: no constructor builds an algebraic constant, a call or a
-condition yet. The subsections [constants](#constants), [rules of the call
-constructor](#rules-of-the-call-constructor) and [conditions](#conditions), and
-the parts of the other subsections that are marked as planned, state the design
-rules that their code follows when it lands; the contract writes them out then.
+invariants, with the display grammar, the charges and the tests. The calls of
+the registered functions are implemented as well, with the rules of the call
+constructor and the powers of roots. The algebraic constants, the formal calls
+and the conditions are planned for release 0.2 and not implemented: no
+constructor builds an algebraic constant, a formal call or a condition yet.
+The subsections [constants](#constants) and [conditions](#conditions), and
+the parts of the other subsections that are marked as planned, such as the
+formal calls of the [rules of the call
+constructor](#rules-of-the-call-constructor), state the design rules that their
+code follows when it lands; the contract writes them out then.
 
 ### One shared immutable tree
 
@@ -386,14 +389,13 @@ an exact number other than 0, and the term core uses this:
 
 ### Call nodes
 
-Function calls arrive in 0.2, but their shape and place are fixed now so
-that the canonical forms of 0.1 terms do not change when they arrive. A call
-is `Call(Head { name, class }, args)`. The class is `Registered` or `Formal`
-and is `#[non_exhaustive]`; the arguments are canonical terms in their given
-order and are not sorted. Calls are ordered by head name, not by registry
-index, so registering a new function never reorders existing calls. A call
-costs the bytes of its head name, its arguments and 4 bytes per argument,
-as the [terms contract](components/terms/contract.md#size-depth-and-storage)
+A call is `Call(Head { name, class }, args)`. The class is `Registered` or
+`Formal` and is `#[non_exhaustive]`; the arguments are canonical terms in
+their given order and are not sorted. Calls are ordered by head name, not by
+registry index, so registering a new function never reorders existing calls.
+A call costs the bytes of its head name, its arguments and 4 bytes per
+argument, as the
+[terms contract](components/terms/contract.md#size-depth-and-storage)
 states.
 
 A call is an atom for the rules of sums, products and powers: it can be a
@@ -404,10 +406,10 @@ merging worklist. The 0.1 constructors never produce a call from input
 without calls, so the canonical form and the order of a call-free term do not
 depend on any rule about calls.
 
-The two classes of calls are planned as follows. The functions of the
-function registry, such as `sin`, `log`, `sqrt` and `rootn`, are calls of the
-class `Registered`, and the rules of the registry apply to these calls only.
-The three special forms `piecewise`, `derivative` and `substitute` are calls
+The functions of the function registry, such as `sin`, `log`, `sqrt` and
+`rootn`, are calls of the class `Registered`, which the call constructor
+builds, and the rules of the registry apply to these calls only. The three
+special forms `piecewise`, `derivative` and `substitute` are planned as calls
 of the class `Formal`, with reserved head names and a variable number of
 arguments; a table of the special forms states the role of each argument,
 and the registry holds no record for them:
@@ -426,11 +428,17 @@ does not enter $u$ in `derivative(u, x, n)`.
 
 ### Rules of the call constructor
 
-**Status:** planned for release 0.2; the [function
-registry](components/registry/contract.md) that it reads is implemented, and no
-constructor builds a call yet. The powers of $i$ in the table below are applied
-already, by the term core with the named constants. The contract of the term
-core fixes the rules below once, with their charges.
+**Status:** implemented in the term core for the registered calls, reading the
+[function registry](components/registry/contract.md): the rules of the table
+below that apply in the call constructor and the powers of roots and of $i$.
+The row of an argument `undefined` has no case, since `undefined` is not a
+term. Planned: with the conditions, the rule of `piecewise`, the formal calls
+and the checks of their arguments; and with the
+[function values](#function-values), the conditions that the table leaves to
+the function value and the failure of a function value that the examples
+name. The [contract of the term
+core](components/terms/contract.md#the-call-constructor) fixes the rules
+below once, with their charges.
 
 A rule $L \to R$ is eligible for the call constructor, or for the term core
 with a call head or a constant as its trigger, exactly when
@@ -519,16 +527,16 @@ cut, its special values and symmetries, its derivative and its series, is a
 slot of its record, and what relates calls of several of them, or nested
 calls, is an entry of the identity list of the registry, as its
 [contract](components/registry/contract.md) states; the registry is
-implemented. Its readers are planned for release 0.2: the call table of the
-parser, the call constructor, the builder of function values, the scoped
-rewriting `f-refine`, differentiation, the series of function expressions
-and the assumption system are to read the records and the entries, and none
-of them is to keep a table or a rule of a registered function of its own,
-so a function added later brings its knowledge as a record. The rules of
-the term core that a head name or a constant triggers are no knowledge of a
-registered function, as the rule on registered calls above states; the
-powers of roots are to read their identity, the entry `root_pow`, from the
-registry.
+implemented. The call constructor of the term core reads it, and its other
+readers are planned for release 0.2: the call table of the parser, the
+builder of function values, the scoped rewriting `f-refine`,
+differentiation, the series of function expressions and the assumption
+system are to read the records and the entries, and none of them is to keep
+a table or a rule of a registered function of its own, so a function added
+later brings its knowledge as a record. The rules of the term core that a
+head name or a constant triggers are no knowledge of a registered function,
+as the rule on registered calls above states; the powers of roots read
+their identity, the entry `root_pow`, from the registry.
 
 ### Conditions
 

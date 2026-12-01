@@ -1,13 +1,13 @@
 # Terms
 
 This contract states the term core of kalyx: the one representation of
-numbers, constants, symbols, integer powers, products and sums that parsing,
-canonicalization, expansion and differentiation produce; the canonical forms
-that its constructors keep; the total order and the equality of terms; their
-display text; their cost in storage and in work; and the operation `eval` of
-the command entry, which evaluates the canonical term of its input. It
-applies to the module `src/term.rs` with its submodules in `src/term/`, and,
-for `eval`, to its function in `src/command/dispatch.rs`. The
+numbers, constants, symbols, calls, integer powers, products and sums that
+parsing, canonicalization, expansion and differentiation produce; the
+canonical forms that its constructors keep; the total order and the equality
+of terms; their display text; their cost in storage and in work; and the
+operation `eval` of the command entry, which evaluates the canonical term of
+its input. It applies to the module `src/term.rs` with its submodules in
+`src/term/`, and, for `eval`, to its function in `src/command/dispatch.rs`. The
 [architecture](../../architecture.md#term-representation) places the
 component among the foundations and states its design rules, which this
 contract writes out as invariants, and the
@@ -22,24 +22,29 @@ with a written contract); its canonical forms are planned for tier A2 in
 release 0.2. Their Lean specification is in `verification/Kalyx/Spec/Terms/`,
 and `verification/statements.json` records the state of its statements, as
 [requirements and statements](#requirements-and-statements) lists. The
-named constants $\pi$ and $i$ of [TRM-R13](#trm-r13) are implemented; the
-algebraic constants, the calls and the conditions of [TRM-R13](#trm-r13) to
-[TRM-R15](#trm-r15) are planned for release 0.2. The term core is written anew
-for kalyx after the design rules of the architecture: no code and no test is
-taken over from the earlier implementation, so [PORTING](../../../PORTING.md)
-has no row for it. Its first caller in the library is the
-[parser](../syntax/contract.md), which builds the term of every input through
-its constructors; the [command entry](../command/contract.md) reads the terms
-of its results and writes their display text, and its operation `eval`, which
-[evaluation of a request](#evaluation-of-a-request) states, gives the number
-of a canonical term.
+named constants $\pi$ and $i$ and the principal roots of rationals of
+[TRM-R13](#trm-r13) and the calls of the registered functions of
+[TRM-R14](#trm-r14), with the rules of the
+[call constructor](#the-call-constructor), are implemented; the algebraic
+constants of [TRM-R13](#trm-r13), the formal calls of [TRM-R14](#trm-r14) and
+the conditions of [TRM-R15](#trm-r15) are planned for release 0.2. The term
+core is written anew for kalyx after the design rules of the architecture: no
+code and no test is taken over from the earlier implementation, so
+[PORTING](../../../PORTING.md) has no row for it. Its first caller in the
+library is the [parser](../syntax/contract.md), which builds the term of every
+input through its constructors; the [command entry](../command/contract.md)
+reads the terms of its results and writes their display text, and its
+operation `eval`, which [evaluation of a request](#evaluation-of-a-request)
+states, gives the number of a canonical term.
 
 ## Scope
 
 - **Included.** The type `Term` and its kinds; the constructors of numbers,
-  the named constants $\pi$ and $i$, symbols, sums, products and integer
-  powers, and negation, difference and
-  quotient built on them; the canonical forms, with the scaling of sums by
+  the named constants $\pi$ and $i$, symbols, calls of the functions of the
+  function registry, sums, products and integer powers, and negation,
+  difference and quotient built on them; the rules of the call constructor,
+  which it reads from the registry, with the principal roots of rationals,
+  and the powers of roots; the canonical forms, with the scaling of sums by
   numbers, the primitive parts of sums, the strict evaluation of numbers and
   the witnesses of negative exponents; the total order and
   equality; the set $N(t)$ of the bases other than constants that occur
@@ -59,11 +64,11 @@ of a canonical term.
     the serialization of its outcome as an output line: the
     [command entry](../command/contract.md), whose operation index links
     the section of `eval` here.
-  - The implementation of function calls, algebraic constants and
-    conditions, assumptions, and the explicit operation that removes
-    negative exponents
-    under conditions: the term core extension and the function-expression
-    baseline, release 0.2.
+  - The algebraic constants, the formal calls and the conditions, the
+    function values of calls with their conditions, assumptions, and the
+    explicit operation that removes negative exponents under conditions:
+    the term core extension and the function-expression baseline, release
+    0.2.
   - The records of the functions: the
     [function registry](../registry/contract.md).
   - Simplification beyond the canonical forms: the rewriting engine, release
@@ -76,7 +81,9 @@ The module `kalyx::term` holds:
 - `Term`, with
   - the constructors `Term::number(value, context)`, which takes a
     `Rational`, `Term::constant(name, context)` for `pi` and `i`,
-    `Term::symbol(name, context)`, `Term::sum(terms, context)`
+    `Term::symbol(name, context)`, `Term::call(name, arguments, context)`,
+    which takes the name of a registered function and a slice of terms,
+    `Term::sum(terms, context)`
     and `Term::product(terms, context)`, which take a slice of terms, and the
     methods `power(exponent, context)`, with an `i64` exponent,
     `negate(context)`, `subtract(other, context)` and
@@ -87,13 +94,13 @@ The module `kalyx::term` holds:
     $N(\mathrm{self})$ as a sorted `Result<Vec<Term>>`;
   - the accessors `kind()`, `size()`, `depth()`, `has_negative_power()`,
     `children()`, `as_number()`, `as_constant()`, `as_symbol()`,
-    `as_power()`,
+    `as_call()`, `as_power()`,
     `as_product()` and `as_sum()`, which read the node, take no context,
     charge nothing and return borrowed parts;
   - `Clone`, which only increments a count, a shallow `Debug`, and
     `StorageCost`;
 - `TermKind`, `#[non_exhaustive]`, with the variants `Number`, `Constant`,
-  `Symbol`, `Call` (reserved), `Power`, `Product` and `Sum`, the method
+  `Symbol`, `Call`, `Power`, `Product` and `Sum`, the method
   `rank()`, and
   `Clone`, `Copy`, `Debug`, `PartialEq`, `Eq` and `Hash`.
 
@@ -108,7 +115,8 @@ checks that a term cannot move into a thread (`E0277`).
 
 The accessors give what the parser, the polynomials and the command entry
 read: `as_number()` the value of a number, `as_constant()` the name of a
-named constant, `as_symbol()` the name of a symbol, `as_power()` the base and
+named constant, `as_symbol()` the name of a symbol, `as_call()` the head
+name of a call, whose arguments are its children, `as_power()` the base and
 the exponent, `as_product()` the
 coefficient and the factors, `as_sum()` the constant, the coefficients and
 the cores of the monomials, and `children()` the children of any node. They
@@ -120,9 +128,10 @@ constant, with the `#[non_exhaustive]` enumeration `NamedConstant`
 (`ImaginaryUnit` and `Pi`), whose terms are ordered by the names of their
 constants, not by the variants; the shape
 `TermShape::Call(CallHead { name, class })` of a
-reserved call node, with the class `CallClass`, which is `Registered` or
-`Formal` and `#[non_exhaustive]`, and the test-only constructor
-`reserved_call` that alone builds one; the check of an exponent against
+call node, with the class `CallClass`, which is `Registered` or
+`Formal` and `#[non_exhaustive]`: `Term::call` builds registered calls, and
+the test-only constructor `reserved_call` builds a call of any name and
+class, the formal calls among them; the check of an exponent against
 `max_exponent` and the width of `i64`, through the crate-internal
 `Context::check_width_at` of the [context](../context/contract.md#interface);
 and, for the [parser](../syntax/contract.md), the rule of symbol names
@@ -169,7 +178,7 @@ The crate root re-exports nothing of the component.
 | Number | 0 |
 | Constant: the named constants $\pi$ and $i$, and the algebraic constants (planned) | 1 |
 | Symbol | 2 |
-| Call (reserved for function calls) | 3 |
+| Call: the calls of functions | 3 |
 | Power | 4 |
 | Product | 5 |
 | Sum | 6 |
@@ -234,10 +243,26 @@ and the power of a product returns its factors here.
    under the default limit 4096 although a partial sum exceeds it. A constant
    comes before every other base in the order of the keys, so the items of the
    constants are merged apart from the others.
-3. **Constants.** A total 0 drops its constant, since $c^0 = 1$ for a constant
-   $c$, and a power $i^k$ reduces by $k \bmod 4$: the factor $i$ for an odd
-   $k$, and the sign $-1$ into the coefficient for $k \bmod 4$ equal to 2 or 3.
-   A power of $\pi$ is not reduced.
+3. **Constants and roots.** A total 0 drops its constant, since $c^0 = 1$ for
+   a constant $c$, and a power $i^k$ reduces by $k \bmod 4$: the factor $i$
+   for an odd $k$, and the sign $-1$ into the coefficient for $k \bmod 4$
+   equal to 2 or 3. A power of $\pi$ is not reduced. A merged item $(b, k)$
+   whose base is a root of a literal degree $n$, `sqrt(u)` of the degree 2 or
+   `rootn(u, n)` whose degree is an integer $n \ge 2$, a registered call,
+   reduces for $k \ge n$ by the identity `root_pow` of the
+   [function registry](../registry/contract.md#identity-list):
+   $(\sqrt[n]{u})^k = u^{\lfloor k/n \rfloor} (\sqrt[n]{u})^{k \bmod n}$.
+   The item keeps $k \bmod n$ and is dropped for 0; the power
+   $u^{\lfloor k/n \rfloor}$ gives its parts as an operand does in step 1,
+   its exponents multiplied by $\lfloor k/n \rfloor$ and checked: its
+   coefficient and its ones join those of the product, and its items and
+   constants return to the merging, which runs again from step 2 with the
+   merged items. A negative exponent leaves a root as it is. The items of a
+   round lie inside the radicands of the roots that returned them, so one
+   round more than the largest depth of the bases ends the rounds, and
+   running out of them is a `Fault(Internal)`. So with $s = \sqrt{x}$,
+   $s s s s$ and $(s s)(s s)$ are both $x^2$, $s s y = x y$ and
+   $s^5 = x^2 s$, while $s^{-2}$ stays.
 4. **Factors.** Each key gives one factor: the base for the exponent 1, and
    the power $b^k$ otherwise.
 5. **Zero coefficient.** When the coefficient is 0, the product is the zero
@@ -294,7 +319,11 @@ and the power of a product returns its factors here.
    Then the exponent 1 gives the base, the exponent 0 the ones of rule 4, and
    any other exponent a power node, except that a power $i^k$ reduces by
    $k \bmod 4$ to the number 1, $i$, the number $-1$ or the product
-   $(-1) \cdot i$, as in [products](#products). The merge condition holds for
+   $(-1) \cdot i$, as in [products](#products), and that a power $b^k$ of a
+   root of a literal degree $n$ with $k \ge n$ is the product of the one
+   item $(b, k)$, whose root reduces as step 3 of [products](#products)
+   states: $\mathrm{rootn}(x, 3)^6 = x^2$ and $\sqrt{2}^3 = 2 \sqrt{2}$.
+   The merge condition holds for
    constants as for any base: $1/(1/\pi)$ is $(\pi^{-1})^{-1}$, not $\pi$.
 8. A power of a sum is not expanded.
 
@@ -389,8 +418,11 @@ invariants:
   is a sum is primitive, and the exponent is not 1; the exponent is 0 only in a
   one $(c^{-1})^0$; and when the base is a power $c^j$, the merge condition of
   rule 7 of [powers](#powers) does not hold for $j$ and $k$; the base is not
-  $i$, whose powers reduce; and a one $(c^{-1})^0$ has a base $c$ that is not a
-  constant;
+  $i$, whose powers reduce; when the base is a root of a literal degree $n$,
+  the exponent is below $n$; and a one $(c^{-1})^0$ has a base $c$ that is not
+  a constant;
+- a registered call has the arity of its function, and no rule of the
+  [call constructor](#the-call-constructor) rewrites it or rejects it;
 - a product has at least one factor, and a single factor only with a
   coefficient other than 1 and only when that factor is not a sum; no factor is
   a number or a product, and a factor that is a sum is primitive; the keys of
@@ -542,19 +574,21 @@ fail under the default limits where release 0.1 gave a value.
 
 ### Calls and reserved names
 
-- **Calls.** Function calls arrive in release 0.2, and their shape and place
-  are fixed now so that the canonical forms of the terms of 0.1 do not change
-  when they arrive. A call is `Call(Head { name, class }, args)`: its class is
+- **Calls.** A call is `Call(Head { name, class }, args)`: its class is
   `Registered` or `Formal` and `#[non_exhaustive]`, and its arguments are
   canonical terms in their given order, not sorted. Calls are ordered by head
   name, not by a registry index, so registering a function never reorders
   existing calls. A call is an atom of sums, products and powers: it can be a
-  base or a core, merges as one, and is never expanded. No public constructor
-  builds a call yet, so the canonical form and the order of a call-free term
-  depend on no rule about calls. Only test code builds a call node, through
-  `reserved_call`. A call costs the bytes of its head name, its arguments and 4
-  bytes per argument, as [size, depth and storage](#size-depth-and-storage)
-  states.
+  base or a core, merges as one, and is never expanded; only the powers of
+  roots of step 3 of [products](#products) remove a call. `Term::call` builds
+  the registered calls, by the rules of the
+  [call constructor](#the-call-constructor), and stores the head name at its
+  own length; no constructor builds a formal call, which only test code
+  builds, through `reserved_call`. The constructors of release 0.1 never
+  produce a call from input without calls, so the canonical form and the
+  order of a call-free term depend on no rule about calls. A call costs the
+  bytes of its head name, its arguments and 4 bytes per argument, as
+  [size, depth and storage](#size-depth-and-storage) states.
 - **Names that are not symbols.** `pi` and `i` name the constants $\pi$ and
   $i$, which `Term::constant` builds, and `undefined` is not a term.
   `Term::symbol` rejects all three with `Fault(Unsupported)` and the span of
@@ -564,7 +598,145 @@ fail under the default limits where release 0.1 gave a value.
   checks the form of its name in the same way, and rejects every name but `pi`
   and `i` with `Fault(Unsupported)` and the span of the whole name, `undefined`
   included. Names that only resemble them, such as `Pi`, `ii` or `pi2`, are
-  symbols and no constants.
+  symbols and no constants. None of the three names a registered function,
+  so `Term::call` rejects them with `Fault(Syntax)`, as every name that the
+  registry does not hold.
+
+### The call constructor
+
+`Term::call(name, arguments, context)` builds the call of a function of the
+[function registry](../registry/contract.md), `sin`, `cos`, `tan`, `asin`,
+`acos`, `atan`, `exp`, `log`, `sqrt`, `rootn` and `abs`, from canonical
+arguments in their given order. It applies the rules below in one pass, in
+this order, each reading the record of the function: no step is repeated,
+the constructor never calls itself, and the result is a canonical term, a
+call or the number, product or sum that a rule gives. The rules match the
+shape of an argument, never a property, and a rule of the identity list
+applies only where its entry is unconditional, without a condition, and
+names the record.
+
+1. **Name and arguments.** The name is checked as a symbol name, as
+   `Term::constant` checks it, and fails with `Fault(Syntax)` and the span of
+   its first character that the form does not allow; a name that the
+   registry does not hold, `pi`, `i` and `undefined` included, fails with
+   `Fault(Syntax)` and the span of the whole name. A number of arguments
+   other than the arity of the record fails with `Fault(Syntax)` without a
+   span, before any check of the arguments.
+2. **Degree.** The argument of the role `Degree`, the degree $n$ of
+   `rootn(u, n)`, is read by its canonical form. A number that is a positive
+   integer is a literal degree, checked as an [exponent](#exponents): beyond
+   the effective bound of `max_exponent` it fails with `ResourceLimit`
+   naming `max_exponent`, with the amount of the exponent check. A degree in
+   the classes of the undefined points `ExcludedDegrees` of the record, 0, a
+   negative integer, a rational that is not an integer, $\pi$ and $i$, fails
+   with `Fault(OutsideDomain)` without a span, before its size is checked.
+   Any other degree, such as a symbol, a sum, $-i$, $2 \pi$ or a zero
+   witness, builds the call, and no rule on the degree applies to it.
+   `sqrt` has no degree argument, so its degree 2 is never checked: under a
+   `max_exponent` of 1, `rootn(x, 2)` fails while `sqrt(x)` is built.
+3. **The degrees 1 and 2.** A literal degree 1 gives the operand,
+   $\mathrm{rootn}(u, 1) = u$, by the entry `rootn_one`, and a literal
+   degree 2 continues as $\sqrt{u}$, by the entry `sqrt_eq_rootn`.
+4. **Domain.** The operand fails with `Fault(OutsideDomain)` without a span
+   where the undefined points of the record name it: $\log 0$, $\tan(q \pi)$
+   with $2q$ an odd integer, `asin` and `acos` at a rational $q$ with
+   $\lvert q \rvert \gt 1$, and `asin`, `acos` and `atan` at $c i$ with a
+   rational $c \ne 0$. A zero witness counts as 0 here, as it does for
+   division, so $\log(0 \cdot x^{-1})$ fails. On any other operand, such as
+   `asin` at $q \pi$, the call is built.
+5. **Parity.** When the operand $u$ is a negative number, a product with a
+   negative coefficient or a sum whose content is negative, the parity of
+   the record negates it: $f(u)$ becomes $-f(-u)$ for `sin`, `tan`, `asin`
+   and `atan`, which are odd, $f(-u)$ for `cos` and `abs`, which are even,
+   and $\arccos u$ becomes $\pi - \arccos(-u)$, the reflection of `acos`.
+   The call $f(-u)$ continues with steps 6 and 7. So $\sin(1 - x)$ is
+   $-\sin(-1 + x)$, written `-sin(-1 + x)`, and
+   $\sin(x - y) + \sin(y - x) = 0$.
+6. **Value tables**, in this order: the point values of the record at the
+   numbers 0, 1 and $-1$ and at $i$; the quarter turns of `sin`, `cos` and
+   `tan` at $q \pi$ with $2q$ an integer, entry $2q \bmod 4$ of the table of
+   the record; the [principal roots of
+   rationals](../../architecture.md#principal-roots-of-rationals) of `sqrt`
+   and of `rootn` of a literal degree; and the modulus of `abs`:
+   $\lvert q \rvert$, $\lvert c \pi \rvert = \lvert c \rvert \pi$ and
+   $\lvert c i \rvert = \lvert c \rvert$. A value $q \pi$ is the product of
+   the rational $q$ and the single factor $\pi$, written `1/2*pi`, built by
+   the constructor of [products](#products), which checks the exponent 1 of
+   $\pi$ against `max_exponent` as in every product: under a `max_exponent`
+   of 0, $\arcsin 1$ fails as the product of $1/2$ and $\pi$ does. $1 \pi$
+   is $\pi$ and $0 \pi$ is the number 0. The roots return their operand at
+   their fixed points 0 and 1 only for a literal degree, so
+   $\mathrm{rootn}(0, n)$ stays as it is for a symbol $n$.
+7. **The absolute value of an absolute value.**
+   $\lvert \lvert u \rvert \rvert = \lvert u \rvert$, by the entry `abs_abs`.
+
+Otherwise the call node is built, with the name of the record as its head
+and the class `Registered`. The shapes that the tables match are a number,
+the constants $\pi$ and $i$, and a product of a rational and the single
+factor $\pi$ or $i$ with the exponent 1; a product with another factor, a
+zero witness and a sum match none of them, so $\cos(x^{-1} - x^{-1})$ stays
+$\cos(0 \cdot x^{-1})$, which would otherwise lose $x$ from $N$, and
+$\arcsin(2 + 0 \cdot x^{-1})$ stays as it is. The constructor infers no
+property of its arguments: $\lvert \sqrt{2} \rvert$, $\lvert 2 x \rvert$
+and $\arcsin \pi$ stay calls. The principal root of a rational is
+normalized by the steps of the architecture: for $q \gt 0$ the integers $d$
+from 2 upwards are tried while $d$ is at most the degree and below the bit
+length of $q$, since a $d$-th power other than 1 has more than $d$ bits, and
+each $d$ that divides the degree is taken as long as $q$ is a $d$-th power;
+a rational is a $d$-th power when its numerator and its denominator are. The
+composite divisors give the result of the primes, as the architecture states
+it, and cost the integer roots that they try. The integer $d$-th root of $a$,
+the largest $r$ with $r^d \le a$, has exactly $m + 1$ bits, where
+$m = \lfloor (\lvert a \rvert - 1) / d \rfloor$. Its highest bit is set,
+and the next $s = \min(\lceil \log_2 d \rceil, m)$ bits are chosen from the
+highest down: a bit is kept when the number $x$ of the bits chosen with it
+has $t \ge x$, that is $x^d \le a$, where
+$t = \lfloor a / x^{d-1} \rfloor$ is computed by $d - 1$ divisions rounded
+down, so no number beyond $a$ is formed. When bits remain below them,
+Newton's method starts from the largest $x$ with the bits chosen, which is
+at least $r$ and exceeds it by less than $r / d$; each step computes $t$,
+and ends with $r = x$ when $t \ge x$, or continues from
+$\lfloor ((d - 1) x + t) / d \rfloor$, which is below $x$ and at least $r$.
+The values $c i$ and $i \sqrt{-q}$ of step 4 and $t i$ of step 5 are built
+by the constructor of [products](#products), and $t + t i$ by the
+constructor of [sums](#sums), so under a `max_exponent` of 0, $\sqrt{-4}$
+fails as the product of 2 and $i$ does, while $\sqrt{-1}$ is the constant
+$i$. So $\mathrm{rootn}(64, 6) = 2$,
+$\mathrm{rootn}(4, 6) = \mathrm{rootn}(2, 3)$, $\sqrt{-12} = i \sqrt{12}$,
+$\sqrt{-4} = 2 i$ and $\mathrm{rootn}(-4, 4) = 1 + i$, while
+$\mathrm{rootn}(-8, 3)$ stays a call.
+
+The rules of calls, in the order of the
+[architecture](../../architecture.md#rules-of-the-call-constructor), and what
+this release does with each:
+
+| Rule | Where | In this release |
+| --- | --- | --- |
+| Names that the registry does not hold and wrong numbers of arguments fail with `Syntax`, the number before the domain | call constructor | step 1 |
+| The degree of `rootn` by the class of its value, and its bound `max_exponent` | call constructor | step 2 |
+| An argument `undefined` fails with `OutsideDomain` | call constructor | no case: `undefined` is not a term |
+| $\mathrm{rootn}(u, 2) = \sqrt{u}$ and $\mathrm{rootn}(u, 1) = u$ for a literal degree | call constructor | step 3 |
+| The domain on the listed exact arguments, a zero witness counting as 0 | call constructor | step 4 |
+| Parity and the reflection of `acos` | call constructor | step 5 |
+| Point values | call constructor | step 6 |
+| Quarter turns of `sin`, `cos` and `tan` | call constructor | step 6 |
+| Principal roots of rationals | call constructor | step 6 |
+| Absolute values, and $\lvert \lvert u \rvert \rvert = \lvert u \rvert$ | call constructor | steps 6 and 7 |
+| Powers of roots: $(\sqrt[n]{u})^k = u^{\lfloor k/n \rfloor} (\sqrt[n]{u})^{k \bmod n}$ for a literal degree $n$ and $k \ge 1$, by the entry `root_pow` | term core, triggered by the head names `sqrt` and `rootn` | step 3 of [products](#products) and rule 7 of [powers](#powers) |
+| Powers of $i$: $i^k = i^{k \bmod 4}$ | term core, triggered by the constant $i$ | step 3 of [products](#products) and rule 7 of [powers](#powers) |
+| $\mathrm{piecewise}(\mathrm{true}, a, b) = a$ and $\mathrm{piecewise}(\mathrm{false}, a, b) = b$ | term core, triggered by the head name `piecewise` | planned, with the conditions |
+| Periodicity, also by literal multiples | `f-refine` | not applied: $\sin(x + 2 \pi)$ stays |
+| Rules that need an assumption, such as $\sqrt{u^2} = \lvert u \rvert$ for a real $u$ | `f-refine` | not applied: $\sqrt{x^2}$ stays |
+| Rules whose left side has a smaller domain, such as $\exp(\log u) = u$ | `f-refine` | not applied: $\exp(\log x)$ stays |
+| The instances of these rules on exact constants, such as $\exp(\log 2) = 2$ | `f-refine` | not applied: $\exp(\log 2)$ stays |
+| Merging equal branches, and removing negative exponents under conditions | function values | planned, with the function values |
+
+The class check of the arguments, the rule of `piecewise` and the checks of
+the order of `derivative` and of the bindings of `substitute` come with the
+conditions and the formal calls, which are planned. The rewritings that the
+architecture lists as not in the constructors of release 0.2, such as
+$\exp a \cdot \exp b = \exp(a + b)$, $\sin(\pi/6)$ and
+$\sqrt{8} = 2 \sqrt{2}$, are not applied.
 
 ### Symbol names
 
@@ -672,8 +844,14 @@ in every run.
 | A set difference of sorted bases | 1 per element, and the comparisons of a binary search |
 | A comparison | 1 per step, where the cursor that walks the children or the monomials of two nodes takes one step at each common position it reaches and one past the last; 1 per byte of the shorter of two compared names; and `Rational::compare` for two numbers |
 | A display | 1 per step, and `charge_output` of each piece of text before it is written: 1 output byte and 1 unit per byte |
+| The checks of a call: its name, its number of arguments, its degree and the shapes of its arguments | nothing, but the domain check of `asin` and `acos` at a negative number, which takes the magnitude of its numerator as `Integer::absolute` |
+| The terms that a rule of a call builds | as their constructors: the negation of the operand and of the value of an odd function as a product with $-1$, the reflection $\pi - \arccos(-u)$ as a constant node, that negation and a sum, a value $q \pi$ as `Rational::new` of $q$, a constant node and the product of the two by the constructor of [products](#products), and the numbers and constants of the tables as their nodes |
+| A quarter turn | nothing for the index $2q \bmod 4$, which reads the low bits of the numerator of $q$ |
+| A principal root of a rational | 1 per step of the search of divisors: per integer $d$ from 2 that it reaches while $d$ is at most the degree and below the bit length of $q$, a divisor of the degree or not, and once more after each reduction by $d$; for each integer root of $a$, with $m$, $s$, $x$ and $t$ as [the call constructor](#the-call-constructor) states, its highest bit $2^m$ as $m$ doublings, each as `Integer::add`; 1 per bit chosen, with the halving of the bit as `Integer::divide_with_remainder`, the sum of the candidate as `Integer::add` and the divisions of $t$, which stop at the quotient 0, as `Integer::divide_with_remainder`; when bits remain, the start of Newton's method as `Integer::subtract` and `Integer::add`, and 1 per step, with the divisions of $t$ as `Integer::divide_with_remainder`, and for a step that continues, the difference $t - x$, its quotient by $d$ and the sum with $x$ as `Integer::subtract`, `Integer::divide_with_remainder` and `Integer::add`; then the exact divisions of the check as `Integer::exact_quotient`; `Rational::new` of a rational root; the negation of a negative rational and its quotient by $-4$ as `Rational::negate` and `Rational::divide`; and the result: the nodes of a number or a call, the constant node of $i$, which $i$, $c i$, $i \sqrt{-q}$ and $t i$ hold, the product $c i$ or $i \sqrt{-q}$ by the constructor of [products](#products), and $t + t i$ as the node of $t$, the product $t i$ and their sum by the constructors of products and [sums](#sums) |
+| A merged item of a product whose base is a root of a literal degree $n$ and whose exponent is $k \ge n$ | 1, then the parts of $u^{\lfloor k/n \rfloor}$: the power of a number or of a coefficient as `Rational::power`, the content of a sum, the products of coefficients, and the product of two exponents checked as an exponent; then each further round of the merging, charged as the first |
 
-The exponent and name checks and the accessors charge nothing. Drop is not
+The exponent and name checks, the checks of a call that this table does not
+name, and the accessors charge nothing. Drop is not
 charged: it has no context, and its work is bounded by the nodes that were
 built and charged. When a charge fails, the construction stops with the
 request failure of the charge, and nothing that it built is returned.
@@ -731,7 +909,8 @@ where the grammar needs them:
   first part of the text, a monomial when the constant is 0, has no separator
   and only `-` for a negative coefficient: `2 + x + y`, `1 - x`, `-x + y`,
   `-2*x - y`, `2*x + 2*y`, `x - z*(x + y)`, `5 + 0*x^(-1)`.
-- **Call**, reserved: its name, `(`, its arguments joined by `, `, and `)`.
+- **Call.** Its name, `(`, its arguments joined by `, `, and `)`:
+  `sin(x)`, `rootn(x, 3)`, `sqrt(x)^(-2)`, `i*sqrt(12)`.
 
 The order of the factors and of the monomials is their stored, canonical
 order, so the constant of a sum comes first and its monomials follow in the
@@ -796,11 +975,13 @@ The earlier implementation has no requirement identifiers for its terms, so
 this component numbers its own, `TRM-R01` to `TRM-R15`, which are never
 renumbered or reused; the six canonical-form invariants come first.
 [TRM-R13](#trm-r13) to [TRM-R15](#trm-r15) state the constants, the calls and
-the conditions of release 0.2; of them only the named constants are
-implemented, and the rest is planned. The Lean specification states every
+the conditions of release 0.2; of them the named constants, the principal
+roots of rationals and the registered calls are implemented, and the rest
+is planned. The Lean specification states every
 requirement, as [requirements and statements](#requirements-and-statements)
 lists. Tests are in `tests/terms.rs` unless the entry names
-`tests/term_properties.rs`, `src/term/tests.rs`, `src/term/exponent.rs` or
+`tests/term_properties.rs`, `tests/term_call_properties.rs`,
+`src/term/tests.rs`, `src/term/exponent.rs`, `src/term/root.rs` or
 `tests/command.rs`. Each canonical-form invariant also has a property test of
 1,000 cases in `tests/term_properties.rs`, as [testing obligation
 2](#testing-obligations) states, which its evidence names.
@@ -875,7 +1056,7 @@ order.
   `order_of_terms_factors_and_monomials_increase_strictly` in
   `tests/term_properties.rs`. Also, in `src/term/tests.rs`,
   `calls_sort_after_symbols_and_before_powers` and
-  `calls_order_by_head_name_class_arguments_and_count`.
+  `calls_order_by_head_name_class_and_arguments`.
 
 ### TRM-R04
 
@@ -1049,13 +1230,18 @@ holds an algebraic constant only for a number that no closed form covers.
   `src/term/display.rs`; constants as cores of monomials in
   `src/term/sum.rs`; the merging, the key without sign and the powers of $i$
   in `src/term/product.rs`, `src/term/power.rs` and `src/term/exponent.rs`.
-  The algebraic constants and the principal roots of rationals are planned
-  for release 0.2.
+  The principal roots of rationals: `src/term/root.rs`, through the
+  [call constructor](#the-call-constructor). The algebraic constants are
+  planned for release 0.2.
 - **Evidence.** Positive, in `tests/terms.rs`:
   `pi_and_i_are_constants_of_rank_one`, `powers_of_i_reduce_modulo_four`,
   `exponents_of_a_constant_merge_whatever_their_signs`,
-  `a_constant_is_a_leaf_of_the_bytes_of_its_name` and
-  `constants_charge_the_amounts_of_the_charge_table`. Negative:
+  `a_constant_is_a_leaf_of_the_bytes_of_its_name`,
+  `constants_charge_the_amounts_of_the_charge_table` and
+  `principal_roots_of_rationals_are_calls`; in `src/term/tests.rs`,
+  `values_c_i_are_built_by_the_product_constructor`; and in
+  `src/term/root.rs`, `integer_roots_are_the_largest_whose_power_fits` and
+  `integer_roots_stay_within_the_bits_of_the_radicand`. Negative:
   `powers_of_constant_powers_follow_the_power_rule`,
   `a_negative_power_of_a_nonzero_constant_is_not_a_negative_power` and
   `the_reserved_name_undefined_is_not_a_term`. The statements of the
@@ -1064,30 +1250,55 @@ holds an algebraic constant only for a number that no closed form covers.
 
 ### TRM-R14
 
-**Calls.** Planned for release 0.2: a call `Call(Head { name, class }, args)`
-of rank 3, with the shape and the order that
-[calls and reserved names](#calls-and-reserved-names) fixes, is a total
-uninterpreted atom of sums, products and powers
+**Calls.** A call `Call(Head { name, class }, args)` of rank 3, with the
+shape and the order that [calls and reserved names](#calls-and-reserved-names)
+fixes, is a total uninterpreted atom of sums, products and powers
 ([call nodes](../../architecture.md#call-nodes)): they compare calls by
 structure, merge equal calls as one, and never enter, distribute over or
-rewrite a call. The call constructor checks the class of each argument,
-applies the rule of `piecewise` on a truth value, and leaves every other call
-to the rules that it reads from the function registry, with the checks of
-the order of `derivative` and of the bindings of `substitute`
+rewrite a call. The call constructor applies to the registered calls the
+rules that it reads from the function registry, in the order of
+[the call constructor](#the-call-constructor)
 ([rules of the call constructor](../../architecture.md#rules-of-the-call-constructor));
 each rule is an identity with the same domain on both sides. The powers of a
 root of a literal degree $n$, $\sqrt{u}$ of the degree 2 or
 $\mathrm{rootn}(u, n)$, are a rule of the term core: for $k \ge n$,
 $(\sqrt[n]{u})^k = u^{\lfloor k/n \rfloor} (\sqrt[n]{u})^{k \bmod n}$, whose
 factors return to the merging of the product, and a negative power of a root
-is not reduced. `derivative` and `substitute` are formal atoms of the term
-core.
+is not reduced. Planned for release 0.2, with the conditions: the formal
+calls, the check of the class of each argument, the rule of `piecewise` on
+a truth value, and the checks of the order of `derivative` and of the
+bindings of `substitute`, which are formal atoms of the term core.
 
-- **Implemented here.** Nothing yet but the reserved shape of a call node;
-  planned for release 0.2.
-- **Evidence.** The statements of the specification that
-  [requirements and statements](#requirements-and-statements) lists; the
-  tests come with the implementation.
+- **Implemented here.** `Term::call` and `as_call` in `src/term.rs`; the
+  call constructor in `src/term/call.rs`; the principal roots of rationals
+  and the roots of a literal degree in `src/term/root.rs`; the powers of
+  roots in the rounds of `src/term/product.rs` and in `src/term/power.rs`;
+  the call node, its order and its text in `src/term/node.rs`,
+  `src/term/order.rs` and `src/term/display.rs`.
+- **Evidence.** In `src/term/tests.rs`:
+  `calls_order_by_head_name_class_and_arguments`,
+  `calls_are_atoms_of_sums_products_and_powers`,
+  `the_cost_of_a_call_counts_its_name_and_arguments`,
+  `the_call_constructor_reads_its_rules_from_the_registry`,
+  `values_q_pi_are_built_by_the_product_constructor` and
+  `calls_charge_the_amounts_of_the_charge_table`. Positive, in
+  `tests/terms.rs`: `a_call_is_an_atom_of_sums_products_and_powers`,
+  `rule_results_return_to_the_merging_worklist`,
+  `powers_of_roots_reduce_by_the_degree`, `rootn_of_degree_one_or_two`,
+  `parity_and_the_reflection_of_acos`,
+  `point_values_quarter_turns_and_absolute_values` and
+  `principal_roots_of_rationals_are_calls`. Negative, in `tests/terms.rs`:
+  `powers_of_roots_apply_only_to_positive_exponents`,
+  `rule_boundary_examples_hold`,
+  `unknown_names_and_wrong_arities_fail_with_syntax_before_the_domain`,
+  `rootn_degrees_outside_the_positive_integers_fail`,
+  `rootn_degree_beyond_max_exponent_is_a_resource_limit`,
+  `calls_outside_their_domain_on_exact_arguments_fail` and
+  `rules_outside_the_constructor_are_not_applied`. Properties, in
+  `tests/term_call_properties.rs`, as
+  [testing obligation 12](#testing-obligations) states. The statements of
+  the specification are those of
+  [requirements and statements](#requirements-and-statements).
 
 ### TRM-R15
 
@@ -1249,6 +1460,29 @@ integer powers.
     under different limits; they assert no other amount.
 11. **No message text.** No test asserts the message of an error; tests
     compare the kind, the span and the exceeded limit.
+12. **Calls and constants.** The seven properties of the canonical forms are
+    tested again over terms that hold $\pi$, $i$ and the calls of the
+    registered functions, with negative arguments, roots and their powers
+    and powers of $i$ among them, in `tests/term_call_properties.rs`, each
+    with 1,000 cases from a fixed seed, through the public interface only:
+    `calls_and_constants_uniqueness_every_order_and_grouping_gives_one_term`,
+    `calls_and_constants_idempotence_rebuilding_gives_the_term`,
+    `calls_and_constants_order_increases_strictly`,
+    `calls_and_constants_merging_leaves_no_like_terms`,
+    `calls_and_constants_elimination_leaves_only_witnesses`,
+    `calls_and_constants_integer_powers_merge_and_keep_values` and
+    `calls_and_constants_keep_the_negative_bases_of_operands`, with the seeds
+    `0x5EED_0000_0000_0011` to `0x5EED_0000_0000_0017`. The properties of
+    values take their values over $\mathbb{Q}(i)$, with $\pi$ and the calls
+    that no rule rewrites as atoms valued by their structure; the arguments
+    that a rule rewrites or rejects and the roots enter only the structural
+    properties. The files of release 0.1, `tests/term_properties.rs` and the
+    vectors of `vectors/r02.tsv`, are unchanged.
+13. **Rules of calls.** Each rule of the
+    [call constructor](#the-call-constructor) has a positive and a negative
+    example, the call constructor reads its rules from the records of the
+    registry, and the rules outside the constructor are not applied, as
+    [TRM-R14](#trm-r14) names the tests.
 
 ## Extractability
 
@@ -1264,11 +1498,14 @@ constructs R1 to R7, the provable design rules 1 to 9 and the loop shapes.
   given to a combinator or an adapter (R4): searches and walks are index loops
   or loops over an explicit stack, and the sort is generic over the
   crate-private trait `SortItem`, whose `&self` methods it calls. A mutable
-  borrow of the last merged item is taken by `last_mut` in a `match` whose arms
-  both end the function, and no mutable borrow is held across a write to
-  another value (R5). The enumerations have names that are unique in kalyx:
+  borrow of the last merged item is taken by `last_mut`, and of the first
+  argument of a call whose operand parity negates by `first_mut`, each after
+  the new value is computed and in a `match` whose arms both end the
+  function, and no mutable borrow is held across a write to another value
+  (R5). The enumerations have names that are unique in kalyx:
   `TermKind`, `TermShape`, `NamedConstant`, `CallClass`, `TermOrderStep`,
-  `TermDisplayStep`, `TermDisplayToken` and `SumOperand` (R6). R7 concerns Lean
+  `TermDisplayStep`, `TermDisplayToken`, `SumOperand` and `ProductRound`
+  (R6). R7 concerns Lean
   code, which the component does not have.
 - **Loop shapes.** A function has at most one loop, at the top level of its
   body. A function with a loop has no `?` and no `return` before the loop: a
@@ -1302,25 +1539,30 @@ constructs R1 to R7, the provable design rules 1 to 9 and the loop shapes.
   before the charge and the allocation (1). Each node is allocated on the heap
   at run time, only after its checks of `max_depth`, `max_nodes` and
   `max_storage_bytes`; the work lists, the children and shape data that a
-  constructor prepares for a node, and the stacks of comparison, display and
-  the collection of bases are allocated at run time without a check, bounded by
-  the operands and by the charged steps that fill them; rules 2 and 3 are
-  written for kernels and do not apply. Every loop step is charged or bounded
-  by charged steps: a step that pushes the children of a node onto a work list
-  or a stack has each of them charged when it is taken, and a comparison, which
-  stops at the first pair that differs, takes the pairs of children one at a
-  time through its cursor. So `max_work` bounds the work of every entry, also
-  where the collection of bases and the witness rules take more than linear
-  work in the size of a term, except the check of a symbol or constant name,
-  which reads the name before any charge, so a rejected name charges nothing
-  (4). The size, the depth, the logical bytes and the negative flag are fields
-  of the node (5). The fields of `Term` and of its node are private, and a
-  compile-time assertion keeps `Term` from being `Send` (6). The only `cfg` is
-  `#[cfg(test)]` on the test modules, one of which holds `reserved_call`; the
-  reserved call variant and its class carry a lint expectation selected by
-  `cfg_attr`, which changes no shape (7). There is no `Cell` or `RefCell`; the
-  count of an `Rc` is visible only to the `Rc::try_unwrap` of drop, which a
-  model treats with value semantics (8). The library forbids `unsafe` code (9).
+  constructor prepares for a node, and the stacks of comparison, display and the
+  collection of bases are allocated at run time without a check, bounded by the
+  operands and by the charged steps that fill them; rules 2 and 3 are written
+  for kernels and do not apply. Every loop step is charged or bounded by charged
+  steps: a step that pushes the children of a node onto a work list or a stack
+  has each of them charged when it is taken, and a comparison, which stops at
+  the first pair that differs, takes the pairs of children one at a time through
+  its cursor. So `max_work` bounds the work of every entry, also where the
+  collection of bases and the witness rules take more than linear work in the
+  size of a term, except the check of a symbol, constant or function name, which
+  reads the name before any charge, so a rejected name charges nothing (4). The
+  loops of the principal roots and of the rounds of a product take each step
+  through a charge or through an operation of the exact numbers, which charges;
+  the loops over the roles of a record and over the records of an entry of the
+  identity list are bounded by the constants of the registry.
+  The size, the depth, the logical bytes and the negative flag are fields of the
+  node (5). The fields of `Term` and of its node are private, and a compile-time
+  assertion keeps `Term` from being `Send` (6). The only `cfg` is `#[cfg(test)]`
+  on the test modules, one of which holds `reserved_call`; the class of calls,
+  whose variant `Formal` only the tests build, carries a lint expectation
+  selected by `cfg_attr`, which changes no shape (7). There is no `Cell` or
+  `RefCell`; the count of an `Rc` is visible only to the `Rc::try_unwrap` of
+  drop, which a model treats with value semantics (8). The library forbids
+  `unsafe` code (9).
 - **External declarations.** No code has been extracted, so this list follows
   the records of the qualification of the earlier implementation
   (`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/formal-verification.md:432-434`
@@ -1332,8 +1574,9 @@ constructs R1 to R7, the provable design rules 1 to 9 and the loop shapes.
   `is_empty`, `append`, `std::mem::take` with `Default` for `Vec`, and
   `slice::from_ref` are recorded as external; `push`, indexing and `len` are
   recorded as translated with library models; and `new`, `with_capacity`,
-  `extend_from_slice`, `insert`, `clone`, `swap`, `reverse`, `first`, `last`,
-  `last_mut`, `get` and the `vec!` macro are not recorded.
+  `extend_from_slice`, `insert`, `clone`, `swap`, `reverse`, `first`,
+  `first_mut`, `last`, `last_mut`, `get`, `to_vec` and the `vec!` macro are
+  not recorded.
   `usize::saturating_mul`, with which the merge sort doubles the width of its
   runs, is recorded as external, while the other machine-integer operations of
   the term core, such as `checked_add`, `checked_mul`, `saturating_add` and
@@ -1342,10 +1585,18 @@ constructs R1 to R7, the provable design rules 1 to 9 and the loop shapes.
   `&str`, which is not recorded; `==` and `!=` on `Ordering`, which are
   recorded as external, while a `match` on an `Ordering` translates; `==` and
   `!=` on the fieldless enumeration `NamedConstant`, derived, which the records
-  treat as a comparison of discriminants that translates; `i128::checked_add`,
+  treat as a comparison of discriminants that translates, and on the
+  identifiers `FunctionId` of the function registry, in the same way;
+  `str::from_utf8`, with which the call constructor reads the name of a
+  record as the head of a call, which is not recorded; the accessors
+  `lookup`, `resolve`, `record`, `items` and `identity` of the function
+  registry, which are code of the module list of its
+  [contract](../registry/contract.md#extractability); `i128::checked_add`,
   with which the exponents of a constant are summed, which is not recorded; the
   operations of `Rational` and `Integer`, which wrap num-bigint and
-  num-rational; the methods of the context; and `Error::new`, which copies its
+  num-rational, with the crate-internal `residue_remainder` of the exact
+  numbers, with which the quarter turns read the residue of a numerator
+  modulo 4; the methods of the context; and `Error::new`, which copies its
   message into a `String`. Every string literal of an error message adds a
   `decide +native` axiom, and no qualification case covers the byte-string
   literals of the reserved names or the string literals of the names of the

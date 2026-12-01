@@ -73,7 +73,8 @@ pub(crate) fn constant(name: &str) -> Result<NamedConstant> {
 
 /// The span of the first character of `name` that a symbol name does not
 /// allow, an empty span at 0 for the empty name, or `None` for a valid name.
-fn invalid_span(name: &[u8]) -> Option<Span> {
+/// The call constructor checks the name of a function with it.
+pub(super) fn invalid_span(name: &[u8]) -> Option<Span> {
     if name.is_empty() {
         return Span::new(0, 0);
     }
