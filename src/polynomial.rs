@@ -427,12 +427,13 @@ where
     /// built in a frame of the context: the map takes a
     /// [`mark`](Context::mark) of the context, enters a frame, which charges
     /// one unit and fails at `max_frames`, and records the cost of the terms
-    /// written so far as the cost of the frame after each term, which
-    /// charges one unit and checks that cost with the open frames and the
-    /// reserved temporaries at scope `Frame`. On a coefficient outside the
-    /// domain, and on an error, it [`restore`](Context::restore)s the mark,
-    /// which closes the frame and leaves [`retained`](Context::retained) at
-    /// its value on entry. Otherwise it leaves the frame and checks the
+    /// written so far as the cost of the frame after each term written,
+    /// which charges one unit and checks that cost with the open frames and
+    /// the reserved temporaries at scope `Frame`. On a coefficient outside
+    /// the domain, and when the map of a coefficient, a zero test or the cost
+    /// of the frame fails, it [`restore`](Context::restore)s the mark, which
+    /// closes the frame and leaves [`retained`](Context::retained) at its
+    /// value on entry. Otherwise it leaves the frame and checks the
     /// image as every result is checked, then charges one unit for it. The
     /// map of each coefficient and the zero test of each image charge as
     /// `map` and the coefficient ring state.

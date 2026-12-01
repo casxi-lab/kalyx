@@ -251,9 +251,11 @@ variable name, as the cost of the frame with `set_frame_cost`, which checks
 that cost together with the other open frames and the reserved temporaries
 and fails with `LimitId::Field(Nodes)` or `LimitId::Field(StorageBytes)` and
 the scope `Frame`. So an image whose cost does not fit fails at scope
-`Frame`, at the first term that does not fit. The image is then checked as
-every result, its degree only there: the map keeps the degrees of its
-source.
+`Frame`, at the first term that does not fit, unless the map of a
+coefficient fails first. An image without terms, the zero polynomial,
+records no cost, and its cost is checked only as a result, at scope
+`Value`. The image is then checked as every result, its degree only there:
+the map keeps the degrees of its source.
 
 There is no hidden cap
 ([convention 6](../../conventions/public-api.md#6-no-hidden-caps)). A
@@ -569,8 +571,9 @@ $\mathbb{Q}[x]$ and $\mathbb{Q}[y]$, and of $\mathbb F_5[x]$ and
 $\mathbb F_7[x]$ charges 1 each, and of $\mathbb{Q}[ab]$ and
 $\mathbb{Q}[abc]$, and of two rings $\mathbb{Q}[x][y]$, 2 each.
 `from_integer` charges 2 in $\mathbb{Q}[x]$ for every integer, 3 in
-$\mathbb F_7[x]$, whose `from_integer` divides by 7, and 3 in
-$\mathbb{Q}[x][y]$. Along the map of the integers into $\mathbb F_7$, the
+$\mathbb F_7[x]$ for an integer of at most 64 bits, since its
+`from_integer` divides by 7, and 3 in $\mathbb{Q}[x][y]$ for every
+integer. Along the map of the integers into $\mathbb F_7$, the
 map of $x^2 + 9$ into $\mathbb F_7[x]$ charges 8: 1 for the frame; for each
 of the coefficients 9 and 1, 2 for its map and 1 for the cost of the frame;
 and 1 for the result. That of $7x + 1$ charges 7, since the image 0 of 7
@@ -587,7 +590,9 @@ which ends it with `NotInDomain`.
   register carries the polynomial of the last finished subterm to the frame
   that waits for it. The arithmetic, the conversion and the map coefficient
   by coefficient are loops over the terms of their operands, and no function
-  of the component calls itself, directly or through another. The frame that
+  of the component calls itself, directly or through another; a ring over a
+  polynomial ring calls the operations of its coefficient ring, another
+  instance, to the depth of the nesting of its type. The frame that
   the map enters is a frame of the context, which accounts for its image,
   not a frame of a stack.
 - **Depth.** The stack holds one frame for each node whose children are
@@ -1300,8 +1305,9 @@ without a rewrite; no proof target is registered for them yet, and none of
 their code has been extracted.
 
 - **Constructs.** No function item is passed as a value (R1), no
-  `Iterator::any` (R2) or `Iterator::flatten` (R3) is called, and no closure is
-  given to a combinator, an adapter or a parameter (R4): `match` takes the
+  `Iterator::any` (R2) or `Iterator::flatten` (R3) is called, and outside the
+  unit tests no closure is given to a combinator, an adapter or a parameter
+  (R4): `match` takes the
   place of combinators, and the generic algorithms call the `&self` methods of
   the coefficient-field trait directly. No mutable borrow of an element is
   held across a write to another value; a merge step writes the merged list
@@ -1342,9 +1348,10 @@ their code has been extracted.
   image before it records the cost of its frame, which is the measure of the
   image with the term, and drops the image when that check fails, and it
   leaves its frame before the check of the image, so that the check does
-  not count the image twice (1). The lists of terms, the rows, the totals and the stack of the
-  expansion are allocated at run time, bounded by the operands and by
-  charged steps; rules 2 and 3 are written for kernels and do not apply.
+  not count the image twice (1). The lists of terms, the rows, the totals
+  and the stack of the expansion are allocated at run time, bounded by the
+  operands and by charged steps; rules 2 and 3 are written for kernels and
+  do not apply.
   Every loop step is charged, the bytes of the comparison of a name before
   the comparison runs, except the loops of `bit_length` and `highest_bit`,
   of at most 64 steps, and the check of the variable name in
@@ -1358,8 +1365,9 @@ their code has been extracted.
   test keeps `Polynomial` without `==` (6). The only `cfg` is `#[cfg(test)]`
   on the unit-test module and on the module that holds `push_with_cost`, the
   writer of terms with a given cost with which the unit tests reach amounts
-  beyond `u64::MAX` (7). There is no `Cell` or `RefCell` (8), and the
-  library forbids `unsafe` code (9).
+  beyond `u64::MAX` (7). Outside the unit tests, one of which reads the
+  context through a `RefCell` from the closure of a test map, there is no
+  `Cell` or `RefCell` (8), and the library forbids `unsafe` code (9).
 - **External declarations.** No code has been extracted, so this list follows
   the records that the [term core](../terms/contract.md#extractability)
   cites. Recorded as external: `Vec::pop`, `Vec::is_empty`, `str::len` and

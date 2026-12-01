@@ -841,6 +841,12 @@ products of the polynomials over residue rings are tested in
 [contract](components/polynomials/contract.md) states the operations, the
 limits, the storage cost, the expansion of terms and the tests, and that the
 operations exist for coefficient rings whose zero test always decides.
+`PolynomialRing<K>` implements `CoefficientRing` for each such coefficient
+ring, in `src/polynomial/ring.rs`, so that a polynomial ring is in turn a
+coefficient ring, and `PolynomialRing::map` maps a polynomial coefficient by
+coefficient along a `CoefficientMap`, in `src/polynomial/maps.rs`, as the
+[polynomials](components/polynomials/contract.md#the-polynomial-ring-as-a-coefficient-ring)
+state.
 `Context` and `Result` are those of
 [the context](#context-api) and [the errors](#error-kinds), and `Integer` is
 the library's exact integer, `kalyx::number::Integer`.
@@ -956,9 +962,8 @@ pub struct Polynomial<K: CoefficientRing = Rationals> {
   with a formula of its own: number fields, including $\mathbb{Q}(a)$,
   whose `same_parent` compares the defining data and is charged;
   `FractionField<K>` with
-  `K: CoefficientField<Undecided = Infallible>`; `MultivariateRing<K>`; and
-  polynomial rings, which implement `CoefficientRing` with
-  `Element = Polynomial<K>`. Maps between structures form the separate trait
+  `K: CoefficientField<Undecided = Infallible>`; and `MultivariateRing<K>`.
+  Maps between structures form the separate trait
   `CoefficientMap` over two parents, implemented so far for the integers
   into a ring and for the rationals into a prime field; an argument outside
   the domain of a map is a result state, not an error. Interval and ball types do not satisfy the ring

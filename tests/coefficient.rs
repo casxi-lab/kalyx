@@ -2204,7 +2204,8 @@ fn polynomial_ring_laws<K, A>(
     ring_model_agreement(adapter, &samples, &some, integers, 120);
 }
 
-// The polynomial rings Q[x] and F_p[x], for the five primes of the tool, as
+// The polynomial rings $\mathbb{Q}[x]$ and $\mathbb F_p[x]$, for the five
+// primes of the tool, as
 // coefficient rings under the tool: the methods of the trait satisfy the
 // ring axioms and decide the zero test, against the model of coefficient
 // tables over the model of the coefficient ring, in 1,000 cases from fixed
@@ -2212,8 +2213,8 @@ fn polynomial_ring_laws<K, A>(
 // polynomials of degree at most 8 and the agreement with the model hold on
 // inputs from a fixed seed; and the characteristic is that of the
 // coefficient ring. Every element is built through the operations of the
-// ring. The samples of Q[x] have degree at most 3 and coefficients with
-// numerators and denominators of at most 9, which the model of i128
+// ring. The samples of $\mathbb{Q}[x]$ have degree at most 3 and coefficients
+// with numerators and denominators of at most 9, which the model of i128
 // fractions serves in products of three.
 #[test]
 fn polynomial_rings_satisfy_the_ring_axioms_under_the_tool() {
@@ -2539,7 +2540,8 @@ fn polynomial_ring_accounting(check: Check) {
 }
 
 // The work accounting of the polynomial rings as coefficient rings, 1,000
-// runs for each of Q[x] and F_p[x] for the five primes of the tool, on
+// runs for each of $\mathbb{Q}[x]$ and $\mathbb F_p[x]$ for the five primes of
+// the tool, on
 // fixed inputs and inputs from a fixed seed: the ring operations of the
 // trait, `same_parent` and the map coefficient by coefficient into the
 // ring, with sources whose coefficient outside the domain of the map comes
