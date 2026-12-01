@@ -962,7 +962,13 @@ under every budget of at least $w$, and fails with `ResourceLimit` naming
   `polynomial_rings_are_charged_exactly_and_roll_back` and
   `polynomial_rings_are_cancelled_at_every_charge_point`, which run the
   remainder alone, the monic form, the extended GCD and evaluation under the
-  work and cancellation checks of the property-testing tool.
+  work and cancellation checks of the property-testing tool. For division
+  with remainder, the GCD and the map coefficient by coefficient, on
+  representative inputs,
+  `representative_polynomial_algorithms_succeed_at_exact_limits_and_fail_one_below`
+  and `cancellation_at_every_charge_point_of_polynomial_algorithms`, and on
+  random ones `seeded_random_polynomial_algorithms_do_not_panic`
+  ([testing obligation 15](#testing-obligations)).
 
 ### POL-R01
 
@@ -1299,7 +1305,13 @@ part of this entry.
   first, a middle and the last place, and in `src/polynomial/tests.rs`
   `a_map_stopped_outside_its_domain_restores_the_entry_mark`. Also, in
   `tests/coefficient.rs`, `polynomial_rings_are_charged_exactly_and_roll_back`
-  and `polynomial_rings_are_cancelled_at_every_charge_point`.
+  and `polynomial_rings_are_cancelled_at_every_charge_point`; and, for the
+  maps of a polynomial from $\mathbb{Q}$ into $\mathbb F_7$, to an image and
+  outside the domain after two terms written,
+  `representative_polynomial_algorithms_succeed_at_exact_limits_and_fail_one_below`,
+  `cancellation_at_every_charge_point_of_polynomial_algorithms` and
+  `seeded_random_polynomial_algorithms_do_not_panic`
+  ([testing obligation 15](#testing-obligations)).
 
 ### POL-R15
 
@@ -1645,6 +1657,39 @@ of their operands.
     answers by their terms; it also checks the readers, which reject a file
     whose first line is not the header row, a comment or empty line after
     it and a row of another number of columns.
+15. **Resource bounds, cancellation and rollback.** Three operations stand
+    for the algorithms over a coefficient field and the maps: division with
+    remainder over $\mathbb{Q}$, the monic GCD over $\mathbb F_7$ and the
+    map coefficient by coefficient from $\mathbb{Q}$ into $\mathbb F_7$
+    along the reduction of the rationals. Their representative inputs are
+    the division of $x^5 - 3x^2 + 1/2$ by $2x^2 + 1$, the GCD of $x^4 - 1$
+    and $x^3 + 2x^2 + 2x + 1$, and the maps of $x^3/2 + x/3 + 5$, to its
+    image, and of $5 + x/3 + x^2/7$, which ends with `NotInDomain` after it
+    has written the images of its first two terms; each runs while the
+    context holds a temporary.
+    `representative_polynomial_algorithms_succeed_at_exact_limits_and_fail_one_below`
+    measures the work of each run and the least `max_nodes`,
+    `max_storage_bytes` and `max_frames` under which it passes, compares the
+    storage with the peak computed from the contracts apart from the run,
+    which for the map to an image is the cost of the image once, so that its
+    check after the frame is left does not count the cost of the frame
+    again, and checks that each passes at exactly these limits and fails
+    with one unit, node, byte or frame less, with the exceeded limit,
+    `allowed`, the amount needed and the scope.
+    `cancellation_at_every_charge_point_of_polynomial_algorithms` cancels
+    each run at its $k$-th charge point for every $k$ from 1 to its number
+    $K$ of charge points, and the run fails with `Cancelled` after $k$ polls
+    and less work than the whole run.
+    `seeded_random_polynomial_algorithms_do_not_panic` runs the three
+    operations on 1,000 random cases from a fixed seed, under the default
+    limits or with one of `max_work`, `max_nodes`, `max_storage_bytes`,
+    `max_integer_bits`, `max_exponent` and `max_frames` lowered: none panics,
+    a second run gives the same outcome and work, every result is checked,
+    the errors are `ResourceLimit` and, for a zero divisor only,
+    `DivisionByZero`, and values, `NotInDomain`, both errors and each of the
+    six limits all occur. After every run, failed or cancelled, the inputs,
+    the open frames and `Context::retained()` are unchanged. The operations
+    have no recursion, so there is no case of depth.
 
 ## Extractability
 
