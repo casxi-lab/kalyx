@@ -14,37 +14,35 @@ request, its results with their output lines, and the table of value kinds.
 The interface conventions that all public items follow are in
 [the public API conventions](conventions/public-api.md).
 
-**Status.** kalyx ships the errors and result states, the shared result
-types `Evidence`, `Truth` and `Completeness`, the context and limits, the exact numbers with
-the coefficient-field trait over $\mathbb{Q}$, the term core, the parser,
-the univariate polynomials over $\mathbb{Q}$, the command entry with its
-output lines, the command-line program `kalyx` and the repository checks.
-The errors and result states, the shared result types `Evidence`, `Truth`
-and `Completeness`, the context and limits, the exact numbers with the
-integer kernel,
-the two layers of the coefficient-field trait with `Rationals` and the
-prime fields, the term core with its canonical forms, the parser of the
-[input syntax](semantics.md), the univariate polynomials with expansion and
-differentiation, the crate-internal function registry with the records of
-the eleven functions of function expressions, the crate-internal
-elimination skeleton and the command entry with the
-[output lines](semantics.md#output-lines) are implemented, each with its
-contract ([errors](components/errors/contract.md),
-[shared result types](components/shared-results/contract.md),
+**Status.** kalyx ships the errors and result states, the shared result types
+`Evidence`, `Truth` and `Completeness`, the context and limits, the exact
+numbers with the coefficient-field trait over $\mathbb{Q}$, the term core, the
+parser, the univariate polynomials over $\mathbb{Q}$, the command entry with
+its output lines, the command-line program `kalyx` and the repository checks.
+The errors and result states, the shared result types `Evidence`, `Truth` and
+`Completeness`, the context and limits, the exact numbers with the integer
+kernel, the two layers of the coefficient-field trait with `Rationals` and the
+prime fields, the term core with its canonical forms, the parser of the [input
+syntax](semantics.md), the univariate polynomials with expansion and
+differentiation, the crate-internal function registry with the records of the
+eleven functions of function expressions, the crate-internal elimination
+skeleton and the command entry with the [output
+lines](semantics.md#output-lines) are implemented, each with its contract
+([errors](components/errors/contract.md), [shared result
+types](components/shared-results/contract.md),
 [context](components/context/contract.md),
 [numbers](components/numbers/contract.md),
 [terms](components/terms/contract.md),
 [syntax](components/syntax/contract.md),
-[polynomials](components/polynomials/contract.md),
-[function registry](components/registry/contract.md),
-[elimination skeleton](components/elimination/contract.md),
-[command entry](components/command/contract.md), co-signed with
-krepi); no other library component below is implemented
-yet. For the other components, the tables are
-the plan and the design rules are the rules that their code follows when it
-lands; each component also gets its own `contract.md` with its requirements
-at that time. Where a rule is already enforced by `cargo xtask check`, the
-text says so.
+[polynomials](components/polynomials/contract.md), [function
+registry](components/registry/contract.md), [elimination
+skeleton](components/elimination/contract.md), [command
+entry](components/command/contract.md), co-signed with krepi); no other
+library component below is implemented yet. For the other components, the
+tables are the plan and the design rules are the rules that their code follows
+when it lands; each component also gets its own `contract.md` with its
+requirements at that time. Where a rule is already enforced by `cargo xtask
+check`, the text says so.
 
 ## Verification tiers
 
@@ -1512,7 +1510,7 @@ failure:
 - **States.** The result states are those of `MathState` only. A status
   that carries data, such as the completeness of a list of roots or an
   unknown truth value, is part of the answer, so an answer whose
-  completeness is unsolved is still a value.
+  completeness is partial or unsolved is still a value.
 - **Errors.** `ErrorKind` does not change. The fault kinds of 0.2, such as
   `OutsideDomain`, `InvalidBinding`, `InvalidInterval` and
   `ContradictoryAssumptions`, are new variants of `FaultKind`, of the class
@@ -2094,8 +2092,8 @@ class `Input` or `Internal`, fall into an existing class and leave Table 1
 as it is; Table 1 changes only for a new request failure (a new kind of
 the class `Context`), a new variant of `Settled`, a new fault kind of
 another class or a new terminal state for an existing class. An answer whose
-completeness is unsolved, such as an incomplete list of roots, is a value,
-and its job completes: the terminal state says whether the request finished,
+completeness is partial or unsolved, such as a list of roots with a
+residual, is a value, and its job completes: the terminal state says whether the request finished,
 not whether its answer is complete.
 
 In 0.1, function-call syntax, the reserved names `pi`, `i` and `undefined`,

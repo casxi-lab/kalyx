@@ -198,14 +198,14 @@ impl Completeness {
     /// completeness `self` and one with `other`, such as the roots of a
     /// product gathered from the roots of its factors.
     ///
-    /// The whole is `Complete` only when both parts are, and `Unsolved` only
-    /// when both parts are; otherwise a part was solved, or solved in part,
-    /// and a residual remains, so the whole is `PartialWithResidual`, also
-    /// when the solved part has no members. A part that is partial or
-    /// unsolved never makes the whole complete, so no residual is dropped.
-    /// The combination is commutative and associative and has no neutral
-    /// element: a fold over several parts starts from the first part. Takes
-    /// no context and charges nothing.
+    /// The whole is `Complete` exactly when both parts are, and `Unsolved`
+    /// exactly when both parts are; otherwise a part was solved, or solved in
+    /// part, and a residual remains, so the whole is `PartialWithResidual`,
+    /// also when the solved part has no members. A part that is partial or
+    /// unsolved never makes the whole complete, so no residual is dropped. The
+    /// combination is commutative and associative and has no neutral element: a
+    /// fold over several parts starts from the first part. Takes no context and
+    /// charges nothing.
     #[must_use]
     pub const fn and(self, other: Self) -> Self {
         match (self, other) {

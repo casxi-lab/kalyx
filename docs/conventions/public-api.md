@@ -18,14 +18,14 @@ $\mathbb{Q}$, the terms of the term core, the parser, the univariate
 polynomials and the command entry, which follow these conventions, apart
 from the entries that
 [convention 17](#17-no-implicit-conventions) lists. They are the rules that
-each further component follows when it lands, and review holds every change
-to them. `Error`, `CauseFrame`, `Settled<T>`, `LimitId`, `MathState`,
-`Evidence`, `Truth`, `Completeness`, `Context`, `Limits`, `Integer`, `Rational`, `ZeroTest`,
-`CoefficientRing`, `CoefficientField`, `Rationals`, `Term`, `TermKind`,
-`parse`, `PolynomialRing`, `Polynomial`, `Request`, `Operand`, `Settings`,
-`Outcome`, `Answer`, `execute` and `serialize` exist today;
-other names used here are the names that the code is planned to use. Their
-full rules are in [the architecture](../architecture.md). `cargo xtask check`
+each further component follows when it lands, and review holds every change to
+them. `Error`, `CauseFrame`, `Settled<T>`, `LimitId`, `MathState`, `Evidence`,
+`Truth`, `Completeness`, `Context`, `Limits`, `Integer`, `Rational`,
+`ZeroTest`, `CoefficientRing`, `CoefficientField`, `Rationals`, `Term`,
+`TermKind`, `parse`, `PolynomialRing`, `Polynomial`, `Request`, `Operand`,
+`Settings`, `Outcome`, `Answer`, `execute` and `serialize` exist today; other
+names used here are the names that the code is planned to use. Their full
+rules are in [the architecture](../architecture.md). `cargo xtask check`
 already enforces the parts that it can check mechanically, as each convention
 below states: see [CONTRIBUTING](../../CONTRIBUTING.md#checks).
 

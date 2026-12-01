@@ -391,7 +391,7 @@ failures with mathematical outcomes. Each kind has this place in kalyx:
 | `StaleEnvironment`, `DimensionMismatch` | feature kinds, appended under the same names | the computation environment with versioned requests, and the arrays of collection values, 0.3 |
 | `InvalidMatrix`, `SingularMatrix` | feature kinds, appended under the same names | exact rational matrices and linear systems, 0.4 |
 | `FactorizationFailure`, `RootIsolationFailure` | `FaultKind::Internal` when a self-check fails; `MathState::NotApplicable` when the method legitimately gives up | polynomial factorization and real root isolation, 0.2 |
-| `InfiniteRoots` | `OutsideDomain`; a value instead, if real root isolation reports "every point" through a completeness result | real root isolation, 0.2 |
+| `InfiniteRoots` | `OutsideDomain`; the shared result type `Completeness` has no variant for "every point" | real root isolation, 0.2 |
 | `Indeterminate` | `MathState::Undecided`, which removes the deviation recorded for NUM-R02 | the numerical kernel, 0.3 |
 | `IntegrationFailure` | `FaultKind::Internal` when the check of an exact antiderivative fails; `MathState::NotConverged` when numerical integration misses its tolerance | symbolic calculus, 0.5 |
 

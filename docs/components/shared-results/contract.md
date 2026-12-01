@@ -1,14 +1,14 @@
 # Shared result types
 
 This contract states the shared result types of kalyx that exist today:
-`Evidence`, the evidence of a decision, `Truth`, a three-valued truth
-value, and `Completeness`, the completeness of a result. It states their values, their operations and their tests, and
-applies to the types in `src/shared.rs` and to every function of the library
-that returns them. The
-[architecture](../../architecture.md#shared-result-types) places the
-component among the foundations, and the
-[public API conventions](../../conventions/public-api.md) state the rules
-that every public interface follows; conventions
+`Evidence`, the evidence of a decision, `Truth`, a three-valued truth value,
+and `Completeness`, the completeness of a result. It states their values,
+their operations and their tests, and applies to the types in `src/shared.rs`
+and to every function of the library that returns them. The
+[architecture](../../architecture.md#shared-result-types) places the component
+among the foundations, and the [public API
+conventions](../../conventions/public-api.md) state the rules that every
+public interface follows; conventions
 [2](../../conventions/public-api.md#2-errors-separate-from-result-states),
 [3](../../conventions/public-api.md#3-extensible-enums-and-records) and
 [14](../../conventions/public-api.md#14-canonical-representation-and-equality)
@@ -19,11 +19,11 @@ concern these types and are not restated here. The mathematical states of
 contract). The types are written anew for kalyx; the earlier implementation
 served only as a reference, so [PORTING](../../../PORTING.md) has no row for
 them. No public entry of the library other than their own four operations
-returns any of the types yet: the first production caller of `Evidence`
-and `Truth` is to be the assumption queries of function expressions, and
-that of `Completeness` the root lists and the real sets, all planned for
-release 0.2, and no entry of that release produces numerical evidence
-except by combining evidence that is already numerical. The unit tests of
+returns any of the types yet: the first production caller of `Evidence` and
+`Truth` is to be the assumption queries of function expressions, and that of
+`Completeness` the root lists and the real sets (`RealSet`), all planned for
+release 0.2, and no entry of that release produces numerical evidence except
+by combining evidence that is already numerical. The unit tests of
 `src/shared.rs` and the tests in `tests/shared_results.rs` produce every
 variant through the operations. The other shared result type of the
 architecture, `Guarantee`, is planned for release 0.3 and not part of this
@@ -67,8 +67,8 @@ that take their operands by value and return the result itself, not a
   residual that was not solved. `Unsolved`: the result is only a residual,
   which does not mean that there is nothing to find. There is no variant for
   "everything": a request whose answer would be every point, such as the
-  roots of the zero polynomial, is a request failure of its own entry, which
-  the root lists fail with `OutsideDomain`.
+  roots of the zero polynomial, is a request failure of its own entry; the
+  root lists, planned for release 0.2, are to fail it with `OutsideDomain`.
 - **States are values.** An `Evidence`, a `Truth` or a `Completeness` is
   part of an answer, inside `Ok`, and never stands for a request failure: no
   `ErrorKind` stands for one of them, none converts into an `Error`, and
@@ -123,8 +123,8 @@ The types have these four operations:
   part is, so a part that is `PartialWithResidual` or `Unsolved` never makes
   the whole `Complete`: no residual is dropped. It is `Unsolved` only when
   every part is: when some part was solved, even in part, the whole holds
-  what was found and the residual of the other parts, also when the solved
-  part has no members. `Completeness::and` is commutative and associative
+  what was found together with every residual that remains, also when the
+  solved part has no members. `Completeness::and` is commutative and associative
   and has no neutral element, so a fold over several parts starts from the
   first part, and the producer states the completeness of a result with no
   parts. `Completeness::and` does not follow
@@ -151,7 +151,8 @@ the reason `std::convert::Infallible`.
 ## Requirements
 
 The shared result types had no requirement identifiers in the earlier
-implementation, which had no shared evidence type, so the requirements of
+implementation, which had no shared evidence or completeness type, so the
+requirements of
 this component are named after what they state. Tests are in
 `tests/shared_results.rs` unless the entry names `src/shared.rs`,
 `tests/root_names.rs` or a documentation test.
@@ -162,12 +163,13 @@ this component are named after what they state. Tests are in
 root, and are `#[non_exhaustive]`.
 
 - **Implemented here.** The private module `src/shared.rs`, the re-export in
-  `src/lib.rs` and the three names in `api/root-names.txt`.
+  `src/lib.rs`, the three names in `api/root-names.txt` and the three enums
+  in `api/public-enums.txt`.
 - **Tests.** The `compile_fail,E0004` documentation tests of `Evidence`,
-  `Truth` and `Completeness`, in which code outside the library matches the variants without a
-  wildcard arm and fails to compile, and
-  `the_crate_root_has_exactly_the_listed_public_names` in
-  `tests/root_names.rs`.
+  `Truth` and `Completeness`, in which code outside the library matches the
+  variants without a wildcard arm and fails to compile, and, in
+  `tests/root_names.rs`, `the_crate_root_has_exactly_the_listed_public_names`
+  and `every_public_enum_is_listed_and_non_exhaustive_but_the_exceptions`.
 
 ### Every variant is produced
 
@@ -232,9 +234,11 @@ operation.
 2. **Extensible enums.** For each type, one `compile_fail,E0004`
    documentation test.
 3. **Combinations.** The four negative tests of the requirements above, the
-   first two of them over all pairs of evidence and of completeness.
-4. **Names of the crate root.** The three names are in `api/root-names.txt`,
-   which `tests/root_names.rs` compares with the crate root.
+   first over all pairs of evidence and the second over all pairs of
+   completeness.
+4. **Names of the crate root and public enums.** The three names are in
+   `api/root-names.txt` and the three enums in `api/public-enums.txt`, which
+   `tests/root_names.rs` compares with the crate root and the sources.
 
 ## Extractability
 
