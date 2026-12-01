@@ -206,14 +206,13 @@ and the power of a product returns its factors here.
    item $(b, k)$, whose exponent is checked as an [exponent](#exponents)
    here, and any other operand $t$, a symbol or a call, the item $(t, 1)$.
    Coefficients are multiplied exactly.
-2. **Merging by key.** The key of an item $(b, k)$ is its base $b$ and the
-   sign of $k$. Items with equal keys merge by adding their exponents, which
-   have one sign, and the sum is checked as an [exponent](#exponents); then
-   the exponent of every item after merging is checked as well, an item
-   that merged with no other and the exponent 1 of a factor that is not a
-   power included. Items
-   of one base whose exponents have opposite signs have different keys and
-   are never merged: $x^2 x^{-1}$ and $x x^{-1}$ keep both factors, while
+2. **Merging by key.** The key of an item $(b, k)$ is its base $b$ and the sign
+   of $k$. Items with equal keys merge by adding their exponents, which have
+   one sign, and the sum is checked as an [exponent](#exponents); then the
+   exponent of every item after merging is checked as well, an item that merged
+   with no other and the exponent 1 of a factor that is not a power included.
+   Items of one base whose exponents have opposite signs have different keys
+   and are never merged: $x^2 x^{-1}$ and $x x^{-1}$ keep both factors, while
    $x^{-1} x^{-2} = x^{-3}$. A sum is compared by its primitive part, so
    $(2x + 2y)(y + x) = 2 (x + y)^2$.
 3. **Factors.** Each key gives one factor: the base for the exponent 1, and
@@ -478,35 +477,33 @@ without repetitions.
 ### Exponents
 
 An exponent is an `i64`. Every exponent that the term core takes or computes,
-the argument of `power`, the exponent of a power operand of a product, the
-sum of the exponents of one key in a product, the exponent of every merged
-item of a product, the item of one key and the implicit exponent 1 of a
-factor that is not a power included, the product of two exponents in a
-power of a power and an integer that the parser reads as the exponent of a
-power, is checked against
+the argument of `power`, the exponent of a power operand of a product, the sum
+of the exponents of one key in a product, the exponent of every merged item of
+a product, the item of one key and the implicit exponent 1 of a factor that is
+not a power included, the product of two exponents in a power of a power and an
+integer that the parser reads as the exponent of a power, is checked against
 `max_exponent` and against the width of `i64`: the effective bound is the
 smaller of `max_exponent` and $2^{63} - 1$, and an exponent of a larger
-magnitude fails with `ResourceLimit` naming `max_exponent`, with that
-effective value as `allowed`, as the
-[errors](../errors/contract.md#bounds-set-by-a-machine-width) state for a
-bound set by a machine width. Sums and products of exponents are computed
-exactly in `i128` before the check, and an exponent is checked before it is
-used, without a charge. So `i64::MIN` is never an exponent, and the negation
-of an exponent never overflows. An integer that the parser reads as an
-exponent and whose magnitude does not fit in a `u64` fails with the amount
+magnitude fails with `ResourceLimit` naming `max_exponent`, with that effective
+value as `allowed`, as the
+[errors](../errors/contract.md#bounds-set-by-a-machine-width) state for a bound
+set by a machine width. Sums and products of exponents are computed exactly in
+`i128` before the check, and an exponent is checked before it is used, without
+a charge. So `i64::MIN` is never an exponent, and the negation of an exponent
+never overflows. An integer that the parser reads as an exponent and whose
+magnitude does not fit in a `u64` fails with the amount
 `LimitAmount::Bound(u64::MAX)`, and its error carries the span that the parser
 gives. Under the default limits an exponent has a magnitude of at most 4096.
 Checking every item of a product after merging, as the specification of the
 canonical forms states, changes the behaviour of release 0.1, which checked
 only the sums of merged exponents: under a `max_exponent` of 0, `x y`, `-x`,
-`8 x`, `0 x` and `x - y` now fail with `ResourceLimit` naming
-`max_exponent`, and so do `x^5 y` and `x^-5 y` under a limit of 3 when
-`x^5` and `x^-5` were built under a larger one
-(`exponent_limits_check_every_merged_item` in `tests/terms.rs`). The
-canonical form of a term whose operands were built under the same limits
-does not change; an operand built under a larger limit, such as $x^{5000}$,
-now makes a product fail under the default limits where release 0.1 gave a
-value.
+`8 x`, `0 x` and `x - y` now fail with `ResourceLimit` naming `max_exponent`,
+and so do `x^5 y` and `x^-5 y` under a limit of 3 when `x^5` and `x^-5` were
+built under a larger one (`exponent_limits_check_every_merged_item` in
+`tests/terms.rs`). Under a positive `max_exponent`, the canonical form of a
+term whose operands were built under the same limits does not change; an
+operand built under a larger limit, such as $x^{5000}$, now makes a product
+fail under the default limits where release 0.1 gave a value.
 
 ### Calls and reserved names
 
@@ -1204,21 +1201,20 @@ constructs R1 to R7, the provable design rules 1 to 9 and the loop shapes.
   `TermDisplayToken` and `SumOperand` (R6). R7 concerns Lean code, which the
   component does not have.
 - **Loop shapes.** A function has at most one loop, at the top level of its
-  body. A function with a loop has no `?` and no `return` before the loop:
-  a check or a call with `?` that comes first, such as the sort that orders
-  the items of a collection or the power of the coefficient of a product, is
-  in a loopless function that then calls the helper with the loop, so no
-  value that needs dropping is held at a `?` before a loop, whatever the
-  number of `?` in the loop. The helpers `factor_powers`, `unique_in_order`,
-  `ordered_factors` and the two `merge_in_order` of products and sums were
-  given this shape by a rewrite of merged code, which changed no behaviour:
-  the bodies from before it are copied into `#[cfg(test)]` modules of their
-  files, and differential tests compare each copy with the rewritten code
-  under every work budget. Slices are walked by index
-  loops, work lists by `while let` over `Vec::pop`, and the merges of a power
-  of a power by `while let` over a step function called with `?`; the
-  content of a sum reads its first two coefficients without a loop; no loop
-  condition is a macro.
+  body. A function with a loop has no `?` and no `return` before the loop: a
+  check or a call with `?` that comes first, such as the sort that orders the
+  items of a collection or the power of the coefficient of a product, is in a
+  loopless function that then calls the helper with the loop, so no value that
+  needs dropping is held at a `?` before a loop, whatever the number of `?` in
+  the loop. The helpers `factor_powers`, `unique_in_order`, `ordered_factors`
+  and the two `merge_in_order` of products and sums were given this shape by a
+  rewrite of merged code, which changed no behaviour: the bodies from before it
+  are copied into `#[cfg(test)]` modules of their files, and differential tests
+  compare each copy with the rewritten code under every work budget. Slices are
+  walked by index loops, work lists by `while let` over `Vec::pop`, and the
+  merges of a power of a power by `while let` over a step function called with
+  `?`; the content of a sum reads its first two coefficients without a loop; no
+  loop condition is a macro.
 - **Traversal frames.** The frames of comparison and display,
   `TermOrderStep` and `TermDisplayStep`, and the stacks of the collection of
   bases and of drop hold owned terms and copied scalars; no frame has a

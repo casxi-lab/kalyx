@@ -443,9 +443,13 @@ mod rewrite_copies {
         items
     }
 
-    // The rewritten `collect` and its copy agree on no item, one, items of
-    // one key that merge, items of one base with exponents of both signs,
-    // which do not, and twenty items, under every work budget.
+    // The rewritten `collect` and its copy agree on no item, one, four items
+    // of four bases, six items in which two pairs of one key merge, and
+    // twenty items, in which bases also occur with exponents of both signs,
+    // which do not merge, under every work budget. The copy is the `collect`
+    // from before the exponent of every merged item was checked; the two
+    // agree here because every exponent of the lists is within the default
+    // limits.
     #[test]
     fn collect_agrees_with_its_copy() {
         let lists = [

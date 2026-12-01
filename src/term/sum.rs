@@ -574,9 +574,11 @@ mod rewrite_copies {
         monomials
     }
 
-    // The rewritten `collect` and its copy agree on no monomial, one,
-    // monomials of one core that merge, some to zero, and twenty monomials,
-    // under every work budget.
+    // The rewritten `collect` and its copy agree on no monomial, one, nine
+    // monomials, two of which have one core and merge, twenty monomials, in
+    // which cores repeat with coefficients of both signs, and twenty-four
+    // monomials, whose three monomials of each core merge to zero, under
+    // every work budget.
     #[test]
     fn collect_agrees_with_its_copy() {
         let lists = [
@@ -584,6 +586,7 @@ mod rewrite_copies {
             monomials(1, &[(2, 3)]),
             monomials(9, &[(1, 1), (-1, 1), (1, 2)]),
             monomials(20, &[(3, 4), (-5, 6), (7, 1)]),
+            monomials(24, &[(1, 1), (-1, 2), (-1, 2)]),
         ];
         for list in &lists {
             agree_under_every_budget(

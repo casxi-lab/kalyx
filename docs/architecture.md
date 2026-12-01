@@ -268,13 +268,12 @@ The constructors keep every term in canonical form:
   product or the base of a power is always taken by its primitive part.
 
 The canonical form does not depend on the order in which a term was built:
-under associativity and commutativity the result is the same, and rebuilding
-a canonical term, under a positive `max_exponent` that admits its exponents
-([TRM-R02](components/terms/contract.md#trm-r02)), gives a structurally
-equal term. So scaled copies of one sum
-merge in every grouping: with $s = x + y$, $a = 2s$ and $b = -s$, the sums
-$a + b + b$ and $(a + b) + b$ are both 0, $(a + b) + (a + b)$ and
-$a + b + a + b$ are both $2x + 2y$, and $s - s = 0$.
+under associativity and commutativity the result is the same, and rebuilding a
+canonical term, under a positive `max_exponent` that admits its exponents
+([TRM-R02](components/terms/contract.md#trm-r02)), gives a structurally equal
+term. So scaled copies of one sum merge in every grouping: with $s = x + y$,
+$a = 2s$ and $b = -s$, the sums $a + b + b$ and $(a + b) + b$ are both 0,
+$(a + b) + (a + b)$ and $a + b + a + b$ are both $2x + 2y$, and $s - s = 0$.
 
 ### Strict numeric evaluation
 
@@ -315,19 +314,18 @@ the condition has a value.
 
 The negative power that `power` and `divide` introduce is kept as well: the
 result is undefined wherever the base or the divisor is 0, unless the
-construction fails with `DivisionByZero`. A canonical form of an input
-without `piecewise` therefore never hides a point where its input is
-undefined; with `piecewise` (planned), it holds only in the weaker form that
-the
-[terms contract](components/terms/contract.md#negative-exponents-and-witnesses)
-states, since the witness rules can drop a point where the input is
-undefined only through a `piecewise`. With the other calls (planned), it
-holds because such a call is a total uninterpreted atom of the term core, and the
-partiality of a function is carried by the condition of a
-[function value](#domains-of-calls), not by the term: as terms,
-$0 \cdot \log x$ and $\log x - \log x$ are 0 and $(\log x)^0$ is 1, and the
-function value of each keeps the condition $x \ne 0$. Where a simplification
-would lose a base, the term keeps a witness instead:
+construction fails with `DivisionByZero`. A canonical form of an input without
+`piecewise` therefore never hides a point where its input is undefined; with
+`piecewise` (planned), it holds only in the weaker form that the [terms
+contract](components/terms/contract.md#negative-exponents-and-witnesses)
+states, since the witness rules can drop a point where the input is undefined
+only through a `piecewise`. With the other calls (planned), it holds because
+such a call is a total uninterpreted atom of the term core, and the partiality
+of a function is carried by the condition of a [function
+value](#domains-of-calls), not by the term: as terms, $0 \cdot \log x$ and
+$\log x - \log x$ are 0 and $(\log x)^0$ is 1, and the function value of each
+keeps the condition $x \ne 0$. Where a simplification would lose a base, the
+term keeps a witness instead:
 
 - a product whose coefficient is 0 is $0 \cdot \prod_{b \in \max N} b^{-1}$,
   and the number 0 when the set is empty;
