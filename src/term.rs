@@ -302,8 +302,9 @@ impl Term {
     /// the magnitude of its numerator. The nodes are checked and charged as
     /// every constructor does, and a principal root charges one unit per
     /// step of its search of the divisors of its degree, that is per
-    /// integer from 2 that the search reaches, a divisor or not, and, for
-    /// an integer root, per bit chosen and per step of Newton's method.
+    /// integer from 2 that the search reaches, a divisor or not, and per
+    /// integer again after each reduction by it, and, for an integer root,
+    /// per bit chosen and per step of Newton's method.
     ///
     /// ```
     /// use kalyx::context::CancelFlag;
