@@ -743,6 +743,7 @@ rings use it, not a type of their own.
   whose helpers are generic over every coefficient ring whose zero test
   decides, with no bound on the elements, and are instantiated with
   $\mathbb{Q}$; and the generic helpers of `tests/polynomial_properties.rs`,
+  instantiated with $\mathbb{Q}$ and with residue rings $\mathbb{Z}/n$,
   which compare coefficients only by `subtract` and `zero_test` of the
   coefficient ring.
 
@@ -984,7 +985,13 @@ of their operands.
    associativity of products, distributivity, the linearity of the derivative
    and the product rule; and $(x + 1)^n$ for $n = 0, \dots, 224$, 225 cases,
    compared coefficient by coefficient with binomial coefficients computed in
-   the test.
+   the test. Over the composite residue rings $\mathbb{Z}/4$,
+   $\mathbb{Z}/6$ and $\mathbb{Z}/12$, whose coefficients have zero
+   divisors, products commute, associate and distribute over sums on 1,000
+   cases from a fixed seed for each modulus, in canonical form and against a
+   reference of residues written in the test, and the cases meet products of
+   two nonzero coefficients that are zero
+   (`residue_ring_polynomials_satisfy_the_ring_laws`).
 6. **Depth.** On a thread with a stack of 2 MiB and `max_depth` above the
    depth, a chain of depth above 100,000 whose polynomial stays small expands
    and differentiates to its result, and a chain of that depth whose
