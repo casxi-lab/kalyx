@@ -476,6 +476,13 @@ pub(super) fn primitive(sum: &Term, context: &mut Context) -> Result<(Rational, 
     Ok((content, part))
 }
 
+/// Whether the content of the canonical sum `sum` is negative: the sign
+/// that the parity of a call reads. Charges nothing and allocates nothing.
+pub(super) fn has_negative_content(sum: &Term) -> Result<bool> {
+    let (constant, coefficients) = sum_parts(sum)?;
+    Ok(leading_coefficient(constant, coefficients).is_negative())
+}
+
 /// The content of the canonical sum `sum`: the coefficient of its first
 /// monomial whose coefficient is not 0, or its constant when its only
 /// monomial has the coefficient 0. At most one monomial of a canonical sum,

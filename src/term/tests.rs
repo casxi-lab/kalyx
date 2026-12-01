@@ -1,8 +1,8 @@
-//! Unit tests of the term core that need its private parts: the reserved
-//! call node, the measures cached in the nodes against a count written here,
-//! the structural invariants of canonical forms on fixed terms, sharing
-//! without an intern table, drop with shared subterms, and the scaling and
-//! the primitive parts of sums.
+//! Unit tests of the term core that need its private parts: the call node
+//! and the records that the call constructor reads, the measures cached in
+//! the nodes against a count written here, the structural invariants of
+//! canonical forms on fixed terms, sharing without an intern table, drop
+//! with shared subterms, and the scaling and the primitive parts of sums.
 
 use std::cmp::Ordering;
 use std::rc::Rc;
@@ -11,6 +11,10 @@ use super::exponent::mergeable;
 use super::node::{CallClass, TermShape, is_one};
 use super::*;
 use crate::context::CancelFlag;
+use crate::registry::{
+    self, FunctionFamily, FunctionId, FunctionIdentityClass, FunctionIdentityCondition,
+    FunctionIdentityId, FunctionQuarterValue,
+};
 use crate::{ErrorKind, FaultKind, Limits};
 
 fn context() -> Context {
@@ -29,9 +33,10 @@ fn show(term: &Term, c: &mut Context) -> String {
     term.display(c).unwrap()
 }
 
-/// A test-only constructor of the reserved call node, which no constructor
-/// of this release builds: the tests pin its place in the order and in the
-/// rules of sums, products and powers.
+/// A test-only constructor of a call node of any name and class, which
+/// applies no rule: no constructor builds a formal call, so the tests pin its
+/// place in the order and in the rules of sums, products and powers through
+/// it.
 fn reserved_call(
     name: &str,
     class: CallClass,
@@ -53,8 +58,14 @@ fn order(left: &Term, right: &Term, c: &mut Context) -> Ordering {
     left.compare(right, c).unwrap()
 }
 
+/// The call of the registered function `name`, built by the call
+/// constructor.
+fn registered(name: &str, arguments: &[Term], c: &mut Context) -> Term {
+    Term::call(name, arguments, c).unwrap()
+}
+
 // ---------------------------------------------------------------------------
-// The reserved call node
+// The call node
 
 // A call has rank 3: after numbers and symbols, before powers, products and
 // sums.
@@ -64,7 +75,7 @@ fn calls_sort_after_symbols_and_before_powers() {
     let x = symbol("x", c);
     let y = symbol("y", c);
     let seven = integer(7, c);
-    let f = call("f", CallClass::Registered, std::slice::from_ref(&x), c);
+    let f = registered("sin", std::slice::from_ref(&x), c);
     let square = x.power(2, c).unwrap();
     let product = Term::product(&[x.clone(), y.clone()], c).unwrap();
     let sum = Term::sum(&[x.clone(), y.clone()], c).unwrap();
@@ -83,27 +94,59 @@ fn calls_sort_after_symbols_and_before_powers() {
 }
 
 // Calls compare by the bytes of the head name, the head class, the arguments
-// one by one and the number of arguments, in that order.
+// one by one and the number of arguments, in that order. The call
+// constructor builds registered calls, whose head holds the name of the
+// function in a string of its own length, and a call costs its head name,
+// its arguments and 4 bytes per argument, and charges one unit and one per
+// argument for its node; formal calls come from the test constructor.
 #[test]
-fn calls_order_by_head_name_class_arguments_and_count() {
+fn calls_order_by_head_name_class_and_arguments() {
     let c = &mut context();
     let x = symbol("x", c);
     let y = symbol("y", c);
-    let f_x = call("f", CallClass::Formal, std::slice::from_ref(&x), c);
-    let g_x = call("g", CallClass::Registered, std::slice::from_ref(&x), c);
-    let f_y = call("f", CallClass::Formal, std::slice::from_ref(&y), c);
-    let registered = call("f", CallClass::Registered, std::slice::from_ref(&y), c);
-    let f_x_y = call("f", CallClass::Formal, &[x.clone(), y.clone()], c);
-    // The name decides before the arguments: f(y) < g(x).
-    assert_eq!(order(&f_y, &g_x, c), Ordering::Less);
+    let sin_y = registered("sin", std::slice::from_ref(&y), c);
+    let tan_x = registered("tan", std::slice::from_ref(&x), c);
+    let sin_x = registered("sin", std::slice::from_ref(&x), c);
+    let formal = call("sin", CallClass::Formal, std::slice::from_ref(&y), c);
+    // The name decides before the arguments: sin(y) < tan(x), and
+    // asin(x) < sin(x) by their first bytes.
+    assert_eq!(order(&sin_y, &tan_x, c), Ordering::Less);
+    let asin_x = registered("asin", std::slice::from_ref(&x), c);
+    assert_eq!(order(&asin_x, &sin_x, c), Ordering::Less);
     // Then the class: Registered before Formal.
-    assert_eq!(order(&registered, &f_y, c), Ordering::Less);
+    assert!(
+        matches!(&sin_y.0.shape, TermShape::Call(head) if matches!(head.class, CallClass::Registered))
+    );
+    assert_eq!(order(&sin_y, &formal, c), Ordering::Less);
     // Then the arguments one by one, then their number.
-    assert_eq!(order(&f_x, &f_y, c), Ordering::Less);
+    assert_eq!(order(&sin_x, &sin_y, c), Ordering::Less);
+    let f_x = call("f", CallClass::Formal, std::slice::from_ref(&x), c);
+    let f_y = call("f", CallClass::Formal, std::slice::from_ref(&y), c);
+    let f_x_y = call("f", CallClass::Formal, &[x.clone(), y.clone()], c);
     assert_eq!(order(&f_x, &f_x_y, c), Ordering::Less);
     assert_eq!(order(&f_x_y, &f_y, c), Ordering::Less);
-    let again = call("f", CallClass::Formal, &[x.clone(), y.clone()], c);
-    assert!(f_x_y.equals(&again, c).unwrap());
+    let again = registered("sin", std::slice::from_ref(&x), c);
+    assert!(sin_x.equals(&again, c).unwrap());
+    // The head name is stored at its own length.
+    assert_eq!(sin_x.as_call(), Some("sin"));
+    assert_eq!(asin_x.as_call(), Some("asin"));
+    let three = integer(3, c);
+    let root = registered("rootn", &[x.clone(), three.clone()], c);
+    assert_eq!(root.as_call(), Some("rootn"));
+    assert_eq!(root.children().len(), 2);
+    // The cost: 3 + 4 + 1 bytes for sin(x), 4 + 4 + 1 for asin(x), and
+    // 5 + 8 + 1 + 6 for rootn(x, 3), whose degree costs the bytes of the
+    // rational 3/1.
+    assert_eq!(sin_x.storage(), Storage::new(2, 8));
+    assert_eq!(asin_x.storage(), Storage::new(2, 9));
+    assert_eq!(root.storage(), Storage::new(3, 20));
+    // The node charges one unit and one per argument.
+    let before = c.work_used();
+    registered("sin", std::slice::from_ref(&x), c);
+    assert_eq!(c.work_used() - before, 2);
+    let before = c.work_used();
+    registered("rootn", &[x, three], c);
+    assert_eq!(c.work_used() - before, 3);
 }
 
 // A call is an atom of sums, products and powers: equal calls merge as
@@ -136,8 +179,8 @@ fn calls_are_atoms_of_sums_products_and_powers() {
     assert!(bases[0].equals(&x, c).unwrap());
 }
 
-// The provisional cost of the reserved call: its head name, its arguments
-// and 4 bytes per argument.
+// The cost of a call: its head name, its arguments and 4 bytes per
+// argument.
 #[test]
 fn the_cost_of_a_call_counts_its_name_and_arguments() {
     let c = &mut context();
@@ -312,7 +355,29 @@ fn samples(c: &mut Context) -> Vec<Term> {
     let i_x = Term::product(&[i.clone(), x.clone()], c).unwrap();
     let i_cubed = i.power(3, c).unwrap();
     let i_fifth = i.power(5, c).unwrap();
+    let root_x = registered("sqrt", std::slice::from_ref(&x), c);
+    let root_power = Term::product(
+        &[x.clone(), root_x.clone(), root_x.clone(), root_x.clone()],
+        c,
+    )
+    .unwrap();
+    let minus_sine = registered("sin", &[inverse.negate(c).unwrap()], c);
+    let imaginary_root = registered("sqrt", &[integer(-12, c)], c);
+    let quartic_root = registered("rootn", &[integer(-4, c), integer(4, c)], c);
+    let reflected = registered("acos", &[x.negate(c).unwrap()], c);
+    let cube_root = registered("rootn", &[sum.clone(), integer(3, c)], c);
+    let cube_root_square = cube_root.power(2, c).unwrap();
+    let cube_root_inverse = cube_root.power(-4, c).unwrap();
     vec![
+        root_x,
+        root_power,
+        minus_sine,
+        imaginary_root,
+        quartic_root,
+        reflected,
+        cube_root,
+        cube_root_square,
+        cube_root_inverse,
         pi,
         i,
         pi_inverse,
@@ -422,6 +487,11 @@ fn check_power(base: &Term, k: i64) -> std::result::Result<(), String> {
     }
     if base.as_constant() == Some("i") {
         return Err("a power of i, which reduces".into());
+    }
+    if let Some(degree) = root::root_degree(base)
+        && k >= degree
+    {
+        return Err("a power of a root whose exponent reaches its degree".into());
     }
     if let Some((_, j)) = base.as_power()
         && mergeable(j, k)
@@ -617,15 +687,14 @@ fn scaling_keeps_the_cores_and_the_primitive_part_has_the_content_1() {
 // Calls and the polynomials
 
 // The expansion into polynomials fails with `NotPolynomial` as soon as it
-// enters a call, before its arguments, wherever the call stands; no term of
-// this release is a call, so only this test can build one.
+// enters a call, before its arguments, wherever the call stands.
 #[test]
 fn the_expansion_into_polynomials_rejects_a_call() {
     let c = &mut context();
     let ring =
         crate::polynomial::PolynomialRing::new(crate::coefficient::Rationals, "x", c).unwrap();
     let x = symbol("x", c);
-    let f = call("f", CallClass::Registered, std::slice::from_ref(&x), c);
+    let f = registered("exp", std::slice::from_ref(&x), c);
     let not_polynomial = ErrorKind::Fault(FaultKind::NotPolynomial);
     assert_eq!(ring.expand(&f, c).unwrap_err().kind(), not_polynomial);
     let sum = Term::sum(&[x.clone(), f.clone()], c).unwrap();
@@ -717,4 +786,213 @@ pub(super) fn sample_terms() -> Vec<Term> {
         y.power(-2, c).unwrap(),
         sum.power(3, c).unwrap(),
     ]
+}
+
+// ---------------------------------------------------------------------------
+// The records that the call constructor reads
+
+/// The functions of the registry, in the order of the records.
+const FUNCTIONS: [FunctionId; 11] = [
+    FunctionId::Sin,
+    FunctionId::Cos,
+    FunctionId::Tan,
+    FunctionId::Asin,
+    FunctionId::Acos,
+    FunctionId::Atan,
+    FunctionId::Exp,
+    FunctionId::Log,
+    FunctionId::Sqrt,
+    FunctionId::Rootn,
+    FunctionId::Abs,
+];
+
+/// The name of the record of `id`.
+fn function_name(id: FunctionId) -> String {
+    let record = registry::record(id);
+    String::from_utf8(record.name[..record.length].to_vec()).unwrap()
+}
+
+/// The arguments of a call of `id` at `operand`: the literal degree 3 follows
+/// the operand of a function of two arguments, `rootn`.
+fn arguments_at(id: FunctionId, operand: &Term, c: &mut Context) -> Vec<Term> {
+    if registry::record(id).arity == 2 {
+        vec![operand.clone(), integer(3, c)]
+    } else {
+        vec![operand.clone()]
+    }
+}
+
+// A value $q \pi$ of a point-value slot is the product of $q$ and $\pi$ built by
+// the product constructor, which checks the exponent 1 of $\pi$ against
+// `max_exponent`: under a limit of 0, asin(1), acos(0) and atan(1) fail with
+// `ResourceLimit` naming `max_exponent`, as the product of 1/2 and pi does,
+// and under the default limits each is that product.
+#[test]
+fn values_q_pi_are_built_by_the_product_constructor() {
+    use crate::number::Integer;
+    use crate::{LimitField, LimitId};
+
+    let exponent = LimitId::Field(LimitField::Exponent);
+    let none = &mut Context::new(Limits::new().with_max_exponent(0), CancelFlag::new());
+    let half = Rational::from(1).divide(&Rational::from(2), none).unwrap();
+    let half = Term::number(half, none).unwrap();
+    let pi = Term::constant("pi", none).unwrap();
+    let error = Term::product(&[half, pi], none).unwrap_err();
+    assert_eq!(error.exceeded().unwrap().id(), &exponent);
+    let c = &mut context();
+    for (name, operand, denominator) in [("asin", 1, 2_i64), ("acos", 0, 2), ("atan", 1, 4)] {
+        let argument = integer(operand, none);
+        let error = Term::call(name, &[argument], none).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ResourceLimit, "{name}({operand})");
+        assert_eq!(error.exceeded().unwrap().id(), &exponent);
+        let argument = integer(operand, c);
+        let value = Term::call(name, &[argument], c).unwrap();
+        let q = Rational::new(Integer::from(1_i64), Integer::from(denominator), c).unwrap();
+        let q = Term::number(q, c).unwrap();
+        let pi = Term::constant("pi", c).unwrap();
+        let expected = Term::product(&[q, pi], c).unwrap();
+        assert!(value.equals(&expected, c).unwrap(), "{name}({operand})");
+    }
+}
+
+// A value $c i$ or $i \sqrt{-q}$ of a principal square root is built by the
+// product constructor, which checks the exponent 1 of $i$ against
+// `max_exponent`: under a limit of 0, sqrt(-4) and sqrt(-12) fail with
+// `ResourceLimit` naming `max_exponent`, as the product of 2 and i does,
+// while sqrt(-1) is the constant i. Under the default limits each value is
+// that product, and the quartic root $t + t i$ is that sum.
+#[test]
+fn values_c_i_are_built_by_the_product_constructor() {
+    use crate::{LimitField, LimitId};
+
+    let exponent = LimitId::Field(LimitField::Exponent);
+    let none = &mut Context::new(Limits::new().with_max_exponent(0), CancelFlag::new());
+    let two = integer(2, none);
+    let i = Term::constant("i", none).unwrap();
+    let error = Term::product(&[two, i.clone()], none).unwrap_err();
+    assert_eq!(error.exceeded().unwrap().id(), &exponent);
+    for operand in [-4, -12] {
+        let argument = integer(operand, none);
+        let error = Term::call("sqrt", &[argument], none).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ResourceLimit, "sqrt({operand})");
+        assert_eq!(error.exceeded().unwrap().id(), &exponent);
+    }
+    let argument = integer(-1, none);
+    let value = Term::call("sqrt", &[argument], none).unwrap();
+    assert!(value.equals(&i, none).unwrap());
+
+    let c = &mut context();
+    let i = Term::constant("i", c).unwrap();
+    let value = Term::call("sqrt", &[integer(-4, c)], c).unwrap();
+    let expected = Term::product(&[integer(2, c), i.clone()], c).unwrap();
+    assert!(value.equals(&expected, c).unwrap());
+    let value = Term::call("sqrt", &[integer(-12, c)], c).unwrap();
+    let root = Term::call("sqrt", &[integer(12, c)], c).unwrap();
+    let expected = Term::product(&[i.clone(), root], c).unwrap();
+    assert!(value.equals(&expected, c).unwrap());
+    assert_eq!(show(&value, c), "i*sqrt(12)");
+    let value = Term::call("rootn", &[integer(-64, c), integer(4, c)], c).unwrap();
+    let imaginary = Term::product(&[integer(2, c), i], c).unwrap();
+    let expected = Term::sum(&[integer(2, c), imaginary], c).unwrap();
+    assert!(value.equals(&expected, c).unwrap());
+}
+
+// The call constructor takes its rules from the records of the registry: at
+// the argument of each point-value slot of each of the eleven functions, 0,
+// 1, -1 or i, the call is the term that the template of the slot gives, the
+// 19 registered values; at each quarter turn k pi / 2 of the records with
+// the quarter-turn family, the call is the term of entry k, or fails with
+// `OutsideDomain` where the entry is outside the domain; and each of the four
+// unconditional entries of the identity list that the constructor and the
+// products apply is read as unconditional and gives its right side, the
+// roots of the powers of roots being recognized through `root_pow`.
+#[test]
+fn the_call_constructor_reads_its_rules_from_the_registry() {
+    let c = &mut context();
+    let x = symbol("x", c);
+    let i = Term::constant("i", c).unwrap();
+    let pi = Term::constant("pi", c).unwrap();
+    let points = [integer(0, c), integer(1, c), integer(-1, c), i];
+    let mut values = 0;
+    let mut turns = 0;
+    for id in FUNCTIONS {
+        let name = function_name(id);
+        let items = registry::items(id);
+        let slots = [
+            items.at_zero,
+            items.at_one,
+            items.at_minus_one,
+            items.at_unit,
+        ];
+        for (slot, point) in slots.into_iter().zip(&points) {
+            let Some(expected) = call::point_term(slot, point, Some(3), c).unwrap() else {
+                continue;
+            };
+            let built = registered(&name, &arguments_at(id, point, c), c);
+            let at = show(point, c);
+            assert!(built.equals(&expected, c).unwrap(), "{name} at {at}");
+            values += 1;
+        }
+        if items.family != FunctionFamily::QuarterTurns {
+            for entry in items.quarter_turns {
+                assert_eq!(entry, FunctionQuarterValue::NoQuarterTurns, "{name}");
+            }
+            continue;
+        }
+        for (k, entry) in items.quarter_turns.into_iter().enumerate() {
+            let half = Rational::from(k as i64)
+                .divide(&Rational::from(2), c)
+                .unwrap();
+            let turn = Term::number(half, c).unwrap();
+            let argument = Term::product(&[turn, pi.clone()], c).unwrap();
+            let result = Term::call(&name, &[argument], c);
+            if entry == FunctionQuarterValue::Undefined {
+                let error = result.unwrap_err();
+                assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+            } else {
+                let expected = call::quarter_term(entry, c).unwrap().unwrap();
+                assert!(
+                    result.unwrap().equals(&expected, c).unwrap(),
+                    "{name} at {k}"
+                );
+            }
+            turns += 1;
+        }
+    }
+    assert_eq!(values, 19);
+    assert_eq!(turns, 12);
+    let entries = [
+        FunctionIdentityId::SqrtEqRootn,
+        FunctionIdentityId::RootnOne,
+        FunctionIdentityId::AbsAbs,
+        FunctionIdentityId::RootPow,
+    ];
+    for entry in entries {
+        let identity = registry::identity(entry);
+        assert_eq!(identity.class, FunctionIdentityClass::Unconditional);
+        assert_eq!(identity.condition, FunctionIdentityCondition::NoCondition);
+    }
+    // rootn(x, 2) = sqrt(x) and rootn(x, 1) = x.
+    let sqrt_x = registered("sqrt", std::slice::from_ref(&x), c);
+    let two = integer(2, c);
+    let square_root = registered("rootn", &[x.clone(), two], c);
+    assert!(square_root.equals(&sqrt_x, c).unwrap());
+    let one = integer(1, c);
+    let first = registered("rootn", &[x.clone(), one], c);
+    assert!(first.equals(&x, c).unwrap());
+    // |abs(x)| = abs(x).
+    let abs_x = registered("abs", std::slice::from_ref(&x), c);
+    let nested = registered("abs", std::slice::from_ref(&abs_x), c);
+    assert!(nested.equals(&abs_x, c).unwrap());
+    // rootn(x, 3)^7 = x^2 rootn(x, 3), the roots recognized by root_pow.
+    let three = integer(3, c);
+    let cube_root = registered("rootn", &[x.clone(), three], c);
+    assert_eq!(root::root_degree(&sqrt_x), Some(2));
+    assert_eq!(root::root_degree(&cube_root), Some(3));
+    assert_eq!(root::root_degree(&abs_x), None);
+    let power = cube_root.power(7, c).unwrap();
+    assert_eq!(show(&power, c), "x^2*rootn(x, 3)");
+    let square = x.power(2, c).unwrap();
+    let expected = Term::product(&[square, cube_root], c).unwrap();
+    assert!(power.equals(&expected, c).unwrap());
 }

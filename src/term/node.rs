@@ -27,15 +27,8 @@ pub(super) enum TermShape {
     Constant(NamedConstant),
     /// A symbol, by its name, without children.
     Symbol(Box<str>),
-    /// A call of a function, reserved: no constructor of this release builds
-    /// one. The children are the arguments, in their given order.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the call node is reserved; only the tests of the term core build one"
-        )
-    )]
+    /// A call of a function. The children are the arguments, in their given
+    /// order.
     Call(CallHead),
     /// An integer power with this exponent; the only child is the base.
     Power(i64),
@@ -68,19 +61,19 @@ impl NamedConstant {
     }
 }
 
-/// The head of a reserved call node: the name of the function and its class.
+/// The head of a call node: the name of the function and its class.
 pub(super) struct CallHead {
     pub(super) name: Box<str>,
     pub(super) class: CallClass,
 }
 
 /// What the head of a call names. Calls of one name order `Registered`
-/// before `Formal`.
+/// before `Formal`. The call constructor builds only registered calls.
 #[cfg_attr(
     not(test),
     expect(
         dead_code,
-        reason = "the call node is reserved; only the tests of the term core build one"
+        reason = "no constructor builds a formal call; only the tests of the term core build one"
     )
 )]
 #[non_exhaustive]
@@ -88,7 +81,7 @@ pub(super) struct CallHead {
 pub(super) enum CallClass {
     /// A function of the function registry.
     Registered,
-    /// A formal function symbol, such as an unknown function $f$.
+    /// A formal call, whose head the registry does not hold.
     Formal,
 }
 
