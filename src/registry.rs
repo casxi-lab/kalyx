@@ -29,7 +29,7 @@
     not(test),
     expect(
         dead_code,
-        reason = "the registry has no production caller yet; its unit tests read every record"
+        reason = "no record holds the variant `Empty` of a slot that every record fills; only the unit tests name it"
     )
 )]
 

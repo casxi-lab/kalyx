@@ -19,6 +19,18 @@
 //! factors do not cover its base. A coefficient other than 0 and 1 times a
 //! single factor that is a sum is that sum scaled by the coefficient, so no
 //! product has a sum as its only factor.
+//!
+//! The merging runs in rounds. A merged item whose base is a root of a
+//! literal degree $n$, `sqrt(u)` or `rootn(u, n)`, and whose exponent is
+//! $k \ge n$ keeps the exponent $k \bmod n$, and the parts of
+//! $u^{\lfloor k/n \rfloor}$ return to the merging: its coefficient and its
+//! ones settle, and its items and constants start the next round together
+//! with the merged ones, so $\sqrt{x} \sqrt{x} y = x y$ and
+//! $\sqrt{x}^3 = x \sqrt{x}$. A negative exponent leaves a root as it is.
+//! Each round sorts and merges again and is charged as the first; the items
+//! of a round lie inside the radicands of the roots that returned them, so
+//! one round more than the largest depth of the bases ends the rounds, and
+//! running out of rounds is a `Fault(Internal)`.
 
 use std::cmp::Ordering;
 
@@ -31,6 +43,7 @@ use super::node::{
     self, NamedConstant, TermShape, constant_of, first_child, internal, is_one, is_sum,
     multiply_rationals,
 };
+use super::root;
 use super::sort::{self, SortItem, compare_items, item_at};
 use super::sum;
 use super::witness;
@@ -107,6 +120,22 @@ struct ProductState {
     witnesses: Vec<Term>,
 }
 
+/// A product whose rounds have ended: its coefficient, the reduced powers
+/// of its constants, its merged entries and its ones.
+struct SettledProduct {
+    coefficient: Rational,
+    powers: Vec<ConstantItem>,
+    entries: Vec<FactorItem>,
+    witnesses: Vec<Term>,
+}
+
+/// The outcome of one round of merging: the settled product, or the state
+/// of the next round, to which items returned.
+enum ProductRound {
+    Settled(SettledProduct),
+    Again(ProductState),
+}
+
 /// The canonical product of `coefficient` and `operands`.
 pub(super) fn product(
     coefficient: Rational,
@@ -122,6 +151,71 @@ pub(super) fn product(
     let mut pending = Vec::with_capacity(operands.len());
     push_reversed(&mut pending, operands);
     drain(&mut state, pending, context)?;
+    settle_and_finish(state, context)
+}
+
+/// The canonical power $b^k$ of a root `base` $= b$ of a literal degree
+/// $n \le k$, `exponent` $= k$, which a power reduces as a product of the
+/// one item $(b, k)$; the exponent was checked.
+pub(super) fn power_of_root(base: Term, exponent: i64, context: &mut Context) -> Result<Term> {
+    let state = ProductState {
+        coefficient: Rational::from(1),
+        constants: Vec::new(),
+        items: vec![FactorItem { base, exponent }],
+        witnesses: Vec::new(),
+    };
+    settle_and_finish(state, context)
+}
+
+/// The rounds of merging, then the factors of the constants and the
+/// product of the settled parts.
+fn settle_and_finish(state: ProductState, context: &mut Context) -> Result<Term> {
+    let rounds = largest_depth(&state.items).saturating_add(1);
+    let settled = settle(state, rounds, context)?;
+    let constants = constant_factors(&settled.powers, context)?;
+    finish(
+        settled.coefficient,
+        constants,
+        &settled.entries,
+        &settled.witnesses,
+        context,
+    )
+}
+
+/// The largest depth of the bases of `items`, 0 for none. Its loop runs
+/// once for each item, which the work list has charged.
+fn largest_depth(items: &[FactorItem]) -> u64 {
+    let mut largest = 0;
+    let mut index = 0;
+    while index < items.len() {
+        let depth = items[index].base.depth();
+        if depth > largest {
+            largest = depth;
+        }
+        index += 1;
+    }
+    largest
+}
+
+/// The rounds of merging of `state`, at most `rounds` of them; running out
+/// of rounds is a broken invariant.
+fn settle(state: ProductState, rounds: u64, context: &mut Context) -> Result<SettledProduct> {
+    let mut pending = state;
+    let mut left = rounds;
+    while left > 0 {
+        left -= 1;
+        match round(pending, context)? {
+            ProductRound::Settled(settled) => return Ok(settled),
+            ProductRound::Again(next) => pending = next,
+        }
+    }
+    Err(internal("the rounds of a product did not settle"))
+}
+
+/// One round: the constants merge and reduce, the other items merge by key
+/// and their exponents are checked, and the merged roots reduce. The round
+/// settles when no item and no constant returns.
+fn round(state: ProductState, context: &mut Context) -> Result<ProductRound> {
     let (negative, powers) = merge_constants(&state.constants, context)?;
     let coefficient = if negative {
         state.coefficient.negate(context)?
@@ -129,8 +223,186 @@ pub(super) fn product(
         state.coefficient
     };
     let entries = collect(&state.items, context)?;
-    let constants = constant_factors(&powers, context)?;
-    finish(coefficient, constants, &entries, &state.witnesses, context)
+    let mut back = ProductState {
+        coefficient: Rational::from(1),
+        constants: Vec::new(),
+        items: Vec::new(),
+        witnesses: Vec::new(),
+    };
+    let kept = reduce_roots(entries, &mut back, context)?;
+    let coefficient = if is_one(&back.coefficient) {
+        coefficient
+    } else {
+        multiply_rationals(&coefficient, &back.coefficient, context)?
+    };
+    let mut witnesses = state.witnesses;
+    witnesses.append(&mut back.witnesses);
+    if back.items.is_empty() && back.constants.is_empty() {
+        return Ok(ProductRound::Settled(SettledProduct {
+            coefficient,
+            powers,
+            entries: kept,
+            witnesses,
+        }));
+    }
+    let mut constants = powers;
+    constants.append(&mut back.constants);
+    let mut items = kept;
+    items.append(&mut back.items);
+    Ok(ProductRound::Again(ProductState {
+        coefficient,
+        constants,
+        items,
+        witnesses,
+    }))
+}
+
+/// The merged entries with their roots reduced: an entry whose base is a
+/// root of a literal degree $n$ and whose exponent is $k \ge n$ keeps
+/// $k \bmod n$, dropped when it is 0, and gives the parts of
+/// $u^{\lfloor k/n \rfloor}$ to `back`, one unit for each. The loop runs
+/// once for each entry, which the merge has charged.
+fn reduce_roots(
+    entries: Vec<FactorItem>,
+    back: &mut ProductState,
+    context: &mut Context,
+) -> Result<Vec<FactorItem>> {
+    let mut kept = Vec::with_capacity(entries.len());
+    let mut index = 0;
+    while index < entries.len() {
+        if let Some(item) = reduce_entry(&entries[index], back, context)? {
+            kept.push(item);
+        }
+        index += 1;
+    }
+    Ok(kept)
+}
+
+/// One merged entry with its root reduced: the entry itself unless its
+/// base is a root of a literal degree $n$ and its exponent is $k \ge n$;
+/// otherwise one unit, the parts of $u^{\lfloor k/n \rfloor}$ into `back`,
+/// and the entry with the exponent $k \bmod n$, or none when that is 0.
+fn reduce_entry(
+    entry: &FactorItem,
+    back: &mut ProductState,
+    context: &mut Context,
+) -> Result<Option<FactorItem>> {
+    let same = FactorItem {
+        base: entry.base.clone(),
+        exponent: entry.exponent,
+    };
+    let degree = match root::root_degree(&entry.base) {
+        Some(degree) => degree,
+        None => return Ok(Some(same)),
+    };
+    if entry.exponent < degree {
+        return Ok(Some(same));
+    }
+    context.charge(1)?;
+    let radicand = first_child(&entry.base)?;
+    power_parts(back, &radicand, entry.exponent / degree, context)?;
+    let rest = entry.exponent % degree;
+    if rest == 0 {
+        return Ok(None);
+    }
+    Ok(Some(FactorItem {
+        base: same.base,
+        exponent: rest,
+    }))
+}
+
+/// The parts of the power `term`$^q$, $q \ge 1$, into `state`: of a number,
+/// its power into the coefficient; of a product, the power of its
+/// coefficient and the parts of each factor; of any other term, the parts
+/// of [`atom_power_parts`].
+fn power_parts(state: &mut ProductState, term: &Term, q: i64, context: &mut Context) -> Result<()> {
+    match &term.0.shape {
+        TermShape::Number(value) => {
+            let power = value.power(q, context)?;
+            state.coefficient = multiply_rationals(&state.coefficient, &power, context)?;
+            Ok(())
+        }
+        TermShape::Product(coefficient) => {
+            let power = coefficient.power(q, context)?;
+            state.coefficient = multiply_rationals(&state.coefficient, &power, context)?;
+            factor_power_parts(state, &term.0.children, q, context)
+        }
+        TermShape::Constant(_)
+        | TermShape::Symbol(_)
+        | TermShape::Call(_)
+        | TermShape::Power(_)
+        | TermShape::Sum(_, _) => atom_power_parts(state, term, q, context),
+    }
+}
+
+/// The parts of the powers $f^q$ of the factors $f$ of a product. The loop
+/// is in a helper of its own, which leaves through no `?` before it.
+fn factor_power_parts(
+    state: &mut ProductState,
+    factors: &[Term],
+    q: i64,
+    context: &mut Context,
+) -> Result<()> {
+    let mut index = 0;
+    while index < factors.len() {
+        atom_power_parts(state, &factors[index], q, context)?;
+        index += 1;
+    }
+    Ok(())
+}
+
+/// The parts of the power `term`$^q$, $q \ge 1$, of a term that is neither
+/// a number nor a product: a one $(b^{-1})^0$ is set aside, since every
+/// power of a one is the one itself; a power $b^j$ gives the item
+/// $(b, jq)$, whose exponent is checked; a sum $c \cdot p$ gives $c^q$ and
+/// the item $(p, q)$; and any other term $t$ the item $(t, q)$.
+fn atom_power_parts(
+    state: &mut ProductState,
+    term: &Term,
+    q: i64,
+    context: &mut Context,
+) -> Result<()> {
+    match &term.0.shape {
+        TermShape::Power(inner) => {
+            if *inner == 0 {
+                state.witnesses.push(term.clone());
+                return Ok(());
+            }
+            let merged = exponent::product(*inner, q, context)?;
+            let base = first_child(term)?;
+            push_item(state, base, merged);
+            Ok(())
+        }
+        TermShape::Sum(_, _) => {
+            let (content, part) = sum::primitive(term, context)?;
+            if !is_one(&content) {
+                let power = content.power(q, context)?;
+                state.coefficient = multiply_rationals(&state.coefficient, &power, context)?;
+            }
+            push_item(state, part, q);
+            Ok(())
+        }
+        TermShape::Constant(_) | TermShape::Symbol(_) | TermShape::Call(_) => {
+            push_item(state, term.clone(), q);
+            Ok(())
+        }
+        TermShape::Number(_) | TermShape::Product(_) => {
+            Err(internal("a number or a product as a factor of a radicand"))
+        }
+    }
+}
+
+/// The item `base^exponent` among the constants when `base` is a named
+/// constant, and among the other items otherwise.
+fn push_item(state: &mut ProductState, base: Term, exponent: i64) {
+    match constant_of(&base) {
+        Some(constant) => state.constants.push(ConstantItem {
+            constant,
+            base,
+            exponent,
+        }),
+        None => state.items.push(FactorItem { base, exponent }),
+    }
 }
 
 /// Pushes clones of `terms` in reverse, so that the first is taken first.
@@ -430,8 +702,9 @@ fn finish(
 
 /// The factors of the entries, in order: the base for the exponent 1, and
 /// otherwise its power, one unit each. The base of an entry is never a
-/// number or a product, a base that is a sum is primitive, and its exponent
-/// never merges with it, so each power is canonical as it is built.
+/// number or a product, a base that is a sum is primitive, its exponent
+/// never merges with it, and after the rounds the exponent of a root is
+/// below its degree, so each power is canonical as it is built.
 fn entry_factors(entries: &[FactorItem], context: &mut Context) -> Result<Vec<Term>> {
     let mut factors = Vec::with_capacity(entries.len());
     let mut index = 0;

@@ -343,8 +343,9 @@ for the variable $x$ of the ring.
    - A call fails with `Fault(NotPolynomial)`, before its arguments, and so do
      a named constant, which the term core builds, and a condition, which it
      plans for release 0.2: a constant is not a rational number, and a
-     condition is not a value (`constants_are_not_polynomials`). No term of
-     this release is a call or a condition.
+     condition is not a value (`constants_are_not_polynomials`). A call is
+     built by `Term::call`, as [POL-R05](#pol-r05) tests it; no term of this
+     release is a condition.
 4. **Cancellation.** Coefficients that cancel leave no term, so
    $(x + 1)^2 - x^2 - 2x - 1$, which the term core keeps as a sum of a
    constant and three monomials, expands to the zero polynomial.
@@ -689,8 +690,8 @@ in the [order of failures](#expansion).
   check of the depth before the loop.
 - **Evidence.** `failures_come_in_the_order_of_the_visit`, and in
   `src/term/tests.rs` `the_expansion_into_polynomials_rejects_a_call`, which
-  builds the reserved call node that only the tests of the term core can
-  build.
+  builds a registered call with the call constructor and a formal call,
+  which only the tests of the term core can build.
 
 ### POL-R06
 

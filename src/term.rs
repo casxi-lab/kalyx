@@ -1,6 +1,7 @@
 //! The term core: one immutable representation of numbers, the named
-//! constants $\pi$ and $i$, symbols, sums, products and integer powers,
-//! which its constructors keep in canonical form.
+//! constants $\pi$ and $i$, symbols, calls of registered functions, sums,
+//! products and integer powers, which its constructors keep in canonical
+//! form.
 //!
 //! A [`Term`] is a shared, immutable tree: a reference-counted node that holds
 //! its kind, its children and cached values, the tree size, the depth, the
@@ -36,6 +37,10 @@
 //!   not a constant, the term keeps a witness of it, so $x^2 x^{-1}$,
 //!   $x x^{-1}$, $0 \cdot x^{-1}$ and $(x^{-1})^0$ stay as written, while
 //!   $\pi \pi^{-1} = 1$.
+//! - **Calls** of the functions of the function registry are atoms of sums,
+//!   products and powers. The call constructor applies the rules that it
+//!   reads from the registry, and a power $k \ge n$ of a root of a literal
+//!   degree $n$ reduces, so $\sqrt{x} \sqrt{x} = x$.
 //!
 //! Comparison, display, the collection of negative-exponent bases and drop
 //! each run as one loop over a stack on the heap, so the native stack use
@@ -72,12 +77,14 @@
 //! The rules of this module are stated in the component contract,
 //! `docs/components/terms/contract.md`.
 
+mod call;
 mod display;
 mod exponent;
 mod node;
 mod order;
 mod power;
 mod product;
+mod root;
 mod sort;
 mod sum;
 mod symbol;
@@ -152,8 +159,8 @@ pub enum TermKind {
     Constant,
     /// A symbol.
     Symbol,
-    /// A call of a function. Reserved: no constructor of this release builds
-    /// a call.
+    /// A call of a function of the function registry, which
+    /// [`Term::call`](Term::call) builds.
     Call,
     /// An integer power of a base.
     Power,
@@ -272,6 +279,85 @@ impl Term {
         node::make_constant(constant, context)
     }
 
+    /// The canonical term of the call of the registered function `name`
+    /// with `arguments`, canonical terms in their given order.
+    ///
+    /// The functions are those of the function registry: `sin`, `cos`,
+    /// `tan`, `asin`, `acos`, `atan`, `exp`, `log`, `sqrt`, `rootn`, whose
+    /// arguments are the operand and the degree, and `abs`. The name is
+    /// checked as a symbol name and then looked up; the number of arguments
+    /// is checked next, then the degree of `rootn`, and then the rules of
+    /// the contract apply in their order, each reading the record of the
+    /// function: a literal degree 1 or 2 of `rootn`, the domain on exact
+    /// arguments, parity and the reflection of `acos`, the point values,
+    /// the quarter turns of `sin`, `cos` and `tan`, the principal roots of
+    /// rationals, the absolute values and
+    /// $\lvert \lvert u \rvert \rvert = \lvert u \rvert$. So the result is a
+    /// call, or the number, product or sum that a rule gives:
+    /// $\sin(-x) = -\sin(x)$, $\cos \pi = -1$, $\sqrt{-12} = i \sqrt{12}$
+    /// and $\mathrm{rootn}(64, 6) = 2$. The rules match the shape of an
+    /// argument, never a property, so $\lvert \sqrt{2} \rvert$ and
+    /// $\arcsin \pi$ stay calls. The checks charge nothing, except the
+    /// domain check of `asin` and `acos` at a negative number, which takes
+    /// the magnitude of its numerator. The nodes are checked and charged as
+    /// every constructor does, and a principal root charges one unit per
+    /// step of its search of the divisors of its degree, that is per
+    /// integer from 2 that the search reaches, a divisor or not, and per
+    /// integer again after each reduction by it, and, for an integer root,
+    /// per bit chosen and per step of Newton's method.
+    ///
+    /// ```
+    /// use kalyx::context::CancelFlag;
+    /// use kalyx::number::Rational;
+    /// use kalyx::term::{Term, TermKind};
+    /// use kalyx::{Context, ErrorKind, FaultKind, Limits};
+    ///
+    /// let mut context = Context::new(Limits::new(), CancelFlag::new());
+    /// let x = Term::symbol("x", &mut context)?;
+    /// let sine = Term::call("sin", &[x.negate(&mut context)?], &mut context)?;
+    /// assert_eq!(sine.display(&mut context)?, "-sin(x)");
+    /// let root = Term::call("sqrt", &[x.clone()], &mut context)?;
+    /// assert_eq!(root.kind(), TermKind::Call);
+    /// assert_eq!(root.as_call(), Some("sqrt"));
+    /// let square = Term::product(&[root.clone(), root], &mut context)?;
+    /// assert!(square.equals(&x, &mut context)?);
+    /// let minus_twelve = Term::number(Rational::from(-12_i64), &mut context)?;
+    /// let imaginary = Term::call("sqrt", &[minus_twelve], &mut context)?;
+    /// assert_eq!(imaginary.display(&mut context)?, "i*sqrt(12)");
+    /// let zero = Term::number(Rational::from(0_i64), &mut context)?;
+    /// let error = Term::call("log", &[zero], &mut context).unwrap_err();
+    /// assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+    /// let error = Term::call("f", &[x], &mut context).unwrap_err();
+    /// assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Syntax));
+    /// # Ok::<(), kalyx::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// `Fault(Syntax)` for a name that is not of the form of a symbol name,
+    /// with the span of its first character that the form does not allow,
+    /// or an empty span at 0 for the empty name, or that the registry does
+    /// not hold, `pi`, `i` and `undefined` included, with the span of the
+    /// whole name; `Fault(Syntax)` without a span for a number of arguments
+    /// other than the arity of the function;
+    /// `Fault(OutsideDomain)` without a span for a degree of `rootn` that is
+    /// 0, a negative integer, a rational that is not an integer, $\pi$ or
+    /// $i$, and for the exact arguments outside the domain of the function:
+    /// $\log 0$, `tan` at an odd multiple of $\pi/2$, `asin` and `acos` at
+    /// a rational beyond $\pm 1$, and `asin`, `acos` and `atan` at $c i$ for
+    /// a rational $c \ne 0$, a zero witness counting as 0; `ResourceLimit`
+    /// with `LimitField::Exponent` for a degree beyond `max_exponent` or
+    /// $2^{63} - 1$; `ResourceLimit` when the call node does not fit, and
+    /// with `LimitField::IntegerBits` when a number that a check or a rule
+    /// computes, such as the magnitude of a negative argument of `asin` or
+    /// `acos`, exceeds `max_integer_bits`, as it can for an argument built
+    /// under wider limits; the errors of [`product`](Term::product) and
+    /// [`sum`](Term::sum) for the terms that the rules build; and the
+    /// request failures of the charges.
+    pub fn call(name: &str, arguments: &[Self], context: &mut Context) -> Result<Self> {
+        call::call(name, arguments, context)
+    }
+
     /// The canonical sum of `terms`; the empty sum is the number 0.
     ///
     /// Nested sums are flattened and monomials with equal cores add their
@@ -334,6 +420,13 @@ impl Term {
     /// of a factor that is not a power included, so that under a
     /// `max_exponent` of 0 every product fails that has a factor other than
     /// a one $(b^{-1})^0$, which is set aside.
+    ///
+    /// The factors of a power $k \ge n$ of a root of a literal degree $n$,
+    /// `sqrt(u)` or `rootn(u, n)`, return to the merging:
+    /// $(\sqrt[n]{u})^k = u^{\lfloor k/n \rfloor} (\sqrt[n]{u})^{k \bmod n}$,
+    /// so $\sqrt{x} \sqrt{x} y = x y$, while a negative power of a root is
+    /// not reduced. Each further round of merging is charged as the first,
+    /// and so is each reduced root with the power of its radicand.
     pub fn product(terms: &[Self], context: &mut Context) -> Result<Self> {
         product::product(Rational::from(1), terms, context)
     }
@@ -550,8 +643,9 @@ impl Term {
     }
 
     /// The children of the term in their stored order: the base of a power,
-    /// the factors of a product, the cores of the monomials of a sum, and
-    /// none for a number, a constant or a symbol.
+    /// the factors of a product, the cores of the monomials of a sum, the
+    /// arguments of a call in their given order, and none for a number, a
+    /// constant or a symbol.
     #[must_use]
     pub fn children(&self) -> &[Self] {
         &self.0.children
@@ -579,6 +673,21 @@ impl Term {
             TermShape::Number(_)
             | TermShape::Symbol(_)
             | TermShape::Call(_)
+            | TermShape::Power(_)
+            | TermShape::Product(_)
+            | TermShape::Sum(_, _) => None,
+        }
+    }
+
+    /// The head name of a call, the name of its function; its arguments are
+    /// its [`children`](Term::children).
+    #[must_use]
+    pub fn as_call(&self) -> Option<&str> {
+        match &self.0.shape {
+            TermShape::Call(head) => Some(&head.name),
+            TermShape::Number(_)
+            | TermShape::Constant(_)
+            | TermShape::Symbol(_)
             | TermShape::Power(_)
             | TermShape::Product(_)
             | TermShape::Sum(_, _) => None,
