@@ -194,7 +194,7 @@ measures the stack and the heap of requests on one host.
 | Kind | Rank |
 | --- | --- |
 | Number | 0 |
-| Constant (reserved for $\pi$, $i$ and algebraic numbers) | 1 |
+| Constant: the named constants $\pi$ and $i$, and the algebraic numbers (planned) | 1 |
 | Symbol | 2 |
 | Call (reserved for function calls) | 3 |
 | Power | 4 |
@@ -210,9 +210,9 @@ value argument of a call. Terms are totally ordered by rank first. Within a
 rank:
 
 - numbers by value;
-- constants (planned): the named constants first, by the bytes of their
-  names, so $i$ comes before $\pi$, then the algebraic constants, in the
-  structural order of [their identities](#order-and-cache);
+- constants: the named constants first, by the bytes of their names, so $i$
+  comes before $\pi$, then the algebraic constants (planned), in the structural
+  order of [their identities](#order-and-cache);
 - symbols by their UTF-8 bytes;
 - calls by the bytes of the head name, the head class, the arguments one by
   one, and the number of arguments;
@@ -346,8 +346,12 @@ constructor.
 
 ### Constants
 
-**Status:** planned for release 0.2; no constant exists yet, and `pi` and
-`i` are [reserved names](#reserved-names).
+**Status:** the named constants $\pi$ and $i$ are implemented in the term core,
+built by `Term::constant` from the [reserved names](#reserved-names) `pi` and
+`i`, with the rules below and the [terms
+contract](components/terms/contract.md#trm-r13); the input grammar reads them
+with the grammar of calls, and the algebraic constants are planned for release
+0.2.
 
 Rank 1 holds the named constants $\pi$ and $i$ and the
 [algebraic constants](#algebraic-numbers-as-terms). The named constants are
@@ -389,7 +393,10 @@ that the canonical forms of 0.1 terms do not change when they arrive. A call
 is `Call(Head { name, class }, args)`. The class is `Registered` or `Formal`
 and is `#[non_exhaustive]`; the arguments are canonical terms in their given
 order and are not sorted. Calls are ordered by head name, not by registry
-index, so registering a new function never reorders existing calls.
+index, so registering a new function never reorders existing calls. A call
+costs the bytes of its head name, its arguments and 4 bytes per argument,
+as the [terms contract](components/terms/contract.md#size-depth-and-storage)
+states.
 
 A call is an atom for the rules of sums, products and powers: it can be a
 base or a monomial core and is never expanded. Simplification that involves
@@ -608,11 +615,12 @@ true, false or undefined. Its shapes are the truth values `true` and
 `pi` and `i` are reserved for the constants $\pi$ and $i$, and `undefined`
 for the branch of a `piecewise` that has no value. In 0.1 the parser and
 `Term::symbol` reject all three with `Unsupported`, as they reject
-function-call syntax. An input accepted by 0.1 therefore keeps its meaning
-and its canonical form when the constants arrive; otherwise $i \cdot i$
-would change from $i^2$ to $-1$, and the rank of `pi` from 2 to 1. Later
-constant names are taken only from the reserved names or from spellings that
-are errors in 0.1.
+function-call syntax, and `Term::symbol` still does; the constants are built
+by `Term::constant`, which takes `pi` and `i` only. An input accepted by 0.1
+therefore keeps its meaning and its canonical form when the constants
+arrive; otherwise $i \cdot i$ would change from $i^2$ to $-1$, and the rank
+of `pi` from 2 to 1. Later constant names are taken only from the reserved
+names or from spellings that are errors in 0.1.
 
 As planned, `undefined` is neither a constant nor a term, and it has no
 rank. It is accepted only as a branch of `piecewise`, and building the

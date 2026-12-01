@@ -15,6 +15,10 @@
 //!   $\prod_{b} b^{-1}$ over the bases that the other monomials do not
 //!   cover.
 //!
+//! A constant is an exact number other than 0, so it is never an element
+//! of $N$: a negative power of a constant adds no base, and its node does
+//! not count as holding a negative power.
+//!
 //! Since every element of $N$ that is not maximal occurs with a negative
 //! exponent inside a maximal one, the witnesses of $\max N$ keep all of $N$.
 //! The traversal that collects $N$ also collects its inner bases, the bases

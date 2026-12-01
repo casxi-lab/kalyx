@@ -25,7 +25,10 @@ use crate::{Context, Result};
 
 use super::Term;
 use super::exponent;
-use super::node::{self, TermShape, first_child, internal, is_one, is_sum, multiply_rationals};
+use super::node::{
+    self, NamedConstant, TermShape, constant_of, first_child, internal, is_one, is_sum,
+    multiply_rationals,
+};
 use super::sort::{self, SortItem, compare_items, item_at};
 use super::sum;
 use super::witness;
@@ -64,9 +67,40 @@ impl SortItem for FactorSlot {
     }
 }
 
-/// The state of a product being collected.
+/// A collected factor whose base is a named constant: the constant, its
+/// node and the exponent, which is not 0.
+struct ConstantItem {
+    constant: NamedConstant,
+    base: Term,
+    exponent: i64,
+}
+
+/// The merged power of a named constant: its node and the sum of the
+/// exponents of its factors, which may have both signs.
+struct ConstantTotal {
+    constant: NamedConstant,
+    base: Term,
+    total: i128,
+}
+
+impl SortItem for ConstantItem {
+    fn sort_term(&self) -> &Term {
+        &self.base
+    }
+
+    /// The key of a constant has no sign: its exponents of both signs merge.
+    fn sort_negative(&self) -> bool {
+        false
+    }
+}
+
+/// The state of a product being collected. The factors whose base is a
+/// named constant are kept apart from the other items: their exponents add
+/// whatever their signs, and a constant, of rank 1, comes before every
+/// other base in the order of the keys.
 struct ProductState {
     coefficient: Rational,
+    constants: Vec<ConstantItem>,
     items: Vec<FactorItem>,
     witnesses: Vec<Term>,
 }
@@ -79,14 +113,22 @@ pub(super) fn product(
 ) -> Result<Term> {
     let mut state = ProductState {
         coefficient,
+        constants: Vec::new(),
         items: Vec::new(),
         witnesses: Vec::new(),
     };
     let mut pending = Vec::with_capacity(operands.len());
     push_reversed(&mut pending, operands);
     drain(&mut state, pending, context)?;
+    let (negative, powers) = merge_constants(&state.constants, context)?;
+    let coefficient = if negative {
+        state.coefficient.negate(context)?
+    } else {
+        state.coefficient
+    };
     let entries = collect(&state.items, context)?;
-    finish(state.coefficient, &entries, &state.witnesses, context)
+    let constants = constant_factors(&powers, context)?;
+    finish(coefficient, constants, &entries, &state.witnesses, context)
 }
 
 /// Pushes clones of `terms` in reverse, so that the first is taken first.
@@ -127,13 +169,29 @@ fn take(
         TermShape::Power(exponent) => {
             if *exponent == 0 {
                 state.witnesses.push(term.clone());
-            } else {
-                exponent::check(*exponent, context)?;
-                state.items.push(FactorItem {
-                    base: first_child(term)?,
-                    exponent: *exponent,
-                });
+                return Ok(());
             }
+            exponent::check(*exponent, context)?;
+            let base = first_child(term)?;
+            match constant_of(&base) {
+                Some(constant) => state.constants.push(ConstantItem {
+                    constant,
+                    base,
+                    exponent: *exponent,
+                }),
+                None => state.items.push(FactorItem {
+                    base,
+                    exponent: *exponent,
+                }),
+            }
+            Ok(())
+        }
+        TermShape::Constant(constant) => {
+            state.constants.push(ConstantItem {
+                constant: *constant,
+                base: term.clone(),
+                exponent: 1,
+            });
             Ok(())
         }
         TermShape::Sum(_, _) => {
@@ -224,14 +282,147 @@ fn absorb(entries: &mut Vec<FactorItem>, item: &FactorItem, context: &mut Contex
     }
 }
 
-/// The product of `coefficient`, the sorted entries and the witnesses.
+/// The merged powers of the named constants among the factors, in the
+/// order of their names, and whether their reduction gives the sign $-1$:
+/// the items of the constants are sorted and merged as other items are,
+/// except that the key of a constant has no sign, so its exponents add
+/// whatever their signs, and only each total is checked as an exponent. A
+/// total 0 drops the constant, since $c^0 = 1$ for a constant $c$, and a
+/// power of $i$ reduces by its exponent modulo 4 to 1, $i$, $-1$ or $-i$,
+/// the sign going into the coefficient.
+fn merge_constants(
+    items: &[ConstantItem],
+    context: &mut Context,
+) -> Result<(bool, Vec<ConstantItem>)> {
+    let positions = sort::sorted_order(items, context)?;
+    let totals = constant_totals(items, &positions, context)?;
+    reduce_constants(&totals, context)
+}
+
+/// The sums of the exponents of the items of each named constant, in the
+/// sorted order `positions`, one unit for each item. The loop is in a
+/// helper of its own, which leaves through no `?` before it.
+fn constant_totals(
+    items: &[ConstantItem],
+    positions: &[usize],
+    context: &mut Context,
+) -> Result<Vec<ConstantTotal>> {
+    let mut totals: Vec<ConstantTotal> = Vec::with_capacity(items.len());
+    let mut index = 0;
+    while index < positions.len() {
+        context.charge(1)?;
+        add_constant(&mut totals, item_at(items, positions, index)?)?;
+        index += 1;
+    }
+    Ok(totals)
+}
+
+/// Adds the exponent of `item` to the last total when it is that of the
+/// same constant, exactly in `i128`, and appends a new total otherwise.
+fn add_constant(totals: &mut Vec<ConstantTotal>, item: &ConstantItem) -> Result<()> {
+    let same = match totals.last() {
+        Some(last) => last.constant == item.constant,
+        None => false,
+    };
+    if !same {
+        totals.push(ConstantTotal {
+            constant: item.constant,
+            base: item.base.clone(),
+            total: item.exponent as i128,
+        });
+        return Ok(());
+    }
+    match totals.last_mut() {
+        Some(last) => match last.total.checked_add(item.exponent as i128) {
+            Some(total) => {
+                last.total = total;
+                Ok(())
+            }
+            None => Err(internal("the exponents of a constant beyond i128")),
+        },
+        None => Err(internal("a merged constant disappeared")),
+    }
+}
+
+/// Checks each total as an exponent and reduces it as [`reduced`] states;
+/// charges nothing.
+fn reduce_constants(
+    totals: &[ConstantTotal],
+    context: &Context,
+) -> Result<(bool, Vec<ConstantItem>)> {
+    let mut negative = false;
+    let mut powers = Vec::with_capacity(totals.len());
+    let mut index = 0;
+    while index < totals.len() {
+        let entry = &totals[index];
+        let (sign, exponent) = reduced(entry.constant, exponent::total(entry.total, context)?);
+        if sign {
+            negative = !negative;
+        }
+        if exponent != 0 {
+            powers.push(ConstantItem {
+                constant: entry.constant,
+                base: entry.base.clone(),
+                exponent,
+            });
+        }
+        index += 1;
+    }
+    Ok((negative, powers))
+}
+
+/// The reduced power of `constant` with the checked total `exponent`: the
+/// sign $-1$ and the exponent that remains, 0 when the constant drops. A
+/// power $i^k$ gives the sign for $k \bmod 4 \in \{2, 3\}$ and the exponent 1
+/// for an odd $k$, otherwise 0; any other constant keeps its exponent.
+fn reduced(constant: NamedConstant, exponent: i64) -> (bool, i64) {
+    if constant != NamedConstant::ImaginaryUnit {
+        return (false, exponent);
+    }
+    let rest = residue_modulo_four(exponent);
+    (rest >= 2, rest % 2)
+}
+
+/// $k \bmod 4$ in $\{0, 1, 2, 3\}$, also for a negative $k$: the remainder
+/// of the truncating `%`, moved up by 4 when it is negative.
+pub(super) const fn residue_modulo_four(exponent: i64) -> i64 {
+    let rest = exponent % 4;
+    if rest < 0 { rest + 4 } else { rest }
+}
+
+/// The factors of the merged powers of the constants, in order: the
+/// constant for the exponent 1 and otherwise its power, one unit each.
+fn constant_factors(powers: &[ConstantItem], context: &mut Context) -> Result<Vec<Term>> {
+    let mut factors = Vec::with_capacity(powers.len());
+    let mut index = 0;
+    while index < powers.len() {
+        context.charge(1)?;
+        let power = &powers[index];
+        if power.exponent == 1 {
+            factors.push(power.base.clone());
+        } else {
+            factors.push(node::make(
+                TermShape::Power(power.exponent),
+                vec![power.base.clone()],
+                context,
+            )?);
+        }
+        index += 1;
+    }
+    Ok(factors)
+}
+
+/// The product of `coefficient`, the factors of the constants, the sorted
+/// entries and the witnesses.
 fn finish(
     coefficient: Rational,
+    mut factors: Vec<Term>,
     entries: &[FactorItem],
     witnesses: &[Term],
     context: &mut Context,
 ) -> Result<Term> {
-    let factors = entry_factors(entries, context)?;
+    let mut rest = entry_factors(entries, context)?;
+    factors.append(&mut rest);
     if coefficient.is_zero() {
         return zero_product(factors, witnesses, context);
     }
@@ -335,12 +526,17 @@ fn factor_slots(factors: &[Term], context: &mut Context) -> Result<Vec<FactorSlo
 /// The key of one factor.
 fn factor_slot(factor: &Term) -> Result<FactorSlot> {
     match &factor.0.shape {
-        TermShape::Power(exponent) => Ok(FactorSlot {
-            key: first_child(factor)?,
-            negative: *exponent < 0,
-            factor: factor.clone(),
-        }),
+        TermShape::Power(exponent) => {
+            let key = first_child(factor)?;
+            let negative = *exponent < 0 && constant_of(&key).is_none();
+            Ok(FactorSlot {
+                key,
+                negative,
+                factor: factor.clone(),
+            })
+        }
         TermShape::Number(_)
+        | TermShape::Constant(_)
         | TermShape::Symbol(_)
         | TermShape::Call(_)
         | TermShape::Product(_)

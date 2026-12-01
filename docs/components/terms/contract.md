@@ -1,7 +1,7 @@
 # Terms
 
 This contract states the term core of kalyx: the one representation of
-numbers, symbols, integer powers, products and sums that parsing,
+numbers, constants, symbols, integer powers, products and sums that parsing,
 canonicalization, expansion and differentiation produce; the canonical forms
 that its constructors keep; the total order and the equality of terms; their
 display text; their cost in storage and in work; and the operation `eval` of
@@ -22,7 +22,8 @@ with a written contract); its canonical forms are planned for tier A2 in
 release 0.2. Their Lean specification is in `verification/Kalyx/Spec/Terms/`,
 and `verification/statements.json` records the state of its statements, as
 [requirements and statements](#requirements-and-statements) lists. The
-constants, the calls and the conditions of [TRM-R13](#trm-r13) to
+named constants $\pi$ and $i$ of [TRM-R13](#trm-r13) are implemented; the
+algebraic constants, the calls and the conditions of [TRM-R13](#trm-r13) to
 [TRM-R15](#trm-r15) are planned for release 0.2. The term core is written anew
 for kalyx after the design rules of the architecture: no code and no test is
 taken over from the earlier implementation, so [PORTING](../../../PORTING.md)
@@ -36,7 +37,8 @@ of a canonical term.
 ## Scope
 
 - **Included.** The type `Term` and its kinds; the constructors of numbers,
-  symbols, sums, products and integer powers, and negation, difference and
+  the named constants $\pi$ and $i$, symbols, sums, products and integer
+  powers, and negation, difference and
   quotient built on them; the canonical forms, with the scaling of sums by
   numbers, the primitive parts of sums, the strict evaluation of numbers and
   the witnesses of negative exponents; the total order and
@@ -56,8 +58,9 @@ of a canonical term.
     the serialization of its outcome as an output line: the
     [command entry](../command/contract.md), whose operation index links
     the section of `eval` here.
-  - The implementation of function calls, constants and conditions,
-    assumptions, and the explicit operation that removes negative exponents
+  - The implementation of function calls, algebraic constants and
+    conditions, assumptions, and the explicit operation that removes
+    negative exponents
     under conditions: the term core extension and the function-expression
     baseline, release 0.2.
   - The records of the functions: the
@@ -71,7 +74,8 @@ The module `kalyx::term` holds:
 
 - `Term`, with
   - the constructors `Term::number(value, context)`, which takes a
-    `Rational`, `Term::symbol(name, context)`, `Term::sum(terms, context)`
+    `Rational`, `Term::constant(name, context)` for `pi` and `i`,
+    `Term::symbol(name, context)`, `Term::sum(terms, context)`
     and `Term::product(terms, context)`, which take a slice of terms, and the
     methods `power(exponent, context)`, with an `i64` exponent,
     `negate(context)`, `subtract(other, context)` and
@@ -81,13 +85,15 @@ The module `kalyx::term` holds:
     returns `Result<String>`, and `negative_bases(context)`, which returns
     $N(\mathrm{self})$ as a sorted `Result<Vec<Term>>`;
   - the accessors `kind()`, `size()`, `depth()`, `has_negative_power()`,
-    `children()`, `as_number()`, `as_symbol()`, `as_power()`,
+    `children()`, `as_number()`, `as_constant()`, `as_symbol()`,
+    `as_power()`,
     `as_product()` and `as_sum()`, which read the node, take no context,
     charge nothing and return borrowed parts;
   - `Clone`, which only increments a count, a shallow `Debug`, and
     `StorageCost`;
-- `TermKind`, `#[non_exhaustive]`, with the variants `Number`, `Symbol`,
-  `Call` (reserved), `Power`, `Product` and `Sum`, the method `rank()`, and
+- `TermKind`, `#[non_exhaustive]`, with the variants `Number`, `Constant`,
+  `Symbol`, `Call` (reserved), `Power`, `Product` and `Sum`, the method
+  `rank()`, and
   `Clone`, `Copy`, `Debug`, `PartialEq`, `Eq` and `Hash`.
 
 Every constructor and traversal takes the context last
@@ -100,14 +106,19 @@ compile (`E0369`). `Term` is not `Send`: a compile-time assertion in
 checks that a term cannot move into a thread (`E0277`).
 
 The accessors give what the parser, the polynomials and the command entry
-read: `as_number()` the value of a number, `as_symbol()` the name of a
-symbol, `as_power()` the base and the exponent, `as_product()` the
+read: `as_number()` the value of a number, `as_constant()` the name of a
+named constant, `as_symbol()` the name of a symbol, `as_power()` the base and
+the exponent, `as_product()` the
 coefficient and the factors, `as_sum()` the constant, the coefficients and
 the cores of the monomials, and `children()` the children of any node. They
 return references and plain values; there is no view type with a lifetime
 parameter.
 
-Crate-internal: the shape `TermShape::Call(CallHead { name, class })` of a
+Crate-internal: the shape `TermShape::Constant(NamedConstant)` of a named
+constant, with the `#[non_exhaustive]` enumeration `NamedConstant`
+(`ImaginaryUnit` and `Pi`), which is ordered by the names of its variants'
+constants and not by the variants; the shape
+`TermShape::Call(CallHead { name, class })` of a
 reserved call node, with the class `CallClass`, which is `Registered` or
 `Formal` and `#[non_exhaustive]`, and the test-only constructor
 `reserved_call` that alone builds one; the check of an exponent against
@@ -154,7 +165,7 @@ The crate root re-exports nothing of the component.
 | Kind | Rank |
 | --- | --- |
 | Number | 0 |
-| Constant (reserved for $\pi$, $i$ and algebraic numbers) | 1 |
+| Constant: the named constants $\pi$ and $i$, and the algebraic constants (planned) | 1 |
 | Symbol | 2 |
 | Call (reserved for function calls) | 3 |
 | Power | 4 |
@@ -165,6 +176,7 @@ A new kind takes a new rank and never changes the relative order of the
 existing kinds. `compare` orders terms by rank first, and within a rank:
 
 - numbers by value, through the charged `Rational::compare`;
+- named constants by the bytes of their names, so $i$ before $\pi$;
 - symbols by the bytes of their names, a proper prefix first;
 - calls by the bytes of the head name, then the class (`Registered` before
   `Formal`), then the arguments one by one, then the number of arguments;
@@ -196,15 +208,14 @@ multiplies by $-1$ and `divide` multiplies by the power $-1$ of the divisor,
 and the power of a product returns its factors here.
 
 1. **Flattening.** The operands are taken from a work list in order. A number
-   multiplies into the coefficient, which starts at 1. A product multiplies
-   its coefficient into the coefficient and puts its factors on the work
-   list. A sum $s$ is taken as $s = c \cdot p$, its content $c$ and its
-   primitive part $p$
-   ([scaling and primitive parts](#scaling-and-primitive-parts-of-sums)):
+   multiplies into the coefficient, which starts at 1. A product multiplies its
+   coefficient into the coefficient and puts its factors on the work list. A
+   sum $s$ is taken as $s = c \cdot p$, its content $c$ and its primitive part
+   $p$ ([scaling and primitive parts](#scaling-and-primitive-parts-of-sums)):
    $c$ multiplies into the coefficient, and $p$ becomes the item $(p, 1)$. A
-   one $(b^{-1})^0$ is set aside. A power $b^k$ with $k \ne 0$ becomes the
-   item $(b, k)$, whose exponent is checked as an [exponent](#exponents)
-   here, and any other operand $t$, a symbol or a call, the item $(t, 1)$.
+   one $(b^{-1})^0$ is set aside. A power $b^k$ with $k \ne 0$ becomes the item
+   $(b, k)$, whose exponent is checked as an [exponent](#exponents) here, and
+   any other operand $t$, a constant, a symbol or a call, the item $(t, 1)$.
    Coefficients are multiplied exactly.
 2. **Merging by key.** The key of an item $(b, k)$ is its base $b$ and the sign
    of $k$. Items with equal keys merge by adding their exponents, which have
@@ -214,22 +225,33 @@ and the power of a product returns its factors here.
    Items of one base whose exponents have opposite signs have different keys
    and are never merged: $x^2 x^{-1}$ and $x x^{-1}$ keep both factors, while
    $x^{-1} x^{-2} = x^{-3}$. A sum is compared by its primitive part, so
-   $(2x + 2y)(y + x) = 2 (x + y)^2$.
-3. **Factors.** Each key gives one factor: the base for the exponent 1, and
+   $(2x + 2y)(y + x) = 2 (x + y)^2$. The key of an item whose base is a named
+   constant is the constant alone, so its exponents add whatever their signs,
+   as exact integers, and only their total is checked as an exponent:
+   $\pi \pi^{-1} = 1$, and $\pi^{4000} \pi^{4000} \pi^{-4000}$ is $\pi^{4000}$
+   under the default limit 4096 although a partial sum exceeds it. A constant
+   comes before every other base in the order of the keys, so the items of the
+   constants are merged apart from the others.
+3. **Constants.** A total 0 drops its constant, since $c^0 = 1$ for a constant
+   $c$, and a power $i^k$ reduces by $k \bmod 4$: the factor $i$ for an odd
+   $k$, and the sign $-1$ into the coefficient for $k \bmod 4$ equal to 2 or 3.
+   A power of $\pi$ is not reduced.
+4. **Factors.** Each key gives one factor: the base for the exponent 1, and
    the power $b^k$ otherwise.
-4. **Zero coefficient.** When the coefficient is 0, the product is the zero
+5. **Zero coefficient.** When the coefficient is 0, the product is the zero
    witness $0 \cdot \prod_{b \in \max N} b^{-1}$ over the factors and the
    ones that were set aside, or the number 0 when that set is empty
    ([negative exponents](#negative-exponents-and-witnesses)).
-5. **Ones.** Otherwise, the bases that the ones set aside hold with a
+6. **Ones.** Otherwise, the bases that the ones set aside hold with a
    negative exponent and that the factors do not hold with one are kept by
    the ones $(b^{-1})^0$ of their maximal elements, which join the factors;
    so a one whose base the factors hold is dropped, and $N$ of the product
    keeps $N$ of every one.
-6. **Order.** The factors are sorted by key: by base in the total order, and
+7. **Order.** The factors are sorted by key: by base in the total order, and
    for one base the key with a nonnegative exponent first. A one
-   $(b^{-1})^0$ has the key of its base $b^{-1}$ with a nonnegative exponent.
-7. **Assembly.** Without factors the product is its coefficient, a number;
+   $(b^{-1})^0$ has the key of its base $b^{-1}$ with a nonnegative exponent,
+   and a power of a constant the key of the constant.
+8. **Assembly.** Without factors the product is its coefficient, a number;
    with the coefficient 1 and one factor it is that factor; with another
    coefficient and one factor that is a sum, it is that sum scaled by the
    coefficient, so $2 (x + y) = 2x + 2y$; otherwise it is a product node.
@@ -261,15 +283,18 @@ and the power of a product returns its factors here.
    the results is built.
 6. A sum $s = c \cdot p$, with its content $c$ and its primitive part $p$,
    gives $c^k p^k$: $c^k$, which is not 0, is computed strictly, $p^k$
-   follows rule 7, and their product is assembled as rule 7 of
+   follows rule 7, and their product is assembled as rule 8 of
    [products](#products) states, which is $p^k$ alone when $c^k = 1$. A sum
    whose content is 1 is its own primitive part. So
    $(2x + 2y)^2 = 4 (x + y)^2$ and $(1 - x)^{-1} = -(x - 1)^{-1}$.
 7. For any other base, while the base is itself a power $b^j$ for which the
    merge condition holds, $jk \lt 0$, or $j, k \ge 0$, or $j = 0$, the power
-   $(b^j)^k$ becomes $b^{jk}$, and the product $jk$ is checked as an
-   exponent. Then the exponent 1 gives the base, the exponent 0 the ones of
-   rule 4, and any other exponent a power node.
+   $(b^j)^k$ becomes $b^{jk}$, and the product $jk$ is checked as an exponent.
+   Then the exponent 1 gives the base, the exponent 0 the ones of rule 4, and
+   any other exponent a power node, except that a power $i^k$ reduces by
+   $k \bmod 4$ to the number 1, $i$, the number $-1$ or the product
+   $(-1) \cdot i$, as in [products](#products). The merge condition holds for
+   constants as for any base: $1/(1/\pi)$ is $(\pi^{-1})^{-1}$, not $\pi$.
 8. A power of a sum is not expanded.
 
 So $(x^{-1})^2 = x^{-2}$, $(x^2)^{-1} = x^{-2}$ and $(x^2)^3 = x^6$, while
@@ -509,24 +534,27 @@ fail under the default limits where release 0.1 gave a value.
 
 - **Calls.** Function calls arrive in release 0.2, and their shape and place
   are fixed now so that the canonical forms of the terms of 0.1 do not change
-  when they arrive. A call is `Call(Head { name, class }, args)`: its class
-  is `Registered` or `Formal` and `#[non_exhaustive]`, and its arguments are
+  when they arrive. A call is `Call(Head { name, class }, args)`: its class is
+  `Registered` or `Formal` and `#[non_exhaustive]`, and its arguments are
   canonical terms in their given order, not sorted. Calls are ordered by head
   name, not by a registry index, so registering a function never reorders
   existing calls. A call is an atom of sums, products and powers: it can be a
-  base or a core, merges as one, and is never expanded. No constructor of
-  this release builds a call, so the canonical form and the order of a
-  call-free term depend on no rule about calls. Only test code builds a call
-  node, through `reserved_call`, which counts its head name and 4 bytes per
-  argument; the cost formula of calls is fixed when they arrive.
-- **Reserved names.** `pi`, `i` and `undefined` are reserved for the
-  constants of a later release. `Term::symbol` rejects them with
-  `Fault(Unsupported)` and the span of the whole name, after the form of the
-  name has been checked and before any charge, so an input accepted today
-  keeps its meaning and its canonical form when the constants arrive;
-  otherwise $i \cdot i$ would change from $i^2$ to $-1$, and the rank of
-  `pi` from 2 to 1. Names that only resemble them, such as `Pi`, `ii` or
-  `pi2`, are symbols.
+  base or a core, merges as one, and is never expanded. No public constructor
+  builds a call yet, so the canonical form and the order of a call-free term
+  depend on no rule about calls. Only test code builds a call node, through
+  `reserved_call`. A call costs the bytes of its head name, its arguments and 4
+  bytes per argument, as [size, depth and storage](#size-depth-and-storage)
+  states.
+- **Names that are not symbols.** `pi` and `i` name the constants $\pi$ and
+  $i$, which `Term::constant` builds, and `undefined` is not a term.
+  `Term::symbol` rejects all three with `Fault(Unsupported)` and the span of
+  the whole name, after the form of the name has been checked and before any
+  charge, so the canonical form of a symbol never depends on a constant: as a
+  symbol, $i \cdot i$ would be $i^2$ and `pi` of rank 2. `Term::constant`
+  checks the form of its name in the same way, and rejects every name but `pi`
+  and `i` with `Fault(Unsupported)` and the span of the whole name, `undefined`
+  included. Names that only resemble them, such as `Pi`, `ii` or `pi2`, are
+  symbols and no constants.
 
 ### Symbol names
 
@@ -541,34 +569,35 @@ per byte of the name.
 ### Size, depth and storage
 
 - **Size.** The tree size of a term is its number of nodes, a shared subterm
-  counted once for each occurrence. Coefficients, constants and exponents
-  stored in a node add no nodes. `size` does not follow
+  counted once for each occurrence. Coefficients, the constants of sums and
+  exponents stored in a node add no nodes; a named constant is a node. `size` does not follow
   [convention 17](../../conventions/public-api.md#17-no-implicit-conventions):
   it states this count only in its documentation, and neither its result
   nor the nodes of the `StorageCost` of a term, which `max_nodes` bounds,
   name it.
-- **Depth.** A number and a symbol have the depth 1, and any other node one
-  more than the largest depth of its children. `depth` does not follow
+- **Depth.** A number, a constant and a symbol have the depth 1, and any other
+  node one more than the largest depth of its children. `depth` does not follow
   [convention 17](../../conventions/public-api.md#17-no-implicit-conventions):
-  it states that a leaf has the depth 1 only in its documentation, and
-  neither its result nor the amount of a `max_depth` check names the count.
+  it states that a leaf has the depth 1 only in its documentation, and neither
+  its result nor the amount of a `max_depth` check names the count.
 - **Logical bytes.** The bytes of a term are those of its canonical binary
   rendering, the term formula of the
   [architecture](../../architecture.md#storage-bytes), which this contract
   fixes. Write $\lvert x \rvert$ for the bit length of an integer $x$,
-  $\mathrm{rb}(q) = \lvert n \rvert + \lvert d \rvert + 3$ for the bytes of
-  a rational $q = n/d$, and $\ell$ for the bytes of a symbol name. A number
-  costs $\mathrm{rb}$ of its value and a symbol $\ell$. A power costs its
-  base, its exponent written as the rational $k/1$, $\lvert k \rvert + 4$
-  bytes, and 4 for the operator. A product of $m$ factors costs its factors
-  and $4(m - 1)$ with the coefficient 1, and otherwise its factors,
-  $\mathrm{rb}$ of the coefficient and $4m$. A sum costs its cores,
-  $\mathrm{rb}(c) + 4$ for each coefficient $c$ other than 1, $\mathrm{rb}$
-  of the constant when it is not 0, and 4 for each of the operators between
-  its parts. So $c x^k$ with $c \ne 1$ and $k \ge 2$ costs
-  $\mathrm{rb}(c) + \ell + \lvert k \rvert + 12$ bytes, and $xy$ costs
-  $\ell_x + \ell_y + 4$. Shared subterms count once per occurrence, as for
-  the size.
+  $\mathrm{rb}(q) = \lvert n \rvert + \lvert d \rvert + 3$ for the bytes of a
+  rational $q = n/d$, and $\ell$ for the bytes of a symbol name. A number costs
+  $\mathrm{rb}$ of its value, a symbol $\ell$, and a named constant the bytes
+  of its name, 2 for $\pi$ and 1 for $i$. A call costs the bytes of its head
+  name, its arguments, and 4 for each argument. A power costs its base, its
+  exponent written as the rational $k/1$, $\lvert k \rvert + 4$ bytes, and 4
+  for the operator. A product of $m$ factors costs its factors and $4(m - 1)$
+  with the coefficient 1, and otherwise its factors, $\mathrm{rb}$ of the
+  coefficient and $4m$. A sum costs its cores, $\mathrm{rb}(c) + 4$ for each
+  coefficient $c$ other than 1, $\mathrm{rb}$ of the constant when it is not 0,
+  and 4 for each of the operators between its parts. So $c x^k$ with $c \ne 1$
+  and $k \ge 2$ costs $\mathrm{rb}(c) + \ell + \lvert k \rvert + 12$ bytes, and
+  $xy$ costs $\ell_x + \ell_y + 4$. Shared subterms count once per occurrence,
+  as for the size.
 - **Cost.** `StorageCost` for a term is its tree size in nodes and its
   logical bytes, both cached in its node. The formula becomes part of the
   compatibility contract with the release tag of the component; changing it
@@ -613,6 +642,7 @@ in every run.
 | --- | --- |
 | A node, after its checks | 1, and 1 per child |
 | A symbol node, after its checks | 1, and 1 per byte of the name |
+| A constant node, after its checks | 1 |
 | A number node, after the bit check of its value | 1 |
 | An operand taken from the work list of a sum or a product | 1 |
 | A sum of two constants or coefficients | as `Rational::add`; with an operand 0, the bits of the other are checked, then 1 |
@@ -620,7 +650,8 @@ in every run.
 | Sorting items | each comparison, and 1 per item placed in each pass of a bottom-up merge sort |
 | Merging sorted items | 1 per item, the comparison with the last item kept, and for monomials with equal cores the sum of their coefficients |
 | The removal of zero monomials, the collection of the remaining cores when a cancelled monomial holds a negative power, and the split of the monomials into coefficients and cores | 1 per monomial each |
-| The factors of the merged items, and the keys of the factors when ones join them | 1 per factor each |
+| The items of a product whose base is a named constant | sorted as other items are, then 1 per item to add its exponent into the total of its constant, without a comparison; and when the powers of $i$ give the sign $-1$, the negation of the coefficient as `Rational::negate` |
+| The factors of the merged items and of the constants, and the keys of the factors when ones join them | 1 per factor each |
 | The content of a sum that is a factor or a base | 1 |
 | The primitive part of a sum whose content $c$ is not 1 | the inverse $1/c$ as `Rational::inverse`, then the scaling of the sum by $1/c$ |
 | The scaling of a sum by a number $c$ | the product of $c$ and the constant, then for each monomial 1 and the product of $c$ and its coefficient, each as a product of two coefficients |
@@ -670,9 +701,10 @@ where the grammar needs them:
 
 - **Number.** Its numerator in decimal, with `-` when it is negative, and `/`
   and its denominator unless that is 1: `-3/4`, `5`, `0`.
+- **Named constant.** Its name, `pi` or `i`.
 - **Symbol.** Its name.
 - **Power.** Its base, `^` and its exponent. The base is in parentheses unless
-  it is a symbol or a call. A nonnegative exponent is its decimal digits, and
+  it is a constant, a symbol or a call: `pi^(-1)`, `(pi^(-1))^(-1)`. A nonnegative exponent is its decimal digits, and
   a negative exponent is `(-`, its magnitude and `)`: `x^2`, `x^(-1)`,
   `(x + y)^(-2)`, `(x^(-1))^0`, `(-1 + x)^(-1)`.
 - **Product.** The prefix of its coefficient, which is nothing for 1, `-` for
@@ -956,12 +988,13 @@ in every run.
 ### TRM-R11
 
 **Symbols and reserved names.** Symbol names follow the rule of
-[symbol names](#symbol-names), and the reserved names fail as
+[symbol names](#symbol-names), and the names that are not symbols fail as
 [calls and reserved names](#calls-and-reserved-names) state.
 
 - **Implemented here.** `src/term/symbol.rs`.
-- **Evidence.** `reserved_names_are_unsupported` and
-  `symbol_names_are_identifiers`.
+- **Evidence.** Positive: `symbol_names_are_identifiers`. Negative:
+  `reserved_names_are_unsupported` and
+  `the_reserved_name_undefined_is_not_a_term`.
 
 ### TRM-R12
 
@@ -997,10 +1030,23 @@ states, and an algebraic number becomes a term by the rules of
 so a canonical term holds an algebraic constant only for a number that no
 closed form covers.
 
-- **Implemented here.** Nothing yet; planned for release 0.2.
-- **Evidence.** The statements of the specification that
-  [requirements and statements](#requirements-and-statements) lists; the
-  tests come with the implementation.
+- **Implemented here.** The named constants $\pi$ and $i$:
+  `Term::constant` in `src/term.rs` with the name check in
+  `src/term/symbol.rs`, the constant node in `src/term/node.rs`, their order
+  in `src/term/order.rs`, the merging and the powers of $i$ in
+  `src/term/product.rs` and `src/term/power.rs`, and $N$ without constants
+  in `src/term/node.rs` and `src/term/witness.rs`. The algebraic constants
+  and the principal roots of rationals are planned for release 0.2.
+- **Evidence.** Positive, in `tests/terms.rs`:
+  `pi_and_i_are_constants_of_rank_one`, `powers_of_i_reduce_modulo_four`,
+  `exponents_of_a_constant_merge_whatever_their_signs`,
+  `a_constant_is_a_leaf_of_the_bytes_of_its_name` and
+  `constants_charge_the_amounts_of_the_charge_table`. Negative:
+  `powers_of_constant_powers_follow_the_power_rule`,
+  `a_negative_power_of_a_nonzero_constant_is_not_a_negative_power` and
+  `the_reserved_name_undefined_is_not_a_term`. The statements of the
+  specification are those of
+  [requirements and statements](#requirements-and-statements).
 
 ### TRM-R14
 
@@ -1174,10 +1220,17 @@ integer powers.
 7. **Display.** The same term built in two runs, and built in different
    orders under associativity and commutativity, has the same display bytes.
 8. **Defects.** Each defect of the earlier implementation above has a test.
-9. **Work.** Tests assert the charges that this contract fixes, that a
-   rejected node charges nothing and that a construction charges the same
-   under different limits; they assert no other amount.
-10. **No message text.** No test asserts the message of an error; tests
+9. **Constants.** $i \cdot i = -1$ and $i^n$ for the four classes of
+   $n \bmod 4$, a negative $n$ among them; the rank 1 and the order of the
+   constants; the exponents of a constant merged across signs with only
+   their total checked; $1/(1/\pi) = (\pi^{-1})^{-1}$; no base of $N$ for a
+   negative power of a constant; `undefined` neither a symbol nor a
+   constant; and the bytes and charges of the constants, as
+   [TRM-R13](#trm-r13) and [TRM-R11](#trm-r11) name the tests.
+10. **Work.** Tests assert the charges that this contract fixes, that a
+    rejected node charges nothing and that a construction charges the same
+    under different limits; they assert no other amount.
+11. **No message text.** No test asserts the message of an error; tests
     compare the kind, the span and the exceeded limit.
 
 ## Extractability
@@ -1190,16 +1243,16 @@ subset is that of the krepi convention on the provable subset of Rust: the
 constructs R1 to R7, the provable design rules 1 to 9 and the loop shapes.
 
 - **Constructs.** No function item is passed as a value (R1), no
-  `Iterator::any` (R2) or `Iterator::flatten` (R3) is called, and no closure
-  is given to a combinator or an adapter (R4): searches and walks are index
-  loops or loops over an explicit stack, and the sort is generic over the
+  `Iterator::any` (R2) or `Iterator::flatten` (R3) is called, and no closure is
+  given to a combinator or an adapter (R4): searches and walks are index loops
+  or loops over an explicit stack, and the sort is generic over the
   crate-private trait `SortItem`, whose `&self` methods it calls. A mutable
-  borrow of the last merged item is taken by `last_mut` in a `match` whose
-  arms both end the function, and no mutable borrow is held across a write to
+  borrow of the last merged item is taken by `last_mut` in a `match` whose arms
+  both end the function, and no mutable borrow is held across a write to
   another value (R5). The enumerations have names that are unique in kalyx:
-  `TermKind`, `TermShape`, `CallClass`, `TermOrderStep`, `TermDisplayStep`,
-  `TermDisplayToken` and `SumOperand` (R6). R7 concerns Lean code, which the
-  component does not have.
+  `TermKind`, `TermShape`, `NamedConstant`, `CallClass`, `TermOrderStep`,
+  `TermDisplayStep`, `TermDisplayToken` and `SumOperand` (R6). R7 concerns Lean
+  code, which the component does not have.
 - **Loop shapes.** A function has at most one loop, at the top level of its
   body. A function with a loop has no `?` and no `return` before the loop: a
   check or a call with `?` that comes first, such as the sort that orders the

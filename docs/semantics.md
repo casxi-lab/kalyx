@@ -439,8 +439,9 @@ is a function of the test file that it names. The display text of every
 kind is read back by the input grammar, with the round-trip tests that the
 row names, or by a display grammar that the row names with its parse test.
 The value model of the library and the encoding of its values are planned
-for release 0.3. The reserved call of the term core has no constructor in
-this release and no row.
+for release 0.3. The constants and the calls of the term core have no row
+until the input grammar reads them: no request builds one yet, and the
+grammar of calls and constants is planned for release 0.2.
 
 | Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

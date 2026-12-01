@@ -230,6 +230,7 @@ fn recount(term: &Term) -> (u64, u64, u64, bool) {
     let children = term.children().len() as u64;
     let own = match &term.0.shape {
         TermShape::Number(value) => rational_bytes(value),
+        TermShape::Constant(constant) => constant.name().len() as u64,
         TermShape::Symbol(name) => name.len() as u64,
         TermShape::Call(head) => head.name.len() as u64 + 4 * children,
         TermShape::Power(k) => {

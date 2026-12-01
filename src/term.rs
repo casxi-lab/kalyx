@@ -137,15 +137,16 @@ pub struct Term(Rc<TermNode>);
 
 /// The kind of a term.
 ///
-/// Terms are ordered by the rank of their kind first: number 0, symbol 2,
-/// call 3, power 4, product 5 and sum 6. The rank 1 is reserved for exact
-/// constants such as $\pi$ and $i$, which a later release adds; a new kind
-/// takes a new rank and never changes the order of the existing kinds.
+/// Terms are ordered by the rank of their kind first: number 0, constant 1,
+/// symbol 2, call 3, power 4, product 5 and sum 6; a new kind takes a new
+/// rank and never changes the order of the existing kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum TermKind {
     /// An exact rational number.
     Number,
+    /// A named constant, $\pi$ or $i$, an exact number other than 0.
+    Constant,
     /// A symbol.
     Symbol,
     /// A call of a function. Reserved: no constructor of this release builds
@@ -165,6 +166,7 @@ impl TermKind {
     pub const fn rank(self) -> u8 {
         match self {
             Self::Number => 0,
+            Self::Constant => 1,
             Self::Symbol => 2,
             Self::Call => 3,
             Self::Power => 4,
@@ -193,10 +195,10 @@ impl Term {
     /// The symbol `name`.
     ///
     /// A name is an ASCII letter or `_`, followed by ASCII letters, digits
-    /// and `_`. The names `pi`, `i` and `undefined` are reserved for
-    /// constants of a later release and are not symbols. Checks the name,
-    /// then checks the node and charges one unit and one more per byte of the
-    /// name.
+    /// and `_`. The names `pi` and `i` name constants, which
+    /// [`constant`](Term::constant) builds, and `undefined` is not a term, so
+    /// none of them is a symbol. Checks the name, then checks the node and
+    /// charges one unit and one more per byte of the name.
     ///
     /// ```
     /// use kalyx::context::CancelFlag;
@@ -223,6 +225,48 @@ impl Term {
     pub fn symbol(name: &str, context: &mut Context) -> Result<Self> {
         symbol::check_name(name)?;
         node::make_symbol(name, context)
+    }
+
+    /// The named constant `name`: $\pi$ for `pi` and $i$ for `i`.
+    ///
+    /// Constants have the rank 1 and are ordered by the bytes of their
+    /// names, so $i$ comes before $\pi$. Each is an exact number other than
+    /// 0: it never enters $N$, the exponents of its factors in a product add
+    /// whatever their signs, so $\pi \cdot \pi^{-1} = 1$, and a power of $i$
+    /// reduces by its exponent modulo 4, so $i \cdot i = -1$ and
+    /// $i^{-3} = i$. A power of $\pi$ is not reduced. Checks the name, then
+    /// checks the node and charges one unit.
+    ///
+    /// ```
+    /// use kalyx::context::CancelFlag;
+    /// use kalyx::term::{Term, TermKind};
+    /// use kalyx::{Context, ErrorKind, FaultKind, Limits};
+    ///
+    /// let mut context = Context::new(Limits::new(), CancelFlag::new());
+    /// let i = Term::constant("i", &mut context)?;
+    /// assert_eq!(i.kind(), TermKind::Constant);
+    /// let square = Term::product(&[i.clone(), i.clone()], &mut context)?;
+    /// assert_eq!(square.display(&mut context)?, "-1");
+    /// let pi = Term::constant("pi", &mut context)?;
+    /// let inverse = pi.power(-1, &mut context)?;
+    /// assert!(!inverse.has_negative_power());
+    /// let product = Term::product(&[pi, i, inverse], &mut context)?;
+    /// assert_eq!(product.display(&mut context)?, "i");
+    /// let error = Term::constant("undefined", &mut context).unwrap_err();
+    /// assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Unsupported));
+    /// # Ok::<(), kalyx::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// `Fault(Syntax)` for a name that is not of the form of a symbol name,
+    /// as [`symbol`](Term::symbol) gives it; `Fault(Unsupported)` with the
+    /// span of the name for any other name than `pi` and `i`, `undefined`
+    /// included, which is not a term; `ResourceLimit` when the node does not
+    /// fit; and the request failures of the charge.
+    pub fn constant(name: &str, context: &mut Context) -> Result<Self> {
+        let constant = symbol::constant(name)?;
+        node::make_constant(constant, context)
     }
 
     /// The canonical sum of `terms`; the empty sum is the number 0.
@@ -466,6 +510,7 @@ impl Term {
     pub fn kind(&self) -> TermKind {
         match &self.0.shape {
             TermShape::Number(_) => TermKind::Number,
+            TermShape::Constant(_) => TermKind::Constant,
             TermShape::Symbol(_) => TermKind::Symbol,
             TermShape::Call(_) => TermKind::Call,
             TermShape::Power(_) => TermKind::Power,
@@ -489,8 +534,10 @@ impl Term {
         self.0.depth
     }
 
-    /// Whether the term holds a power with a negative exponent, that is,
-    /// whether $N(\mathrm{self})$ is not empty.
+    /// Whether the term holds a power with a negative exponent whose base is
+    /// not a constant, that is, whether $N(\mathrm{self})$ is not empty: a
+    /// constant is an exact number other than 0, so $\pi^{-1}$ holds none,
+    /// while $x^{-1}$ and $(\pi^{-1})^{-1}$ do.
     #[must_use]
     pub fn has_negative_power(&self) -> bool {
         self.0.negative
@@ -509,7 +556,22 @@ impl Term {
     pub fn as_number(&self) -> Option<&Rational> {
         match &self.0.shape {
             TermShape::Number(value) => Some(value),
-            TermShape::Symbol(_)
+            TermShape::Constant(_)
+            | TermShape::Symbol(_)
+            | TermShape::Call(_)
+            | TermShape::Power(_)
+            | TermShape::Product(_)
+            | TermShape::Sum(_, _) => None,
+        }
+    }
+
+    /// The name of a named constant: `pi` or `i`.
+    #[must_use]
+    pub fn as_constant(&self) -> Option<&str> {
+        match &self.0.shape {
+            TermShape::Constant(constant) => Some(constant.name()),
+            TermShape::Number(_)
+            | TermShape::Symbol(_)
             | TermShape::Call(_)
             | TermShape::Power(_)
             | TermShape::Product(_)
@@ -523,6 +585,7 @@ impl Term {
         match &self.0.shape {
             TermShape::Symbol(name) => Some(name),
             TermShape::Number(_)
+            | TermShape::Constant(_)
             | TermShape::Call(_)
             | TermShape::Power(_)
             | TermShape::Product(_)
@@ -541,6 +604,7 @@ impl Term {
                 None => None,
             },
             TermShape::Number(_)
+            | TermShape::Constant(_)
             | TermShape::Symbol(_)
             | TermShape::Call(_)
             | TermShape::Product(_)
@@ -559,6 +623,7 @@ impl Term {
         match &self.0.shape {
             TermShape::Product(coefficient) => Some((coefficient, &self.0.children)),
             TermShape::Number(_)
+            | TermShape::Constant(_)
             | TermShape::Symbol(_)
             | TermShape::Call(_)
             | TermShape::Power(_)
@@ -579,6 +644,7 @@ impl Term {
                 Some((constant, coefficients, &self.0.children))
             }
             TermShape::Number(_)
+            | TermShape::Constant(_)
             | TermShape::Symbol(_)
             | TermShape::Call(_)
             | TermShape::Power(_)
@@ -606,6 +672,9 @@ impl fmt::Debug for Term {
         match &self.0.shape {
             TermShape::Number(value) => {
                 view.field("value", &format_args!("{value}"));
+            }
+            TermShape::Constant(constant) => {
+                view.field("name", &constant.name());
             }
             TermShape::Symbol(name) => {
                 view.field("name", name);

@@ -82,6 +82,13 @@ pub(super) fn product(left: i64, right: i64, context: &Context) -> Result<i64> {
     exact((left as i128) * (right as i128), context)
 }
 
+/// The exact sum `value` of the exponents of the factors of one constant
+/// base, which may have both signs, as an exponent: checked against
+/// `max_exponent` and the width of `i64`, the partial sums not.
+pub(super) fn total(value: i128, context: &Context) -> Result<i64> {
+    exact(value, context)
+}
+
 /// The exact value `value`, of magnitude at most $2^{126}$, as an exponent:
 /// checked against `max_exponent` and the width of `i64`.
 fn exact(value: i128, context: &Context) -> Result<i64> {

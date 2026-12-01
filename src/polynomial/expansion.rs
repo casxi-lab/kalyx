@@ -152,6 +152,11 @@ fn enter(
             None,
             "a function call is not a polynomial",
         )),
+        TermKind::Constant => Err(Error::new(
+            FaultKind::NotPolynomial,
+            None,
+            "a constant is not a polynomial over the rationals",
+        )),
     }
 }
 
