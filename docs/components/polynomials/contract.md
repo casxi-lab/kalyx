@@ -33,10 +33,12 @@ evaluation, which [FLD-R08](#fld-r08), [FLD-R09](#fld-r09) and
 [POL-R12](#pol-r12) to [POL-R14](#pol-r14) state, are planned for release
 0.2. The polynomials are written anew for kalyx after the design rules of
 the architecture: no code and no test is taken over from the earlier
-implementation, which served as a reference, so
-[PORTING](../../../PORTING.md) has no row for them; it records the parts of
-their Lean specification that are taken over from the specification of the
-earlier implementation. Their first caller in the library
+implementation, which served as a reference. [PORTING](../../../PORTING.md)
+records the two test fixtures of their algorithms that are taken over,
+`tests/fixtures/polynomial_algorithms.tsv` and `tests/fixtures/coefficients.tsv`,
+whose rows are unchanged, and the parts of their Lean specification that are
+taken over from the specification of the earlier implementation. Their first
+caller in the library
 is the [command entry](../command/contract.md), with its operations `expand`
 and `diff`, which
 [expansion and differentiation of a request](#expansion-and-differentiation-of-a-request)
