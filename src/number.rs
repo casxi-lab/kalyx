@@ -67,6 +67,7 @@ pub use integer::{
     Congruence, CrtResult, ExactQuotient, IntegerBezout, IntegerDivision, ModularInverse, crt,
     extended_gcd, gcd, lcm, modular_inverse, modular_power,
 };
+pub(crate) use integer::{residue_difference, residue_product, residue_remainder, residue_sum};
 
 /// The work units charged by every operation on rationals except a product,
 /// a quotient, a power and a decimal literal.

@@ -268,10 +268,10 @@ domains, and natural-language input.
   foundations: term representation, coefficient fields, the context and error
   kinds. Of the library components, only the errors and result states, the
   shared result types `Evidence`, `Truth` and `Completeness`, the context and
-  limits, the exact numbers with the coefficient-field trait and the prime
-  fields, the term core, the parser, the univariate polynomials, the function
-  registry, the elimination skeleton and the command entry are implemented
-  yet.
+  limits, the exact numbers with the coefficient-field trait, the prime
+  fields, the integers, the residue rings and their maps, the term core, the
+  parser, the univariate polynomials, the function registry, the elimination
+  skeleton and the command entry are implemented yet.
 - [Input syntax and semantics](docs/semantics.md): the one grammar of the
   library's input, its precedence and lexical rules, how an expression
   becomes a term, the output lines and the forms of the command-line

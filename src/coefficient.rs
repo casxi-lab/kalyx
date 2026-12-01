@@ -1,7 +1,9 @@
 //! The coefficient-field trait: the element operations of the rings and
 //! fields whose elements are the coefficients of polynomials, with the field
-//! of rational numbers $\mathbb{Q}$, [`Rationals`], and the prime fields
-//! $\mathbb F_p$ of the primes $p \lt 2^{32}$, [`PrimeField`].
+//! of rational numbers $\mathbb{Q}$, [`Rationals`], the prime fields
+//! $\mathbb F_p$ of the primes $p \lt 2^{32}$, [`PrimeField`], the ring of
+//! integers $\mathbb{Z}$, [`Integers`], the residue rings $\mathbb{Z}/n$,
+//! [`ResidueRing`], and the maps between them.
 //!
 //! A trait is implemented by a value that describes the ring or field, its
 //! *parent structure*, and the elements are its associated type: [`Rationals`]
@@ -16,10 +18,13 @@
 //! that is not a field. Every method takes the parent as `&self`, and every
 //! method but [`measure`](CoefficientRing::measure) takes the request context
 //! last and returns a `Result`; `measure`, the storage cost of an element,
-//! takes no context and charges nothing. Both traits are
-//! sealed: only this library implements them, so later releases can add
-//! required methods without breaking callers, and callers cannot define their
-//! own coefficient fields yet. Neither trait has a default method.
+//! takes no context and charges nothing. A ring that is not a field has the
+//! result-state subtraits [`ExactDivision`] and [`UnitInverse`] instead, and
+//! a map between two parents implements [`CoefficientMap`]. Every trait of
+//! the module is sealed: only this library implements them, so later
+//! releases can add required methods without breaking callers, and callers
+//! cannot define their own coefficient fields yet. No trait has a default
+//! method.
 //!
 //! ```
 //! use kalyx::coefficient::{CoefficientField, CoefficientRing, Rationals, ZeroTest};
@@ -49,13 +54,19 @@ use crate::context::{Storage, StorageCost};
 use crate::number::{Integer, Rational};
 use crate::{Context, Error, FaultKind, LimitField, Result};
 
+mod integers;
+mod maps;
 mod prime;
+mod residue;
 #[cfg(test)]
 pub(crate) mod test_fields;
 #[cfg(test)]
 mod tests;
 
+pub use integers::Integers;
+pub use maps::{IntegerEmbedding, RationalReduction};
 pub use prime::{PrimeField, PrimeResidue};
+pub use residue::ResidueRing;
 
 mod sealed {
     /// The seal of the coefficient traits: implemented only in this library.
@@ -261,6 +272,135 @@ pub trait CoefficientField: CoefficientRing {
         b: &Self::Element,
         context: &mut Context,
     ) -> Result<Self::Element>;
+}
+
+/// The outcome of an exact division in a ring that is not a field: the
+/// quotient when the divisor divides the dividend, and otherwise the result
+/// state `Inexact`.
+///
+/// `Inexact` is a value of the answer, neither an error nor a rounded
+/// quotient; a zero divisor is not an outcome but the request failure
+/// `Fault(DivisionByZero)`. It is the outcome of
+/// [`ExactDivision::exact_divide`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum RingQuotient<E> {
+    /// The divisor divides the dividend, with this quotient.
+    Quotient(E),
+    /// The divisor does not divide the dividend.
+    Inexact,
+}
+
+/// The outcome of the inverse of a unit in a ring that is not a field: the
+/// inverse of a unit, and otherwise the result state `NonUnit` with a
+/// divisor that shows that the element is not a unit.
+///
+/// `NonUnit` is a value of the answer, not an error; the inverse of zero in
+/// a ring other than the zero ring is not an outcome but the request
+/// failure `Fault(DivisionByZero)`. It is the outcome of
+/// [`UnitInverse::unit_inverse`], whose implementations state the divisor.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum RingInverse<E> {
+    /// The element is a unit, with this inverse.
+    Inverse(E),
+    /// The element is not a unit; the divisor shows it.
+    NonUnit(Integer),
+}
+
+/// The result-state subtrait of exact division, for a ring that is not a
+/// field, such as the integers.
+///
+/// Sealed through [`CoefficientRing`], so only this library implements it.
+pub trait ExactDivision: CoefficientRing {
+    /// The quotient $a / b$ when $b$ divides $a$, and otherwise
+    /// [`RingQuotient::Inexact`].
+    ///
+    /// # Errors
+    ///
+    /// `Fault(DivisionByZero)` when `b` is zero, $0 / 0$ included, before
+    /// any check or charge of the division; the limits and request failures
+    /// of the context.
+    fn exact_divide(
+        &self,
+        a: &Self::Element,
+        b: &Self::Element,
+        context: &mut Context,
+    ) -> Result<RingQuotient<Self::Element>>;
+}
+
+/// The result-state subtrait of the inverse of a unit, for a ring that is
+/// not a field, such as the integers and the residue rings.
+///
+/// Sealed through [`CoefficientRing`], so only this library implements it.
+pub trait UnitInverse: CoefficientRing {
+    /// The inverse of `a` when `a` is a unit, and otherwise
+    /// [`RingInverse::NonUnit`] with a divisor that the implementation
+    /// states.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(DivisionByZero)` when `a` is zero in a ring other than the
+    /// zero ring, before any check or charge; the limits and request
+    /// failures of the context.
+    fn unit_inverse(
+        &self,
+        a: &Self::Element,
+        context: &mut Context,
+    ) -> Result<RingInverse<Self::Element>>;
+}
+
+/// The outcome of a map between coefficient structures: the image of an
+/// element in the domain of the map, and otherwise the result state
+/// `NotInDomain`.
+///
+/// `NotInDomain` is a value of the answer, not an error: it refines the
+/// mathematical state `NotApplicable` for one element and one map, and
+/// apart from the checks and charges of the request context a map never
+/// fails. It is the outcome of [`CoefficientMap::map`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum MapResult<E> {
+    /// The element maps to this image.
+    Mapped(E),
+    /// The element lies outside the domain of the map.
+    NotInDomain,
+}
+
+/// A map between two coefficient structures, over a source parent and a
+/// target parent: a ring homomorphism from a subring of the source, its
+/// domain, into the target.
+///
+/// On its domain a map preserves zero, one, sums and products, and an
+/// element outside the domain gives [`MapResult::NotInDomain`]; a total map
+/// has the whole source as its domain. A map holds its target parent; the
+/// source parents of the maps of this release are zero-sized. Sealed, so
+/// only this library implements it.
+pub trait CoefficientMap: sealed::Sealed {
+    /// The ring that the map starts from.
+    type Source: CoefficientRing;
+    /// The ring that the map goes to.
+    type Target: CoefficientRing;
+
+    /// The source parent.
+    fn source(&self) -> &Self::Source;
+
+    /// The target parent.
+    fn target(&self) -> &Self::Target;
+
+    /// The image of the element `a` of the source, or
+    /// [`MapResult::NotInDomain`].
+    ///
+    /// # Errors
+    ///
+    /// The limits and request failures of the context, with the checks and
+    /// charges that the map states; never an error for an element outside
+    /// the domain.
+    fn map(
+        &self,
+        a: &<Self::Source as CoefficientRing>::Element,
+        context: &mut Context,
+    ) -> Result<MapResult<<Self::Target as CoefficientRing>::Element>>;
 }
 
 /// The pair check: succeeds when `left` and `right` are the same parent by

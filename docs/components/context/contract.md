@@ -225,7 +225,11 @@ documentation states, and the amount of the error does not name the bound.
   [integer kernel](../numbers/contract.md#the-integer-kernel) states, and
   the constructor and the element operations of `PrimeField`, which check
   bounds computed from the modulus, as the
-  [prime fields](../numbers/contract.md#prime-fields) state.
+  [prime fields](../numbers/contract.md#prime-fields) state, and the new
+  elements of `Integers` and the constructor and the element operations of
+  `ResidueRing`, which check the bounds that the
+  [integers](../numbers/contract.md#integers) and the
+  [residue rings](../numbers/contract.md#residue-rings) state.
 - **Evidence.** Positive: `ctx_r07_an_integer_of_max_integer_bits_is_admitted`.
   Negative: `ctx_r07_one_bit_more_is_a_resource_limit`.
 

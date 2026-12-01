@@ -1,8 +1,10 @@
-//! The crate-internal pair check of the coefficient fields, tested
-//! directly, since no layer of the library calls it yet. The checks of the
-//! coefficient traits are in `tests/coefficient.rs`.
+//! The crate-internal pair check of the coefficient fields and the residue
+//! rings, tested directly, since no layer of the library calls it yet. The
+//! checks of the coefficient traits are in `tests/coefficient.rs`.
 
-use super::{CoefficientRing, PrimeField, require_same_parent};
+use super::{
+    CoefficientRing, PrimeField, ResidueRing, RingInverse, UnitInverse, require_same_parent,
+};
 use crate::context::CancelFlag;
 use crate::number::Integer;
 use crate::{Context, ErrorClass, ErrorKind, FaultKind, Limits};
@@ -32,4 +34,48 @@ fn elements_of_different_prime_fields_fail_with_variable_mismatch() {
     require_same_parent(&five, &five, context).unwrap();
     require_same_parent(&seven, &seven, context).unwrap();
     assert_eq!(context.work_used(), 0);
+}
+
+/// The quotient of the pairs $(m, a)$ and $(n, b)$ of a modulus and a
+/// residue, as the witnesses of the earlier implementation's specification
+/// compose it: the residue rings of the two moduli, built in `context`, the
+/// pair check of the two rings, then the unit inverse of the divisor, then
+/// the product.
+fn tagged_quotient(
+    (m, a): (i64, i64),
+    (n, b): (i64, i64),
+    context: &mut Context,
+) -> crate::Result<Integer> {
+    let left = ResidueRing::new(&Integer::from(m), context)?;
+    let right = ResidueRing::new(&Integer::from(n), context)?;
+    require_same_parent(&left, &right, context)?;
+    match right.unit_inverse(&Integer::from(b), context)? {
+        RingInverse::Inverse(inverse) => left.multiply(&Integer::from(a), &inverse, context),
+        RingInverse::NonUnit(divisor) => panic!("{b} is not a unit modulo {n}: {divisor}"),
+    }
+}
+
+// The witnesses `residueTagged_mismatch_must_report` and
+// `residueTagged_witness` of
+// `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:verification/Casxi/Spec/IntegerRings.lean`:
+// the residue 3 modulo 5 divided by the residue 0 modulo 7 fails with
+// `VariableMismatch` before the zero divisor, under the stated bounds of the
+// first, 3 bits, 4 nodes and 24 bytes; the residue 1 modulo 7 divided by the
+// residue 3 modulo 7 is 5.
+#[test]
+fn residue_witnesses_of_the_pair_check() {
+    let stated = &mut Context::new(
+        Limits::new()
+            .with_max_integer_bits(3)
+            .with_max_nodes(4)
+            .with_max_storage_bytes(24),
+        CancelFlag::new(),
+    );
+    let error = tagged_quotient((5, 3), (7, 0), stated).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::VariableMismatch));
+    let roomy = &mut Context::new(Limits::new(), CancelFlag::new());
+    assert_eq!(
+        tagged_quotient((7, 1), (7, 3), roomy).unwrap(),
+        Integer::from(5_i64)
+    );
 }

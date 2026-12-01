@@ -29,7 +29,9 @@
 //! The checks of elements and maps are in `elements`, those of polynomials
 //! in `univariate` and those of work accounting and cancellation in
 //! `accounting`; the adapter of $\mathbb{Q}$ with its model and its inputs is
-//! in `rationals`, and that of the prime fields $\mathbb F_p$ in `primes`.
+//! in `rationals`, that of the prime fields $\mathbb F_p$ in `primes`, and
+//! those of the integers and the residue rings, which are not fields, in
+//! `rings`.
 //! This module holds the layers, the adapter and model traits, the integer
 //! model, and the helpers and generators of the checks.
 
@@ -37,6 +39,7 @@ pub mod accounting;
 pub mod elements;
 pub mod primes;
 pub mod rationals;
+pub mod rings;
 pub mod univariate;
 
 use std::convert::Infallible;
@@ -197,7 +200,8 @@ pub trait Inspect {
 
     fn ring(&self) -> &Self::Ring;
     fn label(&self) -> String;
-    /// Zero for characteristic zero, otherwise the prime $p$.
+    /// Zero for characteristic zero, otherwise the characteristic: the prime
+    /// $p$ of a prime field or the modulus $n$ of a residue ring.
     fn characteristic(&self) -> u64;
     /// The text of the stored form, which a canonical form makes unique.
     fn representation(&self, a: &<Self::Ring as RingLayer>::Element) -> String;
