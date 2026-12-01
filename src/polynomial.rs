@@ -724,8 +724,9 @@ where
     /// $s$ and $t$ and the monic GCD $g$ of [`gcd`](PolynomialRing::gcd),
     /// with $s a + t b = g$, and the cofactors those of lowest degree. When
     /// $b$ is zero, $t = 0$, and $s = 0$ too when $a$ is zero; when $b$ is a
-    /// nonzero constant multiple of $g$, $s = 0$; when $a$ is one and $b$ is
-    /// not, $t = 0$; otherwise $\deg s \lt \deg b - \deg g$ and
+    /// nonzero constant multiple of $g$, $s = 0$, whatever $a$ is; when $a$
+    /// is a nonzero constant multiple of $g$ and $b$ is not, $t = 0$;
+    /// otherwise $\deg s \lt \deg b - \deg g$ and
     /// $\deg t \lt \deg a - \deg g$. This choice of the cofactors is fixed
     /// here: no parameter chooses it and the result does not name it.
     ///
