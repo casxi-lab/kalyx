@@ -1,15 +1,21 @@
 //! Unit tests of the polynomials that need their private parts: the measure
 //! of the storage cost against a count written here, its amounts beyond
-//! `u64::MAX`, the width of degrees, the highest bit of an exponent and the
-//! degree guard of the conversion back to terms.
+//! `u64::MAX`, the width of degrees, the highest bit of an exponent, the
+//! degree guard of the conversion back to terms, and the mark that a map of
+//! polynomials restores when it stops outside its domain, read through a
+//! crate-internal map that reports the context.
+
+use std::cell::RefCell;
 
 use super::arithmetic::highest_bit;
 use super::conversion::variable_power;
 use super::terms::{self, DEGREE_WIDTH, PolynomialTerms};
 use super::*;
+use crate::coefficient::test_fields::ReportingMap;
+use crate::coefficient::{PrimeField, RationalReduction};
 use crate::context::CancelFlag;
 use crate::number::Rational;
-use crate::{ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, LimitScope, Limits};
+use crate::{ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, LimitScope, Limits, parse};
 
 fn context(limits: Limits) -> Context {
     Context::new(limits, CancelFlag::new())
@@ -266,4 +272,72 @@ fn a_term_not_above_the_last_degree_is_an_internal_fault() {
     assert_eq!(list.cost(1), (Some(5), Some(6 + 1 + 2 + 12)));
     list.push(&Rationals, 3, Rational::from(5_i64)).unwrap();
     assert_eq!(list.degrees(), &[2, 3]);
+}
+
+// A map of polynomials that stops outside its domain after it has written
+// terms restores the mark that it took on entry. The map of
+// $5 + x/3 + x^2/7$ from $\mathbb{Q}[x]$ into $\mathbb F_7[x]$ writes the
+// images of 5 and $x/3$ and stops at $x^2/7$: at the step before the exit
+// the context retains more than on entry, after the exit it retains what it
+// did on entry, an open frame and a reservation, and then a reservation of
+// exactly the rest of the limits succeeds.
+#[test]
+fn a_map_stopped_outside_its_domain_restores_the_entry_mark() {
+    let limits = Limits::new();
+    let c = &mut context(limits);
+    let rationals = PolynomialRing::new(Rationals, "x", c).unwrap();
+    let f7 = PrimeField::new(7, c).unwrap();
+    let residues = PolynomialRing::new(f7, "x", c).unwrap();
+    let term = parse("5 + x/3 + x^2/7", c).unwrap();
+    let source = rationals.expand(&term, c).unwrap();
+    assert_eq!(source.degrees(), &[0, 1, 2]);
+
+    let outer = c.enter_frame().unwrap();
+    c.set_frame_cost(&outer, Storage::new(2, 10)).unwrap();
+    let held = c.reserve(Storage::new(3, 20)).unwrap();
+    let entry = c.retained();
+    assert_eq!(entry, Storage::new(5, 30));
+
+    let reports = RefCell::new(Vec::new());
+    let report = |context: &Context| reports.borrow_mut().push(context.retained());
+    let map = ReportingMap {
+        inner: RationalReduction::new(f7),
+        report: &report,
+    };
+    match residues.map(&map, &source, c).unwrap() {
+        MapResult::NotInDomain => {}
+        MapResult::Mapped(_) => panic!("1/7 is outside the domain of the reduction"),
+    }
+    let reports = reports.take();
+    // Before the map of each coefficient: nothing written, then the image
+    // 5 of 5, $(1, 7 + 1)$ with the variable name, then also the image
+    // $5x$ of $x/3$ and the addition, $(1, 7) + (3, 7 + 1 + 4) + (1, 4)$.
+    assert_eq!(
+        reports,
+        [
+            entry,
+            entry.saturating_add(Storage::new(1, 8)),
+            entry.saturating_add(Storage::new(5, 23)),
+        ]
+    );
+    let before = reports[reports.len() - 1];
+    assert!(before.nodes > entry.nodes && before.bytes > entry.bytes);
+    assert_eq!(c.retained(), entry);
+    assert_eq!(c.open_frames(), 1);
+
+    let rest = Storage::new(
+        limits.max_nodes - entry.nodes,
+        limits.max_storage_bytes - entry.bytes,
+    );
+    let room = c.reserve(rest).unwrap();
+    c.release(room);
+    let error = c
+        .reserve(Storage::new(rest.nodes + 1, rest.bytes))
+        .unwrap_err();
+    let exceeded = error.exceeded().unwrap();
+    assert_eq!(exceeded.id(), &LimitId::Field(LimitField::Nodes));
+    assert_eq!(exceeded.scope(), Some(LimitScope::Temporary));
+    c.release(held);
+    c.leave_frame(outer);
+    assert_eq!(c.retained(), Storage::ZERO);
 }

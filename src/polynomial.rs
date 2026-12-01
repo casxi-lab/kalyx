@@ -25,6 +25,12 @@
 //! `max_exponent`, and its storage cost, which bounds its number of terms,
 //! with `check_storage`. Every step is charged to the context.
 //!
+//! Over such a ring, a polynomial ring is itself a coefficient ring: it
+//! implements [`CoefficientRing`] with these operations, so
+//! $\mathbb{Q}\[x\]\[y\]$ is the ring of polynomials in $y$ over
+//! $\mathbb{Q}\[x\]$. [`PolynomialRing::map`] maps a polynomial along a
+//! [`CoefficientMap`], coefficient by coefficient.
+//!
 //! ```
 //! use kalyx::coefficient::Rationals;
 //! use kalyx::context::CancelFlag;
@@ -50,6 +56,8 @@
 mod arithmetic;
 mod conversion;
 mod expansion;
+mod maps;
+mod ring;
 mod terms;
 #[cfg(test)]
 mod tests;
@@ -57,7 +65,7 @@ mod tests;
 use std::convert::Infallible;
 use std::fmt;
 
-use crate::coefficient::{CoefficientRing, Rationals};
+use crate::coefficient::{CoefficientMap, CoefficientRing, MapResult, Rationals};
 use crate::context::Storage;
 use crate::term::{Term, check_name};
 use crate::{Context, Result};
@@ -74,7 +82,10 @@ const RING_CHARGE: u64 = 1;
 /// operation on its polynomials is a method that takes it as `&self`. The
 /// methods assume that the polynomials they are given belong to this ring,
 /// built by it or by a ring with the same coefficient ring and variable;
-/// they never compare rings.
+/// they never compare rings. Two rings are compared only by
+/// [`same_parent`](CoefficientRing::same_parent), which the ring implements
+/// as a coefficient ring when the zero test of its coefficient ring always
+/// decides.
 ///
 /// ```
 /// use kalyx::coefficient::Rationals;
@@ -402,6 +413,74 @@ where
         context: &mut Context,
     ) -> Result<Polynomial<K>> {
         arithmetic::derivative(self, polynomial, context)
+    }
+
+    /// The polynomial `polynomial` over the source of `map`, mapped by `map`
+    /// coefficient by coefficient into this ring, whose coefficient ring is
+    /// taken to be the target of `map`; or [`MapResult::NotInDomain`] when a
+    /// coefficient lies outside the domain of `map`.
+    ///
+    /// The terms are mapped in increasing degree: the image of each
+    /// coefficient is tested for zero by the coefficient ring of this ring
+    /// and written at the degree of its term when it is not zero, and the
+    /// first coefficient outside the domain ends the map. The image is
+    /// built in a frame of the context: the map takes a
+    /// [`mark`](Context::mark) of the context, enters a frame, which charges
+    /// one unit and fails at `max_frames`, and records the cost of the terms
+    /// written so far as the cost of the frame after each term written,
+    /// which charges one unit and checks that cost with the open frames and
+    /// the reserved temporaries at scope `Frame`. On a coefficient outside
+    /// the domain, and when the map of a coefficient, a zero test or the cost
+    /// of the frame fails, it [`restore`](Context::restore)s the mark, which
+    /// closes the frame and leaves [`retained`](Context::retained) at its
+    /// value on entry. Otherwise it leaves the frame and checks the
+    /// image as every result is checked, then charges one unit for it. The
+    /// map of each coefficient and the zero test of each image charge as
+    /// `map` and the coefficient ring state.
+    ///
+    /// ```
+    /// use kalyx::coefficient::{IntegerEmbedding, Integers, MapResult, PrimeField};
+    /// use kalyx::context::CancelFlag;
+    /// use kalyx::number::Integer;
+    /// use kalyx::polynomial::PolynomialRing;
+    /// use kalyx::{Context, Limits};
+    ///
+    /// let mut context = Context::new(Limits::new(), CancelFlag::new());
+    /// let integers = PolynomialRing::new(Integers, "x", &mut context)?;
+    /// let f7 = PrimeField::new(7, &mut context)?;
+    /// let residues = PolynomialRing::new(f7, "x", &mut context)?;
+    /// let x = integers.generator(&mut context)?;
+    /// let square = integers.power(&x, 2, &mut context)?;
+    /// let nine = integers.constant(&Integer::from(9_i64), &mut context)?;
+    /// let source = integers.add(&square, &nine, &mut context)?;
+    /// match residues.map(&IntegerEmbedding::new(f7), &source, &mut context)? {
+    ///     MapResult::Mapped(image) => {
+    ///         assert_eq!(image.degrees(), &[0, 2]);
+    ///         assert_eq!(image.coefficients()[0].value(), 2);
+    ///     }
+    ///     _ => unreachable!("the map of the integers is total"),
+    /// }
+    /// # Ok::<(), kalyx::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// `ResourceLimit` with `LimitField::Frames` when `max_frames` frames are
+    /// open; with `LimitField::Nodes` or `LimitField::StorageBytes` and the
+    /// scope `Frame` when the terms written so far do not fit; for the
+    /// image, the errors of [`zero`](PolynomialRing::zero); the errors of
+    /// the map and of the zero test; and the request failures of the
+    /// charges.
+    pub fn map<M>(
+        &self,
+        map: &M,
+        polynomial: &Polynomial<M::Source>,
+        context: &mut Context,
+    ) -> Result<MapResult<Polynomial<K>>>
+    where
+        M: CoefficientMap<Target = K>,
+    {
+        maps::map(self, map, polynomial, context)
     }
 }
 

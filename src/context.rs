@@ -91,16 +91,20 @@ pub const fn overrun_bound(last_large: u64) -> u64 {
 /// The token records the position of its frame and the generation number of
 /// the frame, so a token whose frame was closed never reaches a frame that
 /// was opened later in its place. It cannot be cloned: each frame has one
-/// token, which [`Context::leave_frame`] takes back.
+/// token, which [`Context::leave_frame`] takes back, unless
+/// [`Context::restore`] closes the frame first, which makes the token stale.
 #[derive(Debug)]
-#[must_use = "a frame stays open until it is passed to `Context::leave_frame`"]
+#[must_use = "a frame stays open until `Context::leave_frame` or a restore closes it"]
 pub struct Frame {
     index: usize,
     generation: u64,
 }
 
 /// A reserved temporary, returned by [`Context::reserve`] and retained until
-/// [`Context::release`] takes it back. It cannot be cloned.
+/// [`Context::release`] takes it back. It cannot be cloned. A reservation
+/// made after a [`Mark`] is never released once that mark is restored: its
+/// token is dropped, and [`Context::restore`] gives its cost back under the
+/// conditions that it states.
 #[derive(Debug)]
 #[must_use = "a reservation is retained until it is passed to `Context::release`"]
 pub struct Reserved {
@@ -113,6 +117,18 @@ impl Reserved {
     pub const fn cost(&self) -> Storage {
         self.cost
     }
+}
+
+/// A mark of the frames and the temporaries, returned by [`Context::mark`]
+/// and taken by [`Context::restore`]: the number of open frames, the
+/// generation number of the next frame and the reserved temporaries when the
+/// mark was taken. It can be copied, only `mark` creates one, and it belongs
+/// to the context that took it.
+#[derive(Clone, Copy, Debug)]
+pub struct Mark {
+    frames: usize,
+    generation: u64,
+    temporaries: Storage,
 }
 
 /// One entry of the frame table: the cost of an open frame and the generation
@@ -152,7 +168,8 @@ pub struct Context {
     expired: bool,
     // One entry per open frame, innermost last; only a pointer is kept inline
     // until the first frame allocates the table, which then keeps its
-    // capacity. Invariant: its length is at most limits.max_frames.
+    // capacity. Invariant: its length is at most limits.max_frames, and the
+    // generations of its entries strictly increase and are below entered.
     #[allow(
         clippy::box_collection,
         reason = "one pointer inline until the first frame, as the frame table of the source"
@@ -793,6 +810,96 @@ impl Context {
         }
     }
 
+    /// A mark of the open frames and the reserved temporaries, for
+    /// [`restore`](Context::restore): the number of open frames, the
+    /// generation number of the next frame and the temporaries.
+    ///
+    /// Takes constant time, charges nothing, reads neither the clock nor the
+    /// probe, is not a charge point and changes nothing.
+    ///
+    /// ```
+    /// use kalyx::context::{CancelFlag, Storage};
+    /// use kalyx::{Context, Limits};
+    ///
+    /// let mut context = Context::new(Limits::new(), CancelFlag::new());
+    /// let held = context.reserve(Storage::new(1, 8))?;
+    /// let mark = context.mark();
+    /// let frame = context.enter_frame()?;
+    /// context.set_frame_cost(&frame, Storage::new(3, 20))?;
+    /// let temporary = context.reserve(Storage::new(2, 6))?;
+    /// assert_eq!(context.retained(), Storage::new(6, 34));
+    ///
+    /// let work = context.work_used();
+    /// context.restore(mark);
+    /// assert_eq!(context.retained(), Storage::new(1, 8));
+    /// assert_eq!(context.open_frames(), 0);
+    /// assert_eq!(context.work_used(), work);
+    /// assert_eq!(context.frame_cost(&frame), None);
+    /// // The tokens issued after the mark are dropped, not returned.
+    /// drop((frame, temporary));
+    /// context.release(held);
+    /// assert_eq!(context.retained(), Storage::ZERO);
+    /// # Ok::<(), kalyx::Error>(())
+    /// ```
+    #[must_use]
+    pub fn mark(&self) -> Mark {
+        Mark {
+            frames: self.frame_count(),
+            generation: self.entered,
+            temporaries: self.temporaries,
+        }
+    }
+
+    /// Returns to `mark`: closes every frame opened since the mark, as
+    /// [`leave_frame`](Context::leave_frame) closes a frame, and lowers each
+    /// component of the reserved temporaries to the smaller of its present
+    /// value and its value at the mark.
+    ///
+    /// A frame was opened since the mark when its generation number is at
+    /// least that of the mark; those frames are the innermost ones, from an
+    /// index at most the number of frames that the mark recorded, since a
+    /// frame opened after a frame open at the mark was closed may lie below
+    /// that number, and their costs leave the retained total. Takes at most
+    /// two steps per frame closed, each of which was charged when it was
+    /// entered, and one more. The count of frames entered is not lowered, so
+    /// a `Frame` issued since the mark stays stale even when a new frame
+    /// takes its place. Charges nothing, reads neither the clock nor the
+    /// probe, is not a charge point and cannot fail, so it also returns after
+    /// `Cancelled` or `DeadlineExceeded`; the work and the output charged and
+    /// the polling state stay as they are.
+    ///
+    /// A `Reserved` issued since the mark must not be released afterwards;
+    /// its holder drops it. When, between the mark and the restore, no frame
+    /// open at the mark was closed or given a new cost, no reservation made
+    /// before the mark was released and no mark taken before it was
+    /// restored, the restore gives back what the reservations issued since
+    /// the mark still count, and [`retained`](Context::retained) and
+    /// [`open_frames`](Context::open_frames) return to their values at the
+    /// mark. Otherwise part of those costs may stay counted until the
+    /// restore of an earlier mark or the end of the request. While no such
+    /// `Reserved` is released, the temporaries are never below the sum of the
+    /// reservations held, those neither released nor issued since a mark
+    /// that has been restored. A mark can be restored more than once; each
+    /// restore closes the frames opened since the mark and never raises the
+    /// temporaries.
+    pub fn restore(&mut self, mark: Mark) {
+        let Mark {
+            frames,
+            generation,
+            temporaries,
+        } = mark;
+        let (from, rest) = match &self.frames {
+            Some(table) => {
+                let from = opened_since(table, frames, generation);
+                (from, without_frames(table, from, self.frames_total))
+            }
+            None => (0, self.frames_total),
+        };
+        self.frames_total = rest;
+        self.truncate_frames(from);
+        self.temporaries = lower(self.temporaries, temporaries);
+    }
+
     /// The number of open frames.
     fn frame_count(&self) -> usize {
         match &self.frames {
@@ -828,6 +935,41 @@ fn without_frames(frames: &[FrameEntry], from: usize, total: Storage) -> Storage
         index += 1;
     }
     rest
+}
+
+/// The index of the first frame entered at or after the generation
+/// `generation`, scanning down from the smaller of `count` and the number of
+/// open frames: one step per such frame below that start, and one more. The
+/// generations strictly increase in the table, so the frames from that index
+/// on are exactly the frames entered since.
+fn opened_since(frames: &[FrameEntry], count: usize, generation: u64) -> usize {
+    let mut index = if count < frames.len() {
+        count
+    } else {
+        frames.len()
+    };
+    while index > 0 {
+        if frames[index - 1].generation < generation {
+            return index;
+        }
+        index -= 1;
+    }
+    0
+}
+
+/// The smaller of `current` and `bound` in each component.
+const fn lower(current: Storage, bound: Storage) -> Storage {
+    let nodes = if current.nodes < bound.nodes {
+        current.nodes
+    } else {
+        bound.nodes
+    };
+    let bytes = if current.bytes < bound.bytes {
+        current.bytes
+    } else {
+        bound.bytes
+    };
+    Storage::new(nodes, bytes)
 }
 
 /// The result of checking one component of a retained total.
