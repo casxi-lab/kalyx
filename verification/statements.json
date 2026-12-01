@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "hash": "d16c8f17295dbff30d3f379df780cfed393e0405",
+  "hash": "410b8758b3729032b7e70ee532d04be4cc3086c9",
   "statements": [
     {
       "name": "Kalyx.Statements.Fields.RingAxioms",
@@ -709,6 +709,48 @@
       "theorem": "Kalyx.Proofs.Polynomials.reductionOutsideTheDomain",
       "module": "Kalyx.Proofs.Polynomials.Examples",
       "state": "proved"
+    },
+    {
+      "name": "Kalyx.Statements.Polynomials.PolynomialRingAxioms",
+      "theorem": "Kalyx.Proofs.Polynomials.polynomialRingAxioms",
+      "module": "Kalyx.Proofs.Polynomials.Ring",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Polynomials.PolynomialParentsCompareRingAndVariable",
+      "theorem": "Kalyx.Proofs.Polynomials.polynomialParentsCompareRingAndVariable",
+      "module": "Kalyx.Proofs.Polynomials.Ring",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Polynomials.PolynomialMeasureIsStorage",
+      "theorem": "Kalyx.Proofs.Polynomials.polynomialMeasureIsStorage",
+      "module": "Kalyx.Proofs.Polynomials.Ring",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Polynomials.PolynomialParentExamples",
+      "theorem": "Kalyx.Proofs.Polynomials.polynomialParentExamples",
+      "module": "Kalyx.Proofs.Polynomials.Ring",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Polynomials.PolynomialParentsDiffer",
+      "theorem": "Kalyx.Proofs.Polynomials.polynomialParentsDiffer",
+      "module": "Kalyx.Proofs.Polynomials.Ring",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Polynomials.PolynomialRingExamples",
+      "theorem": "Kalyx.Proofs.Polynomials.polynomialRingExamples",
+      "module": "Kalyx.Proofs.Polynomials.Ring",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Polynomials.PolynomialRingIsNotAField",
+      "theorem": "Kalyx.Proofs.Polynomials.polynomialRingIsNotAField",
+      "module": "Kalyx.Proofs.Polynomials.Ring",
+      "state": "planned"
     },
     {
       "name": "Kalyx.Statements.Multivariate.MonomialOrdersAreStrictTotalOrders",
