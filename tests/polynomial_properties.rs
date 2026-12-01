@@ -18,7 +18,9 @@
 //! or $p'$, are computed by a function that is generic over the coefficient
 //! rings for which the contract states the operations of `PolynomialRing`,
 //! `K: CoefficientRing<Undecided = Infallible>`, with no other bound on the
-//! elements, and that the tests instantiate with `Rationals`. Functions
+//! elements, and that the tests instantiate with `Rationals` and, for
+//! commutativity, associativity and distributivity, with residue rings
+//! `ResidueRing`. Functions
 //! generic over the same bound compare the sides with each other through the
 //! coefficient ring, by `subtract` and `zero_test`, never by `==` on the
 //! coefficients, and check the canonical form of every result: as many
@@ -101,6 +103,10 @@
 //! inputs, and
 //! `check(&mut Case::new(property, index, seed), &mut Tally::default())`,
 //! with the case function of the property as `check`, runs it alone.
+//! `residue_ring_polynomials_satisfy_the_ring_laws` prints the modulus, the
+//! index, the seed and the inputs of a failing case, whose inputs are drawn
+//! again from that seed; its three moduli take their case seeds in turn from
+//! one SplitMix64 started at its fixed seed.
 
 #![allow(
     clippy::panic,
@@ -2037,15 +2043,16 @@ fn residue_polynomial(
 }
 
 /// Checks that each result of `results` is in canonical form and has the
-/// residues of the reference that `expected` gives for its name, and that
+/// residues modulo `n` of the reference that `expected` gives for its name,
+/// and that
 /// the sides agree through the coefficient ring.
 fn verify_residues(
     ring: &PolynomialRing<ResidueRing>,
     results: &Results<ResidueRing>,
+    n: u64,
     expected: &dyn Fn(&str) -> Residues,
     context: &mut Context,
 ) {
-    let n = expected("p").n;
     for (name, polynomial) in results.sides.iter().chain(&results.steps) {
         let broken = canonical_form(ring, polynomial, context).unwrap();
         assert!(broken.is_none(), "{name}: {}", broken.unwrap_or_default());
@@ -2109,7 +2116,6 @@ fn residue_ring_polynomials_satisfy_the_ring_laws() {
             zero_results +=
                 u64::from(pq.terms.is_empty() && !pm.terms.is_empty() && !qm.terms.is_empty());
             let expected = |name: &str| match name {
-                "p" => pm.clone(),
                 "p*q" | "q*p" => pq.clone(),
                 "q*r" => qr.clone(),
                 "p*r" => pr.clone(),
@@ -2119,11 +2125,11 @@ fn residue_ring_polynomials_satisfy_the_ring_laws() {
                 other => panic!("no reference for {other}"),
             };
             let results = commutativity(&ring, p, q, context).unwrap();
-            verify_residues(&ring, &results, &expected, context);
+            verify_residues(&ring, &results, n, &expected, context);
             let results = associativity(&ring, p, q, r, context).unwrap();
-            verify_residues(&ring, &results, &expected, context);
+            verify_residues(&ring, &results, n, &expected, context);
             let results = distributivity(&ring, p, q, r, context).unwrap();
-            verify_residues(&ring, &results, &expected, context);
+            verify_residues(&ring, &results, n, &expected, context);
         }
         println!(
             "Z/{n}: {zero_products} zero products, {zero_results} zero products of nonzero inputs"

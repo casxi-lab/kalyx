@@ -18,6 +18,7 @@
 //! number.
 
 use std::convert::Infallible;
+use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -27,6 +28,7 @@ use kalyx::number::Integer;
 use kalyx::polynomial::{Polynomial, PolynomialRing};
 use kalyx::{Context, ErrorKind, LimitField, LimitId, Limits, Result};
 
+use super::elements::Map;
 use super::{Element, FieldLayer, Inspect, Lazy, Library, Polynomials, RingLayer, roomy};
 use crate::support::case;
 
@@ -560,19 +562,16 @@ pub fn ring_accounting<A: Inspect>(
     runs
 }
 
-/// A map into the parent of an adapter `A`, from a source value, on a
-/// context.
-pub type MapRun<'a, S, A> = &'a dyn Fn(&S, &mut Context) -> Result<MapResult<Element<A>>>;
-
 /// Applies `check` to the map `map` into the parent of `target` on each of
-/// `sources`, given with its text: the image of an element in the domain,
-/// whose stored form must be canonical, or the result state `NotInDomain`.
-/// Returns the number of runs.
-pub fn map_accounting<S, A: Inspect>(
+/// `sources`, given with its text for the label: the image of an element in
+/// the domain, whose stored form must be canonical, or the result state
+/// `NotInDomain`. The stored form of a source is its `Debug` text, which
+/// must not change in the run. Returns the number of runs.
+pub fn map_accounting<S: fmt::Debug, A: Inspect>(
     check: Check,
     target: &A,
     limits: &Limits,
-    map: MapRun<'_, S, A>,
+    map: Map<'_, S, MapResult<Element<A>>>,
     sources: &[(String, S)],
 ) -> usize {
     let into = format!("the map into {}", target.label());
@@ -585,9 +584,10 @@ pub fn map_accounting<S, A: Inspect>(
         MapResult::Mapped(image) => target.canonical(image),
         _ => true,
     };
+    let mut runs = 0;
     for (text, source) in sources {
         let label = format!("{into}: {text}");
-        let inputs = || text.clone();
+        let inputs = || format!("{source:?}");
         check.apply(
             limits,
             &Run {
@@ -598,8 +598,9 @@ pub fn map_accounting<S, A: Inspect>(
                 inputs: &inputs,
             },
         );
+        runs += 1;
     }
-    sources.len()
+    runs
 }
 
 /// Applies `check` to the arithmetic of the polynomials over a coefficient

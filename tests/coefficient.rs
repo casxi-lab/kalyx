@@ -27,9 +27,13 @@
 //! of `tests/field_properties/rings.rs`, and the tests at the end of the file
 //! check their result-state subtraits, their bounds and charges, the maps
 //! and the witnesses of the earlier implementation's specification. The
-//! maps of the integers and the rationals run the homomorphism and path
-//! checks of the tool, on 1,000 pairs from a fixed seed for each map, and
-//! its work accounting and cancellation on fixed inputs.
+//! maps of the integers and the rationals run the homomorphism checks of the
+//! tool on 1,000 pairs from a fixed seed for each map, and its work
+//! accounting and cancellation on fixed inputs, where their work is also
+//! that of the operations that they name; the integers into each prime field
+//! directly and through the rationals run its check of parallel paths on
+//! integers from a fixed seed, multiples of the prime and integers beyond 64
+//! bits.
 
 #![allow(
     clippy::expect_used,
@@ -1879,8 +1883,8 @@ fn mapped<E>(what: &str, result: Result<MapResult<E>>) -> Result<E> {
 }
 
 /// The integers of the map checks: 0, 1 and -1, then 40 drawn from
-/// `sequence`, in turn below 17, $2^{20}$, $2^{40}$ and $2^{61}$ in absolute
-/// value, so that the sums and products of two stay in `i128`.
+/// `sequence`, in turn at most 16, $2^{20}$, $2^{40}$ and $2^{61}$ in
+/// absolute value, so that the sums and products of two stay in `i128`.
 fn map_integers(sequence: &mut Sequence) -> Vec<i128> {
     let mut integers = vec![0, 1, -1];
     for index in 0..40 {
@@ -1923,11 +1927,11 @@ fn map_accounting_rationals(p: u64) -> Vec<(String, Rational)> {
     values.into_iter().map(|a| (a.to_string(), a)).collect()
 }
 
-/// Applies `check` to every edge of the homomorphism graph: the maps of the
-/// integers into $\mathbb{Q}$, each prime field and each residue ring of the
-/// tool, and the reductions of the rationals into the prime fields. Returns
-/// the number of runs.
-fn map_accounting_of_the_edges(check: Check) -> usize {
+/// Applies `check` to every edge of the homomorphism graph, 102 runs: the
+/// maps of the integers into $\mathbb{Q}$, each prime field and each residue
+/// ring of the tool, and the reductions of the rationals into the prime
+/// fields.
+fn map_accounting_of_the_edges(check: Check) {
     let limits = Limits::new();
     let integers = map_accounting_integers();
     let into_q = IntegerEmbedding::new(Rationals);
@@ -1968,7 +1972,77 @@ fn map_accounting_of_the_edges(check: Check) -> usize {
             &integers,
         );
     }
-    runs
+    assert_eq!(runs, 6 + 5 * (6 + 6) + 6 * 6);
+}
+
+/// The work that `run` charges on a fresh context, where it must succeed.
+fn work_of<T>(run: &dyn Fn(&mut Context) -> Result<T>) -> u64 {
+    let c = &mut fresh();
+    run(c).unwrap();
+    c.work_used()
+}
+
+/// Checks that each map charges exactly the operations that it names, on
+/// the inputs of the accounting checks: the map of the integers into a
+/// target the `from_integer` of the target, and the reduction of the
+/// rationals the `from_integer` of the denominator and its zero test, and
+/// for a rational in the domain also the `from_integer` of the numerator,
+/// the inverse of the reduced denominator and the product. The map of 12
+/// into the rationals charges one unit, as `from_integer` of `Rationals`
+/// does.
+fn maps_charge_the_operations_that_they_name() {
+    let integers = map_accounting_integers();
+    let into_q = IntegerEmbedding::new(Rationals);
+    for (text, n) in &integers {
+        assert_eq!(
+            work_of(&|c| into_q.map(n, c)),
+            work_of(&|c| Rationals.from_integer(n, c)),
+            "Z -> Q at {text}"
+        );
+    }
+    assert_eq!(work_of(&|c| into_q.map(&int(12), c)), 1);
+    for ring in residue_rings() {
+        let target = ring.ring().0.clone();
+        let into = IntegerEmbedding::new(target.clone());
+        for (text, n) in &integers {
+            assert_eq!(
+                work_of(&|c| into.map(n, c)),
+                work_of(&|c| target.from_integer(n, c)),
+                "Z -> {} at {text}",
+                ring.label()
+            );
+        }
+    }
+    for field in prime_fields() {
+        let target = field.ring().0;
+        let into = IntegerEmbedding::new(target);
+        for (text, n) in &integers {
+            assert_eq!(
+                work_of(&|c| into.map(n, c)),
+                work_of(&|c| target.from_integer(n, c)),
+                "Z -> {} at {text}",
+                field.label()
+            );
+        }
+        let reduction = RationalReduction::new(target);
+        for (text, a) in map_accounting_rationals(field.modulus()) {
+            let named = work_of(&|c| {
+                let denominator = target.from_integer(a.denominator(), c)?;
+                if matches!(target.zero_test(&denominator, c)?, ZeroTest::Zero) {
+                    return Ok(None);
+                }
+                let numerator = target.from_integer(a.numerator(), c)?;
+                let inverse = target.inverse(&denominator, c)?;
+                target.multiply(&numerator, &inverse, c).map(Some)
+            });
+            assert_eq!(
+                work_of(&|c| reduction.map(&a, c)),
+                named,
+                "Q -> {} at {text}",
+                field.label()
+            );
+        }
+    }
 }
 
 // Every edge of the homomorphism graph is a ring homomorphism on its domain:
@@ -1979,7 +2053,8 @@ fn map_accounting_of_the_edges(check: Check) -> usize {
 // to 0 and 1 and preserve sums, differences, negations and products, with
 // 1,000 pairs from a fixed seed for each map; every image is canonical. On
 // fixed inputs, rationals outside the domain among them, each map is
-// charged exactly, rolls back and is cancelled at every charge point.
+// charged exactly, rolls back and is cancelled at every charge point, and
+// its work is that of the operations that it names.
 #[test]
 fn every_edge_preserves_zero_one_sums_and_products() {
     let mut sequence = Sequence::new(MAP_SEED);
@@ -2028,9 +2103,9 @@ fn every_edge_preserves_zero_one_sums_and_products() {
             &all,
         );
     }
-    let runs = map_accounting_of_the_edges(Check::Work);
-    assert_eq!(runs, 6 + 5 * (6 + 6) + 6 * 6);
+    map_accounting_of_the_edges(Check::Work);
     map_accounting_of_the_edges(Check::Cancellation);
+    maps_charge_the_operations_that_they_name();
 }
 
 // The two paths from the integers into each prime field of the tool agree:

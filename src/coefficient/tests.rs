@@ -38,7 +38,8 @@ fn elements_of_different_prime_fields_fail_with_variable_mismatch() {
 
 // Negative: the residue rings Z/6 and Z/9 are different parents, so their
 // pair check fails with `VariableMismatch`, a fault of the input, in either
-// order, under a work limit of 0 and without a charge; and the quotient of a
+// order, under a work limit of 0 and without a charge, and so does that of
+// Z/6 and Z/7, whose moduli have the same bits; and the quotient of a
 // residue modulo 6 by the residue 0 modulo 9 fails with `VariableMismatch`,
 // not `DivisionByZero`, since the pair check comes before the zero divisor.
 // Each ring with itself, and with another ring of the same modulus, passes.
@@ -47,8 +48,9 @@ fn residues_of_different_moduli_fail_with_variable_mismatch() {
     let built = &mut Context::new(Limits::new(), CancelFlag::new());
     let six = ResidueRing::new(&Integer::from(6_i64), built).unwrap();
     let nine = ResidueRing::new(&Integer::from(9_i64), built).unwrap();
+    let seven = ResidueRing::new(&Integer::from(7_i64), built).unwrap();
     let context = &mut Context::new(Limits::new().with_max_work(0), CancelFlag::new());
-    for (left, right) in [(&six, &nine), (&nine, &six)] {
+    for (left, right) in [(&six, &nine), (&nine, &six), (&six, &seven), (&seven, &six)] {
         let error = require_same_parent(left, right, context).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::VariableMismatch));
         assert_eq!(error.kind().class(), ErrorClass::Input);
