@@ -3,9 +3,10 @@
 //! primitive parts, the witnesses of negative exponents, charging and the
 //! limits of construction, deep terms on a small stack, byte-stable display,
 //! the named constants $\pi$ and $i$, the calls of the registered functions
-//! and the rules of the call constructor, and two defects of the earlier
-//! implementation that the term core does not have. The rules are those of
-//! `docs/components/terms/contract.md`.
+//! and the rules of the call constructor, two defects of the earlier
+//! implementation that the term core does not have, and the resource
+//! bounds, cancellation and rollback of the calls and the constants. The
+//! rules are those of `docs/components/terms/contract.md`.
 
 #![allow(
     clippy::expect_used,
@@ -14,8 +15,11 @@
 )]
 
 use std::cmp::Ordering;
+use std::panic::catch_unwind;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
-use kalyx::context::{CancelFlag, Storage, StorageCost};
+use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
 use kalyx::number::{Integer, Rational};
 use kalyx::syntax::parse;
 use kalyx::term::{Term, TermKind};
@@ -1026,8 +1030,11 @@ fn constants_charge_the_amounts_of_the_charge_table() {
 // from the table: the content of a sum, the inverse of a content other than
 // 1, the scaling of a sum by a number, the product of a content and a
 // coefficient, also the coefficient 0, the power of a content, the power of
-// a product with a sum among its factors, and the assembly of a product with
-// one factor, which scales a sum for a coefficient other than 0 and 1 only.
+// a product with a sum among its factors, and a product of numbers and a
+// single sum, which scales the sum by a coefficient other than 0 and 1,
+// gives the sum itself for the coefficient 1 and the zero witness of the
+// sum for the coefficient 0, without the content and the primitive part of
+// the sum.
 #[test]
 fn scaling_and_primitive_parts_charge_the_amounts_of_the_charge_table() {
     let c = &mut default_context();
@@ -1038,18 +1045,15 @@ fn scaling_and_primitive_parts_charge_the_amounts_of_the_charge_table() {
     let pair = sum(&[x.clone(), y.clone()], c);
     let doubled = product(&[two.clone(), pair.clone()], c);
     // $2 (x + y)$: 2 operands; the coefficient 2, as a product with 1, 1;
-    // the content 1 of the sum 1 and its product with the coefficient 1; the
-    // merge of 1 item 1; the factors of the merged items 1; the scaling of
-    // the sum by 2: the constant 1, and 1 and the product 1 for each of its
-    // 2 monomials 4; and a node with 2 children 3.
+    // the scaling of the sum by 2: the constant 1, and 1 and the product 1
+    // for each of its 2 monomials 4; and a node with 2 children 3.
     assert_eq!(
         work(c, |c| drop(product(&[two.clone(), pair.clone()], c))),
-        15
+        11
     );
-    // $-(x + y)$: 1 operand; the content 1 of the sum 1 and its product with
-    // the coefficient $-1$ 1; the merge 1; the factors 1; the scaling by $-1$:
-    // the constant 1 and 2 for each of 2 monomials 4; and a node 3.
-    assert_eq!(work(c, |c| drop(pair.negate(c).unwrap())), 13);
+    // $-(x + y)$: 1 operand; the scaling by $-1$: the constant 1 and 2 for
+    // each of 2 monomials 4; and a node 3.
+    assert_eq!(work(c, |c| drop(pair.negate(c).unwrap())), 9);
     // $(2x + 2y) z$: 2 operands; the content 2 of the sum 1, its inverse 1,
     // the scaling of the sum by $1/2$ 8 (the constant 1, 2 for each of 2
     // monomials, and a node with 2 children 3), and the product of the
@@ -1065,24 +1069,22 @@ fn scaling_and_primitive_parts_charge_the_amounts_of_the_charge_table() {
     // $(x + y)^2$: 1; the content 1 of the sum 1; and the power node 2.
     assert_eq!(work(c, |c| drop(power(&pair, 2, c))), 4);
     // $(x + y) / 2$: the power $2^{-1}$ 5 (1, `Rational::power` 3 and the
-    // number node 1); 2 operands; the content 1 of the sum 1 and its product
-    // with the coefficient 1; the product of the coefficient and $1/2$ 1; the
-    // merge 1; the factors 1; the scaling of the sum by $1/2$: the constant 1
-    // and 2 for each of 2 monomials 4; and a node with 2 children 3.
-    assert_eq!(work(c, |c| drop(pair.divide(&two, c).unwrap())), 20);
+    // number node 1); 2 operands; the product of the coefficient and $1/2$
+    // 1; the scaling of the sum by $1/2$: the constant 1 and 2 for each of 2
+    // monomials 4; and a node with 2 children 3.
+    assert_eq!(work(c, |c| drop(pair.divide(&two, c).unwrap())), 16);
     // $\frac{1}{2} (2x + 2y)$: 2 operands; the coefficient $1/2$, as a
-    // product with 1, 1; the content 2 of the sum 1, its inverse 1, the
-    // scaling of the sum by $1/2$ 8 and the product of the content and $1/2$
-    // 1; the merge 1; the factors 1; and the coefficient 1 with the single
-    // sum gives that sum, with no scaling and no node.
+    // product with 1, 1; and the scaling of the sum by $1/2$ 8 (the constant
+    // 1, 2 for each of 2 monomials and a node with 2 children 3), which
+    // gives $x + y$ without the content and the primitive part of
+    // $2x + 2y$.
     let half = rational(1, 2, c);
     let operands = [half, doubled.clone()];
-    assert_eq!(work(c, |c| drop(product(&operands, c))), 16);
-    // $x + y$ alone: 1 operand; the content 1 of the sum 1 and its product
-    // with the coefficient 1; the merge 1; the factors 1; and the sum itself.
+    assert_eq!(work(c, |c| drop(product(&operands, c))), 11);
+    // $x + y$ alone: 1 operand, and the sum itself.
     assert_eq!(
         work(c, |c| drop(product(std::slice::from_ref(&pair), c))),
-        5
+        1
     );
     // $(z (x + y))^2$: 1; the power $1^2$ of the coefficient 4; 1 and a node
     // with 1 child per factor 6, with no content for the factor $x + y$,
@@ -1092,13 +1094,17 @@ fn scaling_and_primitive_parts_charge_the_amounts_of_the_charge_table() {
     let z_pair = product(&[z.clone(), pair.clone()], c);
     assert_eq!(work(c, |c| drop(power(&z_pair, 2, c))), 28);
     // $0 (2x + 2y)$: 2 operands; the coefficient 0, as a product with 1, 1;
-    // the content 2 of the sum 1, its inverse 1, the scaling of the sum by
-    // $1/2$ 8 and the product of the content and 0 1, as for any other
-    // coefficient; the merge 1; the factors 1; $N$ of the factor, 1 node
-    // visited; and the number 0 1.
+    // $N$ of the sum, 1 node visited; and the number 0 1.
     let zero = integer(0, c);
-    let operands = [zero, doubled.clone()];
-    assert_eq!(work(c, |c| drop(product(&operands, c))), 18);
+    let operands = [zero.clone(), doubled.clone()];
+    assert_eq!(work(c, |c| drop(product(&operands, c))), 5);
+    // $0 (2x + 2y) z$: 3 operands; the coefficient 0, as a product with 1,
+    // 1; the content 2 of the sum 1, its inverse 1, the scaling of the sum
+    // by $1/2$ 8 and the product of the content and 0 1, as for any other
+    // coefficient; a sort of 2 items 3 and their merge 3; the factors 2; $N$
+    // of the factors, 2 nodes visited; and the number 0 1.
+    let operands = [zero, doubled.clone(), z.clone()];
+    assert_eq!(work(c, |c| drop(product(&operands, c))), 26);
 }
 
 // Sharing does not bypass `max_nodes`: a term whose tree doubles at every
@@ -1334,6 +1340,168 @@ fn numbers_of_max_integer_bits_pass_through_sums_and_products() {
     let one = integer(1, c);
     let error = Term::sum(&[big, one], c).unwrap_err();
     assert_limit(&error, LimitField::IntegerBits);
+}
+
+// A number times a single sum scales the sum directly, so only the scaled
+// sum is checked against `max_integer_bits`: one example on each side of the
+// limit, close to it. Under a limit of 64, $-(2^{63} y + z)$ is
+// $-2^{63} y - z$, whose numbers have at most 64 bits; the primitive part
+// $y + 2^{-63} z$ of the sum is not built, whose scaling of the coefficient
+// $2^{63}$ by $2^{-63}$ has a bound of 65 bits. A number times a sum cannot
+// need more bits than the limit through a negation, which keeps the bits of
+// its operand, so the other side is $3 ((2^{63} - 1) y + z)$, whose operands
+// fit the limit and whose coefficient $3 (2^{63} - 1)$ needs 65 bits: it
+// fails with `IntegerBits` and the amount 65, the bits of that coefficient.
+#[test]
+fn scaling_a_sum_near_the_integer_bit_limit() {
+    let c = &mut context(Limits::new().with_max_integer_bits(64));
+    let y = symbol("y", c);
+    let z = symbol("z", c);
+    let top = Rational::from(2_i64).power(63, c).unwrap();
+    let large = Term::number(top.clone(), c).unwrap();
+    let operand = sum(&[product(&[large, y.clone()], c), z.clone()], c);
+    let negated = operand.negate(c).unwrap();
+    assert_eq!(show(&negated, c), "-9223372036854775808*y - z");
+    let minus_top = Term::number(top.negate(c).unwrap(), c).unwrap();
+    let expected = sum(
+        &[product(&[minus_top, y.clone()], c), z.negate(c).unwrap()],
+        c,
+    );
+    assert!(equal(&negated, &expected, c));
+
+    let below = integer(i64::MAX, c);
+    let operand = sum(&[product(&[below, y.clone()], c), z.clone()], c);
+    let three = integer(3, c);
+    let error = Term::product(&[three.clone(), operand.clone()], c).unwrap_err();
+    assert_limit(&error, LimitField::IntegerBits);
+    let exceeded = error.exceeded().unwrap();
+    assert_eq!(exceeded.allowed(), 64);
+    // The scaled sum, built under the default limits, needs 65 bits.
+    let roomy = &mut default_context();
+    let scaled = product(&[three, operand], roomy);
+    let (_, coefficients, _) = scaled.as_sum().unwrap();
+    let needed = coefficients[0].numerator().bits();
+    assert_eq!(needed, 65);
+    assert_eq!(exceeded.amount(), LimitAmount::Required(needed));
+}
+
+// A number times a single sum builds no primitive part of the sum, whose
+// bytes can exceed those of the result. The negation of $4095 x + y + z$ is
+// $-4095 x - y - z$, 49 bytes, while its primitive part
+// $x + \frac{1}{4095} y + \frac{1}{4095} z$ has 51: the negation passes
+// under a `max_storage_bytes` of 49 and fails under 48 with the amount 49.
+// The constant 0 of a sum scaled by a number checks the bits of the number,
+// not the bound of a product: $(y + z) / 2^{63}$, whose constant
+// $0 \cdot 2^{-63}$ has the bound 65, passes under a `max_integer_bits` of 64,
+// while $0 \cdot 2^{70} \cdot (x + y)$ fails on the 71 bits of $2^{70}$. The
+// coefficient is multiplied by the numbers in the order of the operands, and
+// then by each part of the sum, each product with the bound of
+// `Rational::multiply`, which ignores cancellation:
+// $16769025 \cdot (2^{40} + \frac{1}{4095} z)$, whose result needs 64 bits,
+// fails under a limit of 64 with the bound 65 of $16769025 \cdot 2^{40}$.
+// Release 0.1 multiplied 16769025 by the content $\frac{1}{4095}$ first, to
+// 4095, and scaled the primitive part by it, with the bound 64; the contract
+// states this change of behaviour near the limits. The order of the numbers
+// decides whether a partial product exceeds the limit:
+// $2^{63} \cdot 2 \cdot \frac{1}{2} \cdot (y + z)$ fails on $2^{64}$, while
+// $\frac{1}{2} \cdot 2 \cdot 2^{63} \cdot (y + z)$ passes.
+#[test]
+fn scaling_a_sum_builds_no_primitive_part() {
+    let built = &mut default_context();
+    let x = symbol("x", built);
+    let y = symbol("y", built);
+    let z = symbol("z", built);
+    let steep = product(&[integer(4095, built), x.clone()], built);
+    let operand = sum(&[steep, y.clone(), z.clone()], built);
+    let result = operand.negate(built).unwrap();
+    assert_eq!(show(&result, built), "-4095*x - y - z");
+    let bytes = result.storage().bytes;
+    assert_eq!(bytes, 49);
+    let tight = &mut context(Limits::new().with_max_storage_bytes(bytes));
+    let negated = operand.negate(tight).unwrap();
+    assert!(equal(&negated, &result, built));
+    let short = &mut context(Limits::new().with_max_storage_bytes(bytes - 1));
+    let error = operand.negate(short).unwrap_err();
+    assert_limit(&error, LimitField::StorageBytes);
+    let exceeded = error.exceeded().unwrap();
+    assert_eq!(exceeded.scope(), Some(LimitScope::Value));
+    assert_eq!(exceeded.amount(), LimitAmount::Required(bytes));
+
+    let narrow = &mut context(Limits::new().with_max_integer_bits(64));
+    let pair = sum(&[y, z], narrow);
+    let divisor = Term::number(Rational::from(2_i64).power(63, narrow).unwrap(), narrow).unwrap();
+    let quotient = pair.divide(&divisor, narrow).unwrap();
+    assert_eq!(
+        show(&quotient, narrow),
+        "1/9223372036854775808*y + 1/9223372036854775808*z"
+    );
+
+    let x = symbol("x", narrow);
+    let y = symbol("y", narrow);
+    let sum_x_y = sum(&[x, y], narrow);
+    let large = Term::number(Rational::from(2_i64).power(70, built).unwrap(), built).unwrap();
+    let error = Term::product(&[integer(0, narrow), large, sum_x_y], narrow).unwrap_err();
+    assert_limit(&error, LimitField::IntegerBits);
+    assert_eq!(
+        error.exceeded().unwrap().amount(),
+        LimitAmount::Required(71)
+    );
+
+    let z = symbol("z", built);
+    let constant = Term::number(Rational::from(2_i64).power(40, built).unwrap(), built).unwrap();
+    let operand = sum(&[constant, times(1, 4095, &z, built)], built);
+    let factor = integer(16_769_025, built);
+    let operands = [factor, operand];
+    let result = product(&operands, &mut context(wide()));
+    assert_eq!(show(&result, built), "18437737973966438400 + 4095*z");
+    let error = Term::product(&operands, narrow).unwrap_err();
+    assert_limit(&error, LimitField::IntegerBits);
+    assert_eq!(
+        error.exceeded().unwrap().amount(),
+        LimitAmount::Required(65)
+    );
+
+    let y = symbol("y", built);
+    let pair = sum(&[y, z], built);
+    let large = Term::number(Rational::from(2_i64).power(63, built).unwrap(), built).unwrap();
+    let two = integer(2, built);
+    let half = rational(1, 2, built);
+    let forward = [large.clone(), two.clone(), half.clone(), pair.clone()];
+    let error = Term::product(&forward, narrow).unwrap_err();
+    assert_limit(&error, LimitField::IntegerBits);
+    assert_eq!(
+        error.exceeded().unwrap().amount(),
+        LimitAmount::Required(66)
+    );
+    let backward = [half, two, large, pair];
+    let result = Term::product(&backward, narrow).unwrap();
+    assert_eq!(
+        show(&result, built),
+        "9223372036854775808*y + 9223372036854775808*z"
+    );
+}
+
+// A call node is checked as every node when it is built: under limits one
+// below its own count, $\sin x$ fails with `Nodes` or `StorageBytes`, scope
+// `Value`, and the amount of the call node, also where no later node would
+// check it again.
+#[test]
+fn a_call_node_is_checked_as_a_result() {
+    let built = &mut default_context();
+    let x = symbol("x", built);
+    let full = call("sin", std::slice::from_ref(&x), built).storage();
+    let few = &mut context(Limits::new().with_max_nodes(full.nodes - 1));
+    let error = Term::call("sin", std::slice::from_ref(&x), few).unwrap_err();
+    assert_limit(&error, LimitField::Nodes);
+    let exceeded = error.exceeded().unwrap();
+    assert_eq!(exceeded.scope(), Some(LimitScope::Value));
+    assert_eq!(exceeded.amount(), LimitAmount::Required(full.nodes));
+    let small = &mut context(Limits::new().with_max_storage_bytes(full.bytes - 1));
+    let error = Term::call("sin", std::slice::from_ref(&x), small).unwrap_err();
+    assert_limit(&error, LimitField::StorageBytes);
+    let exceeded = error.exceeded().unwrap();
+    assert_eq!(exceeded.scope(), Some(LimitScope::Value));
+    assert_eq!(exceeded.amount(), LimitAmount::Required(full.bytes));
 }
 
 // The fixed charges: a number one unit, a symbol one unit and one per byte
@@ -1717,6 +1885,33 @@ fn a_negative_power_of_a_nonzero_constant_is_not_a_negative_power() {
     ] {
         assert_eq!(show(&term, c), expected);
     }
+}
+
+// Built with the term constructors alone, a canonical form can hide a point
+// where a call of its input is undefined: a call is an atom whose domain adds
+// no base to N, so $0 \cdot \log x$ and $\log x - \log x$ are 0 and
+// $(\log x)^0$ is 1, each defined at $x = 0$, and `has_negative_power` is
+// false for $\log x$. A base inside the arguments of a call is in N as every
+// base: $0 \cdot \sin(x^{-1})$ keeps the witness $0 \cdot x^{-1}$.
+#[test]
+fn a_canonical_form_can_hide_a_point_where_a_call_is_undefined() {
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let log = call("log", std::slice::from_ref(&x), c);
+    assert!(!log.has_negative_power());
+    let negated = product(&[integer(-1, c), log.clone()], c);
+    for (term, expected) in [
+        (product(&[integer(0, c), log.clone()], c), "0"),
+        (sum(&[log.clone(), negated], c), "0"),
+        (power(&log, 0, c), "1"),
+    ] {
+        assert_eq!(show(&term, c), expected);
+    }
+    let inverse = power(&x, -1, c);
+    let sine = call("sin", &[inverse], c);
+    let hidden = product(&[integer(0, c), sine], c);
+    assert_eq!(show(&hidden, c), "0*x^(-1)");
+    assert!(hidden.has_negative_power());
 }
 
 // ---------------------------------------------------------------------------
@@ -2580,6 +2775,45 @@ fn parity_and_the_reflection_of_acos() {
     assert_eq!(both.as_number(), Some(&Rational::from(0_i64)));
 }
 
+// $-i$ has one form in the library, the product $(-1) \cdot i$, whether it
+// is built as that product, as the negation of $i$ or as the power $i^3$ or
+// $i^{-1}$, and parity reads the negative coefficient of that product: the
+// sine of each is $-\sin i$, written `-sin(i)`, the same canonical term as
+// $(-1) \cdot \sin i$. An implementation that kept $-i$ as a node of its own,
+// or that applied parity only to negative numbers, would build the call
+// $\sin(-i)$, a second form of the same value.
+#[test]
+fn minus_i_built_in_the_library_gives_one_sine() {
+    let c = &mut default_context();
+    let i = constant("i", c);
+    let minus_one = integer(-1, c);
+    let built = product(&[minus_one.clone(), i.clone()], c);
+    let (coefficient, factors) = built.as_product().unwrap();
+    assert_eq!(coefficient, &Rational::from(-1_i64));
+    assert_eq!(factors.len(), 1);
+    assert!(equal(&factors[0], &i, c));
+    let sine = call("sin", std::slice::from_ref(&i), c);
+    assert_call(&sine, "sin", std::slice::from_ref(&i), c);
+    let expected = product(&[minus_one, sine.clone()], c);
+    assert!(equal(&expected, &sine.negate(c).unwrap(), c));
+    let forms = [
+        built,
+        i.negate(c).unwrap(),
+        power(&i, 3, c),
+        power(&i, -1, c),
+    ];
+    for minus_i in forms {
+        assert_eq!(show(&minus_i, c), "-i");
+        let result = call("sin", &[minus_i], c);
+        assert!(equal(&result, &expected, c));
+        assert_eq!(show(&result, c), "-sin(i)");
+        let (coefficient, factors) = result.as_product().unwrap();
+        assert_eq!(coefficient, &Rational::from(-1_i64));
+        assert_eq!(factors.len(), 1);
+        assert_call(&factors[0], "sin", std::slice::from_ref(&i), c);
+    }
+}
+
 // The value tables. The point values at 0, 1, $-1$ and $i$:
 // $\sin 0 = \tan 0 = 0$, $\cos 0 = \exp 0 = 1$, $\log 1 = 0$, the roots at 0
 // and 1 for a literal degree, `asin`, `acos` and `atan` at $-1$, 0 and 1, and
@@ -3040,6 +3274,93 @@ fn sums_built_in_different_orders_merge_as_bases_and_cores() {
     assert_eq!(difference.as_number(), Some(&Rational::from(0_i64)));
 }
 
+// The recorded examples of the first defect are roots: the earlier products
+// kept $\sqrt{ab} \cdot \sqrt{ab} \cdot c$ as the nested product
+// $(ab) \cdot c$ and $\sqrt{x} \cdot \sqrt{x} \cdot x$ as the two equal
+// operands $x \cdot x$
+// (cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/rewriting/contract.md:958).
+// Here the factors that a power of a root returns merge again with the
+// others, so in every order and grouping the first is the flat product
+// $a b c$, three distinct factors none of which is a product, and the second
+// is the single power $x^2$. An implementation that put the returned product
+// $ab$ beside the merged factors would keep $(ab) \cdot c$, and one that did
+// not merge the returned $x$ with the factor $x$ would keep $x \cdot x$.
+#[test]
+fn products_stay_flat_with_distinct_operands() {
+    let c = &mut default_context();
+    let a = symbol("a", c);
+    let b = symbol("b", c);
+    let third = symbol("c", c);
+    let x = symbol("x", c);
+    let ab = product(&[a.clone(), b.clone()], c);
+    let r = call("sqrt", &[ab], c);
+    let rr = product(&[r.clone(), r.clone()], c);
+    let r_third = product(&[r.clone(), third.clone()], c);
+    let flat = [
+        product(&[r.clone(), r.clone(), third.clone()], c),
+        product(&[third.clone(), r.clone(), r.clone()], c),
+        product(&[rr, third.clone()], c),
+        product(&[r, r_third], c),
+    ];
+    for result in &flat {
+        assert_eq!(show(result, c), "a*b*c");
+        let (coefficient, factors) = result.as_product().unwrap();
+        assert_eq!(coefficient, &Rational::from(1_i64));
+        assert_eq!(factors.len(), 3);
+        for (factor, operand) in factors.iter().zip([&a, &b, &third]) {
+            assert_eq!(factor.kind(), TermKind::Symbol);
+            assert!(equal(factor, operand, c));
+        }
+    }
+
+    let s = call("sqrt", std::slice::from_ref(&x), c);
+    let ss = product(&[s.clone(), s.clone()], c);
+    let s_x = product(&[s.clone(), x.clone()], c);
+    let square = power(&x, 2, c);
+    let single = [
+        product(&[s.clone(), s.clone(), x.clone()], c),
+        product(&[x.clone(), s.clone(), s.clone()], c),
+        product(&[ss, x.clone()], c),
+        product(&[s, s_x], c),
+    ];
+    for result in &single {
+        assert_eq!(show(result, c), "x^2");
+        assert_eq!(result.kind(), TermKind::Power);
+        assert!(equal(result, &square, c));
+    }
+}
+
+// The recorded examples of the second defect are calls whose argument is a
+// sum: $\sin(x + y) \cdot \sin(y + x)$ and $\exp(x + y) - \exp(y + x)$
+// (cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/symbolic/functions/expansion.rs:199).
+// Here the argument of a call is a canonical sum, so the calls of sums built
+// in different orders are one call, which merges as one base and as one
+// core: $\sin(x + y) \cdot \sin(y + x) = \sin(x + y)^2$ and
+// $\exp(x + y) - \exp(y + x) = 0$. An implementation that kept the operands
+// of an argument in their given order would keep two calls in each.
+#[test]
+fn frozen_tree_defects_do_not_recur() {
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let y = symbol("y", c);
+    let forward = sum(&[x.clone(), y.clone()], c);
+    let backward = sum(&[y, x], c);
+    let sine = call("sin", std::slice::from_ref(&forward), c);
+    let swapped = call("sin", std::slice::from_ref(&backward), c);
+    assert!(equal(&sine, &swapped, c));
+    let square = product(&[sine.clone(), swapped], c);
+    assert_eq!(show(&square, c), "sin(x + y)^2");
+    let (base, exponent) = square.as_power().unwrap();
+    assert_call(base, "sin", std::slice::from_ref(&forward), c);
+    assert_eq!(exponent, 2);
+    assert!(equal(&square, &power(&sine, 2, c), c));
+
+    let first = call("exp", std::slice::from_ref(&forward), c);
+    let second = call("exp", std::slice::from_ref(&backward), c);
+    let difference = first.subtract(&second, c).unwrap();
+    assert_eq!(difference.as_number(), Some(&Rational::from(0_i64)));
+}
+
 // ---------------------------------------------------------------------------
 // The interface
 
@@ -3187,4 +3508,629 @@ fn exponent_limits_check_every_merged_item() {
     let roomy = &mut default_context();
     let xy = product(&[x, y], roomy);
     assert_eq!(show(&xy, roomy), "x*y");
+}
+
+// ---------------------------------------------------------------------------
+// Resource bounds, cancellation and rollback of calls and constants
+
+/// A clock whose reading never changes, so that no run depends on the time.
+struct FixedClock(u64);
+
+impl Clock for FixedClock {
+    fn now(&mut self) -> u64 {
+        self.0
+    }
+
+    fn fork(&self) -> Box<dyn Clock> {
+        Box::new(FixedClock(self.0))
+    }
+}
+
+/// A probe that counts its polls and reports cancellation from the poll
+/// after the first `cancel_after` polls on, as in `tests/integers.rs`. Each
+/// charge polls it once.
+#[derive(Clone)]
+struct CountingProbe {
+    polls: Arc<AtomicU64>,
+    cancel_after: u64,
+}
+
+impl CountingProbe {
+    fn after(cancel_after: u64) -> Self {
+        Self {
+            polls: Arc::new(AtomicU64::new(0)),
+            cancel_after,
+        }
+    }
+
+    fn never() -> Self {
+        Self::after(u64::MAX)
+    }
+
+    fn polls(&self) -> u64 {
+        self.polls.load(AtomicOrdering::SeqCst)
+    }
+}
+
+impl CancelProbe for CountingProbe {
+    fn is_cancelled(&mut self) -> bool {
+        let poll = self.polls.fetch_add(1, AtomicOrdering::SeqCst) + 1;
+        poll > self.cancel_after
+    }
+
+    fn fork(&self) -> Box<dyn CancelProbe> {
+        Box::new(self.clone())
+    }
+}
+
+/// A context under `limits` whose cancellation is read from `probe`.
+fn observed(limits: Limits, probe: &CountingProbe) -> Context {
+    Context::with_observers(limits, Box::new(FixedClock(0)), Box::new(probe.clone()))
+}
+
+/// The temporary that each run of a representative holds while it runs, so
+/// that every node that the run builds is checked together with it and the
+/// run must leave `Context::retained()` as it found it.
+const HELD: Storage = Storage::new(1, 8);
+
+/// A representative operation of the calls and the constants: its name, its
+/// inputs, built beforehand, the operation on them and the display of its
+/// result.
+struct Representative {
+    name: &'static str,
+    inputs: Vec<Term>,
+    run: fn(&[Term], &mut Context) -> kalyx::Result<Term>,
+    result: &'static str,
+}
+
+/// The seven representative inputs: the call constructor by parity,
+/// $\sin(-2x) = -\sin(2x)$, and by the principal roots of rationals,
+/// $\mathrm{rootn}(64, 6) = 2$, $\sqrt{-12} = i \sqrt{12}$ and
+/// $\mathrm{rootn}(-4, 4) = 1 + i$; the product $i \cdot i \cdot x = -x$,
+/// whose powers of $i$ return to the merging; the power
+/// $(\pi x)^3 = \pi^3 x^3$ of a product with a constant; and the power
+/// $\sqrt{x}^5 = x^2 \sqrt{x}$ of a root.
+fn representatives() -> Vec<Representative> {
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let i = constant("i", c);
+    let pi = constant("pi", c);
+    let root = call("sqrt", std::slice::from_ref(&x), c);
+    vec![
+        Representative {
+            name: "sin(-2 x)",
+            inputs: vec![times(-2, 1, &x, c)],
+            run: |inputs, c| Term::call("sin", inputs, c),
+            result: "-sin(2*x)",
+        },
+        Representative {
+            name: "rootn(64, 6)",
+            inputs: vec![integer(64, c), integer(6, c)],
+            run: |inputs, c| Term::call("rootn", inputs, c),
+            result: "2",
+        },
+        Representative {
+            name: "sqrt(-12)",
+            inputs: vec![integer(-12, c)],
+            run: |inputs, c| Term::call("sqrt", inputs, c),
+            result: "i*sqrt(12)",
+        },
+        Representative {
+            name: "rootn(-4, 4)",
+            inputs: vec![integer(-4, c), integer(4, c)],
+            run: |inputs, c| Term::call("rootn", inputs, c),
+            result: "1 + i",
+        },
+        Representative {
+            name: "i i x",
+            inputs: vec![i.clone(), i, x.clone()],
+            run: |inputs, c| Term::product(inputs, c),
+            result: "-x",
+        },
+        Representative {
+            name: "(pi x)^3",
+            inputs: vec![product(&[pi, x], c)],
+            run: |inputs, c| inputs[0].power(3, c),
+            result: "pi^3*x^3",
+        },
+        Representative {
+            name: "sqrt(x)^5",
+            inputs: vec![root],
+            run: |inputs, c| inputs[0].power(5, c),
+            result: "x^2*sqrt(x)",
+        },
+    ]
+}
+
+/// What the checks read of `terms`: the display of each, under limits of
+/// its own, and its storage.
+fn snapshot(terms: &[Term]) -> Vec<(String, Storage)> {
+    let c = &mut context(wide());
+    terms
+        .iter()
+        .map(|term| (show(term, c), term.storage()))
+        .collect()
+}
+
+/// Runs `representative` on `context` while the context holds the
+/// temporary `HELD`, checks that the run, failed or not, leaves its inputs
+/// and `Context::retained()` as it found them, and returns its outcome and
+/// the work that it charged.
+fn held_run(representative: &Representative, mut context: Context) -> (kalyx::Result<Term>, u64) {
+    let name = representative.name;
+    let inputs = snapshot(&representative.inputs);
+    let token = context.reserve(HELD).unwrap();
+    let retained = context.retained();
+    let outcome = (representative.run)(&representative.inputs, &mut context);
+    assert_eq!(context.retained(), retained, "{name}: the retained storage");
+    context.release(token);
+    assert_eq!(
+        snapshot(&representative.inputs),
+        inputs,
+        "{name}: the inputs"
+    );
+    (outcome, context.work_used())
+}
+
+/// Asserts that `outcome` is the result of `representative`.
+fn assert_result(representative: &Representative, outcome: kalyx::Result<Term>) -> Term {
+    let term = outcome.unwrap();
+    let text = show(&term, &mut context(wide()));
+    assert_eq!(text, representative.result, "{}", representative.name);
+    term
+}
+
+/// The least `max_nodes`, or `max_storage_bytes`, as `field` names, under
+/// which `representative` passes with the other limits at their defaults.
+/// From the held temporary on, a run that fails names `field` at the scope
+/// `Value` with the amount that its check needed, beyond the limit, and that
+/// amount is the next limit, so the limit rises to the largest total that a
+/// node of the run needs.
+fn least_storage(representative: &Representative, field: LimitField) -> u64 {
+    let name = representative.name;
+    let nodes = field == LimitField::Nodes;
+    let mut limit = if nodes { HELD.nodes } else { HELD.bytes };
+    loop {
+        let limits = if nodes {
+            Limits::new().with_max_nodes(limit)
+        } else {
+            Limits::new().with_max_storage_bytes(limit)
+        };
+        let (outcome, _) = held_run(representative, context(limits));
+        let Err(error) = outcome else {
+            return limit;
+        };
+        assert_limit(&error, field);
+        let exceeded = error.exceeded().unwrap();
+        assert_eq!(exceeded.scope(), Some(LimitScope::Value), "{name}");
+        let needed = exceeded.amount().value();
+        assert_eq!(exceeded.amount(), LimitAmount::Required(needed), "{name}");
+        assert!(needed > limit, "{name}: {needed} within {limit}");
+        limit = needed;
+    }
+}
+
+// Each representative input of the calls and the constants passes with
+// exactly the work, the nodes and the bytes that it needs and fails with one
+// unit, one node or one byte less, with `ResourceLimit` naming `max_work`,
+// `max_nodes` or `max_storage_bytes`, the allowed value and the amount that
+// it needed, the storage fields at the scope `Value`. The amounts are
+// measured in the run, not written here: the work of a run that no limit
+// stops, and the least node and byte limits under which every node of the
+// run, its result among them, fits beside the temporary that the run holds.
+// After every run, failed or not, the inputs and `Context::retained()` are
+// unchanged.
+#[test]
+fn representative_calls_and_constants_succeed_at_exact_limits_and_fail_one_below() {
+    for representative in &representatives() {
+        let name = representative.name;
+        let (outcome, work) = held_run(representative, default_context());
+        let result = assert_result(representative, outcome).storage();
+        let nodes = least_storage(representative, LimitField::Nodes);
+        let bytes = least_storage(representative, LimitField::StorageBytes);
+        println!(
+            "{name}: work {work}, nodes {nodes} and bytes {bytes} with the held {HELD:?}, \
+             a result of {result:?}"
+        );
+        assert!(nodes >= result.nodes + HELD.nodes, "{name}");
+        assert!(bytes >= result.bytes + HELD.bytes, "{name}");
+        let exact = Limits::new()
+            .with_max_work(work)
+            .with_max_nodes(nodes)
+            .with_max_storage_bytes(bytes);
+        let (outcome, used) = held_run(representative, context(exact));
+        assert_result(representative, outcome);
+        assert_eq!(used, work, "{name}");
+        for (below, field, allowed) in [
+            (exact.with_max_work(work - 1), LimitField::Work, work - 1),
+            (
+                exact.with_max_nodes(nodes - 1),
+                LimitField::Nodes,
+                nodes - 1,
+            ),
+            (
+                exact.with_max_storage_bytes(bytes - 1),
+                LimitField::StorageBytes,
+                bytes - 1,
+            ),
+        ] {
+            let (outcome, used) = held_run(representative, context(below));
+            let error = outcome.unwrap_err();
+            assert_limit(&error, field);
+            let exceeded = error.exceeded().unwrap();
+            assert_eq!(exceeded.allowed(), allowed, "{name}");
+            let amount = LimitAmount::Required(allowed + 1);
+            assert_eq!(exceeded.amount(), amount, "{name}: {field:?}");
+            let scope = (field != LimitField::Work).then_some(LimitScope::Value);
+            assert_eq!(exceeded.scope(), scope, "{name}: {field:?}");
+            assert!(used < work, "{name}: {field:?}");
+        }
+    }
+}
+
+// Each representative input is run once with a probe that never cancels,
+// which counts its charge points $K$, one poll per charge, and then once for
+// each $k$ from 1 to $K$ with a probe that cancels at the $k$-th charge
+// point: the run fails with `Cancelled` there, having polled $k$ times and
+// charged less than the whole run, and leaves its inputs and
+// `Context::retained()` unchanged. The term core opens no frame that a
+// cancellation would have to close.
+#[test]
+fn cancellation_at_every_charge_point_of_calls_and_constants() {
+    for representative in &representatives() {
+        let name = representative.name;
+        let probe = CountingProbe::never();
+        let (outcome, work) = held_run(representative, observed(Limits::new(), &probe));
+        assert_result(representative, outcome);
+        let points = probe.polls();
+        println!("{name}: {points} charge points, work {work}");
+        assert!(points > 0, "{name}");
+        for k in 1..=points {
+            let probe = CountingProbe::after(k - 1);
+            let (outcome, used) = held_run(representative, observed(Limits::new(), &probe));
+            let error = outcome.unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Cancelled, "{name}: point {k}");
+            assert_eq!(probe.polls(), k, "{name}: point {k}");
+            assert!(used < work, "{name}: point {k}");
+        }
+    }
+}
+
+/// $\sin$ applied `levels` times to $\pi x$, built bottom-up through
+/// `Term::call`.
+fn nested_sines(levels: usize, c: &mut Context) -> kalyx::Result<Term> {
+    let pi = Term::constant("pi", c)?;
+    let x = Term::symbol("x", c)?;
+    let mut term = Term::product(&[pi, x], c)?;
+    for _ in 0..levels {
+        term = Term::call("sin", std::slice::from_ref(&term), c)?;
+    }
+    Ok(term)
+}
+
+// 100,000 nested calls of $\sin$ around $\pi x$ are built, compared,
+// displayed and dropped on a thread with a stack of 2 MiB, with `max_depth`
+// raised above their depth, as convention 15 asks: no rule of the call
+// constructor applies to them, and every traversal runs over a stack on the
+// heap. The term has the depth 100,002, one node per call besides the three
+// of $\pi x$, and the bytes of the formula: 7 for $\pi x$ and 7 for each
+// call, 3 for its head name and 4 for its argument. A shorter nest comes
+// after it, since $\pi x$, a product, comes after a call. Under a
+// `max_depth` of 100,001 the last call fails with the depth it needs.
+#[test]
+fn deeply_nested_calls_build_on_a_two_mebibyte_stack() {
+    on_small_stack(|| {
+        let levels: u64 = 100_000;
+        let c = &mut context(wide());
+        let first = nested_sines(100_000, c).unwrap();
+        let work = c.work_used();
+        let second = nested_sines(100_000, c).unwrap();
+        println!("100,000 nested calls: work {work}");
+        assert_eq!(first.depth(), levels + 2);
+        assert_eq!(first.storage(), Storage::new(levels + 3, 7 * levels + 7));
+        assert_eq!(first.compare(&second, c).unwrap(), Ordering::Equal);
+        assert!(equal(&first, &second, c));
+        let shorter = nested_sines(99_999, c).unwrap();
+        assert_eq!(shorter.compare(&first, c).unwrap(), Ordering::Greater);
+        assert_eq!(first.compare(&shorter, c).unwrap(), Ordering::Less);
+        let text = show(&first, c);
+        assert_eq!(text.len() as u64, 5 * levels + 4);
+        let expected = ["sin(".repeat(100_000), ")".repeat(100_000)].join("pi*x");
+        assert!(text == expected, "{}", &text[text.len() - 40..]);
+        assert_eq!(
+            format!("{first:?}"),
+            "Term { kind: Call, children: 1, size: 100003, depth: 100002, .. }"
+        );
+        drop(first);
+        drop(second);
+        drop(shorter);
+
+        let c = &mut context(wide().with_max_depth(levels + 1));
+        let error = nested_sines(100_000, c).unwrap_err();
+        assert_limit(&error, LimitField::Depth);
+        let exceeded = error.exceeded().unwrap();
+        assert_eq!(exceeded.scope(), None);
+        assert_eq!(exceeded.allowed(), levels + 1);
+        assert_eq!(exceeded.amount(), LimitAmount::Required(levels + 2));
+    });
+}
+
+/// The seed of the random terms: case `index` is drawn from the seed
+/// `RANDOM_TERM_SEED + index` alone.
+const RANDOM_TERM_SEED: u64 = 0x5EED_0000_0000_0018;
+
+/// The number of random cases.
+const RANDOM_TERMS: u64 = 1_000;
+
+/// The levels of operations of a random term.
+const RANDOM_DEPTH: u32 = 4;
+
+/// The names of the random calls and their arities: the eleven functions of
+/// the function registry.
+const RANDOM_CALLS: [(&str, usize); 11] = [
+    ("sin", 1),
+    ("cos", 1),
+    ("tan", 1),
+    ("asin", 1),
+    ("acos", 1),
+    ("atan", 1),
+    ("exp", 1),
+    ("log", 1),
+    ("sqrt", 1),
+    ("rootn", 2),
+    ("abs", 1),
+];
+
+/// Names that the registry does not hold, a reserved name among them, which
+/// fail with `Fault(Syntax)`.
+const UNREGISTERED_CALLS: [&str; 2] = ["sinh", "pi"];
+
+/// The numbers of the random leaves, as numerator and denominator: 0, 1 and
+/// $-1$, at which the point values and the domains of calls act; negative
+/// numbers, on which parity and the principal roots act; perfect powers;
+/// and fractions.
+const RANDOM_NUMBERS: [(i64, i64); 14] = [
+    (0, 1),
+    (1, 1),
+    (-1, 1),
+    (2, 1),
+    (-2, 1),
+    (3, 1),
+    (4, 1),
+    (6, 1),
+    (-4, 1),
+    (-12, 1),
+    (64, 1),
+    (1, 2),
+    (-1, 2),
+    (-3, 4),
+];
+
+/// The exponents of the random powers: small ones of either sign, which
+/// reduce the powers of $i$ and of roots and fail on 0, and two beyond the
+/// default `max_exponent`, one of them beyond the width of an `i64` too.
+const RANDOM_EXPONENTS: [i64; 14] = [-3, -2, -1, -1, 0, 1, 2, 2, 3, 4, 5, 6, 5000, i64::MIN];
+
+/// SplitMix64, a fixed-seed generator written here, as in the other tests;
+/// the tests use no external generator.
+struct SplitMix64(u64);
+
+impl SplitMix64 {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, bound: u64) -> u64 {
+        self.next() % bound
+    }
+
+    fn pick<T: Copy>(&mut self, items: &[T]) -> T {
+        items[self.below(items.len() as u64) as usize]
+    }
+}
+
+/// The draws of one random case, and the faults that they admit.
+struct Draw {
+    random: SplitMix64,
+    /// A call with a name that the registry does not hold or with a wrong
+    /// number of arguments was drawn: `Fault(Syntax)`.
+    syntax: bool,
+    /// A call was drawn: `Fault(OutsideDomain)`.
+    domain: bool,
+    /// A negative power or a quotient was drawn: `Fault(DivisionByZero)`.
+    division: bool,
+}
+
+/// The outcome of a random case: the displays of its two terms with their
+/// order both ways, or the kind of its error and the exceeded limit.
+type RandomOutcome =
+    std::result::Result<(String, String, Ordering, Ordering), (ErrorKind, Option<LimitId>)>;
+
+impl Draw {
+    /// A random term of at most `depth` levels, built through the public
+    /// constructors under `c`: numbers, symbols, the constants, calls,
+    /// sums, products, powers, negations, differences and quotients.
+    fn term(&mut self, depth: u32, c: &mut Context) -> kalyx::Result<Term> {
+        let choice = if depth == 0 {
+            self.random.below(3)
+        } else {
+            self.random.below(10)
+        };
+        match choice {
+            0 => {
+                let (numerator, denominator) = self.random.pick(&RANDOM_NUMBERS);
+                let value = Rational::new(Integer::from(numerator), Integer::from(denominator), c)?;
+                Term::number(value, c)
+            }
+            1 => Term::symbol(self.random.pick(&["x", "y", "z"]), c),
+            2 => Term::constant(self.random.pick(&["pi", "i"]), c),
+            3 | 4 => {
+                let (mut name, arity) = self.random.pick(&RANDOM_CALLS);
+                // One call in 32 has a name that the registry does not hold,
+                // and one in 16 one argument too many or too few.
+                if self.random.below(32) == 0 {
+                    name = self.random.pick(&UNREGISTERED_CALLS);
+                    self.syntax = true;
+                }
+                let count = match self.random.below(32) {
+                    0 => arity + 1,
+                    1 => arity - 1,
+                    _ => arity,
+                };
+                self.syntax |= count != arity;
+                self.domain = true;
+                let mut arguments = Vec::new();
+                for _ in 0..count {
+                    arguments.push(self.term(depth - 1, c)?);
+                }
+                Term::call(name, &arguments, c)
+            }
+            5 | 6 => {
+                let mut operands = Vec::new();
+                for _ in 0..=self.random.below(3) {
+                    operands.push(self.term(depth - 1, c)?);
+                }
+                if choice == 5 {
+                    Term::sum(&operands, c)
+                } else {
+                    Term::product(&operands, c)
+                }
+            }
+            7 => {
+                let base = self.term(depth - 1, c)?;
+                let exponent = self.random.pick(&RANDOM_EXPONENTS);
+                self.division |= exponent < 0;
+                base.power(exponent, c)
+            }
+            8 => {
+                let left = self.term(depth - 1, c)?;
+                if self.random.below(2) == 0 {
+                    left.negate(c)
+                } else {
+                    let right = self.term(depth - 1, c)?;
+                    left.subtract(&right, c)
+                }
+            }
+            _ => {
+                let left = self.term(depth - 1, c)?;
+                let right = self.term(depth - 1, c)?;
+                self.division = true;
+                left.divide(&right, c)
+            }
+        }
+    }
+
+    /// Two random terms, compared both ways and displayed.
+    fn terms(&mut self, c: &mut Context) -> kalyx::Result<(String, String, Ordering, Ordering)> {
+        let first = self.term(RANDOM_DEPTH, c)?;
+        let second = self.term(RANDOM_DEPTH, c)?;
+        let order = first.compare(&second, c)?;
+        let reverse = second.compare(&first, c)?;
+        Ok((first.display(c)?, second.display(c)?, order, reverse))
+    }
+}
+
+/// The default limits, or with one of `max_work`, `max_nodes`,
+/// `max_storage_bytes`, `max_depth`, `max_integer_bits`, `max_exponent` and
+/// `max_output_bytes` lowered to a random value, small enough that the
+/// random terms reach it.
+fn random_limits(random: &mut SplitMix64) -> Limits {
+    let limits = Limits::new();
+    match random.below(10) {
+        0 => limits.with_max_work(random.below(2_000)),
+        1 => limits.with_max_nodes(random.below(32)),
+        2 => limits.with_max_storage_bytes(random.below(256)),
+        3 => limits.with_max_depth(random.below(8)),
+        4 => limits.with_max_integer_bits(random.below(16)),
+        5 => limits.with_max_exponent(random.below(4)),
+        6 => limits.with_max_output_bytes(random.below(64)),
+        _ => limits,
+    }
+}
+
+/// Random case `index`: its limits, the outcome of its two terms built under
+/// them in a context that holds the temporary `HELD` where the limits admit
+/// one, its draws, and whether `Context::retained()` was left unchanged.
+fn random_case(index: u64) -> (RandomOutcome, Draw, bool) {
+    let mut draw = Draw {
+        random: SplitMix64(RANDOM_TERM_SEED + index),
+        syntax: false,
+        domain: false,
+        division: false,
+    };
+    let mut c = context(random_limits(&mut draw.random));
+    let held = c.reserve(HELD);
+    let retained = c.retained();
+    let outcome = draw.terms(&mut c);
+    let unchanged = c.retained() == retained;
+    if let Ok(token) = held {
+        c.release(token);
+    }
+    let outcome = outcome.map_err(|error| (error.kind(), error.exceeded().map(|e| e.id().clone())));
+    (outcome, draw, unchanged)
+}
+
+// 1,000 cases from fixed seeds, each two random terms built through the
+// public constructors, the call constructor and the constants among them,
+// then compared both ways and displayed, under the default limits or with
+// one limit lowered: none panics, and each gives the same outcome when it is
+// run again. Each returns its terms, whose orders both ways are opposite, or
+// fails with `ResourceLimit` naming a limit, with `Syntax` only where a call
+// had a name that the registry does not hold or a wrong number of
+// arguments, with `OutsideDomain` only where a call was drawn and with
+// `DivisionByZero` only where a negative power or a quotient was drawn; and
+// each leaves `Context::retained()` unchanged. Every outcome occurs, and
+// some of the terms returned hold calls, $\pi$ and $i$. The seed is
+// `0x5EED_0000_0000_0018`, which no other test uses.
+#[test]
+fn seeded_random_calls_and_constants_do_not_panic() {
+    let mut counts = [0_u64; 5];
+    let mut holding = [0_u64; 3];
+    for index in 0..RANDOM_TERMS {
+        let run = catch_unwind(|| random_case(index));
+        assert!(
+            run.is_ok(),
+            "case {index} of the seed {RANDOM_TERM_SEED:#x} panicked"
+        );
+        let (outcome, draw, unchanged) = run.unwrap();
+        assert!(unchanged, "case {index}: the retained storage changed");
+        assert_eq!(random_case(index).0, outcome, "case {index}: a second run");
+        let slot = match &outcome {
+            Ok((first, second, order, reverse)) => {
+                assert_eq!(*reverse, order.reverse(), "case {index}");
+                // The symbols are `x`, `y` and `z`, so the name of a
+                // function in a display is the head of a call.
+                let text = [first.as_str(), second.as_str()].join(" ");
+                let tokens: Vec<&str> = text.split(|c: char| !c.is_ascii_alphanumeric()).collect();
+                let calls = RANDOM_CALLS.iter().any(|(name, _)| tokens.contains(name));
+                let found = [calls, tokens.contains(&"pi"), tokens.contains(&"i")];
+                for (count, found) in holding.iter_mut().zip(found) {
+                    *count += u64::from(found);
+                }
+                0
+            }
+            Err((kind, limit)) => {
+                let (slot, admitted) = match kind {
+                    ErrorKind::ResourceLimit => (1, limit.is_some()),
+                    ErrorKind::Fault(FaultKind::Syntax) => (2, draw.syntax),
+                    ErrorKind::Fault(FaultKind::OutsideDomain) => (3, draw.domain),
+                    ErrorKind::Fault(FaultKind::DivisionByZero) => (4, draw.division),
+                    _ => (5, false),
+                };
+                assert!(admitted, "case {index}: {kind:?} {limit:?}");
+                slot
+            }
+        };
+        counts[slot] += 1;
+    }
+    println!(
+        "values, resource limits, syntax, outside the domain, division by zero: {counts:?}; \
+         values with calls, pi and i: {holding:?}"
+    );
+    assert!(counts.iter().all(|count| *count > 0), "{counts:?}");
+    assert!(holding.iter().all(|count| *count > 0), "{holding:?}");
 }

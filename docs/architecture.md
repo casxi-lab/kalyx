@@ -127,7 +127,7 @@ when each release is planned, except where the plan already fixes them.
 
 | Component | Release | Planned tiers | First production caller |
 | --- | --- | --- | --- |
-| Term core extension: constants (the named constants $\pi$ and $i$: implemented, [contract](components/terms/contract.md#trm-r13)), function-call nodes, conditions and assumptions | 0.2 | A2 for canonical forms | the function-expression baseline (elementary functions, $\pi$, $i$, conditions and `piecewise`), 0.2 |
+| Term core extension: constants (the named constants $\pi$ and $i$: implemented, [contract](components/terms/contract.md#trm-r13)), function-call nodes and the call constructor (the calls of the registered functions: implemented, [contract](components/terms/contract.md#trm-r14)), conditions and assumptions | 0.2 | A2 for canonical forms | the function-expression baseline (elementary functions, $\pi$, $i$, conditions and `piecewise`), 0.2 |
 | Integer kernel: the arithmetic of `Integer`, GCD, LCM, extended GCD, modular inverse, modular power and Chinese remaindering (`number`; implemented, [contract](components/numbers/contract.md#the-integer-kernel)) | 0.2 | A1; Chinese remaindering is planned for A2 in 0.4, with the fast arithmetic; no A3 upgrade | the GCD and the factorization of polynomials over $\mathbb{Q}$, 0.2 |
 | Coefficient-field interface and fields beyond $\mathbb{Q}[x]$: $\mathbb F_p$ (`PrimeField` in `coefficient`; implemented, [contract](components/numbers/contract.md#prime-fields)), $\mathbb{Z}$ and $\mathbb{Z}/n$ (`Integers`, `ResidueRing`; implemented, [integers](components/numbers/contract.md#integers), [residue rings](components/numbers/contract.md#residue-rings)), homomorphisms (`CoefficientMap`; the maps of the integers and the rationals implemented, [maps](components/numbers/contract.md#maps)), $\mathbb{Q}(a)$ | 0.2 | A2 for the interface; A1 for $\mathbb F_p$, $\mathbb{Z}$, $\mathbb{Z}/n$ and the maps; A3 upgrades in 0.2 for prime fields and monomial orders | $\mathbb F_p$: the multimodular GCD over $\mathbb{Q}$ and the Berlekamp factorization, 0.2; $\mathbb{Z}$: the primitive part of the GCD of polynomials over $\mathbb{Q}$, 0.2; the reduction $\mathbb{Q} \to \mathbb F_p$: the multimodular GCD over $\mathbb{Q}$, 0.2; $\mathbb{Z}/n$: the Hensel lifting, 0.2; the interface, the maps of the integers and $\mathbb{Q}(a)$: real root isolation and algebraic numbers, and basic polynomial algorithms over $\mathbb{Q}$, 0.2 |
 | Multivariate polynomials and monomial orders: multivariate rings over a coefficient ring, the monomial orders `lex`, `grlex`, `grevlex` and the block elimination orders, the ring operations, and the expansion of terms and the conversion back to terms over $\mathbb{Q}$ ([contract](components/multivariate/contract.md)) | 0.2 | A2 | basic polynomial algorithms over $\mathbb{Q}$, 0.2 |
@@ -245,7 +245,12 @@ The constructors keep every term in canonical form:
   [constant](#constants) base. Factors are sorted, and a product contains no
   number and no product as a factor. A product with coefficient 1 and a single
   factor is that factor, and a coefficient other than 0 and 1 times a single
-  sum is that sum scaled by the coefficient.
+  sum is that sum scaled by the coefficient. Numbers and one sum are not
+  collected: the sum is scaled by the product of the numbers directly, so
+  $-s$, $c s$ and $s / c$ build no primitive part and no sum but their
+  result, and no limit is checked on a primitive part; the products of the
+  numbers are checked as every product of numbers is
+  ([scaling](components/terms/contract.md#scaling-and-primitive-parts-of-sums)).
 - **Powers.** The exponent is an integer. A numeric base is evaluated
   strictly, and the exponent limit is checked before the value is computed.
   An exponent of 1 returns the base. An integer power distributes over a
@@ -267,7 +272,8 @@ The constructors keep every term in canonical form:
   part of $s$ is $p = s / c$, whose content is 1, so
   $(3x + 2y) z = 3 (x + \frac{2}{3} y) z$. It takes only the division of
   rationals, never a greatest common divisor. A sum that is a factor of a
-  product or the base of a power is always taken by its primitive part.
+  product with other operands than numbers, or the base of a power, is
+  always taken by its primitive part.
 
 The canonical form does not depend on the order in which a term was built:
 under associativity and commutativity the result is the same, and rebuilding a
@@ -315,18 +321,21 @@ the condition has a value.
 
 The negative power that `power` and `divide` introduce is kept as well: the
 result is undefined wherever the base or the divisor is 0, unless the
-construction fails with `DivisionByZero`. A canonical form of an input without
-`piecewise` therefore never hides a point where its input is undefined; with
-`piecewise` (planned), it holds only in the weaker form that the [terms
+construction fails with `DivisionByZero`. The canonical form of an input
+without `piecewise` therefore never hides a point where a base of a negative
+power of the input is 0, and for an input without calls these are all the
+points where it is undefined; with `piecewise` (planned), this holds only in
+the weaker form that the [terms
 contract](components/terms/contract.md#negative-exponents-and-witnesses)
 states, since the witness rules can drop a point where the input is undefined
-only through a `piecewise`. With the other calls (planned), it holds because
-such a call is a total uninterpreted atom of the term core, and the partiality
-of a function is carried by the condition of a [function
-value](#domains-of-calls), not by the term: as terms, $0 \cdot \log x$ and
-$\log x - \log x$ are 0 and $(\log x)^0$ is 1, and the function value of each
-keeps the condition $x \ne 0$. Where a simplification would lose a base, the
-term keeps a witness instead:
+only through a `piecewise`. The other calls are total uninterpreted atoms of
+the term core, and the partiality of a function is carried by the condition of
+a [function value](#domains-of-calls), which is planned, not by the term. So a
+term built with the term constructors alone can hide a point where one of its
+calls is undefined, as the terms contract states: as terms, $0 \cdot \log x$
+and $\log x - \log x$ are 0 and $(\log x)^0$ is 1, and the function value of
+each is to keep the condition $x \ne 0$. Where a simplification would lose a
+base, the term keeps a witness instead:
 
 - a product whose coefficient is 0 is $0 \cdot \prod_{b \in \max N} b^{-1}$,
   and the number 0 when the set is empty;
@@ -738,8 +747,9 @@ conditions of the children are conjoined.
   uninterpreted atom
   ([negative exponents](#negative-exponent-invariant)), so the condition is
   the one record of the domains of calls. A term built with the term
-  constructors alone can hide the points where its calls are undefined, and
-  the contract of the term core is to state this when calls land.
+  constructors alone can hide the points where its calls are undefined, as
+  the [terms contract](components/terms/contract.md#negative-exponents-and-witnesses)
+  states.
 
 ### Branches
 
@@ -1192,8 +1202,17 @@ arithmetic on algebraic numbers:
 For $q \gt 0$, after step 3, $x^n - q$ is irreducible by Capelli's theorem
 (S. Lang, Algebra, chapter VI, §9): $x^n - a$ is irreducible over a field
 $K$ exactly when $a \notin K^p$ for every prime $p$ that divides $n$, and
-$a \notin -4K^4$ when $4$ divides $n$. The test is an integer $p$-th root, at
-most about $\log_2 n$ of them. Steps 4 and 5 cover every principal root in
+$a \notin -4K^4$ when $4$ divides $n$. Whether $q$ is a $d$-th power is
+tested by the integer $d$-th roots of its numerator and its denominator. The
+constructor tests every divisor $d \ge 2$ of the degree that remains, from 2
+upwards while $d$ is below the bit length of the radicand that remains, and
+tests $d$ again after each reduction by it. It tests the composite
+divisors too, although none of them applies once its prime factors have been
+taken out, so the result is that of the primes. The number of tests is
+therefore at most the number of divisors of $n$ plus the number of
+reductions, which is at most $\log_2 n$, and is not bounded by $\log_2 n$
+alone; the [terms contract](components/terms/contract.md#the-call-constructor)
+states the search and its charges. Steps 4 and 5 cover every principal root in
 $\mathbb{Q}(i)$ that is not rational. The parsed `sqrt(2)` and the algebraic
 number $(x^2 - 2, 1)$ are therefore the same call `sqrt(2)`, and the complex
 algebraic number $(x^2 + 1, 0)$ embeds only as $(-1) \cdot i$, the same term

@@ -12,8 +12,10 @@
 //! No core of a sum is a sum. A number $c$ other than 0 and 1 times a sum
 //! $s$ is the sum whose constant and coefficients are those of $s$
 //! multiplied by $c$, over the same cores ([`scaled`]), so
-//! $2 (x + y) = 2x + 2y$. A sum that is a factor of a product or the base of
-//! a power is written as $s = c \cdot p$ ([`primitive`]): its content $c$,
+//! $2 (x + y) = 2x + 2y$; a product of numbers and one sum scales the sum
+//! directly. A sum that is a factor of a product with other operands than
+//! numbers, or the base of a power, is written as $s = c \cdot p$
+//! ([`primitive`]): its content $c$,
 //! the coefficient of its first monomial whose coefficient is not 0, or its
 //! constant when its only monomial is the witness, and its primitive part
 //! $p = s / c$, whose content is 1. Only the division of rationals is used,

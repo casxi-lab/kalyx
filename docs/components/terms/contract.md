@@ -221,7 +221,9 @@ and the power of a product returns its factors here.
 1. **Flattening.** The operands are taken from a work list in order. A number
    multiplies into the coefficient, which starts at 1. A product multiplies its
    coefficient into the coefficient and puts its factors on the work list. A
-   sum $s$ is taken as $s = c \cdot p$, its content $c$ and its primitive part
+   sum $s$ (unless the operands are only numbers and this one sum, as stated
+   after step 8) is taken as $s = c \cdot p$, its content $c$ and its
+   primitive part
    $p$ ([scaling and primitive parts](#scaling-and-primitive-parts-of-sums)):
    $c$ multiplies into the coefficient, and $p$ becomes the item $(p, 1)$. A
    one $(b^{-1})^0$ is set aside. A power $b^k$ with $k \ne 0$ becomes the item
@@ -282,6 +284,19 @@ and the power of a product returns its factors here.
    with the coefficient 1 and one factor it is that factor; with another
    coefficient and one factor that is a sum, it is that sum scaled by the
    coefficient, so $2 (x + y) = 2x + 2y$; otherwise it is a product node.
+
+Operands that are numbers and exactly one sum $s$ are not collected. Each
+operand is taken and charged in order, the numbers multiply into the
+coefficient $a$, and the exponent 1 of the item of $s$ is checked as an
+[exponent](#exponents), as step 2 checks it; then the product is the zero
+witness of $\max N(s)$ for $a = 0$, $s$ itself for $a = 1$, and otherwise
+$s$ [scaled](#scaling-and-primitive-parts-of-sums) by $a$. This is the
+term that steps 1 to 8 give, which take $s = c \cdot p$ and scale $p$ by
+$a c$, but neither the content nor the primitive part of $s$ is computed:
+$-s$, $c s$ and $s / c$ build no primitive part and no sum but their result.
+The numbers multiply into $a$ in the order of the operands, each product
+checked as every product of numbers is, which changes what fails near the
+limits ([scaling](#scaling-and-primitive-parts-of-sums)).
 
 ### Powers
 
@@ -378,7 +393,52 @@ their grouping.
   the witness monomial of $s$ stay, and no other coefficient becomes 0, so
   the scaled sum is canonical as it is built. $1 \cdot s$ is $s$, and
   $0 \cdot s$ follows the witnesses: it is the zero witness of
-  $\max N(s)$.
+  $\max N(s)$. A product of numbers and one sum scales the sum itself,
+  from its own constant and coefficients, never through its primitive
+  part, and the constant 0 times $c$ is 0 after a check of the bits of
+  $c$ alone, so a scaling builds and checks no primitive part: it checks
+  the products of its numbers, each with the bound of `Rational::multiply`,
+  and the numbers and the node of its result.
+- **Near the limits.** Scaling a sum directly changes the behaviour of
+  release 0.1 near the limits, in both directions; no canonical form
+  changes, and where both build a term it is the same. Release 0.1 took the
+  content $c$ and the primitive part $p$ of every sum in a product first
+  and scaled $p$ by the product of $c$ and the coefficient, so that a
+  scaling could fail on numbers or bytes that only $p$ has. Under a
+  `max_integer_bits` of 64, $-(2^{63} y + z)$ failed with `IntegerBits` and
+  the amount 65, the bounds of $2^{-63} \cdot 0$ and of
+  $2^{-63} \cdot 2^{63}$ in $p = y + 2^{-63} z$, and $(y + z) / 2^{63}$
+  with the bound 65 of the constant $0 \cdot 2^{-63}$; under a
+  `max_storage_bytes` of 49, the negation of $4095 x + y + z$ failed on the
+  51 bytes of $p = x + \frac{1}{4095} y + \frac{1}{4095} z$, although its
+  result $-4095 x - y - z$ has 49. These now give their results. The
+  numbers now multiply in another order, and each product of numbers other
+  than 0, 1 and $-1$ keeps the bound of `Rational::multiply`, which ignores
+  cancellation and can exceed the bits of the product by more than one, so
+  other inputs that release 0.1 built now fail: under a limit of 64,
+  $16769025 \cdot (2^{40} + \frac{1}{4095} z)$ fails with the amount 65,
+  the bound of $16769025 \cdot 2^{40}$, the coefficient times the constant
+  of the sum, and $-2^{62} \cdot (2^{-40} y + 2^{-40} z) \cdot 4095$ with
+  the bound 75 of $-2^{62} \cdot 4095$, which has 74 bits, although their
+  results fit; release 0.1 multiplied by the content first. As in release
+  0.1, a partial product can exceed a limit that the result meets, as the
+  $2^{64}$ of $2^{63} \cdot 2 \cdot \frac{1}{2} \cdot (y + z)$ does, while
+  $\frac{1}{2} \cdot 2 \cdot 2^{63} \cdot (y + z)$ passes, and
+  $2 (2^{62} y + z)$ fails with the amount 65 although $2 \cdot 2^{62}$ has
+  64 bits. The work changes in both directions too: most such products
+  charge less than before, but a wide number times a sum of narrow
+  coefficients whose content is not 1 charges each coefficient with the
+  width of the number, so $2^{4000} \cdot (2 x_0 + \dots + 2 x_9)$ charges
+  655 where the collection charged 196. With the coefficient 1 the product
+  is $s$ itself, passed through as an operand is and not checked again
+  against the receiving limits; release 0.1 rebuilt and checked a sum whose
+  content is not 1. Any other scaling fails where its result exceeds a
+  limit: for `max_nodes` and `max_storage_bytes` with the amount that the
+  result needs, such as the 65 bits of $3 (2^{63} - 1)$ in
+  $3 ((2^{63} - 1) y + z)$ under a limit of 64, and for `max_integer_bits`
+  with the amount of the first product that exceeds it, which can be more
+  than the result needs: $16769025 \cdot (2^{41} + \frac{1}{4095} z)$,
+  whose result needs 65 bits, fails with the amount 66.
 - **Content.** The content of a sum is the coefficient of its first
   monomial, in the order of the cores, whose coefficient is not 0, or its
   constant when its only monomial is the witness monomial. A sum has at
@@ -394,10 +454,11 @@ their grouping.
   whose content is 1 is its own primitive part. Only the division of
   rationals is used, never a greatest common divisor. $p$ has the cores of
   $s$, so $N(p) = N(s)$, and $p$ is 0 exactly where $s$ is.
-- **Sums as factors and bases.** A sum that is a factor of a product or the
-  base of a power is taken as $s = c \cdot p$: $c$ joins the coefficient of
-  the product, and $s^k = c^k p^k$, by rule 1 of [products](#products) and
-  rule 6 of [powers](#powers). So $(2x + 2y) z = 2 (x + y) z$,
+- **Sums as factors and bases.** A sum that is a factor of a product with
+  other operands than numbers, or the base of a power, is taken as
+  $s = c \cdot p$: $c$ joins the coefficient of the product, and
+  $s^k = c^k p^k$, by rule 1 of [products](#products) and rule 6 of
+  [powers](#powers). So $(2x + 2y) z = 2 (x + y) z$,
   $(2x + 2y)^2 = 4 (x + y)^2$, $(1 - x)^{-1} = -(x - 1)^{-1}$ and
   $(3x + 2y) z = 3 (x + \frac{2}{3} y) z$, written `2*z*(x + y)`,
   `4*(x + y)^2`, `-(-1 + x)^(-1)` and `3*z*(x + 2/3*y)`. The exponent 0 of
@@ -500,9 +561,28 @@ maximal one, so a term that holds the maximal elements holds all of $N(t)$.
   not a constant; nothing when $b$ is a constant or a positive power of a
   constant, which is never 0; and, for a product $b$, these bases for each of
   its factors, of which a one contributes none. A one $(c^{-1})^0$, which is
-  never 0, raised to $k$ is the one itself. With the invariant, a canonical
-  form of an input without `piecewise` therefore never hides a point where its
-  input is undefined. With `piecewise` (planned), the witness rules can drop a
+  never 0, raised to $k$ is the one itself. With the invariant, the canonical
+  form of an input without `piecewise` therefore never hides a point where a
+  base of a negative power of the input is 0, also inside the arguments of a
+  call, and for an input without calls these are all the points where it is
+  undefined.
+- **Calls.** Built with the term constructors alone, a canonical form can
+  hide a point where a call of its input is undefined. The term core takes a
+  call as a total atom ([calls and reserved names](#calls-and-reserved-names))
+  whose domain adds no base to $N$, so $0 \cdot \log x$ and
+  $\log x - \log x$ are 0 and $(\log x)^0$ is 1, each defined at $x = 0$,
+  where $\log x$ is not. The call constructor fails for the domain of a call
+  only on the exact arguments that steps 2 and 4 of [the call
+  constructor](#the-call-constructor) name, such as $\log 0$ and
+  $\mathrm{rootn}(x, 0)$; the domains of the other calls are to be kept by
+  the conditions of function values, which are planned, as the
+  [architecture](../../architecture.md#domains-of-calls) states. In the same
+  way `has_negative_power()` reads $N$ alone: it is true for $x^{-1}$, and
+  false for $\pi^{-1}$, whose base is a constant and never 0, and for
+  $\log x$, so a false result does not mean that the term is defined
+  everywhere (`a_negative_power_of_a_nonzero_constant_is_not_a_negative_power`,
+  `a_canonical_form_can_hide_a_point_where_a_call_is_undefined`).
+- **`piecewise`.** With `piecewise` (planned), the witness rules can drop a
   point where the input is undefined only through a `piecewise`: by its
   condition or its number of arguments, or by a base that is 0 only inside a
   condition or a branch of it. There the guarantee is weaker: where the input
@@ -651,7 +731,8 @@ names the record.
    and $\arccos u$ becomes $\pi - \arccos(-u)$, the reflection of `acos`.
    The call $f(-u)$ continues with steps 6 and 7. So $\sin(1 - x)$ is
    $-\sin(-1 + x)$, written `-sin(-1 + x)`, and
-   $\sin(x - y) + \sin(y - x) = 0$.
+   $\sin(x - y) + \sin(y - x) = 0$. $-i$ is the product $(-1) \cdot i$
+   however it is built, so $\sin(-i)$ is $-\sin i$, written `-sin(i)`.
 6. **Value tables**, in this order: the point values of the record at the
    numbers 0, 1 and $-1$ and at $i$; the quarter turns of `sin`, `cos` and
    `tan` at $q \pi$ with $2q$ an integer, entry $2q \bmod 4$ of the table of
@@ -803,6 +884,23 @@ per byte of the name.
   `max_integer_bits` when they are computed. The size of one
   term is a special case of the retained total; there is no separate limit
   on a single term.
+- **Scaling.** A product of numbers and one sum builds no primitive part
+  and no sum but its result, whose numbers are checked as they are computed,
+  the products of the numbers with the bound of `Rational::multiply`, and
+  whose node is checked as every node
+  ([scaling and primitive parts](#scaling-and-primitive-parts-of-sums)).
+  Under a `max_integer_bits` of 64, $-(2^{63} y + z)$ is $-2^{63} y - z$,
+  while $3 ((2^{63} - 1) y + z)$, whose operands fit the limit and whose
+  coefficient $3 (2^{63} - 1)$ has 65 bits, fails with `IntegerBits` and
+  the amount 65 (`scaling_a_sum_near_the_integer_bit_limit`); the negation
+  of $4095 x + y + z$ passes under a `max_storage_bytes` of 49, the bytes of
+  its result, and fails under 48 with `StorageBytes` and the amount 49, and
+  $(y + z) / 2^{63}$ passes under a `max_integer_bits` of 64, while
+  $16769025 \cdot (2^{40} + \frac{1}{4095} z)$ fails there with the bound
+  65 of $16769025 \cdot 2^{40}$, the coefficient times the constant of the
+  sum, although its result fits, and the order of the numbers decides
+  whether $2^{63} \cdot 2 \cdot \frac{1}{2} \cdot (y + z)$ fails
+  (`scaling_a_sum_builds_no_primitive_part`).
 - **Receiving limits.** A term built under one context and used under
   another is checked against the receiving context: its numbers against
   `max_integer_bits` where they take part in arithmetic, in a comparison that
@@ -828,7 +926,7 @@ in every run.
 | A number node, after the bit check of its value | 1 |
 | An operand taken from the work list of a sum or a product | 1 |
 | A sum of two constants or coefficients | as `Rational::add`; with an operand 0, the bits of the other are checked, then 1 |
-| A product of two coefficients | as `Rational::multiply`; with an operand 1, the bits of the other are checked, then 1; with an operand $-1$, as `Rational::negate` |
+| A product of two coefficients | as `Rational::multiply`; with an operand 1, the bits of the other are checked, then 1; with an operand $-1$, as `Rational::negate`; with an operand 0, the bits of the other are checked, then 1 |
 | Sorting items | each comparison, and 1 per item placed in each pass of a bottom-up merge sort |
 | Merging sorted items | 1 per item, the comparison with the last item kept, and for monomials with equal cores the sum of their coefficients |
 | The removal of zero monomials, the collection of the remaining cores when a cancelled monomial holds a negative power, and the split of the monomials into coefficients and cores | 1 per monomial each |
@@ -837,8 +935,9 @@ in every run.
 | The content of a sum that is a factor or a base | 1 |
 | The primitive part of a sum whose content $c$ is not 1 | the inverse $1/c$ as `Rational::inverse`, then the scaling of the sum by $1/c$ |
 | The scaling of a sum by a number $c$ | the product of $c$ and the constant, then for each monomial 1 and the product of $c$ and its coefficient, each as a product of two coefficients |
-| A sum taken as a factor of a product | its content, its primitive part, then the product of the content and the coefficient |
+| A sum taken as a factor of a product that is collected | its content, its primitive part, then the product of the content and the coefficient |
 | A coefficient other than 0 and 1 times a single factor that is a sum | the scaling of the sum by the coefficient, in place of a product node |
+| A product of numbers and one sum | 1 per operand and the product of the coefficient and each number; then for the coefficient 0 the zero witness of the sum, for 1 nothing, and otherwise the scaling of the sum by the coefficient; no content and no primitive part |
 | A power | 1 after the exponent check; for a numeric base `Rational::power`; for a product the power of the coefficient and 1 per factor; for a sum its content and its primitive part, and when the content $c$ is not 1, $c^k$ as `Rational::power`; 1 per merge of a power of a power |
 | $N$ of a list of terms | 1 per node visited (the roots, and the children of the nodes that hold a negative power), then sorting and merging the bases found; for the maximal bases of a witness, the inner bases, those found inside the base of a negative power, are collected in the same traversal, sorted and merged as well, and removed by a set difference |
 | A set difference of sorted bases | 1 per element, and the comparisons of a binary search |
@@ -981,10 +1080,11 @@ is planned. The Lean specification states every
 requirement, as [requirements and statements](#requirements-and-statements)
 lists. Tests are in `tests/terms.rs` unless the entry names
 `tests/term_properties.rs`, `tests/term_call_properties.rs`,
-`src/term/tests.rs`, `src/term/exponent.rs`, `src/term/root.rs` or
-`tests/command.rs`. Each canonical-form invariant also has a property test of
-1,000 cases in `tests/term_properties.rs`, as [testing obligation
-2](#testing-obligations) states, which its evidence names.
+`src/term/tests.rs`, `src/term/exponent.rs`, `src/term/product.rs`,
+`src/term/root.rs` or `tests/command.rs`. Each canonical-form invariant also
+has a property test of 1,000 cases in `tests/term_properties.rs`, as
+[testing obligation 2](#testing-obligations) states, which its evidence
+names.
 
 ### TRM-R01
 
@@ -992,11 +1092,12 @@ lists. Tests are in `tests/terms.rs` unless the entry names
 two canonical terms exactly when their structure is equal, and the
 constructors give the same canonical term, with the same display bytes, for
 every grouping and every order of the same operands of a sum or a product. A
-number distributes over a sum, and a sum that is a factor or a base is taken
-by its primitive part, so scaled copies of one sum merge in every grouping:
-with $s = x + y$, $a = 2s$ and $b = -s$, the sums $a + b + b$ and
-$(a + b) + b$ are both 0, and $(a + b) + (a + b)$ and $a + b + a + b$ are both
-$2x + 2y$; and $s - s$ is 0, whose power $-1$ fails with `DivisionByZero`.
+number distributes over a sum, and a sum that is a factor beside other
+operands than numbers, or a base, is taken by its primitive part, so scaled
+copies of one sum merge in every grouping: with $s = x + y$, $a = 2s$ and
+$b = -s$, the sums $a + b + b$ and $(a + b) + b$ are both 0, and
+$(a + b) + (a + b)$ and $a + b + a + b$ are both $2x + 2y$; and $s - s$ is 0,
+whose power $-1$ fails with `DivisionByZero`.
 With opposite signs never merged, $(x \cdot x^{-2}) \cdot x^2$ and
 $x \cdot (x^{-2} \cdot x^2)$ are both $x^3 x^{-2}$.
 
@@ -1012,8 +1113,12 @@ $x \cdot (x^{-2} \cdot x^2)$ are both $x^3 x^{-2}$.
   `uniqueness_every_grouping_of_opposite_signs_gives_one_form`,
   `sums_as_factors_and_bases_are_primitive`,
   `construction_order_does_not_change_the_display_bytes`,
-  `sums_built_in_different_orders_merge_as_bases_and_cores` and, in
-  `src/term/tests.rs`, `equal_terms_built_apart_are_separate_nodes`.
+  `sums_built_in_different_orders_merge_as_bases_and_cores`, in
+  `src/term/tests.rs`, `equal_terms_built_apart_are_separate_nodes`, and, in
+  `src/term/product.rs`,
+  `the_scaling_of_a_lone_sum_is_the_product_that_the_collection_gives`, which
+  compares the direct scaling of a sum by numbers with the collection of the
+  same operands.
 
 ### TRM-R02
 
@@ -1149,6 +1254,13 @@ broken internal invariant is a `Fault(Internal)`, never a panic
   `constructions_comparisons_and_displays_charge_fixed_amounts`,
   `construction_steps_charge_the_amounts_of_the_charge_table`,
   `scaling_and_primitive_parts_charge_the_amounts_of_the_charge_table`,
+  `scaling_a_sum_near_the_integer_bit_limit`, which checks one scaling on
+  each side of `max_integer_bits`, close to it,
+  `scaling_a_sum_builds_no_primitive_part`,
+  `a_call_node_is_checked_as_a_result`,
+  `representative_calls_and_constants_succeed_at_exact_limits_and_fail_one_below`,
+  `cancellation_at_every_charge_point_of_calls_and_constants`,
+  `seeded_random_calls_and_constants_do_not_panic`,
   `a_display_beyond_max_output_bytes_returns_no_text` and, in
   `src/term/tests.rs`, `cached_measures_match_a_recursive_count`,
   `the_cost_of_a_call_counts_its_name_and_arguments` and
@@ -1163,8 +1275,9 @@ their depth.
 - **Implemented here.** The loops of `src/term/order.rs`,
   `src/term/display.rs` and `src/term/witness.rs`, and `Drop` in
   `src/term/node.rs`.
-- **Evidence.** `depth_100000_terms_build_compare_display_and_drop_on_a_2_mib_stack`,
-  with `max_depth` raised above the tested depth, and
+- **Evidence.** `depth_100000_terms_build_compare_display_and_drop_on_a_2_mib_stack`
+  and `deeply_nested_calls_build_on_a_two_mebibyte_stack`, with `max_depth`
+  raised above the tested depth, and
   `dropping_a_term_keeps_its_shared_subterms` in `src/term/tests.rs`.
 
 ### TRM-R10
@@ -1293,8 +1406,13 @@ bindings of `substitute`, which are formal atoms of the term core.
   `unknown_names_and_wrong_arities_fail_with_syntax_before_the_domain`,
   `rootn_degrees_outside_the_positive_integers_fail`,
   `rootn_degree_beyond_max_exponent_is_a_resource_limit`,
-  `calls_outside_their_domain_on_exact_arguments_fail` and
-  `rules_outside_the_constructor_are_not_applied`. Properties, in
+  `calls_outside_their_domain_on_exact_arguments_fail`,
+  `rules_outside_the_constructor_are_not_applied`,
+  `minus_i_built_in_the_library_gives_one_sine`, and the recorded examples
+  of the [defects of the earlier
+  implementation](#defects-of-the-earlier-implementation),
+  `products_stay_flat_with_distinct_operands` and
+  `frozen_tree_defects_do_not_recur`. Properties, in
   `tests/term_call_properties.rs`, as
   [testing obligation 12](#testing-obligations) states. The statements of
   the specification are those of
@@ -1392,9 +1510,9 @@ term core alone decides.
 ## Defects of the earlier implementation
 
 The terms of the earlier implementation had two recorded defects that the
-term core does not have. Their recorded examples use roots, which are function
-calls of a later release, so the tests here state the same defects with
-integer powers.
+term core does not have. Their recorded examples use roots and calls, so the
+tests here state each defect with integer powers and with its recorded
+examples.
 
 - **Normal forms of products.** The product builder raised each collected base
   to its exponent and kept the power that this gave without collecting again,
@@ -1403,13 +1521,21 @@ integer powers.
   Here the factors of a power of a product return to the merging of the
   product: $x (xy)^2 = x^3 y^2$, with no nested product and no two factors of
   one key (`a_power_of_a_product_leaves_no_nested_product_and_no_repeated_key`).
+  So do the factors that a power of a root returns, in every order and
+  grouping: the recorded $\sqrt{ab} \cdot \sqrt{ab} \cdot c$, which the
+  earlier builder kept as the nested product $(ab) \cdot c$, is the flat
+  product $a b c$, and $\sqrt{x} \cdot \sqrt{x} \cdot x$, kept as
+  $x \cdot x$, is $x^2$ (`products_stay_flat_with_distinct_operands`).
 - **Order of sums in the expansion.** The expansion of function expressions
   did not order a sum that served as a base or a core, so equal products did
   not cancel
   (`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/symbolic/functions/expansion.rs:199`).
   Here sums built in different orders are equal and merge as bases and as
   cores: $(x + y)^2 (y + x)^3 = (x + y)^5$ and $(x + y) z - z (y + x) = 0$
-  (`sums_built_in_different_orders_merge_as_bases_and_cores`).
+  (`sums_built_in_different_orders_merge_as_bases_and_cores`). The argument
+  of a call is a canonical sum as well, so the recorded examples hold:
+  $\sin(x + y) \cdot \sin(y + x) = \sin(x + y)^2$ and
+  $\exp(x + y) - \exp(y + x) = 0$ (`frozen_tree_defects_do_not_recur`).
 
 ## Testing obligations
 
@@ -1483,6 +1609,44 @@ integer powers.
     example, the call constructor reads its rules from the records of the
     registry, and the rules outside the constructor are not applied, as
     [TRM-R14](#trm-r14) names the tests.
+14. **Resource bounds of calls and constants.** In `tests/terms.rs`, seven
+    representative inputs of the call constructor and of the products and
+    powers that hold constants or roots, $\sin(-2x)$,
+    $\mathrm{rootn}(64, 6)$, $\sqrt{-12}$, $\mathrm{rootn}(-4, 4)$,
+    $i \cdot i \cdot x$, $(\pi x)^3$ and $\sqrt{x}^5$, each run on inputs
+    built beforehand while the context holds a temporary. With exactly the
+    work, the nodes and the bytes that it needs, which the test measures in
+    the run, each passes, and with one unit, node or byte less it fails with
+    `ResourceLimit` naming that limit with the amount that it needed
+    (`representative_calls_and_constants_succeed_at_exact_limits_and_fail_one_below`);
+    a cancellation injected at each of its charge points in turn stops it
+    there with `Cancelled`
+    (`cancellation_at_every_charge_point_of_calls_and_constants`); and after
+    every failure its inputs and `Context::retained()` are unchanged. 100,000
+    nested calls of $\sin$ around $\pi x$ are built, compared, displayed and
+    dropped on a thread with a stack of 2 MiB, with `max_depth` set above
+    their depth, and under a `max_depth` one below it the last call fails
+    with the depth that it needs
+    (`deeply_nested_calls_build_on_a_two_mebibyte_stack`). 1,000 cases from
+    the fixed seed `0x5EED_0000_0000_0018`, each two random terms with calls
+    and constants built through the public constructors, compared and
+    displayed under the default limits or with one limit lowered, do not
+    panic, repeat their outcomes and fail only with the errors that their
+    draws admit (`seeded_random_calls_and_constants_do_not_panic`). A call
+    node fails as a result under limits one below its own
+    (`a_call_node_is_checked_as_a_result`).
+15. **Scaling near the limits.** A number times a single sum builds no
+    primitive part, with one example on each side of
+    `max_integer_bits`, close to it: under a limit of 64, $-(2^{63} y + z)$
+    is $-2^{63} y - z$, and $3 ((2^{63} - 1) y + z)$ fails with
+    `IntegerBits` and the amount 65 that its coefficient needs
+    (`scaling_a_sum_near_the_integer_bit_limit`). A negation whose sum has a
+    primitive part of more bytes than its result passes under a
+    `max_storage_bytes` equal to the bytes of the result and fails one byte
+    below with that amount, the constant 0 of a sum scaled by $2^{-63}$
+    passes under a limit of 64, a product whose bound exceeds the limit
+    fails although the result fits, and the numbers multiply in the order of
+    the operands (`scaling_a_sum_builds_no_primitive_part`).
 
 ## Extractability
 

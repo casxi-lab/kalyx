@@ -384,7 +384,12 @@ impl Term {
     /// its constant when it has none, joins the coefficient, and the sum
     /// divided by its content is the factor. A coefficient other than 0 and
     /// 1 times a single sum is that sum with its constant and coefficients
-    /// multiplied by the coefficient.
+    /// multiplied by the coefficient. Numbers and a single sum give that
+    /// sum scaled by the product of the numbers directly, without its
+    /// primitive part, which is therefore not checked against the limits:
+    /// under a `max_integer_bits` of 64, $-(2^{63} y + z)$ is
+    /// $-2^{63} y - z$. The products of the numbers are checked as every
+    /// product of numbers is.
     ///
     /// ```
     /// use kalyx::context::CancelFlag;
@@ -636,7 +641,9 @@ impl Term {
     /// Whether the term holds a power with a negative exponent whose base is
     /// not a constant, that is, whether $N(\mathrm{self})$ is not empty: a
     /// constant is an exact number other than 0, so $\pi^{-1}$ holds none,
-    /// while $x^{-1}$ and $(\pi^{-1})^{-1}$ do.
+    /// while $x^{-1}$ and $(\pi^{-1})^{-1}$ do. A call is a total atom of the
+    /// term core, whose domain adds no base, so `false` does not mean that
+    /// the term is defined everywhere: $\log x$ holds none.
     #[must_use]
     pub fn has_negative_power(&self) -> bool {
         self.0.negative
