@@ -417,18 +417,28 @@ their grouping.
   cancellation and can exceed the bits of the product by more than one, so
   other inputs that release 0.1 built now fail: under a limit of 64,
   $16769025 \cdot (2^{40} + \frac{1}{4095} z)$ fails with the amount 65,
-  the bound of $16769025 \cdot 2^{40}$, and
-  $-2^{62} \cdot (2^{-40} y + 2^{-40} z) \cdot 4095$ with the 75 bits of
-  $-2^{62} \cdot 4095$, although their results fit; release 0.1 multiplied
-  by the content first. A partial product can also exceed a limit that the
-  result meets, as the $2^{64}$ of $2^{63} \cdot 2 \cdot \frac{1}{2} \cdot
-  (y + z)$ does, and $2 (2^{62} y + z)$ fails with the amount 65 although
-  $2 \cdot 2^{62}$ has 64 bits. With the coefficient 1 the product is $s$
-  itself, passed through as an operand is and not checked again against the
-  receiving limits; release 0.1 rebuilt and checked a sum whose content is
-  not 1. Any other scaling fails where its result exceeds a limit, with the
-  amount that the result needs, such as the 65 bits of $3 (2^{63} - 1)$ in
-  $3 ((2^{63} - 1) y + z)$ under a limit of 64.
+  the bound of $16769025 \cdot 2^{40}$, the coefficient times the constant
+  of the sum, and $-2^{62} \cdot (2^{-40} y + 2^{-40} z) \cdot 4095$ with
+  the bound 75 of $-2^{62} \cdot 4095$, which has 74 bits, although their
+  results fit; release 0.1 multiplied by the content first. As in release
+  0.1, a partial product can exceed a limit that the result meets, as the
+  $2^{64}$ of $2^{63} \cdot 2 \cdot \frac{1}{2} \cdot (y + z)$ does, while
+  $\frac{1}{2} \cdot 2 \cdot 2^{63} \cdot (y + z)$ passes, and
+  $2 (2^{62} y + z)$ fails with the amount 65 although $2 \cdot 2^{62}$ has
+  64 bits. The work changes in both directions too: most such products
+  charge less than before, but a wide number times a sum of narrow
+  coefficients whose content is not 1 charges each coefficient with the
+  width of the number, so $2^{4000} \cdot (2 x_0 + \dots + 2 x_9)$ charges
+  655 where the collection charged 196. With the coefficient 1 the product
+  is $s$ itself, passed through as an operand is and not checked again
+  against the receiving limits; release 0.1 rebuilt and checked a sum whose
+  content is not 1. Any other scaling fails where its result exceeds a
+  limit: for `max_nodes` and `max_storage_bytes` with the amount that the
+  result needs, such as the 65 bits of $3 (2^{63} - 1)$ in
+  $3 ((2^{63} - 1) y + z)$ under a limit of 64, and for `max_integer_bits`
+  with the amount of the first product that exceeds it, which can be more
+  than the result needs: $16769025 \cdot (2^{41} + \frac{1}{4095} z)$,
+  whose result needs 65 bits, fails with the amount 66.
 - **Content.** The content of a sum is the coefficient of its first
   monomial, in the order of the cores, whose coefficient is not 0, or its
   constant when its only monomial is the witness monomial. A sum has at
@@ -887,7 +897,9 @@ per byte of the name.
   its result, and fails under 48 with `StorageBytes` and the amount 49, and
   $(y + z) / 2^{63}$ passes under a `max_integer_bits` of 64, while
   $16769025 \cdot (2^{40} + \frac{1}{4095} z)$ fails there with the bound
-  65 of the product of its numbers although its result fits
+  65 of $16769025 \cdot 2^{40}$, the coefficient times the constant of the
+  sum, although its result fits, and the order of the numbers decides
+  whether $2^{63} \cdot 2 \cdot \frac{1}{2} \cdot (y + z)$ fails
   (`scaling_a_sum_builds_no_primitive_part`).
 - **Receiving limits.** A term built under one context and used under
   another is checked against the receiving context: its numbers against
@@ -1620,7 +1632,9 @@ examples.
     and constants built through the public constructors, compared and
     displayed under the default limits or with one limit lowered, do not
     panic, repeat their outcomes and fail only with the errors that their
-    draws admit (`seeded_random_calls_and_constants_do_not_panic`).
+    draws admit (`seeded_random_calls_and_constants_do_not_panic`). A call
+    node fails as a result under limits one below its own
+    (`a_call_node_is_checked_as_a_result`).
 15. **Scaling near the limits.** A number times a single sum builds no
     primitive part, with one example on each side of
     `max_integer_bits`, close to it: under a limit of 64, $-(2^{63} y + z)$
@@ -1630,11 +1644,9 @@ examples.
     primitive part of more bytes than its result passes under a
     `max_storage_bytes` equal to the bytes of the result and fails one byte
     below with that amount, the constant 0 of a sum scaled by $2^{-63}$
-    passes under a limit of 64, and a product of numbers whose bound exceeds
-    the limit fails although the result fits
-    (`scaling_a_sum_builds_no_primitive_part`). A call node fails as a
-    result under limits one below its own
-    (`a_call_node_is_checked_as_a_result`).
+    passes under a limit of 64, a product whose bound exceeds the limit
+    fails although the result fits, and the numbers multiply in the order of
+    the operands (`scaling_a_sum_builds_no_primitive_part`).
 
 ## Extractability
 
