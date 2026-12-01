@@ -287,8 +287,8 @@ divisor as a result is checked, its degree and then its storage cost at
 scope `Value`, before any charge. The GCD, the extended GCD and modular
 powers check their operands through their first division, after the
 charges that come before it: the unit of the first round of a GCD, the
-polynomials one and zero of an extended GCD, and the one of a modular power
-with the exponent 0. A GCD or an
+polynomials one and zero and then the unit of the first round of an
+extended GCD, and the one of a modular power with the exponent 0. A GCD or an
 extended GCD whose second operand is zero makes no division, and its result
 is checked; a modular power with the exponent 0 checks the polynomial one
 and the modulus, and does not read the base. These algorithms are composed
@@ -493,7 +493,7 @@ Two are corrected here, each with a test that rejects it:
 - *One implementation per univariate algorithm.* Its derivative and its
   evaluation existed once for each field, and its prime field had a modular
   power with a loop of its own. Here each algorithm is one generic function:
-  the `compile_fail` documentation test of `power_mod` fails to call a
+  the `compile_fail` documentation test of `power_mod` fails to name a
   modular power of a prime field (`E0599`), and
   `shared_algorithms_reach_coefficients_only_through_the_trait` in
   `tests/polynomial_algorithms.rs` runs the one derivative, the one
@@ -1118,7 +1118,7 @@ coefficient rings use it, not a type of their own.
   and the GCDs, over $\mathbb{Q}$ and over $\mathbb F_7$. Negative: the
   `compile_fail` documentation tests of
   `divide_with_remainder`, which fails to divide in a ring over the
-  integers, and of `power_mod`, which fails to call a modular power of a
+  integers, and of `power_mod`, which fails to name a modular power of a
   prime field (`E0599`).
 
 ### POL-R11
@@ -1246,7 +1246,7 @@ it states $a^0$ only in its documentation, and its result does not name it.
   `tests/polynomial_algorithms.rs`, over $\mathbb{Q}$ and five prime
   fields. Negative: `division_by_the_zero_polynomial_fails_without_a_charge`,
   with the zero modulus, and the `compile_fail` documentation test of
-  `power_mod`, which fails to call a modular power of a prime field
+  `power_mod`, which fails to name a modular power of a prime field
   (`E0599`).
 
 ### POL-R14
@@ -1548,9 +1548,10 @@ of their operands.
    (`division_subtracts_each_shifted_multiple_in_one_loop`), and check that
    the charges do not depend on the limits and that a smaller budget fails.
    Beyond these, the tests assert only the charge of the replay that the
-   division is compared with, the bound of a division across $2^{32}$, and
-   the work before a failed check of an operand; they pin no other amount
-   of the charge table.
+   division is compared with, the bound of a division across $2^{32}$, the
+   work before a failed check of an operand, and the work before an
+   internal fault of long division; they pin no other amount of the charge
+   table.
 9. **No message text.** No test asserts the message of an error; tests
    compare the kind, the span and the exceeded limit.
 10. **The polynomial ring as a coefficient ring.**
