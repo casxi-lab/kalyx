@@ -58,10 +58,10 @@ states.
   also states the shared algorithms over a coefficient field, evaluation and
   the maps of polynomials coefficient by coefficient, planned for release 0.2.
 - **Excluded, with their owners.**
-  - Multivariate rings, monomial orders, the coefficient rings and fields
-    other than $\mathbb{Q}$ and $\mathbb F_p$, and the implementation of
-    `CoefficientRing` for `PolynomialRing<K>`: the coefficient fields of
-    release 0.2.
+  - Multivariate rings, monomial orders, the coefficient rings and fields other
+    than $\mathbb{Q}$, $\mathbb F_p$, the integers and the residue rings, and
+    the implementation of `CoefficientRing` for `PolynomialRing<K>`: the
+    coefficient fields of release 0.2.
   - A value that stores a ring together with a polynomial, and the check of
     such pairs, which fails with `VariableMismatch` when two rings differ:
     with the first value that stores such a pair.
@@ -580,11 +580,10 @@ $\mathbb{Q}$.
   and `is_zero` in `src/polynomial/arithmetic.rs`.
 - **Evidence.** Positive: `coefficients_that_cancel_leave_no_term`, and
   `residue_ring_polynomials_satisfy_the_ring_laws` in
-  `tests/polynomial_properties.rs`, whose products of nonzero coefficients
-  over $\mathbb{Z}/4$, $\mathbb{Z}/6$ and $\mathbb{Z}/12$ are zero and
-  leave no term. Negative: the `compile_fail` documentation test of `zero`,
-  which fails to
-  call an operation for every `K: CoefficientRing` (`E0599`).
+  `tests/polynomial_properties.rs`, whose products of nonzero coefficients over
+  $\mathbb{Z}/4$, $\mathbb{Z}/6$ and $\mathbb{Z}/12$ are zero and leave no
+  term. Negative: the `compile_fail` documentation test of `zero`, which fails
+  to call an operation for every `K: CoefficientRing` (`E0599`).
 
 ### FLD-R12
 

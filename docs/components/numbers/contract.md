@@ -1411,8 +1411,7 @@ into them are planned; the rest is implemented.
   `elements_of_different_prime_fields_fail_with_variable_mismatch`,
   `residues_of_different_moduli_fail_with_variable_mismatch` and
   `residue_witnesses_of_the_pair_check`. The statements of the specification
-  are those of
-  [requirements and statements](#requirements-and-statements).
+  are those of [requirements and statements](#requirements-and-statements).
 
 ### Literals, without an identifier
 
@@ -1543,54 +1542,51 @@ element operations of the coefficient fields alone decide.
    of these leaves its inputs and `Context::retained()` unchanged. The
    kernel does not recurse, so it has no case of depth.
 7. **Integers, residue rings and maps.** `tests/coefficient.rs` checks the
-   outcomes of exact division and of the inverse of a unit, the range tests
-   and the moduli that the residue rings reject, and the bound and the
-   charge, at their amounts and one bit and one unit below, of the new
-   elements of both parents, of exact division in the integers, of the
-   inverse of a unit in both parents, of a residue ring and of the image of an integer of two machine
+   outcomes of exact division and of the inverse of a unit, the range tests and
+   the moduli that the residue rings reject, and the bound and the charge, at
+   their amounts and one bit and one unit below, of the new elements of both
+   parents, of exact division in the integers, of the inverse of a unit in both
+   parents, of a residue ring and of the image of an integer of two machine
    words, with a residue one byte beyond the storage limit; zero in the
    integers has no bound to fall below, and only its charge is checked
-   (`integers_and_residue_rings_check_and_charge_new_elements`). It checks
-   the storage formula of each parent, the exact zero tests, and that no
-   operation or map opens a frame or reserves a temporary; it runs the
-   witnesses of the earlier specification for the map of the integers into
-   the rationals and for the residue rings at their stated bounds
-   recomputed by the formulas of kalyx, again with every other limit at 0
-   and exactly the work used, and one bit below where the witness names it,
-   with those of the pair check in `src/coefficient/tests.rs`. The
-   property-testing tool runs the ring part of its checks on $\mathbb{Z}$
-   and on $\mathbb{Z}/n$ for $n$ = 2, 6, 9, 12, 65536 and 4294967297
-   (`tests/field_properties/rings.rs`,
+   (`integers_and_residue_rings_check_and_charge_new_elements`). It checks the
+   storage formula of each parent, the exact zero tests, and that no operation
+   or map opens a frame or reserves a temporary; it runs the witnesses of the
+   earlier specification for the map of the integers into the rationals and for
+   the residue rings at their stated bounds recomputed by the formulas of
+   kalyx, again with every other limit at 0 and exactly the work used, and one
+   bit below where the witness names it, with those of the pair check in
+   `src/coefficient/tests.rs`. The property-testing tool runs the ring part of
+   its checks on $\mathbb{Z}$ and on $\mathbb{Z}/n$ for $n$ = 2, 6, 9, 12,
+   65536 and 4294967297 (`tests/field_properties/rings.rs`,
    `integer_and_residue_rings_satisfy_the_ring_laws`): associativity,
-   commutativity and distributivity from fixed seeds, the ring axioms on
-   fixed inputs, the agreement with a model and the characteristic, zero or
-   $n$; and the work accounting and the cancellation of zero, one, the
-   images of integers, the sum, the difference, the product, the negation
-   and the zero test
-   (`integer_and_residue_rings_are_charged_exactly_and_roll_back`,
-   `integer_and_residue_rings_are_cancelled_at_every_charge_point`). The
-   zero ring is not run in the tool, since its ring axioms require
-   $0 \ne 1$. The four maps, of the integers into the rationals, the prime
-   fields of the five primes and the residue rings of the moduli above, and
-   of the rationals into the five prime fields, preserve zero, one, sums,
-   differences, negations and products on 1,000 pairs from a fixed seed
-   each, the reduction on rationals of its domain, and are charged exactly,
-   roll back and are cancelled at every charge point on fixed inputs,
-   rationals outside the domain among them, where their work is that of the
-   operations that they name
-   (`every_edge_preserves_zero_one_sums_and_products`); the integers into
-   each prime field directly and through the rationals agree
-   (`parallel_paths_from_the_integers_agree`); and a rational whose
-   denominator $p$ divides gives `NotInDomain` with exactly the work of the
-   reduction of its denominator, and fails at that reduction under one unit
-   less (`reduction_outside_its_domain_is_not_in_domain`). The pair check of
-   $\mathbb{Z}/6$ and $\mathbb{Z}/9$, and of $\mathbb{Z}/6$ and
-   $\mathbb{Z}/7$, fails with `VariableMismatch` before a zero divisor
+   commutativity and distributivity from fixed seeds, the ring axioms on fixed
+   inputs, the agreement with a model and the characteristic, zero or $n$; and
+   the work accounting and the cancellation of zero, one, the images of
+   integers, the sum, the difference, the product, the negation and the zero
+   test (`integer_and_residue_rings_are_charged_exactly_and_roll_back`,
+   `integer_and_residue_rings_are_cancelled_at_every_charge_point`). The zero
+   ring is not run in the tool, since its ring axioms require $0 \ne 1$. The
+   four maps, of the integers into the rationals, the prime fields of the five
+   primes and the residue rings of the moduli above, and of the rationals into
+   the five prime fields, preserve zero, one, sums, differences, negations and
+   products on 1,000 pairs from a fixed seed each, the reduction on rationals
+   of its domain, and are charged exactly, roll back and are cancelled at every
+   charge point on fixed inputs, rationals outside the domain among them, where
+   their work is that of the operations that they name
+   (`every_edge_preserves_zero_one_sums_and_products`); the integers into each
+   prime field directly and through the rationals agree
+   (`parallel_paths_from_the_integers_agree`); and a rational whose denominator
+   $p$ divides gives `NotInDomain` with exactly the work of the reduction of
+   its denominator, and fails at that reduction under one unit less
+   (`reduction_outside_its_domain_is_not_in_domain`). The pair check of
+   $\mathbb{Z}/6$ and $\mathbb{Z}/9$, and of $\mathbb{Z}/6$ and $\mathbb{Z}/7$,
+   fails with `VariableMismatch`, for the first pair before a zero divisor
    (`residues_of_different_moduli_fail_with_variable_mismatch`, in
    `src/coefficient/tests.rs`). The products of the polynomials over
-   $\mathbb{Z}/4$, $\mathbb{Z}/6$ and $\mathbb{Z}/12$ are tested as
-   [testing obligation 5](../polynomials/contract.md#testing-obligations) of
-   the polynomials states (`residue_ring_polynomials_satisfy_the_ring_laws`).
+   $\mathbb{Z}/4$, $\mathbb{Z}/6$ and $\mathbb{Z}/12$ are tested as [testing
+   obligation 5](../polynomials/contract.md#testing-obligations) of the
+   polynomials states (`residue_ring_polynomials_satisfy_the_ring_laws`).
 
 ## Extractability
 

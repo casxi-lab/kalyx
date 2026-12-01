@@ -20,14 +20,14 @@
 //! `K: CoefficientRing<Undecided = Infallible>`, with no other bound on the
 //! elements, and that the tests instantiate with `Rationals` and, for
 //! commutativity, associativity and distributivity, with residue rings
-//! `ResidueRing`. Functions
-//! generic over the same bound compare the sides with each other through the
-//! coefficient ring, by `subtract` and `zero_test`, never by `==` on the
-//! coefficients, and check the canonical form of every result: as many
-//! coefficients as degrees, the degrees strictly increasing, no coefficient
-//! that the zero test finds zero, `degree` the last degree, and `is_zero`
-//! exactly for no term. Every side and every intermediate result is also
-//! compared, term by term, with the result of the reference.
+//! `ResidueRing`. Functions generic over the same bound compare the sides
+//! with each other through the coefficient ring, by `subtract` and
+//! `zero_test`, never by `==` on the coefficients, and check the canonical
+//! form of every result: as many coefficients as degrees, the degrees
+//! strictly increasing, no coefficient that the zero test finds zero,
+//! `degree` the last degree, and `is_zero` exactly for no term. Every side
+//! and every intermediate result is also compared, term by term, with the
+//! result of the reference.
 //!
 //! `powers_of_x_plus_1_have_the_binomial_coefficients` builds $(x + 1)^n$ for
 //! $n = 0, \dots, 224$, 225 cases, twice each: by `power` of the ring,
@@ -2044,8 +2044,7 @@ fn residue_polynomial(
 
 /// Checks that each result of `results` is in canonical form and has the
 /// residues modulo `n` of the reference that `expected` gives for its name,
-/// and that
-/// the sides agree through the coefficient ring.
+/// and that the sides agree through the coefficient ring.
 fn verify_residues(
     ring: &PolynomialRing<ResidueRing>,
     results: &Results<ResidueRing>,
