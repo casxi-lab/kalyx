@@ -1479,7 +1479,7 @@ fn residue_quotient(
 /// `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:verification/Casxi/Spec/IntegerRings.lean`;
 /// those of the pair check of two residue rings run in
 /// `src/coefficient/tests.rs`.
-const RING_WITNESSES: [RingWitness; 9] = [
+const RING_WITNESSES: [RingWitness; 10] = [
     RingWitness {
         theorem: "intRationals_must_return",
         bits: 4,
@@ -1559,19 +1559,30 @@ const RING_WITNESSES: [RingWitness; 9] = [
         no_value: None,
     },
     RingWitness {
-        theorem: "residueDiv_must_return (3 / 0), residueInverse_zero_witness (Z/9)",
+        theorem: "residueDiv_must_return (3 / 0)",
         bits: 3,
         nodes: 3,
         bytes: 17,
-        call: |c| {
-            let seven = witness_text(ring(7).unit_inverse(&int(0), c).map(|_| 0));
-            let nine = witness_text(ring(9).unit_inverse(&int(0), c).map(|_| 0));
-            format!("{seven}, {nine}")
-        },
-        expected: "Fault(DivisionByZero), Fault(DivisionByZero)",
+        call: |c| witness_text(residue_quotient_by_zero(&ring(7), c)),
+        expected: "Fault(DivisionByZero)",
+        no_value: None,
+    },
+    RingWitness {
+        theorem: "residueInverse_zero_witness (Z/9)",
+        bits: 4,
+        nodes: 2,
+        bytes: 12,
+        call: |c| witness_text(ring(9).unit_inverse(&int(0), c).map(|_| 0)),
+        expected: "Fault(DivisionByZero)",
         no_value: None,
     },
 ];
+
+/// The quotient $3 / 0$ in `ring`, composed as the witnesses compose a
+/// quotient: the unit inverse of the divisor fails first.
+fn residue_quotient_by_zero(ring: &ResidueRing, c: &mut Context) -> Result<Integer> {
+    residue_quotient(ring, &int(3), &int(0), c)
+}
 
 /// The bounds of `witness` with every other field at 0 and `max_work` at
 /// `work`.
@@ -1659,7 +1670,16 @@ fn assert_checked_and_charged<T>(
 #[test]
 fn integers_and_residue_rings_check_and_charge_new_elements() {
     let wide = Integer::from(1_u64 << 40);
+    let zero = &mut Context::new(Limits::new().with_max_integer_bits(0), CancelFlag::new());
+    assert_eq!(IntegerRing.zero(zero).unwrap(), int(0));
+    assert_eq!(zero.work_used(), 1, "0 in Z charges one unit");
     assert_checked_and_charged("1 in Z", 1, 1, &|c| IntegerRing.one(c));
+    assert_checked_and_charged("12 / 4 in Z", 4, 1, &|c| {
+        IntegerRing.exact_divide(&int(12), &int(4), c)
+    });
+    assert_checked_and_charged("1 / 6 in Z", 3, 2, &|c| {
+        IntegerRing.unit_inverse(&int(6), c)
+    });
     assert_checked_and_charged("-12 * 1 in Z", 4, 1, &|c| {
         IntegerRing.from_integer(&int(-12), c)
     });
@@ -1673,6 +1693,11 @@ fn integers_and_residue_rings_check_and_charge_new_elements() {
     assert_checked_and_charged("1 in Z/9", 4, 1, &|c| z9.one(c));
     assert_checked_and_charged("-1 * 1 in Z/9", 4, 1, &|c| z9.from_integer(&int(-1), c));
     assert_checked_and_charged("2^40 * 1 in Z/9", 41, 1, &|c| z9.from_integer(&wide, c));
+    let two_words = integer_of((1_i128 << 70) + 3);
+    assert_checked_and_charged("(2^70 + 3) * 1 in Z/9", 71, 2, &|c| {
+        z9.from_integer(&two_words, c)
+    });
+    assert_checked_and_charged("1 / 2 in Z/9", 6, 17, &|c| z9.unit_inverse(&int(2), c));
     assert_checked_and_charged("-a in Z/9", 4, 1, &|c| z9.negate(&a, c));
     assert_checked_and_charged("a + b in Z/9", 4, 1, &|c| z9.add(&a, &b, c));
     assert_checked_and_charged("a - b in Z/9", 4, 1, &|c| z9.subtract(&a, &b, c));

@@ -641,7 +641,7 @@ in which nothing else is retained.
   residue, fails with `VariableMismatch` under a work limit of 0
   (`elements_of_different_prime_fields_fail_with_variable_mismatch` in
   `src/coefficient/tests.rs`). No layer stores such a pair in this
-  release, so the check has no caller outside its unit test.
+  release, so the check has no caller outside its unit tests.
 - **Charging.** Each element operation checks the sizes of its result before
   it works and charges for itself, with an amount that depends only on its
   operands.
@@ -879,9 +879,10 @@ in which $0 = 1$ and `one` is 0. Two residue rings are the same parent
 exactly when their moduli are equal, which `same_parent` compares without
 a charge; $\mathbb{Z}/p$ and $\mathbb F_p$ are different parents.
 
-**Order.** Every method but `measure` first tests its residues, as the
-receiver rule of [the trait](#the-coefficient-field-trait) assumes them in
-the ring and the prime fields test them: a negative residue or one
+**Order.** By the receiver rule of
+[the trait](#the-coefficient-field-trait), the methods assume that their
+residues belong to the ring, and, as in the prime fields, every method but
+`measure` first tests them: a negative residue or one
 at or above $n$ belongs to another ring and fails with
 `Fault(OutsideDomain)` before any check or charge, as in the prime fields.
 A method then checks the bound of its work against `max_integer_bits`,
@@ -936,7 +937,8 @@ the checks and charges of the context. `MapResult` refines the state
 
 - **The integers into a ring.** `IntegerEmbedding::new(target)` is the
   total map $n \mapsto n \cdot 1$ of `Integers` into any coefficient ring,
-  so far `Rationals`, a `PrimeField` or a `ResidueRing`; its image is
+  the integers themselves included, as `Rationals`, a `PrimeField` or a
+  `ResidueRing`; its image is
   `from_integer` of the target, with its checks and charges.
 - **The rationals into a prime field.** `RationalReduction::new(target)` maps
   a rational $a/b$ in lowest terms to $a b^{-1}$ in $\mathbb F_p$ when
@@ -1132,7 +1134,7 @@ partial homomorphism: a ring homomorphism from a subring of the source, its
 domain, into the target, which preserves zero, one, sums and products there;
 a total homomorphism has the whole source as its domain and gives the exact
 image of every element. An element outside the domain is the result state
-`notInDomain`, which is not an error: apart from the checks and charges of
+`MapResult::NotInDomain`, which is not an error: apart from the checks and charges of
 the request context, a map never fails. The maps of release 0.2 are total
 maps $n \mapsto n \cdot 1$ of the integers into the rationals, a prime
 field and a residue ring, the total map of the rationals into a number
@@ -1522,29 +1524,33 @@ element operations of the coefficient fields alone decide.
    kernel does not recurse, so it has no case of depth.
 7. **Integers and residue rings.** `tests/coefficient.rs` checks the
    outcomes of exact division and of the inverse of a unit, the range tests
-   and the moduli that the residue rings reject, the bound and the charge of
-   every new element of both parents at its amount and one bit and one unit
-   below, and a residue one byte beyond the storage limit
-   (`integers_and_residue_rings_check_and_charge_new_elements`), the storage
-   formula of each parent, the exact zero tests, and that no operation or
-   map opens a frame or reserves a temporary; it runs the witnesses of the
-   earlier specification for the map of the integers into the rationals and
-   for the residue rings at their stated bounds recomputed by the formulas
-   of kalyx, again with every other limit at 0 and exactly the work used,
-   and one bit below where the witness names it, with those of the pair
-   check in `src/coefficient/tests.rs`. The property-testing tool runs the
-   ring part of its checks on $\mathbb{Z}$ and on $\mathbb{Z}/n$ for
-   $n$ = 2, 6, 9, 12, 65536 and 4294967297 (`tests/field_properties/rings.rs`,
+   and the moduli that the residue rings reject, and the bound and the
+   charge, at their amounts and one bit and one unit below, of the new
+   elements of both parents, of exact division and of the inverse of a unit
+   in both, of a residue ring and of the image of an integer of two machine
+   words, with a residue one byte beyond the storage limit; zero in the
+   integers has no bound to fall below, and only its charge is checked
+   (`integers_and_residue_rings_check_and_charge_new_elements`). It checks
+   the storage formula of each parent, the exact zero tests, and that no
+   operation or map opens a frame or reserves a temporary; it runs the
+   witnesses of the earlier specification for the map of the integers into
+   the rationals and for the residue rings at their stated bounds
+   recomputed by the formulas of kalyx, again with every other limit at 0
+   and exactly the work used, and one bit below where the witness names it,
+   with those of the pair check in `src/coefficient/tests.rs`. The
+   property-testing tool runs the ring part of its checks on $\mathbb{Z}$
+   and on $\mathbb{Z}/n$ for $n$ = 2, 6, 9, 12, 65536 and 4294967297
+   (`tests/field_properties/rings.rs`,
    `integer_and_residue_rings_satisfy_the_ring_laws`): associativity,
    commutativity and distributivity from fixed seeds, the ring axioms on
    fixed inputs, the agreement with a model and the characteristic, zero or
    $n$; and the work accounting and the cancellation of zero, one, the
    images of integers, the sum, the difference, the product, the negation
-   and the zero test (`integer_and_residue_rings_are_charged_exactly_and_roll_back`,
-   `integer_and_residue_rings_are_cancelled_at_every_charge_point`). Exact
-   division and the inverse of a unit are checked at their bounds and
-   charges by the tests above, not by the tool. The zero ring is not run in
-   the tool, since its ring axioms require $0 \ne 1$.
+   and the zero test
+   (`integer_and_residue_rings_are_charged_exactly_and_roll_back`,
+   `integer_and_residue_rings_are_cancelled_at_every_charge_point`). The
+   zero ring is not run in the tool, since its ring axioms require
+   $0 \ne 1$.
 
 ## Extractability
 
@@ -1629,8 +1635,8 @@ The integers, the residue rings and the maps are written in the same
 subset and have no loop. `Integers` delegates to the operations of
 `Integer`; the methods of `ResidueRing` test their residues, check their
 bounds and charge first, and then call the crate-internal residue functions
-of the integer kernel, `residue_sum`, `residue_difference` and
-`residue_product`, which take no context, have no loop and are not in the
+of the integer kernel, `residue_remainder`, `residue_sum`,
+`residue_difference` and `residue_product`, which take no context, have no loop and are not in the
 module list, as the kernel is not; `unit_inverse` calls `modular_inverse`.
 The maps hold their target parent, call its methods directly and match on
 the outcome of its zero test, with no closure or function value. Design
@@ -1643,8 +1649,7 @@ and does not undo that charge.
 The pair check `require_same_parent` in `src/coefficient.rs` follows the
 same subset: it is one `if` on the result of `same_parent`, called directly
 through the bound of its type parameter, with one `?` and no loop, closure
-or combinator, and it builds nothing but its error. It has no caller outside
-its unit test, so it carries `#[cfg_attr(not(test), expect(dead_code, ..))]`
+or combinator, and it builds nothing but its error. It has no caller outside its unit tests, so it carries `#[cfg_attr(not(test), expect(dead_code, ..))]`
 with its reason, which changes a lint and not the code: the function is the
 same in every build.
 

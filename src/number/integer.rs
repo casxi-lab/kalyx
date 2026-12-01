@@ -163,11 +163,13 @@ fn modular_product(a: &BigInt, b: &BigInt, m: &BigInt, context: &mut Context) ->
 // ---------------------------------------------------------------------------
 // The residues of the residue rings
 //
-// Pure functions of residues $0 \le a, b \lt n$ and a modulus $n \ge 1$ for
-// `ResidueRing` in `crate::coefficient`, which tests the residues, checks
-// the bound of each operation and charges before it calls them: a sum, a
-// difference and a negation never leave the bits of $n$, and a product
-// needs $\lvert a \rvert + \lvert b \rvert$ bits before its remainder.
+// Pure functions of a modulus $n \ge 1$ for `ResidueRing` in
+// `crate::coefficient`, which tests the residues, checks the bound of each
+// operation and charges before it calls them: the remainder of any integer
+// $m$, and the sum, the difference and the product of residues
+// $0 \le a, b \lt n$. A sum, a difference and a negation never leave the
+// bits of $n$, and a product needs $\lvert a \rvert + \lvert b \rvert$ bits
+// before its remainder.
 
 /// $(a + b) \bmod n$ without leaving the bits of $n$: $a - (n - b)$ when
 /// $a \ge n - b$, and otherwise $a + b$, which is then below $n$.
