@@ -2,12 +2,12 @@
 //! it, the checks that come before a node is allocated, and the iterative
 //! drop.
 //!
-//! Every node of the library is built here, by [`make`], [`make_symbol`] or
-//! [`number`], and only after the caller has made its shape and children
-//! canonical. Before the allocation, the new depth is compared with
-//! `max_depth`, and the cost of the new term, its tree size and its logical
-//! bytes, is checked with `check_storage` at scope `Value`; only then is the
-//! node charged and allocated.
+//! Every node of the library is built here, by [`make`], [`make_symbol`],
+//! [`make_constant`] or [`number`], and only after the caller has made its
+//! shape and children canonical. Before the allocation, the new depth is
+//! compared with `max_depth`, and the cost of the new term, its tree size and
+//! its logical bytes, is checked with `check_storage` at scope `Value`; only
+//! then is the node charged and allocated.
 
 use std::rc::Rc;
 
@@ -23,6 +23,8 @@ use super::exponent;
 pub(super) enum TermShape {
     /// An exact rational number, without children.
     Number(Rational),
+    /// A named constant, without children.
+    Constant(NamedConstant),
     /// A symbol, by its name, without children.
     Symbol(Box<str>),
     /// A call of a function, reserved: no constructor of this release builds
@@ -42,6 +44,28 @@ pub(super) enum TermShape {
     /// A sum with this constant and one coefficient per monomial; the
     /// children are the cores of the monomials, in the same order.
     Sum(Rational, Vec<Rational>),
+}
+
+/// A named constant of rank 1, an exact number other than 0. Constants are
+/// ordered by the bytes of their names, not by their variants, so adding a
+/// constant changes no existing order.
+#[non_exhaustive]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum NamedConstant {
+    /// The imaginary unit $i$, with $i^2 = -1$.
+    ImaginaryUnit,
+    /// $\pi$.
+    Pi,
+}
+
+impl NamedConstant {
+    /// The name of the constant: `i` or `pi`.
+    pub(super) const fn name(self) -> &'static str {
+        match self {
+            Self::ImaginaryUnit => "i",
+            Self::Pi => "pi",
+        }
+    }
 }
 
 /// The head of a reserved call node: the name of the function and its class.
@@ -81,8 +105,8 @@ pub(super) struct TermNode {
     pub(super) depth: u64,
     /// The logical bytes of the term, by the term formula of the contract.
     pub(super) bytes: u64,
-    /// Whether the term holds a power with a negative exponent, this node
-    /// included.
+    /// Whether $N$ of the term, this node included, is not empty: whether it
+    /// holds a power with a negative exponent whose base is not a constant.
     pub(super) negative: bool,
 }
 
@@ -134,7 +158,7 @@ fn release(term: Term, stack: &mut Vec<Term>) {
 /// not charged.
 pub(super) fn make(shape: TermShape, children: Vec<Term>, context: &mut Context) -> Result<Term> {
     let own = shape_bytes(&shape, children.len());
-    let negative = is_negative_power(&shape);
+    let negative = is_negative_power(&shape) && !holds_constant(&children);
     let measure = admit(own, negative, &children, context)?;
     context.charge(node_charge(children.len()))?;
     Ok(allocate(shape, children, measure))
@@ -152,6 +176,15 @@ pub(super) fn make_symbol(name: &str, context: &mut Context) -> Result<Term> {
         Vec::new(),
         measure,
     ))
+}
+
+/// The node of the named constant `constant`: checks as [`make`] does, with
+/// the bytes of its name as its own bytes, and charges one unit.
+pub(super) fn make_constant(constant: NamedConstant, context: &mut Context) -> Result<Term> {
+    let length = constant.name().len() as u64;
+    let measure = admit(Some(length), false, &[], context)?;
+    context.charge(node_charge(0))?;
+    Ok(allocate(TermShape::Constant(constant), Vec::new(), measure))
 }
 
 /// The number node of `value`: checks the bits of `value` against
@@ -275,11 +308,45 @@ pub(super) fn is_sum(term: &Term) -> bool {
     matches!(term.0.shape, TermShape::Sum(_, _))
 }
 
+/// The named constant that `term` is, if it is one.
+pub(super) fn constant_of(term: &Term) -> Option<NamedConstant> {
+    match term.0.shape {
+        TermShape::Constant(constant) => Some(constant),
+        TermShape::Number(_)
+        | TermShape::Symbol(_)
+        | TermShape::Call(_)
+        | TermShape::Power(_)
+        | TermShape::Product(_)
+        | TermShape::Sum(_, _) => None,
+    }
+}
+
+/// Whether `term` is a named constant.
+pub(super) fn is_constant(term: &Term) -> bool {
+    matches!(term.0.shape, TermShape::Constant(_))
+}
+
+/// Whether `term` is the constant $i$.
+pub(super) fn is_imaginary_unit(term: &Term) -> bool {
+    matches!(
+        term.0.shape,
+        TermShape::Constant(NamedConstant::ImaginaryUnit)
+    )
+}
+
+/// Whether the only child in `children`, the base of a power, is a
+/// constant: a negative power of a constant, an exact number other than 0,
+/// adds no base to $N$.
+fn holds_constant(children: &[Term]) -> bool {
+    children.len() == 1 && is_constant(&children[0])
+}
+
 /// Whether `shape` is a power with a negative exponent.
 pub(super) fn is_negative_power(shape: &TermShape) -> bool {
     match shape {
         TermShape::Power(exponent) => *exponent < 0,
         TermShape::Number(_)
+        | TermShape::Constant(_)
         | TermShape::Symbol(_)
         | TermShape::Call(_)
         | TermShape::Product(_)
@@ -289,11 +356,13 @@ pub(super) fn is_negative_power(shape: &TermShape) -> bool {
 
 /// The logical bytes that a node of `shape` with `children` children adds to
 /// those of its children, by the canonical binary rendering of the contract:
-/// a number counts as a rational, a symbol its bytes, and each binary sum,
-/// product or power 4. `None` when the amount does not fit in a `u64`.
+/// a number counts as a rational, a constant or a symbol the bytes of its
+/// name, and each binary sum, product or power 4. `None` when the amount
+/// does not fit in a `u64`.
 fn shape_bytes(shape: &TermShape, children: usize) -> Option<u64> {
     match shape {
         TermShape::Number(value) => Some(value.storage().bytes),
+        TermShape::Constant(constant) => Some(constant.name().len() as u64),
         TermShape::Symbol(name) => Some(name.len() as u64),
         TermShape::Call(head) => call_bytes(head, children),
         TermShape::Power(exponent) => Some(exponent::rendered_bytes(*exponent).saturating_add(4)),
@@ -302,7 +371,7 @@ fn shape_bytes(shape: &TermShape, children: usize) -> Option<u64> {
     }
 }
 
-/// The bytes of a reserved call: its head name and 4 per argument.
+/// The bytes of a call: its head name and 4 per argument.
 fn call_bytes(head: &CallHead, arguments: usize) -> Option<u64> {
     match (arguments as u64).checked_mul(4) {
         Some(operators) => operators.checked_add(head.name.len() as u64),

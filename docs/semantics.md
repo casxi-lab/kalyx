@@ -193,14 +193,17 @@ which keep it in canonical form:
 
 ## Reading display text back
 
-The [display text](components/terms/contract.md#display) of every term that
-the constructors of this release build is input of this grammar that reads
-back as the same term, so display text can be given to `parse` again:
+The [display text](components/terms/contract.md#display) of every term that the
+constructors of this release build without the named constants is input of this
+grammar that reads back as the same term, so display text can be given to
+`parse` again; the grammar does not read the constants yet, so the text of a
+term with $\pi$ or $i$ fails with `Unsupported`:
 
 - a number is its integer or fraction, `-3/4`, which reads as $-3$ divided
   by 4, since a unary minus binds more tightly than `/`;
 - a negative exponent is written in parentheses, `x^(-1)`, and a base that
-  is not a symbol is in parentheses, `(x + y)^(-2)` and `(x^(-1))^0`;
+  is not a constant, a symbol or a call is in parentheses, `(x + y)^(-2)` and
+  `(x^(-1))^0`;
 - a product writes its coefficient first, `1/2*x^(-1)*y^(-1)` or `-z*(x + y)`,
   which reads from the left as $\frac{1}{2} \cdot x^{-1} \cdot y^{-1}$, and a
   sum among its factors in parentheses;
@@ -426,21 +429,23 @@ operand 0.
 
 ## Value kinds
 
-Every kind of value that an answer can have, and every shape of a term that
-has a display rule, is a row of this table. The kind is the name that the
-kind field of an [answer line](#output-lines) writes; the level says whether
-it is the kind of an answer, a variant of `kalyx::command::Answer`, or a
-shape inside a term. The display rule of each kind is stated in the
-contract of its component, and the table links to it. The change that adds
-a kind adds its row, every variant of `Answer` has exactly one row, and the
-test `the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape`
-in `src/command/tests.rs` checks that, and that each test that a row names
-is a function of the test file that it names. The display text of every
-kind is read back by the input grammar, with the round-trip tests that the
-row names, or by a display grammar that the row names with its parse test.
-The value model of the library and the encoding of its values are planned
-for release 0.3. The reserved call of the term core has no constructor in
-this release and no row.
+Every kind of value that an answer can have, and every shape of a term that has
+a display rule, is a row of this table. The kind is the name that the kind
+field of an [answer line](#output-lines) writes; the level says whether it is
+the kind of an answer, a variant of `kalyx::command::Answer`, or a shape inside
+a term. The display rule of each kind is stated in the contract of its
+component, and the table links to it. The change that adds a kind that a
+request can build adds its row, every variant of `Answer` has exactly one row,
+and the test
+`the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape` in
+`src/command/tests.rs` checks that, and that each test that a row names is a
+function of the test file that it names. The display text of every kind is read
+back by the input grammar, with the round-trip tests that the row names, or by
+a display grammar that the row names with its parse test. The value model of
+the library and the encoding of its values are planned for release 0.3. The
+constants and the calls of the term core have no row until the input grammar
+reads them: no request builds one yet, and the grammar of calls and constants
+is planned for release 0.2.
 
 | Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

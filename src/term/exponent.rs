@@ -82,6 +82,24 @@ pub(super) fn product(left: i64, right: i64, context: &Context) -> Result<i64> {
     exact((left as i128) * (right as i128), context)
 }
 
+/// The exact sum `value` of the exponents of the factors of one constant
+/// base, which may have both signs, as an exponent: checked against
+/// `max_exponent` and the width of `i64`, the partial sums not. Each
+/// exponent has a magnitude of at most $2^{63}$, so the sum stays within
+/// the $2^{126}$ that [`exact`] admits unless a product has $2^{63}$
+/// factors.
+pub(super) fn total(value: i128, context: &Context) -> Result<i64> {
+    exact(value, context)
+}
+
+/// $k \bmod 4$ in $\{0, 1, 2, 3\}$, also for a negative $k$: the remainder
+/// of the truncating `%`, moved up by 4 when it is negative. The powers of
+/// $i$ reduce by it.
+pub(super) const fn residue_modulo_four(exponent: i64) -> i64 {
+    let rest = exponent % 4;
+    if rest < 0 { rest + 4 } else { rest }
+}
+
 /// The exact value `value`, of magnitude at most $2^{126}$, as an exponent:
 /// checked against `max_exponent` and the width of `i64`.
 fn exact(value: i128, context: &Context) -> Result<i64> {

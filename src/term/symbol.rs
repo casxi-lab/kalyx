@@ -1,14 +1,16 @@
 //! The names of symbols.
 //!
 //! A symbol name is an ASCII letter or `_`, followed by ASCII letters,
-//! digits and `_`: the identifiers of the input syntax. The names `pi`, `i`
-//! and `undefined` are reserved for constants of a later release, so that an
-//! input accepted today keeps its meaning and its canonical form when the
-//! constants arrive. The parser reads identifiers and rejects the reserved
+//! digits and `_`: the identifiers of the input syntax. The names `pi` and
+//! `i` name the constants $\pi$ and $i$, and `undefined` is not a term, so
+//! none of the three is a symbol, and a name that is a symbol today keeps
+//! its meaning. The parser reads identifiers and rejects the reserved
 //! names with the same functions, and the polynomial rings check the name of
 //! their variable with [`check_name`], so the rules cannot drift apart.
 
 use crate::{Error, FaultKind, Result, Span};
+
+use super::node::NamedConstant;
 
 /// Checks that `name` is a symbol name that is not reserved; charges nothing
 /// and reads each byte of the name at most once for the form and once for
@@ -31,13 +33,42 @@ pub(crate) fn check_name(name: &str) -> Result<()> {
                 Err(Error::new(
                     FaultKind::Unsupported,
                     Span::new(0, name.len()),
-                    "the name is reserved for a constant",
+                    "the name is a constant or `undefined`, not a symbol",
                 ))
             } else {
                 Ok(())
             }
         }
     }
+}
+
+/// The named constant of the name `name`, `pi` or `i`; charges nothing.
+///
+/// # Errors
+///
+/// `Fault(Syntax)` for a name that is not of the form of a symbol name, as
+/// [`check_name`] gives it; `Fault(Unsupported)` with the span of the whole
+/// name for any other name, `undefined` included.
+pub(crate) fn constant(name: &str) -> Result<NamedConstant> {
+    if let Some(span) = invalid_span(name.as_bytes()) {
+        return Err(Error::new(
+            FaultKind::Syntax,
+            Some(span),
+            "a constant name is a letter or `_` followed by letters, digits and `_`",
+        ));
+    }
+    let bytes = name.as_bytes();
+    if same_bytes(bytes, NamedConstant::ImaginaryUnit.name().as_bytes()) {
+        return Ok(NamedConstant::ImaginaryUnit);
+    }
+    if same_bytes(bytes, NamedConstant::Pi.name().as_bytes()) {
+        return Ok(NamedConstant::Pi);
+    }
+    Err(Error::new(
+        FaultKind::Unsupported,
+        Span::new(0, name.len()),
+        "the name is not the name of a constant",
+    ))
 }
 
 /// The span of the first character of `name` that a symbol name does not
@@ -103,8 +134,8 @@ pub(crate) const fn character_length(byte: u8) -> usize {
     }
 }
 
-/// Whether `name` is reserved for a constant of a later release: `pi`, `i`
-/// or `undefined`.
+/// Whether `name` is not a symbol name though it has the form of one: the
+/// names of the constants, `pi` and `i`, and `undefined`.
 pub(crate) fn is_reserved(name: &[u8]) -> bool {
     same_bytes(name, b"pi") || same_bytes(name, b"i") || same_bytes(name, b"undefined")
 }

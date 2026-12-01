@@ -5,9 +5,9 @@
 //! term core:
 //!
 //! - a number is its decimal integer or fraction, `-3/4`;
-//! - a symbol is its name;
+//! - a named constant is its name, `pi` or `i`, and a symbol is its name;
 //! - a power is its base, `^` and its exponent, as `x^2` or `x^(-1)`, with
-//!   the base in parentheses unless it is a symbol or a call;
+//!   the base in parentheses unless it is a constant, a symbol or a call;
 //! - a product is its factors in their stored order, joined by `*`, each sum
 //!   among them in parentheses, after the prefix of its coefficient: nothing
 //!   for 1, `-` for -1, and the number and `*` otherwise;
@@ -108,6 +108,7 @@ fn display_term(
 ) -> Result<()> {
     match &term.0.shape {
         TermShape::Number(value) => write(text, &number_text(value, context)?, context),
+        TermShape::Constant(constant) => write(text, constant.name(), context),
         TermShape::Symbol(name) => write(text, name, context),
         TermShape::Call(head) => {
             write(text, &head.name, context)?;
@@ -153,6 +154,7 @@ fn display_monomial(
     let (constant, coefficients) = match &sum.0.shape {
         TermShape::Sum(constant, coefficients) => (constant, coefficients),
         TermShape::Number(_)
+        | TermShape::Constant(_)
         | TermShape::Symbol(_)
         | TermShape::Call(_)
         | TermShape::Power(_)
@@ -270,7 +272,10 @@ fn write(text: &mut String, piece: &str, context: &mut Context) -> Result<()> {
 }
 
 /// Whether `term` is written without parentheses as the base of a power: a
-/// symbol or a call.
+/// constant, a symbol or a call.
 fn is_atom(term: &Term) -> bool {
-    matches!(term.0.shape, TermShape::Symbol(_) | TermShape::Call(_))
+    matches!(
+        term.0.shape,
+        TermShape::Constant(_) | TermShape::Symbol(_) | TermShape::Call(_)
+    )
 }

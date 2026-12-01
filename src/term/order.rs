@@ -105,6 +105,9 @@ fn order_terms(
     let (lefts, rights) = (&left.0.children, &right.0.children);
     match (&left.0.shape, &right.0.shape) {
         (TermShape::Number(a), TermShape::Number(b)) => a.compare(b, context),
+        (TermShape::Constant(a), TermShape::Constant(b)) => {
+            order_names(a.name(), b.name(), context)
+        }
         (TermShape::Symbol(a), TermShape::Symbol(b)) => order_names(a, b, context),
         (TermShape::Call(_), TermShape::Call(_)) => {
             stack.push(TermOrderStep::Lengths(lefts.len(), rights.len()));
@@ -137,6 +140,7 @@ fn order_terms(
 pub(super) fn rank(term: &Term) -> u8 {
     match &term.0.shape {
         TermShape::Number(_) => 0,
+        TermShape::Constant(_) => 1,
         TermShape::Symbol(_) => 2,
         TermShape::Call(_) => 3,
         TermShape::Power(_) => 4,

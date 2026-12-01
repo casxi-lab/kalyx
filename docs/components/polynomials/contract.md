@@ -185,8 +185,9 @@ after the zero test has found its coefficient not zero.
 
 The variable of a ring is a symbol name: an ASCII letter or `_`, followed by
 ASCII letters, digits and `_`, and not one of the names `pi`, `i` and
-`undefined` that the [term core](../terms/contract.md#calls-and-reserved-names)
-reserves for constants. `PolynomialRing::new` checks it with the check of
+`undefined`, which the [term
+core](../terms/contract.md#calls-and-reserved-names) keeps for its constants
+and for no term. `PolynomialRing::new` checks it with the check of
 `Term::symbol`, so the errors are the same: `Fault(Syntax)` with the span of
 the first character that a name does not allow, or an empty span at 0 for the
 empty name, and `Fault(Unsupported)` with the span of the name for a reserved
@@ -335,10 +336,11 @@ for the variable $x$ of the ring.
      addition takes the other when one of the two is zero, appends the
      product when all its degrees lie above the degree of the total, and
      merges as a sum otherwise; the total is a result and checked as one.
-   - A call fails with `Fault(NotPolynomial)`, and so do a constant and a
-     condition, the kinds that the term core plans for release 0.2: a constant
-     is not a rational number, and a condition is not a value. No term of this
-     release is a call, a constant or a condition.
+   - A call fails with `Fault(NotPolynomial)`, before its arguments, and so do
+     a named constant, which the term core builds, and a condition, which it
+     plans for release 0.2: a constant is not a rational number, and a
+     condition is not a value (`constants_are_not_polynomials`). No term of
+     this release is a call or a condition.
 4. **Cancellation.** Coefficients that cancel leave no term, so
    $(x + 1)^2 - x^2 - 2x - 1$, which the term core keeps as a sum of a
    constant and three monomials, expands to the zero polynomial.
@@ -479,14 +481,14 @@ start symbol `input`, and the typed field `variable`. Each returns
 `Answer::Term` and has been an operation since `v0.1.0`.
 
 1. **The variable**, step 5 of the order of a request, is checked by
-   `PolynomialRing::new` with the rule of symbol names of the term core
-   before the input is read: a name that is not an ASCII letter or `_`
-   followed by ASCII letters, digits and `_`, the empty name included, fails
-   with `Fault(Syntax)`, and a name reserved for a constant, `pi`, `i` or
-   `undefined`, with `Fault(Unsupported)`, both without a span, without a
-   cause frame and before any charge. Then the ring $\mathbb{Q}[x]$ of the
-   variable charges one unit and one per byte of the name. Names are
-   case-sensitive, so `X` is not the variable `x`.
+   `PolynomialRing::new` with the rule of symbol names of the term core before
+   the input is read: a name that is not an ASCII letter or `_` followed by
+   ASCII letters, digits and `_`, the empty name included, fails with
+   `Fault(Syntax)`, and a name kept for a constant or for no term, `pi`, `i` or
+   `undefined`, with `Fault(Unsupported)`, both without a span, without a cause
+   frame and before any charge. Then the ring $\mathbb{Q}[x]$ of the variable
+   charges one unit and one per byte of the name. Names are case-sensitive, so
+   `X` is not the variable `x`.
 2. **Reading.** The entry reads `input` with `parse`; an error of the parser
    fails the operation with that error, with its span into the input and the
    entry frame of the index 0.
@@ -658,17 +660,17 @@ checked against the receiving context.
 **Expansion of terms.** A term expands into its polynomial in the variable as
 [expansion](#expansion) states: numbers, the variable, sums, products and
 nonnegative powers; coefficients that cancel leave no term; another symbol
-fails with `UnknownSymbol`, and a negative power whose base holds the
-variable, the witnesses included, with `NotPolynomial`. The constants and the
-conditions that the term core plans for release 0.2 fail with `NotPolynomial`,
-as a call does.
+fails with `UnknownSymbol`, and a negative power whose base holds the variable,
+the witnesses included, with `NotPolynomial`. A named constant, which the term
+core builds, and the conditions that it plans for release 0.2 fail with
+`NotPolynomial`, as a call does.
 
 - **Implemented here.** `src/polynomial/expansion.rs`.
 - **Evidence.** Positive: `terms_expand_into_their_polynomials`. Negative:
   `negative_powers_whose_base_holds_the_variable_are_not_polynomials` and
   `rational_function_1_and_unknown_symbol_1_fail_with_their_faults`, the two
   cases of the vectors converted from the profiles fixture of the earlier
-  implementation.
+  implementation; and `constants_are_not_polynomials`.
 
 ### POL-R05
 

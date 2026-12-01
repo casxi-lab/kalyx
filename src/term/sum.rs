@@ -131,7 +131,10 @@ fn take_whole(
             });
             Ok(())
         }
-        TermShape::Symbol(_) | TermShape::Call(_) | TermShape::Power(_) => {
+        TermShape::Constant(_)
+        | TermShape::Symbol(_)
+        | TermShape::Call(_)
+        | TermShape::Power(_) => {
             state.items.push(SumMonomial {
                 core: term.clone(),
                 coefficient: Rational::from(1),
@@ -511,6 +514,7 @@ fn sum_parts(sum: &Term) -> Result<(&Rational, &[Rational])> {
     match &sum.0.shape {
         TermShape::Sum(constant, coefficients) => Ok((constant, coefficients)),
         TermShape::Number(_)
+        | TermShape::Constant(_)
         | TermShape::Symbol(_)
         | TermShape::Call(_)
         | TermShape::Power(_)

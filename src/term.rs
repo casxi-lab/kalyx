@@ -1,13 +1,13 @@
-//! The term core: one immutable representation of numbers, symbols, sums,
-//! products and integer powers, which its constructors keep in canonical
-//! form.
+//! The term core: one immutable representation of numbers, the named
+//! constants $\pi$ and $i$, symbols, sums, products and integer powers,
+//! which its constructors keep in canonical form.
 //!
-//! A [`Term`] is a shared, immutable tree: a reference-counted node that
-//! holds its kind, its children and cached values, the tree size, the
-//! depth, the logical bytes and whether the term holds a power with a
-//! negative exponent. Cloning a term is $O(1)$ and subterms may be shared,
-//! but sharing is invisible: equality and ordering compare structure, and
-//! there is no intern table and no global state.
+//! A [`Term`] is a shared, immutable tree: a reference-counted node that holds
+//! its kind, its children and cached values, the tree size, the depth, the
+//! logical bytes and whether $N$ of the term, the set of the bases of its
+//! negative powers other than constants, is not empty. Cloning a term is $O(1)$
+//! and subterms may be shared, but sharing is invisible: equality and ordering
+//! compare structure, and there is no intern table and no global state.
 //!
 //! Every constructor takes the request context last, checks the depth and
 //! the storage of each node before allocating it, charges every step, and
@@ -15,7 +15,9 @@
 //!
 //! - **Products** are flattened, multiply their numbers exactly into one
 //!   coefficient, and merge factors with the same base and the same sign of
-//!   exponent; factors with exponents of opposite sign are never merged.
+//!   exponent; factors with exponents of opposite sign are never merged,
+//!   except over a named constant, an exact number other than 0, whose
+//!   exponents add whatever their signs.
 //! - **Powers** have integer exponents; a numeric base is evaluated
 //!   strictly, an integer power distributes over a product, and a power of a
 //!   sum is not expanded.
@@ -30,9 +32,10 @@
 //!   the product, and $s^k = c^k p^k$. So $(2x + 2y) z = 2 (x + y) z$ and
 //!   $(2x + 2y)^2 = 4 (x + y)^2$.
 //! - **Negative exponents** are never lost: where a simplification would
-//!   drop a base that occurs with a negative exponent, the term keeps a
-//!   witness of it, so $x^2 x^{-1}$, $x x^{-1}$, $0 \cdot x^{-1}$ and
-//!   $(x^{-1})^0$ stay as written.
+//!   drop a base of $N$, a base that occurs with a negative exponent and is
+//!   not a constant, the term keeps a witness of it, so $x^2 x^{-1}$,
+//!   $x x^{-1}$, $0 \cdot x^{-1}$ and $(x^{-1})^0$ stay as written, while
+//!   $\pi \pi^{-1} = 1$.
 //!
 //! Comparison, display, the collection of negative-exponent bases and drop
 //! each run as one loop over a stack on the heap, so the native stack use
@@ -137,15 +140,16 @@ pub struct Term(Rc<TermNode>);
 
 /// The kind of a term.
 ///
-/// Terms are ordered by the rank of their kind first: number 0, symbol 2,
-/// call 3, power 4, product 5 and sum 6. The rank 1 is reserved for exact
-/// constants such as $\pi$ and $i$, which a later release adds; a new kind
-/// takes a new rank and never changes the order of the existing kinds.
+/// Terms are ordered by the rank of their kind first: number 0, constant 1,
+/// symbol 2, call 3, power 4, product 5 and sum 6; a new kind takes a new
+/// rank and never changes the order of the existing kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum TermKind {
     /// An exact rational number.
     Number,
+    /// A named constant, $\pi$ or $i$, an exact number other than 0.
+    Constant,
     /// A symbol.
     Symbol,
     /// A call of a function. Reserved: no constructor of this release builds
@@ -165,6 +169,7 @@ impl TermKind {
     pub const fn rank(self) -> u8 {
         match self {
             Self::Number => 0,
+            Self::Constant => 1,
             Self::Symbol => 2,
             Self::Call => 3,
             Self::Power => 4,
@@ -193,10 +198,10 @@ impl Term {
     /// The symbol `name`.
     ///
     /// A name is an ASCII letter or `_`, followed by ASCII letters, digits
-    /// and `_`. The names `pi`, `i` and `undefined` are reserved for
-    /// constants of a later release and are not symbols. Checks the name,
-    /// then checks the node and charges one unit and one more per byte of the
-    /// name.
+    /// and `_`. The names `pi` and `i` name constants, which
+    /// [`constant`](Term::constant) builds, and `undefined` is not a term, so
+    /// none of them is a symbol. Checks the name, then checks the node and
+    /// charges one unit and one more per byte of the name.
     ///
     /// ```
     /// use kalyx::context::CancelFlag;
@@ -225,12 +230,54 @@ impl Term {
         node::make_symbol(name, context)
     }
 
+    /// The named constant `name`: $\pi$ for `pi` and $i$ for `i`.
+    ///
+    /// Constants have the rank 1 and are ordered by the bytes of their
+    /// names, so $i$ comes before $\pi$. Each is an exact number other than
+    /// 0: it never enters $N$, the exponents of its factors in a product add
+    /// whatever their signs, so $\pi \cdot \pi^{-1} = 1$, and a power of $i$
+    /// reduces by its exponent modulo 4, so $i \cdot i = -1$ and
+    /// $i^{-3} = i$. A power of $\pi$ is not reduced. Checks the name, then
+    /// checks the node and charges one unit.
+    ///
+    /// ```
+    /// use kalyx::context::CancelFlag;
+    /// use kalyx::term::{Term, TermKind};
+    /// use kalyx::{Context, ErrorKind, FaultKind, Limits};
+    ///
+    /// let mut context = Context::new(Limits::new(), CancelFlag::new());
+    /// let i = Term::constant("i", &mut context)?;
+    /// assert_eq!(i.kind(), TermKind::Constant);
+    /// let square = Term::product(&[i.clone(), i.clone()], &mut context)?;
+    /// assert_eq!(square.display(&mut context)?, "-1");
+    /// let pi = Term::constant("pi", &mut context)?;
+    /// let inverse = pi.power(-1, &mut context)?;
+    /// assert!(!inverse.has_negative_power());
+    /// let product = Term::product(&[pi, i, inverse], &mut context)?;
+    /// assert_eq!(product.display(&mut context)?, "i");
+    /// let error = Term::constant("undefined", &mut context).unwrap_err();
+    /// assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Unsupported));
+    /// # Ok::<(), kalyx::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// `Fault(Syntax)` for a name that is not of the form of a symbol name,
+    /// as [`symbol`](Term::symbol) gives it; `Fault(Unsupported)` with the
+    /// span of the name for any other name than `pi` and `i`, `undefined`
+    /// included, which is not a term; `ResourceLimit` when the node does not
+    /// fit; and the request failures of the charge.
+    pub fn constant(name: &str, context: &mut Context) -> Result<Self> {
+        let constant = symbol::constant(name)?;
+        node::make_constant(constant, context)
+    }
+
     /// The canonical sum of `terms`; the empty sum is the number 0.
     ///
     /// Nested sums are flattened and monomials with equal cores add their
-    /// coefficients; no core of the result is a sum. Monomials that cancel
-    /// keep the bases that they hold with a negative exponent in a witness
-    /// monomial with the coefficient 0.
+    /// coefficients; no core of the result is a sum. Monomials that cancel keep
+    /// the bases of $N$ that they hold, which are never constants, in a witness
+    /// monomial with the coefficient 0, so $\pi^{-1} - \pi^{-1} = 0$.
     ///
     /// # Errors
     ///
@@ -281,10 +328,12 @@ impl Term {
     /// As [`sum`](Term::sum), and `ResourceLimit` with
     /// `LimitField::Exponent` when an exponent of the product exceeds
     /// `max_exponent` or $2^{63} - 1$: the exponent of a power operand, the
-    /// sum of the exponents of one base and one sign, or the exponent of any
-    /// factor after merging, the exponent 1 of a factor that is not a power
-    /// included, so that under a `max_exponent` of 0 every product fails
-    /// that has a factor other than a one $(b^{-1})^0$, which is set aside.
+    /// sum of the exponents of one base and one sign, for a named constant
+    /// the total of its exponents of both signs, whose partial sums are not
+    /// checked, or the exponent of any factor after merging, the exponent 1
+    /// of a factor that is not a power included, so that under a
+    /// `max_exponent` of 0 every product fails that has a factor other than
+    /// a one $(b^{-1})^0$, which is set aside.
     pub fn product(terms: &[Self], context: &mut Context) -> Result<Self> {
         product::product(Rational::from(1), terms, context)
     }
@@ -375,17 +424,17 @@ impl Term {
     /// The order of `self` and `other` in the total order of terms.
     ///
     /// Terms are ordered by the rank of their kind first; within a kind,
-    /// numbers by value, symbols by the bytes of their names, powers by base
-    /// and then exponent, products by their factors one by one, the number
-    /// of factors and then the coefficient, and sums by their monomials one
-    /// by one (core, then coefficient), the number of monomials and then the
-    /// constant. The comparison is structural and never consults whether two
-    /// terms share a node. It walks the children of two nodes one pair at a
-    /// time and stops at the first pair that differs. It charges one unit
-    /// per step, where the walk over the children of two nodes takes one
-    /// step at each position it reaches and one past the last, one more per
-    /// byte of the shorter of two compared names, and compares numbers with
-    /// the charged `Rational::compare`.
+    /// numbers by value, named constants and symbols by the bytes of their
+    /// names, powers by base and then exponent, products by their factors one
+    /// by one, the number of factors and then the coefficient, and sums by
+    /// their monomials one by one (core, then coefficient), the number of
+    /// monomials and then the constant. The comparison is structural and never
+    /// consults whether two terms share a node. It walks the children of two
+    /// nodes one pair at a time and stops at the first pair that differs. It
+    /// charges one unit per step, where the walk over the children of two nodes
+    /// takes one step at each position it reaches and one past the last, one
+    /// more per byte of the shorter of two compared names, and compares numbers
+    /// with the charged `Rational::compare`.
     ///
     /// # Errors
     ///
@@ -430,7 +479,8 @@ impl Term {
     }
 
     /// $N(\mathrm{self})$: the bases that occur with a negative exponent in
-    /// the term, sorted in the total order and without repetitions. A base
+    /// the term and are not constants, sorted in the total order and without
+    /// repetitions; a constant is an exact number other than 0. A base
     /// that is a sum is primitive, since a power of a sum raises its
     /// primitive part. Canonicalization never shrinks this set: the set of a
     /// term built from operands holds the sets of the operands.
@@ -466,6 +516,7 @@ impl Term {
     pub fn kind(&self) -> TermKind {
         match &self.0.shape {
             TermShape::Number(_) => TermKind::Number,
+            TermShape::Constant(_) => TermKind::Constant,
             TermShape::Symbol(_) => TermKind::Symbol,
             TermShape::Call(_) => TermKind::Call,
             TermShape::Power(_) => TermKind::Power,
@@ -475,22 +526,24 @@ impl Term {
     }
 
     /// The tree size of the term: its nodes, a shared subterm counted once
-    /// for each occurrence. Coefficients, constants and exponents add no
-    /// nodes.
+    /// for each occurrence. Coefficients, the constants of sums and exponents
+    /// add no nodes; a named constant is a node.
     #[must_use]
     pub fn size(&self) -> u64 {
         self.0.size
     }
 
-    /// The depth of the term: 1 for a number or a symbol, and one more than
-    /// the largest depth of its children otherwise.
+    /// The depth of the term: 1 for a number, a constant or a symbol, and one
+    /// more than the largest depth of its children otherwise.
     #[must_use]
     pub fn depth(&self) -> u64 {
         self.0.depth
     }
 
-    /// Whether the term holds a power with a negative exponent, that is,
-    /// whether $N(\mathrm{self})$ is not empty.
+    /// Whether the term holds a power with a negative exponent whose base is
+    /// not a constant, that is, whether $N(\mathrm{self})$ is not empty: a
+    /// constant is an exact number other than 0, so $\pi^{-1}$ holds none,
+    /// while $x^{-1}$ and $(\pi^{-1})^{-1}$ do.
     #[must_use]
     pub fn has_negative_power(&self) -> bool {
         self.0.negative
@@ -498,7 +551,7 @@ impl Term {
 
     /// The children of the term in their stored order: the base of a power,
     /// the factors of a product, the cores of the monomials of a sum, and
-    /// none for a number or a symbol.
+    /// none for a number, a constant or a symbol.
     #[must_use]
     pub fn children(&self) -> &[Self] {
         &self.0.children
@@ -509,7 +562,22 @@ impl Term {
     pub fn as_number(&self) -> Option<&Rational> {
         match &self.0.shape {
             TermShape::Number(value) => Some(value),
-            TermShape::Symbol(_)
+            TermShape::Constant(_)
+            | TermShape::Symbol(_)
+            | TermShape::Call(_)
+            | TermShape::Power(_)
+            | TermShape::Product(_)
+            | TermShape::Sum(_, _) => None,
+        }
+    }
+
+    /// The name of a named constant: `pi` or `i`.
+    #[must_use]
+    pub fn as_constant(&self) -> Option<&str> {
+        match &self.0.shape {
+            TermShape::Constant(constant) => Some(constant.name()),
+            TermShape::Number(_)
+            | TermShape::Symbol(_)
             | TermShape::Call(_)
             | TermShape::Power(_)
             | TermShape::Product(_)
@@ -523,6 +591,7 @@ impl Term {
         match &self.0.shape {
             TermShape::Symbol(name) => Some(name),
             TermShape::Number(_)
+            | TermShape::Constant(_)
             | TermShape::Call(_)
             | TermShape::Power(_)
             | TermShape::Product(_)
@@ -541,6 +610,7 @@ impl Term {
                 None => None,
             },
             TermShape::Number(_)
+            | TermShape::Constant(_)
             | TermShape::Symbol(_)
             | TermShape::Call(_)
             | TermShape::Product(_)
@@ -549,16 +619,17 @@ impl Term {
     }
 
     /// The coefficient and the factors of a product. There is at least one
-    /// factor, and a single factor has a coefficient other than 1 and is not
-    /// a sum. The factors are sorted by their base and the sign of their
-    /// exponent, none of them is a number or a product, and a factor that is
-    /// a sum is primitive; with the coefficient 0, every factor is a
-    /// reciprocal $b^{-1}$.
+    /// factor, and a single factor has a coefficient other than 1 and is not a
+    /// sum. The factors are sorted by their base and the sign of their
+    /// exponent, a power of a constant by its base alone, none of them is a
+    /// number or a product, and a factor that is a sum is primitive; with the
+    /// coefficient 0, every factor is a reciprocal $b^{-1}$.
     #[must_use]
     pub fn as_product(&self) -> Option<(&Rational, &[Self])> {
         match &self.0.shape {
             TermShape::Product(coefficient) => Some((coefficient, &self.0.children)),
             TermShape::Number(_)
+            | TermShape::Constant(_)
             | TermShape::Symbol(_)
             | TermShape::Call(_)
             | TermShape::Power(_)
@@ -579,6 +650,7 @@ impl Term {
                 Some((constant, coefficients, &self.0.children))
             }
             TermShape::Number(_)
+            | TermShape::Constant(_)
             | TermShape::Symbol(_)
             | TermShape::Call(_)
             | TermShape::Power(_)
@@ -596,16 +668,19 @@ impl StorageCost for Term {
 }
 
 impl fmt::Debug for Term {
-    /// A shallow view of the node: its kind, the value of a number, the name
-    /// of a symbol or the exponent of a power, the number of its children,
-    /// its size and its depth; never the children themselves, so the output
-    /// does not grow with the term.
+    /// A shallow view of the node: its kind, the value of a number, the name of
+    /// a constant or a symbol or the exponent of a power, the number of its
+    /// children, its size and its depth; never the children themselves, so the
+    /// output does not grow with the term.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut view = f.debug_struct("Term");
         view.field("kind", &self.kind());
         match &self.0.shape {
             TermShape::Number(value) => {
                 view.field("value", &format_args!("{value}"));
+            }
+            TermShape::Constant(constant) => {
+                view.field("name", &constant.name());
             }
             TermShape::Symbol(name) => {
                 view.field("name", name);

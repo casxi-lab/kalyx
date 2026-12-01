@@ -11,7 +11,10 @@
 //! $(2x + 2y)^2 = 4 (x + y)^2$ and $(1 - x)^{-1} = -(x - 1)^{-1}$; a power of
 //! a sum is not expanded. A power of a power $(b^j)^k$ becomes $b^{jk}$ only
 //! when $jk \lt 0$, when $j, k \ge 0$, or when $j = 0$; every integer power
-//! of a witness $(b^{-1})^0$ is therefore the witness itself.
+//! of a witness $(b^{-1})^0$ is therefore the witness itself. A constant is
+//! a base like a symbol, except that a power of $i$ reduces by its exponent
+//! modulo 4 to 1, $i$, $-1$ or $(-1) \cdot i$, and that a constant is never
+//! a base of $N$, so $c^0 = 1$.
 
 use crate::number::Rational;
 use crate::{Context, Result};
@@ -32,7 +35,8 @@ pub(super) fn power(base: &Term, exponent: i64, context: &mut Context) -> Result
             let value = value.power(exponent, context)?;
             node::number(value, context)
         }
-        TermShape::Symbol(_)
+        TermShape::Constant(_)
+        | TermShape::Symbol(_)
         | TermShape::Call(_)
         | TermShape::Power(_)
         | TermShape::Product(_)
@@ -53,9 +57,11 @@ fn power_of_term(base: &Term, exponent: i64, context: &mut Context) -> Result<Te
             power_of_product(coefficient, &base.0.children, exponent, context)
         }
         TermShape::Sum(_, _) => power_of_sum(base, exponent, context),
-        TermShape::Number(_) | TermShape::Symbol(_) | TermShape::Call(_) | TermShape::Power(_) => {
-            power_of_atom(base.clone(), exponent, context)
-        }
+        TermShape::Number(_)
+        | TermShape::Constant(_)
+        | TermShape::Symbol(_)
+        | TermShape::Call(_)
+        | TermShape::Power(_) => power_of_atom(base.clone(), exponent, context),
     }
 }
 
@@ -122,6 +128,7 @@ fn merge_step(base: &Term, exponent: i64, context: &Context) -> Result<Option<(T
     let inner = match &base.0.shape {
         TermShape::Power(inner) => *inner,
         TermShape::Number(_)
+        | TermShape::Constant(_)
         | TermShape::Symbol(_)
         | TermShape::Call(_)
         | TermShape::Product(_)
@@ -135,7 +142,7 @@ fn merge_step(base: &Term, exponent: i64, context: &Context) -> Result<Option<(T
 }
 
 /// The power node of a base that is not a number or a product and does not
-/// merge with the exponent.
+/// merge with the exponent; a power of $i$ reduces instead.
 fn finish(base: Term, exponent: i64, context: &mut Context) -> Result<Term> {
     if exponent == 1 {
         return Ok(base);
@@ -143,7 +150,21 @@ fn finish(base: Term, exponent: i64, context: &mut Context) -> Result<Term> {
     if exponent == 0 {
         return witness::power_zero(&base, context);
     }
+    if node::is_imaginary_unit(&base) {
+        return power_of_i(base, exponent, context);
+    }
     node::make(TermShape::Power(exponent), vec![base], context)
+}
+
+/// $i^k$ for $k \ne 0, 1$, by $k \bmod 4$: the number 1, the constant $i$
+/// itself, the number $-1$, or the product $(-1) \cdot i$.
+fn power_of_i(i: Term, exponent: i64, context: &mut Context) -> Result<Term> {
+    match exponent::residue_modulo_four(exponent) {
+        0 => node::number(Rational::from(1), context),
+        1 => Ok(i),
+        2 => node::number(Rational::from(-1), context),
+        _ => product::assemble(Rational::from(-1), vec![i], context),
+    }
 }
 
 /// The body of `power_of_product` from before its loop moved into

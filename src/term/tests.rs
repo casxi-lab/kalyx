@@ -230,10 +230,12 @@ fn recount(term: &Term) -> (u64, u64, u64, bool) {
     let children = term.children().len() as u64;
     let own = match &term.0.shape {
         TermShape::Number(value) => rational_bytes(value),
+        TermShape::Constant(constant) => constant.name().len() as u64,
         TermShape::Symbol(name) => name.len() as u64,
         TermShape::Call(head) => head.name.len() as u64 + 4 * children,
         TermShape::Power(k) => {
-            negative |= *k < 0;
+            // A negative power of a constant adds no base to N.
+            negative |= *k < 0 && term.children()[0].as_constant().is_none();
             // The exponent as the rational k/1, and one binary power.
             bit_length(k.unsigned_abs()) + 1 + 3 + 4
         }
@@ -301,7 +303,25 @@ fn samples(c: &mut Context) -> Vec<Term> {
     let negated_inverse = inverse.negate(c).unwrap();
     let only_witness = Term::sum(&[inverse.clone(), negated_inverse, minus.clone()], c).unwrap();
     let witness_factor = Term::product(&[only_witness.clone(), x.clone()], c).unwrap();
+    let pi = Term::constant("pi", c).unwrap();
+    let i = Term::constant("i", c).unwrap();
+    let pi_inverse = pi.power(-1, c).unwrap();
+    let pi_inverse_x = Term::product(&[pi_inverse.clone(), x.clone()], c).unwrap();
+    let pi_nested = pi_inverse.power(-1, c).unwrap();
+    let minus_i = i.negate(c).unwrap();
+    let i_x = Term::product(&[i.clone(), x.clone()], c).unwrap();
+    let i_cubed = i.power(3, c).unwrap();
+    let i_fifth = i.power(5, c).unwrap();
     vec![
+        pi,
+        i,
+        pi_inverse,
+        pi_inverse_x,
+        pi_nested,
+        minus_i,
+        i_x,
+        i_cubed,
+        i_fifth,
         x,
         y,
         half,
@@ -345,12 +365,18 @@ fn cached_measures_match_a_recursive_count() {
 // Structural invariants
 
 /// The key of a factor: its base and the sign of its exponent for a power,
-/// the factor itself otherwise.
+/// the base alone for a power of a constant, and the factor itself
+/// otherwise.
 fn factor_key(factor: &Term) -> (Term, bool) {
     match factor.as_power() {
-        Some((base, k)) => (base.clone(), k < 0),
+        Some((base, k)) => (base.clone(), k < 0 && base.as_constant().is_none()),
         None => (factor.clone(), false),
     }
+}
+
+/// Whether `term` is the reciprocal of a constant.
+fn is_constant_reciprocal(term: &Term) -> bool {
+    matches!(term.as_power(), Some((base, -1)) if base.as_constant().is_some())
 }
 
 fn is_reciprocal(term: &Term) -> bool {
@@ -391,6 +417,12 @@ fn check_power(base: &Term, k: i64) -> std::result::Result<(), String> {
     if k == 0 && !is_reciprocal(base) {
         return Err("the exponent 0 outside a witness".into());
     }
+    if k == 0 && is_constant_reciprocal(base) {
+        return Err("a one of a constant, which is no base of N".into());
+    }
+    if base.as_constant() == Some("i") {
+        return Err("a power of i, which reduces".into());
+    }
     if let Some((_, j)) = base.as_power()
         && mergeable(j, k)
     {
@@ -419,6 +451,9 @@ fn check_product(
         }
         if coefficient.is_zero() && !is_reciprocal(factor) {
             return Err("a zero product with a factor that is not a reciprocal".into());
+        }
+        if coefficient.is_zero() && is_constant_reciprocal(factor) {
+            return Err("a zero product with the reciprocal of a constant".into());
         }
         if index > 0 {
             let (a, s) = factor_key(&factors[index - 1]);

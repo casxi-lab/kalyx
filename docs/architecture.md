@@ -127,7 +127,7 @@ when each release is planned, except where the plan already fixes them.
 
 | Component | Release | Planned tiers | First production caller |
 | --- | --- | --- | --- |
-| Term core extension: constants, function-call nodes, conditions and assumptions | 0.2 | A2 for canonical forms | the function-expression baseline (elementary functions, $\pi$, $i$, conditions and `piecewise`), 0.2 |
+| Term core extension: constants (the named constants $\pi$ and $i$: implemented, [contract](components/terms/contract.md#trm-r13)), function-call nodes, conditions and assumptions | 0.2 | A2 for canonical forms | the function-expression baseline (elementary functions, $\pi$, $i$, conditions and `piecewise`), 0.2 |
 | Integer kernel: the arithmetic of `Integer`, GCD, LCM, extended GCD, modular inverse, modular power and Chinese remaindering (`number`; implemented, [contract](components/numbers/contract.md#the-integer-kernel)) | 0.2 | A1; Chinese remaindering is planned for A2 in 0.4, with the fast arithmetic; no A3 upgrade | the GCD and the factorization of polynomials over $\mathbb{Q}$, 0.2 |
 | Coefficient-field interface and fields beyond $\mathbb{Q}[x]$: $\mathbb F_p$ (`PrimeField` in `coefficient`; implemented, [contract](components/numbers/contract.md#prime-fields)), $\mathbb{Z}$ and $\mathbb{Z}/n$ (`Integers`, `ResidueRing`; implemented, [integers](components/numbers/contract.md#integers), [residue rings](components/numbers/contract.md#residue-rings)), homomorphisms (`CoefficientMap`; the maps of the integers and the rationals implemented, [maps](components/numbers/contract.md#maps)), $\mathbb{Q}(a)$ | 0.2 | A2 for the interface; A1 for $\mathbb F_p$, $\mathbb{Z}$, $\mathbb{Z}/n$ and the maps; A3 upgrades in 0.2 for prime fields and monomial orders | $\mathbb F_p$: the multimodular GCD over $\mathbb{Q}$ and the Berlekamp factorization, 0.2; $\mathbb{Z}$: the primitive part of the GCD of polynomials over $\mathbb{Q}$, 0.2; the reduction $\mathbb{Q} \to \mathbb F_p$: the multimodular GCD over $\mathbb{Q}$, 0.2; $\mathbb{Z}/n$: the Hensel lifting, 0.2; the interface, the maps of the integers and $\mathbb{Q}(a)$: real root isolation and algebraic numbers, and basic polynomial algorithms over $\mathbb{Q}$, 0.2 |
 | Multivariate polynomials and monomial orders: multivariate rings over a coefficient ring, the monomial orders `lex`, `grlex`, `grevlex` and the block elimination orders, the ring operations, and the expansion of terms and the conversion back to terms over $\mathbb{Q}$ ([contract](components/multivariate/contract.md)) | 0.2 | A2 | basic polynomial algorithms over $\mathbb{Q}$, 0.2 |
@@ -148,16 +148,16 @@ when each release is planned, except where the plan already fixes them.
 
 ## Term representation
 
-**Status:** implemented in `src/term.rs` for numbers, symbols, powers,
-products and sums; its [contract](components/terms/contract.md) writes the
-rules of these kinds out as invariants, with the display grammar, the charges
-and the tests. The constants, the rules of calls and the conditions are
-planned for release 0.2 and not implemented: no constructor builds a
-constant, a call or a condition yet. The subsections
-[constants](#constants), [rules of the call constructor](#rules-of-the-call-constructor)
-and [conditions](#conditions), and the parts of the other subsections that
-are marked as planned, state the design rules that their code follows when
-it lands; the contract writes them out then.
+**Status:** implemented in `src/term.rs` for numbers, the named constants $\pi$
+and $i$, symbols, powers, products and sums; its
+[contract](components/terms/contract.md) writes the rules of these kinds out as
+invariants, with the display grammar, the charges and the tests. The algebraic
+constants, the rules of calls and the conditions are planned for release 0.2
+and not implemented: no constructor builds an algebraic constant, a call or a
+condition yet. The subsections [constants](#constants), [rules of the call
+constructor](#rules-of-the-call-constructor) and [conditions](#conditions), and
+the parts of the other subsections that are marked as planned, state the design
+rules that their code follows when it lands; the contract writes them out then.
 
 ### One shared immutable tree
 
@@ -194,7 +194,7 @@ measures the stack and the heap of requests on one host.
 | Kind | Rank |
 | --- | --- |
 | Number | 0 |
-| Constant (reserved for $\pi$, $i$ and algebraic numbers) | 1 |
+| Constant: the named constants $\pi$ and $i$, and the algebraic constants (planned) | 1 |
 | Symbol | 2 |
 | Call (reserved for function calls) | 3 |
 | Power | 4 |
@@ -210,9 +210,9 @@ value argument of a call. Terms are totally ordered by rank first. Within a
 rank:
 
 - numbers by value;
-- constants (planned): the named constants first, by the bytes of their
-  names, so $i$ comes before $\pi$, then the algebraic constants, in the
-  structural order of [their identities](#order-and-cache);
+- constants: the named constants first, by the bytes of their names, so $i$
+  comes before $\pi$, then the algebraic constants (planned), in the structural
+  order of [their identities](#order-and-cache);
 - symbols by their UTF-8 bytes;
 - calls by the bytes of the head name, the head class, the arguments one by
   one, and the number of arguments;
@@ -234,16 +234,15 @@ and the pairs after the first one that differs are never visited.
 The constructors keep every term in canonical form:
 
 - **Products.** Nested products are flattened, and numeric coefficients are
-  multiplied exactly. A sum among the factors is taken by its primitive
-  part, as stated below: its content joins the coefficient, so
-  $(2x + 2y) z = 2 (x + y) z$. Factors with the same base and the same sign
-  of exponent are merged by adding exponents, so
-  $(2x + 2y)(x + y) = 2 (x + y)^2$; factors with exponents of opposite sign
-  are not merged, except over a [constant](#constants) base, which is
-  planned. Factors are sorted, and a product contains no number and
-  no product as a factor. A product with coefficient 1 and a single factor
-  is that factor, and a coefficient other than 0 and 1 times a single sum
-  is that sum scaled by the coefficient.
+  multiplied exactly. A sum among the factors is taken by its primitive part,
+  as stated below: its content joins the coefficient, so
+  $(2x + 2y) z = 2 (x + y) z$. Factors with the same base and the same sign of
+  exponent are merged by adding exponents, so $(2x + 2y)(x + y) = 2 (x + y)^2$;
+  factors with exponents of opposite sign are not merged, except over a
+  [constant](#constants) base. Factors are sorted, and a product contains no
+  number and no product as a factor. A product with coefficient 1 and a single
+  factor is that factor, and a coefficient other than 0 and 1 times a single
+  sum is that sum scaled by the coefficient.
 - **Powers.** The exponent is an integer. A numeric base is evaluated
   strictly, and the exponent limit is checked before the value is computed.
   An exponent of 1 returns the base. An integer power distributes over a
@@ -294,14 +293,13 @@ built is evaluated strictly.
 
 ### Negative-exponent invariant
 
-Write $N(t)$ for the set of bases that occur with a negative exponent in a
-term $t$, and $\max N(t)$ for those elements of $N(t)$ that do not themselves
-occur with a negative exponent inside another element. A base that is a sum
-is taken by its primitive part, also inside the witnesses below: a power of
-a sum $s = c \cdot p$ raises $p$, and since $c \ne 0$, $s$ and $p$ are 0 at
-the same points. A [constant](#constants) (planned) is never 0 and, like a
-number, never an element of $N(t)$. Canonicalization never shrinks this
-set:
+Write $N(t)$ for the set of bases that occur with a negative exponent in a term
+$t$, and $\max N(t)$ for those elements of $N(t)$ that do not themselves occur
+with a negative exponent inside another element. A base that is a sum is taken
+by its primitive part, also inside the witnesses below: a power of a sum
+$s = c \cdot p$ raises $p$, and since $c \ne 0$, $s$ and $p$ are 0 at the same
+points. A [constant](#constants) is never 0 and, like a number, never an
+element of $N(t)$. Canonicalization never shrinks this set:
 
 ```math
 N(\mathrm{input}) \subseteq N(\mathrm{output})
@@ -346,8 +344,12 @@ constructor.
 
 ### Constants
 
-**Status:** planned for release 0.2; no constant exists yet, and `pi` and
-`i` are [reserved names](#reserved-names).
+**Status:** the named constants $\pi$ and $i$ are implemented in the term core,
+built by `Term::constant` from the [reserved names](#reserved-names) `pi` and
+`i`, with the rules below and the [terms
+contract](components/terms/contract.md#trm-r13). Reading them in the input
+grammar, with the grammar of calls, and the algebraic constants are planned for
+release 0.2.
 
 Rank 1 holds the named constants $\pi$ and $i$ and the
 [algebraic constants](#algebraic-numbers-as-terms). The named constants are
@@ -389,7 +391,10 @@ that the canonical forms of 0.1 terms do not change when they arrive. A call
 is `Call(Head { name, class }, args)`. The class is `Registered` or `Formal`
 and is `#[non_exhaustive]`; the arguments are canonical terms in their given
 order and are not sorted. Calls are ordered by head name, not by registry
-index, so registering a new function never reorders existing calls.
+index, so registering a new function never reorders existing calls. A call
+costs the bytes of its head name, its arguments and 4 bytes per argument,
+as the [terms contract](components/terms/contract.md#size-depth-and-storage)
+states.
 
 A call is an atom for the rules of sums, products and powers: it can be a
 base or a monomial core and is never expanded. Simplification that involves
@@ -421,10 +426,11 @@ does not enter $u$ in `derivative(u, x, n)`.
 
 ### Rules of the call constructor
 
-**Status:** planned for release 0.2; the
-[function registry](components/registry/contract.md) that it reads is
-implemented, and no constructor builds a call yet. The contract of the term core fixes the rules
-below once, with their charges.
+**Status:** planned for release 0.2; the [function
+registry](components/registry/contract.md) that it reads is implemented, and no
+constructor builds a call yet. The powers of $i$ in the table below are applied
+already, by the term core with the named constants. The contract of the term
+core fixes the rules below once, with their charges.
 
 A rule $L \to R$ is eligible for the call constructor, or for the term core
 with a call head or a constant as its trigger, exactly when
@@ -605,14 +611,15 @@ true, false or undefined. Its shapes are the truth values `true` and
 
 ### Reserved names
 
-`pi` and `i` are reserved for the constants $\pi$ and $i$, and `undefined`
-for the branch of a `piecewise` that has no value. In 0.1 the parser and
+`pi` and `i` are reserved for the constants $\pi$ and $i$, and `undefined` for
+the branch of a `piecewise` that has no value. In 0.1 the parser and
 `Term::symbol` reject all three with `Unsupported`, as they reject
-function-call syntax. An input accepted by 0.1 therefore keeps its meaning
-and its canonical form when the constants arrive; otherwise $i \cdot i$
-would change from $i^2$ to $-1$, and the rank of `pi` from 2 to 1. Later
-constant names are taken only from the reserved names or from spellings that
-are errors in 0.1.
+function-call syntax, and both still do; the constants are built by
+`Term::constant`, which takes `pi` and `i` only. An input accepted by 0.1
+therefore keeps its meaning and its canonical form when the grammar reads the
+constants; otherwise $i \cdot i$ would change from $i^2$ to $-1$, and the rank
+of `pi` from 2 to 1. Later constant names are taken only from the reserved
+names or from spellings that are errors in 0.1.
 
 As planned, `undefined` is neither a constant nor a term, and it has no
 rank. It is accepted only as a branch of `piecewise`, and building the
@@ -1819,10 +1826,12 @@ symbol name.
 
 - A rational $n/d$ costs $(1, \lvert n \rvert + \lvert d \rvert + 3)$
   wherever it occurs.
-- A term costs its tree size in nodes; coefficients, constants and exponents
-  stored in a node add no nodes. Its bytes are those of its canonical binary
-  rendering: a number counts as a rational, a symbol $\ell$, and each binary
-  sum, product or power 4. In the rendering, a product writes its
+- A term costs its tree size in nodes; coefficients, the constants of sums
+  and exponents stored in a node add no nodes, and a named constant is a
+  node. Its bytes are those of its canonical binary rendering: a number
+  counts as a rational, a named constant the bytes of its name, a symbol
+  $\ell$, a call the bytes of its head name and 4 per argument, and each
+  binary sum, product or power 4. In the rendering, a product writes its
   coefficient as a factor unless it is 1; a sum writes its constant as a
   summand unless it is 0; a monomial with coefficient 1 is its core,
   otherwise the product of coefficient and core; a sum or product of $m$

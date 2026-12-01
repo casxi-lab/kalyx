@@ -1,9 +1,10 @@
 //! The term core: strict numeric evaluation, the canonical-form invariants
 //! with one negative example each, sums scaled by numbers and taken by their
 //! primitive parts, the witnesses of negative exponents, charging and the
-//! limits of construction, deep terms on a small stack, byte-stable display
-//! and two defects of the earlier implementation that the term core does not
-//! have. The rules are those of `docs/components/terms/contract.md`.
+//! limits of construction, deep terms on a small stack, byte-stable display,
+//! the named constants $\pi$ and $i$, and two defects of the earlier
+//! implementation that the term core does not have. The rules are those of
+//! `docs/components/terms/contract.md`.
 
 #![allow(
     clippy::expect_used,
@@ -67,6 +68,11 @@ fn product(terms: &[Term], c: &mut Context) -> Term {
 
 fn power(base: &Term, exponent: i64, c: &mut Context) -> Term {
     base.power(exponent, c).unwrap()
+}
+
+/// The constant `name`.
+fn constant(name: &str, c: &mut Context) -> Term {
+    Term::constant(name, c).unwrap()
 }
 
 fn show(term: &Term, c: &mut Context) -> String {
@@ -939,6 +945,40 @@ fn construction_steps_charge_the_amounts_of_the_charge_table() {
     assert_eq!(work(c, |c| drop(product(&[one.clone(), y.clone()], c))), 23);
 }
 
+// The rows of the charge table for the named constants: a constant node,
+// the items of the constants of a product sorted and merged as other items
+// are, the sign of the powers of $i$, and the factors of the constants that
+// remain.
+#[test]
+fn constants_charge_the_amounts_of_the_charge_table() {
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let i = constant("i", c);
+    let pi = constant("pi", c);
+    let inverse = power(&pi, -1, c);
+    let probe = |c: &mut Context, terms: &[Term]| work(c, |c| drop(product(terms, c)));
+    // $i \cdot i$: 2 operands; a sort of 2 items 4 (2 placed and 1
+    // comparison of 2 units, 1 step and 1 byte of the names); the merge of 2
+    // items 2; the sign $-1$ as the negation of the coefficient 1; and the
+    // number node 1.
+    assert_eq!(probe(c, &[i.clone(), i.clone()]), 10);
+    // $\pi \cdot \pi^{-1}$: 2 operands; a sort of 2 items 5 (2 placed and 1
+    // comparison of 3 units, 1 step and 2 bytes); the merge 2; and the
+    // number node 1; the total 0 leaves no factor.
+    assert_eq!(probe(c, &[pi.clone(), inverse]), 10);
+    // $i x$: 2 operands; the merge of the 1 constant item 1 and of the 1
+    // other item 1 (a sort of 1 item places none); the factors of the merged
+    // items 1 and of the constants 1; and a node with 2 children 3.
+    assert_eq!(probe(c, &[i.clone(), x]), 9);
+    // $i^3$: 1 after the exponent check, and the product $(-1) \cdot i$, a
+    // node with 1 child, 2.
+    assert_eq!(work(c, |c| drop(power(&i, 3, c))), 3);
+    // $\pi^2$: 1 and a node with 1 child 2.
+    assert_eq!(work(c, |c| drop(power(&pi, 2, c))), 3);
+    // A constant node: 1.
+    assert_eq!(work(c, |c| drop(constant("pi", c))), 1);
+}
+
 // The rows of the charge table for sums as factors and bases, worked out
 // from the table: the content of a sum, the inverse of a content other than
 // 1, the scaling of a sum by a number, the product of a content and a
@@ -1373,8 +1413,8 @@ fn a_display_beyond_max_output_bytes_returns_no_text() {
 // ---------------------------------------------------------------------------
 // Symbols and reserved names
 
-// `pi`, `i` and `undefined` are reserved for constants and are not symbols;
-// names that only resemble them are.
+// `pi` and `i` name constants and `undefined` is not a term, so none of the
+// three is a symbol; names that only resemble them are.
 #[test]
 fn reserved_names_are_unsupported() {
     let c = &mut default_context();
@@ -1412,6 +1452,227 @@ fn symbol_names_are_identifiers() {
     }
     for name in ["x", "_", "X1_y", "x_1", "Zz9"] {
         assert!(Term::symbol(name, c).is_ok(), "{name}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The named constants
+
+// `pi` and `i` are constants of rank 1, between the numbers and the symbols,
+// ordered by the bytes of their names, so `i` comes before `pi`; each is a
+// leaf that displays as its name.
+#[test]
+fn pi_and_i_are_constants_of_rank_one() {
+    let c = &mut default_context();
+    let pi = constant("pi", c);
+    let i = constant("i", c);
+    for (term, name) in [(&pi, "pi"), (&i, "i")] {
+        assert_eq!(term.kind(), TermKind::Constant);
+        assert_eq!(term.kind().rank(), 1);
+        assert_eq!(term.as_constant(), Some(name));
+        assert_eq!(term.as_symbol(), None);
+        assert!(term.children().is_empty());
+        assert_eq!(show(term, c), name);
+    }
+    let two = integer(2, c);
+    let a = symbol("a", c);
+    let x = symbol("x", c);
+    let ordered = [two, i.clone(), pi.clone(), a, power(&x, 2, c)];
+    for (index, left) in ordered.iter().enumerate() {
+        for (other, right) in ordered.iter().enumerate() {
+            let order = left.compare(right, c).unwrap();
+            assert_eq!(order, index.cmp(&other), "{index} and {other}");
+        }
+    }
+    let factors = product(&[x.clone(), pi.clone(), i.clone()], c);
+    assert_eq!(show(&factors, c), "i*pi*x");
+    let monomials = sum(&[x, pi, i], c);
+    assert_eq!(show(&monomials, c), "i + pi + x");
+}
+
+// A constant is a leaf of one node and the bytes of its name: its node is
+// checked as every node is, then one unit is charged, and a node that does
+// not fit charges nothing.
+#[test]
+fn a_constant_is_a_leaf_of_the_bytes_of_its_name() {
+    for (name, bytes) in [("pi", 2), ("i", 1)] {
+        let c = &mut default_context();
+        let term = constant(name, c);
+        assert_eq!((term.size(), term.depth()), (1, 1));
+        assert_eq!(term.storage(), Storage::new(1, bytes));
+        assert_eq!(c.work_used(), 1);
+        let full = &mut context(Limits::new().with_max_nodes(0));
+        let error = Term::constant(name, full).unwrap_err();
+        assert_limit(&error, LimitField::Nodes);
+        assert_eq!(full.work_used(), 0);
+        let short = &mut context(Limits::new().with_max_storage_bytes(bytes - 1));
+        let error = Term::constant(name, short).unwrap_err();
+        assert_limit(&error, LimitField::StorageBytes);
+        assert_eq!(short.work_used(), 0);
+    }
+}
+
+// `undefined` is not a term: neither a symbol nor a constant. `pi` and `i`
+// are still no symbols, only constants, and no other name is a constant;
+// a name not of the form of a symbol name fails with Syntax. No failure
+// charges.
+#[test]
+fn the_reserved_name_undefined_is_not_a_term() {
+    let c = &mut default_context();
+    for name in ["undefined", "e", "Pi", "I", "ii", "pi2"] {
+        let error = Term::constant(name, c).unwrap_err();
+        assert_fault(&error, FaultKind::Unsupported);
+        assert_eq!(error.span(), Span::new(0, name.len()), "{name}");
+    }
+    for name in ["undefined", "pi", "i"] {
+        let error = Term::symbol(name, c).unwrap_err();
+        assert_fault(&error, FaultKind::Unsupported);
+    }
+    for (name, (start, end)) in [("", (0, 0)), ("1i", (0, 1)), ("p i", (1, 2))] {
+        let error = Term::constant(name, c).unwrap_err();
+        assert_fault(&error, FaultKind::Syntax);
+        assert_eq!(error.span(), Span::new(start, end), "{name:?}");
+    }
+    assert_eq!(c.work_used(), 0);
+}
+
+// $i \cdot i = -1$, and $i^n$ reduces by $n \bmod 4$: each of the four
+// classes, with positive and negative exponents, $i^{-3} = i$ among them,
+// as a power and as a product. $-i$ is only ever the product $(-1) \cdot i$.
+#[test]
+fn powers_of_i_reduce_modulo_four() {
+    let c = &mut default_context();
+    let i = constant("i", c);
+    assert_eq!(show(&product(&[i.clone(), i.clone()], c), c), "-1");
+    for (exponent, expected) in [
+        (4, "1"),
+        (-4, "1"),
+        (8, "1"),
+        (5, "i"),
+        (-3, "i"),
+        (1, "i"),
+        (6, "-1"),
+        (-2, "-1"),
+        (2, "-1"),
+        (7, "-i"),
+        (-1, "-i"),
+        (3, "-i"),
+    ] {
+        let raised = power(&i, exponent, c);
+        assert_eq!(show(&raised, c), expected, "i^{exponent}");
+        let factors: Vec<Term> = (0..exponent.unsigned_abs())
+            .map(|_| {
+                if exponent < 0 {
+                    power(&i, -1, c)
+                } else {
+                    i.clone()
+                }
+            })
+            .collect();
+        let multiplied = product(&factors, c);
+        assert!(equal(&multiplied, &raised, c), "i^{exponent} as a product");
+    }
+    for minus_i in [
+        power(&i, 3, c),
+        i.negate(c).unwrap(),
+        product(&[integer(-1, c), i.clone()], c),
+    ] {
+        let (coefficient, factors) = minus_i.as_product().unwrap();
+        assert_eq!(coefficient, &Rational::from(-1_i64));
+        assert_eq!(factors.len(), 1);
+        assert!(equal(&factors[0], &i, c));
+    }
+    let x = symbol("x", c);
+    let two_i_x = product(&[integer(2, c), i.clone(), x.clone(), i.clone()], c);
+    assert_eq!(show(&two_i_x, c), "-2*x");
+    let squared = power(&product(&[integer(2, c), i.clone()], c), 2, c);
+    assert_eq!(show(&squared, c), "-4");
+    // The total of the exponents of i is checked before it is reduced: $i i$
+    // under a `max_exponent` of 1 and $i i i i$ under 3 fail.
+    let one = &mut context(Limits::new().with_max_exponent(1));
+    let error = Term::product(&[i.clone(), i.clone()], one).unwrap_err();
+    assert_limit(&error, LimitField::Exponent);
+    let three = &mut context(Limits::new().with_max_exponent(3));
+    let fourth = [i.clone(), i.clone(), i.clone(), i];
+    let error = Term::product(&fourth, three).unwrap_err();
+    assert_limit(&error, LimitField::Exponent);
+}
+
+// The exponents of the factors of one constant add whatever their signs:
+// $\pi \cdot \pi^{-1} = 1$ and $\pi^2 \pi^{-3} = \pi^{-1}$, while
+// $x x^{-1}$ keeps both factors. Only the total is checked against
+// `max_exponent`, so $\pi^{4000} \pi^{4000} \pi^{-4000} = \pi^{4000}$ under the
+// default limit 4096, while $\pi^{4000} \pi^{4000}$ fails.
+#[test]
+fn exponents_of_a_constant_merge_whatever_their_signs() {
+    let c = &mut default_context();
+    let pi = constant("pi", c);
+    let x = symbol("x", c);
+    let inverse = power(&pi, -1, c);
+    assert_eq!(show(&product(&[pi.clone(), inverse.clone()], c), c), "1");
+    let squared = power(&pi, 2, c);
+    let cube = power(&pi, -3, c);
+    assert_eq!(show(&product(&[squared, cube], c), c), "pi^(-1)");
+    let x_inverse = power(&x, -1, c);
+    assert_eq!(show(&product(&[x, x_inverse], c), c), "x*x^(-1)");
+    let up = power(&pi, 4000, c);
+    let down = power(&pi, -4000, c);
+    let merged = product(&[up.clone(), up.clone(), down], c);
+    assert_eq!(show(&merged, c), "pi^4000");
+    let error = Term::product(&[up.clone(), up], c).unwrap_err();
+    assert_limit(&error, LimitField::Exponent);
+    // A power operand is checked as it is taken, a constant base included:
+    // $\pi^{5000}$, built under a larger limit, fails under the default one
+    // although its total with $\pi^{-4000}$ is within it.
+    let wide = &mut context(Limits::new().with_max_exponent(1 << 20));
+    let large = power(&pi, 5000, wide);
+    let back = power(&pi, -4000, c);
+    let error = Term::product(&[large, back], c).unwrap_err();
+    assert_limit(&error, LimitField::Exponent);
+    let amount = error.exceeded().map(|limit| limit.amount());
+    assert_eq!(amount, Some(LimitAmount::Required(5000)));
+}
+
+// The rule of a power of a power holds for constants as for any base:
+// $1/(1/\pi)$ is $(\pi^{-1})^{-1}$, not $\pi$, and keeps the base $\pi^{-1}$
+// in $N$, though never $\pi$ itself.
+#[test]
+fn powers_of_constant_powers_follow_the_power_rule() {
+    let c = &mut default_context();
+    let pi = constant("pi", c);
+    let one = integer(1, c);
+    let inverse = one.divide(&pi, c).unwrap();
+    let again = one.divide(&inverse, c).unwrap();
+    assert_eq!(show(&again, c), "(pi^(-1))^(-1)");
+    assert!(!equal(&again, &pi, c));
+    assert!(again.has_negative_power());
+    let bases = again.negative_bases(c).unwrap();
+    assert_eq!(bases.len(), 1);
+    assert!(equal(&bases[0], &inverse, c));
+}
+
+// `has_negative_power` reads N: a negative power of a constant, an exact
+// number other than 0, holds no base, so `pi^(-1)` has none while `x^(-1)`
+// has one. So a constant leaves no witness: $\pi^0 = 1$,
+// $(\pi^{-1})^0 = 1$ and $0 \cdot \pi^{-1} = 0$.
+#[test]
+fn a_negative_power_of_a_nonzero_constant_is_not_a_negative_power() {
+    let c = &mut default_context();
+    let pi = constant("pi", c);
+    let x = symbol("x", c);
+    let inverse = power(&pi, -1, c);
+    assert!(!inverse.has_negative_power());
+    assert!(inverse.negative_bases(c).unwrap().is_empty());
+    assert!(power(&x, -1, c).has_negative_power());
+    let pi_x = product(&[inverse.clone(), x.clone()], c);
+    assert!(!pi_x.has_negative_power());
+    for (term, expected) in [
+        (power(&pi, 0, c), "1"),
+        (power(&inverse, 0, c), "1"),
+        (product(&[integer(0, c), inverse.clone()], c), "0"),
+        (product(&[integer(0, c), inverse, x], c), "0"),
+    ] {
+        assert_eq!(show(&term, c), expected);
     }
 }
 
@@ -1667,6 +1928,7 @@ fn the_accessors_expose_the_canonical_structure() {
 
     let ranks = [
         TermKind::Number,
+        TermKind::Constant,
         TermKind::Symbol,
         TermKind::Call,
         TermKind::Power,
@@ -1674,7 +1936,11 @@ fn the_accessors_expose_the_canonical_structure() {
         TermKind::Sum,
     ]
     .map(TermKind::rank);
-    assert_eq!(ranks, [0, 2, 3, 4, 5, 6]);
+    assert_eq!(ranks, [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(
+        format!("{:?}", Term::constant("pi", c).unwrap()),
+        "Term { kind: Constant, name: \"pi\", children: 0, size: 1, depth: 1, .. }"
+    );
     assert_eq!(
         format!("{total:?}"),
         "Term { kind: Sum, children: 2, size: 6, depth: 4, .. }"
