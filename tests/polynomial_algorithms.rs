@@ -18,7 +18,10 @@
 //! tables of coefficients from degree zero up: sums, products, derivatives,
 //! long division, remainders, modular powers by repeated products and by
 //! repeated squares, and Horner's rule, on the values of the model, which
-//! share no step with the polynomials of kalyx. A polynomial agrees with a
+//! share no step with the polynomials of kalyx; the identities that compare
+//! two operations of kalyx, and $\gcd(a c, b c)$, whose expected value is
+//! the product of the monic form of $c$ and $\gcd(a, b)$, are also checked
+//! against the model. A polynomial agrees with a
 //! table when the values of its coefficients, read by the adapter, are those
 //! of the table without its trailing zeros, and its degree is the place of
 //! the last value.

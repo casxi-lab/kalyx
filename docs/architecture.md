@@ -861,7 +861,10 @@ the remainder alone, the monic form, the monic GCD, the extended GCD and
 modular powers, for every coefficient field, are implemented once, in
 `src/polynomial/evaluation.rs` and `src/polynomial/division.rs`, as the
 [operations](components/polynomials/contract.md#operations) of the
-polynomials state.
+polynomials state; beyond the tests of the prime fields, these algorithms
+are tested over $\mathbb{Q}$ and over $\mathbb F_p$ in
+`tests/polynomial_algorithms.rs`, `tests/polynomials.rs` and the unit tests
+of the polynomials.
 `Context` and `Result` are those of
 [the context](#context-api) and [the errors](#error-kinds), and `Integer` is
 the library's exact integer, `kalyx::number::Integer`.

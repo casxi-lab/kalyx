@@ -284,8 +284,11 @@ The operands of a division are checked on entry. Division with remainder
 and the remainder alone test the divisor for the zero polynomial first,
 before any check or charge, and then check the dividend and then the
 divisor as a result is checked, its degree and then its storage cost at
-scope `Value`, before any charge. The GCDs, the extended GCD and modular
-powers check their operands through their first division: a GCD or an
+scope `Value`, before any charge. The GCD, the extended GCD and modular
+powers check their operands through their first division, after the
+charges that come before it: the unit of the first round of a GCD, the
+polynomials one and zero of an extended GCD, and the one of a modular power
+with the exponent 0. A GCD or an
 extended GCD whose second operand is zero makes no division, and its result
 is checked; a modular power with the exponent 0 checks the polynomial one
 and the modulus, and does not read the base. These algorithms are composed
@@ -385,8 +388,9 @@ the [limits](#limits) state and then charged one unit.
   $\sum_i c_i c^{d_i}$ with the operations of the coefficient ring: from its
   `zero`, each term $c_i x^{d_i}$, in increasing degree, adds the product of
   $c_i$ and the power $c^{d_i}$, which is the `one` of the coefficient ring
-  for $d_i = 0$, also for $c = 0$, and otherwise starts from $c$ and squares
-  as a power of a polynomial does, each bit below the highest one squaring
+  for $d_i = 0$, also for $c = 0$, and otherwise starts from a copy of $c$,
+  which is not charged, and squares as a power of a polynomial does, each
+  bit below the highest one squaring
   it and, when the bit is set, multiplying it by $c$. The value is an
   element, so no polynomial is checked and there is no zero test. `evaluate`
   does not follow
@@ -419,7 +423,10 @@ integer.
   the term of $w$ of the same degree, the difference tested for zero. The
   leading term cancels, and a step that does not lower the degree of $w$, or
   a quotient coefficient that tests zero, is a broken invariant,
-  `Fault(Internal)`. The first step reads $a$; when there is no step, for
+  `Fault(Internal)`, which ends the division under any work budget over a
+  ring that breaks the field laws
+  (`long_division_over_a_ring_without_the_field_laws_is_an_internal_fault`).
+  The first step reads $a$; when there is no step, for
   $\deg a \lt \deg b$ or $a = 0$, the remainder is a copy of $a$. The
   quotient coefficients come in decreasing degree and are written in
   increasing degree after the last step; then the quotient and the remainder
@@ -728,7 +735,7 @@ behalf of a coefficient operation.
 | A term of a monic form, or of a polynomial scaled at the end of an extended GCD | 1, a product and its zero test |
 | A round of the Euclidean or of the extended Euclidean algorithm | 1, then the operations of the round, each as itself |
 | A term of an evaluated polynomial | 1, then the power, the product and the sum; the value is not charged as a result |
-| The operations of the coefficient ring: `one`, `from_integer`, `negate`, `add`, `subtract`, `multiply` and `zero_test` | as the coefficient ring charges them; over $\mathbb{Q}$ one unit each, except `multiply`, which charges the product of the machine words of its operands, one unit for coefficients of at most 64 bits, and the zero test nothing |
+| The operations of the coefficient ring: `zero`, `one`, `from_integer`, `negate`, `add`, `subtract`, `multiply` and `zero_test` | as the coefficient ring charges them; over $\mathbb{Q}$ one unit each, except `multiply`, which charges the product of the machine words of its operands, one unit for coefficients of at most 64 bits, and the zero test nothing |
 | The checks of a degree, an exponent, a depth or a storage cost, and `measure` of the coefficient ring | none |
 | `same_parent` of two rings | the `same_parent` of the coefficient ring, then 1 per byte of the shorter of the two variable names, whatever the coefficient rings gave |
 | `from_integer` of the ring | the `from_integer` of the coefficient ring and its zero test, then the result |
@@ -1106,9 +1113,10 @@ coefficient rings use it, not a type of their own.
   which compare coefficients only by `subtract` and `zero_test` of the
   coefficient ring; and
   `shared_algorithms_reach_coefficients_only_through_the_trait` in
-  `tests/polynomial_algorithms.rs`, whose generic helper runs the
-  derivative, evaluation and modular powers over $\mathbb{Q}$ and over
-  $\mathbb F_7$. Negative: the `compile_fail` documentation tests of
+  `tests/polynomial_algorithms.rs`, whose generic helpers run the
+  derivative and evaluation, and modular powers, division with remainder
+  and the GCDs, over $\mathbb{Q}$ and over $\mathbb F_7$. Negative: the
+  `compile_fail` documentation tests of
   `divide_with_remainder`, which fails to divide in a ring over the
   integers, and of `power_mod`, which fails to call a modular power of a
   prime field (`E0599`).
@@ -1232,7 +1240,8 @@ entry. `power_mod` does not follow
 it states $a^0$ only in its documentation, and its result does not name it.
 
 - **Implemented here.** `power_mod` in `src/polynomial/division.rs`, the
-  one modular power of the library; the prime fields have none of their own.
+  one modular power of polynomials in the library; the prime fields have
+  none of their own.
 - **Evidence.** Positive: `powers_agree_with_repeated_products` in
   `tests/polynomial_algorithms.rs`, over $\mathbb{Q}$ and five prime
   fields. Negative: `division_by_the_zero_polynomial_fails_without_a_charge`,
@@ -1489,11 +1498,7 @@ of their operands.
 ## Testing obligations
 
 1. **Requirements.** One positive and one negative test for each of FLD-R01,
-   FLD-R03, FLD-R04 and FLD-R12, and the tests that each other entry names;
-   for a planned requirement, the positive and the negative example of the
-   specification that
-   [requirements and statements](#requirements-and-statements) lists, until
-   the implementation adds its tests.
+   FLD-R03, FLD-R04 and FLD-R12, and the tests that each other entry names.
 2. **Limits.** One negative case each for the degree and the number of
    terms, each a `ResourceLimit` with its `LimitId`, the storage case with the
    scope `Value`.
@@ -1541,8 +1546,11 @@ of their operands.
    among them the division with remainder and the remainder alone over
    $\mathbb{Q}$ and $\mathbb F_7$
    (`division_subtracts_each_shifted_multiple_in_one_loop`), and check that
-   the charges do not depend on the limits and that a smaller budget fails;
-   they assert no other amount.
+   the charges do not depend on the limits and that a smaller budget fails.
+   Beyond these, the tests assert only the charge of the replay that the
+   division is compared with, the bound of a division across $2^{32}$, and
+   the work before a failed check of an operand; they pin no other amount
+   of the charge table.
 9. **No message text.** No test asserts the message of an error; tests
    compare the kind, the span and the exceeded limit.
 10. **The polynomial ring as a coefficient ring.**
@@ -1601,7 +1609,10 @@ of their operands.
     from the model of the coefficient field of the tool applied to tables of
     coefficients that the test writes, with its own sums, products,
     derivatives, long division, modular powers and Horner's rule, which do
-    not call the polynomials of kalyx. The inputs over $\mathbb{Q}$ are
+    not call the polynomials of kalyx, except the identities that compare two
+    operations of kalyx, and $\gcd(a c, b c)$, whose expected value is the
+    product of the monic form of $c$ and $\gcd(a, b)$; each of these is also
+    checked against the model. The inputs over $\mathbb{Q}$ are
     small, with degrees of at most 6, and less for modular powers and the
     GCDs, so that the model, whose rationals are fractions of `i128`, does
     not overflow, as the file states.
