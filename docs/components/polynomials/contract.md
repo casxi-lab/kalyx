@@ -682,8 +682,8 @@ in the [order of failures](#expansion).
   check of the depth before the loop.
 - **Evidence.** `failures_come_in_the_order_of_the_visit`, and in
   `src/term/tests.rs` `the_expansion_into_polynomials_rejects_a_call`, which
-  builds the reserved call node that only the tests of the term core can
-  build.
+  builds a registered call with the call constructor and a formal call,
+  which only the tests of the term core can build.
 
 ### POL-R06
 
