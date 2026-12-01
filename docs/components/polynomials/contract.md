@@ -1651,7 +1651,8 @@ their code has been extracted.
   test keeps `Polynomial` without `==` (6). The only `cfg` is `#[cfg(test)]`
   on the unit-test module and on the module that holds `push_with_cost`, the
   writer of terms with a given cost with which the unit tests reach amounts
-  beyond `u64::MAX` (7). Outside the unit tests, one of which reads the
+  beyond `u64::MAX`, and `capacity`, which reads the room of the lists of
+  terms (7). Outside the unit tests, one of which reads the
   context through a `RefCell` from the closure of a test map, there is no
   `Cell` or `RefCell` (8), and the library forbids `unsafe` code (9).
 - **External declarations.** No code has been extracted, so this list follows

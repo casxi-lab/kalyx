@@ -367,7 +367,8 @@ pub(super) fn internal(message: &str) -> Error {
     Error::new(FaultKind::Internal, None, message)
 }
 
-/// The writer of terms with a given cost, for the unit tests of polynomials.
+/// The writer of terms with a given cost and the reader of the room of the
+/// lists of terms, for the unit tests of polynomials.
 #[cfg(test)]
 mod test_writer {
     use super::PolynomialTerms;
@@ -389,6 +390,14 @@ mod test_writer {
             element: Storage,
         ) -> Result<()> {
             self.append_term(degree, coefficient, element)
+        }
+
+        /// The room of the lists of terms: the larger of the capacities of
+        /// the degrees and of the coefficients, for the unit tests, which
+        /// check that an operation takes memory by its terms and not by
+        /// its degrees.
+        pub(in crate::polynomial) fn capacity(&self) -> usize {
+            self.degrees.capacity().max(self.coefficients.capacity())
         }
     }
 }

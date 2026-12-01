@@ -65,6 +65,10 @@ The rows have no name and need not be unique: one row appears twice. The
 degrees reach 12; 73 quotients and 35 remainders are zero, and 129 GCDs are
 not constant.
 
+`tests/polynomials.rs` rejects a file whose first line is not the header
+row, any comment or empty line after it and a row without exactly five
+columns, and checks that the file has 320 rows.
+
 ### `coefficients.tsv`
 
 ```text
@@ -77,6 +81,10 @@ id	operation	source	degree:numerator/denominator
 | `operation` | `expand` for the expansion of `source` into a polynomial in $x$, or `diff` for the derivative of that polynomial by $x$; 106 rows expand and 35 differentiate. |
 | `source` | A term in $x$ with rational coefficients, in the syntax of the parser, such as `(-92/135*x - 89/2160)*(-19/60*x - 7/90)`. |
 | `degree:numerator/denominator` | The polynomial of the result, as its terms in increasing degree joined by `;`, each written as `k:n/d`, its degree $k$ and its nonzero coefficient $n/d$ in lowest terms with $d \gt 0$, such as `0:623/194400;1:25681/388800;2:437/2025`; or `zero` for the zero polynomial, the result of 37 rows. |
+
+`tests/polynomials.rs` rejects a file whose first line is not the header
+row, any comment or empty line after it, a row without exactly four columns
+and a repeated `id`, and checks that the file has 141 rows.
 
 ## Sources
 
