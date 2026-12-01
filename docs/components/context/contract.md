@@ -477,7 +477,7 @@ operation:
 | `release(reserved)` | none | none | returns the reservation |
 | `leave_frame(frame)` | none | none | closes the frame and every frame opened after it |
 | `mark()` | none; not a charge point | none | returns a `Mark` of the number of open frames, the generation number of the next frame and the temporaries |
-| `restore(mark)` | none; not a charge point | none | closes every frame opened since the mark and lowers the temporaries to their value at the mark |
+| `restore(mark)` | none; not a charge point | none | closes every frame opened since the mark and lowers each component of the temporaries to at most its value at the mark |
 | `check_storage(cost, scope)` | none | the frames, the temporaries and `cost`; scope `scope` | none |
 | `retained()` | none | none | reads the frames plus the temporaries |
 
@@ -523,23 +523,28 @@ operation:
   the generation number of the next frame and the temporaries.
   `restore(mark)` closes every frame whose generation number is at least
   that of the mark, which are the innermost frames, as `leave_frame` closes
-  them, and lowers each component of the temporaries to its value at the
-  mark, so it never raises them and invariant 2 holds after every restore,
-  also of a mark restored twice. It does not lower the count of frames
-  entered, leaves the work, the output and the polling state as they are,
-  and cannot fail, so it also returns after `Cancelled` and
-  `DeadlineExceeded`. After it, a `Frame` issued since the mark is stale,
-  and a `Reserved` issued since the mark must not be released: its cost has
-  been given back, so its holder drops it. Nothing detects such a release,
-  which would take the temporaries below the sum of the live reservations.
-  When no frame open at the mark is closed or given a new cost, and no
-  reservation made before the mark is released, between the mark and the
-  restore, `retained()` and `open_frames()` return to their values at the
-  mark. The first such method is the map coefficient by coefficient of the
+  them, and lowers each component of the temporaries to the smaller of its
+  present value and its value at the mark, so it never raises them and
+  invariant 2 holds after every restore, also of a mark restored twice. It
+  does not lower the count of frames entered, leaves the work, the output
+  and the polling state as they are, and cannot fail, so it also returns
+  after `Cancelled` and `DeadlineExceeded`. After it, a `Frame` issued since
+  the mark is stale, and a `Reserved` issued since the mark must not be
+  released; its holder drops it. When, between the mark and the restore, no
+  frame open at the mark is closed or given a new cost and no reservation
+  made before the mark is released or given back by the restore of another
+  mark, the restore gives back exactly the costs of the reservations issued
+  since the mark, and `retained()` and `open_frames()` return to their
+  values at the mark. Otherwise part of those costs may stay counted until
+  the request ends. While no such `Reserved` is released, the temporaries
+  are never below the sum of the live reservations, though they may be
+  above it; nothing detects such a release, which may take them below. The
+  first such method is the map coefficient by coefficient of the
   [polynomials](../polynomials/contract.md#maps-coefficient-by-coefficient),
   which restores the mark of its entry when it stops outside the domain of
-  its map and also before it returns an error, so that `retained()` is the
-  same after every outcome of it.
+  its map and when the map of a coefficient, a zero test or the cost of its
+  frame fails, so that `retained()` is the same after every outcome of
+  it.
 
 ### Bounded output
 

@@ -1932,7 +1932,7 @@ that `frames_total` equals the sum of the costs in the table, and that
 | `release(reserved)` | none | none | returns the reservation |
 | `leave_frame(frame)` | none | none | closes the frame and every frame opened after it |
 | `mark()` | none; not a charge point | none | returns a copyable `Mark` of the number of open frames, the generation number of the next frame and the temporaries |
-| `restore(mark)` | none; not a charge point | none | closes every frame opened since the mark and lowers the temporaries to their value at the mark |
+| `restore(mark)` | none; not a charge point | none | closes every frame opened since the mark and lowers each component of the temporaries to at most its value at the mark |
 | `check_storage(cost, scope)` | none | `frames_total`, the temporaries and `cost` | none |
 | `retained()` | none | none | reads `frames_total` plus the temporaries |
 
@@ -1963,13 +1963,13 @@ that `frames_total` equals the sum of the costs in the table, and that
 - **Exits that do not end the request** return their tokens. A copyable
   `mark()` records the frame count, the generation and the temporaries, and
   `restore(mark)` closes the frames opened since, like `leave_frame`, and
-  lowers the temporaries to their value at the mark; when a method stops
+  lowers the temporaries to at most their value at the mark; when a method stops
   with a result state, it restores the mark taken on entry, and a
   reservation made since is dropped, not released. Only a request failure
   on the `Err` side may leave tokens unreturned. The map of a polynomial
   coefficient by coefficient is the first such method: it restores its mark
-  when a coefficient lies outside the domain of its map, and also before it
-  returns an error.
+  when a coefficient lies outside the domain of its map, and when the map of
+  a coefficient, a zero test or the cost of its frame fails.
 
 The library-level checks `check` (for a field) and `check_parameter` (for a
 request parameter) are `&self` methods of the context. `check` on `Nodes` is

@@ -94,7 +94,7 @@ pub const fn overrun_bound(last_large: u64) -> u64 {
 /// token, which [`Context::leave_frame`] takes back, unless
 /// [`Context::restore`] closes the frame first, which makes the token stale.
 #[derive(Debug)]
-#[must_use = "a frame stays open until it is passed to `Context::leave_frame`"]
+#[must_use = "a frame stays open until `Context::leave_frame` or a restore closes it"]
 pub struct Frame {
     index: usize,
     generation: u64,
@@ -102,8 +102,9 @@ pub struct Frame {
 
 /// A reserved temporary, returned by [`Context::reserve`] and retained until
 /// [`Context::release`] takes it back. It cannot be cloned. A reservation
-/// made after a [`Mark`] is given back by [`Context::restore`] of that mark,
-/// and its token is then dropped, never released.
+/// made after a [`Mark`] is never released once that mark is restored: its
+/// token is dropped, and [`Context::restore`] gives its cost back under the
+/// conditions that it states.
 #[derive(Debug)]
 #[must_use = "a reservation is retained until it is passed to `Context::release`"]
 pub struct Reserved {
@@ -851,28 +852,35 @@ impl Context {
 
     /// Returns to `mark`: closes every frame opened since the mark, as
     /// [`leave_frame`](Context::leave_frame) closes a frame, and lowers each
-    /// component of the reserved temporaries to its value at the mark.
+    /// component of the reserved temporaries to the smaller of its present
+    /// value and its value at the mark.
     ///
     /// A frame was opened since the mark when its generation number is at
-    /// least that of the mark; those frames are the innermost ones, at or
-    /// above the number of frames that the mark recorded, and their costs
-    /// leave the retained total. Takes one step per frame closed, each of
-    /// which was charged when it was entered, and one more. The count of
-    /// frames entered is not lowered, so a `Frame` issued since the mark
-    /// stays stale even when a new frame takes its place. Charges nothing,
-    /// reads neither the clock nor the probe, is not a charge point and
-    /// cannot fail, so it also returns after `Cancelled` or
-    /// `DeadlineExceeded`; the work and the output charged stay as they
-    /// are.
+    /// least that of the mark; those frames are the innermost ones, from an
+    /// index at most the number of frames that the mark recorded, since a
+    /// frame opened after a frame open at the mark was closed may lie below
+    /// that number, and their costs leave the retained total. Takes at most
+    /// two steps per frame closed, each of which was charged when it was
+    /// entered, and one more. The count of frames entered is not lowered, so
+    /// a `Frame` issued since the mark stays stale even when a new frame
+    /// takes its place. Charges nothing, reads neither the clock nor the
+    /// probe, is not a charge point and cannot fail, so it also returns after
+    /// `Cancelled` or `DeadlineExceeded`; the work and the output charged and
+    /// the polling state stay as they are.
     ///
-    /// When no frame open at the mark was closed or given a new cost and no
-    /// reservation made before the mark was released in between,
+    /// A `Reserved` issued since the mark must not be released afterwards;
+    /// its holder drops it. When, between the mark and the restore, no frame
+    /// open at the mark was closed or given a new cost and no reservation
+    /// made before the mark was released or given back by the restore of
+    /// another mark, the restore gives back exactly the costs of the
+    /// reservations issued since the mark, and
     /// [`retained`](Context::retained) and
     /// [`open_frames`](Context::open_frames) return to their values at the
-    /// mark. A `Reserved` issued since the mark must not be released
-    /// afterwards: the restore has given its cost back, so its holder drops
-    /// it. A mark can be restored more than once; each restore closes the
-    /// frames opened since the mark and never raises the temporaries.
+    /// mark. Otherwise part of those costs may stay counted until the request
+    /// ends. While no such `Reserved` is released, the temporaries are never
+    /// below the sum of the live reservations. A mark can be restored more
+    /// than once; each restore closes the frames opened since the mark and
+    /// never raises the temporaries.
     pub fn restore(&mut self, mark: Mark) {
         let Mark {
             frames,
@@ -930,9 +938,9 @@ fn without_frames(frames: &[FrameEntry], from: usize, total: Storage) -> Storage
 
 /// The index of the first frame entered at or after the generation
 /// `generation`, scanning down from the smaller of `count` and the number of
-/// open frames: one step per such frame below that start. The generations
-/// strictly increase in the table, so the frames from that index on are
-/// exactly the frames entered since.
+/// open frames: one step per such frame below that start, and one more. The
+/// generations strictly increase in the table, so the frames from that index
+/// on are exactly the frames entered since.
 fn opened_since(frames: &[FrameEntry], count: usize, generation: u64) -> usize {
     let mut index = if count < frames.len() {
         count
