@@ -20,8 +20,8 @@ use crate::number::{Integer, Rational};
 use crate::{Context, Result};
 
 /// The total map $n \mapsto n \cdot 1$ of the integers into the ring `K`,
-/// for every coefficient ring `K`: so far the rationals, a prime
-/// field or a residue ring.
+/// for every coefficient ring `K`, such as the integers themselves, the
+/// rationals, a prime field or a residue ring.
 ///
 /// The image of $n$ is [`from_integer`](CoefficientRing::from_integer) of
 /// the target, with its checks and charges; the map is always

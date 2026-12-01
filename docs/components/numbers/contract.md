@@ -879,15 +879,14 @@ in which $0 = 1$ and `one` is 0. Two residue rings are the same parent
 exactly when their moduli are equal, which `same_parent` compares without
 a charge; $\mathbb{Z}/p$ and $\mathbb F_p$ are different parents.
 
-**Order.** By the receiver rule of
-[the trait](#the-coefficient-field-trait), the methods assume that their
-residues belong to the ring, and, as in the prime fields, every method but
-`measure` first tests them: a negative residue or one
-at or above $n$ belongs to another ring and fails with
-`Fault(OutsideDomain)` before any check or charge, as in the prime fields.
-A method then checks the bound of its work against `max_integer_bits`,
-charges, computes on one path under every limit, and admits the new residue
-by its storage cost, as an integer result is admitted.
+**Order.** By the receiver rule of [the trait](#the-coefficient-field-trait),
+the methods assume that their residues belong to the ring, and, as in the
+prime fields, every method but `measure` first tests them: a negative residue
+or one at or above $n$ belongs to another ring and fails with
+`Fault(OutsideDomain)` before any check or charge. A method then checks the
+bound of its work against `max_integer_bits`, charges, computes on one path
+under every limit, and admits the new residue by its storage cost, as an
+integer result is admitted.
 
 The bounds and the charges, with $W(x)$ the machine words of $x$:
 
@@ -937,7 +936,7 @@ the checks and charges of the context. `MapResult` refines the state
 
 - **The integers into a ring.** `IntegerEmbedding::new(target)` is the
   total map $n \mapsto n \cdot 1$ of `Integers` into any coefficient ring,
-  the integers themselves included, as `Rationals`, a `PrimeField` or a
+  such as the integers themselves, `Rationals`, a `PrimeField` or a
   `ResidueRing`; its image is
   `from_integer` of the target, with its checks and charges.
 - **The rationals into a prime field.** `RationalReduction::new(target)` maps
@@ -1526,8 +1525,8 @@ element operations of the coefficient fields alone decide.
    outcomes of exact division and of the inverse of a unit, the range tests
    and the moduli that the residue rings reject, and the bound and the
    charge, at their amounts and one bit and one unit below, of the new
-   elements of both parents, of exact division and of the inverse of a unit
-   in both, of a residue ring and of the image of an integer of two machine
+   elements of both parents, of exact division in the integers, of the
+   inverse of a unit in both parents, of a residue ring and of the image of an integer of two machine
    words, with a residue one byte beyond the storage limit; zero in the
    integers has no bound to fall below, and only its charge is checked
    (`integers_and_residue_rings_check_and_charge_new_elements`). It checks
