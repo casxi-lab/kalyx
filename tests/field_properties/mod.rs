@@ -200,7 +200,8 @@ pub trait Inspect {
 
     fn ring(&self) -> &Self::Ring;
     fn label(&self) -> String;
-    /// Zero for characteristic zero, otherwise the prime $p$.
+    /// Zero for characteristic zero, otherwise the characteristic: the prime
+    /// $p$ of a prime field or the modulus $n$ of a residue ring.
     fn characteristic(&self) -> u64;
     /// The text of the stored form, which a canonical form makes unique.
     fn representation(&self, a: &<Self::Ring as RingLayer>::Element) -> String;

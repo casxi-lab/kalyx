@@ -22,8 +22,8 @@ use std::convert::Infallible;
 use crate::coefficient::{CoefficientRing, RingInverse, UnitInverse, ZeroTest, sealed};
 use crate::context::{Storage, StorageCost};
 use crate::number::{
-    Integer, ModularInverse, modular_inverse, residue_difference, residue_product, residue_sum,
-    words,
+    Integer, ModularInverse, modular_inverse, residue_difference, residue_product,
+    residue_remainder, residue_sum, words,
 };
 use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result};
 
@@ -189,12 +189,22 @@ impl CoefficientRing for ResidueRing {
         Self::admitted(Integer::from(one), context)
     }
 
-    /// The least nonnegative residue of $m$ modulo $n$, with the checks and
-    /// charges of [`Integer::divide_with_remainder`]: the bound
-    /// $\max(\lvert m \rvert, \lvert n \rvert)$ and $W(m) W(n)$ units.
+    /// The least nonnegative residue of $m$ modulo $n$, within
+    /// $\max(\lvert m \rvert, \lvert n \rvert)$ bits and $W(m) W(n)$ units,
+    /// the bound and the charge of a remainder of the integer kernel; only
+    /// the residue is admitted, not a quotient.
     fn from_integer(&self, m: &Integer, context: &mut Context) -> Result<Integer> {
-        let division = m.divide_with_remainder(&self.n, context)?;
-        Self::admitted(division.remainder().clone(), context)
+        let bits = if m.bits() < self.n.bits() {
+            self.n.bits()
+        } else {
+            m.bits()
+        };
+        Self::admit(
+            bits,
+            words(m.bits()).saturating_mul(self.modulus_words()),
+            context,
+        )?;
+        Self::admitted(residue_remainder(m, &self.n), context)
     }
 
     /// $(-a) \bmod n$, within $\lvert n \rvert$ bits and $W(n)$ units.

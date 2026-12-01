@@ -22,7 +22,11 @@
 //! canonical uniqueness on the field layer. A parent of the tests that is
 //! not commutative, the rational quaternions, implements only the ring
 //! layer, and the ring axioms fail on it at the commutativity of the
-//! product.
+//! product. The rings that are not fields, $\mathbb{Z}$ and the residue
+//! rings $\mathbb{Z}/n$, run the ring part of the checks through the adapters
+//! of `tests/field_properties/rings.rs`, and the tests at the end of the file
+//! check their result-state subtraits, their bounds and charges, the maps
+//! and the witnesses of the earlier implementation's specification.
 
 #![allow(
     clippy::expect_used,
@@ -1301,6 +1305,8 @@ fn residue_rings_reject_non_positive_moduli_and_unreduced_residues() {
             z9.add(&bad, &one, context).map(|_| ()),
             z9.add(&one, &bad, context).map(|_| ()),
             z9.subtract(&bad, &one, context).map(|_| ()),
+            z9.subtract(&one, &bad, context).map(|_| ()),
+            z9.multiply(&bad, &one, context).map(|_| ()),
             z9.multiply(&one, &bad, context).map(|_| ()),
             z9.zero_test(&bad, context).map(|_| ()),
             z9.unit_inverse(&bad, context).map(|_| ()),
@@ -1421,29 +1427,37 @@ fn scalar_operations_and_maps_hold_no_frame_or_reservation() {
 }
 
 /// The outcome of a witness: the text of its value, or the kind of its
-/// failure.
+/// failure with the limit that it names.
 fn witness_text<T: std::fmt::Display>(result: Result<T>) -> String {
     match result {
         Ok(value) => value.to_string(),
-        Err(error) => match error.kind() {
-            ErrorKind::Fault(FaultKind::OutsideDomain) => "OutsideDomain".into(),
-            ErrorKind::Fault(FaultKind::DivisionByZero) => "DivisionByZero".into(),
-            ErrorKind::ResourceLimit => "ResourceLimit".into(),
-            other => format!("{other:?}"),
+        Err(error) => match outcome(&error) {
+            (ErrorKind::ResourceLimit, Some(LimitId::Field(field))) => {
+                format!("ResourceLimit({field:?})")
+            }
+            (kind, _) => format!("{kind:?}"),
         },
     }
 }
 
-/// A context with the stated bounds of a witness: `max_integer_bits`,
-/// `max_nodes` and `max_storage_bytes`, every other limit at its default.
-fn witness_context(bits: u64, nodes: u64, bytes: u64) -> Context {
-    Context::new(
-        Limits::new()
-            .with_max_integer_bits(bits)
-            .with_max_nodes(nodes)
-            .with_max_storage_bytes(bytes),
-        CancelFlag::new(),
-    )
+/// A witness of the earlier implementation's specification that the
+/// integers and the residue rings run: the theorem, its stated bounds
+/// recomputed by the storage formulas of kalyx, its call and its expected
+/// outcome, and the bits, if the theorem names them, at which it has no
+/// value.
+struct RingWitness {
+    theorem: &'static str,
+    bits: u64,
+    nodes: u64,
+    bytes: u64,
+    call: fn(&mut Context) -> String,
+    expected: &'static str,
+    no_value: Option<u64>,
+}
+
+/// The ring $\mathbb{Z}/n$, built outside the context of a witness.
+fn ring(n: i64) -> ResidueRing {
+    ResidueRing::new(&int(n), &mut roomy()).unwrap()
 }
 
 /// The quotient $a / b$ in $\mathbb{Z}/n$ as the witnesses compose it: the
@@ -1460,130 +1474,225 @@ fn residue_quotient(
     }
 }
 
-// The witnesses of the frozen specification that the parents of the
-// integers and of the residue rings run (W20 and H01 to H05 of the witness
-// table), each at its stated bounds recomputed by the storage formulas of
-// kalyx, and, where the table names one, one bit below them without a
-// value: the map of the integers into the rationals at -12; the residue
-// rings of the moduli -3 and 7; 5 + 4, 5 - 4 and 3 * 5 in Z/7; -3 in Z/7;
-// 1 / 3 and 3 / 0 in Z/7; and the inverse of 0 in Z/9. The witnesses of
-// the pair check, H06 and H07, run in `src/coefficient/tests.rs`.
+/// The witnesses of the map of the integers into the rationals and of the
+/// residue rings in
+/// `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:verification/Casxi/Spec/IntegerRings.lean`;
+/// those of the pair check of two residue rings run in
+/// `src/coefficient/tests.rs`.
+const RING_WITNESSES: [RingWitness; 9] = [
+    RingWitness {
+        theorem: "intRationals_must_return",
+        bits: 4,
+        nodes: 1,
+        bytes: 8,
+        call: |c| {
+            witness_text(match IntegerEmbedding::new(Rationals).map(&int(-12), c) {
+                Ok(MapResult::Mapped(image)) => Ok(image),
+                Ok(other) => panic!("the map of the integers is total: {other:?}"),
+                Err(error) => Err(error),
+            })
+        },
+        expected: "-12",
+        no_value: Some(3),
+    },
+    RingWitness {
+        theorem: "residueModulus_must_return (-3)",
+        bits: 2,
+        nodes: 1,
+        bytes: 7,
+        call: |c| witness_text(ResidueRing::new(&int(-3), c).map(|r| r.modulus().clone())),
+        expected: "Fault(OutsideDomain)",
+        no_value: None,
+    },
+    RingWitness {
+        theorem: "residueModulus_must_return (7)",
+        bits: 3,
+        nodes: 1,
+        bytes: 7,
+        call: |c| witness_text(ResidueRing::new(&int(7), c).map(|r| r.modulus().clone())),
+        expected: "7",
+        no_value: None,
+    },
+    RingWitness {
+        theorem: "residueOp_must_return (5 + 4)",
+        bits: 3,
+        nodes: 3,
+        bytes: 21,
+        call: |c| witness_text(ring(7).add(&int(5), &int(4), c)),
+        expected: "2",
+        no_value: None,
+    },
+    RingWitness {
+        theorem: "residueOp_must_return (5 - 4)",
+        bits: 3,
+        nodes: 3,
+        bytes: 21,
+        call: |c| witness_text(ring(7).subtract(&int(5), &int(4), c)),
+        expected: "1",
+        no_value: None,
+    },
+    RingWitness {
+        theorem: "residueOp_must_return (3 * 5)",
+        bits: 5,
+        nodes: 3,
+        bytes: 21,
+        call: |c| witness_text(ring(7).multiply(&int(3), &int(5), c)),
+        expected: "1",
+        no_value: None,
+    },
+    RingWitness {
+        theorem: "residueNeg_must_return",
+        bits: 3,
+        nodes: 2,
+        bytes: 13,
+        call: |c| witness_text(ring(7).negate(&int(3), c)),
+        expected: "4",
+        no_value: Some(2),
+    },
+    RingWitness {
+        theorem: "residueDiv_must_return (1 / 3)",
+        bits: 5,
+        nodes: 6,
+        bytes: 42,
+        call: |c| witness_text(residue_quotient(&ring(7), &int(1), &int(3), c)),
+        expected: "5",
+        no_value: None,
+    },
+    RingWitness {
+        theorem: "residueDiv_must_return (3 / 0), residueInverse_zero_witness (Z/9)",
+        bits: 3,
+        nodes: 3,
+        bytes: 17,
+        call: |c| {
+            let seven = witness_text(ring(7).unit_inverse(&int(0), c).map(|_| 0));
+            let nine = witness_text(ring(9).unit_inverse(&int(0), c).map(|_| 0));
+            format!("{seven}, {nine}")
+        },
+        expected: "Fault(DivisionByZero), Fault(DivisionByZero)",
+        no_value: None,
+    },
+];
+
+/// The bounds of `witness` with every other field at 0 and `max_work` at
+/// `work`.
+fn tight_ring_limits(witness: &RingWitness, work: u64) -> Limits {
+    Limits::new()
+        .with_max_work(work)
+        .with_max_input_bytes(0)
+        .with_max_output_bytes(0)
+        .with_max_depth(0)
+        .with_max_nodes(witness.nodes)
+        .with_max_storage_bytes(witness.bytes)
+        .with_max_integer_bits(witness.bits)
+        .with_max_exponent(0)
+        .with_max_frames(0)
+}
+
+// The witnesses of the earlier implementation's specification for the map
+// of the integers into the rationals and for the residue rings, each at its
+// stated bounds recomputed by the storage formulas of kalyx: it returns its
+// expected outcome, again with every other limit at 0 and exactly the work
+// that it used, and, where the theorem names them, one bit below fails with
+// the limit `max_integer_bits`.
 #[test]
 fn the_stated_bounds_of_the_residue_and_map_witnesses_admit_their_results() {
-    let roomy = &mut roomy();
-    let z7 = residues(7, roomy);
-    let z9 = residues(9, roomy);
-    let into_q = IntegerEmbedding::new(Rationals);
-    let map = |c: &mut Context| match into_q.map(&int(-12), c)? {
-        MapResult::Mapped(image) => Ok(image),
-        other => panic!("the map of the integers is total: {other:?}"),
-    };
-    let rows: [(&str, u64, u64, u64, String, &str); 10] = [
-        (
-            "W20",
-            4,
-            1,
-            8,
-            witness_text(map(&mut witness_context(4, 1, 8))),
-            "-12",
-        ),
-        (
-            "W20 below",
-            3,
-            1,
-            8,
-            witness_text(map(&mut witness_context(3, 1, 8))),
-            "ResourceLimit",
-        ),
-        (
-            "H01 -3",
-            2,
-            1,
-            7,
-            witness_text(
-                ResidueRing::new(&int(-3), &mut witness_context(2, 1, 7))
-                    .map(|r| r.modulus().clone()),
-            ),
-            "OutsideDomain",
-        ),
-        (
-            "H01 7",
-            3,
-            1,
-            7,
-            witness_text(
-                ResidueRing::new(&int(7), &mut witness_context(3, 1, 7))
-                    .map(|r| r.modulus().clone()),
-            ),
-            "7",
-        ),
-        (
-            "H02 5 + 4",
-            3,
-            3,
-            21,
-            witness_text(z7.add(&int(5), &int(4), &mut witness_context(3, 3, 21))),
-            "2",
-        ),
-        (
-            "H02 5 - 4",
-            3,
-            3,
-            21,
-            witness_text(z7.subtract(&int(5), &int(4), &mut witness_context(3, 3, 21))),
-            "1",
-        ),
-        (
-            "H02 3 * 5",
-            5,
-            3,
-            21,
-            witness_text(z7.multiply(&int(3), &int(5), &mut witness_context(5, 3, 21))),
-            "1",
-        ),
-        (
-            "H03",
-            3,
-            2,
-            13,
-            witness_text(z7.negate(&int(3), &mut witness_context(3, 2, 13))),
-            "4",
-        ),
-        (
-            "H04 1 / 3",
-            5,
-            6,
-            42,
-            witness_text(residue_quotient(
-                &z7,
-                &int(1),
-                &int(3),
-                &mut witness_context(5, 6, 42),
-            )),
-            "5",
-        ),
-        (
-            "H04 3 / 0",
-            3,
-            3,
-            17,
-            witness_text(
-                z7.unit_inverse(&int(0), &mut witness_context(3, 3, 17))
-                    .map(|_| 0),
-            ),
-            "DivisionByZero",
-        ),
-    ];
-    for (name, _, _, _, got, expected) in &rows {
-        assert_eq!(got, expected, "{name}");
+    for witness in &RING_WITNESSES {
+        let name = witness.theorem;
+        let limits = Limits::new()
+            .with_max_integer_bits(witness.bits)
+            .with_max_nodes(witness.nodes)
+            .with_max_storage_bytes(witness.bytes);
+        let context = &mut Context::new(limits, CancelFlag::new());
+        assert_eq!((witness.call)(context), witness.expected, "{name}");
+        let work = context.work_used();
+        let tight = &mut Context::new(tight_ring_limits(witness, work), CancelFlag::new());
+        assert_eq!((witness.call)(tight), witness.expected, "{name}: tight");
+        assert_eq!(tight.work_used(), work, "{name}: tight work");
+        if let Some(bits) = witness.no_value {
+            let below = &mut Context::new(limits.with_max_integer_bits(bits), CancelFlag::new());
+            assert_eq!(
+                (witness.call)(below),
+                "ResourceLimit(IntegerBits)",
+                "{name}: {bits} bits"
+            );
+        }
     }
-    let below = witness_text(z7.negate(&int(3), &mut witness_context(2, 2, 13)));
-    assert_eq!(below, "ResourceLimit", "H03 below");
-    let h05 = witness_text(
-        z9.unit_inverse(&int(0), &mut witness_context(4, 2, 12))
-            .map(|_| 0),
+}
+
+/// An operation that builds a value of at most `bits` bits for `amount`
+/// units: under one bit less it fails with `ResourceLimit` naming
+/// `max_integer_bits` and charges nothing, with one unit less it fails with
+/// `ResourceLimit` naming `max_work`, and with both it charges `amount`.
+fn assert_checked_and_charged<T>(
+    what: &str,
+    bits: u64,
+    amount: u64,
+    run: &dyn Fn(&mut Context) -> Result<T>,
+) {
+    let limits = Limits::new().with_max_integer_bits(bits);
+    let narrow = &mut Context::new(limits.with_max_integer_bits(bits - 1), CancelFlag::new());
+    let error = run(narrow).err().unwrap();
+    let integer_bits = Some(LimitId::Field(LimitField::IntegerBits));
+    assert_eq!(
+        outcome(&error),
+        (ErrorKind::ResourceLimit, integer_bits),
+        "{what}"
     );
-    assert_eq!(h05, "DivisionByZero", "H05");
+    assert_eq!(
+        narrow.work_used(),
+        0,
+        "{what}: a rejected bound charges nothing"
+    );
+    let short = &mut Context::new(limits.with_max_work(amount - 1), CancelFlag::new());
+    let error = run(short).err().unwrap();
+    let work = Some(LimitId::Field(LimitField::Work));
+    assert_eq!(outcome(&error), (ErrorKind::ResourceLimit, work), "{what}");
+    let exact = &mut Context::new(limits.with_max_work(amount), CancelFlag::new());
+    assert!(run(exact).is_ok(), "{what}");
+    assert_eq!(exact.work_used(), amount, "{what}");
+}
+
+// The bounds and the charges of the contract for the new elements of the
+// integers and of the residue rings Z/9 and Z/2^70: each operation checks
+// its bound before any charge and charges the stated amount, and a new
+// residue is admitted by its storage cost.
+#[test]
+fn integers_and_residue_rings_check_and_charge_new_elements() {
+    let wide = Integer::from(1_u64 << 40);
+    assert_checked_and_charged("1 in Z", 1, 1, &|c| IntegerRing.one(c));
+    assert_checked_and_charged("-12 * 1 in Z", 4, 1, &|c| {
+        IntegerRing.from_integer(&int(-12), c)
+    });
+    assert_checked_and_charged("1 / -1 in Z", 1, 1, &|c| {
+        IntegerRing.unit_inverse(&int(-1), c)
+    });
+    assert_checked_and_charged("Z/9", 4, 1, &|c| ResidueRing::new(&int(9), c));
+    let z9 = ring(9);
+    let (a, b) = (int(5), int(7));
+    assert_checked_and_charged("0 in Z/9", 4, 1, &|c| z9.zero(c));
+    assert_checked_and_charged("1 in Z/9", 4, 1, &|c| z9.one(c));
+    assert_checked_and_charged("-1 * 1 in Z/9", 4, 1, &|c| z9.from_integer(&int(-1), c));
+    assert_checked_and_charged("2^40 * 1 in Z/9", 41, 1, &|c| z9.from_integer(&wide, c));
+    assert_checked_and_charged("-a in Z/9", 4, 1, &|c| z9.negate(&a, c));
+    assert_checked_and_charged("a + b in Z/9", 4, 1, &|c| z9.add(&a, &b, c));
+    assert_checked_and_charged("a - b in Z/9", 4, 1, &|c| z9.subtract(&a, &b, c));
+    assert_checked_and_charged("a b in Z/9", 6, 2, &|c| z9.multiply(&a, &b, c));
+    let large = ResidueRing::new(&integer_of(1_i128 << 70), &mut roomy()).unwrap();
+    let big = integer_of((1_i128 << 69) + 1);
+    assert_checked_and_charged("a + a in Z/2^70", 71, 2, &|c| large.add(&big, &big, c));
+    assert_checked_and_charged("a a in Z/2^70", 140, 2 * 2 + 3 * 2, &|c| {
+        large.multiply(&big, &big, c)
+    });
+    let storage = Some(LimitId::Field(LimitField::StorageBytes));
+    let tight = &mut Context::new(Limits::new().with_max_storage_bytes(5), CancelFlag::new());
+    let error = z9.add(&a, &b, tight).unwrap_err();
+    assert_eq!(
+        outcome(&error),
+        (ErrorKind::ResourceLimit, storage),
+        "3 needs 6 bytes"
+    );
+    let enough = &mut Context::new(Limits::new().with_max_storage_bytes(6), CancelFlag::new());
+    assert_eq!(z9.add(&a, &b, enough).unwrap(), int(3));
 }
 
 // ---------------------------------------------------------------------------
@@ -1604,9 +1713,9 @@ fn integer_and_residue_ring_laws(seed: u64) {
 // The ring part of the property tests: associativity, commutativity and
 // distributivity from fixed seeds, 1,000 cases each against the model and
 // 50 of large operands, the ring axioms on fixed inputs and the agreement
-// with the model, for Z and for Z/n with the moduli of the tool's `rings`
-// module. The zero ring and the checks of the characteristic are not run,
-// as that module states.
+// with the model, and the characteristic, zero for Z and n for Z/n, for Z
+// and for Z/n with the moduli of the tool's `rings` module. The zero ring
+// is not run, as that module states.
 #[test]
 fn integer_and_residue_rings_satisfy_the_ring_laws() {
     integer_and_residue_ring_laws(0x2A71_0B5E);
@@ -1626,6 +1735,7 @@ fn integer_and_residue_rings_satisfy_the_ring_laws() {
         &[0, 1, -1, 7, -65_521],
         60,
     );
+    characteristic_zero(&integers, &[1, -1, 7, -65_521, i64::MAX]);
     for ring in residue_rings() {
         let n = ring.modulus();
         let drawn: Vec<u64> = (0..30)
@@ -1647,6 +1757,7 @@ fn integer_and_residue_rings_satisfy_the_ring_laws() {
             -i64::try_from(n).unwrap(),
         ];
         ring_model_agreement(&ring, &values, &some, &integers, 120);
+        characteristic_prime(&ring, &integers);
     }
 }
 

@@ -13,10 +13,10 @@
 //! which shares no step with the residue functions of the library.
 //!
 //! The zero ring $\mathbb{Z}/1$, in which $0 = 1$, is not checked here: the
-//! ring axioms of the tool require $0 \ne 1$. The characteristic of a
-//! residue ring with a composite modulus is neither zero nor a prime, which
-//! the checks of the characteristic of the tool take, so they do not run on
-//! these rings.
+//! ring axioms of the tool require $0 \ne 1$. The characteristic of
+//! $\mathbb{Z}/n$ is $n$, which the check of a positive characteristic takes
+//! as it takes the prime $p$; the Frobenius check is not run, since it holds
+//! only for a prime.
 
 use kalyx::coefficient::{Integers as IntegerRing, ResidueRing};
 use kalyx::number::{Integer, Rational};

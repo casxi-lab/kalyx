@@ -524,16 +524,27 @@ pub fn ring_accounting<A: Inspect>(
     }
     for (a, b) in pairs {
         let (x, y) = (adapter.representation(a), adapter.representation(b));
-        let inputs = || format!("{x} {y}");
+        let inputs = || {
+            format!(
+                "{} {}",
+                adapter.representation(a),
+                adapter.representation(b)
+            )
+        };
         apply(format!("{x} + {y}"), &|c| ring.add(a, b, c), &inputs);
         apply(format!("{x} - {y}"), &|c| ring.subtract(a, b, c), &inputs);
         apply(format!("{x} * {y}"), &|c| ring.multiply(a, b, c), &inputs);
         apply(format!("-{x}"), &|c| ring.negate(a, c), &inputs);
     }
     for (a, b) in pairs {
-        let (x, y) = (adapter.representation(a), adapter.representation(b));
-        let inputs = || format!("{x} {y}");
-        let label = format!("{label}: zero test of {x}");
+        let inputs = || {
+            format!(
+                "{} {}",
+                adapter.representation(a),
+                adapter.representation(b)
+            )
+        };
+        let label = format!("{label}: zero test of {}", adapter.representation(a));
         check.apply(
             limits,
             &Run {

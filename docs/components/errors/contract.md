@@ -20,10 +20,14 @@ contract). The request context, the only code that constructs request
 failures, returns them from its charge points and checks. The exact numbers
 (`kalyx::number` and `kalyx::coefficient`) are the first entries of the
 library that compute: they return the faults `DivisionByZero`, `Syntax` and
-`Internal` and the request failures of the context, and the integer kernel
-and the prime fields of the exact numbers return `OutsideDomain` as well.
-The crate-internal pair check of the coefficient fields returns
-`VariableMismatch`; no layer of the library calls it yet. An error carries
+`Internal` and the request failures of the context, and the integer kernel,
+the prime fields and the residue rings of the exact numbers return
+`OutsideDomain` as well. The crate-internal pair check of the coefficient
+fields returns `VariableMismatch`; no layer of the library calls it yet.
+The rings that are not fields and the maps return a result state of their
+own inside `Ok`, such as `Inexact`, `NonUnit` or `NotInDomain`: an enum of
+the answer that refines a `MathState`, as a feature status may, not a
+`Settled` value. An error carries
 the [cause frames](#cause-frames) that `Error::frames` lists: the command
 entry adds the entry frame to the errors of the entries of the operand
 table, of the reading of the operands and of the operation itself, and an

@@ -27,23 +27,23 @@ fields in `src/coefficient/prime.rs` and its child
 `src/coefficient/residue.rs` and the maps in `src/coefficient/maps.rs` at tier
 A1 (tested with a written contract); the trait is planned for tier A2 in
 release 0.2. Its Lean specification, with those of the rationals, the prime
-fields and the planned coefficient structures of the release, is in
-`verification/Kalyx/Spec/Fields/`; its statements are registered and proved,
-as [requirements and statements](#requirements-and-statements) lists. The
-first caller in the library is the [term core](../terms/contract.md), whose
-numbers, coefficients and constants are rationals; the
-[polynomials](../polynomials/contract.md) over $\mathbb{Q}$ reach their
-coefficients through the coefficient-field trait. The integer kernel has no
-caller in the library yet but the prime fields, which have none themselves:
-its first production caller is planned to be the GCD and the factorization of
-polynomials over $\mathbb{Q}$, in release 0.2, and the first production
-callers of the prime fields are planned to be the multimodular GCD over
-$\mathbb{Q}$ and the Berlekamp factorization, in the same release; those of
-the integers, of the reduction of the rationals into a prime field and of the
-residue rings are planned to be the primitive part of the GCD of polynomials
-over $\mathbb{Q}$, the multimodular GCD over $\mathbb{Q}$ and the Hensel
-lifting. Chinese remaindering is planned for tier A2 in release 0.4, and the
-kernel has no A3 upgrade.
+fields, the integers, the residue rings, the maps and the planned number
+fields, is in `verification/Kalyx/Spec/Fields/`; its statements are registered
+and proved, as [requirements and statements](#requirements-and-statements)
+lists. The first caller in the library is the [term
+core](../terms/contract.md), whose numbers, coefficients and constants are
+rationals; the [polynomials](../polynomials/contract.md) over $\mathbb{Q}$
+reach their coefficients through the coefficient-field trait. The integer
+kernel has no caller in the library yet but the prime fields, the integers and
+the residue rings, which have none themselves: its first production caller is
+planned to be the GCD and the factorization of polynomials over $\mathbb{Q}$,
+in release 0.2. The first production callers of the prime fields are planned
+to be the multimodular GCD over $\mathbb{Q}$ and the Berlekamp factorization,
+and those of the integers, of the reduction of the rationals into a prime
+field and of the residue rings, respectively, the primitive part of the GCD of
+polynomials over $\mathbb{Q}$, the multimodular GCD over $\mathbb{Q}$ and the
+Hensel lifting, all in release 0.2. Chinese remaindering is planned for tier
+A2 in release 0.4, and the kernel has no A3 upgrade.
 
 ## Scope
 
@@ -60,19 +60,22 @@ kernel has no A3 upgrade.
   `ZeroTest`, the field of rationals `Rationals`, and the prime fields
   `PrimeField` of the primes $p \lt 2^{32}$ with their elements
   `PrimeResidue`, whose constructor decides that the modulus is prime. The
-  crate-internal pair check of two parents, which fails with
-  `VariableMismatch` when they differ.
+  ring of integers `Integers` and the residue rings `ResidueRing`, with the
+  result-state subtraits `ExactDivision` and `UnitInverse`; the trait of
+  the maps between structures, `CoefficientMap`, with the maps
+  `IntegerEmbedding` of the integers into a ring and `RationalReduction` of
+  the rationals into a prime field. The crate-internal pair check of two
+  parents, which fails with `VariableMismatch` when they differ.
 - **Excluded, with their owners.**
   - The GCDs of the reduction of rationals: the reduction that num-rational
     does inside its own constructor is used, and is not an interface of
     kalyx; the integer kernel takes no part in it.
-  - The ring $\mathbb{Z}$ as a coefficient ring, the residue rings
-    $\mathbb{Z}/n$, $\mathbb{Q}(a)$, the result-state subtraits of rings that
-    are not fields, and maps between structures, such as the reduction of
-    integers and rationals into a prime field: the coefficient fields of
-    release 0.2, planned. Their requirements are stated below, marked as
-    planned, and the Lean specification of the coefficient fields states
-    them already. The
+  - The number fields $\mathbb{Q}(a)$ and the map of the rationals into a
+    number field: the number fields of release 0.2, planned; their
+    requirements are stated below, marked as planned, and the Lean
+    specification of the coefficient fields states them already. Mapping
+    polynomials coefficient by coefficient: the polynomial rings over the
+    new coefficient structures, release 0.2. The
     operations on the polynomials over a prime field beyond those of the
     [polynomials](../polynomials/contract.md), such as division with
     remainder, and the Berlekamp factorization: the basic polynomial
@@ -141,11 +144,14 @@ the element `Integer` and implementing `CoefficientRing`; their result-state
 subtraits `ExactDivision`, which `Integers` implements, and `UnitInverse`,
 which both implement, with the outcomes `RingQuotient<E>` (`Quotient(E)` or
 `Inexact`) and `RingInverse<E>` (`Inverse(E)` or `NonUnit(Integer)`); and
-the maps: the trait `CoefficientMap` with its outcome `MapResult<E>`
-(`Mapped(E)` or `NotInDomain`), `IntegerEmbedding<K>` with
-`IntegerEmbedding::new(target)`, and `RationalReduction` with
-`RationalReduction::new(field)`. The three outcomes are `#[non_exhaustive]`
-and derive `Clone`, `Debug`, `PartialEq`, `Eq` and `Hash`.
+the maps: the trait `CoefficientMap`, with the associated types `Source`
+and `Target` and the methods `source()`, `target()` and `map(a, context)`,
+and its outcome `MapResult<E>` (`Mapped(E)` or `NotInDomain`);
+`IntegerEmbedding<K>`, with `IntegerEmbedding::new(target)` and `Clone`,
+`Debug`, `PartialEq`, `Eq` and `Hash`; and `RationalReduction`, with
+`RationalReduction::new(target)` and `Clone`, `Copy`, `Debug`, `PartialEq`,
+`Eq` and `Hash`. The three outcomes are `#[non_exhaustive]` and derive
+`Clone`, `Debug`, `PartialEq`, `Eq` and `Hash`.
 
 Crate-internal: `Rational::literal_at(text, offset, context)`, the literal
 conversion for the parser, whose errors carry spans shifted by `offset`;
@@ -154,8 +160,9 @@ conversion for the parser, whose errors carry spans shifted by `offset`;
 the parser and `from_integer` of a prime field reads its remainder;
 `require_same_parent(left, right, context)` of `kalyx::coefficient`, the
 pair check of [the coefficient-field trait](#the-coefficient-field-trait);
-`residue_sum`, `residue_difference` and `residue_product` of the integer
-kernel, the residues of [residue rings](#residue-rings);
+`residue_remainder`, `residue_sum`, `residue_difference` and
+`residue_product` of the integer kernel, the residues of
+[residue rings](#residue-rings);
 `Rational::binary(other, operation, span, context)`, the binary operations
 with the caller's span on the error; `words(bits)`, the machine words
 $\max(1, \lceil \mathit{bits} / 64 \rceil)$ by which the products, the
@@ -175,7 +182,9 @@ operators (`E0369`). The fields of `Congruence`, `IntegerDivision` and
 (`E0451`). So are those of `PrimeField` and `PrimeResidue`, whose
 `compile_fail` documentation tests check that a prime field and a residue
 cannot be built from their fields (`E0451`) and that residues have no
-comparison operators (`E0369`).
+comparison operators (`E0369`), and the field of `ResidueRing`, whose
+`compile_fail` documentation test checks that a residue ring cannot be
+built from a modulus that its constructor did not check (`E0451`).
 
 ## Rules
 
@@ -604,11 +613,12 @@ in which nothing else is retained.
   costs of coefficients only from `measure`, and every later coefficient
   field implements it with a formula of its own.
 - **Sealing.** Both traits have the supertrait `Sealed` of a private module,
-  so only kalyx implements them, until 1.0, and later releases can add
+  and so do, through them, the subtraits `ExactDivision` and `UnitInverse`,
+  and `CoefficientMap` directly, so only kalyx implements them, until 1.0, and later releases can add
   required methods without breaking callers. The `compile_fail` documentation
   test of `CoefficientRing` checks that a type outside the library cannot
   implement it even with every method (`E0603`).
-- **No default methods.** Neither trait has a default method, so no
+- **No default methods.** None of these traits has a default method, so no
   implementation calls a default method on `self`; the parents have no
   lifetime parameters, and no method takes a closure.
 - **`ZeroTest`.** `Zero`, `Nonzero` or `Undecided(U)`. It is the registered
@@ -842,9 +852,13 @@ field: it implements `CoefficientRing` and the two result-state subtraits.
 - **Inverse of a unit.** `UnitInverse::unit_inverse(a)` fails with
   `Fault(DivisionByZero)` for $a = 0$ before any check or charge, then checks
   $\lvert a \rvert$ bits and charges one unit. The units are $1$ and $-1$,
-  each its own inverse: `RingInverse::Inverse(a)`. Any other integer is not a
+  each its own inverse: `RingInverse::Inverse(a)`. Any other nonzero integer is not a
   unit: `RingInverse::NonUnit(d)` with $d = \lvert a \rvert = \gcd(a, 0)$,
-  the divisor that shows it, after the charges of `Integer::absolute`.
+  the divisor that shows it, after the charges of `Integer::absolute`. The
+  choice of this divisor is stated only here and in the documentation, so
+  `unit_inverse` of `Integers` does not follow
+  [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
+  and is listed under it.
 
 ### Residue rings
 
@@ -854,12 +868,20 @@ by `modulus`, and is built only by `ResidueRing::new(n)`, which fails with
 `Fault(OutsideDomain)` for $n \le 0$ before any check or charge and
 otherwise checks $\lvert n \rvert$ bits and charges one unit. Its `Element`
 is `Integer`, the least nonnegative residue $0 \le a \lt n$, and its
-`Undecided` is `std::convert::Infallible`. $\mathbb{Z}/1$ is the zero ring,
+`Undecided` is `std::convert::Infallible`. The least nonnegative residue as
+the representative of a class is stated only in the documentation, so the
+elements of `ResidueRing` and its `unit_inverse`, whose divisor is
+$\gcd(a, n)$, do not follow
+[convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
+and are listed under it, as `PrimeResidue::value` and `modular_inverse`
+are. $\mathbb{Z}/1$ is the zero ring,
 in which $0 = 1$ and `one` is 0. Two residue rings are the same parent
 exactly when their moduli are equal, which `same_parent` compares without
 a charge; $\mathbb{Z}/p$ and $\mathbb F_p$ are different parents.
 
-**Order.** Every method first tests its residues: a negative residue or one
+**Order.** Every method but `measure` first tests its residues, as the
+receiver rule of [the trait](#the-coefficient-field-trait) assumes them in
+the ring and the prime fields test them: a negative residue or one
 at or above $n$ belongs to another ring and fails with
 `Fault(OutsideDomain)` before any check or charge, as in the prime fields.
 A method then checks the bound of its work against `max_integer_bits`,
@@ -873,13 +895,15 @@ The bounds and the charges, with $W(x)$ the machine words of $x$:
 | `zero`, `one` | $\lvert n \rvert$ | 1 |
 | `negate`, `add`, `subtract` | $\lvert n \rvert$ | $W(n)$ |
 | `multiply` | $\lvert a \rvert + \lvert b \rvert$ | $W(a) W(b) + W(\lvert a \rvert + \lvert b \rvert) W(n)$ |
-| `from_integer(m)` | $\max(\lvert m \rvert, \lvert n \rvert)$, as `Integer::divide_with_remainder` | $W(m) W(n)$ |
+| `from_integer(m)` | $\max(\lvert m \rvert, \lvert n \rvert)$, the bound of a remainder | $W(m) W(n)$ |
 | `unit_inverse(a)` | as `modular_inverse`: $\max(\lvert a \rvert, \lvert n \rvert)$ and $\lvert n \rvert + 2$ for $n \gt 1$ | as `modular_inverse` |
 
 A sum, a difference and a negation never leave the bits of $n$: the
 residues are computed by crate-internal functions of the integer kernel, as
 $a - (n - b)$ or $a + b$ for a sum and $a - b$ or $a + (n - b)$ for a
-difference, and a product is the integer product followed by its remainder.
+difference, a product is the integer product followed by its remainder, and
+the image of an integer is its remainder alone, so that no quotient is
+built or admitted.
 `zero_test` always decides and charges nothing, and `measure` is the cost of
 the integer $a$, one node and $\lvert a \rvert + 4$ bytes.
 
@@ -893,7 +917,7 @@ the integer $a$, one node and $\lvert a \rvert + 4$ bytes.
   method: a quotient $a / b$ is the product of $a$ with the inverse of the
   unit $b$, and a negative power is a power of the inverse of the base, so
   both take the outcome of `unit_inverse`: a non-unit divisor or base gives
-  its factor, and zero gives `DivisionByZero`.
+  its factor, and zero gives `DivisionByZero` for $n \gt 1$.
 - **Pair check.** The pair check `require_same_parent` of two residue rings
   compares their moduli without a charge and fails with
   `Fault(VariableMismatch)` for different moduli, before any zero divisor of
@@ -902,46 +926,54 @@ the integer $a$, one node and $\lvert a \rvert + 4$ bytes.
 ### Maps
 
 A map between coefficient structures implements `CoefficientMap`, a sealed
-trait with the associated types `Source` and `Target`, the source and the
-target parent, and the method `map(a, context)`, which returns
+trait with the associated types `Source` and `Target`, the methods
+`source()` and `target()`, which read the two parents, and the method
+`map(a, context)`, which returns
 `MapResult::Mapped(image)` for an element in the domain of the map and the
 result state `MapResult::NotInDomain` otherwise, never an error apart from
 the checks and charges of the context. `MapResult` refines the state
 `NotApplicable` for one element and one map.
 
 - **The integers into a ring.** `IntegerEmbedding::new(target)` is the
-  total map $n \mapsto n \cdot 1$ of `Integers` into `Rationals`, a
-  `PrimeField` or a `ResidueRing`; its image is `from_integer` of the
-  target, with its checks and charges.
-- **The rationals into a prime field.** `RationalReduction::new(field)` maps
+  total map $n \mapsto n \cdot 1$ of `Integers` into any coefficient ring,
+  so far `Rationals`, a `PrimeField` or a `ResidueRing`; its image is
+  `from_integer` of the target, with its checks and charges.
+- **The rationals into a prime field.** `RationalReduction::new(target)` maps
   a rational $a/b$ in lowest terms to $a b^{-1}$ in $\mathbb F_p$ when
   $p \nmid b$. It reduces the denominator with `from_integer` of the field,
   tests it for zero, and gives `NotInDomain` when it is zero; otherwise it
   reduces the numerator, inverts the reduced denominator and multiplies,
   with the checks and charges of those operations. A rational outside the
-  domain is a result state, not `OutsideDomain`; this corrects the earlier
-  rule that a partial map gives a result state only by stating which state
-  and when.
+  domain is the result state `MapResult::NotInDomain`, not `OutsideDomain`,
+  and keeps the charges of the reduction and the zero test of its
+  denominator: the earlier rule said only that a partial map gives a result
+  state, and kalyx names the state and the point at which it is decided.
 - **Paths.** A ring homomorphism out of $\mathbb{Z}$ is unique, so the
   integers into $\mathbb F_p$ through the rationals agree with
   `IntegerEmbedding` into $\mathbb F_p$.
+- **No frames.** The operations of `Integers` and `ResidueRing` and the maps
+  open no frame and reserve no temporary
+  (`scalar_operations_and_maps_hold_no_frame_or_reservation`); their
+  storage is that of the values they return.
 
 ## Requirements
 
 The requirement identifiers are those of the coefficient fields of the
 earlier implementation of the casξ computer algebra system; they are never
 renumbered or reused. Each entry states the part of the requirement that
-applies to the rationals, the prime fields and the trait, as kalyx
-implements it, and the tests that are its evidence. Where a requirement
-extends to the coefficient structures of release 0.2 that are not
-implemented yet, the integer coefficient ring, the residue rings, the number
-fields and the maps between structures, its entry states that part as
-planned; [FLD-R05](#fld-r05) and [FLD-R11](#fld-r11) apply to them alone.
-The Lean specification states every entry but the literals, as
+applies to the rationals, the prime fields, the integers, the residue rings,
+the maps and the trait, as kalyx implements it, and the tests that are its
+evidence. Where a requirement extends to the number fields of release 0.2,
+which are not implemented yet, its entry states that part as planned;
+[FLD-R05](#fld-r05) applies to them alone. The Lean specification states
+every entry but the literals, as
 [requirements and statements](#requirements-and-statements) lists. Tests
 are in `tests/numbers.rs`, and those of FLD-R14 and FLD-R15 in
-`tests/integers.rs`, unless the entry names
-`tests/coefficient.rs` or a file below `src/number/`. The bit check of
+`tests/integers.rs`, unless the entry names `tests/coefficient.rs`,
+`src/coefficient/tests.rs` or a file below `src/number/`; the tests of the
+integers as a coefficient ring, of the residue rings and of the maps are
+all in `tests/coefficient.rs`, apart from the one of the pair check in
+`src/coefficient/tests.rs`. The bit check of
 an integer is [CTX-R07](../context/contract.md#ctx-r07) of the context.
 
 ### FLD-R01
@@ -954,11 +986,11 @@ operation returns one.
 In a prime field every element is the least nonnegative residue of its
 class, which every method returns.
 
-Planned: in a number field $\mathbb{Q}(a)$ every element is a polynomial in
-$a$ of degree below that of the minimal polynomial, which denotes it
-uniquely, and every operation returns it. The canonical forms of the
-integers and the residue rings are those of [FLD-R14](#fld-r14) and
-[FLD-R15](#fld-r15).
+The canonical forms of the integers and the residue rings are those of
+[FLD-R14](#fld-r14) and [FLD-R15](#fld-r15). Planned: in a number field
+$\mathbb{Q}(a)$ every element is a polynomial in $a$ of degree below that of
+the minimal polynomial, which denotes it uniquely, and every operation
+returns it.
 
 - **Implemented here.** The private fields of `Rational`, the reduction of
   `new` and of the kernels, and the fast paths, which build a fraction without
@@ -1055,15 +1087,18 @@ it.
 ### FLD-R04
 
 **Zero tests.** A zero test answers zero, nonzero or undecided; the zero tests
-of the rationals and of the prime fields are exact and never undecided, which
-their reason type `Infallible` makes impossible.
+of the rationals, the prime fields, the integers and the residue rings are
+exact and never undecided, which their reason type `Infallible` makes
+impossible.
 
-Planned: the zero tests of the integer coefficient ring, the residue rings
-and the number fields are exact as well, and never undecided.
+Planned: the zero tests of the number fields are exact as well, and never
+undecided.
 
-- **Implemented here.** `zero_test` of `Rationals` and of `PrimeField`.
-- **Evidence.** Positive: `rationals_decide_every_zero_test_without_a_charge`
-  and `prime_fields_decide_every_zero_test_without_a_charge` in
+- **Implemented here.** `zero_test` of `Rationals`, `PrimeField`, `Integers`
+  and `ResidueRing`.
+- **Evidence.** Positive: `rationals_decide_every_zero_test_without_a_charge`,
+  `prime_fields_decide_every_zero_test_without_a_charge` and
+  `zero_tests_of_integers_and_residues_are_exact` in
   `tests/coefficient.rs`. Negative: `rationals_have_inverses_and_zero_has_none`
   and `prime_fields_have_inverses_and_zero_has_none` in
   `tests/coefficient.rs`, which check that the test answers zero exactly for
@@ -1113,8 +1148,11 @@ this entry.
   rationals into a number field is planned with the number fields.
 - **Evidence.** Positive: the map of the integers into the rationals in
   `the_stated_bounds_of_the_residue_and_map_witnesses_admit_their_results`,
-  and the documentation tests of `IntegerEmbedding` and
-  `RationalReduction`; the statements of the specification are those of
+  and the documentation tests of `IntegerEmbedding` and of
+  `RationalReduction`. Negative: the documentation test of
+  `RationalReduction`, in which $1/7$ gives `MapResult::NotInDomain` in
+  $\mathbb F_7$. Also `scalar_operations_and_maps_hold_no_frame_or_reservation`.
+  The statements of the specification are those of
   [requirements and statements](#requirements-and-statements).
 
 ### FLD-R12
@@ -1142,11 +1180,11 @@ report `ResourceLimit` naming `max_integer_bits` where the estimate or the
 result is above the limit, returns a value only where the result is within
 it, and returns its value where the estimate is within it. It states no
 charges, cancellation or deadlines, and it is not refined against the code.
-The bit checks of the residue rings, the number fields and the maps are not
-stated yet.
+The Lean specification does not state the bit checks of the residue rings,
+the number fields and the maps yet.
 
-- **Implemented here.** Every operation of `Rational`, of `Rationals` and of
-  `PrimeField`.
+- **Implemented here.** Every operation of `Rational`, of `Rationals`, of
+  `PrimeField`, of `Integers` and of `ResidueRing`, and the maps.
 - **Evidence.** Positive: `operations_charge_one_unit_and_powers_by_their_exponent`
   and `rational_products_quotients_and_powers_charge_word_products`.
   Negative: `an_addition_beyond_max_integer_bits_is_rejected_before_any_charge`,
@@ -1171,9 +1209,15 @@ stated yet.
   `rationals_measure_their_elements_by_the_storage_formula`,
   `prime_fields_check_and_charge_new_elements`, with one bit and one unit
   below every amount, `prime_fields_are_charged_exactly_and_roll_back`,
-  `prime_fields_are_cancelled_at_every_charge_point` and
-  `prime_fields_measure_their_elements_by_the_storage_formula` in
-  `tests/coefficient.rs`, and in `src/number/positive_compare_tests.rs`
+  `prime_fields_are_cancelled_at_every_charge_point`,
+  `prime_fields_measure_their_elements_by_the_storage_formula`,
+  `integers_and_residue_rings_check_and_charge_new_elements`, with one bit and
+  one unit below every amount and a residue one byte beyond the storage
+  limit, `integer_and_residue_rings_are_charged_exactly_and_roll_back`,
+  `integer_and_residue_rings_are_cancelled_at_every_charge_point`,
+  `integer_elements_are_measured_by_their_bits` and
+  `residues_are_measured_by_their_bits` in `tests/coefficient.rs`, and in
+  `src/number/positive_compare_tests.rs`
   `the_comparison_takes_the_first_path_that_applies`,
   `positive_comparison_matches_an_independent_small_integer_oracle`,
   `equal_adjacent_and_disjoint_product_bit_ranges_remain_exact`,
@@ -1214,11 +1258,13 @@ $\mathbb{Z}$ are those of [FLD-R11](#fld-r11).
 - **Implemented here.** The operations of `Integer`, `gcd`, `lcm` and
   `extended_gcd` in `src/number/integer.rs`, and the parent `Integers` with
   `ExactDivision` and `UnitInverse` in `src/coefficient/integers.rs`, as
-  [integers](#integers) states; the divisor of a non-unit is
-  $\lvert a \rvert$.
-- **Evidence.** Positive: `ex1_gcd_lcm_and_bezout_coefficients`,
-  `integer_exact_division_gives_a_quotient_or_inexact`,
-  `integer_unit_inverse_gives_the_inverse_or_a_non_unit` and
+  [integers](#integers) states. The divisor of a non-unit,
+  $\lvert a \rvert = \gcd(a, 0)$, is fixed by kalyx: the Lean specification
+  gives the integers no inverse of a unit, only exact division and the
+  units $\pm 1$.
+- **Evidence.** Positive: `integer_exact_division_gives_a_quotient_or_inexact`
+  and `integer_unit_inverse_gives_the_inverse_or_a_non_unit` in
+  `tests/coefficient.rs`, `ex1_gcd_lcm_and_bezout_coefficients` and
   `the_stated_bounds_of_the_integer_witnesses_admit_their_results`, which
   runs the witnesses of the GCD, the LCM, the ring operations, the negation
   and exact division of the earlier specification at their stated bounds,
@@ -1270,19 +1316,20 @@ above the estimates of the earlier requirement; the others are its
 estimates of $b + 2$ bits for an inverse and $2 b$ bits for each product of
 a power, $b$ being the bits of the modulus.
 
-The residue rings $\mathbb{Z}/n$ as coefficient rings, `ResidueRing`. The parent
-is the modulus $n \ge 1$, and building it from an integer $n \le 0$ is
-`OutsideDomain`; $\mathbb{Z}/1$ is the zero ring, in which $0 = 1$ is a
+The residue rings $\mathbb{Z}/n$ are coefficient rings, `ResidueRing`,
+whose parent is the modulus $n \ge 1$; building it from an integer $n \le 0$
+is `OutsideDomain`; $\mathbb{Z}/1$ is the zero ring, in which $0 = 1$ is a
 unit with the inverse 0. Elements are the least nonnegative residues
-$0 \le a \lt n$; a method given a residue at or above $n$ fails with
-`OutsideDomain`, as the methods of a prime field do; the zero test is
+$0 \le a \lt n$; a method given a negative residue or one at or above $n$
+fails with `OutsideDomain`, as the methods of a prime field do; the zero test is
 exact. A residue $a$ is a unit exactly when $\gcd(a, n) = 1$. The inverse
 of the result-state subtrait gives a unit its inverse, and a nonzero residue
 that is not a unit the result state *not a unit* with the factor
 $d = \gcd(a, n)$, $1 \lt d \lt n$; for $n \gt 1$ the inverse of zero,
 a division by zero and a negative power of zero are `DivisionByZero`, as in
 the prime fields. Division and negative powers take the outcomes of the
-inverse of the divisor and of the base, and $a^0 = 1$, $0^0$ included.
+inverse of the divisor and of the base, and a power $a^0$, composed from
+products, is 1, $0^0$ included.
 Residues of different moduli are `VariableMismatch`, before a zero divisor.
 $\mathbb{Z}/p$ and $\mathbb F_p$ are different parents over the same ring:
 their sums, differences and products agree, and so do the inverses of their
@@ -1295,20 +1342,24 @@ no division or power method.
 
 - **Implemented here.** The parent `ResidueRing` with `UnitInverse` in
   `src/coefficient/residue.rs`, as [residue rings](#residue-rings) states,
-  and `modular_inverse`, `modular_power`,
-  `Congruence::new` and `crt` in `src/number/integer.rs`.
-- **Evidence.** Positive: `ex2_modular_powers_and_inverses`,
-  `residue_inverses_give_the_inverse_a_factor_or_division_by_zero`,
-  `the_stated_bounds_of_the_residue_and_map_witnesses_admit_their_results`
-  and `residue_witnesses_of_the_pair_check` in `src/coefficient/tests.rs`,
+  and `modular_inverse`, `modular_power`, `Congruence::new` and `crt` in
+  `src/number/integer.rs`.
+- **Evidence.** Positive, in `tests/coefficient.rs`:
+  `residue_inverses_give_the_inverse_a_factor_or_division_by_zero` and
+  `the_stated_bounds_of_the_residue_and_map_witnesses_admit_their_results`,
+  which runs the witnesses of the residue rings of the earlier
+  specification at their stated bounds; in `src/coefficient/tests.rs`,
+  `residue_witnesses_of_the_pair_check`; and `ex2_modular_powers_and_inverses`,
   `ex3_chinese_remaindering_accepts_non_coprime_moduli` and
   `the_stated_bounds_of_the_integer_witnesses_admit_their_results`, which
   runs the witnesses of the inverse, the non-units, the modulus one, the
   powers and the reduction of a residue at their stated bounds. Negative:
-  `residue_rings_reject_non_positive_moduli_and_unreduced_residues`,
+  `residue_rings_reject_non_positive_moduli_and_unreduced_residues` in
+  `tests/coefficient.rs`,
   `a_modular_power_takes_one_path_under_every_bit_limit` and
   `non_positive_moduli_and_negative_powers_of_non_units_are_outside_the_domain`.
-  Also `modular_operations_match_exhaustive_residues`,
+  Also `integer_and_residue_rings_satisfy_the_ring_laws` in
+  `tests/coefficient.rs`, `modular_operations_match_exhaustive_residues`,
   `crt_general_moduli_empty_duplicates_and_inconsistency`,
   `crt_solutions_satisfy_every_congruence_and_are_unique_modulo_the_lcm`,
   `request_budget_receiving_limits_preflight_and_cancellation`, the three
@@ -1330,15 +1381,15 @@ integers into $\mathbb F_p$ through the rationals agree with the map of the
 integers into $\mathbb F_p$, and the integers into a number field through
 the rationals agree with its `from_integer`. $\mathbb{Z}/p$ and
 $\mathbb F_p$ are different parents, joined by no edge; their values agree
-as [FLD-R15](#fld-r15) states. Only the parents of the prime fields are
-implemented; the rest is planned.
+as [FLD-R15](#fld-r15) states. The parents of the number fields and the map
+into them are planned; the rest is implemented.
 
-- **Implemented here.** `same_parent` of `PrimeField`, which compares the
-  moduli; the other parents and the maps are planned for release 0.2.
-- **Evidence.** For the prime fields,
-  `elements_of_different_prime_fields_fail_with_variable_mismatch` in
-  `src/coefficient/tests.rs`; the rest is planned with the implementation,
-  and the statements of the specification are those of
+- **Implemented here.** `same_parent` of `PrimeField` and of `ResidueRing`,
+  which compare the moduli, and of `Rationals` and `Integers`, which have
+  one parent each; the maps `IntegerEmbedding` and `RationalReduction`.
+- **Evidence.** `elements_of_different_prime_fields_fail_with_variable_mismatch`
+  and `residue_witnesses_of_the_pair_check` in `src/coefficient/tests.rs`;
+  the statements of the specification are those of
   [requirements and statements](#requirements-and-statements).
 
 ### Literals, without an identifier
@@ -1471,20 +1522,29 @@ element operations of the coefficient fields alone decide.
    kernel does not recurse, so it has no case of depth.
 7. **Integers and residue rings.** `tests/coefficient.rs` checks the
    outcomes of exact division and of the inverse of a unit, the range tests
-   and the moduli that the residue rings reject, the storage formula of each
-   parent, the exact zero tests, and that no operation or map opens a frame
-   or reserves a temporary; it runs the witnesses of the earlier
-   specification for the map of the integers into the rationals and for the
-   residue rings at their stated bounds recomputed by the formulas of kalyx,
+   and the moduli that the residue rings reject, the bound and the charge of
+   every new element of both parents at its amount and one bit and one unit
+   below, and a residue one byte beyond the storage limit
+   (`integers_and_residue_rings_check_and_charge_new_elements`), the storage
+   formula of each parent, the exact zero tests, and that no operation or
+   map opens a frame or reserves a temporary; it runs the witnesses of the
+   earlier specification for the map of the integers into the rationals and
+   for the residue rings at their stated bounds recomputed by the formulas
+   of kalyx, again with every other limit at 0 and exactly the work used,
    and one bit below where the witness names it, with those of the pair
    check in `src/coefficient/tests.rs`. The property-testing tool runs the
    ring part of its checks on $\mathbb{Z}$ and on $\mathbb{Z}/n$ for
-   $n$ = 2, 6, 9, 12, 65536 and 4294967297 (`tests/field_properties/rings.rs`):
-   associativity, commutativity and distributivity from fixed seeds, the
-   ring axioms on fixed inputs, the agreement with a model, and the work
-   accounting and the cancellation of every operation. The zero ring is not
-   run there, since the ring axioms of the tool require $0 \ne 1$, and the
-   checks of the characteristic do not apply to a composite modulus.
+   $n$ = 2, 6, 9, 12, 65536 and 4294967297 (`tests/field_properties/rings.rs`,
+   `integer_and_residue_rings_satisfy_the_ring_laws`): associativity,
+   commutativity and distributivity from fixed seeds, the ring axioms on
+   fixed inputs, the agreement with a model and the characteristic, zero or
+   $n$; and the work accounting and the cancellation of zero, one, the
+   images of integers, the sum, the difference, the product, the negation
+   and the zero test (`integer_and_residue_rings_are_charged_exactly_and_roll_back`,
+   `integer_and_residue_rings_are_cancelled_at_every_charge_point`). Exact
+   division and the inverse of a unit are checked at their bounds and
+   charges by the tests above, not by the tool. The zero ring is not run in
+   the tool, since its ring axioms require $0 \ne 1$.
 
 ## Extractability
 
@@ -1573,7 +1633,12 @@ of the integer kernel, `residue_sum`, `residue_difference` and
 `residue_product`, which take no context, have no loop and are not in the
 module list, as the kernel is not; `unit_inverse` calls `modular_inverse`.
 The maps hold their target parent, call its methods directly and match on
-the outcome of its zero test, with no closure or function value.
+the outcome of its zero test, with no closure or function value. Design
+rules 1 and 2 are met as adapted, as for the integer kernel: the integers
+and residues are num-bigint values allocated at run time after the check of
+their bits, and `RationalReduction` charges the reduction and the zero test
+of the denominator before it decides that a rational is outside its domain,
+and does not undo that charge.
 
 The pair check `require_same_parent` in `src/coefficient.rs` follows the
 same subset: it is one `if` on the result of `same_parent`, called directly

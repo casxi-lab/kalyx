@@ -190,6 +190,12 @@ pub(crate) fn residue_difference(a: &Integer, b: &Integer, n: &Integer) -> Integ
     }
 }
 
+/// $m \bmod n$, the least nonnegative remainder of any integer $m$, of at
+/// most $\lvert n \rvert$ bits.
+pub(crate) fn residue_remainder(m: &Integer, n: &Integer) -> Integer {
+    Integer(Euclid::rem_euclid(&m.0, &n.0))
+}
+
 /// $a b \bmod n$: the product, of at most $\lvert a \rvert + \lvert b \rvert$
 /// bits, then its least nonnegative remainder.
 pub(crate) fn residue_product(a: &Integer, b: &Integer, n: &Integer) -> Integer {

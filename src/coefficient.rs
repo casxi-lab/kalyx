@@ -1,7 +1,9 @@
 //! The coefficient-field trait: the element operations of the rings and
 //! fields whose elements are the coefficients of polynomials, with the field
-//! of rational numbers $\mathbb{Q}$, [`Rationals`], and the prime fields
-//! $\mathbb F_p$ of the primes $p \lt 2^{32}$, [`PrimeField`].
+//! of rational numbers $\mathbb{Q}$, [`Rationals`], the prime fields
+//! $\mathbb F_p$ of the primes $p \lt 2^{32}$, [`PrimeField`], the ring of
+//! integers $\mathbb{Z}$, [`Integers`], the residue rings $\mathbb{Z}/n$,
+//! [`ResidueRing`], and the maps between them.
 //!
 //! A trait is implemented by a value that describes the ring or field, its
 //! *parent structure*, and the elements are its associated type: [`Rationals`]
@@ -16,10 +18,13 @@
 //! that is not a field. Every method takes the parent as `&self`, and every
 //! method but [`measure`](CoefficientRing::measure) takes the request context
 //! last and returns a `Result`; `measure`, the storage cost of an element,
-//! takes no context and charges nothing. Both traits are
-//! sealed: only this library implements them, so later releases can add
-//! required methods without breaking callers, and callers cannot define their
-//! own coefficient fields yet. Neither trait has a default method.
+//! takes no context and charges nothing. A ring that is not a field has the
+//! result-state subtraits [`ExactDivision`] and [`UnitInverse`] instead, and
+//! a map between two parents implements [`CoefficientMap`]. Every trait of
+//! the module is sealed: only this library implements them, so later
+//! releases can add required methods without breaking callers, and callers
+//! cannot define their own coefficient fields yet. No trait has a default
+//! method.
 //!
 //! ```
 //! use kalyx::coefficient::{CoefficientField, CoefficientRing, Rationals, ZeroTest};

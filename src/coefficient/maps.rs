@@ -19,8 +19,9 @@ use crate::coefficient::{
 use crate::number::{Integer, Rational};
 use crate::{Context, Result};
 
-/// The total map $n \mapsto n \cdot 1$ of the integers into the ring `K`:
-/// into the rationals, a prime field or a residue ring.
+/// The total map $n \mapsto n \cdot 1$ of the integers into the ring `K`,
+/// for every coefficient ring `K`: so far the rationals, a prime
+/// field or a residue ring.
 ///
 /// The image of $n$ is [`from_integer`](CoefficientRing::from_integer) of
 /// the target, with its checks and charges; the map is always
@@ -78,11 +79,13 @@ impl<K: CoefficientRing> CoefficientMap for IntegerEmbedding<K> {
 /// lowest terms whose denominator $p$ does not divide maps to $a b^{-1}$,
 /// and any other rational is [`MapResult::NotInDomain`].
 ///
-/// The map reduces the denominator and the numerator with
-/// [`from_integer`](CoefficientRing::from_integer) of the field, in that
-/// order, tests the reduced denominator for zero, and only then inverts it
-/// and multiplies, with the checks and charges of those operations. A
-/// rational outside the domain is a result state, never `OutsideDomain`.
+/// The map reduces the denominator with
+/// [`from_integer`](CoefficientRing::from_integer) of the field and tests it
+/// for zero; only for a nonzero reduced denominator does it reduce the
+/// numerator, invert the denominator and multiply, with the checks and
+/// charges of those operations. A rational outside the domain is a result
+/// state, never `OutsideDomain`, and keeps the charges of the reduction and
+/// the zero test.
 ///
 /// ```
 /// use kalyx::coefficient::{CoefficientMap, MapResult, PrimeField, RationalReduction};
@@ -132,12 +135,14 @@ impl CoefficientMap for RationalReduction {
     /// [`MapResult::NotInDomain`].
     fn map(&self, a: &Rational, context: &mut Context) -> Result<MapResult<PrimeResidue>> {
         let denominator = self.target.from_integer(a.denominator(), context)?;
-        if self.target.zero_test(&denominator, context)? == ZeroTest::Zero {
-            return Ok(MapResult::NotInDomain);
+        match self.target.zero_test(&denominator, context)? {
+            ZeroTest::Zero => Ok(MapResult::NotInDomain),
+            ZeroTest::Nonzero | ZeroTest::Undecided(_) => {
+                let numerator = self.target.from_integer(a.numerator(), context)?;
+                let inverse = self.target.inverse(&denominator, context)?;
+                let image = self.target.multiply(&numerator, &inverse, context)?;
+                Ok(MapResult::Mapped(image))
+            }
         }
-        let numerator = self.target.from_integer(a.numerator(), context)?;
-        let inverse = self.target.inverse(&denominator, context)?;
-        let image = self.target.multiply(&numerator, &inverse, context)?;
-        Ok(MapResult::Mapped(image))
     }
 }
