@@ -28,10 +28,11 @@ records the state of its statements, as
 with remainder, the GCDs, modular powers, evaluation and the maps of
 polynomials coefficient by coefficient, which [FLD-R08](#fld-r08),
 [FLD-R09](#fld-r09), [POL-R12](#pol-r12) to [POL-R14](#pol-r14) and
-[FLD-R11](#fld-r11) state, are planned for release 0.2. The polynomials are
-written anew for kalyx after the design rules of the architecture: no code and
-no test is taken over from the earlier implementation, which served as a
-reference, so [PORTING](../../../PORTING.md) has no row for them; it records
+[FLD-R11](#fld-r11) state, and the polynomial ring as a coefficient ring,
+which [POL-R15](#pol-r15), [FLD-R05](#fld-r05) and [FLD-R20](#fld-r20)
+state, are planned for release 0.2. The polynomials are written anew for kalyx
+after the design rules of the architecture: no code and no test is taken over
+from the earlier implementation, which served as a reference, so [PORTING](../../../PORTING.md) has no row for them; it records
 the parts of their Lean specification that are taken over from the
 specification of the earlier implementation. Their first caller in the library
 is the [command entry](../command/contract.md), with its operations `expand`
@@ -55,13 +56,16 @@ states.
   coefficients that cancel to 0, the conversion back to a term and the
   derivative of a term; and the executable specification of the polynomials
   (tier A2) in Lean, with its statements and the replays of its vectors, which
-  also states the shared algorithms over a coefficient field, evaluation and
-  the maps of polynomials coefficient by coefficient, planned for release 0.2.
+  also states the shared algorithms over a coefficient field, evaluation, the
+  maps of polynomials coefficient by coefficient and the polynomial ring as a
+  coefficient ring, planned for release 0.2.
 - **Excluded, with their owners.**
   - Multivariate rings, monomial orders, the coefficient rings and fields other
     than $\mathbb{Q}$, $\mathbb F_p$, the integers and the residue rings, and
     the implementation of `CoefficientRing` for `PolynomialRing<K>`: the
-    coefficient fields of release 0.2.
+    coefficient fields of release 0.2. The requirements of that
+    implementation are stated below, marked as planned, and the Lean
+    specification of the polynomials states them already.
   - A value that stores a ring together with a polynomial, and the check of
     such pairs, which fails with `VariableMismatch` when two rings differ:
     with the first value that stores such a pair.
@@ -525,18 +529,21 @@ The identifiers `FLD-R` are those of the coefficient fields of the earlier
 implementation of the casξ computer algebra system, and each such entry states
 the part of the requirement that applies to the polynomials. The other
 requirements of the component have no identifier there: the component numbers
-them `POL-R01` to `POL-R14`, each with a name of what it states. No identifier
+them `POL-R01` to `POL-R15`, each with a name of what it states. No identifier
 is ever renumbered or reused. Each entry states the requirement as kalyx
 implements it, and the tests that are its evidence. [FLD-R08](#fld-r08),
 [FLD-R09](#fld-r09), [POL-R12](#pol-r12) to [POL-R14](#pol-r14) and
 [FLD-R11](#fld-r11) state the shared algorithms over a coefficient field,
-evaluation and the maps of polynomials of release 0.2, which are planned and
+evaluation and the maps of polynomials of release 0.2, and
+[POL-R15](#pol-r15), [FLD-R05](#fld-r05) and [FLD-R20](#fld-r20) the
+polynomial ring as a coefficient ring of release 0.2, which are planned and
 not implemented yet. The Lean specification states every requirement, as
-[requirements and statements](#requirements-and-statements) lists. FLD-R05,
-the compatibility of parents and `VariableMismatch`, does not apply to the
-polynomials in this release: no value of the component stores a parent
+[requirements and statements](#requirements-and-statements) lists.
+[FLD-R05](#fld-r05) states the comparison of the parents and the pair check
+for the polynomial rings, but no value of the component stores a parent
 together with an element, as
-[the two types](#the-two-types-and-the-receiver-rule) state. Tests are in
+[the two types](#the-two-types-and-the-receiver-rule) state, so no pair
+check applies to the polynomials in this release. Tests are in
 `tests/polynomials.rs` unless the entry names `src/polynomial/tests.rs`,
 `tests/polynomial_properties.rs`, `src/term/tests.rs`, `tests/command.rs`
 or a documentation test in `src/polynomial.rs`.
@@ -880,6 +887,74 @@ are not part of this entry.
   [requirements and statements](#requirements-and-statements) lists; the
   tests come with the implementation.
 
+### POL-R15
+
+**The polynomial ring as a coefficient ring.** Planned for release 0.2:
+`PolynomialRing<K>` implements the trait `CoefficientRing` of the [exact
+numbers](../numbers/contract.md#the-coefficient-field-trait), with
+`Polynomial<K>` as its elements and the reason `Infallible` of an undecided zero
+test, over every coefficient ring $K$ whose zero test always decides; so a
+polynomial ring is the coefficient ring of another polynomial ring, as
+$\mathbb{Q}[x]$ is that of $\mathbb{Q}[x][y]$. `zero`, `one` and `from_integer`
+are the operations `zero`, `one` and `constant` of the ring, the last on the
+`from_integer` of $K$, and give the polynomials $0$, $1$ and $n \cdot 1$ of
+degree at most 0; `negate`, `add`, `subtract` and `multiply` are the
+[operations](#operations) of the ring; all with their checks: the methods and
+the operations are one implementation. Over a coefficient ring that is exact,
+the methods are exact: on canonical polynomials they return the canonical
+polynomials that denote the results in the polynomials of Mathlib over the
+interpretation of the coefficients, so they satisfy the ring laws of the trait,
+and the zero test answers zero exactly for the zero polynomial. `measure` is the
+[storage cost](#storage-cost) of the polynomials, with the `measure` of $K$ for
+each coefficient; it reads no limits and cannot fail, and the checks of every
+result read the same cost. A polynomial ring is a ring and not a field: $x$ is
+not a unit, and the ring implements neither `CoefficientField` nor exact
+division nor the inverse of a unit. The charges of the methods are not part of
+this entry.
+
+- **Implemented here.** Nothing yet; planned for release 0.2.
+- **Evidence.** The statements of the specification that
+  [requirements and statements](#requirements-and-statements) lists; the
+  tests come with the implementation.
+
+### FLD-R05
+
+**Parents of the polynomial rings.** Planned for release 0.2, the part of
+[FLD-R05](../numbers/contract.md#fld-r05) of the exact numbers that applies to
+the polynomial ring as a coefficient ring: `same_parent` of two polynomial
+rings is `true` exactly when their coefficient rings are the same parent, by
+the `same_parent` of the coefficient ring, and their variables have the same
+name. The pair check of the coefficient fields then fails with
+`VariableMismatch` for the sum, the difference and the product of two
+polynomials of different rings, whatever the polynomials, and only for those.
+No value of the component stores a parent together with an element in this
+release ([parents and elements](#parents-and-elements)), so the pair check
+does not apply to the polynomials yet. How the implementation compares the
+names of the variables, and what `same_parent` charges, are not part of this
+entry.
+
+- **Implemented here.** Nothing yet; planned for release 0.2.
+- **Evidence.** The statements of the specification that
+  [requirements and statements](#requirements-and-statements) lists; the
+  tests come with the implementation.
+
+### FLD-R20
+
+**Identity of the polynomial rings.** Planned for release 0.2, the part of
+[FLD-R20](../numbers/contract.md#fld-r20) of the exact numbers that applies to
+the polynomial ring as a coefficient ring: a polynomial ring is determined by
+its defining data, the parent of its coefficient ring and the name of its
+variable, and not up to isomorphism. So $\mathbb{Q}[x]$ and $\mathbb{Q}[y]$
+are different parents, as are $\mathbb F_5[x]$ and $\mathbb F_7[x]$, and
+$\mathbb{Q}[x][y]$ and $\mathbb{Q}[z][y]$; where the coefficient ring compares
+its parents by their defining data, so does the polynomial ring. The maps of
+polynomials are those of [FLD-R11](#fld-r11).
+
+- **Implemented here.** Nothing yet; planned for release 0.2.
+- **Evidence.** The statements of the specification that
+  [requirements and statements](#requirements-and-statements) lists; the
+  tests come with the implementation.
+
 ### Requirements and statements
 
 The Lean specification in
@@ -888,7 +963,8 @@ states the requirements above, written from them and from the design rules of
 the architecture, not from the code: the representation with its one writer,
 the storage cost and the checks of the limits, the ring operations and the
 derivative, the shared algorithms over a coefficient field, evaluation, the
-maps of polynomials coefficient by coefficient, and over $\mathbb{Q}$ the ring
+maps of polynomials coefficient by coefficient, the polynomial ring as a
+coefficient ring, and over $\mathbb{Q}$ the ring
 of a variable, the expansion of a term, the conversion back to terms,
 differentiation and the operations `expand` and `diff` of a request. Its
 polynomials and algorithms are computable definitions over the coefficient
@@ -926,11 +1002,29 @@ constants, and the conversion back to terms under every total order of the
 term core and every lawful interpretation, the parameters of the statements
 about the term core.
 
+[POL-R15](#pol-r15), [FLD-R05](#fld-r05) and [FLD-R20](#fld-r20) are stated
+for the methods of the trait that the polynomial ring implements, as the
+specification of the exact numbers states its methods: the outcome of the
+domain layer of each, without the request context. Over every coefficient
+ring whose ring laws hold and whose zero test is exact, the methods are exact
+under the interpretation of the polynomials in the polynomials of Mathlib;
+under every limits, the operations of a ring are the methods with the checks
+of the polynomials; two rings are the same parent exactly when their
+coefficient rings are, by the `same_parent` of the coefficient ring, and
+their variables have the same name; and `measure` is the storage cost. The
+charges of the methods and of `same_parent` are not stated. The operations of
+a ring take the outcome of the domain layer of each method of its coefficient
+ring: so where a polynomial ring is the coefficient ring, as $\mathbb{Q}[x]$
+is that of $\mathbb{Q}[x][y]$, the checks that its methods make on each
+coefficient, of the degree and of the storage cost, are not stated, as the bit
+checks of the coefficient operations of $\mathbb{Q}$ are not.
+
 The propositions of
 [`verification/Kalyx/Statements/Polynomials.lean`](../../../verification/Kalyx/Statements/Polynomials.lean)
-are its registered statements: nine properties, and a positive and a negative
-example of each requirement, which fix the default limits and the sample order
-of terms unless they name others. `verification/statements.json` registers
+are its registered statements: twelve properties, and a positive and a
+negative example of each requirement, which fix the default limits and the
+sample order of terms unless they name others; [FLD-R05](#fld-r05) and
+[FLD-R20](#fld-r20) share theirs. `verification/statements.json` registers
 them with the theorems of the modules in
 [`verification/Kalyx/Proofs/Polynomials/`](../../../verification/Kalyx/Proofs/Polynomials)
 and records the state of each.
@@ -966,6 +1060,9 @@ of their operands.
 | [POL-R13](#pol-r13) | `ModularPowersAreRemainders` | `ModularPowerOfX` | `ModularPowersByZeroAndConstants` |
 | [POL-R14](#pol-r14) | `EvaluationIsAHomomorphism` | `EvaluationAtTwo` | `EvaluationVanishesOnAllOfSeven` |
 | [FLD-R11](#fld-r11) | `MapsActOnEachCoefficient` | `IntegerPolynomialsReduceModuloSeven` | `ReductionOutsideTheDomain` |
+| [POL-R15](#pol-r15) | `PolynomialRingAxioms`, `PolynomialMeasureIsStorage` | `PolynomialRingExamples` | `PolynomialRingIsNotAField` |
+| [FLD-R05](#fld-r05) | `PolynomialParentsCompareRingAndVariable` | `PolynomialParentExamples` | `PolynomialParentsDiffer` |
+| [FLD-R20](#fld-r20) | `PolynomialParentsCompareRingAndVariable` | `PolynomialParentExamples` | `PolynomialParentsDiffer` |
 
 ## Testing obligations
 
