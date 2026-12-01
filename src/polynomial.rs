@@ -813,9 +813,9 @@ where
     /// ```
     ///
     /// The prime fields have no modular power of their own: the one
-    /// algorithm is this method of the polynomial ring. The path below names
-    /// no `power_mod` of a prime field, whatever its signature, as an
-    /// inherent method or a method of the coefficient traits.
+    /// algorithm is this method of the polynomial ring. The path below does
+    /// not resolve to a `power_mod` of a prime field, as an inherent method
+    /// or a method of the coefficient traits.
     ///
     /// ```compile_fail,E0599
     /// use kalyx::coefficient::{CoefficientField, CoefficientRing, PrimeField};

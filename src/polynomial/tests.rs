@@ -539,7 +539,9 @@ fn prime_field_division_by_more_than_two_to_the_thirty_two_coefficients_does_not
 // Over a ring that breaks the field laws, long division stops with
 // `Fault(Internal)` at the first step that the laws would rule out, so that
 // it ends under any work budget: in the residues modulo 4 the inverse of 2
-// is 0, so a quotient coefficient tests zero, and in the residues modulo 6
+// is 0, so a quotient coefficient tests zero, which ends the division after
+// the unit of its first step and before the subtraction, and in the residues
+// modulo 6
 // the inverse of 5 is 1, so $x - 5x = 2x$ keeps the degree. A GCD meets the
 // same step through its first division.
 #[test]
@@ -550,8 +552,10 @@ fn long_division_over_a_ring_without_the_field_laws_is_an_internal_fault() {
     let ring = PolynomialRing::new(ExactResidues { p: 4 }, "x", c).unwrap();
     let a = sparse(&ring, &[(1, 1)]);
     let b = sparse(&ring, &[(1, 2)]);
+    let before = c.work_used();
     let error = ring.divide_with_remainder(&a, &b, c).err();
     assert_eq!(error.map(|error| error.kind()), internal, "modulo 4");
+    assert_eq!(c.work_used() - before, 1, "modulo 4: the zero coefficient");
     let ring = PolynomialRing::new(ExactResidues { p: 6 }, "x", c).unwrap();
     let a = sparse(&ring, &[(1, 1)]);
     let b = sparse(&ring, &[(1, 5)]);
