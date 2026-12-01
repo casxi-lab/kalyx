@@ -3,6 +3,7 @@ module
 public import Kalyx.Spec.Polynomials.Division
 public import Kalyx.Spec.Polynomials.Evaluate
 public import Kalyx.Spec.Polynomials.Maps
+public import Kalyx.Spec.Polynomials.Ring
 public import Kalyx.Spec.Polynomials.Terms
 public import Kalyx.Spec.Terms.Semantics
 public import Mathlib.Algebra.Polynomial.Derivative
@@ -17,13 +18,17 @@ numbered requirements of the polynomials contract
 (`docs/components/polynomials/contract.md`), whose table of requirements and
 statements names, for each requirement, the statements that state it.
 
-The first nine are the properties: the ring operations are exact under the
+The first twelve are the properties: the ring operations are exact under the
 interpretation in Mathlib's `Polynomial`; division with remainder, the monic
 GCD and the extended GCD with the cofactors of lowest degree are determined
 by their defining conditions; the derivative follows the product rule;
 evaluation is a homomorphism; expansion and the conversion back to terms keep
-the meaning of terms; modular powers are remainders; and maps act on each
-coefficient. A property holds for every coefficient ring or field of the
+the meaning of terms; modular powers are remainders; maps act on each
+coefficient; and the polynomial ring is a coefficient ring: the methods of
+the trait that it implements are exact and are its operations without the
+checks, two rings are the same parent exactly when their coefficient rings
+and their variables are, and its `measure` is the storage cost of the
+polynomials. A property holds for every coefficient ring or field of the
 specification of the coefficient fields that is exact under an
 interpretation (`ExactRing`, `ExactField`): its ring laws, and its field laws
 for a field, hold, and its zero test is exact, as they do for the rationals,
@@ -35,11 +40,14 @@ to terms under every total choice of the orders of the term core
 (`Orders.Total`) and every lawful interpretation (`Interp.Lawful`), the
 parameters of the statements about the term core.
 
-The others are a positive and a negative example of each requirement. The
-examples fix the parameters: the limits `Limits.default` and the order
-`Orders.sample`, unless an example names others. A polynomial over `ℚ` is
-written as the list of its terms (`ratPoly`), and over a prime field as the
-list of its residues (`residuePoly`); a prime field `𝔽_p` is the one that the
+The others are a positive and a negative example of each requirement, of
+which FLD-R05 and FLD-R20 share theirs. The examples fix the parameters: the
+limits `Limits.default` and the order `Orders.sample`, unless an example names
+others. A polynomial over `ℚ` is written as the list of its terms
+(`ratPoly`), over a prime field as the list of its residues (`residuePoly`),
+and over `ℚ[x]` as the list of its terms with the lists of the terms of their
+coefficients (`ratPolyOver`), in the ring `ℚ[x][y]` of `ratRingOver`; a prime
+field `𝔽_p` is the one that the
 constructor builds from `p`, as in `∃ F, PrimeField.new 7 = .built F ∧ …`,
 and a residue ring `ℤ/n` is the parent `⟨n⟩`, for every storage cost. A term
 is written as its canonical term, the term that the term core builds from the
@@ -108,6 +116,16 @@ def residuePoly (l : List (ℕ × ℕ)) : Poly PrimeResidue := ⟨l.map fun t =>
 
 /-- The ring `ℚ[x]` of the variable `name`. -/
 def ratRing (name : String) : PolynomialRing Rationals := ⟨⟨⟩, name⟩
+
+/-- The ring `ℚ[x][y]` of the variable `outer` over the ring `ℚ[x]` of the
+variable `inner`. -/
+def ratRingOver (inner outer : String) : PolynomialRing (PolynomialRing Rationals) :=
+  ⟨ratRing inner, outer⟩
+
+/-- The polynomial over `ℚ[x]` with the terms `(d, c)` of `l`, each
+coefficient the polynomial over `ℚ` with the terms `c` (`ratPoly`). -/
+def ratPolyOver (l : List (ℕ × List (ℕ × ℚ))) : Poly (Poly Fraction) :=
+  ⟨l.map fun t => (t.1, ratPoly t.2)⟩
 
 /-! ## Properties -/
 
@@ -335,6 +353,84 @@ def MapsActOnEachCoefficient : Prop :=
     (M₁ : Model P₁ E₁ K) (M₂ : Model P₂ E₂ L) (s : P₁) (t : P₂) (φ : PartialHom (K s) (L t)),
     ExactRing R M₂ → f.Realizes M₁ M₂ s t φ → ∀ a, a.Canonical M₁ s →
       Poly.MapYields M₂ t (Poly.map f R s t a) (MapResult.ofOption (mapPoly φ (a.interpret M₁ s)))
+
+/-- The polynomial ring is a coefficient ring (POL-R15): over every coefficient
+ring `R` whose zero test always decides and that is exact under the
+interpretation `M` (`ExactRing`), the methods of the trait that the
+polynomial ring implements (`PolynomialRing.ring`) are exact under the
+interpretation of the polynomials in Mathlib's `Polynomial`
+(`PolynomialRing.model`):
+
+* canonical forms are unique, and `zero`, `one`, `fromInteger`, `negate`,
+  `add`, `subtract` and `multiply` return canonical polynomials that denote
+  the results in `Polynomial (K p)`, so the methods satisfy the axioms of a
+  commutative ring with one;
+* the zero test is exact.
+
+So a polynomial ring is a coefficient ring of which the properties above hold,
+`RingOperationsAreExact` included, as `ℚ[x]` is the coefficient ring of
+`ℚ[x][y]`. Under every limits `L`, the operations of a ring are its methods
+with the checks of the polynomials: on canonical operands, `zero`, `one`, the
+constant of `fromInteger n`, `negate`, `add` and `subtract` check the outcome
+of the method, and `multiply`, which checks a degree before and its partial
+sums during the product, returns an outcome that the checks admit
+(`PolynomialRing.Admits`). -/
+def PolynomialRingAxioms : Prop :=
+  ∀ (P E : Type) (K : P → Type) [∀ p, CommRing (K p)] (R : CoefficientRing P E Empty)
+    (M : Model P E K), ExactRing R M →
+    ExactRing (PolynomialRing.ring R) (PolynomialRing.model M) ∧
+    ∀ (L : Limits) (r : PolynomialRing P),
+      let S := PolynomialRing.ring R
+      r.zero R L = r.check R L (S.zero r) ∧
+      r.one R L = r.check R L (S.one r) ∧
+      (∀ n : ℤ,
+        r.constant R L (R.fromInteger r.coefficients n) = r.check R L (S.fromInteger r n)) ∧
+      ∀ a b, a.Canonical M r.coefficients → b.Canonical M r.coefficients →
+        r.negate R L a = (PolyResult.ofOutcome (S.negate r a)).bind (r.check R L) ∧
+        r.add R L a b = (PolyResult.ofOutcome (S.add r a b)).bind (r.check R L) ∧
+        r.subtract R L a b = (PolyResult.ofOutcome (S.subtract r a b)).bind (r.check R L) ∧
+        PolynomialRing.Admits R L r (S.multiply r a b) (r.multiply R L a b)
+
+/-- The parents of the polynomials (FLD-R05, FLD-R20): over every coefficient
+ring `R`, two polynomial rings are the same parent exactly when their
+coefficient rings are the same by the `sameParent` of `R` and their variables
+have the same name. So where `R` compares its parents by their defining data
+(`SameParentLaw`), so does the polynomial ring, whose defining data are the
+parent of its coefficient ring and the name of its variable; and the pair
+check of the coefficient fields (`CoefficientRing.paired`) gives
+`VariableMismatch` for the sum, the difference and the product of polynomials
+of two different rings, whatever the polynomials, and for polynomials of one
+ring their outcome, stored with that ring. -/
+def PolynomialParentsCompareRingAndVariable : Prop :=
+  ∀ (P E : Type) (R : CoefficientRing P E Empty),
+    let S := PolynomialRing.ring R
+    (∀ r s, S.sameParent r s = true ↔
+      R.sameParent r.coefficients s.coefficients = true ∧ r.variableName = s.variableName) ∧
+    (SameParentLaw R →
+      SameParentLaw S ∧
+      ∀ (r s : PolynomialRing P) (a b : Poly E),
+        (r ≠ s →
+          S.paired S.add (r, a) (s, b) = .fault .variableMismatch ∧
+          S.paired S.subtract (r, a) (s, b) = .fault .variableMismatch ∧
+          S.paired S.multiply (r, a) (s, b) = .fault .variableMismatch) ∧
+        S.paired S.add (r, a) (r, b) = (S.add r a b).map (fun c => (r, c)) ∧
+        S.paired S.subtract (r, a) (r, b) = (S.subtract r a b).map (fun c => (r, c)) ∧
+        S.paired S.multiply (r, a) (r, b) = (S.multiply r a b).map (fun c => (r, c)))
+
+/-- The storage cost of the polynomial ring (POL-R15): over every coefficient
+ring `R`, the `measure` of the polynomial ring is the storage cost of the
+polynomials, `PolynomialRing.storage`, with the `measure` of `R` for each
+coefficient; it depends only on the ring and the polynomial, reads no limits
+and cannot fail. The check of every result of the operations of a ring reads
+the same cost: under every limits, a polynomial is checked by its degree and
+then by its `measure`. So a polynomial over a polynomial ring costs each of
+its coefficients by the storage cost of that ring. -/
+def PolynomialMeasureIsStorage : Prop :=
+  ∀ (P E : Type) (R : CoefficientRing P E Empty),
+    (∀ r a, (PolynomialRing.ring R).measure r a = r.storage R a) ∧
+    ∀ (L : Limits) (r : PolynomialRing P) (a : Poly E),
+      r.check R L a = checkDegree L (a.degree.getD 0) fun _ =>
+        checkStorage L ((PolynomialRing.ring R).measure r a) fun _ => .value a
 
 /-! ## Canonical forms (FLD-R01) -/
 
@@ -765,6 +861,79 @@ def ReductionOutsideTheDomain : Prop :=
   ∃ F, PrimeField.new 7 = .built F ∧
     Poly.map Rationals.toPrimeField PrimeField.field.toCoefficientRing ⟨⟩ F
       (ratPoly [(0, 1 / 7), (1, 1)]) = .value .notInDomain
+
+/-! ## The polynomial ring as a coefficient ring (POL-R15, FLD-R05, FLD-R20) -/
+
+/-- Parents of polynomials, positive (FLD-R05, FLD-R20): `ℚ[x]` is the same
+parent as `ℚ[x]`, and the pair check lets the sum of `x` and of the `one` of
+the ring be `x + 1`, stored with the ring; `𝔽_7[x]` over the field that the
+constructor builds from `7` is the same parent as itself; and `ℚ[x][y]` is
+the same parent as `ℚ[x][y]`, whose coefficient rings are compared as
+polynomial rings in turn. -/
+def PolynomialParentExamples : Prop :=
+  let S := PolynomialRing.ring rationalRing
+  S.sameParent (ratRing "x") (ratRing "x") = true ∧
+    S.paired S.add (ratRing "x", ratPoly [(1, 1)]) (ratRing "x", S.one (ratRing "x")) =
+      .value (ratRing "x", ratPoly [(0, 1), (1, 1)]) ∧
+    (∃ F, PrimeField.new 7 = .built F ∧
+      (PolynomialRing.ring PrimeField.field.toCoefficientRing).sameParent ⟨F, "x"⟩ ⟨F, "x"⟩ =
+        true) ∧
+    (PolynomialRing.ring S).sameParent (ratRingOver "x" "y") (ratRingOver "x" "y") = true
+
+/-- Parents of polynomials, negative (FLD-R05, FLD-R20): `ℚ[x]` and `ℚ[y]`
+are different parents, since their variables differ, and the sum of their
+`x` and `y` is `VariableMismatch`, as is the sum of their zero polynomials;
+`𝔽_5[x]` and `𝔽_7[x]` are different parents, since their coefficient rings
+differ, and the product of their polynomials `x` is `VariableMismatch`; and
+`ℚ[x][y]` and `ℚ[z][y]` are different parents, since their coefficient rings
+differ by their variables. -/
+def PolynomialParentsDiffer : Prop :=
+  let S := PolynomialRing.ring rationalRing
+  S.sameParent (ratRing "x") (ratRing "y") = false ∧
+    S.paired S.add (ratRing "x", ratPoly [(1, 1)]) (ratRing "y", ratPoly [(1, 1)]) =
+      .fault .variableMismatch ∧
+    S.paired S.add (ratRing "x", Poly.zero) (ratRing "y", Poly.zero) = .fault .variableMismatch ∧
+    (∃ F G, PrimeField.new 5 = .built F ∧ PrimeField.new 7 = .built G ∧
+      let T := PolynomialRing.ring PrimeField.field.toCoefficientRing
+      T.sameParent ⟨F, "x"⟩ ⟨G, "x"⟩ = false ∧
+      T.paired T.multiply (⟨F, "x"⟩, residuePoly [(1, 1)]) (⟨G, "x"⟩, residuePoly [(1, 1)]) =
+        .fault .variableMismatch) ∧
+    (PolynomialRing.ring S).sameParent (ratRingOver "x" "y") (ratRingOver "z" "y") = false
+
+/-- The polynomial ring as a coefficient ring, positive (POL-R15): in `ℚ[x]`,
+`zero` is the zero polynomial, `one` is `1` and `fromInteger 3` is `3`;
+`(x + 1) + (x - 1) = 2x` and `(x + 1)(x - 1) = x² - 1`; the zero test finds
+the zero polynomial zero and `x` nonzero; and `x²⁵⁶ - 1` costs `(7, 36)`.
+With `ℚ[x]` as the coefficient ring of `ℚ[x][y]`, the operations of the
+polynomials give `(y + x)(y - x) = y² - x²`, whose term in `y` has the
+coefficient `x - x` and is left out, and `y + x` costs `(7, 25)`: the
+coefficient `x` costs `(3, 10)` in `ℚ[x]` and the coefficient `1` costs
+`(1, 6)`. -/
+def PolynomialRingExamples : Prop :=
+  let S := PolynomialRing.ring rationalRing
+  let r := ratRing "x"
+  S.zero r = Poly.zero ∧ S.one r = ratPoly [(0, 1)] ∧ S.fromInteger r 3 = ratPoly [(0, 3)] ∧
+    S.add r (ratPoly [(0, 1), (1, 1)]) (ratPoly [(0, -1), (1, 1)]) = .value (ratPoly [(1, 2)]) ∧
+    S.multiply r (ratPoly [(0, 1), (1, 1)]) (ratPoly [(0, -1), (1, 1)]) =
+      .value (ratPoly [(0, -1), (2, 1)]) ∧
+    S.zeroTest r Poly.zero = .value .zero ∧ S.zeroTest r (ratPoly [(1, 1)]) = .value .nonzero ∧
+    S.measure r (ratPoly [(0, -1), (256, 1)]) = ⟨7, 36⟩ ∧
+    (ratRingOver "x" "y").multiply S Limits.default (ratPolyOver [(0, [(1, 1)]), (1, [(0, 1)])])
+        (ratPolyOver [(0, [(1, -1)]), (1, [(0, 1)])]) =
+      .value (ratPolyOver [(0, [(2, -1)]), (2, [(0, 1)])]) ∧
+    S.measure r (ratPoly [(1, 1)]) = ⟨3, 10⟩ ∧ S.measure r (ratPoly [(0, 1)]) = ⟨1, 6⟩ ∧
+    (PolynomialRing.ring S).measure (ratRingOver "x" "y")
+        (ratPolyOver [(0, [(1, 1)]), (1, [(0, 1)])]) = ⟨7, 25⟩
+
+/-- The polynomial ring as a coefficient ring, negative (POL-R15): a
+polynomial ring is a ring, not a field. In `ℚ[x]`, `x` is no unit: the product
+of `x` and a canonical polynomial is never `1`, and the interpretation of `x`,
+the generator `X`, is no unit of `ℚ[X]`. -/
+def PolynomialRingIsNotAField : Prop :=
+  (∀ a, a.Canonical Rationals.model ⟨⟩ →
+    (PolynomialRing.ring rationalRing).multiply (ratRing "x") (ratPoly [(1, 1)]) a ≠
+      .value (ratPoly [(0, 1)])) ∧
+    ¬IsUnit ((PolynomialRing.model Rationals.model (ratRing "x")).interpret (ratPoly [(1, 1)]))
 
 end Kalyx.Statements.Polynomials
 
