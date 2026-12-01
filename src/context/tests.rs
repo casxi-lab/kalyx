@@ -788,7 +788,10 @@ fn a_restore_returns_the_temporaries_and_never_raises_them() {
 
 // Taking and restoring a mark charges nothing and reads neither the clock
 // nor the probe, also on a cancelled context and after an observed expiry,
-// and a restore after a failure returns the retained total to the mark.
+// and a restore after a failure returns the retained total to the mark. The
+// polling state stays as it is: the credit is kept, an observed expiry still
+// fails without a reading of the clock, and a cancelled context stays
+// cancelled.
 #[test]
 fn mark_and_restore_charge_and_poll_nothing() {
     let clock = FakeClock::at(0);
@@ -800,6 +803,7 @@ fn mark_and_restore_charge_and_poll_nothing() {
     let frame = c.enter_frame().unwrap();
     c.set_frame_cost(&frame, Storage::new(3, 3)).unwrap();
     let (work, reads, polls) = (c.work_used(), clock.reads(), probe.polls());
+    let credit = c.credit;
     let again = c.mark();
     c.restore(again);
     c.restore(mark);
@@ -808,6 +812,7 @@ fn mark_and_restore_charge_and_poll_nothing() {
         (c.work_used(), clock.reads(), probe.polls()),
         (work, reads, polls)
     );
+    assert_eq!(c.credit, credit);
 
     // After an observed expiry.
     let frame = c.enter_frame().unwrap();
@@ -821,6 +826,8 @@ fn mark_and_restore_charge_and_poll_nothing() {
         (c.work_used(), clock.reads(), probe.polls()),
         (work, reads, polls)
     );
+    assert_eq!(kind(c.charge(1)), Some(ErrorKind::DeadlineExceeded));
+    assert_eq!(clock.reads(), reads);
     drop(frame);
 
     // After a cancellation.
@@ -836,5 +843,49 @@ fn mark_and_restore_charge_and_poll_nothing() {
     assert_eq!(c.retained(), Storage::ZERO);
     assert_eq!(c.open_frames(), 0);
     assert_eq!((c.work_used(), probe.polls()), (work, polls));
+    assert_eq!(kind(c.charge(0)), Some(ErrorKind::Cancelled));
     drop((frame, late, held));
+}
+
+// Crossing marks: the restore of an earlier mark between a later mark and
+// its restore closes the frames opened since the earlier mark, and the
+// later restore then closes the frames opened since the later mark, also
+// those opened after the earlier restore, and keeps the frames open before
+// both. A reservation made before the later mark and given back by the
+// restore of the earlier mark is not counted again: the later restore
+// leaves the temporaries below their value at the later mark, as
+// `Context::restore` states.
+#[test]
+fn crossing_marks_restore_the_frames_and_temporaries_of_each() {
+    let mut c = work(1_000, &FakeClock::at(0));
+    let base = c.enter_frame().unwrap();
+    c.set_frame_cost(&base, Storage::new(2, 5)).unwrap();
+    let earlier = c.mark();
+    let f = c.enter_frame().unwrap();
+    let later = c.mark();
+    c.restore(earlier);
+    assert_eq!(c.open_frames(), 1);
+    let g = c.enter_frame().unwrap();
+    let h = c.enter_frame().unwrap();
+    c.set_frame_cost(&h, Storage::new(3, 3)).unwrap();
+    assert_eq!(c.open_frames(), 3);
+    check_invariants(&c);
+    c.restore(later);
+    assert_eq!(c.open_frames(), 1);
+    assert_eq!(c.frame_cost(&base), Some(Storage::new(2, 5)));
+    assert_eq!((c.frame_cost(&g), c.frame_cost(&h)), (None, None));
+    assert_eq!(c.retained(), Storage::new(2, 5));
+    check_invariants(&c);
+    drop((f, g, h));
+    c.leave_frame(base);
+
+    let earlier = c.mark();
+    let reserved = c.reserve(Storage::new(5, 5)).unwrap();
+    let later = c.mark();
+    assert_eq!(c.retained(), Storage::new(5, 5));
+    c.restore(earlier);
+    drop(reserved);
+    c.restore(later);
+    assert_eq!(c.retained(), Storage::ZERO);
+    check_invariants(&c);
 }
