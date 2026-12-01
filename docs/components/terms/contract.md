@@ -221,7 +221,9 @@ and the power of a product returns its factors here.
 1. **Flattening.** The operands are taken from a work list in order. A number
    multiplies into the coefficient, which starts at 1. A product multiplies its
    coefficient into the coefficient and puts its factors on the work list. A
-   sum $s$ is taken as $s = c \cdot p$, its content $c$ and its primitive part
+   sum $s$ (unless the operands are only numbers and this one sum, as stated
+   after step 8) is taken as $s = c \cdot p$, its content $c$ and its
+   primitive part
    $p$ ([scaling and primitive parts](#scaling-and-primitive-parts-of-sums)):
    $c$ multiplies into the coefficient, and $p$ becomes the item $(p, 1)$. A
    one $(b^{-1})^0$ is set aside. A power $b^k$ with $k \ne 0$ becomes the item
@@ -291,7 +293,10 @@ witness of $\max N(s)$ for $a = 0$, $s$ itself for $a = 1$, and otherwise
 $s$ [scaled](#scaling-and-primitive-parts-of-sums) by $a$. This is the
 term that steps 1 to 8 give, which take $s = c \cdot p$ and scale $p$ by
 $a c$, but neither the content nor the primitive part of $s$ is computed:
-$-s$, $c s$ and $s / c$ build no term but their result.
+$-s$, $c s$ and $s / c$ build no primitive part and no sum but their result.
+The numbers multiply into $a$ in the order of the operands, each product
+checked as every product of numbers is, which changes what fails near the
+limits ([scaling](#scaling-and-primitive-parts-of-sums)).
 
 ### Powers
 
@@ -391,26 +396,39 @@ their grouping.
   $\max N(s)$. A product of numbers and one sum scales the sum itself,
   from its own constant and coefficients, never through its primitive
   part, and the constant 0 times $c$ is 0 after a check of the bits of
-  $c$ alone, so a scaling checks only the numbers and the node of its
-  result.
+  $c$ alone, so a scaling builds and checks no primitive part: it checks
+  the products of its numbers, each with the bound of `Rational::multiply`,
+  and the numbers and the node of its result.
 - **Near the limits.** Scaling a sum directly changes the behaviour of
-  release 0.1, which took the content $c$ and the primitive part $p$ of
-  every sum in a product first and scaled $p$ by the product of $c$ and
-  the coefficient, so that a scaling could fail on numbers or bytes that
-  only $p$ has. Under a `max_integer_bits` of 64, $-(2^{63} y + z)$ failed
-  with `IntegerBits` and the amount 65, the bound of
+  release 0.1 near the limits, in both directions; no canonical form
+  changes, and where both build a term it is the same. Release 0.1 took the
+  content $c$ and the primitive part $p$ of every sum in a product first
+  and scaled $p$ by the product of $c$ and the coefficient, so that a
+  scaling could fail on numbers or bytes that only $p$ has. Under a
+  `max_integer_bits` of 64, $-(2^{63} y + z)$ failed with `IntegerBits` and
+  the amount 65, the bounds of $2^{-63} \cdot 0$ and of
   $2^{-63} \cdot 2^{63}$ in $p = y + 2^{-63} z$, and $(y + z) / 2^{63}$
   with the bound 65 of the constant $0 \cdot 2^{-63}$; under a
   `max_storage_bytes` of 49, the negation of $4095 x + y + z$ failed on the
   51 bytes of $p = x + \frac{1}{4095} y + \frac{1}{4095} z$, although its
-  result $-4095 x - y - z$ has 49. These now give their results, and no
-  canonical form changes. A scaling still fails where its result exceeds a
-  limit, with the amount that the result needs, such as the 65 bits of
-  $3 (2^{63} - 1)$ in $3 ((2^{63} - 1) y + z)$ under a limit of 64. Each
-  product of the coefficient and a number other than 0, 1 and $-1$ keeps
-  the bound of `Rational::multiply`, which can exceed the bits of the
-  product by one: under a limit of 64, $2 (2^{62} y + z)$ fails with the
-  amount 65 although $2 \cdot 2^{62}$ has 64 bits.
+  result $-4095 x - y - z$ has 49. These now give their results. The
+  numbers now multiply in another order, and each product of numbers other
+  than 0, 1 and $-1$ keeps the bound of `Rational::multiply`, which ignores
+  cancellation and can exceed the bits of the product by more than one, so
+  other inputs that release 0.1 built now fail: under a limit of 64,
+  $16769025 \cdot (2^{40} + \frac{1}{4095} z)$ fails with the amount 65,
+  the bound of $16769025 \cdot 2^{40}$, and
+  $-2^{62} \cdot (2^{-40} y + 2^{-40} z) \cdot 4095$ with the 75 bits of
+  $-2^{62} \cdot 4095$, although their results fit; release 0.1 multiplied
+  by the content first. A partial product can also exceed a limit that the
+  result meets, as the $2^{64}$ of $2^{63} \cdot 2 \cdot \frac{1}{2} \cdot
+  (y + z)$ does, and $2 (2^{62} y + z)$ fails with the amount 65 although
+  $2 \cdot 2^{62}$ has 64 bits. With the coefficient 1 the product is $s$
+  itself, passed through as an operand is and not checked again against the
+  receiving limits; release 0.1 rebuilt and checked a sum whose content is
+  not 1. Any other scaling fails where its result exceeds a limit, with the
+  amount that the result needs, such as the 65 bits of $3 (2^{63} - 1)$ in
+  $3 ((2^{63} - 1) y + z)$ under a limit of 64.
 - **Content.** The content of a sum is the coefficient of its first
   monomial, in the order of the cores, whose coefficient is not 0, or its
   constant when its only monomial is the witness monomial. A sum has at
@@ -426,10 +444,11 @@ their grouping.
   whose content is 1 is its own primitive part. Only the division of
   rationals is used, never a greatest common divisor. $p$ has the cores of
   $s$, so $N(p) = N(s)$, and $p$ is 0 exactly where $s$ is.
-- **Sums as factors and bases.** A sum that is a factor of a product or the
-  base of a power is taken as $s = c \cdot p$: $c$ joins the coefficient of
-  the product, and $s^k = c^k p^k$, by rule 1 of [products](#products) and
-  rule 6 of [powers](#powers). So $(2x + 2y) z = 2 (x + y) z$,
+- **Sums as factors and bases.** A sum that is a factor of a product with
+  other operands than numbers, or the base of a power, is taken as
+  $s = c \cdot p$: $c$ joins the coefficient of the product, and
+  $s^k = c^k p^k$, by rule 1 of [products](#products) and rule 6 of
+  [powers](#powers). So $(2x + 2y) z = 2 (x + y) z$,
   $(2x + 2y)^2 = 4 (x + y)^2$, $(1 - x)^{-1} = -(x - 1)^{-1}$ and
   $(3x + 2y) z = 3 (x + \frac{2}{3} y) z$, written `2*z*(x + y)`,
   `4*(x + y)^2`, `-(-1 + x)^(-1)` and `3*z*(x + 2/3*y)`. The exponent 0 of
@@ -551,7 +570,8 @@ maximal one, so a term that holds the maximal elements holds all of $N(t)$.
   way `has_negative_power()` reads $N$ alone: it is true for $x^{-1}$, and
   false for $\pi^{-1}$, whose base is a constant and never 0, and for
   $\log x$, so a false result does not mean that the term is defined
-  everywhere (`a_negative_power_of_a_nonzero_constant_is_not_a_negative_power`).
+  everywhere (`a_negative_power_of_a_nonzero_constant_is_not_a_negative_power`,
+  `a_canonical_form_can_hide_a_point_where_a_call_is_undefined`).
 - **`piecewise`.** With `piecewise` (planned), the witness rules can drop a
   point where the input is undefined only through a `piecewise`: by its
   condition or its number of arguments, or by a base that is 0 only inside a
@@ -854,11 +874,10 @@ per byte of the name.
   `max_integer_bits` when they are computed. The size of one
   term is a special case of the retained total; there is no separate limit
   on a single term.
-- **Scaling.** A product of numbers and one sum builds no term but the
-  scaled sum, whose numbers are checked as they are computed and whose node
-  is checked as every node, so it passes wherever its result fits, near the
-  limits too, but for the bound of `Rational::multiply` on each product of
-  two coefficients
+- **Scaling.** A product of numbers and one sum builds no primitive part
+  and no sum but its result, whose numbers are checked as they are computed,
+  the products of the numbers with the bound of `Rational::multiply`, and
+  whose node is checked as every node
   ([scaling and primitive parts](#scaling-and-primitive-parts-of-sums)).
   Under a `max_integer_bits` of 64, $-(2^{63} y + z)$ is $-2^{63} y - z$,
   while $3 ((2^{63} - 1) y + z)$, whose operands fit the limit and whose
@@ -866,8 +885,10 @@ per byte of the name.
   the amount 65 (`scaling_a_sum_near_the_integer_bit_limit`); the negation
   of $4095 x + y + z$ passes under a `max_storage_bytes` of 49, the bytes of
   its result, and fails under 48 with `StorageBytes` and the amount 49, and
-  $(y + z) / 2^{63}$ passes under a `max_integer_bits` of 64
-  (`scaling_a_sum_checks_only_the_scaled_sum`).
+  $(y + z) / 2^{63}$ passes under a `max_integer_bits` of 64, while
+  $16769025 \cdot (2^{40} + \frac{1}{4095} z)$ fails there with the bound
+  65 of the product of its numbers although its result fits
+  (`scaling_a_sum_builds_no_primitive_part`).
 - **Receiving limits.** A term built under one context and used under
   another is checked against the receiving context: its numbers against
   `max_integer_bits` where they take part in arithmetic, in a comparison that
@@ -1059,11 +1080,12 @@ names.
 two canonical terms exactly when their structure is equal, and the
 constructors give the same canonical term, with the same display bytes, for
 every grouping and every order of the same operands of a sum or a product. A
-number distributes over a sum, and a sum that is a factor or a base is taken
-by its primitive part, so scaled copies of one sum merge in every grouping:
-with $s = x + y$, $a = 2s$ and $b = -s$, the sums $a + b + b$ and
-$(a + b) + b$ are both 0, and $(a + b) + (a + b)$ and $a + b + a + b$ are both
-$2x + 2y$; and $s - s$ is 0, whose power $-1$ fails with `DivisionByZero`.
+number distributes over a sum, and a sum that is a factor beside other
+operands than numbers, or a base, is taken by its primitive part, so scaled
+copies of one sum merge in every grouping: with $s = x + y$, $a = 2s$ and
+$b = -s$, the sums $a + b + b$ and $(a + b) + b$ are both 0, and
+$(a + b) + (a + b)$ and $a + b + a + b$ are both $2x + 2y$; and $s - s$ is 0,
+whose power $-1$ fails with `DivisionByZero`.
 With opposite signs never merged, $(x \cdot x^{-2}) \cdot x^2$ and
 $x \cdot (x^{-2} \cdot x^2)$ are both $x^3 x^{-2}$.
 
@@ -1222,7 +1244,11 @@ broken internal invariant is a `Fault(Internal)`, never a panic
   `scaling_and_primitive_parts_charge_the_amounts_of_the_charge_table`,
   `scaling_a_sum_near_the_integer_bit_limit`, which checks one scaling on
   each side of `max_integer_bits`, close to it,
-  `scaling_a_sum_checks_only_the_scaled_sum`,
+  `scaling_a_sum_builds_no_primitive_part`,
+  `a_call_node_is_checked_as_a_result`,
+  `representative_calls_and_constants_succeed_at_exact_limits_and_fail_one_below`,
+  `cancellation_at_every_charge_point_of_calls_and_constants`,
+  `seeded_random_calls_and_constants_do_not_panic`,
   `a_display_beyond_max_output_bytes_returns_no_text` and, in
   `src/term/tests.rs`, `cached_measures_match_a_recursive_count`,
   `the_cost_of_a_call_counts_its_name_and_arguments` and
@@ -1237,8 +1263,9 @@ their depth.
 - **Implemented here.** The loops of `src/term/order.rs`,
   `src/term/display.rs` and `src/term/witness.rs`, and `Drop` in
   `src/term/node.rs`.
-- **Evidence.** `depth_100000_terms_build_compare_display_and_drop_on_a_2_mib_stack`,
-  with `max_depth` raised above the tested depth, and
+- **Evidence.** `depth_100000_terms_build_compare_display_and_drop_on_a_2_mib_stack`
+  and `deeply_nested_calls_build_on_a_two_mebibyte_stack`, with `max_depth`
+  raised above the tested depth, and
   `dropping_a_term_keeps_its_shared_subterms` in `src/term/tests.rs`.
 
 ### TRM-R10
@@ -1594,16 +1621,20 @@ examples.
     displayed under the default limits or with one limit lowered, do not
     panic, repeat their outcomes and fail only with the errors that their
     draws admit (`seeded_random_calls_and_constants_do_not_panic`).
-15. **Scaling near the limits.** A number times a single sum is checked
-    only as its result, with one example on each side of
+15. **Scaling near the limits.** A number times a single sum builds no
+    primitive part, with one example on each side of
     `max_integer_bits`, close to it: under a limit of 64, $-(2^{63} y + z)$
     is $-2^{63} y - z$, and $3 ((2^{63} - 1) y + z)$ fails with
     `IntegerBits` and the amount 65 that its coefficient needs
     (`scaling_a_sum_near_the_integer_bit_limit`). A negation whose sum has a
     primitive part of more bytes than its result passes under a
     `max_storage_bytes` equal to the bytes of the result and fails one byte
-    below with that amount, and the constant 0 of a sum scaled by $2^{-63}$
-    passes under a limit of 64 (`scaling_a_sum_checks_only_the_scaled_sum`).
+    below with that amount, the constant 0 of a sum scaled by $2^{-63}$
+    passes under a limit of 64, and a product of numbers whose bound exceeds
+    the limit fails although the result fits
+    (`scaling_a_sum_builds_no_primitive_part`). A call node fails as a
+    result under limits one below its own
+    (`a_call_node_is_checked_as_a_result`).
 
 ## Extractability
 

@@ -247,8 +247,9 @@ The constructors keep every term in canonical form:
   factor is that factor, and a coefficient other than 0 and 1 times a single
   sum is that sum scaled by the coefficient. Numbers and one sum are not
   collected: the sum is scaled by the product of the numbers directly, so
-  $-s$, $c s$ and $s / c$ build no term but their result, and no limit is
-  checked on a primitive part that the result does not hold
+  $-s$, $c s$ and $s / c$ build no primitive part and no sum but their
+  result, and no limit is checked on a primitive part; the products of the
+  numbers are checked as every product of numbers is
   ([scaling](components/terms/contract.md#scaling-and-primitive-parts-of-sums)).
 - **Powers.** The exponent is an integer. A numeric base is evaluated
   strictly, and the exponent limit is checked before the value is computed.
@@ -1188,8 +1189,9 @@ For $q \gt 0$, after step 3, $x^n - q$ is irreducible by Capelli's theorem
 $K$ exactly when $a \notin K^p$ for every prime $p$ that divides $n$, and
 $a \notin -4K^4$ when $4$ divides $n$. Whether $q$ is a $d$-th power is
 tested by the integer $d$-th roots of its numerator and its denominator. The
-constructor tests every divisor $d \ge 2$ of $n$ below the bit length of $q$,
-and tests $d$ again after each reduction by it. It tests the composite
+constructor tests every divisor $d \ge 2$ of the degree that remains, from 2
+upwards while $d$ is below the bit length of the radicand that remains, and
+tests $d$ again after each reduction by it. It tests the composite
 divisors too, although none of them applies once its prime factors have been
 taken out, so the result is that of the primes. The number of tests is
 therefore at most the number of divisors of $n$ plus the number of

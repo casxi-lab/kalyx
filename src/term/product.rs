@@ -23,8 +23,9 @@
 //! Operands that are numbers and one sum $s$ are not collected: the product
 //! $a$ of the numbers scales $s$ directly, which gives the term that the
 //! collection gives, without the content and the primitive part of $s$, so
-//! only the scaled sum is checked against the limits, and $-s$, $c s$ and
-//! $s / c$ need no more bits and bytes than their result.
+//! $-s$, $c s$ and $s / c$ need no room for the primitive part of $s$. The
+//! numbers multiply into $a$ in the order of the operands, each product
+//! checked with the bound of `Rational::multiply`.
 //!
 //! The merging runs in rounds. A merged item whose base is a root of a
 //! literal degree $n$, `sqrt(u)` or `rootn(u, n)`, and whose exponent is
@@ -207,12 +208,12 @@ fn lone_sum(operands: &[Term]) -> Option<Term> {
 /// with its content $c$ and its primitive part $p = s/c$, checks the item
 /// $(p, 1)$, and assembles the coefficient $a c$ with the single factor $p$;
 /// $p$ has the cores of $s$, so $\max N(p) = \max N(s)$, and $p$ scaled by
-/// $a c$ is $s$ scaled by $a$, coefficient by coefficient. Only the result is
-/// built and checked, never the primitive part, whose numbers and bytes can
-/// exceed those of the result: under a `max_integer_bits` of 64,
-/// $-(2^{63} y + z) = -2^{63} y - z$, while the primitive part
-/// $y + 2^{-63} z$ of the sum, which the collection computes first, needs
-/// the product $2^{-63} \cdot 2^{63}$, whose bound is 65 bits.
+/// $a c$ is $s$ scaled by $a$, coefficient by coefficient. The primitive
+/// part, whose numbers and bytes can exceed those of the result, is never
+/// built or checked, while the products of the numbers are checked: under a
+/// `max_integer_bits` of 64, $-(2^{63} y + z) = -2^{63} y - z$, while the
+/// primitive part $y + 2^{-63} z$ of the sum, which the collection computes
+/// first, needs the product $2^{-63} \cdot 2^{63}$, whose bound is 65 bits.
 fn lone_sum_product(
     coefficient: Rational,
     operands: &[Term],

@@ -386,9 +386,10 @@ impl Term {
     /// 1 times a single sum is that sum with its constant and coefficients
     /// multiplied by the coefficient. Numbers and a single sum give that
     /// sum scaled by the product of the numbers directly, without its
-    /// primitive part, so only the scaled sum is checked against the
-    /// limits: under a `max_integer_bits` of 64, $-(2^{63} y + z)$ is
-    /// $-2^{63} y - z$.
+    /// primitive part, which is therefore not checked against the limits:
+    /// under a `max_integer_bits` of 64, $-(2^{63} y + z)$ is
+    /// $-2^{63} y - z$. The products of the numbers are checked as every
+    /// product of numbers is.
     ///
     /// ```
     /// use kalyx::context::CancelFlag;
