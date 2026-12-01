@@ -813,20 +813,14 @@ where
     /// ```
     ///
     /// The prime fields have no modular power of their own: the one
-    /// algorithm is this method of the polynomial ring.
+    /// algorithm is this method of the polynomial ring. The path below names
+    /// no `power_mod` of a prime field, whatever its signature, as an
+    /// inherent method or a method of the coefficient traits.
     ///
     /// ```compile_fail,E0599
-    /// use kalyx::coefficient::PrimeField;
-    /// use kalyx::context::CancelFlag;
-    /// use kalyx::polynomial::PolynomialRing;
-    /// use kalyx::{Context, Limits};
+    /// use kalyx::coefficient::{CoefficientField, CoefficientRing, PrimeField};
     ///
-    /// let mut context = Context::new(Limits::new(), CancelFlag::new());
-    /// let field = PrimeField::new(7, &mut context).unwrap();
-    /// let ring = PolynomialRing::new(field, "x", &mut context).unwrap();
-    /// let x = ring.generator(&mut context).unwrap();
-    /// let modulus = ring.power(&x, 2, &mut context).unwrap();
-    /// let power = field.power_mod(&x, 3, &modulus, &mut context);
+    /// let power_mod = PrimeField::power_mod;
     /// ```
     ///
     /// # Errors

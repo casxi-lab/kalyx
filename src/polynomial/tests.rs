@@ -480,9 +480,11 @@ fn costly(field: &PrimeField, degree: u64, cost: Storage) -> Polynomial<PrimeFie
 // the remainder alone and a modular power with `ResourceLimit` naming
 // `max_nodes` at the scope `Value`, before any charge, and a GCD after the
 // unit of its first round. A dividend that fails its own check is reported
-// first: one whose bytes exceed `max_storage_bytes` names that limit. Under
-// limits that admit the cost, the same divisions return $x$ and 0, and
-// $x \div x^D$ returns 0 and $x$, without a panic.
+// first: one whose bytes exceed `max_storage_bytes` names that limit, while a
+// modular power with the exponent 0 does not read its base and returns the
+// remainder of 1. Under limits that admit the cost, the same divisions return
+// $x$ and 0, and for $D = 2^{32}$, $x \div x^D$ returns 0 and $x$, without a
+// panic.
 #[test]
 fn prime_field_division_by_more_than_two_to_the_thirty_two_coefficients_does_not_panic() {
     let field = PrimeField::new(7, &mut context(Limits::new())).unwrap();
@@ -510,7 +512,10 @@ fn prime_field_division_by_more_than_two_to_the_thirty_two_coefficients_does_not
         let division = ring.divide_with_remainder(&heavy, &divisor, c);
         let what = format!("{at}: the dividend first");
         assert_value_limit(division, LimitField::StorageBytes, &what);
-        assert_eq!(c.work_used(), 1, "{at}: no charge");
+        assert_eq!(c.work_used(), 1, "{at}: no further charge");
+        let x = costly(&field, 1, Storage::new(1, 5));
+        let power = ring.power_mod(&heavy, 0, &x, c).unwrap();
+        assert!(has_terms(&ring, &power, &[(0, 1)]), "{at}: a^0 mod x");
 
         let roomy = limits
             .with_max_nodes(u64::MAX)
@@ -529,4 +534,29 @@ fn prime_field_division_by_more_than_two_to_the_thirty_two_coefficients_does_not
             );
         }
     }
+}
+
+// Over a ring that breaks the field laws, long division stops with
+// `Fault(Internal)` at the first step that the laws would rule out, so that
+// it ends under any work budget: in the residues modulo 4 the inverse of 2
+// is 0, so a quotient coefficient tests zero, and in the residues modulo 6
+// the inverse of 5 is 1, so $x - 5x = 2x$ keeps the degree. A GCD meets the
+// same step through its first division.
+#[test]
+fn long_division_over_a_ring_without_the_field_laws_is_an_internal_fault() {
+    use crate::coefficient::test_fields::ExactResidues;
+    let internal = Some(ErrorKind::Fault(FaultKind::Internal));
+    let c = &mut context(Limits::new().with_max_work(1_000));
+    let ring = PolynomialRing::new(ExactResidues { p: 4 }, "x", c).unwrap();
+    let a = sparse(&ring, &[(1, 1)]);
+    let b = sparse(&ring, &[(1, 2)]);
+    let error = ring.divide_with_remainder(&a, &b, c).err();
+    assert_eq!(error.map(|error| error.kind()), internal, "modulo 4");
+    let ring = PolynomialRing::new(ExactResidues { p: 6 }, "x", c).unwrap();
+    let a = sparse(&ring, &[(1, 1)]);
+    let b = sparse(&ring, &[(1, 5)]);
+    let error = ring.divide_with_remainder(&a, &b, c).err();
+    assert_eq!(error.map(|error| error.kind()), internal, "modulo 6");
+    let error = ring.gcd(&a, &b, c).err();
+    assert_eq!(error.map(|error| error.kind()), internal, "gcd modulo 6");
 }
