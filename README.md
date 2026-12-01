@@ -30,7 +30,8 @@ arithmetic of integers, GCDs with Bézout coefficients, modular inverses and
 powers, and Chinese remaindering, which no operation reaches yet. The
 univariate polynomials of `kalyx::polynomial` also have parts that no
 operation reaches yet: division with remainder, monic and extended GCDs and
-modular powers over $\mathbb{Q}$ and the prime fields $\mathbb F_p$;
+powers modulo a polynomial over $\mathbb{Q}$ and the prime fields
+$\mathbb F_p$;
 evaluation; the map of a polynomial coefficient by coefficient, such as the
 reduction of rational coefficients into $\mathbb F_p$; and polynomial rings
 as the coefficient rings of other polynomial rings, such as $\mathbb{Q}[x]$

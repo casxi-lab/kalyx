@@ -1306,8 +1306,8 @@ part of this entry.
   `a_map_stopped_outside_its_domain_restores_the_entry_mark`. Also, in
   `tests/coefficient.rs`, `polynomial_rings_are_charged_exactly_and_roll_back`
   and `polynomial_rings_are_cancelled_at_every_charge_point`; and, for the
-  maps of a polynomial from $\mathbb{Q}$ into $\mathbb F_7$, to an image and
-  outside the domain after two terms written,
+  maps of a polynomial from $\mathbb{Q}$ into $\mathbb F_7$, one to its image
+  and one that ends outside its domain after it has written two terms,
   `representative_polynomial_algorithms_succeed_at_exact_limits_and_fail_one_below`,
   `cancellation_at_every_charge_point_of_polynomial_algorithms` and
   `seeded_random_polynomial_algorithms_do_not_panic`
@@ -1674,7 +1674,8 @@ of their operands.
     which for the map to an image is the cost of the image once, so that its
     check after the frame is left does not count the cost of the frame
     again, and checks that each passes at exactly these limits and fails
-    with one unit, node, byte or frame less, with the exceeded limit,
+    with one unit, node, byte or frame less (the maps; division and the GCD
+    need no frame), with the exceeded limit,
     `allowed`, the amount needed and the scope.
     `cancellation_at_every_charge_point_of_polynomial_algorithms` cancels
     each run at its $k$-th charge point for every $k$ from 1 to its number
@@ -1687,8 +1688,9 @@ of their operands.
     a second run gives the same outcome and work, every result is checked,
     the errors are `ResourceLimit` and, for a zero divisor only,
     `DivisionByZero`, and values, `NotInDomain`, both errors and each of the
-    six limits all occur. After every run, failed or cancelled, the inputs,
-    the open frames and `Context::retained()` are unchanged. The operations
+    six limits all occur, each failure naming the lowered limit or the
+    exponent. After every run, failed or cancelled, the inputs, the open
+    frames and `Context::retained()` are unchanged. The operations
     have no recursion, so there is no case of depth.
 
 ## Extractability
