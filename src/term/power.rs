@@ -69,6 +69,13 @@ fn power_of_product(
     context: &mut Context,
 ) -> Result<Term> {
     let scaled = coefficient.power(exponent, context)?;
+    let parts = factor_powers(factors, exponent, context)?;
+    product::product(scaled, &parts, context)
+}
+
+/// The powers $f^k$ of the factors, one unit each. The loop is in a helper
+/// of its own, which leaves through no `?` before it.
+fn factor_powers(factors: &[Term], exponent: i64, context: &mut Context) -> Result<Vec<Term>> {
     let mut parts = Vec::with_capacity(factors.len());
     let mut index = 0;
     while index < factors.len() {
@@ -76,7 +83,7 @@ fn power_of_product(
         parts.push(power_of_atom(factors[index].clone(), exponent, context)?);
         index += 1;
     }
-    product::product(scaled, &parts, context)
+    Ok(parts)
 }
 
 /// $s^k = c^k p^k$ for the content $c$ and the primitive part $p$ of the sum
@@ -137,4 +144,57 @@ fn finish(base: Term, exponent: i64, context: &mut Context) -> Result<Term> {
         return witness::power_zero(&base, context);
     }
     node::make(TermShape::Power(exponent), vec![base], context)
+}
+
+/// The body of `power_of_product` from before its loop moved into
+/// `factor_powers`, copied verbatim with only its name changed, and the
+/// differential test of the rewrite.
+#[cfg(test)]
+mod rewrite_copies {
+    use super::*;
+    use crate::term::tests::{agree_under_every_budget, sample_terms, text};
+
+    fn power_of_product_before(
+        coefficient: &Rational,
+        factors: &[Term],
+        exponent: i64,
+        context: &mut Context,
+    ) -> Result<Term> {
+        let scaled = coefficient.power(exponent, context)?;
+        let mut parts = Vec::with_capacity(factors.len());
+        let mut index = 0;
+        while index < factors.len() {
+            context.charge(1)?;
+            parts.push(power_of_atom(factors[index].clone(), exponent, context)?);
+            index += 1;
+        }
+        product::product(scaled, &parts, context)
+    }
+
+    // The rewritten `power_of_product` and its copy agree on coefficients
+    // of both signs and zero, on no factor, one and several, sums and powers
+    // of both signs among them, and on exponents of both signs, under every
+    // work budget.
+    #[test]
+    fn power_of_product_agrees_with_its_copy() {
+        let terms = sample_terms();
+        let lists: [&[Term]; 4] = [&[], &terms[..1], &terms[..4], &terms[..]];
+        let coefficients = [
+            Rational::from(1_i64),
+            Rational::from(-2_i64),
+            Rational::from(0_i64),
+        ];
+        for coefficient in &coefficients {
+            for factors in lists {
+                for exponent in [2, 3, -1, -2] {
+                    agree_under_every_budget(
+                        &format!("{coefficient:?} {} ^ {exponent}", factors.len()),
+                        &|c| power_of_product_before(coefficient, factors, exponent, c),
+                        &|c| power_of_product(coefficient, factors, exponent, c),
+                        &|t| text(t),
+                    );
+                }
+            }
+        }
+    }
 }

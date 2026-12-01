@@ -279,8 +279,12 @@ impl Term {
     /// # Errors
     ///
     /// As [`sum`](Term::sum), and `ResourceLimit` with
-    /// `LimitField::Exponent` when the sum of the exponents of one base and
-    /// one sign exceeds `max_exponent` or $2^{63} - 1$.
+    /// `LimitField::Exponent` when an exponent of the product exceeds
+    /// `max_exponent` or $2^{63} - 1$: the exponent of a power operand, the
+    /// sum of the exponents of one base and one sign, or the exponent of any
+    /// factor after merging, the exponent 1 of a factor that is not a power
+    /// included, so that under a `max_exponent` of 0 every product fails
+    /// that has a factor other than a one $(b^{-1})^0$, which is set aside.
     pub fn product(terms: &[Self], context: &mut Context) -> Result<Self> {
         product::product(Rational::from(1), terms, context)
     }

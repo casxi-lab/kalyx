@@ -201,11 +201,23 @@ fn lone_factor(term: &Term) -> Result<Term> {
 /// their coefficients add.
 fn collect(items: &[SumMonomial], context: &mut Context) -> Result<Vec<SumMonomial>> {
     let positions = sort::sorted_order(items, context)?;
+    merge_in_order(items, &positions, context)
+}
+
+/// The monomials of `items` in the sorted order `positions`, one unit each,
+/// with the monomials of equal cores merged. The loop is in a helper of its
+/// own, which leaves through no `?` before it.
+fn merge_in_order(
+    items: &[SumMonomial],
+    positions: &[usize],
+    context: &mut Context,
+) -> Result<Vec<SumMonomial>> {
     let mut monomials: Vec<SumMonomial> = Vec::with_capacity(items.len());
     let mut index = 0;
     while index < positions.len() {
         context.charge(1)?;
-        absorb(&mut monomials, item_at(items, &positions, index)?, context)?;
+        let item = item_at(items, positions, index)?;
+        absorb(&mut monomials, item, context)?;
         index += 1;
     }
     Ok(monomials)
@@ -503,5 +515,86 @@ fn sum_parts(sum: &Term) -> Result<(&Rational, &[Rational])> {
         | TermShape::Call(_)
         | TermShape::Power(_)
         | TermShape::Product(_) => Err(internal("the parts of a sum of a term that is not a sum")),
+    }
+}
+
+/// The body of `collect` from before its loop moved into `merge_in_order`,
+/// copied verbatim with only its name changed, and the differential test of
+/// the rewrite.
+#[cfg(test)]
+mod rewrite_copies {
+    use super::*;
+    use crate::term::tests::{agree_under_every_budget, sample_terms, text};
+
+    fn collect_before(items: &[SumMonomial], context: &mut Context) -> Result<Vec<SumMonomial>> {
+        let positions = sort::sorted_order(items, context)?;
+        let mut monomials: Vec<SumMonomial> = Vec::with_capacity(items.len());
+        let mut index = 0;
+        while index < positions.len() {
+            context.charge(1)?;
+            absorb(&mut monomials, item_at(items, &positions, index)?, context)?;
+            index += 1;
+        }
+        Ok(monomials)
+    }
+
+    /// The monomials as text: each coefficient with its core.
+    fn monomials_text(monomials: &[SumMonomial]) -> String {
+        let mut parts = Vec::new();
+        for monomial in monomials {
+            parts.push(format!(
+                "{:?} {}",
+                monomial.coefficient,
+                text(&monomial.core)
+            ));
+        }
+        parts.join("; ")
+    }
+
+    /// `count` monomials over the sample terms, with the coefficients
+    /// `coefficients` in turn.
+    fn monomials(count: usize, coefficients: &[(i64, i64)]) -> Vec<SumMonomial> {
+        let cores = sample_terms();
+        let mut monomials = Vec::new();
+        for index in 0..count {
+            let (n, d) = coefficients[index % coefficients.len()];
+            monomials.push(SumMonomial {
+                core: cores[(index * 3) % cores.len()].clone(),
+                coefficient: Rational::from(n)
+                    .divide(
+                        &Rational::from(d),
+                        &mut crate::Context::new(
+                            crate::Limits::new(),
+                            crate::context::CancelFlag::new(),
+                        ),
+                    )
+                    .unwrap(),
+            });
+        }
+        monomials
+    }
+
+    // The rewritten `collect` and its copy agree on no monomial, one, nine
+    // monomials, two of which have one core and merge, twenty monomials, in
+    // which cores repeat with coefficients of both signs, and twenty-four
+    // monomials, whose three monomials of each core merge to zero, under
+    // every work budget.
+    #[test]
+    fn collect_agrees_with_its_copy() {
+        let lists = [
+            monomials(0, &[(1, 1)]),
+            monomials(1, &[(2, 3)]),
+            monomials(9, &[(1, 1), (-1, 1), (1, 2)]),
+            monomials(20, &[(3, 4), (-5, 6), (7, 1)]),
+            monomials(24, &[(1, 1), (-1, 2), (-1, 2)]),
+        ];
+        for list in &lists {
+            agree_under_every_budget(
+                &format!("{} monomials", list.len()),
+                &|c| collect_before(list, c),
+                &|c| collect(list, c),
+                &|m| monomials_text(m),
+            );
+        }
     }
 }

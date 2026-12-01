@@ -203,13 +203,16 @@ and the power of a product returns its factors here.
    ([scaling and primitive parts](#scaling-and-primitive-parts-of-sums)):
    $c$ multiplies into the coefficient, and $p$ becomes the item $(p, 1)$. A
    one $(b^{-1})^0$ is set aside. A power $b^k$ with $k \ne 0$ becomes the
-   item $(b, k)$, and any other operand $t$, a symbol or a call, the item
-   $(t, 1)$. Coefficients are multiplied exactly.
-2. **Merging by key.** The key of an item $(b, k)$ is its base $b$ and the
-   sign of $k$. Items with equal keys merge by adding their exponents, which
-   have one sign, and the sum is checked as an [exponent](#exponents). Items
-   of one base whose exponents have opposite signs have different keys and
-   are never merged: $x^2 x^{-1}$ and $x x^{-1}$ keep both factors, while
+   item $(b, k)$, whose exponent is checked as an [exponent](#exponents)
+   here, and any other operand $t$, a symbol or a call, the item $(t, 1)$.
+   Coefficients are multiplied exactly.
+2. **Merging by key.** The key of an item $(b, k)$ is its base $b$ and the sign
+   of $k$. Items with equal keys merge by adding their exponents, which have
+   one sign, and the sum is checked as an [exponent](#exponents); then the
+   exponent of every item after merging is checked as well, an item that merged
+   with no other and the exponent 1 of a factor that is not a power included.
+   Items of one base whose exponents have opposite signs have different keys
+   and are never merged: $x^2 x^{-1}$ and $x x^{-1}$ keep both factors, while
    $x^{-1} x^{-2} = x^{-3}$. A sum is compared by its primitive part, so
    $(2x + 2y)(y + x) = 2 (x + y)^2$.
 3. **Factors.** Each key gives one factor: the base for the exponent 1, and
@@ -429,8 +432,16 @@ holds all of $N(t)$.
   is a sum, which is 0 exactly where $b$ is; $c$ when $b = c^j$ with
   $j \gt 0$; and, for a product $b$, these bases for each of its factors, of
   which a one contributes none. A one $(c^{-1})^0$, which is never 0, raised
-  to $k$ is the one itself. With the invariant, a canonical form therefore
-  never hides a point where its input is undefined.
+  to $k$ is the one itself. With the invariant, a canonical form of an input
+  without `piecewise` therefore never hides a point where its input is
+  undefined. With `piecewise` (planned), the witness rules can drop a point
+  where the input is undefined only through a `piecewise`: by its condition
+  or its number of arguments, or by a base that is 0 only inside a condition
+  or a branch of it. There the guarantee is weaker: where the input and its
+  canonical form both have a value, the values are equal, and where every
+  value inside each `piecewise` of the operands, the `piecewise` itself
+  included, is defined, a value of the canonical form is a value of the
+  input.
 - **Three witnesses.** Where a simplification would lose a base, the term
   keeps a witness instead:
   - a product whose coefficient is 0 is $0 \cdot \prod_{b \in \max N} b^{-1}$,
@@ -466,21 +477,33 @@ without repetitions.
 ### Exponents
 
 An exponent is an `i64`. Every exponent that the term core takes or computes,
-the argument of `power`, the sum of the exponents of one key in a product,
-the product of two exponents in a power of a power and an integer that the
-parser reads as the exponent of a power, is checked against
+the argument of `power`, the exponent of a power operand of a product, the sum
+of the exponents of one key in a product, the exponent of every merged item of
+a product, the item of one key and the implicit exponent 1 of a factor that is
+not a power included, the product of two exponents in a power of a power and an
+integer that the parser reads as the exponent of a power, is checked against
 `max_exponent` and against the width of `i64`: the effective bound is the
 smaller of `max_exponent` and $2^{63} - 1$, and an exponent of a larger
-magnitude fails with `ResourceLimit` naming `max_exponent`, with that
-effective value as `allowed`, as the
-[errors](../errors/contract.md#bounds-set-by-a-machine-width) state for a
-bound set by a machine width. Sums and products of exponents are computed
-exactly in `i128` before the check, and an exponent is checked before it is
-used, without a charge. So `i64::MIN` is never an exponent, and the negation
-of an exponent never overflows. An integer that the parser reads as an
-exponent and whose magnitude does not fit in a `u64` fails with the amount
+magnitude fails with `ResourceLimit` naming `max_exponent`, with that effective
+value as `allowed`, as the
+[errors](../errors/contract.md#bounds-set-by-a-machine-width) state for a bound
+set by a machine width. Sums and products of exponents are computed exactly in
+`i128` before the check, and an exponent is checked before it is used, without
+a charge. So `i64::MIN` is never an exponent, and the negation of an exponent
+never overflows. An integer that the parser reads as an exponent and whose
+magnitude does not fit in a `u64` fails with the amount
 `LimitAmount::Bound(u64::MAX)`, and its error carries the span that the parser
 gives. Under the default limits an exponent has a magnitude of at most 4096.
+Checking every item of a product after merging, as the specification of the
+canonical forms states, changes the behaviour of release 0.1, which checked
+only the sums of merged exponents: under a `max_exponent` of 0, `x y`, `-x`,
+`8 x`, `0 x` and `x - y` now fail with `ResourceLimit` naming `max_exponent`,
+and so do `x^5 y` and `x^-5 y` under a limit of 3 when `x^5` and `x^-5` were
+built under a larger one (`exponent_limits_check_every_merged_item` in
+`tests/terms.rs`). Under a positive `max_exponent`, the canonical form of a
+term whose operands were built under the same limits does not change; an
+operand built under a larger limit, such as $x^{5000}$, now makes a product
+fail under the default limits where release 0.1 gave a value.
 
 ### Calls and reserved names
 
@@ -775,7 +798,12 @@ same display bytes: every node satisfies the
 [canonical shape](#canonical-shape), and in particular no monomial core of a
 sum is a sum, every sum that is a factor or a base is primitive, and a content
 that cancels against a coefficient leaves no product with the coefficient 1:
-$\frac{1}{2} (2x + 2y) = x + y$ and $(1 - x)^2 = (x - 1)^2$.
+$\frac{1}{2} (2x + 2y) = x + y$ and $(1 - x)^2 = (x - 1)^2$. Rebuilding
+needs a positive `max_exponent` that admits every exponent of the term,
+since every merged item is checked: under a limit of 0, rebuilding $8x$ or
+$x + y$ fails with `ResourceLimit` naming `max_exponent`, and a term that
+holds $x^{5000}$, built under a larger limit, cannot be rebuilt under the
+default limits.
 
 - **Implemented here.** The scaling and the primitive parts of sums in
   `src/term/sum.rs`, and the assembly of every constructor.
@@ -784,7 +812,9 @@ $\frac{1}{2} (2x + 2y) = x + y$ and $(1 - x)^2 = (x - 1)^2$.
   `idempotence_rebuilding_a_term_from_its_parts_gives_the_term` in
   `tests/term_properties.rs`. Also, in `src/term/tests.rs`,
   `sample_terms_keep_the_local_rules_of_the_canonical_form` and
-  `scaling_keeps_the_cores_and_the_primitive_part_has_the_content_1`.
+  `scaling_keeps_the_cores_and_the_primitive_part_has_the_content_1`; and
+  `exponent_limits_check_every_merged_item` in `tests/terms.rs`, the
+  rebuilding under a limit of 0.
 
 ### TRM-R03
 
@@ -845,7 +875,9 @@ by its primitive part, with the minimal witnesses of
 
 - **Implemented here.** `src/term/power.rs`, `src/term/exponent.rs` and
   `src/term/witness.rs`, with the witnesses of products and sums.
-- **Evidence.** Negative example: `integer_powers_keep_every_negative_base`.
+- **Evidence.** Negative examples: `integer_powers_keep_every_negative_base`
+  and `exponent_limits_check_every_merged_item`, which checks the exponent
+  of every item of a product after merging.
   Properties, in `tests/term_properties.rs`:
   `integer_powers_merge_distribute_and_keep_their_values` and, as
   [testing obligation 3](#testing-obligations) asks,
@@ -949,7 +981,10 @@ $\pi$ and $i$ and the algebraic constants, each of which holds the
 [identity](../../architecture.md#identity) $(m, k)$ of an algebraic number,
 and `undefined` is not a term. Every constant is an exact number other than 0
 ([constants](../../architecture.md#constants)): it never enters $N$, the
-factors of one constant base add their exponents whatever their signs,
+factors of one constant base add their exponents whatever their signs, a
+power of a power of a constant merges by the merge condition of a power of
+a power with no exception for constants, so that $1/(1/\pi)$ is
+$(\pi^{-1})^{-1}$ and not $\pi$,
 $i^k$ is $1$, $i$, $-1$ or $(-1) \cdot i$ by $k \bmod 4$ for every integer
 $k$, a power of $\pi$ or of an algebraic constant is not reduced, and no
 constructor folds arithmetic between algebraic constants. Within rank 1 the
@@ -1165,15 +1200,21 @@ constructs R1 to R7, the provable design rules 1 to 9 and the loop shapes.
   `TermKind`, `TermShape`, `CallClass`, `TermOrderStep`, `TermDisplayStep`,
   `TermDisplayToken` and `SumOperand` (R6). R7 concerns Lean code, which the
   component does not have.
-- **Loop shapes.** A function has at most one loop. A function whose loop
-  uses `?` leaves before the loop only through `?`, owns no value that needs
-  dropping at such a `?` when its loop holds two or more, and has its loop at
-  the top level of its body; checks that return early are in loopless
-  functions that call the helper with the loop. Slices are walked by index
-  loops, work lists by `while let` over `Vec::pop`, and the merges of a power
-  of a power by `while let` over a step function called with `?`; the
-  content of a sum reads its first two coefficients without a loop; no loop
-  condition is a macro.
+- **Loop shapes.** A function has at most one loop, at the top level of its
+  body. A function with a loop has no `?` and no `return` before the loop: a
+  check or a call with `?` that comes first, such as the sort that orders the
+  items of a collection or the power of the coefficient of a product, is in a
+  loopless function that then calls the helper with the loop, so no value that
+  needs dropping is held at a `?` before a loop, whatever the number of `?` in
+  the loop. The helpers `factor_powers`, `unique_in_order`, `ordered_factors`
+  and the two `merge_in_order` of products and sums were given this shape by a
+  rewrite of merged code, which changed no behaviour: the bodies from before it
+  are copied into `#[cfg(test)]` modules of their files, and differential tests
+  compare each copy with the rewritten code under every work budget. Slices are
+  walked by index loops, work lists by `while let` over `Vec::pop`, and the
+  merges of a power of a power by `while let` over a step function called with
+  `?`; the content of a sum reads its first two coefficients without a loop; no
+  loop condition is a macro.
 - **Traversal frames.** The frames of comparison and display,
   `TermOrderStep` and `TermDisplayStep`, and the stacks of the collection of
   bases and of drop hold owned terms and copied scalars; no frame has a

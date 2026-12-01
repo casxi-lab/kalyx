@@ -182,11 +182,22 @@ pub(super) fn item_at<'a, T>(items: &'a [T], positions: &[usize], index: usize) 
 /// per item and the comparison of each item with the last one kept.
 pub(super) fn unique_sorted(items: &[Term], context: &mut Context) -> Result<Vec<Term>> {
     let positions = sorted_order(items, context)?;
+    unique_in_order(items, &positions, context)
+}
+
+/// The terms of `items` in the sorted order `positions`, without
+/// repetitions. The loop is in a helper of its own, which leaves through no
+/// `?` before it.
+fn unique_in_order(
+    items: &[Term],
+    positions: &[usize],
+    context: &mut Context,
+) -> Result<Vec<Term>> {
     let mut unique: Vec<Term> = Vec::new();
     let mut index = 0;
     while index < positions.len() {
         context.charge(1)?;
-        let item = item_at(items, &positions, index)?;
+        let item = item_at(items, positions, index)?;
         if is_new(&unique, item, context)? {
             unique.push(item.clone());
         }
@@ -229,4 +240,53 @@ pub(super) fn search<T: SortItem>(
         }
     }
     Ok((low, false))
+}
+
+/// The body of `unique_sorted` from before its loop moved into
+/// `unique_in_order`, copied verbatim with only its name changed, and the
+/// differential test of the rewrite.
+#[cfg(test)]
+mod rewrite_copies {
+    use super::*;
+    use crate::term::tests::{agree_under_every_budget, sample_terms, texts};
+
+    fn unique_sorted_before(items: &[Term], context: &mut Context) -> Result<Vec<Term>> {
+        let positions = sorted_order(items, context)?;
+        let mut unique: Vec<Term> = Vec::new();
+        let mut index = 0;
+        while index < positions.len() {
+            context.charge(1)?;
+            let item = item_at(items, &positions, index)?;
+            if is_new(&unique, item, context)? {
+                unique.push(item.clone());
+            }
+            index += 1;
+        }
+        Ok(unique)
+    }
+
+    // The rewritten `unique_sorted` and its copy agree on no term, one, a
+    // repeated one and twenty with repetitions, under every work budget.
+    #[test]
+    fn unique_sorted_agrees_with_its_copy() {
+        let terms = sample_terms();
+        let mut many = Vec::new();
+        for index in 0..20 {
+            many.push(terms[(index * 5) % terms.len()].clone());
+        }
+        let lists: Vec<Vec<Term>> = vec![
+            Vec::new(),
+            vec![terms[0].clone()],
+            vec![terms[3].clone(), terms[0].clone(), terms[3].clone()],
+            many,
+        ];
+        for items in &lists {
+            agree_under_every_budget(
+                &format!("{} terms", items.len()),
+                &|c| unique_sorted_before(items, c),
+                &|c| unique_sorted(items, c),
+                &|t| texts(t),
+            );
+        }
+    }
 }

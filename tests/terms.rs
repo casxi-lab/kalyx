@@ -1719,3 +1719,51 @@ fn negation_difference_and_quotient_are_canonical() {
     assert_eq!(show(&third.divide(&six, c).unwrap(), c), "1/18");
     assert_eq!(show(&x.subtract(&third, c).unwrap(), c), "-1/3 + x");
 }
+
+// The exponent of every item of a product after merging is checked against
+// `max_exponent`, as the specification of the term core states: the
+// exponent of an item of one key, the implicit exponent 1 of a factor that
+// is not a power and the exponent of a power operand, whatever its sign.
+// Under a limit of 0, `x y`, `-x`, `8 x`, `0 x`, `x - y` and `-(x + y)` fail
+// with `ResourceLimit` naming `max_exponent`, which release 0.1 built; under
+// a limit of 3, so do `x^5 y` and `x^-5 y`, whose operand carries an exponent
+// beyond the limit, and `x^5 x` fails at its operand, with the amount 5. A
+// product within the limit is unchanged.
+#[test]
+fn exponent_limits_check_every_merged_item() {
+    let built = &mut default_context();
+    let x = symbol("x", built);
+    let y = symbol("y", built);
+    let eight = integer(8, built);
+    let zero = integer(0, built);
+    let sum = sum(&[x.clone(), y.clone()], built);
+    let x5 = power(&x, 5, built);
+    let x_5 = power(&x, -5, built);
+    let none = &mut context(Limits::new().with_max_exponent(0));
+    for (what, result) in [
+        ("x y", Term::product(&[x.clone(), y.clone()], none)),
+        ("-x", x.negate(none)),
+        ("8 x", Term::product(&[eight.clone(), x.clone()], none)),
+        ("0 x", Term::product(&[zero.clone(), x.clone()], none)),
+        ("x - y", x.subtract(&y, none)),
+        ("-(x + y)", sum.negate(none)),
+    ] {
+        let error = result.expect_err(what);
+        assert_limit(&error, LimitField::Exponent);
+    }
+    let three = &mut context(Limits::new().with_max_exponent(3));
+    for (what, operands) in [
+        ("x^5 y", [x5.clone(), y.clone()]),
+        ("x^-5 y", [x_5.clone(), y.clone()]),
+    ] {
+        let error = Term::product(&operands, three).expect_err(what);
+        assert_limit(&error, LimitField::Exponent);
+    }
+    let error = Term::product(&[x5, x.clone()], three).unwrap_err();
+    assert_limit(&error, LimitField::Exponent);
+    let amount = error.exceeded().map(|limit| limit.amount());
+    assert_eq!(amount, Some(LimitAmount::Required(5)));
+    let roomy = &mut default_context();
+    let xy = product(&[x, y], roomy);
+    assert_eq!(show(&xy, roomy), "x*y");
+}

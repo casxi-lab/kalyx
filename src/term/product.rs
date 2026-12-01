@@ -128,6 +128,7 @@ fn take(
             if *exponent == 0 {
                 state.witnesses.push(term.clone());
             } else {
+                exponent::check(*exponent, context)?;
                 state.items.push(FactorItem {
                     base: first_child(term)?,
                     exponent: *exponent,
@@ -158,11 +159,38 @@ fn take(
 /// their exponents, of one sign, add.
 fn collect(items: &[FactorItem], context: &mut Context) -> Result<Vec<FactorItem>> {
     let positions = sort::sorted_order(items, context)?;
+    let entries = merge_in_order(items, &positions, context)?;
+    check_exponents(&entries, context)?;
+    Ok(entries)
+}
+
+/// Checks the exponent of every merged entry against `max_exponent` and the
+/// width of `i64`, an entry of one item and the implicit exponent 1 of a
+/// factor that is not a power included; charges nothing. Its loop runs once
+/// for each entry, which the merge has charged.
+fn check_exponents(entries: &[FactorItem], context: &Context) -> Result<()> {
+    let mut index = 0;
+    while index < entries.len() {
+        exponent::check(entries[index].exponent, context)?;
+        index += 1;
+    }
+    Ok(())
+}
+
+/// The factor items of `items` in the sorted order `positions`, one unit
+/// each, with the items of equal keys merged. The loop is in a helper of
+/// its own, which leaves through no `?` before it.
+fn merge_in_order(
+    items: &[FactorItem],
+    positions: &[usize],
+    context: &mut Context,
+) -> Result<Vec<FactorItem>> {
     let mut entries: Vec<FactorItem> = Vec::with_capacity(items.len());
     let mut index = 0;
     while index < positions.len() {
         context.charge(1)?;
-        absorb(&mut entries, item_at(items, &positions, index)?, context)?;
+        let item = item_at(items, positions, index)?;
+        absorb(&mut entries, item, context)?;
         index += 1;
     }
     Ok(entries)
@@ -274,16 +302,18 @@ fn with_witnesses(
 /// formed.
 fn sort_factors(factors: &[Term], context: &mut Context) -> Result<Vec<Term>> {
     let slots = factor_slots(factors, context)?;
-    ordered_factors(&slots, context)
+    let positions = sort::sorted_order(&slots, context)?;
+    ordered_factors(&slots, &positions)
 }
 
-/// The factors of `slots` in the order of their keys.
-fn ordered_factors(slots: &[FactorSlot], context: &mut Context) -> Result<Vec<Term>> {
-    let positions = sort::sorted_order(slots, context)?;
+/// The factors of `slots` in the sorted order `positions`, the order of
+/// their keys. The loop is in a helper of its own, which leaves through no
+/// `?` before it.
+fn ordered_factors(slots: &[FactorSlot], positions: &[usize]) -> Result<Vec<Term>> {
     let mut sorted = Vec::with_capacity(slots.len());
     let mut index = 0;
     while index < positions.len() {
-        sorted.push(item_at(slots, &positions, index)?.factor.clone());
+        sorted.push(item_at(slots, positions, index)?.factor.clone());
         index += 1;
     }
     Ok(sorted)
@@ -353,4 +383,111 @@ fn assemble_one(coefficient: Rational, factor: Term, context: &mut Context) -> R
         return sum::scaled(&coefficient, &factor, context);
     }
     node::make(TermShape::Product(coefficient), vec![factor], context)
+}
+
+/// The bodies of `collect` and `ordered_factors` from before their loops
+/// moved into `merge_in_order` and the new `ordered_factors`, copied
+/// verbatim with only their names changed, and the differential tests of
+/// the rewrites.
+#[cfg(test)]
+mod rewrite_copies {
+    use super::*;
+    use crate::term::tests::{agree_under_every_budget, sample_terms, text, texts};
+
+    fn collect_before(items: &[FactorItem], context: &mut Context) -> Result<Vec<FactorItem>> {
+        let positions = sort::sorted_order(items, context)?;
+        let mut entries: Vec<FactorItem> = Vec::with_capacity(items.len());
+        let mut index = 0;
+        while index < positions.len() {
+            context.charge(1)?;
+            absorb(&mut entries, item_at(items, &positions, index)?, context)?;
+            index += 1;
+        }
+        Ok(entries)
+    }
+
+    fn ordered_factors_before(slots: &[FactorSlot], context: &mut Context) -> Result<Vec<Term>> {
+        let positions = sort::sorted_order(slots, context)?;
+        let mut sorted = Vec::with_capacity(slots.len());
+        let mut index = 0;
+        while index < positions.len() {
+            sorted.push(item_at(slots, &positions, index)?.factor.clone());
+            index += 1;
+        }
+        Ok(sorted)
+    }
+
+    /// The items as text: each base with its exponent.
+    fn items_text(items: &[FactorItem]) -> String {
+        let mut parts = Vec::new();
+        for item in items {
+            parts.push(format!("{}^{}", text(&item.base), item.exponent));
+        }
+        parts.join("; ")
+    }
+
+    /// The factor items of the bases of `sample_terms` that are no powers,
+    /// with the exponents `exponents` in turn.
+    fn items(count: usize, exponents: &[i64]) -> Vec<FactorItem> {
+        let bases: Vec<Term> = sample_terms()
+            .into_iter()
+            .filter(|t| !matches!(t.0.shape, TermShape::Power(_)))
+            .collect();
+        let mut items = Vec::new();
+        for index in 0..count {
+            items.push(FactorItem {
+                base: bases[(index * 3) % bases.len()].clone(),
+                exponent: exponents[index % exponents.len()],
+            });
+        }
+        items
+    }
+
+    // The rewritten `collect` and its copy agree on no item, one, four items
+    // of four bases, six items in which two pairs of one key merge, and
+    // twenty items, in which bases also occur with exponents of both signs,
+    // which do not merge, under every work budget. The copy is the `collect`
+    // from before the exponent of every merged item was checked; the two
+    // agree here because every exponent of the lists is within the default
+    // limits.
+    #[test]
+    fn collect_agrees_with_its_copy() {
+        let lists = [
+            items(0, &[1]),
+            items(1, &[2]),
+            items(4, &[1, 2]),
+            items(6, &[1, -1, 2, -3]),
+            items(20, &[1, -2, 3]),
+        ];
+        for list in &lists {
+            agree_under_every_budget(
+                &format!("{} items", list.len()),
+                &|c| collect_before(list, c),
+                &|c| collect(list, c),
+                &|e| items_text(e),
+            );
+        }
+    }
+
+    // The rewritten sort of the finished factors and the copy of the earlier
+    // `ordered_factors` after the same slots agree on no factor, one and
+    // all the sample terms, repeated, under every work budget.
+    #[test]
+    fn ordered_factors_agrees_with_its_copy() {
+        let terms = sample_terms();
+        let mut many = terms.clone();
+        many.extend(terms.iter().rev().cloned());
+        let lists: [&[Term]; 3] = [&[], &terms[..1], &many];
+        for factors in lists {
+            agree_under_every_budget(
+                &format!("{} factors", factors.len()),
+                &|c| {
+                    let slots = factor_slots(factors, c)?;
+                    ordered_factors_before(&slots, c)
+                },
+                &|c| sort_factors(factors, c),
+                &|t| texts(t),
+            );
+        }
+    }
 }

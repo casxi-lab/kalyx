@@ -602,3 +602,84 @@ fn the_expansion_into_polynomials_rejects_a_call() {
     let g = call("g", CallClass::Formal, &[y], c);
     assert_eq!(ring.expand(&g, c).unwrap_err().kind(), not_polynomial);
 }
+
+/// The outcome of `result` as a text: the value as `show` gives it, or the
+/// kind of the error with the limit that it names.
+fn outcome_text<T>(result: Result<T>, show: &dyn Fn(&T) -> String) -> String {
+    match result {
+        Ok(value) => show(&value),
+        Err(error) => format!(
+            "{:?} {:?}",
+            error.kind(),
+            error.exceeded().map(|limit| limit.id().clone())
+        ),
+    }
+}
+
+/// The differential test of a rewrite of merged code: runs the rewritten
+/// code `new` and the copy of the code from before the rewrite `old` under
+/// the default limits and under every work budget up to the work that `old`
+/// uses, so that each stops at each of its charge points, and asserts that
+/// they agree: the same outcome, and the same work used.
+pub(super) fn agree_under_every_budget<T>(
+    what: &str,
+    old: &dyn Fn(&mut Context) -> Result<T>,
+    new: &dyn Fn(&mut Context) -> Result<T>,
+    show: &dyn Fn(&T) -> String,
+) {
+    let first = &mut Context::new(Limits::new(), CancelFlag::new());
+    let expected = outcome_text(old(first), show);
+    let work = first.work_used();
+    let second = &mut Context::new(Limits::new(), CancelFlag::new());
+    assert_eq!(outcome_text(new(second), show), expected, "{what}");
+    assert_eq!(second.work_used(), work, "{what}: work");
+    for budget in 0..=work {
+        let limits = Limits::new().with_max_work(budget);
+        let before = &mut Context::new(limits, CancelFlag::new());
+        let after = &mut Context::new(limits, CancelFlag::new());
+        assert_eq!(
+            outcome_text(old(before), show),
+            outcome_text(new(after), show),
+            "{what}: budget {budget}"
+        );
+        assert_eq!(
+            before.work_used(),
+            after.work_used(),
+            "{what}: work under {budget}"
+        );
+    }
+}
+
+/// The display of `term`, under the default limits.
+pub(super) fn text(term: &Term) -> String {
+    term.display(&mut context()).unwrap()
+}
+
+/// The displays of `terms`, separated by semicolons.
+pub(super) fn texts(terms: &[Term]) -> String {
+    let mut parts = Vec::new();
+    for term in terms {
+        parts.push(text(term));
+    }
+    parts.join("; ")
+}
+
+/// Terms of the differential tests of the rewrites: symbols, a sum, powers
+/// of both signs and a power of a sum, built under the default limits.
+pub(super) fn sample_terms() -> Vec<Term> {
+    let c = &mut context();
+    let x = symbol("x", c);
+    let y = symbol("y", c);
+    let z = symbol("z", c);
+    let sum = Term::sum(&[x.clone(), y.clone()], c).unwrap();
+    vec![
+        x.clone(),
+        y.clone(),
+        z.clone(),
+        sum.clone(),
+        x.power(2, c).unwrap(),
+        x.power(-1, c).unwrap(),
+        y.power(-2, c).unwrap(),
+        sum.power(3, c).unwrap(),
+    ]
+}

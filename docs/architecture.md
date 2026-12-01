@@ -268,11 +268,12 @@ The constructors keep every term in canonical form:
   product or the base of a power is always taken by its primitive part.
 
 The canonical form does not depend on the order in which a term was built:
-under associativity and commutativity the result is the same, and rebuilding
-a canonical term gives a structurally equal term. So scaled copies of one sum
-merge in every grouping: with $s = x + y$, $a = 2s$ and $b = -s$, the sums
-$a + b + b$ and $(a + b) + b$ are both 0, $(a + b) + (a + b)$ and
-$a + b + a + b$ are both $2x + 2y$, and $s - s = 0$.
+under associativity and commutativity the result is the same, and rebuilding a
+canonical term, under a positive `max_exponent` that admits its exponents
+([TRM-R02](components/terms/contract.md#trm-r02)), gives a structurally equal
+term. So scaled copies of one sum merge in every grouping: with $s = x + y$,
+$a = 2s$ and $b = -s$, the sums $a + b + b$ and $(a + b) + b$ are both 0,
+$(a + b) + (a + b)$ and $a + b + a + b$ are both $2x + 2y$, and $s - s = 0$.
 
 ### Strict numeric evaluation
 
@@ -313,14 +314,18 @@ the condition has a value.
 
 The negative power that `power` and `divide` introduce is kept as well: the
 result is undefined wherever the base or the divisor is 0, unless the
-construction fails with `DivisionByZero`. A canonical form therefore never
-hides a point where its input is undefined. With calls (planned), this holds
-because a call is a total uninterpreted atom of the term core, and the
-partiality of a function is carried by the condition of a
-[function value](#domains-of-calls), not by the term: as terms,
-$0 \cdot \log x$ and $\log x - \log x$ are 0 and $(\log x)^0$ is 1, and the
-function value of each keeps the condition $x \ne 0$. Where a simplification
-would lose a base, the term keeps a witness instead:
+construction fails with `DivisionByZero`. A canonical form of an input without
+`piecewise` therefore never hides a point where its input is undefined; with
+`piecewise` (planned), it holds only in the weaker form that the [terms
+contract](components/terms/contract.md#negative-exponents-and-witnesses)
+states, since the witness rules can drop a point where the input is undefined
+only through a `piecewise`. With the other calls (planned), it holds because
+such a call is a total uninterpreted atom of the term core, and the partiality
+of a function is carried by the condition of a [function
+value](#domains-of-calls), not by the term: as terms, $0 \cdot \log x$ and
+$\log x - \log x$ are 0 and $(\log x)^0$ is 1, and the function value of each
+keeps the condition $x \ne 0$. Where a simplification would lose a base, the
+term keeps a witness instead:
 
 - a product whose coefficient is 0 is $0 \cdot \prod_{b \in \max N} b^{-1}$,
   and the number 0 when the set is empty;
@@ -356,6 +361,11 @@ an exact number other than 0, and the term core uses this:
   as $\pi^{-1}$, has an empty $N$.
 - **Exponents of both signs merge.** Factors with the same constant base add
   their exponents whatever their signs, so $\pi \cdot \pi^{-1} = 1$.
+- **A power of a power keeps the power rule.** A power of a power of a
+  constant merges by the merge condition of a power of a power, with no
+  exception for constants: $1/(1/\pi)$ is $(\pi^{-1})^{-1}$, whose value is
+  $\pi$ and whose $N$ holds the base $\pi^{-1}$, a negative power of a
+  constant, though never the constant.
 - **Powers of $i$.** $i^k$ is $1$, $i$, $-1$ or $(-1) \cdot i$ by
   $k \bmod 4$, for every integer $k$, and the result returns to the merging
   worklist, so $i \cdot i = -1$ and $i^{-3} = i$. A power of $\pi$ or of an
@@ -709,7 +719,8 @@ conditions of the children are conjoined.
   `rootn`, it adds the domain of the call to the condition; the functions
   defined on all their arguments add nothing. A call of `derivative` or
   `substitute` adds `defined(…)` of itself.
-- The term core treats every call as a total uninterpreted atom
+- The term core treats every call other than `piecewise` as a total
+  uninterpreted atom
   ([negative exponents](#negative-exponent-invariant)), so the condition is
   the one record of the domains of calls. A term built with the term
   constructors alone can hide the points where its calls are undefined, and
@@ -756,7 +767,11 @@ undefined at $x = 1$.
 - **A known limit.** The zero product keeps the bases of negative powers
   inside the branches: $0 \cdot \mathrm{piecewise}(x = 0, 1, 1/x)$ is
   $0 \cdot x^{-1}$, which fails at $x = 0$, where the input has the value 0.
-  Such an input fails; it never gives a wrong value.
+  Such an input fails there; where the input and the result both have a
+  value they agree, but at a point where the input is undefined only
+  through a `piecewise`, the result can have a value, as
+  [negative exponents and witnesses](components/terms/contract.md#negative-exponents-and-witnesses)
+  states.
 
 ### Removing negative exponents
 
