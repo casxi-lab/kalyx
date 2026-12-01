@@ -47,11 +47,11 @@ others. A polynomial over `ℚ` is written as the list of its terms
 (`ratPoly`), over a prime field as the list of its residues (`residuePoly`),
 and over `ℚ[x]` as the list of its terms with the lists of the terms of their
 coefficients (`ratPolyOver`), in the ring `ℚ[x][y]` of `ratRingOver`; a prime
-field `𝔽_p` is the one that the
-constructor builds from `p`, as in `∃ F, PrimeField.new 7 = .built F ∧ …`,
-and a residue ring `ℤ/n` is the parent `⟨n⟩`, for every storage cost. A term
-is written as its canonical term, the term that the term core builds from the
-input, as a parse of the input text builds it.
+field `𝔽_p` is the one that the constructor builds from `p`, as in
+`∃ F, PrimeField.new 7 = .built F ∧ …`, and a residue ring `ℤ/n` is the parent
+`⟨n⟩`, for every storage cost. A term is written as its canonical term, the
+term that the term core builds from the input, as a parse of the input text
+builds it.
 -/
 
 @[expose] public section

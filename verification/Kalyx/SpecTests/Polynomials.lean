@@ -3,6 +3,7 @@ module
 public meta import Kalyx.Spec.Polynomials.Division
 public meta import Kalyx.Spec.Polynomials.Evaluate
 public meta import Kalyx.Spec.Polynomials.Maps
+public meta import Kalyx.Spec.Polynomials.Ring
 public meta import Kalyx.Spec.Polynomials.Terms
 
 /-!
@@ -363,7 +364,9 @@ meta def squareOfGeometric (n : ℕ) : List (ℕ × ℚ) :=
 
 The computations of the examples of `Kalyx.Statements.Polynomials`, each
 named in a comment, with the same parameters; the negative example of
-canonical forms is a proposition about lists, not a computation. -/
+canonical forms is a proposition about lists, not a computation, and that of
+the polynomial ring as a coefficient ring, about every canonical polynomial,
+is replayed on a few. -/
 
 /-- The polynomial over a prime field with the residues `(d, c)` of `l`. -/
 meta def pr (l : List (ℕ × ℕ)) : Poly PrimeResidue := ⟨l.map fun (d, c) => (d, ⟨c⟩)⟩
@@ -548,5 +551,57 @@ meta def x1 : Poly Fraction := mk [(0, 1), (1, 1)]
       .value (.mapped (pr [(0, 1)]))
 #guard withPrime 7 fun F =>
   Poly.map Rationals.toPrimeField primeRing ⟨⟩ F (mk [(0, 1 / 7), (1, 1)]) == .value .notInDomain
+
+-- PolynomialParentExamples, PolynomialParentsDiffer
+
+/-- The ring `ℚ[x][y]` of the variable `outer` over the ring `ℚ[x]` of the
+variable `inner`. -/
+meta def ringOver (inner outer : String) : PolynomialRing (PolynomialRing Rationals) :=
+  ⟨ring inner, outer⟩
+
+/-- The polynomial over `ℚ[x]` with the terms `(d, c)` of `l`, each coefficient
+the polynomial over `ℚ` with the terms `c`. -/
+meta def mkOver (l : List (ℕ × List (ℕ × ℚ))) : Poly (Poly Fraction) :=
+  ⟨l.map fun (d, c) => (d, mk c)⟩
+
+/-- The methods of the polynomial rings over `ℚ` as a coefficient ring. -/
+meta def ratMethods : CoefficientRing (PolynomialRing Rationals) (Poly Fraction) Empty :=
+  PolynomialRing.ring rationalRing
+
+#guard ratMethods.sameParent (ring "x") (ring "x") &&
+  ratMethods.paired ratMethods.add (ring "x", mk [(1, 1)])
+      (ring "x", ratMethods.one (ring "x")) == .value (ring "x", x1) &&
+  (PolynomialRing.ring ratMethods).sameParent (ringOver "x" "y") (ringOver "x" "y")
+#guard withPrime 7 fun F => (PolynomialRing.ring primeRing).sameParent ⟨F, "x"⟩ ⟨F, "x"⟩
+#guard !ratMethods.sameParent (ring "x") (ring "y") &&
+  ratMethods.paired ratMethods.add (ring "x", mk [(1, 1)]) (ring "y", mk [(1, 1)]) ==
+    .fault .variableMismatch &&
+  ratMethods.paired ratMethods.add (ring "x", Poly.zero) (ring "y", Poly.zero) ==
+    .fault .variableMismatch &&
+  !(PolynomialRing.ring ratMethods).sameParent (ringOver "x" "y") (ringOver "z" "y")
+#guard withPrime 5 fun F => withPrime 7 fun G =>
+  let T := PolynomialRing.ring primeRing
+  !T.sameParent ⟨F, "x"⟩ ⟨G, "x"⟩ &&
+    T.paired T.multiply (⟨F, "x"⟩, pr [(1, 1)]) (⟨G, "x"⟩, pr [(1, 1)]) ==
+      .fault .variableMismatch
+
+-- PolynomialRingExamples, PolynomialRingIsNotAField, the latter on a few polynomials
+#guard
+  let r := ring "x"
+  ratMethods.zero r == Poly.zero && ratMethods.one r == mk [(0, 1)] &&
+    ratMethods.fromInteger r 3 == mk [(0, 3)] &&
+    ratMethods.add r x1 (mk [(0, -1), (1, 1)]) == .value (mk [(1, 2)]) &&
+    ratMethods.multiply r x1 (mk [(0, -1), (1, 1)]) == .value (mk [(0, -1), (2, 1)]) &&
+    ratMethods.zeroTest r Poly.zero == .value .zero &&
+    ratMethods.zeroTest r (mk [(1, 1)]) == .value .nonzero &&
+    ratMethods.measure r (mk [(0, -1), (256, 1)]) == ⟨7, 36⟩ &&
+    ratMethods.measure r (mk [(1, 1)]) == ⟨3, 10⟩ && ratMethods.measure r (mk [(0, 1)]) == ⟨1, 6⟩
+#guard (ringOver "x" "y").multiply ratMethods Limits.default (mkOver [(0, [(1, 1)]), (1, [(0, 1)])])
+      (mkOver [(0, [(1, -1)]), (1, [(0, 1)])]) ==
+    .value (mkOver [(0, [(2, -1)]), (2, [(0, 1)])]) &&
+  (PolynomialRing.ring ratMethods).measure (ringOver "x" "y")
+      (mkOver [(0, [(1, 1)]), (1, [(0, 1)])]) == ⟨7, 25⟩
+#guard [Poly.zero, mk [(0, 1)], mk [(1, 1)], x1, mk [(0, 2), (3, -1 / 2)]].all fun a =>
+  ratMethods.multiply (ring "x") (mk [(1, 1)]) a != .value (mk [(0, 1)])
 
 end Kalyx.SpecTests.Polynomials
