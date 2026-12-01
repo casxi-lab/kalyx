@@ -128,6 +128,7 @@ fn take(
             if *exponent == 0 {
                 state.witnesses.push(term.clone());
             } else {
+                exponent::check(*exponent, context)?;
                 state.items.push(FactorItem {
                     base: first_child(term)?,
                     exponent: *exponent,
@@ -158,7 +159,22 @@ fn take(
 /// their exponents, of one sign, add.
 fn collect(items: &[FactorItem], context: &mut Context) -> Result<Vec<FactorItem>> {
     let positions = sort::sorted_order(items, context)?;
-    merge_in_order(items, &positions, context)
+    let entries = merge_in_order(items, &positions, context)?;
+    check_exponents(&entries, context)?;
+    Ok(entries)
+}
+
+/// Checks the exponent of every merged entry against `max_exponent` and the
+/// width of `i64`, an entry of one item and the implicit exponent 1 of a
+/// factor that is not a power included; charges nothing. Its loop runs once
+/// for each entry, which the merge has charged.
+fn check_exponents(entries: &[FactorItem], context: &Context) -> Result<()> {
+    let mut index = 0;
+    while index < entries.len() {
+        exponent::check(entries[index].exponent, context)?;
+        index += 1;
+    }
+    Ok(())
 }
 
 /// The factor items of `items` in the sorted order `positions`, one unit
