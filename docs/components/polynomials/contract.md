@@ -1270,8 +1270,9 @@ of their operands.
     and the zero test, 1,000 cases from fixed seeds for each ring, against a
     model of coefficient tables over the model of the coefficient ring
     (`polynomial_rings_satisfy_the_ring_axioms_under_the_tool`), and its
-    work and cancellation checks, 1,000 runs for each ring from fixed seeds,
-    with `same_parent` and the map coefficient by coefficient
+    work and cancellation checks, 1,000 runs for each ring on fixed inputs
+    and on pairs from fixed seeds, with `same_parent` and the map
+    coefficient by coefficient
     (`polynomial_rings_are_charged_exactly_and_roll_back`,
     `polynomial_rings_are_cancelled_at_every_charge_point`). The samples of
     $\mathbb{Q}[x]$ are small, so that the model, whose rationals are
