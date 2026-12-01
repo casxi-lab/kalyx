@@ -714,43 +714,43 @@
       "name": "Kalyx.Statements.Polynomials.PolynomialRingAxioms",
       "theorem": "Kalyx.Proofs.Polynomials.polynomialRingAxioms",
       "module": "Kalyx.Proofs.Polynomials.Ring",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Polynomials.PolynomialParentsCompareRingAndVariable",
       "theorem": "Kalyx.Proofs.Polynomials.polynomialParentsCompareRingAndVariable",
       "module": "Kalyx.Proofs.Polynomials.Ring",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Polynomials.PolynomialMeasureIsStorage",
       "theorem": "Kalyx.Proofs.Polynomials.polynomialMeasureIsStorage",
       "module": "Kalyx.Proofs.Polynomials.Ring",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Polynomials.PolynomialParentExamples",
       "theorem": "Kalyx.Proofs.Polynomials.polynomialParentExamples",
       "module": "Kalyx.Proofs.Polynomials.Ring",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Polynomials.PolynomialParentsDiffer",
       "theorem": "Kalyx.Proofs.Polynomials.polynomialParentsDiffer",
       "module": "Kalyx.Proofs.Polynomials.Ring",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Polynomials.PolynomialRingExamples",
       "theorem": "Kalyx.Proofs.Polynomials.polynomialRingExamples",
       "module": "Kalyx.Proofs.Polynomials.Ring",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Polynomials.PolynomialRingIsNotAField",
       "theorem": "Kalyx.Proofs.Polynomials.polynomialRingIsNotAField",
       "module": "Kalyx.Proofs.Polynomials.Ring",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Multivariate.MonomialOrdersAreStrictTotalOrders",
