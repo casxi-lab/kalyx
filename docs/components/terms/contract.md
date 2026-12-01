@@ -1165,11 +1165,18 @@ constructs R1 to R7, the provable design rules 1 to 9 and the loop shapes.
   `TermKind`, `TermShape`, `CallClass`, `TermOrderStep`, `TermDisplayStep`,
   `TermDisplayToken` and `SumOperand` (R6). R7 concerns Lean code, which the
   component does not have.
-- **Loop shapes.** A function has at most one loop. A function whose loop
-  uses `?` leaves before the loop only through `?`, owns no value that needs
-  dropping at such a `?` when its loop holds two or more, and has its loop at
-  the top level of its body; checks that return early are in loopless
-  functions that call the helper with the loop. Slices are walked by index
+- **Loop shapes.** A function has at most one loop, at the top level of its
+  body. A function with a loop has no `?` and no `return` before the loop:
+  a check or a call with `?` that comes first, such as the sort that orders
+  the items of a collection or the power of the coefficient of a product, is
+  in a loopless function that then calls the helper with the loop, so no
+  value that needs dropping is held at a `?` before a loop, whatever the
+  number of `?` in the loop. The helpers `factor_powers`, `unique_in_order`,
+  `ordered_factors` and the two `merge_in_order` of products and sums were
+  given this shape by a rewrite of merged code, which changed no behaviour:
+  the bodies from before it are copied into `#[cfg(test)]` modules of their
+  files, and differential tests compare each copy with the rewritten code
+  under every work budget. Slices are walked by index
   loops, work lists by `while let` over `Vec::pop`, and the merges of a power
   of a power by `while let` over a step function called with `?`; the
   content of a sum reads its first two coefficients without a loop; no loop
