@@ -5,10 +5,14 @@
 //! `vectors/r02.tsv`, deep terms on a small stack, the shared algorithms
 //! instantiated through a generic helper, the polynomial ring as a
 //! coefficient ring with its comparison of parents, its measure and the
-//! charges of its methods, and the maps of polynomials coefficient by
-//! coefficient along the maps of the exact numbers. The rules are those of
-//! `docs/components/polynomials/contract.md`. The property tests of the
-//! arithmetic against an independent reference are a separate file.
+//! charges of its methods, the maps of polynomials coefficient by
+//! coefficient along the maps of the exact numbers, and the division with
+//! remainder over a coefficient field: the charges of its one loop, the
+//! zero divisor, and the fixtures of division, GCDs, expansions and
+//! derivatives taken over from the earlier implementation. The rules are
+//! those of `docs/components/polynomials/contract.md`. The property tests
+//! of the arithmetic against an independent reference, and those of the
+//! algorithms over a coefficient field, are separate files.
 
 #![allow(
     clippy::expect_used,
@@ -17,11 +21,12 @@
     reason = "the helpers of the tests unwrap their results and panic on a column that is not a limit, as the tests do"
 )]
 
+use std::collections::BTreeSet;
 use std::convert::Infallible;
 
 use kalyx::coefficient::{
-    CoefficientMap, CoefficientRing, IntegerEmbedding, Integers, MapResult, PrimeField,
-    PrimeResidue, RationalReduction, Rationals, ResidueRing, ZeroTest,
+    CoefficientField, CoefficientMap, CoefficientRing, IntegerEmbedding, Integers, MapResult,
+    PrimeField, PrimeResidue, RationalReduction, Rationals, ResidueRing, ZeroTest,
 };
 use kalyx::context::{CancelFlag, Storage};
 use kalyx::number::{Integer, Rational};
@@ -2167,4 +2172,362 @@ fn coefficient_maps_extend_to_polynomials() {
     c.release(held);
     c.leave_frame(outer);
     assert_eq!(c.retained(), Storage::new(0, 0));
+}
+
+// ---------------------------------------------------------------------------
+// The algorithms over a coefficient field
+
+/// The polynomial of $\mathbb F_p[x]$ whose coefficients are the images of
+/// the integers `coefficients`, from degree zero up.
+fn residue_polynomial(
+    ring: &PolynomialRing<PrimeField>,
+    coefficients: &[i64],
+    c: &mut Context,
+) -> Polynomial<PrimeField> {
+    let x = ring.generator(c).unwrap();
+    let mut total = ring.zero(c).unwrap();
+    for (degree, &n) in (0_u64..).zip(coefficients) {
+        let value = ring
+            .coefficient_ring()
+            .from_integer(&Integer::from(n), c)
+            .unwrap();
+        let constant = ring.constant(&value, c).unwrap();
+        let power = ring.power(&x, degree, c).unwrap();
+        let term = ring.multiply(&constant, &power, c).unwrap();
+        total = ring.add(&total, &term, c).unwrap();
+    }
+    total
+}
+
+/// The remainder of a long division of `dividend` by `divisor` that forms
+/// the product of the divisor and each quotient term and then the
+/// difference, replayed through the public operations, and the work that
+/// the replay counts: the inverse $u$ of the leading coefficient of the
+/// divisor, and for each step, while the remainder $w$ has at least the
+/// degree $m$ of the divisor, the quotient coefficient $c u$ of its leading
+/// term $c x^d$, the product of $(c u) x^{d - m}$ and the divisor, and the
+/// difference of $w$ and that product. The monomials $(c u) x^{d - m}$ are
+/// built outside the count and no quotient is written, so the count is
+/// below the work of such a division.
+fn product_then_difference(
+    ring: &PolynomialRing<PrimeField>,
+    dividend: &Polynomial<PrimeField>,
+    divisor: &Polynomial<PrimeField>,
+    c: &mut Context,
+) -> (Polynomial<PrimeField>, u64) {
+    let field = ring.coefficient_ring();
+    let m = divisor.degree().unwrap();
+    let x = ring.generator(c).unwrap();
+    let before = c.work_used();
+    let inverse = field
+        .inverse(divisor.coefficients().last().unwrap(), c)
+        .unwrap();
+    let mut counted = c.work_used() - before;
+    let mut remainder = dividend.clone();
+    while let Some(degree) = remainder.degree().filter(|&degree| degree >= m) {
+        let leading = *remainder.coefficients().last().unwrap();
+        let before = c.work_used();
+        let factor = field.multiply(&leading, &inverse, c).unwrap();
+        counted += c.work_used() - before;
+        let constant = ring.constant(&factor, c).unwrap();
+        let shift = ring.power(&x, degree - m, c).unwrap();
+        let monomial = ring.multiply(&constant, &shift, c).unwrap();
+        let before = c.work_used();
+        let product = ring.multiply(&monomial, divisor, c).unwrap();
+        remainder = ring.subtract(&remainder, &product, c).unwrap();
+        counted += c.work_used() - before;
+    }
+    (remainder, counted)
+}
+
+// A step of long division subtracts the shifted multiple of the divisor in
+// one loop over the terms. Over $\mathbb F_7$ the division of
+// $x^4 + 3 x^3 + 2 x + 1$ by $x^2 + 2 x + 3$, with the quotient
+// $x^2 + x + 2$ and the remainder $2 x + 2$, charges 73, as the charge
+// table of the contract gives it: the inverse 32, three steps of 13, 12 and
+// 11, the three terms of the quotient and the two results; the remainder
+// alone charges 69. A division that forms the product of the divisor and
+// each quotient term and then the difference charges more: its replay
+// through the public operations, without the monomials and the quotient,
+// already counts 83, the inverse 32, the three quotient coefficients and
+// three products and differences of 17, 16 and 15. Over $\mathbb{Q}$,
+// $x^2 \div (x - 1)$ charges 21 and the remainder alone 18.
+#[test]
+fn division_subtracts_each_shifted_multiple_in_one_loop() {
+    let c = &mut default_context();
+    let field = PrimeField::new(7, c).unwrap();
+    let ring = PolynomialRing::new(field, "x", c).unwrap();
+    let a = residue_polynomial(&ring, &[1, 2, 0, 3, 1], c);
+    let b = residue_polynomial(&ring, &[3, 2, 1], c);
+    let before = c.work_used();
+    let division = ring.divide_with_remainder(&a, &b, c).unwrap();
+    assert_eq!(c.work_used() - before, 73);
+    assert_eq!(
+        shown(division.quotient(), &residue_text),
+        expected(&[(0, "2"), (1, "1"), (2, "1")])
+    );
+    let remainder = shown(division.remainder(), &residue_text);
+    assert_eq!(remainder, expected(&[(0, "2"), (1, "2")]));
+    assert_eq!(work(c, |c| ring.remainder(&a, &b, c).unwrap()), 69);
+    let (replayed, counted) = product_then_difference(&ring, &a, &b, c);
+    assert_eq!(shown(&replayed, &residue_text), remainder);
+    assert_eq!(counted, 83);
+    assert!(73 < counted);
+
+    let rationals = polynomial_ring("x", c);
+    let a = polynomial(&rationals, "x^2", c);
+    let b = polynomial(&rationals, "x - 1", c);
+    let division = work(c, |c| rationals.divide_with_remainder(&a, &b, c).unwrap());
+    assert_eq!(division, 21);
+    assert_eq!(work(c, |c| rationals.remainder(&a, &b, c).unwrap()), 18);
+}
+
+/// Asserts that `result` is the fault `DivisionByZero` without a span.
+fn assert_division_by_zero<T>(result: Result<T, Error>, what: &str) {
+    let Err(error) = result else {
+        panic!("{what}: expected DivisionByZero");
+    };
+    assert_eq!(
+        error.kind(),
+        ErrorKind::Fault(FaultKind::DivisionByZero),
+        "{what}"
+    );
+    assert_eq!(error.span(), None, "{what}");
+}
+
+/// The contexts in which a division by zero is tried: the default limits,
+/// no work, limits that no operand fits, with no node and the degree 0,
+/// and a cancelled request.
+fn zero_divisor_contexts() -> Vec<(&'static str, Context)> {
+    let flag = CancelFlag::new();
+    flag.cancel();
+    vec![
+        ("the default limits", default_context()),
+        ("no work", context(Limits::new().with_max_work(0))),
+        (
+            "no room",
+            context(Limits::new().with_max_nodes(0).with_max_exponent(0)),
+        ),
+        ("a cancelled request", Context::new(Limits::new(), flag)),
+    ]
+}
+
+/// The division with remainder, the remainder alone and the modular powers
+/// to the exponents 0, 1, 5 and `u64::MAX` of each of `dividends` by the
+/// zero polynomial fail with `DivisionByZero` in each of the
+/// [`zero_divisor_contexts`], and charge nothing.
+fn zero_divisors_fail<K>(ring: &PolynomialRing<K>, dividends: &[Polynomial<K>], label: &str)
+where
+    K: CoefficientField<Undecided = Infallible>,
+{
+    let zero = ring.zero(&mut default_context()).unwrap();
+    for (what, mut c) in zero_divisor_contexts() {
+        let c = &mut c;
+        for (index, a) in dividends.iter().enumerate() {
+            let at = format!("{label}, {what}, dividend {index}");
+            let division = ring.divide_with_remainder(a, &zero, c);
+            assert_division_by_zero(division, &format!("{at}: a / 0"));
+            assert_division_by_zero(ring.remainder(a, &zero, c), &format!("{at}: a rem 0"));
+            for k in [0, 1, 5, u64::MAX] {
+                let power = ring.power_mod(a, k, &zero, c);
+                assert_division_by_zero(power, &format!("{at}: a^{k} mod 0"));
+            }
+        }
+        assert_eq!(c.work_used(), 0, "{label}, {what}: the work");
+    }
+}
+
+// Division by the zero polynomial fails with `DivisionByZero`, without a
+// span, before any check or charge: the division with remainder, the
+// remainder alone and the modular powers, to the exponents 0, 1, 5 and
+// `u64::MAX`, which is not checked against `max_exponent`, over
+// $\mathbb{Q}$ and the five prime fields, of the zero polynomial too; under
+// a budget of no work, under limits that no operand fits and in a cancelled
+// request as under the default limits, and with no work charged.
+#[test]
+fn division_by_the_zero_polynomial_fails_without_a_charge() {
+    let c = &mut default_context();
+    let rationals = polynomial_ring("x", c);
+    let dividends: Vec<Polynomial> = ["0", "3", "x^2 + 1", "(x - 1/3)^5"]
+        .iter()
+        .map(|source| polynomial(&rationals, source, c))
+        .collect();
+    zero_divisors_fail(&rationals, &dividends, "Q");
+    for p in PRIMES {
+        let field = PrimeField::new(p, c).unwrap();
+        let ring = PolynomialRing::new(field, "x", c).unwrap();
+        let dividends: Vec<Polynomial<PrimeField>> = [&[][..], &[3], &[1, 0, 1], &[3, 2, 0, 1]]
+            .iter()
+            .map(|coefficients| residue_polynomial(&ring, coefficients, c))
+            .collect();
+        zero_divisors_fail(&ring, &dividends, &format!("F_{p}"));
+    }
+}
+
+/// The header row of `tests/fixtures/polynomial_algorithms.tsv`.
+const POLYNOMIAL_ALGORITHMS_HEADER: &str = "a\tb\tquotient\tremainder\tmonic gcd";
+
+/// The header row of `tests/fixtures/coefficients.tsv`.
+const COEFFICIENTS_HEADER: &str = "id\toperation\tsource\tdegree:numerator/denominator";
+
+/// The rows of `N` columns of a fixture whose first line is `header`,
+/// rejecting the first line that breaks the format: a first line that is
+/// not the header row, a comment or empty line after it, or a row of
+/// another number of columns.
+fn fixture_rows<'a, const N: usize>(
+    text: &'a str,
+    header: &str,
+) -> Result<Vec<[&'a str; N]>, String> {
+    let mut lines = text.lines().enumerate();
+    match lines.next() {
+        Some((_, line)) if line == header => {}
+        _ => return Err("line 1: expected the header row".to_owned()),
+    }
+    let mut rows = Vec::new();
+    for (index, line) in lines {
+        let at = format!("line {}", index + 1);
+        if line.is_empty() || line.starts_with('#') {
+            return Err(format!("{at}: an empty or comment line"));
+        }
+        let fields: Vec<&str> = line.split('\t').collect();
+        match <[&str; N]>::try_from(fields.as_slice()) {
+            Ok(row) => rows.push(row),
+            Err(_) => return Err(format!("{at}: {} columns instead of {N}", fields.len())),
+        }
+    }
+    Ok(rows)
+}
+
+/// The terms of a polynomial of $\mathbb{Q}[x]$ as `coefficients.tsv`
+/// writes them: `k:n/d` for each term in increasing degree, joined by `;`,
+/// or `zero`.
+fn fixture_terms(polynomial: &Polynomial) -> String {
+    let terms: Vec<String> = polynomial
+        .degrees()
+        .iter()
+        .zip(polynomial.coefficients())
+        .map(|(degree, c)| format!("{degree}:{}/{}", c.numerator(), c.denominator()))
+        .collect();
+    if terms.is_empty() {
+        "zero".to_owned()
+    } else {
+        terms.join(";")
+    }
+}
+
+// The fixtures taken over from the earlier implementation agree at the
+// library level, under limits wide enough for every row. For each of the
+// 320 rows of `tests/fixtures/polynomial_algorithms.tsv`, the division with
+// remainder of $a$ by $b$ gives the quotient and the remainder of the row,
+// with $\deg r \lt \deg b$, the remainder alone is the same, $b q + r = a$,
+// and the GCD is the monic GCD of the row, which divides $a$ and $b$; 73
+// quotients and 35 remainders are zero and 129 GCDs are not constant. For
+// each of the 141 rows of `tests/fixtures/coefficients.tsv`, 106 expansions
+// and 35 derivatives, the expansion of the source, or its derivative, has
+// the terms of the row, zero for 37 rows, and the display of its term reads
+// back to the same polynomial. The readers reject a file whose first line
+// is not the header row, a comment or empty line after it and a row of
+// another number of columns; the names of `coefficients.tsv` are unique,
+// and the rows of `polynomial_algorithms.tsv` have no name.
+#[test]
+fn the_polynomial_fixtures_agree_at_the_library_level() {
+    let header = POLYNOMIAL_ALGORITHMS_HEADER;
+    let row = "0\t(1)*x^0\t0\t0\t(1)*x^0";
+    for (text, rejection) in [
+        (format!("{row}\n"), "line 1: expected the header row"),
+        (
+            format!("# {header}\n{row}\n"),
+            "line 1: expected the header row",
+        ),
+        (
+            format!("{header}\n# a note\n{row}\n"),
+            "line 2: an empty or comment line",
+        ),
+        (
+            format!("{header}\n{row}\n\n"),
+            "line 3: an empty or comment line",
+        ),
+        (
+            format!("{header}\n{row}\t0\n"),
+            "line 2: 6 columns instead of 5",
+        ),
+    ] {
+        assert_eq!(fixture_rows::<5>(&text, header), Err(rejection.to_owned()));
+    }
+    let short = format!("{COEFFICIENTS_HEADER}\na\texpand\tx\n");
+    let rejection = "line 2: 3 columns instead of 4".to_owned();
+    assert_eq!(
+        fixture_rows::<4>(&short, COEFFICIENTS_HEADER),
+        Err(rejection)
+    );
+
+    let c = &mut context(wide());
+    let ring = polynomial_ring("x", c);
+    let text = include_str!("fixtures/polynomial_algorithms.tsv");
+    let rows = fixture_rows::<5>(text, POLYNOMIAL_ALGORITHMS_HEADER).unwrap();
+    let mut counts = (0, 0, 0);
+    for (index, columns) in rows.iter().enumerate() {
+        let line = index + 2;
+        let [a, b, quotient, remainder, gcd] = columns.map(|source| polynomial(&ring, source, c));
+        let division = ring.divide_with_remainder(&a, &b, c).unwrap();
+        assert_eq!(
+            pairs(division.quotient()),
+            pairs(&quotient),
+            "line {line}: q"
+        );
+        assert_eq!(
+            pairs(division.remainder()),
+            pairs(&remainder),
+            "line {line}: r"
+        );
+        assert!(
+            remainder.degree() < b.degree(),
+            "line {line}: deg r < deg b"
+        );
+        let alone = ring.remainder(&a, &b, c).unwrap();
+        assert_eq!(pairs(&alone), pairs(&remainder), "line {line}: a rem b");
+        let product = ring.multiply(&b, &quotient, c).unwrap();
+        let recombined = ring.add(&product, &remainder, c).unwrap();
+        assert_eq!(pairs(&recombined), pairs(&a), "line {line}: b q + r = a");
+        let g = ring.gcd(&a, &b, c).unwrap();
+        assert_eq!(pairs(&g), pairs(&gcd), "line {line}: the monic GCD");
+        let leading = g.coefficients().last().map(ToString::to_string);
+        assert_eq!(leading.as_deref(), Some("1"), "line {line}: monic");
+        for (what, p) in [("a", &a), ("b", &b)] {
+            let rest = ring.remainder(p, &g, c).unwrap();
+            assert!(rest.is_zero(), "line {line}: g divides {what}");
+        }
+        counts.0 += usize::from(quotient.is_zero());
+        counts.1 += usize::from(remainder.is_zero());
+        counts.2 += usize::from(g.degree() > Some(0));
+    }
+    assert_eq!(rows.len(), 320);
+    assert_eq!(counts, (73, 35, 129));
+
+    let text = include_str!("fixtures/coefficients.tsv");
+    let rows = fixture_rows::<4>(text, COEFFICIENTS_HEADER).unwrap();
+    let mut names = BTreeSet::new();
+    let mut counts = (0, 0, 0);
+    for [name, operation, source, terms] in &rows {
+        assert!(names.insert(*name), "a repeated name {name}");
+        let expansion = polynomial(&ring, source, c);
+        let result = match *operation {
+            "expand" => {
+                counts.0 += 1;
+                expansion
+            }
+            "diff" => {
+                counts.1 += 1;
+                ring.derivative(&expansion, c).unwrap()
+            }
+            other => panic!("{name}: the operation {other}"),
+        };
+        assert_eq!(fixture_terms(&result), *terms, "{name}");
+        counts.2 += usize::from(result.is_zero());
+        let text = show(&ring.to_term(&result, c).unwrap(), c);
+        let back = polynomial(&ring, &text, c);
+        assert_eq!(pairs(&back), pairs(&result), "{name}: {text}");
+    }
+    assert_eq!((rows.len(), names.len()), (141, 141));
+    assert_eq!(counts, (106, 35, 37));
 }

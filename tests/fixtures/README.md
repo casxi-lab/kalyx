@@ -1,24 +1,34 @@
 # Test fixtures
 
-`integer_paths.tsv` holds 518 exact answers for the integer and mixed paths
-of rational arithmetic at word boundaries of 31 to 1024 bits. The test
-`integer_and_mixed_paths_match_independent_exact_answers` in
-`tests/numbers.rs` evaluates every row through the number API and compares
-both parts of the result; the rows were taken over from the earlier
-implementation without running any of its code (see [Sources](#sources)).
+The fixtures hold exact answers that were computed independently of kalyx
+and taken over from the earlier implementation without running any of its
+code (see [Sources](#sources)):
+
+- `integer_paths.tsv` holds 518 exact answers for the integer and mixed
+  paths of rational arithmetic at word boundaries of 31 to 1024 bits. The
+  test `integer_and_mixed_paths_match_independent_exact_answers` in
+  `tests/numbers.rs` evaluates every row through the number API and compares
+  both parts of the result.
+- `polynomial_algorithms.tsv` holds 320 divisions with remainder and monic
+  GCDs of polynomials over $\mathbb{Q}$, and `coefficients.tsv` 141
+  expansions and derivatives of terms. The test
+  `the_polynomial_fixtures_agree_at_the_library_level` in
+  `tests/polynomials.rs` computes every row through the polynomial API and
+  compares the results with the answers.
 
 ## Format
 
-The file is plain TSV: UTF-8 text with tab-separated columns, no comment
+Every file is plain TSV: UTF-8 text with tab-separated columns, no comment
 lines and no empty lines, so that any TSV reader, including the file view on
-GitHub, takes the first line as the header. The first line is the header row,
-which names the four columns in order:
+GitHub, takes the first line as the header. The first line is the header
+row, which names the columns in order, and every following line is one row
+with these columns.
+
+### `integer_paths.tsv`
 
 ```text
 id	source	numerator	denominator
 ```
-
-Every following line is one row with these four columns:
 
 | Column | Meaning |
 | --- | --- |
@@ -31,6 +41,51 @@ Every following line is one row with these four columns:
 any comment or empty line after it, a row without exactly four columns and a
 repeated `id`.
 
+### `polynomial_algorithms.tsv`
+
+```text
+a	b	quotient	remainder	monic gcd
+```
+
+Each column holds a polynomial in $x$ over $\mathbb{Q}$, written as `0` for
+the zero polynomial and otherwise as the sum, joined by `+`, of its terms
+`(c)*x^k` in increasing degree $k$, each with a nonzero rational $c$ written
+as an integer or as `n/d` in lowest terms, with a leading `-` when negative,
+such as `(2/5)*x^0+(-3/4)*x^5`; the parser of kalyx reads this form.
+
+| Column | Meaning |
+| --- | --- |
+| `a` | The dividend $a$. |
+| `b` | The divisor $b$, never zero. |
+| `quotient` | The quotient $q$ of the division of $a$ by $b$, with $a = q b + r$. |
+| `remainder` | The remainder $r$, with $\deg r \lt \deg b$. |
+| `monic gcd` | The monic GCD of $a$ and $b$. |
+
+The rows have no name and need not be unique: one row appears twice. The
+degrees reach 12; 73 quotients and 35 remainders are zero, and 129 GCDs are
+not constant.
+
+`tests/polynomials.rs` rejects a file whose first line is not the header
+row, any comment or empty line after it and a row without exactly five
+columns, and checks that the file has 320 rows.
+
+### `coefficients.tsv`
+
+```text
+id	operation	source	degree:numerator/denominator
+```
+
+| Column | Meaning |
+| --- | --- |
+| `id` | A unique name of the row. |
+| `operation` | `expand` for the expansion of `source` into a polynomial in $x$, or `diff` for the derivative of that polynomial by $x$; 106 rows expand and 35 differentiate. |
+| `source` | A term in $x$ with rational coefficients, in the syntax of the parser, such as `(-92/135*x - 89/2160)*(-19/60*x - 7/90)`. |
+| `degree:numerator/denominator` | The polynomial of the result, as its terms in increasing degree joined by `;`, each written as `k:n/d`, its degree $k$ and its nonzero coefficient $n/d$ in lowest terms with $d \gt 0$, such as `0:623/194400;1:25681/388800;2:437/2025`; or `zero` for the zero polynomial, the result of 37 rows. |
+
+`tests/polynomials.rs` rejects a file whose first line is not the header
+row, any comment or empty line after it, a row without exactly four columns
+and a repeated `id`, and checks that the file has 141 rows.
+
 ## Sources
 
 The 518 rows of `integer_paths.tsv` come from
@@ -39,3 +94,19 @@ a fixture of the earlier implementation, unchanged and in their order there;
 only its comment lines were replaced by the header row. The expected values
 were computed by an independent generator with exact integer and rational
 arithmetic; the generator is not public.
+
+The 320 rows of `polynomial_algorithms.tsv` come from
+`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/polynomial_algorithms.tsv`,
+and the 141 rows of `coefficients.tsv` from
+`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/coefficients.tsv`,
+fixtures of the earlier implementation, unchanged and in their order there;
+only their comment lines were replaced by the header row. The expected
+values were computed by an independent generator with exact rational
+arithmetic on dense lists of coefficients, from the seed `0xCA53104` for
+`polynomial_algorithms.tsv`; the generator is not public. The SHA-256 of the
+rows below the header row is
+`6dbe7e7bba9d5f50795e30d0a797c0f95912da9feed374452f2515eae9d2cafe` for
+`polynomial_algorithms.tsv` and
+`c8c81ed1e8f902e799ff2ef0a5d98ac95e7255597fbf390038e53cf2e184a479` for
+`coefficients.tsv`, the same as that of the rows below the comment lines of
+the source files.

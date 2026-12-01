@@ -866,6 +866,15 @@ coefficient along a `CoefficientMap`, in `src/polynomial/maps.rs`, as the
 polynomials state in
 [The polynomial ring as a coefficient ring](components/polynomials/contract.md#the-polynomial-ring-as-a-coefficient-ring)
 and [Maps coefficient by coefficient](components/polynomials/contract.md#maps-coefficient-by-coefficient).
+Evaluation, for every such coefficient ring, and division with remainder,
+the remainder alone, the monic form, the monic GCD, the extended GCD and
+modular powers, for every coefficient field, are implemented once, in
+`src/polynomial/evaluation.rs` and `src/polynomial/division.rs`, as the
+[operations](components/polynomials/contract.md#operations) of the
+polynomials state; beyond the tests of the prime fields, these algorithms
+are tested over $\mathbb{Q}$ and over $\mathbb F_p$ in
+`tests/polynomial_algorithms.rs`, `tests/polynomials.rs` and the unit tests
+of the polynomials.
 `Context` and `Result` are those of
 [the context](#context-api) and [the errors](#error-kinds), and `Integer` is
 the library's exact integer, `kalyx::number::Integer`.
@@ -944,18 +953,24 @@ pub struct Polynomial<K: CoefficientRing = Rationals> {
 - **Charging.** Each method but `measure` takes the context last. Element
   operations check sizes before they work and charge for themselves. Shared
   algorithms (multiplication, powers by repeated squaring, differentiation,
-  evaluation, and later division with remainder, GCD and modular powers)
-  charge only for their own loop steps. Every amount depends only on the
-  operands.
+  evaluation, division with remainder, GCDs and modular powers) charge only
+  for their own loop steps and for the polynomials that they build. Every
+  amount depends only on the operands.
 - **Division by zero.** In every field, `inverse` and `divide` fail with
   `DivisionByZero` on the zero of the field. A field with a structural zero test checks the
   divisor before any charge of the operation, and a field whose zero test is
   charged pays for the test first.
-- **One shared implementation.** Differentiation, evaluation, powers and
-  modular powers exist once, bounded by the trait. Shared code reaches the
-  coefficients, their zero test and their storage cost only through the
-  methods of the trait, obtains integers only as $n \cdot 1$ and never
-  divides by an integer, so it stays correct in characteristic $p$.
+- **One algorithm, one implementation.** Each shared algorithm exists once,
+  bounded by the trait: differentiation, evaluation and powers by
+  `CoefficientRing`, and division with remainder, the remainder alone, the
+  monic form, the GCD, the extended GCD and modular powers by
+  `CoefficientField`. No coefficient field has a copy of its own, such as a
+  modular power of the prime fields with a loop of its own; an algorithm
+  that a field needs is added to the shared code, not to the field. Shared
+  code reaches the coefficients, their zero test and their storage cost only
+  through the methods of the trait, obtains integers only as $n \cdot 1$
+  and never divides by an integer, its only division the `inverse` of a
+  leading coefficient, so it stays correct in characteristic $p$.
 - **The parent is the receiver.** Polynomial operations take
   `PolynomialRing<K>`, which holds the coefficient structure and the
   variable, as `&self`. A `Polynomial<K>` stores neither, and its type is

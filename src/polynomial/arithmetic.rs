@@ -1,6 +1,8 @@
 //! The shared algorithms of the polynomial ring $K\[x\]$: admission, negation,
 //! sums and differences, products, powers by repeated squaring and the
-//! derivative, once for every coefficient ring $K$.
+//! derivative, once for every coefficient ring $K$. Evaluation is in
+//! `evaluation`, and the algorithms over a coefficient field, division with
+//! remainder, the GCDs and modular powers, are in `division`, built on these.
 //!
 //! The algorithms reach the coefficients only through the methods of the
 //! coefficient-field trait: the element operations, the zero test, and
@@ -34,7 +36,7 @@ const RESULT_CHARGE: u64 = 1;
 
 /// The work units charged for each step of a loop: a term taken, written or
 /// passed, a row of a product or a bit of an exponent.
-const STEP_CHARGE: u64 = 1;
+pub(super) const STEP_CHARGE: u64 = 1;
 
 /// Whether a merge adds or subtracts its second operand.
 #[derive(Clone, Copy)]
@@ -46,9 +48,9 @@ enum PolynomialSign {
 }
 
 /// The positions of a merge in its two operands.
-struct PolynomialCursor {
-    left: usize,
-    right: usize,
+pub(super) struct PolynomialCursor {
+    pub(super) left: usize,
+    pub(super) right: usize,
 }
 
 /// Whether `value` is zero, by the zero test of `coefficients`, which always
@@ -486,7 +488,7 @@ where
 
 /// The terms of `factor` $= c x^d$ times `other`, in the order of `other`:
 /// one unit, a product of coefficients and a zero test per term.
-fn scaled_terms<K>(
+pub(super) fn scaled_terms<K>(
     ring: &PolynomialRing<K>,
     factor: (u64, &K::Element),
     other: &PolynomialTerms<K::Element>,

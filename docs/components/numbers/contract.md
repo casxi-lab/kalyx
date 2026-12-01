@@ -75,12 +75,14 @@ A2 in release 0.4, and the kernel has no A3 upgrade.
     requirements are stated below, marked as planned, and the Lean
     specification of the coefficient fields states them already. Mapping
     polynomials coefficient by coefficient: the
-    [polynomials](../polynomials/contract.md#fld-r11). The
-    operations on the polynomials over a prime field beyond those of the
-    [polynomials](../polynomials/contract.md), such as division with
-    remainder, and the Berlekamp factorization: the basic polynomial
-    algorithms over $\mathbb{Q}$, release 0.2. Prime fields of larger primes
-    and extension fields: release 0.4.
+    [polynomials](../polynomials/contract.md#fld-r11). The operations on
+    the polynomials over a prime field, division with remainder, the GCDs
+    and modular powers among them: the
+    [polynomials](../polynomials/contract.md#operations), whose shared
+    algorithms exist once for every coefficient field. The Berlekamp
+    factorization: the basic polynomial algorithms over $\mathbb{Q}$,
+    release 0.2. Prime fields of larger primes and extension fields:
+    release 0.4.
   - The layers that store a parent together with an element and call the
     pair check: with the first such layer; neither the
     [polynomials](../polynomials/contract.md#the-two-types-and-the-receiver-rule)

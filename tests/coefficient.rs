@@ -40,7 +40,8 @@
 //! the three families of the ring and a family of zero tests from fixed
 //! seeds, the ring axioms, the agreement with the model and the
 //! characteristic, and the work accounting and cancellation of 1,000 runs
-//! for each ring, `same_parent` and the map of polynomials coefficient by
+//! for each ring, the remainder alone, the monic form, the extended GCD,
+//! evaluation, `same_parent` and the map of polynomials coefficient by
 //! coefficient among them.
 
 #![allow(
@@ -62,7 +63,7 @@ use kalyx::coefficient::{
 };
 use kalyx::context::{CancelFlag, Storage, StorageCost};
 use kalyx::number::{Integer, Rational};
-use kalyx::polynomial::{Polynomial, PolynomialRing};
+use kalyx::polynomial::{Polynomial, PolynomialBezout, PolynomialRing};
 use kalyx::{Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, Result};
 
 use field_properties::accounting::{
@@ -2157,8 +2158,10 @@ fn parallel_paths_from_the_integers_agree() {
 
 /// The seed of the property checks of the polynomial rings: the families of
 /// every ring take it and its variants `^ 1` to `^ 3`, the inputs of the
-/// axioms and of the agreement with the model `^ 4`, and the pairs of the
-/// accounting checks `^ 5`.
+/// axioms and of the agreement with the model `^ 4`, the pairs of the
+/// accounting checks of the ring operations `^ 5`, and the pairs and points
+/// of the accounting checks of the algorithms over a coefficient field
+/// `^ 6`.
 const POLYNOMIAL_RING_SEED: u64 = 0x9017_0B00;
 
 /// The adapter of $\mathbb F_p\[x\]$ over the adapter `field` of
@@ -2322,6 +2325,124 @@ where
     parents.len()
 }
 
+/// The cases of the accounting checks of the algorithms over a coefficient
+/// field: `fixed`, then 46 pairs drawn as `polynomial_pairs` draws them,
+/// each with a point of the coefficient field, zero for every tenth case
+/// and otherwise drawn with `coefficient`.
+fn algorithm_cases<K, A>(
+    adapter: &PolynomialRingAdapter<'_, K, A>,
+    fixed: Vec<(Polynomial<K>, Polynomial<K>)>,
+    zero: &K::Element,
+    sequence: &mut Sequence,
+    coefficient: &mut dyn FnMut(&mut Sequence) -> K::Element,
+) -> Vec<(Polynomial<K>, Polynomial<K>, K::Element)>
+where
+    K: CoefficientRing<Undecided = Infallible>,
+    A: Modelled<Ring = Library<K>>,
+{
+    let pairs = polynomial_pairs(adapter, fixed, 46, sequence, coefficient);
+    pairs
+        .into_iter()
+        .enumerate()
+        .map(|(index, (a, b))| {
+            let point = if index % 10 == 0 {
+                zero.clone()
+            } else {
+                coefficient(sequence)
+            };
+            (a, b, point)
+        })
+        .collect()
+}
+
+/// Applies `check` to the algorithms over the coefficient field of
+/// `adapter` on each of `cases`, two polynomials $a$ and $b$ of `ring` and
+/// a point $t$: the remainder alone of $a$ by $b$, the monic form of $a$,
+/// the extended GCD of $a$ and $b$, each of its three polynomials
+/// canonical, and the value of $a$ at $t$, which must be canonical in the
+/// coefficient field. Returns the number of runs and asserts that
+/// `zero_divisors` of the remainders, those by the zero polynomial, fail
+/// with `DivisionByZero`, which charges nothing.
+fn algorithm_accounting<K, A>(
+    check: Check,
+    adapter: &A,
+    ring: &PolynomialRing<K>,
+    limits: &Limits,
+    cases: &[(Polynomial<K>, Polynomial<K>, K::Element)],
+    zero_divisors: usize,
+) -> usize
+where
+    K: CoefficientField<Undecided = Infallible>,
+    A: Inspect<Ring = Library<K>>,
+{
+    let view = Polynomials { ring, adapter };
+    let label = format!("polynomials over {}", adapter.label());
+    let show = |p: &Polynomial<K>| view.representation(p);
+    let canonical = |p: &Polynomial<K>| view.canonical(p, &mut roomy());
+    let show_bezout = |e: &PolynomialBezout<K>| {
+        format!(
+            "({}, {}, {})",
+            show(e.left()),
+            show(e.right()),
+            show(e.gcd())
+        )
+    };
+    let canonical_bezout =
+        |e: &PolynomialBezout<K>| canonical(e.left()) && canonical(e.right()) && canonical(e.gcd());
+    let show_value = |v: &K::Element| adapter.representation(v);
+    let canonical_value = |v: &K::Element| adapter.canonical(v);
+    let mut by_zero = 0;
+    for (a, b, point) in cases {
+        let (x, y, t) = (show(a), show(b), adapter.representation(point));
+        let inputs = || format!("{} {} {}", show(a), show(b), adapter.representation(point));
+        let remainder = ring.remainder(a, b, &mut roomy());
+        let fault = ErrorKind::Fault(FaultKind::DivisionByZero);
+        by_zero += usize::from(matches!(remainder, Err(error) if error.kind() == fault));
+        let what = format!("{label}: ({x}) rem ({y})");
+        let run = |c: &mut Context| ring.remainder(a, b, c);
+        let run = Run {
+            label: &what,
+            run: &run,
+            show: &show,
+            canonical: &canonical,
+            inputs: &inputs,
+        };
+        apply(check, limits, &run);
+        let what = format!("{label}: monic({x})");
+        let run = |c: &mut Context| ring.monic(a, c);
+        let run = Run {
+            label: &what,
+            run: &run,
+            show: &show,
+            canonical: &canonical,
+            inputs: &inputs,
+        };
+        apply(check, limits, &run);
+        let what = format!("{label}: the extended GCD of ({x}) and ({y})");
+        let run = |c: &mut Context| ring.extended_gcd(a, b, c);
+        let run = Run {
+            label: &what,
+            run: &run,
+            show: &show_bezout,
+            canonical: &canonical_bezout,
+            inputs: &inputs,
+        };
+        apply(check, limits, &run);
+        let what = format!("{label}: ({x}) at {t}");
+        let run = |c: &mut Context| ring.evaluate(a, point, c);
+        let run = Run {
+            label: &what,
+            run: &run,
+            show: &show_value,
+            canonical: &canonical_value,
+            inputs: &inputs,
+        };
+        apply(check, limits, &run);
+    }
+    assert_eq!(by_zero, zero_divisors, "{label}: divisions by zero");
+    4 * cases.len()
+}
+
 /// The text of the result of a map into the ring of `target`.
 fn map_outcome<K, A>(
     target: &PolynomialRingAdapter<'_, K, A>,
@@ -2458,16 +2579,25 @@ fn rational_polynomials(
 
 /// The 6,000 runs of the accounting checks of the polynomial rings, 1,000
 /// for each ring. For $\mathbb{Q}\[x\]$: the ring operations of the trait on
-/// 195 pairs, the four fixed pairs of the tool and 191 from a fixed seed,
-/// with coefficients of up to about 256 bits among them (980 runs),
-/// `same_parent` on 10 pairs of rings, and the map of the integers on 10
-/// polynomials of $\mathbb{Z}\[x\]$. For each $\mathbb F_p\[x\]$: the ring
-/// operations on 193 pairs, the four fixed pairs and 189 from the seed
-/// (970 runs), `same_parent` on 10 pairs, with the field of the next prime
-/// as the other coefficient ring, the map of the integers on the same 10
-/// polynomials and the reduction of the rationals on 10 polynomials of
-/// $\mathbb{Q}\[x\]$, of which 3 to 5 are outside its domain.
+/// 155 pairs, the four fixed pairs of the tool and 151 from a fixed seed,
+/// with coefficients of up to about 256 bits among them (780 runs); the
+/// remainder alone, the monic form, the extended GCD and evaluation on 50
+/// cases, the four fixed pairs and 46 from another seed, each with a point
+/// (200 runs); `same_parent` on 10 pairs of rings, and the map of the
+/// integers on 10 polynomials of $\mathbb{Z}\[x\]$. For each
+/// $\mathbb F_p\[x\]$: the ring operations on 153 pairs, the four fixed
+/// pairs and 149 from the seed (770 runs), the four algorithms on 50 cases
+/// as for $\mathbb{Q}\[x\]$ (200 runs), `same_parent` on 10 pairs, with the
+/// field of the next prime as the other coefficient ring, the map of the
+/// integers on the same 10 polynomials and the reduction of the rationals
+/// on 10 polynomials of $\mathbb{Q}\[x\]$, of which 3 to 5 are outside its
+/// domain. The remainders by the fixed pair with the zero divisor, and by
+/// the drawn ones, fail with `DivisionByZero` before any charge.
 fn polynomial_ring_accounting(check: Check) {
+    /// The remainders by the zero polynomial among the 50 cases of the
+    /// algorithms, for $\mathbb{Q}\[x\]$ and the five $\mathbb F_p\[x\]$.
+    const ZERO_DIVISORS: [usize; 6] = [4, 19, 12, 5, 6, 4];
+
     let limits = Limits::new();
     let mut sequence = Sequence::new(POLYNOMIAL_RING_SEED ^ 5);
     let integer_adapter = IntegerAdapter::new();
@@ -2483,9 +2613,18 @@ fn polynomial_ring_accounting(check: Check) {
         0 => RATIONALS.large(s),
         _ => field_properties::rationals::coefficient(s),
     };
-    let pairs = polynomial_pairs(&q, fixed, 191, &mut sequence, &mut coefficient);
+    let pairs = polynomial_pairs(&q, fixed, 151, &mut sequence, &mut coefficient);
     let mut runs = ring_accounting(check, &q, &limits, &pairs);
-    assert_eq!(runs, 5 + 5 * 195);
+    assert_eq!(runs, 5 + 5 * 155);
+    let mut algorithms = Sequence::new(POLYNOMIAL_RING_SEED ^ 6);
+    let fixed = accounting_polynomials(q.polynomial_ring());
+    let zero = Rational::from(0_i64);
+    let cases = algorithm_cases(&q, fixed, &zero, &mut algorithms, &mut coefficient);
+    let ring = q.polynomial_ring();
+    let algorithm_runs =
+        algorithm_accounting(check, &RATIONALS, ring, &limits, &cases, ZERO_DIVISORS[0]);
+    assert_eq!(algorithm_runs, 4 * 50);
+    runs += algorithm_runs;
     runs += parent_accounting(check, &limits, &parent_pairs(&Rationals, &Rationals));
     let into_q = IntegerEmbedding::new(Rationals);
     runs += polynomial_map_accounting(
@@ -2506,9 +2645,17 @@ fn polynomial_ring_accounting(check: Check) {
         let fp = prime_polynomial_ring(field);
         let fixed = primes::accounting_polynomials(fp.polynomial_ring(), field);
         let mut coefficient = |s: &mut Sequence| field.element(&field.sample(s));
-        let pairs = polynomial_pairs(&fp, fixed, 189, &mut sequence, &mut coefficient);
+        let pairs = polynomial_pairs(&fp, fixed, 149, &mut sequence, &mut coefficient);
         let mut runs = ring_accounting(check, &fp, &limits, &pairs);
-        assert_eq!(runs, 5 + 5 * 193);
+        assert_eq!(runs, 5 + 5 * 153);
+        let fixed = primes::accounting_polynomials(fp.polynomial_ring(), field);
+        let zero = field.element(&0);
+        let cases = algorithm_cases(&fp, fixed, &zero, &mut algorithms, &mut coefficient);
+        let ring = fp.polynomial_ring();
+        let by_zero = ZERO_DIVISORS[index + 1];
+        let algorithm_runs = algorithm_accounting(check, field, ring, &limits, &cases, by_zero);
+        assert_eq!(algorithm_runs, 4 * 50);
+        runs += algorithm_runs;
         runs += parent_accounting(check, &limits, &parent_pairs(&target, &other));
         let into = IntegerEmbedding::new(target);
         runs += polynomial_map_accounting(
@@ -2540,8 +2687,10 @@ fn polynomial_ring_accounting(check: Check) {
 
 // The work accounting of the polynomial rings as coefficient rings, 1,000
 // runs for each of $\mathbb{Q}[x]$ and $\mathbb F_p[x]$ for the five primes of
-// the tool, on fixed inputs and inputs from a fixed seed: the ring
-// operations of the trait, `same_parent` and the map coefficient by
+// the tool, on fixed inputs and inputs from fixed seeds: the ring
+// operations of the trait; the remainder alone, the monic form, the
+// extended GCD and evaluation, with a remainder by the zero polynomial,
+// which fails before any charge; `same_parent`; and the map coefficient by
 // coefficient into the ring, with sources whose coefficient outside the
 // domain of the map comes first, in the middle or last. Each run is charged
 // exactly and rolls back as the tool checks it, and leaves

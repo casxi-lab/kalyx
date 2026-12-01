@@ -150,6 +150,17 @@ impl<E> PolynomialTerms<E> {
         }
     }
 
+    /// The degree and the coefficient of the last term, the leading term,
+    /// or `None` for no terms.
+    pub(super) fn last_term(&self) -> Option<(u64, &E)> {
+        let length = self.degrees.len();
+        if length == 0 {
+            None
+        } else {
+            self.term(length - 1)
+        }
+    }
+
     /// The storage cost of the polynomial for a variable name of
     /// `variable_length` bytes: the nodes and the bytes, `None` when the
     /// amount does not fit in a `u64`.
@@ -356,7 +367,8 @@ pub(super) fn internal(message: &str) -> Error {
     Error::new(FaultKind::Internal, None, message)
 }
 
-/// The writer of terms with a given cost, for the unit tests of polynomials.
+/// The writer of terms with a given cost and the reader of the room of the
+/// lists of terms, for the unit tests of polynomials.
 #[cfg(test)]
 mod test_writer {
     use super::PolynomialTerms;
@@ -378,6 +390,14 @@ mod test_writer {
             element: Storage,
         ) -> Result<()> {
             self.append_term(degree, coefficient, element)
+        }
+
+        /// The room of the lists of terms: the larger of the capacities of
+        /// the degrees and of the coefficients, for the unit tests, which
+        /// check that an operation takes memory by its terms and not by
+        /// its degrees.
+        pub(in crate::polynomial) fn capacity(&self) -> usize {
+            self.degrees.capacity().max(self.coefficients.capacity())
         }
     }
 }

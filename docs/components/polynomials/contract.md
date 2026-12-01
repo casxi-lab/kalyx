@@ -26,19 +26,20 @@ in `verification/Kalyx/Spec/Polynomials/`, and `verification/statements.json`
 records the state of its statements, as
 [requirements and statements](#requirements-and-statements) lists. The
 polynomial ring as a coefficient ring, which [POL-R15](#pol-r15),
-[FLD-R05](#fld-r05) and [FLD-R20](#fld-r20) state, and the maps of
-polynomials coefficient by coefficient, which [FLD-R11](#fld-r11) states,
-are implemented. Division with remainder, the GCDs, modular powers and
-evaluation, which [FLD-R08](#fld-r08), [FLD-R09](#fld-r09) and
-[POL-R12](#pol-r12) to [POL-R14](#pol-r14) state, are planned for release
-0.2. The polynomials are written anew for kalyx after the design rules of
-the architecture: no code and no test is taken over from the earlier
-implementation, which served as a reference, so
-[PORTING](../../../PORTING.md) has no row for them; it records the parts of
-their Lean specification that are taken over from the specification of the
-earlier implementation. Their first caller in the library
-is the [command entry](../command/contract.md), with its operations `expand`
-and `diff`, which
+[FLD-R05](#fld-r05) and [FLD-R20](#fld-r20) state, the maps of polynomials
+coefficient by coefficient, which [FLD-R11](#fld-r11) states, and division
+with remainder, the GCDs, modular powers and evaluation, which
+[FLD-R08](#fld-r08), [FLD-R09](#fld-r09) and [POL-R12](#pol-r12) to
+[POL-R14](#pol-r14) state, are implemented. The polynomials are written anew
+for kalyx after the design rules of the architecture: no code and no test is
+taken over from the earlier implementation, which served as a reference.
+[PORTING](../../../PORTING.md) records the two test fixtures of their
+algorithms that are taken over, `tests/fixtures/polynomial_algorithms.tsv`
+and `tests/fixtures/coefficients.tsv`, whose rows are unchanged, and the
+parts of their Lean specification that are taken over from the
+specification of the earlier implementation. Their first caller in the
+library is the [command entry](../command/contract.md), with its operations
+`expand` and `diff`, which
 [expansion and differentiation of a request](#expansion-and-differentiation-of-a-request)
 states.
 
@@ -51,19 +52,21 @@ states.
   coefficient fields of the library, and the integers and the residue rings
   as coefficient rings that are not fields; the constructor of a ring and its
   accessors; zero, one, the variable $x$, constants, negation, sums,
-  differences, products, powers by repeated squaring and the derivative,
-  generic over the coefficient ring;
-  the degree and the terms of a polynomial; the storage cost; the
-  implementation of `CoefficientRing` for `PolynomialRing<K>`, whose
-  `same_parent` compares the coefficient rings and the names of the
+  differences, products, powers by repeated squaring, the derivative and
+  evaluation at an element of the coefficient ring, generic over the
+  coefficient ring; division with remainder, the remainder alone, the monic
+  form, the monic GCD, the extended GCD and modular powers, generic over the
+  coefficient field, with the results `PolynomialDivision` and
+  `PolynomialBezout`; the degree and the terms of a polynomial; the storage
+  cost; the implementation of `CoefficientRing` for `PolynomialRing<K>`,
+  whose `same_parent` compares the coefficient rings and the names of the
   variables and whose `measure` is the storage cost; the map of a
   polynomial along a `CoefficientMap`, coefficient by coefficient; and over
   $\mathbb{Q}$ the expansion of a term into a polynomial, including
   coefficients that cancel to 0, the conversion back to a term and the
   derivative of a term; and the executable specification of the polynomials
   (tier A2) in Lean, with its statements and the replays of its vectors, which
-  also states the shared algorithms over a coefficient field and evaluation,
-  planned for release 0.2.
+  also states the shared algorithms over a coefficient field and evaluation.
 - **Excluded, with their owners.**
   - Multivariate rings, monomial orders, and the coefficient rings and fields
     other than $\mathbb{Q}$, $\mathbb F_p$, the integers, the residue rings
@@ -72,17 +75,14 @@ states.
   - A value that stores a ring together with a polynomial, and the check of
     such pairs, which fails with `VariableMismatch` when two rings differ:
     with the first value that stores such a pair.
-  - The implementation of the shared algorithms over a coefficient field,
-    division with remainder, the GCDs and modular powers, and of evaluation:
-    release 0.2, planned. Their requirements are stated below, marked as
-    planned, and the Lean specification of the polynomials states them
-    already. The
-    multimodular GCD over $\mathbb{Q}$, factorization and the operations of
-    the command entry that call the shared algorithms: the basic polynomial
-    algorithms over $\mathbb{Q}$, release 0.2.
+  - The multimodular GCD over $\mathbb{Q}$, subresultants and resultants,
+    factorization and the operations of the command entry that call the
+    shared algorithms: the basic polynomial algorithms over $\mathbb{Q}$,
+    release 0.2.
   - Rational function fields $K(t)$ and the other coefficient-field
     extensions: release 0.4.
-  - Fast multiplication: the fast arithmetic of release 0.4.
+  - Fast multiplication and division and the half-GCD: the fast arithmetic
+    of release 0.4.
   - The output of a polynomial: the component has no display of a
     polynomial, and a result is shown through its term. The request of
     `expand` and `diff`, the order of its checks and its operand table, the
@@ -109,7 +109,9 @@ The module `kalyx::polynomial` holds:
     `negate(a, context)`, `add(a, b, context)`, `subtract(a, b, context)`,
     `multiply(a, b, context)`, `power(a, exponent, context)` with a `u64`
     exponent and `derivative(a, context)`, each of which returns
-    `Result<Polynomial<K>>`; `map(map, polynomial, context)`, for a map
+    `Result<Polynomial<K>>`; `evaluate(a, value, context)`, for an element
+    `value` of `K`, which returns `Result<K::Element>`;
+    `map(map, polynomial, context)`, for a map
     `M: CoefficientMap<Target = K>` and a `Polynomial<M::Source>`, which
     returns `Result<MapResult<Polynomial<K>>>`; and the implementation of
     `CoefficientRing` with `Element = Polynomial<K>` and
@@ -117,6 +119,14 @@ The module `kalyx::polynomial` holds:
     `subtract` and `multiply` are the operations of the same names, one
     implementation, while `same_parent`, `from_integer`, `zero_test` and
     `measure` exist only as methods of the trait;
+  - for every coefficient field `K: CoefficientField<Undecided = Infallible>`,
+    with no other bound: `divide_with_remainder(a, b, context)`, which
+    returns `Result<PolynomialDivision<K>>`; `remainder(a, b, context)`,
+    `monic(a, context)`, `gcd(a, b, context)` and
+    `power_mod(a, exponent, modulus, context)` with a `u64` exponent, each
+    of which returns `Result<Polynomial<K>>`; and
+    `extended_gcd(a, b, context)`, which returns
+    `Result<PolynomialBezout<K>>`;
   - for `PolynomialRing<Rationals>`: `expand(term, context)`, which returns
     `Result<Polynomial>`, and `to_term(polynomial, context)` and
     `differentiate(term, context)`, which return `Result<Term>`;
@@ -125,7 +135,13 @@ The module `kalyx::polynomial` holds:
   returns `&[u64]`, and `coefficients()`, which returns `&[K::Element]`;
   `Clone`, which copies the terms, as the coefficient-field trait requires of
   the elements of the polynomial ring; and a shallow `Debug`, which shows the
-  degree and the number of terms.
+  degree and the number of terms;
+- the results `PolynomialDivision<K: CoefficientRing = Rationals>`, with the
+  accessors `quotient()` and `remainder()`, and
+  `PolynomialBezout<K: CoefficientRing = Rationals>`, with the accessors
+  `left()`, `right()` and `gcd()`, each of which returns `&Polynomial<K>`;
+  each with `Clone`, which copies its polynomials, and a shallow `Debug`,
+  which shows their shallow views.
 
 Every method that may allocate or iterate takes the context last, and every
 operation takes the ring as `&self`
@@ -139,7 +155,14 @@ second `compile_fail` documentation test, on `zero`, checks that code generic
 over every `K: CoefficientRing` cannot call the operations (`E0599`), and a
 third, on the implementation of `CoefficientRing` in
 `src/polynomial/ring.rs`, that a polynomial ring is not a `CoefficientField`
-(`E0277`). With the trait in scope, method syntax on a ring still reaches
+(`E0277`). The two results implement no comparison either, and no
+`StorageCost`, since the cost of a polynomial needs the variable of its
+ring. Two more `compile_fail` documentation tests check that a ring over a
+coefficient ring that is not a field, the integers, cannot call
+`divide_with_remainder` (`E0599`), and, on `power_mod`, that a prime field
+has no `power_mod` of its own (`E0599`): the modular power of the prime
+fields is the method of their polynomial ring. With the trait in scope,
+method syntax on a ring still reaches
 the inherent operations, which share their names, checks and charges with
 the methods. The crate root re-exports nothing of the component.
 
@@ -257,11 +280,33 @@ records no cost, and its cost is checked only as a result, at scope
 `Value`. The image is then checked as every result, its degree only there:
 the map keeps the degrees of its source.
 
+The operands of a division are checked on entry. Division with remainder
+and the remainder alone test the divisor for the zero polynomial first,
+before any check or charge, and then check the dividend and then the
+divisor as a result is checked, its degree and then its storage cost at
+scope `Value`, before any charge. The GCD, the extended GCD and modular
+powers check their operands through their first division, after the
+charges that come before it: the unit of the first round of a GCD, the
+polynomials one and zero and then the unit of the first round of an
+extended GCD, and the one of a modular power with the exponent 0. A GCD or an
+extended GCD whose second operand is zero makes no division, and its result
+is checked; a modular power with the exponent 0 checks the polynomial one
+and the modulus, and does not read the base. These algorithms are composed
+of the checked operations, so every remainder, product, difference and
+scaled polynomial that they form is checked and charged as a result is. A
+modular power modulo $m$ forms products of degree up to $2 \deg m - 2$ and
+fails with `ResourceLimit` naming `max_exponent` when such a product
+exceeds it, also when its result, of degree below $\deg m$, would fit. Its
+exponent is a `u64` that is not checked against `max_exponent`: the degree
+of its result does not grow with the exponent, and each bit of the
+exponent is charged.
+
 There is no hidden cap
 ([convention 6](../../conventions/public-api.md#6-no-hidden-caps)). A
 polynomial built under one context and used under another is checked against
 the receiving context: its degree and its cost as part of every result built
-from it, and its coefficients against `max_integer_bits` where they take part
+from it, and on entry as an operand of a division, and its coefficients
+against `max_integer_bits` where they take part
 in arithmetic, by the coefficient operations; a coefficient that is only
 copied, from a term or an operand, is checked as part of the storage cost and
 against `max_integer_bits` when a term is built from it.
@@ -302,9 +347,10 @@ with the release tag of the component.
 
 ### Operations
 
-All operations are generic over the coefficient ring. Each charges as the
-[charges](#charges) state, and each result is checked as the
-[limits](#limits) state and then charged one unit.
+All operations are generic over the coefficient ring, or over the
+coefficient field for the algorithms that divide. Each charges as the
+[charges](#charges) state, and each polynomial that it returns is checked as
+the [limits](#limits) state and then charged one unit.
 
 - **Zero, one, the variable and constants.** `zero` has no term. `one` and
   `generator` take the one of $K$ for the degree 0 or 1, and `constant` takes
@@ -338,9 +384,144 @@ All operations are generic over the coefficient ring. Each charges as the
   integer $d$ by `from_integer` and the product is that of $K$, tested for
   zero; constant terms vanish. Integers enter only as $n \cdot 1$ and no
   coefficient is divided, so the derivative holds in every characteristic.
+- **Evaluation** at an element $c$ of the coefficient ring forms
+  $\sum_i c_i c^{d_i}$ with the operations of the coefficient ring: from its
+  `zero`, each term $c_i x^{d_i}$, in increasing degree, adds the product of
+  $c_i$ and the power $c^{d_i}$, which is the `one` of the coefficient ring
+  for $d_i = 0$, also for $c = 0$, and otherwise starts from a copy of $c$,
+  which is not charged, and squares as a power of a polynomial does, each
+  bit below the highest one squaring
+  it and, when the bit is set, multiplying it by $c$. The value is an
+  element, so no polynomial is checked and there is no zero test. `evaluate`
+  does not follow
+  [convention 17](../../conventions/public-api.md#17-no-implicit-conventions):
+  it states $c^0 = 1$ for $c = 0$ only in its documentation, and its result
+  does not name it.
+
+The operations below exist for every coefficient field `K` whose zero test
+always decides, bounded by `CoefficientField<Undecided = Infallible>`: the
+shared algorithms over a coefficient field, one implementation each, which
+reach the coefficients only through the methods of the coefficient-field
+traits. The only division of coefficients is the `inverse` of a leading
+coefficient, which the field computes, and no coefficient is divided by an
+integer.
+
+- **Division with remainder.** `divide_with_remainder(a, b)` returns the
+  quotient $q$ and the remainder $r$, with $a = q b + r$ and
+  $\deg r \lt \deg b$. The divisor is tested for the zero polynomial first,
+  which fails with `Fault(DivisionByZero)`, without a span, before any check
+  or charge; then the operands are checked as the [limits](#limits) state,
+  and the inverse $u$ of the leading coefficient of $b$ is computed once.
+  The working remainder $w$ starts as $a$. While $w$ is not zero and its
+  degree $d$ is at least $m = \deg b$, a step takes the leading term
+  $c x^d$ of $w$, forms the quotient coefficient $c u$, tests it for zero,
+  and replaces $w$ by $w - (c u) x^{d - m} b$, formed in one loop over the
+  terms of $w$ and those of $b$ shifted by $d - m$, in increasing degree, as
+  a difference is merged: a term of $w$ alone is copied, and a term
+  $b_i x^e$ of the shifted divisor gives the product $(c u) b_i$, tested
+  for zero, which is negated when it is alone and otherwise subtracted from
+  the term of $w$ of the same degree, the difference tested for zero. The
+  leading term cancels, and a step that does not lower the degree of $w$, or
+  a quotient coefficient that tests zero, is a broken invariant,
+  `Fault(Internal)`, which ends the division under any work budget over a
+  ring that breaks the field laws
+  (`long_division_over_a_ring_without_the_field_laws_is_an_internal_fault`).
+  The first step reads $a$; when there is no step, for
+  $\deg a \lt \deg b$ or $a = 0$, the remainder is a copy of $a$. The
+  quotient coefficients come in decreasing degree and are written in
+  increasing degree after the last step; then the quotient and the remainder
+  are checked and charged as results, in this order.
+- **The remainder alone.** `remainder(a, b)` is the $r$ of
+  `divide_with_remainder`, by the same tests, checks and steps; the quotient
+  coefficients are formed, since the steps need them, but are neither
+  written nor checked.
+- **The monic form.** `monic(a)` is the zero polynomial for the zero
+  polynomial, returned as `zero` returns it, and otherwise $a$ times the
+  inverse $u$ of its leading coefficient, each term multiplied by $u$ and
+  tested for zero, as a row of a product with the factor $u x^0$; its
+  leading coefficient is 1. `monic` does not follow convention 17: it states
+  that the zero polynomial is its own monic form only in its documentation,
+  and its result does not name it.
+- **The monic GCD.** `gcd(a, b)` runs the Euclidean algorithm on two
+  remainders, which start as $a$ and $b$: while the second is not zero, a
+  round replaces them by the second and the `remainder` of the first by the
+  second, with its checks and charges. The GCD is the `monic` form of the
+  last remainder that is not zero; so $\gcd(0, 0) = 0$, $\gcd(p, 0)$ is the
+  monic form of $p$, and the GCD with a nonzero constant is 1. A round
+  divides only by a remainder that is not zero, so a GCD never fails with
+  `DivisionByZero`. `gcd` does not follow convention 17: it states its
+  normalization only in its documentation, and its result does not name it.
+- **The extended GCD.** `extended_gcd(a, b)` returns $(s, t, g)$ with
+  $s a + t b = g$, $g$ the GCD of `gcd` and the cofactors of lowest degree
+  that [POL-R12](#pol-r12) states. It builds the polynomials one and zero,
+  as `one` and `zero` build them, and runs the extended Euclidean algorithm
+  from the states $(1, 0, a)$ and $(0, 1, b)$, each a remainder with its two
+  cofactors: while the remainder $r_1$ of the second state
+  $(s_1, t_1, r_1)$ is not zero, a round divides the remainder $r_0$ of the
+  first state $(s_0, t_0, r_0)$ by it with `divide_with_remainder`, giving
+  $(q, r)$, and goes on with the second state and
+  $(s_0 - q s_1, t_0 - q t_1, r)$, each cofactor a `multiply` and a
+  `subtract`, the left one first. The last state whose remainder is not zero
+  is multiplied by the inverse of the leading coefficient of its remainder:
+  its left cofactor, its right cofactor and its remainder, in this order, are
+  each multiplied as the monic form multiplies and then checked and charged
+  as a result. When both operands are zero the result is $(0, 0, 0)$, three
+  zero polynomials, each checked and charged. `extended_gcd` does not follow
+  convention 17: it states its choice of the cofactors only in its
+  documentation, and its result does not name it.
+- **Modular powers.** `power_mod(a, k, m)` is the remainder of $a^k$ by $m$.
+  The modulus is tested for the zero polynomial first, which fails with
+  `DivisionByZero` before any check or charge, whatever $k$. For $k = 0$ the
+  result is the `remainder` by $m$ of the polynomial one, built as `one`
+  builds it, and $a$ is not read; so $a^0$ is the remainder of 1 by $m$,
+  also for $a = 0$, and zero for a constant $m$. For $k \ge 1$ the power
+  starts from the remainder $a'$ of $a$ by $m$, and each bit of $k$ below
+  its highest one, from the top, squares the power with `multiply` and takes
+  its `remainder` by $m$ and, when the bit is set, multiplies it by $a'$ and
+  takes the remainder by $m$. `power_mod` does not follow convention 17: it
+  states $a^0$ only in its documentation, and its result does not name it.
 
 A failure of a coefficient operation, such as `ResourceLimit` naming
 `max_integer_bits`, ends the operation with that error.
+
+**Deviations of the earlier implementation.** The contract of the coefficient
+fields of the earlier implementation,
+`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/coefficient-fields/contract.md`,
+recorded three deviations of its code from its rules for these algorithms.
+Two are corrected here, each with a test that rejects it:
+
+- *One implementation per univariate algorithm.* Its derivative and its
+  evaluation existed once for each field, and its prime field had a modular
+  power with a loop of its own. Here each algorithm is one generic function:
+  the `compile_fail` documentation test of `power_mod` fails to name a
+  modular power of a prime field (`E0599`), and
+  `shared_algorithms_reach_coefficients_only_through_the_trait` in
+  `tests/polynomial_algorithms.rs` runs the one derivative, the one
+  evaluation and the one modular power over $\mathbb{Q}$ and over
+  $\mathbb F_7$.
+- *Subtracting a shifted multiple runs in one loop over the coefficients.*
+  Its division over the number fields formed the product of the divisor and
+  the quotient term and then the difference, each comparing the parents,
+  charging per term and checking the storage. Here a step subtracts in one loop:
+  `division_subtracts_each_shifted_multiple_in_one_loop` pins the work of a
+  division over $\mathbb F_7$ to the [charges](#charges) of one loop, which
+  is less than the work of a product and a difference for each quotient
+  term.
+
+Its division over the prime fields kept the degrees of dense coefficient
+lists in 32 bits and rejected a dividend or a divisor of more than $2^{32}$
+coefficients with `ResourceLimit` before any charge. The terms here are
+sparse, and a division takes memory by the number of its
+terms, not by its degrees: a division whose degrees lie on both sides of
+$2^{32}$, with few terms, returns its quotient and remainder
+(`sparse_division_across_two_to_the_thirty_two_allocates_by_terms` in
+`src/polynomial/tests.rs`), and a divisor whose cost stands for more than
+$2^{32}$ coefficients fails with `ResourceLimit` naming `max_nodes` at the
+scope `Value` on entry, before any charge
+(`prime_field_division_by_more_than_two_to_the_thirty_two_coefficients_does_not_panic`
+in `src/polynomial/tests.rs`). The third deviation, the order of the domain
+errors and the checks of the size of a result, concerns the rational
+function fields $K(t)$, which are planned for release 0.4.
 
 ### The polynomial ring as a coefficient ring
 
@@ -543,9 +724,18 @@ behalf of a coefficient operation.
 | A polynomial that an operation returns, after its checks | 1 |
 | A term negated, a step of a merge, a term appended, a term of a row, a term of a derivative | 1 |
 | A row of a product | 1 |
-| A bit of the exponent of a power below its highest one | 1 |
+| A bit of the exponent of a power, of a modular power or of the power of an element in evaluation, below its highest one | 1 |
 | The copy with which a power $k \ge 1$ starts | 1 per term, then its result |
-| The operations of the coefficient ring: `one`, `from_integer`, `negate`, `add`, `subtract`, `multiply` and `zero_test` | as the coefficient ring charges them; over $\mathbb{Q}$ one unit each, except `multiply`, which charges the product of the machine words of its operands, one unit for coefficients of at most 64 bits, and the zero test nothing |
+| The test of a divisor or a modulus for the zero polynomial, and the checks of the operands of a division | none |
+| The inverse of a leading coefficient: once for a long division, for a monic form and at the end of an extended GCD | as the coefficient field charges it; over $\mathbb{Q}$ one unit, over $\mathbb F_p$ 32 |
+| A step of long division | 1, the quotient coefficient $c u$, a product, and its zero test |
+| A position of the subtraction of a shifted divisor | 1; for a term of the divisor, its product with the quotient coefficient and the zero test of the product, then its negation, or its difference with the term of the working remainder and the zero test of the difference |
+| The copy of the dividend when a long division has no step | 1 per term |
+| A term of a quotient, written after the last step | 1 |
+| A term of a monic form, or of a polynomial scaled at the end of an extended GCD | 1, a product and its zero test |
+| A round of the Euclidean or of the extended Euclidean algorithm | 1, then the operations of the round, each as itself |
+| A term of an evaluated polynomial | 1, then the power, the product and the sum; the value is not charged as a result |
+| The operations of the coefficient ring: `zero`, `one`, `from_integer`, `negate`, `add`, `subtract`, `multiply` and `zero_test` | as the coefficient ring charges them; over $\mathbb{Q}$ one unit each, except `multiply`, which charges the product of the machine words of its operands, one unit for coefficients of at most 64 bits, and the zero test nothing |
 | The checks of a degree, an exponent, a depth or a storage cost, and `measure` of the coefficient ring | none |
 | `same_parent` of two rings | the `same_parent` of the coefficient ring, then 1 per byte of the shorter of the two variable names, whatever the coefficient rings gave |
 | `from_integer` of the ring | the `from_integer` of the coefficient ring and its zero test, then the result |
@@ -566,6 +756,20 @@ second row, three steps and one addition, and the result; $(x + 1)^2$ charges
 19, the copy 3, the bit 1 and the squaring 15; the derivative of
 $x^2 + 2x + 1$ charges 8; and the expansion of `x + 1` charges 13. Drop is
 not charged.
+
+Over $\mathbb{Q}$, $x^2 \div (x - 1)$ charges 21: the inverse 1; two steps
+of 8, each 1, the quotient coefficient 1 and two positions of 3 with a
+product and a negation or a difference; the two terms of the quotient 2;
+and the two results. The remainder alone charges 18. Over $\mathbb F_7$, the
+division of $x^4 + 3x^3 + 2x + 1$ by $x^2 + 2x + 3$ charges 73: the inverse
+32, three steps of 13, 12 and 11, the three terms of the quotient and the two
+results. The monic form of $2x + 1$ charges 6;
+$\gcd(2x^2 - 2, x^2 + 2x + 1)$ charges 40, two rounds of 14 and 20 and the
+monic form 6; $x^5$ modulo $x^2 + 1$ charges 33, the remainder of $x$ 3 and
+two bits of 15; the extended GCD of 0 and 0 charges 6 and that of $2x$ and
+0 charges 11; and the value of $x^2 + 1$ at 2 charges 10: the zero 1, the
+term 1 with 4, its step, the one, the product and the sum, and the term
+$x^2$ with 5, its step, the bit with its square, the product and the sum.
 
 `same_parent` of $\mathbb{Q}[x]$ and another $\mathbb{Q}[x]$, of
 $\mathbb{Q}[x]$ and $\mathbb{Q}[y]$, and of $\mathbb F_5[x]$ and
@@ -589,8 +793,10 @@ which ends it with `NotInDomain`.
   holds owned terms, whose clones only increment a count, copied scalars, and
   the owned total of an open product or sum, never a borrowed reference; a
   register carries the polynomial of the last finished subterm to the frame
-  that waits for it. The arithmetic, the conversion and the map coefficient
-  by coefficient are loops over the terms of their operands, and no function
+  that waits for it. The arithmetic, the algorithms over a coefficient field,
+  evaluation, the conversion and the map coefficient by coefficient are
+  loops over the terms of their operands, over the steps of a long division,
+  the rounds of a GCD or the bits of an exponent, and no function
   of the component calls itself, directly or through another; a ring over a
   polynomial ring calls the operations of its coefficient ring, another
   instance, to the depth of the nesting of its type. The frame that
@@ -663,8 +869,8 @@ them `POL-R01` to `POL-R15`, each with a name of what it states. No identifier
 is ever renumbered or reused. Each entry states the requirement as kalyx
 implements it, and the tests that are its evidence. [FLD-R08](#fld-r08),
 [FLD-R09](#fld-r09) and [POL-R12](#pol-r12) to [POL-R14](#pol-r14) state the
-shared algorithms over a coefficient field and evaluation of release 0.2,
-which are planned and not implemented yet. The Lean specification states
+shared algorithms over a coefficient field and evaluation. The Lean
+specification states
 every requirement, as
 [requirements and statements](#requirements-and-statements) lists.
 [FLD-R05](#fld-r05) states the comparison of the parents and the pair check
@@ -673,7 +879,8 @@ together with an element, as
 [the two types](#the-two-types-and-the-receiver-rule) state, so no pair
 check applies to the polynomials in this release. Tests are in
 `tests/polynomials.rs` unless the entry names `src/polynomial/tests.rs`,
-`tests/polynomial_properties.rs`, `tests/coefficient.rs`,
+`tests/polynomial_properties.rs`, `tests/polynomial_algorithms.rs`,
+`tests/coefficient.rs`,
 `src/term/tests.rs`, `tests/command.rs` or a documentation test in
 `src/polynomial.rs` or `src/polynomial/ring.rs`.
 
@@ -741,7 +948,15 @@ under every budget of at least $w$, and fails with `ResourceLimit` naming
   Negative: `every_operation_is_charged_step_by_step`, under every budget
   below the work of each operation and under wider limits. Also
   `a_cancelled_request_ends_an_operation_at_its_first_charge` and
-  `products_take_their_rows_from_the_operand_with_fewer_terms`.
+  `products_take_their_rows_from_the_operand_with_fewer_terms`; for the
+  algorithms over a coefficient field,
+  `division_subtracts_each_shifted_multiple_in_one_loop`, which pins the work
+  of a division, and `division_by_the_zero_polynomial_fails_without_a_charge`;
+  and in `tests/coefficient.rs`
+  `polynomial_rings_are_charged_exactly_and_roll_back` and
+  `polynomial_rings_are_cancelled_at_every_charge_point`, which run the
+  remainder alone, the monic form, the extended GCD and evaluation under the
+  work and cancellation checks of the property-testing tool.
 
 ### POL-R01
 
@@ -841,7 +1056,10 @@ term.
 - **Implemented here.** `derivative` in `src/polynomial/arithmetic.rs` and
   `differentiate` in `src/polynomial.rs`.
 - **Evidence.** `the_derivative_is_taken_by_the_variable`, and the
-  derivatives of the answer vectors.
+  derivatives of the answer vectors. Also `the_derivative_follows_leibniz`
+  in `tests/polynomial_algorithms.rs`, over $\mathbb{Q}$ and five prime
+  fields, and `the_polynomial_fixtures_agree_at_the_library_level`, with the
+  derivatives of `tests/fixtures/coefficients.tsv`.
 
 ### POL-R08
 
@@ -871,24 +1089,37 @@ their depth, and a deeper term is rejected at the entry.
 
 ### POL-R10
 
-**One shared implementation.** The arithmetic and the derivative exist once,
-generic over the coefficient ring and reaching the coefficients only through
-the coefficient-field trait: its element operations, its zero test and
-`measure` for the cost of a coefficient. No operation places a bound on the
-elements beyond the trait; the only bound beyond `CoefficientRing` is the
-reason type `Infallible` of the zero test. The polynomials of every
-coefficient ring have the one type `Polynomial<K>`, and later coefficient
-rings use it, not a type of their own.
+**One shared implementation.** The arithmetic, the derivative and
+evaluation exist once, generic over the coefficient ring, and division with
+remainder, the remainder alone, the monic form, the GCDs and modular powers
+once, generic over the coefficient field, all reaching the coefficients only
+through the coefficient-field traits: their element operations, the zero
+test, `measure` for the cost of a coefficient and, over a field, `inverse`.
+No coefficient field has an algorithm of its own. No operation places a
+bound on the elements beyond the traits; the only bounds beyond
+`CoefficientRing` are the reason type `Infallible` of the zero test and, for
+the algorithms over a coefficient field, `CoefficientField`. The polynomials
+of every coefficient ring have the one type `Polynomial<K>`, and later
+coefficient rings use it, not a type of their own.
 
-- **Implemented here.** `src/polynomial/arithmetic.rs` and the writer of the
-  terms in `src/polynomial/terms.rs`.
+- **Implemented here.** `src/polynomial/arithmetic.rs`,
+  `src/polynomial/division.rs`, `src/polynomial/evaluation.rs` and the
+  writer of the terms in `src/polynomial/terms.rs`.
 - **Evidence.** `the_shared_algorithms_are_generic_over_the_coefficient_trait`,
   whose helpers are generic over every coefficient ring whose zero test
   decides, with no bound on the elements, and are instantiated with
-  $\mathbb{Q}$; and the generic helpers of `tests/polynomial_properties.rs`,
+  $\mathbb{Q}$; the generic helpers of `tests/polynomial_properties.rs`,
   instantiated with $\mathbb{Q}$ and with residue rings $\mathbb{Z}/n$,
   which compare coefficients only by `subtract` and `zero_test` of the
-  coefficient ring.
+  coefficient ring; and
+  `shared_algorithms_reach_coefficients_only_through_the_trait` in
+  `tests/polynomial_algorithms.rs`, whose generic helpers run the
+  derivative and evaluation, and modular powers, division with remainder
+  and the GCDs, over $\mathbb{Q}$ and over $\mathbb F_7$. Negative: the
+  `compile_fail` documentation tests of
+  `divide_with_remainder`, which fails to divide in a ring over the
+  integers, and of `power_mod`, which fails to name a modular power of a
+  prime field (`E0599`).
 
 ### POL-R11
 
@@ -900,12 +1131,14 @@ binomial coefficients.
 - **Implemented here.** `src/polynomial/arithmetic.rs`.
 - **Evidence.** The property tests of
   [testing obligation 5](#testing-obligations) in
-  `tests/polynomial_properties.rs`.
+  `tests/polynomial_properties.rs`, and
+  `the_polynomial_fixtures_agree_at_the_library_level`, with the expansions
+  of `tests/fixtures/coefficients.tsv`.
 
 ### FLD-R08
 
-**Univariate division with remainder.** Planned for release 0.2: over a
-coefficient field, the division of $a$ by $b$ fails with `DivisionByZero` when
+**Univariate division with remainder.** Over a coefficient field, the
+division of $a$ by $b$ fails with `DivisionByZero` when
 $b$ is the zero polynomial, and otherwise returns the quotient $q$ and the
 remainder $r$, both canonical, with $a = q b + r$ and $\deg r \lt \deg b$, two
 conditions that determine them uniquely. The remainder alone is the same $r$,
@@ -913,18 +1146,32 @@ and fails with `DivisionByZero` for the zero polynomial too. Like the
 operations of [POL-R10](#pol-r10), the division exists once, for every
 coefficient field, $\mathbb{Q}$, $\mathbb F_p$ and the number fields among
 them, and reaches the coefficients only through the coefficient-field trait.
-The checks and the charges of the division under the request context and the
-division of multivariate polynomials are not part of this entry.
+The checks and the charges of the division under the request context, which
+[limits](#limits), [operations](#operations) and [charges](#charges) state,
+and the division of multivariate polynomials are not part of this entry.
 
-- **Implemented here.** Nothing yet; planned for release 0.2.
-- **Evidence.** The statements of the specification that
-  [requirements and statements](#requirements-and-statements) lists; the
-  tests come with the implementation.
+- **Implemented here.** `divide_with_remainder` and `remainder` in
+  `src/polynomial/division.rs`, with `PolynomialDivision` in
+  `src/polynomial/results.rs`.
+- **Evidence.** Positive:
+  `division_with_remainder_satisfies_its_identity_and_degree_bound` in
+  `tests/polynomial_algorithms.rs`, over $\mathbb{Q}$ and five prime fields,
+  and `the_polynomial_fixtures_agree_at_the_library_level`, with the 320
+  divisions of `tests/fixtures/polynomial_algorithms.tsv`. Negative:
+  `division_by_the_zero_polynomial_fails_without_a_charge`;
+  `division_subtracts_each_shifted_multiple_in_one_loop`, whose work a
+  division that forms a product and then a difference exceeds; and in
+  `src/polynomial/tests.rs`
+  `sparse_division_across_two_to_the_thirty_two_allocates_by_terms` and
+  `prime_field_division_by_more_than_two_to_the_thirty_two_coefficients_does_not_panic`.
+  Also `monic_forms_and_gcd_conventions_hold` in
+  `tests/polynomial_algorithms.rs`, whose remainders alone are those of the
+  division.
 
 ### FLD-R09
 
-**Monic GCDs.** Planned for release 0.2, for the polynomials of one variable
-over a coefficient field: the GCD of the Euclidean algorithm is monic, with
+**Monic GCDs.** For the polynomials of one variable over a coefficient
+field: the GCD of the Euclidean algorithm is monic, with
 leading coefficient 1, unless both inputs are zero; $\gcd(0, 0) = 0$,
 $\gcd(p, 0)$ is the monic form of $p$, which is $p$ multiplied by the inverse
 of its leading coefficient, and the GCD with a nonzero constant is 1. The GCD
@@ -932,16 +1179,23 @@ divides both inputs and is divisible by every common divisor, and these
 conditions determine it uniquely; two inputs are coprime exactly when their
 GCD is 1. The multivariate GCD, the checks and the charges under the request
 context, and the multimodular GCD over $\mathbb{Q}$, which these conditions
-determine as well, are not part of this entry.
+determine as well, are not part of this entry. `monic` and `gcd` do not
+follow [convention 17](../../conventions/public-api.md#17-no-implicit-conventions):
+the monic form of the zero polynomial and the normalization of the GCD are
+stated only in their documentation, and their results do not name them.
 
-- **Implemented here.** Nothing yet; planned for release 0.2.
-- **Evidence.** The statements of the specification that
-  [requirements and statements](#requirements-and-statements) lists; the
-  tests come with the implementation.
+- **Implemented here.** `monic` and `gcd` in `src/polynomial/division.rs`.
+- **Evidence.** Positive: `greatest_common_divisors_are_monic_and_satisfy_bezout`
+  in `tests/polynomial_algorithms.rs`, over $\mathbb{Q}$ and five prime
+  fields, and `the_polynomial_fixtures_agree_at_the_library_level`, with the
+  320 monic GCDs of `tests/fixtures/polynomial_algorithms.tsv`. Negative:
+  `monic_forms_and_gcd_conventions_hold` in `tests/polynomial_algorithms.rs`,
+  with the zero polynomial, constants, symmetry, divisibility and
+  $\gcd(a c, b c)$.
 
 ### POL-R12
 
-**Extended GCD.** Planned for release 0.2: over a coefficient field, the
+**Extended GCD.** Over a coefficient field, the
 extended Euclidean algorithm returns cofactors $s$ and $t$ and the GCD $g$ of
 [FLD-R09](#fld-r09) with $s a + t b = g$, and the cofactors are those of
 lowest degree:
@@ -959,43 +1213,61 @@ In the first three cases $s a + t b = g$ determines the other cofactor, and in
 the last the bound on $\deg s$ determines both, so the extended GCD is unique.
 A variant that returns one cofactor only, the charges of the cofactors and the
 operation `gcdex` of the command entry are not part of this entry.
+`extended_gcd` does not follow
+[convention 17](../../conventions/public-api.md#17-no-implicit-conventions):
+the choice of the cofactors is stated only in its documentation, and its
+result does not name it.
 
-- **Implemented here.** Nothing yet; planned for release 0.2.
-- **Evidence.** The statements of the specification that
-  [requirements and statements](#requirements-and-statements) lists; the
-  tests come with the implementation.
+- **Implemented here.** `extended_gcd` in `src/polynomial/division.rs`, with
+  `PolynomialBezout` in `src/polynomial/results.rs`.
+- **Evidence.** `greatest_common_divisors_are_monic_and_satisfy_bezout` in
+  `tests/polynomial_algorithms.rs`, over $\mathbb{Q}$ and five prime
+  fields, with $s a + t b = g$, the GCD of `gcd` and the degrees of the
+  cofactors in the four cases above, $(0, 0)$ among the operands; and the
+  documentation test of `extended_gcd`, with $x^2 - 1$ and $x - 1$.
 
 ### POL-R13
 
-**Modular powers.** Planned for release 0.2: over a coefficient field, the
+**Modular powers.** Over a coefficient field, the
 power of $a$ to the exponent $k \ge 0$ modulo $m$ fails with `DivisionByZero`
 when $m$ is the zero polynomial, and is otherwise the remainder of $a^k$ by
 $m$ of [FLD-R08](#fld-r08), canonical and of degree below $\deg m$. For
 $k = 0$ it is the remainder of 1, so every modular power modulo a nonzero
 constant is the zero polynomial. The order of the squarings affects only the
 charges; the limits of the exponent and the charges are not part of this
-entry.
+entry. `power_mod` does not follow
+[convention 17](../../conventions/public-api.md#17-no-implicit-conventions):
+it states $a^0$ only in its documentation, and its result does not name it.
 
-- **Implemented here.** Nothing yet; planned for release 0.2.
-- **Evidence.** The statements of the specification that
-  [requirements and statements](#requirements-and-statements) lists; the
-  tests come with the implementation.
+- **Implemented here.** `power_mod` in `src/polynomial/division.rs`, the
+  one modular power of polynomials in the library; the prime fields have
+  none of their own.
+- **Evidence.** Positive: `powers_agree_with_repeated_products` in
+  `tests/polynomial_algorithms.rs`, over $\mathbb{Q}$ and five prime
+  fields. Negative: `division_by_the_zero_polynomial_fails_without_a_charge`,
+  with the zero modulus, and the `compile_fail` documentation test of
+  `power_mod`, which fails to name a modular power of a prime field
+  (`E0599`).
 
 ### POL-R14
 
-**Evaluation.** Planned for release 0.2: over a coefficient ring, the value of
+**Evaluation.** Over a coefficient ring, the value of
 the polynomial $\sum_i c_i x^{d_i}$ at an element $c$ is $\sum_i c_i c^{d_i}$,
 formed by the operations of the coefficient ring, with $c^0 = 1$, also for
 $c = 0$. Evaluation at a point is a ring homomorphism: the value of a sum is
 the sum of the values, the value of a product is the product of the values,
 and the value of the polynomial 1 is 1. Evaluation at a polynomial, which is
 composition, evaluation through a map into another ring, and the charges are
-not part of this entry.
+not part of this entry. `evaluate` does not follow
+[convention 17](../../conventions/public-api.md#17-no-implicit-conventions):
+it states $c^0 = 1$ for $c = 0$ only in its documentation, and its result
+does not name it.
 
-- **Implemented here.** Nothing yet; planned for release 0.2.
-- **Evidence.** The statements of the specification that
-  [requirements and statements](#requirements-and-statements) lists; the
-  tests come with the implementation.
+- **Implemented here.** `evaluate` in `src/polynomial/evaluation.rs`.
+- **Evidence.** `evaluation_is_a_ring_homomorphism` and
+  `evaluation_agrees_with_the_coefficient_model`, the latter against the
+  coefficient model of the property-testing tool, both in
+  `tests/polynomial_algorithms.rs` over $\mathbb{Q}$ and five prime fields.
 
 ### FLD-R11
 
@@ -1139,7 +1411,13 @@ interpretation, the value of evaluation already when its ring laws hold; and
 those of the shared algorithms over a coefficient field, [FLD-R08](#fld-r08),
 [FLD-R09](#fld-r09), [POL-R12](#pol-r12) and [POL-R13](#pol-r13), for every
 coefficient field whose interpretation is a field and whose field laws hold as
-well, as for $\mathbb{Q}$, $\mathbb F_p$ and the number fields.
+well, as for $\mathbb{Q}$, $\mathbb F_p$ and the number fields. These four
+and [POL-R14](#pol-r14), evaluation, are stated for the outcome of the
+domain layer of the shared algorithms only: the checks of the operands of a
+division on entry, the checks of the polynomials that the algorithms form
+and of their results, and their charges are not stated, and the operations
+of a ring that the statement of [FLD-R12](#fld-r12) names do not include
+them.
 [FLD-R12](#fld-r12) is stated for the limits that the checks read: under every
 limits, an operation of a ring returns its canonical result or fails with
 `ResourceLimit` naming one of them, and its examples show the same result
@@ -1220,11 +1498,7 @@ of their operands.
 ## Testing obligations
 
 1. **Requirements.** One positive and one negative test for each of FLD-R01,
-   FLD-R03, FLD-R04 and FLD-R12, and the tests that each other entry names;
-   for a planned requirement, the positive and the negative example of the
-   specification that
-   [requirements and statements](#requirements-and-statements) lists, until
-   the implementation adds its tests.
+   FLD-R03, FLD-R04 and FLD-R12, and the tests that each other entry names.
 2. **Limits.** One negative case each for the degree and the number of
    terms, each a `ResourceLimit` with its `LimitId`, the storage case with the
    scope `Value`.
@@ -1258,13 +1532,26 @@ of their operands.
 7. **Generic algorithms.** A test instantiates helpers written for every
    coefficient ring whose zero test decides with $\mathbb{Q}$, and the
    generic functions of the products in `tests/polynomial_properties.rs`
-   are instantiated with residue rings $\mathbb{Z}/n$ as well. The generic
-   helpers of the tests take no bound on the elements beyond the trait and
-   compare coefficients only by `subtract` and `zero_test` of the coefficient
-   ring, never by `==`.
-8. **Work.** Tests pin the charges of a few operations and expansions, and
-   check that the charges do not depend on the limits and that a smaller
-   budget fails; they assert no other amount.
+   are instantiated with residue rings $\mathbb{Z}/n$ as well.
+   `shared_algorithms_reach_coefficients_only_through_the_trait` in
+   `tests/polynomial_algorithms.rs` instantiates helpers written for every
+   coefficient ring or field whose zero test decides, for the derivative,
+   evaluation, modular powers, division with remainder and the GCDs, with
+   $\mathbb{Q}$ and $\mathbb F_7$, and those of the derivative and
+   evaluation also with $\mathbb{Q}[x]$. The generic helpers of the tests
+   take no bound on the elements beyond the traits and compare coefficients
+   only by `subtract` and `zero_test` of the coefficient ring, never by
+   `==`.
+8. **Work.** Tests pin the charges of a few operations and expansions,
+   among them the division with remainder and the remainder alone over
+   $\mathbb{Q}$ and $\mathbb F_7$
+   (`division_subtracts_each_shifted_multiple_in_one_loop`), and check that
+   the charges do not depend on the limits and that a smaller budget fails.
+   Beyond these, the tests assert only the charge of the replay that the
+   division is compared with, the bound of a division across $2^{32}$, the
+   work before a failed check of an operand, and the work before an
+   internal fault of long division; they pin no other amount of the charge
+   table.
 9. **No message text.** No test asserts the message of an error; tests
    compare the kind, the span and the exceeded limit.
 10. **The polynomial ring as a coefficient ring.**
@@ -1284,8 +1571,12 @@ of their operands.
     model of coefficient tables over the model of the coefficient ring
     (`polynomial_rings_satisfy_the_ring_axioms_under_the_tool`), and its
     work and cancellation checks, 1,000 runs for each ring on fixed inputs
-    and on pairs from fixed seeds, with `same_parent` and the map
-    coefficient by coefficient
+    and on pairs from fixed seeds, with `same_parent`, the map coefficient
+    by coefficient, and the remainder alone, the monic form, the extended
+    GCD and evaluation on 50 cases of each ring, the four fixed pairs of
+    the tool and 46 pairs from a fixed seed, each with a point of the
+    coefficient field, whose remainders by the zero polynomial fail
+    before any charge
     (`polynomial_rings_are_charged_exactly_and_roll_back`,
     `polynomial_rings_are_cancelled_at_every_charge_point`). The samples of
     $\mathbb{Q}[x]$ are small, so that the model, whose rationals are
@@ -1296,6 +1587,58 @@ of their operands.
     `src/polynomial/tests.rs` reads `retained()` of the context at each step
     of a map that stops outside its domain after it has written terms, and
     after it.
+12. **Algorithms over a coefficient field.** Property tests from fixed
+    seeds in `tests/polynomial_algorithms.rs`, through the public interface
+    and the adapters, views and generator of the property-testing tool of
+    the coefficient fields, over $\mathbb{Q}$ and $\mathbb F_p$ for its five
+    primes, 1,000 cases for each field and each property: the identity and
+    the degree bound of division with remainder
+    (`division_with_remainder_satisfies_its_identity_and_degree_bound`);
+    monic GCDs that divide both operands and are $s a + t b$ for the
+    cofactors of the extended GCD, with the degrees of
+    [POL-R12](#pol-r12) in each of its four cases
+    (`greatest_common_divisors_are_monic_and_satisfy_bezout`); the product
+    rule (`the_derivative_follows_leibniz`); powers and modular powers, over
+    $\mathbb F_p$ also to exponents up to `u64::MAX`
+    (`powers_agree_with_repeated_products`); evaluation as a ring
+    homomorphism and against Horner's rule
+    (`evaluation_is_a_ring_homomorphism`,
+    `evaluation_agrees_with_the_coefficient_model`), at points among which
+    every eighth is zero; and the monic form, the GCDs with zero and with
+    constants, symmetry, divisibility, $\gcd(a c, b c)$ and the remainder
+    alone (`monic_forms_and_gcd_conventions_hold`). The expected values come
+    from the model of the coefficient field of the tool applied to tables of
+    coefficients that the test writes, with its own sums, products,
+    derivatives, long division, modular powers and Horner's rule, which do
+    not call the polynomials of kalyx, except the identities that compare two
+    operations of kalyx, and $\gcd(a c, b c)$, whose expected value is the
+    product of the monic form of $c$ and $\gcd(a, b)$; each of these is also
+    checked against the model. The inputs over $\mathbb{Q}$ are
+    small, with degrees of at most 6, and less for modular powers and the
+    GCDs, so that the model, whose rationals are fractions of `i128`, does
+    not overflow, as the file states.
+13. **Division.** `division_subtracts_each_shifted_multiple_in_one_loop`
+    pins the work of two divisions to the [charges](#charges) of one loop
+    for each step, and checks that a replay that forms the product of the
+    divisor and each quotient term and then the difference counts more;
+    `division_by_the_zero_polynomial_fails_without_a_charge` divides by the
+    zero polynomial over $\mathbb{Q}$ and $\mathbb F_p$ for the five primes
+    under a budget of no work, under limits that no operand fits and in a
+    cancelled request, and raises the exponent of a modular power to
+    `u64::MAX`; and, in `src/polynomial/tests.rs`,
+    `sparse_division_across_two_to_the_thirty_two_allocates_by_terms` reads
+    the room of the lists of terms of sparse divisions whose degrees lie on
+    both sides of $2^{32}$, and
+    `prime_field_division_by_more_than_two_to_the_thirty_two_coefficients_does_not_panic`
+    divides by a polynomial whose cost, written with `push_with_cost`,
+    stands for more than $2^{32}$ coefficients.
+14. **Fixtures.** `the_polynomial_fixtures_agree_at_the_library_level`
+    computes every row of `tests/fixtures/polynomial_algorithms.tsv` and
+    `tests/fixtures/coefficients.tsv` through the polynomial API, under
+    limits wide enough for every row, and compares the results with the
+    answers by their terms; it also checks the readers, which reject a file
+    whose first line is not the header row, a comment or empty line after
+    it and a row of another number of columns.
 
 ## Extractability
 
@@ -1313,8 +1656,9 @@ their code has been extracted.
   the coefficient-field trait directly. No mutable borrow of an element is
   held across a write to another value; a merge step writes the merged list
   and then the cursor, through two separate parameters (R5). The enumerations
-  have names that are unique in kalyx: `PolynomialSign` and `PolynomialFrame`
-  (R6). R7 concerns Lean code, which the component does not have.
+  have names that are unique in kalyx: `PolynomialSign`, `PolynomialFrame`
+  and `PolynomialQuotient` (R6). R7 concerns Lean code, which the component
+  does not have.
 - **Loop shapes.** A function has at most one loop, at the top level of its
   body. A function whose loop uses `?` leaves before the loop only through
   `?`, and the one such `?`, the copy with which `raise` starts, comes when
@@ -1327,13 +1671,26 @@ their code has been extracted.
   loop at the first coefficient outside the domain; the function that holds
   the frame of the map has no loop and no `?` between entering the frame and
   the `match` on the result of the walk, which restores the mark or leaves
-  the frame on every path. The zero test unwraps the uninhabited reason of
+  the frame on every path. The loops of the algorithms over a coefficient
+  field and of evaluation are helpers of their own too: the steps of a long
+  division, the positions of the subtraction of a shifted divisor, the terms
+  of a quotient, written by `while let` over `Vec::pop`, the rounds of the
+  Euclidean and of the extended Euclidean algorithm, the bits of a modular
+  power, the terms of an evaluation and the bits of the power of an
+  element. The first step, round or bit, which reads the operands, and
+  every check and shortcut come in loopless functions before the helper,
+  which receives what they formed, so none of these helpers has a `?` or a
+  `return` before its loop. The zero test unwraps the uninhabited reason of
   an undecided answer with an empty `match`, the shape that the records
   cover.
 - **Frames and state.** The frames of the expansion, `PolynomialFrame`, hold
   owned terms, copied scalars and owned polynomials, and the register is an
   owned `Option`; no frame and no structure has a lifetime parameter, and the
-  parent `PolynomialRing` has none either.
+  parent `PolynomialRing` has none either. The states of the extended
+  Euclidean algorithm and the results `PolynomialDivision` and
+  `PolynomialBezout` hold owned polynomials, and a long division owns the
+  coefficients of its quotient, in a `Vec` of pairs of a degree and a
+  coefficient.
 - **Integer conversions.** `usize` to `u64` is an `as` cast, which loses
   nothing on the 64-bit targets that the library supports; a nonnegative
   `i64` exponent becomes a `u64` by an `as` cast after its sign test, and a
@@ -1343,7 +1700,8 @@ their code has been extracted.
   `try_from`, `unsigned_abs` or `From` conversion between machine integers is
   used; a degree enters the coefficient ring as `Integer::from` of a `u64`.
 - **Design rules.** The checks of a degree, an exponent, a depth and the
-  name of the variable come before the charges of their operation, the checks
+  name of the variable, and the zero test of a divisor and the checks of the
+  operands of a division, come before the charges of their operation, the checks
   of a result before its charge and before it is returned, and the order
   check of a term before the term is appended; the map writes a term to its
   image before it records the cost of its frame, which is the measure of the
@@ -1362,11 +1720,13 @@ their code has been extracted.
   since every map of the library charges at least one unit for each
   element, and a term that it writes also by the cost of its frame (4). The
   measure of the storage cost is a field of the list of terms (5). The
-  fields of both types are private, and a `compile_fail` documentation
+  fields of both types and of the two results are private to the module,
+  and a `compile_fail` documentation
   test keeps `Polynomial` without `==` (6). The only `cfg` is `#[cfg(test)]`
   on the unit-test module and on the module that holds `push_with_cost`, the
   writer of terms with a given cost with which the unit tests reach amounts
-  beyond `u64::MAX` (7). Outside the unit tests, one of which reads the
+  beyond `u64::MAX`, and `capacity`, which reads the room of the lists of
+  terms (7). Outside the unit tests, one of which reads the
   context through a `RefCell` from the closure of a test map, there is no
   `Cell` or `RefCell` (8), and the library forbids `unsafe` code (9).
 - **External declarations.** No code has been extracted, so this list follows
@@ -1381,7 +1741,7 @@ their code has been extracted.
   `Option::replace`, `Box<str>` from a `&str`, and `std::convert::Infallible`,
   where the recorded empty `match` unwraps an empty enumeration of its own
   crate. An extraction also needs the methods of the coefficient-field
-  trait, `measure` among them, `map` of `CoefficientMap`, `Clone` of the
+  traits, `measure` and `inverse` among them, `map` of `CoefficientMap`, `Clone` of the
   elements, `Integer::from`, the context methods `charge`, `check`,
   `check_storage`, `check_width_at`, `check_bound_at`, `mark`, `restore`,
   `enter_frame`, `set_frame_cost` and `leave_frame` with `Storage::new`, the

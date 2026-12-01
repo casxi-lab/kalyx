@@ -1,9 +1,12 @@
 //! Unit tests of the polynomials that need their private parts: the measure
 //! of the storage cost against a count written here, its amounts beyond
 //! `u64::MAX`, the width of degrees, the highest bit of an exponent, the
-//! degree guard of the conversion back to terms, and the mark that a map of
+//! degree guard of the conversion back to terms, the mark that a map of
 //! polynomials restores when it stops outside its domain, read through a
-//! crate-internal map that reports the context.
+//! crate-internal map that reports the context, and the divisions whose
+//! degrees lie on both sides of $2^{32}$: the room of the lists of terms of
+//! a sparse division, and a divisor whose cost, written with
+//! `push_with_cost`, stands for more than $2^{32}$ coefficients.
 
 use std::cell::RefCell;
 
@@ -14,6 +17,7 @@ use super::*;
 use crate::coefficient::test_fields::ReportingMap;
 use crate::coefficient::{PrimeField, RationalReduction};
 use crate::context::CancelFlag;
+use crate::number::Integer;
 use crate::number::Rational;
 use crate::{ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, LimitScope, Limits, parse};
 
@@ -340,4 +344,223 @@ fn a_map_stopped_outside_its_domain_restores_the_entry_mark() {
     c.release(held);
     c.leave_frame(outer);
     assert_eq!(c.retained(), Storage::ZERO);
+}
+
+/// Whether the elements `a` and `b` of `k` are equal: the zero test finds
+/// their difference zero.
+fn same_element<K>(k: &K, a: &K::Element, b: &K::Element, c: &mut Context) -> bool
+where
+    K: CoefficientRing<Undecided = Infallible>,
+{
+    let difference = k.subtract(a, b, c).unwrap();
+    k.zero_test(&difference, c).unwrap() == crate::coefficient::ZeroTest::Zero
+}
+
+/// Whether `p` has the terms `terms`, pairs of a degree and an integer whose
+/// image in the coefficient ring is the coefficient.
+fn has_terms<K>(ring: &PolynomialRing<K>, p: &Polynomial<K>, terms: &[(u64, i64)]) -> bool
+where
+    K: CoefficientRing<Undecided = Infallible>,
+{
+    let c = &mut context(Limits::new());
+    let k = ring.coefficient_ring();
+    p.terms.len() == terms.len()
+        && terms.iter().enumerate().all(|(index, &(degree, n))| {
+            let image = k.from_integer(&Integer::from(n), c).unwrap();
+            let (stored, coefficient) = p.terms.term(index).unwrap();
+            stored == degree && same_element(k, coefficient, &image, c)
+        })
+}
+
+/// The polynomial of `ring` with the terms `terms`, pairs of a degree in
+/// increasing order and an integer whose image is the coefficient, written
+/// directly into the list of terms.
+fn sparse<K>(ring: &PolynomialRing<K>, terms: &[(u64, i64)]) -> Polynomial<K>
+where
+    K: CoefficientRing<Undecided = Infallible>,
+{
+    let c = &mut context(Limits::new());
+    let k = ring.coefficient_ring();
+    let mut list = PolynomialTerms::new();
+    for &(degree, n) in terms {
+        let image = k.from_integer(&Integer::from(n), c).unwrap();
+        list.push(k, degree, image).unwrap();
+    }
+    Polynomial { terms: list }
+}
+
+/// The divisions of `sparse_division_across_two_to_the_thirty_two_allocates_by_terms`
+/// for the degree $D$ = `degree`.
+fn sparse_divisions<K>(ring: &PolynomialRing<K>, degree: u64, c: &mut Context)
+where
+    K: CoefficientField<Undecided = Infallible>,
+{
+    let d = degree;
+    let a = sparse(ring, &[(0, 3), (d, 1), (d + 1, 1)]);
+    let b = sparse(ring, &[(0, 1), (d, 1)]);
+    let x = sparse(ring, &[(1, 1)]);
+    let power = sparse(ring, &[(d, 1)]);
+    for (dividend, divisor, quotient, remainder) in [
+        (&a, &b, &[(0, 1), (1, 1)][..], &[(0, 2), (1, -1)][..]),
+        (&x, &power, &[][..], &[(1, 1)][..]),
+        (&power, &x, &[(d - 1, 1)][..], &[][..]),
+    ] {
+        let at = format!(
+            "D = {d}: degrees {:?} by {:?}",
+            dividend.degrees(),
+            divisor.degrees()
+        );
+        let before = c.work_used();
+        let division = ring.divide_with_remainder(dividend, divisor, c).unwrap();
+        let work = c.work_used() - before;
+        assert!(work < 100, "{at}: the work {work}");
+        assert!(has_terms(ring, &division.quotient, quotient), "{at}: q");
+        assert!(has_terms(ring, &division.remainder, remainder), "{at}: r");
+        let room = dividend.terms.len() + divisor.terms.len();
+        assert!(
+            division.quotient.terms.capacity() <= room,
+            "{at}: the room of q"
+        );
+        assert!(
+            division.remainder.terms.capacity() <= room,
+            "{at}: the room of r"
+        );
+        let alone = ring.remainder(dividend, divisor, c).unwrap();
+        assert!(has_terms(ring, &alone, remainder), "{at}: a rem b");
+        assert!(alone.terms.capacity() <= room, "{at}: the room of a rem b");
+    }
+}
+
+// A division takes memory by the number of its terms, not by its degrees:
+// under the default work budget and `max_exponent` $= 2^{40}$, for
+// $D = 2^{32} - 1$, $2^{32}$ and $2^{32} + 1$, over $\mathbb{Q}$ and
+// $\mathbb F_7$, $(x^{D + 1} + x^D + 3) \div (x^D + 1)$ gives $x + 1$ and
+// $2 - x$, $x \div x^D$ gives 0 and $x$, and $x^D \div x$ gives $x^{D - 1}$
+// and 0, each with fewer than 100 units of work, and the lists of terms of
+// the quotient and the remainder, and of the remainder alone, have room for
+// no more terms than the two operands have together.
+#[test]
+fn sparse_division_across_two_to_the_thirty_two_allocates_by_terms() {
+    let c = &mut context(Limits::new().with_max_exponent(1 << 40));
+    let rationals = PolynomialRing::new(Rationals, "x", c).unwrap();
+    let f7 = PrimeField::new(7, c).unwrap();
+    let residues = PolynomialRing::new(f7, "x", c).unwrap();
+    for degree in [(1 << 32) - 1, 1 << 32, (1 << 32) + 1] {
+        sparse_divisions(&rationals, degree, c);
+        sparse_divisions(&residues, degree, c);
+    }
+}
+
+/// Asserts that `result` fails with `ResourceLimit` naming `field` at the
+/// scope `Value`.
+fn assert_value_limit<T>(result: Result<T>, field: LimitField, what: &str) {
+    let Err(error) = result else {
+        panic!("{what}: expected ResourceLimit");
+    };
+    assert_eq!(error.kind(), ErrorKind::ResourceLimit, "{what}");
+    let exceeded = error.exceeded().unwrap();
+    assert_eq!(exceeded.id(), &LimitId::Field(field), "{what}");
+    assert_eq!(exceeded.scope(), Some(LimitScope::Value), "{what}");
+}
+
+/// The polynomial $x^{\mathrm{degree}}$ of $\mathbb F_7[x]$ whose
+/// coefficient 1 costs `cost`, written with `push_with_cost`.
+fn costly(field: &PrimeField, degree: u64, cost: Storage) -> Polynomial<PrimeField> {
+    let one = field.one(&mut context(Limits::new())).unwrap();
+    let mut list = PolynomialTerms::new();
+    list.push_with_cost(degree, one, cost).unwrap();
+    Polynomial { terms: list }
+}
+
+// A divisor whose cost stands for more than $2^{32}$ coefficients fails on
+// entry, before any allocation: over $\mathbb F_7$, the divisor $x^D$ whose
+// coefficient costs $2^{32} + 1$ nodes, written with `push_with_cost`, for
+// $D = 1$ under the default limits and for $D = 2^{32}$ under
+// `max_exponent` $= 2^{40}$, fails the division with remainder of $x^{D + 1}$,
+// the remainder alone and a modular power with `ResourceLimit` naming
+// `max_nodes` at the scope `Value`, before any charge, and a GCD after the
+// unit of its first round. A dividend that fails its own check is reported
+// first: one whose bytes exceed `max_storage_bytes` names that limit, while a
+// modular power with the exponent 0 does not read its base and returns the
+// remainder of 1. Under limits that admit the cost, the same divisions return
+// $x$ and 0, and for $D = 2^{32}$, $x \div x^D$ returns 0 and $x$, without a
+// panic.
+#[test]
+fn prime_field_division_by_more_than_two_to_the_thirty_two_coefficients_does_not_panic() {
+    let field = PrimeField::new(7, &mut context(Limits::new())).unwrap();
+    let ring = PolynomialRing::new(field, "x", &mut context(Limits::new())).unwrap();
+    let wide = Storage::new((1 << 32) + 1, 5);
+    for (limits, degree) in [
+        (Limits::new(), 1),
+        (Limits::new().with_max_exponent(1 << 40), 1 << 32),
+    ] {
+        let c = &mut context(limits);
+        let divisor = costly(&field, degree, wide);
+        let dividend = costly(&field, degree + 1, Storage::new(1, 5));
+        let at = format!("D = {degree}");
+        let division = ring.divide_with_remainder(&dividend, &divisor, c);
+        assert_value_limit(division, LimitField::Nodes, &format!("{at}: a / b"));
+        let remainder = ring.remainder(&dividend, &divisor, c);
+        assert_value_limit(remainder, LimitField::Nodes, &format!("{at}: a rem b"));
+        let power = ring.power_mod(&dividend, 3, &divisor, c);
+        assert_value_limit(power, LimitField::Nodes, &format!("{at}: a^3 mod b"));
+        assert_eq!(c.work_used(), 0, "{at}: no charge");
+        let gcd = ring.gcd(&dividend, &divisor, c);
+        assert_value_limit(gcd, LimitField::Nodes, &format!("{at}: gcd(a, b)"));
+        assert_eq!(c.work_used(), 1, "{at}: the unit of the first round");
+        let heavy = costly(&field, degree + 1, Storage::new(1, u64::MAX / 2));
+        let division = ring.divide_with_remainder(&heavy, &divisor, c);
+        let what = format!("{at}: the dividend first");
+        assert_value_limit(division, LimitField::StorageBytes, &what);
+        assert_eq!(c.work_used(), 1, "{at}: no further charge");
+        let x = costly(&field, 1, Storage::new(1, 5));
+        let power = ring.power_mod(&heavy, 0, &x, c).unwrap();
+        assert!(has_terms(&ring, &power, &[(0, 1)]), "{at}: a^0 mod x");
+
+        let roomy = limits
+            .with_max_nodes(u64::MAX)
+            .with_max_storage_bytes(u64::MAX);
+        let c = &mut context(roomy);
+        let division = ring.divide_with_remainder(&dividend, &divisor, c).unwrap();
+        assert!(has_terms(&ring, &division.quotient, &[(1, 1)]), "{at}: q");
+        assert!(division.remainder.is_zero(), "{at}: r");
+        let x = costly(&field, 1, Storage::new(1, 5));
+        if degree > 1 {
+            let division = ring.divide_with_remainder(&x, &divisor, c).unwrap();
+            assert!(division.quotient.is_zero(), "{at}: x / b");
+            assert!(
+                has_terms(&ring, &division.remainder, &[(1, 1)]),
+                "{at}: x rem b"
+            );
+        }
+    }
+}
+
+// Over a ring that breaks the field laws, long division stops with
+// `Fault(Internal)` at the first step that the laws would rule out, so that
+// it ends under any work budget: in the residues modulo 4 the inverse of 2
+// is 0, so a quotient coefficient tests zero, which ends the division after
+// the unit of its first step and before the subtraction, and in the residues
+// modulo 6
+// the inverse of 5 is 1, so $x - 5x = 2x$ keeps the degree. A GCD meets the
+// same step through its first division.
+#[test]
+fn long_division_over_a_ring_without_the_field_laws_is_an_internal_fault() {
+    use crate::coefficient::test_fields::ExactResidues;
+    let internal = Some(ErrorKind::Fault(FaultKind::Internal));
+    let c = &mut context(Limits::new().with_max_work(1_000));
+    let ring = PolynomialRing::new(ExactResidues { p: 4 }, "x", c).unwrap();
+    let a = sparse(&ring, &[(1, 1)]);
+    let b = sparse(&ring, &[(1, 2)]);
+    let before = c.work_used();
+    let error = ring.divide_with_remainder(&a, &b, c).err();
+    assert_eq!(error.map(|error| error.kind()), internal, "modulo 4");
+    assert_eq!(c.work_used() - before, 1, "modulo 4: the zero coefficient");
+    let ring = PolynomialRing::new(ExactResidues { p: 6 }, "x", c).unwrap();
+    let a = sparse(&ring, &[(1, 1)]);
+    let b = sparse(&ring, &[(1, 5)]);
+    let error = ring.divide_with_remainder(&a, &b, c).err();
+    assert_eq!(error.map(|error| error.kind()), internal, "modulo 6");
+    let error = ring.gcd(&a, &b, c).err();
+    assert_eq!(error.map(|error| error.kind()), internal, "gcd modulo 6");
 }
