@@ -1385,17 +1385,23 @@ fn scaling_a_sum_near_the_integer_bit_limit() {
     assert_eq!(exceeded.amount(), LimitAmount::Required(needed));
 }
 
-// A number times a single sum builds no other term than the scaled sum: no
-// primitive part of the sum, whose bytes can exceed those of the result, and
-// no number beyond those of the result. The negation of $4095 x + y + z$ is
+// A number times a single sum builds no primitive part of the sum, whose
+// bytes can exceed those of the result. The negation of $4095 x + y + z$ is
 // $-4095 x - y - z$, 49 bytes, while its primitive part
 // $x + \frac{1}{4095} y + \frac{1}{4095} z$ has 51: the negation passes
 // under a `max_storage_bytes` of 49 and fails under 48 with the amount 49.
 // The constant 0 of a sum scaled by a number checks the bits of the number,
 // not the bound of a product: $(y + z) / 2^{63}$, whose constant
-// $0 \cdot 2^{-63}$ has the bound 65, passes under a `max_integer_bits` of 64.
+// $0 \cdot 2^{-63}$ has the bound 65, passes under a `max_integer_bits` of 64,
+// while $0 \cdot 2^{70} \cdot (x + y)$ fails on the 71 bits of $2^{70}$. The
+// coefficient is multiplied by the numbers in the order of the operands, each
+// product with the bound of `Rational::multiply`, which ignores cancellation:
+// $16769025 \cdot (2^{40} + \frac{1}{4095} z)$, whose result needs 64 bits,
+// fails under a limit of 64 with the bound 65 of $16769025 \cdot 2^{40}$.
+// Release 0.1 multiplied by the content $2^{40}$ first and built that term;
+// the contract states this change of behaviour near the limits.
 #[test]
-fn scaling_a_sum_checks_only_the_scaled_sum() {
+fn scaling_a_sum_builds_no_primitive_part() {
     let built = &mut default_context();
     let x = symbol("x", built);
     let y = symbol("y", built);
@@ -1424,6 +1430,54 @@ fn scaling_a_sum_checks_only_the_scaled_sum() {
         show(&quotient, narrow),
         "1/9223372036854775808*y + 1/9223372036854775808*z"
     );
+
+    let x = symbol("x", narrow);
+    let y = symbol("y", narrow);
+    let sum_x_y = sum(&[x, y], narrow);
+    let large = Term::number(Rational::from(2_i64).power(70, built).unwrap(), built).unwrap();
+    let error = Term::product(&[integer(0, narrow), large, sum_x_y], narrow).unwrap_err();
+    assert_limit(&error, LimitField::IntegerBits);
+    assert_eq!(
+        error.exceeded().unwrap().amount(),
+        LimitAmount::Required(71)
+    );
+
+    let z = symbol("z", built);
+    let content = Term::number(Rational::from(2_i64).power(40, built).unwrap(), built).unwrap();
+    let operand = sum(&[content, times(1, 4095, &z, built)], built);
+    let factor = integer(16_769_025, built);
+    let operands = [factor, operand];
+    let result = product(&operands, &mut context(wide()));
+    assert_eq!(show(&result, built), "18437737973966438400 + 4095*z");
+    let error = Term::product(&operands, narrow).unwrap_err();
+    assert_limit(&error, LimitField::IntegerBits);
+    assert_eq!(
+        error.exceeded().unwrap().amount(),
+        LimitAmount::Required(65)
+    );
+}
+
+// A call node is checked as every node when it is built: under limits one
+// below its own count, $\sin x$ fails with `Nodes` or `StorageBytes`, scope
+// `Value`, and the amount of the call node, also where no later node would
+// check it again.
+#[test]
+fn a_call_node_is_checked_as_a_result() {
+    let built = &mut default_context();
+    let x = symbol("x", built);
+    let full = call("sin", std::slice::from_ref(&x), built).storage();
+    let few = &mut context(Limits::new().with_max_nodes(full.nodes - 1));
+    let error = Term::call("sin", std::slice::from_ref(&x), few).unwrap_err();
+    assert_limit(&error, LimitField::Nodes);
+    let exceeded = error.exceeded().unwrap();
+    assert_eq!(exceeded.scope(), Some(LimitScope::Value));
+    assert_eq!(exceeded.amount(), LimitAmount::Required(full.nodes));
+    let small = &mut context(Limits::new().with_max_storage_bytes(full.bytes - 1));
+    let error = Term::call("sin", std::slice::from_ref(&x), small).unwrap_err();
+    assert_limit(&error, LimitField::StorageBytes);
+    let exceeded = error.exceeded().unwrap();
+    assert_eq!(exceeded.scope(), Some(LimitScope::Value));
+    assert_eq!(exceeded.amount(), LimitAmount::Required(full.bytes));
 }
 
 // The fixed charges: a number one unit, a symbol one unit and one per byte
@@ -1807,6 +1861,33 @@ fn a_negative_power_of_a_nonzero_constant_is_not_a_negative_power() {
     ] {
         assert_eq!(show(&term, c), expected);
     }
+}
+
+// Built with the term constructors alone, a canonical form can hide a point
+// where a call of its input is undefined: a call is an atom whose domain adds
+// no base to N, so $0 \cdot \log x$ and $\log x - \log x$ are 0 and
+// $(\log x)^0$ is 1, each defined at $x = 0$, and `has_negative_power` is
+// false for $\log x$. A base inside the arguments of a call is in N as every
+// base: $0 \cdot \sin(x^{-1})$ keeps the witness $0 \cdot x^{-1}$.
+#[test]
+fn a_canonical_form_can_hide_a_point_where_a_call_is_undefined() {
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let log = call("log", std::slice::from_ref(&x), c);
+    assert!(!log.has_negative_power());
+    let negated = product(&[integer(-1, c), log.clone()], c);
+    for (term, expected) in [
+        (product(&[integer(0, c), log.clone()], c), "0"),
+        (sum(&[log.clone(), negated], c), "0"),
+        (power(&log, 0, c), "1"),
+    ] {
+        assert_eq!(show(&term, c), expected);
+    }
+    let inverse = power(&x, -1, c);
+    let sine = call("sin", &[inverse], c);
+    let hidden = product(&[integer(0, c), sine], c);
+    assert_eq!(show(&hidden, c), "0*x^(-1)");
+    assert!(hidden.has_negative_power());
 }
 
 // ---------------------------------------------------------------------------

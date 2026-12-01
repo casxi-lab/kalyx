@@ -1195,13 +1195,24 @@ mod lone_sums {
         let c = &mut context(Limits::new());
         let sums = sums(c);
         let x = Term::symbol("x", c).unwrap();
+        let y = Term::symbol("y", c).unwrap();
         let two = number(2, 1, c);
-        let lists: [Vec<Term>; 5] = [
+        let x_y = Term::product(&[x.clone(), y], c).unwrap();
+        let square = x.power(2, c).unwrap();
+        let pi = Term::constant("pi", c).unwrap();
+        let sine = Term::call("sin", std::slice::from_ref(&x), c).unwrap();
+        let one = x.power(-1, c).unwrap().power(0, c).unwrap();
+        let lists: [Vec<Term>; 10] = [
             vec![],
             vec![two.clone()],
             vec![sums[0].clone(), x],
-            vec![sums[0].clone(), two, sums[1].clone()],
+            vec![sums[0].clone(), two.clone(), sums[1].clone()],
             vec![sums[0].clone(), sums[0].clone()],
+            vec![two, sums[0].clone(), x_y],
+            vec![sums[0].clone(), square],
+            vec![sums[0].clone(), pi],
+            vec![sums[0].clone(), sine],
+            vec![sums[0].clone(), one],
         ];
         for operands in &lists {
             assert!(lone_sum(operands).is_none(), "{}", texts_of(operands));
