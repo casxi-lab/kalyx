@@ -636,7 +636,9 @@ impl Term {
     /// Whether the term holds a power with a negative exponent whose base is
     /// not a constant, that is, whether $N(\mathrm{self})$ is not empty: a
     /// constant is an exact number other than 0, so $\pi^{-1}$ holds none,
-    /// while $x^{-1}$ and $(\pi^{-1})^{-1}$ do.
+    /// while $x^{-1}$ and $(\pi^{-1})^{-1}$ do. A call is a total atom of the
+    /// term core, whose domain adds no base, so `false` does not mean that
+    /// the term is defined everywhere: $\log x$ holds none.
     #[must_use]
     pub fn has_negative_power(&self) -> bool {
         self.0.negative

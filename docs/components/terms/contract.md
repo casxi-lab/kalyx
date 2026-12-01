@@ -500,9 +500,27 @@ maximal one, so a term that holds the maximal elements holds all of $N(t)$.
   not a constant; nothing when $b$ is a constant or a positive power of a
   constant, which is never 0; and, for a product $b$, these bases for each of
   its factors, of which a one contributes none. A one $(c^{-1})^0$, which is
-  never 0, raised to $k$ is the one itself. With the invariant, a canonical
-  form of an input without `piecewise` therefore never hides a point where its
-  input is undefined. With `piecewise` (planned), the witness rules can drop a
+  never 0, raised to $k$ is the one itself. With the invariant, the canonical
+  form of an input without `piecewise` therefore never hides a point where a
+  base of a negative power of the input is 0, also inside the arguments of a
+  call, and for an input without calls these are all the points where it is
+  undefined.
+- **Calls.** Built with the term constructors alone, a canonical form can
+  hide a point where a call of its input is undefined. The term core takes a
+  call as a total atom ([calls and reserved names](#calls-and-reserved-names))
+  whose domain adds no base to $N$, so $0 \cdot \log x$ and
+  $\log x - \log x$ are 0 and $(\log x)^0$ is 1, each defined at $x = 0$,
+  where $\log x$ is not. The call constructor fails for the domain of a call
+  only on the exact arguments that steps 2 and 4 of [the call
+  constructor](#the-call-constructor) name, such as $\log 0$ and
+  $\mathrm{rootn}(x, 0)$; the domains of the other calls are to be kept by
+  the conditions of function values, which are planned, as the
+  [architecture](../../architecture.md#domains-of-calls) states. In the same
+  way `has_negative_power()` reads $N$ alone: it is true for $x^{-1}$, and
+  false for $\pi^{-1}$, whose base is a constant and never 0, and for
+  $\log x$, so a false result does not mean that the term is defined
+  everywhere (`a_negative_power_of_a_nonzero_constant_is_not_a_negative_power`).
+- **`piecewise`.** With `piecewise` (planned), the witness rules can drop a
   point where the input is undefined only through a `piecewise`: by its
   condition or its number of arguments, or by a base that is 0 only inside a
   condition or a branch of it. There the guarantee is weaker: where the input
