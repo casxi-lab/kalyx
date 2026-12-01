@@ -2,12 +2,12 @@
 //! constants $\pi$ and $i$, symbols, sums, products and integer powers,
 //! which its constructors keep in canonical form.
 //!
-//! A [`Term`] is a shared, immutable tree: a reference-counted node that
-//! holds its kind, its children and cached values, the tree size, the
-//! depth, the logical bytes and whether $N$ of the term, the set of the
-//! bases of its negative powers other than constants, is not empty. Cloning a term is $O(1)$ and subterms may be shared,
-//! but sharing is invisible: equality and ordering compare structure, and
-//! there is no intern table and no global state.
+//! A [`Term`] is a shared, immutable tree: a reference-counted node that holds
+//! its kind, its children and cached values, the tree size, the depth, the
+//! logical bytes and whether $N$ of the term, the set of the bases of its
+//! negative powers other than constants, is not empty. Cloning a term is $O(1)$
+//! and subterms may be shared, but sharing is invisible: equality and ordering
+//! compare structure, and there is no intern table and no global state.
 //!
 //! Every constructor takes the request context last, checks the depth and
 //! the storage of each node before allocating it, charges every step, and
@@ -275,9 +275,9 @@ impl Term {
     /// The canonical sum of `terms`; the empty sum is the number 0.
     ///
     /// Nested sums are flattened and monomials with equal cores add their
-    /// coefficients; no core of the result is a sum. Monomials that cancel
-    /// keep the bases that they hold with a negative exponent in a witness
-    /// monomial with the coefficient 0.
+    /// coefficients; no core of the result is a sum. Monomials that cancel keep
+    /// the bases of $N$ that they hold, which are never constants, in a witness
+    /// monomial with the coefficient 0, so $\pi^{-1} - \pi^{-1} = 0$.
     ///
     /// # Errors
     ///
@@ -424,17 +424,17 @@ impl Term {
     /// The order of `self` and `other` in the total order of terms.
     ///
     /// Terms are ordered by the rank of their kind first; within a kind,
-    /// numbers by value, symbols by the bytes of their names, powers by base
-    /// and then exponent, products by their factors one by one, the number
-    /// of factors and then the coefficient, and sums by their monomials one
-    /// by one (core, then coefficient), the number of monomials and then the
-    /// constant. The comparison is structural and never consults whether two
-    /// terms share a node. It walks the children of two nodes one pair at a
-    /// time and stops at the first pair that differs. It charges one unit
-    /// per step, where the walk over the children of two nodes takes one
-    /// step at each position it reaches and one past the last, one more per
-    /// byte of the shorter of two compared names, and compares numbers with
-    /// the charged `Rational::compare`.
+    /// numbers by value, named constants and symbols by the bytes of their
+    /// names, powers by base and then exponent, products by their factors one
+    /// by one, the number of factors and then the coefficient, and sums by
+    /// their monomials one by one (core, then coefficient), the number of
+    /// monomials and then the constant. The comparison is structural and never
+    /// consults whether two terms share a node. It walks the children of two
+    /// nodes one pair at a time and stops at the first pair that differs. It
+    /// charges one unit per step, where the walk over the children of two nodes
+    /// takes one step at each position it reaches and one past the last, one
+    /// more per byte of the shorter of two compared names, and compares numbers
+    /// with the charged `Rational::compare`.
     ///
     /// # Errors
     ///
@@ -526,15 +526,15 @@ impl Term {
     }
 
     /// The tree size of the term: its nodes, a shared subterm counted once
-    /// for each occurrence. Coefficients, constants and exponents add no
-    /// nodes.
+    /// for each occurrence. Coefficients, the constants of sums and exponents
+    /// add no nodes; a named constant is a node.
     #[must_use]
     pub fn size(&self) -> u64 {
         self.0.size
     }
 
-    /// The depth of the term: 1 for a number or a symbol, and one more than
-    /// the largest depth of its children otherwise.
+    /// The depth of the term: 1 for a number, a constant or a symbol, and one
+    /// more than the largest depth of its children otherwise.
     #[must_use]
     pub fn depth(&self) -> u64 {
         self.0.depth
@@ -619,11 +619,11 @@ impl Term {
     }
 
     /// The coefficient and the factors of a product. There is at least one
-    /// factor, and a single factor has a coefficient other than 1 and is not
-    /// a sum. The factors are sorted by their base and the sign of their
-    /// exponent, none of them is a number or a product, and a factor that is
-    /// a sum is primitive; with the coefficient 0, every factor is a
-    /// reciprocal $b^{-1}$.
+    /// factor, and a single factor has a coefficient other than 1 and is not a
+    /// sum. The factors are sorted by their base and the sign of their
+    /// exponent, a power of a constant by its base alone, none of them is a
+    /// number or a product, and a factor that is a sum is primitive; with the
+    /// coefficient 0, every factor is a reciprocal $b^{-1}$.
     #[must_use]
     pub fn as_product(&self) -> Option<(&Rational, &[Self])> {
         match &self.0.shape {
@@ -668,10 +668,10 @@ impl StorageCost for Term {
 }
 
 impl fmt::Debug for Term {
-    /// A shallow view of the node: its kind, the value of a number, the name
-    /// of a symbol or the exponent of a power, the number of its children,
-    /// its size and its depth; never the children themselves, so the output
-    /// does not grow with the term.
+    /// A shallow view of the node: its kind, the value of a number, the name of
+    /// a constant or a symbol or the exponent of a power, the number of its
+    /// children, its size and its depth; never the children themselves, so the
+    /// output does not grow with the term.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut view = f.debug_struct("Term");
         view.field("kind", &self.kind());

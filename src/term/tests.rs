@@ -310,6 +310,8 @@ fn samples(c: &mut Context) -> Vec<Term> {
     let pi_nested = pi_inverse.power(-1, c).unwrap();
     let minus_i = i.negate(c).unwrap();
     let i_x = Term::product(&[i.clone(), x.clone()], c).unwrap();
+    let i_cubed = i.power(3, c).unwrap();
+    let i_fifth = i.power(5, c).unwrap();
     vec![
         pi,
         i,
@@ -318,6 +320,8 @@ fn samples(c: &mut Context) -> Vec<Term> {
         pi_nested,
         minus_i,
         i_x,
+        i_cubed,
+        i_fifth,
         x,
         y,
         half,

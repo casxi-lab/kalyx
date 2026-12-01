@@ -2,24 +2,23 @@
 //!
 //! A product is collected from a work stack of operands: nested products are
 //! flattened, numbers and the coefficients of nested products are multiplied
-//! exactly into one coefficient, ones $(b^{-1})^0$ are set aside as
-//! witnesses, and every other operand becomes a factor item: a base and its
-//! exponent, 1 for an operand that is not a power. A sum $s$ is taken as
-//! $s = c \cdot p$, its content $c$ and its primitive part $p$: $c$
-//! multiplies into the coefficient and $p$ is the item, so
-//! $(2x + 2y) z = 2 (x + y) z$. The items are sorted by their key, the base
-//! and the sign of the exponent, and items with equal keys merge by adding
-//! their exponents, so $(2x + 2y)(x + y) = 2 (x + y)^2$; items of one base
-//! with exponents of opposite sign have different keys and never merge, so
-//! the product keeps every base of $N$. A named constant, an exact number
-//! other than 0, is the exception: its key has no sign, so its exponents of
-//! both signs add and only their total is checked, a total 0 drops it, and
-//! a power of $i$ reduces modulo 4. A zero
-//! coefficient keeps the witness $0 \cdot \prod b^{-1}$ of the bases it would
-//! drop, and a one $(b^{-1})^0$ stays only where the other factors do not
-//! cover its base. A coefficient other than 0 and 1 times a single factor
-//! that is a sum is that sum scaled by the coefficient, so no product has a
-//! sum as its only factor.
+//! exactly into one coefficient, ones $(b^{-1})^0$ are set aside as witnesses,
+//! and every other operand becomes a factor item: a base and its exponent, 1
+//! for an operand that is not a power. A sum $s$ is taken as $s = c \cdot p$,
+//! its content $c$ and its primitive part $p$: $c$ multiplies into the
+//! coefficient and $p$ is the item, so $(2x + 2y) z = 2 (x + y) z$. The items
+//! are sorted by their key, the base and the sign of the exponent, and items
+//! with equal keys merge by adding their exponents, so
+//! $(2x + 2y)(x + y) = 2 (x + y)^2$; items of one base with exponents of
+//! opposite sign have different keys and never merge, so the product keeps
+//! every base of $N$. A named constant, an exact number other than 0, is the
+//! exception: its key has no sign, so its exponents of both signs add and only
+//! their total is checked, a total 0 drops it, and a power of $i$ reduces
+//! modulo 4. A zero coefficient keeps the witness $0 \cdot \prod b^{-1}$ of the
+//! bases it would drop, and a one $(b^{-1})^0$ stays only where the other
+//! factors do not cover its base. A coefficient other than 0 and 1 times a
+//! single factor that is a sum is that sum scaled by the coefficient, so no
+//! product has a sum as its only factor.
 
 use std::cmp::Ordering;
 
@@ -507,7 +506,8 @@ fn ordered_factors(slots: &[FactorSlot], positions: &[usize]) -> Result<Vec<Term
 }
 
 /// The key of each factor: the base and the sign of its exponent for a
-/// power, the factor itself otherwise.
+/// power, the base alone for a power of a constant, the factor itself
+/// otherwise.
 fn factor_slots(factors: &[Term], context: &mut Context) -> Result<Vec<FactorSlot>> {
     let mut slots = Vec::with_capacity(factors.len());
     let mut index = 0;

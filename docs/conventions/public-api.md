@@ -456,10 +456,11 @@ does not name it, and the contract of its component says so at its rule:
   width sets;
 - in the [shared result types](../components/shared-results/contract.md#combinations),
   `Evidence::and`, `Truth::and` and `Completeness::and`;
-- in the [term core](../components/terms/contract.md), `Term::power`,
-  `compare` with `TermKind::rank`, `equals`, `size`, `depth`, the content
-  of sums, and `Term::display`, for the bits of a number that it checks
-  against `max_integer_bits`;
+- in the [term core](../components/terms/contract.md), `Term::power`, `compare`
+  with `TermKind::rank`, `equals`, `size`, `depth`, the content of sums,
+  `has_negative_power` and `negative_bases`, for the constants that $N$ leaves
+  out, and `Term::display`, for the bits of a number that it checks against
+  `max_integer_bits`;
 - in the [polynomials](../components/polynomials/contract.md#operations),
   `PolynomialRing::power`;
 - in the [parser](../components/syntax/contract.md), `parse`, for its

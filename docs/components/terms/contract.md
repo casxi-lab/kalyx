@@ -465,18 +465,18 @@ maximal one, so a term that holds the maximal elements holds all of $N(t)$.
   other $b$, $N$ of the result holds $b$ when $b$ is a symbol, a call or a
   power $c^j$ with $j \lt 0$; the primitive part of $b$ when $b$ is a sum,
   which is 0 exactly where $b$ is; $c$ when $b = c^j$ with $j \gt 0$ and $c$ is
-  not a constant; nothing when $b$ is a constant or a positive power of one,
-  which is never 0; and, for a product $b$, these bases for each of its
-  factors, of which a one contributes none. A one $(c^{-1})^0$, which is never
-  0, raised to $k$ is the one itself. With the invariant, a canonical form of
-  an input without `piecewise` therefore never hides a point where its input is
-  undefined. With `piecewise` (planned), the witness rules can drop a point
-  where the input is undefined only through a `piecewise`: by its condition or
-  its number of arguments, or by a base that is 0 only inside a condition or a
-  branch of it. There the guarantee is weaker: where the input and its
-  canonical form both have a value, the values are equal, and where every value
-  inside each `piecewise` of the operands, the `piecewise` itself included, is
-  defined, a value of the canonical form is a value of the input.
+  not a constant; nothing when $b$ is a constant or a positive power of a
+  constant, which is never 0; and, for a product $b$, these bases for each of
+  its factors, of which a one contributes none. A one $(c^{-1})^0$, which is
+  never 0, raised to $k$ is the one itself. With the invariant, a canonical
+  form of an input without `piecewise` therefore never hides a point where its
+  input is undefined. With `piecewise` (planned), the witness rules can drop a
+  point where the input is undefined only through a `piecewise`: by its
+  condition or its number of arguments, or by a base that is 0 only inside a
+  condition or a branch of it. There the guarantee is weaker: where the input
+  and its canonical form both have a value, the values are equal, and where
+  every value inside each `piecewise` of the operands, the `piecewise` itself
+  included, is defined, a value of the canonical form is a value of the input.
 - **Three witnesses.** Where a simplification would lose a base, the term
   keeps a witness instead:
   - a product whose coefficient is 0 is $0 \cdot \prod_{b \in \max N} b^{-1}$,

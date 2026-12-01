@@ -660,17 +660,17 @@ checked against the receiving context.
 **Expansion of terms.** A term expands into its polynomial in the variable as
 [expansion](#expansion) states: numbers, the variable, sums, products and
 nonnegative powers; coefficients that cancel leave no term; another symbol
-fails with `UnknownSymbol`, and a negative power whose base holds the
-variable, the witnesses included, with `NotPolynomial`. The constants and the
-conditions that the term core plans for release 0.2 fail with `NotPolynomial`,
-as a call does.
+fails with `UnknownSymbol`, and a negative power whose base holds the variable,
+the witnesses included, with `NotPolynomial`. A named constant, which the term
+core builds, and the conditions that it plans for release 0.2 fail with
+`NotPolynomial`, as a call does.
 
 - **Implemented here.** `src/polynomial/expansion.rs`.
 - **Evidence.** Positive: `terms_expand_into_their_polynomials`. Negative:
   `negative_powers_whose_base_holds_the_variable_are_not_polynomials` and
   `rational_function_1_and_unknown_symbol_1_fail_with_their_faults`, the two
   cases of the vectors converted from the profiles fixture of the earlier
-  implementation.
+  implementation; and `constants_are_not_polynomials`.
 
 ### POL-R05
 

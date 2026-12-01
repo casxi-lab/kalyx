@@ -4,10 +4,10 @@
 //!
 //! Every node of the library is built here, by [`make`], [`make_symbol`],
 //! [`make_constant`] or [`number`], and only after the caller has made its
-//! shape and children canonical. Before the allocation, the new depth is compared with
-//! `max_depth`, and the cost of the new term, its tree size and its logical
-//! bytes, is checked with `check_storage` at scope `Value`; only then is the
-//! node charged and allocated.
+//! shape and children canonical. Before the allocation, the new depth is
+//! compared with `max_depth`, and the cost of the new term, its tree size and
+//! its logical bytes, is checked with `check_storage` at scope `Value`; only
+//! then is the node charged and allocated.
 
 use std::rc::Rc;
 
@@ -105,8 +105,8 @@ pub(super) struct TermNode {
     pub(super) depth: u64,
     /// The logical bytes of the term, by the term formula of the contract.
     pub(super) bytes: u64,
-    /// Whether the term holds a power with a negative exponent, this node
-    /// included.
+    /// Whether $N$ of the term, this node included, is not empty: whether it
+    /// holds a power with a negative exponent whose base is not a constant.
     pub(super) negative: bool,
 }
 
