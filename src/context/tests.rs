@@ -591,39 +591,250 @@ fn a_machine_width_is_reported_as_the_effective_value_of_its_field() {
 }
 
 // The invariants of the frame table hold through entering, recording,
-// reserving and leaving: frames_total is the sum of the costs in the table,
-// and the generation of the next frame never exceeds the work charged.
+// reserving, leaving and restoring a mark: frames_total is the sum of the
+// costs in the table, the retained total is within the limits, the
+// generation of the next frame never exceeds the work charged, and the
+// generations in the table strictly increase and are below it.
 #[test]
 fn frames_total_is_the_sum_of_the_frame_costs() {
     let mut c = work(1_000, &FakeClock::at(0));
-    let check = |c: &Context| {
-        let mut sum = Storage::ZERO;
-        if let Some(frames) = &c.frames {
-            for entry in frames.iter() {
-                sum = sum.saturating_add(entry.cost);
-            }
-        }
-        assert_eq!(sum, c.frames_total);
-        assert!(c.entered <= c.work_used());
-    };
     let a = c.enter_frame().unwrap();
     c.set_frame_cost(&a, Storage::new(2, 3)).unwrap();
-    check(&c);
+    check_invariants(&c);
     let b = c.enter_frame().unwrap();
     c.set_frame_cost(&b, Storage::new(5, 7)).unwrap();
     c.set_frame_cost(&a, Storage::new(1, 1)).unwrap();
-    check(&c);
+    check_invariants(&c);
     let held = c.reserve(Storage::new(4, 4)).unwrap();
     let d = c.enter_frame().unwrap();
     c.set_frame_cost(&d, Storage::new(3, 3)).unwrap();
-    check(&c);
+    check_invariants(&c);
     c.leave_frame(b);
-    check(&c);
+    check_invariants(&c);
     assert_eq!(c.frames_total, Storage::new(1, 1));
+    let mark = c.mark();
+    let e = c.enter_frame().unwrap();
+    c.set_frame_cost(&e, Storage::new(6, 6)).unwrap();
+    let extra = c.reserve(Storage::new(2, 2)).unwrap();
+    check_invariants(&c);
+    c.restore(mark);
+    check_invariants(&c);
+    assert_eq!(c.frames_total, Storage::new(1, 1));
+    drop((e, extra));
     c.release(held);
     c.leave_frame(a);
-    check(&c);
+    check_invariants(&c);
     assert_eq!(c.retained(), Storage::ZERO);
     c.leave_frame(d);
-    check(&c);
+    check_invariants(&c);
+}
+
+/// Asserts the four invariants of the frame table and the temporaries.
+fn check_invariants(c: &Context) {
+    let mut sum = Storage::ZERO;
+    let mut below = 0;
+    if let Some(frames) = &c.frames {
+        for (index, entry) in frames.iter().enumerate() {
+            sum = sum.saturating_add(entry.cost);
+            assert!(index == 0 || below < entry.generation, "{index}");
+            below = entry.generation;
+            assert!(entry.generation < c.entered, "{index}");
+        }
+    }
+    assert_eq!(sum, c.frames_total);
+    let nodes = c.frames_total.nodes.checked_add(c.temporaries.nodes);
+    let bytes = c.frames_total.bytes.checked_add(c.temporaries.bytes);
+    assert!(nodes.is_some_and(|nodes| nodes <= c.limits.max_nodes));
+    assert!(bytes.is_some_and(|bytes| bytes <= c.limits.max_storage_bytes));
+    assert!(c.entered <= c.work_used());
+}
+
+// A restore closes exactly the frames opened since its mark, the inner ones
+// of an earlier mark included, and keeps the frames open at the mark with
+// their costs; the count of frames entered stays as it is, and nothing is
+// charged. Nested marks restore inner, then outer.
+#[test]
+fn a_restore_closes_the_frames_opened_since_its_mark() {
+    let mut c = work(1_000, &FakeClock::at(0));
+    let a = c.enter_frame().unwrap();
+    c.set_frame_cost(&a, Storage::new(2, 5)).unwrap();
+    let outer = c.mark();
+    let b = c.enter_frame().unwrap();
+    c.set_frame_cost(&b, Storage::new(3, 7)).unwrap();
+    let inner = c.mark();
+    let d = c.enter_frame().unwrap();
+    let e = c.enter_frame().unwrap();
+    c.set_frame_cost(&e, Storage::new(4, 11)).unwrap();
+    assert_eq!(c.open_frames(), 4);
+    check_invariants(&c);
+
+    let (work, entered) = (c.work_used(), c.entered);
+    c.restore(inner);
+    assert_eq!(c.open_frames(), 2);
+    assert_eq!(c.retained(), Storage::new(5, 12));
+    assert_eq!(c.frame_cost(&b), Some(Storage::new(3, 7)));
+    assert_eq!((c.frame_cost(&d), c.frame_cost(&e)), (None, None));
+    assert_eq!((c.work_used(), c.entered), (work, entered));
+    check_invariants(&c);
+
+    c.restore(outer);
+    assert_eq!(c.open_frames(), 1);
+    assert_eq!(c.retained(), Storage::new(2, 5));
+    assert_eq!(c.frame_cost(&a), Some(Storage::new(2, 5)));
+    assert_eq!(c.frame_cost(&b), None);
+    assert_eq!((c.work_used(), c.entered), (work, entered));
+    check_invariants(&c);
+    drop((b, d, e));
+    c.leave_frame(a);
+    assert_eq!(c.open_frames(), 0);
+
+    // Outer first: the stale inner mark closes nothing more.
+    let outer = c.mark();
+    let f = c.enter_frame().unwrap();
+    let inner = c.mark();
+    let g = c.enter_frame().unwrap();
+    c.restore(outer);
+    assert_eq!(c.open_frames(), 0);
+    c.restore(inner);
+    assert_eq!(c.open_frames(), 0);
+    assert_eq!(c.retained(), Storage::ZERO);
+    check_invariants(&c);
+    drop((f, g));
+}
+
+// A frame closed after the mark and a frame opened again in its place: the
+// restore finds the frames opened since by their generation, not by the
+// count of the mark alone, so the new frame below that count is closed too.
+#[test]
+fn a_restore_closes_a_frame_reopened_below_the_count_of_its_mark() {
+    let mut c = work(1_000, &FakeClock::at(0));
+    let first = c.enter_frame().unwrap();
+    let mark = c.mark();
+    c.leave_frame(first);
+    let again = c.enter_frame().unwrap();
+    c.set_frame_cost(&again, Storage::new(5, 9)).unwrap();
+    assert_eq!(c.open_frames(), 1);
+    c.restore(mark);
+    assert_eq!(c.open_frames(), 0);
+    assert_eq!(c.retained(), Storage::ZERO);
+    check_invariants(&c);
+    drop(again);
+}
+
+// A frame issued after a mark is stale once the mark is restored, also when
+// a new frame takes its index: it has no cost, leaving it closes nothing,
+// and a cost for it charges one unit and records nothing.
+#[test]
+fn a_frame_issued_after_a_mark_is_stale_after_its_restore() {
+    let mut c = work(1_000, &FakeClock::at(0));
+    let mark = c.mark();
+    let stale = c.enter_frame().unwrap();
+    c.restore(mark);
+    let reused = c.enter_frame().unwrap();
+    assert_eq!((reused.index, stale.index), (0, 0));
+    assert_eq!(c.frame_cost(&stale), None);
+    let before = c.work_used();
+    c.set_frame_cost(&stale, Storage::new(7, 7)).unwrap();
+    assert_eq!(c.work_used(), before + 1);
+    assert_eq!(c.frame_cost(&reused), Some(Storage::ZERO));
+    c.leave_frame(stale);
+    assert_eq!(c.open_frames(), 1);
+    c.leave_frame(reused);
+    assert_eq!(c.open_frames(), 0);
+    check_invariants(&c);
+}
+
+// The temporaries return to their value at the mark, and a restore never
+// raises them: a reservation made before the mark stays, and released
+// after the restore it brings the retained total to zero; a mark restored
+// twice, or after a reservation made before it was released, leaves the
+// temporaries at the smaller value.
+#[test]
+fn a_restore_returns_the_temporaries_and_never_raises_them() {
+    let mut c = context(
+        Limits::new().with_max_nodes(20).with_max_storage_bytes(40),
+        &FakeClock::at(0),
+        &FakeProbe::new(),
+    );
+    let early = c.reserve(Storage::new(2, 7)).unwrap();
+    let mark = c.mark();
+    let late = c.reserve(Storage::new(4, 11)).unwrap();
+    assert_eq!(c.retained(), Storage::new(6, 18));
+    c.restore(mark);
+    assert_eq!(c.retained(), Storage::new(2, 7));
+    drop(late);
+    // The room that the restore gave back can be reserved again, exactly.
+    let rest = c.reserve(Storage::new(18, 33)).unwrap();
+    assert!(c.reserve(Storage::new(0, 1)).is_err());
+    c.restore(mark);
+    assert_eq!(c.retained(), Storage::new(2, 7));
+    c.restore(mark);
+    assert_eq!(c.retained(), Storage::new(2, 7));
+    drop(rest);
+    c.release(early);
+    assert_eq!(c.retained(), Storage::ZERO);
+    // Released before the restore, the earlier reservation stays released:
+    // the restore does not raise the temporaries back to the mark.
+    let early = c.reserve(Storage::new(2, 7)).unwrap();
+    let mark = c.mark();
+    let late = c.reserve(Storage::new(1, 1)).unwrap();
+    c.release(early);
+    assert_eq!(c.retained(), Storage::new(1, 1));
+    c.restore(mark);
+    assert_eq!(c.retained(), Storage::new(1, 1));
+    check_invariants(&c);
+    drop(late);
+}
+
+// Taking and restoring a mark charges nothing and reads neither the clock
+// nor the probe, also on a cancelled context and after an observed expiry,
+// and a restore after a failure returns the retained total to the mark.
+#[test]
+fn mark_and_restore_charge_and_poll_nothing() {
+    let clock = FakeClock::at(0);
+    let probe = FakeProbe::new();
+    let mut c = context(Limits::new(), &clock, &probe).with_deadline(100);
+    c.charge(1).unwrap();
+    let held = c.reserve(Storage::new(1, 4)).unwrap();
+    let mark = c.mark();
+    let frame = c.enter_frame().unwrap();
+    c.set_frame_cost(&frame, Storage::new(3, 3)).unwrap();
+    let (work, reads, polls) = (c.work_used(), clock.reads(), probe.polls());
+    let again = c.mark();
+    c.restore(again);
+    c.restore(mark);
+    assert_eq!(c.retained(), Storage::new(1, 4));
+    assert_eq!(
+        (c.work_used(), clock.reads(), probe.polls()),
+        (work, reads, polls)
+    );
+
+    // After an observed expiry.
+    let frame = c.enter_frame().unwrap();
+    c.set_frame_cost(&frame, Storage::new(2, 2)).unwrap();
+    clock.set(100);
+    assert_eq!(kind(c.charge(0)), Some(ErrorKind::DeadlineExceeded));
+    let (work, reads, polls) = (c.work_used(), clock.reads(), probe.polls());
+    c.restore(mark);
+    assert_eq!(c.retained(), Storage::new(1, 4));
+    assert_eq!(
+        (c.work_used(), clock.reads(), probe.polls()),
+        (work, reads, polls)
+    );
+    drop(frame);
+
+    // After a cancellation.
+    let mut c = context(Limits::new(), &clock, &probe);
+    let mark = c.mark();
+    let frame = c.enter_frame().unwrap();
+    c.set_frame_cost(&frame, Storage::new(2, 2)).unwrap();
+    let late = c.reserve(Storage::new(1, 1)).unwrap();
+    probe.flag.cancel();
+    assert_eq!(kind(c.charge(1)), Some(ErrorKind::Cancelled));
+    let (work, polls) = (c.work_used(), probe.polls());
+    c.restore(mark);
+    assert_eq!(c.retained(), Storage::ZERO);
+    assert_eq!(c.open_frames(), 0);
+    assert_eq!((c.work_used(), probe.polls()), (work, polls));
+    drop((frame, late, held));
 }

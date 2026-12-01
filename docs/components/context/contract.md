@@ -60,10 +60,11 @@ The crate root re-exports `Context` and `Limits`. The module
   readers `limits()`, `work_used()`, `output_used()`, `open_frames()`,
   `frame_cost(&frame)` and `retained()`; the charge points `charge(units)`,
   `charge_output(bytes)`, `enter_frame()` and `set_frame_cost(&frame, cost)`;
-  `leave_frame(frame)`, `reserve(cost)` and `release(reserved)`; and the
-  checks `check(field, value)`, `check_parameter(name, allowed, value)` and
-  `check_storage(cost, scope)`;
-- the tokens `Frame` and `Reserved`, with `Reserved::cost()`;
+  `leave_frame(frame)`, `reserve(cost)` and `release(reserved)`; `mark()`
+  and `restore(mark)`; and the checks `check(field, value)`,
+  `check_parameter(name, allowed, value)` and `check_storage(cost, scope)`;
+- the tokens `Frame` and `Reserved`, with `Reserved::cost()`, and `Mark`,
+  which `mark()` returns: `Clone`, `Copy` and `Debug`, with private fields;
 - `Storage { nodes, bytes }`, `#[non_exhaustive]`, with `Storage::new`,
   `Storage::ZERO`, `saturating_add` and `saturating_sub`, and the trait
   `StorageCost`;
@@ -93,7 +94,8 @@ of the errors component.
 
 The requirement identifiers are those of the earlier implementation of the
 casξ computer algebra system; they are never renumbered or reused. CTX-R03
-is rewritten here, as its entry states. Each entry states the requirement as
+is rewritten here, as its entry states, and so is the first sentence of
+CTX-R07. Each entry states the requirement as
 kalyx implements it, where it is implemented and the tests that are its
 evidence; all tests named below are in `tests/context.rs` unless the entry
 names `src/context/tests.rs`.
@@ -208,9 +210,10 @@ charge point polls it and fails with `Cancelled`. A reservation is not a charge 
 
 ### CTX-R07
 
-**Integer bits.** An integer of $b$ bits is admitted when $b$ is at most
-`max_integer_bits` and otherwise rejected with `ResourceLimit` naming
-`max_integer_bits`. The checks of `max_integer_bits` do not follow
+**Integer bits.** An entry passes when the bound on the bits of its result
+that it computes from its operands is at most `max_integer_bits`, and is
+otherwise rejected with `ResourceLimit` naming `max_integer_bits`. The
+checks of `max_integer_bits` do not follow
 [convention 17](../../conventions/public-api.md#17-no-implicit-conventions):
 each entry compares a bound of its own on the bits of its result, such as
 $\max(\lvert a \rvert, \lvert b \rvert) + 1$ for a sum, which only its
@@ -384,8 +387,9 @@ of the error does not name it.
   writes only when every check has passed, and a failed charge changes only
   the polling state: the credit of small charges and an observed expiry.
 - The charge points are `charge`, `charge_output`, `enter_frame` and
-  `set_frame_cost`. `reserve`, `release`, `leave_frame` and the checks are
-  not charge points: they poll neither the probe nor the clock.
+  `set_frame_cost`. `reserve`, `release`, `leave_frame`, `mark`, `restore`
+  and the checks are not charge points: they poll neither the probe nor the
+  clock.
 - A charge pays for work that is cooperative: a running primitive operation,
   allocation or formatting is not interrupted, and the context makes no
   promise about CPU time or memory.
@@ -450,14 +454,18 @@ The context keeps one frame table, allocated at the first frame and keeping
 its capacity, with one entry per open frame: its cost, a `Storage`, and its
 generation number. Plain fields hold the sum of the frame costs,
 `frames_total`, the sum of the reserved temporaries and the count of frames
-entered, which numbers the generations. Three invariants hold after every
+entered, which numbers the generations. Four invariants hold after every
 operation:
 
 1. `frames_total` equals the sum of the costs in the frame table;
 2. `frames_total` plus the temporaries is at most `max_nodes` in nodes and
    at most `max_storage_bytes` in bytes, so that sum never overflows;
 3. the count of frames entered is at most the work used, since every frame
-   entered charged one unit, so it never overflows.
+   entered charged one unit, so it never overflows;
+4. the generation numbers in the frame table strictly increase from the
+   outermost frame to the innermost, and each is below the count of frames
+   entered, since every frame takes that count as its generation number and
+   only the innermost frames are closed.
 
 | Operation | Charge | Check | Effect |
 | --- | --- | --- | --- |
@@ -466,6 +474,8 @@ operation:
 | `reserve(cost)` | none; not a charge point | the frames, the temporaries and `cost`; scope `Temporary` | returns a `Reserved` |
 | `release(reserved)` | none | none | returns the reservation |
 | `leave_frame(frame)` | none | none | closes the frame and every frame opened after it |
+| `mark()` | none; not a charge point | none | returns a `Mark` of the number of open frames, the generation number of the next frame and the temporaries |
+| `restore(mark)` | none; not a charge point | none | closes every frame opened since the mark and lowers the temporaries to their value at the mark |
 | `check_storage(cost, scope)` | none | the frames, the temporaries and `cost`; scope `scope` | none |
 | `retained()` | none | none | reads the frames plus the temporaries |
 
@@ -484,11 +494,13 @@ operation:
   single private constructor builds every limit record with a scope, and it
   takes one of those two fields. Work, output bytes, frames, the other fields
   of `check` and parameters have no scope.
-- **Bounded work.** `check_storage`, `reserve`, `set_frame_cost` and
-  `retained` take constant time, whatever the number of open frames.
-  `leave_frame` is the only loop: one step per frame it closes, each of which
-  was charged one unit when it was entered. So the work budget bounds the
-  work of the context, up to a constant factor.
+- **Bounded work.** `check_storage`, `reserve`, `set_frame_cost`, `mark`
+  and `retained` take constant time, whatever the number of open frames.
+  `leave_frame` and `restore` are the only loops: `leave_frame` takes one
+  step per frame it closes, and `restore` at most two per frame it closes
+  and one more, and each of those frames was charged one unit when it was
+  entered. So the work budget bounds the work of the context, up to a
+  constant factor.
 - **Tokens and generation numbers.** `Frame` and `Reserved` cannot be cloned,
   and compile-time guards keep it so. A `Frame` records the index of its frame
   and its generation number, the count of frames entered before it in the
@@ -496,16 +508,32 @@ operation:
   not match the entry at its index or the index is past the open frames, is
   stale: `set_frame_cost` charges one unit and writes nothing, `leave_frame`
   closes nothing, and `frame_cost` is `None`. A stale inner token therefore
-  never reaches a frame that was opened after its own frame was closed. Tokens
-  belong to the context that issued them.
+  never reaches a frame that was opened after its own frame was closed. A
+  `Frame` issued after a mark is stale once the mark is restored: `restore`
+  does not lower the count of frames entered, so a frame opened later at the
+  same index has another generation number. Tokens and marks belong to the
+  context that issued them.
 - **Exits that do not end the request.** A method that holds tokens and ends
   without ending the request must return them; only a request failure on the
-  `Err` side may leave tokens unreturned. A copyable `mark()`, recording the
-  frame count, the generation and the temporaries, and `restore(mark)`, which
-  closes the frames opened since like `leave_frame` and restores the
-  temporaries, arrive with the first method that holds tokens and can stop
-  with a result state, no later than 0.3; that method restores the mark taken
-  on entry when it stops. They are not part of this release.
+  `Err` side may leave tokens unreturned. A method that holds tokens and can
+  stop with a result state takes a `mark()` on entry and calls
+  `restore(mark)` when it stops. `mark()` records the number of open frames,
+  the generation number of the next frame and the temporaries.
+  `restore(mark)` closes every frame whose generation number is at least
+  that of the mark, which are the innermost frames, as `leave_frame` closes
+  them, and lowers each component of the temporaries to its value at the
+  mark, so it never raises them and invariant 2 holds after every restore,
+  also of a mark restored twice. It does not lower the count of frames
+  entered, leaves the work, the output and the polling state as they are,
+  and cannot fail, so it also returns after `Cancelled` and
+  `DeadlineExceeded`. After it, a `Frame` issued since the mark is stale,
+  and a `Reserved` issued since the mark must not be released: its cost has
+  been given back, so its holder drops it. Nothing detects such a release,
+  which would take the temporaries below the sum of the live reservations.
+  When no frame open at the mark is closed or given a new cost, and no
+  reservation made before the mark is released, between the mark and the
+  restore, `retained()` and `open_frames()` return to their values at the
+  mark.
 
 ### Bounded output
 
@@ -562,8 +590,20 @@ library starts no threads.
    lets a deadline of one millisecond on the monotonic clock pass.
 6. **Frames and temporaries.** The tests of `tests/context.rs` and
    `src/context/tests.rs` check the scopes, the replacement of costs,
-   truncation, stale tokens, exact sums at the `u64` width and the two
-   invariants of the frame table.
+   truncation, stale tokens, exact sums at the `u64` width and the
+   invariants of the frame table. The unit tests of marks in
+   `src/context/tests.rs` check that a restore closes exactly the frames
+   opened since its mark, for nested marks restored in either order and for
+   a frame opened again below the count of the mark
+   (`a_restore_closes_the_frames_opened_since_its_mark`,
+   `a_restore_closes_a_frame_reopened_below_the_count_of_its_mark`), that a
+   frame issued after a mark is stale after its restore
+   (`a_frame_issued_after_a_mark_is_stale_after_its_restore`), that the
+   temporaries return to the mark and are never raised, also for a mark
+   restored twice
+   (`a_restore_returns_the_temporaries_and_never_raises_them`), and that
+   `mark` and `restore` charge and poll nothing, also after `Cancelled` and
+   after an observed expiry (`mark_and_restore_charge_and_poll_nothing`).
 7. **No message text.** No test asserts the message of an error.
 
 ## Extractability
@@ -578,14 +618,14 @@ that Charon and Aeneas translate into Lean 4. It is, all in
 - the deadline: `with_deadline`, and `with_timeout`, which reads the clock;
 - the accounting of frames and temporaries: `enter_frame`, `push_frame`,
   `set_frame_cost`, `write_frame_cost`, `leave_frame`, `truncate_frames`,
-  `without_frames`, `frame_cost`, `frame_count`, `retained`, `reserve` and
-  `release`;
+  `without_frames`, `frame_cost`, `frame_count`, `retained`, `reserve`,
+  `release`, `mark`, `restore`, `opened_since` and `lower`;
 - the checks: `check`, `check_at`, `check_bound_at`, `check_width_at`,
   `check_parameter`, `check_storage`, `check_storage_at`, `admit`, `fit`,
   `retained_exceeded` and `field_exceeded`.
 
 The core uses `match` instead of combinators with closures and instead of
-`if let`, no iterators and no closures, one index loop in a helper of its
+`if let`, no iterators and no closures, each index loop in a helper of its
 own, checks before the first write, no mutable borrow of the frame table
 across a write to another field, and no interior mutability, which only the
 observer adapter in `src/context/observer.rs` has. Three parts do not follow

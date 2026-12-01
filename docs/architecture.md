@@ -1761,8 +1761,7 @@ semantics, and a test checks the table against the code:
 reading interval of the clock, the overrun bound after a deadline and the
 tests. The guard of `cargo xtask check` rejects constructing the context
 outside `src/main.rs`, `src/command.rs` and `src/command/`, and every path
-that starts with `Context::` elsewhere. `mark` and `restore`, described
-below, are not part of this release.
+that starts with `Context::` elsewhere.
 
 ### Limits
 
@@ -1920,10 +1919,10 @@ states.
 The context keeps one frame table, allocated at the first frame, with one
 entry per open frame: its cost as a `Storage` and its generation number. Two
 plain fields hold the sum of the frame costs, `frames_total`, and the sum of
-the reserved temporaries. The contract states two invariants:
-`frames_total` equals the sum of the costs in the table, and `frames_total`
-plus the temporaries stays within `max_nodes` and `max_storage_bytes` in each
-component.
+the reserved temporaries. The contract states the invariants, among them
+that `frames_total` equals the sum of the costs in the table, and that
+`frames_total` plus the temporaries stays within `max_nodes` and
+`max_storage_bytes` in each component.
 
 | Operation | Charge | Check | Effect |
 | --- | --- | --- | --- |
@@ -1932,6 +1931,8 @@ component.
 | `reserve(cost)` | none; not a charge point | `frames_total`, the temporaries and `cost`; scope `Temporary` | returns a `Reserved` token |
 | `release(reserved)` | none | none | returns the reservation |
 | `leave_frame(frame)` | none | none | closes the frame and every frame opened after it |
+| `mark()` | none; not a charge point | none | returns a copyable `Mark` of the number of open frames, the generation number of the next frame and the temporaries |
+| `restore(mark)` | none; not a charge point | none | closes every frame opened since the mark and lowers the temporaries to their value at the mark |
 | `check_storage(cost, scope)` | none | `frames_total`, the temporaries and `cost` | none |
 | `retained()` | none | none | reads `frames_total` plus the temporaries |
 
@@ -1945,24 +1946,27 @@ component.
   `Field(StorageBytes)`; when both are exceeded it reports `Nodes`. Sums use
   checked addition, and a `u64` overflow is reported as exceeding that
   component, with the amount marked as a bound.
-- **Bounded work.** `check_storage`, `reserve`, `set_frame_cost` and
-  `retained` take constant time, whatever the number of open frames.
-  `leave_frame` loops at most once per frame that it closes, and each of
-  those frames was charged when it was entered.
+- **Bounded work.** `check_storage`, `reserve`, `set_frame_cost`, `mark`
+  and `retained` take constant time, whatever the number of open frames.
+  `leave_frame` loops at most once per frame that it closes, and `restore`
+  at most twice per frame that it closes and once more; each of those
+  frames was charged when it was entered.
 - **Tokens and generation numbers.** `Frame` and `Reserved` cannot be cloned.
   A `Frame` records the index of its frame and its generation number, a
   `u64` that every `enter_frame` increments. A token whose generation does
   not match is treated as a frame that is no longer open:
   `set_frame_cost` charges 1 unit and writes nothing, and `leave_frame`
   closes nothing. A stale inner token therefore never reaches a frame that
-  was opened after its own frame was closed.
+  was opened after its own frame was closed. `restore` does not lower the
+  count of frames entered, so a `Frame` issued after a mark stays stale once
+  the mark is restored.
 - **Exits that do not end the request** return their tokens. A copyable
   `mark()` records the frame count, the generation and the temporaries, and
   `restore(mark)` closes the frames opened since, like `leave_frame`, and
-  restores the temporaries; when a method stops with a result state, it
-  restores the mark taken on entry. Only a request failure on the `Err` side
-  may leave tokens unreturned. `mark` and `restore` arrive with the first
-  method that holds tokens and can stop with a state, no later than 0.3.
+  lowers the temporaries to their value at the mark; when a method stops
+  with a result state, it restores the mark taken on entry, and a
+  reservation made since is dropped, not released. Only a request failure
+  on the `Err` side may leave tokens unreturned.
 
 The library-level checks `check` (for a field) and `check_parameter` (for a
 request parameter) are `&self` methods of the context. `check` on `Nodes` is
