@@ -1925,7 +1925,13 @@ fn rule_results_return_to_the_merging_worklist() {
 // $\mathrm{rootn}(-8, 3)^3 = -8$. The degree is read from the canonical
 // argument, so $\mathrm{rootn}(x, 1 + 2)^3 = x$, and a root whose degree is a
 // symbol is not reduced. The radicand returns with the bases it holds:
-// $\sqrt{x^{-1}}^2 = x^{-1}$ and $\sqrt{0 \cdot x^{-1}}^2 = 0 \cdot x^{-1}$.
+// $\sqrt{x^{-1}}^2 = x^{-1}$ and $\sqrt{0 \cdot x^{-1}}^2 = 0 \cdot x^{-1}$;
+// and with its content and its ones: $\sqrt{2x + 2y}^2 = 2x + 2y$,
+// $\sqrt{2x + 2y}^4 = 4 (x + y)^2$, $\sqrt{-x - y}^2 = -x - y$ and
+// $\sqrt{y (x^{-1})^0}^4 = y^2 (x^{-1})^0$. An implementation that dropped
+// the content would give $x + y$ for the first and the third, one that did
+// not raise it $2 (x + y)^2$ for the second, and one that kept the one as an
+// item its square.
 #[test]
 fn powers_of_roots_reduce_by_the_degree() {
     let c = &mut default_context();
@@ -1975,6 +1981,31 @@ fn powers_of_roots_reduce_by_the_degree() {
     let root = call("sqrt", std::slice::from_ref(&witness), c);
     assert_eq!(show(&root, c), "sqrt(0*x^(-1))");
     assert!(equal(&power(&root, 2, c), &witness, c));
+    // A sum returns with its content raised to the power, and a one among
+    // the factors of a product returns as the one:
+    // $\sqrt{u}^{2j} = u^j$ for $u = 2x + 2y$, whose content is 2, for
+    // $u = -x - y$, whose content is $-1$, and for $u = y (x^{-1})^0$.
+    let y = symbol("y", c);
+    let scaled = sum(&[times(2, 1, &x, c), times(2, 1, &y, c)], c);
+    let negated = sum(&[x.negate(c).unwrap(), y.negate(c).unwrap()], c);
+    let one = power(&inverse, 0, c);
+    let held = product(&[y.clone(), one], c);
+    let cases = [
+        (&scaled, 2, "2*x + 2*y"),
+        (&scaled, 4, "4*(x + y)^2"),
+        (&negated, 2, "-x - y"),
+        (&held, 4, "y^2*(x^(-1))^0"),
+    ];
+    for (radicand, exponent, text) in cases {
+        let root = call("sqrt", std::slice::from_ref(radicand), c);
+        let expected = power(radicand, exponent / 2, c);
+        let raised = power(&root, exponent, c);
+        assert!(equal(&raised, &expected, c), "{text} as a power");
+        assert_eq!(show(&raised, c), text);
+        let factors = vec![root.clone(); usize::try_from(exponent).unwrap()];
+        let multiplied = product(&factors, c);
+        assert!(equal(&multiplied, &expected, c), "{text} as a product");
+    }
 }
 
 // A negative power of a root is not reduced, so the root stays in $N$: with

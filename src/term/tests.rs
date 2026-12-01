@@ -13,7 +13,7 @@ use super::*;
 use crate::context::CancelFlag;
 use crate::registry::{
     self, FunctionFamily, FunctionId, FunctionIdentityClass, FunctionIdentityCondition,
-    FunctionIdentityId, FunctionQuarterValue,
+    FunctionIdentityId, FunctionParity, FunctionQuarterValue, FunctionUndefinedPoints,
 };
 use crate::{ErrorKind, FaultKind, Limits};
 
@@ -902,10 +902,15 @@ fn values_c_i_are_built_by_the_product_constructor() {
 // 1, -1 or i, the call is the term that the template of the slot gives, the
 // 19 registered values; at each quarter turn k pi / 2 of the records with
 // the quarter-turn family, the call is the term of entry k, or fails with
-// `OutsideDomain` where the entry is outside the domain; and each of the four
-// unconditional entries of the identity list that the constructor and the
-// products apply is read as unconditional and gives its right side, the
-// roots of the powers of roots being recognized through `root_pow`.
+// `OutsideDomain` where the entry is outside the domain; at $-x$, the call is
+// the term of the parity of the record, $-f(x)$, $f(x)$, $\pi - f(x)$ or the
+// call $f(-x)$; at a representative of each kind of undefined points, 0, a
+// zero witness, $\pi/2$, $3/2$, $-3/2$ and $2i$, and at the degree 0, the
+// call fails with `OutsideDomain` exactly where the record names that kind;
+// and each of the four unconditional entries of the identity list that the
+// constructor and the products apply is read as unconditional and gives its
+// right side, the roots of the powers of roots being recognized through
+// `root_pow` among the registered calls only.
 #[test]
 fn the_call_constructor_reads_its_rules_from_the_registry() {
     let c = &mut context();
@@ -961,6 +966,8 @@ fn the_call_constructor_reads_its_rules_from_the_registry() {
     }
     assert_eq!(values, 19);
     assert_eq!(turns, 12);
+    assert_eq!(parities_at_minus_x(&x, &pi, c), 7);
+    assert_eq!(undefined_points_of_the_records(&x, &pi, c), 11);
     let entries = [
         FunctionIdentityId::SqrtEqRootn,
         FunctionIdentityId::RootnOne,
@@ -995,4 +1002,229 @@ fn the_call_constructor_reads_its_rules_from_the_registry() {
     let square = x.power(2, c).unwrap();
     let expected = Term::product(&[square, cube_root], c).unwrap();
     assert!(power.equals(&expected, c).unwrap());
+    // A formal call named `sqrt` is no root: its square stays a power.
+    let formal = call("sqrt", CallClass::Formal, std::slice::from_ref(&x), c);
+    assert_eq!(root::root_degree(&formal), None);
+    let kept = formal.power(2, c).unwrap();
+    assert_eq!(kept.as_power().map(|(_, exponent)| exponent), Some(2));
+}
+
+/// Checks the call of each record at $-x$ against the parity of the record:
+/// $-f(x)$ for `Odd`, $f(x)$ for `Even`, $\pi - f(x)$ for `Reflection` and
+/// the call $f(-x)$ as it is for none; the number of records with a parity.
+fn parities_at_minus_x(x: &Term, pi: &Term, c: &mut Context) -> usize {
+    let minus_x = x.negate(c).unwrap();
+    let mut parities = 0;
+    for id in FUNCTIONS {
+        let name = function_name(id);
+        let at_x = registered(&name, &arguments_at(id, x, c), c);
+        let reflected = arguments_at(id, &minus_x, c);
+        let built = registered(&name, &reflected, c);
+        let parity = registry::items(id).parity;
+        let expected = match parity {
+            FunctionParity::Odd => at_x.negate(c).unwrap(),
+            FunctionParity::Even => at_x,
+            FunctionParity::Reflection => {
+                let negated = at_x.negate(c).unwrap();
+                Term::sum(&[pi.clone(), negated], c).unwrap()
+            }
+            FunctionParity::NoParity | FunctionParity::Empty => {
+                call::call_node(id, &reflected, c).unwrap()
+            }
+        };
+        assert!(built.equals(&expected, c).unwrap(), "{name} at -x");
+        if !matches!(parity, FunctionParity::NoParity | FunctionParity::Empty) {
+            parities += 1;
+        }
+    }
+    parities
+}
+
+/// Checks the call of each record at a representative of each kind of
+/// undefined points, and of `rootn` at the degree 0, against the undefined
+/// points of the record: `OutsideDomain` exactly where the record names
+/// the kind of the argument; the number of calls rejected.
+fn undefined_points_of_the_records(x: &Term, pi: &Term, c: &mut Context) -> usize {
+    use FunctionUndefinedPoints::{BeyondOneOrImaginary, ImaginaryMultiples};
+    use FunctionUndefinedPoints::{ExcludedDegrees, OddHalfPiMultiples, Zero};
+
+    let inverse = x.power(-1, c).unwrap();
+    let witness = inverse.subtract(&inverse, c).unwrap();
+    let half = Rational::from(1).divide(&Rational::from(2), c).unwrap();
+    let half = Term::number(half, c).unwrap();
+    let half_pi = Term::product(&[half, pi.clone()], c).unwrap();
+    let beyond = Rational::from(3).divide(&Rational::from(2), c).unwrap();
+    let beyond = Term::number(beyond, c).unwrap();
+    let below = beyond.negate(c).unwrap();
+    let i = Term::constant("i", c).unwrap();
+    let imaginary = Term::product(&[integer(2, c), i], c).unwrap();
+    let representatives = [
+        (integer(0, c), vec![Zero]),
+        (witness, vec![Zero]),
+        (half_pi, vec![OddHalfPiMultiples]),
+        (beyond, vec![BeyondOneOrImaginary]),
+        (below, vec![BeyondOneOrImaginary]),
+        (imaginary, vec![BeyondOneOrImaginary, ImaginaryMultiples]),
+    ];
+    let outside = ErrorKind::Fault(FaultKind::OutsideDomain);
+    let mut rejected = 0;
+    for id in FUNCTIONS {
+        let name = function_name(id);
+        let points = registry::items(id).undefined_points;
+        for (argument, kinds) in &representatives {
+            let result = Term::call(&name, &arguments_at(id, argument, c), c);
+            let failed = matches!(&result, Err(error) if error.kind() == outside);
+            let at = show(argument, c);
+            assert_eq!(failed, kinds.contains(&points), "{name} at {at}");
+            assert!(failed || result.is_ok(), "{name} at {at}");
+            rejected += usize::from(failed);
+        }
+        if let Some(position) = call::degree_position(&registry::record(id)) {
+            let mut arguments = arguments_at(id, x, c);
+            arguments[position] = integer(0, c);
+            let result = Term::call(&name, &arguments, c);
+            let failed = matches!(&result, Err(error) if error.kind() == outside);
+            assert_eq!(failed, points == ExcludedDegrees, "{name} of degree 0");
+            rejected += usize::from(failed);
+        }
+    }
+    rejected
+}
+
+/// The work that `step` charges to `c`.
+fn work(c: &mut Context, step: impl FnOnce(&mut Context)) -> u64 {
+    let before = c.work_used();
+    step(c);
+    c.work_used() - before
+}
+
+// The rows of the charge table for calls, worked out from the table, with
+// the charges of the constructors that a rule calls measured on their own:
+// the checks charge nothing and a call node 1 and 1 per child; the parity of
+// sin(-x) negates the operand and the value, and the reflection of acos(-x)
+// adds the constant node of pi and the sum; a value q pi is `Rational::new`,
+// the constant node and the product; a principal root charges 1 per step of
+// its search of divisors, per bit chosen and per step of Newton's method,
+// with the operations of the exact numbers, 1 each on these small numbers;
+// and a root reduced in a round of a product 1, each round charged as the
+// first. Each construction charges the same under the default limits and
+// under a wide work budget.
+#[test]
+fn calls_charge_the_amounts_of_the_charge_table() {
+    let mut charges = Vec::new();
+    for limits in [Limits::new(), Limits::new().with_max_work(u64::MAX)] {
+        let c = &mut Context::new(limits, CancelFlag::new());
+        charges.push(call_charges(c));
+    }
+    assert_eq!(charges[0], charges[1]);
+}
+
+/// The charges of the calls of [`calls_charge_the_amounts_of_the_charge_table`],
+/// each checked against the table.
+fn call_charges(c: &mut Context) -> Vec<u64> {
+    use crate::number::Integer;
+
+    let x = symbol("x", c);
+    let minus_x = x.negate(c).unwrap();
+    let pi = Term::constant("pi", c).unwrap();
+    let i = Term::constant("i", c).unwrap();
+    let mut charges = Vec::new();
+    // sin(x): the call node with 1 child.
+    let sin_x = registered("sin", std::slice::from_ref(&x), c);
+    let node = work(c, |c| drop(registered("sin", std::slice::from_ref(&x), c)));
+    assert_eq!(node, 2);
+    // sin(-x) = -sin(x): the negation of the operand, the node of sin(x) and
+    // the negation of the value.
+    let flip = work(c, |c| drop(minus_x.negate(c).unwrap()));
+    let negation = work(c, |c| drop(sin_x.negate(c).unwrap()));
+    let odd = work(c, |c| {
+        drop(registered("sin", std::slice::from_ref(&minus_x), c))
+    });
+    assert_eq!(odd, flip + 2 + negation);
+    charges.push(odd);
+    // acos(-x) = pi - acos(x): the negation of the operand, the node of
+    // acos(x), its negation, the constant node of pi and the sum.
+    let acos_x = registered("acos", std::slice::from_ref(&x), c);
+    let negated = acos_x.negate(c).unwrap();
+    let negation = work(c, |c| drop(acos_x.negate(c).unwrap()));
+    let sum = work(c, |c| drop(Term::sum(&[pi.clone(), negated], c).unwrap()));
+    let reflection = work(c, |c| {
+        drop(registered("acos", std::slice::from_ref(&minus_x), c))
+    });
+    assert_eq!(reflection, flip + 2 + negation + 1 + sum);
+    charges.push(reflection);
+    // asin(1) = 1/2 pi: `Rational::new` of 1/2, the constant node of pi and
+    // the product of the two by the product constructor.
+    let half = Rational::new(Integer::from(1_i64), Integer::from(2_i64), c).unwrap();
+    let times = work(c, |c| {
+        drop(product::product(half, std::slice::from_ref(&pi), c).unwrap());
+    });
+    let one = integer(1, c);
+    let value = work(c, |c| drop(registered("asin", &[one], c)));
+    assert_eq!(value, 1 + 1 + times);
+    charges.push(value);
+    // sqrt(2): 2 has 2 bits, so the search stops before d = 2, and the call
+    // node with 1 child is all.
+    let two = integer(2, c);
+    let kept = work(c, |c| drop(registered("sqrt", &[two], c)));
+    assert_eq!(kept, 2);
+    charges.push(kept);
+    // rootn(8, 3) = 2: the search takes d = 2, which does not divide 3, 1,
+    // and d = 3, 1; the integer cube root of 8 has m = 1 and s = 1: its
+    // highest bit 2 by 1 doubling, 1; 1 bit chosen, 1, with the halving 1,
+    // the candidate 3, 1, and the divisions 8/3 and 2/3, 2; no bit remains;
+    // the check 8/2, 4/2 and 2/2, 3; `Rational::new` of 2, 1; and the number
+    // node, 1.
+    let arguments = [integer(8, c), integer(3, c)];
+    let cube = work(c, |c| drop(registered("rootn", &arguments, c)));
+    assert_eq!(cube, 1 + 1 + 1 + (1 + 1 + 1 + 2) + 3 + 1 + 1);
+    charges.push(cube);
+    // rootn(64, 6) = 2: the search takes d = 2, 1, and the square root of
+    // 64, with m = 3 and s = 1: its highest bit 8 by 3 doublings, 3; 1 bit
+    // chosen, 1, with the halving 1, the candidate 12, 1, and 64/12, 1; the
+    // start 11 of Newton's method, 4 - 1 and 8 + 3, 2; 2 steps, 2, with 64/11
+    // and 64/8, 2, and for the first the difference 5 - 11, its quotient by 2
+    // and the sum, 3; the check 64/8 and 8/8, 2; and `Rational::new` of 8, 1.
+    // Then it takes d = 2 again, 1, which does not divide 3, and d = 3, 1,
+    // with the cube root of 8 as above, 10; and the number node, 1.
+    let arguments = [integer(64, c), integer(6, c)];
+    let sixth = work(c, |c| drop(registered("rootn", &arguments, c)));
+    let square = 1 + 3 + (1 + 1 + 1 + 1) + 2 + (2 + 2 + 3) + 2 + 1;
+    assert_eq!(sixth, square + 1 + 1 + 10 + 1);
+    charges.push(sixth);
+    // sqrt(-1) = i: `Rational::negate` and the constant node of i.
+    let minus_one = integer(-1, c);
+    let unit = work(c, |c| drop(registered("sqrt", &[minus_one], c)));
+    assert_eq!(unit, 1 + 1);
+    charges.push(unit);
+    // sqrt(-4) = 2i: `Rational::negate`; the search takes d = 2, 1, and the
+    // square root of 4, with m = 1 and s = 1: 1 doubling, 1 bit with the
+    // halving, the candidate and 4/3, 4, and the check 4/2 and 2/2, 2;
+    // `Rational::new` of 2, 1; the constant node of i; and the product of 2
+    // and i by the product constructor.
+    let product_two_i = work(c, |c| {
+        drop(product::product(Rational::from(2), std::slice::from_ref(&i), c).unwrap());
+    });
+    let minus_four = integer(-4, c);
+    let imaginary = work(c, |c| drop(registered("sqrt", &[minus_four], c)));
+    assert_eq!(imaginary, 1 + 1 + 1 + 4 + 2 + 1 + 1 + product_two_i);
+    charges.push(imaginary);
+    // sqrt(x)^2 = x: the power, 1; the first round, with the merge of the one
+    // item, 1, and the root reduced, 1; the second round, with the merge of
+    // x, 1; and the factor of the entry, 1.
+    let s = registered("sqrt", std::slice::from_ref(&x), c);
+    let squared = work(c, |c| drop(s.power(2, c).unwrap()));
+    assert_eq!(squared, 1 + (1 + 1) + 1 + 1);
+    charges.push(squared);
+    // sqrt(x) sqrt(x) = x: the 2 operands; the first round, with the sort of
+    // 2 items, 2 placed and 1 comparison of s and s, the merge of 2 items
+    // with 1 comparison, and the root reduced, 1; the second round, with the
+    // merge of x, 1; and the factor of the entry, 1.
+    let comparison = work(c, |c| assert!(s.compare(&s, c).unwrap().is_eq()));
+    let twice = work(c, |c| {
+        drop(Term::product(&[s.clone(), s.clone()], c).unwrap())
+    });
+    assert_eq!(twice, 2 + (2 + comparison) + (2 + comparison) + 1 + 1 + 1);
+    charges.push(twice);
+    charges
 }

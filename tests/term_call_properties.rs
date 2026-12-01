@@ -1591,9 +1591,12 @@ fn special_argument(random: &mut SplitMix64, depth: u32) -> Expression {
 }
 
 /// The operand of a root: a symbol, a number of [`RADICANDS`], a small
-/// expression, a symbol plus a number, or a negated symbol.
+/// expression, a symbol plus a number, a sum whose content is not 1 from
+/// [`content_sum`], a symbol times a one $(y^{-1})^0$, or a negated symbol.
+/// The powers of a root return the content of a sum and the ones of a
+/// product to the product that holds them.
 fn radicand(random: &mut SplitMix64, depth: u32) -> Expression {
-    match random.below(6) {
+    match random.below(8) {
         0 | 1 => Expression::Symbol(random.index(NAMES.len())),
         2 => {
             let (numerator, denominator) = random.pick(&RADICANDS);
@@ -1606,6 +1609,17 @@ fn radicand(random: &mut SplitMix64, depth: u32) -> Expression {
                 Expression::Symbol(random.index(NAMES.len())),
                 Expression::Number(numerator, denominator),
             ])
+        }
+        5 => content_sum(random, depth.min(1)),
+        6 => {
+            let symbol = Expression::Symbol(random.index(NAMES.len()));
+            let other = Expression::Symbol(random.index(NAMES.len()));
+            let one = Shape::InverseToTheZero.on(other, random);
+            if random.chance(1, 2) {
+                Expression::Product(vec![symbol, one])
+            } else {
+                Expression::Product(vec![one, symbol])
+            }
         }
         _ => {
             let symbol = Expression::Symbol(random.index(NAMES.len()));
