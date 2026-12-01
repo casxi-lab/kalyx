@@ -1394,12 +1394,17 @@ fn scaling_a_sum_near_the_integer_bit_limit() {
 // not the bound of a product: $(y + z) / 2^{63}$, whose constant
 // $0 \cdot 2^{-63}$ has the bound 65, passes under a `max_integer_bits` of 64,
 // while $0 \cdot 2^{70} \cdot (x + y)$ fails on the 71 bits of $2^{70}$. The
-// coefficient is multiplied by the numbers in the order of the operands, each
-// product with the bound of `Rational::multiply`, which ignores cancellation:
+// coefficient is multiplied by the numbers in the order of the operands, and
+// then by each part of the sum, each product with the bound of
+// `Rational::multiply`, which ignores cancellation:
 // $16769025 \cdot (2^{40} + \frac{1}{4095} z)$, whose result needs 64 bits,
 // fails under a limit of 64 with the bound 65 of $16769025 \cdot 2^{40}$.
-// Release 0.1 multiplied by the content $2^{40}$ first and built that term;
-// the contract states this change of behaviour near the limits.
+// Release 0.1 multiplied 16769025 by the content $\frac{1}{4095}$ first, to
+// 4095, and scaled the primitive part by it, with the bound 64; the contract
+// states this change of behaviour near the limits. The order of the numbers
+// decides whether a partial product exceeds the limit:
+// $2^{63} \cdot 2 \cdot \frac{1}{2} \cdot (y + z)$ fails on $2^{64}$, while
+// $\frac{1}{2} \cdot 2 \cdot 2^{63} \cdot (y + z)$ passes.
 #[test]
 fn scaling_a_sum_builds_no_primitive_part() {
     let built = &mut default_context();
@@ -1443,8 +1448,8 @@ fn scaling_a_sum_builds_no_primitive_part() {
     );
 
     let z = symbol("z", built);
-    let content = Term::number(Rational::from(2_i64).power(40, built).unwrap(), built).unwrap();
-    let operand = sum(&[content, times(1, 4095, &z, built)], built);
+    let constant = Term::number(Rational::from(2_i64).power(40, built).unwrap(), built).unwrap();
+    let operand = sum(&[constant, times(1, 4095, &z, built)], built);
     let factor = integer(16_769_025, built);
     let operands = [factor, operand];
     let result = product(&operands, &mut context(wide()));
@@ -1454,6 +1459,25 @@ fn scaling_a_sum_builds_no_primitive_part() {
     assert_eq!(
         error.exceeded().unwrap().amount(),
         LimitAmount::Required(65)
+    );
+
+    let y = symbol("y", built);
+    let pair = sum(&[y, z], built);
+    let large = Term::number(Rational::from(2_i64).power(63, built).unwrap(), built).unwrap();
+    let two = integer(2, built);
+    let half = rational(1, 2, built);
+    let forward = [large.clone(), two.clone(), half.clone(), pair.clone()];
+    let error = Term::product(&forward, narrow).unwrap_err();
+    assert_limit(&error, LimitField::IntegerBits);
+    assert_eq!(
+        error.exceeded().unwrap().amount(),
+        LimitAmount::Required(66)
+    );
+    let backward = [half, two, large, pair];
+    let result = Term::product(&backward, narrow).unwrap();
+    assert_eq!(
+        show(&result, built),
+        "9223372036854775808*y + 9223372036854775808*z"
     );
 }
 
