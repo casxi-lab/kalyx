@@ -462,7 +462,9 @@ does not name it, and the contract of its component says so at its rule:
   out, and `Term::display`, for the bits of a number that it checks against
   `max_integer_bits`;
 - in the [polynomials](../components/polynomials/contract.md#operations),
-  `PolynomialRing::power`;
+  `PolynomialRing::power`, `PolynomialRing::monic`, `PolynomialRing::gcd`,
+  `PolynomialRing::extended_gcd`, `PolynomialRing::power_mod` and
+  `PolynomialRing::evaluate`;
 - in the [parser](../components/syntax/contract.md), `parse`, for its
   grammar, for powers with the exponent 0 and for its measures of depth and
   nodes;
