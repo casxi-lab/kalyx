@@ -33,7 +33,15 @@
 //! that of the operations that they name; the integers into each prime field
 //! directly and through the rationals run its check of parallel paths on
 //! integers from a fixed seed, multiples of the prime and integers beyond 64
-//! bits.
+//! bits. The polynomial rings $\mathbb{Q}\[x\]$ and $\mathbb F_p\[x\]$ of the
+//! five primes run the ring part of the checks as coefficient rings, through
+//! the adapter of `tests/field_properties/polynomial_rings.rs` over the
+//! adapter of their coefficient ring, with a model of coefficient tables:
+//! the three families of the ring and a family of zero tests from fixed
+//! seeds, the ring axioms, the agreement with the model and the
+//! characteristic, and the work accounting and cancellation of 1,000 runs
+//! for each ring, `same_parent` and the map of polynomials coefficient by
+//! coefficient among them.
 
 #![allow(
     clippy::expect_used,
@@ -54,6 +62,7 @@ use kalyx::coefficient::{
 };
 use kalyx::context::{CancelFlag, Storage, StorageCost};
 use kalyx::number::{Integer, Rational};
+use kalyx::polynomial::{Polynomial, PolynomialRing};
 use kalyx::{Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, Result};
 
 use field_properties::accounting::{
@@ -66,6 +75,7 @@ use field_properties::elements::{
     field_model_agreement, homomorphism, inverses, ring_axioms, ring_model_agreement,
     zero_divisors,
 };
+use field_properties::polynomial_rings::{PolynomialRingAdapter, small_rational, zero_tests};
 use field_properties::primes::{self, PRIMES, PrimeAdapter};
 use field_properties::rationals::{
     Fraction, INTEGERS, RATIONALS, RationalModel, accounting_elements, accounting_polynomials,
@@ -75,7 +85,10 @@ use field_properties::rings::{
     IntegerAdapter, integer_accounting_elements, residue_accounting_elements, residue_rings,
 };
 use field_properties::univariate::{polynomial_laws, polynomial_model_agreement};
-use field_properties::{Inspect, Integers, Modelled, RingLayer, integer_of, pairs, roomy, triples};
+use field_properties::{
+    Inspect, Integers, Library, Modelled, Polynomials, RingLayer, integer_of, pairs, polynomials,
+    roomy, triples,
+};
 use support::Sequence;
 
 // ---------------------------------------------------------------------------
@@ -2137,4 +2150,410 @@ fn parallel_paths_from_the_integers_agree() {
             &[("Z -> F_p", &direct), ("Z -> Q -> F_p", &through)],
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// The polynomial rings under the property-testing tool
+
+/// The seed of the property checks of the polynomial rings: the families of
+/// every ring take it and its variants `^ 1` to `^ 3`, the inputs of the
+/// axioms and of the agreement with the model `^ 4`, and the pairs of the
+/// accounting checks `^ 5`.
+const POLYNOMIAL_RING_SEED: u64 = 0x9017_0B00;
+
+/// The adapter of $\mathbb F_p\[x\]$ over the adapter `field` of
+/// $\mathbb F_p$, whose samples draw their coefficients as the field does.
+fn prime_polynomial_ring(
+    field: &PrimeAdapter,
+) -> PolynomialRingAdapter<'_, PrimeField, PrimeAdapter> {
+    PolynomialRingAdapter::new(
+        primes::polynomial_ring(field),
+        field,
+        <PrimeAdapter as Modelled>::sample,
+    )
+}
+
+/// The ring part of the property checks on the polynomial ring of
+/// `adapter`: associativity, commutativity, distributivity and the zero
+/// test from fixed seeds, 1,000 cases each against the model of coefficient
+/// tables, the first three with 50 cases of large operands; the ring axioms
+/// on the 24 `inputs` with 600 triples drawn from `sequence`; and the
+/// agreement with the model on 30 samples with 400 drawn pairs and on the
+/// images of `integers`.
+fn polynomial_ring_laws<K, A>(
+    adapter: &PolynomialRingAdapter<'_, K, A>,
+    inputs: &[Polynomial<K>],
+    integers: &[i64],
+    sequence: &mut Sequence,
+) where
+    K: CoefficientRing<Undecided = Infallible>,
+    A: Modelled<Ring = Library<K>>,
+{
+    associativity(adapter, POLYNOMIAL_RING_SEED);
+    commutativity(adapter, POLYNOMIAL_RING_SEED ^ 1);
+    distributivity(adapter, POLYNOMIAL_RING_SEED ^ 2);
+    zero_tests(adapter, POLYNOMIAL_RING_SEED ^ 3);
+    let all = triples(inputs.len(), 600, sequence);
+    assert_eq!((inputs.len(), all.len()), (24, 600), "{}", adapter.label());
+    ring_axioms(adapter, inputs, &all);
+    let samples: Vec<Polynomial<K>> = (0..30)
+        .map(|_| adapter.element(&adapter.sample(sequence)))
+        .collect();
+    let some = pairs(samples.len(), 400, sequence);
+    assert_eq!(some.len(), 400, "{}", adapter.label());
+    ring_model_agreement(adapter, &samples, &some, integers, 120);
+}
+
+// The polynomial rings Q[x] and F_p[x], for the five primes of the tool, as
+// coefficient rings under the tool: the methods of the trait satisfy the
+// ring axioms and decide the zero test, against the model of coefficient
+// tables over the model of the coefficient ring, in 1,000 cases from fixed
+// seeds for each family and each ring; the ring axioms on generated
+// polynomials of degree at most 8 and the agreement with the model hold on
+// inputs from a fixed seed; and the characteristic is that of the
+// coefficient ring. Every element is built through the operations of the
+// ring. The samples of Q[x] have degree at most 3 and coefficients with
+// numerators and denominators of at most 9, which the model of i128
+// fractions serves in products of three.
+#[test]
+fn polynomial_rings_satisfy_the_ring_axioms_under_the_tool() {
+    let mut sequence = Sequence::new(POLYNOMIAL_RING_SEED ^ 4);
+    let q = PolynomialRingAdapter::new(polynomial_ring(), &RATIONALS, small_rational);
+    let inputs = polynomial_inputs(q.polynomial_ring(), &mut sequence, 23);
+    polynomial_ring_laws(&q, &inputs, &INTEGERS, &mut sequence);
+    characteristic_zero(&q, &INTEGERS);
+    for field in prime_fields() {
+        let fp = prime_polynomial_ring(&field);
+        let inputs = primes::polynomial_inputs(fp.polynomial_ring(), &field, &mut sequence, 23);
+        let integers = primes::integers(field.modulus());
+        polynomial_ring_laws(&fp, &inputs, &integers, &mut sequence);
+        characteristic_prime(&fp, &integers);
+    }
+}
+
+/// `check` on `run`, as the tool applies it to each operation.
+fn apply<T>(check: Check, limits: &Limits, run: &Run<'_, T>) {
+    match check {
+        Check::Work => work_accounting(limits, run),
+        Check::Cancellation => cancellation(limits, run),
+    }
+}
+
+/// The pairs of the accounting checks of the ring operations of a
+/// polynomial ring: `fixed`, then `count` pairs drawn from the zero
+/// polynomial and 39 polynomials of degree at most 3 that `sequence`
+/// generates with the coefficients of `coefficient`.
+fn polynomial_pairs<K, A>(
+    adapter: &PolynomialRingAdapter<'_, K, A>,
+    fixed: Vec<(Polynomial<K>, Polynomial<K>)>,
+    count: usize,
+    sequence: &mut Sequence,
+    coefficient: &mut dyn FnMut(&mut Sequence) -> K::Element,
+) -> Vec<(Polynomial<K>, Polynomial<K>)>
+where
+    K: CoefficientRing<Undecided = Infallible>,
+    A: Modelled<Ring = Library<K>>,
+{
+    let generated = polynomials(&adapter.view(), sequence, 39, 3, coefficient);
+    let drawn = pairs(generated.len(), count, sequence);
+    assert_eq!(drawn.len(), count);
+    let mut result = fixed;
+    result.extend(
+        drawn
+            .into_iter()
+            .map(|(i, j)| (generated[i].clone(), generated[j].clone())),
+    );
+    result
+}
+
+/// The ten pairs of polynomial rings over `k` of the accounting checks of
+/// `same_parent`: the rings in x built twice, the rings in x and in y and
+/// the rings in x and in abc in both orders, the rings in abc and in abd,
+/// the rings in abc built twice, the rings in x over `k` and over `other` in
+/// both orders, and the rings in y over `k` and in abc over `other`.
+fn parent_pairs<K>(k: &K, other: &K) -> Vec<(PolynomialRing<K>, PolynomialRing<K>)>
+where
+    K: CoefficientRing<Undecided = Infallible> + Clone,
+{
+    let c = &mut roomy();
+    let mut ring =
+        |coefficients: &K, name: &str| PolynomialRing::new(coefficients.clone(), name, c).unwrap();
+    let (x, y, abc) = (ring(k, "x"), ring(k, "y"), ring(k, "abc"));
+    let (other_x, other_abc) = (ring(other, "x"), ring(other, "abc"));
+    vec![
+        (x.clone(), ring(k, "x")),
+        (x.clone(), y.clone()),
+        (y.clone(), x.clone()),
+        (x.clone(), abc.clone()),
+        (abc.clone(), x.clone()),
+        (abc.clone(), ring(k, "abd")),
+        (abc, ring(k, "abc")),
+        (x.clone(), other_x.clone()),
+        (other_x, x),
+        (y, other_abc),
+    ]
+}
+
+/// Applies `check` to `same_parent` of each of `parents`, through the trait.
+/// Returns the number of runs.
+fn parent_accounting<K>(
+    check: Check,
+    limits: &Limits,
+    parents: &[(PolynomialRing<K>, PolynomialRing<K>)],
+) -> usize
+where
+    K: CoefficientRing<Undecided = Infallible> + std::fmt::Debug,
+{
+    let show = |same: &bool| same.to_string();
+    let canonical = |_: &bool| true;
+    for (left, right) in parents {
+        let label = format!("same_parent of {left:?} and {right:?}");
+        let inputs = || format!("{left:?} {right:?}");
+        let run = |c: &mut Context| CoefficientRing::same_parent(left, right, c);
+        let run = Run {
+            label: &label,
+            run: &run,
+            show: &show,
+            canonical: &canonical,
+            inputs: &inputs,
+        };
+        apply(check, limits, &run);
+    }
+    parents.len()
+}
+
+/// The text of the result of a map into the ring of `target`.
+fn map_outcome<K, A>(
+    target: &PolynomialRingAdapter<'_, K, A>,
+    result: &MapResult<Polynomial<K>>,
+) -> String
+where
+    K: CoefficientRing<Undecided = Infallible>,
+    A: Modelled<Ring = Library<K>>,
+{
+    match result {
+        MapResult::Mapped(image) => format!("mapped to {}", target.representation(image)),
+        MapResult::NotInDomain => "not in the domain".into(),
+        _ => panic!("an outcome other than Mapped and NotInDomain"),
+    }
+}
+
+/// Applies `check` to the map of each of `sources`, polynomials of the
+/// ring of `view`, into the ring of `target` along `map`, coefficient by
+/// coefficient: an image, which must be canonical, or the result state
+/// `NotInDomain`. The stored form of a source is read through `view`.
+/// Returns the number of runs and asserts that `outside` of them are not in
+/// the domain.
+fn polynomial_map_accounting<K, A, M, B>(
+    check: Check,
+    target: &PolynomialRingAdapter<'_, K, A>,
+    limits: &Limits,
+    map: &M,
+    view: &Polynomials<'_, M::Source, B>,
+    sources: &[Polynomial<M::Source>],
+    outside: usize,
+) -> usize
+where
+    K: CoefficientRing<Undecided = Infallible>,
+    A: Modelled<Ring = Library<K>>,
+    M: CoefficientMap<Target = K>,
+    M::Source: CoefficientRing<Undecided = Infallible>,
+    B: Inspect<Ring = Library<M::Source>>,
+{
+    let ring = target.polynomial_ring();
+    let show = |result: &MapResult<Polynomial<K>>| map_outcome(target, result);
+    let canonical = |result: &MapResult<Polynomial<K>>| match result {
+        MapResult::Mapped(image) => target.canonical(image),
+        _ => true,
+    };
+    let mut missed = 0;
+    for source in sources {
+        let text = view.representation(source);
+        let label = format!("the map of {text} into {}", target.label());
+        let inputs = || view.representation(source);
+        let run = |c: &mut Context| ring.map(map, source, c);
+        if matches!(run(&mut roomy()).unwrap(), MapResult::NotInDomain) {
+            missed += 1;
+        }
+        let run = Run {
+            label: &label,
+            run: &run,
+            show: &show,
+            canonical: &canonical,
+            inputs: &inputs,
+        };
+        apply(check, limits, &run);
+    }
+    assert_eq!(
+        missed,
+        outside,
+        "outside the domain of the map into {}",
+        target.label()
+    );
+    sources.len()
+}
+
+/// The ten polynomials over the integers of the accounting checks of the
+/// maps: 0, 1, $x$, $x^2 + 9$, $7 x + 1$, $65537 x^3 - 7$,
+/// $(2^{70} + 3) x^2 + x$, $12 x^5 - 2^{100}$, $2 + 4 x + 6 x^2 + 8 x^3$
+/// and $(3 (2^{64} - 1) + 1) + 4294967291 x^4$, of which each target keeps
+/// some terms and drops others.
+fn integer_polynomials(
+    view: &Polynomials<'_, IntegerRing, IntegerAdapter>,
+) -> Vec<Polynomial<IntegerRing>> {
+    let tables: [&[(u64, i128)]; 10] = [
+        &[],
+        &[(0, 1)],
+        &[(1, 1)],
+        &[(0, 9), (2, 1)],
+        &[(0, 1), (1, 7)],
+        &[(0, -7), (3, 65_537)],
+        &[(1, 1), (2, (1 << 70) + 3)],
+        &[(0, -(1 << 100)), (5, 12)],
+        &[(0, 2), (1, 4), (2, 6), (3, 8)],
+        &[(0, i128::from(u64::MAX) * 3 + 1), (4, 4_294_967_291)],
+    ];
+    let context = &mut roomy();
+    tables
+        .iter()
+        .map(|table| {
+            let terms: Vec<(u64, Integer)> =
+                table.iter().map(|&(d, n)| (d, integer_of(n))).collect();
+            view.polynomial(&terms, context)
+        })
+        .collect()
+}
+
+/// The ten polynomials over the rationals of the accounting checks of the
+/// reduction into $\mathbb F_p$: 0, 1, $x / (p + 1) - 3$,
+/// $1 / (p + 1) + p x^2$, the polynomials $1/p + x + x^2$, $1 + x/p + x^2$
+/// and $1 + x + x^2/p$ with a coefficient outside the domain first, in the
+/// middle and last, $5 + x/3 + x^3/2$, $5 + x/3 + x^2/7$, and
+/// $x + (2^{127} - 1) / (2^{64} + 1) \cdot x^2$, whose denominator no prime
+/// of the tool divides.
+fn rational_polynomials(
+    p: u64,
+    view: &Polynomials<'_, Rationals, field_properties::rationals::RationalAdapter>,
+) -> Vec<Polynomial> {
+    let p = i64::try_from(p).unwrap();
+    let context = &mut roomy();
+    let wide = Rational::new(integer_of(i128::MAX), integer_of((1 << 64) + 1), context).unwrap();
+    let tables = [
+        vec![],
+        vec![(0, q(1, 1))],
+        vec![(0, q(-3, 1)), (1, q(1, p + 1))],
+        vec![(0, q(1, p + 1)), (2, q(p, 1))],
+        vec![(0, q(1, p)), (1, q(1, 1)), (2, q(1, 1))],
+        vec![(0, q(1, 1)), (1, q(1, p)), (2, q(1, 1))],
+        vec![(0, q(1, 1)), (1, q(1, 1)), (2, q(1, p))],
+        vec![(0, q(5, 1)), (1, q(1, 3)), (3, q(1, 2))],
+        vec![(0, q(5, 1)), (1, q(1, 3)), (2, q(1, 7))],
+        vec![(1, q(1, 1)), (2, wide)],
+    ];
+    tables
+        .iter()
+        .map(|terms| view.polynomial(terms, context))
+        .collect()
+}
+
+/// The 6,000 runs of the accounting checks of the polynomial rings, 1,000
+/// for each ring. For $\mathbb{Q}\[x\]$: the ring operations of the trait on
+/// 195 pairs, the four fixed pairs of the tool and 191 from a fixed seed,
+/// with coefficients of up to about 256 bits among them (980 runs),
+/// `same_parent` on 10 pairs of rings, and the map of the integers on 10
+/// polynomials of $\mathbb{Z}\[x\]$. For each $\mathbb F_p\[x\]$: the ring
+/// operations on 193 pairs, the four fixed pairs and 189 from the seed
+/// (970 runs), `same_parent` on 10 pairs, with the field of the next prime
+/// as the other coefficient ring, the map of the integers on the same 10
+/// polynomials and the reduction of the rationals on 10 polynomials of
+/// $\mathbb{Q}\[x\]$, of which 3 to 5 are outside its domain.
+fn polynomial_ring_accounting(check: Check) {
+    let limits = Limits::new();
+    let mut sequence = Sequence::new(POLYNOMIAL_RING_SEED ^ 5);
+    let integer_adapter = IntegerAdapter::new();
+    let zx = PolynomialRing::new(IntegerRing, "x", &mut roomy()).unwrap();
+    let integer_view = Polynomials {
+        ring: &zx,
+        adapter: &integer_adapter,
+    };
+    let integer_sources = integer_polynomials(&integer_view);
+    let q = PolynomialRingAdapter::new(polynomial_ring(), &RATIONALS, small_rational);
+    let fixed = accounting_polynomials(q.polynomial_ring());
+    let mut coefficient = |s: &mut Sequence| match s.index(16) {
+        0 => RATIONALS.large(s),
+        _ => field_properties::rationals::coefficient(s),
+    };
+    let pairs = polynomial_pairs(&q, fixed, 191, &mut sequence, &mut coefficient);
+    let mut runs = ring_accounting(check, &q, &limits, &pairs);
+    assert_eq!(runs, 5 + 5 * 195);
+    runs += parent_accounting(check, &limits, &parent_pairs(&Rationals, &Rationals));
+    let into_q = IntegerEmbedding::new(Rationals);
+    runs += polynomial_map_accounting(
+        check,
+        &q,
+        &limits,
+        &into_q,
+        &integer_view,
+        &integer_sources,
+        0,
+    );
+    assert_eq!(runs, 1_000, "{}", q.label());
+    let fields = prime_fields();
+    let outside = [4, 5, 4, 3, 3];
+    for (index, field) in fields.iter().enumerate() {
+        let target = *field.field();
+        let other = *fields[(index + 1) % fields.len()].field();
+        let fp = prime_polynomial_ring(field);
+        let fixed = primes::accounting_polynomials(fp.polynomial_ring(), field);
+        let mut coefficient = |s: &mut Sequence| field.element(&field.sample(s));
+        let pairs = polynomial_pairs(&fp, fixed, 189, &mut sequence, &mut coefficient);
+        let mut runs = ring_accounting(check, &fp, &limits, &pairs);
+        assert_eq!(runs, 5 + 5 * 193);
+        runs += parent_accounting(check, &limits, &parent_pairs(&target, &other));
+        let into = IntegerEmbedding::new(target);
+        runs += polynomial_map_accounting(
+            check,
+            &fp,
+            &limits,
+            &into,
+            &integer_view,
+            &integer_sources,
+            0,
+        );
+        let rational_view = Polynomials {
+            ring: q.polynomial_ring(),
+            adapter: &RATIONALS,
+        };
+        let rational_sources = rational_polynomials(field.modulus(), &rational_view);
+        runs += polynomial_map_accounting(
+            check,
+            &fp,
+            &limits,
+            &RationalReduction::new(target),
+            &rational_view,
+            &rational_sources,
+            outside[index],
+        );
+        assert_eq!(runs, 1_000, "{}", fp.label());
+    }
+}
+
+// The work accounting of the polynomial rings as coefficient rings, 1,000
+// runs for each of Q[x] and F_p[x] for the five primes of the tool, on
+// fixed inputs and inputs from a fixed seed: the ring operations of the
+// trait, `same_parent` and the map coefficient by coefficient into the
+// ring, with sources whose coefficient outside the domain of the map comes
+// first, in the middle or last. Each run is charged exactly and rolls back
+// as the tool checks it, and leaves `Context::retained()` as it found it.
+#[test]
+fn polynomial_rings_are_charged_exactly_and_roll_back() {
+    polynomial_ring_accounting(Check::Work);
+}
+
+// The cancellation of the same 6,000 runs: a cancellation injected at each
+// charge point of a run stops it there with `Cancelled`, and the run leaves
+// `Context::retained()` as it found it.
+#[test]
+fn polynomial_rings_are_cancelled_at_every_charge_point() {
+    polynomial_ring_accounting(Check::Cancellation);
 }
