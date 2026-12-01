@@ -651,7 +651,8 @@ names the record.
    and $\arccos u$ becomes $\pi - \arccos(-u)$, the reflection of `acos`.
    The call $f(-u)$ continues with steps 6 and 7. So $\sin(1 - x)$ is
    $-\sin(-1 + x)$, written `-sin(-1 + x)`, and
-   $\sin(x - y) + \sin(y - x) = 0$.
+   $\sin(x - y) + \sin(y - x) = 0$. $-i$ is the product $(-1) \cdot i$
+   however it is built, so $\sin(-i)$ is $-\sin i$, written `-sin(i)`.
 6. **Value tables**, in this order: the point values of the record at the
    numbers 0, 1 and $-1$ and at $i$; the quarter turns of `sin`, `cos` and
    `tan` at $q \pi$ with $2q$ an integer, entry $2q \bmod 4$ of the table of
@@ -1293,8 +1294,13 @@ bindings of `substitute`, which are formal atoms of the term core.
   `unknown_names_and_wrong_arities_fail_with_syntax_before_the_domain`,
   `rootn_degrees_outside_the_positive_integers_fail`,
   `rootn_degree_beyond_max_exponent_is_a_resource_limit`,
-  `calls_outside_their_domain_on_exact_arguments_fail` and
-  `rules_outside_the_constructor_are_not_applied`. Properties, in
+  `calls_outside_their_domain_on_exact_arguments_fail`,
+  `rules_outside_the_constructor_are_not_applied`,
+  `minus_i_built_in_the_library_gives_one_sine`, and the recorded examples
+  of the [defects of the earlier
+  implementation](#defects-of-the-earlier-implementation),
+  `products_stay_flat_with_distinct_operands` and
+  `frozen_tree_defects_do_not_recur`. Properties, in
   `tests/term_call_properties.rs`, as
   [testing obligation 12](#testing-obligations) states. The statements of
   the specification are those of
@@ -1392,9 +1398,9 @@ term core alone decides.
 ## Defects of the earlier implementation
 
 The terms of the earlier implementation had two recorded defects that the
-term core does not have. Their recorded examples use roots, which are function
-calls of a later release, so the tests here state the same defects with
-integer powers.
+term core does not have. Their recorded examples use roots and calls, so the
+tests here state each defect with integer powers and with its recorded
+examples.
 
 - **Normal forms of products.** The product builder raised each collected base
   to its exponent and kept the power that this gave without collecting again,
@@ -1403,13 +1409,21 @@ integer powers.
   Here the factors of a power of a product return to the merging of the
   product: $x (xy)^2 = x^3 y^2$, with no nested product and no two factors of
   one key (`a_power_of_a_product_leaves_no_nested_product_and_no_repeated_key`).
+  So do the factors that a power of a root returns, in every order and
+  grouping: the recorded $\sqrt{ab} \cdot \sqrt{ab} \cdot c$, which the
+  earlier builder kept as the nested product $(ab) \cdot c$, is the flat
+  product $a b c$, and $\sqrt{x} \cdot \sqrt{x} \cdot x$, kept as
+  $x \cdot x$, is $x^2$ (`products_stay_flat_with_distinct_operands`).
 - **Order of sums in the expansion.** The expansion of function expressions
   did not order a sum that served as a base or a core, so equal products did
   not cancel
   (`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/symbolic/functions/expansion.rs:199`).
   Here sums built in different orders are equal and merge as bases and as
   cores: $(x + y)^2 (y + x)^3 = (x + y)^5$ and $(x + y) z - z (y + x) = 0$
-  (`sums_built_in_different_orders_merge_as_bases_and_cores`).
+  (`sums_built_in_different_orders_merge_as_bases_and_cores`). The argument
+  of a call is a canonical sum as well, so the recorded examples hold:
+  $\sin(x + y) \cdot \sin(y + x) = \sin(x + y)^2$ and
+  $\exp(x + y) - \exp(y + x) = 0$ (`frozen_tree_defects_do_not_recur`).
 
 ## Testing obligations
 

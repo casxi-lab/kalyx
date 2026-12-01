@@ -2580,6 +2580,45 @@ fn parity_and_the_reflection_of_acos() {
     assert_eq!(both.as_number(), Some(&Rational::from(0_i64)));
 }
 
+// $-i$ has one form in the library, the product $(-1) \cdot i$, whether it
+// is built as that product, as the negation of $i$ or as the power $i^3$ or
+// $i^{-1}$, and parity reads the negative coefficient of that product: the
+// sine of each is $-\sin i$, written `-sin(i)`, the same canonical term as
+// $(-1) \cdot \sin i$. An implementation that kept $-i$ as a node of its own,
+// or that applied parity only to negative numbers, would build the call
+// $\sin(-i)$, a second form of the same value.
+#[test]
+fn minus_i_built_in_the_library_gives_one_sine() {
+    let c = &mut default_context();
+    let i = constant("i", c);
+    let minus_one = integer(-1, c);
+    let built = product(&[minus_one.clone(), i.clone()], c);
+    let (coefficient, factors) = built.as_product().unwrap();
+    assert_eq!(coefficient, &Rational::from(-1_i64));
+    assert_eq!(factors.len(), 1);
+    assert!(equal(&factors[0], &i, c));
+    let sine = call("sin", std::slice::from_ref(&i), c);
+    assert_call(&sine, "sin", std::slice::from_ref(&i), c);
+    let expected = product(&[minus_one, sine.clone()], c);
+    assert!(equal(&expected, &sine.negate(c).unwrap(), c));
+    let forms = [
+        built,
+        i.negate(c).unwrap(),
+        power(&i, 3, c),
+        power(&i, -1, c),
+    ];
+    for minus_i in forms {
+        assert_eq!(show(&minus_i, c), "-i");
+        let result = call("sin", &[minus_i], c);
+        assert!(equal(&result, &expected, c));
+        assert_eq!(show(&result, c), "-sin(i)");
+        let (coefficient, factors) = result.as_product().unwrap();
+        assert_eq!(coefficient, &Rational::from(-1_i64));
+        assert_eq!(factors.len(), 1);
+        assert_call(&factors[0], "sin", std::slice::from_ref(&i), c);
+    }
+}
+
 // The value tables. The point values at 0, 1, $-1$ and $i$:
 // $\sin 0 = \tan 0 = 0$, $\cos 0 = \exp 0 = 1$, $\log 1 = 0$, the roots at 0
 // and 1 for a literal degree, `asin`, `acos` and `atan` at $-1$, 0 and 1, and
@@ -3037,6 +3076,93 @@ fn sums_built_in_different_orders_merge_as_bases_and_cores() {
     let left = product(&[forward, z.clone()], c);
     let right = product(&[z, backward], c);
     let difference = left.subtract(&right, c).unwrap();
+    assert_eq!(difference.as_number(), Some(&Rational::from(0_i64)));
+}
+
+// The recorded examples of the first defect are roots: the earlier products
+// kept $\sqrt{ab} \cdot \sqrt{ab} \cdot c$ as the nested product
+// $(ab) \cdot c$ and $\sqrt{x} \cdot \sqrt{x} \cdot x$ as the two equal
+// operands $x \cdot x$
+// (cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/rewriting/contract.md:958).
+// Here the factors that a power of a root returns merge again with the
+// others, so in every order and grouping the first is the flat product
+// $a b c$, three distinct factors none of which is a product, and the second
+// is the single power $x^2$. An implementation that put the returned product
+// $ab$ beside the merged factors would keep $(ab) \cdot c$, and one that did
+// not merge the returned $x$ with the factor $x$ would keep $x \cdot x$.
+#[test]
+fn products_stay_flat_with_distinct_operands() {
+    let c = &mut default_context();
+    let a = symbol("a", c);
+    let b = symbol("b", c);
+    let third = symbol("c", c);
+    let x = symbol("x", c);
+    let ab = product(&[a.clone(), b.clone()], c);
+    let r = call("sqrt", &[ab], c);
+    let rr = product(&[r.clone(), r.clone()], c);
+    let r_third = product(&[r.clone(), third.clone()], c);
+    let flat = [
+        product(&[r.clone(), r.clone(), third.clone()], c),
+        product(&[third.clone(), r.clone(), r.clone()], c),
+        product(&[rr, third.clone()], c),
+        product(&[r, r_third], c),
+    ];
+    for result in &flat {
+        assert_eq!(show(result, c), "a*b*c");
+        let (coefficient, factors) = result.as_product().unwrap();
+        assert_eq!(coefficient, &Rational::from(1_i64));
+        assert_eq!(factors.len(), 3);
+        for (factor, operand) in factors.iter().zip([&a, &b, &third]) {
+            assert_eq!(factor.kind(), TermKind::Symbol);
+            assert!(equal(factor, operand, c));
+        }
+    }
+
+    let s = call("sqrt", std::slice::from_ref(&x), c);
+    let ss = product(&[s.clone(), s.clone()], c);
+    let s_x = product(&[s.clone(), x.clone()], c);
+    let square = power(&x, 2, c);
+    let single = [
+        product(&[s.clone(), s.clone(), x.clone()], c),
+        product(&[x.clone(), s.clone(), s.clone()], c),
+        product(&[ss, x.clone()], c),
+        product(&[s, s_x], c),
+    ];
+    for result in &single {
+        assert_eq!(show(result, c), "x^2");
+        assert_eq!(result.kind(), TermKind::Power);
+        assert!(equal(result, &square, c));
+    }
+}
+
+// The recorded examples of the second defect are calls whose argument is a
+// sum: $\sin(x + y) \cdot \sin(y + x)$ and $\exp(x + y) - \exp(y + x)$
+// (cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/symbolic/functions/expansion.rs:199).
+// Here the argument of a call is a canonical sum, so the calls of sums built
+// in different orders are one call, which merges as one base and as one
+// core: $\sin(x + y) \cdot \sin(y + x) = \sin(x + y)^2$ and
+// $\exp(x + y) - \exp(y + x) = 0$. An implementation that kept the operands
+// of an argument in their given order would keep two calls in each.
+#[test]
+fn frozen_tree_defects_do_not_recur() {
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let y = symbol("y", c);
+    let forward = sum(&[x.clone(), y.clone()], c);
+    let backward = sum(&[y, x], c);
+    let sine = call("sin", std::slice::from_ref(&forward), c);
+    let swapped = call("sin", std::slice::from_ref(&backward), c);
+    assert!(equal(&sine, &swapped, c));
+    let square = product(&[sine.clone(), swapped], c);
+    assert_eq!(show(&square, c), "sin(x + y)^2");
+    let (base, exponent) = square.as_power().unwrap();
+    assert_call(base, "sin", std::slice::from_ref(&forward), c);
+    assert_eq!(exponent, 2);
+    assert!(equal(&square, &power(&sine, 2, c), c));
+
+    let first = call("exp", std::slice::from_ref(&forward), c);
+    let second = call("exp", std::slice::from_ref(&backward), c);
+    let difference = first.subtract(&second, c).unwrap();
     assert_eq!(difference.as_number(), Some(&Rational::from(0_i64)));
 }
 
