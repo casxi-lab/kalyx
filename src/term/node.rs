@@ -450,9 +450,12 @@ pub(super) fn add_rationals(
 
 /// `left * right` for the coefficients of the term core: an operand 1 gives
 /// the other operand, after checking its bits against `max_integer_bits`
-/// and charging one unit, and an operand -1 the negation of the other;
-/// otherwise the multiplication of rationals, with its bound. So the start 1
-/// of a product, and the -1 of a negation, add no bits to the bound.
+/// and charging one unit, an operand -1 the negation of the other, and an
+/// operand 0 the number 0, after checking the bits of the other operand and
+/// charging one unit; otherwise the multiplication of rationals, with its
+/// bound. So the start 1 of a product, the -1 of a negation and the constant
+/// 0 of a scaled sum add no bits to the bound: $0 \cdot 2^{-63}$ checks the
+/// 64 bits of $2^{-63}$, not the bound 65 of a product.
 pub(super) fn multiply_rationals(
     left: &Rational,
     right: &Rational,
@@ -470,7 +473,21 @@ pub(super) fn multiply_rationals(
     if is_minus_one(right) {
         return left.negate(context);
     }
+    if left.is_zero() {
+        return zero_after(right, context);
+    }
+    if right.is_zero() {
+        return zero_after(left, context);
+    }
     left.multiply(right, context)
+}
+
+/// The number 0, after checking the bits of `other`, the operand of a
+/// product with 0, against `max_integer_bits` and charging one unit.
+fn zero_after(other: &Rational, context: &mut Context) -> Result<Rational> {
+    context.check(LimitField::IntegerBits, rational_bits(other))?;
+    context.charge(1)?;
+    Ok(Rational::from(0))
 }
 
 /// `value` itself, after checking its bits against `max_integer_bits` and
