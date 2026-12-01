@@ -18,15 +18,17 @@
 //! number.
 
 use std::convert::Infallible;
+use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use kalyx::coefficient::{CoefficientRing, ZeroTest};
+use kalyx::coefficient::{CoefficientRing, MapResult, ZeroTest};
 use kalyx::context::{CancelProbe, Clock, Storage};
 use kalyx::number::Integer;
 use kalyx::polynomial::{Polynomial, PolynomialRing};
 use kalyx::{Context, ErrorKind, LimitField, LimitId, Limits, Result};
 
+use super::elements::Map;
 use super::{Element, FieldLayer, Inspect, Lazy, Library, Polynomials, RingLayer, roomy};
 use crate::support::case;
 
@@ -552,6 +554,47 @@ pub fn ring_accounting<A: Inspect>(
                 run: &|c: &mut Context| ring.zero_test(a, c),
                 show: &decision,
                 canonical: &decided,
+                inputs: &inputs,
+            },
+        );
+        runs += 1;
+    }
+    runs
+}
+
+/// Applies `check` to the map `map` into the parent of `target` on each of
+/// `sources`, given with its text for the label: the image of an element in
+/// the domain, whose stored form must be canonical, or the result state
+/// `NotInDomain`. The stored form of a source is its `Debug` text, which
+/// must not change in the run. Returns the number of runs.
+pub fn map_accounting<S: fmt::Debug, A: Inspect>(
+    check: Check,
+    target: &A,
+    limits: &Limits,
+    map: Map<'_, S, MapResult<Element<A>>>,
+    sources: &[(String, S)],
+) -> usize {
+    let into = format!("the map into {}", target.label());
+    let show = |result: &MapResult<Element<A>>| match result {
+        MapResult::Mapped(image) => format!("mapped to {}", target.representation(image)),
+        MapResult::NotInDomain => "not in the domain".into(),
+        _ => panic!("{into}: an outcome other than Mapped and NotInDomain"),
+    };
+    let canonical = |result: &MapResult<Element<A>>| match result {
+        MapResult::Mapped(image) => target.canonical(image),
+        _ => true,
+    };
+    let mut runs = 0;
+    for (text, source) in sources {
+        let label = format!("{into}: {text}");
+        let inputs = || format!("{source:?}");
+        check.apply(
+            limits,
+            &Run {
+                label: &label,
+                run: &|c: &mut Context| map(source, c),
+                show: &show,
+                canonical: &canonical,
                 inputs: &inputs,
             },
         );

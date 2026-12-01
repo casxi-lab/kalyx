@@ -26,7 +26,14 @@
 //! rings $\mathbb{Z}/n$, run the ring part of the checks through the adapters
 //! of `tests/field_properties/rings.rs`, and the tests at the end of the file
 //! check their result-state subtraits, their bounds and charges, the maps
-//! and the witnesses of the earlier implementation's specification.
+//! and the witnesses of the earlier implementation's specification. The
+//! maps of the integers and the rationals run the homomorphism checks of the
+//! tool on 1,000 pairs from a fixed seed for each map, and its work
+//! accounting and cancellation on fixed inputs, where their work is also
+//! that of the operations that they name; the integers into each prime field
+//! directly and through the rationals run its check of parallel paths on
+//! integers from a fixed seed, multiples of the prime and integers beyond 64
+//! bits.
 
 #![allow(
     clippy::expect_used,
@@ -42,16 +49,16 @@ use std::convert::Infallible;
 
 use kalyx::coefficient::{
     CoefficientField, CoefficientMap, CoefficientRing, ExactDivision, IntegerEmbedding,
-    Integers as IntegerRing, MapResult, PrimeField, PrimeResidue, Rationals, ResidueRing,
-    RingInverse, RingQuotient, UnitInverse, ZeroTest,
+    Integers as IntegerRing, MapResult, PrimeField, PrimeResidue, RationalReduction, Rationals,
+    ResidueRing, RingInverse, RingQuotient, UnitInverse, ZeroTest,
 };
 use kalyx::context::{CancelFlag, Storage, StorageCost};
 use kalyx::number::{Integer, Rational};
 use kalyx::{Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, Result};
 
 use field_properties::accounting::{
-    Check, Run, cancellation, element_accounting, polynomial_accounting, ring_accounting,
-    work_accounting,
+    Check, Run, cancellation, element_accounting, map_accounting, polynomial_accounting,
+    ring_accounting, work_accounting,
 };
 use field_properties::elements::{
     additive_frobenius, associativity, canonical_uniqueness, characteristic_prime,
@@ -61,14 +68,14 @@ use field_properties::elements::{
 };
 use field_properties::primes::{self, PRIMES, PrimeAdapter};
 use field_properties::rationals::{
-    Fraction, INTEGERS, RATIONALS, accounting_elements, accounting_polynomials, canonical, gcd,
-    polynomial_inputs, polynomial_ring, q, rationals, small_rationals,
+    Fraction, INTEGERS, RATIONALS, RationalModel, accounting_elements, accounting_polynomials,
+    canonical, gcd, polynomial_inputs, polynomial_ring, q, rationals, small_rationals,
 };
 use field_properties::rings::{
     IntegerAdapter, integer_accounting_elements, residue_accounting_elements, residue_rings,
 };
 use field_properties::univariate::{polynomial_laws, polynomial_model_agreement};
-use field_properties::{Inspect, Integers, RingLayer, integer_of, pairs, roomy, triples};
+use field_properties::{Inspect, Integers, Modelled, RingLayer, integer_of, pairs, roomy, triples};
 use support::Sequence;
 
 // ---------------------------------------------------------------------------
@@ -1407,10 +1414,7 @@ fn scalar_operations_and_maps_hold_no_frame_or_reservation() {
     IntegerEmbedding::new(Rationals).map(&b, c).unwrap();
     IntegerEmbedding::new(f7).map(&b, c).unwrap();
     IntegerEmbedding::new(z6.clone()).map(&b, c).unwrap();
-    field_properties::ok(
-        "Q -> F_7",
-        kalyx::coefficient::RationalReduction::new(f7).map(&half, c),
-    );
+    field_properties::ok("Q -> F_7", RationalReduction::new(f7).map(&half, c));
     assert_eq!(c.retained(), nothing);
     assert_eq!(c.open_frames(), 0);
     for name in [
@@ -1422,6 +1426,57 @@ fn scalar_operations_and_maps_hold_no_frame_or_reservation() {
     ] {
         for source in RING_SOURCES {
             assert!(!source.contains(name), "the rings name {name}");
+        }
+    }
+}
+
+// Negative: the reduction of the rationals into F_7 is not defined at 1/7,
+// whose denominator 7 divides, and gives the result state `NotInDomain`, not
+// an error, with the work of the reduction of the denominator alone, two
+// units, which the zero test does not add to: under exactly that work it
+// gives `NotInDomain`, and under one unit less it fails at the reduction
+// with `ResourceLimit` for the work, as any charge does. The same holds for
+// -3/14 and 5/49 in F_7 and for 1/2 and 3/4 in F_2, while 1/2 and -3/4 are
+// mapped to 4 and 1 in F_7 and 5/3 to 1 in F_2.
+#[test]
+fn reduction_outside_its_domain_is_not_in_domain() {
+    let built = &mut roomy();
+    let f7 = PrimeField::new(7, built).unwrap();
+    let f2 = PrimeField::new(2, built).unwrap();
+    for (field, n, d) in [
+        (f7, 1, 7),
+        (f7, -3, 14),
+        (f7, 5, 49),
+        (f2, 1, 2),
+        (f2, 3, 4),
+    ] {
+        let reduction = RationalReduction::new(field);
+        let a = q(n, d);
+        let measured = &mut fresh();
+        field.from_integer(a.denominator(), measured).unwrap();
+        let work = measured.work_used();
+        assert_eq!(work, 2, "the reduction of the denominator of {a}");
+        let c = &mut Context::new(Limits::new().with_max_work(work), CancelFlag::new());
+        let image = reduction.map(&a, c).unwrap();
+        assert!(matches!(image, MapResult::NotInDomain), "{a}: {image:?}");
+        assert_eq!(c.work_used(), work, "the work of {a}");
+        let short = &mut Context::new(Limits::new().with_max_work(work - 1), CancelFlag::new());
+        let error = reduction.map(&a, short).unwrap_err();
+        assert_eq!(
+            outcome(&error),
+            (
+                ErrorKind::ResourceLimit,
+                Some(LimitId::Field(LimitField::Work))
+            ),
+            "{a} under {} units",
+            work - 1
+        );
+    }
+    for (field, n, d, expected) in [(f7, 1, 2, 4), (f7, -3, 4, 1), (f2, 5, 3, 1)] {
+        let a = q(n, d);
+        match RationalReduction::new(field).map(&a, &mut fresh()).unwrap() {
+            MapResult::Mapped(image) => assert_eq!(image.value(), expected, "{a}"),
+            other => panic!("{a}: {other:?}"),
         }
     }
 }
@@ -1810,4 +1865,276 @@ fn integer_and_residue_rings_are_charged_exactly_and_roll_back() {
 #[test]
 fn integer_and_residue_rings_are_cancelled_at_every_charge_point() {
     ring_accounting_of_integers_and_residues(Check::Cancellation);
+}
+
+// ---------------------------------------------------------------------------
+// The maps under the property-testing tool
+
+/// The seed of the inputs of the maps.
+const MAP_SEED: u64 = 0x2A71_0B70;
+
+/// The image of an element of the domain of a map, which must be mapped.
+fn mapped<E>(what: &str, result: Result<MapResult<E>>) -> Result<E> {
+    match result? {
+        MapResult::Mapped(image) => Ok(image),
+        MapResult::NotInDomain => panic!("{what}: an element of the domain is not in it"),
+        _ => panic!("{what}: an outcome other than Mapped and NotInDomain"),
+    }
+}
+
+/// The integers of the map checks: 0, 1 and -1, then 40 drawn from
+/// `sequence`, in turn at most 16, $2^{20}$, $2^{40}$ and $2^{61}$ in
+/// absolute value, so that the sums and products of two stay in `i128`.
+fn map_integers(sequence: &mut Sequence) -> Vec<i128> {
+    let mut integers = vec![0, 1, -1];
+    for index in 0..40 {
+        let bound = [16_i64, 1 << 20, 1 << 40, 1 << 61][index % 4];
+        integers.push(i128::from(sequence.next_in(-bound, bound)));
+    }
+    integers
+}
+
+/// The rationals of the model in the domain of the reduction into
+/// $\mathbb F_p$: 0 and 1, then 40 drawn with the sampler of the rationals,
+/// skipping those whose denominator $p$ divides.
+fn reducible(p: u64, sequence: &mut Sequence) -> Vec<Fraction> {
+    let p = i128::from(p);
+    let mut values = vec![Fraction::new(0, 1), Fraction::new(1, 1)];
+    while values.len() < 42 {
+        let value = RATIONALS.sample(sequence);
+        if value.denominator % p != 0 {
+            values.push(value);
+        }
+    }
+    values
+}
+
+/// The integers of the accounting checks of the maps, with their text.
+fn map_accounting_integers() -> Vec<(String, Integer)> {
+    [0, -7, 12, 65_537, i128::from(u64::MAX) * 3 + 1, -(1 << 100)]
+        .iter()
+        .map(|&n| (n.to_string(), integer_of(n)))
+        .collect()
+}
+
+/// The rationals of the accounting checks of the reduction into
+/// $\mathbb F_p$, with their text: 0, $1/2$, $-3/4$, $-7/3$, $5/p$, outside
+/// the domain, and a large rational of the tool.
+fn map_accounting_rationals(p: u64) -> Vec<(String, Rational)> {
+    let p = i64::try_from(p).unwrap();
+    let mut values = vec![q(0, 1), q(1, 2), q(-3, 4), q(-7, 3), q(5, p)];
+    values.push(RATIONALS.large(&mut Sequence::new(MAP_SEED ^ 2)));
+    values.into_iter().map(|a| (a.to_string(), a)).collect()
+}
+
+/// Applies `check` to every edge of the homomorphism graph, 102 runs: the
+/// maps of the integers into $\mathbb{Q}$, each prime field and each residue
+/// ring of the tool, and the reductions of the rationals into the prime
+/// fields.
+fn map_accounting_of_the_edges(check: Check) {
+    let limits = Limits::new();
+    let integers = map_accounting_integers();
+    let into_q = IntegerEmbedding::new(Rationals);
+    let mut runs = map_accounting(
+        check,
+        &RATIONALS,
+        &limits,
+        &|n: &Integer, c: &mut Context| into_q.map(n, c),
+        &integers,
+    );
+    for field in prime_fields() {
+        let target = field.ring().0;
+        let into = IntegerEmbedding::new(target);
+        runs += map_accounting(
+            check,
+            &field,
+            &limits,
+            &|n: &Integer, c: &mut Context| into.map(n, c),
+            &integers,
+        );
+        let reduction = RationalReduction::new(target);
+        let rationals = map_accounting_rationals(field.modulus());
+        runs += map_accounting(
+            check,
+            &field,
+            &limits,
+            &|a: &Rational, c: &mut Context| reduction.map(a, c),
+            &rationals,
+        );
+    }
+    for ring in residue_rings() {
+        let into = IntegerEmbedding::new(ring.ring().0.clone());
+        runs += map_accounting(
+            check,
+            &ring,
+            &limits,
+            &|n: &Integer, c: &mut Context| into.map(n, c),
+            &integers,
+        );
+    }
+    assert_eq!(runs, 6 + 5 * (6 + 6) + 6 * 6);
+}
+
+/// The work that `run` charges on a fresh context, where it must succeed.
+fn work_of<T>(run: &dyn Fn(&mut Context) -> Result<T>) -> u64 {
+    let c = &mut fresh();
+    run(c).unwrap();
+    c.work_used()
+}
+
+/// Checks that each map charges exactly the operations that it names, on
+/// the inputs of the accounting checks: the map of the integers into a
+/// target the `from_integer` of the target, and the reduction of the
+/// rationals the `from_integer` of the denominator and its zero test, and
+/// for a rational in the domain also the `from_integer` of the numerator,
+/// the inverse of the reduced denominator and the product. The map of 12
+/// into the rationals charges one unit, as `from_integer` of `Rationals`
+/// does.
+fn maps_charge_the_operations_that_they_name() {
+    let integers = map_accounting_integers();
+    let into_q = IntegerEmbedding::new(Rationals);
+    for (text, n) in &integers {
+        assert_eq!(
+            work_of(&|c| into_q.map(n, c)),
+            work_of(&|c| Rationals.from_integer(n, c)),
+            "Z -> Q at {text}"
+        );
+    }
+    assert_eq!(work_of(&|c| into_q.map(&int(12), c)), 1);
+    for ring in residue_rings() {
+        let target = ring.ring().0.clone();
+        let into = IntegerEmbedding::new(target.clone());
+        for (text, n) in &integers {
+            assert_eq!(
+                work_of(&|c| into.map(n, c)),
+                work_of(&|c| target.from_integer(n, c)),
+                "Z -> {} at {text}",
+                ring.label()
+            );
+        }
+    }
+    for field in prime_fields() {
+        let target = field.ring().0;
+        let into = IntegerEmbedding::new(target);
+        for (text, n) in &integers {
+            assert_eq!(
+                work_of(&|c| into.map(n, c)),
+                work_of(&|c| target.from_integer(n, c)),
+                "Z -> {} at {text}",
+                field.label()
+            );
+        }
+        let reduction = RationalReduction::new(target);
+        for (text, a) in map_accounting_rationals(field.modulus()) {
+            let named = work_of(&|c| {
+                let denominator = target.from_integer(a.denominator(), c)?;
+                if matches!(target.zero_test(&denominator, c)?, ZeroTest::Zero) {
+                    return Ok(None);
+                }
+                let numerator = target.from_integer(a.numerator(), c)?;
+                let inverse = target.inverse(&denominator, c)?;
+                target.multiply(&numerator, &inverse, c).map(Some)
+            });
+            assert_eq!(
+                work_of(&|c| reduction.map(&a, c)),
+                named,
+                "Q -> {} at {text}",
+                field.label()
+            );
+        }
+    }
+}
+
+// Every edge of the homomorphism graph is a ring homomorphism on its domain:
+// the maps of the integers into the rationals, into the prime fields of the
+// five primes of the tool and into the residue rings of the moduli of its
+// `rings` module, and the reductions of the rationals into the five prime
+// fields, on the rationals whose denominator p does not divide, map 0 and 1
+// to 0 and 1 and preserve sums, differences, negations and products, with
+// 1,000 pairs from a fixed seed for each map; every image is canonical. On
+// fixed inputs, rationals outside the domain among them, each map is
+// charged exactly, rolls back and is cancelled at every charge point, and
+// its work is that of the operations that it names.
+#[test]
+fn every_edge_preserves_zero_one_sums_and_products() {
+    let mut sequence = Sequence::new(MAP_SEED);
+    let integers = map_integers(&mut sequence);
+    let all = pairs(integers.len(), 1_000, &mut sequence);
+    assert_eq!(all.len(), 1_000);
+    let into_q = IntegerEmbedding::new(Rationals);
+    homomorphism(
+        &Integers,
+        &RATIONALS,
+        &|n: &i128, c: &mut Context| mapped("Z -> Q", into_q.map(&integer_of(*n), c)),
+        &integers,
+        &all,
+    );
+    for field in prime_fields() {
+        let target = field.ring().0;
+        let into = IntegerEmbedding::new(target);
+        homomorphism(
+            &Integers,
+            &field,
+            &|n: &i128, c: &mut Context| mapped("Z -> F_p", into.map(&integer_of(*n), c)),
+            &integers,
+            &all,
+        );
+        let values = reducible(field.modulus(), &mut sequence);
+        let some = pairs(values.len(), 1_000, &mut sequence);
+        assert_eq!(some.len(), 1_000);
+        let reduction = RationalReduction::new(target);
+        homomorphism(
+            &RationalModel,
+            &field,
+            &|a: &Fraction, c: &mut Context| {
+                mapped("Q -> F_p", reduction.map(&RATIONALS.element(a), c))
+            },
+            &values,
+            &some,
+        );
+    }
+    for ring in residue_rings() {
+        let into = IntegerEmbedding::new(ring.ring().0.clone());
+        homomorphism(
+            &Integers,
+            &ring,
+            &|n: &i128, c: &mut Context| mapped("Z -> Z/n", into.map(&integer_of(*n), c)),
+            &integers,
+            &all,
+        );
+    }
+    map_accounting_of_the_edges(Check::Work);
+    map_accounting_of_the_edges(Check::Cancellation);
+    maps_charge_the_operations_that_they_name();
+}
+
+// The two paths from the integers into each prime field of the tool agree:
+// the map into the rationals followed by the reduction, and the map of the
+// integers into the prime field, on the integers of the map checks from a
+// fixed seed, the multiples p, -p, p^2 and 1 - p^2 of the prime and three
+// integers beyond 64 bits; both images are canonical and the same.
+#[test]
+fn parallel_paths_from_the_integers_agree() {
+    let mut sequence = Sequence::new(MAP_SEED ^ 1);
+    let mut integers = map_integers(&mut sequence);
+    integers.extend([1 << 100, 1 - (1 << 100), i128::from(u64::MAX) * 3]);
+    let into_q = IntegerEmbedding::new(Rationals);
+    for field in prime_fields() {
+        let target = field.ring().0;
+        let p = i128::from(field.modulus());
+        let mut values = integers.clone();
+        values.extend([p, -p, p * p, 1 - p * p]);
+        let into = IntegerEmbedding::new(target);
+        let reduction = RationalReduction::new(target);
+        let direct = |n: &i128, c: &mut Context| mapped("Z -> F_p", into.map(&integer_of(*n), c));
+        let through = |n: &i128, c: &mut Context| {
+            let rational = mapped("Z -> Q", into_q.map(&integer_of(*n), c))?;
+            mapped("Q -> F_p", reduction.map(&rational, c))
+        };
+        commuting_paths(
+            &field,
+            &values,
+            &[("Z -> F_p", &direct), ("Z -> Q -> F_p", &through)],
+        );
+    }
 }

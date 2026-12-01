@@ -45,7 +45,8 @@ states.
   `Polynomial<K>`, generic over the coefficient ring, with `Rationals`, the
   field $\mathbb{Q}$, as the default, and the prime fields `PrimeField` of
   the [exact numbers](../numbers/contract.md#prime-fields) as the other
-  coefficient fields of the library; the constructor of a ring and its
+  coefficient fields of the library, and the integers and the residue rings
+  as coefficient rings that are not fields; the constructor of a ring and its
   accessors; zero, one, the variable $x$, constants, negation, sums,
   differences, products, powers by repeated squaring and the derivative,
   generic over the coefficient ring;
@@ -57,10 +58,10 @@ states.
   also states the shared algorithms over a coefficient field, evaluation and
   the maps of polynomials coefficient by coefficient, planned for release 0.2.
 - **Excluded, with their owners.**
-  - Multivariate rings, monomial orders, the coefficient rings and fields
-    other than $\mathbb{Q}$ and $\mathbb F_p$, and the implementation of
-    `CoefficientRing` for `PolynomialRing<K>`: the coefficient fields of
-    release 0.2.
+  - Multivariate rings, monomial orders, the coefficient rings and fields other
+    than $\mathbb{Q}$, $\mathbb F_p$, the integers and the residue rings, and
+    the implementation of `CoefficientRing` for `PolynomialRing<K>`: the
+    coefficient fields of release 0.2.
   - A value that stores a ring together with a polynomial, and the check of
     such pairs, which fails with `VariableMismatch` when two rings differ:
     with the first value that stores such a pair.
@@ -577,9 +578,12 @@ $\mathbb{Q}$.
 
 - **Implemented here.** The bounds of the operations in `src/polynomial.rs`
   and `is_zero` in `src/polynomial/arithmetic.rs`.
-- **Evidence.** Positive: `coefficients_that_cancel_leave_no_term`.
-  Negative: the `compile_fail` documentation test of `zero`, which fails to
-  call an operation for every `K: CoefficientRing` (`E0599`).
+- **Evidence.** Positive: `coefficients_that_cancel_leave_no_term`, and
+  `residue_ring_polynomials_satisfy_the_ring_laws` in
+  `tests/polynomial_properties.rs`, whose products of nonzero coefficients over
+  $\mathbb{Z}/4$, $\mathbb{Z}/6$ and $\mathbb{Z}/12$ are zero and leave no
+  term. Negative: the `compile_fail` documentation test of `zero`, which fails
+  to call an operation for every `K: CoefficientRing` (`E0599`).
 
 ### FLD-R12
 
@@ -743,6 +747,7 @@ rings use it, not a type of their own.
   whose helpers are generic over every coefficient ring whose zero test
   decides, with no bound on the elements, and are instantiated with
   $\mathbb{Q}$; and the generic helpers of `tests/polynomial_properties.rs`,
+  instantiated with $\mathbb{Q}$ and with residue rings $\mathbb{Z}/n$,
   which compare coefficients only by `subtract` and `zero_test` of the
   coefficient ring.
 
@@ -984,7 +989,13 @@ of their operands.
    associativity of products, distributivity, the linearity of the derivative
    and the product rule; and $(x + 1)^n$ for $n = 0, \dots, 224$, 225 cases,
    compared coefficient by coefficient with binomial coefficients computed in
-   the test.
+   the test. Over the composite residue rings $\mathbb{Z}/4$,
+   $\mathbb{Z}/6$ and $\mathbb{Z}/12$, whose coefficients have zero
+   divisors, products commute, associate and distribute over sums on 1,000
+   cases from a fixed seed for each modulus, in canonical form and against a
+   reference of residues written in the test, and the cases meet products of
+   two nonzero coefficients that are zero
+   (`residue_ring_polynomials_satisfy_the_ring_laws`).
 6. **Depth.** On a thread with a stack of 2 MiB and `max_depth` above the
    depth, a chain of depth above 100,000 whose polynomial stays small expands
    and differentiates to its result, and a chain of that depth whose
@@ -992,7 +1003,9 @@ of their operands.
    visit; and a term deeper than `max_depth` fails at the entry before any
    charge.
 7. **Generic algorithms.** A test instantiates helpers written for every
-   coefficient ring whose zero test decides with $\mathbb{Q}$. The generic
+   coefficient ring whose zero test decides with $\mathbb{Q}$, and the
+   generic functions of the products in `tests/polynomial_properties.rs`
+   are instantiated with residue rings $\mathbb{Z}/n$ as well. The generic
    helpers of the tests take no bound on the elements beyond the trait and
    compare coefficients only by `subtract` and `zero_test` of the coefficient
    ring, never by `==`.

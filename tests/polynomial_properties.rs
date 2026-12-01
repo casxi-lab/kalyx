@@ -18,14 +18,16 @@
 //! or $p'$, are computed by a function that is generic over the coefficient
 //! rings for which the contract states the operations of `PolynomialRing`,
 //! `K: CoefficientRing<Undecided = Infallible>`, with no other bound on the
-//! elements, and that the tests instantiate with `Rationals`. Functions
-//! generic over the same bound compare the sides with each other through the
-//! coefficient ring, by `subtract` and `zero_test`, never by `==` on the
-//! coefficients, and check the canonical form of every result: as many
-//! coefficients as degrees, the degrees strictly increasing, no coefficient
-//! that the zero test finds zero, `degree` the last degree, and `is_zero`
-//! exactly for no term. Every side and every intermediate result is also
-//! compared, term by term, with the result of the reference.
+//! elements, and that the tests instantiate with `Rationals` and, for
+//! commutativity, associativity and distributivity, with residue rings
+//! `ResidueRing`. Functions generic over the same bound compare the sides
+//! with each other through the coefficient ring, by `subtract` and
+//! `zero_test`, never by `==` on the coefficients, and check the canonical
+//! form of every result: as many coefficients as degrees, the degrees
+//! strictly increasing, no coefficient that the zero test finds zero,
+//! `degree` the last degree, and `is_zero` exactly for no term. Every side
+//! and every intermediate result is also compared, term by term, with the
+//! result of the reference.
 //!
 //! `powers_of_x_plus_1_have_the_binomial_coefficients` builds $(x + 1)^n$ for
 //! $n = 0, \dots, 224$, 225 cases, twice each: by `power` of the ring,
@@ -34,6 +36,17 @@
 //! to $n$, the coefficient of $x^k$ being $\binom{n}{k}$, which the test
 //! computes by Pascal's rule with the integers of the reference and checks
 //! against $\sum_k \binom{n}{k} = 2^n$.
+//!
+//! `residue_ring_polynomials_satisfy_the_ring_laws` instantiates the generic
+//! functions of commutativity, associativity and distributivity with the
+//! composite residue rings $\mathbb{Z}/4$, $\mathbb{Z}/6$ and
+//! $\mathbb{Z}/12$, whose coefficients have zero divisors: 1,000 cases from
+//! a fixed seed for each modulus, each of three polynomials of up to six
+//! terms of degree below 7 built by the operations of the ring. Every side
+//! and every intermediate result must be in canonical form, so that no
+//! product of two nonzero coefficients that is zero leaves a term, and equal
+//! a reference of residues written here, with the sums and products of
+//! `u64` reduced by `%`; the cases must meet such products.
 //!
 //! **The inputs.** The generator writes each input as a list of terms
 //! $c x^d$ in the variable of its case, one of `x`, `t`, `y`, `z_1` and
@@ -90,6 +103,10 @@
 //! inputs, and
 //! `check(&mut Case::new(property, index, seed), &mut Tally::default())`,
 //! with the case function of the property as `check`, runs it alone.
+//! `residue_ring_polynomials_satisfy_the_ring_laws` prints the modulus, the
+//! index, the seed and the inputs of a failing case, whose inputs are drawn
+//! again from that seed; its three moduli take their case seeds in turn from
+//! one SplitMix64 started at its fixed seed.
 
 #![allow(
     clippy::panic,
@@ -102,9 +119,9 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::convert::Infallible;
 
-use kalyx::coefficient::{CoefficientRing, Rationals, ZeroTest};
+use kalyx::coefficient::{CoefficientRing, Rationals, ResidueRing, ZeroTest};
 use kalyx::context::CancelFlag;
-use kalyx::number::Rational;
+use kalyx::number::{Integer, Rational};
 use kalyx::polynomial::{Polynomial, PolynomialRing};
 use kalyx::term::Term;
 use kalyx::{Context, Limits, parse};
@@ -1910,4 +1927,219 @@ fn the_reference_agrees_with_values_computed_by_hand() {
         "-1*x^0 + 1*x^2199023255552"
     );
     assert_eq!(tally.get(CANCELLED), 1);
+}
+
+// ---------------------------------------------------------------------------
+// The polynomials over the composite residue rings
+
+/// The composite moduli $n$ of the polynomials over $\mathbb{Z}/n$, whose
+/// rings have zero divisors: $2 \cdot 2 = 0$ modulo 4, and $2 \cdot 3$,
+/// $3 \cdot 4$ and $4 \cdot 3$ among others modulo 6 and 12.
+const RESIDUE_MODULI: [u64; 3] = [4, 6, 12];
+
+const RESIDUE_SEED: u64 = 0x504F_4C59_0000_0006;
+
+/// A polynomial of the reference over $\mathbb{Z}/n$: its residues that are
+/// not zero, by degree, with the sums and products of `u64` reduced by `%`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Residues {
+    n: u64,
+    terms: BTreeMap<u64, u64>,
+}
+
+impl Residues {
+    /// The polynomial with the residues `terms`, by degree, reduced modulo
+    /// `n`; a degree of residue 0 has no term.
+    fn of(n: u64, terms: impl IntoIterator<Item = (u64, u64)>) -> Self {
+        let terms = terms
+            .into_iter()
+            .map(|(degree, residue)| (degree, residue % n))
+            .filter(|&(_, residue)| residue != 0)
+            .collect();
+        Self { n, terms }
+    }
+
+    fn plus(&self, other: &Self) -> Self {
+        let mut sums = self.terms.clone();
+        for (degree, residue) in &other.terms {
+            *sums.entry(*degree).or_insert(0) += residue;
+        }
+        Self::of(self.n, sums)
+    }
+
+    /// The product; counts in `zero_products` the products of two nonzero
+    /// residues that are zero modulo $n$.
+    fn times(&self, other: &Self, zero_products: &mut u64) -> Self {
+        let mut sums = BTreeMap::new();
+        for (left_degree, left) in &self.terms {
+            for (right_degree, right) in &other.terms {
+                let product = left * right % self.n;
+                if product == 0 {
+                    *zero_products += 1;
+                }
+                *sums.entry(left_degree + right_degree).or_insert(0) += product;
+            }
+        }
+        Self::of(self.n, sums)
+    }
+
+    /// The residues of a polynomial of the library, read from the decimal
+    /// text of its coefficients.
+    fn of_polynomial(n: u64, polynomial: &Polynomial<ResidueRing>) -> Self {
+        let terms = polynomial
+            .degrees()
+            .iter()
+            .zip(polynomial.coefficients())
+            .map(|(degree, residue)| (*degree, residue.to_string().parse::<u64>().unwrap()));
+        Self {
+            n,
+            terms: terms.collect(),
+        }
+    }
+}
+
+/// Prints the case of the polynomials over $\mathbb{Z}/n$ that failed.
+struct ResidueGuard(String);
+
+impl Drop for ResidueGuard {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!("the case {} failed", self.0);
+        }
+    }
+}
+
+/// Up to six terms of degree below 7 with residues drawn below $n$, some
+/// of them 0 and some of the same degree, which the polynomial merges.
+fn residue_terms(random: &mut SplitMix64, n: u64) -> Vec<(u64, u64)> {
+    let count = random.below(7);
+    (0..count)
+        .map(|_| (random.below(7), random.below(n)))
+        .collect()
+}
+
+/// The polynomial of `terms` built by the operations of `ring`: the sum, in
+/// the order of the list, of the products of `constant(c)` and
+/// `power(x, d)`, each joined to the total from either side.
+fn residue_polynomial(
+    ring: &PolynomialRing<ResidueRing>,
+    terms: &[(u64, u64)],
+    random: &mut SplitMix64,
+    context: &mut Context,
+) -> Polynomial<ResidueRing> {
+    let x = ring.generator(context).unwrap();
+    let mut total = ring.zero(context).unwrap();
+    for &(degree, residue) in terms {
+        let constant = ring.constant(&Integer::from(residue), context).unwrap();
+        let monomial = ring.power(&x, degree, context).unwrap();
+        let term = ring.multiply(&constant, &monomial, context).unwrap();
+        total = if random.chance(1, 2) {
+            ring.add(&total, &term, context).unwrap()
+        } else {
+            ring.add(&term, &total, context).unwrap()
+        };
+    }
+    total
+}
+
+/// Checks that each result of `results` is in canonical form and has the
+/// residues modulo `n` of the reference that `expected` gives for its name,
+/// and that the sides agree through the coefficient ring.
+fn verify_residues(
+    ring: &PolynomialRing<ResidueRing>,
+    results: &Results<ResidueRing>,
+    n: u64,
+    expected: &dyn Fn(&str) -> Residues,
+    context: &mut Context,
+) {
+    for (name, polynomial) in results.sides.iter().chain(&results.steps) {
+        let broken = canonical_form(ring, polynomial, context).unwrap();
+        assert!(broken.is_none(), "{name}: {}", broken.unwrap_or_default());
+        assert_eq!(
+            Residues::of_polynomial(n, polynomial),
+            expected(name),
+            "{name}"
+        );
+    }
+    assert!(
+        agree(ring, &results.sides, context).unwrap(),
+        "the sides differ"
+    );
+}
+
+// The products of the polynomials over the residue rings Z/4, Z/6 and Z/12,
+// whose coefficients have zero divisors, commute, associate and distribute
+// over sums: 1,000 cases from a fixed seed for each modulus, each of three
+// polynomials built by the operations of the ring. Each side and each
+// intermediate result is in canonical form, so that no product of two
+// nonzero coefficients that is zero leaves a term, and equals the reference
+// of residues written here; the cases must meet such products.
+#[test]
+fn residue_ring_polynomials_satisfy_the_ring_laws() {
+    let mut seeds = SplitMix64(RESIDUE_SEED);
+    for n in RESIDUE_MODULI {
+        let mut zero_products = 0;
+        let mut zero_results = 0;
+        for index in 0..CASES {
+            let seed = seeds.next();
+            let mut random = SplitMix64(seed);
+            let context = &mut context();
+            let coefficients = ResidueRing::new(&Integer::from(n), context).unwrap();
+            let ring = PolynomialRing::new(coefficients, "x", context).unwrap();
+            let inputs: Vec<Vec<(u64, u64)>> =
+                (0..3).map(|_| residue_terms(&mut random, n)).collect();
+            let _guard = ResidueGuard(format!(
+                "Z/{n} {index} of {CASES}, seed {seed:#018x}: {inputs:?}"
+            ));
+            let mut polynomials = Vec::new();
+            let mut models = Vec::new();
+            for terms in &inputs {
+                let polynomial = residue_polynomial(&ring, terms, &mut random, context);
+                let mut sums = BTreeMap::new();
+                for &(degree, residue) in terms {
+                    *sums.entry(degree).or_insert(0) += residue;
+                }
+                let model = Residues::of(n, sums);
+                assert_eq!(Residues::of_polynomial(n, &polynomial), model, "an input");
+                polynomials.push(polynomial);
+                models.push(model);
+            }
+            let (p, q, r) = (&polynomials[0], &polynomials[1], &polynomials[2]);
+            let (pm, qm, rm) = (&models[0], &models[1], &models[2]);
+            let pq = pm.times(qm, &mut zero_products);
+            let qr = qm.times(rm, &mut zero_products);
+            let pr = pm.times(rm, &mut zero_products);
+            let pqr = pq.times(rm, &mut zero_products);
+            let sum = qm.plus(rm);
+            let distributed = pm.times(&sum, &mut zero_products);
+            zero_results +=
+                u64::from(pq.terms.is_empty() && !pm.terms.is_empty() && !qm.terms.is_empty());
+            let expected = |name: &str| match name {
+                "p*q" | "q*p" => pq.clone(),
+                "q*r" => qr.clone(),
+                "p*r" => pr.clone(),
+                "(p*q)*r" | "p*(q*r)" => pqr.clone(),
+                "q+r" => sum.clone(),
+                "p*(q+r)" | "p*q+p*r" | "(q+r)*p" => distributed.clone(),
+                other => panic!("no reference for {other}"),
+            };
+            let results = commutativity(&ring, p, q, context).unwrap();
+            verify_residues(&ring, &results, n, &expected, context);
+            let results = associativity(&ring, p, q, r, context).unwrap();
+            verify_residues(&ring, &results, n, &expected, context);
+            let results = distributivity(&ring, p, q, r, context).unwrap();
+            verify_residues(&ring, &results, n, &expected, context);
+        }
+        println!(
+            "Z/{n}: {zero_products} zero products, {zero_results} zero products of nonzero inputs"
+        );
+        assert!(
+            zero_products > 0,
+            "Z/{n}: no product of nonzero residues was zero"
+        );
+        assert!(
+            zero_results > 0,
+            "Z/{n}: no product of nonzero polynomials was zero"
+        );
+    }
 }
