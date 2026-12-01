@@ -2,8 +2,11 @@
 //! every operation, the limits of the degree and of the number of terms,
 //! the storage formula, the expansion of terms with its failures and their
 //! order, the conversion back to terms, the expansions and derivatives of
-//! `vectors/r02.tsv`, deep terms on a small stack, and the shared
-//! algorithms instantiated through a generic helper. The rules are those of
+//! `vectors/r02.tsv`, deep terms on a small stack, the shared algorithms
+//! instantiated through a generic helper, the polynomial ring as a
+//! coefficient ring with its comparison of parents, its measure and the
+//! charges of its methods, and the maps of polynomials coefficient by
+//! coefficient along the maps of the exact numbers. The rules are those of
 //! `docs/components/polynomials/contract.md`. The property tests of the
 //! arithmetic against an independent reference are a separate file.
 
@@ -16,7 +19,10 @@
 
 use std::convert::Infallible;
 
-use kalyx::coefficient::{CoefficientRing, Rationals};
+use kalyx::coefficient::{
+    CoefficientMap, CoefficientRing, IntegerEmbedding, Integers, MapResult, PrimeField,
+    PrimeResidue, RationalReduction, Rationals, ResidueRing, ZeroTest,
+};
 use kalyx::context::{CancelFlag, Storage};
 use kalyx::number::{Integer, Rational};
 use kalyx::polynomial::{Polynomial, PolynomialRing};
@@ -1455,4 +1461,710 @@ fn the_shared_algorithms_are_generic_over_the_coefficient_trait() {
     let square = monomial(&ring, 2, c);
     let expected_derivative = ring.multiply(&scaled, &square, c).unwrap();
     assert_eq!(pairs(&derivative), pairs(&expected_derivative));
+}
+
+// ---------------------------------------------------------------------------
+// The polynomial ring as a coefficient ring
+
+/// The work of `same_parent` of `left` and `right`, after asserting that it
+/// gives `expected` in both orders, with the same work in both orders and
+/// under the default and the wide limits, and that every budget below that
+/// work fails with `max_work`.
+fn compare<K>(
+    left: &PolynomialRing<K>,
+    right: &PolynomialRing<K>,
+    expected: bool,
+    label: &str,
+) -> u64
+where
+    K: CoefficientRing<Undecided = Infallible>,
+{
+    let mut charges = Vec::new();
+    for limits in [Limits::new(), wide()] {
+        for (first, second) in [(left, right), (right, left)] {
+            let c = &mut context(limits);
+            assert_eq!(first.same_parent(second, c).unwrap(), expected, "{label}");
+            charges.push(c.work_used());
+        }
+    }
+    let full = charges[0];
+    assert!(
+        charges.iter().all(|charge| *charge == full),
+        "{label}: {charges:?}"
+    );
+    for budget in 0..full {
+        let c = &mut context(Limits::new().with_max_work(budget));
+        let error = left.same_parent(right, c).unwrap_err();
+        assert_limit(&error, LimitField::Work);
+    }
+    full
+}
+
+// `same_parent` of two polynomial rings is `true` exactly when their
+// coefficient rings are the same parent and their variables have the same
+// name: rings built apart from the same data are the same parent, and rings
+// whose variables, coefficient rings or inner variables differ are not. It
+// charges the `same_parent` of the coefficient ring, which is free for the
+// rings of numbers, and then one unit per byte of the shorter variable
+// name, also when the coefficient rings differ; so a budget of 0 fails even
+// for $\mathbb F_5[x]$ and $\mathbb F_7[x]$. The amounts of the contract are
+// pinned, and the others are the sum that the charge table states.
+#[test]
+fn polynomial_rings_compare_their_coefficient_rings_and_variables() {
+    let c = &mut default_context();
+    let q_x = polynomial_ring("x", c);
+    let q_z = polynomial_ring("z", c);
+    // The amounts that the contract states.
+    let same_inner = compare(&q_x, &polynomial_ring("x", c), true, "Q[x]");
+    assert_eq!(same_inner, 1);
+    assert_eq!(
+        compare(&q_x, &polynomial_ring("y", c), false, "Q[x], Q[y]"),
+        1
+    );
+    let f5 = PrimeField::new(5, c).unwrap();
+    let f7 = PrimeField::new(7, c).unwrap();
+    let f7_x = PolynomialRing::new(f7, "x", c).unwrap();
+    let f5_x = PolynomialRing::new(f5, "x", c).unwrap();
+    assert_eq!(compare(&f5_x, &f7_x, false, "F_5[x], F_7[x]"), 1);
+    assert_eq!(
+        compare(
+            &polynomial_ring("ab", c),
+            &polynomial_ring("abc", c),
+            false,
+            "Q[ab], Q[abc]"
+        ),
+        2
+    );
+    let q_x_y = PolynomialRing::new(q_x.clone(), "y", c).unwrap();
+    let other_q_x_y = PolynomialRing::new(polynomial_ring("x", c), "y", c).unwrap();
+    assert_eq!(compare(&q_x_y, &other_q_x_y, true, "Q[x][y]"), 2);
+
+    // The other amounts: the `same_parent` of the coefficient rings, then
+    // the bytes of the shorter name.
+    let other_f7 = PrimeField::new(7, c).unwrap();
+    let other_f7_x = PolynomialRing::new(other_f7, "x", c).unwrap();
+    let fields = work(c, |c| f7.same_parent(&other_f7, c).unwrap());
+    assert_eq!(compare(&f7_x, &other_f7_x, true, "F_7[x]"), fields + 1);
+    let six = ResidueRing::new(&Integer::from(6_i64), c).unwrap();
+    let nine = ResidueRing::new(&Integer::from(9_i64), c).unwrap();
+    let other_six = ResidueRing::new(&Integer::from(6_i64), c).unwrap();
+    let residues = work(c, |c| six.same_parent(&nine, c).unwrap());
+    let z6_x = PolynomialRing::new(six.clone(), "x", c).unwrap();
+    let z9_x = PolynomialRing::new(nine, "x", c).unwrap();
+    let other_z6_x = PolynomialRing::new(other_six, "x", c).unwrap();
+    assert_eq!(compare(&z6_x, &z9_x, false, "Z/6[x], Z/9[x]"), residues + 1);
+    assert_eq!(compare(&z6_x, &other_z6_x, true, "Z/6[x]"), residues + 1);
+    // Inner variables that differ: $\mathbb{Q}[x]$ and $\mathbb{Q}[z]$ are
+    // compared as polynomial rings in turn.
+    let inner = compare(&q_x, &q_z, false, "Q[x], Q[z]");
+    let q_z_y = PolynomialRing::new(q_z, "y", c).unwrap();
+    assert_eq!(
+        compare(&q_x_y, &q_z_y, false, "Q[x][y], Q[z][y]"),
+        inner + 1
+    );
+    // A ring whose variable is also that of its coefficient ring is allowed
+    // and compared as every other, over the same inner rings as above.
+    let q_x_x = PolynomialRing::new(q_x.clone(), "x", c).unwrap();
+    let other_q_x_x = PolynomialRing::new(polynomial_ring("x", c), "x", c).unwrap();
+    assert_eq!(
+        compare(&q_x_x, &other_q_x_x, true, "Q[x][x]"),
+        same_inner + 1
+    );
+    assert_eq!(
+        compare(&q_x_x, &q_x_y, false, "Q[x][x], Q[x][y]"),
+        same_inner + 1
+    );
+}
+
+// `measure` of the polynomial ring is its storage formula, with the
+// `measure` of the coefficient ring for each coefficient, as the
+// specification computes it: in $\mathbb{Q}[x]$, $0$ costs $(1, 4)$, $1$
+// $(1, 6)$, $x$ $(3, 10)$ and $x^{256} - 1$ $(7, 36)$; with
+// $\mathbb{Q}[x]$ as the coefficient ring of $\mathbb{Q}[x][y]$, $y + x$
+// costs $(7, 25)$. It takes no context and charges nothing.
+#[test]
+fn polynomial_rings_measure_by_the_storage_formula() {
+    let c = &mut default_context();
+    let ring = polynomial_ring("x", c);
+    // rb(1) = rb(-1) = 1 + 1 + 3; a term of degree 256, whose exponent has
+    // 9 bits, costs (1 + 4, 5 + 1 + 9 + 12), and the addition (1, 4).
+    let measure = <PolynomialRing as CoefficientRing>::measure;
+    for (source, nodes, bytes) in [
+        ("0", 1, 4),
+        ("1", 1, 5 + 1),
+        ("x", 3, 5 + 1 + 4),
+        ("x^256 - 1", 1 + 5 + 1, 5 + 27 + 4),
+    ] {
+        let polynomial = polynomial(&ring, source, c);
+        assert_eq!(
+            measure(&ring, &polynomial),
+            Storage::new(nodes, bytes),
+            "{source}"
+        );
+        assert_eq!(
+            measure(&ring, &polynomial),
+            ring.storage(&polynomial),
+            "{source}"
+        );
+    }
+
+    // $\mathbb{Q}[x][y]$: the coefficient $x$ of $y^0$ costs $(3, 10)$ in
+    // $\mathbb{Q}[x]$ and the coefficient $1$ of $y^1$ costs $(1, 6)$, so
+    // the term $y$ costs $(1 + 2, 6 + 1 + 4)$, and the addition $(1, 4)$.
+    let outer = PolynomialRing::new(ring.clone(), "y", c).unwrap();
+    let x = ring.generator(c).unwrap();
+    let one = ring.one(c).unwrap();
+    assert_eq!(outer.coefficient_ring().measure(&x), Storage::new(3, 10));
+    assert_eq!(outer.coefficient_ring().measure(&one), Storage::new(1, 6));
+    let y = outer.generator(c).unwrap();
+    let constant = outer.constant(&x, c).unwrap();
+    let sum = outer.add(&y, &constant, c).unwrap();
+    assert_eq!(outer.measure(&sum), Storage::new(7, 25));
+    assert_eq!(outer.measure(&sum), outer.storage(&sum));
+    // The constant $x$ costs its coefficient and the name `y` once; the
+    // zero polynomial $(1, 4)$.
+    assert_eq!(outer.measure(&constant), Storage::new(3, 10 + 1));
+    assert_eq!(outer.measure(&outer.zero(c).unwrap()), Storage::new(1, 4));
+
+    // $\mathbb F_7[x]$: the residue 6 costs $(1, 3 + 4)$ and 1 costs
+    // $(1, 1 + 4)$, so $6x + 1$ costs $(1 + 2, 7 + 1 + 4) + (1, 5) + (1, 4)$.
+    let f7 = PrimeField::new(7, c).unwrap();
+    let residues = PolynomialRing::new(f7, "x", c).unwrap();
+    let six = residues.from_integer(&Integer::from(6_i64), c).unwrap();
+    let generator = residues.generator(c).unwrap();
+    let product = residues.multiply(&six, &generator, c).unwrap();
+    let one = residues.one(c).unwrap();
+    let sum = residues.add(&product, &one, c).unwrap();
+    assert_eq!(residues.measure(&sum), Storage::new(5, 21));
+    assert_eq!(residues.measure(&sum), residues.storage(&sum));
+}
+
+// The charges of the trait methods that the contract states by amount, and
+// a product whose coefficient cancels in the coefficient ring. The zero test
+// of a polynomial ring charges nothing, for the zero polynomial and for any
+// other. `from_integer` charges 2 in $\mathbb{Q}[x]$, 3 in $\mathbb F_7[x]$
+// for an integer of at most 64 bits and 3 in $\mathbb{Q}[x][y]$, under the
+// default and the wide limits. `same_parent` compares the coefficient rings
+// before it charges the variable names: of $\mathbb{Q}[abc][y]$ and
+// $\mathbb{Q}[abd][y]$, a budget of 3 covers the inner names and stops
+// after them, and smaller budgets stop before them. In $\mathbb{Q}[x][y]$,
+// $(y + x)(y - x) = y^2 - x^2$: the coefficient $x - x$ of $y$ is zero in
+// $\mathbb{Q}[x]$, so the term is dropped, with the same charge under both
+// limits.
+#[test]
+fn polynomial_rings_charge_their_trait_methods_as_the_contract_states() {
+    let c = &mut default_context();
+    let q_x = polynomial_ring("x", c);
+    let f7 = PrimeField::new(7, c).unwrap();
+    let f7_x = PolynomialRing::new(f7, "x", c).unwrap();
+    let q_x_y = PolynomialRing::new(q_x.clone(), "y", c).unwrap();
+
+    let zero = q_x.zero(c).unwrap();
+    let x = q_x.generator(c).unwrap();
+    for (polynomial, expected) in [(&zero, ZeroTest::Zero), (&x, ZeroTest::Nonzero)] {
+        let before = c.work_used();
+        let test = CoefficientRing::zero_test(&q_x, polynomial, c).unwrap();
+        assert_eq!(test, expected);
+        assert_eq!(c.work_used(), before);
+    }
+    let outer_zero = q_x_y.zero(c).unwrap();
+    let before = c.work_used();
+    let test = CoefficientRing::zero_test(&q_x_y, &outer_zero, c).unwrap();
+    assert_eq!(test, ZeroTest::Zero);
+    assert_eq!(c.work_used(), before);
+
+    for limits in [Limits::new(), wide()] {
+        let c = &mut context(limits);
+        for value in [0_i64, 7, 12, -1, i64::MAX] {
+            let n = Integer::from(value);
+            let q = work(c, |c| CoefficientRing::from_integer(&q_x, &n, c).unwrap());
+            let f = work(c, |c| CoefficientRing::from_integer(&f7_x, &n, c).unwrap());
+            let nested = work(c, |c| CoefficientRing::from_integer(&q_x_y, &n, c).unwrap());
+            assert_eq!((q, f, nested), (2, 3, 3), "{value}");
+        }
+    }
+
+    let left = PolynomialRing::new(polynomial_ring("abc", c), "y", c).unwrap();
+    let right = PolynomialRing::new(polynomial_ring("abd", c), "y", c).unwrap();
+    assert_eq!(compare(&left, &right, false, "Q[abc][y], Q[abd][y]"), 4);
+    for (budget, stopped) in [(0, 0), (2, 0), (3, 3)] {
+        let c = &mut context(Limits::new().with_max_work(budget));
+        let error = left.same_parent(&right, c).unwrap_err();
+        assert_limit(&error, LimitField::Work);
+        assert_eq!(c.work_used(), stopped, "{budget}");
+    }
+
+    let y = q_x_y.generator(c).unwrap();
+    let inner = q_x_y.constant(&x, c).unwrap();
+    let sum = q_x_y.add(&y, &inner, c).unwrap();
+    let difference = q_x_y.subtract(&y, &inner, c).unwrap();
+    let mut charges = Vec::new();
+    for limits in [Limits::new(), wide()] {
+        let c = &mut context(limits);
+        let before = c.work_used();
+        let product = q_x_y.multiply(&sum, &difference, c).unwrap();
+        charges.push(c.work_used() - before);
+        assert_eq!(product.degrees(), [0, 2]);
+        assert_eq!(pairs(&product.coefficients()[0]), expected(&[(2, "-1")]));
+        assert_eq!(pairs(&product.coefficients()[1]), expected(&[(0, "1")]));
+    }
+    assert_eq!(charges[0], charges[1]);
+}
+
+// ---------------------------------------------------------------------------
+// Maps coefficient by coefficient
+
+/// The primes of the prime fields of the property tests of the coefficient
+/// fields.
+const PRIMES: [u32; 5] = [2, 3, 7, 65_537, 4_294_967_291];
+
+/// The moduli of the residue rings of the property tests of the coefficient
+/// rings.
+const MODULI: [u64; 6] = [2, 6, 9, 12, 65_536, 4_294_967_297];
+
+/// The polynomials of $\mathbb{Z}[x]$ that the maps of the integers map, as
+/// pairs of a degree and a coefficient in increasing degree: coefficients
+/// that the primes and the moduli divide, so that some images vanish, and
+/// coefficients beyond 64 bits.
+const INTEGER_SOURCES: [&[(u64, i128)]; 10] = [
+    &[],
+    &[(0, 1)],
+    &[(1, 1)],
+    &[(0, 9), (2, 1)],
+    &[(0, 1), (1, 7)],
+    &[(0, -6), (1, 14), (3, -3)],
+    &[(0, 12), (2, 6)],
+    &[(2, -4_294_967_291), (5, 65_537)],
+    &[(0, 4_294_967_297), (1, -1), (4, 1 << 70)],
+    &[(0, -1), (7, 1)],
+];
+
+/// The polynomials of $\mathbb{Q}[x]$ that the reductions map: some with a
+/// denominator that one of the primes divides, in the first, a middle or
+/// the last place.
+const RATIONAL_SOURCES: [&str; 15] = [
+    "0",
+    "1",
+    "x",
+    "x + 1/7",
+    "x^3/2 + x/3 + 5",
+    "5 + x/3 + x^2/7",
+    "1/7 + x + x^2",
+    "1 + x/7 + x^2",
+    "1 + x + x^2/7",
+    "(x - 1/3)^4",
+    "x^5/65537 - 2",
+    "x^2/4294967291 + 1/11",
+    "(2*x + 3)^3/5",
+    "2^70*x^4 - x/13 + 4294967297",
+    "-3*x^3 + 14*x - 6",
+];
+
+/// The integer `value`, built through the arithmetic of `Integer`.
+fn integer(value: i128) -> Integer {
+    let c = &mut context(wide());
+    let magnitude = value.unsigned_abs();
+    let word = Integer::from(1_u64 << 32)
+        .multiply(&Integer::from(1_u64 << 32), c)
+        .unwrap();
+    let high = Integer::from(u64::try_from(magnitude >> 64).unwrap());
+    let low = Integer::from(u64::try_from(magnitude & u128::from(u64::MAX)).unwrap());
+    let sum = high.multiply(&word, c).unwrap().add(&low, c).unwrap();
+    if value < 0 {
+        sum.negate(c).unwrap()
+    } else {
+        sum
+    }
+}
+
+/// The value of `value`, read from its decimal text; the integers of these
+/// tests fit in `i128`.
+fn wide_integer(value: &Integer) -> i128 {
+    value.to_string().parse().unwrap()
+}
+
+/// `value` modulo `modulus`, in `0..modulus`.
+fn residue(value: i128, modulus: u64) -> u64 {
+    u64::try_from(value.rem_euclid(i128::from(modulus))).unwrap()
+}
+
+/// The inverse of `value`, nonzero modulo the prime `p`, as
+/// $\mathit{value}^{p - 2}$ modulo $p$.
+fn inverse(value: u64, p: u64) -> u64 {
+    let mut result = 1;
+    let mut base = value % p;
+    let mut exponent = p - 2;
+    while exponent > 0 {
+        if exponent % 2 == 1 {
+            result = result * base % p;
+        }
+        base = base * base % p;
+        exponent /= 2;
+    }
+    result
+}
+
+/// The residues modulo `modulus` of the coefficients of `terms`, without
+/// those that are zero.
+fn residue_terms(terms: &[(u64, i128)], modulus: u64) -> Vec<(u64, String)> {
+    let mut residues = Vec::new();
+    for (degree, value) in terms {
+        let image = residue(*value, modulus);
+        if image != 0 {
+            residues.push((*degree, image.to_string()));
+        }
+    }
+    residues
+}
+
+/// The images $a b^{-1}$ in $\mathbb F_p$ of the coefficients $a/b$ of
+/// `source`, without those that are zero, or `None` when $p$ divides a
+/// denominator.
+fn reduced_terms(source: &Polynomial, p: u64) -> Option<Vec<(u64, String)>> {
+    let mut images = Vec::new();
+    for (degree, value) in source.degrees().iter().zip(source.coefficients()) {
+        let denominator = residue(wide_integer(value.denominator()), p);
+        if denominator == 0 {
+            return None;
+        }
+        let numerator = residue(wide_integer(value.numerator()), p);
+        let image = numerator * inverse(denominator, p) % p;
+        if image != 0 {
+            images.push((*degree, image.to_string()));
+        }
+    }
+    Some(images)
+}
+
+/// The polynomial of `terms` in $\mathbb{Z}[x]$, through the operations of
+/// the ring.
+fn integer_polynomial(
+    ring: &PolynomialRing<Integers>,
+    terms: &[(u64, i128)],
+    c: &mut Context,
+) -> Polynomial<Integers> {
+    let x = ring.generator(c).unwrap();
+    let mut sum = ring.zero(c).unwrap();
+    for (degree, coefficient) in terms {
+        let constant = ring.constant(&integer(*coefficient), c).unwrap();
+        let power = ring.power(&x, *degree, c).unwrap();
+        let term = ring.multiply(&constant, &power, c).unwrap();
+        sum = ring.add(&sum, &term, c).unwrap();
+    }
+    sum
+}
+
+/// The terms of `polynomial` as pairs of a degree and the text that `show`
+/// gives for its coefficient, in increasing degree.
+fn shown<K: CoefficientRing>(
+    polynomial: &Polynomial<K>,
+    show: &dyn Fn(&K::Element) -> String,
+) -> Vec<(u64, String)> {
+    polynomial
+        .degrees()
+        .iter()
+        .zip(polynomial.coefficients())
+        .map(|(degree, coefficient)| (*degree, show(coefficient)))
+        .collect()
+}
+
+/// The text of a residue of a prime field.
+fn residue_text(residue: &PrimeResidue) -> String {
+    residue.value().to_string()
+}
+
+/// The image of a map, or `None` for `NotInDomain`.
+fn image<E>(result: MapResult<E>) -> Option<E> {
+    match result {
+        MapResult::Mapped(image) => Some(image),
+        MapResult::NotInDomain => None,
+        _ => panic!("a result state that the maps do not return"),
+    }
+}
+
+/// The image of `polynomial` along `map` in `target`, after asserting that
+/// the map leaves the open frames and the retained total of the context as
+/// it found them.
+fn map_into<M, K>(
+    target: &PolynomialRing<K>,
+    map: &M,
+    polynomial: &Polynomial<M::Source>,
+    c: &mut Context,
+) -> Option<Polynomial<K>>
+where
+    M: CoefficientMap<Target = K>,
+    K: CoefficientRing<Undecided = Infallible>,
+{
+    let frames = c.open_frames();
+    let retained = c.retained();
+    let result = image(target.map(map, polynomial, c).unwrap());
+    assert_eq!(c.open_frames(), frames);
+    assert_eq!(c.retained(), retained);
+    result
+}
+
+/// The number of pairs of `sources` whose images along `map` are defined,
+/// after asserting for each that the images of their sum and of their
+/// product are defined and are the sum and the product of their images,
+/// compared through a difference in `target` and its zero test.
+fn keeps_sums_and_products<M, K>(
+    source: &PolynomialRing<M::Source>,
+    target: &PolynomialRing<K>,
+    map: &M,
+    sources: &[Polynomial<M::Source>],
+    c: &mut Context,
+) -> usize
+where
+    M: CoefficientMap<Target = K>,
+    M::Source: CoefficientRing<Undecided = Infallible>,
+    K: CoefficientRing<Undecided = Infallible>,
+{
+    let mut pairs = 0;
+    for (i, a) in sources.iter().enumerate() {
+        for (j, b) in sources.iter().enumerate().skip(i) {
+            let (Some(image_a), Some(image_b)) =
+                (map_into(target, map, a, c), map_into(target, map, b, c))
+            else {
+                continue;
+            };
+            let sum = source.add(a, b, c).unwrap();
+            let product = source.multiply(a, b, c).unwrap();
+            let image_sum = map_into(target, map, &sum, c).expect("the domain keeps sums");
+            let image_product =
+                map_into(target, map, &product, c).expect("the domain keeps products");
+            let expected_sum = target.add(&image_a, &image_b, c).unwrap();
+            let expected_product = target.multiply(&image_a, &image_b, c).unwrap();
+            let sum_difference = target.subtract(&image_sum, &expected_sum, c).unwrap();
+            let product_difference = target
+                .subtract(&image_product, &expected_product, c)
+                .unwrap();
+            assert!(sum_difference.is_zero(), "the sum of sources {i} and {j}");
+            assert!(
+                product_difference.is_zero(),
+                "the product of sources {i} and {j}"
+            );
+            pairs += 1;
+        }
+    }
+    pairs
+}
+
+/// The work of the map of `polynomial` along `map` into `target`, after
+/// asserting that it is the same under the default and the wide limits and
+/// that the image is defined exactly when `defined` holds; that every budget
+/// below that work fails with `max_work`, with the open frames and the
+/// retained total of the context as they were, a reservation made before
+/// the call kept; and that the budget equal to it succeeds.
+fn map_work<M, K>(
+    target: &PolynomialRing<K>,
+    map: &M,
+    polynomial: &Polynomial<M::Source>,
+    defined: bool,
+) -> u64
+where
+    M: CoefficientMap<Target = K>,
+    K: CoefficientRing<Undecided = Infallible>,
+{
+    let mut charges = Vec::new();
+    for limits in [Limits::new(), wide()] {
+        let c = &mut context(limits);
+        assert_eq!(map_into(target, map, polynomial, c).is_some(), defined);
+        charges.push(c.work_used());
+    }
+    let full = charges[0];
+    assert_eq!(charges[1], full, "the same work under every limits");
+    for budget in 0..=full {
+        let c = &mut context(Limits::new().with_max_work(budget));
+        let held = c.reserve(Storage::new(3, 5)).unwrap();
+        let entry = c.retained();
+        let result = target.map(map, polynomial, c);
+        assert_eq!(c.retained(), entry, "with {budget}");
+        assert_eq!(c.open_frames(), 0, "with {budget}");
+        if budget < full {
+            assert_limit(&result.unwrap_err(), LimitField::Work);
+        } else {
+            assert_eq!(image(result.unwrap()).is_some(), defined);
+        }
+        c.release(held);
+    }
+    full
+}
+
+// A polynomial is mapped along each of the four maps of the exact numbers,
+// coefficient by coefficient: the integers into the rationals, into the
+// prime fields of five primes and into the residue rings of six moduli,
+// which are total, and the reduction of the rationals into the prime fields,
+// which is partial. The image is the polynomial of the images of the
+// coefficients without those that are zero, computed here from the
+// coefficients, or `NotInDomain` when any coefficient lies outside the
+// domain, in the first, a middle or the last place; each map leaves the
+// open frames and the retained total of the context as it found them, an
+// open frame and a reservation among them. Where the images are defined,
+// they keep sums and products. The examples of the specification are
+// pinned with the charges that the contract states, and every budget below
+// those charges fails.
+#[test]
+fn coefficient_maps_extend_to_polynomials() {
+    let c = &mut context(wide());
+    let integers = PolynomialRing::new(Integers, "x", c).unwrap();
+    let rationals = polynomial_ring("x", c);
+    let integer_sources: Vec<Polynomial<Integers>> = INTEGER_SOURCES
+        .iter()
+        .map(|terms| integer_polynomial(&integers, terms, c))
+        .collect();
+    for (terms, source) in INTEGER_SOURCES.iter().zip(&integer_sources) {
+        let written: Vec<(u64, String)> = terms
+            .iter()
+            .map(|(degree, value)| (*degree, value.to_string()))
+            .collect();
+        assert_eq!(shown(source, &|value: &Integer| value.to_string()), written);
+    }
+    let rational_sources: Vec<Polynomial> = RATIONAL_SOURCES
+        .iter()
+        .map(|source| polynomial(&rationals, source, c))
+        .collect();
+
+    // The examples of the specification, with the charges of the contract:
+    // along the integers into $\mathbb F_7$, $x^2 + 9$ gives $x^2 + 2$ for
+    // 8 units and $7x + 1$ gives $1$ for 7; along the reduction into
+    // $\mathbb F_7$, $x + 1/7$ gives `NotInDomain` for 3,
+    // $x^3/2 + x/3 + 5$ gives $4x^3 + 5x + 5$, and $5 + x/3 + x^2/7$ gives
+    // `NotInDomain` at its last term.
+    let f7 = PrimeField::new(7, c).unwrap();
+    let into_f7 = PolynomialRing::new(f7, "x", c).unwrap();
+    let embedding = IntegerEmbedding::new(f7);
+    let reduction = RationalReduction::new(f7);
+    let square = &integer_sources[3];
+    let image_of_square = map_into(&into_f7, &embedding, square, c).unwrap();
+    assert_eq!(
+        shown(&image_of_square, &residue_text),
+        expected(&[(0, "2"), (2, "1")])
+    );
+    assert_eq!(map_work(&into_f7, &embedding, square, true), 8);
+    let linear = &integer_sources[4];
+    let image_of_linear = map_into(&into_f7, &embedding, linear, c).unwrap();
+    assert_eq!(
+        shown(&image_of_linear, &residue_text),
+        expected(&[(0, "1")])
+    );
+    assert_eq!(map_work(&into_f7, &embedding, linear, true), 7);
+    let seventh = &rational_sources[3];
+    assert!(map_into(&into_f7, &reduction, seventh, c).is_none());
+    assert_eq!(map_work(&into_f7, &reduction, seventh, false), 3);
+    let image_of_halves = map_into(&into_f7, &reduction, &rational_sources[4], c).unwrap();
+    assert_eq!(
+        shown(&image_of_halves, &residue_text),
+        expected(&[(0, "5"), (1, "5"), (3, "4")])
+    );
+    assert!(map_into(&into_f7, &reduction, &rational_sources[5], c).is_none());
+
+    // Each map runs with an open frame and a reservation of its caller.
+    let outer = c.enter_frame().unwrap();
+    c.set_frame_cost(&outer, Storage::new(2, 10)).unwrap();
+    let held = c.reserve(Storage::new(3, 20)).unwrap();
+    // Every pair of the ten integer sources, $10 \cdot 11 / 2$, has images
+    // along the total maps.
+    let all_pairs = INTEGER_SOURCES.len() * (INTEGER_SOURCES.len() + 1) / 2;
+    assert_eq!(all_pairs, 55);
+
+    // The integers into the rationals: the same coefficients.
+    let into_q = polynomial_ring("x", c);
+    let into_rationals = IntegerEmbedding::new(Rationals);
+    for (terms, source) in INTEGER_SOURCES.iter().zip(&integer_sources) {
+        let image = map_into(&into_q, &into_rationals, source, c).expect("a total map");
+        let written: Vec<(u64, String)> = terms
+            .iter()
+            .map(|(degree, value)| (*degree, value.to_string()))
+            .collect();
+        assert_eq!(pairs(&image), written);
+    }
+    assert_eq!(
+        keeps_sums_and_products(&integers, &into_q, &into_rationals, &integer_sources, c),
+        all_pairs
+    );
+
+    // The integers into $\mathbb F_p$ and into $\mathbb{Z}/n$: the residues
+    // of the coefficients, without those that are zero.
+    for p in PRIMES {
+        let field = PrimeField::new(p, c).unwrap();
+        let target = PolynomialRing::new(field, "x", c).unwrap();
+        let map = IntegerEmbedding::new(field);
+        for (terms, source) in INTEGER_SOURCES.iter().zip(&integer_sources) {
+            let image = map_into(&target, &map, source, c).expect("a total map");
+            assert_eq!(
+                shown(&image, &residue_text),
+                residue_terms(terms, u64::from(p)),
+                "{p}"
+            );
+        }
+        assert_eq!(
+            keeps_sums_and_products(&integers, &target, &map, &integer_sources, c),
+            all_pairs
+        );
+    }
+    for n in MODULI {
+        let ring = ResidueRing::new(&Integer::from(n), c).unwrap();
+        let target = PolynomialRing::new(ring.clone(), "x", c).unwrap();
+        let map = IntegerEmbedding::new(ring);
+        for (terms, source) in INTEGER_SOURCES.iter().zip(&integer_sources) {
+            let image = map_into(&target, &map, source, c).expect("a total map");
+            assert_eq!(
+                shown(&image, &|value: &Integer| value.to_string()),
+                residue_terms(terms, n),
+                "{n}"
+            );
+        }
+        assert_eq!(
+            keeps_sums_and_products(&integers, &target, &map, &integer_sources, c),
+            all_pairs
+        );
+    }
+
+    // The rationals into $\mathbb F_p$: $a b^{-1}$ for each coefficient
+    // $a/b$, or `NotInDomain` when $p$ divides a denominator. For each
+    // prime, the number of the 15 rational sources outside the domain, and
+    // the number of pairs of the others.
+    for (p, outside_sources, inside_pairs) in [
+        (2, 1, 14 * 15 / 2),
+        (3, 3, 12 * 13 / 2),
+        (7, 5, 10 * 11 / 2),
+        (65_537, 1, 14 * 15 / 2),
+        (4_294_967_291, 1, 14 * 15 / 2),
+    ] {
+        let field = PrimeField::new(p, c).unwrap();
+        let target = PolynomialRing::new(field, "x", c).unwrap();
+        let map = RationalReduction::new(field);
+        let mut outside = 0;
+        for (text, source) in RATIONAL_SOURCES.iter().zip(&rational_sources) {
+            let image = map_into(&target, &map, source, c);
+            assert_eq!(
+                image.as_ref().map(|image| shown(image, &residue_text)),
+                reduced_terms(source, u64::from(p)),
+                "{text} into F_{p}"
+            );
+            outside += usize::from(image.is_none());
+        }
+        assert_eq!(outside, outside_sources, "{p}");
+        // A coefficient outside the domain in the first, a middle or the
+        // last place.
+        for text in [
+            format!("1/{p} + x + x^2"),
+            format!("1 + x/{p} + x^2"),
+            format!("1 + x + x^2/{p}"),
+        ] {
+            let source = polynomial(&rationals, &text, c);
+            assert!(map_into(&target, &map, &source, c).is_none(), "{text}");
+        }
+        assert_eq!(
+            keeps_sums_and_products(&rationals, &target, &map, &rational_sources, c),
+            inside_pairs,
+            "{p}"
+        );
+    }
+
+    assert_eq!(c.open_frames(), 1);
+    assert_eq!(c.retained(), Storage::new(5, 30));
+    c.release(held);
+    c.leave_frame(outer);
+    assert_eq!(c.retained(), Storage::new(0, 0));
 }

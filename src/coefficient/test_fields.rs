@@ -1,18 +1,22 @@
 //! Test-only coefficient fields of residues modulo a small prime $p$, for
 //! the tests of code that is generic over the coefficient traits, such as
-//! the elimination skeleton.
+//! the elimination skeleton, and a test-only map that reports the context,
+//! for the tests of the maps of polynomials.
 //!
 //! The coefficient traits are sealed, and the seal is visible only in
-//! `crate::coefficient` and its child modules, so the test fields that other
-//! modules need are defined here. Neither field charges the context: the
-//! code under test is then the only source of charges.
+//! `crate::coefficient` and its child modules, so the test fields and maps
+//! that other modules need are defined here. Neither field charges the
+//! context: the code under test is then the only source of charges.
 //! [`UndecidedResidues`] answers undecided for the zero test of the values
 //! of a chosen set, which may contain zero, and reports every zero test that
-//! it answers; [`ExactResidues`] always decides.
+//! it answers; [`ExactResidues`] always decides. [`ReportingMap`] is a map
+//! of the library that reports the context before each element it maps.
 
 use std::convert::Infallible;
 
-use crate::coefficient::{CoefficientField, CoefficientRing, ZeroTest, sealed};
+use crate::coefficient::{
+    CoefficientField, CoefficientMap, CoefficientRing, MapResult, ZeroTest, sealed,
+};
 use crate::context::{CancelFlag, Storage};
 use crate::number::Integer;
 use crate::{Context, Error, FaultKind, Limits, Result};
@@ -204,5 +208,37 @@ impl CoefficientField for ExactResidues {
 
     fn divide(&self, a: &u32, b: &u32, _context: &mut Context) -> Result<u32> {
         residue_quotient(self.p, *a, *b)
+    }
+}
+
+/// The map `inner`, which passes the context to `report` before it maps each
+/// element, so that a test reads the context at every step of a map of
+/// polynomials. It charges what `inner` charges.
+pub(crate) struct ReportingMap<'a, M> {
+    pub(crate) inner: M,
+    pub(crate) report: &'a dyn Fn(&Context),
+}
+
+impl<M: CoefficientMap> sealed::Sealed for ReportingMap<'_, M> {}
+
+impl<M: CoefficientMap> CoefficientMap for ReportingMap<'_, M> {
+    type Source = M::Source;
+    type Target = M::Target;
+
+    fn source(&self) -> &M::Source {
+        self.inner.source()
+    }
+
+    fn target(&self) -> &M::Target {
+        self.inner.target()
+    }
+
+    fn map(
+        &self,
+        a: &<M::Source as CoefficientRing>::Element,
+        context: &mut Context,
+    ) -> Result<MapResult<<M::Target as CoefficientRing>::Element>> {
+        (self.report)(context);
+        self.inner.map(a, context)
     }
 }
