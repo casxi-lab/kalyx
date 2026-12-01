@@ -24,17 +24,19 @@ terms to the [term core](../terms/contract.md).
 A0 (tested); planned for tier A2 in release 0.2. Their Lean specification is
 in `verification/Kalyx/Spec/Polynomials/`, and `verification/statements.json`
 records the state of its statements, as
-[requirements and statements](#requirements-and-statements) lists. Division
-with remainder, the GCDs, modular powers, evaluation and the maps of
-polynomials coefficient by coefficient, which [FLD-R08](#fld-r08),
-[FLD-R09](#fld-r09), [POL-R12](#pol-r12) to [POL-R14](#pol-r14) and
-[FLD-R11](#fld-r11) state, and the polynomial ring as a coefficient ring,
-which [POL-R15](#pol-r15), [FLD-R05](#fld-r05) and [FLD-R20](#fld-r20)
-state, are planned for release 0.2. The polynomials are written anew for kalyx
-after the design rules of the architecture: no code and no test is taken over
-from the earlier implementation, which served as a reference, so [PORTING](../../../PORTING.md) has no row for them; it records
-the parts of their Lean specification that are taken over from the
-specification of the earlier implementation. Their first caller in the library
+[requirements and statements](#requirements-and-statements) lists. The
+polynomial ring as a coefficient ring, which [POL-R15](#pol-r15),
+[FLD-R05](#fld-r05) and [FLD-R20](#fld-r20) state, and the maps of
+polynomials coefficient by coefficient, which [FLD-R11](#fld-r11) states,
+are implemented. Division with remainder, the GCDs, modular powers and
+evaluation, which [FLD-R08](#fld-r08), [FLD-R09](#fld-r09) and
+[POL-R12](#pol-r12) to [POL-R14](#pol-r14) state, are planned for release
+0.2. The polynomials are written anew for kalyx after the design rules of
+the architecture: no code and no test is taken over from the earlier
+implementation, which served as a reference, so
+[PORTING](../../../PORTING.md) has no row for them; it records the parts of
+their Lean specification that are taken over from the specification of the
+earlier implementation. Their first caller in the library
 is the [command entry](../command/contract.md), with its operations `expand`
 and `diff`, which
 [expansion and differentiation of a request](#expansion-and-differentiation-of-a-request)
@@ -51,29 +53,30 @@ states.
   accessors; zero, one, the variable $x$, constants, negation, sums,
   differences, products, powers by repeated squaring and the derivative,
   generic over the coefficient ring;
-  the degree and the terms of a polynomial; the storage cost; and over
+  the degree and the terms of a polynomial; the storage cost; the
+  implementation of `CoefficientRing` for `PolynomialRing<K>`, whose
+  `same_parent` compares the coefficient rings and the names of the
+  variables and whose `measure` is the storage cost; the map of a
+  polynomial along a `CoefficientMap`, coefficient by coefficient; and over
   $\mathbb{Q}$ the expansion of a term into a polynomial, including
   coefficients that cancel to 0, the conversion back to a term and the
   derivative of a term; and the executable specification of the polynomials
   (tier A2) in Lean, with its statements and the replays of its vectors, which
-  also states the shared algorithms over a coefficient field, evaluation, the
-  maps of polynomials coefficient by coefficient and the polynomial ring as a
-  coefficient ring, planned for release 0.2.
+  also states the shared algorithms over a coefficient field and evaluation,
+  planned for release 0.2.
 - **Excluded, with their owners.**
-  - Multivariate rings, monomial orders, the coefficient rings and fields other
-    than $\mathbb{Q}$, $\mathbb F_p$, the integers and the residue rings, and
-    the implementation of `CoefficientRing` for `PolynomialRing<K>`: the
-    coefficient fields of release 0.2. The requirements of that
-    implementation are stated below, marked as planned, and the Lean
-    specification of the polynomials states them already.
+  - Multivariate rings, monomial orders, and the coefficient rings and fields
+    other than $\mathbb{Q}$, $\mathbb F_p$, the integers, the residue rings
+    and the polynomial rings over them: the coefficient fields of release
+    0.2.
   - A value that stores a ring together with a polynomial, and the check of
     such pairs, which fails with `VariableMismatch` when two rings differ:
     with the first value that stores such a pair.
   - The implementation of the shared algorithms over a coefficient field,
-    division with remainder, the GCDs and modular powers, and of evaluation
-    and the maps of polynomials coefficient by coefficient: release 0.2,
-    planned. Their requirements are stated below, marked as planned, and the
-    Lean specification of the polynomials states them already. The
+    division with remainder, the GCDs and modular powers, and of evaluation:
+    release 0.2, planned. Their requirements are stated below, marked as
+    planned, and the Lean specification of the polynomials states them
+    already. The
     multimodular GCD over $\mathbb{Q}$, factorization and the operations of
     the command entry that call the shared algorithms: the basic polynomial
     algorithms over $\mathbb{Q}$, release 0.2.
@@ -106,7 +109,14 @@ The module `kalyx::polynomial` holds:
     `negate(a, context)`, `add(a, b, context)`, `subtract(a, b, context)`,
     `multiply(a, b, context)`, `power(a, exponent, context)` with a `u64`
     exponent and `derivative(a, context)`, each of which returns
-    `Result<Polynomial<K>>`;
+    `Result<Polynomial<K>>`; `map(map, polynomial, context)`, for a map
+    `M: CoefficientMap<Target = K>` and a `Polynomial<M::Source>`, which
+    returns `Result<MapResult<Polynomial<K>>>`; and the implementation of
+    `CoefficientRing` with `Element = Polynomial<K>` and
+    `Undecided = Infallible`, whose methods `zero`, `one`, `negate`, `add`,
+    `subtract` and `multiply` are the operations of the same names, one
+    implementation, while `same_parent`, `from_integer`, `zero_test` and
+    `measure` exist only as methods of the trait;
   - for `PolynomialRing<Rationals>`: `expand(term, context)`, which returns
     `Result<Polynomial>`, and `to_term(polynomial, context)` and
     `differentiate(term, context)`, which return `Result<Term>`;
@@ -114,8 +124,8 @@ The module `kalyx::polynomial` holds:
   `degree()`, which returns `Option<u64>`, `is_zero()`, `degrees()`, which
   returns `&[u64]`, and `coefficients()`, which returns `&[K::Element]`;
   `Clone`, which copies the terms, as the coefficient-field trait requires of
-  its elements for the polynomial ring that is planned to implement it; and a
-  shallow `Debug`, which shows the degree and the number of terms.
+  the elements of the polynomial ring; and a shallow `Debug`, which shows the
+  degree and the number of terms.
 
 Every method that may allocate or iterate takes the context last, and every
 operation takes the ring as `&self`
@@ -126,13 +136,19 @@ nothing. `Polynomial` implements neither `PartialEq`, `Eq`, `PartialOrd`,
 `compile_fail` documentation test of `Polynomial` checks that `==` does not
 compile (`E0369`), and tests compare the slices that the accessors return. A
 second `compile_fail` documentation test, on `zero`, checks that code generic
-over every `K: CoefficientRing` cannot call the operations (`E0599`). The
-crate root re-exports nothing of the component.
+over every `K: CoefficientRing` cannot call the operations (`E0599`), and a
+third, on the implementation of `CoefficientRing` in
+`src/polynomial/ring.rs`, that a polynomial ring is not a `CoefficientField`
+(`E0277`). With the trait in scope, method syntax on a ring still reaches
+the inherent operations, which share their names, checks and charges with
+the methods. The crate root re-exports nothing of the component.
 
 Crate-internal items of other components that the polynomials use:
 `check_name`, the rule of symbol names of the term core, which also rejects
 the reserved names; and `check_width_at` and `check_bound_at` of the context,
-for amounts bounded by a machine width or beyond `u64::MAX`.
+for amounts bounded by a machine width or beyond `u64::MAX`. The seal of the
+coefficient traits is private to the coefficient fields, so
+`src/coefficient.rs` implements it for `PolynomialRing<K>`.
 
 ## Rules
 
@@ -148,7 +164,10 @@ for amounts bounded by a machine width or beyond `u64::MAX`.
 - **Polynomials belong to their ring.** The methods assume that the
   polynomials they are given belong to the receiver: built by it, or by a
   ring with the same coefficient ring and variable. They never compare rings
-  and never call `same_parent`. In this release no value stores a parent
+  and never call `same_parent`, which only the implementation of the trait
+  offers, to a caller that compares two rings; the map takes the coefficient
+  ring of its receiver to be the target of its map of coefficients and does
+  not compare them either. In this release no value stores a parent
   together with an element: the conversions take the ring as their receiver
   and a term or a polynomial as their argument, and the command entry
   converts every polynomial back to a term with the ring that built it.
@@ -222,6 +241,19 @@ partial sum of the rows of a product:
    through this cost, at least one node per term, as the
    [architecture](../../architecture.md#limits) derives the counts of
    elements from `max_nodes`; there is no other bound on the number of terms.
+
+The [map coefficient by coefficient](#maps-coefficient-by-coefficient) is
+also checked while it builds its image. It enters a frame of the context,
+which fails with `ResourceLimit`, `LimitId::Field(Frames)`, no scope, when
+`max_frames` frames are open. After each term that it writes, it records the
+storage cost of the terms written so far, by the formula below with the
+variable name, as the cost of the frame with `set_frame_cost`, which checks
+that cost together with the other open frames and the reserved temporaries
+and fails with `LimitId::Field(Nodes)` or `LimitId::Field(StorageBytes)` and
+the scope `Frame`. So an image whose cost does not fit fails at scope
+`Frame`, at the first term that does not fit. The image is then checked as
+every result, its degree only there: the map keeps the degrees of its
+source.
 
 There is no hidden cap
 ([convention 6](../../conventions/public-api.md#6-no-hidden-caps)). A
@@ -307,6 +339,75 @@ All operations are generic over the coefficient ring. Each charges as the
 
 A failure of a coefficient operation, such as `ResourceLimit` naming
 `max_integer_bits`, ends the operation with that error.
+
+### The polynomial ring as a coefficient ring
+
+For every coefficient ring `K` whose zero test always decides,
+`PolynomialRing<K>` implements the trait `CoefficientRing` of the
+[coefficient fields](../numbers/contract.md#the-coefficient-field-trait),
+with the polynomials as its elements, so a polynomial ring is the
+coefficient ring of another polynomial ring: `PolynomialRing` over
+`PolynomialRing<Rationals>` is $\mathbb{Q}[x][y]$, whose coefficients are
+polynomials of $\mathbb{Q}[x]$.
+
+- **The ring operations.** `zero`, `one`, `negate`, `add`, `subtract` and
+  `multiply` are the [operations](#operations) of the same names, one
+  implementation: each method calls the shared algorithm that the operation
+  calls, with the same checks and charges.
+- **`from_integer`.** The image $n \cdot 1$ of an integer is the
+  `from_integer` of $K$, with its checks and charges, and then the constant
+  of that element, as `constant` takes it: the zero test of $K$, the checks
+  of a result and its charge. So over $\mathbb F_7$ the image of 7 is the
+  zero polynomial.
+- **`zero_test`** reads the stored form, `Zero` exactly for the zero
+  polynomial, which has no term, and `Nonzero` otherwise; it takes constant
+  time and charges nothing.
+- **`measure`** is `storage`, the [storage cost](#storage-cost) of a
+  polynomial, the univariate formula of the
+  [architecture](../../architecture.md#storage-bytes) with the `measure` of
+  $K$ for each coefficient; it takes no context and charges nothing.
+- **`same_parent`** compares the coefficient rings with the `same_parent` of
+  $K$, with its charges, then charges one unit per byte of the shorter of
+  the two variable names, whatever the coefficient rings gave, and then
+  compares the names byte by byte, as the expansion compares a symbol with
+  the variable. It is `true` exactly when both are the same. A ring whose
+  variable is also the variable of its coefficient ring, such as
+  $(\mathbb{Q}[x])[x]$, is allowed, and nothing checks for it.
+- **Not a field.** A polynomial ring is a ring and not a field: it
+  implements neither `CoefficientField` nor `ExactDivision` nor
+  `UnitInverse`.
+
+### Maps coefficient by coefficient
+
+`map(map, polynomial, context)` maps a polynomial over the source of a
+`CoefficientMap` into the ring that receives it, whose coefficient ring is
+taken to be the target of the map; neither the parents nor the variables
+are compared, as no operation compares them.
+
+1. **Entry.** The map takes a `mark()` of the context and enters a frame,
+   which charges one unit and fails at `max_frames`.
+2. **Walk.** The terms of the polynomial are mapped in increasing degree.
+   The map of each coefficient checks and charges as that map states; a
+   coefficient outside the domain of the map ends the walk. The image of
+   every other coefficient is tested for zero by the coefficient ring of the
+   receiver and, when it is not zero, written at the degree of its term;
+   after each term written, the storage cost of the terms written so far is
+   recorded as the cost of the frame with `set_frame_cost`, which charges one
+   unit and checks that cost as the [limits](#limits) state.
+3. **Exit.** When a coefficient lies outside the domain, the map restores
+   the mark of its entry, which closes its frame, and returns
+   `MapResult::NotInDomain`; when the map of a coefficient, a zero test or
+   the cost of the frame fails, it restores the mark and returns that error.
+   Otherwise it leaves its frame, checks the image as every result is
+   checked, charges one unit for it and returns `MapResult::Mapped` of the
+   image.
+
+So after every outcome of the map, `retained()` of the context is what it
+was on entry, and a reservation made before the call is kept, as the
+[context](../context/contract.md#frames-and-temporaries) states for a
+restore. Where it is defined, the map of polynomials preserves sums and
+products, and a total map gives the image of every polynomial
+([FLD-R11](#fld-r11)).
 
 ### Expansion
 
@@ -443,6 +544,13 @@ behalf of a coefficient operation.
 | The copy with which a power $k \ge 1$ starts | 1 per term, then its result |
 | The operations of the coefficient ring: `one`, `from_integer`, `negate`, `add`, `subtract`, `multiply` and `zero_test` | as the coefficient ring charges them; over $\mathbb{Q}$ one unit each, except `multiply`, which charges the product of the machine words of its operands, one unit for coefficients of at most 64 bits, and the zero test nothing |
 | The checks of a degree, an exponent, a depth or a storage cost, and `measure` of the coefficient ring | none |
+| `same_parent` of two rings | the `same_parent` of the coefficient ring, then 1 per byte of the shorter of the two variable names, whatever the coefficient rings gave |
+| `from_integer` of the ring | the `from_integer` of the coefficient ring and its zero test, then the result |
+| `zero_test` and `measure` of the ring | none |
+| The frame of a map coefficient by coefficient, on entry | 1 |
+| A coefficient of a map, and the zero test of its image | as the map and the coefficient ring charge them |
+| A term written by a map, recording the cost of its frame | 1 |
+| The mark that a map restores, or the frame that it leaves | none |
 | A node entered by the expansion, before its children | 1 |
 | A symbol entered by the expansion | 1 more per byte of the shorter of its name and the variable name |
 | A term of a polynomial that is converted back | 1, then the constructors of the term core |
@@ -456,15 +564,32 @@ second row, three steps and one addition, and the result; $(x + 1)^2$ charges
 $x^2 + 2x + 1$ charges 8; and the expansion of `x + 1` charges 13. Drop is
 not charged.
 
+`same_parent` of $\mathbb{Q}[x]$ and another $\mathbb{Q}[x]$, of
+$\mathbb{Q}[x]$ and $\mathbb{Q}[y]$, and of $\mathbb F_5[x]$ and
+$\mathbb F_7[x]$ charges 1 each, and of $\mathbb{Q}[ab]$ and
+$\mathbb{Q}[abc]$, and of two rings $\mathbb{Q}[x][y]$, 2 each.
+`from_integer` charges 2 in $\mathbb{Q}[x]$ for every integer, 3 in
+$\mathbb F_7[x]$, whose `from_integer` divides by 7, and 3 in
+$\mathbb{Q}[x][y]$. Along the map of the integers into $\mathbb F_7$, the
+map of $x^2 + 9$ into $\mathbb F_7[x]$ charges 8: 1 for the frame; for each
+of the coefficients 9 and 1, 2 for its map and 1 for the cost of the frame;
+and 1 for the result. That of $7x + 1$ charges 7, since the image 0 of 7
+writes no term and records no cost. Along the reduction of the rationals
+into $\mathbb F_7$, the map of $x + 1/7$ charges 3: 1 for the frame and 2
+for the reduction of the denominator 7 of $1/7$, its first coefficient,
+which ends it with `NotInDomain`.
+
 ### Traversal and stack
 
 - **No native recursion.** The expansion is one loop over its stack. A frame
   holds owned terms, whose clones only increment a count, copied scalars, and
   the owned total of an open product or sum, never a borrowed reference; a
   register carries the polynomial of the last finished subterm to the frame
-  that waits for it. The arithmetic and the conversion are loops over the
-  terms of their operands, and no function of the component calls itself,
-  directly or through another.
+  that waits for it. The arithmetic, the conversion and the map coefficient
+  by coefficient are loops over the terms of their operands, and no function
+  of the component calls itself, directly or through another. The frame that
+  the map enters is a frame of the context, which accounts for its image,
+  not a frame of a stack.
 - **Depth.** The stack holds one frame for each node whose children are
   being visited, and at most one more, so at most one more frame than the
   depth of the term, which the entry bounds by `max_depth`. The native stack
@@ -531,12 +656,10 @@ requirements of the component have no identifier there: the component numbers
 them `POL-R01` to `POL-R15`, each with a name of what it states. No identifier
 is ever renumbered or reused. Each entry states the requirement as kalyx
 implements it, and the tests that are its evidence. [FLD-R08](#fld-r08),
-[FLD-R09](#fld-r09), [POL-R12](#pol-r12) to [POL-R14](#pol-r14) and
-[FLD-R11](#fld-r11) state the shared algorithms over a coefficient field,
-evaluation and the maps of polynomials of release 0.2, and
-[POL-R15](#pol-r15), [FLD-R05](#fld-r05) and [FLD-R20](#fld-r20) the
-polynomial ring as a coefficient ring of release 0.2, which are planned and
-not implemented yet. The Lean specification states every requirement, as
+[FLD-R09](#fld-r09) and [POL-R12](#pol-r12) to [POL-R14](#pol-r14) state the
+shared algorithms over a coefficient field and evaluation of release 0.2,
+which are planned and not implemented yet. The Lean specification states
+every requirement, as
 [requirements and statements](#requirements-and-statements) lists.
 [FLD-R05](#fld-r05) states the comparison of the parents and the pair check
 for the polynomial rings, but no value of the component stores a parent
@@ -544,8 +667,9 @@ together with an element, as
 [the two types](#the-two-types-and-the-receiver-rule) state, so no pair
 check applies to the polynomials in this release. Tests are in
 `tests/polynomials.rs` unless the entry names `src/polynomial/tests.rs`,
-`tests/polynomial_properties.rs`, `src/term/tests.rs`, `tests/command.rs`
-or a documentation test in `src/polynomial.rs`.
+`tests/polynomial_properties.rs`, `tests/coefficient.rs`,
+`src/term/tests.rs`, `tests/command.rs` or a documentation test in
+`src/polynomial.rs` or `src/polynomial/ring.rs`.
 
 ### FLD-R01
 
@@ -869,8 +993,8 @@ not part of this entry.
 
 ### FLD-R11
 
-**Homomorphisms.** Planned for release 0.2: a polynomial is mapped along a map
-of coefficients, each edge of the homomorphism graph of the
+**Homomorphisms.** A polynomial is mapped along a map of coefficients, each
+edge of the homomorphism graph of the
 [exact numbers](../numbers/contract.md#fld-r11), coefficient by coefficient.
 When every coefficient lies in the domain of the map, the result is the
 polynomial of the images, without the terms whose image is zero; otherwise it
@@ -878,18 +1002,25 @@ is the result state `notInDomain`, which is not an error. Where it is defined,
 the map of polynomials preserves sums and products, and a total map gives the
 exact image of every polynomial. The map of an element is that of
 [FLD-R11](../numbers/contract.md#fld-r11) of the exact numbers; the checks and
-the charges under the request context and the maps of multivariate polynomials
-are not part of this entry.
+the charges under the request context, which
+[maps coefficient by coefficient](#maps-coefficient-by-coefficient) and
+[charges](#charges) state, and the maps of multivariate polynomials are not
+part of this entry.
 
-- **Implemented here.** Nothing yet; planned for release 0.2.
-- **Evidence.** The statements of the specification that
-  [requirements and statements](#requirements-and-statements) lists; the
-  tests come with the implementation.
+- **Implemented here.** `PolynomialRing::map` in `src/polynomial.rs` and
+  `src/polynomial/maps.rs`, with `Context::mark` and `Context::restore`.
+- **Evidence.** Positive: `coefficient_maps_extend_to_polynomials`, along
+  the four maps of the exact numbers, whose images keep sums and products.
+  Negative: the same test, with a coefficient outside the domain in the
+  first, a middle and the last place, and in `src/polynomial/tests.rs`
+  `a_map_stopped_outside_its_domain_restores_the_entry_mark`. Also, in
+  `tests/coefficient.rs`, `polynomial_rings_are_charged_exactly_and_roll_back`
+  and `polynomial_rings_are_cancelled_at_every_charge_point`.
 
 ### POL-R15
 
-**The polynomial ring as a coefficient ring.** Planned for release 0.2:
-`PolynomialRing<K>` implements the trait `CoefficientRing` of the [exact
+**The polynomial ring as a coefficient ring.** `PolynomialRing<K>`
+implements the trait `CoefficientRing` of the [exact
 numbers](../numbers/contract.md#the-coefficient-field-trait), with
 `Polynomial<K>` as its elements and the reason `Infallible` of an undecided zero
 test, over every coefficient ring $K$ whose zero test always decides; so a
@@ -908,17 +1039,25 @@ and the zero test answers zero exactly for the zero polynomial. `measure` is the
 each coefficient; it reads no limits and cannot fail, and the checks of every
 result read the same cost. A polynomial ring is a ring and not a field: $x$ is
 not a unit, and the ring implements neither `CoefficientField` nor exact
-division nor the inverse of a unit. The charges of the methods are not part of
-this entry.
+division nor the inverse of a unit. The charges of the methods, which
+[charges](#charges) states, are not part of this entry.
 
-- **Implemented here.** Nothing yet; planned for release 0.2.
-- **Evidence.** The statements of the specification that
-  [requirements and statements](#requirements-and-statements) lists; the
-  tests come with the implementation.
+- **Implemented here.** `src/polynomial/ring.rs`, whose methods call the
+  shared algorithms of `src/polynomial/arithmetic.rs` that the operations
+  call, with the seal of the trait in `src/coefficient.rs`.
+- **Evidence.** Positive:
+  `polynomial_rings_satisfy_the_ring_axioms_under_the_tool` in
+  `tests/coefficient.rs`, and
+  `polynomial_rings_measure_by_the_storage_formula`. Negative: the
+  `compile_fail` documentation test in `src/polynomial/ring.rs`, which fails
+  to pass a polynomial ring where a `CoefficientField` is required
+  (`E0277`). Also, in `tests/coefficient.rs`,
+  `polynomial_rings_are_charged_exactly_and_roll_back` and
+  `polynomial_rings_are_cancelled_at_every_charge_point`.
 
 ### FLD-R05
 
-**Parents of the polynomial rings.** Planned for release 0.2, the part of
+**Parents of the polynomial rings.** The part of
 [FLD-R05](../numbers/contract.md#fld-r05) of the exact numbers that applies to
 the polynomial ring as a coefficient ring: `same_parent` of two polynomial
 rings is `true` exactly when their coefficient rings are the same parent, by
@@ -929,17 +1068,22 @@ polynomials of different rings, whatever the polynomials, and only for those.
 No value of the component stores a parent together with an element in this
 release ([parents and elements](#parents-and-elements)), so the pair check
 does not apply to the polynomials yet. How the implementation compares the
-names of the variables, and what `same_parent` charges, are not part of this
-entry.
+names of the variables, and what `same_parent` charges, which [the
+polynomial ring as a coefficient
+ring](#the-polynomial-ring-as-a-coefficient-ring) and [charges](#charges)
+state, are not part of this entry.
 
-- **Implemented here.** Nothing yet; planned for release 0.2.
-- **Evidence.** The statements of the specification that
-  [requirements and statements](#requirements-and-statements) lists; the
-  tests come with the implementation.
+- **Implemented here.** `same_parent` in `src/polynomial/ring.rs`, with the
+  comparison of names of `src/polynomial/expansion.rs`.
+- **Evidence.** Positive:
+  `polynomial_rings_compare_their_coefficient_rings_and_variables`, with
+  rings built apart that are the same parent. Negative: the same test, with
+  rings whose variables, whose coefficient rings or whose inner variables
+  differ.
 
 ### FLD-R20
 
-**Identity of the polynomial rings.** Planned for release 0.2, the part of
+**Identity of the polynomial rings.** The part of
 [FLD-R20](../numbers/contract.md#fld-r20) of the exact numbers that applies to
 the polynomial ring as a coefficient ring: a polynomial ring is determined by
 its defining data, the parent of its coefficient ring and the name of its
@@ -949,10 +1093,12 @@ $\mathbb{Q}[x][y]$ and $\mathbb{Q}[z][y]$; where the coefficient ring compares
 its parents by their defining data, so does the polynomial ring. The maps of
 polynomials are those of [FLD-R11](#fld-r11).
 
-- **Implemented here.** Nothing yet; planned for release 0.2.
-- **Evidence.** The statements of the specification that
-  [requirements and statements](#requirements-and-statements) lists; the
-  tests come with the implementation.
+- **Implemented here.** `same_parent` in `src/polynomial/ring.rs`.
+- **Evidence.** Positive:
+  `polynomial_rings_compare_their_coefficient_rings_and_variables`, with
+  rings of the same defining data built apart. Negative: the same test, with
+  $\mathbb{Q}[x]$ and $\mathbb{Q}[y]$, $\mathbb F_5[x]$ and
+  $\mathbb F_7[x]$, and $\mathbb{Q}[x][y]$ and $\mathbb{Q}[z][y]$.
 
 ### Requirements and statements
 
@@ -1113,6 +1259,29 @@ of their operands.
    budget fails; they assert no other amount.
 9. **No message text.** No test asserts the message of an error; tests
    compare the kind, the span and the exceeded limit.
+10. **The polynomial ring as a coefficient ring.**
+    `polynomial_rings_compare_their_coefficient_rings_and_variables` checks
+    the results and the charges of `same_parent`, and
+    `polynomial_rings_measure_by_the_storage_formula` that `measure` is the
+    storage cost. In `tests/coefficient.rs`, the property-testing tool of
+    the coefficient fields runs the methods of the trait on
+    $\mathbb{Q}[x]$ and on $\mathbb F_p[x]$ for its five primes, with
+    elements built only through the operations of the ring: the ring axioms
+    and the zero test, 1,000 cases from fixed seeds for each ring, against a
+    model of coefficient tables over the model of the coefficient ring
+    (`polynomial_rings_satisfy_the_ring_axioms_under_the_tool`), and its
+    work and cancellation checks, 1,000 runs for each ring from fixed seeds,
+    with `same_parent` and the map coefficient by coefficient
+    (`polynomial_rings_are_charged_exactly_and_roll_back`,
+    `polynomial_rings_are_cancelled_at_every_charge_point`). The samples of
+    $\mathbb{Q}[x]$ are small, so that the model, whose rationals are
+    fractions of `i128`, does not overflow.
+11. **Maps.** `coefficient_maps_extend_to_polynomials` maps polynomials
+    along the four maps of the exact numbers, and
+    `a_map_stopped_outside_its_domain_restores_the_entry_mark` in
+    `src/polynomial/tests.rs` reads `retained()` of the context at each step
+    of a map that stops outside its domain after it has written terms, and
+    after it.
 
 ## Extractability
 
@@ -1138,9 +1307,14 @@ their code has been extracted.
   return early, such as the exponent 0 of a power or the choice of the rows of
   a product, are in loopless functions that call the helper with the loop.
   The terms are walked by index loops and the expansion by `while let` over
-  `Vec::pop`; no loop condition is a macro. The zero test unwraps the
-  uninhabited reason of an undecided answer with an empty `match`, the shape
-  that the records cover.
+  `Vec::pop`; no loop condition is a macro. The loop of the map coefficient
+  by coefficient is in a helper of its own, which returns from inside the
+  loop at the first coefficient outside the domain; the function that holds
+  the frame of the map has no loop and no `?` between entering the frame and
+  the `match` on the result of the walk, which restores the mark or leaves
+  the frame on every path. The zero test unwraps the uninhabited reason of
+  an undecided answer with an empty `match`, the shape that the records
+  cover.
 - **Frames and state.** The frames of the expansion, `PolynomialFrame`, hold
   owned terms, copied scalars and owned polynomials, and the register is an
   owned `Option`; no frame and no structure has a lifetime parameter, and the
@@ -1156,15 +1330,23 @@ their code has been extracted.
 - **Design rules.** The checks of a degree, an exponent, a depth and the
   name of the variable come before the charges of their operation, the checks
   of a result before its charge and before it is returned, and the order
-  check of a term before the term is appended (1). The lists of terms, the
-  rows, the totals and the stack of the expansion are allocated at run time,
-  bounded by the operands and by charged steps; rules 2 and 3 are written for
-  kernels and do not apply. Every loop step is charged, the bytes of the
-  comparison of a name before the comparison runs, except the loops of
-  `bit_length` and `highest_bit`, of at most 64 steps, and the check of the
-  variable name in `PolynomialRing::new`, which reads the name before its
-  charge, so that a rejected name charges nothing, as in the term core (4). The measure of the storage cost is a field of the list of terms (5).
-  The fields of both types are private, and a `compile_fail` documentation
+  check of a term before the term is appended; the map writes a term to its
+  image before it records the cost of its frame, which is the measure of the
+  image with the term, and drops the image when that check fails, and it
+  leaves its frame before the check of the image, so that the check does
+  not count the image twice (1). The lists of terms, the rows, the totals and the stack of the
+  expansion are allocated at run time, bounded by the operands and by
+  charged steps; rules 2 and 3 are written for kernels and do not apply.
+  Every loop step is charged, the bytes of the comparison of a name before
+  the comparison runs, except the loops of `bit_length` and `highest_bit`,
+  of at most 64 steps, and the check of the variable name in
+  `PolynomialRing::new`, which reads the name before its charge, so that a
+  rejected name charges nothing, as in the term core; a step of the map
+  coefficient by coefficient is charged by the map of its coefficient,
+  since every map of the library charges at least one unit for each
+  element, and a term that it writes also by the cost of its frame (4). The
+  measure of the storage cost is a field of the list of terms (5). The
+  fields of both types are private, and a `compile_fail` documentation
   test keeps `Polynomial` without `==` (6). The only `cfg` is `#[cfg(test)]`
   on the unit-test module and on the module that holds `push_with_cost`, the
   writer of terms with a given cost with which the unit tests reach amounts
@@ -1182,11 +1364,13 @@ their code has been extracted.
   `Option::replace`, `Box<str>` from a `&str`, and `std::convert::Infallible`,
   where the recorded empty `match` unwraps an empty enumeration of its own
   crate. An extraction also needs the methods of the coefficient-field
-  trait, `measure` among them, `Clone` of the elements, `Integer::from`, the context
-  methods `charge`, `check`, `check_storage`, `check_width_at` and
-  `check_bound_at` with `Storage::new`, the constructors and accessors of the
-  term core and its `check_name`; `Clone` and `Drop` of `Term`, a handle to a
-  shared node that the expansion clones and its frames own, through the
+  trait, `measure` among them, `map` of `CoefficientMap`, `Clone` of the
+  elements, `Integer::from`, the context methods `charge`, `check`,
+  `check_storage`, `check_width_at`, `check_bound_at`, `mark`, `restore`,
+  `enter_frame`, `set_frame_cost` and `leave_frame` with `Storage::new`, the
+  constructors and accessors of the term core and its `check_name`; `Clone`
+  and `Drop` of `Term`, a handle to a shared node that the expansion clones
+  and its frames own, through the
   structure model of `Rc` that the term core names; and `Error::new`, whose
   string literals each add a `decide +native` axiom. `Debug` uses
   `fmt::Formatter::debug_struct`; it is not part of the arithmetic.

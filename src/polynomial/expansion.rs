@@ -199,8 +199,9 @@ fn symbol(
     deliver(expansion, generator)
 }
 
-/// The smaller of two lengths, as work units.
-const fn shorter(left: usize, right: usize) -> u64 {
+/// The smaller of two lengths, as work units: the charge of a comparison of
+/// two names, here and in `same_parent` of the polynomial rings.
+pub(super) const fn shorter(left: usize, right: usize) -> u64 {
     if left < right {
         left as u64
     } else {
@@ -209,7 +210,7 @@ const fn shorter(left: usize, right: usize) -> u64 {
 }
 
 /// Whether two names have the same bytes.
-fn same_name(left: &[u8], right: &[u8]) -> bool {
+pub(super) fn same_name(left: &[u8], right: &[u8]) -> bool {
     let mut index = 0;
     while index < left.len() && index < right.len() {
         if left[index] != right[index] {

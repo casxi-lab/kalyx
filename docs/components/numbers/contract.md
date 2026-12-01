@@ -74,8 +74,8 @@ A2 in release 0.4, and the kernel has no A3 upgrade.
     number field: the number fields of release 0.2, planned; their
     requirements are stated below, marked as planned, and the Lean
     specification of the coefficient fields states them already. Mapping
-    polynomials coefficient by coefficient: the polynomial rings over the
-    new coefficient structures, release 0.2. The
+    polynomials coefficient by coefficient: the
+    [polynomials](../polynomials/contract.md#fld-r11). The
     operations on the polynomials over a prime field beyond those of the
     [polynomials](../polynomials/contract.md), such as division with
     remainder, and the Berlekamp factorization: the basic polynomial
@@ -655,7 +655,11 @@ in which nothing else is retained.
   [elimination skeleton](../elimination/contract.md): `UndecidedResidues`,
   whose zero test answers `Undecided` for chosen values, and
   `ExactResidues`. They check no sizes and charge nothing, so the rule on
-  charging does not apply to them, and no production code reaches them.
+  charging does not apply to them, and no production code reaches them. It
+  also implements `CoefficientMap` for `ReportingMap`, which passes the
+  context to a test before each element and then maps it with a map of the
+  library, with its checks and charges, for a test of the
+  [maps of polynomials](../polynomials/contract.md#maps-coefficient-by-coefficient).
 
 ### Rationals
 

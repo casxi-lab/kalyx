@@ -20,11 +20,13 @@
 //! last and returns a `Result`; `measure`, the storage cost of an element,
 //! takes no context and charges nothing. A ring that is not a field has the
 //! result-state subtraits [`ExactDivision`] and [`UnitInverse`] instead, and
-//! a map between two parents implements [`CoefficientMap`]. Every trait of
-//! the module is sealed: only this library implements them, so later
-//! releases can add required methods without breaking callers, and callers
-//! cannot define their own coefficient fields yet. No trait has a default
-//! method.
+//! a map between two parents implements [`CoefficientMap`]. The polynomial
+//! rings of [`crate::polynomial`] implement [`CoefficientRing`] as well,
+//! over every ring whose zero test always decides, and neither subtrait.
+//! Every trait of the module is sealed: only this library implements them,
+//! so later releases can add required methods without breaking callers,
+//! and callers cannot define their own coefficient fields yet. No trait has
+//! a default method.
 //!
 //! ```
 //! use kalyx::coefficient::{CoefficientField, CoefficientRing, Rationals, ZeroTest};
@@ -52,6 +54,7 @@ use std::convert::Infallible;
 
 use crate::context::{Storage, StorageCost};
 use crate::number::{Integer, Rational};
+use crate::polynomial::PolynomialRing;
 use crate::{Context, Error, FaultKind, LimitField, Result};
 
 mod integers;
@@ -72,6 +75,10 @@ mod sealed {
     /// The seal of the coefficient traits: implemented only in this library.
     pub trait Sealed {}
 }
+
+// The polynomial rings implement `CoefficientRing` in `crate::polynomial`,
+// which cannot name the seal, so the seal is implemented here.
+impl<K: CoefficientRing> sealed::Sealed for PolynomialRing<K> {}
 
 /// The answer of a zero test: the element is zero, it is not, or the test
 /// cannot decide, with the reason `U` that the ring gives.

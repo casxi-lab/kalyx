@@ -37,7 +37,9 @@ The parser (`kalyx::syntax`) checks `max_input_bytes` and `max_depth`, checks
 the count of its syntax nodes with `check_storage` at scope `Value`, and
 charges work. The polynomials (`kalyx::polynomial`) check `max_depth` and
 `max_exponent`, check the cost of every polynomial with `check_storage` at
-scope `Value`, and charge work. The command entry (`kalyx::command`) runs
+scope `Value`, and charge work; their map coefficient by coefficient holds
+the image that it builds in a frame and restores the mark of its entry when
+it stops. The command entry (`kalyx::command`) runs
 these under the context of its request, charges one unit of work for each
 entry of the operand table and for each required role of a signature,
 checks the byte sum of a nonempty operand table against `max_input_bytes`
@@ -533,7 +535,11 @@ operation:
   When no frame open at the mark is closed or given a new cost, and no
   reservation made before the mark is released, between the mark and the
   restore, `retained()` and `open_frames()` return to their values at the
-  mark.
+  mark. The first such method is the map coefficient by coefficient of the
+  [polynomials](../polynomials/contract.md#maps-coefficient-by-coefficient),
+  which restores the mark of its entry when it stops outside the domain of
+  its map and also before it returns an error, so that `retained()` is the
+  same after every outcome of it.
 
 ### Bounded output
 
@@ -603,7 +609,10 @@ library starts no threads.
    restored twice
    (`a_restore_returns_the_temporaries_and_never_raises_them`), and that
    `mark` and `restore` charge and poll nothing, also after `Cancelled` and
-   after an observed expiry (`mark_and_restore_charge_and_poll_nothing`).
+   after an observed expiry (`mark_and_restore_charge_and_poll_nothing`);
+   `a_map_stopped_outside_its_domain_restores_the_entry_mark` in
+   `src/polynomial/tests.rs` reads `retained()` at each step of a map of
+   polynomials that stops outside its domain and after it.
 7. **No message text.** No test asserts the message of an error.
 
 ## Extractability
