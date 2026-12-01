@@ -30,10 +30,9 @@ polynomials coefficient by coefficient, which [FLD-R08](#fld-r08),
 [FLD-R09](#fld-r09), [POL-R12](#pol-r12) to [POL-R14](#pol-r14) and
 [FLD-R11](#fld-r11) state, and the polynomial ring as a coefficient ring,
 which [POL-R15](#pol-r15), [FLD-R05](#fld-r05) and [FLD-R20](#fld-r20)
-state, are planned for release 0.2. The polynomials are
-written anew for kalyx after the design rules of the architecture: no code and
-no test is taken over from the earlier implementation, which served as a
-reference, so [PORTING](../../../PORTING.md) has no row for them; it records
+state, are planned for release 0.2. The polynomials are written anew for kalyx
+after the design rules of the architecture: no code and no test is taken over
+from the earlier implementation, which served as a reference, so [PORTING](../../../PORTING.md) has no row for them; it records
 the parts of their Lean specification that are taken over from the
 specification of the earlier implementation. Their first caller in the library
 is the [command entry](../command/contract.md), with its operations `expand`
@@ -890,26 +889,27 @@ are not part of this entry.
 ### POL-R15
 
 **The polynomial ring as a coefficient ring.** Planned for release 0.2:
-`PolynomialRing<K>` implements the trait `CoefficientRing` of the
-[exact numbers](../numbers/contract.md#the-coefficient-field-trait), with
-`Polynomial<K>` as its elements and the reason `Infallible` of an undecided
-zero test, over every coefficient ring $K$ whose zero test always decides;
-so a polynomial ring is the coefficient ring of another polynomial ring, as
-$\mathbb{Q}[x]$ is that of $\mathbb{Q}[x][y]$. `zero`, `one` and
-`from_integer` give the polynomials $0$, $1$ and $n \cdot 1$ of degree at most
-0, and `negate`, `add`, `subtract` and `multiply` are the
-[operations](#operations) of the ring with their checks: the methods and the
-operations are one implementation. Over a coefficient ring that is exact, the
-methods are exact: on canonical polynomials they return the canonical
+`PolynomialRing<K>` implements the trait `CoefficientRing` of the [exact
+numbers](../numbers/contract.md#the-coefficient-field-trait), with
+`Polynomial<K>` as its elements and the reason `Infallible` of an undecided zero
+test, over every coefficient ring $K$ whose zero test always decides; so a
+polynomial ring is the coefficient ring of another polynomial ring, as
+$\mathbb{Q}[x]$ is that of $\mathbb{Q}[x][y]$. `zero`, `one` and `from_integer`
+are the operations `zero`, `one` and `constant` of the ring, the last on the
+`from_integer` of $K$, and give the polynomials $0$, $1$ and $n \cdot 1$ of
+degree at most 0; `negate`, `add`, `subtract` and `multiply` are the
+[operations](#operations) of the ring; all with their checks: the methods and
+the operations are one implementation. Over a coefficient ring that is exact,
+the methods are exact: on canonical polynomials they return the canonical
 polynomials that denote the results in the polynomials of Mathlib over the
-interpretation of the coefficients, so they satisfy the ring laws of the
-trait, and the zero test answers zero exactly for the zero polynomial.
-`measure` is the [storage cost](#storage-cost) of the polynomials, with the
-`measure` of $K$ for each coefficient; it reads no limits and cannot fail,
-and the checks of every result read the same cost. A polynomial ring is a
-ring and not a field: $x$ is not a unit, and the ring implements neither
-`CoefficientField` nor exact division nor the inverse of a unit. The charges
-of the methods are not part of this entry.
+interpretation of the coefficients, so they satisfy the ring laws of the trait,
+and the zero test answers zero exactly for the zero polynomial. `measure` is the
+[storage cost](#storage-cost) of the polynomials, with the `measure` of $K$ for
+each coefficient; it reads no limits and cannot fail, and the checks of every
+result read the same cost. A polynomial ring is a ring and not a field: $x$ is
+not a unit, and the ring implements neither `CoefficientField` nor exact
+division nor the inverse of a unit. The charges of the methods are not part of
+this entry.
 
 - **Implemented here.** Nothing yet; planned for release 0.2.
 - **Evidence.** The statements of the specification that
@@ -1011,14 +1011,19 @@ under every limits, the operations of a ring are the methods with the checks
 of the polynomials; two rings are the same parent exactly when their
 coefficient rings are, by the `same_parent` of the coefficient ring, and
 their variables have the same name; and `measure` is the storage cost. The
-charges of the methods and of `same_parent` are not stated.
+charges of the methods and of `same_parent` are not stated. The operations of
+a ring take the outcome of the domain layer of each method of its coefficient
+ring: so where a polynomial ring is the coefficient ring, as $\mathbb{Q}[x]$
+is that of $\mathbb{Q}[x][y]$, the checks that its methods make on each
+coefficient, of the degree and of the storage cost, are not stated, as the bit
+checks of the coefficient operations of $\mathbb{Q}$ are not.
 
 The propositions of
 [`verification/Kalyx/Statements/Polynomials.lean`](../../../verification/Kalyx/Statements/Polynomials.lean)
 are its registered statements: twelve properties, and a positive and a
-negative example of each requirement, of which [FLD-R05](#fld-r05) and
-[FLD-R20](#fld-r20) share theirs, which fix the default limits and the sample
-order of terms unless they name others. `verification/statements.json` registers
+negative example of each requirement, which fix the default limits and the
+sample order of terms unless they name others; [FLD-R05](#fld-r05) and
+[FLD-R20](#fld-r20) share theirs. `verification/statements.json` registers
 them with the theorems of the modules in
 [`verification/Kalyx/Proofs/Polynomials/`](../../../verification/Kalyx/Proofs/Polynomials)
 and records the state of each.
