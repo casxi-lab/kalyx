@@ -2,7 +2,8 @@
 //! with one negative example each, sums scaled by numbers and taken by their
 //! primitive parts, the witnesses of negative exponents, charging and the
 //! limits of construction, deep terms on a small stack, byte-stable display,
-//! the named constants $\pi$ and $i$, and two defects of the earlier
+//! the named constants $\pi$ and $i$, the calls of the registered functions
+//! and the rules of the call constructor, and two defects of the earlier
 //! implementation that the term core does not have. The rules are those of
 //! `docs/components/terms/contract.md`.
 
@@ -75,8 +76,39 @@ fn constant(name: &str, c: &mut Context) -> Term {
     Term::constant(name, c).unwrap()
 }
 
+/// The call of the registered function `name` with `arguments`.
+fn call(name: &str, arguments: &[Term], c: &mut Context) -> Term {
+    Term::call(name, arguments, c).unwrap()
+}
+
+/// The error of the call of `name` with `arguments`, which fails, and the
+/// work that the attempt charged.
+fn call_error(name: &str, arguments: &[Term], c: &mut Context) -> (Error, u64) {
+    let before = c.work_used();
+    let error = Term::call(name, arguments, c).unwrap_err();
+    (error, c.work_used() - before)
+}
+
+/// The product of the rational `numerator / denominator` and `term`.
+fn times(numerator: i64, denominator: i64, term: &Term, c: &mut Context) -> Term {
+    let scale = rational(numerator, denominator, c);
+    product(&[scale, term.clone()], c)
+}
+
 fn show(term: &Term, c: &mut Context) -> String {
     term.display(c).unwrap()
+}
+
+/// Asserts that `term` is the call node `name(arguments)`, with its
+/// arguments in their given order.
+fn assert_call(term: &Term, name: &str, arguments: &[Term], c: &mut Context) {
+    let text = show(term, c);
+    assert_eq!(term.kind(), TermKind::Call, "{text}");
+    assert_eq!(term.as_call(), Some(name), "{text}");
+    assert_eq!(term.children().len(), arguments.len(), "{text}");
+    for (child, argument) in term.children().iter().zip(arguments) {
+        assert!(equal(child, argument, c), "{text}");
+    }
 }
 
 fn equal(left: &Term, right: &Term, c: &mut Context) -> bool {
@@ -104,6 +136,17 @@ fn rebuild(term: &Term, c: &mut Context) -> Term {
     }
     if let Some(name) = term.as_symbol() {
         return symbol(name, c);
+    }
+    if let Some(name) = term.as_constant() {
+        return constant(name, c);
+    }
+    if let Some(name) = term.as_call() {
+        let arguments: Vec<Term> = term
+            .children()
+            .iter()
+            .map(|argument| rebuild(argument, c))
+            .collect();
+        return call(name, &arguments, c);
     }
     if let Some((base, exponent)) = term.as_power() {
         let base = rebuild(base, c);
@@ -1674,6 +1717,1087 @@ fn a_negative_power_of_a_nonzero_constant_is_not_a_negative_power() {
     ] {
         assert_eq!(show(&term, c), expected);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Calls and the rules of the call constructor
+
+// A call is an atom of sums, products and powers: a core of a sum and a base
+// of a power, merged as one with every equal call, and never entered,
+// distributed over or expanded. With $f = \sin(x + y)$: $f + 2f = 3f$,
+// $f - f = 0$, $f f^2 = f^3$, $(2f)^2 = 4f^2$, $x f$ keeps the argument
+// $x + y$ as it is, and $f / f$ keeps both factors, as $x / x$ does, with $f$
+// in $N$. Calls built from equal canonical arguments are one call, the
+// arguments keep their given order, and a call comes after the constants and
+// the symbols and before the powers, by its head name and then its
+// arguments. An implementation that compared calls by their head names alone
+// would give $2 \sin x$ for $\sin x + \sin y$, and one that entered a call
+// would merge the argument $x + y$ of $f$ with the monomials $x$ and $y$
+// beside it.
+#[test]
+fn a_call_is_an_atom_of_sums_products_and_powers() {
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let y = symbol("y", c);
+    let pair = sum(&[x.clone(), y.clone()], c);
+    let f = call("sin", std::slice::from_ref(&pair), c);
+    assert_call(&f, "sin", std::slice::from_ref(&pair), c);
+    assert_eq!(f.kind().rank(), 3);
+    assert_eq!(show(&f, c), "sin(x + y)");
+    let root = call("rootn", &[y.clone(), x.clone()], c);
+    assert_call(&root, "rootn", &[y.clone(), x.clone()], c);
+    assert_eq!(show(&root, c), "rootn(y, x)");
+
+    let two_f = product(&[integer(2, c), f.clone()], c);
+    assert_eq!(show(&two_f, c), "2*sin(x + y)");
+    let total = sum(&[f.clone(), two_f.clone()], c);
+    assert_eq!(show(&total, c), "3*sin(x + y)");
+    let (coefficient, factors) = total.as_product().unwrap();
+    assert_eq!(coefficient, &Rational::from(3_i64));
+    assert_eq!(factors.len(), 1);
+    assert!(equal(&factors[0], &f, c));
+    let zero = f.subtract(&f, c).unwrap();
+    assert_eq!(zero.as_number(), Some(&Rational::from(0_i64)));
+    let monomials = sum(&[f.clone(), y.clone(), x.clone()], c);
+    assert_eq!(show(&monomials, c), "x + y + sin(x + y)");
+    let (_, coefficients, cores) = monomials.as_sum().unwrap();
+    assert_eq!(coefficients.len(), 3);
+    assert!(equal(&cores[2], &f, c));
+
+    let cube = product(&[f.clone(), power(&f, 2, c)], c);
+    assert_eq!(show(&cube, c), "sin(x + y)^3");
+    let (base, exponent) = cube.as_power().unwrap();
+    assert!(equal(base, &f, c));
+    assert_eq!(exponent, 3);
+    assert!(equal(&cube, &power(&f, 3, c), c));
+    assert_eq!(show(&power(&two_f, 2, c), c), "4*sin(x + y)^2");
+    let scaled = product(&[f.clone(), x.clone()], c);
+    assert_eq!(show(&scaled, c), "x*sin(x + y)");
+    let (_, factors) = scaled.as_product().unwrap();
+    assert_call(&factors[1], "sin", std::slice::from_ref(&pair), c);
+    let ratio = f.divide(&f, c).unwrap();
+    assert_eq!(show(&ratio, c), "sin(x + y)*sin(x + y)^(-1)");
+    let bases = ratio.negative_bases(c).unwrap();
+    assert_eq!(bases.len(), 1);
+    assert!(equal(&bases[0], &f, c));
+    let shifted = sum(&[integer(1, c), f.clone()], c);
+    let square = power(&shifted, 2, c);
+    assert_eq!(square.kind(), TermKind::Power);
+    assert_eq!(show(&square, c), "(1 + sin(x + y))^2");
+
+    let doubled = sum(&[x.clone(), x.clone()], c);
+    let two_x = product(&[integer(2, c), x.clone()], c);
+    let first = call("cos", &[doubled], c);
+    let second = call("cos", &[two_x], c);
+    assert!(equal(&first, &second, c));
+    assert_eq!(show(&product(&[first, second], c), c), "cos(2*x)^2");
+    let sines = sum(
+        &[
+            call("sin", std::slice::from_ref(&x), c),
+            call("sin", std::slice::from_ref(&y), c),
+        ],
+        c,
+    );
+    assert_eq!(show(&sines, c), "sin(x) + sin(y)");
+
+    let ordered = [
+        constant("pi", c),
+        x.clone(),
+        call("cos", std::slice::from_ref(&x), c),
+        call("sin", std::slice::from_ref(&x), c),
+        call("sin", std::slice::from_ref(&y), c),
+        power(&x, 2, c),
+    ];
+    for (index, left) in ordered.iter().enumerate() {
+        for (other, right) in ordered.iter().enumerate() {
+            let order = left.compare(right, c).unwrap();
+            assert_eq!(order, index.cmp(&other), "{index} and {other}");
+        }
+    }
+}
+
+// The factors and the monomials that a rule gives return to the merging work
+// list of the product or the sum that holds them. In a product, the powers of
+// roots and of $i$: with $s = \sqrt{x}$, $s s y = x y$, $s s x^2 = x^3$ and
+// $s s x^{-1} = x x^{-1}$, the returned $x$ merging by its key;
+// $\sqrt{x + y} \cdot 3 \cdot \sqrt{x + y} = 3x + 3y$;
+// $i \sqrt{-1} = i i = -1$ and $\sqrt{2i} \sqrt{2i} i = 2 i i = -2$; and a
+// returned root starts another round, so $\sqrt{\sqrt{x}}^4 = x$ as a
+// product of four factors. The results of the call constructor are operands
+// as any other: $2 \sin(-x) = -2 \sin x$, $\sin(x - y) + \sin(y - x) = 0$,
+// $\arccos(-x) + \arccos x = \pi$, $\mathrm{rootn}(-4, 4) - 1 = i$ and
+// $\sqrt{-12} \sqrt{12} = 12 i$. An implementation that put the factors of a
+// rule beside the merged ones, without merging them again, would give the two
+// factors $x$ and $x^2$ for $s s x^2$.
+#[test]
+fn rule_results_return_to_the_merging_worklist() {
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let y = symbol("y", c);
+    let i = constant("i", c);
+    let s = call("sqrt", std::slice::from_ref(&x), c);
+    let pair = sum(&[x.clone(), y.clone()], c);
+    let r = call("sqrt", &[pair], c);
+    let minus_one = integer(-1, c);
+    let t = call("sqrt", &[product(&[integer(2, c), i.clone()], c)], c);
+    let u = call("sqrt", std::slice::from_ref(&s), c);
+    let cases = [
+        (product(&[s.clone(), s.clone(), y.clone()], c), "x*y"),
+        (product(&[power(&x, 2, c), s.clone(), s.clone()], c), "x^3"),
+        (
+            product(&[s.clone(), power(&x, -1, c), s.clone()], c),
+            "x*x^(-1)",
+        ),
+        (product(&[r.clone(), integer(3, c), r], c), "3*x + 3*y"),
+        (
+            product(
+                &[i.clone(), call("sqrt", std::slice::from_ref(&minus_one), c)],
+                c,
+            ),
+            "-1",
+        ),
+        (product(&[t.clone(), t, i.clone()], c), "-2"),
+        (product(&[u.clone(), u.clone(), u.clone(), u], c), "x"),
+        (
+            product(&[integer(2, c), call("sin", &[x.negate(c).unwrap()], c)], c),
+            "-2*sin(x)",
+        ),
+        (
+            sum(
+                &[
+                    call("sin", &[x.subtract(&y, c).unwrap()], c),
+                    call("sin", &[y.subtract(&x, c).unwrap()], c),
+                ],
+                c,
+            ),
+            "0",
+        ),
+        (
+            sum(
+                &[
+                    call("acos", &[x.negate(c).unwrap()], c),
+                    call("acos", std::slice::from_ref(&x), c),
+                ],
+                c,
+            ),
+            "pi",
+        ),
+        (
+            sum(
+                &[
+                    call("rootn", &[integer(-4, c), integer(4, c)], c),
+                    minus_one,
+                ],
+                c,
+            ),
+            "i",
+        ),
+        (
+            product(
+                &[
+                    call("sqrt", &[integer(-12, c)], c),
+                    call("sqrt", &[integer(12, c)], c),
+                ],
+                c,
+            ),
+            "12*i",
+        ),
+    ];
+    for (term, text) in &cases {
+        assert_eq!(show(term, c), *text);
+    }
+    let kept = product(&[x.clone(), power(&x, -1, c)], c);
+    assert!(equal(&cases[2].0, &kept, c));
+    let (coefficient, factors) = cases[0].0.as_product().unwrap();
+    assert_eq!(coefficient, &Rational::from(1_i64));
+    assert_eq!(factors.len(), 2);
+    assert!(equal(&factors[0], &x, c));
+    assert!(equal(&factors[1], &y, c));
+}
+
+// For a literal degree $n$ and $k \ge n$, a power of a root reduces by the
+// degree,
+// $(\sqrt[n]{u})^k = u^{\lfloor k/n \rfloor} (\sqrt[n]{u})^{k \bmod n}$,
+// the same as a power and as a product of $k$ factors: with $s = \sqrt{x}$
+// and $r = \mathrm{rootn}(x, 3)$, $s^2 = x$, $s^5 = x^2 s$, $r^6 = x^2$,
+// $r^7 = x^2 r$ and $(r^2)^2 = x r$, while $r^2$ stays;
+// $\sqrt{2}^2 = 2$, $\sqrt{2}^3 = 2 \sqrt{2}$ and
+// $\mathrm{rootn}(-8, 3)^3 = -8$. The degree is read from the canonical
+// argument, so $\mathrm{rootn}(x, 1 + 2)^3 = x$, and a root whose degree is a
+// symbol is not reduced. The radicand returns with the bases it holds:
+// $\sqrt{x^{-1}}^2 = x^{-1}$ and $\sqrt{0 \cdot x^{-1}}^2 = 0 \cdot x^{-1}$.
+#[test]
+fn powers_of_roots_reduce_by_the_degree() {
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let n = symbol("n", c);
+    let s = call("sqrt", std::slice::from_ref(&x), c);
+    let r = call("rootn", &[x.clone(), integer(3, c)], c);
+    let two = call("sqrt", &[integer(2, c)], c);
+    let minus_eight = call("rootn", &[integer(-8, c), integer(3, c)], c);
+    let cases = [
+        (&s, 1, "sqrt(x)"),
+        (&s, 2, "x"),
+        (&s, 3, "x*sqrt(x)"),
+        (&s, 5, "x^2*sqrt(x)"),
+        (&r, 2, "rootn(x, 3)^2"),
+        (&r, 3, "x"),
+        (&r, 5, "x*rootn(x, 3)^2"),
+        (&r, 6, "x^2"),
+        (&r, 7, "x^2*rootn(x, 3)"),
+        (&two, 2, "2"),
+        (&two, 3, "2*sqrt(2)"),
+        (&minus_eight, 3, "-8"),
+    ];
+    for (root, exponent, text) in cases {
+        let raised = power(root, exponent, c);
+        assert_eq!(show(&raised, c), text, "{} to {exponent}", show(root, c));
+        let factors = vec![root.clone(); usize::try_from(exponent).unwrap()];
+        let multiplied = product(&factors, c);
+        assert!(equal(&multiplied, &raised, c), "{text} as a product");
+    }
+    let squared = power(&r, 2, c);
+    assert_eq!(show(&power(&squared, 2, c), c), "x*rootn(x, 3)");
+    let sum_degree = sum(&[integer(1, c), integer(2, c)], c);
+    let same = call("rootn", &[x.clone(), sum_degree], c);
+    assert!(equal(&same, &r, c));
+    assert!(equal(&power(&same, 3, c), &x, c));
+    let symbolic = call("rootn", &[x.clone(), n], c);
+    let kept = power(&symbolic, 5, c);
+    assert_eq!(kept.kind(), TermKind::Power);
+    assert_eq!(show(&kept, c), "rootn(x, n)^5");
+    let inverse = power(&x, -1, c);
+    let reciprocal = call("sqrt", std::slice::from_ref(&inverse), c);
+    let back = power(&reciprocal, 2, c);
+    assert!(equal(&back, &inverse, c));
+    assert!(back.has_negative_power());
+    let witness = inverse.subtract(&inverse, c).unwrap();
+    let root = call("sqrt", std::slice::from_ref(&witness), c);
+    assert_eq!(show(&root, c), "sqrt(0*x^(-1))");
+    assert!(equal(&power(&root, 2, c), &witness, c));
+}
+
+// A negative power of a root is not reduced, so the root stays in $N$: with
+// $s = \sqrt{x}$, $s^{-2}$ stays a power of $s$, $s^{-1} s^{-1} = s^{-2}$,
+// $s s^{-1}$ keeps both factors, $s^2 s^{-2} = x s^{-2}$, and
+// $\sqrt{2}^{-2}$ and $\mathrm{rootn}(x, 3)^{-6}$ stay as they are. An
+// implementation that reduced the negative powers as well would give
+// $x^{-1}$ for $s^{-2}$ and $1/2$ for $\sqrt{2}^{-2}$, which lose the root
+// from $N$.
+#[test]
+fn powers_of_roots_apply_only_to_positive_exponents() {
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let s = call("sqrt", std::slice::from_ref(&x), c);
+    let two = call("sqrt", &[integer(2, c)], c);
+    let r = call("rootn", &[x.clone(), integer(3, c)], c);
+    let inverse = power(&s, -1, c);
+    let cases = [
+        (power(&s, -2, c), "sqrt(x)^(-2)"),
+        (
+            product(&[inverse.clone(), inverse.clone()], c),
+            "sqrt(x)^(-2)",
+        ),
+        (
+            product(&[s.clone(), inverse.clone()], c),
+            "sqrt(x)*sqrt(x)^(-1)",
+        ),
+        (
+            product(&[power(&s, 2, c), power(&s, -2, c)], c),
+            "x*sqrt(x)^(-2)",
+        ),
+        (s.divide(&s, c).unwrap(), "sqrt(x)*sqrt(x)^(-1)"),
+        (power(&two, -2, c), "sqrt(2)^(-2)"),
+        (power(&r, -6, c), "rootn(x, 3)^(-6)"),
+    ];
+    for (term, text) in &cases {
+        assert_eq!(show(term, c), *text);
+        assert!(term.has_negative_power(), "{text}");
+    }
+    for (term, root) in [(&cases[0].0, &s), (&cases[5].0, &two), (&cases[6].0, &r)] {
+        let (base, exponent) = term.as_power().unwrap();
+        assert!(equal(base, root, c));
+        assert!(exponent < 0);
+        let bases = term.negative_bases(c).unwrap();
+        assert_eq!(bases.len(), 1);
+        assert!(equal(&bases[0], root, c));
+    }
+    assert!(!equal(&cases[0].0, &power(&x, -1, c), c));
+    assert_eq!(cases[5].0.as_number(), None);
+}
+
+// The seven examples at the boundaries of the rules. With $s = \sqrt{x}$,
+// $s s s s$ and $(s s)(s s)$ are both $x^2$; $\mathrm{rootn}(0, n)$ stays for
+// a symbol $n$, since the fixed points of a root need a literal degree;
+// $\cos(x^{-1} - x^{-1})$ stays $\cos(0 \cdot x^{-1})$, since a zero witness
+// matches no value table, and keeps $x$ in $N$; $\pi \pi^{-1} = 1$;
+// $\sin(x - y) + \sin(y - x) = 0$ by parity; $\arcsin \pi$ is a call; and
+// $\lvert -\lvert x \rvert \rvert = \lvert x \rvert$. An implementation that
+// reduced only the exponent equal to the degree, $s^2 = x$, would give $s^4$
+// for $s s s s$ and $x^2$ for $(s s)(s s)$; one that read the fixed points for
+// every degree would give 0 for $\mathrm{rootn}(0, n)$; one that took the
+// witness for 0 would give 1 for the cosine and lose $x$; and one without
+// parity would keep $\sin(x - y) + \sin(-x + y)$.
+#[test]
+fn rule_boundary_examples_hold() {
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let y = symbol("y", c);
+    let n = symbol("n", c);
+    let pi = constant("pi", c);
+    let s = call("sqrt", std::slice::from_ref(&x), c);
+    let flat = product(&[s.clone(), s.clone(), s.clone(), s.clone()], c);
+    let pair = product(&[s.clone(), s.clone()], c);
+    let grouped = product(&[pair.clone(), pair], c);
+    let square = power(&x, 2, c);
+    for term in [&flat, &grouped] {
+        assert_eq!(show(term, c), "x^2");
+        assert!(equal(term, &square, c));
+    }
+
+    let zero = integer(0, c);
+    let root = call("rootn", &[zero.clone(), n.clone()], c);
+    assert_call(&root, "rootn", &[zero, n], c);
+    assert_eq!(show(&root, c), "rootn(0, n)");
+
+    let inverse = power(&x, -1, c);
+    let witness = inverse.subtract(&inverse, c).unwrap();
+    assert_eq!(show(&witness, c), "0*x^(-1)");
+    let cosine = call("cos", std::slice::from_ref(&witness), c);
+    assert_call(&cosine, "cos", &[witness], c);
+    assert_eq!(show(&cosine, c), "cos(0*x^(-1))");
+    let bases = cosine.negative_bases(c).unwrap();
+    assert_eq!(bases.len(), 1);
+    assert!(equal(&bases[0], &x, c));
+
+    let one = product(&[pi.clone(), power(&pi, -1, c)], c);
+    assert_eq!(one.as_number(), Some(&Rational::from(1_i64)));
+
+    let left = call("sin", &[x.subtract(&y, c).unwrap()], c);
+    let right = call("sin", &[y.subtract(&x, c).unwrap()], c);
+    assert_eq!(
+        texts(&[left.clone(), right.clone()], c),
+        ["sin(x - y)", "-sin(x - y)"]
+    );
+    let total = sum(&[left, right], c);
+    assert_eq!(total.as_number(), Some(&Rational::from(0_i64)));
+
+    let arcsine = call("asin", std::slice::from_ref(&pi), c);
+    assert_call(&arcsine, "asin", &[pi], c);
+    assert_eq!(show(&arcsine, c), "asin(pi)");
+
+    let modulus = call("abs", std::slice::from_ref(&x), c);
+    let outer = call("abs", &[modulus.negate(c).unwrap()], c);
+    assert!(equal(&outer, &modulus, c));
+    assert_eq!(show(&outer, c), "abs(x)");
+}
+
+// The name is checked first and the number of arguments next, before any
+// argument: a name that the registry does not hold, the names `pi`, `i` and
+// `undefined` included, fails with Syntax and the span of the whole name, a
+// name not of the form of a symbol name with the span of its first character
+// that the form does not allow, and a number of arguments other than the
+// arity fails with Syntax without a span, also when an argument is outside
+// the domain, as in $\log(0, 1)$. The names are looked up by their bytes, so
+// `Sin`, `sqrt_` and `exp_` are no functions, and no check charges. An
+// implementation that checked the domain before the number of arguments
+// would give OutsideDomain for $\log(0, 1)$ and $\mathrm{rootn}(x, 0, 1)$.
+#[test]
+fn unknown_names_and_wrong_arities_fail_with_syntax_before_the_domain() {
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let zero = integer(0, c);
+    let one = integer(1, c);
+    let two = integer(2, c);
+    let three = integer(3, c);
+    for name in [
+        "f",
+        "foo",
+        "sinh",
+        "Sin",
+        "SQRT",
+        "sqrt_",
+        "ln",
+        "root",
+        "pi",
+        "i",
+        "undefined",
+        "e",
+        "exp_",
+    ] {
+        for arguments in [vec![x.clone()], vec![zero.clone()], vec![]] {
+            let (error, work) = call_error(name, &arguments, c);
+            assert_fault(&error, FaultKind::Syntax);
+            assert_eq!(error.span(), Span::new(0, name.len()), "{name}");
+            assert_eq!(work, 0, "{name}");
+        }
+    }
+    for (name, (start, end)) in [
+        ("", (0, 0)),
+        ("1sin", (0, 1)),
+        ("s-in", (1, 2)),
+        ("sin ", (3, 4)),
+        ("s\u{e9}n", (1, 3)),
+    ] {
+        let (error, work) = call_error(name, std::slice::from_ref(&x), c);
+        assert_fault(&error, FaultKind::Syntax);
+        assert_eq!(error.span(), Span::new(start, end), "{name:?}");
+        assert_eq!(work, 0, "{name:?}");
+    }
+    for (name, arguments) in [
+        ("sin", vec![]),
+        ("sin", vec![x.clone(), x.clone()]),
+        ("log", vec![zero.clone(), one.clone()]),
+        ("asin", vec![two.clone(), two.clone()]),
+        ("abs", vec![]),
+        ("rootn", vec![x.clone()]),
+        ("rootn", vec![zero.clone()]),
+        ("rootn", vec![x.clone(), zero.clone(), one.clone()]),
+        ("sqrt", vec![x.clone(), two.clone()]),
+    ] {
+        let (error, work) = call_error(name, &arguments, c);
+        assert_fault(&error, FaultKind::Syntax);
+        assert_eq!(error.span(), None, "{name}");
+        assert_eq!(work, 0, "{name}");
+    }
+    let (error, _) = call_error("log", std::slice::from_ref(&zero), c);
+    assert_fault(&error, FaultKind::OutsideDomain);
+    let (error, _) = call_error("rootn", &[x.clone(), zero], c);
+    assert_fault(&error, FaultKind::OutsideDomain);
+    for name in [
+        "sin", "cos", "tan", "asin", "acos", "atan", "exp", "log", "sqrt", "abs",
+    ] {
+        let term = call(name, std::slice::from_ref(&x), c);
+        assert_call(&term, name, std::slice::from_ref(&x), c);
+    }
+    let root = call("rootn", &[x.clone(), three.clone()], c);
+    assert_call(&root, "rootn", &[x, three], c);
+}
+
+// The degree of `rootn` is read by its canonical form and checked by the
+// class of its value: 0, a negative integer, a rational that is not an
+// integer, $\pi$ and $i$ fail with OutsideDomain without a span, before the
+// size of the degree and before any rule on the operand, so
+// $\mathrm{rootn}(0, 0)$ and $\mathrm{rootn}(1, -1)$ fail although 0 and 1 are
+// fixed points of every root, and $\mathrm{rootn}(x, -5000)$ fails with
+// OutsideDomain under the default `max_exponent`. Any other degree that is
+// not a number builds the call: a symbol, a sum, $-i$, $2 \pi$, a power and a
+// zero witness. No check charges. An implementation that checked the size
+// before the class would give ResourceLimit for $\mathrm{rootn}(x, -5000)$,
+// and one that read the degree as an exponent would reject the symbol $n$.
+#[test]
+fn rootn_degrees_outside_the_positive_integers_fail() {
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let y = symbol("y", c);
+    let n = symbol("n", c);
+    let pi = constant("pi", c);
+    let i = constant("i", c);
+    let degrees = [
+        integer(0, c),
+        integer(-1, c),
+        integer(-2, c),
+        rational(1, 2, c),
+        rational(-7, 3, c),
+        pi.clone(),
+        i.clone(),
+        integer(-5000, c),
+        sum(&[integer(1, c), integer(-1, c)], c),
+    ];
+    let operands = [x.clone(), integer(0, c), integer(1, c), integer(-4, c)];
+    for degree in &degrees {
+        for operand in &operands {
+            let (error, work) = call_error("rootn", &[operand.clone(), degree.clone()], c);
+            let text = show(degree, c);
+            assert_fault(&error, FaultKind::OutsideDomain);
+            assert_eq!(error.span(), None, "{text}");
+            assert_eq!(work, 0, "{text}");
+        }
+    }
+    let inverse = power(&y, -1, c);
+    let others = [
+        n.clone(),
+        sum(&[n.clone(), integer(1, c)], c),
+        i.negate(c).unwrap(),
+        times(2, 1, &pi, c),
+        power(&n, 2, c),
+        call("abs", &[n], c),
+        inverse.subtract(&inverse, c).unwrap(),
+    ];
+    let texts = [
+        "rootn(x, n)",
+        "rootn(x, 1 + n)",
+        "rootn(x, -i)",
+        "rootn(x, 2*pi)",
+        "rootn(x, n^2)",
+        "rootn(x, abs(n))",
+        "rootn(x, 0*y^(-1))",
+    ];
+    for (degree, text) in others.iter().zip(texts) {
+        let root = call("rootn", &[x.clone(), degree.clone()], c);
+        assert_call(&root, "rootn", &[x.clone(), degree.clone()], c);
+        assert_eq!(show(&root, c), text);
+    }
+}
+
+// A literal degree is checked as an exponent: beyond the effective bound, the
+// smaller of `max_exponent` and $2^{63} - 1$, it fails with ResourceLimit
+// naming `max_exponent`, with that bound as `allowed`, the degree as the
+// amount, or `Bound(u64::MAX)` for a degree beyond the width of `u64`, no
+// scope, and no charge. So under the default limit 4096,
+// $\mathrm{rootn}(x, 4096)$ is built and $\mathrm{rootn}(x, 4097)$ fails, as
+// does $\mathrm{rootn}(0, 4097)$ before its fixed point is read. `sqrt` has
+// no degree argument: under a limit of 1, $\mathrm{rootn}(x, 2)$ fails while
+// $\sqrt{x}$ is built; under a limit of 0, $\mathrm{rootn}(x, 1)$ fails while
+// $\mathrm{rootn}(x, n)$ is built, whose degree is no number. An
+// implementation that kept a bound of its own for the degree would build
+// $\mathrm{rootn}(x, 4097)$ or reject $\mathrm{rootn}(x, 4096)$.
+#[test]
+fn rootn_degree_beyond_max_exponent_is_a_resource_limit() {
+    let built = &mut context(wide().with_max_exponent(u64::MAX));
+    let x = symbol("x", built);
+    let n = symbol("n", built);
+    let zero = integer(0, built);
+    let natural = |value: u64, c: &mut Context| {
+        Term::number(Rational::from(Integer::from(value)), c).unwrap()
+    };
+    let beyond = Term::number(
+        Rational::parse_decimal("1180591620717411303424", built).unwrap(),
+        built,
+    )
+    .unwrap();
+    let largest = (1_u64 << 63) - 1;
+    let failures = [
+        (
+            Limits::new(),
+            x.clone(),
+            natural(4097, built),
+            4096,
+            LimitAmount::Required(4097),
+        ),
+        (
+            Limits::new(),
+            zero.clone(),
+            natural(4097, built),
+            4096,
+            LimitAmount::Required(4097),
+        ),
+        (
+            Limits::new().with_max_exponent(2),
+            x.clone(),
+            natural(3, built),
+            2,
+            LimitAmount::Required(3),
+        ),
+        (
+            Limits::new().with_max_exponent(1),
+            x.clone(),
+            natural(2, built),
+            1,
+            LimitAmount::Required(2),
+        ),
+        (
+            Limits::new().with_max_exponent(0),
+            x.clone(),
+            natural(1, built),
+            0,
+            LimitAmount::Required(1),
+        ),
+        (
+            wide().with_max_exponent(u64::MAX),
+            x.clone(),
+            natural(1 << 63, built),
+            largest,
+            LimitAmount::Required(1 << 63),
+        ),
+        (
+            wide().with_max_exponent(u64::MAX),
+            x.clone(),
+            beyond,
+            largest,
+            LimitAmount::Bound(u64::MAX),
+        ),
+    ];
+    for (limits, operand, degree, allowed, amount) in failures {
+        let c = &mut context(limits);
+        let (error, work) = call_error("rootn", &[operand, degree], c);
+        assert_limit(&error, LimitField::Exponent);
+        let exceeded = error.exceeded().unwrap();
+        assert_eq!(exceeded.allowed(), allowed);
+        assert_eq!(exceeded.amount(), amount);
+        assert_eq!(exceeded.scope(), None);
+        assert_eq!(error.span(), None);
+        assert_eq!(work, 0);
+    }
+    let c = &mut default_context();
+    let root = call("rootn", &[x.clone(), natural(4096, c)], c);
+    assert_eq!(show(&root, c), "rootn(x, 4096)");
+    let two = &mut context(Limits::new().with_max_exponent(2));
+    let square = call("rootn", &[x.clone(), natural(2, two)], two);
+    assert_call(&square, "sqrt", std::slice::from_ref(&x), two);
+    let one = &mut context(Limits::new().with_max_exponent(1));
+    assert_call(
+        &call("sqrt", std::slice::from_ref(&x), one),
+        "sqrt",
+        std::slice::from_ref(&x),
+        one,
+    );
+    let same = call("rootn", &[x.clone(), natural(1, one)], one);
+    assert!(equal(&same, &x, one));
+    let none = &mut context(Limits::new().with_max_exponent(0));
+    let symbolic = call("rootn", &[x.clone(), n.clone()], none);
+    assert_call(&symbolic, "rootn", &[x.clone(), n], none);
+    let widest = &mut context(wide().with_max_exponent(u64::MAX));
+    let root = call("rootn", &[x.clone(), natural(largest, widest)], widest);
+    assert_eq!(show(&root, widest), "rootn(x, 9223372036854775807)");
+}
+
+// A literal degree 1 gives the operand, $\mathrm{rootn}(u, 1) = u$, and a
+// literal degree 2 continues as the square root,
+// $\mathrm{rootn}(u, 2) = \sqrt{u}$, on every operand, also when the degree is
+// a sum whose canonical form is the number, as $1 + 1$; the square root then
+// follows the rules of `sqrt`, so $\mathrm{rootn}(-4, 2) = 2i$ and
+// $\mathrm{rootn}(9/4, 2) = 3/2$. Neither rule applies to another degree:
+// $\mathrm{rootn}(x, 3)$ and $\mathrm{rootn}(x, n)$ stay calls of `rootn`.
+// An implementation that kept $\mathrm{rootn}(x, 2)$ as a call of `rootn`
+// would give two calls for one value, which would not merge with
+// $\sqrt{x}$.
+#[test]
+fn rootn_of_degree_one_or_two() {
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let y = symbol("y", c);
+    let n = symbol("n", c);
+    let one = integer(1, c);
+    let two = integer(2, c);
+    let three = integer(3, c);
+    let operands = [
+        x.clone(),
+        sum(&[x.clone(), y.clone()], c),
+        x.negate(c).unwrap(),
+        power(&x, -1, c),
+        integer(0, c),
+        integer(-3, c),
+        rational(2, 5, c),
+        constant("pi", c),
+        call("sin", std::slice::from_ref(&x), c),
+    ];
+    for operand in &operands {
+        let text = show(operand, c);
+        let same = call("rootn", &[operand.clone(), one.clone()], c);
+        assert!(equal(&same, operand, c), "{text}");
+        assert_eq!(show(&same, c), text);
+        let root = call("rootn", &[operand.clone(), two.clone()], c);
+        let square = call("sqrt", std::slice::from_ref(operand), c);
+        assert!(equal(&root, &square, c), "{text}");
+        assert_eq!(show(&root, c), show(&square, c));
+    }
+    let root = call("rootn", &[x.clone(), two.clone()], c);
+    assert_call(&root, "sqrt", std::slice::from_ref(&x), c);
+    assert_eq!(show(&root, c), "sqrt(x)");
+    let pair = sum(&[one.clone(), one.clone()], c);
+    let summed = call("rootn", &[x.clone(), pair], c);
+    assert_call(&summed, "sqrt", std::slice::from_ref(&x), c);
+    let cases = [
+        (call("rootn", &[integer(-4, c), two.clone()], c), "2*i"),
+        (call("rootn", &[rational(9, 4, c), two.clone()], c), "3/2"),
+        (call("rootn", &[integer(5, c), one], c), "5"),
+    ];
+    for (term, text) in &cases {
+        assert_eq!(show(term, c), *text);
+    }
+    let cube = call("rootn", &[x.clone(), three.clone()], c);
+    assert_call(&cube, "rootn", &[x.clone(), three], c);
+    let symbolic = call("rootn", &[x.clone(), n.clone()], c);
+    assert_call(&symbolic, "rootn", &[x, n], c);
+}
+
+// The domain fails with OutsideDomain without a span only on the listed
+// exact arguments, one of each class: $\log 0$; $\log(0 \cdot x^{-1})$, where
+// a zero witness counts as 0, as it does for division; $\tan(-\pi/2)$;
+// `asin` at 2 and `acos` at $-3/2$; `asin` at $2i$ and `acos` at $-i$; and
+// `atan` at $i$. The domain is checked before parity, so the negative
+// arguments fail as the positive ones would. No check charges, but `acos` at
+// a negative number, which takes the magnitude of its numerator as
+// `Integer::absolute` does. On any other argument the call is built, such as
+// `asin` at $2 \pi$, whose domain is left to the function value. An
+// implementation that read only the number 0 as 0 would build
+// $\log(0 \cdot x^{-1})$, a call that is undefined wherever its argument is
+// defined.
+#[test]
+fn calls_outside_their_domain_on_exact_arguments_fail() {
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let pi = constant("pi", c);
+    let i = constant("i", c);
+    let inverse = power(&x, -1, c);
+    let witness = inverse.subtract(&inverse, c).unwrap();
+    let cases = [
+        ("log", integer(0, c), false),
+        ("log", witness, false),
+        ("tan", times(-1, 2, &pi, c), false),
+        ("asin", integer(2, c), false),
+        ("acos", rational(-3, 2, c), true),
+        ("asin", times(2, 1, &i, c), false),
+        ("acos", i.negate(c).unwrap(), false),
+        ("atan", i.clone(), false),
+    ];
+    let magnitude = {
+        let probe = &mut default_context();
+        Integer::from(-3_i64).absolute(probe).unwrap();
+        probe.work_used()
+    };
+    for (name, argument, charged) in &cases {
+        let text = show(argument, c);
+        let (error, work) = call_error(name, std::slice::from_ref(argument), c);
+        assert_fault(&error, FaultKind::OutsideDomain);
+        assert_eq!(error.span(), None, "{name}({text})");
+        let expected = if *charged { magnitude } else { 0 };
+        assert_eq!(work, expected, "{name}({text})");
+    }
+    let multiple = times(2, 1, &pi, c);
+    let arcsine = call("asin", std::slice::from_ref(&multiple), c);
+    assert_call(&arcsine, "asin", &[multiple], c);
+    assert_eq!(show(&arcsine, c), "asin(2*pi)");
+}
+
+// Parity: when the argument $u$ is a negative number, a product with a
+// negative coefficient or a sum whose content is negative, $f(u)$ becomes
+// $-f(-u)$ for the odd `sin`, `tan`, `asin` and `atan`, $f(-u)$ for the even
+// `cos` and `abs`, and $\arccos u$ becomes $\pi - \arccos(-u)$. The call
+// $f(-u)$ then goes through the value tables, so $\sin(-\pi) = 0$,
+// $\cos(-\pi) = -1$, $\arcsin(-1) = -\pi/2$ and $\arccos(-1) = \pi$. No other
+// argument triggers it: a sum whose content is positive, a zero witness and
+// the functions without parity, `exp`, `log`, `sqrt` and `rootn`, keep the
+// argument as it is. So $\sin(-x) + \sin x = 0$ and
+// $\sin(1 - x) + \sin(x - 1) = 0$. An implementation that negated only
+// products, as the earlier one did for `sin`, `cos` and `tan`, would keep
+// $\sin(1 - x)$ and give a sum of two calls for the last.
+#[test]
+fn parity_and_the_reflection_of_acos() {
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let y = symbol("y", c);
+    let pi = constant("pi", c);
+    let minus_x = x.negate(c).unwrap();
+    let minus_two_x = times(-2, 1, &x, c);
+    let one_minus_x = sum(&[integer(1, c), minus_x.clone()], c);
+    let x_minus_one = sum(&[x.clone(), integer(-1, c)], c);
+    let minus_pair = sum(&[minus_x.clone(), y.negate(c).unwrap()], c);
+    let inverse = power(&x, -1, c);
+    let witness = inverse.subtract(&inverse, c).unwrap();
+    let shifted = sum(&[integer(-3, c), witness.clone()], c);
+    assert_eq!(show(&shifted, c), "-3 + 0*x^(-1)");
+    let cases = [
+        ("sin", minus_x.clone(), "-sin(x)"),
+        ("tan", minus_two_x.clone(), "-tan(2*x)"),
+        ("asin", rational(-1, 2, c), "-asin(1/2)"),
+        ("atan", minus_x.clone(), "-atan(x)"),
+        ("cos", minus_x.clone(), "cos(x)"),
+        ("abs", minus_two_x, "abs(2*x)"),
+        ("acos", minus_x.clone(), "pi - acos(x)"),
+        ("acos", rational(-1, 2, c), "pi - acos(1/2)"),
+        ("sin", one_minus_x.clone(), "-sin(-1 + x)"),
+        ("cos", minus_pair, "cos(x + y)"),
+        ("tan", shifted, "-tan(3 + 0*x^(-1))"),
+        ("sin", pi.negate(c).unwrap(), "0"),
+        ("cos", pi.negate(c).unwrap(), "-1"),
+        ("cos", times(-1, 2, &pi, c), "0"),
+        ("asin", integer(-1, c), "-1/2*pi"),
+        ("acos", integer(-1, c), "pi"),
+        ("abs", integer(-3, c), "3"),
+        ("exp", minus_x.clone(), "exp(-x)"),
+        ("log", integer(-2, c), "log(-2)"),
+        ("sqrt", minus_x.clone(), "sqrt(-x)"),
+        ("sin", x_minus_one.clone(), "sin(-1 + x)"),
+        ("sin", witness, "sin(0*x^(-1))"),
+    ];
+    for (name, argument, text) in &cases {
+        let result = call(name, std::slice::from_ref(argument), c);
+        assert_eq!(show(&result, c), *text, "{name}");
+    }
+    let root = call("rootn", &[minus_x.clone(), integer(3, c)], c);
+    assert_eq!(show(&root, c), "rootn(-x, 3)");
+
+    let sine = call("sin", std::slice::from_ref(&x), c);
+    let odd = call("sin", std::slice::from_ref(&minus_x), c);
+    let (coefficient, factors) = odd.as_product().unwrap();
+    assert_eq!(coefficient, &Rational::from(-1_i64));
+    assert_eq!(factors.len(), 1);
+    assert!(equal(&factors[0], &sine, c));
+    let reflected = call("acos", std::slice::from_ref(&minus_x), c);
+    let (offset, coefficients, cores) = reflected.as_sum().unwrap();
+    assert_eq!(offset, &Rational::from(0_i64));
+    assert_eq!(
+        coefficients,
+        [Rational::from(1_i64), Rational::from(-1_i64)]
+    );
+    assert!(equal(&cores[0], &pi, c));
+    assert_call(&cores[1], "acos", std::slice::from_ref(&x), c);
+    let cancelled = sum(&[odd, sine], c);
+    assert_eq!(cancelled.as_number(), Some(&Rational::from(0_i64)));
+    let even = call("cos", std::slice::from_ref(&minus_x), c);
+    let cosine = call("cos", &[x], c);
+    assert!(equal(&even, &cosine, c));
+    let both = sum(
+        &[
+            call("sin", &[one_minus_x], c),
+            call("sin", &[x_minus_one], c),
+        ],
+        c,
+    );
+    assert_eq!(both.as_number(), Some(&Rational::from(0_i64)));
+}
+
+// The value tables. The point values at 0, 1, $-1$ and $i$:
+// $\sin 0 = \tan 0 = 0$, $\cos 0 = \exp 0 = 1$, $\log 1 = 0$, the roots at 0
+// and 1 for a literal degree, `asin`, `acos` and `atan` at $-1$, 0 and 1, and
+// $\lvert i \rvert = 1$. The quarter turns of `sin`, `cos` and `tan` at
+// $q \pi$ with $2q$ an integer of any size. The absolute values of a
+// rational, of $c \pi$ and of $c i$, and
+// $\lvert \lvert u \rvert \rvert = \lvert u \rvert$. A value $q \pi$ is the
+// product of $q$ and the single factor $\pi$, $1 \pi$ is $\pi$ and $0 \pi$ is
+// the number 0. The tables match only these shapes: a product
+// with another factor, such as $\pi x$, $\pi \cdot (x^{-1})^0$ or $2 i \pi$,
+// matches none, and $\sin(\pi/3)$, $\lvert 2x \rvert$ and
+// $\lvert \sqrt{2} \rvert$ stay calls. An implementation that matched
+// $\pi \cdot (x^{-1})^0$ as $\pi$ would give $-1$ for its cosine and lose $x$
+// from $N$.
+#[test]
+fn point_values_quarter_turns_and_absolute_values() {
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let pi = constant("pi", c);
+    let i = constant("i", c);
+    let zero = integer(0, c);
+    let one = integer(1, c);
+    let minus_one = integer(-1, c);
+    let points = [
+        ("sin", vec![zero.clone()], "0"),
+        ("tan", vec![zero.clone()], "0"),
+        ("cos", vec![zero.clone()], "1"),
+        ("exp", vec![zero.clone()], "1"),
+        ("log", vec![one.clone()], "0"),
+        ("sqrt", vec![zero.clone()], "0"),
+        ("sqrt", vec![one.clone()], "1"),
+        ("rootn", vec![zero.clone(), integer(5, c)], "0"),
+        ("rootn", vec![one.clone(), integer(7, c)], "1"),
+        ("asin", vec![zero.clone()], "0"),
+        ("asin", vec![one.clone()], "1/2*pi"),
+        ("asin", vec![minus_one.clone()], "-1/2*pi"),
+        ("acos", vec![zero.clone()], "1/2*pi"),
+        ("acos", vec![one.clone()], "0"),
+        ("acos", vec![minus_one.clone()], "pi"),
+        ("atan", vec![zero.clone()], "0"),
+        ("atan", vec![one.clone()], "1/4*pi"),
+        ("atan", vec![minus_one.clone()], "-1/4*pi"),
+        ("abs", vec![i.clone()], "1"),
+    ];
+    let large = Rational::parse_decimal("40000000000000000000001.5", c).unwrap();
+    let large = Term::number(large, c).unwrap();
+    let large = product(&[large, pi.clone()], c);
+    let turns = [
+        ("sin", pi.clone(), "0"),
+        ("cos", pi.clone(), "-1"),
+        ("tan", pi.clone(), "0"),
+        ("sin", times(1, 2, &pi, c), "1"),
+        ("cos", times(1, 2, &pi, c), "0"),
+        ("sin", times(3, 2, &pi, c), "-1"),
+        ("cos", times(3, 2, &pi, c), "0"),
+        ("sin", times(5, 2, &pi, c), "1"),
+        ("cos", times(2, 1, &pi, c), "1"),
+        ("tan", times(2, 1, &pi, c), "0"),
+        ("sin", times(-1, 2, &pi, c), "-1"),
+        ("cos", times(-3, 1, &pi, c), "-1"),
+        ("tan", times(-7, 1, &pi, c), "0"),
+        ("sin", large.clone(), "-1"),
+        ("cos", large, "0"),
+    ];
+    let moduli = [
+        ("abs", integer(3, c), "3"),
+        ("abs", rational(-3, 4, c), "3/4"),
+        ("abs", zero.clone(), "0"),
+        ("abs", pi.clone(), "pi"),
+        ("abs", times(2, 1, &pi, c), "2*pi"),
+        ("abs", times(-2, 1, &pi, c), "2*pi"),
+        ("abs", times(1, 2, &i, c), "1/2"),
+        ("abs", times(-2, 1, &i, c), "2"),
+        ("abs", call("abs", std::slice::from_ref(&x), c), "abs(x)"),
+        ("abs", call("abs", &[x.negate(c).unwrap()], c), "abs(x)"),
+    ];
+    for (name, arguments, text) in points {
+        let value = call(name, &arguments, c);
+        assert_eq!(
+            show(&value, c),
+            text,
+            "{name} at {}",
+            show(&arguments[0], c)
+        );
+    }
+    for (name, argument, text) in turns.into_iter().chain(moduli) {
+        let value = call(name, std::slice::from_ref(&argument), c);
+        assert_eq!(show(&value, c), text, "{name} at {}", show(&argument, c));
+    }
+    let half = call("asin", std::slice::from_ref(&one), c);
+    let (coefficient, factors) = half.as_product().unwrap();
+    let half_value = Rational::new(Integer::from(1_i64), Integer::from(2_i64), c).unwrap();
+    assert_eq!(coefficient, &half_value);
+    assert_eq!(factors.len(), 1);
+    assert_eq!(factors[0].as_constant(), Some("pi"));
+    let whole = call("acos", std::slice::from_ref(&minus_one), c);
+    assert_eq!(whole.as_constant(), Some("pi"));
+    let none = call("asin", std::slice::from_ref(&zero), c);
+    assert_eq!(none.as_number(), Some(&Rational::from(0_i64)));
+
+    let one_of_x = power(&power(&x, -1, c), 0, c);
+    let held = product(&[pi.clone(), one_of_x], c);
+    assert_eq!(show(&held, c), "pi*(x^(-1))^0");
+    let two_i_pi = product(&[integer(2, c), i, pi.clone()], c);
+    let two = call("sqrt", &[integer(2, c)], c);
+    let kept = [
+        ("cos", held, "cos(pi*(x^(-1))^0)"),
+        ("cos", product(&[pi.clone(), x.clone()], c), "cos(pi*x)"),
+        ("sin", times(1, 3, &pi, c), "sin(1/3*pi)"),
+        ("abs", two_i_pi, "abs(2*i*pi)"),
+        ("abs", times(2, 1, &x, c), "abs(2*x)"),
+        ("abs", two, "abs(sqrt(2))"),
+    ];
+    for (name, argument, text) in &kept {
+        let value = call(name, std::slice::from_ref(argument), c);
+        assert_call(&value, name, std::slice::from_ref(argument), c);
+        assert_eq!(show(&value, c), *text);
+    }
+    let cosine = call("cos", std::slice::from_ref(&kept[0].1), c);
+    let bases = cosine.negative_bases(c).unwrap();
+    assert_eq!(bases.len(), 1);
+    assert!(equal(&bases[0], &x, c));
+}
+
+// The principal root of a rational has the call `sqrt(q)` or `rootn(q, n)` as
+// its canonical form, normalized by the steps of the architecture, each
+// shown here: a degree that becomes 1 gives the rational,
+// $\mathrm{rootn}(64, 6) = 2$ after two divisors of the degree; $q = 0$
+// gives 0; for $q \gt 0$, a $d$-th power for a divisor $d$ of the degree
+// gives its root and the degree $n/d$,
+// $\mathrm{rootn}(4, 6) = \mathrm{rootn}(2, 3)$,
+// $\mathrm{rootn}(4, 4) = \sqrt{2}$ and $\sqrt{4/9} = 2/3$; for $q \lt 0$ and
+// the degree 2, $\sqrt{q} = i \sqrt{-q}$ with $\sqrt{-q}$ normalized,
+// $\sqrt{-12} = i \sqrt{12}$ and $\sqrt{-4} = 2i$; for $q = -4t^4$ and the
+// degree 4 the root is $t + ti$, $\mathrm{rootn}(-4, 4) = 1 + i$; and any
+// other root stays a call, such as $\sqrt{12}$, $\sqrt{8}$ and
+// $\mathrm{rootn}(-8, 3)$. Every result is its own canonical form: rebuilt
+// from its parts, it is the same term. An implementation that extracted
+// factors would give $2 \sqrt{2}$ for $\sqrt{8}$, and one that took the real
+// root of a negative rational would give $-2$ for $\mathrm{rootn}(-8, 3)$,
+// which is not its principal value.
+#[test]
+fn principal_roots_of_rationals_are_calls() {
+    let c = &mut default_context();
+    let roots = [
+        ("rootn", (64, 1), 6, "2"),
+        ("rootn", (8, 27), 3, "2/3"),
+        ("rootn", (0, 1), 5, "0"),
+        ("sqrt", (0, 1), 2, "0"),
+        ("rootn", (4, 1), 6, "rootn(2, 3)"),
+        ("rootn", (4, 1), 4, "sqrt(2)"),
+        ("rootn", (8, 27), 6, "sqrt(2/3)"),
+        ("sqrt", (4, 9), 2, "2/3"),
+        ("sqrt", (-12, 1), 2, "i*sqrt(12)"),
+        ("sqrt", (-4, 1), 2, "2*i"),
+        ("sqrt", (-1, 1), 2, "i"),
+        ("sqrt", (-1, 4), 2, "1/2*i"),
+        ("rootn", (-4, 1), 4, "1 + i"),
+        ("rootn", (-64, 1), 4, "2 + 2*i"),
+        ("rootn", (-4, 81), 4, "1/3 + 1/3*i"),
+        ("sqrt", (12, 1), 2, "sqrt(12)"),
+        ("sqrt", (8, 1), 2, "sqrt(8)"),
+        ("sqrt", (2, 1), 2, "sqrt(2)"),
+        ("rootn", (2, 1), 3, "rootn(2, 3)"),
+        ("rootn", (12, 1), 4, "rootn(12, 4)"),
+        ("rootn", (-8, 1), 3, "rootn(-8, 3)"),
+        ("rootn", (-32, 1), 5, "rootn(-32, 5)"),
+        ("rootn", (-16, 1), 4, "rootn(-16, 4)"),
+        ("rootn", (-1, 1), 4, "rootn(-1, 4)"),
+    ];
+    for (name, (numerator, denominator), degree, text) in roots {
+        let mut arguments = vec![rational(numerator, denominator, c)];
+        if name == "rootn" {
+            arguments.push(integer(degree, c));
+        }
+        let root = call(name, &arguments, c);
+        assert_eq!(show(&root, c), text, "{name} of {numerator}/{denominator}");
+        let again = rebuild(&root, c);
+        assert!(equal(&again, &root, c), "{text}");
+        assert_eq!(show(&again, c), text);
+    }
+    let twelve = integer(12, c);
+    let root = call("sqrt", std::slice::from_ref(&twelve), c);
+    assert_call(&root, "sqrt", &[twelve], c);
+    let three = integer(3, c);
+    let reduced = call("rootn", &[integer(4, c), integer(6, c)], c);
+    assert_call(&reduced, "rootn", &[integer(2, c), three.clone()], c);
+    let imaginary = call("sqrt", &[integer(-12, c)], c);
+    let (coefficient, factors) = imaginary.as_product().unwrap();
+    assert_eq!(coefficient, &Rational::from(1_i64));
+    assert_eq!(factors.len(), 2);
+    assert_eq!(factors[0].as_constant(), Some("i"));
+    assert!(equal(&factors[1], &root, c));
+    let gaussian = call("rootn", &[integer(-4, c), integer(4, c)], c);
+    let (offset, coefficients, cores) = gaussian.as_sum().unwrap();
+    assert_eq!(offset, &Rational::from(1_i64));
+    assert_eq!(coefficients, [Rational::from(1_i64)]);
+    assert_eq!(cores[0].as_constant(), Some("i"));
+    let eight = call("sqrt", &[integer(8, c)], c);
+    let extracted = product(&[integer(2, c), call("sqrt", &[integer(2, c)], c)], c);
+    assert!(!equal(&eight, &extracted, c));
+    let real = call("rootn", &[integer(-8, c), three], c);
+    assert_eq!(real.kind(), TermKind::Call);
+    assert!(!equal(&real, &integer(-2, c), c));
+}
+
+// The rules that remove a period, need an assumption or have a left side
+// with a smaller domain are not applied by the constructor, also on exact
+// constants: $\sin(x + 2 \pi)$, $\sqrt{x^2}$, $\exp(\log x)$ and
+// $\exp(\log 2)$ stay calls of their arguments, while the power of a root
+// reduces, $\sqrt{x}^2 = x$. An implementation that applied them would give
+// $\sin x$, $x$ or $\lvert x \rvert$, $x$ and 2.
+#[test]
+fn rules_outside_the_constructor_are_not_applied() {
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let pi = constant("pi", c);
+    let two = integer(2, c);
+    let shifted = sum(&[x.clone(), times(2, 1, &pi, c)], c);
+    let periodic = call("sin", std::slice::from_ref(&shifted), c);
+    assert_call(&periodic, "sin", &[shifted], c);
+    assert_eq!(show(&periodic, c), "sin(2*pi + x)");
+    assert!(!equal(
+        &periodic,
+        &call("sin", std::slice::from_ref(&x), c),
+        c
+    ));
+
+    let square = power(&x, 2, c);
+    let root = call("sqrt", std::slice::from_ref(&square), c);
+    assert_call(&root, "sqrt", &[square], c);
+    assert_eq!(show(&root, c), "sqrt(x^2)");
+    assert!(!equal(&root, &x, c));
+    assert!(!equal(&root, &call("abs", std::slice::from_ref(&x), c), c));
+    let reduced = power(&call("sqrt", std::slice::from_ref(&x), c), 2, c);
+    assert!(equal(&reduced, &x, c));
+
+    let logarithm = call("log", std::slice::from_ref(&x), c);
+    let back = call("exp", std::slice::from_ref(&logarithm), c);
+    assert_call(&back, "exp", &[logarithm], c);
+    assert_eq!(show(&back, c), "exp(log(x))");
+    assert!(!equal(&back, &x, c));
+
+    let exact = call("log", std::slice::from_ref(&two), c);
+    let value = call("exp", std::slice::from_ref(&exact), c);
+    assert_call(&value, "exp", &[exact], c);
+    assert_eq!(show(&value, c), "exp(log(2))");
+    assert_eq!(value.as_number(), None);
+    assert!(!equal(&value, &two, c));
 }
 
 // ---------------------------------------------------------------------------
