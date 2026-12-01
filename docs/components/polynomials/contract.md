@@ -45,7 +45,8 @@ states.
   `Polynomial<K>`, generic over the coefficient ring, with `Rationals`, the
   field $\mathbb{Q}$, as the default, and the prime fields `PrimeField` of
   the [exact numbers](../numbers/contract.md#prime-fields) as the other
-  coefficient fields of the library; the constructor of a ring and its
+  coefficient fields of the library, and the integers and the residue rings
+  as coefficient rings that are not fields; the constructor of a ring and its
   accessors; zero, one, the variable $x$, constants, negation, sums,
   differences, products, powers by repeated squaring and the derivative,
   generic over the coefficient ring;
@@ -577,8 +578,12 @@ $\mathbb{Q}$.
 
 - **Implemented here.** The bounds of the operations in `src/polynomial.rs`
   and `is_zero` in `src/polynomial/arithmetic.rs`.
-- **Evidence.** Positive: `coefficients_that_cancel_leave_no_term`.
-  Negative: the `compile_fail` documentation test of `zero`, which fails to
+- **Evidence.** Positive: `coefficients_that_cancel_leave_no_term`, and
+  `residue_ring_polynomials_satisfy_the_ring_laws` in
+  `tests/polynomial_properties.rs`, whose products of nonzero coefficients
+  over $\mathbb{Z}/4$, $\mathbb{Z}/6$ and $\mathbb{Z}/12$ are zero and
+  leave no term. Negative: the `compile_fail` documentation test of `zero`,
+  which fails to
   call an operation for every `K: CoefficientRing` (`E0599`).
 
 ### FLD-R12
@@ -999,7 +1004,9 @@ of their operands.
    visit; and a term deeper than `max_depth` fails at the entry before any
    charge.
 7. **Generic algorithms.** A test instantiates helpers written for every
-   coefficient ring whose zero test decides with $\mathbb{Q}$. The generic
+   coefficient ring whose zero test decides with $\mathbb{Q}$, and the
+   generic functions of the products in `tests/polynomial_properties.rs`
+   are instantiated with residue rings $\mathbb{Z}/n$ as well. The generic
    helpers of the tests take no bound on the elements beyond the trait and
    compare coefficients only by `subtract` and `zero_test` of the coefficient
    ring, never by `==`.
