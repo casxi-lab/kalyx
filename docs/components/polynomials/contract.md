@@ -1527,13 +1527,22 @@ of their operands.
 7. **Generic algorithms.** A test instantiates helpers written for every
    coefficient ring whose zero test decides with $\mathbb{Q}$, and the
    generic functions of the products in `tests/polynomial_properties.rs`
-   are instantiated with residue rings $\mathbb{Z}/n$ as well. The generic
-   helpers of the tests take no bound on the elements beyond the trait and
-   compare coefficients only by `subtract` and `zero_test` of the coefficient
-   ring, never by `==`.
-8. **Work.** Tests pin the charges of a few operations and expansions, and
-   check that the charges do not depend on the limits and that a smaller
-   budget fails; they assert no other amount.
+   are instantiated with residue rings $\mathbb{Z}/n$ as well.
+   `shared_algorithms_reach_coefficients_only_through_the_trait` in
+   `tests/polynomial_algorithms.rs` instantiates helpers written for every
+   coefficient ring or field whose zero test decides, for the derivative,
+   evaluation, modular powers, division with remainder and the GCDs, with
+   $\mathbb{Q}$ and $\mathbb F_7$, and those of the derivative and
+   evaluation also with $\mathbb{Q}[x]$. The generic helpers of the tests
+   take no bound on the elements beyond the traits and compare coefficients
+   only by `subtract` and `zero_test` of the coefficient ring, never by
+   `==`.
+8. **Work.** Tests pin the charges of a few operations and expansions,
+   among them the division with remainder and the remainder alone over
+   $\mathbb{Q}$ and $\mathbb F_7$
+   (`division_subtracts_each_shifted_multiple_in_one_loop`), and check that
+   the charges do not depend on the limits and that a smaller budget fails;
+   they assert no other amount.
 9. **No message text.** No test asserts the message of an error; tests
    compare the kind, the span and the exceeded limit.
 10. **The polynomial ring as a coefficient ring.**
@@ -1553,8 +1562,12 @@ of their operands.
     model of coefficient tables over the model of the coefficient ring
     (`polynomial_rings_satisfy_the_ring_axioms_under_the_tool`), and its
     work and cancellation checks, 1,000 runs for each ring on fixed inputs
-    and on pairs from fixed seeds, with `same_parent` and the map
-    coefficient by coefficient
+    and on pairs from fixed seeds, with `same_parent`, the map coefficient
+    by coefficient, and the remainder alone, the monic form, the extended
+    GCD and evaluation on 50 cases of each ring, the four fixed pairs of
+    the tool and 46 pairs from a fixed seed, each with a point of the
+    coefficient field, whose remainders by the zero polynomial fail
+    before any charge
     (`polynomial_rings_are_charged_exactly_and_roll_back`,
     `polynomial_rings_are_cancelled_at_every_charge_point`). The samples of
     $\mathbb{Q}[x]$ are small, so that the model, whose rationals are
@@ -1565,6 +1578,55 @@ of their operands.
     `src/polynomial/tests.rs` reads `retained()` of the context at each step
     of a map that stops outside its domain after it has written terms, and
     after it.
+12. **Algorithms over a coefficient field.** Property tests from fixed
+    seeds in `tests/polynomial_algorithms.rs`, through the public interface
+    and the adapters, views and generator of the property-testing tool of
+    the coefficient fields, over $\mathbb{Q}$ and $\mathbb F_p$ for its five
+    primes, 1,000 cases for each field and each property: the identity and
+    the degree bound of division with remainder
+    (`division_with_remainder_satisfies_its_identity_and_degree_bound`);
+    monic GCDs that divide both operands and are $s a + t b$ for the
+    cofactors of the extended GCD, with the degrees of
+    [POL-R12](#pol-r12) in each of its four cases
+    (`greatest_common_divisors_are_monic_and_satisfy_bezout`); the product
+    rule (`the_derivative_follows_leibniz`); powers and modular powers, over
+    $\mathbb F_p$ also to exponents up to `u64::MAX`
+    (`powers_agree_with_repeated_products`); evaluation as a ring
+    homomorphism and against Horner's rule
+    (`evaluation_is_a_ring_homomorphism`,
+    `evaluation_agrees_with_the_coefficient_model`), at points among which
+    every eighth is zero; and the monic form, the GCDs with zero and with
+    constants, symmetry, divisibility, $\gcd(a c, b c)$ and the remainder
+    alone (`monic_forms_and_gcd_conventions_hold`). The expected values come
+    from the model of the coefficient field of the tool applied to tables of
+    coefficients that the test writes, with its own sums, products,
+    derivatives, long division, modular powers and Horner's rule, which do
+    not call the polynomials of kalyx. The inputs over $\mathbb{Q}$ are
+    small, with degrees of at most 6, and less for modular powers and the
+    GCDs, so that the model, whose rationals are fractions of `i128`, does
+    not overflow, as the file states.
+13. **Division.** `division_subtracts_each_shifted_multiple_in_one_loop`
+    pins the work of two divisions to the [charges](#charges) of one loop
+    for each step, and checks that a replay that forms the product of the
+    divisor and each quotient term and then the difference counts more;
+    `division_by_the_zero_polynomial_fails_without_a_charge` divides by the
+    zero polynomial over $\mathbb{Q}$ and $\mathbb F_p$ for the five primes
+    under a budget of no work, under limits that no operand fits and in a
+    cancelled request, and raises the exponent of a modular power to
+    `u64::MAX`; and, in `src/polynomial/tests.rs`,
+    `sparse_division_across_two_to_the_thirty_two_allocates_by_terms` reads
+    the room of the lists of terms of sparse divisions whose degrees lie on
+    both sides of $2^{32}$, and
+    `prime_field_division_by_more_than_two_to_the_thirty_two_coefficients_does_not_panic`
+    divides by a polynomial whose cost, written with `push_with_cost`,
+    stands for more than $2^{32}$ coefficients.
+14. **Fixtures.** `the_polynomial_fixtures_agree_at_the_library_level`
+    computes every row of `tests/fixtures/polynomial_algorithms.tsv` and
+    `tests/fixtures/coefficients.tsv` through the polynomial API, under
+    limits wide enough for every row, and compares the results with the
+    answers by their terms; it also checks the readers, which reject a file
+    whose first line is not the header row, a comment or empty line after
+    it and a row of another number of columns.
 
 ## Extractability
 
