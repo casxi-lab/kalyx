@@ -18,14 +18,14 @@ $\mathbb{Q}$, the terms of the term core, the parser, the univariate
 polynomials and the command entry, which follow these conventions, apart
 from the entries that
 [convention 17](#17-no-implicit-conventions) lists. They are the rules that
-each further component follows when it lands, and review holds every change
-to them. `Error`, `CauseFrame`, `Settled<T>`, `LimitId`, `MathState`,
-`Evidence`, `Truth`, `Context`, `Limits`, `Integer`, `Rational`, `ZeroTest`,
-`CoefficientRing`, `CoefficientField`, `Rationals`, `Term`, `TermKind`,
-`parse`, `PolynomialRing`, `Polynomial`, `Request`, `Operand`, `Settings`,
-`Outcome`, `Answer`, `execute` and `serialize` exist today;
-other names used here are the names that the code is planned to use. Their
-full rules are in [the architecture](../architecture.md). `cargo xtask check`
+each further component follows when it lands, and review holds every change to
+them. `Error`, `CauseFrame`, `Settled<T>`, `LimitId`, `MathState`, `Evidence`,
+`Truth`, `Completeness`, `Context`, `Limits`, `Integer`, `Rational`,
+`ZeroTest`, `CoefficientRing`, `CoefficientField`, `Rationals`, `Term`,
+`TermKind`, `parse`, `PolynomialRing`, `Polynomial`, `Request`, `Operand`,
+`Settings`, `Outcome`, `Answer`, `execute` and `serialize` exist today; other
+names used here are the names that the code is planned to use. Their full
+rules are in [the architecture](../architecture.md). `cargo xtask check`
 already enforces the parts that it can check mechanically, as each convention
 below states: see [CONTRIBUTING](../../CONTRIBUTING.md#checks).
 
@@ -453,7 +453,7 @@ does not name it, and the contract of its component says so at its rule:
   order of the frames, and the `allowed` value of a bound that a machine
   width sets;
 - in the [shared result types](../components/shared-results/contract.md#combinations),
-  `Evidence::and` and `Truth::and`;
+  `Evidence::and`, `Truth::and` and `Completeness::and`;
 - in the [term core](../components/terms/contract.md), `Term::power`,
   `compare` with `TermKind::rank`, `equals`, `size`, `depth`, the content
   of sums, and `Term::display`, for the bits of a number that it checks

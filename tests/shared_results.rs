@@ -1,10 +1,11 @@
-//! The shared result types, `Evidence` and `Truth`, as code outside the
-//! library sees them: the negative cases of their combinations. No public
-//! entry of the library produces numerical evidence yet except by combining
-//! evidence that is already numerical, so these tests build every variant
-//! themselves and give it to the combinations.
+//! The shared result types, `Evidence`, `Truth` and `Completeness`, as code
+//! outside the library sees them: the negative cases of their combinations.
+//! No public entry of the library produces numerical evidence yet except by
+//! combining evidence that is already numerical, and none produces a
+//! completeness yet, so these tests build every variant themselves and give
+//! it to the combinations.
 
-use kalyx::{Evidence, Truth};
+use kalyx::{Completeness, Evidence, Truth};
 
 const EVIDENCE: [Evidence; 4] = [
     Evidence::Proved,
@@ -96,4 +97,52 @@ fn an_unknown_from_three_valued_equality_is_never_promoted() {
         assert_eq!(Truth::Unknown.and(other), Truth::Unknown, "{other:?}");
         assert_eq!(other.and(Truth::Unknown), Truth::Unknown, "{other:?}");
     }
+}
+
+const COMPLETENESS: [Completeness; 3] = [
+    Completeness::Complete,
+    Completeness::PartialWithResidual,
+    Completeness::Unsolved,
+];
+
+// The completeness of two parts by the rule of the contract, written apart
+// from `Completeness::and`: complete when both parts are, unsolved when both
+// are, and otherwise partial with a residual.
+fn combination_by_the_rule(left: Completeness, right: Completeness) -> Completeness {
+    let both = |completeness| left == completeness && right == completeness;
+    if both(Completeness::Complete) {
+        Completeness::Complete
+    } else if both(Completeness::Unsolved) {
+        Completeness::Unsolved
+    } else {
+        Completeness::PartialWithResidual
+    }
+}
+
+// Negative: over all 9 pairs, a combination of completeness is complete
+// only when both parts are complete, so no part that is partial or unsolved
+// is raised to a complete whole. Each pair, in either order, also gives the
+// combination of the rule.
+#[test]
+fn combining_completeness_never_raises_it() {
+    let mut pairs = 0;
+    for left in COMPLETENESS {
+        for right in COMPLETENESS {
+            let both = left.and(right);
+            let complete = left == Completeness::Complete && right == Completeness::Complete;
+            assert_eq!(
+                both == Completeness::Complete,
+                complete,
+                "{left:?} and {right:?}"
+            );
+            assert_eq!(
+                both,
+                combination_by_the_rule(left, right),
+                "{left:?} and {right:?}"
+            );
+            assert_eq!(both, right.and(left), "{left:?} and {right:?}");
+            pairs += 1;
+        }
+    }
+    assert_eq!(pairs, 9);
 }

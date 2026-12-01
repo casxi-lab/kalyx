@@ -14,36 +14,35 @@ request, its results with their output lines, and the table of value kinds.
 The interface conventions that all public items follow are in
 [the public API conventions](conventions/public-api.md).
 
-**Status.** kalyx ships the errors and result states, the shared result
-types `Evidence` and `Truth`, the context and limits, the exact numbers with
-the coefficient-field trait over $\mathbb{Q}$, the term core, the parser,
-the univariate polynomials over $\mathbb{Q}$, the command entry with its
-output lines, the command-line program `kalyx` and the repository checks.
-The errors and result states, the shared result types `Evidence` and
-`Truth`, the context and limits, the exact numbers with the integer kernel,
-the two layers of the coefficient-field trait with `Rationals` and the
-prime fields, the term core with its canonical forms, the parser of the
-[input syntax](semantics.md), the univariate polynomials with expansion and
-differentiation, the crate-internal function registry with the records of
-the eleven functions of function expressions, the crate-internal
-elimination skeleton and the command entry with the
-[output lines](semantics.md#output-lines) are implemented, each with its
-contract ([errors](components/errors/contract.md),
-[shared result types](components/shared-results/contract.md),
+**Status.** kalyx ships the errors and result states, the shared result types
+`Evidence`, `Truth` and `Completeness`, the context and limits, the exact
+numbers with the coefficient-field trait over $\mathbb{Q}$, the term core, the
+parser, the univariate polynomials over $\mathbb{Q}$, the command entry with
+its output lines, the command-line program `kalyx` and the repository checks.
+The errors and result states, the shared result types `Evidence`, `Truth` and
+`Completeness`, the context and limits, the exact numbers with the integer
+kernel, the two layers of the coefficient-field trait with `Rationals` and the
+prime fields, the term core with its canonical forms, the parser of the [input
+syntax](semantics.md), the univariate polynomials with expansion and
+differentiation, the crate-internal function registry with the records of the
+eleven functions of function expressions, the crate-internal elimination
+skeleton and the command entry with the [output
+lines](semantics.md#output-lines) are implemented, each with its contract
+([errors](components/errors/contract.md), [shared result
+types](components/shared-results/contract.md),
 [context](components/context/contract.md),
 [numbers](components/numbers/contract.md),
 [terms](components/terms/contract.md),
 [syntax](components/syntax/contract.md),
-[polynomials](components/polynomials/contract.md),
-[function registry](components/registry/contract.md),
-[elimination skeleton](components/elimination/contract.md),
-[command entry](components/command/contract.md), co-signed with
-krepi); no other library component below is implemented
-yet. For the other components, the tables are
-the plan and the design rules are the rules that their code follows when it
-lands; each component also gets its own `contract.md` with its requirements
-at that time. Where a rule is already enforced by `cargo xtask check`, the
-text says so.
+[polynomials](components/polynomials/contract.md), [function
+registry](components/registry/contract.md), [elimination
+skeleton](components/elimination/contract.md), [command
+entry](components/command/contract.md), co-signed with krepi); no other
+library component below is implemented yet. For the other components, the
+tables are the plan and the design rules are the rules that their code follows
+when it lands; each component also gets its own `contract.md` with its
+requirements at that time. Where a rule is already enforced by `cargo xtask
+check`, the text says so.
 
 ## Verification tiers
 
@@ -133,7 +132,7 @@ when each release is planned, except where the plan already fixes them.
 | Multivariate polynomials and monomial orders: multivariate rings over a coefficient ring, the monomial orders `lex`, `grlex`, `grevlex` and the block elimination orders, the ring operations, and the expansion of terms and the conversion back to terms over $\mathbb{Q}$ ([contract](components/multivariate/contract.md)) | 0.2 | A2 | basic polynomial algorithms over $\mathbb{Q}$, 0.2 |
 | Elimination skeleton: Gauss–Jordan elimination over a coefficient field (`elimination`, crate-internal; implemented, [contract](components/elimination/contract.md)) | 0.2 | A1; no A3 upgrade | the null space computation of the Berlekamp factorization over $\mathbb F_p$, 0.2 |
 | Function registry: the records of the eleven functions of function expressions and the identity list (`registry`, crate-internal; implemented, [contract](components/registry/contract.md)) | 0.2 | A1; A3 upgrade in 0.3 | the function-expression baseline, with the derivatives and the Taylor series of function expressions, 0.2; the call constructor of the term core reads the records in the same release and is not counted as the first caller |
-| Shared result types: `Evidence` and `Truth` (implemented, [contract](components/shared-results/contract.md)), `Completeness`; then `Guarantee` | 0.2; `Guarantee` in 0.3 | A1; no A3 upgrade; the tier of `Guarantee` is set when 0.3 is planned | the assumption queries of function expressions (`Evidence`, `Truth`; the assumption system of the same release answers them through these types and is not counted), root lists and real sets (`Completeness`), zero tests of algebraic numbers (`Evidence`), 0.2; numerical evaluation (`Guarantee`), 0.3 |
+| Shared result types: `Evidence`, `Truth` and `Completeness` (implemented, [contract](components/shared-results/contract.md)); then `Guarantee` | 0.2; `Guarantee` in 0.3 | A1; no A3 upgrade; the tier of `Guarantee` is set when 0.3 is planned | the assumption queries of function expressions (`Evidence`, `Truth`; the assumption system of the same release answers them through these types and is not counted), root lists and `RealSet` (`Completeness`), zero tests of algebraic numbers (`Evidence`), 0.2; numerical evaluation (`Guarantee`), 0.3 |
 | Numerical kernel and evaluation framework: rational-endpoint intervals, complex balls, summation, elementary kernels, one precision driver | 0.3 | A2 for inclusion; A1 for the framework; A3 upgrade in 0.3 for the series summer | the numerical evaluation entries `precision`, `ball`, `round` and `approx`, 0.3 |
 | Collection values and controlled iteration | 0.3 | A3 upgrade in 0.3 for the collection tree and text | user functions, programs and the session, 0.3 |
 | Value model | 0.3 | A2 | every value kind of 0.1 to 0.3, 0.3 |
@@ -1511,7 +1510,7 @@ failure:
 - **States.** The result states are those of `MathState` only. A status
   that carries data, such as the completeness of a list of roots or an
   unknown truth value, is part of the answer, so an answer whose
-  completeness is unsolved is still a value.
+  completeness is partial or unsolved is still a value.
 - **Errors.** `ErrorKind` does not change. The fault kinds of 0.2, such as
   `OutsideDomain`, `InvalidBinding`, `InvalidInterval` and
   `ContradictoryAssumptions`, are new variants of `FaultKind`, of the class
@@ -2050,17 +2049,20 @@ constructor, and derives `PartialEq` and `Eq`.
 
 The types that describe how good a result is are defined once for the whole
 crate and are only extended afterwards; no domain defines a synonym.
-`Evidence` and `Truth` are implemented in `src/shared.rs`, and their
-[contract](components/shared-results/contract.md) states their
-combinations and tests; `Completeness` is planned for 0.2, and `Guarantee`
-for 0.3.
+`Evidence`, `Truth` and `Completeness` are implemented in
+`src/shared.rs`, and their [contract](components/shared-results/contract.md)
+states their combinations and tests; `Guarantee` is planned for 0.3.
 
 - All four are `#[non_exhaustive]`. `Guarantee` is `Exact`, `Certified`,
   `Estimated` or `Heuristic`; `Evidence` has at least `Proved`, `Refuted`,
-  `NumericEvidence` and `Unknown`; `Truth` is `True`, `False` or `Unknown`.
+  `NumericEvidence` and `Unknown`; `Truth` is `True`, `False` or `Unknown`;
+  `Completeness` is `Complete`, `PartialWithResidual` or `Unsolved`, with
+  `Complete` only when the method guarantees that it found everything, and
+  no variant for "everything".
 - Combining results never raises the guarantee; numerical evidence never
   becomes `Proved` or true; an `Unknown` from three-valued equality is never
-  promoted.
+  promoted; a part that is partial or unsolved never makes a combined result
+  complete.
 - An evidence field is either computed or absent. Every public state has at
   least one test that produces it. A state is a value and never stands for a
   request failure.
@@ -2083,16 +2085,16 @@ the terminal state of a job of several requests.
 
 A value of any variant of `Answer` has a `value` line for a term and an
 [`answer` line](#answers-and-output-lines) otherwise, and an error has an
-`error` or `error-at` line; these lines are implemented, and every answer
-of this release is a term. The classes take in what later releases add: a
-new variant of `Answer` or of `MathState`, and a new `FaultKind` of the
-class `Input` or `Internal`, fall into an existing class and leave Table 1
-as it is; Table 1 changes only for a new request failure (a new kind of
-the class `Context`), a new variant of `Settled`, a new fault kind of
-another class or a new terminal state for an existing class. An answer whose
-completeness is unsolved, such as an incomplete list of roots, is a value,
-and its job completes: the terminal state says whether the request finished,
-not whether its answer is complete.
+`error` or `error-at` line; these lines are implemented, and every answer of
+this release is a term. The classes take in what later releases add: a new
+variant of `Answer` or of `MathState`, and a new `FaultKind` of the class
+`Input` or `Internal`, fall into an existing class and leave Table 1 as it is;
+Table 1 changes only for a new request failure (a new kind of the class
+`Context`), a new variant of `Settled`, a new fault kind of another class or a
+new terminal state for an existing class. An answer whose completeness is
+partial or unsolved, such as a list of roots with a residual, is a value, and
+its job completes: the terminal state says whether the request finished, not
+whether its answer is complete.
 
 In 0.1, function-call syntax, the reserved names `pi`, `i` and `undefined`,
 an unknown operation and a non-default setting fail with `Unsupported`, and
