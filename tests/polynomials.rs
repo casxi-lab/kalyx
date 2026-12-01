@@ -3037,9 +3037,13 @@ fn representative_polynomial_algorithms_succeed_at_exact_limits_and_fail_one_bel
             let scope = storage_field(field).then_some(representative.scope);
             assert_eq!(exceeded.scope(), scope, "{name}: {field:?}");
             // A map that ends outside its domain charges nothing after the
-            // check of its last denominator, so failing there it has charged
-            // its whole work.
-            assert!(used <= work, "{name}: {field:?}");
+            // check of its last denominator, so failing there on storage it
+            // has charged its whole work; every other run stops short of it.
+            if representative.result.is_none() && storage_field(field) {
+                assert!(used <= work, "{name}: {field:?}");
+            } else {
+                assert!(used < work, "{name}: {field:?}");
+            }
         }
     }
 }
@@ -3180,17 +3184,36 @@ fn random_residue_polynomial(
 
 /// The default limits, or with one of `max_work`, `max_nodes`,
 /// `max_storage_bytes`, `max_integer_bits`, `max_exponent` and `max_frames`
-/// lowered to a random value, small enough that the random cases reach it.
-fn random_polynomial_limits(random: &mut SplitMix64) -> Limits {
+/// lowered to a random value, small enough that the random cases reach it,
+/// with the field that was lowered.
+fn random_polynomial_limits(random: &mut SplitMix64) -> (Limits, Option<LimitField>) {
     let limits = Limits::new();
     match random.below(10) {
-        0 => limits.with_max_work(random.below(400)),
-        1 => limits.with_max_nodes(random.below(48)),
-        2 => limits.with_max_storage_bytes(random.below(400)),
-        3 => limits.with_max_integer_bits(random.below(12)),
-        4 => limits.with_max_exponent(random.below(8)),
-        5 => limits.with_max_frames(random.below(2)),
-        _ => limits,
+        0 => (
+            limits.with_max_work(random.below(400)),
+            Some(LimitField::Work),
+        ),
+        1 => (
+            limits.with_max_nodes(random.below(48)),
+            Some(LimitField::Nodes),
+        ),
+        2 => (
+            limits.with_max_storage_bytes(random.below(400)),
+            Some(LimitField::StorageBytes),
+        ),
+        3 => (
+            limits.with_max_integer_bits(random.below(12)),
+            Some(LimitField::IntegerBits),
+        ),
+        4 => (
+            limits.with_max_exponent(random.below(8)),
+            Some(LimitField::Exponent),
+        ),
+        5 => (
+            limits.with_max_frames(random.below(2)),
+            Some(LimitField::Frames),
+        ),
+        _ => (limits, None),
     }
 }
 
@@ -3242,7 +3265,7 @@ type RandomPolynomialOutcome = (
 /// result, if any, asserted right. Returns its outcome, whether its divisor
 /// was the zero polynomial, and whether it left the open frames and
 /// `Context::retained()` unchanged.
-fn random_polynomial_case(index: u64) -> (RandomPolynomialOutcome, bool, bool) {
+fn random_polynomial_case(index: u64) -> (RandomPolynomialOutcome, bool, bool, Option<LimitField>) {
     let mut random = SplitMix64(RANDOM_POLYNOMIAL_SEED + index);
     let build = &mut context(wide());
     let rationals = polynomial_ring("x", build);
@@ -3265,11 +3288,14 @@ fn random_polynomial_case(index: u64) -> (RandomPolynomialOutcome, bool, bool) {
         }
     };
     let zero_divisor = matches!(&operation, Operation::Division(_, _, b) if b.is_zero());
-    let mut c = context(random_polynomial_limits(&mut random));
+    let (limits, lowered) = random_polynomial_limits(&mut random);
+    let mut c = context(limits);
     let held = c.reserve(HELD);
     let retained = c.retained();
+    let inputs = operation.inputs();
     let outcome = operation.run(&mut c);
-    let unchanged = c.retained() == retained && c.open_frames() == 0;
+    let unchanged =
+        c.retained() == retained && c.open_frames() == 0 && operation.inputs() == inputs;
     if let Ok(token) = held {
         c.release(token);
     }
@@ -3280,7 +3306,7 @@ fn random_polynomial_case(index: u64) -> (RandomPolynomialOutcome, bool, bool) {
     let outcome = outcome
         .map(|computed| operation.read(&computed))
         .map_err(|error| (error.kind(), error.exceeded().map(|e| e.id().clone())));
-    ((outcome, work), zero_divisor, unchanged)
+    ((outcome, work), zero_divisor, unchanged, lowered)
 }
 
 // 1,000 cases from fixed seeds, each one of the three representative
@@ -3293,9 +3319,10 @@ fn random_polynomial_case(index: u64) -> (RandomPolynomialOutcome, bool, bool) {
 // lowered: none panics, and each gives the same outcome and the same work
 // when it is run again. Each returns its result, which is right, a map
 // giving `NotInDomain` exactly when 7 divides a denominator of its source;
-// or fails with `ResourceLimit` naming a limit, or with `DivisionByZero`
-// only where the divisor of a division was the zero polynomial; and each
-// leaves the open frames and `Context::retained()` unchanged. Every
+// or fails with `ResourceLimit` naming the lowered limit or the exponent,
+// which the degrees of the inputs can exceed, or with `DivisionByZero` only
+// where the divisor of a division was the zero polynomial; and each leaves
+// its inputs, the open frames and `Context::retained()` unchanged. Every
 // outcome occurs, and the failures name each of the six limits. The
 // operations have no recursion, so there is no case of depth. The seed is
 // `0x5EED_0000_0000_0305`, which no other test uses.
@@ -3315,10 +3342,13 @@ fn seeded_random_polynomial_algorithms_do_not_panic() {
         let run = catch_unwind(|| random_polynomial_case(index));
         assert!(
             run.is_ok(),
-            "case {index} of the seed {RANDOM_POLYNOMIAL_SEED:#x} panicked"
+            "case {index} of the seed {RANDOM_POLYNOMIAL_SEED:#x} panicked or gave a wrong result"
         );
-        let (outcome, zero_divisor, unchanged) = run.unwrap();
-        assert!(unchanged, "case {index}: the retained storage changed");
+        let (outcome, zero_divisor, unchanged, lowered) = run.unwrap();
+        assert!(
+            unchanged,
+            "case {index}: the input or the retained storage changed"
+        );
         assert_eq!(
             random_polynomial_case(index).0,
             outcome,
@@ -3330,6 +3360,10 @@ fn seeded_random_polynomial_algorithms_do_not_panic() {
             Err((ErrorKind::ResourceLimit, Some(LimitId::Field(field)))) => {
                 let at = fields.iter().position(|f| f == field);
                 assert!(at.is_some(), "case {index}: {field:?}");
+                // The degrees go up to 5,000, beyond the default exponent
+                // limit, so the entry check of an exponent can fail first.
+                let expected = lowered == Some(*field) || *field == LimitField::Exponent;
+                assert!(expected, "case {index}: {field:?} with {lowered:?} lowered");
                 limits[at.unwrap()] += 1;
                 2
             }
