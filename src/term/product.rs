@@ -11,7 +11,10 @@
 //! and the sign of the exponent, and items with equal keys merge by adding
 //! their exponents, so $(2x + 2y)(x + y) = 2 (x + y)^2$; items of one base
 //! with exponents of opposite sign have different keys and never merge, so
-//! the product keeps every base that occurs with a negative exponent. A zero
+//! the product keeps every base of $N$. A named constant, an exact number
+//! other than 0, is the exception: its key has no sign, so its exponents of
+//! both signs add and only their total is checked, a total 0 drops it, and
+//! a power of $i$ reduces modulo 4. A zero
 //! coefficient keeps the witness $0 \cdot \prod b^{-1}$ of the bases it would
 //! drop, and a one $(b^{-1})^0$ stays only where the other factors do not
 //! cover its base. A coefficient other than 0 and 1 times a single factor
@@ -379,15 +382,8 @@ fn reduced(constant: NamedConstant, exponent: i64) -> (bool, i64) {
     if constant != NamedConstant::ImaginaryUnit {
         return (false, exponent);
     }
-    let rest = residue_modulo_four(exponent);
+    let rest = exponent::residue_modulo_four(exponent);
     (rest >= 2, rest % 2)
-}
-
-/// $k \bmod 4$ in $\{0, 1, 2, 3\}$, also for a negative $k$: the remainder
-/// of the truncating `%`, moved up by 4 when it is negative.
-pub(super) const fn residue_modulo_four(exponent: i64) -> i64 {
-    let rest = exponent % 4;
-    if rest < 0 { rest + 4 } else { rest }
 }
 
 /// The factors of the merged powers of the constants, in order: the
@@ -528,7 +524,7 @@ fn factor_slot(factor: &Term) -> Result<FactorSlot> {
     match &factor.0.shape {
         TermShape::Power(exponent) => {
             let key = first_child(factor)?;
-            let negative = *exponent < 0 && constant_of(&key).is_none();
+            let negative = *exponent < 0 && !node::is_constant(&key);
             Ok(FactorSlot {
                 key,
                 negative,

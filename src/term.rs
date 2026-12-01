@@ -1,11 +1,11 @@
-//! The term core: one immutable representation of numbers, symbols, sums,
-//! products and integer powers, which its constructors keep in canonical
-//! form.
+//! The term core: one immutable representation of numbers, the named
+//! constants $\pi$ and $i$, symbols, sums, products and integer powers,
+//! which its constructors keep in canonical form.
 //!
 //! A [`Term`] is a shared, immutable tree: a reference-counted node that
 //! holds its kind, its children and cached values, the tree size, the
-//! depth, the logical bytes and whether the term holds a power with a
-//! negative exponent. Cloning a term is $O(1)$ and subterms may be shared,
+//! depth, the logical bytes and whether $N$ of the term, the set of the
+//! bases of its negative powers other than constants, is not empty. Cloning a term is $O(1)$ and subterms may be shared,
 //! but sharing is invisible: equality and ordering compare structure, and
 //! there is no intern table and no global state.
 //!
@@ -15,7 +15,9 @@
 //!
 //! - **Products** are flattened, multiply their numbers exactly into one
 //!   coefficient, and merge factors with the same base and the same sign of
-//!   exponent; factors with exponents of opposite sign are never merged.
+//!   exponent; factors with exponents of opposite sign are never merged,
+//!   except over a named constant, an exact number other than 0, whose
+//!   exponents add whatever their signs.
 //! - **Powers** have integer exponents; a numeric base is evaluated
 //!   strictly, an integer power distributes over a product, and a power of a
 //!   sum is not expanded.
@@ -30,9 +32,10 @@
 //!   the product, and $s^k = c^k p^k$. So $(2x + 2y) z = 2 (x + y) z$ and
 //!   $(2x + 2y)^2 = 4 (x + y)^2$.
 //! - **Negative exponents** are never lost: where a simplification would
-//!   drop a base that occurs with a negative exponent, the term keeps a
-//!   witness of it, so $x^2 x^{-1}$, $x x^{-1}$, $0 \cdot x^{-1}$ and
-//!   $(x^{-1})^0$ stay as written.
+//!   drop a base of $N$, a base that occurs with a negative exponent and is
+//!   not a constant, the term keeps a witness of it, so $x^2 x^{-1}$,
+//!   $x x^{-1}$, $0 \cdot x^{-1}$ and $(x^{-1})^0$ stay as written, while
+//!   $\pi \pi^{-1} = 1$.
 //!
 //! Comparison, display, the collection of negative-exponent bases and drop
 //! each run as one loop over a stack on the heap, so the native stack use
@@ -325,10 +328,12 @@ impl Term {
     /// As [`sum`](Term::sum), and `ResourceLimit` with
     /// `LimitField::Exponent` when an exponent of the product exceeds
     /// `max_exponent` or $2^{63} - 1$: the exponent of a power operand, the
-    /// sum of the exponents of one base and one sign, or the exponent of any
-    /// factor after merging, the exponent 1 of a factor that is not a power
-    /// included, so that under a `max_exponent` of 0 every product fails
-    /// that has a factor other than a one $(b^{-1})^0$, which is set aside.
+    /// sum of the exponents of one base and one sign, for a named constant
+    /// the total of its exponents of both signs, whose partial sums are not
+    /// checked, or the exponent of any factor after merging, the exponent 1
+    /// of a factor that is not a power included, so that under a
+    /// `max_exponent` of 0 every product fails that has a factor other than
+    /// a one $(b^{-1})^0$, which is set aside.
     pub fn product(terms: &[Self], context: &mut Context) -> Result<Self> {
         product::product(Rational::from(1), terms, context)
     }
@@ -474,7 +479,8 @@ impl Term {
     }
 
     /// $N(\mathrm{self})$: the bases that occur with a negative exponent in
-    /// the term, sorted in the total order and without repetitions. A base
+    /// the term and are not constants, sorted in the total order and without
+    /// repetitions; a constant is an exact number other than 0. A base
     /// that is a sum is primitive, since a power of a sum raises its
     /// primitive part. Canonicalization never shrinks this set: the set of a
     /// term built from operands holds the sets of the operands.
@@ -545,7 +551,7 @@ impl Term {
 
     /// The children of the term in their stored order: the base of a power,
     /// the factors of a product, the cores of the monomials of a sum, and
-    /// none for a number or a symbol.
+    /// none for a number, a constant or a symbol.
     #[must_use]
     pub fn children(&self) -> &[Self] {
         &self.0.children

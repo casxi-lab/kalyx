@@ -418,11 +418,12 @@ reading order, as the [errors](#errors) state.
 
 ### Display text reads back
 
-The display text of every term of this release parses into the same term
-under limits that admit the text.
+The display text of every term of this release without the named constants
+parses into the same term under limits that admit the text.
 
-- **Implemented here.** The grammar, whose productions cover every form of
-  the display grammar of the term core except the reserved call.
+- **Implemented here.** The grammar, whose productions cover every form of the
+  display grammar of the term core except the named constants and the reserved
+  call, which the grammar does not read yet.
 - **Evidence.** `the_display_of_a_term_reads_back`, and the round trip of
   [testing obligation 8](#testing-obligations) in
   `tests/syntax_properties.rs`.

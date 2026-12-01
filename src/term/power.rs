@@ -21,7 +21,7 @@ use crate::{Context, Result};
 
 use super::Term;
 use super::exponent;
-use super::node::{self, NamedConstant, TermShape, constant_of, first_child, is_one};
+use super::node::{self, TermShape, first_child, is_one};
 use super::product;
 use super::sum;
 use super::witness;
@@ -150,7 +150,7 @@ fn finish(base: Term, exponent: i64, context: &mut Context) -> Result<Term> {
     if exponent == 0 {
         return witness::power_zero(&base, context);
     }
-    if constant_of(&base) == Some(NamedConstant::ImaginaryUnit) {
+    if node::is_imaginary_unit(&base) {
         return power_of_i(base, exponent, context);
     }
     node::make(TermShape::Power(exponent), vec![base], context)
@@ -159,7 +159,7 @@ fn finish(base: Term, exponent: i64, context: &mut Context) -> Result<Term> {
 /// $i^k$ for $k \ne 0, 1$, by $k \bmod 4$: the number 1, the constant $i$
 /// itself, the number $-1$, or the product $(-1) \cdot i$.
 fn power_of_i(i: Term, exponent: i64, context: &mut Context) -> Result<Term> {
-    match product::residue_modulo_four(exponent) {
+    match exponent::residue_modulo_four(exponent) {
         0 => node::number(Rational::from(1), context),
         1 => Ok(i),
         2 => node::number(Rational::from(-1), context),

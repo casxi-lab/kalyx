@@ -42,7 +42,8 @@ of a canonical term.
   quotient built on them; the canonical forms, with the scaling of sums by
   numbers, the primitive parts of sums, the strict evaluation of numbers and
   the witnesses of negative exponents; the total order and
-  equality; the set $N(t)$ of the bases that occur with a negative exponent;
+  equality; the set $N(t)$ of the bases other than constants that occur
+  with a negative exponent;
   the display text; the accessors of the structure; the storage cost;
   drop; what the operation `eval` of the command entry reads, its steps
   and its result; and the executable specification of the canonical forms
@@ -116,8 +117,8 @@ parameter.
 
 Crate-internal: the shape `TermShape::Constant(NamedConstant)` of a named
 constant, with the `#[non_exhaustive]` enumeration `NamedConstant`
-(`ImaginaryUnit` and `Pi`), which is ordered by the names of its variants'
-constants and not by the variants; the shape
+(`ImaginaryUnit` and `Pi`), whose terms are ordered by the names of their
+constants, not by the variants; the shape
 `TermShape::Call(CallHead { name, class })` of a
 reserved call node, with the class `CallClass`, which is `Registered` or
 `Formal` and `#[non_exhaustive]`, and the test-only constructor
@@ -140,14 +141,15 @@ The crate root re-exports nothing of the component.
 
 - **One shared immutable tree.** A `Term` is a reference-counted node,
   `Term(Rc<TermNode>)`, with a private field. A node holds its shape, its
-  children and four cached values. The shape is the kind with the data that
-  the node holds itself: the value of a number, the name of a symbol, the
-  head of a call, the exponent of a power, the coefficient of a product, or
-  the constant of a sum and the coefficients of its monomials. The children,
-  a `Vec<Term>`, are the base of a power, the factors of a product, the cores
-  of the monomials of a sum and the arguments of a call. The cached values
-  are the tree size, the depth, the logical bytes and whether the term holds
-  a power with a negative exponent. A node never changes after it is built.
+  children and four cached values. The shape is the kind with the data that the
+  node holds itself: the value of a number, the constant of a named constant,
+  the name of a symbol, the head of a call, the exponent of a power, the
+  coefficient of a product, or the constant of a sum and the coefficients of
+  its monomials. The children, a `Vec<Term>`, are the base of a power, the
+  factors of a product, the cores of the monomials of a sum and the arguments
+  of a call. The cached values are the tree size, the depth, the logical bytes
+  and whether $N$ of the term is not empty. A node never changes after it is
+  built.
 - **Sharing is invisible.** Cloning a term increments a count, and subterms
   may be shared, but no operation consults whether two terms share a node:
   equality and order compare structure, and every charge is the same for a
@@ -267,15 +269,14 @@ and the power of a product returns its factors here.
    bits of the result is checked before the value is computed, as the
    [exact numbers](../numbers/contract.md#checks-and-charges) state.
 3. The exponent 1 gives the base.
-4. The exponent 0 gives the number 1 when the base holds no power with a
-   negative exponent, and otherwise the ones $(b^{-1})^0$ of the elements $b$
-   of $\max N(\mathrm{base})$: the one itself for a single element, and
-   otherwise the product of the ones with the coefficient 1. `power` does not
-   follow
-   [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
-   in this rule and in rule 2: it states $0^0 = 1$, and so $t^0 = 1$ also
-   where $t$ is 0, only in its documentation, and its result does not name
-   the convention.
+4. The exponent 0 gives the number 1 when $N(\mathrm{base})$ is empty, so
+   $c^0 = 1$ for a constant $c$, and otherwise the ones $(b^{-1})^0$ of the
+   elements $b$ of $\max N(\mathrm{base})$: the one itself for a single
+   element, and otherwise the product of the ones with the coefficient 1.
+   `power` does not follow [convention
+   17](../../conventions/public-api.md#17-no-implicit-conventions) in this rule
+   and in rule 2: it states $0^0 = 1$, and so $t^0 = 1$ also where $t$ is 0,
+   only in its documentation, and its result does not name the convention.
 5. An integer power distributes over a product:
    $(c \prod f)^k = c^k \prod f^k$, with $c^k$ computed strictly, so a
    product with the coefficient 0 raised to a negative power fails with
@@ -315,17 +316,18 @@ negation of its operand, which
    of the coefficient $c$ and the core $F$ without its coefficient: the
    product itself when $c = 1$, its only factor when it has one, which is
    never a sum, and otherwise the product of its factors with the
-   coefficient 1. Any other term $t$, a symbol, a call or a power, becomes
+   coefficient 1. Any other term $t$, a constant, a symbol, a call or a
+   power, becomes
    the monomial $1 \cdot t$. Constants and coefficients are added exactly.
    No core is therefore a sum.
 2. **Merging.** The monomials are sorted by core in the total order, and
    monomials with equal cores add their coefficients.
 3. **Cancellation.** Monomials whose coefficient became 0 are removed. The
-   bases that they hold with a negative exponent and that no remaining core
-   holds with one are kept in a single witness monomial with the coefficient
-   0, $0 \cdot \prod_b b^{-1}$ over the maximal elements of those bases, at
-   its place among the cores; its core is $b^{-1}$ for one base and the
-   product of the reciprocals with the coefficient 1 otherwise.
+   bases of $N$ of their cores that $N$ of no remaining core holds are kept in
+   a single witness monomial with the coefficient 0, $0 \cdot \prod_b b^{-1}$
+   over the maximal elements of those bases, at its place among the cores; its
+   core is $b^{-1}$ for one base and the product of the reciprocals with the
+   coefficient 1 otherwise.
 4. **Assembly.** Without monomials and with the constant 0, the sum is the
    zero witness of the bases of rule 3, or the number 0 when there are none.
    Without monomials it is its constant, a number. With the constant 0 and
@@ -381,29 +383,32 @@ $2x + 2y$, and $s - s$ is 0, whose power $-1$ fails with `DivisionByZero`.
 Every node of every term that the constructors return satisfies these
 invariants:
 
-- a number holds a canonical `Rational`, and a symbol a valid name that is
-  not reserved;
-- a power $b^k$ has a base that is neither a number nor a product, a base
-  that is a sum is primitive, and the exponent is not 1; the exponent is 0
-  only in a one $(c^{-1})^0$; and when the base is a power $c^j$, the merge
-  condition of rule 7 of [powers](#powers) does not hold for $j$ and $k$;
+- a number holds a canonical `Rational`, a named constant $\pi$ or $i$, and
+  a symbol a valid name that is not reserved;
+- a power $b^k$ has a base that is neither a number nor a product, a base that
+  is a sum is primitive, and the exponent is not 1; the exponent is 0 only in a
+  one $(c^{-1})^0$; and when the base is a power $c^j$, the merge condition of
+  rule 7 of [powers](#powers) does not hold for $j$ and $k$; the base is not
+  $i$, whose powers reduce; and a one $(c^{-1})^0$ has a base $c$ that is not a
+  constant;
 - a product has at least one factor, and a single factor only with a
-  coefficient other than 1 and only when that factor is not a sum; no factor
-  is a number or a product, and a factor that is a sum is primitive; the
-  keys of the factors increase strictly in the order of rule 6 of
-  [products](#products); with the coefficient 0, every factor is a
-  reciprocal $b^{-1}$, and no base occurs with a negative exponent inside
-  another; with any other coefficient, no other factor holds the base of a
-  one with a negative exponent, and no base of a one occurs with a negative
+  coefficient other than 1 and only when that factor is not a sum; no factor is
+  a number or a product, and a factor that is a sum is primitive; the keys of
+  the factors increase strictly in the order of rule 7 of
+  [products](#products), so a constant gives at most one factor, whose exponent
+  is not 0; with the coefficient 0, every factor is a reciprocal $b^{-1}$ of a
+  base that is not a constant, and no base occurs with a negative exponent
+  inside another; with any other coefficient, no other factor holds the base of
+  a one with a negative exponent, and no base of a one occurs with a negative
   exponent inside the base of another one;
-- a sum has at least two parts, its monomials and its constant when that is
-  not 0; its cores increase strictly in the total order; no core is a number
-  or a sum, and a core that is a product has the coefficient 1; and at most
-  one monomial has the coefficient 0, the witness monomial of rule 3 of
+- a sum has at least two parts, its monomials and its constant when that is not
+  0; its cores increase strictly in the total order; no core is a number or a
+  sum, and a core that is a product has the coefficient 1; and at most one
+  monomial has the coefficient 0, the witness monomial of rule 3 of
   [sums](#sums), whose core is a reciprocal or a product of reciprocals with
-  the coefficient 1, whose bases no other core holds with a negative
-  exponent, and none of whose bases occurs with a negative exponent inside
-  another of them.
+  the coefficient 1, of bases that are not constants, whose bases no other core
+  holds with a negative exponent, and none of whose bases occurs with a
+  negative exponent inside another of them.
 
 ### Strict numeric evaluation
 
@@ -424,17 +429,18 @@ subterm fails at once and cannot be absorbed by the term around it:
 
 ### Negative exponents and witnesses
 
-Write $N(t)$ for the set of bases that occur with a negative exponent in a
-term $t$: the bases $b$ of every power $b^k$ with $k \lt 0$ in $t$, nested
-ones included. A base that is a sum is taken by its
-[primitive part](#scaling-and-primitive-parts-of-sums), also inside the
+Write $N(t)$ for the set of bases that occur with a negative exponent in a term
+$t$: the bases $b$ of every power $b^k$ with $k \lt 0$ in $t$ whose base is not
+a constant, nested ones included. A constant is an exact number other than 0,
+so a negative power of a constant adds no base: $N$ of $\pi^{-1}$ is empty,
+while $N$ of $(\pi^{-1})^{-1}$ holds $\pi^{-1}$. A base that is a sum is taken
+by its [primitive part](#scaling-and-primitive-parts-of-sums), also inside the
 witnesses: a power of a sum $s = c \cdot p$ raises $p$, so every base of a
-canonical term that is a sum is primitive, and since $c \ne 0$, $s$ and $p$
-are 0 at the same points. Write $\max N(t)$ for those elements of $N(t)$
-that do not themselves occur with a negative exponent inside another
-element. Every element of $N(t)$ outside $\max N(t)$ occurs with a negative
-exponent inside a maximal one, so a term that holds the maximal elements
-holds all of $N(t)$.
+canonical term that is a sum is primitive, and since $c \ne 0$, $s$ and $p$ are
+0 at the same points. Write $\max N(t)$ for those elements of $N(t)$ that do
+not themselves occur with a negative exponent inside another element. Every
+element of $N(t)$ outside $\max N(t)$ occurs with a negative exponent inside a
+maximal one, so a term that holds the maximal elements holds all of $N(t)$.
 
 - **The invariant.** Canonicalization never shrinks this set: for every
   constructor, $N$ of each operand is contained in $N$ of the result,
@@ -443,30 +449,34 @@ holds all of $N(t)$.
   N(\mathrm{input}) \subseteq N(\mathrm{output})
   ```
 
-  with a base of an operand that is a sum taken by its primitive part, as
-  the operands of a constructor already hold it, and `has_negative_power()`
-  is true exactly when $N$ of the term is not empty.
+  with a base of an operand that is a sum taken by its primitive part, as the
+  operands of a constructor already hold it, and `has_negative_power()` is true
+  exactly when $N$ of the term is not empty. `has_negative_power` and
+  `negative_bases` state that a constant is no base of $N$ only in their
+  documentation; the result does not name it, and they do not follow
+  [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
+  in this.
 - **Introduced negative powers.** The negative power that a constructor
   introduces is kept as well: the term that `power` returns for an exponent
   $k \lt 0$, or that `divide` returns, which raises its divisor to the power
-  $-1$, is undefined wherever the base or the divisor $b$ is 0, and where
-  $b$ is the number 0 or a product with the coefficient 0 the construction
-  fails with `DivisionByZero` instead. A numeric $b$ is evaluated strictly.
-  For any other $b$, $N$ of the result holds $b$ when $b$ is a symbol, a
-  call or a power $c^j$ with $j \lt 0$; the primitive part of $b$ when $b$
-  is a sum, which is 0 exactly where $b$ is; $c$ when $b = c^j$ with
-  $j \gt 0$; and, for a product $b$, these bases for each of its factors, of
-  which a one contributes none. A one $(c^{-1})^0$, which is never 0, raised
-  to $k$ is the one itself. With the invariant, a canonical form of an input
-  without `piecewise` therefore never hides a point where its input is
+  $-1$, is undefined wherever the base or the divisor $b$ is 0, and where $b$
+  is the number 0 or a product with the coefficient 0 the construction fails
+  with `DivisionByZero` instead. A numeric $b$ is evaluated strictly. For any
+  other $b$, $N$ of the result holds $b$ when $b$ is a symbol, a call or a
+  power $c^j$ with $j \lt 0$; the primitive part of $b$ when $b$ is a sum,
+  which is 0 exactly where $b$ is; $c$ when $b = c^j$ with $j \gt 0$ and $c$ is
+  not a constant; nothing when $b$ is a constant or a positive power of one,
+  which is never 0; and, for a product $b$, these bases for each of its
+  factors, of which a one contributes none. A one $(c^{-1})^0$, which is never
+  0, raised to $k$ is the one itself. With the invariant, a canonical form of
+  an input without `piecewise` therefore never hides a point where its input is
   undefined. With `piecewise` (planned), the witness rules can drop a point
-  where the input is undefined only through a `piecewise`: by its condition
-  or its number of arguments, or by a base that is 0 only inside a condition
-  or a branch of it. There the guarantee is weaker: where the input and its
-  canonical form both have a value, the values are equal, and where every
-  value inside each `piecewise` of the operands, the `piecewise` itself
-  included, is defined, a value of the canonical form is a value of the
-  input.
+  where the input is undefined only through a `piecewise`: by its condition or
+  its number of arguments, or by a base that is 0 only inside a condition or a
+  branch of it. There the guarantee is weaker: where the input and its
+  canonical form both have a value, the values are equal, and where every value
+  inside each `piecewise` of the operands, the `piecewise` itself included, is
+  defined, a value of the canonical form is a value of the input.
 - **Three witnesses.** Where a simplification would lose a base, the term
   keeps a witness instead:
   - a product whose coefficient is 0 is $0 \cdot \prod_{b \in \max N} b^{-1}$,
@@ -570,11 +580,11 @@ per byte of the name.
 
 - **Size.** The tree size of a term is its number of nodes, a shared subterm
   counted once for each occurrence. Coefficients, the constants of sums and
-  exponents stored in a node add no nodes; a named constant is a node. `size` does not follow
-  [convention 17](../../conventions/public-api.md#17-no-implicit-conventions):
-  it states this count only in its documentation, and neither its result
-  nor the nodes of the `StorageCost` of a term, which `max_nodes` bounds,
-  name it.
+  exponents stored in a node add no nodes; a named constant is a node. `size`
+  does not follow [convention
+  17](../../conventions/public-api.md#17-no-implicit-conventions): it states
+  this count only in its documentation, and neither its result nor the nodes of
+  the `StorageCost` of a term, which `max_nodes` bounds, name it.
 - **Depth.** A number, a constant and a symbol have the depth 1, and any other
   node one more than the largest depth of its children. `depth` does not follow
   [convention 17](../../conventions/public-api.md#17-no-implicit-conventions):
@@ -691,8 +701,8 @@ request failure of the charge, and nothing that it built is returned.
   ([convention 15](../../conventions/public-api.md#15-depth)); a term is
   rejected by `max_depth` only when a node is built.
 - **Debug.** `Debug` for a term is shallow: it shows the kind, the value of a
-  number, the name of a symbol or the exponent of a power, the number of
-  children, the size and the depth, and never the children.
+  number, the name of a constant or a symbol or the exponent of a power, the
+  number of children, the size and the depth, and never the children.
 
 ### Display
 
@@ -704,9 +714,10 @@ where the grammar needs them:
 - **Named constant.** Its name, `pi` or `i`.
 - **Symbol.** Its name.
 - **Power.** Its base, `^` and its exponent. The base is in parentheses unless
-  it is a constant, a symbol or a call: `pi^(-1)`, `(pi^(-1))^(-1)`. A nonnegative exponent is its decimal digits, and
-  a negative exponent is `(-`, its magnitude and `)`: `x^2`, `x^(-1)`,
-  `(x + y)^(-2)`, `(x^(-1))^0`, `(-1 + x)^(-1)`.
+  it is a constant, a symbol or a call: `pi^(-1)`, `(pi^(-1))^(-1)`. A
+  nonnegative exponent is its decimal digits, and a negative exponent is `(-`,
+  its magnitude and `)`: `x^2`, `x^(-1)`, `(x + y)^(-2)`, `(x^(-1))^0`,
+  `(-1 + x)^(-1)`.
 - **Product.** The prefix of its coefficient, which is nothing for 1, `-` for
   $-1$ and otherwise the number and `*`, then its factors in their stored
   order joined by `*`, each sum among them in parentheses: `x*y`, `-x*y`,
@@ -755,8 +766,9 @@ operand table: it reads `input`, which is required, with the start symbol
    `Settled::Value` of `Answer::Term` of that number. A term that is not a
    number fails with `Fault(UnknownSymbol)`, without a span and with the
    entry frame of the index 0: the term core evaluates every numeric
-   subterm strictly, so in this release a term that is not a number holds a
-   symbol, and no symbol has a value in an evaluation.
+   subterm strictly, so in this release a term that the parser builds and
+   that is not a number holds a symbol, and no symbol has a value in an
+   evaluation.
 
 Since the canonical form decides, `x - x` and `0*x` are 0, while `x/x` and
 `0*x^(-1)` keep their witness of $x^{-1}$ and `(x+1)^2 - x^2 - 2*x - 1`,
@@ -784,14 +796,14 @@ The earlier implementation has no requirement identifiers for its terms, so
 this component numbers its own, `TRM-R01` to `TRM-R15`, which are never
 renumbered or reused; the six canonical-form invariants come first.
 [TRM-R13](#trm-r13) to [TRM-R15](#trm-r15) state the constants, the calls and
-the conditions of release 0.2, which are planned and not implemented yet. The
-Lean specification states every requirement, as
-[requirements and statements](#requirements-and-statements) lists. Tests are in
-`tests/terms.rs` unless the entry names `tests/term_properties.rs`,
-`src/term/tests.rs`, `src/term/exponent.rs` or `tests/command.rs`. Each
-canonical-form invariant also has a property test of 1,000 cases in
-`tests/term_properties.rs`, as [testing obligation 2](#testing-obligations)
-states, which its evidence names.
+the conditions of release 0.2; of them only the named constants are
+implemented, and the rest is planned. The Lean specification states every
+requirement, as [requirements and statements](#requirements-and-statements)
+lists. Tests are in `tests/terms.rs` unless the entry names
+`tests/term_properties.rs`, `src/term/tests.rs`, `src/term/exponent.rs` or
+`tests/command.rs`. Each canonical-form invariant also has a property test of
+1,000 cases in `tests/term_properties.rs`, as [testing obligation
+2](#testing-obligations) states, which its evidence names.
 
 ### TRM-R01
 
@@ -1009,34 +1021,36 @@ and fails with `UnknownSymbol` for a term that is not a number, as
 
 ### TRM-R13
 
-**Constants.** Planned for release 0.2: rank 1 holds the named constants
-$\pi$ and $i$ and the algebraic constants, each of which holds the
-[identity](../../architecture.md#identity) $(m, k)$ of an algebraic number,
-and `undefined` is not a term. Every constant is an exact number other than 0
+**Constants.** The named constants are implemented and the algebraic constants
+are planned for release 0.2: rank 1 holds the named constants $\pi$ and $i$ and
+the algebraic constants, each of which holds the
+[identity](../../architecture.md#identity) $(m, k)$ of an algebraic number, and
+`undefined` is not a term. Every constant is an exact number other than 0
 ([constants](../../architecture.md#constants)): it never enters $N$, the
-factors of one constant base add their exponents whatever their signs, a
-power of a power of a constant merges by the merge condition of a power of
-a power with no exception for constants, so that $1/(1/\pi)$ is
-$(\pi^{-1})^{-1}$ and not $\pi$,
-$i^k$ is $1$, $i$, $-1$ or $(-1) \cdot i$ by $k \bmod 4$ for every integer
-$k$, a power of $\pi$ or of an algebraic constant is not reduced, and no
-constructor folds arithmetic between algebraic constants. Within rank 1 the
-named constants come first, by the bytes of their names, and then the
-algebraic constants, real before complex, then by degree, by the
-coefficients of $m$ and by the index. The principal root of a rational is
-normalized as [principal roots of rationals](../../architecture.md#principal-roots-of-rationals)
-states, and an algebraic number becomes a term by the rules of
-[algebraic numbers as terms](../../architecture.md#algebraic-numbers-as-terms),
-so a canonical term holds an algebraic constant only for a number that no
-closed form covers.
+factors of one constant base add their exponents whatever their signs, a power
+of a power of a constant merges by the merge condition of a power of a power
+with no exception for constants, so that $1/(1/\pi)$ is $(\pi^{-1})^{-1}$ and
+not $\pi$, $i^k$ is $1$, $i$, $-1$ or $(-1) \cdot i$ by $k \bmod 4$ for every
+integer $k$, a power of $\pi$ or of an algebraic constant is not reduced, and
+no constructor folds arithmetic between algebraic constants. Within rank 1 the
+named constants come first, by the bytes of their names, and then the algebraic
+constants, real before complex, then by degree, by the coefficients of $m$ and
+by the index. The principal root of a rational is normalized as [principal
+roots of rationals](../../architecture.md#principal-roots-of-rationals) states,
+and an algebraic number becomes a term by the rules of [algebraic numbers as
+terms](../../architecture.md#algebraic-numbers-as-terms), so a canonical term
+holds an algebraic constant only for a number that no closed form covers.
 
 - **Implemented here.** The named constants $\pi$ and $i$:
   `Term::constant` in `src/term.rs` with the name check in
-  `src/term/symbol.rs`, the constant node in `src/term/node.rs`, their order
-  in `src/term/order.rs`, the merging and the powers of $i$ in
-  `src/term/product.rs` and `src/term/power.rs`, and $N$ without constants
-  in `src/term/node.rs` and `src/term/witness.rs`. The algebraic constants
-  and the principal roots of rationals are planned for release 0.2.
+  `src/term/symbol.rs`; the constant node, its bytes and $N$ without
+  constants, the negative flag of a power of a constant, in
+  `src/term/node.rs`; their order in `src/term/order.rs` and their text in
+  `src/term/display.rs`; constants as cores of monomials in
+  `src/term/sum.rs`; the merging, the key without sign and the powers of $i$
+  in `src/term/product.rs`, `src/term/power.rs` and `src/term/exponent.rs`.
+  The algebraic constants and the principal roots of rationals are planned
+  for release 0.2.
 - **Evidence.** Positive, in `tests/terms.rs`:
   `pi_and_i_are_constants_of_rank_one`, `powers_of_i_reduce_modulo_four`,
   `exponents_of_a_constant_merge_whatever_their_signs`,
@@ -1104,28 +1118,31 @@ states the requirements above, written from them and from the design rules of
 the architecture, not from the code: the terms and their kinds, the total
 order, the constructors and the canonical-form predicate, the display text,
 what `eval` reads, and the meaning of a term as a partial function from the
-assignments of its symbols to the complex numbers. Its terms and
-constructors are computable definitions, and the limits that a construction
-reads, `maxExponent` and `maxIntegerBits`, are explicit parameters. What the
-design leaves open is a parameter: the precedence of the shapes of
-conditions, of their relations and of their properties, and the order of the
-coefficient lists of the minimal polynomials of algebraic constants, of
-which the statements assume only that they are total; the rules that the
-call constructor reads from the registry, assumed to keep the meaning of a
-call and to return canonical values that keep the bases of $N$; the values
-of calls and of algebraic constants and the truth of conditions, of which
-only the truth values are fixed; the answer of `eval` for a term without free
-symbols that holds a formal call; and the bytes and the text of constants,
-calls and conditions. The bounds on the bits of numbers are those of the
-[exact numbers](../numbers/contract.md#requirements-and-statements), whose
+assignments of its symbols to the complex numbers. Its terms and constructors
+are computable definitions, and the limits that a construction reads,
+`maxExponent` and `maxIntegerBits`, are explicit parameters. What the design
+leaves open is a parameter: the precedence of the shapes of conditions, of
+their relations and of their properties, and the order of the coefficient lists
+of the minimal polynomials of algebraic constants, of which the statements
+assume only that they are total; the rules that the call constructor reads from
+the registry, assumed to keep the meaning of a call and to return canonical
+values that keep the bases of $N$; the values of calls and of algebraic
+constants and the truth of conditions, of which only the truth values are
+fixed; the answer of `eval` for a term without free symbols that holds a formal
+call; and the bytes of constants, calls and conditions and the text of
+algebraic constants and conditions. This contract fixes the bytes of the named
+constants and of the calls, which the specification still takes as parameters;
+the text of the named constants is fixed by the specification. The bounds on
+the bits of numbers are those of the [exact
+numbers](../numbers/contract.md#requirements-and-statements), whose
 specification this one imports. [TRM-R08](#trm-r08) is stated for the tree
 size, the depth and the logical bytes, [TRM-R09](#trm-r09) for the depth,
-[TRM-R10](#trm-r10) for the text of numbers, symbols, named constants,
-calls, powers, products and sums, [TRM-R12](#trm-r12) for the canonical term
-that `eval` reads, and [TRM-R15](#trm-r15) for the place, the order, the
-classes and the atomicity of conditions and the rule of `piecewise`; the
-charges, the checks of nodes, the native stack, drop and the structural
-normalization of conditions are not stated.
+[TRM-R10](#trm-r10) for the text of numbers, symbols, named constants, calls,
+powers, products and sums, [TRM-R12](#trm-r12) for the canonical term that
+`eval` reads, and [TRM-R15](#trm-r15) for the place, the order, the classes and
+the atomicity of conditions and the rule of `piecewise`; the charges, the
+checks of nodes, the native stack, drop and the structural normalization of
+conditions are not stated.
 
 The propositions of
 [`verification/Kalyx/Statements/Terms.lean`](../../../verification/Kalyx/Statements/Terms.lean)
@@ -1281,56 +1298,58 @@ constructs R1 to R7, the provable design rules 1 to 9 and the loop shapes.
   subset, and an `i64` by an `as` cast after the bound check of
   `integer_exponent`. No `unsigned_abs`, `try_from` or `From` conversion
   between machine integers is used.
-- **Design rules.** Every check of a node, of an exponent and of a name
-  comes before the charge and the allocation (1). Each node is allocated on
-  the heap at run time, only after its checks of `max_depth`, `max_nodes` and
+- **Design rules.** Every check of a node, of an exponent and of a name comes
+  before the charge and the allocation (1). Each node is allocated on the heap
+  at run time, only after its checks of `max_depth`, `max_nodes` and
   `max_storage_bytes`; the work lists, the children and shape data that a
   constructor prepares for a node, and the stacks of comparison, display and
-  the collection of bases are allocated at run time without a check, bounded
-  by the operands and by the charged steps that fill them; rules 2 and 3 are
+  the collection of bases are allocated at run time without a check, bounded by
+  the operands and by the charged steps that fill them; rules 2 and 3 are
   written for kernels and do not apply. Every loop step is charged or bounded
-  by charged steps: a step that pushes the children of a node onto a work
-  list or a stack has each of them charged when it is taken, and a
-  comparison, which stops at the first pair that differs, takes the pairs of
-  children one at a time through its cursor. So `max_work` bounds the work
-  of every entry, also where the collection of bases and the witness rules
-  take more than linear work in the size of a term, except the check of a
-  symbol name, which reads the name before any charge, so a rejected name
-  charges nothing (4). The size, the depth, the logical bytes and the
-  negative flag are fields of the node (5). The fields of `Term` and of its
-  node are private, and a compile-time assertion keeps `Term` from being
-  `Send` (6). The only `cfg` is `#[cfg(test)]` on the test modules, one of
-  which holds `reserved_call`; the reserved call variant and its class carry
-  a lint expectation selected by `cfg_attr`, which changes no shape (7).
-  There is no `Cell` or `RefCell`; the count of an `Rc` is visible only to the
-  `Rc::try_unwrap` of drop, which a model treats with value semantics (8).
-  The library forbids `unsafe` code (9).
-- **External declarations.** No code has been extracted, so this list
-  follows the records of the qualification of the earlier implementation
+  by charged steps: a step that pushes the children of a node onto a work list
+  or a stack has each of them charged when it is taken, and a comparison, which
+  stops at the first pair that differs, takes the pairs of children one at a
+  time through its cursor. So `max_work` bounds the work of every entry, also
+  where the collection of bases and the witness rules take more than linear
+  work in the size of a term, except the check of a symbol or constant name,
+  which reads the name before any charge, so a rejected name charges nothing
+  (4). The size, the depth, the logical bytes and the negative flag are fields
+  of the node (5). The fields of `Term` and of its node are private, and a
+  compile-time assertion keeps `Term` from being `Send` (6). The only `cfg` is
+  `#[cfg(test)]` on the test modules, one of which holds `reserved_call`; the
+  reserved call variant and its class carry a lint expectation selected by
+  `cfg_attr`, which changes no shape (7). There is no `Cell` or `RefCell`; the
+  count of an `Rc` is visible only to the `Rc::try_unwrap` of drop, which a
+  model treats with value semantics (8). The library forbids `unsafe` code (9).
+- **External declarations.** No code has been extracted, so this list follows
+  the records of the qualification of the earlier implementation
   (`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/formal-verification.md:432-434`
   and the Code shapes section at
   `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/formal-verification.md:1452`).
-  An extraction needs `Rc` with `Rc::new`, `Rc::try_unwrap`, its clone and
-  its dereference, through a structure model of `Rc` like the one the earlier
+  An extraction needs `Rc` with `Rc::new`, `Rc::try_unwrap`, its clone and its
+  dereference, through a structure model of `Rc` like the one the earlier
   implementation used for `Arc`. Of `Vec` and slices, `pop`, `truncate`,
   `is_empty`, `append`, `std::mem::take` with `Default` for `Vec`, and
   `slice::from_ref` are recorded as external; `push`, indexing and `len` are
   recorded as translated with library models; and `new`, `with_capacity`,
   `extend_from_slice`, `insert`, `clone`, `swap`, `reverse`, `first`, `last`,
   `last_mut`, `get` and the `vec!` macro are not recorded.
-  `usize::saturating_mul`, with which the merge sort doubles the width of
-  its runs, is recorded as external, while the other machine-integer
-  operations of the term core, such as `checked_add`, `checked_mul`,
-  `saturating_add` and `saturating_sub` on `u64`, are not. The list also
-  needs `str::len` and `str::as_bytes`, which are recorded as external, and
-  `Box<str>` from a `&str`, which is not recorded; `==` and `!=` on
-  `Ordering`, which are recorded as external, while a `match` on an
-  `Ordering` translates; the operations of `Rational` and `Integer`, which
-  wrap num-bigint and num-rational; the methods of the context; and
-  `Error::new`, which copies its message into a `String`. Every string
-  literal of an error message adds a `decide +native` axiom, and no
-  qualification case covers the byte-string literals of the reserved names.
-  Display and `Debug` also use `String`, `str::strip_prefix`,
+  `usize::saturating_mul`, with which the merge sort doubles the width of its
+  runs, is recorded as external, while the other machine-integer operations of
+  the term core, such as `checked_add`, `checked_mul`, `saturating_add` and
+  `saturating_sub` on `u64`, are not. The list also needs `str::len` and
+  `str::as_bytes`, which are recorded as external, and `Box<str>` from a
+  `&str`, which is not recorded; `==` and `!=` on `Ordering`, which are
+  recorded as external, while a `match` on an `Ordering` translates; `==` and
+  `!=` on the fieldless enumeration `NamedConstant`, derived, which the records
+  treat as a comparison of discriminants that translates; `i128::checked_add`,
+  with which the exponents of a constant are summed, which is not recorded; the
+  operations of `Rational` and `Integer`, which wrap num-bigint and
+  num-rational; the methods of the context; and `Error::new`, which copies its
+  message into a `String`. Every string literal of an error message adds a
+  `decide +native` axiom, and no qualification case covers the byte-string
+  literals of the reserved names or the string literals of the names of the
+  constants. Display and `Debug` also use `String`, `str::strip_prefix`,
   `str::is_empty`, `fmt::Formatter::debug_struct` and the formatting of
   `Rational`, `u64` and `i64`; they are not part of the canonical forms.
 

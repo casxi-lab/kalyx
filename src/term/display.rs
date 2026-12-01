@@ -17,7 +17,7 @@
 //!   coefficient is negative; a coefficient whose magnitude is not 1 is
 //!   written before its core with `*`; a core is never a sum, so it needs no
 //!   parentheses;
-//! - a call is its name and its arguments in parentheses, joined
+//! - a call, reserved, is its name and its arguments in parentheses, joined
 //!   by `, `.
 //!
 //! Each step charges one unit, and each piece of text charges its bytes with

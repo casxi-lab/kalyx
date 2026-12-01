@@ -3,8 +3,8 @@
 //! drop.
 //!
 //! Every node of the library is built here, by [`make`], [`make_symbol`],
-//! [`make_constant`] or [`number`], and only after the caller has made its shape and children
-//! canonical. Before the allocation, the new depth is compared with
+//! [`make_constant`] or [`number`], and only after the caller has made its
+//! shape and children canonical. Before the allocation, the new depth is compared with
 //! `max_depth`, and the cost of the new term, its tree size and its logical
 //! bytes, is checked with `check_storage` at scope `Value`; only then is the
 //! node charged and allocated.
@@ -321,11 +321,24 @@ pub(super) fn constant_of(term: &Term) -> Option<NamedConstant> {
     }
 }
 
+/// Whether `term` is a named constant.
+pub(super) fn is_constant(term: &Term) -> bool {
+    matches!(term.0.shape, TermShape::Constant(_))
+}
+
+/// Whether `term` is the constant $i$.
+pub(super) fn is_imaginary_unit(term: &Term) -> bool {
+    matches!(
+        term.0.shape,
+        TermShape::Constant(NamedConstant::ImaginaryUnit)
+    )
+}
+
 /// Whether the only child in `children`, the base of a power, is a
 /// constant: a negative power of a constant, an exact number other than 0,
 /// adds no base to $N$.
 fn holds_constant(children: &[Term]) -> bool {
-    children.len() == 1 && constant_of(&children[0]).is_some()
+    children.len() == 1 && is_constant(&children[0])
 }
 
 /// Whether `shape` is a power with a negative exponent.

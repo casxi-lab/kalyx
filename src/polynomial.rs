@@ -447,8 +447,8 @@ impl PolynomialRing<Rationals> {
     /// contract states: `ResourceLimit` with `LimitField::Depth` for the
     /// depth of the term, before any charge; `Fault(UnknownSymbol)` for a
     /// symbol other than the variable; `Fault(NotPolynomial)` for a power
-    /// with a negative exponent, after its base, and for a call, before its
-    /// arguments; and the errors of the operations of the ring and of the
+    /// with a negative exponent, after its base, for a call, before its
+    /// arguments, and for a named constant; and the errors of the operations of the ring and of the
     /// charges, each node charged when it is entered, before its children.
     pub fn expand(&self, term: &Term, context: &mut Context) -> Result<Polynomial> {
         expansion::expand(self, term, context)

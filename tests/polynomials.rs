@@ -922,6 +922,25 @@ fn negative_powers_whose_base_holds_the_variable_are_not_polynomials() {
     );
 }
 
+// A named constant is not a polynomial over the rationals: `expand` of
+// $\pi$ and of $\pi x$, and `differentiate` of $x + \pi$, fail with
+// `NotPolynomial`, as a call does.
+#[test]
+fn constants_are_not_polynomials() {
+    let c = &mut default_context();
+    let ring = polynomial_ring("x", c);
+    let x = Term::symbol("x", c).unwrap();
+    let pi = Term::constant("pi", c).unwrap();
+    let pi_x = Term::product(&[pi.clone(), x.clone()], c).unwrap();
+    for input in [&pi, &pi_x] {
+        let error = ring.expand(input, c).unwrap_err();
+        assert_fault(&error, FaultKind::NotPolynomial);
+    }
+    let shifted = Term::sum(&[x, pi], c).unwrap();
+    let error = ring.differentiate(&shifted, c).unwrap_err();
+    assert_fault(&error, FaultKind::NotPolynomial);
+}
+
 // The first failure of the walk ends the expansion: the depth before any
 // charge, then each node when it is entered, with its charge and the
 // constant of a product or a sum, before its children, which follow in

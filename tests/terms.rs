@@ -3,7 +3,8 @@
 //! primitive parts, the witnesses of negative exponents, charging and the
 //! limits of construction, deep terms on a small stack, byte-stable display,
 //! the named constants $\pi$ and $i$, and two defects of the earlier
-//! implementation that the term core does not have. The rules are those of `docs/components/terms/contract.md`.
+//! implementation that the term core does not have. The rules are those of
+//! `docs/components/terms/contract.md`.
 
 #![allow(
     clippy::expect_used,
@@ -67,6 +68,11 @@ fn product(terms: &[Term], c: &mut Context) -> Term {
 
 fn power(base: &Term, exponent: i64, c: &mut Context) -> Term {
     base.power(exponent, c).unwrap()
+}
+
+/// The constant `name`.
+fn constant(name: &str, c: &mut Context) -> Term {
+    Term::constant(name, c).unwrap()
 }
 
 fn show(term: &Term, c: &mut Context) -> String {
@@ -947,8 +953,8 @@ fn construction_steps_charge_the_amounts_of_the_charge_table() {
 fn constants_charge_the_amounts_of_the_charge_table() {
     let c = &mut default_context();
     let x = symbol("x", c);
-    let i = Term::constant("i", c).unwrap();
-    let pi = Term::constant("pi", c).unwrap();
+    let i = constant("i", c);
+    let pi = constant("pi", c);
     let inverse = power(&pi, -1, c);
     let probe = |c: &mut Context, terms: &[Term]| work(c, |c| drop(product(terms, c)));
     // $i \cdot i$: 2 operands; a sort of 2 items 4 (2 placed and 1
@@ -970,7 +976,7 @@ fn constants_charge_the_amounts_of_the_charge_table() {
     // $\pi^2$: 1 and a node with 1 child 2.
     assert_eq!(work(c, |c| drop(power(&pi, 2, c))), 3);
     // A constant node: 1.
-    assert_eq!(work(c, |c| drop(Term::constant("pi", c).unwrap())), 1);
+    assert_eq!(work(c, |c| drop(constant("pi", c))), 1);
 }
 
 // The rows of the charge table for sums as factors and bases, worked out
@@ -1452,11 +1458,6 @@ fn symbol_names_are_identifiers() {
 // ---------------------------------------------------------------------------
 // The named constants
 
-/// The constant `name`.
-fn constant(name: &str, c: &mut Context) -> Term {
-    Term::constant(name, c).unwrap()
-}
-
 // `pi` and `i` are constants of rank 1, between the numbers and the symbols,
 // ordered by the bytes of their names, so `i` comes before `pi`; each is a
 // leaf that displays as its name.
@@ -1586,6 +1587,15 @@ fn powers_of_i_reduce_modulo_four() {
     assert_eq!(show(&two_i_x, c), "-2*x");
     let squared = power(&product(&[integer(2, c), i.clone()], c), 2, c);
     assert_eq!(show(&squared, c), "-4");
+    // The total of the exponents of i is checked before it is reduced: $i i$
+    // under a `max_exponent` of 1 and $i i i i$ under 3 fail.
+    let one = &mut context(Limits::new().with_max_exponent(1));
+    let error = Term::product(&[i.clone(), i.clone()], one).unwrap_err();
+    assert_limit(&error, LimitField::Exponent);
+    let three = &mut context(Limits::new().with_max_exponent(3));
+    let fourth = [i.clone(), i.clone(), i.clone(), i];
+    let error = Term::product(&fourth, three).unwrap_err();
+    assert_limit(&error, LimitField::Exponent);
 }
 
 // The exponents of the factors of one constant add whatever their signs:
@@ -1611,6 +1621,16 @@ fn exponents_of_a_constant_merge_whatever_their_signs() {
     assert_eq!(show(&merged, c), "pi^4000");
     let error = Term::product(&[up.clone(), up], c).unwrap_err();
     assert_limit(&error, LimitField::Exponent);
+    // A power operand is checked as it is taken, a constant base included:
+    // $\pi^{5000}$, built under a larger limit, fails under the default one
+    // although its total with $\pi^{-4000}$ is within it.
+    let wide = &mut context(Limits::new().with_max_exponent(1 << 20));
+    let large = power(&pi, 5000, wide);
+    let back = power(&pi, -4000, c);
+    let error = Term::product(&[large, back], c).unwrap_err();
+    assert_limit(&error, LimitField::Exponent);
+    let amount = error.exceeded().map(|limit| limit.amount());
+    assert_eq!(amount, Some(LimitAmount::Required(5000)));
 }
 
 // The rule of a power of a power holds for constants as for any base:
@@ -1908,6 +1928,7 @@ fn the_accessors_expose_the_canonical_structure() {
 
     let ranks = [
         TermKind::Number,
+        TermKind::Constant,
         TermKind::Symbol,
         TermKind::Call,
         TermKind::Power,
@@ -1915,7 +1936,11 @@ fn the_accessors_expose_the_canonical_structure() {
         TermKind::Sum,
     ]
     .map(TermKind::rank);
-    assert_eq!(ranks, [0, 2, 3, 4, 5, 6]);
+    assert_eq!(ranks, [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(
+        format!("{:?}", Term::constant("pi", c).unwrap()),
+        "Term { kind: Constant, name: \"pi\", children: 0, size: 1, depth: 1, .. }"
+    );
     assert_eq!(
         format!("{total:?}"),
         "Term { kind: Sum, children: 2, size: 6, depth: 4, .. }"

@@ -33,7 +33,7 @@ pub(crate) fn check_name(name: &str) -> Result<()> {
                 Err(Error::new(
                     FaultKind::Unsupported,
                     Span::new(0, name.len()),
-                    "the name is that of a constant or of no term",
+                    "the name is a constant or `undefined`, not a symbol",
                 ))
             } else {
                 Ok(())
