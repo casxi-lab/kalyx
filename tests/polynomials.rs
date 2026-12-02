@@ -9,7 +9,9 @@
 //! coefficient along the maps of the exact numbers, and the division with
 //! remainder over a coefficient field: the charges of its one loop, the
 //! zero divisor, and the fixtures of division, GCDs, expansions and
-//! derivatives taken over from the earlier implementation. The rules are
+//! derivatives taken over from the earlier implementation; and the resource
+//! bounds, cancellation and rollback of division with remainder, the GCD and
+//! the maps, on representative inputs and on random ones. The rules are
 //! those of `docs/components/polynomials/contract.md`. The property tests
 //! of the arithmetic against an independent reference, and those of the
 //! algorithms over a coefficient field, are separate files.
@@ -23,12 +25,15 @@
 
 use std::collections::BTreeSet;
 use std::convert::Infallible;
+use std::panic::catch_unwind;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 use kalyx::coefficient::{
     CoefficientField, CoefficientMap, CoefficientRing, IntegerEmbedding, Integers, MapResult,
     PrimeField, PrimeResidue, RationalReduction, Rationals, ResidueRing, ZeroTest,
 };
-use kalyx::context::{CancelFlag, Storage};
+use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage};
 use kalyx::number::{Integer, Rational};
 use kalyx::polynomial::{Polynomial, PolynomialRing};
 use kalyx::syntax::parse;
@@ -2530,4 +2535,871 @@ fn the_polynomial_fixtures_agree_at_the_library_level() {
     }
     assert_eq!((rows.len(), names.len()), (141, 141));
     assert_eq!(counts, (106, 35, 37));
+}
+
+// ---------------------------------------------------------------------------
+// Resource bounds, cancellation and rollback of the representative algorithms
+
+/// A clock whose reading never changes, so that no run depends on the time.
+struct FixedClock(u64);
+
+impl Clock for FixedClock {
+    fn now(&mut self) -> u64 {
+        self.0
+    }
+
+    fn fork(&self) -> Box<dyn Clock> {
+        Box::new(FixedClock(self.0))
+    }
+}
+
+/// A probe that counts its polls and reports cancellation from the poll
+/// after the first `cancel_after` polls on, as in `tests/terms.rs`. Each
+/// charge polls it once.
+#[derive(Clone)]
+struct CountingProbe {
+    polls: Arc<AtomicU64>,
+    cancel_after: u64,
+}
+
+impl CountingProbe {
+    fn after(cancel_after: u64) -> Self {
+        Self {
+            polls: Arc::new(AtomicU64::new(0)),
+            cancel_after,
+        }
+    }
+
+    fn never() -> Self {
+        Self::after(u64::MAX)
+    }
+
+    fn polls(&self) -> u64 {
+        self.polls.load(AtomicOrdering::SeqCst)
+    }
+}
+
+impl CancelProbe for CountingProbe {
+    fn is_cancelled(&mut self) -> bool {
+        let poll = self.polls.fetch_add(1, AtomicOrdering::SeqCst) + 1;
+        poll > self.cancel_after
+    }
+
+    fn fork(&self) -> Box<dyn CancelProbe> {
+        Box::new(self.clone())
+    }
+}
+
+/// A context under `limits` whose cancellation is read from `probe`.
+fn observed(limits: Limits, probe: &CountingProbe) -> Context {
+    Context::with_observers(limits, Box::new(FixedClock(0)), Box::new(probe.clone()))
+}
+
+/// The temporary that each run of a representative holds while it runs, so
+/// that every check of the run counts it and the run must leave
+/// `Context::retained()` as it found it.
+const HELD: Storage = Storage::new(1, 8);
+
+/// A polynomial as the checks read it: its terms, as pairs of a degree and
+/// the text of its coefficient in increasing degree, and its storage cost.
+type Snapshot = (Vec<(u64, String)>, Storage);
+
+/// What an operation gives, as the checks read it: the polynomials of its
+/// result, or `None` where a map gives `NotInDomain`.
+type Reading = Option<Vec<Snapshot>>;
+
+/// One of the three representative operations of the shared algorithms and
+/// the maps, with its inputs, built beforehand.
+enum Operation {
+    /// Division with remainder of the first polynomial by the second in
+    /// $\mathbb{Q}[x]$.
+    Division(PolynomialRing, Polynomial, Polynomial),
+    /// The monic GCD of the two polynomials in $\mathbb F_7[x]$.
+    Gcd(
+        PolynomialRing<PrimeField>,
+        Polynomial<PrimeField>,
+        Polynomial<PrimeField>,
+    ),
+    /// The map of the polynomial of $\mathbb{Q}[x]$, the first ring, into
+    /// $\mathbb F_7[x]$, the second, along the reduction of the rationals.
+    Map(PolynomialRing, PolynomialRing<PrimeField>, Polynomial),
+}
+
+/// What an operation returns: the quotient and the remainder of a division,
+/// a monic GCD, or the image of a map, `None` for `NotInDomain`.
+#[derive(Debug)]
+enum Computed {
+    Division(Polynomial, Polynomial),
+    Gcd(Polynomial<PrimeField>),
+    Map(Option<Polynomial<PrimeField>>),
+}
+
+/// The snapshot of a polynomial of $\mathbb{Q}[x]$.
+fn rational_snapshot(ring: &PolynomialRing, polynomial: &Polynomial) -> Snapshot {
+    (pairs(polynomial), ring.storage(polynomial))
+}
+
+/// The snapshot of a polynomial of $\mathbb F_7[x]$.
+fn residue_snapshot(
+    ring: &PolynomialRing<PrimeField>,
+    polynomial: &Polynomial<PrimeField>,
+) -> Snapshot {
+    (shown(polynomial, &residue_text), ring.storage(polynomial))
+}
+
+impl Operation {
+    /// Runs the operation on its inputs under `c`.
+    fn run(&self, c: &mut Context) -> kalyx::Result<Computed> {
+        match self {
+            Self::Division(ring, a, b) => {
+                let division = ring.divide_with_remainder(a, b, c)?;
+                Ok(Computed::Division(
+                    division.quotient().clone(),
+                    division.remainder().clone(),
+                ))
+            }
+            Self::Gcd(ring, a, b) => Ok(Computed::Gcd(ring.gcd(a, b, c)?)),
+            Self::Map(_, target, polynomial) => {
+                let reduction = RationalReduction::new(*target.coefficient_ring());
+                let result = target.map(&reduction, polynomial, c)?;
+                Ok(Computed::Map(image(result)))
+            }
+        }
+    }
+
+    /// The snapshots of the inputs.
+    fn inputs(&self) -> Vec<Snapshot> {
+        match self {
+            Self::Division(ring, a, b) => {
+                vec![rational_snapshot(ring, a), rational_snapshot(ring, b)]
+            }
+            Self::Gcd(ring, a, b) => vec![residue_snapshot(ring, a), residue_snapshot(ring, b)],
+            Self::Map(source, _, polynomial) => vec![rational_snapshot(source, polynomial)],
+        }
+    }
+
+    /// What `computed`, a result of this operation, reads.
+    fn read(&self, computed: &Computed) -> Reading {
+        match (self, computed) {
+            (Self::Division(ring, ..), Computed::Division(quotient, remainder)) => Some(vec![
+                rational_snapshot(ring, quotient),
+                rational_snapshot(ring, remainder),
+            ]),
+            (Self::Gcd(ring, ..), Computed::Gcd(gcd)) => Some(vec![residue_snapshot(ring, gcd)]),
+            (Self::Map(_, target, _), Computed::Map(image)) => image
+                .as_ref()
+                .map(|image| vec![residue_snapshot(target, image)]),
+            _ => panic!("a result of another operation"),
+        }
+    }
+}
+
+/// A representative input of the shared algorithms and the maps: its name,
+/// its operation with its inputs, the terms of the polynomials of its
+/// result, or `None` for `NotInDomain`, and what its run needs, computed
+/// from the contracts apart from the run: its peak, the largest cost, in
+/// each component, that one of its checks counts besides what the context
+/// held on entry; the scope of the check that reaches the peak first; and
+/// the frames that it opens.
+struct Representative {
+    name: &'static str,
+    operation: Operation,
+    result: Option<Vec<Vec<(u64, String)>>>,
+    peak: Storage,
+    scope: LimitScope,
+    frames: u64,
+}
+
+/// The largest of `costs` in each component.
+fn largest(costs: &[Storage]) -> Storage {
+    costs.iter().fold(Storage::ZERO, |largest, cost| {
+        Storage::new(largest.nodes.max(cost.nodes), largest.bytes.max(cost.bytes))
+    })
+}
+
+/// The bit length $\lvert k \rvert$ of `k`, 0 for 0.
+fn bit_length(k: u64) -> u64 {
+    u64::from(u64::BITS - k.leading_zeros())
+}
+
+/// The cost that `from_integer` of $\mathbb F_7$ admits for the integer
+/// $n$: the quotient $q$ and the remainder $r$ of $n$ by 7, which the
+/// integer kernel admits at scope `Value`, $(2, \lvert q \rvert +
+/// \lvert r \rvert + 8)$.
+fn reduction_cost(n: u64) -> Storage {
+    Storage::new(2, bit_length(n / 7) + bit_length(n % 7) + 8)
+}
+
+/// The peak of the map of the polynomial of `terms` from $\mathbb{Q}[x]$
+/// into `ring`, $\mathbb F_7[x]$, along the reduction of the rationals,
+/// computed from the contracts apart from the map: `terms` are triples of a
+/// degree and a positive rational $a/b$ in lowest terms, in increasing
+/// degree. The map walks the terms in this order. For each, the reduction
+/// admits the division of $b$ by 7 and, when 7 does not divide $b$, that of
+/// $a$, each beside the cost of the frame, which is the cost of the terms
+/// written so far, or nothing before the first; a term whose image is not
+/// zero is written, and the cost of the terms written so far becomes the
+/// cost of the frame; and when every coefficient lies in the domain, the
+/// image is checked after the frame is left, by itself. The peak is the
+/// largest of these costs.
+fn map_peak(
+    ring: &PolynomialRing<PrimeField>,
+    terms: &[(u64, u64, u64)],
+    c: &mut Context,
+) -> Storage {
+    let mut written = Vec::new();
+    let mut frame = Storage::ZERO;
+    let mut costs = Vec::new();
+    for &(degree, a, b) in terms {
+        costs.push(frame.saturating_add(reduction_cost(b)));
+        if b % 7 == 0 {
+            return largest(&costs);
+        }
+        costs.push(frame.saturating_add(reduction_cost(a)));
+        let image = a % 7 * inverse(b % 7, 7) % 7;
+        if image != 0 {
+            let residue = ring
+                .coefficient_ring()
+                .from_integer(&Integer::from(image), c)
+                .unwrap();
+            written.push((degree, residue));
+            frame = ring.storage(&polynomial_of_terms(ring, &written, c));
+            costs.push(frame);
+        }
+    }
+    costs.push(ring.storage(&polynomial_of_terms(ring, &written, c)));
+    largest(&costs)
+}
+
+/// The representative inputs of division with remainder, the Euclidean GCD
+/// and the map coefficient by coefficient, and what each run needs:
+///
+/// - $(x^5 - 3x^2 + 1/2) \div (2x^2 + 1)$ in $\mathbb{Q}[x]$, with the
+///   quotient $x^3/2 - x/4 - 3/2$ and the remainder $x/4 + 2$. The division
+///   checks its two operands on entry and its two results, at scope
+///   `Value`, and nothing else, so its peak is the largest of their four
+///   costs.
+/// - $\gcd(x^4 - 1, x^3 + 2x^2 + 2x + 1) = x + 1$ in $\mathbb F_7[x]$. Its
+///   rounds divide $x^4 - 1$ by $x^3 + 2x^2 + 2x + 1$ with the remainder
+///   $2x^2 + 3x + 1$, then $x^3 + 2x^2 + 2x + 1$ by that with the remainder
+///   $6x + 6$, then $2x^2 + 3x + 1$ by that with the remainder 0, and the
+///   monic form of $6x + 6$ is $x + 1$: its peak is the largest cost of
+///   these operands, remainders and the monic form, each checked at scope
+///   `Value`.
+/// - $x^3/2 + x/3 + 5$ mapped into $\mathbb F_7[x]$ along the reduction of
+///   the rationals, with the image $4x^3 + 5x + 5$. No coefficient maps to
+///   zero, so the frame of the map holds the cost of the whole image after
+///   its last term, at scope `Frame`, and the image, checked after the
+///   frame is left, adds nothing to it: its peak is the cost of the image,
+///   once, reached first by the cost of the frame.
+/// - $5 + x/3 + x^2/7$ mapped along the same reduction, which builds the
+///   images 5 and $5x$ of its first two terms in the frame and ends with
+///   `NotInDomain` at $x^2/7$: its peak is the cost of $5x + 5$ in
+///   $\mathbb F_7[x]$, held by the frame, together with the division of the
+///   denominator 7 by 7 that the reduction admits at scope `Value`, more
+///   than the frame ever holds.
+///
+/// The maps open one frame; division and the GCD open none.
+fn polynomial_representatives() -> Vec<Representative> {
+    let c = &mut context(wide());
+    let rationals = polynomial_ring("x", c);
+    let f7 = PrimeField::new(7, c).unwrap();
+    let residues = PolynomialRing::new(f7, "x", c).unwrap();
+
+    let dividend = polynomial(&rationals, "x^5 - 3*x^2 + 1/2", c);
+    let divisor = polynomial(&rationals, "2*x^2 + 1", c);
+    let quotient = polynomial(&rationals, "x^3/2 - x/4 - 3/2", c);
+    let remainder = polynomial(&rationals, "x/4 + 2", c);
+    let division_peak = largest(
+        &[&dividend, &divisor, &quotient, &remainder].map(|p| rational_snapshot(&rationals, p).1),
+    );
+    let division_result = vec![pairs(&quotient), pairs(&remainder)];
+
+    let left = residue_polynomial(&residues, &[-1, 0, 0, 0, 1], c);
+    let right = residue_polynomial(&residues, &[1, 2, 2, 1], c);
+    let checked: Vec<Polynomial<PrimeField>> = [&[1, 3, 2][..], &[6, 6], &[], &[1, 1]]
+        .iter()
+        .map(|coefficients| residue_polynomial(&residues, coefficients, c))
+        .collect();
+    let gcd_peak = largest(
+        &[&left, &right]
+            .into_iter()
+            .chain(&checked)
+            .map(|p| residues.storage(p))
+            .collect::<Vec<Storage>>(),
+    );
+    let gcd_result = vec![shown(&checked[3], &residue_text)];
+
+    let halves = polynomial(&rationals, "x^3/2 + x/3 + 5", c);
+    let image = residue_polynomial(&residues, &[5, 5, 0, 4], c);
+    let halves_peak = map_peak(&residues, &[(0, 5, 1), (1, 1, 3), (3, 1, 2)], c);
+    assert_eq!(halves_peak, residues.storage(&image));
+    let sevenths = polynomial(&rationals, "5 + x/3 + x^2/7", c);
+    let sevenths_peak = map_peak(&residues, &[(0, 5, 1), (1, 1, 3), (2, 1, 7)], c);
+    let written = residue_polynomial(&residues, &[5, 5], c);
+    assert_eq!(
+        sevenths_peak,
+        residues.storage(&written).saturating_add(reduction_cost(7))
+    );
+
+    vec![
+        Representative {
+            name: "(x^5 - 3x^2 + 1/2) / (2x^2 + 1) over Q",
+            operation: Operation::Division(rationals.clone(), dividend, divisor),
+            result: Some(division_result),
+            peak: division_peak,
+            scope: LimitScope::Value,
+            frames: 0,
+        },
+        Representative {
+            name: "gcd(x^4 - 1, x^3 + 2x^2 + 2x + 1) over F_7",
+            operation: Operation::Gcd(residues.clone(), left, right),
+            result: Some(gcd_result),
+            peak: gcd_peak,
+            scope: LimitScope::Value,
+            frames: 0,
+        },
+        Representative {
+            name: "x^3/2 + x/3 + 5 from Q into F_7",
+            operation: Operation::Map(rationals.clone(), residues.clone(), halves),
+            result: Some(vec![shown(&image, &residue_text)]),
+            peak: halves_peak,
+            scope: LimitScope::Frame,
+            frames: 1,
+        },
+        Representative {
+            name: "5 + x/3 + x^2/7 from Q into F_7",
+            operation: Operation::Map(rationals, residues, sevenths),
+            result: None,
+            peak: sevenths_peak,
+            scope: LimitScope::Value,
+            frames: 1,
+        },
+    ]
+}
+
+/// Runs `representative` on `context` while the context holds the
+/// temporary `HELD`, checks that the run, failed or not, leaves its inputs,
+/// the open frames and `Context::retained()` as it found them, and returns
+/// its outcome and the work that it charged.
+fn held_run(
+    representative: &Representative,
+    mut context: Context,
+) -> (kalyx::Result<Computed>, u64) {
+    let name = representative.name;
+    let inputs = representative.operation.inputs();
+    let token = context.reserve(HELD).unwrap();
+    let retained = context.retained();
+    let outcome = representative.operation.run(&mut context);
+    assert_eq!(context.retained(), retained, "{name}: the retained storage");
+    assert_eq!(context.open_frames(), 0, "{name}: the open frames");
+    context.release(token);
+    assert_eq!(
+        representative.operation.inputs(),
+        inputs,
+        "{name}: the inputs"
+    );
+    (outcome, context.work_used())
+}
+
+/// Asserts that `outcome` is the result of `representative`.
+fn assert_representative_result(representative: &Representative, outcome: kalyx::Result<Computed>) {
+    let reading = representative.operation.read(&outcome.unwrap());
+    let terms = reading.map(|snapshots| snapshots.into_iter().map(|(terms, _)| terms).collect());
+    assert_eq!(terms, representative.result, "{}", representative.name);
+}
+
+/// `limits` with the limit of `field`, `max_work`, `max_nodes`,
+/// `max_storage_bytes` or `max_frames`, set to `value`.
+fn with_limit(limits: Limits, field: LimitField, value: u64) -> Limits {
+    match field {
+        LimitField::Work => limits.with_max_work(value),
+        LimitField::Nodes => limits.with_max_nodes(value),
+        LimitField::StorageBytes => limits.with_max_storage_bytes(value),
+        LimitField::Frames => limits.with_max_frames(value),
+        _ => panic!("a limit that the representatives do not lower"),
+    }
+}
+
+/// Whether `field` is one of the two storage fields, the only ones reported
+/// with a scope.
+fn storage_field(field: LimitField) -> bool {
+    matches!(field, LimitField::Nodes | LimitField::StorageBytes)
+}
+
+/// The least `max_nodes`, `max_storage_bytes` or `max_frames`, as `field`
+/// names, under which `representative` passes with the other limits at
+/// their defaults. From the held temporary on, or from no frame, a run that
+/// fails names `field` with the amount that its check needed beyond the
+/// limit, and that amount is the next limit, so the limit rises to the
+/// largest total that a check of the run needs. A storage field is reported
+/// at scope `Value`, or, for a map, at scope `Frame` for the cost of its
+/// frame; the frames without a scope.
+fn least_limit(representative: &Representative, field: LimitField) -> u64 {
+    let name = representative.name;
+    let mut limit = match field {
+        LimitField::Nodes => HELD.nodes,
+        LimitField::StorageBytes => HELD.bytes,
+        _ => 0,
+    };
+    loop {
+        let limits = with_limit(Limits::new(), field, limit);
+        let (outcome, _) = held_run(representative, context(limits));
+        let Err(error) = outcome else {
+            return limit;
+        };
+        assert_limit(&error, field);
+        let exceeded = error.exceeded().unwrap();
+        let scope = exceeded.scope();
+        if storage_field(field) {
+            let frame = representative.frames > 0 && scope == Some(LimitScope::Frame);
+            assert!(
+                scope == Some(LimitScope::Value) || frame,
+                "{name}: {field:?} at {scope:?}"
+            );
+        } else {
+            assert_eq!(scope, None, "{name}: {field:?}");
+        }
+        let needed = exceeded.amount().value();
+        assert_eq!(exceeded.amount(), LimitAmount::Required(needed), "{name}");
+        assert!(needed > limit, "{name}: {needed} within {limit}");
+        limit = needed;
+    }
+}
+
+// Each representative input of division with remainder over $\mathbb{Q}$,
+// the Euclidean GCD over $\mathbb F_7$ and the map from $\mathbb{Q}$ into
+// $\mathbb F_7$, the image and `NotInDomain`, passes with exactly the work,
+// the nodes, the bytes and the frames that it needs and fails with one
+// unit, one node, one byte or one frame less, with `ResourceLimit` naming
+// `max_work`, `max_nodes`, `max_storage_bytes` or `max_frames`, the allowed
+// value and the amount that it needed, the storage fields at the scope of
+// the check that reaches the peak: `Value` for division, the GCD and the
+// map that ends outside its domain, and `Frame` for the map to an image.
+// The amounts are measured in the run, not written here: the work of a run
+// that no limit stops, and the least limits under which every check of the
+// run, beside the temporary that the run holds, fits. The least node and
+// byte limits are the peak of the run, which is then compared with the peak
+// computed from the contracts apart from it. For the map to an image that
+// is the cost of the image, once: its check, made after the frame is left,
+// does not count the cost of the frame a second time. For the map that
+// ends outside its domain it is the cost of the images of its first two
+// terms in its frame together with the division of the denominator 7 by 7,
+// more than its frame ever holds. Division and the GCD pass without a
+// frame, and a map needs one. After every run, failed or not, the inputs,
+// the open frames and `Context::retained()` are unchanged.
+#[test]
+fn representative_polynomial_algorithms_succeed_at_exact_limits_and_fail_one_below() {
+    for representative in &polynomial_representatives() {
+        let name = representative.name;
+        let (outcome, work) = held_run(representative, default_context());
+        assert_representative_result(representative, outcome);
+        let nodes = least_limit(representative, LimitField::Nodes);
+        let bytes = least_limit(representative, LimitField::StorageBytes);
+        let frames = least_limit(representative, LimitField::Frames);
+        let peak = representative.peak;
+        println!(
+            "{name}: work {work}, nodes {nodes} and bytes {bytes} with the held {HELD:?}, \
+             a peak of {peak:?}, {frames} frames"
+        );
+        assert_eq!(
+            Storage::new(nodes, bytes),
+            HELD.saturating_add(peak),
+            "{name}: the peak"
+        );
+        assert_eq!(frames, representative.frames, "{name}: the frames");
+        let exact = Limits::new()
+            .with_max_work(work)
+            .with_max_nodes(nodes)
+            .with_max_storage_bytes(bytes)
+            .with_max_frames(frames);
+        let (outcome, used) = held_run(representative, context(exact));
+        assert_representative_result(representative, outcome);
+        assert_eq!(used, work, "{name}");
+        let mut needs = vec![
+            (LimitField::Work, work),
+            (LimitField::Nodes, nodes),
+            (LimitField::StorageBytes, bytes),
+        ];
+        if frames > 0 {
+            needs.push((LimitField::Frames, frames));
+        }
+        for (field, needed) in needs {
+            let allowed = needed - 1;
+            let (outcome, used) =
+                held_run(representative, context(with_limit(exact, field, allowed)));
+            let error = outcome.unwrap_err();
+            assert_limit(&error, field);
+            let exceeded = error.exceeded().unwrap();
+            assert_eq!(exceeded.allowed(), allowed, "{name}: {field:?}");
+            let amount = LimitAmount::Required(needed);
+            assert_eq!(exceeded.amount(), amount, "{name}: {field:?}");
+            let scope = storage_field(field).then_some(representative.scope);
+            assert_eq!(exceeded.scope(), scope, "{name}: {field:?}");
+            // A map that ends outside its domain charges nothing after the
+            // check of its last denominator, so failing there on storage it
+            // has charged its whole work; every other run stops short of it.
+            if representative.result.is_none() && storage_field(field) {
+                assert_eq!(used, work, "{name}: {field:?}");
+            } else {
+                assert!(used < work, "{name}: {field:?}");
+            }
+        }
+    }
+}
+
+// Each representative input is run once with a probe that never cancels,
+// which counts its charge points $K$, one poll per charge, and then once for
+// each $k$ from 1 to $K$ with a probe that cancels at the $k$-th charge
+// point: the run fails with `Cancelled` there, having polled $k$ times and
+// charged less than the whole run, and leaves its inputs, the open frames
+// and `Context::retained()` unchanged. A map cancelled after it has entered
+// its frame, the image of its first terms written there among them,
+// restores the mark of its entry.
+#[test]
+fn cancellation_at_every_charge_point_of_polynomial_algorithms() {
+    for representative in &polynomial_representatives() {
+        let name = representative.name;
+        let probe = CountingProbe::never();
+        let (outcome, work) = held_run(representative, observed(Limits::new(), &probe));
+        assert_representative_result(representative, outcome);
+        let points = probe.polls();
+        println!("{name}: {points} charge points, work {work}");
+        assert!(points > 0, "{name}");
+        for k in 1..=points {
+            let probe = CountingProbe::after(k - 1);
+            let (outcome, used) = held_run(representative, observed(Limits::new(), &probe));
+            let error = outcome.unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Cancelled, "{name}: point {k}");
+            assert_eq!(probe.polls(), k, "{name}: point {k}");
+            assert!(used < work, "{name}: point {k}");
+        }
+    }
+}
+
+/// The seed of the random cases: case `index` is drawn from the seed
+/// `RANDOM_POLYNOMIAL_SEED + index` alone.
+const RANDOM_POLYNOMIAL_SEED: u64 = 0x5EED_0000_0000_0305;
+
+/// The number of random cases.
+const RANDOM_POLYNOMIAL_CASES: u64 = 1_000;
+
+/// The degrees of the random terms: small ones, at which the operations
+/// take most of their steps, 64, and 5,000, beyond the default
+/// `max_exponent`.
+const RANDOM_DEGREES: [u64; 12] = [0, 0, 1, 1, 2, 2, 3, 4, 5, 7, 64, 5_000];
+
+/// The coefficients of the random polynomials over $\mathbb{Q}$, as
+/// numerator and denominator: integers, fractions, three fractions whose
+/// denominators 7 divides, which lie outside the domain of the reduction
+/// into $\mathbb F_7$, and $2^{70}/3$, beyond 64 bits.
+const RANDOM_FRACTIONS: [(i128, i128); 12] = [
+    (1, 1),
+    (-1, 1),
+    (2, 1),
+    (3, 1),
+    (-5, 1),
+    (1, 2),
+    (-3, 4),
+    (2, 3),
+    (1, 7),
+    (-3, 14),
+    (5, 49),
+    (1 << 70, 3),
+];
+
+/// SplitMix64, a fixed-seed generator written here, as in the other tests;
+/// the tests use no external generator.
+struct SplitMix64(u64);
+
+impl SplitMix64 {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, bound: u64) -> u64 {
+        self.next() % bound
+    }
+
+    fn pick<T: Copy>(&mut self, items: &[T]) -> T {
+        items[self.below(items.len() as u64) as usize]
+    }
+}
+
+/// The polynomial of `terms`, pairs of a degree and a coefficient, through
+/// the operations of `ring`; terms of the same degree add up.
+fn polynomial_of_terms<K>(
+    ring: &PolynomialRing<K>,
+    terms: &[(u64, K::Element)],
+    c: &mut Context,
+) -> Polynomial<K>
+where
+    K: CoefficientRing<Undecided = Infallible>,
+{
+    let x = ring.generator(c).unwrap();
+    let mut sum = ring.zero(c).unwrap();
+    for (degree, coefficient) in terms {
+        let constant = ring.constant(coefficient, c).unwrap();
+        let power = ring.power(&x, *degree, c).unwrap();
+        let term = ring.multiply(&constant, &power, c).unwrap();
+        sum = ring.add(&sum, &term, c).unwrap();
+    }
+    sum
+}
+
+/// A random polynomial of $\mathbb{Q}[x]$ of at most four terms.
+fn random_rational_polynomial(
+    ring: &PolynomialRing,
+    random: &mut SplitMix64,
+    c: &mut Context,
+) -> Polynomial {
+    let mut terms = Vec::new();
+    for _ in 0..random.below(5) {
+        let degree = random.pick(&RANDOM_DEGREES);
+        let (numerator, denominator) = random.pick(&RANDOM_FRACTIONS);
+        let value = Rational::new(integer(numerator), integer(denominator), c).unwrap();
+        terms.push((degree, value));
+    }
+    polynomial_of_terms(ring, &terms, c)
+}
+
+/// A random polynomial of $\mathbb F_7[x]$ of at most four terms.
+fn random_residue_polynomial(
+    ring: &PolynomialRing<PrimeField>,
+    random: &mut SplitMix64,
+    c: &mut Context,
+) -> Polynomial<PrimeField> {
+    let mut terms = Vec::new();
+    for _ in 0..random.below(5) {
+        let degree = random.pick(&RANDOM_DEGREES);
+        let n = Integer::from(random.below(7));
+        terms.push((degree, ring.coefficient_ring().from_integer(&n, c).unwrap()));
+    }
+    polynomial_of_terms(ring, &terms, c)
+}
+
+/// The default limits, or with one of `max_work`, `max_nodes`,
+/// `max_storage_bytes`, `max_integer_bits`, `max_exponent` and `max_frames`
+/// lowered to a random value, small enough that the random cases reach it,
+/// with the field that was lowered.
+fn random_polynomial_limits(random: &mut SplitMix64) -> (Limits, Option<LimitField>) {
+    let limits = Limits::new();
+    match random.below(10) {
+        0 => (
+            limits.with_max_work(random.below(400)),
+            Some(LimitField::Work),
+        ),
+        1 => (
+            limits.with_max_nodes(random.below(48)),
+            Some(LimitField::Nodes),
+        ),
+        2 => (
+            limits.with_max_storage_bytes(random.below(400)),
+            Some(LimitField::StorageBytes),
+        ),
+        3 => (
+            limits.with_max_integer_bits(random.below(12)),
+            Some(LimitField::IntegerBits),
+        ),
+        4 => (
+            limits.with_max_exponent(random.below(8)),
+            Some(LimitField::Exponent),
+        ),
+        5 => (
+            limits.with_max_frames(random.below(2)),
+            Some(LimitField::Frames),
+        ),
+        _ => (limits, None),
+    }
+}
+
+/// Asserts that `computed`, a result of `operation`, is right, under limits
+/// of its own: the quotient $q$ and the remainder $r$ of $a \div b$ satisfy
+/// $b q + r = a$ and $\deg r \lt \deg b$; the GCD is monic, or zero for two
+/// zero operands, and divides both; and the image of a map is the
+/// polynomial of the images $a b^{-1}$ of the coefficients $a/b$, or
+/// `NotInDomain` exactly when 7 divides a denominator.
+fn assert_right(operation: &Operation, computed: &Computed, index: u64) {
+    let c = &mut context(wide());
+    match (operation, computed) {
+        (Operation::Division(ring, a, b), Computed::Division(q, r)) => {
+            assert!(r.degree() < b.degree(), "case {index}: deg r < deg b");
+            let product = ring.multiply(b, q, c).unwrap();
+            let sum = ring.add(&product, r, c).unwrap();
+            assert_eq!(pairs(&sum), pairs(a), "case {index}: b q + r = a");
+        }
+        (Operation::Gcd(ring, a, b), Computed::Gcd(g)) => {
+            match g.coefficients().last() {
+                Some(leading) => assert_eq!(leading.value(), 1, "case {index}: monic"),
+                None => assert!(a.is_zero() && b.is_zero(), "case {index}: a zero GCD"),
+            }
+            if !g.is_zero() {
+                for p in [a, b] {
+                    let rest = ring.remainder(p, g, c).unwrap();
+                    assert!(rest.is_zero(), "case {index}: g divides the operands");
+                }
+            }
+        }
+        (Operation::Map(_, _, source), Computed::Map(image)) => {
+            let images = image.as_ref().map(|image| shown(image, &residue_text));
+            assert_eq!(images, reduced_terms(source, 7), "case {index}: the image");
+        }
+        _ => panic!("case {index}: a result of another operation"),
+    }
+}
+
+/// The outcome of a random case: what its result reads, or the kind of its
+/// error and the exceeded limit with its allowance and amount; and the work
+/// that it charged.
+type RandomPolynomialOutcome = (
+    std::result::Result<Reading, (ErrorKind, Option<(LimitId, u64, LimitAmount)>)>,
+    u64,
+);
+
+/// Random case `index`: one of the three operations on random inputs,
+/// built under limits of their own, run under random limits in a context
+/// that holds the temporary `HELD` where the limits admit one, and its
+/// result, if any, asserted right; under the default limits instead when
+/// `defaults` is set. Returns its outcome, whether its divisor was the zero
+/// polynomial, whether it left its inputs, the open frames and
+/// `Context::retained()` unchanged, and the limit that was lowered, if any.
+fn random_polynomial_case(
+    index: u64,
+    defaults: bool,
+) -> (RandomPolynomialOutcome, bool, bool, Option<LimitField>) {
+    let mut random = SplitMix64(RANDOM_POLYNOMIAL_SEED + index);
+    let build = &mut context(wide());
+    let rationals = polynomial_ring("x", build);
+    let f7 = PrimeField::new(7, build).unwrap();
+    let residues = PolynomialRing::new(f7, "x", build).unwrap();
+    let operation = match random.below(3) {
+        0 => {
+            let a = random_rational_polynomial(&rationals, &mut random, build);
+            let b = random_rational_polynomial(&rationals, &mut random, build);
+            Operation::Division(rationals, a, b)
+        }
+        1 => {
+            let a = random_residue_polynomial(&residues, &mut random, build);
+            let b = random_residue_polynomial(&residues, &mut random, build);
+            Operation::Gcd(residues, a, b)
+        }
+        _ => {
+            let source = random_rational_polynomial(&rationals, &mut random, build);
+            Operation::Map(rationals, residues, source)
+        }
+    };
+    let zero_divisor = matches!(&operation, Operation::Division(_, _, b) if b.is_zero());
+    let (limits, lowered) = if defaults {
+        (Limits::new(), None)
+    } else {
+        random_polynomial_limits(&mut random)
+    };
+    let mut c = context(limits);
+    let held = c.reserve(HELD);
+    let retained = c.retained();
+    let inputs = operation.inputs();
+    let outcome = operation.run(&mut c);
+    let unchanged =
+        c.retained() == retained && c.open_frames() == 0 && operation.inputs() == inputs;
+    if let Ok(token) = held {
+        c.release(token);
+    }
+    let work = c.work_used();
+    if let Ok(computed) = &outcome {
+        assert_right(&operation, computed, index);
+    }
+    let outcome = outcome
+        .map(|computed| operation.read(&computed))
+        .map_err(|error| {
+            let exceeded = error.exceeded();
+            let limit = exceeded.map(|e| (e.id().clone(), e.allowed(), e.amount()));
+            (error.kind(), limit)
+        });
+    ((outcome, work), zero_divisor, unchanged, lowered)
+}
+
+// 1,000 cases from fixed seeds, each one of the three representative
+// operations, division with remainder over $\mathbb{Q}$, the Euclidean GCD
+// over $\mathbb F_7$ and the map from $\mathbb{Q}$ into $\mathbb F_7$, on
+// random polynomials of at most four terms, with degrees up to 5,000 and
+// coefficients beyond 64 bits and outside the domain of the map, under the
+// default limits or with one of `max_work`, `max_nodes`,
+// `max_storage_bytes`, `max_integer_bits`, `max_exponent` and `max_frames`
+// lowered: none panics, and each gives the same outcome and the same work
+// when it is run again. Each returns its result, which is right, a map
+// giving `NotInDomain` exactly when 7 divides a denominator of its source;
+// or fails with `ResourceLimit` naming the lowered limit, or a limit that
+// the inputs exceed under the default limits too, where the same case fails
+// with the same limit, allowance and amount, or with `DivisionByZero` only
+// where the divisor of a division was the zero polynomial; and each leaves
+// its inputs, the open frames and `Context::retained()` unchanged. Every
+// outcome occurs, and the failures name each of the six limits. The
+// operations have no recursion, so there is no case of depth. The seed is
+// `0x5EED_0000_0000_0305`, which no other test uses.
+#[test]
+fn seeded_random_polynomial_algorithms_do_not_panic() {
+    let fields = [
+        LimitField::Work,
+        LimitField::Nodes,
+        LimitField::StorageBytes,
+        LimitField::IntegerBits,
+        LimitField::Exponent,
+        LimitField::Frames,
+    ];
+    let mut counts = [0_u64; 4];
+    let mut limits = [0_u64; 6];
+    for index in 0..RANDOM_POLYNOMIAL_CASES {
+        let run = catch_unwind(|| random_polynomial_case(index, false));
+        assert!(
+            run.is_ok(),
+            "case {index} of the seed {RANDOM_POLYNOMIAL_SEED:#x} panicked or gave a wrong result"
+        );
+        let (outcome, zero_divisor, unchanged, lowered) = run.unwrap();
+        assert!(
+            unchanged,
+            "case {index}: the inputs, the open frames or the retained storage changed"
+        );
+        assert_eq!(
+            random_polynomial_case(index, false).0,
+            outcome,
+            "case {index}: a second run"
+        );
+        let slot = match &outcome.0 {
+            Ok(Some(_)) => 0,
+            Ok(None) => 1,
+            Err((ErrorKind::ResourceLimit, Some((LimitId::Field(field), _, _)))) => {
+                let at = fields.iter().position(|f| f == field);
+                assert!(at.is_some(), "case {index}: {field:?}");
+                // A limit other than the lowered one is one that the inputs
+                // exceed under the default limits too, such as the exponent
+                // of a degree up to 5,000: the same case fails there with
+                // the same limit, allowance and amount.
+                if lowered != Some(*field) {
+                    let again = random_polynomial_case(index, true).0;
+                    assert_eq!(
+                        again.0, outcome.0,
+                        "case {index}: {field:?} with {lowered:?} lowered"
+                    );
+                }
+                limits[at.unwrap()] += 1;
+                2
+            }
+            Err((ErrorKind::Fault(FaultKind::DivisionByZero), None)) => {
+                assert!(zero_divisor, "case {index}: DivisionByZero");
+                3
+            }
+            Err(other) => panic!("case {index}: {other:?}"),
+        };
+        counts[slot] += 1;
+    }
+    println!(
+        "values, NotInDomain, resource limits, division by zero: {counts:?}; \
+         work, nodes, storage bytes, integer bits, exponent, frames: {limits:?}"
+    );
+    assert!(counts.iter().all(|count| *count > 0), "{counts:?}");
+    assert!(limits.iter().all(|count| *count > 0), "{limits:?}");
 }

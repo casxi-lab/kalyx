@@ -27,7 +27,14 @@ coefficients, through three operations:
 
 The library also holds the integer kernel of `kalyx::number`: checked
 arithmetic of integers, GCDs with Bézout coefficients, modular inverses and
-powers, and Chinese remaindering, which no operation reaches yet.
+powers, and Chinese remaindering, which no operation reaches yet. The
+univariate polynomials of `kalyx::polynomial` also have parts that no
+operation reaches yet: division with remainder, monic and extended GCDs and
+powers modulo a polynomial over $\mathbb{Q}$ and the prime fields
+$\mathbb F_p$; evaluation; the map of a polynomial coefficient by
+coefficient, such as the reduction of rational coefficients into
+$\mathbb F_p$; and polynomial rings as the coefficient rings of other
+polynomial rings, such as $\mathbb{Q}[x]$ in $\mathbb{Q}[x][y]$.
 
 Every request runs under explicit limits on its work, its input and output
 bytes, its nesting depth, the size of its values, the bits of its integers

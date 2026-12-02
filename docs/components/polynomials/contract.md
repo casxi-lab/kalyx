@@ -11,8 +11,10 @@ request. It applies to the module `src/polynomial.rs` with its submodules in
 `src/polynomial/`, and, for `expand` and `diff`, to their functions in
 `src/command/dispatch.rs`. The
 [architecture](../../architecture.md#coefficient-field-trait) places the
-component among the components of release 0.1 and states the design rules of
-the coefficient-field trait that the polynomials are built on, and the
+component among the components of release 0.1 and its extension of release
+0.2 among the [later foundations](../../architecture.md#later-foundations),
+and states the design rules of the coefficient-field trait that the
+polynomials are built on, and the
 [public API conventions](../../conventions/public-api.md) state the rules that
 every public interface follows. The limits and the charges belong to the
 [context](../context/contract.md), the errors to the
@@ -21,18 +23,20 @@ trait and $\mathbb{Q}$ to the [exact numbers](../numbers/contract.md), and the
 terms to the [term core](../terms/contract.md).
 
 **Status.** Implemented in `src/polynomial.rs` and `src/polynomial/`, at tier
-A0 (tested); planned for tier A2 in release 0.2. Their Lean specification is
-in `verification/Kalyx/Spec/Polynomials/`, and `verification/statements.json`
+A0 (tested), with the parts of release 0.2 at tier A1 (tested with a written
+contract): the polynomial ring as a coefficient ring, which
+[POL-R15](#pol-r15), [FLD-R05](#fld-r05) and [FLD-R20](#fld-r20) state, the
+maps of polynomials coefficient by coefficient, which [FLD-R11](#fld-r11)
+states, and division with remainder, the GCDs, modular powers and
+evaluation, which [FLD-R08](#fld-r08), [FLD-R09](#fld-r09) and
+[POL-R12](#pol-r12) to [POL-R14](#pol-r14) state. The polynomials are planned
+for tier A2 in release 0.2. Their Lean specification is in
+`verification/Kalyx/Spec/Polynomials/`, and `verification/statements.json`
 records the state of its statements, as
 [requirements and statements](#requirements-and-statements) lists. The
-polynomial ring as a coefficient ring, which [POL-R15](#pol-r15),
-[FLD-R05](#fld-r05) and [FLD-R20](#fld-r20) state, the maps of polynomials
-coefficient by coefficient, which [FLD-R11](#fld-r11) states, and division
-with remainder, the GCDs, modular powers and evaluation, which
-[FLD-R08](#fld-r08), [FLD-R09](#fld-r09) and [POL-R12](#pol-r12) to
-[POL-R14](#pol-r14) state, are implemented. The polynomials are written anew
-for kalyx after the design rules of the architecture: no code and no test is
-taken over from the earlier implementation, which served as a reference.
+polynomials are written anew for kalyx after the design rules of the
+architecture: no code and no test is taken over from the earlier
+implementation, which served as a reference.
 [PORTING](../../../PORTING.md) records the two test fixtures of their
 algorithms that are taken over, `tests/fixtures/polynomial_algorithms.tsv`
 and `tests/fixtures/coefficients.tsv`, whose rows are unchanged, and the
@@ -41,7 +45,9 @@ specification of the earlier implementation. Their first caller in the
 library is the [command entry](../command/contract.md), with its operations
 `expand` and `diff`, which
 [expansion and differentiation of a request](#expansion-and-differentiation-of-a-request)
-states.
+states. The parts of release 0.2 have no caller in the library yet: their
+first production callers are planned to be the GCD, the resultant and the
+Berlekamp factorization of polynomials over $\mathbb{Q}$, in release 0.2.
 
 ## Scope
 
@@ -956,7 +962,13 @@ under every budget of at least $w$, and fails with `ResourceLimit` naming
   `polynomial_rings_are_charged_exactly_and_roll_back` and
   `polynomial_rings_are_cancelled_at_every_charge_point`, which run the
   remainder alone, the monic form, the extended GCD and evaluation under the
-  work and cancellation checks of the property-testing tool.
+  work and cancellation checks of the property-testing tool. For division
+  with remainder, the GCD and the map coefficient by coefficient, on
+  representative inputs,
+  `representative_polynomial_algorithms_succeed_at_exact_limits_and_fail_one_below`
+  and `cancellation_at_every_charge_point_of_polynomial_algorithms`, and on
+  random ones `seeded_random_polynomial_algorithms_do_not_panic`
+  ([testing obligation 15](#testing-obligations)).
 
 ### POL-R01
 
@@ -1293,7 +1305,13 @@ part of this entry.
   first, a middle and the last place, and in `src/polynomial/tests.rs`
   `a_map_stopped_outside_its_domain_restores_the_entry_mark`. Also, in
   `tests/coefficient.rs`, `polynomial_rings_are_charged_exactly_and_roll_back`
-  and `polynomial_rings_are_cancelled_at_every_charge_point`.
+  and `polynomial_rings_are_cancelled_at_every_charge_point`; and, for the
+  maps of a polynomial from $\mathbb{Q}$ into $\mathbb F_7$, one to its image
+  and one that ends outside its domain after it has written two terms,
+  `representative_polynomial_algorithms_succeed_at_exact_limits_and_fail_one_below`,
+  `cancellation_at_every_charge_point_of_polynomial_algorithms` and
+  `seeded_random_polynomial_algorithms_do_not_panic`
+  ([testing obligation 15](#testing-obligations)).
 
 ### POL-R15
 
@@ -1639,6 +1657,43 @@ of their operands.
     answers by their terms; it also checks the readers, which reject a file
     whose first line is not the header row, a comment or empty line after
     it and a row of another number of columns.
+15. **Resource bounds, cancellation and rollback.** Three operations stand
+    for the algorithms over a coefficient field and the maps: division with
+    remainder over $\mathbb{Q}$, the monic GCD over $\mathbb F_7$ and the
+    map coefficient by coefficient from $\mathbb{Q}$ into $\mathbb F_7$
+    along the reduction of the rationals. Their representative inputs are
+    the division of $x^5 - 3x^2 + 1/2$ by $2x^2 + 1$, the GCD of $x^4 - 1$
+    and $x^3 + 2x^2 + 2x + 1$, and the maps of $x^3/2 + x/3 + 5$, to its
+    image, and of $5 + x/3 + x^2/7$, which ends with `NotInDomain` after it
+    has written the images of its first two terms; each runs while the
+    context holds a temporary.
+    `representative_polynomial_algorithms_succeed_at_exact_limits_and_fail_one_below`
+    measures the work of each run and the least `max_nodes`,
+    `max_storage_bytes` and `max_frames` under which it passes, compares the
+    storage with the peak computed from the contracts apart from the run,
+    which for the map to an image is the cost of the image once, so that its
+    check after the frame is left does not count the cost of the frame
+    again, and checks that each passes at exactly these limits and fails
+    with one unit, node, byte or frame less (the maps; division and the GCD
+    need no frame), with the exceeded limit, `allowed`, the amount needed
+    and the scope.
+    `cancellation_at_every_charge_point_of_polynomial_algorithms` cancels
+    each run at its $k$-th charge point for every $k$ from 1 to its number
+    $K$ of charge points, and the run fails with `Cancelled` after $k$ polls
+    and less work than the whole run.
+    `seeded_random_polynomial_algorithms_do_not_panic` runs the three
+    operations on 1,000 random cases from a fixed seed, under the default
+    limits or with one of `max_work`, `max_nodes`, `max_storage_bytes`,
+    `max_integer_bits`, `max_exponent` and `max_frames` lowered: none panics,
+    a second run gives the same outcome and work, every result is checked,
+    the errors are `ResourceLimit` and, for a zero divisor only,
+    `DivisionByZero`, and values, `NotInDomain`, both errors and each of the
+    six limits all occur. Each `ResourceLimit` names the lowered limit, or a
+    limit that the inputs exceed under the default limits too, where the
+    same case fails with the same limit, allowance and amount. After every
+    run, failed or cancelled, the inputs, the open frames and
+    `Context::retained()` are unchanged. The operations have no recursion,
+    so there is no case of depth.
 
 ## Extractability
 
