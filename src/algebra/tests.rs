@@ -40,6 +40,7 @@ struct CountingFoundations {
     exact_divide_calls: Cell<usize>,
     crt_calls: Cell<usize>,
     map_calls: Cell<usize>,
+    not_in_domain_skips: Cell<usize>,
     prime_gcd_calls: Cell<usize>,
     primes_attempted: Cell<usize>,
 }
@@ -50,6 +51,7 @@ impl CountingFoundations {
             exact_divide_calls: Cell::new(0),
             crt_calls: Cell::new(0),
             map_calls: Cell::new(0),
+            not_in_domain_skips: Cell::new(0),
             prime_gcd_calls: Cell::new(0),
             primes_attempted: Cell::new(0),
         }
@@ -82,7 +84,12 @@ impl GcdFoundations for CountingFoundations {
         context: &mut Context,
     ) -> Result<MapResult<Polynomial<PrimeField>>> {
         self.map_calls.set(self.map_calls.get() + 1);
-        DirectFoundations.map_rational_poly(ring, map, poly, context)
+        let result = DirectFoundations.map_rational_poly(ring, map, poly, context)?;
+        if matches!(result, MapResult::NotInDomain) {
+            self.not_in_domain_skips
+                .set(self.not_in_domain_skips.get() + 1);
+        }
+        Ok(result)
     }
 
     fn prime_field_gcd(
@@ -262,20 +269,24 @@ fn deterministic_prime_sequence_handles_unlucky_primes_within_bound() {
 
 #[test]
 fn gcd_prime_bound_exceeded_stops_without_random_or_rat_recon() {
+    assert_eq!(MULTIMODULAR_GCD_MAX_PRIMES, 512);
+
     let mut c = ctx(Limits::new());
     let ring = PolynomialRing::new(Rationals, "x", &mut c).unwrap();
     let f = poly(&ring, "(x + 1)*(x^2 + 1)", &mut c);
     let g = poly(&ring, "(x + 1)*(x^2 + 6469693231)", &mut c);
 
-    // The first 10 primes (2..=29) are all unlucky here; cap = 5 must fail deterministically.
-    let err =
-        multimodular_gcd_with_limit_and_foundations(&ring, &f, &g, 5, &DirectFoundations, &mut c)
-            .unwrap_err();
+    // The first 10 primes (2..=29) are all unlucky here; cap = 5 must fail deterministically
+    // without falling back to random primes or rational reconstruction.
+    let foundations = CountingFoundations::new();
+    let err = multimodular_gcd_with_limit_and_foundations(&ring, &f, &g, 5, &foundations, &mut c)
+        .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::ResourceLimit);
     let exceeded = err.exceeded().unwrap();
     assert_eq!(exceeded.id(), &LimitId::Field(LimitField::Work));
     assert_eq!(exceeded.allowed(), 5);
     assert_eq!(exceeded.amount(), LimitAmount::Required(6));
+    assert_eq!(foundations.primes_attempted.get(), 5);
 
     // Repeating with the same cap produces the exact same error and work count.
     let mut c2 = ctx(Limits::new());
@@ -293,32 +304,81 @@ fn gcd_prime_bound_exceeded_stops_without_random_or_rat_recon() {
     .unwrap_err();
     assert_eq!(err2.kind(), ErrorKind::ResourceLimit);
     assert_eq!(c.work_used(), c2.work_used());
+
+    // A single-prime cap on a multi-prime CRT problem also stops at cap = 1 without
+    // falling back to rational reconstruction.
+    let f_crt = poly(&ring, "(x + 1)*(1000003*x - 999983)", &mut c);
+    let g_crt = poly(&ring, "(x + 2)*(1000003*x - 999983)", &mut c);
+    let err_crt = multimodular_gcd_with_limit_and_foundations(
+        &ring,
+        &f_crt,
+        &g_crt,
+        1,
+        &DirectFoundations,
+        &mut c,
+    )
+    .unwrap_err();
+    assert_eq!(err_crt.kind(), ErrorKind::ResourceLimit);
+    let exceeded_crt = err_crt.exceeded().unwrap();
+    assert_eq!(exceeded_crt.id(), &LimitId::Field(LimitField::Work));
+    assert_eq!(exceeded_crt.allowed(), 1);
+    assert_eq!(exceeded_crt.amount(), LimitAmount::Required(2));
 }
 
 #[test]
 fn gcd_calls_integers_crt_rational_reduction_and_shared_gcd() {
     let mut c = ctx(Limits::new());
     let ring = PolynomialRing::new(Rationals, "x", &mut c).unwrap();
-    let f = poly(&ring, "1/6*(210*x - 10007)*(x^2 + 1)", &mut c);
-    let g = poly(&ring, "1/10*(210*x - 10007)*(x^2 + 3)", &mut c);
-    let expected = poly(&ring, "x - 10007/210", &mut c);
 
-    let foundations = CountingFoundations::new();
-    let actual = multimodular_gcd_with_limit_and_foundations(
+    // Case 1: leading GCD divides small primes and requires multi-prime symmetric CRT.
+    let f1 = poly(&ring, "1/6*(210*x - 10007)*(x^2 + 1)", &mut c);
+    let g1 = poly(&ring, "1/10*(210*x - 10007)*(x^2 + 3)", &mut c);
+    let expected1 = poly(&ring, "x - 10007/210", &mut c);
+
+    let foundations1 = CountingFoundations::new();
+    let actual1 = multimodular_gcd_with_limit_and_foundations(
         &ring,
-        &f,
-        &g,
+        &f1,
+        &g1,
         MULTIMODULAR_GCD_MAX_PRIMES,
-        &foundations,
+        &foundations1,
         &mut c,
     )
     .unwrap();
-    assert_poly_eq(&actual, &expected);
-    assert!(foundations.exact_divide_calls.get() > 0);
-    assert!(foundations.crt_calls.get() > 0);
-    assert!(foundations.map_calls.get() > 0);
-    assert!(foundations.prime_gcd_calls.get() > 0);
-    assert!(foundations.primes_attempted.get() <= MULTIMODULAR_GCD_MAX_PRIMES as usize);
+    assert_poly_eq(&actual1, &expected1);
+    assert!(foundations1.exact_divide_calls.get() > 0);
+    assert!(foundations1.crt_calls.get() > 0);
+    assert!(foundations1.map_calls.get() > 0);
+    assert!(foundations1.prime_gcd_calls.get() > 0);
+    assert!(foundations1.primes_attempted.get() <= MULTIMODULAR_GCD_MAX_PRIMES as usize);
+
+    // Case 2: rational denominators trigger NotInDomain skips in map_rational_poly,
+    // while still exercising exact division, CRT, and prime-field GCD.
+    let f2 = poly(&ring, "1/6*(x^3 - 7919*x + 1)*(x^2 + 1)", &mut c);
+    let g2 = poly(&ring, "1/10*(x^3 - 7919*x + 1)*(x^2 + 11)", &mut c);
+    let expected2 = poly(&ring, "x^3 - 7919*x + 1", &mut c);
+
+    let foundations2 = CountingFoundations::new();
+    let actual2 = multimodular_gcd_with_limit_and_foundations(
+        &ring,
+        &f2,
+        &g2,
+        MULTIMODULAR_GCD_MAX_PRIMES,
+        &foundations2,
+        &mut c,
+    )
+    .unwrap();
+    assert_poly_eq(&actual2, &expected2);
+    assert_poly_eq(
+        &multimodular_gcd(&ring, &f2, &g2, &mut c).unwrap(),
+        &expected2,
+    );
+    assert!(foundations2.exact_divide_calls.get() > 0);
+    assert!(foundations2.crt_calls.get() > 0);
+    assert!(foundations2.map_calls.get() > 0);
+    assert!(foundations2.not_in_domain_skips.get() > 0);
+    assert!(foundations2.prime_gcd_calls.get() > 0);
+    assert!(foundations2.primes_attempted.get() <= MULTIMODULAR_GCD_MAX_PRIMES as usize);
 }
 
 #[test]
