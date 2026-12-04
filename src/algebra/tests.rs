@@ -1,0 +1,462 @@
+//! Unit tests for rational univariate polynomial algebra.
+
+use std::cell::Cell;
+
+use super::compose::compose;
+use super::gcd::{
+    DirectFoundations, GcdFoundations, MULTIMODULAR_GCD_MAX_PRIMES, multimodular_gcd,
+    multimodular_gcd_with_limit_and_foundations,
+};
+use super::primes::AscendingPrimes;
+use super::resultant::{discriminant, subresultant_resultant};
+use super::squarefree::yun_squarefree;
+use crate::coefficient::{
+    Integers, MapResult, PrimeField, RationalReduction, Rationals, RingQuotient,
+};
+use crate::context::CancelFlag;
+use crate::number::{Congruence, CrtResult, Integer, Rational};
+use crate::polynomial::{Polynomial, PolynomialRing};
+use crate::{Context, ErrorKind, LimitAmount, LimitField, LimitId, Limits, Result, parse};
+
+fn ctx(limits: Limits) -> Context {
+    Context::new(limits, CancelFlag::new())
+}
+
+fn poly(
+    ring: &PolynomialRing<Rationals>,
+    src: &str,
+    context: &mut Context,
+) -> Polynomial<Rationals> {
+    let term = parse(src, context).unwrap();
+    ring.expand(&term, context).unwrap()
+}
+
+fn assert_poly_eq(left: &Polynomial<Rationals>, right: &Polynomial<Rationals>) {
+    assert_eq!(left.degrees(), right.degrees());
+    assert_eq!(left.coefficients(), right.coefficients());
+}
+
+struct CountingFoundations {
+    exact_divide_calls: Cell<usize>,
+    crt_calls: Cell<usize>,
+    map_calls: Cell<usize>,
+    prime_gcd_calls: Cell<usize>,
+    primes_attempted: Cell<usize>,
+}
+
+impl CountingFoundations {
+    fn new() -> Self {
+        Self {
+            exact_divide_calls: Cell::new(0),
+            crt_calls: Cell::new(0),
+            map_calls: Cell::new(0),
+            prime_gcd_calls: Cell::new(0),
+            primes_attempted: Cell::new(0),
+        }
+    }
+}
+
+impl GcdFoundations for CountingFoundations {
+    fn exact_divide_integer(
+        &self,
+        ring: &Integers,
+        a: &Integer,
+        b: &Integer,
+        context: &mut Context,
+    ) -> Result<RingQuotient<Integer>> {
+        self.exact_divide_calls
+            .set(self.exact_divide_calls.get() + 1);
+        DirectFoundations.exact_divide_integer(ring, a, b, context)
+    }
+
+    fn crt(&self, congruences: &[Congruence], context: &mut Context) -> Result<CrtResult> {
+        self.crt_calls.set(self.crt_calls.get() + 1);
+        DirectFoundations.crt(congruences, context)
+    }
+
+    fn map_rational_poly(
+        &self,
+        ring: &PolynomialRing<PrimeField>,
+        map: &RationalReduction,
+        poly: &Polynomial<Rationals>,
+        context: &mut Context,
+    ) -> Result<MapResult<Polynomial<PrimeField>>> {
+        self.map_calls.set(self.map_calls.get() + 1);
+        DirectFoundations.map_rational_poly(ring, map, poly, context)
+    }
+
+    fn prime_field_gcd(
+        &self,
+        ring: &PolynomialRing<PrimeField>,
+        left: &Polynomial<PrimeField>,
+        right: &Polynomial<PrimeField>,
+        context: &mut Context,
+    ) -> Result<Polynomial<PrimeField>> {
+        self.prime_gcd_calls.set(self.prime_gcd_calls.get() + 1);
+        self.primes_attempted.set(self.primes_attempted.get() + 1);
+        DirectFoundations.prime_field_gcd(ring, left, right, context)
+    }
+}
+
+/// Independent Sylvester matrix determinant over Q via Gaussian elimination.
+fn sylvester_determinant(
+    f: &Polynomial<Rationals>,
+    g: &Polynomial<Rationals>,
+    context: &mut Context,
+) -> Rational {
+    let Some(m) = f.degree() else {
+        return Rational::from(0_i64);
+    };
+    let Some(n) = g.degree() else {
+        return Rational::from(0_i64);
+    };
+    if m == 0 && n == 0 {
+        return Rational::from(1_i64);
+    }
+    let m = usize::try_from(m).unwrap();
+    let n = usize::try_from(n).unwrap();
+    let size = m + n;
+    let mut matrix = vec![vec![Rational::from(0_i64); size]; size];
+
+    let coeff_at = |p: &Polynomial<Rationals>, deg: usize| -> Rational {
+        for (&d, c) in p.degrees().iter().zip(p.coefficients()) {
+            if d == deg as u64 {
+                return c.clone();
+            }
+        }
+        Rational::from(0_i64)
+    };
+
+    for (row, matrix_row) in matrix.iter_mut().enumerate().take(n) {
+        for col_deg in 0..=m {
+            let col = row + (m - col_deg);
+            matrix_row[col] = coeff_at(f, col_deg);
+        }
+    }
+    for (row, matrix_row) in matrix[n..n + m].iter_mut().enumerate() {
+        for col_deg in 0..=n {
+            let col = row + (n - col_deg);
+            matrix_row[col] = coeff_at(g, col_deg);
+        }
+    }
+
+    let mut det = Rational::from(1_i64);
+    for pivot in 0..size {
+        let mut swap_row = None;
+        for (row, matrix_row) in matrix.iter().enumerate().take(size).skip(pivot) {
+            if !matrix_row[pivot].is_zero() {
+                swap_row = Some(row);
+                break;
+            }
+        }
+        let Some(swap_row) = swap_row else {
+            return Rational::from(0_i64);
+        };
+        if swap_row != pivot {
+            matrix.swap(swap_row, pivot);
+            det = det.negate(context).unwrap();
+        }
+        let pivot_val = matrix[pivot][pivot].clone();
+        det = det.multiply(&pivot_val, context).unwrap();
+        let (upper, lower) = matrix.split_at_mut(pivot + 1);
+        let pivot_row = &upper[pivot];
+        for matrix_row in lower {
+            if matrix_row[pivot].is_zero() {
+                continue;
+            }
+            let factor = matrix_row[pivot].divide(&pivot_val, context).unwrap();
+            for (cell, pivot_cell) in matrix_row[pivot..size]
+                .iter_mut()
+                .zip(&pivot_row[pivot..size])
+            {
+                let prod = factor.multiply(pivot_cell, context).unwrap();
+                *cell = cell.subtract(&prod, context).unwrap();
+            }
+        }
+    }
+    det
+}
+
+#[test]
+fn ascending_primes_produces_exact_sequence() {
+    let mut generator = AscendingPrimes::new();
+    let mut primes = Vec::new();
+    for _ in 0..512 {
+        primes.push(generator.next_prime().unwrap());
+    }
+    assert_eq!(&primes[..12], &[2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37]);
+    assert_eq!(primes[511], 3671);
+}
+
+#[test]
+fn gcd_handles_zero_and_constant_cases() {
+    let mut c = ctx(Limits::new());
+    let ring = PolynomialRing::new(Rationals, "x", &mut c).unwrap();
+    let zero = ring.zero(&mut c).unwrap();
+    let one = ring.one(&mut c).unwrap();
+    let two_x_plus_one = poly(&ring, "2*x + 1", &mut c);
+    let monic = ring.monic(&two_x_plus_one, &mut c).unwrap();
+    let five = poly(&ring, "5", &mut c);
+
+    assert_poly_eq(
+        &multimodular_gcd(&ring, &zero, &zero, &mut c).unwrap(),
+        &zero,
+    );
+    assert_poly_eq(
+        &multimodular_gcd(&ring, &two_x_plus_one, &zero, &mut c).unwrap(),
+        &monic,
+    );
+    assert_poly_eq(
+        &multimodular_gcd(&ring, &zero, &two_x_plus_one, &mut c).unwrap(),
+        &monic,
+    );
+    assert_poly_eq(
+        &multimodular_gcd(&ring, &five, &two_x_plus_one, &mut c).unwrap(),
+        &one,
+    );
+    assert_poly_eq(
+        &multimodular_gcd(&ring, &two_x_plus_one, &five, &mut c).unwrap(),
+        &one,
+    );
+}
+
+#[test]
+fn deterministic_prime_sequence_handles_unlucky_primes_within_bound() {
+    let mut c = ctx(Limits::new());
+    let ring = PolynomialRing::new(Rationals, "x", &mut c).unwrap();
+    let cases = [
+        ("1/30*x^2 - 1/30", "x - 1", "x - 1"),
+        ("(210*x + 1)*(x + 1)", "(210*x + 1)*(x + 2)", "x + 1/210"),
+        ("x^2 - 1", "x^2 + 29", "1"),
+        ("(x - 1)*(x^2 + 1)", "(x - 1)*(x^2 + 211)", "x - 1"),
+        ("(x - 1)*(x^2 + 2)", "(x - 1)*(x^2 + 17)", "x - 1"),
+        (
+            "(x + 1)*(1000003*x - 999983)",
+            "(x + 2)*(1000003*x - 999983)",
+            "x - 999983/1000003",
+        ),
+        ("(x + 1)*(x^2 + 1)", "(x + 1)*(x^2 + 6469693231)", "x + 1"),
+        (
+            "(210*x - 10007)*(x^2 + 1)",
+            "(210*x - 10007)*(x^2 + 3)",
+            "x - 10007/210",
+        ),
+        ("x^2 + x + 1", "x^2 + x + 3", "1"),
+        (
+            "1/6*(x^3 - 7919*x + 1)*(x^2 + 1)",
+            "1/10*(x^3 - 7919*x + 1)*(x^2 + 11)",
+            "x^3 - 7919*x + 1",
+        ),
+    ];
+
+    for (f_src, g_src, expected_src) in cases {
+        let f = poly(&ring, f_src, &mut c);
+        let g = poly(&ring, g_src, &mut c);
+        let expected = poly(&ring, expected_src, &mut c);
+        let actual = multimodular_gcd(&ring, &f, &g, &mut c).unwrap();
+        assert_poly_eq(&actual, &expected);
+        let euclid = ring.gcd(&f, &g, &mut c).unwrap();
+        assert_poly_eq(&actual, &euclid);
+    }
+}
+
+#[test]
+fn gcd_prime_bound_exceeded_stops_without_random_or_rat_recon() {
+    let mut c = ctx(Limits::new());
+    let ring = PolynomialRing::new(Rationals, "x", &mut c).unwrap();
+    let f = poly(&ring, "(x + 1)*(x^2 + 1)", &mut c);
+    let g = poly(&ring, "(x + 1)*(x^2 + 6469693231)", &mut c);
+
+    // The first 10 primes (2..=29) are all unlucky here; cap = 5 must fail deterministically.
+    let err =
+        multimodular_gcd_with_limit_and_foundations(&ring, &f, &g, 5, &DirectFoundations, &mut c)
+            .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    let exceeded = err.exceeded().unwrap();
+    assert_eq!(exceeded.id(), &LimitId::Field(LimitField::Work));
+    assert_eq!(exceeded.allowed(), 5);
+    assert_eq!(exceeded.amount(), LimitAmount::Required(6));
+
+    // Repeating with the same cap produces the exact same error and work count.
+    let mut c2 = ctx(Limits::new());
+    let ring2 = PolynomialRing::new(Rationals, "x", &mut c2).unwrap();
+    let f2 = poly(&ring2, "(x + 1)*(x^2 + 1)", &mut c2);
+    let g2 = poly(&ring2, "(x + 1)*(x^2 + 6469693231)", &mut c2);
+    let err2 = multimodular_gcd_with_limit_and_foundations(
+        &ring2,
+        &f2,
+        &g2,
+        5,
+        &DirectFoundations,
+        &mut c2,
+    )
+    .unwrap_err();
+    assert_eq!(err2.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(c.work_used(), c2.work_used());
+}
+
+#[test]
+fn gcd_calls_integers_crt_rational_reduction_and_shared_gcd() {
+    let mut c = ctx(Limits::new());
+    let ring = PolynomialRing::new(Rationals, "x", &mut c).unwrap();
+    let f = poly(&ring, "1/6*(210*x - 10007)*(x^2 + 1)", &mut c);
+    let g = poly(&ring, "1/10*(210*x - 10007)*(x^2 + 3)", &mut c);
+    let expected = poly(&ring, "x - 10007/210", &mut c);
+
+    let foundations = CountingFoundations::new();
+    let actual = multimodular_gcd_with_limit_and_foundations(
+        &ring,
+        &f,
+        &g,
+        MULTIMODULAR_GCD_MAX_PRIMES,
+        &foundations,
+        &mut c,
+    )
+    .unwrap();
+    assert_poly_eq(&actual, &expected);
+    assert!(foundations.exact_divide_calls.get() > 0);
+    assert!(foundations.crt_calls.get() > 0);
+    assert!(foundations.map_calls.get() > 0);
+    assert!(foundations.prime_gcd_calls.get() > 0);
+    assert!(foundations.primes_attempted.get() <= MULTIMODULAR_GCD_MAX_PRIMES as usize);
+}
+
+#[test]
+fn sparse_multimodular_gcd_across_two_to_the_thirty_two() {
+    let limits = Limits::new().with_max_exponent(10_000_000_000);
+    let mut c = ctx(limits);
+    let ring = PolynomialRing::new(Rationals, "x", &mut c).unwrap();
+    let x = ring.generator(&mut c).unwrap();
+    let one = ring.one(&mut c).unwrap();
+    let x_high = ring.power(&x, 5_000_000_000, &mut c).unwrap();
+    let f = ring.subtract(&x_high, &one, &mut c).unwrap();
+    let g = ring
+        .multiply(&f, &ring.add(&x, &one, &mut c).unwrap(), &mut c)
+        .unwrap();
+
+    let actual = multimodular_gcd(&ring, &f, &g, &mut c).unwrap();
+    assert_poly_eq(&actual, &f);
+}
+
+#[test]
+fn subresultant_resultant_matches_sylvester_determinant_cases() {
+    let mut c = ctx(Limits::new());
+    let ring = PolynomialRing::new(Rationals, "x", &mut c).unwrap();
+    let pairs = [
+        ("0", "x^2 + 1"),
+        ("x^2 + 1", "0"),
+        ("3", "5/2"),
+        ("3", "2*x^3 - x + 1"),
+        ("2*x^3 - x + 1", "3"),
+        ("2*x + 3", "5*x - 7"),
+        ("x^2 + 3*x - 1", "2*x^2 - x + 5"),
+        ("2*x^3 - x + 1", "3*x^2 + 5*x - 2"),
+        ("3*x^2 + 5*x - 2", "2*x^3 - x + 1"),
+        ("x^3 + 1", "2*x^3 + x + 5"),
+        ("2*x^4 + 3*x^2 + 1", "3*x^2 + 5"),
+        ("x^6 + 2*x^4 + x^2 + 1", "2*x^4 + 3*x^2 + 5"),
+        ("1/3*x^2 + 1/3", "2*x + 2"),
+        ("(x - 2)*(x^2 + 1)", "(x - 2)*(3*x + 4)"),
+        ("x^5 + 2*x^2 - 1", "3*x^3 + x + 4"),
+    ];
+
+    for (f_src, g_src) in pairs {
+        let f = poly(&ring, f_src, &mut c);
+        let g = poly(&ring, g_src, &mut c);
+        let actual = subresultant_resultant(&ring, &f, &g, &mut c).unwrap();
+        let expected = sylvester_determinant(&f, &g, &mut c);
+        assert_eq!(actual, expected, "mismatch for ({f_src}, {g_src})");
+    }
+}
+
+#[test]
+fn subresultant_rejects_intermediate_growth_before_computing() {
+    let limits = Limits::new().with_max_integer_bits(64);
+    let mut c = ctx(limits);
+    let ring = PolynomialRing::new(Rationals, "x", &mut c).unwrap();
+    let f = poly(&ring, "1000000007*x^2 + 1000000009*x + 1000000021", &mut c);
+    let g = poly(&ring, "1000000033*x^2 + 1000000087*x + 1000000093", &mut c);
+    let err = subresultant_resultant(&ring, &f, &g, &mut c).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::IntegerBits)
+    );
+    assert_eq!(c.retained().nodes, 0);
+    assert_eq!(c.retained().bytes, 0);
+}
+
+#[test]
+fn discriminant_and_compose_and_squarefree_work() {
+    let mut c = ctx(Limits::new());
+    let ring = PolynomialRing::new(Rationals, "x", &mut c).unwrap();
+    let ring_t = PolynomialRing::new(Rationals, "t", &mut c).unwrap();
+
+    assert_eq!(
+        discriminant(&ring, &poly(&ring, "0", &mut c), &mut c).unwrap(),
+        Rational::from(0_i64)
+    );
+    assert_eq!(
+        discriminant(&ring, &poly(&ring, "7", &mut c), &mut c).unwrap(),
+        Rational::from(0_i64)
+    );
+    assert_eq!(
+        discriminant(&ring, &poly(&ring, "5*x - 2", &mut c), &mut c).unwrap(),
+        Rational::from(1_i64)
+    );
+    assert_eq!(
+        discriminant(&ring_t, &poly(&ring_t, "3*t^2 + t + 1", &mut c), &mut c).unwrap(),
+        Rational::from(-11_i64)
+    );
+    assert_eq!(
+        discriminant(&ring, &poly(&ring, "(x - 1)^2*(x + 2)", &mut c), &mut c).unwrap(),
+        Rational::from(0_i64)
+    );
+
+    let outer = poly(&ring, "2*x^3 - x + 1", &mut c);
+    let inner = poly(&ring_t, "t + 2", &mut c);
+    let composed = compose(&ring, &outer, &ring_t, &inner, &mut c).unwrap();
+    let expected_composed = poly(&ring_t, "15 + 23*t + 12*t^2 + 2*t^3", &mut c);
+    assert_poly_eq(&composed, &expected_composed);
+
+    let sq_in = poly(&ring, "(2*x + 1)^2*(3*x - 2)^3", &mut c);
+    let decomp = yun_squarefree(&ring, &sq_in, &mut c).unwrap();
+    assert_eq!(decomp.leading(), &Rational::from(108_i64));
+    assert_eq!(decomp.factors().len(), 2);
+    assert_eq!(decomp.factors()[0].multiplicity(), 2);
+    assert_eq!(decomp.factors()[1].multiplicity(), 3);
+    assert_eq!(
+        decomp.format_display("x", &mut c).unwrap(),
+        "108*(1/2 + x)^2*(-2/3 + x)^3"
+    );
+
+    let zero_decomp = yun_squarefree(&ring, &ring.zero(&mut c).unwrap(), &mut c).unwrap();
+    assert_eq!(zero_decomp.format_display("x", &mut c).unwrap(), "0");
+    assert!(zero_decomp.factors().is_empty());
+
+    let const_decomp = yun_squarefree(&ring, &poly(&ring, "-2/3", &mut c), &mut c).unwrap();
+    assert_eq!(const_decomp.format_display("x", &mut c).unwrap(), "-2/3");
+    assert!(const_decomp.factors().is_empty());
+
+    let single_decomp = yun_squarefree(&ring, &poly(&ring, "x^2 + 1", &mut c), &mut c).unwrap();
+    assert_eq!(
+        single_decomp.format_display("x", &mut c).unwrap(),
+        "1 + x^2"
+    );
+}
+
+#[test]
+fn squarefree_format_display_respects_max_output_bytes() {
+    let mut c = ctx(Limits::new());
+    let ring = PolynomialRing::new(Rationals, "x", &mut c).unwrap();
+    let sq_in = poly(&ring, "(2*x + 1)^2*(3*x - 2)^3", &mut c);
+    let decomp = yun_squarefree(&ring, &sq_in, &mut c).unwrap();
+
+    let mut tight = ctx(Limits::new().with_max_output_bytes(10));
+    let err = decomp.format_display("x", &mut tight).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::OutputBytes)
+    );
+}

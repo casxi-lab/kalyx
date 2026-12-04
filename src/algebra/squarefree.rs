@@ -1,0 +1,303 @@
+//! Yun's square-free factorization of univariate polynomials over $\mathbb{Q}$
+//! and its single-line factored display formatter.
+
+use crate::coefficient::Rationals;
+use crate::context::{Storage, StorageCost};
+use crate::number::Rational;
+use crate::polynomial::{Polynomial, PolynomialRing};
+use crate::term::Term;
+use crate::{Context, LimitField, LimitScope, Result};
+
+use super::gcd::multimodular_gcd;
+use super::primitive::{check_polynomial, internal};
+
+/// One monic square-free factor with its multiplicity in a
+/// [`SquarefreeDecomposition`].
+#[derive(Clone, Debug)]
+pub struct SquarefreeFactor {
+    factor: Polynomial<Rationals>,
+    multiplicity: u64,
+}
+
+impl SquarefreeFactor {
+    /// The monic square-free factor, of degree at least `1`.
+    #[must_use]
+    pub const fn factor(&self) -> &Polynomial<Rationals> {
+        &self.factor
+    }
+
+    /// The positive multiplicity of this factor.
+    #[must_use]
+    pub const fn multiplicity(&self) -> u64 {
+        self.multiplicity
+    }
+}
+
+impl PartialEq for SquarefreeFactor {
+    fn eq(&self, other: &Self) -> bool {
+        self.multiplicity == other.multiplicity
+            && self.factor.degrees() == other.factor.degrees()
+            && self.factor.coefficients() == other.factor.coefficients()
+    }
+}
+
+impl Eq for SquarefreeFactor {}
+
+/// The square-free decomposition of a polynomial $f \in \mathbb{Q}[x]$:
+/// $$f(x) = c \prod_{i} f_i(x)^{m_i},$$
+/// where $c$ is the leading coefficient (`0` when $f = 0$), and the $f_i$ are
+/// pairwise coprime monic square-free polynomials of degree $\ge 1$ sorted by
+/// strictly ascending multiplicity $m_i \ge 1$.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SquarefreeDecomposition {
+    leading: Rational,
+    factors: Vec<SquarefreeFactor>,
+}
+
+impl SquarefreeDecomposition {
+    /// The leading coefficient $c$ (`0` for the zero polynomial, the constant
+    /// value for a nonzero constant polynomial).
+    #[must_use]
+    pub const fn leading(&self) -> &Rational {
+        &self.leading
+    }
+
+    /// The monic square-free factors sorted by strictly ascending multiplicity.
+    #[must_use]
+    pub fn factors(&self) -> &[SquarefreeFactor] {
+        &self.factors
+    }
+
+    /// Formats the decomposition as a single-line printable ASCII string in
+    /// `variable`, keeping the factored primitive form strictly in the display
+    /// layer without distributing the leading coefficient over sums:
+    ///
+    /// - if `factors` is empty, returns the canonical string of `leading`
+    ///   (`"0"`, `"5"`, `"-2/3"`);
+    /// - if `leading == 1` and there is a single factor of multiplicity `1`,
+    ///   returns the canonical term display of that factor (for example,
+    ///   `"1 + x^2"`);
+    /// - otherwise prefixes `<leading>*` when `leading != 1`, parenthesizes
+    ///   each factor `(<f_i>)`, appends `^<m_i>` when `m_i > 1`, and joins
+    ///   factors with `*` (for example, `"108*(1/2 + x)^2*(-2/3 + x)^3"`).
+    ///
+    /// Every output byte is charged to `context` via `charge_output`, so
+    /// exceeding `max_output_bytes` returns `ResourceLimit` with no partial
+    /// output.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Fault(Syntax)` or `Fault(Unsupported)` if `variable` is not a
+    /// valid symbol name; `ResourceLimit` when `max_output_bytes`, `max_work`,
+    /// `max_integer_bits`, `max_nodes`, or `max_storage_bytes` is exceeded; and
+    /// `Cancelled` or `DeadlineExceeded` on request interruption.
+    pub fn format_display(&self, variable: &str, context: &mut Context) -> Result<String> {
+        let ring = PolynomialRing::new(Rationals, variable, context)?;
+        if self.factors.is_empty() {
+            let lead_term = Term::number(self.leading.clone(), context)?;
+            return lead_term.display(context);
+        }
+
+        let one = Rational::from(1_i64);
+        let has_leading = self.leading != one;
+        if self.factors.len() == 1 && !has_leading && self.factors[0].multiplicity == 1 {
+            let term = ring.to_term(self.factors[0].factor(), context)?;
+            return term.display(context);
+        }
+
+        let mut out = String::new();
+        if has_leading {
+            let lead_term = Term::number(self.leading.clone(), context)?;
+            let lead_text = lead_term.display(context)?;
+            out.push_str(&lead_text);
+            context.charge_output(1)?;
+            out.push('*');
+        }
+
+        let mut index = 0;
+        while index < self.factors.len() {
+            if index > 0 {
+                context.charge_output(1)?;
+                out.push('*');
+            }
+            let entry = &self.factors[index];
+            let term = ring.to_term(entry.factor(), context)?;
+            let poly_text = term.display(context)?;
+            context.charge_output(1)?;
+            out.push('(');
+            out.push_str(&poly_text);
+            context.charge_output(1)?;
+            out.push(')');
+            if entry.multiplicity > 1 {
+                let exp_text = format!("^{}", entry.multiplicity);
+                context.charge_output(exp_text.len() as u64)?;
+                out.push_str(&exp_text);
+            }
+            index += 1;
+        }
+
+        Ok(out)
+    }
+}
+
+/// Computes the Yun square-free decomposition of `polynomial` in `ring`
+/// ($\mathbb{Q}[x]$).
+///
+/// # Errors
+///
+/// Returns `ResourceLimit` when `max_work`, `max_integer_bits`, `max_exponent`,
+/// `max_nodes`, or `max_storage_bytes` is exceeded, and `Cancelled` or
+/// `DeadlineExceeded` on request interruption.
+pub fn yun_squarefree(
+    ring: &PolynomialRing<Rationals>,
+    polynomial: &Polynomial<Rationals>,
+    context: &mut Context,
+) -> Result<SquarefreeDecomposition> {
+    check_polynomial(ring, polynomial, context)?;
+
+    if polynomial.is_zero() {
+        let leading = Rational::from(0_i64);
+        context.charge(1)?;
+        context.check_storage(leading.storage(), LimitScope::Value)?;
+        return Ok(SquarefreeDecomposition {
+            leading,
+            factors: Vec::new(),
+        });
+    }
+
+    if polynomial.degree() == Some(0) {
+        let leading = match polynomial.coefficients().first() {
+            Some(c) => c.clone(),
+            None => return Err(internal("degree-0 polynomial has no coefficient")),
+        };
+        let bits = leading.numerator().bits().max(leading.denominator().bits());
+        context.check(LimitField::IntegerBits, bits)?;
+        context.charge(1)?;
+        context.check_storage(leading.storage(), LimitScope::Value)?;
+        return Ok(SquarefreeDecomposition {
+            leading,
+            factors: Vec::new(),
+        });
+    }
+
+    let leading = match polynomial.coefficients().last() {
+        Some(c) => c.clone(),
+        None => return Err(internal("positive-degree polynomial has no leading term")),
+    };
+    let u = ring.monic(polynomial, context)?;
+    let du = ring.derivative(&u, context)?;
+    let g = multimodular_gcd(ring, &u, &du, context)?;
+
+    let factors = if g.degree() == Some(0) {
+        vec![SquarefreeFactor {
+            factor: u,
+            multiplicity: 1,
+        }]
+    } else {
+        yun_iterate(ring, &u, &du, &g, context)?
+    };
+
+    check_decomposition_storage(ring, &leading, &factors, context)?;
+    Ok(SquarefreeDecomposition { leading, factors })
+}
+
+/// Runs Yun's iteration for a monic polynomial `u` with nonconstant
+/// `g = gcd(u, u')`.
+fn yun_iterate(
+    ring: &PolynomialRing<Rationals>,
+    u: &Polynomial<Rationals>,
+    du: &Polynomial<Rationals>,
+    g: &Polynomial<Rationals>,
+    context: &mut Context,
+) -> Result<Vec<SquarefreeFactor>> {
+    let mut w = divide_exact(ring, u, g, context)?;
+    let mut y = divide_exact(ring, du, g, context)?;
+    let dw = ring.derivative(&w, context)?;
+    let mut z = ring.subtract(&y, &dw, context)?;
+    let mut multiplicity: u64 = 1;
+    let mut factors = Vec::new();
+
+    loop {
+        context.charge(1)?;
+        if w.degree() == Some(0) {
+            break;
+        }
+        let a = multimodular_gcd(ring, &w, &z, context)?;
+        if let Some(deg) = a.degree()
+            && deg >= 1
+        {
+            factors.push(SquarefreeFactor {
+                factor: a.clone(),
+                multiplicity,
+            });
+        }
+        w = divide_exact(ring, &w, &a, context)?;
+        if w.degree() == Some(0) {
+            break;
+        }
+        y = divide_exact(ring, &z, &a, context)?;
+        let dw_next = ring.derivative(&w, context)?;
+        z = ring.subtract(&y, &dw_next, context)?;
+        multiplicity = multiplicity.saturating_add(1);
+    }
+
+    Ok(factors)
+}
+
+/// Exact division in $\mathbb{Q}[x]$, returning `Internal` on nonzero remainder.
+fn divide_exact(
+    ring: &PolynomialRing<Rationals>,
+    dividend: &Polynomial<Rationals>,
+    divisor: &Polynomial<Rationals>,
+    context: &mut Context,
+) -> Result<Polynomial<Rationals>> {
+    let div = ring.divide_with_remainder(dividend, divisor, context)?;
+    if !div.remainder().is_zero() {
+        return Err(internal("square-free division left a nonzero remainder"));
+    }
+    Ok(div.quotient().clone())
+}
+
+/// Checks the aggregate storage cost of a [`SquarefreeDecomposition`] at scope
+/// `Value`.
+fn check_decomposition_storage(
+    ring: &PolynomialRing<Rationals>,
+    leading: &Rational,
+    factors: &[SquarefreeFactor],
+    context: &Context,
+) -> Result<()> {
+    let lead_storage = leading.storage();
+    let mut nodes = Some(lead_storage.nodes);
+    let mut bytes = Some(lead_storage.bytes);
+
+    for entry in factors {
+        let factor_storage = ring.storage(entry.factor());
+        let mult_bytes = bit_length(entry.multiplicity).saturating_add(4);
+        nodes = nodes
+            .and_then(|n| n.checked_add(factor_storage.nodes))
+            .and_then(|n| n.checked_add(1));
+        bytes = bytes
+            .and_then(|b| b.checked_add(factor_storage.bytes))
+            .and_then(|b| b.checked_add(mult_bytes));
+    }
+
+    match (nodes, bytes) {
+        (Some(n), Some(b)) => context.check_storage(Storage::new(n, b), LimitScope::Value),
+        (None, _) => context.check_bound_at(LimitField::Nodes, None, None),
+        (Some(n), None) => {
+            context.check_storage(Storage::new(n, 0), LimitScope::Value)?;
+            context.check_bound_at(LimitField::StorageBytes, None, None)
+        }
+    }
+}
+
+/// Bit length of `value`: `0` for `0`, otherwise $\lfloor \log_2 v \rfloor + 1$.
+const fn bit_length(value: u64) -> u64 {
+    let mut rest = value;
+    let mut bits = 0;
+    while rest > 0 {
+        rest >>= 1;
+        bits += 1;
+    }
+    bits
+}
