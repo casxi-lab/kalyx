@@ -181,12 +181,12 @@ pub(crate) fn integer_power(
     // rejects extreme exponents before allocating intermediate squares, while
     // `Integer::multiply` checks the exact operand bit sums at every step.
     if base.bits() > 1 {
-        let lower_bits = base.bits().saturating_sub(1).checked_mul(exponent);
-        if let Some(bits) = lower_bits {
-            context.check(LimitField::IntegerBits, bits.saturating_add(1))?;
-        } else {
-            context.check_bound_at(LimitField::IntegerBits, None, None)?;
-        }
+        let lower_bits = base
+            .bits()
+            .saturating_sub(1)
+            .checked_mul(exponent)
+            .and_then(|bits| bits.checked_add(1));
+        context.check_bound_at(LimitField::IntegerBits, lower_bits, None)?;
     }
 
     let mut result = Integer::from(1_i64);

@@ -1,6 +1,9 @@
 //! Yun's square-free factorization of univariate polynomials over $\mathbb{Q}$
 //! and its single-line factored display formatter.
 
+use std::boxed::Box;
+use std::fmt::Write as _;
+
 use crate::coefficient::Rationals;
 use crate::context::{Storage, StorageCost};
 use crate::number::Rational;
@@ -33,28 +36,30 @@ impl SquarefreeFactor {
     }
 }
 
-impl PartialEq for SquarefreeFactor {
-    fn eq(&self, other: &Self) -> bool {
-        self.multiplicity == other.multiplicity
-            && self.factor.degrees() == other.factor.degrees()
-            && self.factor.coefficients() == other.factor.coefficients()
-    }
-}
-
-impl Eq for SquarefreeFactor {}
-
 /// The square-free decomposition of a polynomial $f \in \mathbb{Q}[x]$:
 /// $$f(x) = c \prod_{i} f_i(x)^{m_i},$$
 /// where $c$ is the leading coefficient (`0` when $f = 0$), and the $f_i$ are
 /// pairwise coprime monic square-free polynomials of degree $\ge 1$ sorted by
 /// strictly ascending multiplicity $m_i \ge 1$.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// Like [`Polynomial`](crate::polynomial::Polynomial), this type does not
+/// implement `PartialEq` or `Eq` so arbitrarily large decompositions are never
+/// compared without charging a [`Context`].
+#[derive(Clone, Debug)]
 pub struct SquarefreeDecomposition {
+    variable: Box<str>,
     leading: Rational,
     factors: Vec<SquarefreeFactor>,
 }
 
 impl SquarefreeDecomposition {
+    /// The variable name of the polynomial ring in which this decomposition
+    /// was computed.
+    #[must_use]
+    pub fn variable(&self) -> &str {
+        &self.variable
+    }
+
     /// The leading coefficient $c$ (`0` for the zero polynomial, the constant
     /// value for a nonzero constant polynomial).
     #[must_use]
@@ -69,8 +74,9 @@ impl SquarefreeDecomposition {
     }
 
     /// Formats the decomposition as a single-line printable ASCII string in
-    /// `variable`, keeping the factored primitive form strictly in the display
-    /// layer without distributing the leading coefficient over sums:
+    /// [`variable`](SquarefreeDecomposition::variable), keeping the factored
+    /// primitive form strictly in the display layer without distributing the
+    /// leading coefficient over sums:
     ///
     /// - if `factors` is empty, returns the canonical string of `leading`
     ///   (`"0"`, `"5"`, `"-2/3"`);
@@ -87,17 +93,16 @@ impl SquarefreeDecomposition {
     ///
     /// # Errors
     ///
-    /// Returns `Fault(Syntax)` or `Fault(Unsupported)` if `variable` is not a
-    /// valid symbol name; `ResourceLimit` when `max_output_bytes`, `max_work`,
-    /// `max_integer_bits`, `max_nodes`, or `max_storage_bytes` is exceeded; and
+    /// Returns `ResourceLimit` when `max_output_bytes`, `max_work`,
+    /// `max_integer_bits`, `max_nodes`, or `max_storage_bytes` is exceeded, and
     /// `Cancelled` or `DeadlineExceeded` on request interruption.
-    pub fn format_display(&self, variable: &str, context: &mut Context) -> Result<String> {
-        let ring = PolynomialRing::new(Rationals, variable, context)?;
+    pub fn format_display(&self, context: &mut Context) -> Result<String> {
         if self.factors.is_empty() {
             let lead_term = Term::number(self.leading.clone(), context)?;
             return lead_term.display(context);
         }
 
+        let ring = PolynomialRing::new(Rationals, &self.variable, context)?;
         let one = Rational::from(1_i64);
         let has_leading = self.leading != one;
         if self.factors.len() == 1 && !has_leading && self.factors[0].multiplicity == 1 {
@@ -129,9 +134,9 @@ impl SquarefreeDecomposition {
             context.charge_output(1)?;
             out.push(')');
             if entry.multiplicity > 1 {
-                let exp_text = format!("^{}", entry.multiplicity);
-                context.charge_output(exp_text.len() as u64)?;
-                out.push_str(&exp_text);
+                let exp_len = 1_u64.saturating_add(decimal_digits(entry.multiplicity));
+                context.charge_output(exp_len)?;
+                let _ = write!(out, "^{}", entry.multiplicity);
             }
             index += 1;
         }
@@ -155,11 +160,15 @@ pub fn yun_squarefree(
 ) -> Result<SquarefreeDecomposition> {
     check_polynomial(ring, polynomial, context)?;
 
+    let variable: Box<str> = Box::from(ring.variable());
+
     if polynomial.is_zero() {
         let leading = Rational::from(0_i64);
+        context.check(LimitField::IntegerBits, 1)?;
         context.charge(1)?;
         context.check_storage(leading.storage(), LimitScope::Value)?;
         return Ok(SquarefreeDecomposition {
+            variable,
             leading,
             factors: Vec::new(),
         });
@@ -175,6 +184,7 @@ pub fn yun_squarefree(
         context.charge(1)?;
         context.check_storage(leading.storage(), LimitScope::Value)?;
         return Ok(SquarefreeDecomposition {
+            variable,
             leading,
             factors: Vec::new(),
         });
@@ -198,7 +208,11 @@ pub fn yun_squarefree(
     };
 
     check_decomposition_storage(ring, &leading, &factors, context)?;
-    Ok(SquarefreeDecomposition { leading, factors })
+    Ok(SquarefreeDecomposition {
+        variable,
+        leading,
+        factors,
+    })
 }
 
 /// Runs Yun's iteration for a monic polynomial `u` with nonconstant
@@ -300,4 +314,15 @@ const fn bit_length(value: u64) -> u64 {
         bits += 1;
     }
     bits
+}
+
+/// Number of decimal digits in `value` (at least `1`).
+const fn decimal_digits(value: u64) -> u64 {
+    let mut rest = value / 10;
+    let mut digits = 1;
+    while rest > 0 {
+        rest /= 10;
+        digits += 1;
+    }
+    digits
 }

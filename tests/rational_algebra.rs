@@ -1012,7 +1012,8 @@ fn factored_primitive_display_stays_in_display_layer() {
     // while Term::display on the polynomial retains the expanded canonical sum.
     let poly1 = parse_poly(&ring, "(2*x + 1)^2*(3*x - 2)^3", &mut ctx);
     let decomp1 = yun_squarefree(&ring, &poly1, &mut ctx).unwrap();
-    let factored_text1 = decomp1.format_display("x", &mut ctx).unwrap();
+    assert_eq!(decomp1.variable(), "x");
+    let factored_text1 = decomp1.format_display(&mut ctx).unwrap();
     assert_eq!(factored_text1, "108*(1/2 + x)^2*(-2/3 + x)^3");
 
     let expanded_term1 = ring.to_term(&poly1, &mut ctx).unwrap();
@@ -1027,7 +1028,7 @@ fn factored_primitive_display_stays_in_display_layer() {
     // Example 2: rational leading coefficient with multiplicity 1 and 2 factors.
     let poly2 = parse_poly(&ring, "-5/6*(2*x - 1)*(x + 3)^2", &mut ctx);
     let decomp2 = yun_squarefree(&ring, &poly2, &mut ctx).unwrap();
-    let factored_text2 = decomp2.format_display("x", &mut ctx).unwrap();
+    let factored_text2 = decomp2.format_display(&mut ctx).unwrap();
     assert_eq!(factored_text2, "-5/3*(-1/2 + x)*(3 + x)^2");
 
     let expanded_term2 = ring.to_term(&poly2, &mut ctx).unwrap();
@@ -1042,10 +1043,7 @@ fn factored_primitive_display_stays_in_display_layer() {
     // Example 3: single non-monic square-free factor keeps outer leading coeff.
     let poly3 = parse_poly(&ring, "3*x^2 + 3", &mut ctx);
     let decomp3 = yun_squarefree(&ring, &poly3, &mut ctx).unwrap();
-    assert_eq!(
-        decomp3.format_display("x", &mut ctx).unwrap(),
-        "3*(1 + x^2)"
-    );
+    assert_eq!(decomp3.format_display(&mut ctx).unwrap(), "3*(1 + x^2)");
     assert_eq!(
         ring.to_term(&poly3, &mut ctx)
             .unwrap()
@@ -1056,15 +1054,15 @@ fn factored_primitive_display_stays_in_display_layer() {
 
     // Zero, constant, and monic square-free single factor.
     let zero_decomp = yun_squarefree(&ring, &ring.zero(&mut ctx).unwrap(), &mut ctx).unwrap();
-    assert_eq!(zero_decomp.format_display("x", &mut ctx).unwrap(), "0");
+    assert_eq!(zero_decomp.format_display(&mut ctx).unwrap(), "0");
 
     let const_decomp =
         yun_squarefree(&ring, &parse_poly(&ring, "-2/3", &mut ctx), &mut ctx).unwrap();
-    assert_eq!(const_decomp.format_display("x", &mut ctx).unwrap(), "-2/3");
+    assert_eq!(const_decomp.format_display(&mut ctx).unwrap(), "-2/3");
 
     let monic_sf =
         yun_squarefree(&ring, &parse_poly(&ring, "x^2 + 1", &mut ctx), &mut ctx).unwrap();
-    assert_eq!(monic_sf.format_display("x", &mut ctx).unwrap(), "1 + x^2");
+    assert_eq!(monic_sf.format_display(&mut ctx).unwrap(), "1 + x^2");
 }
 
 #[test]

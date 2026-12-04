@@ -481,28 +481,26 @@ fn discriminant_and_compose_and_squarefree_work() {
 
     let sq_in = poly(&ring, "(2*x + 1)^2*(3*x - 2)^3", &mut c);
     let decomp = yun_squarefree(&ring, &sq_in, &mut c).unwrap();
+    assert_eq!(decomp.variable(), "x");
     assert_eq!(decomp.leading(), &Rational::from(108_i64));
     assert_eq!(decomp.factors().len(), 2);
     assert_eq!(decomp.factors()[0].multiplicity(), 2);
     assert_eq!(decomp.factors()[1].multiplicity(), 3);
     assert_eq!(
-        decomp.format_display("x", &mut c).unwrap(),
+        decomp.format_display(&mut c).unwrap(),
         "108*(1/2 + x)^2*(-2/3 + x)^3"
     );
 
     let zero_decomp = yun_squarefree(&ring, &ring.zero(&mut c).unwrap(), &mut c).unwrap();
-    assert_eq!(zero_decomp.format_display("x", &mut c).unwrap(), "0");
+    assert_eq!(zero_decomp.format_display(&mut c).unwrap(), "0");
     assert!(zero_decomp.factors().is_empty());
 
     let const_decomp = yun_squarefree(&ring, &poly(&ring, "-2/3", &mut c), &mut c).unwrap();
-    assert_eq!(const_decomp.format_display("x", &mut c).unwrap(), "-2/3");
+    assert_eq!(const_decomp.format_display(&mut c).unwrap(), "-2/3");
     assert!(const_decomp.factors().is_empty());
 
     let single_decomp = yun_squarefree(&ring, &poly(&ring, "x^2 + 1", &mut c), &mut c).unwrap();
-    assert_eq!(
-        single_decomp.format_display("x", &mut c).unwrap(),
-        "1 + x^2"
-    );
+    assert_eq!(single_decomp.format_display(&mut c).unwrap(), "1 + x^2");
 }
 
 #[test]
@@ -513,7 +511,7 @@ fn squarefree_format_display_respects_max_output_bytes() {
     let decomp = yun_squarefree(&ring, &sq_in, &mut c).unwrap();
 
     let mut tight = ctx(Limits::new().with_max_output_bytes(10));
-    let err = decomp.format_display("x", &mut tight).unwrap_err();
+    let err = decomp.format_display(&mut tight).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::ResourceLimit);
     assert_eq!(
         err.exceeded().unwrap().id(),

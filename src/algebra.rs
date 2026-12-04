@@ -54,7 +54,7 @@
 //! let sq = ring.expand(&parse("(2*x + 1)^2*(3*x - 2)^3", &mut context)?, &mut context)?;
 //! let decomp = yun_squarefree(&ring, &sq, &mut context)?;
 //! assert_eq!(
-//!     decomp.format_display("x", &mut context)?,
+//!     decomp.format_display(&mut context)?,
 //!     "108*(1/2 + x)^2*(-2/3 + x)^3"
 //! );
 //! # Ok::<(), kalyx::Error>(())
