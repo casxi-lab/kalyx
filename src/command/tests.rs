@@ -1,16 +1,16 @@
 //! Unit tests of the command entry for what code outside the library cannot
 //! build: the dispatch table and its index in the contract, the rejection
 //! of settings other than the default, the operand table under signatures
-//! with roles, which no operation of this release has, the lines of a
-//! state, of an answer, of a request parameter, of messages that need
+//! with roles, including synthetic optional and repeatable roles, the lines
+//! of a state, of an answer, of a request parameter, of messages that need
 //! escaping and of errors with cause frames, the representative lines of
 //! the serialization at their limits and under cancellation, the bound of
 //! the fallback line and the table of value kinds. Errors are compared by
 //! kind, span, cause frames and exceeded limit, never by the wording of a
 //! message, but for the three rules that the message of a missing role ends
 //! with its role, that the message of an unknown operation lists the
-//! operations of the dispatch table and that the longest message, that of a
-//! malformed variable, has the bytes that the bound of the fallback line
+//! operations of the dispatch table and that the longest message, that of an
+//! unknown operation, has the bytes that the bound of the fallback line
 //! counts.
 
 use std::sync::Arc;
@@ -83,7 +83,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
         .collect()
 }
 
-// The dispatch table holds the three operations of this release, each once,
+// The dispatch table holds the ten operations of this release, each once,
 // and a lookup finds each by its name, byte for byte, and nothing else. The
 // operation index of the contract names the same operations in the same
 // order: the table is the one place that registers an operation, by name.
@@ -91,13 +91,20 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
 // its order, and no other name after the first of them, so it changes with
 // the table.
 #[test]
-fn the_dispatch_table_holds_eval_expand_and_diff() {
+fn the_dispatch_table_holds_all_ten_operations() {
     assert_eq!(
         OPERATIONS,
         [
             ("eval", CommandOperation::Eval),
             ("expand", CommandOperation::Expand),
             ("diff", CommandOperation::Diff),
+            ("divrem", CommandOperation::Divrem),
+            ("gcd", CommandOperation::Gcd),
+            ("gcdex", CommandOperation::Gcdex),
+            ("resultant", CommandOperation::Resultant),
+            ("discriminant", CommandOperation::Discriminant),
+            ("compose", CommandOperation::Compose),
+            ("squarefree", CommandOperation::Squarefree),
         ]
     );
     for (name, operation) in OPERATIONS {
@@ -120,10 +127,17 @@ fn the_dispatch_table_holds_eval_expand_and_diff() {
     let names: Vec<String> = index.iter().map(|row| row[0].replace('`', "")).collect();
     let registered: Vec<&str> = OPERATIONS.iter().map(|(name, _)| *name).collect();
     assert_eq!(names, registered);
-    for row in &index {
+    for (i, row) in index.iter().enumerate() {
         assert_eq!(row.len(), 5, "{row:?}");
-        assert_eq!(row[3], "`Answer::Term`", "{row:?}");
-        assert_eq!(row[4], "`v0.1.0`", "{row:?}");
+        let expected_result = match registered[i] {
+            "divrem" => "`Answer::Divrem`",
+            "gcdex" => "`Answer::Gcdex`",
+            "squarefree" => "`Answer::Squarefree`",
+            _ => "`Answer::Term`",
+        };
+        let expected_since = if i < 3 { "`v0.1.0`" } else { "`v0.2.0`" };
+        assert_eq!(row[3], expected_result, "{row:?}");
+        assert_eq!(row[4], expected_since, "{row:?}");
     }
     let unknown = lookup("simplify").unwrap_err();
     let message = unknown.message();
@@ -430,8 +444,8 @@ fn fields_of(text: &str) -> Vec<&str> {
 // charges one unit for the role, then fails with `Syntax`, without a span,
 // without a frame and so without a location, and its message names the
 // role of the signature, a name of the library. Under a cancelled flag the
-// charge fails first, with `Cancelled`. The operations of this release read
-// no role of the table, so a signature of this test stands in for one.
+// charge fails first, with `Cancelled`. A synthetic probe signature stands
+// in here to exercise the shared required-role path.
 #[test]
 fn a_missing_required_role_is_a_syntax_error_without_a_location() {
     let request = Request::new(PROBE, "", "1");
@@ -711,8 +725,8 @@ fn framed(error: Error, frames: &[(&'static str, u64)]) -> Error {
 // the text, the condition and the assumptions, `-` for a part that the
 // value does not have. Each field with its tab is charged and written, so
 // the output charged is the length of the line, and the three texts are
-// printable ASCII. No answer of this release is written as an answer line,
-// so the line is written here from its parts.
+// printable ASCII. This test constructs a representative eight-field answer
+// line directly from its parts to cover condition and assumptions fields.
 #[test]
 fn an_answer_line_has_its_eight_fields() {
     let versions = outcome(Ok(Settled::State(MathState::Undecided)));
@@ -1216,7 +1230,7 @@ fn every_nested_category_writes_its_frame_in_the_location() {
 /// $B = 181 + K + Q + M + 20 + d \cdot (N + 22)$.
 const K: u64 = 18;
 const Q: u64 = 24;
-const M: u64 = 86;
+const M: u64 = 141;
 const N: u64 = 20;
 const B: u64 = 181 + K + Q + M + 20 + (NESTED_FRAMES as u64) * (N + 22);
 
@@ -1224,7 +1238,7 @@ const B: u64 = 181 + K + Q + M + 20 + (NESTED_FRAMES as u64) * (N + 22);
 /// version, the span and the indices at `u64::MAX`, with one nested frame
 /// of the longest frame name; the first a `ResourceLimit` with its longest
 /// limit, scope, allowed value and amount, the second a fault with the
-/// longest message of the library, that of a malformed variable.
+/// longest message of the library, that of an unknown operation.
 fn longest_fallback_lines() -> Vec<Outcome> {
     let frames = [("expand", u64::MAX), (CATEGORY_NAMES[0], u64::MAX)];
     let exceeded = LimitExceeded::new(
@@ -1234,15 +1248,15 @@ fn longest_fallback_lines() -> Vec<Outcome> {
         LimitAmount::Required(u64::MAX),
     );
     let limit = Error::resource_limit(exceeded, Span::new(usize::MAX, usize::MAX));
-    let variable = execute(
-        &Request::new("expand", "1x", "x"),
+    let unknown = execute(
+        &Request::new("simplify", "x", "x"),
         &mut context(Limits::new()),
     )
     .into_result()
     .unwrap_err()
     .with_default_span(Span::new(usize::MAX, usize::MAX));
-    assert_eq!(variable.message().len() as u64, M, "the longest message");
-    [limit, variable]
+    assert_eq!(unknown.message().len() as u64, M, "the longest message");
+    [limit, unknown]
         .into_iter()
         .map(|error| Outcome {
             input_version: u64::MAX,
@@ -1606,14 +1620,14 @@ fn longest_message() -> u64 {
 // wildcard that write the kind of every request failure and fault kind,
 // which the lines of the kinds have, $Q$ the longest limit of every field,
 // $N$ the longest frame name and $M$ the longest escaped message that the
-// sources of the library give, the bytes of the message of a malformed
-// variable; the contract states these values and $B$.
+// sources of the library give, the bytes of the message of an unknown
+// operation; the contract states these values and $B$.
 #[test]
 fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
-    assert_eq!(B, 371);
+    assert_eq!(B, 426);
     const { assert!(B <= 65_536) };
     assert_eq!(longest_message(), M, "the longest message of the sources");
-    assert!(CONTRACT.contains("$B = 371$"), "the contract states B");
+    assert!(CONTRACT.contains("$B = 426$"), "the contract states B");
     let d = NESTED_FRAMES as u64;
     for (quantity, value) in [("K", K), ("Q", Q), ("M", M), ("d", d), ("N", N)] {
         let stated = format!("${quantity} = {value}$");
@@ -1720,6 +1734,9 @@ fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
 fn answer_kind(answer: &Answer) -> &'static str {
     match answer {
         Answer::Term(_) => "term",
+        Answer::Divrem(_) => "divrem",
+        Answer::Gcdex(_) => "gcdex",
+        Answer::Squarefree(_) => "squarefree",
     }
 }
 
@@ -1819,9 +1836,29 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         "| Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |",
     );
     let kinds: Vec<String> = rows.iter().map(|row| row[0].replace('`', "")).collect();
-    let answers = [Answer::Term(
-        Term::symbol("x", &mut context(Limits::new())).unwrap(),
-    )];
+    let symbol = Term::symbol("x", &mut context(Limits::new())).unwrap();
+    let sqf = execute(
+        &Request::new("squarefree", "x", "x^2"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap();
+    let Settled::Value(sqf_answer @ Answer::Squarefree(_)) = sqf else {
+        panic!("expected Answer::Squarefree");
+    };
+    let answers = [
+        Answer::Term(symbol.clone()),
+        Answer::Divrem(super::DivremAnswer {
+            quotient: symbol.clone(),
+            remainder: symbol.clone(),
+        }),
+        Answer::Gcdex(super::GcdexAnswer {
+            left: symbol.clone(),
+            right: symbol.clone(),
+            gcd: symbol,
+        }),
+        sqf_answer,
+    ];
     let listed: Vec<String> = answers
         .iter()
         .map(|answer| variant_name(&format!("{answer:?}")))
@@ -1860,15 +1897,34 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
     assert_eq!(kinds, expected);
     for row in &rows {
         assert_eq!(row.len(), 11, "{row:?}");
-        let level = if row[0] == "`term`" {
-            "the answer `Answer::Term`".to_owned()
-        } else {
-            let kind = row[0].replace('`', "");
-            let variant = kind[..1].to_uppercase() + &kind[1..];
-            format!("a shape in a term, `TermKind::{variant}`")
+        let (level, reading) = match row[0] {
+            "`term`" => (
+                "the answer `Answer::Term`".to_owned(),
+                "the input grammar reads it back",
+            ),
+            "`divrem`" => (
+                "the answer `Answer::Divrem`".to_owned(),
+                "a display grammar reads it back",
+            ),
+            "`gcdex`" => (
+                "the answer `Answer::Gcdex`".to_owned(),
+                "a display grammar reads it back",
+            ),
+            "`squarefree`" => (
+                "the answer `Answer::Squarefree`".to_owned(),
+                "a display grammar reads it back",
+            ),
+            _ => {
+                let kind = row[0].replace('`', "");
+                let variant = kind[..1].to_uppercase() + &kind[1..];
+                (
+                    format!("a shape in a term, `TermKind::{variant}`"),
+                    "the input grammar reads it back",
+                )
+            }
         };
         assert_eq!(row[1], level, "{row:?}");
-        assert_eq!(row[8], "the input grammar reads it back", "{row:?}");
+        assert_eq!(row[8], reading, "{row:?}");
         assert_eq!(row[10], "release 0.3, planned", "{row:?}");
         assert_tests_exist(row[7]);
         assert_tests_exist(row[9]);

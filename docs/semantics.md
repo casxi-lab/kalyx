@@ -267,9 +267,8 @@ the kind fixes the number of fields:
 | `answer` | 8: `answer`, the three versions, the kind of the value, its text, its condition and its assumptions |
 | `error-at` | 12: `error-at`, then fields 2 to 11 as an `error` line has them, and the location |
 
-A value of an `Answer::Term`, the only answer of this release, has a `value`
-line; a value of every later kind of the [table of value kinds](#value-kinds)
-has an `answer` line. An error without a location, or whose location is the
+A value of an `Answer::Term` has a `value` line; a value of every other kind
+of the [table of value kinds](#value-kinds) has an `answer` line. An error without a location, or whose location is the
 input with no nested frame, has an `error` line, and every other error an
 `error-at` line. The fields of the kinds `value`, `state` and `error` and
 the bytes of each field are those of release 0.1; new information comes as
@@ -295,9 +294,10 @@ canonical terms, never by this text.
 `NotConverged`, `Unevaluated`, `NotApplicable`, `Undecided` or
 `IterationLimit`. No operation of this release ends in a state.
 
-**Answer lines.** No answer of this release has an answer line; a kind of
-value that a later release adds is written with one. The fields after the
-versions:
+**Answer lines.** Structured values of the
+[table of value kinds](#value-kinds) that do not fit a single term (`divrem`,
+`gcdex`, `squarefree`, and kinds that later releases add) are written with an
+`answer` line. The fields after the versions:
 
 | Field | Bytes |
 | --- | --- |
@@ -392,7 +392,7 @@ error⇥0⇥0⇥0⇥DivisionByZero⇥3..6⇥-⇥-⇥-⇥-⇥division by zero
 error⇥3⇥2⇥1⇥ResourceLimit⇥2..5⇥Field(max_exponent)⇥-⇥256⇥Required(257)⇥resource limit exceeded: max_exponent
 error⇥0⇥0⇥0⇥ResourceLimit⇥-⇥Field(max_nodes)⇥Value⇥12⇥Required(17)⇥resource limit exceeded: max_nodes
 error⇥0⇥0⇥0⇥UnknownSymbol⇥-⇥-⇥-⇥-⇥-⇥eval needs a number, and the input holds a symbol, which has no value
-error⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown operation: the operations of this release are eval, expand and diff
+error⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose and squarefree
 error-at⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown role: the operation reads no operand of this role⇥1
 ```
 
@@ -451,6 +451,9 @@ is planned for release 0.2.
 | Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `term` | the answer `Answer::Term` | [term core](components/terms/contract.md) | `value` | none | none | [display](components/terms/contract.md#display) | `tests/terms.rs::display_bytes_are_the_same_in_two_runs`, `tests/terms.rs::construction_order_does_not_change_the_display_bytes`, `tests/terms.rs::constructions_comparisons_and_displays_charge_fixed_amounts`, `tests/terms.rs::a_display_beyond_max_output_bytes_returns_no_text`, `tests/command.rs::the_display_of_a_value_is_charged_to_the_context_of_the_line` | the input grammar reads it back | `tests/syntax_properties.rs::display_text_reads_back_as_the_same_term`, `tests/syntax.rs::the_display_of_a_term_reads_back` | release 0.3, planned |
+| `divrem` | the answer `Answer::Divrem` | [rational univariate algebra](components/algebra/contract.md) | `answer` | none | none | [display](components/algebra/contract.md#display) | `tests/command.rs::new_value_kinds_display_deterministically_and_charge_output_bytes` | a display grammar reads it back | `tests/command.rs::new_value_kinds_display_grammar_parses_back` | release 0.3, planned |
+| `gcdex` | the answer `Answer::Gcdex` | [rational univariate algebra](components/algebra/contract.md) | `answer` | none | none | [display](components/algebra/contract.md#display) | `tests/command.rs::new_value_kinds_display_deterministically_and_charge_output_bytes` | a display grammar reads it back | `tests/command.rs::new_value_kinds_display_grammar_parses_back` | release 0.3, planned |
+| `squarefree` | the answer `Answer::Squarefree` | [rational univariate algebra](components/algebra/contract.md) | `answer` | none | none | [display](components/algebra/contract.md#display) | `tests/command.rs::new_value_kinds_display_deterministically_and_charge_output_bytes` | a display grammar reads it back | `tests/command.rs::new_value_kinds_display_grammar_parses_back` | release 0.3, planned |
 | `number` | a shape in a term, `TermKind::Number` | [term core](components/terms/contract.md) | `value`, in its answer | none | none | [display](components/terms/contract.md#display) | `tests/terms.rs::display_bytes_are_the_same_in_two_runs`, `tests/terms.rs::construction_order_does_not_change_the_display_bytes`, `tests/terms.rs::a_display_beyond_max_output_bytes_returns_no_text` | the input grammar reads it back | `tests/syntax_properties.rs::display_text_reads_back_as_the_same_term`, `tests/syntax.rs::the_display_of_a_term_reads_back` | release 0.3, planned |
 | `symbol` | a shape in a term, `TermKind::Symbol` | [term core](components/terms/contract.md) | `value`, in its answer | none | none | [display](components/terms/contract.md#display) | `tests/terms.rs::display_bytes_are_the_same_in_two_runs`, `tests/terms.rs::construction_order_does_not_change_the_display_bytes`, `tests/terms.rs::a_display_beyond_max_output_bytes_returns_no_text` | the input grammar reads it back | `tests/syntax_properties.rs::display_text_reads_back_as_the_same_term`, `tests/syntax.rs::the_display_of_a_term_reads_back` | release 0.3, planned |
 | `power` | a shape in a term, `TermKind::Power` | [term core](components/terms/contract.md) | `value`, in its answer | none | none | [display](components/terms/contract.md#display) | `tests/terms.rs::display_bytes_are_the_same_in_two_runs`, `tests/terms.rs::construction_order_does_not_change_the_display_bytes`, `tests/terms.rs::a_display_beyond_max_output_bytes_returns_no_text` | the input grammar reads it back | `tests/syntax_properties.rs::display_text_reads_back_as_the_same_term`, `tests/syntax.rs::the_display_of_a_term_reads_back` | release 0.3, planned |

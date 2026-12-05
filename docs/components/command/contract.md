@@ -228,8 +228,8 @@ the unit tests of `src/command/tests.rs`.
 
 The module `kalyx::command` holds the component, and the crate root
 re-exports `Request`, `Outcome` and `execute`. `Operand`, `Answer`,
-`Settings` and `serialize` are reached through `kalyx::command` and are not
-in the crate root. `CauseFrame`, the record of a cause frame, belongs to the
+`DivremAnswer`, `GcdexAnswer`, `Settings` and `serialize` are reached through
+`kalyx::command` and are not in the crate root. `CauseFrame`, the record of a cause frame, belongs to the
 [errors](../errors/contract.md), whose public items the crate root
 re-exports.
 
@@ -265,7 +265,9 @@ re-exports.
   (`E0639`).
 - `Answer`, a `#[non_exhaustive]` enum with `Clone` and `Debug` and one
   variant for each kind of value that an operation returns: `Answer::Term`
-  of a `Term`, the only variant of this release.
+  of a `Term`, `Answer::Divrem` of a `DivremAnswer`, `Answer::Gcdex` of a
+  `GcdexAnswer`, and `Answer::Squarefree` of a
+  `kalyx::algebra::SquarefreeDecomposition`.
 - `Outcome`, with private fields, built only by `execute`, with the accessors
   `input_version()`, `context_version()`, `settings_version()`, `result()`,
   which returns `&Result<Settled<Answer>>`, and `into_result()`; `Clone`
@@ -400,7 +402,7 @@ component, its signature, which gives its roles and so its number of
 operands, the variant of `Answer` that it returns and the version in which
 it first appears. What the operation reads, its steps, its result and the
 order of its errors are stated in the contract that the row links, and the
-test `the_dispatch_table_holds_eval_expand_and_diff` in
+test `the_dispatch_table_holds_all_ten_operations` in
 `src/command/tests.rs` checks that the names of the index and of the
 message of an unknown operation are those of the table.
 
@@ -409,9 +411,17 @@ message of an unknown operation are those of the table.
 | `eval` | [term core](../terms/contract.md#evaluation-of-a-request) | roles of the table: none; `input`, required, read with the start symbol `input` | `Answer::Term` | `v0.1.0` |
 | `expand` | [polynomials](../polynomials/contract.md#expansion-and-differentiation-of-a-request) | roles of the table: none; `input`, required, read with the start symbol `input`; the typed field `variable` | `Answer::Term` | `v0.1.0` |
 | `diff` | [polynomials](../polynomials/contract.md#expansion-and-differentiation-of-a-request) | roles of the table: none; `input`, required, read with the start symbol `input`; the typed field `variable` | `Answer::Term` | `v0.1.0` |
+| `divrem` | [rational univariate algebra](../algebra/contract.md#alg-r01) | role `divisor`, required, read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::Divrem` | `v0.2.0` |
+| `gcd` | [rational univariate algebra](../algebra/contract.md#alg-r02) | role `right`, required, read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::Term` | `v0.2.0` |
+| `gcdex` | [rational univariate algebra](../algebra/contract.md#alg-r03) | role `right`, required, read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::Gcdex` | `v0.2.0` |
+| `resultant` | [rational univariate algebra](../algebra/contract.md#alg-r04) | role `right`, required, read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::Term` | `v0.2.0` |
+| `discriminant` | [rational univariate algebra](../algebra/contract.md#alg-r05) | roles of the table: none; `input`, required, read with `input`; the typed field `variable` | `Answer::Term` | `v0.2.0` |
+| `compose` | [rational univariate algebra](../algebra/contract.md#alg-r06) | role `inner`, required, read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::Term` | `v0.2.0` |
+| `squarefree` | [rational univariate algebra](../algebra/contract.md#alg-r07) | roles of the table: none; `input`, required, read with `input`; the typed field `variable` | `Answer::Squarefree` | `v0.2.0` |
 
 Every operation of this release returns a value, `Settled::Value` of an
-`Answer::Term`; none ends in a state. `execute` does not follow
+`Answer::Term`, `Answer::Divrem`, `Answer::Gcdex` or `Answer::Squarefree`;
+none ends in a state. `execute` does not follow
 [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
 for the exponent 0: every operation reads its input with `parse`, so `eval`
 of `0^0` is 1 and `expand` of `x^0` is 1, which only the documentation
@@ -687,9 +697,9 @@ sets:
    library added, $K$, $Q$ and $M$ are constants of the library. Their
    current values are $K = 18$, `NonIntegerExponent`; $Q = 24$,
    `Field(max_storage_bytes)`, since the list of parameter names is empty;
-   $M = 86$, the message of a variable that is not a symbol name; $d = 1$;
+   $M = 141$, the message of an unknown operation; $d = 1$;
    and $N = 20$, `algebraic-evaluation`, the longest frame name. So
-   $B = 371$, and $B \le$ 65,536, the default `max_output_bytes`. An error
+   $B = 426$, and $B \le$ 65,536, the default `max_output_bytes`. An error
    line holds no display text and the fallback line charges one work unit
    per byte, so a line of at most $B \le$ 65,536 bytes also fits the default
    `max_work` of 100,000 units, and under a fresh flag without a deadline
@@ -1183,9 +1193,9 @@ is checked against `max_input_bytes` with checked addition.
 
 ### CMD-R04
 
-**The dispatch table and the operation index.** `eval`, `expand` and `diff`
-are registered by name in one table and do what the contracts of the
-[operation index](#the-dispatch-table) state; an unknown operation fails
+**The dispatch table and the operation index.** The operations of the
+dispatch table are registered by name in one table and do what the contracts of
+the [operation index](#the-dispatch-table) state; an unknown operation fails
 with `Unsupported` before any work.
 
 - **Implemented here.** `src/command/dispatch.rs`.
@@ -1195,7 +1205,7 @@ with `Unsupported` before any work.
   `an_unknown_operation_is_unsupported_before_any_work`. Also
   `one_context_accumulates_the_work_of_every_step`, which checks that the
   steps of an operation and its line charge one context, and
-  `the_dispatch_table_holds_eval_expand_and_diff` in `src/command/tests.rs`,
+  `the_dispatch_table_holds_all_ten_operations` in `src/command/tests.rs`,
   which checks the table and that the names of the operation index of this
   contract and of the message of an unknown operation are those of the
   table.
@@ -1546,7 +1556,7 @@ baseline.
    error of the library. Three tests check what a rule asks of a message:
    that the message of a missing role ends with the name of the role; that
    the message of an unknown operation lists the operations of the dispatch
-   table; and that the message of a variable that is not a symbol name, the
+   table; and that the message of an unknown operation, the
    longest message of the library, has the $M$ bytes that
    [the fallback line](#the-fallback-line) states. A test that reads the
    message field of a line compares it with the escaped message of the
