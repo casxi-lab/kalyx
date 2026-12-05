@@ -1971,7 +1971,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
 // Verifies the value-kinds, public-enums, root-names, operation-index, and
 // command-contract completeness wording invariants together.
 #[test]
-fn value_kinds_public_enums_root_names_and_cd43_checks_pass() {
+fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
     the_dispatch_table_holds_all_thirteen_operations();
     the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape();
     assert!(

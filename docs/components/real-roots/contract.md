@@ -340,5 +340,8 @@ The command-entry, display, round-trip, slice, and invariant tests in
 - `real_roots_slice_replays_12_cli_cases_without_pending` in `tests/slices.rs`:
   full `real_roots` slice replay over `vectors/cli_cases.tsv` (11 compared
   cases with zero differences plus 1 CLI usage error);
-- `value_kinds_public_enums_root_names_and_cd43_checks_pass` and
-  `the_dispatch_table_holds_all_thirteen_operations` in `src/command/tests.rs`.
+- `value_kinds_public_enums_root_names_and_completeness_checks_pass` and
+  `the_dispatch_table_holds_all_thirteen_operations` in `src/command/tests.rs`,
+  along with `the_crate_root_has_exactly_the_listed_public_names` and
+  `every_public_enum_is_listed_and_non_exhaustive_but_the_exceptions` in
+  `tests/root_names.rs`.

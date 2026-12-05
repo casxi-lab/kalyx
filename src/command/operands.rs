@@ -6,7 +6,7 @@
 //! the entry `operands[k-1]` of its table. A signature lists the roles of the
 //! table that an operation reads, in its order, each required, optional or
 //! repeatable; every signature reads the input first. This release has one
-//! start symbol, `input`, so every operand is read by `parse` and a
+//! start symbol, `input`, so every operand is read by `parse`.
 //! Unary operations without table roles use [`Signature::INPUT_ONLY`], while
 //! multi-operand operations declare required and optional roles in their
 //! signatures and unit tests also exercise synthetic signatures with repeatable

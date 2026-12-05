@@ -1198,6 +1198,16 @@ fn parse_squarefree_expected(
     Ok((leading, factors))
 }
 
+/// Parses a canonical non-negative decimal `usize` without signs or leading zeros.
+fn parse_canonical_usize(s: &str, label: &str) -> Result<usize, String> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) || (s.len() > 1 && s.starts_with('0'))
+    {
+        return Err(format!("invalid {label} {s:?}"));
+    }
+    s.parse::<usize>()
+        .map_err(|_| format!("invalid {label} {s:?}"))
+}
+
 /// Parses `"distinct: <N>\nwith multiplicity: <M>"` from a CLI case expectation.
 fn parse_root_count_expected(text: &str) -> Result<(usize, usize), String> {
     let rest = text
@@ -1206,12 +1216,8 @@ fn parse_root_count_expected(text: &str) -> Result<(usize, usize), String> {
     let (d_str, m_str) = rest
         .split_once("\nwith multiplicity: ")
         .ok_or_else(|| "the expected root-count lacks `\\nwith multiplicity: `".to_owned())?;
-    let distinct = d_str
-        .parse::<usize>()
-        .map_err(|_| format!("invalid distinct count {d_str:?}"))?;
-    let with_multiplicity = m_str
-        .parse::<usize>()
-        .map_err(|_| format!("invalid multiplicity count {m_str:?}"))?;
+    let distinct = parse_canonical_usize(d_str, "distinct count")?;
+    let with_multiplicity = parse_canonical_usize(m_str, "multiplicity count")?;
     Ok((distinct, with_multiplicity))
 }
 

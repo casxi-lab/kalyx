@@ -3001,6 +3001,16 @@ fn parse_rational_text(text: &str, c: &mut Context) -> Result<Rational, String> 
         .ok_or_else(|| format!("expected rational number, got {text:?}"))
 }
 
+/// Parses a canonical non-negative decimal `usize` without signs or leading zeros.
+fn parse_canonical_usize(s: &str, label: &str) -> Result<usize, String> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) || (s.len() > 1 && s.starts_with('0'))
+    {
+        return Err(format!("invalid {label} {s:?}"));
+    }
+    s.parse::<usize>()
+        .map_err(|_| format!("invalid {label} {s:?}"))
+}
+
 /// Parses `"distinct: <N>; with multiplicity: <M>"`.
 fn parse_root_count_display(text: &str) -> Result<(usize, usize), String> {
     let rest = text
@@ -3009,12 +3019,8 @@ fn parse_root_count_display(text: &str) -> Result<(usize, usize), String> {
     let (distinct_str, mult_str) = rest
         .split_once("; with multiplicity: ")
         .ok_or_else(|| format!("missing `; with multiplicity: ` in {text:?}"))?;
-    let distinct = distinct_str
-        .parse::<usize>()
-        .map_err(|_| format!("invalid distinct count {distinct_str:?}"))?;
-    let with_multiplicity = mult_str
-        .parse::<usize>()
-        .map_err(|_| format!("invalid multiplicity count {mult_str:?}"))?;
+    let distinct = parse_canonical_usize(distinct_str, "distinct count")?;
+    let with_multiplicity = parse_canonical_usize(mult_str, "multiplicity count")?;
     Ok((distinct, with_multiplicity))
 }
 
@@ -3266,6 +3272,8 @@ fn roots_and_root_count_display_grammar_parses_back() {
     assert!(parse_roots_display("1", "x", c).is_err());
     assert!(parse_roots_display("root(-2 + x^2, (0, 1)); multiplicity: 0", "x", c).is_err());
     assert!(parse_root_count_display("distinct: 1").is_err());
+    assert!(parse_root_count_display("distinct: +1; with multiplicity: 1").is_err());
+    assert!(parse_root_count_display("distinct: 01; with multiplicity: 1").is_err());
     assert!(parse_root_count_display("distinct: 1; with multiplicity: x").is_err());
 }
 
@@ -3628,6 +3636,22 @@ fn command_entry_negative_examples_for_roots_count_roots_and_refine() {
                 .with_operand("upper", "("),
             FaultKind::Syntax,
             Span::new(1, 1),
+            2,
+        ),
+        (
+            Request::new("count-roots", "x", "x")
+                .with_operand("upper", "0")
+                .with_operand("lower", "a"),
+            FaultKind::UnknownSymbol,
+            None,
+            2,
+        ),
+        (
+            Request::new("count-roots", "x", "x")
+                .with_operand("upper", "b")
+                .with_operand("lower", "a"),
+            FaultKind::UnknownSymbol,
+            None,
             2,
         ),
         (
