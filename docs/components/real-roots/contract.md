@@ -17,24 +17,26 @@ rationals to [exact numbers](../numbers/contract.md), univariate polynomials to
 multimodular GCD to [rational univariate algebra](../algebra/contract.md).
 
 **Status.** Implemented in `src/real_roots.rs` and `src/real_roots/` at tier
-A1 (tested with a written contract). Command-entry serialization and the
-`roots`, `count-roots`, and `refine` commands in `kalyx::command` are planned
-for a follow-on change.
+A1 (tested with a written contract), with command-entry integration and
+single-line `answer` serialization in `kalyx::command` for `roots`,
+`count-roots`, and `refine`.
 
 ## Scope
 
 - **Included.**
   - Library types `RootCount`, `RealRoot`, and `RealRoots` in `kalyx::real_roots`.
   - Library operations `isolate_real_roots`, `count_real_roots`,
-    `RealRoot::from_rational`, `RealRoot::compare`, `RealRoot::refine`, and
-    `RealRoots::refine`.
+    `RealRoot::from_rational`, `RealRoot::compare`, `RealRoot::refine`,
+    `RealRoots::refine`, `RealRoots::format_display`, and
+    `RootCount::format_display`.
   - Primitive integer Sturm remainder sequences, homogeneous integer Horner
     sign evaluation, iterative Cauchy-bound bisection with exact dyadic midpoint
     deflation, and strict pairwise hull separation.
+  - Command-entry `Answer::Roots` and `Answer::RootCount` variants,
+    single-line `answer` display grammars (`roots`, `root-count`), and
+    command dispatch for `roots`, `count-roots`, and `refine` in
+    [the command entry](../command/contract.md).
 - **Excluded, with their owners.**
-  - Command-entry `Answer` variants, `answer` line display grammars, and CLI
-    dispatch for `roots`, `count-roots`, and `refine`: the follow-on command
-    integration change and the [command entry](../command/contract.md).
   - Real algebraic number field arithmetic ($\mathbb{Q}(\alpha)$) and canonical
     radical/algebraic literal embeddings: the real algebraic numbers component
     of release 0.2.
@@ -48,6 +50,7 @@ The module `kalyx::real_roots` exports:
 - `RootCount`, deriving `Clone`, `Copy`, `Debug`, `PartialEq`, and `Eq`, with:
   - `distinct(&self) -> usize`
   - `with_multiplicity(&self) -> usize`
+  - `format_display(&self, context: &mut Context) -> Result<String>`
 - `RealRoot`, deriving `Clone` and `Debug` (without `PartialEq` or `Eq`, per
   [convention 14](../../conventions/public-api.md#14-canonical-representation-and-equality)),
   with:
@@ -66,6 +69,7 @@ The module `kalyx::real_roots` exports:
   - `completeness(&self) -> Completeness`
   - `storage(&self) -> Storage`
   - `refine(&self, max_width: &Rational, context: &mut Context) -> Result<Self>`
+  - `format_display(&self, context: &mut Context) -> Result<String>`
 - `isolate_real_roots(ring: &PolynomialRing<Rationals>, polynomial: &Polynomial<Rationals>, context: &mut Context) -> Result<RealRoots>`
 - `count_real_roots(polynomial: &Polynomial<Rationals>, lower: Option<&Rational>, upper: Option<&Rational>, context: &mut Context) -> Result<RootCount>`
 
@@ -156,6 +160,72 @@ multipliers `|lc(b)| > 0`, and normalizes remainders by `-rem / content` with
 strictly positive `content = gcd > 0`. Point signs are evaluated by homogeneous
 exact integer Horner evaluation. All algorithms are strictly iterative without
 native call-stack recursion ([convention 15](../../conventions/public-api.md#15-depth)).
+
+## Display
+
+Two answer value kinds (`roots` and `root-count`) are serialized as 8-field
+`answer` lines by `kalyx::command::serialize`, with condition `-` and
+assumptions `-`, as [the output lines](../../semantics.md#output-lines) state:
+
+- **`roots`** (`RealRoots::format_display`): single-line printable ASCII
+  ```text
+  roots-text   = "[]"
+               | root-entry , { "; " , root-entry } ;
+  root-entry   = rational-text , "; multiplicity: " , multiplicity
+               | "root(" , poly-text , ", (" , rational-text , ", " , rational-text , ")); multiplicity: " , multiplicity ;
+  ```
+  where empty `roots` produces `"[]"`, an exact rational root `[r, r]`
+  (`defining_polynomial() == None`) writes `<rational>; multiplicity: <N>`,
+  and an open-interval root `(l, u)` with defining polynomial `p` writes
+  `root(<poly>, (<lower>, <upper>)); multiplicity: <N>`, formatting `<poly>` via
+  `PolynomialRing::new(Rationals, self.variable(), context)?.to_term(p, context)?.display(context)?`
+  and each rational via `Term::number(..., context)?.display(context)?`.
+- **`root-count`** (`RootCount::format_display`): single-line printable ASCII
+  ```text
+  root-count-text = "distinct: " , count , "; with multiplicity: " , count ;
+  ```
+
+Every delimiter, label, parenthesis, and decimal count or multiplicity is
+charged to `context` via `Context::charge_output` before being appended, and
+each polynomial or rational segment charges its own bytes through
+`Term::display`, so `Context::output_used()` equals the exact byte count
+written. Exceeding `max_output_bytes` or `max_work`, or hitting cancellation or
+a deadline, fails and returns no partial output
+([convention 10](../../conventions/public-api.md#10-bounded-output)).
+
+## Command interface
+
+Each operation is registered in the single dispatch table of
+[the dispatch table](../command/contract.md#the-dispatch-table) and follows
+[the request and its order](../command/contract.md#the-request-and-its-order):
+
+| Operation | Signature | Result |
+| --- | --- | --- |
+| `roots` | `input`; no table roles; `variable` | `Answer::Roots` (`answer` line, kind `roots`) |
+| `count-roots` | `input`; optional roles `lower` and `upper` (start symbol `input`, defaulting to $-\infty$ and $+\infty$); `variable` | `Answer::RootCount` (`answer` line, kind `root-count`) |
+| `refine` | `input`; required role `width` (start symbol `input`); `variable` | `Answer::Roots` (`answer` line, kind `roots`) |
+
+- **Step order and errors.** After checking settings, operation name, operand
+  table entries, and required roles (`width` for `refine`), `execute` validates
+  `variable` via `PolynomialRing::new(Rationals, &request.variable, context)`
+  (reporting `Syntax`, `Unsupported`, or variable-charge resource/interrupt
+  failures without a span or cause frame), checks `max_input_bytes` across all
+  operands when the table is nonempty, parses `input` (operand `0`, attaching
+  `CauseFrame::new(operation, 0)`) and any present role operands in signature
+  order (`lower` then `upper` for `count-roots`; `width` for `refine`, attaching
+  `CauseFrame::new(operation, k)` on parse failure), expands `input` in the ring
+  (attaching `CauseFrame::new(operation, 0)` on `UnknownSymbol`, `NotPolynomial`,
+  or resource/interrupt failures), extracts rational values from role operands
+  (`lower`/`upper`/`width`, failing with `FaultKind::UnknownSymbol` and
+  `CauseFrame::new(operation, k)` when a role term holds a symbol), and runs
+  `isolate_real_roots`, `count_real_roots`, or `isolate_real_roots` followed by
+  `RealRoots::refine` (attaching `CauseFrame::new(operation, 0)` on failure,
+  including `OutsideDomain` for zero polynomials and `InvalidInterval` for
+  `lower > upper` or `width <= 0`).
+- **Omitted bounds in `count-roots`.** Omitting `lower` defaults the lower
+  endpoint to $-\infty$, and omitting `upper` defaults the upper endpoint to
+  $+\infty$. Command-entry inputs accept only finite rational expressions in
+  `lower` and `upper`.
 
 ## Semantics
 
@@ -251,3 +321,27 @@ The integration and property tests in `tests/real_roots.rs` exercise:
   `tests/fixtures/root-count-work.tsv` (`legendre-128` on `[-1, 1]` and
   `chebyshev-u-128` on `[0, 0]`) under explicit work and bit limits, together
   with tight `max_integer_bits` pre-check rejection before growth.
+
+The command-entry, display, round-trip, slice, and invariant tests in
+`tests/command.rs`, `tests/slices.rs`, `tests/root_names.rs`, and
+`src/command/tests.rs` exercise:
+
+- `command_entry_positive_examples_for_roots_count_roots_and_refine` and
+  `command_entry_negative_examples_for_roots_count_roots_and_refine` in
+  `tests/command.rs`: `roots`, `count-roots` (with bounded, point, omitted
+  `lower`/`upper`, and unbounded roles), and `refine` through `execute` and
+  `serialize` for positive results and error attribution (`Syntax`,
+  `Unsupported`, `UnknownSymbol`, `NotPolynomial`, `NonIntegerExponent`,
+  `OutsideDomain`, and `InvalidInterval`);
+- `roots_and_root_count_display_deterministically_and_charge_output_bytes` and
+  `roots_and_root_count_display_grammar_parses_back`: deterministic display,
+  cumulative `charge_output` accounting, exact `max_output_bytes` limits,
+  cancellation with no partial output, and display-grammar round-trip parsing;
+- `real_roots_slice_replays_12_cli_cases_without_pending` in `tests/slices.rs`:
+  full `real_roots` slice replay over `vectors/cli_cases.tsv` (11 compared
+  cases with zero differences plus 1 CLI usage error);
+- `value_kinds_public_enums_root_names_and_completeness_checks_pass` and
+  `the_dispatch_table_holds_all_thirteen_operations` in `src/command/tests.rs`,
+  along with `the_crate_root_has_exactly_the_listed_public_names` and
+  `every_public_enum_is_listed_and_non_exhaustive_but_the_exceptions` in
+  `tests/root_names.rs`.

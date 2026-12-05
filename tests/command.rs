@@ -25,11 +25,12 @@ use kalyx::command::{Answer, DivremAnswer, GcdexAnswer, Settings, serialize};
 use kalyx::context::{CancelFlag, CancelProbe, Clock};
 use kalyx::number::Rational;
 use kalyx::polynomial::{Polynomial, PolynomialRing};
+use kalyx::real_roots::{RealRoots, RootCount, count_real_roots};
 use kalyx::syntax::parse;
 use kalyx::term::Term;
 use kalyx::{
-    Context, Error, ErrorKind, FaultKind, LimitAmount, LimitExceeded, LimitField, LimitId,
-    LimitScope, Limits, Outcome, Request, Settled, Span, execute,
+    Completeness, Context, Error, ErrorKind, FaultKind, LimitAmount, LimitExceeded, LimitField,
+    LimitId, LimitScope, Limits, Outcome, Request, Settled, Span, execute,
 };
 
 const VECTORS: &str = include_str!("../vectors/r02.tsv");
@@ -1077,12 +1078,16 @@ fn assert_shape(text: &str, outcome: &Outcome) {
         }
         Ok(Settled::Value(Answer::Divrem(_)))
         | Ok(Settled::Value(Answer::Gcdex(_)))
-        | Ok(Settled::Value(Answer::Squarefree(_))) => {
+        | Ok(Settled::Value(Answer::Squarefree(_)))
+        | Ok(Settled::Value(Answer::Roots(_)))
+        | Ok(Settled::Value(Answer::RootCount(_))) => {
             assert_eq!((found[0], found.len()), ("answer", 8), "{text:?}");
             let expected_kind = match outcome.result() {
                 Ok(Settled::Value(Answer::Divrem(_))) => "divrem",
                 Ok(Settled::Value(Answer::Gcdex(_))) => "gcdex",
-                _ => "squarefree",
+                Ok(Settled::Value(Answer::Squarefree(_))) => "squarefree",
+                Ok(Settled::Value(Answer::Roots(_))) => "roots",
+                _ => "root-count",
             };
             assert_eq!(found[4], expected_kind, "{text:?}");
             assert_eq!((found[6], found[7]), ("-", "-"), "{text:?}");
@@ -2964,4 +2969,707 @@ fn new_value_kinds_display_grammar_parses_back() {
     assert!(parse_squarefree_display("", "x", c).is_err());
     assert!(parse_squarefree_display("108*(x + 1/2)^0", "x", c).is_err());
     assert!(parse_squarefree_display("108*(x + 1/2)^", "x", c).is_err());
+}
+
+// ---------------------------------------------------------------------------
+// Real roots and root count display determinism, charging, and round-trip
+
+fn roots_value(outcome: &Outcome) -> &RealRoots {
+    match outcome.result() {
+        Ok(Settled::Value(Answer::Roots(answer))) => answer,
+        other => panic!("expected Answer::Roots, got {other:?}"),
+    }
+}
+
+fn root_count_value(outcome: &Outcome) -> RootCount {
+    match outcome.result() {
+        Ok(Settled::Value(Answer::RootCount(answer))) => *answer,
+        other => panic!("expected Answer::RootCount, got {other:?}"),
+    }
+}
+
+#[derive(Debug)]
+enum ParsedRootEntry {
+    Rational(Rational, u64),
+    Irrational(Polynomial<Rationals>, Rational, Rational, u64),
+}
+
+fn parse_rational_text(text: &str, c: &mut Context) -> Result<Rational, String> {
+    let term = parse(text, c).map_err(|e| format!("bad rational {text:?}: {e}"))?;
+    term.as_number()
+        .cloned()
+        .ok_or_else(|| format!("expected rational number, got {text:?}"))
+}
+
+/// Parses a canonical non-negative decimal `usize` without signs or leading zeros.
+fn parse_canonical_usize(s: &str, label: &str) -> Result<usize, String> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) || (s.len() > 1 && s.starts_with('0'))
+    {
+        return Err(format!("invalid {label} {s:?}"));
+    }
+    s.parse::<usize>()
+        .map_err(|_| format!("invalid {label} {s:?}"))
+}
+
+/// Parses `"distinct: <N>; with multiplicity: <M>"`.
+fn parse_root_count_display(text: &str) -> Result<(usize, usize), String> {
+    let rest = text
+        .strip_prefix("distinct: ")
+        .ok_or_else(|| format!("missing `distinct: ` prefix in {text:?}"))?;
+    let (distinct_str, mult_str) = rest
+        .split_once("; with multiplicity: ")
+        .ok_or_else(|| format!("missing `; with multiplicity: ` in {text:?}"))?;
+    let distinct = parse_canonical_usize(distinct_str, "distinct count")?;
+    let with_multiplicity = parse_canonical_usize(mult_str, "multiplicity count")?;
+    Ok((distinct, with_multiplicity))
+}
+
+/// Parses the `roots` single-line ASCII display grammar into structured entries.
+fn parse_roots_display(
+    text: &str,
+    variable: &str,
+    c: &mut Context,
+) -> Result<Vec<ParsedRootEntry>, String> {
+    if text == "[]" {
+        return Ok(Vec::new());
+    }
+    let ring = PolynomialRing::new(Rationals, variable, c)
+        .map_err(|e| format!("invalid variable {variable:?}: {e}"))?;
+    let parts: Vec<&str> = text.split("; ").collect();
+    if !parts.len().is_multiple_of(2) || parts.is_empty() {
+        return Err(format!("malformed roots display {text:?}"));
+    }
+    let mut entries = Vec::with_capacity(parts.len() / 2);
+    for pair in parts.as_chunks::<2>().0 {
+        let value_part = pair[0];
+        let mult_str = pair[1]
+            .strip_prefix("multiplicity: ")
+            .ok_or_else(|| format!("missing `multiplicity: ` in {:?}", pair[1]))?;
+        let mult = mult_str
+            .parse::<u64>()
+            .map_err(|_| format!("invalid multiplicity {mult_str:?}"))?;
+        if mult == 0 {
+            return Err(format!("zero multiplicity in {text:?}"));
+        }
+        if let Some(inner) = value_part.strip_prefix("root(") {
+            let inner = inner
+                .strip_suffix(')')
+                .ok_or_else(|| format!("missing closing `)` in {value_part:?}"))?;
+            let (poly_str, interval_str) = inner
+                .rsplit_once(", (")
+                .ok_or_else(|| format!("missing `, (` interval in {value_part:?}"))?;
+            let interval_inner = interval_str
+                .strip_suffix(')')
+                .ok_or_else(|| format!("missing interval `)` in {value_part:?}"))?;
+            let (lower_str, upper_str) = interval_inner
+                .split_once(", ")
+                .ok_or_else(|| format!("missing `, ` in interval {interval_inner:?}"))?;
+            let poly_term =
+                parse(poly_str, c).map_err(|e| format!("bad polynomial {poly_str:?}: {e}"))?;
+            let poly = ring
+                .expand(&poly_term, c)
+                .map_err(|e| format!("non-polynomial {poly_str:?}: {e}"))?;
+            let lower = parse_rational_text(lower_str, c)?;
+            let upper = parse_rational_text(upper_str, c)?;
+            if lower
+                .compare(&upper, c)
+                .map_err(|e| format!("interval compare failed: {e}"))?
+                != std::cmp::Ordering::Less
+            {
+                return Err(format!("open interval not ordered in {value_part:?}"));
+            }
+            entries.push(ParsedRootEntry::Irrational(poly, lower, upper, mult));
+        } else {
+            let r = parse_rational_text(value_part, c)?;
+            entries.push(ParsedRootEntry::Rational(r, mult));
+        }
+    }
+    Ok(entries)
+}
+
+#[test]
+fn roots_and_root_count_display_deterministically_and_charge_output_bytes() {
+    let pairs = [
+        (
+            Request::new("roots", "x", "x^2 + 1"),
+            Request::new("roots", "x", "1 + x^2"),
+        ),
+        (
+            Request::new("roots", "x", "(x - 1)*(x + 2)"),
+            Request::new("roots", "x", "x^2 + x - 2"),
+        ),
+        (
+            Request::new("roots", "x", "(x^2 - 2)*(x - 1)"),
+            Request::new("roots", "x", "(x - 1)*(x^2 - 2)"),
+        ),
+        (
+            Request::new("roots", "t", "(t^2 - 2)^2*(t - 1)"),
+            Request::new("roots", "t", "(t - 1)*(t^2 - 2)^2"),
+        ),
+        (
+            Request::new("refine", "x", "x^2 - 2").with_operand("width", "1/100"),
+            Request::new("refine", "x", "-2 + x^2").with_operand("width", "1/100"),
+        ),
+        (
+            Request::new("count-roots", "x", "(x - 1)^2*(x + 1)")
+                .with_operand("lower", "-1")
+                .with_operand("upper", "1"),
+            Request::new("count-roots", "x", "(x^2 - 1)*(x - 1)")
+                .with_operand("upper", "1")
+                .with_operand("lower", "-1"),
+        ),
+        (
+            Request::new("count-roots", "x", "x^2 - 2"),
+            Request::new("count-roots", "x", "-2 + x^2"),
+        ),
+    ];
+
+    for (req_a, req_b) in pairs {
+        let (out_a, _) = run(&req_a, Limits::new());
+        let (out_b, _) = run(&req_b, Limits::new());
+
+        let display_of = |outcome: &Outcome, ctx: &mut Context| match outcome.result() {
+            Ok(Settled::Value(Answer::Roots(r))) => r.format_display(ctx),
+            Ok(Settled::Value(Answer::RootCount(rc))) => rc.format_display(ctx),
+            other => panic!("unexpected answer: {other:?}"),
+        };
+
+        let c1 = &mut context(Limits::new());
+        let text1 = display_of(&out_a, c1).unwrap();
+        assert_eq!(c1.output_used(), text1.len() as u64);
+        assert!(
+            text1.bytes().all(|b| (0x20..0x7f).contains(&b)),
+            "{text1:?}"
+        );
+
+        let c2 = &mut context(Limits::new());
+        let text2 = display_of(&out_a, c2).unwrap();
+        assert_eq!(text1, text2);
+
+        // Repeated calls on the same context accumulate charge_output bytes.
+        let text1_again = display_of(&out_a, c1).unwrap();
+        assert_eq!(text1_again, text1);
+        assert_eq!(c1.output_used(), 2 * text1.len() as u64);
+
+        let c3 = &mut context(Limits::new());
+        let text3 = display_of(&out_b, c3).unwrap();
+        assert_eq!(text1, text3);
+
+        let text_len = text1.len() as u64;
+        let exact = &mut context(Limits::new().with_max_output_bytes(text_len));
+        assert_eq!(display_of(&out_a, exact).unwrap(), text1);
+        for allowed in [0, text_len / 2, text_len - 1] {
+            let small = &mut context(Limits::new().with_max_output_bytes(allowed));
+            let retained_before = small.retained();
+            let err = display_of(&out_a, small).unwrap_err();
+            assert_limit(&err, LimitField::OutputBytes);
+            assert!(small.output_used() <= allowed);
+            assert_eq!(small.retained(), retained_before);
+        }
+
+        let c_line = &mut context(Limits::new());
+        let full_line = serialize(&out_a, c_line).unwrap();
+        assert_eq!(c_line.output_used(), full_line.len() as u64);
+        let full_line_again = serialize(&out_a, c_line).unwrap();
+        assert_eq!(full_line_again, full_line);
+        assert_eq!(c_line.output_used(), 2 * full_line.len() as u64);
+        assert_eq!(
+            serialize(&out_b, &mut context(Limits::new())).unwrap(),
+            full_line
+        );
+
+        let line_len = full_line.len() as u64;
+        assert_eq!(
+            serialize(
+                &out_a,
+                &mut context(Limits::new().with_max_output_bytes(line_len))
+            )
+            .unwrap(),
+            full_line
+        );
+        let below = &mut context(Limits::new().with_max_output_bytes(line_len - 1));
+        let retained_before = below.retained();
+        let err = serialize(&out_a, below).unwrap_err();
+        assert_limit(&err, LimitField::OutputBytes);
+        assert!(below.output_used() < line_len);
+        assert_eq!(below.retained(), retained_before);
+
+        let probe = CountingProbe::never();
+        let counted_ctx = &mut observed(Limits::new(), FakeClock::at(0), &probe);
+        serialize(&out_a, counted_ctx).unwrap();
+        let line_points = probe.polls();
+        for k in 0..line_points {
+            let p = CountingProbe::after(k);
+            let c_cancel = &mut observed(Limits::new(), FakeClock::at(0), &p);
+            let err = serialize(&out_a, c_cancel).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Cancelled, "poll {k}");
+            assert!(c_cancel.output_used() < line_len);
+        }
+    }
+}
+
+#[test]
+fn roots_and_root_count_display_grammar_parses_back() {
+    let c = &mut context(wide());
+    let serialized_display = |outcome: &Outcome, ctx: &mut Context| -> String {
+        let line_bytes = serialize(outcome, ctx).unwrap();
+        let line_str = std::str::from_utf8(&line_bytes).unwrap();
+        assert_shape(line_str, outcome);
+        fields(line_str)[5].to_owned()
+    };
+
+    for req in [
+        Request::new("roots", "x", "x^2 + 1"),
+        Request::new("roots", "x", "5"),
+        Request::new("roots", "x", "x - 3/2"),
+        Request::new("roots", "x", "(x + 1/2)^2*(x - 3)"),
+        Request::new("roots", "x", "(x^2 - 2)*(x^2 - 3)"),
+        Request::new("roots", "x", "(x^2 - 2)*(x - 1)"),
+        Request::new("roots", "t", "(t^2 - 2)^2*(t - 1)"),
+        Request::new("refine", "x", "x^2 - 2").with_operand("width", "1/1000"),
+    ] {
+        let (out, _) = run(&req, Limits::new());
+        let expected = roots_value(&out);
+        let line_text = serialized_display(&out, c);
+        assert_eq!(line_text, expected.format_display(c).unwrap());
+        let parsed = parse_roots_display(&line_text, expected.variable(), c).unwrap();
+        assert_eq!(parsed.len(), expected.roots().len(), "{line_text}");
+        for (entry, root) in parsed.iter().zip(expected.roots()) {
+            match (entry, root.defining_polynomial()) {
+                (ParsedRootEntry::Rational(r, m), None) => {
+                    assert_eq!(Some(r), root.rational(), "{line_text}");
+                    assert_eq!(*m, root.multiplicity(), "{line_text}");
+                }
+                (ParsedRootEntry::Irrational(poly, l, u, m), Some(exp_poly)) => {
+                    assert_poly_same(poly, exp_poly, &line_text);
+                    assert_eq!((l, u), root.interval(), "{line_text}");
+                    assert_eq!(*m, root.multiplicity(), "{line_text}");
+                    let bracket = count_real_roots(poly, Some(l), Some(u), c).unwrap();
+                    assert_eq!(bracket.distinct(), 1, "{line_text}");
+                }
+                other => panic!("entry shape mismatch: {other:?} in {line_text}"),
+            }
+        }
+    }
+
+    for req in [
+        Request::new("count-roots", "x", "x^2 + 1"),
+        Request::new("count-roots", "x", "x^2 - 2"),
+        Request::new("count-roots", "x", "(x - 1)^2*(x + 1)")
+            .with_operand("lower", "-1")
+            .with_operand("upper", "1"),
+        Request::new("count-roots", "t", "t^3 - t").with_operand("lower", "0"),
+    ] {
+        let (out, _) = run(&req, Limits::new());
+        let expected = root_count_value(&out);
+        let line_text = serialized_display(&out, c);
+        assert_eq!(line_text, expected.format_display(c).unwrap());
+        let (d, m) = parse_root_count_display(&line_text).unwrap();
+        assert_eq!((d, m), (expected.distinct(), expected.with_multiplicity()));
+    }
+
+    assert!(parse_roots_display("", "x", c).is_err());
+    assert!(parse_roots_display("1", "x", c).is_err());
+    assert!(parse_roots_display("root(-2 + x^2, (0, 1)); multiplicity: 0", "x", c).is_err());
+    assert!(parse_root_count_display("distinct: 1").is_err());
+    assert!(parse_root_count_display("distinct: +1; with multiplicity: 1").is_err());
+    assert!(parse_root_count_display("distinct: 01; with multiplicity: 1").is_err());
+    assert!(parse_root_count_display("distinct: 1; with multiplicity: x").is_err());
+}
+
+#[test]
+fn command_entry_positive_examples_for_roots_count_roots_and_refine() {
+    let c = &mut context(wide());
+
+    // `roots`: empty list
+    let (outcome, _) = run(&Request::new("roots", "x", "x^2 + 1"), Limits::new());
+    let empty = roots_value(&outcome);
+    assert!(empty.roots().is_empty());
+    assert_eq!(
+        (empty.count().distinct(), empty.count().with_multiplicity()),
+        (0, 0)
+    );
+    assert_eq!(empty.completeness(), Completeness::Complete);
+    assert_eq!(line(&outcome), "answer\t0\t0\t0\troots\t[]\t-\t-\n");
+    assert_shape(&line(&outcome), &outcome);
+
+    // `roots`: rational-only with multiplicities
+    let (outcome, _) = run(
+        &Request::new("roots", "x", "(2*x + 1)^2*(x - 3)"),
+        Limits::new(),
+    );
+    let rational_only = roots_value(&outcome);
+    assert_eq!(rational_only.roots().len(), 2);
+    assert_eq!(
+        (
+            rational_only.count().distinct(),
+            rational_only.count().with_multiplicity()
+        ),
+        (2, 3)
+    );
+    assert_eq!(
+        line(&outcome),
+        "answer\t0\t0\t0\troots\t-1/2; multiplicity: 2; 3; multiplicity: 1\t-\t-\n"
+    );
+    assert_shape(&line(&outcome), &outcome);
+
+    // `roots`: mixed rational and irrational with custom variable
+    let (outcome, _) = run(
+        &Request::new("roots", "t", "(t^2 - 2)^2*(t - 1)"),
+        Limits::new(),
+    );
+    let mixed = roots_value(&outcome);
+    assert_eq!(mixed.variable(), "t");
+    assert_eq!(
+        (mixed.count().distinct(), mixed.count().with_multiplicity()),
+        (3, 5)
+    );
+    assert_eq!(mixed.roots()[1].rational(), Some(&Rational::from(1_i64)));
+    assert_eq!(mixed.roots()[1].multiplicity(), 1);
+    let text = line(&outcome);
+    assert_shape(&text, &outcome);
+    let parsed = parse_roots_display(fields(&text)[5], "t", c).unwrap();
+    assert_eq!(parsed.len(), 3);
+
+    // `count-roots`: closed interval
+    let (outcome, _) = run(
+        &Request::new("count-roots", "x", "(x - 1)^2*(x + 1)")
+            .with_operand("lower", "-1")
+            .with_operand("upper", "1"),
+        Limits::new(),
+    );
+    let closed = root_count_value(&outcome);
+    assert_eq!((closed.distinct(), closed.with_multiplicity()), (2, 3));
+    assert_eq!(
+        line(&outcome),
+        "answer\t0\t0\t0\troot-count\tdistinct: 2; with multiplicity: 3\t-\t-\n"
+    );
+    assert_shape(&line(&outcome), &outcome);
+
+    // `count-roots`: point interval [1, 1]
+    let (outcome, _) = run(
+        &Request::new("count-roots", "x", "(x - 1)^2*(x + 1)")
+            .with_operand("lower", "1")
+            .with_operand("upper", "1"),
+        Limits::new(),
+    );
+    let point = root_count_value(&outcome);
+    assert_eq!((point.distinct(), point.with_multiplicity()), (1, 2));
+    assert_eq!(
+        line(&outcome),
+        "answer\t0\t0\t0\troot-count\tdistinct: 1; with multiplicity: 2\t-\t-\n"
+    );
+    assert_shape(&line(&outcome), &outcome);
+
+    // `count-roots`: upper bound omitted
+    let (outcome, _) = run(
+        &Request::new("count-roots", "t", "t^3 - t").with_operand("lower", "0"),
+        Limits::new(),
+    );
+    let lower_only = root_count_value(&outcome);
+    assert_eq!(
+        (lower_only.distinct(), lower_only.with_multiplicity()),
+        (2, 2)
+    );
+    assert_eq!(
+        line(&outcome),
+        "answer\t0\t0\t0\troot-count\tdistinct: 2; with multiplicity: 2\t-\t-\n"
+    );
+    assert_shape(&line(&outcome), &outcome);
+
+    // `count-roots`: lower bound omitted
+    let (outcome, _) = run(
+        &Request::new("count-roots", "t", "t^3 - t").with_operand("upper", "0"),
+        Limits::new(),
+    );
+    let upper_only = root_count_value(&outcome);
+    assert_eq!(
+        (upper_only.distinct(), upper_only.with_multiplicity()),
+        (2, 2)
+    );
+    assert_shape(&line(&outcome), &outcome);
+
+    // `count-roots`: both bounds omitted
+    let (outcome, _) = run(&Request::new("count-roots", "x", "x^2 - 2"), Limits::new());
+    let unbounded = root_count_value(&outcome);
+    assert_eq!(
+        (unbounded.distinct(), unbounded.with_multiplicity()),
+        (2, 2)
+    );
+    assert_eq!(
+        line(&outcome),
+        "answer\t0\t0\t0\troot-count\tdistinct: 2; with multiplicity: 2\t-\t-\n"
+    );
+    assert_shape(&line(&outcome), &outcome);
+
+    // `refine`: irrational roots within width bound
+    let width = parse_rational_text("1/1000", c).unwrap();
+    let (outcome, _) = run(
+        &Request::new("refine", "x", "x^2 - 2").with_operand("width", "1/1000"),
+        Limits::new(),
+    );
+    let refined = roots_value(&outcome);
+    assert_eq!(refined.roots().len(), 2);
+    for root in refined.roots() {
+        let (l, u) = root.interval();
+        let diff = u.subtract(l, c).unwrap();
+        assert_ne!(
+            diff.compare(&width, c).unwrap(),
+            std::cmp::Ordering::Greater
+        );
+    }
+    assert_shape(&line(&outcome), &outcome);
+
+    // `refine`: custom variable `--var t` with mixed rational and irrational roots
+    let width_t = parse_rational_text("1/64", c).unwrap();
+    let (outcome, _) = run(
+        &Request::new("refine", "t", "(t^2 - 2)*(t - 1)").with_operand("width", "1/64"),
+        Limits::new(),
+    );
+    let refined_t = roots_value(&outcome);
+    assert_eq!(refined_t.variable(), "t");
+    assert_eq!(refined_t.roots().len(), 3);
+    assert_eq!(
+        refined_t.roots()[1].rational(),
+        Some(&Rational::from(1_i64))
+    );
+    for root in refined_t.roots() {
+        let (l, u) = root.interval();
+        let diff = u.subtract(l, c).unwrap();
+        assert_ne!(
+            diff.compare(&width_t, c).unwrap(),
+            std::cmp::Ordering::Greater
+        );
+    }
+    assert_shape(&line(&outcome), &outcome);
+
+    // `refine`: empty root list
+    let (outcome, _) = run(
+        &Request::new("refine", "x", "x^2 + 1").with_operand("width", "1/10"),
+        Limits::new(),
+    );
+    assert!(roots_value(&outcome).roots().is_empty());
+    assert_eq!(line(&outcome), "answer\t0\t0\t0\troots\t[]\t-\t-\n");
+    assert_shape(&line(&outcome), &outcome);
+}
+
+#[test]
+fn command_entry_negative_examples_for_roots_count_roots_and_refine() {
+    // Missing required `width` on `refine`.
+    let (outcome, _) = run(&Request::new("refine", "x", "x^2 - 2"), Limits::new());
+    let err = error(&outcome);
+    assert_fault(err, FaultKind::Syntax, None);
+    assert!(err.frames().is_empty());
+    assert!(err.message().ends_with("width"), "{}", err.message());
+
+    // Unknown roles across all three commands.
+    for (req, expected_index) in [
+        (
+            Request::new("roots", "x", "x").with_operand("extra", "1"),
+            1,
+        ),
+        (
+            Request::new("count-roots", "x", "x").with_operand("extra", "1"),
+            1,
+        ),
+        (
+            Request::new("count-roots", "x", "x")
+                .with_operand("lower", "0")
+                .with_operand("extra", "1"),
+            2,
+        ),
+        (
+            Request::new("refine", "x", "x")
+                .with_operand("width", "1")
+                .with_operand("extra", "1"),
+            2,
+        ),
+    ] {
+        let op = req.operation.as_str();
+        let (outcome, _) = run(&req, Limits::new());
+        assert_fault(error(&outcome), FaultKind::Unsupported, None);
+        assert_eq!(frames(error(&outcome)), [(op, expected_index)]);
+    }
+
+    // Duplicate optional and required roles.
+    for req in [
+        Request::new("count-roots", "x", "x")
+            .with_operand("lower", "0")
+            .with_operand("lower", "1"),
+        Request::new("count-roots", "x", "x")
+            .with_operand("upper", "0")
+            .with_operand("upper", "1"),
+        Request::new("refine", "x", "x")
+            .with_operand("width", "1")
+            .with_operand("width", "1/2"),
+    ] {
+        let op = req.operation.as_str();
+        let (outcome, _) = run(&req, Limits::new());
+        assert_fault(error(&outcome), FaultKind::Syntax, None);
+        assert_eq!(frames(error(&outcome)), [(op, 2)]);
+    }
+
+    // Reversed bounds on `count-roots` -> InvalidInterval.
+    let (outcome, _) = run(
+        &Request::new("count-roots", "x", "x")
+            .with_operand("lower", "1")
+            .with_operand("upper", "-1"),
+        Limits::new(),
+    );
+    assert_fault(error(&outcome), FaultKind::InvalidInterval, None);
+    assert_eq!(frames(error(&outcome)), [("count-roots", 0)]);
+
+    // Zero and negative `width` on `refine` -> InvalidInterval.
+    for bad_width in ["0", "-1/2"] {
+        let (outcome, _) = run(
+            &Request::new("refine", "x", "x^2 - 2").with_operand("width", bad_width),
+            Limits::new(),
+        );
+        assert_fault(error(&outcome), FaultKind::InvalidInterval, None);
+        assert_eq!(frames(error(&outcome)), [("refine", 0)]);
+    }
+
+    // Zero polynomial -> OutsideDomain across `roots`, `count-roots` (including point interval), and `refine`.
+    for req in [
+        Request::new("roots", "x", "0"),
+        Request::new("count-roots", "x", "0"),
+        Request::new("count-roots", "x", "0")
+            .with_operand("lower", "1")
+            .with_operand("upper", "1"),
+        Request::new("refine", "x", "0").with_operand("width", "1"),
+    ] {
+        let op = req.operation.as_str();
+        let (outcome, _) = run(&req, Limits::new());
+        assert_fault(error(&outcome), FaultKind::OutsideDomain, None);
+        assert_eq!(frames(error(&outcome)), [(op, 0)]);
+    }
+
+    // Operand-0 expansion and syntax faults across all three commands.
+    for op in ["roots", "count-roots", "refine"] {
+        let make_req = |input: &str| {
+            if op == "refine" {
+                Request::new(op, "x", input).with_operand("width", "1")
+            } else {
+                Request::new(op, "x", input)
+            }
+        };
+        for (bad_input, expected_fault, expected_span) in [
+            ("y", FaultKind::UnknownSymbol, None),
+            ("x/x", FaultKind::NotPolynomial, None),
+            ("1/x", FaultKind::NotPolynomial, None),
+            ("x^(-1)", FaultKind::NotPolynomial, None),
+            ("x^(1/2)", FaultKind::NonIntegerExponent, Span::new(2, 7)),
+            ("", FaultKind::Syntax, Span::new(0, 0)),
+            ("(", FaultKind::Syntax, Span::new(1, 1)),
+        ] {
+            let (outcome, _) = run(&make_req(bad_input), Limits::new());
+            assert_fault(error(&outcome), expected_fault, expected_span);
+            assert_eq!(frames(error(&outcome)), [(op, 0)], "{op}: {bad_input}");
+        }
+
+        // Invalid variable fails before operand reading, with no cause frame.
+        let make_var_req = |var: &str| {
+            if op == "refine" {
+                Request::new(op, var, "x").with_operand("width", "1")
+            } else {
+                Request::new(op, var, "x")
+            }
+        };
+        let (outcome, _) = run(&make_var_req("1x"), Limits::new());
+        assert_fault(error(&outcome), FaultKind::Syntax, None);
+        assert!(error(&outcome).frames().is_empty(), "{op}");
+
+        let (outcome, _) = run(&make_var_req("pi"), Limits::new());
+        assert_fault(error(&outcome), FaultKind::Unsupported, None);
+        assert!(error(&outcome).frames().is_empty(), "{op}");
+    }
+
+    // `UnknownSymbol` and `Syntax` inside role operands (`lower`, `upper`, `width`) carry operand index frames.
+    for (req, expected_fault, expected_span, expected_index) in [
+        (
+            Request::new("count-roots", "x", "x").with_operand("lower", "y"),
+            FaultKind::UnknownSymbol,
+            None,
+            1,
+        ),
+        (
+            Request::new("count-roots", "x", "x").with_operand("lower", "x"),
+            FaultKind::UnknownSymbol,
+            None,
+            1,
+        ),
+        (
+            Request::new("count-roots", "x", "x").with_operand("upper", "y"),
+            FaultKind::UnknownSymbol,
+            None,
+            1,
+        ),
+        (
+            Request::new("count-roots", "x", "x")
+                .with_operand("lower", "0")
+                .with_operand("upper", "y"),
+            FaultKind::UnknownSymbol,
+            None,
+            2,
+        ),
+        (
+            Request::new("refine", "x", "x").with_operand("width", "y"),
+            FaultKind::UnknownSymbol,
+            None,
+            1,
+        ),
+        (
+            Request::new("refine", "x", "x").with_operand("width", "x"),
+            FaultKind::UnknownSymbol,
+            None,
+            1,
+        ),
+        (
+            Request::new("count-roots", "x", "x").with_operand("lower", ""),
+            FaultKind::Syntax,
+            Span::new(0, 0),
+            1,
+        ),
+        (
+            Request::new("count-roots", "x", "x")
+                .with_operand("lower", "0")
+                .with_operand("upper", "("),
+            FaultKind::Syntax,
+            Span::new(1, 1),
+            2,
+        ),
+        (
+            Request::new("count-roots", "x", "x")
+                .with_operand("upper", "0")
+                .with_operand("lower", "a"),
+            FaultKind::UnknownSymbol,
+            None,
+            2,
+        ),
+        (
+            Request::new("count-roots", "x", "x")
+                .with_operand("upper", "b")
+                .with_operand("lower", "a"),
+            FaultKind::UnknownSymbol,
+            None,
+            2,
+        ),
+        (
+            Request::new("refine", "x", "x").with_operand("width", " "),
+            FaultKind::Syntax,
+            Span::new(1, 1),
+            1,
+        ),
+    ] {
+        let op = req.operation.as_str();
+        let (outcome, _) = run(&req, Limits::new());
+        assert_fault(error(&outcome), expected_fault, expected_span);
+        assert_eq!(frames(error(&outcome)), [(op, expected_index)]);
+        let serialized = line(&outcome);
+        assert!(serialized.starts_with("error-at\t"), "{serialized}");
+        assert!(
+            serialized.ends_with(&format!("\t{expected_index}\n")),
+            "{serialized}"
+        );
+    }
 }

@@ -266,8 +266,10 @@ re-exports.
 - `Answer`, a `#[non_exhaustive]` enum with `Clone` and `Debug` and one
   variant for each kind of value that an operation returns: `Answer::Term`
   of a `Term`, `Answer::Divrem` of a `DivremAnswer`, `Answer::Gcdex` of a
-  `GcdexAnswer`, and `Answer::Squarefree` of a
-  `kalyx::algebra::SquarefreeDecomposition`.
+  `GcdexAnswer`, `Answer::Squarefree` of a
+  `kalyx::algebra::SquarefreeDecomposition`, `Answer::Roots` of a
+  `kalyx::real_roots::RealRoots`, and `Answer::RootCount` of a
+  `kalyx::real_roots::RootCount`.
 - `Outcome`, with private fields, built only by `execute`, with the accessors
   `input_version()`, `context_version()`, `settings_version()`, `result()`,
   which returns `&Result<Settled<Answer>>`, and `into_result()`; `Clone`
@@ -402,7 +404,7 @@ component, its signature, which gives its roles and so its number of
 operands, the variant of `Answer` that it returns and the version in which
 it first appears. What the operation reads, its steps, its result and the
 order of its errors are stated in the contract that the row links, and the
-test `the_dispatch_table_holds_all_ten_operations` in
+test `the_dispatch_table_holds_all_thirteen_operations` in
 `src/command/tests.rs` checks that the names of the index and of the
 message of an unknown operation are those of the table.
 
@@ -418,9 +420,13 @@ message of an unknown operation are those of the table.
 | `discriminant` | [rational univariate algebra](../algebra/contract.md#alg-r05) | roles of the table: none; `input`, required, read with `input`; the typed field `variable` | `Answer::Term` | `v0.2.0` |
 | `compose` | [rational univariate algebra](../algebra/contract.md#alg-r06) | role `inner`, required, read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::Term` | `v0.2.0` |
 | `squarefree` | [rational univariate algebra](../algebra/contract.md#alg-r07) | roles of the table: none; `input`, required, read with `input`; the typed field `variable` | `Answer::Squarefree` | `v0.2.0` |
+| `roots` | [real root isolation](../real-roots/contract.md#command-interface) | roles of the table: none; `input`, required, read with `input`; the typed field `variable` | `Answer::Roots` | `v0.2.0` |
+| `count-roots` | [real root isolation](../real-roots/contract.md#command-interface) | roles `lower` and `upper`, optional (defaulting to unbounded), read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::RootCount` | `v0.2.0` |
+| `refine` | [real root isolation](../real-roots/contract.md#command-interface) | role `width`, required, read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::Roots` | `v0.2.0` |
 
 Every operation of this release returns a value, `Settled::Value` of an
-`Answer::Term`, `Answer::Divrem`, `Answer::Gcdex` or `Answer::Squarefree`;
+`Answer::Term`, `Answer::Divrem`, `Answer::Gcdex`, `Answer::Squarefree`,
+`Answer::Roots` or `Answer::RootCount`;
 none ends in a state. `execute` does not follow
 [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
 for the exponent 0: every operation reads its input with `parse`, so `eval`
@@ -697,9 +703,9 @@ sets:
    library added, $K$, $Q$ and $M$ are constants of the library. Their
    current values are $K = 18$, `NonIntegerExponent`; $Q = 24$,
    `Field(max_storage_bytes)`, since the list of parameter names is empty;
-   $M = 141$, the message of an unknown operation; $d = 1$;
+   $M = 169$, the message of an unknown operation; $d = 1$;
    and $N = 20$, `algebraic-evaluation`, the longest frame name. So
-   $B = 426$, and $B \le$ 65,536, the default `max_output_bytes`. An error
+   $B = 454$, and $B \le$ 65,536, the default `max_output_bytes`. An error
    line holds no display text and the fallback line charges one work unit
    per byte, so a line of at most $B \le$ 65,536 bytes also fits the default
    `max_work` of 100,000 units, and under a fresh flag without a deadline
@@ -1205,7 +1211,7 @@ with `Unsupported` before any work.
   `an_unknown_operation_is_unsupported_before_any_work`. Also
   `one_context_accumulates_the_work_of_every_step`, which checks that the
   steps of an operation and its line charge one context, and
-  `the_dispatch_table_holds_all_ten_operations` in `src/command/tests.rs`,
+  `the_dispatch_table_holds_all_thirteen_operations` in `src/command/tests.rs`,
   which checks the table and that the names of the operation index of this
   contract and of the message of an unknown operation are those of the
   table.

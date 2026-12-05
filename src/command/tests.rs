@@ -83,7 +83,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
         .collect()
 }
 
-// The dispatch table holds the ten operations of this release, each once,
+// The dispatch table holds the thirteen operations of this release, each once,
 // and a lookup finds each by its name, byte for byte, and nothing else. The
 // operation index of the contract names the same operations in the same
 // order: the table is the one place that registers an operation, by name.
@@ -91,7 +91,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
 // its order, and no other name after the first of them, so it changes with
 // the table.
 #[test]
-fn the_dispatch_table_holds_all_ten_operations() {
+fn the_dispatch_table_holds_all_thirteen_operations() {
     assert_eq!(
         OPERATIONS,
         [
@@ -105,6 +105,9 @@ fn the_dispatch_table_holds_all_ten_operations() {
             ("discriminant", CommandOperation::Discriminant),
             ("compose", CommandOperation::Compose),
             ("squarefree", CommandOperation::Squarefree),
+            ("roots", CommandOperation::Roots),
+            ("count-roots", CommandOperation::CountRoots),
+            ("refine", CommandOperation::Refine),
         ]
     );
     for (name, operation) in OPERATIONS {
@@ -133,6 +136,8 @@ fn the_dispatch_table_holds_all_ten_operations() {
             "divrem" => "`Answer::Divrem`",
             "gcdex" => "`Answer::Gcdex`",
             "squarefree" => "`Answer::Squarefree`",
+            "roots" | "refine" => "`Answer::Roots`",
+            "count-roots" => "`Answer::RootCount`",
             _ => "`Answer::Term`",
         };
         let expected_since = if i < 3 { "`v0.1.0`" } else { "`v0.2.0`" };
@@ -1231,7 +1236,7 @@ fn every_nested_category_writes_its_frame_in_the_location() {
 /// $B = 181 + K + Q + M + 20 + d \cdot (N + 22)$.
 const K: u64 = 18;
 const Q: u64 = 24;
-const M: u64 = 141;
+const M: u64 = 169;
 const N: u64 = 20;
 const B: u64 = 181 + K + Q + M + 20 + (NESTED_FRAMES as u64) * (N + 22);
 
@@ -1625,10 +1630,10 @@ fn longest_message() -> u64 {
 // operation; the contract states these values and $B$.
 #[test]
 fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
-    assert_eq!(B, 426);
+    assert_eq!(B, 454);
     const { assert!(B <= 65_536) };
     assert_eq!(longest_message(), M, "the longest message of the sources");
-    assert!(CONTRACT.contains("$B = 426$"), "the contract states B");
+    assert!(CONTRACT.contains("$B = 454$"), "the contract states B");
     let d = NESTED_FRAMES as u64;
     for (quantity, value) in [("K", K), ("Q", Q), ("M", M), ("d", d), ("N", N)] {
         let stated = format!("${quantity} = {value}$");
@@ -1739,6 +1744,8 @@ fn answer_kind(answer: &Answer) -> &'static str {
         Answer::Divrem(_) => "divrem",
         Answer::Gcdex(_) => "gcdex",
         Answer::Squarefree(_) => "squarefree",
+        Answer::Roots(_) => "roots",
+        Answer::RootCount(_) => "root-count",
     }
 }
 
@@ -1848,6 +1855,24 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
     let Settled::Value(sqf_answer @ Answer::Squarefree(_)) = sqf else {
         panic!("expected Answer::Squarefree");
     };
+    let roots_settled = execute(
+        &Request::new("roots", "x", "x - 1"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap();
+    let Settled::Value(roots_answer @ Answer::Roots(_)) = roots_settled else {
+        panic!("expected Answer::Roots");
+    };
+    let count_settled = execute(
+        &Request::new("count-roots", "x", "x - 1"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap();
+    let Settled::Value(count_answer @ Answer::RootCount(_)) = count_settled else {
+        panic!("expected Answer::RootCount");
+    };
     let answers = [
         Answer::Term(symbol.clone()),
         Answer::Divrem(super::DivremAnswer {
@@ -1860,6 +1885,8 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
             gcd: symbol,
         }),
         sqf_answer,
+        roots_answer,
+        count_answer,
     ];
     let listed: Vec<String> = answers
         .iter()
@@ -1916,6 +1943,14 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
                 "the answer `Answer::Squarefree`".to_owned(),
                 "a display grammar reads it back",
             ),
+            "`roots`" => (
+                "the answer `Answer::Roots`".to_owned(),
+                "a display grammar reads it back",
+            ),
+            "`root-count`" => (
+                "the answer `Answer::RootCount`".to_owned(),
+                "a display grammar reads it back",
+            ),
             _ => {
                 let kind = row[0].replace('`', "");
                 let variant = kind[..1].to_uppercase() + &kind[1..];
@@ -1931,4 +1966,34 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         assert_tests_exist(row[7]);
         assert_tests_exist(row[9]);
     }
+}
+
+// Verifies the value-kinds, public-enums, root-names, operation-index, and
+// command-contract completeness wording invariants together.
+#[test]
+fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
+    the_dispatch_table_holds_all_thirteen_operations();
+    the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape();
+    assert!(
+        CONTRACT.contains("An answer whose completeness is partial or unsolved,"),
+        "command contract uses 'partial or unsolved' wording"
+    );
+    assert!(
+        !CONTRACT.contains("An answer whose completeness is unsolved,"),
+        "command contract must not contain stale 'completeness is unsolved' wording"
+    );
+    let root_names_list = include_str!("../../api/root-names.txt");
+    let listed_roots: Vec<&str> = root_names_list
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    assert!(listed_roots.contains(&"real_roots"));
+    assert_eq!(listed_roots.len(), 33);
+    let enums_list = include_str!("../../api/public-enums.txt");
+    assert!(
+        enums_list
+            .lines()
+            .any(|line| line.trim() == "Answer src/command.rs")
+    );
 }
