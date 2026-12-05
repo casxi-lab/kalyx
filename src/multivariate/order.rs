@@ -13,6 +13,24 @@ use std::fmt;
 ///
 /// Variables are ordered from most significant (index `0`) to least
 /// significant (index `n - 1`).
+///
+/// Both `MonomialOrder` and [`MonomialOrder::Block`] are `#[non_exhaustive]`:
+/// an exhaustive match outside this crate requires a wildcard arm, and `Block`
+/// cannot be constructed directly outside the crate (use
+/// [`MonomialOrder::block`]):
+///
+/// ```compile_fail,E0004
+/// use kalyx::multivariate::MonomialOrder;
+///
+/// fn tag(order: MonomialOrder) -> usize {
+///     match order {
+///         MonomialOrder::Lex => 0,
+///         MonomialOrder::GradedLex => 1,
+///         MonomialOrder::GradedReverseLex => 2,
+///         MonomialOrder::Block { first, .. } => 3 + first,
+///     }
+/// }
+/// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 #[non_exhaustive]
 pub enum MonomialOrder {
@@ -28,6 +46,23 @@ pub enum MonomialOrder {
     /// reverse lexicographic order on the first `first` variables decides, and
     /// graded reverse lexicographic order on the remaining variables breaks
     /// its ties.
+    ///
+    /// ```compile_fail,E0639
+    /// use kalyx::multivariate::MonomialOrder;
+    ///
+    /// let _order = MonomialOrder::Block { first: 1 };
+    /// ```
+    ///
+    /// ```compile_fail,E0638
+    /// use kalyx::multivariate::MonomialOrder;
+    ///
+    /// fn split(order: MonomialOrder) -> usize {
+    ///     match order {
+    ///         MonomialOrder::Block { first } => first,
+    ///         _ => 0,
+    ///     }
+    /// }
+    /// ```
     #[non_exhaustive]
     Block {
         /// The number of variables in the first block.

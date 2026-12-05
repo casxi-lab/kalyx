@@ -18,9 +18,11 @@
 mod support;
 
 use std::cmp::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 use kalyx::coefficient::{CoefficientRing, PrimeField, Rationals, ResidueRing};
-use kalyx::context::{CancelFlag, Storage};
+use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage};
 use kalyx::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRing};
 use kalyx::number::{Integer, Rational};
 use kalyx::polynomial::PolynomialRing;
@@ -28,6 +30,80 @@ use kalyx::{
     Context, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, LimitScope, Limits, Span,
 };
 use support::{Sequence, case};
+
+struct FixedClock(u64);
+
+impl Clock for FixedClock {
+    fn now(&mut self) -> u64 {
+        self.0
+    }
+
+    fn fork(&self) -> Box<dyn Clock> {
+        Box::new(Self(self.0))
+    }
+}
+
+#[derive(Clone)]
+struct CountingProbe {
+    polls: Arc<AtomicU64>,
+    cancel_after: u64,
+}
+
+impl CountingProbe {
+    fn after(cancel_after: u64) -> Self {
+        Self {
+            polls: Arc::new(AtomicU64::new(0)),
+            cancel_after,
+        }
+    }
+
+    fn never() -> Self {
+        Self::after(u64::MAX)
+    }
+
+    fn polls(&self) -> u64 {
+        self.polls.load(AtomicOrdering::SeqCst)
+    }
+}
+
+impl CancelProbe for CountingProbe {
+    fn is_cancelled(&mut self) -> bool {
+        let poll = self.polls.fetch_add(1, AtomicOrdering::SeqCst) + 1;
+        poll > self.cancel_after
+    }
+
+    fn fork(&self) -> Box<dyn CancelProbe> {
+        Box::new(self.clone())
+    }
+}
+
+fn observed(limits: Limits, probe: &CountingProbe) -> Context {
+    Context::with_observers(limits, Box::new(FixedClock(0)), Box::new(probe.clone()))
+}
+
+#[derive(Clone, Copy, Debug)]
+struct OrderedMonomial<'a>(&'a [u32], MonomialOrder);
+
+impl PartialEq for OrderedMonomial<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0 && self.1 == other.1
+    }
+}
+
+impl Eq for OrderedMonomial<'_> {}
+
+impl PartialOrd for OrderedMonomial<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for OrderedMonomial<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        assert_eq!(self.1, other.1);
+        self.1.compare_exponents(self.0, other.0)
+    }
+}
 
 fn context(limits: Limits) -> Context {
     Context::new(limits, CancelFlag::new())
@@ -90,81 +166,165 @@ fn assert_canonical_rationals(
     }
 }
 
+fn assert_strict_total_order_triple(a: &[u32], b: &[u32], c: &[u32], order: MonomialOrder) {
+    let ma = OrderedMonomial(a, order);
+    let mb = OrderedMonomial(b, order);
+    let mc = OrderedMonomial(c, order);
+
+    // Irreflexivity and Eq/PartialOrd/Ord consistency.
+    for slice in [a, b, c] {
+        let copy = slice.to_vec();
+        let x = OrderedMonomial(slice, order);
+        let y = OrderedMonomial(&copy, order);
+        assert!(!(x < y));
+        assert!(!(x > y));
+        assert!(x <= y);
+        assert!(x >= y);
+        assert_eq!(x.cmp(&y), Ordering::Equal);
+        assert_eq!(x.partial_cmp(&y), Some(Ordering::Equal));
+    }
+
+    // Trichotomy and asymmetry for every ordered pair.
+    for (left, right) in [(ma, mb), (mb, mc), (ma, mc)] {
+        let ord = left.cmp(&right);
+        assert_eq!(left.partial_cmp(&right), Some(ord));
+        assert_eq!(right.cmp(&left), ord.reverse());
+        assert_eq!(ord == Ordering::Equal, left == right);
+        let lt = left < right;
+        let eq = left == right;
+        let gt = left > right;
+        assert_eq!(u8::from(lt) + u8::from(eq) + u8::from(gt), 1);
+        assert_eq!(lt, ord == Ordering::Less);
+        assert_eq!(gt, ord == Ordering::Greater);
+        if lt {
+            assert!(!(right < left));
+        }
+        if gt {
+            assert!(!(right > left));
+        }
+    }
+
+    // Transitivity across all permutations of (ma, mb, mc).
+    let items = [ma, mb, mc];
+    for i in 0..3 {
+        for j in 0..3 {
+            for k in 0..3 {
+                if items[i] < items[j] && items[j] < items[k] {
+                    assert!(items[i] < items[k]);
+                }
+                if items[i] <= items[j] && items[j] <= items[k] {
+                    assert!(items[i] <= items[k]);
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum OrderCase {
+    Fixed(MonomialOrder),
+    BlockAtArity,
+}
+
 #[test]
 fn monomial_orders_satisfy_total_order_compatibility_least_and_elimination() {
-    let mut seq = Sequence::new(0x5EED_A110_0000_0001);
-    let orders = [
+    // Structural Eq / PartialOrd / Ord consistency on MonomialOrder itself:
+    // Block(0) and Block(n) are structurally distinct from GradedReverseLex.
+    let distinct_orders = [
         MonomialOrder::Lex,
         MonomialOrder::GradedLex,
         MonomialOrder::GradedReverseLex,
+        MonomialOrder::block(0),
         MonomialOrder::block(1),
+        MonomialOrder::block(2),
+        MonomialOrder::block(5),
+    ];
+    for (i, &left) in distinct_orders.iter().enumerate() {
+        for (j, &right) in distinct_orders.iter().enumerate() {
+            assert_eq!(left == right, i == j);
+            assert_eq!(left.partial_cmp(&right), Some(left.cmp(&right)));
+            assert_eq!(left.cmp(&right) == Ordering::Equal, i == j);
+            assert_eq!(left.cmp(&right), right.cmp(&left).reverse());
+        }
+    }
+    assert_ne!(MonomialOrder::block(0), MonomialOrder::GradedReverseLex);
+    assert_ne!(MonomialOrder::block(3), MonomialOrder::GradedReverseLex);
+
+    let mut seq = Sequence::new(0x5EED_A110_0000_0001);
+    let cases = [
+        ("lex", OrderCase::Fixed(MonomialOrder::Lex), 0_i64),
+        ("grlex", OrderCase::Fixed(MonomialOrder::GradedLex), 0),
+        (
+            "grevlex",
+            OrderCase::Fixed(MonomialOrder::GradedReverseLex),
+            0,
+        ),
+        ("block(0)", OrderCase::Fixed(MonomialOrder::block(0)), 0),
+        ("block(1)", OrderCase::Fixed(MonomialOrder::block(1)), 1),
+        ("block(2)", OrderCase::Fixed(MonomialOrder::block(2)), 2),
+        ("block(n)", OrderCase::BlockAtArity, 0),
     ];
 
-    for order in orders {
+    for (label, order_case, min_arity) in cases {
         for index in 0..1_000 {
-            let arity = match order {
-                MonomialOrder::Block { first, .. } => {
-                    let min_arity = first.max(1);
-                    usize::try_from(seq.next_in(min_arity as i64, 5)).unwrap()
-                }
-                _ => usize::try_from(seq.next_in(1, 5)).unwrap(),
+            let arity = usize::try_from(seq.next_in(min_arity, 5)).unwrap();
+            let order = match order_case {
+                OrderCase::Fixed(order) => order,
+                OrderCase::BlockAtArity => MonomialOrder::block(arity),
             };
             let a = random_exponents(&mut seq, arity, 12);
             let b = random_exponents(&mut seq, arity, 12);
             let c = random_exponents(&mut seq, arity, 12);
             let zero = vec![0_u32; arity];
 
-            case(format!("order {order} case {index}"), || {
-                // Irreflexivity and equality.
-                assert_eq!(order.compare_exponents(&a, &a), Ordering::Equal);
-                assert_eq!(order.compare_exponents(&b, &b), Ordering::Equal);
-                assert_eq!(order.compare_exponents(&c, &c), Ordering::Equal);
-                assert_eq!(order.compare_exponents(&a, &b) == Ordering::Equal, a == b);
+            case(format!("{label} n={arity} case {index}"), || {
+                // Strict total order: irreflexivity, asymmetry, transitivity, trichotomy,
+                // and Eq / PartialOrd / Ord consistency.
+                assert_strict_total_order_triple(&a, &b, &c, order);
 
-                // Antisymmetry.
+                // Compatibility with multiplication: m1 < m2 => m1 + m3 < m2 + m3.
                 let ab = order.compare_exponents(&a, &b);
-                let ba = order.compare_exponents(&b, &a);
-                assert_eq!(ab, ba.reverse());
-
-                let bc = order.compare_exponents(&b, &c);
-                let ac = order.compare_exponents(&a, &c);
-
-                // Transitivity on (a, b, c) and every permutation where two
-                // strictly ordered pairs chain.
-                if ab == Ordering::Less && bc == Ordering::Less {
-                    assert_eq!(ac, Ordering::Less);
-                }
-                if ab == Ordering::Greater && bc == Ordering::Greater {
-                    assert_eq!(ac, Ordering::Greater);
-                }
-                if ab == Ordering::Less && bc == Ordering::Equal {
-                    assert_eq!(ac, Ordering::Less);
-                }
-                if ab == Ordering::Equal && bc == Ordering::Less {
-                    assert_eq!(ac, Ordering::Less);
-                }
-
-                // Compatibility with multiplication: m1 < m2 => m1 * m3 < m2 * m3.
                 let ac_mul = add_exponents(&a, &c);
                 let bc_mul = add_exponents(&b, &c);
-                assert_eq!(order.compare_exponents(&ac_mul, &bc_mul), ab);
-
-                // Constant monomial is least.
-                if a == zero {
-                    assert_eq!(order.compare_exponents(&zero, &a), Ordering::Equal);
-                } else {
-                    assert_eq!(order.compare_exponents(&zero, &a), Ordering::Less);
+                let mul_ord = order.compare_exponents(&ac_mul, &bc_mul);
+                assert_eq!(mul_ord, ab);
+                if ab == Ordering::Less {
+                    assert!(OrderedMonomial(&ac_mul, order) < OrderedMonomial(&bc_mul, order));
                 }
 
-                // Block elimination and boundary splits 0 and n agreeing with grevlex.
+                // Constant monomial is least: zero <= m, and strict zero < m when nonzero.
+                for m in [&a, &b, &c] {
+                    let ord_zero = order.compare_exponents(&zero, m);
+                    if *m == zero {
+                        assert_eq!(ord_zero, Ordering::Equal);
+                        assert!(OrderedMonomial(&zero, order) <= OrderedMonomial(m, order));
+                    } else {
+                        assert_eq!(ord_zero, Ordering::Less);
+                        assert!(OrderedMonomial(&zero, order) < OrderedMonomial(m, order));
+                    }
+                }
+
+                // Block elimination and agreement of block(0) / block(n) with grevlex.
                 if let MonomialOrder::Block { first, .. } = order {
                     let a_has_first = a[..first].iter().any(|&e| e > 0);
                     let b_has_first = b[..first].iter().any(|&e| e > 0);
                     if a_has_first && !b_has_first {
-                        assert_eq!(order.compare_exponents(&b, &a), Ordering::Less);
+                        assert!(OrderedMonomial(&b, order) < OrderedMonomial(&a, order));
                     }
                     if b_has_first && !a_has_first {
-                        assert_eq!(order.compare_exponents(&a, &b), Ordering::Less);
+                        assert!(OrderedMonomial(&a, order) < OrderedMonomial(&b, order));
+                    }
+                    if first > 0 {
+                        let mut hi = random_exponents(&mut seq, arity, 8);
+                        if hi[..first].iter().all(|&e| e == 0) {
+                            let pos = seq.index(first);
+                            hi[pos] = 1;
+                        }
+                        let mut lo = random_exponents(&mut seq, arity, 20);
+                        for slot in &mut lo[..first] {
+                            *slot = 0;
+                        }
+                        assert!(OrderedMonomial(&lo, order) < OrderedMonomial(&hi, order));
                     }
                     assert_eq!(
                         MonomialOrder::block(0).compare_exponents(&a, &b),
@@ -179,22 +339,29 @@ fn monomial_orders_satisfy_total_order_compatibility_least_and_elimination() {
         }
     }
 
-    // Explicit multi-variable block elimination check with first = 2 in 4 variables.
-    let block2 = MonomialOrder::block(2);
-    for case_idx in 0..200 {
-        let mut hi = random_exponents(&mut seq, 4, 8);
-        let idx = usize::try_from(seq.next_in(0, 1)).unwrap();
-        if hi[0] == 0 && hi[1] == 0 {
-            hi[idx] = 1;
-        }
-        let mut lo = random_exponents(&mut seq, 4, 20);
-        lo[0] = 0;
-        lo[1] = 0;
-        assert_eq!(
-            block2.compare_exponents(&lo, &hi),
-            Ordering::Less,
-            "block(2) elimination failed at case {case_idx}: lo={lo:?}, hi={hi:?}"
-        );
+    // Ring normalization orders monomials consistently with `compare_exponents` across orders.
+    let mut c = default_context();
+    for (order, vars) in [
+        (MonomialOrder::Lex, &["x", "y", "z"][..]),
+        (MonomialOrder::GradedLex, &["x", "y", "z"][..]),
+        (MonomialOrder::GradedReverseLex, &["x", "y", "z"][..]),
+        (MonomialOrder::block(0), &["x", "y", "z"][..]),
+        (MonomialOrder::block(1), &["x", "y", "z"][..]),
+        (MonomialOrder::block(3), &["x", "y", "z"][..]),
+    ] {
+        let ring = MultivariateRing::new(Rationals, vars, order, &mut c).unwrap();
+        let poly = ring
+            .from_terms(
+                &[
+                    (&[0, 3, 0], Rational::from(1_i64)),
+                    (&[1, 0, 2], Rational::from(1_i64)),
+                    (&[0, 2, 1], Rational::from(1_i64)),
+                    (&[2, 0, 0], Rational::from(1_i64)),
+                ],
+                &mut c,
+            )
+            .unwrap();
+        assert_canonical_rationals(&poly, order, 3);
     }
 
     // Large exponents whose sum exceeds u32::MAX compare without overflowing.
@@ -272,13 +439,36 @@ fn fld_r06_leading_term_examples_match_expected() {
     assert_eq!(poly.total_degree(), Some(4));
     let got_monomials: Vec<&[u32]> = poly.terms().map(|(m, _)| m).collect();
     assert_eq!(got_monomials, [y4, xy, xz2]);
+
+    // Ordering determines leading term and `is_monic`: x - 2y^2 is monic under Lex
+    // (leading term x), NOT monic under GradedLex (leading term -2y^2).
+    let minus_two = Rational::from(-2_i64);
+    for (order, expected_lead_powers, expected_lead_coeff, expected_monic) in [
+        (MonomialOrder::Lex, &[1_u32, 0][..], &one, true),
+        (MonomialOrder::GradedLex, &[0_u32, 2][..], &minus_two, false),
+    ] {
+        let ring = MultivariateRing::new(Rationals, &["x", "y"], order, &mut c).unwrap();
+        let poly = ring
+            .from_terms(
+                &[(&[1, 0], one.clone()), (&[0, 2], minus_two.clone())],
+                &mut c,
+            )
+            .unwrap();
+        assert_canonical_rationals(&poly, order, 2);
+        assert_eq!(
+            poly.leading_term(),
+            Some((expected_lead_powers, expected_lead_coeff))
+        );
+        assert_eq!(ring.is_monic(&poly, &mut c).unwrap(), expected_monic);
+    }
 }
 
 #[test]
 fn multivariate_ring_and_dimension_faults_report_expected_kinds() {
     let mut c = default_context();
 
-    // Block split > n fails with Fault(OutsideDomain) without span and without charging work.
+    // Block split > n fails with Fault(OutsideDomain) without span and without charging work,
+    // even when a variable name is invalid (block check precedes name validation).
     let work_before = c.work_used();
     let err =
         MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::block(3), &mut c).unwrap_err();
@@ -290,6 +480,12 @@ fn multivariate_ring_and_dimension_faults_report_expected_kinds() {
     assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
     assert_eq!(err.span(), None);
 
+    let err =
+        MultivariateRing::new(Rationals, &["1x"], MonomialOrder::block(2), &mut c).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+    assert_eq!(err.span(), None);
+    assert_eq!(c.work_used(), work_before);
+
     // Block split == n and 0 variables succeed.
     assert!(MultivariateRing::new(Rationals, &[], MonomialOrder::block(0), &mut c).is_ok());
     assert!(MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::block(2), &mut c).is_ok());
@@ -298,13 +494,14 @@ fn multivariate_ring_and_dimension_faults_report_expected_kinds() {
     for (bad, expected_span) in [
         ("", Span::new(0, 0)),
         ("1x", Span::new(0, 1)),
+        ("x y", Span::new(1, 2)),
         ("x-y", Span::new(1, 2)),
         ("é", Span::new(0, 2)),
     ] {
         let err =
             MultivariateRing::new(Rationals, &["x", bad], MonomialOrder::Lex, &mut c).unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Syntax));
-        assert_eq!(err.span(), expected_span);
+        assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Syntax), "{bad:?}");
+        assert_eq!(err.span(), expected_span, "{bad:?}");
     }
 
     // Reserved names fail with Fault(Unsupported) and exact span.
@@ -320,13 +517,14 @@ fn multivariate_ring_and_dimension_faults_report_expected_kinds() {
     }
 
     // Repeated names fail with Fault(Syntax) without a span; in ["x", "x", "pi"]
-    // the repeated "x" fails before the reserved "pi".
+    // the repeated "x" fails before the reserved "pi", whereas in ["x", "pi", "x"]
+    // the reserved "pi" fails first with Fault(Unsupported) and its span.
     let err = MultivariateRing::new(Rationals, &["x", "x", "pi"], MonomialOrder::Lex, &mut c)
         .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Syntax));
     assert_eq!(err.span(), None);
 
-    let err = MultivariateRing::new(Rationals, &["x", "pi", "pi"], MonomialOrder::Lex, &mut c)
+    let err = MultivariateRing::new(Rationals, &["x", "pi", "x"], MonomialOrder::Lex, &mut c)
         .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Unsupported));
     assert_eq!(err.span(), Span::new(0, 2));
@@ -360,23 +558,64 @@ fn multivariate_ring_and_dimension_faults_report_expected_kinds() {
     assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
     assert_eq!(err.span(), None);
 
-    // Ring limit checks: max_nodes, max_input_bytes, max_work.
-    let mut c_nodes = context(Limits::new().with_max_nodes(1));
+    // Ring limit checks: exact vs one-below for max_nodes, max_input_bytes, and max_work,
+    // leaving Context::retained() unchanged on failure.
+    let held = Storage::new(2, 11);
+
+    let mut c_nodes_ok = context(Limits::new().with_max_nodes(2));
+    assert!(
+        MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::Lex, &mut c_nodes_ok).is_ok()
+    );
+
+    let mut c_nodes = context(Limits::new().with_max_nodes(2));
+    let token = c_nodes.reserve(Storage::new(1, 3)).unwrap();
+    let retained_before = c_nodes.retained();
     let err = MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::Lex, &mut c_nodes)
         .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::ResourceLimit);
-    assert_eq!(
-        err.exceeded().unwrap().id(),
-        &LimitId::Field(LimitField::Nodes)
+    let exceeded = err.exceeded().unwrap();
+    assert_eq!(exceeded.id(), &LimitId::Field(LimitField::Nodes));
+    assert_eq!(exceeded.allowed(), 2);
+    assert_eq!(exceeded.amount(), LimitAmount::Required(3));
+    assert_eq!(c_nodes.work_used(), 0);
+    assert_eq!(c_nodes.retained(), retained_before);
+    c_nodes.release(token);
+
+    let mut c_bytes_ok = context(Limits::new().with_max_input_bytes(4));
+    assert!(
+        MultivariateRing::new(
+            Rationals,
+            &["ab", "cd"],
+            MonomialOrder::Lex,
+            &mut c_bytes_ok
+        )
+        .is_ok()
     );
 
     let mut c_bytes = context(Limits::new().with_max_input_bytes(3));
+    let token = c_bytes.reserve(held).unwrap();
+    let retained_before = c_bytes.retained();
     let err = MultivariateRing::new(Rationals, &["ab", "cd"], MonomialOrder::Lex, &mut c_bytes)
         .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    let exceeded = err.exceeded().unwrap();
+    assert_eq!(exceeded.id(), &LimitId::Field(LimitField::InputBytes));
+    assert_eq!(exceeded.allowed(), 3);
+    assert_eq!(exceeded.amount(), LimitAmount::Required(4));
+    assert_eq!(c_bytes.retained(), retained_before);
+    c_bytes.release(token);
+
+    // Empty ring charges 1 + 0 = 1 work unit.
+    let mut c_empty_ok = context(Limits::new().with_max_work(1));
+    assert!(MultivariateRing::new(Rationals, &[], MonomialOrder::Lex, &mut c_empty_ok).is_ok());
+    assert_eq!(c_empty_ok.work_used(), 1);
+    let mut c_empty_short = context(Limits::new().with_max_work(0));
+    let err =
+        MultivariateRing::new(Rationals, &[], MonomialOrder::Lex, &mut c_empty_short).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
     assert_eq!(
         err.exceeded().unwrap().id(),
-        &LimitId::Field(LimitField::InputBytes)
+        &LimitId::Field(LimitField::Work)
     );
 
     // ["ab", "c"] charges 1 + (2 + 1) + (1 + 1) = 6 work units.
@@ -386,6 +625,8 @@ fn multivariate_ring_and_dimension_faults_report_expected_kinds() {
     );
     assert_eq!(c_exact.work_used(), 6);
     let mut c_short = context(Limits::new().with_max_work(5));
+    let token = c_short.reserve(held).unwrap();
+    let retained_before = c_short.retained();
     let err = MultivariateRing::new(Rationals, &["ab", "c"], MonomialOrder::Lex, &mut c_short)
         .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::ResourceLimit);
@@ -393,8 +634,15 @@ fn multivariate_ring_and_dimension_faults_report_expected_kinds() {
         err.exceeded().unwrap().id(),
         &LimitId::Field(LimitField::Work)
     );
+    assert_eq!(c_short.retained(), retained_before);
+    c_short.release(token);
 
-    // Total degree exceeding min(max_exponent, u32::MAX) fails with ResourceLimit(Exponent).
+    // Total degree at exact max_exponent passes; one above fails with ResourceLimit(Exponent).
+    let mut c_exp_ok = context(Limits::new().with_max_exponent(6));
+    assert!(
+        ring.from_terms(&[(&[3, 3], Rational::from(1_i64))], &mut c_exp_ok)
+            .is_ok()
+    );
     let mut c_exp = context(Limits::new().with_max_exponent(5));
     let err = ring
         .from_terms(&[(&[3, 3], Rational::from(1_i64))], &mut c_exp)
@@ -418,6 +666,96 @@ fn multivariate_ring_and_dimension_faults_report_expected_kinds() {
         exceeded.amount(),
         LimitAmount::Required(u64::from(u32::MAX) + 1)
     );
+
+    // `from_terms` exact limits (work, nodes, storage bytes), one-below failures, and
+    // cancellation at every charge point leave `Context::retained()` unchanged.
+    let sample_terms = [
+        (&[2_u32, 0][..], Rational::from(3_i64)),
+        (&[0_u32, 1][..], Rational::from(1_i64)),
+        (&[1_u32, 1][..], Rational::from(2_i64)),
+        (&[1_u32, 1][..], Rational::from(-2_i64)),
+        (&[2_u32, 0][..], Rational::from(4_i64)),
+    ];
+    let probe = CountingProbe::never();
+    let mut measure_ctx = observed(Limits::new(), &probe);
+    let token = measure_ctx.reserve(held).unwrap();
+    let retained_before = measure_ctx.retained();
+    let sample_poly = ring.from_terms(&sample_terms, &mut measure_ctx).unwrap();
+    assert_eq!(measure_ctx.retained(), retained_before);
+    measure_ctx.release(token);
+    let needed_work = measure_ctx.work_used();
+    let points = probe.polls();
+    assert!(points > 0);
+
+    // Exact work and storage limits succeed while holding `held`, and one below each fails
+    // without changing `Context::retained()`.
+    let poly_storage = ring.storage(&sample_poly);
+    let exact_nodes = held.nodes + poly_storage.nodes.max(sample_terms.len() as u64);
+    let exact_bytes = held.bytes + poly_storage.bytes;
+    let exact_limits = Limits::new()
+        .with_max_work(needed_work)
+        .with_max_nodes(exact_nodes)
+        .with_max_storage_bytes(exact_bytes);
+
+    let mut c_exact_terms = context(exact_limits);
+    let token = c_exact_terms.reserve(held).unwrap();
+    let ok_poly = ring.from_terms(&sample_terms, &mut c_exact_terms).unwrap();
+    assert_eq!(ok_poly.monomials(), sample_poly.monomials());
+    assert_eq!(ok_poly.coefficients(), sample_poly.coefficients());
+    assert_eq!(c_exact_terms.work_used(), needed_work);
+    assert_eq!(c_exact_terms.retained(), held);
+    c_exact_terms.release(token);
+
+    for (tight_limits, expected_field) in [
+        (
+            exact_limits.with_max_work(needed_work - 1),
+            LimitField::Work,
+        ),
+        (
+            exact_limits.with_max_nodes(exact_nodes - 1),
+            LimitField::Nodes,
+        ),
+        (
+            exact_limits.with_max_storage_bytes(exact_bytes - 1),
+            LimitField::StorageBytes,
+        ),
+    ] {
+        let mut c_tight = context(tight_limits);
+        let token = c_tight.reserve(held).unwrap();
+        let retained_before = c_tight.retained();
+        let err = ring.from_terms(&sample_terms, &mut c_tight).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(expected_field)
+        );
+        assert_eq!(c_tight.retained(), retained_before);
+        c_tight.release(token);
+    }
+
+    // Cancellation via `CancelFlag` and via `CountingProbe` at every charge point `1..=K`.
+    let flag = CancelFlag::new();
+    flag.cancel();
+    let mut c_flagged = Context::new(Limits::new(), flag);
+    let token = c_flagged.reserve(held).unwrap();
+    let retained_before = c_flagged.retained();
+    let err = ring.from_terms(&sample_terms, &mut c_flagged).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Cancelled);
+    assert_eq!(c_flagged.retained(), retained_before);
+    c_flagged.release(token);
+
+    for k in 1..=points {
+        let point_probe = CountingProbe::after(k - 1);
+        let mut c_point = observed(Limits::new(), &point_probe);
+        let token = c_point.reserve(held).unwrap();
+        let retained_before = c_point.retained();
+        let err = ring.from_terms(&sample_terms, &mut c_point).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Cancelled, "charge point {k}");
+        assert_eq!(point_probe.polls(), k, "charge point {k}");
+        assert_eq!(c_point.retained(), retained_before, "charge point {k}");
+        assert!(c_point.work_used() < needed_work, "charge point {k}");
+        c_point.release(token);
+    }
 }
 
 #[test]
