@@ -39,10 +39,10 @@
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use kalyx::command::serialize;
+use kalyx::command::{Answer, serialize};
 use kalyx::context::{CancelFlag, Storage};
 use kalyx::{
-    Context, ErrorKind, FaultKind, LimitField, LimitId, Limits, Request, Settled, execute,
+    Context, ErrorKind, FaultKind, LimitField, LimitId, Limits, Outcome, Request, Settled, execute,
 };
 
 /// The seed of the requests.
@@ -935,17 +935,18 @@ fn verify_line_format(line: &[u8]) -> Result<&'static str, String> {
     }
 }
 
-fn verify_rational_algebra_case(
+fn verify_random_request_case(
     request: &Request,
     limits: Limits,
     nested: usize,
     max_fallback_bytes: usize,
+    wide_limits: Limits,
+    classify: impl FnOnce(&Outcome) -> Result<String, String>,
 ) -> Result<(String, String), String> {
-    let name = check(request, limits, nested)?;
-
     // Run twice to verify deterministic work, output, status, and retained cleanup.
     let mut ctx1 = Context::new(limits, CancelFlag::new());
     let out1 = execute(request, &mut ctx1);
+    let name = classify(&out1)?;
     let ser1 = serialize(&out1, &mut ctx1);
     if ctx1.retained() != Storage::ZERO || ctx1.open_frames() != 0 {
         return Err(format!(
@@ -984,7 +985,10 @@ fn verify_rational_algebra_case(
         _ => return Err("nondeterministic serialization outcome".to_owned()),
     }
 
-    if out1.result().is_err() {
+    if let Err(error) = out1.result() {
+        if error.frames().len().saturating_sub(1) > nested {
+            return Err(format!("more nested frames than the bound: {error:?}"));
+        }
         let mut fresh = Context::new(Limits::new(), CancelFlag::new());
         let fallback = serialize(&out1, &mut fresh)
             .map_err(|err| format!("fallback error serialization failed: {err:?}"))?;
@@ -1002,7 +1006,7 @@ fn verify_rational_algebra_case(
 
     // Accepted outputs must also succeed identically under wide limits.
     if out1.result().is_ok() {
-        let mut wide_ctx = Context::new(wide_algebra_limits(), CancelFlag::new());
+        let mut wide_ctx = Context::new(wide_limits, CancelFlag::new());
         let wide_out = execute(request, &mut wide_ctx);
         if outcome_status_tag(&wide_out) != outcome_status_tag(&out1) {
             return Err(format!(
@@ -1023,6 +1027,23 @@ fn verify_rational_algebra_case(
     }
 
     Ok((request.operation.clone(), name))
+}
+
+fn verify_rational_algebra_case(
+    request: &Request,
+    limits: Limits,
+    nested: usize,
+    max_fallback_bytes: usize,
+) -> Result<(String, String), String> {
+    let name = check(request, limits, nested)?;
+    verify_random_request_case(
+        request,
+        limits,
+        nested,
+        max_fallback_bytes,
+        wide_algebra_limits(),
+        |_| Ok(name),
+    )
 }
 
 #[test]
@@ -1157,7 +1178,7 @@ fn real_roots_request(index: u64) -> (Request, Limits) {
                 request = request.with_operand(role, &text);
             }
         }
-        "count-roots" => match random.below(8) {
+        "count-roots" => match random.below(10) {
             0 => {}
             1 => {
                 let lo = real_roots_bound_text(&mut random);
@@ -1168,11 +1189,12 @@ fn real_roots_request(index: u64) -> (Request, Limits) {
                 request = request.with_operand("upper", &hi);
             }
             3 => {
-                let lo = real_roots_bound_text(&mut random);
-                let extra = real_roots_bound_text(&mut random);
+                let role = random.pick(&["lower", "upper"]);
+                let first = real_roots_bound_text(&mut random);
+                let second = real_roots_bound_text(&mut random);
                 request = request
-                    .with_operand("lower", &lo)
-                    .with_operand("lower", &extra);
+                    .with_operand(role, &first)
+                    .with_operand(role, &second);
             }
             4 => {
                 let lo = real_roots_bound_text(&mut random);
@@ -1182,6 +1204,13 @@ fn real_roots_request(index: u64) -> (Request, Limits) {
                     .with_operand("lower", &lo)
                     .with_operand("upper", &hi)
                     .with_operand("extra", &extra);
+            }
+            5 => {
+                let lo = real_roots_bound_text(&mut random);
+                let hi = real_roots_bound_text(&mut random);
+                request = request
+                    .with_operand("upper", &hi)
+                    .with_operand("lower", &lo);
             }
             _ => {
                 let lo = real_roots_bound_text(&mut random);
@@ -1233,101 +1262,25 @@ fn verify_real_roots_case(
     nested: usize,
     max_fallback_bytes: usize,
 ) -> Result<(String, String), String> {
-    let mut ctx1 = Context::new(limits, CancelFlag::new());
-    let out1 = execute(request, &mut ctx1);
-    let name = match out1.result() {
-        Ok(Settled::Value(_)) => "value".to_owned(),
-        Ok(Settled::State(state)) => format!("state {state:?}"),
-        Ok(other) => return Err(format!("an unknown result: {other:?}")),
-        Err(error) if !is_listed_real_roots(error.kind()) => {
-            return Err(format!("an error of a kind not listed: {error:?}"));
-        }
-        Err(error) => match error.exceeded().map(|exceeded| exceeded.id()) {
-            Some(LimitId::Field(field)) => format!("ResourceLimit {}", field.name()),
-            Some(other) => format!("ResourceLimit {other:?}"),
-            None => format!("{:?}", error.kind()),
+    verify_random_request_case(
+        request,
+        limits,
+        nested,
+        max_fallback_bytes,
+        wide_algebra_limits(),
+        |outcome| match outcome.result() {
+            Ok(Settled::Value(Answer::Roots(_) | Answer::RootCount(_))) => Ok("value".to_owned()),
+            Ok(other) => Err(format!("an unexpected real-roots result: {other:?}")),
+            Err(error) if !is_listed_real_roots(error.kind()) => {
+                Err(format!("an error of a kind not listed: {error:?}"))
+            }
+            Err(error) => match error.exceeded().map(|exceeded| exceeded.id()) {
+                Some(LimitId::Field(field)) => Ok(format!("ResourceLimit {}", field.name())),
+                Some(other) => Ok(format!("ResourceLimit {other:?}")),
+                None => Ok(format!("{:?}", error.kind())),
+            },
         },
-    };
-
-    let ser1 = serialize(&out1, &mut ctx1);
-    if ctx1.retained() != Storage::ZERO || ctx1.open_frames() != 0 {
-        return Err(format!(
-            "retained or frames changed on first run: {request:?}"
-        ));
-    }
-
-    let mut ctx2 = Context::new(limits, CancelFlag::new());
-    let out2 = execute(request, &mut ctx2);
-    let ser2 = serialize(&out2, &mut ctx2);
-    if ctx2.retained() != Storage::ZERO || ctx2.open_frames() != 0 {
-        return Err(format!("retained or frames changed on rerun: {request:?}"));
-    }
-
-    if ctx1.work_used() != ctx2.work_used() || ctx1.output_used() != ctx2.output_used() {
-        return Err(format!(
-            "nondeterministic metering: ({}, {}) vs ({}, {})",
-            ctx1.work_used(),
-            ctx1.output_used(),
-            ctx2.work_used(),
-            ctx2.output_used()
-        ));
-    }
-    if outcome_status_tag(&out1) != outcome_status_tag(&out2) {
-        return Err(format!(
-            "nondeterministic outcome: {} vs {}",
-            outcome_status_tag(&out1),
-            outcome_status_tag(&out2)
-        ));
-    }
-    match (&ser1, &ser2) {
-        (Ok(b1), Ok(b2)) if b1 == b2 => {
-            verify_line_format(b1)?;
-        }
-        (Err(e1), Err(e2)) if e1.kind() == e2.kind() => {}
-        _ => return Err("nondeterministic serialization outcome".to_owned()),
-    }
-
-    if let Err(error) = out1.result() {
-        if error.frames().len().saturating_sub(1) > nested {
-            return Err(format!("more nested frames than the bound: {error:?}"));
-        }
-        let mut fresh = Context::new(Limits::new(), CancelFlag::new());
-        let fallback = serialize(&out1, &mut fresh)
-            .map_err(|err| format!("fallback error serialization failed: {err:?}"))?;
-        let tag = verify_line_format(&fallback)?;
-        if tag != "error" && tag != "error-at" {
-            return Err(format!("unexpected fallback tag {tag} for error outcome"));
-        }
-        if fallback.len() > max_fallback_bytes {
-            return Err(format!(
-                "fallback line length {} exceeded bound {max_fallback_bytes}",
-                fallback.len()
-            ));
-        }
-    }
-
-    if out1.result().is_ok() {
-        let mut wide_ctx = Context::new(wide_algebra_limits(), CancelFlag::new());
-        let wide_out = execute(request, &mut wide_ctx);
-        if outcome_status_tag(&wide_out) != outcome_status_tag(&out1) {
-            return Err(format!(
-                "accepted request changed outcome under wide limits: {} vs {}",
-                outcome_status_tag(&out1),
-                outcome_status_tag(&wide_out)
-            ));
-        }
-        let wide_line = serialize(&wide_out, &mut wide_ctx).map_err(|err| {
-            format!("accepted request failed serialization under wide limits: {err:?}")
-        })?;
-        verify_line_format(&wide_line)?;
-        if let Ok(line1) = &ser1
-            && line1 != &wide_line
-        {
-            return Err("accepted request line differed under wide limits".to_owned());
-        }
-    }
-
-    Ok((request.operation.clone(), name))
+    )
 }
 
 #[test]

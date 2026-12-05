@@ -1812,6 +1812,12 @@ fn least_command_limit(
         "{} ({field:?}): {err:?}",
         case.label
     );
+    assert!(
+        matches!(exceeded.amount(), LimitAmount::Required(needed) if needed >= pass_bound),
+        "{} ({field:?}): unexpected amount {:?} for pass_bound {pass_bound}",
+        case.label,
+        exceeded.amount()
+    );
     (pass_bound, Some(exceeded.amount()), exceeded.scope())
 }
 
@@ -2128,27 +2134,24 @@ fn representative_real_roots_inputs_succeed_at_exact_limits_and_fail_one_below()
     }
 
     // Explicit Sturm coefficient-growth integer-bit pre-check through command execution:
-    // every input coefficient fits in 50 <= 64 bits, while Sturm scaling requires 104 bits.
+    // every input coefficient fits in 51 <= 64 bits, while Sturm scaling requires 104 bits.
     let sturm_growth_input = "1125899906842679*x^4 + 1125899906842681*x^3 - 1125899906842687*x - 1";
     for operation in ["roots", "count-roots"] {
         let request = Request::new(operation, "x", sturm_growth_input);
-        let mut ctx = Context::new(Limits::new().with_max_integer_bits(64), CancelFlag::new());
-        let retained_before = ctx.retained();
-        let outcome = execute(&request, &mut ctx);
-        let err = outcome.result().as_ref().unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{operation}");
-        let exceeded = err.exceeded().unwrap();
-        assert_eq!(exceeded.id(), &LimitId::Field(LimitField::IntegerBits));
-        assert_eq!(exceeded.allowed(), 64);
-        assert_eq!(exceeded.scope(), None);
-        assert!(
-            matches!(exceeded.amount(), LimitAmount::Required(needed) if needed > 64),
-            "{operation}: {:?}",
-            exceeded.amount()
+        let (res, ctx) =
+            run_command_and_serialize(&request, Limits::new().with_max_integer_bits(64));
+        assert_command_limit_failure(
+            operation,
+            ExpectedCommandLimitFailure {
+                field: LimitField::IntegerBits,
+                allowed: 64,
+                needed: None,
+                scope: None,
+                max_output_bytes: 1,
+            },
+            res,
+            &ctx,
         );
-        assert_eq!(ctx.output_used(), 0);
-        assert_eq!(ctx.retained(), retained_before);
-        assert_eq!(ctx.open_frames(), 0);
     }
 }
 
@@ -2217,6 +2220,7 @@ fn cancellation_at_every_charge_point_of_real_roots_commands() {
             case.label
         );
         assert_eq!(immediate_probe.polls(), 1, "{}", case.label);
+        assert_eq!(immediate_ctx.work_used(), 0, "{}", case.label);
         assert_eq!(immediate_ctx.output_used(), 0, "{}", case.label);
         assert_eq!(immediate_ctx.retained(), Storage::ZERO, "{}", case.label);
         assert_eq!(immediate_ctx.open_frames(), 0, "{}", case.label);
