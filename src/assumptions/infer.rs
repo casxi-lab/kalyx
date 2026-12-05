@@ -111,8 +111,16 @@ pub(crate) const fn power_mask(base_mask: u8, exponent: i64) -> u8 {
         // When defined (including `(b^-1)^0` witnesses), the value is 1.
         return 2;
     }
-    if base_mask == ZERO_CLASS && exponent > 0 {
-        return ZERO_CLASS;
+    if base_mask == ZERO_CLASS {
+        return if exponent > 0 {
+            ZERO_CLASS
+        } else {
+            // Negative power of 0 is undefined; stay conservative (`ALL_CLASSES`).
+            ALL_CLASSES
+        };
+    }
+    if base_mask == 0 {
+        return ALL_CLASSES;
     }
     let even = exponent % 2 == 0;
     let mut mask = if base_mask & !REAL_CLASSES == 0 {
@@ -124,7 +132,7 @@ pub(crate) const fn power_mask(base_mask: u8, exponent: i64) -> u8 {
     } else {
         ALL_CLASSES
     };
-    if base_mask & ZERO_CLASS == 0 {
+    if base_mask & ZERO_CLASS == 0 || exponent < 0 {
         mask &= NONZERO_CLASSES;
     }
     if base_mask & !INTEGER_CLASSES == 0 && exponent > 0 {

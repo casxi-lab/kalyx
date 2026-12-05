@@ -17,7 +17,15 @@ function inference slots to the [function registry](../registry/contract.md).
 **Status.** Implemented in `src/assumptions.rs` and `src/assumptions/`, at tier
 A1 (tested with a written contract; no A3 upgrade). Its first production caller
 is the local normalization and assumption queries of function expressions in
-release 0.2. Current deviations: None.
+release 0.2.
+
+### Current deviations
+
+- Testing obligation 8 (representative inputs passing at exact limits and
+  failing one unit, node, or byte below, cancellation at every charge point,
+  1,000 seeded random operations without panicking, and querying deeply nested
+  terms on a 2 MiB thread stack) is pending the follow-up resource-bound test
+  batch.
 
 ## Interface
 

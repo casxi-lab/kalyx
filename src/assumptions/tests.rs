@@ -191,10 +191,15 @@ fn canonical_omission_and_contradictions() {
 fn power_and_group_mask_rules_and_iterative_deep_query() {
     assert_eq!(power_mask(1, 2), 1);
     assert_eq!(power_mask(1, 0), 2);
+    assert_eq!(power_mask(1, -1), 63);
+    assert_eq!(power_mask(1, -2), 63);
     assert_eq!(power_mask(4, 2), 2);
     assert_eq!(power_mask(4, 3), 4);
     assert_eq!(power_mask(4, -2), 10);
     assert_eq!(power_mask(31, 2), 11);
+    assert_eq!(power_mask(31, -1), 30);
+    assert_eq!(power_mask(31, -2), 10);
+    assert_eq!(power_mask(11, -1), 10);
     assert_eq!(power_mask(30, 2), 10);
     assert_eq!(group_masks(&[2, 32], true), 32);
     assert_eq!(group_masks(&[1, 32], true), 1);

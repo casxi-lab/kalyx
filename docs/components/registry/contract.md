@@ -18,10 +18,13 @@ registry is a crate-internal module: it has no public interface, and the
 public names of the crate root do not change. It is ported from the
 registry of the earlier implementation, as [PORTING](../../../PORTING.md)
 records. The call constructor of the term core reads its records and its
-identity list ([terms](../terms/contract.md#the-call-constructor)); its first
+identity list ([terms](../terms/contract.md#the-call-constructor)), and the
+[assumption system](../assumptions/contract.md) reads the property-inference
+slot of its records; its first
 production caller is planned to be the function-expression baseline of
 release 0.2, with the derivatives and Taylor series of function
-expressions, and the call constructor, in the same release, is not counted
+expressions, and the call constructor and assumption system, in the same
+release, are not counted
 as the first caller. The registry fixes all its slots at once, an exception
 that the [architecture](../../architecture.md#components) lists.
 
@@ -34,10 +37,11 @@ that the [architecture](../../architecture.md#components) lists.
   that reports a name that the registry does not hold; the representation
   of the records for proof.
 - **Planned.** The readers of the records and of the identity list besides
-  the call constructor of the term core, which reads them: the call table of
+  the call constructor of the term core and the assumption system, which read
+  them: the call table of
   the parser, the builder of function values, the scoped rewriting `f-refine`,
-  differentiation, the Taylor and Laurent series of function expressions
-  and the assumption system; the regular-point method of `asin`, `acos` and
+  differentiation, and the Taylor and Laurent series of function
+  expressions; the regular-point method of `asin`, `acos` and
   `atan`, which the Taylor series of function expressions are to fill in
   release 0.2; the completeness and consistency tests of the records; and
   the slots of the [exemption list](#exemption-list), each with its

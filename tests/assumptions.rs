@@ -633,6 +633,40 @@ fn queries_return_proved_refuted_and_unknown_with_matching_truth() {
         "r^2 positive",
     );
 
+    let r_inv = r.power(-1, &mut ctx).unwrap();
+    assert_decision(
+        scope.query(&r_inv, Property::Nonzero, &mut ctx).unwrap(),
+        (Truth::True, Evidence::Proved),
+        "r^-1 nonzero",
+    );
+    assert_decision(
+        scope.query(&r_inv, Property::Positive, &mut ctx).unwrap(),
+        (Truth::Unknown, Evidence::Unknown),
+        "r^-1 positive",
+    );
+
+    let r_inv_sq = r.power(-2, &mut ctx).unwrap();
+    assert_decision(
+        scope
+            .query(&r_inv_sq, Property::Positive, &mut ctx)
+            .unwrap(),
+        (Truth::True, Evidence::Proved),
+        "r^-2 positive",
+    );
+
+    let z_sym = Term::symbol("z", &mut ctx).unwrap();
+    let z_inv = z_sym.power(-1, &mut ctx).unwrap();
+    assert_decision(
+        scope.query(&z_inv, Property::Zero, &mut ctx).unwrap(),
+        (Truth::Unknown, Evidence::Unknown),
+        "0^-1 zero unknown",
+    );
+    assert_decision(
+        scope.query(&z_inv, Property::Nonzero, &mut ctx).unwrap(),
+        (Truth::Unknown, Evidence::Unknown),
+        "0^-1 nonzero unknown",
+    );
+
     let r_sq_plus_one = Term::sum(&[r_sq, one], &mut ctx).unwrap();
     assert_decision(
         scope

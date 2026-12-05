@@ -23,7 +23,7 @@ use std::str::FromStr;
 
 use crate::context::{Storage, StorageCost};
 use crate::number::Rational;
-use crate::registry::{self, FunctionId};
+use crate::registry::{self, FunctionId, FunctionInference, FunctionRole};
 use crate::term::{Term, TermKind};
 use crate::{Context, Error, Evidence, FaultKind, LimitScope, Result, Truth};
 
@@ -546,17 +546,8 @@ impl Assumptions {
                 };
                 let args = node.children();
                 let id = registry::lookup(head.as_bytes());
-                let literal_degree = match id {
-                    Some(FunctionId::Sqrt) => Some(2),
-                    Some(FunctionId::Rootn) => match args.get(1).and_then(Term::as_number) {
-                        Some(degree) if degree.is_integer() && degree.is_positive() => degree
-                            .numerator()
-                            .magnitude_u64()
-                            .and_then(|value| i64::try_from(value).ok()),
-                        _ => None,
-                    },
-                    _ => None,
-                };
+                let literal_degree =
+                    id.and_then(|function_id| call_literal_degree(function_id, args));
                 stack.push(EvalStep::CombineCall(id, literal_degree, args.len()));
                 for arg in args.iter().rev() {
                     stack.push(EvalStep::Visit(arg));
@@ -618,6 +609,32 @@ fn constant_mask(name: &str) -> u8 {
         "pi" => 8,
         "i" => 32,
         _ => ALL_CLASSES,
+    }
+}
+
+/// Extracts a positive integer literal degree from a root call's registry
+/// metadata (`Degree` argument role, or implicit degree 2 when a `Root`
+/// record has no `Degree` argument).
+fn call_literal_degree(id: FunctionId, args: &[Term]) -> Option<i64> {
+    if !matches!(registry::items(id).inference, FunctionInference::Root) {
+        return None;
+    }
+    let record = registry::record(id);
+    if let Some(position) = record
+        .roles
+        .iter()
+        .take(record.arity)
+        .position(|role| matches!(role, FunctionRole::Degree))
+    {
+        match args.get(position).and_then(Term::as_number) {
+            Some(degree) if degree.is_integer() && degree.is_positive() => degree
+                .numerator()
+                .magnitude_u64()
+                .and_then(|value| i64::try_from(value).ok()),
+            _ => None,
+        }
+    } else {
+        Some(2)
     }
 }
 
