@@ -893,10 +893,53 @@ fn outcome_status_tag(outcome: &kalyx::Outcome) -> String {
     }
 }
 
+/// Reads the fallback line byte bound `$B = <n>$` from the command contract.
+fn fallback_bound() -> usize {
+    let bounds: Vec<usize> = CONTRACT
+        .split("$B = ")
+        .skip(1)
+        .filter_map(|after| {
+            let (token, _) = after.split_once('$')?;
+            token.parse().ok()
+        })
+        .collect();
+    assert!(!bounds.is_empty(), "command contract states numeric $B");
+    assert!(
+        bounds.windows(2).all(|pair| pair[0] == pair[1]),
+        "{bounds:?}"
+    );
+    bounds[0]
+}
+
+/// Verifies serialized output line kind (`value`, `answer`, `error`, `error-at`) and tab field count.
+fn verify_line_format(line: &[u8]) -> Result<&'static str, String> {
+    if line.last() != Some(&b'\n') {
+        return Err(format!("serialized line lacks trailing newline: {line:?}"));
+    }
+    let body = &line[..line.len() - 1];
+    if body.contains(&b'\n') {
+        return Err(format!(
+            "serialized line contains embedded newline: {line:?}"
+        ));
+    }
+    let fields: Vec<&[u8]> = body.split(|b| *b == b'\t').collect();
+    match fields.first().copied() {
+        Some(b"value") if fields.len() == 5 => Ok("value"),
+        Some(b"answer") if fields.len() == 8 => Ok("answer"),
+        Some(b"error") if fields.len() == 11 => Ok("error"),
+        Some(b"error-at") if fields.len() == 12 => Ok("error-at"),
+        _ => Err(format!(
+            "unexpected serialized line tag or field count ({}): {line:?}",
+            fields.len()
+        )),
+    }
+}
+
 fn verify_rational_algebra_case(
     request: &Request,
     limits: Limits,
     nested: usize,
+    max_fallback_bytes: usize,
 ) -> Result<(String, String), String> {
     let name = check(request, limits, nested)?;
 
@@ -934,18 +977,44 @@ fn verify_rational_algebra_case(
         ));
     }
     match (&ser1, &ser2) {
-        (Ok(b1), Ok(b2)) if b1 == b2 => {}
+        (Ok(b1), Ok(b2)) if b1 == b2 => {
+            verify_line_format(b1)?;
+        }
         (Err(e1), Err(e2)) if e1.kind() == e2.kind() => {}
         _ => return Err("nondeterministic serialization outcome".to_owned()),
+    }
+
+    if out1.result().is_err() {
+        let mut fresh = Context::new(Limits::new(), CancelFlag::new());
+        let fallback = serialize(&out1, &mut fresh)
+            .map_err(|err| format!("fallback error serialization failed: {err:?}"))?;
+        let tag = verify_line_format(&fallback)?;
+        if tag != "error" && tag != "error-at" {
+            return Err(format!("unexpected fallback tag {tag} for error outcome"));
+        }
+        if fallback.len() > max_fallback_bytes {
+            return Err(format!(
+                "fallback line length {} exceeded bound {max_fallback_bytes}",
+                fallback.len()
+            ));
+        }
     }
 
     // Accepted outputs must also succeed identically under wide limits.
     if out1.result().is_ok() {
         let mut wide_ctx = Context::new(wide_algebra_limits(), CancelFlag::new());
         let wide_out = execute(request, &mut wide_ctx);
+        if outcome_status_tag(&wide_out) != outcome_status_tag(&out1) {
+            return Err(format!(
+                "accepted request changed outcome under wide limits: {} vs {}",
+                outcome_status_tag(&out1),
+                outcome_status_tag(&wide_out)
+            ));
+        }
         let wide_line = serialize(&wide_out, &mut wide_ctx).map_err(|err| {
             format!("accepted request failed serialization under wide limits: {err:?}")
         })?;
+        verify_line_format(&wide_line)?;
         if let Ok(line1) = &ser1
             && line1 != &wide_line
         {
@@ -959,13 +1028,16 @@ fn verify_rational_algebra_case(
 #[test]
 fn seeded_random_rational_algebra_requests_never_panic() {
     let nested = nested_frames();
+    let max_fallback_bytes = fallback_bound();
     let mut successes: BTreeMap<String, u64> = BTreeMap::new();
     let mut errors: BTreeMap<String, u64> = BTreeMap::new();
+    let mut seen_fault = false;
+    let mut seen_limit = false;
 
     for index in 0..RATIONAL_ALGEBRA_CASES {
         let (request, limits) = rational_algebra_request(index);
         let found = catch_unwind(AssertUnwindSafe(|| {
-            verify_rational_algebra_case(&request, limits, nested)
+            verify_rational_algebra_case(&request, limits, nested, max_fallback_bytes)
         }));
         let (op, name) = match found {
             Ok(Ok(pair)) => pair,
@@ -979,12 +1051,22 @@ fn seeded_random_rational_algebra_requests_never_panic() {
         if name == "value" {
             *successes.entry(op).or_default() += 1;
         } else {
+            if name.starts_with("Fault(") {
+                seen_fault = true;
+            } else if name.starts_with("ResourceLimit ") {
+                seen_limit = true;
+            }
             *errors.entry(op).or_default() += 1;
         }
     }
 
     println!("rational algebra successes: {successes:?}");
     println!("rational algebra errors: {errors:?}");
+    assert!(seen_fault, "expected Fault errors across random batch");
+    assert!(
+        seen_limit,
+        "expected ResourceLimit errors across random batch"
+    );
     for op in RATIONAL_ALGEBRA_OPERATIONS {
         assert!(
             successes.get(op).copied().unwrap_or(0) > 0,

@@ -30,7 +30,12 @@
 //!   `Integers` exact division;
 //! - `advanced_algebra_fixture_matches_resultant_discriminant_and_gcdex`:
 //!   99-row fixture check for `subresultant_resultant`, `discriminant`,
-//!   `multimodular_gcd`, `PolynomialRing::gcd`, and `PolynomialRing::extended_gcd`.
+//!   `multimodular_gcd`, `PolynomialRing::gcd`, and `PolynomialRing::extended_gcd`;
+//! - `representative_rational_algebra_inputs_succeed_at_exact_limits_and_fail_one_below`:
+//!   exact resource-limit and one-below boundary verification across representative
+//!   rational algebra requests, intermediate integer bit pre-checks, and monic GCD growth;
+//! - `cancellation_at_every_charge_point_of_rational_algebra_commands`:
+//!   cancellation injection at every charge point across execution and serialization.
 
 #![allow(
     clippy::panic,
