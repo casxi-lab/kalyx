@@ -333,7 +333,9 @@ powers; a negative power in a term fails its expansion, as
   `representative_multivariate_ops_succeed_at_exact_limits_and_fail_one_below`,
   `cancellation_at_every_charge_point_of_multivariate_ops`, and
   `seeded_random_multivariate_library_calls_never_panic` in
-  `tests/multivariate.rs`, and the statements of the specification that
+  `tests/multivariate.rs`,
+  `multivariate_rings_charge_exactly_and_cancel_at_every_point` in
+  `tests/coefficient.rs`, and the statements of the specification that
   [requirements and statements](#requirements-and-statements) lists.
 
 ### MVP-R06
@@ -619,8 +621,8 @@ polynomial inspectors, perform pure bounded reads and omit `context`.
   limits (`max_work`, `max_nodes`, `max_storage_bytes`, `max_exponent`),
   one-below failures, and every-point cancellation ($1..=K$) on `multiply`,
   `power`, and `substitute` while preserving inputs and `Context::retained()`,
-  `deep_multivariate_ops_run_on_two_mib_thread_stack` verifies 2,500-layer
-  nested `expand`, `substitute`, and `to_term` on a 2 MiB stack (and
+  `deep_multivariate_ops_run_on_two_mib_thread_stack` verifies 2,504-layer
+  nested `expand` followed by `substitute` and `to_term` on a 2 MiB stack (and
   `LimitField::Depth` rejection below depth), and
   `seeded_random_multivariate_library_calls_never_panic` executes 1,000
   fixed-seed random calls across `multiply`, `power`, and `substitute` with

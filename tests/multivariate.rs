@@ -1775,7 +1775,7 @@ fn multivariate_fixture_ninety_six_rows_match_library() {
 // ---------------------------------------------------------------------------
 // Resource bounds, cancellation, rollback, deep traversal, and random calls
 
-const RB_HELD: Storage = Storage::new(2, 11);
+const HELD: Storage = Storage::new(2, 11);
 
 type PolySnapshot = (Vec<Vec<u32>>, Vec<Rational>);
 type MultivariateOp = Box<dyn Fn(&mut Context) -> kalyx::Result<MultivariatePolynomial<Rationals>>>;
@@ -1800,7 +1800,7 @@ struct MultivariateRepresentative {
 impl MultivariateRepresentative {
     fn held_run(&self, mut c: Context) -> (kalyx::Result<MultivariatePolynomial<Rationals>>, u64) {
         let before_inputs = (self.inputs)();
-        let token = c.reserve(RB_HELD).unwrap();
+        let token = c.reserve(HELD).unwrap();
         let retained_before = c.retained();
         let outcome = (self.run)(&mut c);
         assert_eq!(
@@ -1821,8 +1821,8 @@ impl MultivariateRepresentative {
 
     fn least_storage_limit(&self, field: LimitField) -> u64 {
         let mut limit = match field {
-            LimitField::Nodes => RB_HELD.nodes,
-            LimitField::StorageBytes => RB_HELD.bytes,
+            LimitField::Nodes => HELD.nodes,
+            LimitField::StorageBytes => HELD.bytes,
             other => panic!("unexpected storage field {other:?}"),
         };
         loop {
@@ -1857,20 +1857,20 @@ impl MultivariateRepresentative {
     }
 }
 
-fn rb_representatives() -> Vec<MultivariateRepresentative> {
+fn representatives() -> Vec<MultivariateRepresentative> {
     let mut build = default_context();
 
     // Representative multiply in Q[x, y] (grevlex):
     // (x^2 y + 3/2 x - 1) * (2 x y^2 - y + 5/3)
     // = 2 x^3 y^3 + 2 x^2 y^2 + 5/3 x^2 y - 2 x y^2 - 3/2 x y + 5/2 x + y - 5/3 (8 terms)
-    let r_b01 = MultivariateRing::new(
+    let mul_ring = MultivariateRing::new(
         Rationals,
         &["x", "y"],
         MonomialOrder::GradedReverseLex,
         &mut build,
     )
     .unwrap();
-    let a_b01 = r_b01
+    let mul_left = mul_ring
         .from_terms(
             &[
                 (&[2, 1], Rational::from(1_i64)),
@@ -1880,7 +1880,7 @@ fn rb_representatives() -> Vec<MultivariateRepresentative> {
             &mut build,
         )
         .unwrap();
-    let b_b01 = r_b01
+    let mul_right = mul_ring
         .from_terms(
             &[
                 (&[1, 2], Rational::from(2_i64)),
@@ -1890,7 +1890,7 @@ fn rb_representatives() -> Vec<MultivariateRepresentative> {
             &mut build,
         )
         .unwrap();
-    let exp_b01 = r_b01
+    let mul_expected = mul_ring
         .from_terms(
             &[
                 (&[0, 0], rational(-5, 3)),
@@ -1905,25 +1905,25 @@ fn rb_representatives() -> Vec<MultivariateRepresentative> {
             &mut build,
         )
         .unwrap();
-    assert_eq!(exp_b01.monomials().len(), 8);
-    let a_b01_in = a_b01.clone();
-    let b_b01_in = b_b01.clone();
-    let b01 = MultivariateRepresentative {
+    assert_eq!(mul_expected.monomials().len(), 8);
+    let mul_left_in = mul_left.clone();
+    let mul_right_in = mul_right.clone();
+    let multiply_case = MultivariateRepresentative {
         name: "multiply",
-        expected: exp_b01,
+        expected: mul_expected,
         expected_work: 37,
         expected_nodes: 51,
         expected_bytes: 202,
         expected_charges: 37,
-        run: Box::new(move |c| r_b01.multiply(&a_b01, &b_b01, c)),
-        inputs: Box::new(move || vec![snapshot_poly(&a_b01_in), snapshot_poly(&b_b01_in)]),
+        run: Box::new(move |c| mul_ring.multiply(&mul_left, &mul_right, c)),
+        inputs: Box::new(move || vec![snapshot_poly(&mul_left_in), snapshot_poly(&mul_right_in)]),
         exponent_limit: None,
     };
 
     // Representative power in Q[x, y] (lex): (x + 2y - 1/2)^4 (15 terms)
-    let r_b02 =
+    let pow_ring =
         MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::Lex, &mut build).unwrap();
-    let a_b02 = r_b02
+    let pow_base = pow_ring
         .from_terms(
             &[
                 (&[1, 0], Rational::from(1_i64)),
@@ -1933,7 +1933,7 @@ fn rb_representatives() -> Vec<MultivariateRepresentative> {
             &mut build,
         )
         .unwrap();
-    let exp_b02 = r_b02
+    let pow_expected = pow_ring
         .from_terms(
             &[
                 (&[0, 0], rational(1, 16)),
@@ -1955,31 +1955,31 @@ fn rb_representatives() -> Vec<MultivariateRepresentative> {
             &mut build,
         )
         .unwrap();
-    assert_eq!(exp_b02.monomials().len(), 15);
-    let a_b02_in = a_b02.clone();
-    let b02 = MultivariateRepresentative {
+    assert_eq!(pow_expected.monomials().len(), 15);
+    let pow_base_in = pow_base.clone();
+    let power_case = MultivariateRepresentative {
         name: "power",
-        expected: exp_b02,
+        expected: pow_expected,
         expected_work: 205,
         expected_nodes: 93,
         expected_bytes: 392,
         expected_charges: 205,
-        run: Box::new(move |c| r_b02.power(&a_b02, 4, c)),
-        inputs: Box::new(move || vec![snapshot_poly(&a_b02_in)]),
+        run: Box::new(move |c| pow_ring.power(&pow_base, 4, c)),
+        inputs: Box::new(move || vec![snapshot_poly(&pow_base_in)]),
         exponent_limit: Some(4),
     };
 
     // Representative substitute in Q[x, y, z] (block(1)):
     // x^2 y - 3 y z + 1/4 with { x -> y + z, y -> x^2 - 1 }
     // = (y + z)^2 (x^2 - 1) - 3 (x^2 - 1) z + 1/4
-    let r_b03 = MultivariateRing::new(
+    let sub_ring = MultivariateRing::new(
         Rationals,
         &["x", "y", "z"],
         MonomialOrder::block(1),
         &mut build,
     )
     .unwrap();
-    let a_b03 = r_b03
+    let sub_target = sub_ring
         .from_terms(
             &[
                 (&[2, 1, 0], Rational::from(1_i64)),
@@ -1989,7 +1989,7 @@ fn rb_representatives() -> Vec<MultivariateRepresentative> {
             &mut build,
         )
         .unwrap();
-    let sub_x = r_b03
+    let sub_x = sub_ring
         .from_terms(
             &[
                 (&[0, 1, 0], Rational::from(1_i64)),
@@ -1998,7 +1998,7 @@ fn rb_representatives() -> Vec<MultivariateRepresentative> {
             &mut build,
         )
         .unwrap();
-    let sub_y = r_b03
+    let sub_y = sub_ring
         .from_terms(
             &[
                 (&[2, 0, 0], Rational::from(1_i64)),
@@ -2007,11 +2007,11 @@ fn rb_representatives() -> Vec<MultivariateRepresentative> {
             &mut build,
         )
         .unwrap();
-    let bindings_b03 = BTreeMap::from([
+    let sub_bindings = BTreeMap::from([
         ("x".to_owned(), sub_x.clone()),
         ("y".to_owned(), sub_y.clone()),
     ]);
-    let exp_b03 = r_b03
+    let sub_expected = sub_ring
         .from_terms(
             &[
                 (&[0, 0, 0], rational(1, 4)),
@@ -2027,20 +2027,20 @@ fn rb_representatives() -> Vec<MultivariateRepresentative> {
             &mut build,
         )
         .unwrap();
-    let a_b03_in = a_b03.clone();
+    let sub_target_in = sub_target.clone();
     let sub_x_in = sub_x;
     let sub_y_in = sub_y;
-    let b03 = MultivariateRepresentative {
+    let substitute_case = MultivariateRepresentative {
         name: "substitute",
-        expected: exp_b03,
+        expected: sub_expected,
         expected_work: 96,
         expected_nodes: 61,
         expected_bytes: 233,
         expected_charges: 93,
-        run: Box::new(move |c| r_b03.substitute(&a_b03, &bindings_b03, c)),
+        run: Box::new(move |c| sub_ring.substitute(&sub_target, &sub_bindings, c)),
         inputs: Box::new(move || {
             vec![
-                snapshot_poly(&a_b03_in),
+                snapshot_poly(&sub_target_in),
                 snapshot_poly(&sub_x_in),
                 snapshot_poly(&sub_y_in),
             ]
@@ -2048,12 +2048,12 @@ fn rb_representatives() -> Vec<MultivariateRepresentative> {
         exponent_limit: None,
     };
 
-    vec![b01, b02, b03]
+    vec![multiply_case, power_case, substitute_case]
 }
 
 #[test]
 fn representative_multivariate_ops_succeed_at_exact_limits_and_fail_one_below() {
-    let reps = rb_representatives();
+    let reps = representatives();
     for rep in &reps {
         let name = rep.name;
         let (outcome, work) = rep.held_run(default_context());
@@ -2071,8 +2071,8 @@ fn representative_multivariate_ops_succeed_at_exact_limits_and_fail_one_below() 
         let nodes = rep.least_storage_limit(LimitField::Nodes);
         let bytes = rep.least_storage_limit(LimitField::StorageBytes);
         assert_eq!(work, rep.expected_work, "{name} work");
-        assert_eq!(nodes - RB_HELD.nodes, rep.expected_nodes, "{name} nodes");
-        assert_eq!(bytes - RB_HELD.bytes, rep.expected_bytes, "{name} bytes");
+        assert_eq!(nodes - HELD.nodes, rep.expected_nodes, "{name} nodes");
+        assert_eq!(bytes - HELD.bytes, rep.expected_bytes, "{name} bytes");
 
         let mut exact = Limits::new()
             .with_max_work(work)
@@ -2132,7 +2132,7 @@ fn representative_multivariate_ops_succeed_at_exact_limits_and_fail_one_below() 
 
 #[test]
 fn cancellation_at_every_charge_point_of_multivariate_ops() {
-    let reps = rb_representatives();
+    let reps = representatives();
     for rep in &reps {
         let name = rep.name;
         let probe = CountingProbe::never();
@@ -2281,6 +2281,10 @@ fn random_mv_limits(seq: &mut Sequence) -> Limits {
         1 => limits.with_max_nodes(u64::try_from(seq.next_in(0, 32)).unwrap()),
         2 => limits.with_max_storage_bytes(u64::try_from(seq.next_in(0, 200)).unwrap()),
         3 => limits.with_max_exponent(u64::try_from(seq.next_in(0, 8)).unwrap()),
+        4 => limits
+            .with_max_work(u64::try_from(seq.next_in(0, 80)).unwrap())
+            .with_max_nodes(u64::try_from(seq.next_in(0, 48)).unwrap())
+            .with_max_storage_bytes(u64::try_from(seq.next_in(0, 240)).unwrap()),
         _ => limits,
     }
 }
@@ -2326,7 +2330,7 @@ fn run_random_mv_case(index: u64) -> (RandomMvOutcome, bool, u64) {
     }
     let limits = random_mv_limits(&mut seq);
     let mut c = context(limits);
-    let held = c.reserve(RB_HELD);
+    let held = c.reserve(HELD);
     let retained_before = c.retained();
     let a_snap = snapshot_poly(&a);
     let b_snap = snapshot_poly(&b);
