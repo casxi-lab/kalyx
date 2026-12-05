@@ -15,6 +15,13 @@ code (see [Sources](#sources)):
   `the_polynomial_fixtures_agree_at_the_library_level` in
   `tests/polynomials.rs` computes every row through the polynomial API and
   compares the results with the answers.
+- `advanced_algebra.tsv` holds 99 polynomial pairs over $\mathbb{Q}$ with
+  their Sylvester resultants and the discriminants of the first polynomial.
+  The test
+  `advanced_algebra_fixture_matches_resultant_discriminant_and_gcdex` in
+  `tests/rational_algebra.rs` computes every row through the algebra and
+  polynomial APIs and checks the resultant, discriminant, GCD, and Bézout
+  identity.
 
 ## Format
 
@@ -86,6 +93,27 @@ id	operation	source	degree:numerator/denominator
 row, any comment or empty line after it, a row without exactly four columns
 and a repeated `id`, and checks that the file has 141 rows.
 
+### `advanced_algebra.tsv`
+
+```text
+f	g	Sylvester resultant	discriminant
+```
+
+The polynomial columns `f` and `g` use the same term syntax in $x$ over
+$\mathbb{Q}$ as `polynomial_algorithms.tsv`, and the scalar columns hold
+exact rational values written as integers or reduced fractions `n/d`.
+
+| Column | Meaning |
+| --- | --- |
+| `f` | The first polynomial $f$. |
+| `g` | The second polynomial $g$. |
+| `Sylvester resultant` | The Sylvester resultant $\mathrm{res}(f, g) \in \mathbb{Q}$. |
+| `discriminant` | The discriminant $\mathrm{disc}(f) \in \mathbb{Q}$ of the first polynomial $f$. |
+
+`tests/rational_algebra.rs` rejects a file whose first line is not the header
+row, any comment or empty line after it and a row without exactly four
+columns, and checks that the file has 99 rows.
+
 ## Sources
 
 The 518 rows of `integer_paths.tsv` come from
@@ -97,8 +125,10 @@ arithmetic; the generator is not public.
 
 The 320 rows of `polynomial_algorithms.tsv` come from
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/polynomial_algorithms.tsv`,
-and the 141 rows of `coefficients.tsv` from
+the 141 rows of `coefficients.tsv` from
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/coefficients.tsv`,
+and the 99 rows of `advanced_algebra.tsv` from
+`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/advanced_algebra.tsv`,
 fixtures of the earlier implementation, unchanged and in their order there;
 only their comment lines were replaced by the header row. The expected
 values were computed by an independent generator with exact rational
@@ -106,7 +136,11 @@ arithmetic on dense lists of coefficients, from the seed `0xCA53104` for
 `polynomial_algorithms.tsv`; the generator is not public. The SHA-256 of the
 rows below the header row is
 `6dbe7e7bba9d5f50795e30d0a797c0f95912da9feed374452f2515eae9d2cafe` for
-`polynomial_algorithms.tsv` and
+`polynomial_algorithms.tsv`,
 `c8c81ed1e8f902e799ff2ef0a5d98ac95e7255597fbf390038e53cf2e184a479` for
-`coefficients.tsv`, the same as that of the rows below the comment lines of
-the source files.
+`coefficients.tsv`, and
+`650d7c9034aa42e89a78617ad7728ee2ef4aed23461406a7968676571368a663` for
+`advanced_algebra.tsv`, the same as that of the rows below the comment lines
+of the source files. The SHA-256 of the source file
+`fixtures/advanced_algebra.tsv` in `cas-project` is
+`2a1c568c22f662d16ed73b0182c7c279dd52a014209818c8281e2914bd83a9bb`.

@@ -2615,6 +2615,7 @@ fn command_entry_positive_examples_for_all_seven_operations() {
     );
     assert!(is(value(&outcome), "-1"));
     assert_eq!(line(&outcome), "value\t0\t0\t0\t-1\n");
+    assert_shape(&line(&outcome), &outcome);
 
     let (outcome, _) = run(
         &Request::new("discriminant", "t", "3*t^2 + t + 1"),
@@ -2622,6 +2623,7 @@ fn command_entry_positive_examples_for_all_seven_operations() {
     );
     assert!(is(value(&outcome), "-11"));
     assert_eq!(line(&outcome), "value\t0\t0\t0\t-11\n");
+    assert_shape(&line(&outcome), &outcome);
 
     let (outcome, _) = run(
         &Request::new("compose", "x", "x^2").with_operand("inner", "x + 1"),
@@ -2629,6 +2631,7 @@ fn command_entry_positive_examples_for_all_seven_operations() {
     );
     assert!(is(value(&outcome), "1 + 2*x + x^2"));
     assert_eq!(line(&outcome), "value\t0\t0\t0\t1 + 2*x + x^2\n");
+    assert_shape(&line(&outcome), &outcome);
 
     let (outcome, _) = run(
         &Request::new("squarefree", "x", "(2*x + 1)^2*(3*x - 2)^3"),
@@ -2642,18 +2645,28 @@ fn command_entry_positive_examples_for_all_seven_operations() {
         "answer\t0\t0\t0\tsquarefree\t108*(1/2 + x)^2*(-2/3 + x)^3\t-\t-\n"
     );
     assert_shape(&line(&outcome), &outcome);
+
+    let (outcome, _) = run(&Request::new("squarefree", "u", "4*u^2 - 4"), Limits::new());
+    assert_eq!(
+        line(&outcome),
+        "answer\t0\t0\t0\tsquarefree\t4*(-1 + u^2)\t-\t-\n"
+    );
+    assert_shape(&line(&outcome), &outcome);
 }
 
 #[test]
 fn command_entry_negative_examples_for_all_seven_operations() {
-    // Missing required role fails with Syntax without span or frames.
-    for (op, role) in [
+    let binary_ops = [
         ("divrem", "divisor"),
         ("gcd", "right"),
         ("gcdex", "right"),
         ("resultant", "right"),
         ("compose", "inner"),
-    ] {
+    ];
+    let unary_ops = ["discriminant", "squarefree"];
+
+    // Missing, duplicate, and unknown roles, plus operand-0 vs operand-1 fault attribution.
+    for (op, role) in binary_ops {
         let (outcome, _) = run(&Request::new(op, "x", "x"), Limits::new());
         let err = error(&outcome);
         assert_fault(err, FaultKind::Syntax, None);
@@ -2668,14 +2681,34 @@ fn command_entry_negative_examples_for_all_seven_operations() {
         assert_fault(error(&outcome), FaultKind::Syntax, None);
         assert_eq!(frames(error(&outcome)), [(op, 2)]);
 
-        // Foreign symbol in the role operand carries the role's index 1.
-        let foreign = Request::new(op, "x", "x").with_operand(role, "y");
-        let (outcome, _) = run(&foreign, Limits::new());
-        assert_fault(error(&outcome), FaultKind::UnknownSymbol, None);
-        assert_eq!(frames(error(&outcome)), [(op, 1)]);
-        let serialized = line(&outcome);
-        assert!(serialized.starts_with("error-at\t"), "{serialized}");
-        assert!(serialized.ends_with("\t1\n"), "{serialized}");
+        // Unknown role after the required role fails with Unsupported at index 2.
+        let wrong_role = Request::new(op, "x", "x")
+            .with_operand(role, "1")
+            .with_operand("extra", "2");
+        let (outcome, _) = run(&wrong_role, Limits::new());
+        assert_fault(error(&outcome), FaultKind::Unsupported, None);
+        assert_eq!(frames(error(&outcome)), [(op, 2)]);
+
+        for (bad_input, expected_fault, expected_span) in [
+            ("y", FaultKind::UnknownSymbol, None),
+            ("1/x", FaultKind::NotPolynomial, None),
+            ("x^(1/2)", FaultKind::NonIntegerExponent, Span::new(2, 7)),
+        ] {
+            // Fault in input (operand 0) carries index 0.
+            let bad_zero = Request::new(op, "x", bad_input).with_operand(role, "1");
+            let (outcome, _) = run(&bad_zero, Limits::new());
+            assert_fault(error(&outcome), expected_fault, expected_span);
+            assert_eq!(frames(error(&outcome)), [(op, 0)], "{op}: {bad_input}");
+
+            // Fault in role operand (operand 1) carries index 1.
+            let bad_one = Request::new(op, "x", "x").with_operand(role, bad_input);
+            let (outcome, _) = run(&bad_one, Limits::new());
+            assert_fault(error(&outcome), expected_fault, expected_span);
+            assert_eq!(frames(error(&outcome)), [(op, 1)], "{op}: {bad_input}");
+            let serialized = line(&outcome);
+            assert!(serialized.starts_with("error-at\t"), "{serialized}");
+            assert!(serialized.ends_with("\t1\n"), "{serialized}");
+        }
     }
 
     // Division by zero in divrem.
@@ -2684,16 +2717,20 @@ fn command_entry_negative_examples_for_all_seven_operations() {
         Limits::new(),
     );
     assert_fault(error(&outcome), FaultKind::DivisionByZero, None);
+    assert_eq!(frames(error(&outcome)), [("divrem", 0)]);
 
-    // Unary operations reject foreign symbols, non-polynomials, and unknown roles.
-    for op in ["discriminant", "squarefree"] {
-        let (outcome, _) = run(&Request::new(op, "x", "x + y"), Limits::new());
-        assert_fault(error(&outcome), FaultKind::UnknownSymbol, None);
-        assert_eq!(frames(error(&outcome)), [(op, 0)]);
-
-        let (outcome, _) = run(&Request::new(op, "x", "x^(-1)"), Limits::new());
-        assert_fault(error(&outcome), FaultKind::NotPolynomial, None);
-        assert_eq!(frames(error(&outcome)), [(op, 0)]);
+    // Unary operations reject foreign symbols, non-polynomials, non-integer exponents, and unknown roles.
+    for op in unary_ops {
+        for (bad_input, expected_fault, expected_span) in [
+            ("x + y", FaultKind::UnknownSymbol, None),
+            ("1/x", FaultKind::NotPolynomial, None),
+            ("x^(-1)", FaultKind::NotPolynomial, None),
+            ("x^(1/2)", FaultKind::NonIntegerExponent, Span::new(2, 7)),
+        ] {
+            let (outcome, _) = run(&Request::new(op, "x", bad_input), Limits::new());
+            assert_fault(error(&outcome), expected_fault, expected_span);
+            assert_eq!(frames(error(&outcome)), [(op, 0)], "{op}: {bad_input}");
+        }
 
         let (outcome, _) = run(
             &Request::new(op, "x", "x").with_operand("right", "x"),
@@ -2739,6 +2776,10 @@ fn new_value_kinds_display_deterministically_and_charge_output_bytes() {
         (
             Request::new("gcdex", "x", "(x + 1)*(x - 1)").with_operand("right", "x - 1"),
             Request::new("gcdex", "x", "-1 + x^2").with_operand("right", "-1 + x"),
+        ),
+        (
+            Request::new("squarefree", "x", "(x + 1)^2"),
+            Request::new("squarefree", "x", "x^2 + 2*x + 1"),
         ),
         (
             Request::new("squarefree", "x", "(2*x + 1)^2*(3*x - 2)^3"),
@@ -2824,8 +2865,14 @@ fn new_value_kinds_display_deterministically_and_charge_output_bytes() {
 #[test]
 fn new_value_kinds_display_grammar_parses_back() {
     let c = &mut context(wide());
+    let serialized_display = |outcome: &Outcome, ctx: &mut Context| -> String {
+        let line_bytes = serialize(outcome, ctx).unwrap();
+        let line_str = std::str::from_utf8(&line_bytes).unwrap();
+        assert_shape(line_str, outcome);
+        fields(line_str)[5].to_owned()
+    };
 
-    // divrem round-trip
+    // divrem round-trip from serialized answer line
     for (num, den) in [("x^3 + 1", "x + 1"), ("t^2", "t + 1"), ("0", "x + 1")] {
         let var = if num.contains('t') { "t" } else { "x" };
         let (out, _) = run(
@@ -2833,46 +2880,55 @@ fn new_value_kinds_display_grammar_parses_back() {
             Limits::new(),
         );
         let dr = divrem_value(&out);
-        let text = dr.format_display(c).unwrap();
-        let (q, r) = parse_divrem_display(&text, c).unwrap();
-        assert!(q.equals(dr.quotient(), c).unwrap(), "{text}");
-        assert!(r.equals(dr.remainder(), c).unwrap(), "{text}");
+        let line_text = serialized_display(&out, c);
+        assert_eq!(line_text, dr.format_display(c).unwrap());
+        let (q, r) = parse_divrem_display(&line_text, c).unwrap();
+        assert!(q.equals(dr.quotient(), c).unwrap(), "{line_text}");
+        assert!(r.equals(dr.remainder(), c).unwrap(), "{line_text}");
     }
 
-    // gcdex round-trip
+    // gcdex round-trip from serialized answer line
     for (lhs, rhs) in [("x^2 - 1", "x - 1"), ("x^3 - 1", "x^2 - 1"), ("0", "0")] {
         let (out, _) = run(
             &Request::new("gcdex", "x", lhs).with_operand("right", rhs),
             Limits::new(),
         );
         let gx = gcdex_value(&out);
-        let text = gx.format_display(c).unwrap();
-        let (s, t, g) = parse_gcdex_display(&text, c).unwrap();
-        assert!(s.equals(gx.left(), c).unwrap(), "{text}");
-        assert!(t.equals(gx.right(), c).unwrap(), "{text}");
-        assert!(g.equals(gx.gcd(), c).unwrap(), "{text}");
+        let line_text = serialized_display(&out, c);
+        assert_eq!(line_text, gx.format_display(c).unwrap());
+        let (s, t, g) = parse_gcdex_display(&line_text, c).unwrap();
+        assert!(s.equals(gx.left(), c).unwrap(), "{line_text}");
+        assert!(t.equals(gx.right(), c).unwrap(), "{line_text}");
+        assert!(g.equals(gx.gcd(), c).unwrap(), "{line_text}");
     }
 
-    // squarefree round-trip across empty, constant, single-factor, and multi-factor shapes
+    // squarefree round-trip from serialized answer line across all grammar forms
     for input in [
         "0",
         "-2/3",
         "x^2 + 1",
+        "2*x + 4",
         "x^2 + 2*x",
         "x^2",
+        "2*x^2",
         "(2*x + 1)^2*(3*x - 2)^3",
         "(x + 1)*(x^2 + 1)^2",
     ] {
         let (out, _) = run(&Request::new("squarefree", "x", input), Limits::new());
         let sqf = squarefree_value(&out);
-        let text = sqf.format_display(c).unwrap();
+        let line_text = serialized_display(&out, c);
+        assert_eq!(line_text, sqf.format_display(c).unwrap());
         let ring = PolynomialRing::new(Rationals, sqf.variable(), c).unwrap();
-        let (lead, factors) = parse_squarefree_display(&text, sqf.variable(), c).unwrap();
-        assert_eq!(&lead, sqf.leading(), "{input}: {text}");
-        assert_eq!(factors.len(), sqf.factors().len(), "{input}: {text}");
+        let (lead, factors) = parse_squarefree_display(&line_text, sqf.variable(), c).unwrap();
+        assert_eq!(&lead, sqf.leading(), "{input}: {line_text}");
+        assert_eq!(factors.len(), sqf.factors().len(), "{input}: {line_text}");
         for ((parsed_poly, parsed_mult), expected) in factors.iter().zip(sqf.factors()) {
-            assert_eq!(*parsed_mult, expected.multiplicity(), "{input}: {text}");
-            assert_poly_same(&ring, parsed_poly, expected.factor(), &text);
+            assert_eq!(
+                *parsed_mult,
+                expected.multiplicity(),
+                "{input}: {line_text}"
+            );
+            assert_poly_same(&ring, parsed_poly, expected.factor(), &line_text);
         }
     }
 

@@ -27,7 +27,10 @@
 //! - `gcd_public_entry_exercises_reduction_crt_and_exact_division`: public API
 //!   verification that the inputs exercise `RationalReduction` (including
 //!   `NotInDomain` skips), `PrimeField` polynomial GCD, `number::crt`, and
-//!   `Integers` exact division.
+//!   `Integers` exact division;
+//! - `advanced_algebra_fixture_matches_resultant_discriminant_and_gcdex`:
+//!   99-row fixture check for `subresultant_resultant`, `discriminant`,
+//!   `multimodular_gcd`, `PolynomialRing::gcd`, and `PolynomialRing::extended_gcd`.
 
 #![allow(
     clippy::panic,
@@ -1256,4 +1259,99 @@ fn gcd_public_entry_exercises_reduction_crt_and_exact_division() {
             .unwrap(),
         RingQuotient::Inexact
     ));
+}
+
+const ADVANCED_ALGEBRA_HEADER: &str = "f\tg\tSylvester resultant\tdiscriminant";
+
+fn parse_advanced_algebra_rows(text: &str) -> Result<Vec<[&str; 4]>, String> {
+    let mut lines = text.lines().enumerate();
+    match lines.next() {
+        Some((_, line)) if line == ADVANCED_ALGEBRA_HEADER => {}
+        _ => return Err("line 1: expected the header row".to_owned()),
+    }
+    let mut rows = Vec::new();
+    for (index, line) in lines {
+        let line_no = index + 1;
+        if line.is_empty() || line.starts_with('#') {
+            return Err(format!("line {line_no}: empty or comment line"));
+        }
+        let fields: Vec<&str> = line.split('\t').collect();
+        let row = <[&str; 4]>::try_from(fields.as_slice())
+            .map_err(|_| format!("line {line_no}: {} columns instead of 4", fields.len()))?;
+        rows.push(row);
+    }
+    Ok(rows)
+}
+
+#[test]
+fn advanced_algebra_fixture_matches_resultant_discriminant_and_gcdex() {
+    let sample_row = "0\t(1)*x^0\t0\t0";
+    for (bad, expected_err) in [
+        (format!("{sample_row}\n"), "line 1: expected the header row"),
+        (
+            format!("# {ADVANCED_ALGEBRA_HEADER}\n{sample_row}\n"),
+            "line 1: expected the header row",
+        ),
+        (
+            format!("{ADVANCED_ALGEBRA_HEADER}\n# comment\n{sample_row}\n"),
+            "line 2: empty or comment line",
+        ),
+        (
+            format!("{ADVANCED_ALGEBRA_HEADER}\n{sample_row}\n\n"),
+            "line 3: empty or comment line",
+        ),
+        (
+            format!("{ADVANCED_ALGEBRA_HEADER}\n0\t(1)*x^0\t0\n"),
+            "line 2: 3 columns instead of 4",
+        ),
+    ] {
+        assert_eq!(
+            parse_advanced_algebra_rows(&bad),
+            Err(expected_err.to_owned())
+        );
+    }
+
+    let text = include_str!("fixtures/advanced_algebra.tsv");
+    let rows = parse_advanced_algebra_rows(text).unwrap();
+    assert_eq!(rows.len(), 99, "expected exactly 99 data rows");
+
+    let mut ctx = roomy_context();
+    let ring = PolynomialRing::new(Rationals, "x", &mut ctx).unwrap();
+    let mut branches = CofactorBranches::default();
+
+    for (idx, [f_src, g_src, res_src, disc_src]) in rows.into_iter().enumerate() {
+        let line_no = idx + 2;
+        let label = format!("advanced_algebra line {line_no}");
+        let f_poly = parse_poly(&ring, f_src, &mut ctx);
+        let g_poly = parse_poly(&ring, g_src, &mut ctx);
+        let expected_res = parse(res_src, &mut ctx)
+            .unwrap()
+            .as_number()
+            .unwrap()
+            .clone();
+        let expected_disc = parse(disc_src, &mut ctx)
+            .unwrap()
+            .as_number()
+            .unwrap()
+            .clone();
+
+        let actual_res = subresultant_resultant(&ring, &f_poly, &g_poly, &mut ctx).unwrap();
+        assert_eq!(actual_res, expected_res, "{label}: resultant");
+
+        let actual_disc = discriminant(&ring, &f_poly, &mut ctx).unwrap();
+        assert_eq!(actual_disc, expected_disc, "{label}: discriminant");
+
+        let mm_gcd = multimodular_gcd(&ring, &f_poly, &g_poly, &mut ctx).unwrap();
+        let euclid_gcd = ring.gcd(&f_poly, &g_poly, &mut ctx).unwrap();
+        assert_poly_eq(&mm_gcd, &euclid_gcd, &format!("{label}: gcd agreement"));
+        if !f_poly.is_zero() && !g_poly.is_zero() {
+            assert_eq!(
+                expected_res.is_zero(),
+                mm_gcd.degree().is_some_and(|d| d >= 1),
+                "{label}: resultant vanishes iff nonconstant common factor"
+            );
+        }
+
+        verify_extended_gcd_case(&ring, &f_poly, &g_poly, &mut branches, &mut ctx, &label);
+    }
 }
