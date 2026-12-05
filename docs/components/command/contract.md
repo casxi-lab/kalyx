@@ -228,8 +228,8 @@ the unit tests of `src/command/tests.rs`.
 
 The module `kalyx::command` holds the component, and the crate root
 re-exports `Request`, `Outcome` and `execute`. `Operand`, `Answer`,
-`Settings` and `serialize` are reached through `kalyx::command` and are not
-in the crate root. `CauseFrame`, the record of a cause frame, belongs to the
+`DivremAnswer`, `GcdexAnswer`, `Settings` and `serialize` are reached through
+`kalyx::command` and are not in the crate root. `CauseFrame`, the record of a cause frame, belongs to the
 [errors](../errors/contract.md), whose public items the crate root
 re-exports.
 
@@ -1193,9 +1193,9 @@ is checked against `max_input_bytes` with checked addition.
 
 ### CMD-R04
 
-**The dispatch table and the operation index.** `eval`, `expand` and `diff`
-are registered by name in one table and do what the contracts of the
-[operation index](#the-dispatch-table) state; an unknown operation fails
+**The dispatch table and the operation index.** The operations of the
+dispatch table are registered by name in one table and do what the contracts of
+the [operation index](#the-dispatch-table) state; an unknown operation fails
 with `Unsupported` before any work.
 
 - **Implemented here.** `src/command/dispatch.rs`.

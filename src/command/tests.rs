@@ -1,16 +1,16 @@
 //! Unit tests of the command entry for what code outside the library cannot
 //! build: the dispatch table and its index in the contract, the rejection
 //! of settings other than the default, the operand table under signatures
-//! with roles, which no operation of this release has, the lines of a
-//! state, of an answer, of a request parameter, of messages that need
+//! with roles, including synthetic optional and repeatable roles, the lines
+//! of a state, of an answer, of a request parameter, of messages that need
 //! escaping and of errors with cause frames, the representative lines of
 //! the serialization at their limits and under cancellation, the bound of
 //! the fallback line and the table of value kinds. Errors are compared by
 //! kind, span, cause frames and exceeded limit, never by the wording of a
 //! message, but for the three rules that the message of a missing role ends
 //! with its role, that the message of an unknown operation lists the
-//! operations of the dispatch table and that the longest message, that of a
-//! malformed variable, has the bytes that the bound of the fallback line
+//! operations of the dispatch table and that the longest message, that of an
+//! unknown operation, has the bytes that the bound of the fallback line
 //! counts.
 
 use std::sync::Arc;
@@ -444,8 +444,8 @@ fn fields_of(text: &str) -> Vec<&str> {
 // charges one unit for the role, then fails with `Syntax`, without a span,
 // without a frame and so without a location, and its message names the
 // role of the signature, a name of the library. Under a cancelled flag the
-// charge fails first, with `Cancelled`. The operations of this release read
-// no role of the table, so a signature of this test stands in for one.
+// charge fails first, with `Cancelled`. A synthetic probe signature stands
+// in here to exercise the shared required-role path.
 #[test]
 fn a_missing_required_role_is_a_syntax_error_without_a_location() {
     let request = Request::new(PROBE, "", "1");
@@ -725,8 +725,8 @@ fn framed(error: Error, frames: &[(&'static str, u64)]) -> Error {
 // the text, the condition and the assumptions, `-` for a part that the
 // value does not have. Each field with its tab is charged and written, so
 // the output charged is the length of the line, and the three texts are
-// printable ASCII. No answer of this release is written as an answer line,
-// so the line is written here from its parts.
+// printable ASCII. This test constructs a representative eight-field answer
+// line directly from its parts to cover condition and assumptions fields.
 #[test]
 fn an_answer_line_has_its_eight_fields() {
     let versions = outcome(Ok(Settled::State(MathState::Undecided)));
@@ -1620,8 +1620,8 @@ fn longest_message() -> u64 {
 // wildcard that write the kind of every request failure and fault kind,
 // which the lines of the kinds have, $Q$ the longest limit of every field,
 // $N$ the longest frame name and $M$ the longest escaped message that the
-// sources of the library give, the bytes of the message of a malformed
-// variable; the contract states these values and $B$.
+// sources of the library give, the bytes of the message of an unknown
+// operation; the contract states these values and $B$.
 #[test]
 fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
     assert_eq!(B, 426);

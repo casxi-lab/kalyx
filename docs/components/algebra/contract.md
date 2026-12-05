@@ -265,16 +265,22 @@ Each operation is registered in the single dispatch table of
 - **Step order and errors.** After checking settings, operation name, operand
   table entries, and required roles, `execute` validates `variable` via
   `PolynomialRing::new(Rationals, &request.variable, context)` (reporting
-  `Syntax` or `Unsupported` without a span or cause frame), checks `max_input_bytes`
-  across all operands when the table is nonempty, parses `input` (operand `0`)
-  and any role operand (at its table index $k \ge 1$), expands them in the ring
+  `Syntax`, `Unsupported`, or variable-charge resource/interrupt failures such
+  as `ResourceLimit(Work)`, `Cancelled`, or `DeadlineExceeded`, each without a
+  span or cause frame), checks `max_input_bytes` across all operands when the
+  table is nonempty, parses `input` (operand `0`, attaching
+  `CauseFrame::new(operation, 0)` on syntax or `NonIntegerExponent` failures)
+  and any role operand (at its table index $k \ge 1$, attaching
+  `CauseFrame::new(operation, k)` on failure), expands them in the ring
   (attaching `CauseFrame::new(operation, 0)` for `input` and
   `CauseFrame::new(operation, k)` for the role operand on `UnknownSymbol`,
-  `NotPolynomial`, `NonIntegerExponent`, or resource/interrupt failures), runs
-  the underlying algorithm, and converts polynomial or rational outputs back to
-  canonical `Term`s (attaching `CauseFrame::new(operation, 0)` on failure).
+  `NotPolynomial`, or resource/interrupt failures), runs the underlying
+  algorithm (attaching `CauseFrame::new(operation, 0)` on failure, including
+  `divrem`'s `Fault(DivisionByZero)`), and converts polynomial or rational
+  outputs back to canonical `Term`s (attaching `CauseFrame::new(operation, 0)`
+  on failure).
 - **Zero divisor in `divrem`.** `divrem` rejects a zero `divisor` with
-  `Fault(DivisionByZero)` without a span.
+  `Fault(DivisionByZero)` without a span and with `CauseFrame::new("divrem", 0)`.
 
 ## Testing obligations
 

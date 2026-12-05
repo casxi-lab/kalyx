@@ -1031,6 +1031,9 @@ fn parse_squarefree_expected(
                 depth -= 1;
             }
             '*' if depth == 0 => {
+                if start == idx {
+                    return Err("empty factor in expected squarefree".to_owned());
+                }
                 parts.push(&text[start..idx]);
                 start = idx + 1;
             }
@@ -1040,19 +1043,10 @@ fn parse_squarefree_expected(
     if depth != 0 {
         return Err("unclosed `(` in expected squarefree".to_owned());
     }
-    parts.push(&text[start..]);
-
-    if parts.len() == 1 {
-        let term = parse(text, c)
-            .map_err(|e| format!("expected squarefree fails to parse: {:?}", e.kind()))?;
-        if let Some(num) = term.as_number() {
-            return Ok((num.clone(), Vec::new()));
-        }
-        let poly = ring
-            .expand(&term, c)
-            .map_err(|e| format!("expected squarefree is not polynomial: {:?}", e.kind()))?;
-        return Ok((Rational::from(1_i64), vec![(poly, 1)]));
+    if start >= text.len() {
+        return Err("trailing `*` or empty expected squarefree".to_owned());
     }
+    parts.push(&text[start..]);
 
     let parse_factor =
         |seg: &str, c: &mut Context| -> Result<(Polynomial<Rationals>, u64), String> {
@@ -1080,8 +1074,13 @@ fn parse_squarefree_expected(
             let mult = if tail.is_empty() {
                 1
             } else if let Some(exp) = tail.strip_prefix('^') {
-                exp.parse::<u64>()
-                    .map_err(|_| format!("invalid multiplicity in {seg:?}"))?
+                let m = exp
+                    .parse::<u64>()
+                    .map_err(|_| format!("invalid multiplicity in {seg:?}"))?;
+                if m == 0 {
+                    return Err(format!("zero multiplicity in {seg:?}"));
+                }
+                m
             } else {
                 return Err(format!("unexpected trailing text in {seg:?}"));
             };
@@ -1093,7 +1092,34 @@ fn parse_squarefree_expected(
             Ok((poly, mult))
         };
 
-    let (leading, factor_parts) = if parts[0].starts_with('(') {
+    if parts.len() == 1 {
+        if text.starts_with('(') {
+            let (factor, mult) = parse_factor(text, c)?;
+            return Ok((Rational::from(1_i64), vec![(factor, mult)]));
+        }
+        let term = parse(text, c)
+            .map_err(|e| format!("expected squarefree fails to parse: {:?}", e.kind()))?;
+        if let Some(num) = term.as_number() {
+            return Ok((num.clone(), Vec::new()));
+        }
+        let poly = ring
+            .expand(&term, c)
+            .map_err(|e| format!("expected squarefree is not polynomial: {:?}", e.kind()))?;
+        return Ok((Rational::from(1_i64), vec![(poly, 1)]));
+    }
+
+    let first_is_factor = parts[0].starts_with('(');
+    let any_factor_syntax = first_is_factor || parts[1..].iter().any(|seg| seg.starts_with('('));
+    if !any_factor_syntax {
+        let term = parse(text, c)
+            .map_err(|e| format!("expected squarefree fails to parse: {:?}", e.kind()))?;
+        let poly = ring
+            .expand(&term, c)
+            .map_err(|e| format!("expected squarefree is not polynomial: {:?}", e.kind()))?;
+        return Ok((Rational::from(1_i64), vec![(poly, 1)]));
+    }
+
+    let (leading, factor_parts) = if first_is_factor {
         (Rational::from(1_i64), &parts[..])
     } else {
         let lead_term =

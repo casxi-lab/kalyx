@@ -267,9 +267,8 @@ the kind fixes the number of fields:
 | `answer` | 8: `answer`, the three versions, the kind of the value, its text, its condition and its assumptions |
 | `error-at` | 12: `error-at`, then fields 2 to 11 as an `error` line has them, and the location |
 
-A value of an `Answer::Term`, the only answer of this release, has a `value`
-line; a value of every later kind of the [table of value kinds](#value-kinds)
-has an `answer` line. An error without a location, or whose location is the
+A value of an `Answer::Term` has a `value` line; a value of every other kind
+of the [table of value kinds](#value-kinds) has an `answer` line. An error without a location, or whose location is the
 input with no nested frame, has an `error` line, and every other error an
 `error-at` line. The fields of the kinds `value`, `state` and `error` and
 the bytes of each field are those of release 0.1; new information comes as
@@ -295,9 +294,10 @@ canonical terms, never by this text.
 `NotConverged`, `Unevaluated`, `NotApplicable`, `Undecided` or
 `IterationLimit`. No operation of this release ends in a state.
 
-**Answer lines.** No answer of this release has an answer line; a kind of
-value that a later release adds is written with one. The fields after the
-versions:
+**Answer lines.** Structured values of the
+[table of value kinds](#value-kinds) that do not fit a single term (`divrem`,
+`gcdex`, `squarefree`, and kinds that later releases add) are written with an
+`answer` line. The fields after the versions:
 
 | Field | Bytes |
 | --- | --- |

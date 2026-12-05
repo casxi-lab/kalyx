@@ -7,9 +7,10 @@
 //! table that an operation reads, in its order, each required, optional or
 //! repeatable; every signature reads the input first. This release has one
 //! start symbol, `input`, so every operand is read by `parse` and a
-//! signature does not name its start symbol. The operations of this release
-//! read no role of the table, so only the unit tests build a signature with
-//! roles.
+//! signature does not name its start symbol. Unary operations without table
+//! roles use [`Signature::INPUT_ONLY`], while binary algebra operations declare
+//! required roles in their signatures and unit tests exercise synthetic
+//! signatures with optional and repeatable roles.
 
 use crate::context::Context;
 use crate::syntax::parse;
@@ -29,7 +30,7 @@ pub(super) enum Presence {
         not(test),
         expect(
             dead_code,
-            reason = "no operation of this release reads an optional role; the unit tests reach it"
+            reason = "no dispatch-table operation reads an optional role; unit tests reach it"
         )
     )]
     Optional,
@@ -57,7 +58,7 @@ pub(super) struct Signature {
 
 impl Signature {
     /// The signature that reads the input alone and no role of the table,
-    /// the signature of `eval`, `expand` and `diff`.
+    /// the signature of `eval`, `expand`, `diff`, `discriminant` and `squarefree`.
     pub(super) const INPUT_ONLY: Self = Self { roles: &[] };
 }
 

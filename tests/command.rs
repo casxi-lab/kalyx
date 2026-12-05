@@ -1,4 +1,4 @@
-//! The command entry, as code outside the library sees it: the three
+//! The command entry, as code outside the library sees it: the dispatch
 //! operations, the rejected requests and their order, the operand table and
 //! the cause frames of errors, the versions that an outcome echoes, the line
 //! bytes of outcomes and their bounded output, the representative lines at
@@ -2395,15 +2395,9 @@ fn squarefree_value(outcome: &Outcome) -> &SquarefreeDecomposition {
     }
 }
 
-fn assert_poly_same(
-    ring: &PolynomialRing<Rationals>,
-    found: &Polynomial<Rationals>,
-    expected: &Polynomial<Rationals>,
-    label: &str,
-) {
+fn assert_poly_same(found: &Polynomial<Rationals>, expected: &Polynomial<Rationals>, label: &str) {
     assert_eq!(found.degrees(), expected.degrees(), "{label}");
     assert_eq!(found.coefficients(), expected.coefficients(), "{label}");
-    let _ = ring;
 }
 
 /// Parses `"quotient: <q>; remainder: <r>"` into canonical terms.
@@ -2763,6 +2757,38 @@ fn command_entry_negative_examples_for_all_seven_operations() {
         let (outcome, _) = run(&req_for("pi"), Limits::new());
         assert_fault(error(&outcome), FaultKind::Unsupported, None);
         assert!(error(&outcome).frames().is_empty(), "{op}");
+
+        // Empty or whitespace-only inputs fail with Syntax at end..end and frame (op, 0).
+        for empty in ["", " "] {
+            let req_empty_in = match op {
+                "divrem" => Request::new(op, "x", empty).with_operand("divisor", "1"),
+                "gcd" | "gcdex" | "resultant" => {
+                    Request::new(op, "x", empty).with_operand("right", "1")
+                }
+                "compose" => Request::new(op, "x", empty).with_operand("inner", "1"),
+                _ => Request::new(op, "x", empty),
+            };
+            let (outcome, _) = run(&req_empty_in, Limits::new());
+            let end = empty.len();
+            assert_fault(error(&outcome), FaultKind::Syntax, Span::new(end, end));
+            assert_eq!(frames(error(&outcome)), [(op, 0)], "{op}: {empty:?}");
+        }
+    }
+
+    // Empty or whitespace-only role operands fail with Syntax at end..end and frame (op, 1).
+    for (op, role) in binary_ops {
+        for empty in ["", " "] {
+            let (outcome, _) = run(
+                &Request::new(op, "x", "x").with_operand(role, empty),
+                Limits::new(),
+            );
+            let end = empty.len();
+            assert_fault(error(&outcome), FaultKind::Syntax, Span::new(end, end));
+            assert_eq!(frames(error(&outcome)), [(op, 1)], "{op}: {empty:?}");
+            let serialized = line(&outcome);
+            assert!(serialized.starts_with("error-at\t"), "{serialized}");
+            assert!(serialized.ends_with("\t1\n"), "{serialized}");
+        }
     }
 }
 
@@ -2918,7 +2944,6 @@ fn new_value_kinds_display_grammar_parses_back() {
         let sqf = squarefree_value(&out);
         let line_text = serialized_display(&out, c);
         assert_eq!(line_text, sqf.format_display(c).unwrap());
-        let ring = PolynomialRing::new(Rationals, sqf.variable(), c).unwrap();
         let (lead, factors) = parse_squarefree_display(&line_text, sqf.variable(), c).unwrap();
         assert_eq!(&lead, sqf.leading(), "{input}: {line_text}");
         assert_eq!(factors.len(), sqf.factors().len(), "{input}: {line_text}");
@@ -2928,7 +2953,7 @@ fn new_value_kinds_display_grammar_parses_back() {
                 expected.multiplicity(),
                 "{input}: {line_text}"
             );
-            assert_poly_same(&ring, parsed_poly, expected.factor(), &line_text);
+            assert_poly_same(parsed_poly, expected.factor(), &line_text);
         }
     }
 

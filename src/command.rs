@@ -114,7 +114,7 @@ impl Settings {
 /// outcome echoes, so that the caller can tell which input, context and
 /// settings a result belongs to. [`Request::with_operand`] appends an entry
 /// to the operand table, for an operation whose signature reads roles of the
-/// table; the operations of this release read none.
+/// table (such as `divrem`, `gcd`, `gcdex`, `resultant`, and `compose`).
 ///
 /// ```
 /// use kalyx::Request;
@@ -242,8 +242,8 @@ impl Request {
 /// The signature of an operation, which its component contract states,
 /// names the roles that it reads, whether each is required, optional or
 /// repeatable, and the start symbol of the input syntax that reads each.
-/// The operations of this release read no role of the table, so every entry
-/// of a request to them is an unknown role.
+/// Operations whose signatures read no table roles (`eval`, `expand`, `diff`,
+/// `discriminant`, and `squarefree`) reject every entry as an unknown role.
 ///
 /// ```
 /// use kalyx::command::Operand;
@@ -628,26 +628,26 @@ impl Outcome {
 /// - `Fault(Unsupported)`, without a span and without a frame, for settings
 ///   other than the default and for an unknown operation;
 /// - `Fault(Unsupported)`, without a span, for an entry of the operand table
-///   whose role the operation does not read, which every role is for the
-///   operations of this release, with the frame of the operation at the
-///   index of the entry;
+///   whose role the operation does not read, with the frame of the operation
+///   at the index of the entry;
 /// - `Fault(Syntax)` or `Fault(Unsupported)`, without a span and without a
-///   frame, for a variable of `expand` or `diff` that is not a symbol name or
-///   is reserved;
-/// - for an operation that reads a role of the operand table, which no
-///   operation of this release does: `Fault(Syntax)`, without a span, for
-///   the second entry of a role that is not repeatable, with the frame of
-///   the operation at the index of that entry; `Fault(Syntax)`, without a
-///   span and without a frame, for a required role that the table does not
-///   hold; and `ResourceLimit` naming `max_input_bytes`, without a span and
-///   without a frame, when the table is not empty and the bytes of the input
-///   and of every entry exceed that limit;
-/// - the errors of `parse`, each with a span into the input: among them
-///   `Fault(Syntax)` with the empty span at the end of the input when the
-///   operand is missing;
+///   frame, for a variable of polynomial operations (those other than `eval`)
+///   that is not a symbol name or is reserved;
+/// - for an operation whose signature reads roles of the operand table:
+///   `Fault(Syntax)`, without a span, for the second entry of a role that is
+///   not repeatable, with the frame of the operation at the index of that
+///   entry; `Fault(Syntax)`, without a span and without a frame, for a
+///   required role that the table does not hold; and `ResourceLimit` naming
+///   `max_input_bytes`, without a span and without a frame, when the table is
+///   not empty and the bytes of the input and of every entry exceed that
+///   limit;
+/// - the errors of `parse`, each with a span into the operand that failed:
+///   among them `Fault(Syntax)` with the empty span at the end of the operand
+///   when it is missing, and `Fault(NonIntegerExponent)`;
 /// - `Fault(UnknownSymbol)` when the input of `eval` is not a number, and the
-///   errors of the expansion, the derivative and the conversion back to a
-///   term for `expand` and `diff`, all without a span;
+///   errors of expansion, the algebraic algorithm (such as
+///   `Fault(DivisionByZero)` for a zero divisor in `divrem`), and conversion
+///   back to a term or structured answer, all without a span;
 /// - the request failures of the charges.
 ///
 /// The errors of `parse` and of the operation itself have the frame of the
