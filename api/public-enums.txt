@@ -29,6 +29,7 @@ LimitScope src/error.rs
 MapResult src/coefficient.rs
 MathState src/error.rs
 ModularInverse src/number/integer.rs
+MonomialOrder src/multivariate/order.rs
 RingInverse src/coefficient.rs
 RingQuotient src/coefficient.rs
 Settled src/error.rs

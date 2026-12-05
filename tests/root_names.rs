@@ -685,7 +685,7 @@ fn compare(source: &str, list: &str) -> Result<(), String> {
 #[test]
 fn the_crate_root_has_exactly_the_listed_public_names() {
     compare(LIB, LIST).unwrap();
-    assert_eq!(root_names(LIB).unwrap().len(), 31);
+    assert_eq!(root_names(LIB).unwrap().len(), 32);
 }
 
 // A public name added to the crate root without the list changing fails the
@@ -836,7 +836,7 @@ fn every_public_enum_is_listed_and_non_exhaustive_but_the_exceptions() {
             .iter()
             .any(|(file, _)| file == "src/number/integer.rs")
     );
-    assert_eq!(compare_enums(&files, ENUMS).unwrap(), 21);
+    assert_eq!(compare_enums(&files, ENUMS).unwrap(), 22);
     let exceptions: Vec<String> = listed_enums(ENUMS)
         .unwrap()
         .into_iter()

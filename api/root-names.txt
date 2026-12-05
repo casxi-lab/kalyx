@@ -33,6 +33,7 @@ coefficient
 command
 context
 execute
+multivariate
 number
 parse
 polynomial

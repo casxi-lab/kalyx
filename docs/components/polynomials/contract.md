@@ -74,10 +74,11 @@ Berlekamp factorization of polynomials over $\mathbb{Q}$, in release 0.2.
   (tier A2) in Lean, with its statements and the replays of its vectors, which
   also states the shared algorithms over a coefficient field and evaluation.
 - **Excluded, with their owners.**
-  - Multivariate rings, monomial orders, and the coefficient rings and fields
-    other than $\mathbb{Q}$, $\mathbb F_p$, the integers, the residue rings
-    and the polynomial rings over them: the coefficient fields of release
-    0.2.
+  - Multivariate rings and monomial orders:
+    [the multivariate polynomials](../multivariate/contract.md).
+  - The coefficient rings and fields other than $\mathbb{Q}$, $\mathbb F_p$,
+    the integers, the residue rings and the polynomial rings over them: the
+    coefficient fields of release 0.2.
   - A value that stores a ring together with a polynomial, and the check of
     such pairs, which fails with `VariableMismatch` when two rings differ:
     with the first value that stores such a pair.
