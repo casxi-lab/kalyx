@@ -1,0 +1,225 @@
+use super::infer::{ALL_CLASSES, group_masks, infer_call, infer_slot, power_mask};
+use super::*;
+use crate::context::CancelFlag;
+use crate::number::Rational;
+use crate::registry::{self, FunctionId, FunctionInference};
+use crate::term::Term;
+use crate::{Context, ErrorClass, ErrorKind, Evidence, FaultKind, Limits, Span, Truth};
+
+fn ctx() -> Context {
+    Context::new(Limits::new(), CancelFlag::new())
+}
+
+#[test]
+fn property_all_masks_display_and_from_str_round_trip() {
+    let expected = [
+        (Property::Complex, "complex", 63_u8),
+        (Property::Real, "real", 31),
+        (Property::Integer, "integer", 7),
+        (Property::Positive, "positive", 10),
+        (Property::Negative, "negative", 20),
+        (Property::Nonnegative, "nonnegative", 11),
+        (Property::Nonpositive, "nonpositive", 21),
+        (Property::Zero, "zero", 1),
+        (Property::Nonzero, "nonzero", 62),
+    ];
+    assert_eq!(Property::ALL.len(), expected.len());
+    for (idx, (prop, name, mask)) in expected.into_iter().enumerate() {
+        assert_eq!(Property::ALL[idx], prop);
+        assert_eq!(prop.mask(), mask);
+        assert_eq!(prop.to_string(), name);
+        assert_eq!(name.parse::<Property>().unwrap(), prop);
+    }
+    for bad in ["", "Real", "is_real", "nonnegative ", " positive"] {
+        let err = bad.parse::<Property>().unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Syntax));
+        assert_eq!(err.span(), None);
+    }
+}
+
+#[test]
+fn inference_dispatches_exclusively_through_registry_inference_slot() {
+    let all_ids = [
+        FunctionId::Sin,
+        FunctionId::Cos,
+        FunctionId::Tan,
+        FunctionId::Asin,
+        FunctionId::Acos,
+        FunctionId::Atan,
+        FunctionId::Exp,
+        FunctionId::Log,
+        FunctionId::Sqrt,
+        FunctionId::Rootn,
+        FunctionId::Abs,
+    ];
+    for id in all_ids {
+        let slot = registry::items(id).inference;
+        assert_ne!(slot, FunctionInference::Empty, "missing inference slot");
+        for arg_mask in 1..=ALL_CLASSES {
+            for degree in [None, Some(1_i64), Some(2), Some(3)] {
+                assert_eq!(
+                    infer_call(id, arg_mask, degree),
+                    infer_slot(slot, arg_mask, degree),
+                    "function {id:?} must dispatch solely via registry inference slot"
+                );
+            }
+        }
+    }
+
+    let mut c = ctx();
+    let x = Term::symbol("x", &mut c).unwrap();
+    let three = Term::number(Rational::from(3_i64), &mut c).unwrap();
+    let n = Term::symbol("n", &mut c).unwrap();
+
+    let real_scope = Assumptions::new()
+        .with("x", Property::Real, true, &mut c)
+        .unwrap();
+    let pos_scope = Assumptions::new()
+        .with("x", Property::Positive, true, &mut c)
+        .unwrap();
+    let neg_scope = Assumptions::new()
+        .with("x", Property::Negative, true, &mut c)
+        .unwrap();
+    let empty = Assumptions::new();
+
+    for name in ["sin", "cos", "tan"] {
+        let call = Term::call(name, std::slice::from_ref(&x), &mut c).unwrap();
+        assert_eq!(
+            real_scope.query(&call, Property::Real, &mut c).unwrap(),
+            (Truth::True, Evidence::Proved)
+        );
+        assert_eq!(
+            empty.query(&call, Property::Real, &mut c).unwrap(),
+            (Truth::Unknown, Evidence::Unknown)
+        );
+    }
+    for name in ["asin", "acos", "atan"] {
+        let call = Term::call(name, std::slice::from_ref(&x), &mut c).unwrap();
+        assert_eq!(
+            empty.query(&call, Property::Real, &mut c).unwrap(),
+            (Truth::True, Evidence::Proved)
+        );
+    }
+    let exp_x = Term::call("exp", std::slice::from_ref(&x), &mut c).unwrap();
+    assert_eq!(
+        real_scope
+            .query(&exp_x, Property::Positive, &mut c)
+            .unwrap(),
+        (Truth::True, Evidence::Proved)
+    );
+    assert_eq!(
+        empty.query(&exp_x, Property::Nonzero, &mut c).unwrap(),
+        (Truth::True, Evidence::Proved)
+    );
+    let log_x = Term::call("log", std::slice::from_ref(&x), &mut c).unwrap();
+    assert_eq!(
+        pos_scope.query(&log_x, Property::Real, &mut c).unwrap(),
+        (Truth::True, Evidence::Proved)
+    );
+    assert_eq!(
+        real_scope.query(&log_x, Property::Real, &mut c).unwrap(),
+        (Truth::Unknown, Evidence::Unknown)
+    );
+    let sqrt_x = Term::call("sqrt", std::slice::from_ref(&x), &mut c).unwrap();
+    assert_eq!(
+        neg_scope.query(&sqrt_x, Property::Real, &mut c).unwrap(),
+        (Truth::False, Evidence::Refuted)
+    );
+    let rootn_lit = Term::call("rootn", &[x.clone(), three], &mut c).unwrap();
+    assert_eq!(
+        neg_scope.query(&rootn_lit, Property::Real, &mut c).unwrap(),
+        (Truth::False, Evidence::Refuted)
+    );
+    let rootn_sym = Term::call("rootn", &[x.clone(), n], &mut c).unwrap();
+    assert_eq!(
+        neg_scope.query(&rootn_sym, Property::Real, &mut c).unwrap(),
+        (Truth::Unknown, Evidence::Unknown)
+    );
+    assert_eq!(
+        neg_scope
+            .query(&rootn_sym, Property::Nonzero, &mut c)
+            .unwrap(),
+        (Truth::True, Evidence::Proved)
+    );
+    let abs_x = Term::call("abs", std::slice::from_ref(&x), &mut c).unwrap();
+    assert_eq!(
+        empty.query(&abs_x, Property::Nonnegative, &mut c).unwrap(),
+        (Truth::True, Evidence::Proved)
+    );
+}
+
+#[test]
+fn canonical_omission_and_contradictions() {
+    let mut c = ctx();
+    let empty = Assumptions::new();
+    let with_complex = empty.with("x", Property::Complex, true, &mut c).unwrap();
+    assert_eq!(with_complex, empty);
+    assert!(with_complex.is_empty());
+    assert_eq!(with_complex.len(), 0);
+    assert!(!with_complex.contains_symbol("x"));
+    assert_eq!(with_complex.storage(), Storage::new(1, 8));
+
+    let err = empty
+        .with("x", Property::Complex, false, &mut c)
+        .unwrap_err();
+    assert_eq!(
+        err.kind(),
+        ErrorKind::Fault(FaultKind::ContradictoryAssumptions)
+    );
+    assert_eq!(err.kind().class(), ErrorClass::Input);
+
+    for (reserved, expected_end) in [("pi", 2), ("i", 1), ("undefined", 9)] {
+        let err_with = empty
+            .with(reserved, Property::Real, true, &mut c)
+            .unwrap_err();
+        assert_eq!(err_with.kind(), ErrorKind::Fault(FaultKind::Unsupported));
+        assert_eq!(err_with.span(), Span::new(0, expected_end));
+
+        let err_ask = empty
+            .ask_symbol(reserved, Property::Real, &mut c)
+            .unwrap_err();
+        assert_eq!(err_ask.kind(), ErrorKind::Fault(FaultKind::Unsupported));
+        assert_eq!(err_ask.span(), Span::new(0, expected_end));
+    }
+
+    let err_syntax = empty.with("1x", Property::Real, true, &mut c).unwrap_err();
+    assert_eq!(err_syntax.kind(), ErrorKind::Fault(FaultKind::Syntax));
+    assert_eq!(err_syntax.span(), Span::new(0, 1));
+}
+
+#[test]
+fn power_and_group_mask_rules_and_iterative_deep_query() {
+    assert_eq!(power_mask(1, 2), 1);
+    assert_eq!(power_mask(1, 0), 2);
+    assert_eq!(power_mask(1, -1), 63);
+    assert_eq!(power_mask(1, -2), 63);
+    assert_eq!(power_mask(4, 2), 2);
+    assert_eq!(power_mask(4, 3), 4);
+    assert_eq!(power_mask(4, -2), 10);
+    assert_eq!(power_mask(31, 2), 11);
+    assert_eq!(power_mask(31, -1), 30);
+    assert_eq!(power_mask(31, -2), 10);
+    assert_eq!(power_mask(11, -1), 10);
+    assert_eq!(power_mask(30, 2), 10);
+    assert_eq!(group_masks(&[2, 32], true), 32);
+    assert_eq!(group_masks(&[1, 32], true), 1);
+    assert_eq!(group_masks(&[2, 32], false), 32);
+    assert_eq!(group_masks(&[10, 11], false), 10);
+    assert_eq!(decide(10, 10), (Truth::True, Evidence::Proved));
+    assert_eq!(decide(10, 1), (Truth::False, Evidence::Refuted));
+    assert_eq!(decide(10, 7), (Truth::Unknown, Evidence::Unknown));
+
+    let depth = 500_u64;
+    let mut c = Context::new(Limits::new().with_max_depth(depth + 10), CancelFlag::new());
+    let mut term = Term::symbol("x", &mut c).unwrap();
+    for _ in 0..depth {
+        term = Term::call("sin", &[term], &mut c).unwrap();
+    }
+    let scope = Assumptions::new()
+        .with("x", Property::Real, true, &mut c)
+        .unwrap();
+    assert_eq!(
+        scope.query(&term, Property::Real, &mut c).unwrap(),
+        (Truth::True, Evidence::Proved)
+    );
+}

@@ -701,11 +701,11 @@ sets:
    a frame name of at most $N$ bytes, `#` and an index of at most 20
    digits. Since every message is a fixed text with at most a name of the
    library added, $K$, $Q$ and $M$ are constants of the library. Their
-   current values are $K = 18$, `NonIntegerExponent`; $Q = 24$,
+   current values are $K = 24$, `ContradictoryAssumptions`; $Q = 24$,
    `Field(max_storage_bytes)`, since the list of parameter names is empty;
    $M = 169$, the message of an unknown operation; $d = 1$;
    and $N = 20$, `algebraic-evaluation`, the longest frame name. So
-   $B = 454$, and $B \le$ 65,536, the default `max_output_bytes`. An error
+   $B = 460$, and $B \le$ 65,536, the default `max_output_bytes`. An error
    line holds no display text and the fallback line charges one work unit
    per byte, so a line of at most $B \le$ 65,536 bytes also fits the default
    `max_work` of 100,000 units, and under a fresh flag without a deadline

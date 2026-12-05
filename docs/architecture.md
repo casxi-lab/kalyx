@@ -29,7 +29,7 @@ univariate polynomials with expansion and differentiation, their shared
 algorithms, their maps coefficient by coefficient and the polynomial ring as
 a coefficient ring, the crate-internal function registry with the records of
 the eleven functions of function expressions, the crate-internal elimination
-skeleton and the command entry with the
+skeleton, the assumption system and the command entry with the
 [output lines](semantics.md#output-lines) are implemented, each with
 its contract ([errors](components/errors/contract.md), [shared result
 types](components/shared-results/contract.md),
@@ -39,7 +39,8 @@ types](components/shared-results/contract.md),
 [syntax](components/syntax/contract.md),
 [polynomials](components/polynomials/contract.md), [function
 registry](components/registry/contract.md), [elimination
-skeleton](components/elimination/contract.md), [command
+skeleton](components/elimination/contract.md),
+[assumptions](components/assumptions/contract.md), [command
 entry](components/command/contract.md), co-signed with krepi); no other
 library component below is implemented yet. For the other components, the
 tables are the plan and the design rules are the rules that their code follows
@@ -135,7 +136,7 @@ when each release is planned, except where the plan already fixes them.
 
 | Component | Release | Planned tiers | First production caller |
 | --- | --- | --- | --- |
-| Term core extension: constants (the named constants $\pi$ and $i$: implemented, [contract](components/terms/contract.md#trm-r13)), function-call nodes and the call constructor (the calls of the registered functions: implemented, [contract](components/terms/contract.md#trm-r14)), conditions and assumptions | 0.2 | A2 for canonical forms | the function-expression baseline (elementary functions, $\pi$, $i$, conditions and `piecewise`), 0.2 |
+| Term core extension: constants (the named constants $\pi$ and $i$: implemented, [contract](components/terms/contract.md#trm-r13)), function-call nodes and the call constructor (the calls of the registered functions: implemented, [contract](components/terms/contract.md#trm-r14)), assumptions (implemented, [contract](components/assumptions/contract.md)) and conditions (planned) | 0.2 | A2 for canonical forms | the function-expression baseline (elementary functions, $\pi$, $i$, conditions and `piecewise`), 0.2 |
 | Integer kernel: the arithmetic of `Integer`, GCD, LCM, extended GCD, modular inverse, modular power and Chinese remaindering (`number`; implemented, [contract](components/numbers/contract.md#the-integer-kernel)) | 0.2 | A1; Chinese remaindering is planned for A2 in 0.4, with the fast arithmetic; no A3 upgrade | the multimodular GCD of univariate polynomials over $\mathbb{Q}$ in `algebra` (which calls `Integers` exact division and Chinese remaindering) and the factorization of polynomials over $\mathbb{Q}$, 0.2 |
 | Coefficient-field interface and fields beyond $\mathbb{Q}[x]$: $\mathbb F_p$ (`PrimeField` in `coefficient`; implemented, [contract](components/numbers/contract.md#prime-fields)), $\mathbb{Z}$ and $\mathbb{Z}/n$ (`Integers`, `ResidueRing`; implemented, [integers](components/numbers/contract.md#integers), [residue rings](components/numbers/contract.md#residue-rings)), homomorphisms (`CoefficientMap`; the maps of the integers and the rationals implemented, [maps](components/numbers/contract.md#maps)), $\mathbb{Q}(a)$ | 0.2 | A2 for the interface; A1 for $\mathbb F_p$, $\mathbb{Z}$, $\mathbb{Z}/n$ and the maps; A3 upgrades in 0.2 for prime fields and monomial orders | $\mathbb F_p$: the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented) and the Berlekamp factorization, 0.2; $\mathbb{Z}$: the primitive part and trial division of the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented), 0.2; the reduction $\mathbb{Q} \to \mathbb F_p$: the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented), 0.2; $\mathbb{Z}/n$: the Hensel lifting, 0.2; the interface, the maps of the integers and $\mathbb{Q}(a)$: real root isolation and algebraic numbers, and basic polynomial algorithms over $\mathbb{Q}$, 0.2 |
 | Univariate polynomials over a coefficient ring: the shared algorithms, each implemented once (division with remainder, the remainder alone, the monic form, the monic GCD, the extended GCD and modular powers over a coefficient field; evaluation over a coefficient ring), the polynomial ring as a coefficient ring, and the maps of polynomials coefficient by coefficient, which restore a [mark of the context](components/context/contract.md#frames-and-temporaries) when they stop (`polynomial`; implemented, [contract](components/polynomials/contract.md)) | 0.2 | A1; A2 for the specification of the univariate polynomials, with the polynomial ring as a coefficient ring; no A3 upgrade | the multimodular GCD, the resultant, the square-free factorization, the polynomial composition (implemented in `algebra`) and the Berlekamp factorization of polynomials over $\mathbb{Q}$, 0.2 |
@@ -144,6 +145,7 @@ when each release is planned, except where the plan already fixes them.
 | Function registry: the records of the eleven functions of function expressions and the identity list (`registry`, crate-internal; implemented, [contract](components/registry/contract.md)) | 0.2 | A1; A3 upgrade in 0.3 | the function-expression baseline, with the derivatives and the Taylor series of function expressions, 0.2; the call constructor of the term core reads the records in the same release and is not counted as the first caller |
 | Shared result types: `Evidence`, `Truth` and `Completeness` (implemented, [contract](components/shared-results/contract.md)); then `Guarantee` | 0.2; `Guarantee` in 0.3 | A1; no A3 upgrade; the tier of `Guarantee` is set when 0.3 is planned | the assumption queries of function expressions (`Evidence`, `Truth`; the assumption system of the same release answers them through these types and is not counted), root lists in `real_roots` (implemented) and `RealSet` (`Completeness`), zero tests of algebraic numbers (`Evidence`), 0.2; numerical evaluation (`Guarantee`), 0.3 |
 | Real root isolation (`real_roots`; implemented, [contract](components/real-roots/contract.md)) | 0.2 | A1; no A3 upgrade | real algebraic numbers, real sets and inequalities, and the command entry, 0.2 |
+| Assumption system (`assumptions`; implemented, [contract](components/assumptions/contract.md)) | 0.2 | A1; no A3 upgrade | the local normalization and assumption queries of function expressions, 0.2 |
 | Numerical kernel and evaluation framework: rational-endpoint intervals, complex balls, summation, elementary kernels, one precision driver | 0.3 | A2 for inclusion; A1 for the framework; A3 upgrade in 0.3 for the series summer | the numerical evaluation entries `precision`, `ball`, `round` and `approx`, 0.3 |
 | Collection values and controlled iteration | 0.3 | A3 upgrade in 0.3 for the collection tree and text | user functions, programs and the session, 0.3 |
 | Value model | 0.3 | A2 | every value kind of 0.1 to 0.3, 0.3 |
@@ -2125,9 +2127,9 @@ entry adds.
   constant), `NotPolynomial`, `Unsupported` and `Internal`. Features append
   their own kinds in the release that needs them. In 0.2 the integer kernel
   of the exact numbers has appended `OutsideDomain`, the pair check of the
-  coefficient fields `VariableMismatch`, and real root isolation
-  `InvalidInterval`; the others are planned:
-  `ContradictoryAssumptions` and `InvalidBinding` in 0.2,
+  coefficient fields `VariableMismatch`, real root isolation
+  `InvalidInterval`, and the assumption system `ContradictoryAssumptions`;
+  the others are planned: `InvalidBinding` in 0.2,
   `StaleEnvironment` and `DimensionMismatch` in 0.3, and `InvalidMatrix` and
   `SingularMatrix` in 0.4.
 - Both enums are `#[non_exhaustive]`, and `class()` sorts every kind into

@@ -29,6 +29,7 @@ Settled
 Span
 Truth
 algebra
+assumptions
 coefficient
 command
 context

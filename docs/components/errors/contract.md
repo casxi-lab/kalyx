@@ -26,6 +26,9 @@ the prime fields and the residue rings of the exact numbers return
 fields returns `VariableMismatch`; no layer of the library calls it yet.
 Real root isolation (`kalyx::real_roots`) returns `InvalidInterval` for
 reversed interval endpoints or a non-positive refinement width.
+The assumption system (`kalyx::assumptions`) returns
+`ContradictoryAssumptions` for inconsistent symbol facts or conflicting
+assumption scopes.
 The rings that are not fields and the maps return an outcome of their own
 inside `Ok`, such as `Inexact`, `NonUnit` or `NotInDomain`: an enum of the
 answer that refines a `MathState` for one operation, not a `Settled` value.
@@ -210,9 +213,10 @@ requirement.
   in release 0.2 the integer kernel of the exact numbers added `OutsideDomain`,
   an argument outside the domain of an operation, the coefficient fields
   added `VariableMismatch` after it, values that must belong to the same
-  parent structure and belong to different ones, and real root isolation added
+  parent structure and belong to different ones, real root isolation added
   `InvalidInterval`, an interval with reversed endpoints or a non-positive
-  refinement width. `ErrorKind` and `FaultKind` are `#[non_exhaustive]`, so
+  refinement width, and the assumption system added `ContradictoryAssumptions`,
+  inconsistent facts or conflicting scopes for a symbol. `ErrorKind` and `FaultKind` are `#[non_exhaustive]`, so
   code outside the library matches them with a wildcard arm.
 - `class()` sorts every kind into one of three classes: `Context` for the
   request failures, which a larger limit, a later deadline or no cancellation
@@ -394,7 +398,8 @@ failures with mathematical outcomes. Each kind has this place in kalyx:
 | `NonConstantExponent` | merged into `NonIntegerExponent`, which means that the exponent is not an integer constant | the parser, 0.1, since the powers of the term core take an integer exponent |
 | `OutsideDomain` | `FaultKind::OutsideDomain`, a feature kind appended under the same name | the integer kernel of the exact numbers, 0.2 |
 | `VariableMismatch` | `FaultKind::VariableMismatch`, a feature kind appended under the same name | the pair check of the coefficient fields, 0.2 |
-| `ContradictoryAssumptions`, `InvalidBinding` | feature kinds, appended under the same names | the term core extension with assumptions and the function-expression baseline, 0.2 |
+| `ContradictoryAssumptions` | `FaultKind::ContradictoryAssumptions`, a feature kind appended under the same name | the assumption system (`kalyx::assumptions`), 0.2 |
+| `InvalidBinding` | feature kind, planned to be appended under the same name | the function-expression baseline, 0.2 |
 | `InvalidInterval` | `FaultKind::InvalidInterval`, a feature kind appended under the same name | real root isolation, and real sets and inequalities, 0.2 |
 | `StaleEnvironment`, `DimensionMismatch` | feature kinds, appended under the same names | the computation environment with versioned requests, and the arrays of collection values, 0.3 |
 | `InvalidMatrix`, `SingularMatrix` | feature kinds, appended under the same names | exact rational matrices and linear systems, 0.4 |

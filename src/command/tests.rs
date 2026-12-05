@@ -281,6 +281,10 @@ fn every_kind_has_its_name() {
         (FaultKind::OutsideDomain, "OutsideDomain"),
         (FaultKind::VariableMismatch, "VariableMismatch"),
         (FaultKind::InvalidInterval, "InvalidInterval"),
+        (
+            FaultKind::ContradictoryAssumptions,
+            "ContradictoryAssumptions",
+        ),
     ] {
         let (text, _) = line(&outcome(Err(Error::new(fault, None, "fault"))));
         assert_eq!(
@@ -1234,7 +1238,7 @@ fn every_nested_category_writes_its_frame_in_the_location() {
 /// nested frames $d$ and the longest frame name $N$, as the contract of the
 /// command entry states them, and the bound
 /// $B = 181 + K + Q + M + 20 + d \cdot (N + 22)$.
-const K: u64 = 18;
+const K: u64 = 24;
 const Q: u64 = 24;
 const M: u64 = 169;
 const N: u64 = 20;
@@ -1630,10 +1634,10 @@ fn longest_message() -> u64 {
 // operation; the contract states these values and $B$.
 #[test]
 fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
-    assert_eq!(B, 454);
+    assert_eq!(B, 460);
     const { assert!(B <= 65_536) };
     assert_eq!(longest_message(), M, "the longest message of the sources");
-    assert!(CONTRACT.contains("$B = 454$"), "the contract states B");
+    assert!(CONTRACT.contains("$B = 460$"), "the contract states B");
     let d = NESTED_FRAMES as u64;
     for (quantity, value) in [("K", K), ("Q", Q), ("M", M), ("d", d), ("N", N)] {
         let stated = format!("${quantity} = {value}$");
@@ -1689,6 +1693,7 @@ fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
         FaultKind::OutsideDomain,
         FaultKind::VariableMismatch,
         FaultKind::InvalidInterval,
+        FaultKind::ContradictoryAssumptions,
     ]
     .into_iter()
     .map(|fault| Error::new(fault, None, "fault"))
@@ -1989,7 +1994,8 @@ fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .collect();
     assert!(listed_roots.contains(&"real_roots"));
-    assert_eq!(listed_roots.len(), 33);
+    assert!(listed_roots.contains(&"assumptions"));
+    assert_eq!(listed_roots.len(), 34);
     let enums_list = include_str!("../../api/public-enums.txt");
     assert!(
         enums_list
