@@ -985,27 +985,94 @@ fn check_generic_ring_ops<K>(ring: &MultivariateRing<K>, c: &mut Context)
 where
     K: CoefficientRing<Undecided = std::convert::Infallible>,
 {
+    let coeff_ring = ring.coefficient_ring();
+    let c_zero = coeff_ring.zero(c).unwrap();
+    let c_one = coeff_ring.one(c).unwrap();
+    let c_two = coeff_ring.from_integer(&Integer::from(2_i64), c).unwrap();
+
     let zero = ring.zero(c).unwrap();
     let one = ring.one(c).unwrap();
+    let const_zero = ring.constant(&c_zero, c).unwrap();
+    let const_one = ring.constant(&c_one, c).unwrap();
+    assert!(const_zero.is_zero());
+    assert_eq!(const_one.monomials(), one.monomials());
+
     let x = ring.generator(0, c).unwrap();
     let y = ring.generator(1, c).unwrap();
+    assert!(ring.is_monic(&x, c).unwrap());
+    assert!(!ring.is_monic(&zero, c).unwrap());
+
     let sum = ring.add(&x, &y, c).unwrap();
+    let from_terms_sum = ring
+        .from_terms(&[(&[0, 1], c_one.clone()), (&[1, 0], c_one.clone())], c)
+        .unwrap();
+    assert!(ring.subtract(&sum, &from_terms_sum, c).unwrap().is_zero());
+
     let diff = ring.subtract(&x, &y, c).unwrap();
     let prod = ring.multiply(&sum, &diff, c).unwrap();
     let x2 = ring.multiply(&x, &x, c).unwrap();
     let y2 = ring.multiply(&y, &y, c).unwrap();
     let expected = ring.subtract(&x2, &y2, c).unwrap();
     assert_eq!(prod.monomials(), expected.monomials());
+    assert_eq!(prod.total_degree(), Some(2));
+    assert!(prod.leading_term().is_some());
 
-    // 0^0 = 1 and 0^k = 0 for k >= 1.
+    // 0^0 = 1, 0^k = 0 for k >= 1, a^1 = a, and (x + y)^2 = x^2 + 2xy + y^2.
     let zero_pow_zero = ring.power(&zero, 0, c).unwrap();
     assert_eq!(zero_pow_zero.monomials(), one.monomials());
     let zero_pow_five = ring.power(&zero, 5, c).unwrap();
     assert!(zero_pow_five.is_zero());
+    let sum_pow_one = ring.power(&sum, 1, c).unwrap();
+    assert!(ring.subtract(&sum_pow_one, &sum, c).unwrap().is_zero());
+    let sum_sq = ring.power(&sum, 2, c).unwrap();
+    let two_xy = ring.from_terms(&[(&[1, 1], c_two.clone())], c).unwrap();
+    let rhs = ring
+        .add(&ring.add(&x2, &two_xy, c).unwrap(), &y2, c)
+        .unwrap();
+    assert!(ring.subtract(&sum_sq, &rhs, c).unwrap().is_zero());
 
     // Negation cancellation: a + (-a) = 0.
     let neg = ring.negate(&prod, c).unwrap();
     assert!(ring.add(&prod, &neg, c).unwrap().is_zero());
+
+    // Partial derivative and unknown variable fault.
+    let dx = ring.derivative(&prod, "x", c).unwrap();
+    let two_x = ring.from_terms(&[(&[1, 0], c_two.clone())], c).unwrap();
+    assert!(ring.subtract(&dx, &two_x, c).unwrap().is_zero());
+    let err = ring.derivative(&prod, "z", c).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::UnknownSymbol));
+    assert_eq!(err.span(), None);
+
+    // Evaluation (including c^0 = 1 at 0^0 and wrong arity fault).
+    let at_zero = ring.evaluate(&one, &[c_zero.clone(), c_zero], c).unwrap();
+    let diff_zero = coeff_ring.subtract(&at_zero, &c_one, c).unwrap();
+    assert!(matches!(
+        coeff_ring.zero_test(&diff_zero, c).unwrap(),
+        kalyx::coefficient::ZeroTest::Zero
+    ));
+    let eval_prod = ring
+        .evaluate(&prod, &[c_two.clone(), c_one.clone()], c)
+        .unwrap();
+    let expected_eval = coeff_ring.from_integer(&Integer::from(3_i64), c).unwrap();
+    let eval_diff = coeff_ring.subtract(&eval_prod, &expected_eval, c).unwrap();
+    assert!(matches!(
+        coeff_ring.zero_test(&eval_diff, c).unwrap(),
+        kalyx::coefficient::ZeroTest::Zero
+    ));
+    let err = match ring.evaluate(&prod, &[c_one], c) {
+        Err(err) => err,
+        Ok(_) => panic!("expected OutsideDomain for wrong evaluation length"),
+    };
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+    assert_eq!(err.span(), None);
+
+    // Simultaneous swap and partial substitution.
+    let swap = BTreeMap::from([("x".to_owned(), y.clone()), ("y".to_owned(), x.clone())]);
+    let swapped = ring.substitute(&prod, &swap, c).unwrap();
+    assert!(ring.add(&swapped, &prod, c).unwrap().is_zero());
+    let partial = BTreeMap::from([("x".to_owned(), sum)]);
+    let sub_partial = ring.substitute(&diff, &partial, c).unwrap();
+    assert!(ring.subtract(&sub_partial, &x, c).unwrap().is_zero());
 }
 
 fn parse_rational(text: &str, c: &mut Context) -> Rational {
@@ -1084,7 +1151,7 @@ fn multivariate_operations_conversions_and_single_impl_hold() {
     assert_eq!(f5_deriv.monomials(), &[vec![0, 2]]);
     assert_eq!(f5_deriv.coefficients()[0].value(), 3);
 
-    // Z/6 zero divisors: (2x) * (3y) = 0 and (2x)^2 = 4x^2, (2x)^3 = 2x^3.
+    // Z/6 zero divisors: (2x) * (3y) = 0, (2x)^2 = 4x^2, and (2x)^3 = 2x^3.
     let z6 = ResidueRing::new(&Integer::from(6_i64), &mut c).unwrap();
     let z6_ring = MultivariateRing::new(z6, &["x", "y"], MonomialOrder::Lex, &mut c).unwrap();
     check_generic_ring_ops(&z6_ring, &mut c);
@@ -1096,13 +1163,37 @@ fn multivariate_operations_conversions_and_single_impl_hold() {
         .coefficient_ring()
         .from_integer(&Integer::from(3_i64), &mut c)
         .unwrap();
-    let two_x = z6_ring.from_terms(&[(&[1, 0], two_mod_6)], &mut c).unwrap();
+    let four_mod_6 = z6_ring
+        .coefficient_ring()
+        .from_integer(&Integer::from(4_i64), &mut c)
+        .unwrap();
+    let two_x = z6_ring
+        .from_terms(&[(&[1, 0], two_mod_6.clone())], &mut c)
+        .unwrap();
     let three_y = z6_ring
         .from_terms(&[(&[0, 1], three_mod_6)], &mut c)
         .unwrap();
     assert!(
         z6_ring
             .multiply(&two_x, &three_y, &mut c)
+            .unwrap()
+            .is_zero()
+    );
+    let two_x_sq = z6_ring.power(&two_x, 2, &mut c).unwrap();
+    let four_x2 = z6_ring
+        .from_terms(&[(&[2, 0], four_mod_6)], &mut c)
+        .unwrap();
+    assert!(
+        z6_ring
+            .subtract(&two_x_sq, &four_x2, &mut c)
+            .unwrap()
+            .is_zero()
+    );
+    let two_x_cube = z6_ring.power(&two_x, 3, &mut c).unwrap();
+    let two_x3 = z6_ring.from_terms(&[(&[3, 0], two_mod_6)], &mut c).unwrap();
+    assert!(
+        z6_ring
+            .subtract(&two_x_cube, &two_x3, &mut c)
             .unwrap()
             .is_zero()
     );
@@ -1119,7 +1210,8 @@ fn multivariate_operations_conversions_and_single_impl_hold() {
     assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::UnknownSymbol));
     assert_eq!(err.span(), None);
 
-    // Evaluate: 0^0 = 1 at zero assignment, and n = 0 ring with empty slice.
+    // Evaluate: c^0 = 1 with 0^0 = 1 at zero assignment, n = 0 ring with empty slice,
+    // and OutsideDomain on wrong length.
     let c_poly = q_ring
         .from_terms(
             &[
@@ -1129,6 +1221,16 @@ fn multivariate_operations_conversions_and_single_impl_hold() {
             &mut c,
         )
         .unwrap();
+    assert_eq!(
+        q_ring
+            .evaluate(
+                &q_ring.one(&mut c).unwrap(),
+                &[Rational::from(0_i64), Rational::from(0_i64)],
+                &mut c
+            )
+            .unwrap(),
+        Rational::from(1_i64)
+    );
     assert_eq!(
         q_ring
             .evaluate(
@@ -1153,9 +1255,14 @@ fn multivariate_operations_conversions_and_single_impl_hold() {
         zero_var_ring.evaluate(&zero_var_one, &[], &mut c).unwrap(),
         Rational::from(1_i64)
     );
+    let err = q_ring
+        .evaluate(&c_poly, &[Rational::from(1_i64)], &mut c)
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+    assert_eq!(err.span(), None);
 
-    // Substitute: simultaneous swap, unbound variables remain generators, unknown key rejected
-    // even when polynomial is zero or omits that variable.
+    // Substitute: simultaneous swap, partial substitution leaving unbound variables intact,
+    // and unknown key rejected even when polynomial is zero or omits that variable.
     let ring3 = MultivariateRing::new(
         Rationals,
         &["x", "y", "z"],
@@ -1176,6 +1283,18 @@ fn multivariate_operations_conversions_and_single_impl_hold() {
     assert_eq!(swapped.monomials(), expected_swap.monomials());
     assert_eq!(swapped.coefficients(), expected_swap.coefficients());
 
+    let y_plus_z = ring3.add(&ry, &rz, &mut c).unwrap();
+    let partial = BTreeMap::from([("x".to_owned(), y_plus_z)]);
+    let poly_xy_z = ring3
+        .expand(&parse("2*x*y + z", &mut c).unwrap(), &mut c)
+        .unwrap();
+    let sub_partial = ring3.substitute(&poly_xy_z, &partial, &mut c).unwrap();
+    let expected_partial = ring3
+        .expand(&parse("2*y^2 + 2*y*z + z", &mut c).unwrap(), &mut c)
+        .unwrap();
+    assert_eq!(sub_partial.monomials(), expected_partial.monomials());
+    assert_eq!(sub_partial.coefficients(), expected_partial.coefficients());
+
     let bad_bindings = BTreeMap::from([("w".to_owned(), rx.clone())]);
     let zero3 = ring3.zero(&mut c).unwrap();
     let err = ring3.substitute(&zero3, &bad_bindings, &mut c).unwrap_err();
@@ -1183,9 +1302,10 @@ fn multivariate_operations_conversions_and_single_impl_hold() {
     assert_eq!(err.span(), None);
     let err = ring3.substitute(&rz, &bad_bindings, &mut c).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::UnknownSymbol));
+    assert_eq!(err.span(), None);
 
     // Expand and to_term over Q: zero -> 0, 3*x*y is TermKind::Product (not Sum),
-    // ring variable order preserved, (x + y)^2 round-trip, and failure ordering.
+    // ring variable order preserved, round-trips, and failure ordering.
     let zero_term = q_ring
         .to_term(&q_ring.zero(&mut c).unwrap(), &mut c)
         .unwrap();
@@ -1197,26 +1317,39 @@ fn multivariate_operations_conversions_and_single_impl_hold() {
     assert_eq!(three_xy_term.kind(), TermKind::Product);
     assert_eq!(three_xy_term.display(&mut c).unwrap(), "3*x*y");
 
-    let sq_term = parse("(x + y)^2", &mut c).unwrap();
-    let sq_poly = q_ring.expand(&sq_term, &mut c).unwrap();
-    let sq_back = q_ring.to_term(&sq_poly, &mut c).unwrap();
-    let sq_reexpanded = q_ring.expand(&sq_back, &mut c).unwrap();
-    assert_eq!(sq_reexpanded.monomials(), sq_poly.monomials());
-    assert_eq!(sq_reexpanded.coefficients(), sq_poly.coefficients());
+    for expr in ["(x + y)^2", "-5 + 3*x*y - (1/2)*x^3*y^2"] {
+        let term = parse(expr, &mut c).unwrap();
+        let poly = q_ring.expand(&term, &mut c).unwrap();
+        let back = q_ring.to_term(&poly, &mut c).unwrap();
+        let reexpanded = q_ring.expand(&back, &mut c).unwrap();
+        assert_eq!(reexpanded.monomials(), poly.monomials(), "{expr}");
+        assert_eq!(reexpanded.coefficients(), poly.coefficients(), "{expr}");
+    }
+    let zero_var_const = zero_var_ring.constant(&rational(-3, 4), &mut c).unwrap();
+    let zero_var_back = zero_var_ring.to_term(&zero_var_const, &mut c).unwrap();
+    let zero_var_reexpanded = zero_var_ring.expand(&zero_var_back, &mut c).unwrap();
+    assert_eq!(zero_var_reexpanded.monomials(), zero_var_const.monomials());
+    assert_eq!(
+        zero_var_reexpanded.coefficients(),
+        zero_var_const.coefficients()
+    );
 
     // Failure order in expand: z^-1 in Q[x, y] fails UnknownSymbol before NotPolynomial.
     let z_inv = parse("z^(-1)", &mut c).unwrap();
     let err = q_ring.expand(&z_inv, &mut c).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::UnknownSymbol));
-    let x_div_y = parse("x / y", &mut c).unwrap();
-    let err = q_ring.expand(&x_div_y, &mut c).unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::NotPolynomial));
-    let pi_term = Term::constant("pi", &mut c).unwrap();
-    let err = q_ring.expand(&pi_term, &mut c).unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::NotPolynomial));
-    let sqrt_x = Term::call("sqrt", &[Term::symbol("x", &mut c).unwrap()], &mut c).unwrap();
-    let err = q_ring.expand(&sqrt_x, &mut c).unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::NotPolynomial));
+    assert_eq!(err.span(), None);
+    for not_poly in [
+        parse("x / y", &mut c).unwrap(),
+        parse("x^(-2)", &mut c).unwrap(),
+        Term::constant("pi", &mut c).unwrap(),
+        Term::constant("i", &mut c).unwrap(),
+        Term::call("sqrt", &[Term::symbol("x", &mut c).unwrap()], &mut c).unwrap(),
+    ] {
+        let err = q_ring.expand(&not_poly, &mut c).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::NotPolynomial));
+        assert_eq!(err.span(), None);
+    }
 
     // Depth checked before any charge in expand.
     let nested = parse("((x + y)^2)", &mut c).unwrap();
@@ -1233,7 +1366,27 @@ fn multivariate_operations_conversions_and_single_impl_hold() {
     );
     assert_eq!(c_depth.work_used(), 0);
 
-    // Exponent bounds in multiply and power checked before any charge.
+    // Exponent bounds in expand, to_term, multiply, and power.
+    let x5_term = parse("x^5", &mut c).unwrap();
+    let mut c_exp_expand = context(Limits::new().with_max_exponent(4));
+    let err = q_ring.expand(&x5_term, &mut c_exp_expand).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::Exponent)
+    );
+
+    let x5_poly = q_ring
+        .from_terms(&[(&[5, 0], Rational::from(1_i64))], &mut c)
+        .unwrap();
+    let mut c_exp_to_term = context(Limits::new().with_max_exponent(4));
+    let err = q_ring.to_term(&x5_poly, &mut c_exp_to_term).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::Exponent)
+    );
+
     let p_deg3 = q_ring
         .from_terms(&[(&[2, 1], Rational::from(1_i64))], &mut c)
         .unwrap();
@@ -1257,7 +1410,8 @@ fn multivariate_operations_conversions_and_single_impl_hold() {
     );
     assert_eq!(c_pow_exp.work_used(), 0);
 
-    // Step-by-step charging: max_work 0..needed fails, exact needed succeeds.
+    // Step-by-step charging for multiply, expand, and to_term:
+    // max_work 0..needed fails, exact needed succeeds.
     let needed = {
         let mut measure = default_context();
         let _ = q_ring
@@ -1280,6 +1434,45 @@ fn multivariate_operations_conversions_and_single_impl_hold() {
     let mut c_exact = context(Limits::new().with_max_work(needed));
     assert!(q_ring.multiply(&x_plus_y, &x_minus_y, &mut c_exact).is_ok());
     assert_eq!(c_exact.work_used(), needed);
+
+    let sq_term = parse("(x + y)^2", &mut c).unwrap();
+    let expand_needed = {
+        let mut measure = default_context();
+        let _ = q_ring.expand(&sq_term, &mut measure).unwrap();
+        measure.work_used()
+    };
+    assert!(expand_needed > 0);
+    for budget in 0..expand_needed {
+        let mut c_budget = context(Limits::new().with_max_work(budget));
+        let err = q_ring.expand(&sq_term, &mut c_budget).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Work)
+        );
+    }
+    let mut c_expand_exact = context(Limits::new().with_max_work(expand_needed));
+    let sq_poly = q_ring.expand(&sq_term, &mut c_expand_exact).unwrap();
+    assert_eq!(c_expand_exact.work_used(), expand_needed);
+
+    let to_term_needed = {
+        let mut measure = default_context();
+        let _ = q_ring.to_term(&sq_poly, &mut measure).unwrap();
+        measure.work_used()
+    };
+    assert!(to_term_needed > 0);
+    for budget in 0..to_term_needed {
+        let mut c_budget = context(Limits::new().with_max_work(budget));
+        let err = q_ring.to_term(&sq_poly, &mut c_budget).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Work)
+        );
+    }
+    let mut c_to_term_exact = context(Limits::new().with_max_work(to_term_needed));
+    assert!(q_ring.to_term(&sq_poly, &mut c_to_term_exact).is_ok());
+    assert_eq!(c_to_term_exact.work_used(), to_term_needed);
 }
 
 #[test]
@@ -1299,46 +1492,131 @@ fn multivariate_measure_matches_frozen_storage_formula() {
     assert_eq!(r0.storage(&c0), coeff_cost);
     assert_eq!(r0.measure(&c0), coeff_cost);
 
-    // 2) n = 1: matches PolynomialRing::storage and CoefficientRing::measure identically.
+    // 2) n = 1: matches PolynomialRing::storage and CoefficientRing::measure identically
+    // across zero, constant, linear, higher-power, and multi-term shapes over Q and F_7.
     let uni_q = PolynomialRing::new(Rationals, "alpha", &mut c).unwrap();
     let mul_q = MultivariateRing::new(Rationals, &["alpha"], MonomialOrder::Lex, &mut c).unwrap();
     let uni_zero = uni_q.zero(&mut c).unwrap();
     let mul_zero = mul_q.zero(&mut c).unwrap();
+    assert_eq!(mul_q.storage(&mul_zero), uni_q.storage(&uni_zero));
     assert_eq!(mul_q.measure(&mul_zero), uni_q.measure(&uni_zero));
 
     let uni_const = uni_q.constant(&half, &mut c).unwrap();
     let mul_const = mul_q.constant(&half, &mut c).unwrap();
+    assert_eq!(mul_q.storage(&mul_const), uni_q.storage(&uni_const));
     assert_eq!(mul_q.measure(&mul_const), uni_q.measure(&uni_const));
     assert_eq!(mul_q.measure(&mul_const), Storage::new(1, 6 + 5));
 
-    let uni_sum = uni_q
-        .add(
-            &uni_const,
-            &uni_q
-                .power(&uni_q.generator(&mut c).unwrap(), 4, &mut c)
-                .unwrap(),
-            &mut c,
-        )
-        .unwrap();
-    let mul_sum = mul_q
-        .from_terms(
-            &[(&[0], half.clone()), (&[4], Rational::from(1_i64))],
-            &mut c,
-        )
-        .unwrap();
-    assert_eq!(mul_q.storage(&mul_sum), uni_q.storage(&uni_sum));
-    assert_eq!(mul_q.measure(&mul_sum), uni_q.measure(&uni_sum));
+    // Linear (1/2)*alpha: (1 + 2, 6 + 5 + 4) = (3, 15).
+    let uni_gen = uni_q.generator(&mut c).unwrap();
+    let uni_lin = uni_q.multiply(&uni_const, &uni_gen, &mut c).unwrap();
+    let mul_lin = mul_q.from_terms(&[(&[1], half.clone())], &mut c).unwrap();
+    assert_eq!(mul_q.storage(&mul_lin), Storage::new(3, 15));
+    assert_eq!(mul_q.storage(&mul_lin), uni_q.storage(&uni_lin));
+    assert_eq!(mul_q.measure(&mul_lin), uni_q.measure(&uni_lin));
 
-    // Also n = 1 over PrimeField(7).
+    // Higher power 3*alpha^8 (|8| = 4): (1 + 4, 6 + 5 + 4 + 12) = (5, 27).
+    let uni_pow8 = uni_q
+        .multiply(
+            &uni_q.constant(&Rational::from(3_i64), &mut c).unwrap(),
+            &uni_q.power(&uni_gen, 8, &mut c).unwrap(),
+            &mut c,
+        )
+        .unwrap();
+    let mul_pow8 = mul_q
+        .from_terms(&[(&[8], Rational::from(3_i64))], &mut c)
+        .unwrap();
+    assert_eq!(mul_q.storage(&mul_pow8), Storage::new(5, 27));
+    assert_eq!(mul_q.storage(&mul_pow8), uni_q.storage(&uni_pow8));
+    assert_eq!(mul_q.measure(&mul_pow8), uni_q.measure(&uni_pow8));
+
+    // Multi-term 1/2 + (-3)*alpha + (5/7)*alpha^2 + 2*alpha^8.
+    let five_sevenths = rational(5, 7);
+    let uni_multi = {
+        let t0 = uni_q.constant(&half, &mut c).unwrap();
+        let t1 = uni_q
+            .multiply(
+                &uni_q.constant(&Rational::from(-3_i64), &mut c).unwrap(),
+                &uni_gen,
+                &mut c,
+            )
+            .unwrap();
+        let t2 = uni_q
+            .multiply(
+                &uni_q.constant(&five_sevenths, &mut c).unwrap(),
+                &uni_q.power(&uni_gen, 2, &mut c).unwrap(),
+                &mut c,
+            )
+            .unwrap();
+        let t3 = uni_q
+            .multiply(
+                &uni_q.constant(&Rational::from(2_i64), &mut c).unwrap(),
+                &uni_q.power(&uni_gen, 8, &mut c).unwrap(),
+                &mut c,
+            )
+            .unwrap();
+        let s01 = uni_q.add(&t0, &t1, &mut c).unwrap();
+        let s23 = uni_q.add(&t2, &t3, &mut c).unwrap();
+        uni_q.add(&s01, &s23, &mut c).unwrap()
+    };
+    let mul_multi = mul_q
+        .from_terms(
+            &[
+                (&[0], half.clone()),
+                (&[1], Rational::from(-3_i64)),
+                (&[2], five_sevenths),
+                (&[8], Rational::from(2_i64)),
+            ],
+            &mut c,
+        )
+        .unwrap();
+    assert_eq!(mul_q.storage(&mul_multi), uni_q.storage(&uni_multi));
+    assert_eq!(mul_q.measure(&mul_multi), uni_q.measure(&uni_multi));
+
+    // Also n = 1 over PrimeField(7): zero, constant, linear, higher power, multi-term.
     let f7 = PrimeField::new(7, &mut c).unwrap();
+    let r2 = f7.from_integer(&Integer::from(2_i64), &mut c).unwrap();
     let r5 = f7.from_integer(&Integer::from(5_i64), &mut c).unwrap();
     let uni_f7 = PolynomialRing::new(f7, "beta", &mut c).unwrap();
     let mul_f7 = MultivariateRing::new(f7, &["beta"], MonomialOrder::Lex, &mut c).unwrap();
-    let u_f7_p = uni_f7.constant(&r5, &mut c).unwrap();
-    let m_f7_p = mul_f7.constant(&r5, &mut c).unwrap();
-    assert_eq!(mul_f7.measure(&m_f7_p), uni_f7.measure(&u_f7_p));
+    assert_eq!(
+        mul_f7.storage(&mul_f7.zero(&mut c).unwrap()),
+        uni_f7.storage(&uni_f7.zero(&mut c).unwrap())
+    );
+    let u_f7_const = uni_f7.constant(&r5, &mut c).unwrap();
+    let m_f7_const = mul_f7.constant(&r5, &mut c).unwrap();
+    assert_eq!(mul_f7.storage(&m_f7_const), uni_f7.storage(&u_f7_const));
+    assert_eq!(mul_f7.measure(&m_f7_const), uni_f7.measure(&u_f7_const));
 
-    // 3) Multi-variable multi-term formula:
+    let uni_f7_gen = uni_f7.generator(&mut c).unwrap();
+    let u_f7_lin = uni_f7.multiply(&u_f7_const, &uni_f7_gen, &mut c).unwrap();
+    let m_f7_lin = mul_f7.from_terms(&[(&[1], r5)], &mut c).unwrap();
+    assert_eq!(mul_f7.storage(&m_f7_lin), uni_f7.storage(&u_f7_lin));
+    assert_eq!(mul_f7.measure(&m_f7_lin), uni_f7.measure(&u_f7_lin));
+
+    let u_f7_multi = {
+        let u_pow3 = uni_f7
+            .multiply(
+                &uni_f7.constant(&r2, &mut c).unwrap(),
+                &uni_f7.power(&uni_f7_gen, 3, &mut c).unwrap(),
+                &mut c,
+            )
+            .unwrap();
+        let s = uni_f7
+            .add(&uni_f7.one(&mut c).unwrap(), &u_f7_lin, &mut c)
+            .unwrap();
+        uni_f7.add(&s, &u_pow3, &mut c).unwrap()
+    };
+    let m_f7_multi = mul_f7
+        .from_terms(
+            &[(&[0], f7.one(&mut c).unwrap()), (&[1], r5), (&[3], r2)],
+            &mut c,
+        )
+        .unwrap();
+    assert_eq!(mul_f7.storage(&m_f7_multi), uni_f7.storage(&u_f7_multi));
+    assert_eq!(mul_f7.measure(&m_f7_multi), uni_f7.measure(&u_f7_multi));
+
+    // 3) Multi-variable multi-term formula over Q and F_7:
     // ["alpha" (5), "bb" (2), "c" (1)]:
     // Constant: (1, 6) + (0, 5 + 2 + 1) = (1, 14).
     // Term 1: (1/2)*alpha -> coeff (1, 6) + alpha^1 (2, 5 + 4) = (3, 15).
@@ -1363,6 +1641,28 @@ fn multivariate_measure_matches_frozen_storage_formula() {
         .unwrap();
     assert_eq!(r3.storage(&two_terms), Storage::new(11, 46));
     assert_eq!(r3.measure(&two_terms), Storage::new(11, 46));
+
+    // Over F_7["alpha", "bb", "c"]:
+    // Constant 5: measure(5) = (1, |5| + 4 = 7), plus variable names (0, 8) = (1, 15).
+    // 5*alpha + 2*bb^2*c:
+    //   5*alpha: (1 + 2, 7 + 5 + 4) = (3, 16)
+    //   2*bb^2*c: (1 + 4 + 2, (|2| + 4 = 6) + (2 + |2| + 12 = 16) + (1 + 4 = 5)) = (7, 27)
+    //   addition: (1, 4) -> total (11, 47).
+    let r3_f7 = MultivariateRing::new(
+        f7,
+        &["alpha", "bb", "c"],
+        MonomialOrder::GradedReverseLex,
+        &mut c,
+    )
+    .unwrap();
+    let c5_f7 = r3_f7.constant(&r5, &mut c).unwrap();
+    assert_eq!(r3_f7.storage(&c5_f7), Storage::new(1, 15));
+    assert_eq!(r3_f7.measure(&c5_f7), Storage::new(1, 15));
+    let two_terms_f7 = r3_f7
+        .from_terms(&[(&[1, 0, 0], r5), (&[0, 2, 1], r2)], &mut c)
+        .unwrap();
+    assert_eq!(r3_f7.storage(&two_terms_f7), Storage::new(11, 47));
+    assert_eq!(r3_f7.measure(&two_terms_f7), Storage::new(11, 47));
 
     // 4) Nested MultivariateRing<MultivariateRing<Rationals>> uses inner `measure`:
     let outer = MultivariateRing::new(r3.clone(), &["t"], MonomialOrder::Lex, &mut c).unwrap();
@@ -1421,6 +1721,19 @@ fn multivariate_fixture_ninety_six_rows_match_library() {
                 poly.coefficients(),
                 expected_expand.coefficients(),
                 "row {idx} {order} expand coefficients"
+            );
+
+            let roundtrip_term = ring.to_term(&poly, &mut c).unwrap();
+            let reexpanded = ring.expand(&roundtrip_term, &mut c).unwrap();
+            assert_eq!(
+                reexpanded.monomials(),
+                poly.monomials(),
+                "row {idx} {order} to_term roundtrip monomials"
+            );
+            assert_eq!(
+                reexpanded.coefficients(),
+                poly.coefficients(),
+                "row {idx} {order} to_term roundtrip coefficients"
             );
 
             let deriv = ring.derivative(&poly, "x", &mut c).unwrap();

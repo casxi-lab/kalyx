@@ -189,7 +189,8 @@ assume that their operands belong to it; they never compare rings.
   `src/multivariate/ring.rs`, and `CoefficientRing::same_parent` for
   `MultivariateRing<K>` in `src/multivariate/coefficient_ring.rs`.
 - **Evidence.** `multivariate_ring_and_dimension_faults_report_expected_kinds`,
-  `multivariate_canonical_forms_normalization_is_monic_and_storage_hold` in
+  `multivariate_canonical_forms_normalization_is_monic_and_storage_hold` and
+  `multivariate_measure_matches_frozen_storage_formula` in
   `tests/multivariate.rs`,
   `different_multivariate_rings_fail_with_variable_mismatch` in
   `src/coefficient/tests.rs`, and the statements of the specification that
@@ -368,7 +369,8 @@ ring that [MVP-R01](#mvp-r01) builds, it expands back into the polynomial by
 [MVP-R06](#mvp-r06).
 
 - **Implemented here.** `to_term` in `src/multivariate/conversion.rs`.
-- **Evidence.** `multivariate_operations_conversions_and_single_impl_hold` in
+- **Evidence.** `multivariate_operations_conversions_and_single_impl_hold` and
+  `multivariate_fixture_ninety_six_rows_match_library` in
   `tests/multivariate.rs`, and the statements of the specification that
   [requirements and statements](#requirements-and-statements) lists.
 
