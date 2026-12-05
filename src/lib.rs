@@ -20,7 +20,9 @@
 //! an expression in it into a term. The [`polynomial`] module holds the
 //! univariate polynomials over a coefficient ring, with the expansion of
 //! terms into polynomials over $\mathbb{Q}$, the conversion back to terms and
-//! differentiation. The [`algebra`] module holds exact univariate polynomial
+//! differentiation. The [`multivariate`] module holds multivariate polynomial
+//! rings over a coefficient ring and the monomial orders `lex`, `grlex`,
+//! `grevlex` and block elimination orders. The [`algebra`] module holds exact univariate polynomial
 //! algebra over $\mathbb{Q}$: multimodular GCD, subresultant resultant and
 //! discriminant, polynomial composition, and Yun square-free factorization.
 //! The [`command`] module holds the command entry:
@@ -43,6 +45,7 @@ pub mod command;
 pub mod context;
 mod elimination;
 mod error;
+pub mod multivariate;
 pub mod number;
 pub mod polynomial;
 mod registry;
