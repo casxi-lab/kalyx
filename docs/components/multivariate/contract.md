@@ -490,9 +490,12 @@ The module `kalyx::multivariate` holds:
 `Ord` nor `Hash`: the `compile_fail` documentation test on
 `MultivariatePolynomial` checks that `==` does not compile (`E0369`), and
 another `compile_fail` documentation test on `zero` checks that code generic
-over `K: CoefficientRing` cannot call the builders (`E0599`). Every method
-that may allocate or iterate takes `context: &mut Context` last
-([convention 1](../../conventions/public-api.md#1-request-context-last)).
+over `K: CoefficientRing` cannot call the builders (`E0599`). The ring
+constructor and operations that may allocate or charge take
+`context: &mut Context` last
+([convention 1](../../conventions/public-api.md#1-request-context-last));
+`MonomialOrder::compare_exponents` and `MultivariateRing::storage`, like the
+polynomial inspectors, perform pure bounded reads and omit `context`.
 
 ## Rules
 
@@ -552,12 +555,17 @@ proof target is registered yet, and none of its code has been extracted.
   in `u64` before narrowing via `as u32`; `partial_degree` sums `u32`
   exponents in `u64`. Storage additions use `checked_add` and `saturating_add`.
 - **Design rules.** Domain and syntax checks precede charges where
-  specified; every loop step in ring construction, sorting and merging
-  charges the context; fields of `Monomial`, `MultivariateRing`,
-  `MultivariatePolynomial` and `MultivariateTerms` are private; no
-  interior mutability, threads, hash containers, floats or `unsafe` code are
-  used; and the only `cfg` is `#[cfg(test)]` on `src/multivariate/tests.rs`
-  and the test-only access/writer submodules `test_access` and `test_writer`.
+  specified; `validate_variables` charges per variable in ring construction
+  and `merge_runs` and `merge_sorted_terms` charge per step in sorting and
+  merging, while `has_duplicate`, `same_name`, `copy_variables`,
+  `prepare_terms`, `identity`, `term_cost`, `variable_bytes`, `bit_length`
+  (at most 64 steps) and the monomial comparison helpers run without context
+  charges (bounded by `max_nodes`, `max_input_bytes` or 64 bits); fields of
+  `Monomial`, `MultivariateRing`, `MultivariatePolynomial` and
+  `MultivariateTerms` are private; no interior mutability, threads, hash
+  containers, floats or `unsafe` code are used; and the only `cfg` is
+  `#[cfg(test)]` on `src/multivariate/tests.rs` and the test-only
+  access/writer submodules `test_access` and `test_writer`.
 
 ```paths
 src/multivariate.rs

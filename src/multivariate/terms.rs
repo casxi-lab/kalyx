@@ -295,7 +295,7 @@ fn term_cost(variables: &[String], powers: &[u32], element: Storage) -> (Option<
         let name_len = variables[index].len() as u64;
         if exponent == 1 {
             nodes = add_option(nodes, LINEAR_EXTRA.nodes);
-            bytes = add_option(bytes, name_len.saturating_add(LINEAR_EXTRA.bytes));
+            bytes = add_options(bytes, name_len.checked_add(LINEAR_EXTRA.bytes));
         } else if exponent >= 2 {
             nodes = add_option(nodes, POWER_EXTRA.nodes);
             let var_bytes = add_option(
