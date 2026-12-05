@@ -39,6 +39,9 @@
     reason = "property and integration tests panic with diagnostic context on failed invariants"
 )]
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use kalyx::algebra::{
     MULTIMODULAR_GCD_MAX_PRIMES, compose, discriminant, multimodular_gcd, subresultant_resultant,
     yun_squarefree,
@@ -46,10 +49,14 @@ use kalyx::algebra::{
 use kalyx::coefficient::{
     ExactDivision, Integers, MapResult, PrimeField, RationalReduction, Rationals, RingQuotient,
 };
-use kalyx::context::CancelFlag;
+use kalyx::command::{Answer, serialize};
+use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage};
 use kalyx::number::{self, Congruence, CrtResult, Integer, Rational};
 use kalyx::polynomial::{Polynomial, PolynomialRing};
-use kalyx::{Context, Limits, parse};
+use kalyx::{
+    Context, Error, ErrorKind, LimitAmount, LimitField, LimitId, LimitScope, Limits, Outcome,
+    Request, Settled, execute, parse,
+};
 
 /// Number of fixed-seed property cases for GCD, extended GCD, and square-free
 /// decomposition.
@@ -1353,5 +1360,617 @@ fn advanced_algebra_fixture_matches_resultant_discriminant_and_gcdex() {
         }
 
         verify_extended_gcd_case(&ring, &f_poly, &g_poly, &mut branches, &mut ctx, &label);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Representative resource bounds and cancellation across rational algebra commands
+
+#[derive(Clone, Default)]
+struct FixedClock {
+    now: u64,
+}
+
+impl Clock for FixedClock {
+    fn now(&mut self) -> u64 {
+        self.now
+    }
+
+    fn fork(&self) -> Box<dyn Clock> {
+        Box::new(self.clone())
+    }
+}
+
+#[derive(Clone)]
+struct CountingProbe {
+    polls: Arc<AtomicU64>,
+    cancel_after: u64,
+}
+
+impl CountingProbe {
+    fn after(cancel_after: u64) -> Self {
+        Self {
+            polls: Arc::new(AtomicU64::new(0)),
+            cancel_after,
+        }
+    }
+
+    fn never() -> Self {
+        Self::after(u64::MAX)
+    }
+
+    fn polls(&self) -> u64 {
+        self.polls.load(Ordering::SeqCst)
+    }
+}
+
+impl CancelProbe for CountingProbe {
+    fn is_cancelled(&mut self) -> bool {
+        let poll = self.polls.fetch_add(1, Ordering::SeqCst) + 1;
+        poll > self.cancel_after
+    }
+
+    fn fork(&self) -> Box<dyn CancelProbe> {
+        Box::new(self.clone())
+    }
+}
+
+enum ExpectedAlgebraOutcome {
+    Term(&'static str),
+    Divrem {
+        quotient: &'static str,
+        remainder: &'static str,
+    },
+    Gcdex {
+        left: &'static str,
+        right: &'static str,
+        gcd: &'static str,
+    },
+    Squarefree {
+        leading: (i64, i64),
+        factors: &'static [(&'static str, u64)],
+    },
+}
+
+struct RepresentativeAlgebraCase {
+    label: &'static str,
+    operation: &'static str,
+    variable: &'static str,
+    input: &'static str,
+    role: Option<(&'static str, &'static str)>,
+    expected: ExpectedAlgebraOutcome,
+    overflow_integer_bits_limit: Option<u64>,
+}
+
+impl RepresentativeAlgebraCase {
+    fn request(&self) -> Request {
+        let request = Request::new(self.operation, self.variable, self.input);
+        match self.role {
+            Some((role, text)) => request.with_operand(role, text),
+            None => request,
+        }
+    }
+}
+
+fn representative_algebra_cases() -> Vec<RepresentativeAlgebraCase> {
+    vec![
+        RepresentativeAlgebraCase {
+            label: "divrem cubic by quadratic",
+            operation: "divrem",
+            variable: "x",
+            input: "x^3 - 2*x + 4",
+            role: Some(("divisor", "x^2 + 1")),
+            expected: ExpectedAlgebraOutcome::Divrem {
+                quotient: "x",
+                remainder: "-3*x + 4",
+            },
+            overflow_integer_bits_limit: None,
+        },
+        RepresentativeAlgebraCase {
+            label: "gcd with shared linear factor",
+            operation: "gcd",
+            variable: "x",
+            input: "(x^2 - 1)",
+            role: Some(("right", "(x^2 - 2*x + 1)")),
+            expected: ExpectedAlgebraOutcome::Term("x - 1"),
+            overflow_integer_bits_limit: None,
+        },
+        RepresentativeAlgebraCase {
+            label: "gcdex with fractional cofactors",
+            operation: "gcdex",
+            variable: "x",
+            input: "x^2 + 1",
+            role: Some(("right", "x + 2")),
+            expected: ExpectedAlgebraOutcome::Gcdex {
+                left: "1/5",
+                right: "-1/5*x + 2/5",
+                gcd: "1",
+            },
+            overflow_integer_bits_limit: None,
+        },
+        RepresentativeAlgebraCase {
+            label: "resultant of quadratics",
+            operation: "resultant",
+            variable: "x",
+            input: "x^2 + 3*x - 1",
+            role: Some(("right", "2*x^2 - x + 5")),
+            expected: ExpectedAlgebraOutcome::Term("147"),
+            overflow_integer_bits_limit: None,
+        },
+        RepresentativeAlgebraCase {
+            label: "discriminant in variable t",
+            operation: "discriminant",
+            variable: "t",
+            input: "3*t^2 + t + 1",
+            role: None,
+            expected: ExpectedAlgebraOutcome::Term("-11"),
+            overflow_integer_bits_limit: None,
+        },
+        RepresentativeAlgebraCase {
+            label: "compose cubic with linear shift",
+            operation: "compose",
+            variable: "x",
+            input: "2*x^3 - x + 1",
+            role: Some(("inner", "x + 2")),
+            expected: ExpectedAlgebraOutcome::Term("15 + 23*x + 12*x^2 + 2*x^3"),
+            overflow_integer_bits_limit: None,
+        },
+        RepresentativeAlgebraCase {
+            label: "squarefree multiplicity decomposition",
+            operation: "squarefree",
+            variable: "x",
+            input: "(2*x + 1)^2*(3*x - 2)^3",
+            role: None,
+            expected: ExpectedAlgebraOutcome::Squarefree {
+                leading: (108, 1),
+                factors: &[("x + 1/2", 2), ("x - 2/3", 3)],
+            },
+            overflow_integer_bits_limit: None,
+        },
+        RepresentativeAlgebraCase {
+            label: "resultant intermediate integer growth",
+            operation: "resultant",
+            variable: "x",
+            input: "1000000007*x^2 + 1000000009*x + 1000000021",
+            role: Some(("right", "1000000033*x^2 + 1000000087*x + 1000000093")),
+            expected: ExpectedAlgebraOutcome::Term("2428000049488000310644"),
+            overflow_integer_bits_limit: Some(64),
+        },
+        RepresentativeAlgebraCase {
+            label: "gcd monic coefficient growth",
+            operation: "gcd",
+            variable: "x",
+            input: "(257/251)*x^2 + (263/241)*x + (269/239)",
+            role: Some(("right", "(514/251)*x^2 + (526/241)*x + (538/239)")),
+            expected: ExpectedAlgebraOutcome::Term("x^2 + 66013/61937*x + 67519/61423"),
+            overflow_integer_bits_limit: None,
+        },
+    ]
+}
+
+fn assert_expected_algebra_outcome(
+    case: &RepresentativeAlgebraCase,
+    outcome: &Outcome,
+    line_bytes: &[u8],
+) {
+    let check_ctx = &mut roomy_context();
+    let line_str = std::str::from_utf8(line_bytes).unwrap();
+    let fields: Vec<&str> = line_str.trim_end_matches('\n').split('\t').collect();
+    match (&case.expected, outcome.result()) {
+        (ExpectedAlgebraOutcome::Term(expected_src), Ok(Settled::Value(Answer::Term(term)))) => {
+            let expected = parse(expected_src, check_ctx).unwrap();
+            assert!(
+                term.equals(&expected, check_ctx).unwrap(),
+                "{}: got {term:?}",
+                case.label
+            );
+            assert_eq!(fields[0], "value", "{}: {line_str:?}", case.label);
+            let parsed_line = parse(fields[4], check_ctx).unwrap();
+            assert!(parsed_line.equals(&expected, check_ctx).unwrap());
+        }
+        (
+            ExpectedAlgebraOutcome::Divrem {
+                quotient,
+                remainder,
+            },
+            Ok(Settled::Value(Answer::Divrem(ans))),
+        ) => {
+            let exp_q = parse(quotient, check_ctx).unwrap();
+            let exp_r = parse(remainder, check_ctx).unwrap();
+            assert!(ans.quotient().equals(&exp_q, check_ctx).unwrap());
+            assert!(ans.remainder().equals(&exp_r, check_ctx).unwrap());
+            assert_eq!(
+                (fields[0], fields[4]),
+                ("answer", "divrem"),
+                "{}: {line_str:?}",
+                case.label
+            );
+            assert_eq!(fields[5], ans.format_display(check_ctx).unwrap());
+        }
+        (
+            ExpectedAlgebraOutcome::Gcdex { left, right, gcd },
+            Ok(Settled::Value(Answer::Gcdex(ans))),
+        ) => {
+            let exp_l = parse(left, check_ctx).unwrap();
+            let exp_r = parse(right, check_ctx).unwrap();
+            let exp_g = parse(gcd, check_ctx).unwrap();
+            assert!(ans.left().equals(&exp_l, check_ctx).unwrap());
+            assert!(ans.right().equals(&exp_r, check_ctx).unwrap());
+            assert!(ans.gcd().equals(&exp_g, check_ctx).unwrap());
+            assert_eq!(
+                (fields[0], fields[4]),
+                ("answer", "gcdex"),
+                "{}: {line_str:?}",
+                case.label
+            );
+            assert_eq!(fields[5], ans.format_display(check_ctx).unwrap());
+        }
+        (
+            ExpectedAlgebraOutcome::Squarefree { leading, factors },
+            Ok(Settled::Value(Answer::Squarefree(ans))),
+        ) => {
+            let ring = PolynomialRing::new(Rationals, case.variable, check_ctx).unwrap();
+            let exp_lead = rat(leading.0, leading.1, check_ctx);
+            assert_eq!(ans.leading(), &exp_lead, "{}", case.label);
+            assert_eq!(ans.factors().len(), factors.len(), "{}", case.label);
+            for (actual, (exp_src, exp_mult)) in ans.factors().iter().zip(*factors) {
+                let exp_poly = parse_poly(&ring, exp_src, check_ctx);
+                assert_eq!(actual.multiplicity(), *exp_mult, "{}", case.label);
+                assert_poly_eq(actual.factor(), &exp_poly, case.label);
+            }
+            assert_eq!(
+                (fields[0], fields[4]),
+                ("answer", "squarefree"),
+                "{}: {line_str:?}",
+                case.label
+            );
+            assert_eq!(fields[5], ans.format_display(check_ctx).unwrap());
+        }
+        (_, other) => panic!("{}: unexpected outcome {other:?}", case.label),
+    }
+}
+
+fn with_command_limit(limits: Limits, field: LimitField, value: u64) -> Limits {
+    match field {
+        LimitField::Work => limits.with_max_work(value),
+        LimitField::OutputBytes => limits.with_max_output_bytes(value),
+        LimitField::Nodes => limits.with_max_nodes(value),
+        LimitField::StorageBytes => limits.with_max_storage_bytes(value),
+        LimitField::IntegerBits => limits.with_max_integer_bits(value),
+        LimitField::Frames => limits.with_max_frames(value),
+        other => panic!("unexpected limit field {other:?}"),
+    }
+}
+
+fn run_command_and_serialize(
+    request: &Request,
+    limits: Limits,
+) -> (Result<(Outcome, Vec<u8>), Error>, Context) {
+    let mut ctx = Context::new(limits, CancelFlag::new());
+    let outcome = execute(request, &mut ctx);
+    if let Err(err) = outcome.result() {
+        return (Err(err.clone()), ctx);
+    }
+    match serialize(&outcome, &mut ctx) {
+        Ok(bytes) => (Ok((outcome, bytes)), ctx),
+        Err(err) => (Err(err), ctx),
+    }
+}
+
+fn least_command_limit(
+    case: &RepresentativeAlgebraCase,
+    request: &Request,
+    field: LimitField,
+) -> (u64, Option<LimitScope>) {
+    let mut limit = 0_u64;
+    let mut last_scope = None;
+    loop {
+        let limits = with_command_limit(Limits::new(), field, limit);
+        let (result, ctx) = run_command_and_serialize(request, limits);
+        assert_eq!(ctx.retained(), Storage::ZERO, "{}", case.label);
+        assert_eq!(ctx.open_frames(), 0, "{}", case.label);
+        match result {
+            Ok(_) => return (limit, last_scope),
+            Err(err) => {
+                assert_eq!(
+                    err.kind(),
+                    ErrorKind::ResourceLimit,
+                    "{} ({field:?}): {err:?}",
+                    case.label
+                );
+                let exceeded = err.exceeded().unwrap();
+                assert_eq!(
+                    exceeded.id(),
+                    &LimitId::Field(field),
+                    "{} ({field:?}): {err:?}",
+                    case.label
+                );
+                last_scope = exceeded.scope();
+                let needed = exceeded.amount().value();
+                assert_eq!(exceeded.amount(), LimitAmount::Required(needed));
+                assert!(needed > limit, "{}: {needed} <= {limit}", case.label);
+                limit = needed;
+            }
+        }
+    }
+}
+
+struct ExpectedLimitFailure {
+    field: LimitField,
+    allowed: u64,
+    needed: Option<u64>,
+    scope: Option<LimitScope>,
+    max_output_bytes: u64,
+}
+
+fn assert_command_limit_failure(
+    label: &str,
+    expected: ExpectedLimitFailure,
+    result: Result<(Outcome, Vec<u8>), Error>,
+    ctx: &Context,
+) {
+    let field = expected.field;
+    let err = result.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{label} ({field:?})");
+    let exceeded = err.exceeded().unwrap();
+    assert_eq!(exceeded.id(), &LimitId::Field(field), "{label}");
+    assert_eq!(exceeded.allowed(), expected.allowed, "{label} ({field:?})");
+    assert_eq!(exceeded.scope(), expected.scope, "{label} ({field:?})");
+    if let Some(needed) = expected.needed {
+        assert_eq!(
+            exceeded.amount(),
+            LimitAmount::Required(needed),
+            "{label} ({field:?})"
+        );
+    } else {
+        assert!(
+            matches!(exceeded.amount(), LimitAmount::Required(n) if n > expected.allowed),
+            "{label} ({field:?}): {:?}",
+            exceeded.amount()
+        );
+    }
+    assert!(
+        ctx.output_used() < expected.max_output_bytes,
+        "{label} ({field:?}): output_used={} >= {}",
+        ctx.output_used(),
+        expected.max_output_bytes
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO, "{label} ({field:?})");
+    assert_eq!(ctx.open_frames(), 0, "{label} ({field:?})");
+}
+
+#[test]
+fn representative_rational_algebra_inputs_succeed_at_exact_limits_and_fail_one_below() {
+    let cases = representative_algebra_cases();
+    assert_eq!(cases.len(), 9);
+
+    for case in &cases {
+        let request = case.request();
+
+        // Explicit intermediate integer overflow pre-check case.
+        if let Some(cap) = case.overflow_integer_bits_limit {
+            let mut overflow_ctx =
+                Context::new(Limits::new().with_max_integer_bits(cap), CancelFlag::new());
+            let retained_before = overflow_ctx.retained();
+            let outcome = execute(&request, &mut overflow_ctx);
+            let err = outcome.result().as_ref().unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{}", case.label);
+            let exceeded = err.exceeded().unwrap();
+            assert_eq!(exceeded.id(), &LimitId::Field(LimitField::IntegerBits));
+            assert_eq!(exceeded.allowed(), cap);
+            assert_eq!(exceeded.scope(), None);
+            assert!(
+                matches!(exceeded.amount(), LimitAmount::Required(needed) if needed > cap),
+                "{}: {:?}",
+                case.label,
+                exceeded.amount()
+            );
+            assert_eq!(overflow_ctx.output_used(), 0);
+            assert_eq!(overflow_ctx.retained(), retained_before);
+            assert_eq!(overflow_ctx.open_frames(), 0);
+        }
+
+        // Measure execution work and serialized output bytes under default limits.
+        let mut measure_ctx = Context::new(Limits::new(), CancelFlag::new());
+        let outcome = execute(&request, &mut measure_ctx);
+        let exec_work = measure_ctx.work_used();
+        let line_bytes = serialize(&outcome, &mut measure_ctx).unwrap();
+        let total_work = measure_ctx.work_used();
+        let output_bytes = measure_ctx.output_used();
+        assert_eq!(output_bytes, line_bytes.len() as u64);
+        assert_eq!(measure_ctx.retained(), Storage::ZERO);
+        assert_eq!(measure_ctx.open_frames(), 0);
+        assert_expected_algebra_outcome(case, &outcome, &line_bytes);
+
+        // Probe exact minimal limits for nodes, storage bytes, integer bits, and frames.
+        let (nodes, nodes_scope) = least_command_limit(case, &request, LimitField::Nodes);
+        let (storage_bytes, storage_scope) =
+            least_command_limit(case, &request, LimitField::StorageBytes);
+        let (integer_bits, bits_scope) =
+            least_command_limit(case, &request, LimitField::IntegerBits);
+        let (frames, frames_scope) = least_command_limit(case, &request, LimitField::Frames);
+
+        // For the monic GCD growth case, confirm the monic result exceeds both
+        // operands in storage and is enforced by the command and ring entry.
+        if case.label == "gcd monic coefficient growth" {
+            let check_ctx = &mut roomy_context();
+            let ring = PolynomialRing::new(Rationals, case.variable, check_ctx).unwrap();
+            let left_poly = parse_poly(&ring, case.input, check_ctx);
+            let right_poly = parse_poly(&ring, case.role.unwrap().1, check_ctx);
+            let expected_poly = parse_poly(&ring, "x^2 + 66013/61937*x + 67519/61423", check_ctx);
+            let left_storage = ring.storage(&left_poly);
+            let right_storage = ring.storage(&right_poly);
+            let expected_storage = ring.storage(&expected_poly);
+            assert!(
+                expected_storage.bytes > left_storage.bytes
+                    && expected_storage.bytes > right_storage.bytes
+            );
+            assert!(storage_bytes >= expected_storage.bytes);
+            let direct_gcd = ring.gcd(&left_poly, &right_poly, check_ctx).unwrap();
+            assert_poly_eq(&direct_gcd, &expected_poly, case.label);
+        }
+
+        println!(
+            "{}: exec_work={exec_work}, total_work={total_work}, nodes={nodes}, \
+             storage_bytes={storage_bytes}, output_bytes={output_bytes}, \
+             integer_bits={integer_bits}, frames={frames}",
+            case.label
+        );
+
+        let exact = Limits::new()
+            .with_max_work(total_work)
+            .with_max_nodes(nodes)
+            .with_max_storage_bytes(storage_bytes)
+            .with_max_output_bytes(output_bytes)
+            .with_max_integer_bits(integer_bits)
+            .with_max_frames(frames);
+
+        // Exact limits succeed for both execution and serialization.
+        let (exact_res, exact_ctx) = run_command_and_serialize(&request, exact);
+        let (exact_outcome, exact_line) = exact_res.unwrap();
+        assert_eq!(exact_line, line_bytes, "{}", case.label);
+        assert_expected_algebra_outcome(case, &exact_outcome, &exact_line);
+        assert_eq!(exact_ctx.work_used(), total_work, "{}", case.label);
+        assert_eq!(exact_ctx.output_used(), output_bytes, "{}", case.label);
+        assert_eq!(exact_ctx.retained(), Storage::ZERO, "{}", case.label);
+        assert_eq!(exact_ctx.open_frames(), 0, "{}", case.label);
+
+        // Tightening execution work by 1 stops `execute` cleanly with zero output.
+        if exec_work > 0 {
+            let mut below_exec = Context::new(
+                with_command_limit(exact, LimitField::Work, exec_work - 1),
+                CancelFlag::new(),
+            );
+            let outcome = execute(&request, &mut below_exec);
+            assert_command_limit_failure(
+                case.label,
+                ExpectedLimitFailure {
+                    field: LimitField::Work,
+                    allowed: exec_work - 1,
+                    needed: None,
+                    scope: None,
+                    max_output_bytes: output_bytes,
+                },
+                Err(outcome.result().as_ref().unwrap_err().clone()),
+                &below_exec,
+            );
+            assert_eq!(below_exec.output_used(), 0);
+        }
+
+        // Tightening each active limit by 1 below exact fails with ResourceLimit
+        // and leaves zero partial output and unchanged retained storage.
+        let mut active_bounds = vec![
+            (LimitField::Work, total_work, None, None),
+            (
+                LimitField::OutputBytes,
+                output_bytes,
+                Some(output_bytes),
+                None,
+            ),
+        ];
+        if nodes > 0 {
+            active_bounds.push((LimitField::Nodes, nodes, Some(nodes), nodes_scope));
+        }
+        if storage_bytes > 0 {
+            active_bounds.push((
+                LimitField::StorageBytes,
+                storage_bytes,
+                Some(storage_bytes),
+                storage_scope,
+            ));
+        }
+        if integer_bits > 0 {
+            active_bounds.push((
+                LimitField::IntegerBits,
+                integer_bits,
+                Some(integer_bits),
+                bits_scope,
+            ));
+        }
+        if frames > 0 {
+            active_bounds.push((LimitField::Frames, frames, Some(frames), frames_scope));
+        }
+
+        for (field, needed, expected_needed, expected_scope) in active_bounds {
+            let allowed = needed - 1;
+            let (res, ctx) =
+                run_command_and_serialize(&request, with_command_limit(exact, field, allowed));
+            assert_command_limit_failure(
+                case.label,
+                ExpectedLimitFailure {
+                    field,
+                    allowed,
+                    needed: expected_needed,
+                    scope: expected_scope,
+                    max_output_bytes: output_bytes,
+                },
+                res,
+                &ctx,
+            );
+        }
+    }
+}
+
+#[test]
+fn cancellation_at_every_charge_point_of_rational_algebra_commands() {
+    for case in &representative_algebra_cases() {
+        let request = case.request();
+        let probe = CountingProbe::never();
+        let mut count_ctx = Context::with_observers(
+            Limits::new(),
+            Box::new(FixedClock::default()),
+            Box::new(probe.clone()),
+        );
+        let outcome = execute(&request, &mut count_ctx);
+        assert!(outcome.result().is_ok(), "{}", case.label);
+        let exec_points = probe.polls();
+        let exec_work = count_ctx.work_used();
+        let full_line = serialize(&outcome, &mut count_ctx).unwrap();
+        let total_points = probe.polls();
+        let line_len = full_line.len() as u64;
+        assert!(exec_points > 0, "{}", case.label);
+        assert!(total_points > exec_points, "{}", case.label);
+        assert_eq!(count_ctx.retained(), Storage::ZERO, "{}", case.label);
+        assert_eq!(count_ctx.open_frames(), 0, "{}", case.label);
+        println!(
+            "{}: exec_points={exec_points}, total_points={total_points}, exec_work={exec_work}",
+            case.label
+        );
+
+        for k in 1..=total_points {
+            let probe = CountingProbe::after(k - 1);
+            let mut ctx = Context::with_observers(
+                Limits::new(),
+                Box::new(FixedClock::default()),
+                Box::new(probe.clone()),
+            );
+            let retained_before = ctx.retained();
+            let outcome = execute(&request, &mut ctx);
+            if k <= exec_points {
+                let err = outcome.result().as_ref().unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::Cancelled, "{}: k={k}", case.label);
+                assert_eq!(probe.polls(), k, "{}: k={k}", case.label);
+                assert!(
+                    ctx.work_used() <= exec_work,
+                    "{}: k={k}, work_used={}",
+                    case.label,
+                    ctx.work_used()
+                );
+                assert_eq!(ctx.output_used(), 0, "{}: k={k}", case.label);
+            } else {
+                assert!(outcome.result().is_ok(), "{}: k={k}", case.label);
+                let err = serialize(&outcome, &mut ctx).unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::Cancelled, "{}: k={k}", case.label);
+                assert_eq!(probe.polls(), k, "{}: k={k}", case.label);
+                assert!(
+                    ctx.output_used() < line_len,
+                    "{}: k={k}, output_used={}",
+                    case.label,
+                    ctx.output_used()
+                );
+            }
+            assert_eq!(ctx.retained(), retained_before, "{}: k={k}", case.label);
+            assert_eq!(ctx.open_frames(), 0, "{}: k={k}", case.label);
+        }
     }
 }

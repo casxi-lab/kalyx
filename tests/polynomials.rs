@@ -3403,3 +3403,104 @@ fn seeded_random_polynomial_algorithms_do_not_panic() {
     assert!(counts.iter().all(|count| *count > 0), "{counts:?}");
     assert!(limits.iter().all(|count| *count > 0), "{limits:?}");
 }
+
+// Monic normalization can enlarge rational coefficients relative to both
+// input operands, so `PolynomialRing::gcd` must admit the monic result against
+// storage limits; and multi-round Euclidean GCD must keep its exact work cost
+// without building discarded quotients in `euclid`.
+#[test]
+fn gcd_monic_growth_checks_result_storage_and_pins_work() {
+    let build = &mut context(wide());
+    let ring = polynomial_ring("x", build);
+    let f = polynomial(&ring, "(257/251)*x^2 + (263/241)*x + (269/239)", build);
+    let g = polynomial(&ring, "(514/251)*x^2 + (526/241)*x + (538/239)", build);
+    let expected_monic = polynomial(&ring, "x^2 + (66013/61937)*x + (67519/61423)", build);
+
+    let f_storage = ring.storage(&f);
+    let g_storage = ring.storage(&g);
+    let monic_storage = ring.storage(&expected_monic);
+    assert!(
+        monic_storage.bytes > f_storage.bytes && monic_storage.bytes > g_storage.bytes,
+        "expected monic storage {monic_storage:?} to exceed operands {f_storage:?} and {g_storage:?}"
+    );
+
+    // Probe the least storage byte and node limits required by `gcd`.
+    let mut min_bytes = 0_u64;
+    loop {
+        let mut probe_ctx = context(Limits::new().with_max_storage_bytes(min_bytes));
+        match ring.gcd(&f, &g, &mut probe_ctx) {
+            Ok(_) => break,
+            Err(err) => {
+                assert_limit(&err, LimitField::StorageBytes);
+                let exceeded = err.exceeded().unwrap();
+                assert_eq!(exceeded.scope(), Some(LimitScope::Value));
+                let needed = exceeded.amount().value();
+                assert!(needed > min_bytes);
+                min_bytes = needed;
+            }
+        }
+    }
+    let mut min_nodes = 0_u64;
+    loop {
+        let mut probe_ctx = context(Limits::new().with_max_nodes(min_nodes));
+        match ring.gcd(&f, &g, &mut probe_ctx) {
+            Ok(_) => break,
+            Err(err) => {
+                assert_limit(&err, LimitField::Nodes);
+                let exceeded = err.exceeded().unwrap();
+                assert_eq!(exceeded.scope(), Some(LimitScope::Value));
+                let needed = exceeded.amount().value();
+                assert!(needed > min_nodes);
+                min_nodes = needed;
+            }
+        }
+    }
+    assert_eq!(min_bytes, monic_storage.bytes);
+    assert_eq!(min_nodes, monic_storage.nodes);
+
+    let f_snap = rational_snapshot(&ring, &f);
+    let g_snap = rational_snapshot(&ring, &g);
+
+    // Passes at the exact monic storage limit.
+    let mut exact_ctx = context(
+        Limits::new()
+            .with_max_storage_bytes(min_bytes)
+            .with_max_nodes(min_nodes),
+    );
+    let retained_before = exact_ctx.retained();
+    let actual = ring.gcd(&f, &g, &mut exact_ctx).unwrap();
+    assert_eq!(pairs(&actual), pairs(&expected_monic));
+    assert_eq!(exact_ctx.retained(), retained_before);
+    assert_eq!(exact_ctx.open_frames(), 0);
+    assert_eq!(rational_snapshot(&ring, &f), f_snap);
+    assert_eq!(rational_snapshot(&ring, &g), g_snap);
+
+    // Fails one byte below the monic result's storage requirement.
+    let mut below_ctx = context(
+        Limits::new()
+            .with_max_storage_bytes(min_bytes - 1)
+            .with_max_nodes(min_nodes),
+    );
+    let err = ring.gcd(&f, &g, &mut below_ctx).unwrap_err();
+    assert_limit(&err, LimitField::StorageBytes);
+    let exceeded = err.exceeded().unwrap();
+    assert_eq!(exceeded.allowed(), min_bytes - 1);
+    assert_eq!(exceeded.amount(), LimitAmount::Required(min_bytes));
+    assert_eq!(exceeded.scope(), Some(LimitScope::Value));
+    assert_eq!(below_ctx.retained(), retained_before);
+    assert_eq!(below_ctx.open_frames(), 0);
+    assert_eq!(rational_snapshot(&ring, &f), f_snap);
+    assert_eq!(rational_snapshot(&ring, &g), g_snap);
+
+    // Multi-round Euclidean GCD (>= 3 remainder rounds) over Q[x]:
+    // pinning exact work ensures later Euclidean rounds keep using remainder
+    // only without building discarded quotient polynomials.
+    let a = polynomial(&ring, "x^5 + x^3 + 2*x + 1", build);
+    let b = polynomial(&ring, "x^4 + x^2 + x + 1", build);
+    let mut work_ctx = default_context();
+    let multi_gcd = ring.gcd(&a, &b, &mut work_ctx).unwrap();
+    assert_eq!(pairs(&multi_gcd), expected(&[(0, "1")]));
+    assert_eq!(work_ctx.work_used(), 95);
+    assert_eq!(work_ctx.retained(), retained_before);
+    assert_eq!(work_ctx.open_frames(), 0);
+}

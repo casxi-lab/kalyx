@@ -40,7 +40,7 @@ use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use kalyx::command::serialize;
-use kalyx::context::CancelFlag;
+use kalyx::context::{CancelFlag, Storage};
 use kalyx::{
     Context, ErrorKind, FaultKind, LimitField, LimitId, Limits, Request, Settled, execute,
 };
@@ -717,4 +717,285 @@ fn a_request_is_generated_again_from_its_index() {
         request(Category::LargestLimits, 7_321)
     );
     assert_ne!(request(Category::General, 1), request(Category::General, 2));
+}
+
+// ---------------------------------------------------------------------------
+// 1,000 random requests across the rational univariate algebra commands
+
+/// The dedicated seed for rational algebra random requests.
+const RATIONAL_ALGEBRA_SEED: u64 = 0x5EED_0000_0000_0400;
+
+/// The number of random rational algebra requests.
+const RATIONAL_ALGEBRA_CASES: u64 = 1_000;
+
+/// All seven rational univariate algebra commands.
+const RATIONAL_ALGEBRA_OPERATIONS: [&str; 7] = [
+    "divrem",
+    "gcd",
+    "gcdex",
+    "resultant",
+    "discriminant",
+    "compose",
+    "squarefree",
+];
+
+fn algebra_role(operation: &str) -> Option<&'static str> {
+    match operation {
+        "divrem" => Some("divisor"),
+        "gcd" | "gcdex" | "resultant" => Some("right"),
+        "compose" => Some("inner"),
+        _ => None,
+    }
+}
+
+fn algebra_variable(random: &mut SplitMix64) -> &'static str {
+    random.pick(&["x", "x", "x", "t", "t", "u", "1x", "pi", ""])
+}
+
+fn algebra_poly_term(random: &mut SplitMix64, var: &str) -> String {
+    let coeff = random.pick(&[
+        "0", "1", "-1", "2", "-3", "1/2", "-2/3", "3/5", "7/4", "11", "-13",
+    ]);
+    let exp = random.below(4);
+    match exp {
+        0 => coeff.to_owned(),
+        1 => format!("{coeff}*{var}"),
+        _ => format!("{coeff}*{var}^{exp}"),
+    }
+}
+
+fn algebra_valid_poly(random: &mut SplitMix64, var: &str) -> String {
+    let terms = 1 + random.below(3);
+    let mut expr = algebra_poly_term(random, var);
+    for _ in 1..terms {
+        let op = random.pick(&[" + ", " - "]);
+        expr.push_str(op);
+        expr.push_str(&algebra_poly_term(random, var));
+    }
+    if random.below(5) == 0 {
+        format!("({expr})*({var} + 1)")
+    } else {
+        expr
+    }
+}
+
+fn algebra_operand_text(random: &mut SplitMix64, active_var: &str) -> String {
+    let valid_var = match active_var {
+        "t" | "u" => active_var,
+        _ => "x",
+    };
+    match random.below(12) {
+        0..=6 => algebra_valid_poly(random, valid_var),
+        7 => random.pick(&["0", "1", "-5/3", "2^10"]).to_owned(),
+        8 => random
+            .pick(&["1/x", "x^(-1)", "x^(1/2)", "y + 1", "1/0", "(", ""])
+            .to_owned(),
+        9 => {
+            let depth = 40 + random.below(140) as usize;
+            format!(
+                "{}({valid_var} + 1){}",
+                "(".repeat(depth),
+                ")".repeat(depth)
+            )
+        }
+        10 => random
+            .pick(&["x^5000", "x^4294967296", "2^200*x + 1"])
+            .to_owned(),
+        _ => format!("({valid_var} + 1/2)^2*({valid_var} - 1/3)"),
+    }
+}
+
+fn algebra_limits(random: &mut SplitMix64) -> Limits {
+    let base = if random.below(4) == 0 {
+        Limits::new().with_max_depth(512)
+    } else {
+        Limits::new()
+    };
+    match random.below(10) {
+        0 => base.with_max_work(1 + random.below(600)),
+        1 => base.with_max_nodes(1 + random.below(24)),
+        2 => base.with_max_storage_bytes(1 + random.below(120)),
+        3 => base.with_max_integer_bits(1 + random.below(48)),
+        4 => base.with_max_output_bytes(1 + random.below(48)),
+        5 => base.with_max_depth(1 + random.below(64)),
+        6 => base.with_max_frames(random.below(2)),
+        _ => base,
+    }
+}
+
+fn wide_algebra_limits() -> Limits {
+    Limits::new()
+        .with_max_work(u64::MAX)
+        .with_max_input_bytes(1 << 20)
+        .with_max_output_bytes(u64::MAX)
+        .with_max_depth(1 << 20)
+        .with_max_nodes(1 << 40)
+        .with_max_storage_bytes(1 << 40)
+        .with_max_integer_bits(1 << 16)
+        .with_max_exponent(1 << 20)
+        .with_max_frames(1 << 10)
+}
+
+fn rational_algebra_request(index: u64) -> (Request, Limits) {
+    let mut random = SplitMix64(RATIONAL_ALGEBRA_SEED.wrapping_add(index));
+    let op_idx = usize::try_from(index % (RATIONAL_ALGEBRA_OPERATIONS.len() as u64)).unwrap();
+    let operation = RATIONAL_ALGEBRA_OPERATIONS[op_idx];
+    let variable = algebra_variable(&mut random);
+    let input = algebra_operand_text(&mut random, variable);
+    let mut request = Request::new(operation, variable, &input)
+        .with_input_version(random.below(100))
+        .with_context_version(random.below(10))
+        .with_settings_version(random.below(100));
+
+    match algebra_role(operation) {
+        Some(role) => match random.below(10) {
+            0 => {}
+            1 => {
+                let rhs1 = algebra_operand_text(&mut random, variable);
+                let rhs2 = algebra_operand_text(&mut random, variable);
+                request = request.with_operand(role, &rhs1).with_operand(role, &rhs2);
+            }
+            2 => {
+                let rhs = algebra_operand_text(&mut random, variable);
+                let extra = algebra_operand_text(&mut random, variable);
+                request = request
+                    .with_operand(role, &rhs)
+                    .with_operand("extra", &extra);
+            }
+            _ => {
+                let rhs = algebra_operand_text(&mut random, variable);
+                request = request.with_operand(role, &rhs);
+            }
+        },
+        None => {
+            if random.below(8) == 0 {
+                let extra = algebra_operand_text(&mut random, variable);
+                request = request.with_operand("right", &extra);
+            }
+        }
+    }
+    let limits = algebra_limits(&mut random);
+    (request, limits)
+}
+
+fn outcome_status_tag(outcome: &kalyx::Outcome) -> String {
+    match outcome.result() {
+        Ok(Settled::Value(_)) => "value".to_owned(),
+        Ok(Settled::State(state)) => format!("state:{state:?}"),
+        Ok(other) => format!("other:{other:?}"),
+        Err(err) => format!(
+            "err:{:?}:{:?}:{}",
+            err.kind(),
+            err.exceeded()
+                .map(|e| (e.id().clone(), e.allowed(), e.amount())),
+            err.frames().len()
+        ),
+    }
+}
+
+fn verify_rational_algebra_case(
+    request: &Request,
+    limits: Limits,
+    nested: usize,
+) -> Result<(String, String), String> {
+    let name = check(request, limits, nested)?;
+
+    // Run twice to verify deterministic work, output, status, and retained cleanup.
+    let mut ctx1 = Context::new(limits, CancelFlag::new());
+    let out1 = execute(request, &mut ctx1);
+    let ser1 = serialize(&out1, &mut ctx1);
+    if ctx1.retained() != Storage::ZERO || ctx1.open_frames() != 0 {
+        return Err(format!(
+            "retained or frames changed on first run: {request:?}"
+        ));
+    }
+
+    let mut ctx2 = Context::new(limits, CancelFlag::new());
+    let out2 = execute(request, &mut ctx2);
+    let ser2 = serialize(&out2, &mut ctx2);
+    if ctx2.retained() != Storage::ZERO || ctx2.open_frames() != 0 {
+        return Err(format!("retained or frames changed on rerun: {request:?}"));
+    }
+
+    if ctx1.work_used() != ctx2.work_used() || ctx1.output_used() != ctx2.output_used() {
+        return Err(format!(
+            "nondeterministic metering: ({}, {}) vs ({}, {})",
+            ctx1.work_used(),
+            ctx1.output_used(),
+            ctx2.work_used(),
+            ctx2.output_used()
+        ));
+    }
+    if outcome_status_tag(&out1) != outcome_status_tag(&out2) {
+        return Err(format!(
+            "nondeterministic outcome: {} vs {}",
+            outcome_status_tag(&out1),
+            outcome_status_tag(&out2)
+        ));
+    }
+    match (&ser1, &ser2) {
+        (Ok(b1), Ok(b2)) if b1 == b2 => {}
+        (Err(e1), Err(e2)) if e1.kind() == e2.kind() => {}
+        _ => return Err("nondeterministic serialization outcome".to_owned()),
+    }
+
+    // Accepted outputs must also succeed identically under wide limits.
+    if out1.result().is_ok() {
+        let mut wide_ctx = Context::new(wide_algebra_limits(), CancelFlag::new());
+        let wide_out = execute(request, &mut wide_ctx);
+        let wide_line = serialize(&wide_out, &mut wide_ctx).map_err(|err| {
+            format!("accepted request failed serialization under wide limits: {err:?}")
+        })?;
+        if let Ok(line1) = &ser1
+            && line1 != &wide_line
+        {
+            return Err("accepted request line differed under wide limits".to_owned());
+        }
+    }
+
+    Ok((request.operation.clone(), name))
+}
+
+#[test]
+fn seeded_random_rational_algebra_requests_never_panic() {
+    let nested = nested_frames();
+    let mut successes: BTreeMap<String, u64> = BTreeMap::new();
+    let mut errors: BTreeMap<String, u64> = BTreeMap::new();
+
+    for index in 0..RATIONAL_ALGEBRA_CASES {
+        let (request, limits) = rational_algebra_request(index);
+        let found = catch_unwind(AssertUnwindSafe(|| {
+            verify_rational_algebra_case(&request, limits, nested)
+        }));
+        let (op, name) = match found {
+            Ok(Ok(pair)) => pair,
+            Ok(Err(message)) => panic!(
+                "request {index} (seed {RATIONAL_ALGEBRA_SEED:#x}): {message}; {request:?} under {limits:?}"
+            ),
+            Err(_) => panic!(
+                "request {index} (seed {RATIONAL_ALGEBRA_SEED:#x}) panicked: {request:?} under {limits:?}"
+            ),
+        };
+        if name == "value" {
+            *successes.entry(op).or_default() += 1;
+        } else {
+            *errors.entry(op).or_default() += 1;
+        }
+    }
+
+    println!("rational algebra successes: {successes:?}");
+    println!("rational algebra errors: {errors:?}");
+    for op in RATIONAL_ALGEBRA_OPERATIONS {
+        assert!(
+            successes.get(op).copied().unwrap_or(0) > 0,
+            "{op} had no successes: {successes:?}"
+        );
+        assert!(
+            errors.get(op).copied().unwrap_or(0) > 0,
+            "{op} had no errors: {errors:?}"
+        );
+    }
+    let total_successes: u64 = successes.values().sum();
+    let total_errors: u64 = errors.values().sum();
+    assert_eq!(total_successes + total_errors, RATIONAL_ALGEBRA_CASES);
 }
