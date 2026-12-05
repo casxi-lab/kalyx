@@ -20,7 +20,10 @@
 //! an expression in it into a term. The [`polynomial`] module holds the
 //! univariate polynomials over a coefficient ring, with the expansion of
 //! terms into polynomials over $\mathbb{Q}$, the conversion back to terms and
-//! differentiation. The [`command`] module holds the command entry:
+//! differentiation. The [`algebra`] module holds exact univariate polynomial
+//! algebra over $\mathbb{Q}$: multimodular GCD, subresultant resultant and
+//! discriminant, polynomial composition, and Yun square-free factorization.
+//! The [`command`] module holds the command entry:
 //! [`execute`] runs a [`Request`] under a context and returns its
 //! [`Outcome`], and [`command::serialize`] writes an outcome as the line
 //! bytes that are the only output format of the library.
@@ -34,6 +37,7 @@
 // The library supports only 64-bit targets.
 const _: () = assert!(usize::BITS == 64, "kalyx supports only 64-bit targets");
 
+pub mod algebra;
 pub mod coefficient;
 pub mod command;
 pub mod context;

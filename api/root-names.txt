@@ -28,6 +28,7 @@ Result
 Settled
 Span
 Truth
+algebra
 coefficient
 command
 context
