@@ -29,7 +29,13 @@
 //!   of `tests/fixtures/real-roots.tsv`;
 //! - `root_count_work_fixture_2_rows_match_expected`: 2-row replay of
 //!   `tests/fixtures/root-count-work.tsv` (`legendre-128`, `chebyshev-u-128`)
-//!   and tight `max_integer_bits` pre-check verification.
+//!   and tight `max_integer_bits` pre-check verification;
+//! - `representative_real_roots_inputs_succeed_at_exact_limits_and_fail_one_below`:
+//!   exact resource-limit and one-below boundary verification across representative
+//!   real-root isolation, counting, and refinement commands, including Sturm
+//!   coefficient-growth integer-bit pre-checks;
+//! - `cancellation_at_every_charge_point_of_real_roots_commands`: cancellation
+//!   injection at every charge point across execution and serialization.
 
 #![forbid(unsafe_code)]
 #![deny(clippy::float_arithmetic)]
@@ -48,15 +54,19 @@ mod support;
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 use kalyx::algebra::{multimodular_gcd, yun_squarefree};
 use kalyx::coefficient::Rationals;
-use kalyx::context::{CancelFlag, Storage, StorageCost};
+use kalyx::command::{Answer, serialize};
+use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
 use kalyx::number::{Integer, Rational};
 use kalyx::polynomial::{Polynomial, PolynomialRing};
 use kalyx::real_roots::{RealRoot, count_real_roots, isolate_real_roots};
 use kalyx::{
-    Completeness, Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, parse,
+    Completeness, Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId,
+    LimitScope, Limits, Outcome, Request, Settled, execute, parse,
 };
 use support::{Sequence, case};
 
@@ -1563,6 +1573,701 @@ fn root_count_work_fixture_2_rows_match_expected() {
                 &format!("{id} tight_bits={tight_bits}"),
             );
             assert_eq!(tight_ctx.retained(), Storage::ZERO);
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct FixedClock {
+    now: u64,
+}
+
+impl Clock for FixedClock {
+    fn now(&mut self) -> u64 {
+        self.now
+    }
+
+    fn fork(&self) -> Box<dyn Clock> {
+        Box::new(self.clone())
+    }
+}
+
+#[derive(Clone)]
+struct CountingProbe {
+    polls: Arc<AtomicU64>,
+    cancel_after: u64,
+}
+
+impl CountingProbe {
+    fn after(cancel_after: u64) -> Self {
+        Self {
+            polls: Arc::new(AtomicU64::new(0)),
+            cancel_after,
+        }
+    }
+
+    fn never() -> Self {
+        Self::after(u64::MAX)
+    }
+
+    fn polls(&self) -> u64 {
+        self.polls.load(AtomicOrdering::SeqCst)
+    }
+}
+
+impl CancelProbe for CountingProbe {
+    fn is_cancelled(&mut self) -> bool {
+        let poll = self.polls.fetch_add(1, AtomicOrdering::SeqCst) + 1;
+        poll > self.cancel_after
+    }
+
+    fn fork(&self) -> Box<dyn CancelProbe> {
+        Box::new(self.clone())
+    }
+}
+
+enum ExpectedRealRootsOutcome {
+    RootsMixedWithMultiplicity,
+    RefinedSqrt2WithinWidth,
+    RootCount { distinct: usize, total: usize },
+}
+
+struct RepresentativeRealRootsCase {
+    label: &'static str,
+    operation: &'static str,
+    input: String,
+    roles: &'static [(&'static str, &'static str)],
+    base_limits: Limits,
+    tight_integer_bits_checks: &'static [u64],
+    expected: ExpectedRealRootsOutcome,
+}
+
+impl RepresentativeRealRootsCase {
+    fn request(&self) -> Request {
+        let mut request = Request::new(self.operation, "x", &self.input);
+        for (role, text) in self.roles {
+            request = request.with_operand(role, text);
+        }
+        request
+    }
+}
+
+fn representative_real_roots_cases() -> Vec<RepresentativeRealRootsCase> {
+    let rows = parse_root_count_work_rows(ROOT_COUNT_WORK_FIXTURE).unwrap();
+    let leg_poly = rows[0][1].to_owned();
+    let cheb_poly = rows[1][1].to_owned();
+
+    vec![
+        RepresentativeRealRootsCase {
+            label: "roots mixed rational and irrational with multiplicity",
+            operation: "roots",
+            input: "(x^2 - 2)^2 * (x - 1)".to_owned(),
+            roles: &[],
+            base_limits: Limits::new(),
+            tight_integer_bits_checks: &[],
+            expected: ExpectedRealRootsOutcome::RootsMixedWithMultiplicity,
+        },
+        RepresentativeRealRootsCase {
+            label: "count-roots closed interval with endpoint multiplicity",
+            operation: "count-roots",
+            input: "(x - 1)^2 * (x + 1)".to_owned(),
+            roles: &[("lower", "-1"), ("upper", "1")],
+            base_limits: Limits::new(),
+            tight_integer_bits_checks: &[],
+            expected: ExpectedRealRootsOutcome::RootCount {
+                distinct: 2,
+                total: 3,
+            },
+        },
+        RepresentativeRealRootsCase {
+            label: "refine irrational roots within width bound",
+            operation: "refine",
+            input: "x^2 - 2".to_owned(),
+            roles: &[("width", "1/1000")],
+            base_limits: Limits::new(),
+            tight_integer_bits_checks: &[],
+            expected: ExpectedRealRootsOutcome::RefinedSqrt2WithinWidth,
+        },
+        RepresentativeRealRootsCase {
+            label: "count-roots legendre-128 on [-1, 1]",
+            operation: "count-roots",
+            input: leg_poly,
+            roles: &[("lower", "-1"), ("upper", "1")],
+            base_limits: Limits::new()
+                .with_max_work(1_000_000)
+                .with_max_storage_bytes(1 << 20),
+            tight_integer_bits_checks: &[64, 400],
+            expected: ExpectedRealRootsOutcome::RootCount {
+                distinct: 128,
+                total: 128,
+            },
+        },
+        RepresentativeRealRootsCase {
+            label: "count-roots chebyshev-u-128 on [0, 0]",
+            operation: "count-roots",
+            input: cheb_poly,
+            roles: &[("lower", "0"), ("upper", "0")],
+            base_limits: Limits::new()
+                .with_max_work(300_000)
+                .with_max_storage_bytes(1 << 20),
+            tight_integer_bits_checks: &[64, 200],
+            expected: ExpectedRealRootsOutcome::RootCount {
+                distinct: 0,
+                total: 0,
+            },
+        },
+    ]
+}
+
+fn with_command_limit(limits: Limits, field: LimitField, value: u64) -> Limits {
+    match field {
+        LimitField::Work => limits.with_max_work(value),
+        LimitField::OutputBytes => limits.with_max_output_bytes(value),
+        LimitField::Nodes => limits.with_max_nodes(value),
+        LimitField::StorageBytes => limits.with_max_storage_bytes(value),
+        LimitField::IntegerBits => limits.with_max_integer_bits(value),
+        LimitField::Exponent => limits.with_max_exponent(value),
+        LimitField::Frames => limits.with_max_frames(value),
+        other => panic!("unexpected limit field {other:?}"),
+    }
+}
+
+fn run_command_and_serialize(
+    request: &Request,
+    limits: Limits,
+) -> (Result<(Outcome, Vec<u8>), Error>, Context) {
+    let mut ctx = Context::new(limits, CancelFlag::new());
+    let outcome = execute(request, &mut ctx);
+    if let Err(err) = outcome.result() {
+        return (Err(err.clone()), ctx);
+    }
+    match serialize(&outcome, &mut ctx) {
+        Ok(bytes) => (Ok((outcome, bytes)), ctx),
+        Err(err) => (Err(err), ctx),
+    }
+}
+
+fn least_command_limit(
+    case: &RepresentativeRealRootsCase,
+    request: &Request,
+    field: LimitField,
+) -> (u64, Option<LimitAmount>, Option<LimitScope>) {
+    let max_cap = case.base_limits.get(field);
+    let mut fail_bound = 0_u64;
+    let mut pass_bound = max_cap;
+
+    // First check whether 0 already succeeds, otherwise double upward to bracket.
+    let (zero_res, zero_ctx) =
+        run_command_and_serialize(request, with_command_limit(case.base_limits, field, 0));
+    assert_eq!(zero_ctx.retained(), Storage::ZERO, "{}", case.label);
+    assert_eq!(zero_ctx.open_frames(), 0, "{}", case.label);
+    if zero_res.is_ok() {
+        return (0, None, None);
+    }
+
+    let mut probe = 1_u64;
+    while probe < max_cap {
+        let (res, ctx) =
+            run_command_and_serialize(request, with_command_limit(case.base_limits, field, probe));
+        assert_eq!(ctx.retained(), Storage::ZERO, "{}", case.label);
+        assert_eq!(ctx.open_frames(), 0, "{}", case.label);
+        if res.is_ok() {
+            pass_bound = probe;
+            break;
+        }
+        fail_bound = probe;
+        probe = probe.saturating_mul(2).min(max_cap);
+    }
+
+    while fail_bound + 1 < pass_bound {
+        let mid = fail_bound + (pass_bound - fail_bound) / 2;
+        let (res, ctx) =
+            run_command_and_serialize(request, with_command_limit(case.base_limits, field, mid));
+        assert_eq!(ctx.retained(), Storage::ZERO, "{}", case.label);
+        assert_eq!(ctx.open_frames(), 0, "{}", case.label);
+        if res.is_ok() {
+            pass_bound = mid;
+        } else {
+            fail_bound = mid;
+        }
+    }
+
+    let (below_res, below_ctx) = run_command_and_serialize(
+        request,
+        with_command_limit(case.base_limits, field, pass_bound - 1),
+    );
+    assert_eq!(below_ctx.retained(), Storage::ZERO, "{}", case.label);
+    assert_eq!(below_ctx.open_frames(), 0, "{}", case.label);
+    let err = below_res.unwrap_err();
+    assert_eq!(
+        err.kind(),
+        ErrorKind::ResourceLimit,
+        "{} ({field:?}): {err:?}",
+        case.label
+    );
+    let exceeded = err.exceeded().unwrap();
+    assert_eq!(
+        exceeded.id(),
+        &LimitId::Field(field),
+        "{} ({field:?}): {err:?}",
+        case.label
+    );
+    assert!(
+        matches!(exceeded.amount(), LimitAmount::Required(needed) if needed >= pass_bound),
+        "{} ({field:?}): unexpected amount {:?} for pass_bound {pass_bound}",
+        case.label,
+        exceeded.amount()
+    );
+    (pass_bound, Some(exceeded.amount()), exceeded.scope())
+}
+
+fn assert_expected_real_roots_outcome(
+    case: &RepresentativeRealRootsCase,
+    outcome: &Outcome,
+    line_bytes: &[u8],
+) {
+    let check_ctx = &mut roomy_context();
+    let line_str = std::str::from_utf8(line_bytes).unwrap();
+    let fields: Vec<&str> = line_str.trim_end_matches('\n').split('\t').collect();
+    let ring = PolynomialRing::new(Rationals, "x", check_ctx).unwrap();
+    let expected_def = parse_poly(&ring, "x^2 - 2", check_ctx);
+
+    match (&case.expected, outcome.result()) {
+        (
+            ExpectedRealRootsOutcome::RootsMixedWithMultiplicity,
+            Ok(Settled::Value(Answer::Roots(ans))),
+        ) => {
+            assert_eq!(ans.variable(), "x", "{}", case.label);
+            assert_eq!(ans.roots().len(), 3, "{}", case.label);
+            assert_eq!(ans.count().distinct(), 3, "{}", case.label);
+            assert_eq!(ans.count().with_multiplicity(), 5, "{}", case.label);
+            assert_eq!(ans.completeness(), Completeness::Complete, "{}", case.label);
+
+            let r0 = &ans.roots()[0];
+            assert_eq!(r0.multiplicity(), 2, "{}", case.label);
+            assert_poly_eq(r0.defining_polynomial().unwrap(), &expected_def, case.label);
+            assert!(r0.interval().0.is_negative(), "{}", case.label);
+            assert!(!r0.interval().1.is_positive(), "{}", case.label);
+            assert_eq!(
+                count_real_roots(
+                    &expected_def,
+                    Some(r0.interval().0),
+                    Some(r0.interval().1),
+                    check_ctx
+                )
+                .unwrap()
+                .distinct(),
+                1,
+                "{}",
+                case.label
+            );
+
+            let r1 = &ans.roots()[1];
+            assert_eq!(r1.rational(), Some(&q(1, 1, check_ctx)), "{}", case.label);
+            assert!(r1.defining_polynomial().is_none(), "{}", case.label);
+            assert_eq!(r1.multiplicity(), 1, "{}", case.label);
+
+            let r2 = &ans.roots()[2];
+            assert_eq!(r2.multiplicity(), 2, "{}", case.label);
+            assert_poly_eq(r2.defining_polynomial().unwrap(), &expected_def, case.label);
+            assert!(r2.interval().0.is_positive(), "{}", case.label);
+            assert_eq!(
+                count_real_roots(
+                    &expected_def,
+                    Some(r2.interval().0),
+                    Some(r2.interval().1),
+                    check_ctx
+                )
+                .unwrap()
+                .distinct(),
+                1,
+                "{}",
+                case.label
+            );
+
+            assert_eq!((fields[0], fields[4]), ("answer", "roots"), "{line_str:?}");
+            assert_eq!(fields[5], ans.format_display(check_ctx).unwrap());
+        }
+        (
+            ExpectedRealRootsOutcome::RefinedSqrt2WithinWidth,
+            Ok(Settled::Value(Answer::Roots(ans))),
+        ) => {
+            assert_eq!(ans.variable(), "x", "{}", case.label);
+            assert_eq!(ans.roots().len(), 2, "{}", case.label);
+            let width_bound = q(1, 1000, check_ctx);
+            for (idx, root) in ans.roots().iter().enumerate() {
+                assert_eq!(root.multiplicity(), 1, "{}", case.label);
+                assert_poly_eq(
+                    root.defining_polynomial().unwrap(),
+                    &expected_def,
+                    case.label,
+                );
+                let (lo, hi) = root.interval();
+                let span = hi.subtract(lo, check_ctx).unwrap();
+                assert_ne!(
+                    span.compare(&width_bound, check_ctx).unwrap(),
+                    Ordering::Greater,
+                    "{}: root {idx} width exceeded bound",
+                    case.label
+                );
+                assert_eq!(
+                    count_real_roots(&expected_def, Some(lo), Some(hi), check_ctx)
+                        .unwrap()
+                        .distinct(),
+                    1,
+                    "{}",
+                    case.label
+                );
+            }
+            assert!(ans.roots()[0].interval().1.is_negative(), "{}", case.label);
+            assert!(ans.roots()[1].interval().0.is_positive(), "{}", case.label);
+            assert_eq!((fields[0], fields[4]), ("answer", "roots"), "{line_str:?}");
+            assert_eq!(fields[5], ans.format_display(check_ctx).unwrap());
+        }
+        (
+            ExpectedRealRootsOutcome::RootCount { distinct, total },
+            Ok(Settled::Value(Answer::RootCount(ans))),
+        ) => {
+            assert_eq!(ans.distinct(), *distinct, "{}", case.label);
+            assert_eq!(ans.with_multiplicity(), *total, "{}", case.label);
+            assert_eq!(
+                (fields[0], fields[4]),
+                ("answer", "root-count"),
+                "{line_str:?}"
+            );
+            assert_eq!(
+                fields[5],
+                format!("distinct: {distinct}; with multiplicity: {total}")
+            );
+            assert_eq!(fields[5], ans.format_display(check_ctx).unwrap());
+        }
+        (_, other) => panic!("{}: unexpected outcome {other:?}", case.label),
+    }
+}
+
+struct ExpectedCommandLimitFailure {
+    field: LimitField,
+    allowed: u64,
+    needed: Option<LimitAmount>,
+    scope: Option<LimitScope>,
+    max_output_bytes: u64,
+}
+
+fn assert_command_limit_failure(
+    label: &str,
+    expected: ExpectedCommandLimitFailure,
+    result: Result<(Outcome, Vec<u8>), Error>,
+    ctx: &Context,
+) {
+    let field = expected.field;
+    let err = result.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{label} ({field:?})");
+    let exceeded = err.exceeded().unwrap();
+    assert_eq!(exceeded.id(), &LimitId::Field(field), "{label}");
+    assert_eq!(exceeded.allowed(), expected.allowed, "{label} ({field:?})");
+    assert_eq!(exceeded.scope(), expected.scope, "{label} ({field:?})");
+    if let Some(needed) = expected.needed {
+        assert_eq!(exceeded.amount(), needed, "{label} ({field:?})");
+    } else {
+        assert!(
+            matches!(exceeded.amount(), LimitAmount::Required(n) if n > expected.allowed),
+            "{label} ({field:?}): {:?}",
+            exceeded.amount()
+        );
+    }
+    assert!(
+        ctx.output_used() < expected.max_output_bytes,
+        "{label} ({field:?}): output_used={} >= {}",
+        ctx.output_used(),
+        expected.max_output_bytes
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO, "{label} ({field:?})");
+    assert_eq!(ctx.open_frames(), 0, "{label} ({field:?})");
+}
+
+#[test]
+fn representative_real_roots_inputs_succeed_at_exact_limits_and_fail_one_below() {
+    let cases = representative_real_roots_cases();
+    assert_eq!(cases.len(), 5);
+
+    for case in &cases {
+        let request = case.request();
+
+        // Measure execution work and serialized output bytes under generous limits.
+        let mut measure_ctx = Context::new(case.base_limits, CancelFlag::new());
+        let outcome = execute(&request, &mut measure_ctx);
+        let exec_work = measure_ctx.work_used();
+        let line_bytes = serialize(&outcome, &mut measure_ctx).unwrap();
+        let total_work = measure_ctx.work_used();
+        let output_bytes = measure_ctx.output_used();
+        assert_eq!(output_bytes, line_bytes.len() as u64, "{}", case.label);
+        assert_eq!(measure_ctx.retained(), Storage::ZERO, "{}", case.label);
+        assert_eq!(measure_ctx.open_frames(), 0, "{}", case.label);
+        assert_expected_real_roots_outcome(case, &outcome, &line_bytes);
+
+        // Probe exact minimal limits for nodes, storage bytes, integer bits, frames, and exponent.
+        let (nodes, nodes_needed, nodes_scope) =
+            least_command_limit(case, &request, LimitField::Nodes);
+        let (storage_bytes, storage_needed, storage_scope) =
+            least_command_limit(case, &request, LimitField::StorageBytes);
+        let (integer_bits, bits_needed, bits_scope) =
+            least_command_limit(case, &request, LimitField::IntegerBits);
+        let (frames, frames_needed, frames_scope) =
+            least_command_limit(case, &request, LimitField::Frames);
+        let (exponent, exp_needed, exp_scope) =
+            least_command_limit(case, &request, LimitField::Exponent);
+
+        let exact = Limits::new()
+            .with_max_work(total_work)
+            .with_max_nodes(nodes)
+            .with_max_storage_bytes(storage_bytes)
+            .with_max_output_bytes(output_bytes)
+            .with_max_integer_bits(integer_bits)
+            .with_max_exponent(exponent)
+            .with_max_frames(frames);
+
+        // Exact limits succeed for both execution and serialization.
+        let (exact_res, exact_ctx) = run_command_and_serialize(&request, exact);
+        let (exact_outcome, exact_line) = exact_res.unwrap();
+        assert_eq!(exact_line, line_bytes, "{}", case.label);
+        assert_expected_real_roots_outcome(case, &exact_outcome, &exact_line);
+        assert_eq!(exact_ctx.work_used(), total_work, "{}", case.label);
+        assert_eq!(exact_ctx.output_used(), output_bytes, "{}", case.label);
+        assert_eq!(exact_ctx.retained(), Storage::ZERO, "{}", case.label);
+        assert_eq!(exact_ctx.open_frames(), 0, "{}", case.label);
+
+        // Tightening execution work by 1 stops `execute` cleanly with zero output.
+        if exec_work > 0 {
+            let mut below_exec = Context::new(
+                with_command_limit(exact, LimitField::Work, exec_work - 1),
+                CancelFlag::new(),
+            );
+            let outcome = execute(&request, &mut below_exec);
+            assert_command_limit_failure(
+                case.label,
+                ExpectedCommandLimitFailure {
+                    field: LimitField::Work,
+                    allowed: exec_work - 1,
+                    needed: None,
+                    scope: None,
+                    max_output_bytes: output_bytes,
+                },
+                Err(outcome.result().as_ref().unwrap_err().clone()),
+                &below_exec,
+            );
+            assert_eq!(below_exec.output_used(), 0, "{}", case.label);
+        }
+
+        // Tightening each active limit by 1 below exact fails with ResourceLimit.
+        let mut active_bounds = vec![
+            (LimitField::Work, total_work, None, None),
+            (
+                LimitField::OutputBytes,
+                output_bytes,
+                Some(LimitAmount::Required(output_bytes)),
+                None,
+            ),
+        ];
+        if nodes > 0 {
+            active_bounds.push((LimitField::Nodes, nodes, nodes_needed, nodes_scope));
+        }
+        if storage_bytes > 0 {
+            active_bounds.push((
+                LimitField::StorageBytes,
+                storage_bytes,
+                storage_needed,
+                storage_scope,
+            ));
+        }
+        if integer_bits > 0 {
+            active_bounds.push((
+                LimitField::IntegerBits,
+                integer_bits,
+                bits_needed,
+                bits_scope,
+            ));
+        }
+        if exponent > 0 {
+            active_bounds.push((LimitField::Exponent, exponent, exp_needed, exp_scope));
+        }
+        if frames > 0 {
+            active_bounds.push((LimitField::Frames, frames, frames_needed, frames_scope));
+        }
+
+        for (field, exact_value, expected_needed, expected_scope) in active_bounds {
+            let allowed = exact_value - 1;
+            let (res, ctx) =
+                run_command_and_serialize(&request, with_command_limit(exact, field, allowed));
+            assert_command_limit_failure(
+                case.label,
+                ExpectedCommandLimitFailure {
+                    field,
+                    allowed,
+                    needed: expected_needed,
+                    scope: expected_scope,
+                    max_output_bytes: output_bytes,
+                },
+                res,
+                &ctx,
+            );
+        }
+
+        // Additional tight integer bit caps reject Sturm coefficient growth before panic.
+        for &tight_bits in case.tight_integer_bits_checks {
+            let (res, ctx) = run_command_and_serialize(
+                &request,
+                case.base_limits.with_max_integer_bits(tight_bits),
+            );
+            assert_command_limit_failure(
+                case.label,
+                ExpectedCommandLimitFailure {
+                    field: LimitField::IntegerBits,
+                    allowed: tight_bits,
+                    needed: None,
+                    scope: None,
+                    max_output_bytes: output_bytes,
+                },
+                res,
+                &ctx,
+            );
+        }
+    }
+
+    // Explicit Sturm coefficient-growth integer-bit pre-check through command execution:
+    // every input coefficient fits in 51 <= 64 bits, while Sturm scaling requires 104 bits.
+    let sturm_growth_input = "1125899906842679*x^4 + 1125899906842681*x^3 - 1125899906842687*x - 1";
+    for operation in ["roots", "count-roots"] {
+        let request = Request::new(operation, "x", sturm_growth_input);
+        let (res, ctx) =
+            run_command_and_serialize(&request, Limits::new().with_max_integer_bits(64));
+        assert_command_limit_failure(
+            operation,
+            ExpectedCommandLimitFailure {
+                field: LimitField::IntegerBits,
+                allowed: 64,
+                needed: None,
+                scope: None,
+                max_output_bytes: 1,
+            },
+            res,
+            &ctx,
+        );
+    }
+}
+
+fn assert_cancel_at_point(
+    case: &RepresentativeRealRootsCase,
+    request: &Request,
+    k: u64,
+    exec_points: u64,
+    exec_work: u64,
+    line_len: u64,
+) {
+    let probe = CountingProbe::after(k - 1);
+    let mut ctx = Context::with_observers(
+        case.base_limits,
+        Box::new(FixedClock::default()),
+        Box::new(probe.clone()),
+    );
+    let retained_before = ctx.retained();
+    let outcome = execute(request, &mut ctx);
+    if k <= exec_points {
+        let err = outcome.result().as_ref().unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Cancelled, "{}: k={k}", case.label);
+        assert_eq!(probe.polls(), k, "{}: k={k}", case.label);
+        assert!(
+            ctx.work_used() <= exec_work,
+            "{}: k={k}, work_used={}",
+            case.label,
+            ctx.work_used()
+        );
+        assert_eq!(ctx.output_used(), 0, "{}: k={k}", case.label);
+    } else {
+        assert!(outcome.result().is_ok(), "{}: k={k}", case.label);
+        let err = serialize(&outcome, &mut ctx).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Cancelled, "{}: k={k}", case.label);
+        assert_eq!(probe.polls(), k, "{}: k={k}", case.label);
+        assert!(
+            ctx.output_used() < line_len,
+            "{}: k={k}, output_used={}",
+            case.label,
+            ctx.output_used()
+        );
+    }
+    assert_eq!(ctx.retained(), retained_before, "{}: k={k}", case.label);
+    assert_eq!(ctx.open_frames(), 0, "{}: k={k}", case.label);
+}
+
+#[test]
+fn cancellation_at_every_charge_point_of_real_roots_commands() {
+    let cases = representative_real_roots_cases();
+
+    for (index, case) in cases.iter().enumerate() {
+        let request = case.request();
+
+        // Immediate cancellation at poll 1 (after 0 polls).
+        let immediate_probe = CountingProbe::after(0);
+        let mut immediate_ctx = Context::with_observers(
+            case.base_limits,
+            Box::new(FixedClock::default()),
+            Box::new(immediate_probe.clone()),
+        );
+        let immediate_outcome = execute(&request, &mut immediate_ctx);
+        assert_eq!(
+            immediate_outcome.result().as_ref().unwrap_err().kind(),
+            ErrorKind::Cancelled,
+            "{}: immediate cancellation",
+            case.label
+        );
+        assert_eq!(immediate_probe.polls(), 1, "{}", case.label);
+        assert_eq!(immediate_ctx.work_used(), 0, "{}", case.label);
+        assert_eq!(immediate_ctx.output_used(), 0, "{}", case.label);
+        assert_eq!(immediate_ctx.retained(), Storage::ZERO, "{}", case.label);
+        assert_eq!(immediate_ctx.open_frames(), 0, "{}", case.label);
+
+        let probe = CountingProbe::never();
+        let mut count_ctx = Context::with_observers(
+            case.base_limits,
+            Box::new(FixedClock::default()),
+            Box::new(probe.clone()),
+        );
+        let outcome = execute(&request, &mut count_ctx);
+        assert!(outcome.result().is_ok(), "{}", case.label);
+        let exec_points = probe.polls();
+        let exec_work = count_ctx.work_used();
+        let full_line = serialize(&outcome, &mut count_ctx).unwrap();
+        let total_points = probe.polls();
+        let line_len = full_line.len() as u64;
+        assert!(exec_points > 0, "{}", case.label);
+        assert!(total_points > exec_points, "{}", case.label);
+        assert_eq!(count_ctx.retained(), Storage::ZERO, "{}", case.label);
+        assert_eq!(count_ctx.open_frames(), 0, "{}", case.label);
+
+        // Exhaustive per-point cancellation across all three commands (cases 0..=2),
+        // plus dense head/interior-strided/tail execution and exhaustive serialization
+        // cancellation across the high-degree Legendre and Chebyshev cases (cases 3..=4).
+        if index < 3 {
+            for k in 1..=total_points {
+                assert_cancel_at_point(case, &request, k, exec_points, exec_work, line_len);
+            }
+        } else {
+            let mut points: Vec<u64> = (1..=32.min(exec_points)).collect();
+            if exec_points > 64 {
+                let interior_start = 33;
+                let interior_end = exec_points - 32;
+                let span = interior_end - interior_start;
+                for step_index in 0..32_u64 {
+                    points.push(interior_start + (span * step_index) / 32);
+                }
+            }
+            let tail_start = exec_points.saturating_sub(31).max(1);
+            points.extend(tail_start..=exec_points);
+            points.extend((exec_points + 1)..=total_points);
+            points.sort_unstable();
+            points.dedup();
+            for k in points {
+                assert_cancel_at_point(case, &request, k, exec_points, exec_work, line_len);
+            }
         }
     }
 }
