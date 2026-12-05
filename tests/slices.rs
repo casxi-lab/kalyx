@@ -42,11 +42,13 @@ use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use full_vectors::{CLI_CASES, File, LIBRARY, ROOT_CALLS};
+use kalyx::algebra::yun_squarefree;
 use kalyx::coefficient::Rationals;
 use kalyx::command::Answer;
 use kalyx::context::CancelFlag;
 use kalyx::number::Rational;
 use kalyx::polynomial::{Polynomial, PolynomialRing};
+use kalyx::real_roots::{RealRoot, RealRoots, count_real_roots, isolate_real_roots};
 use kalyx::term::Term;
 use kalyx::{
     Context, ErrorKind, FaultKind, LimitExceeded, LimitField, LimitId, Limits, MathState, Outcome,
@@ -572,15 +574,28 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
         return Err(Disposition::Budget);
     }
     let command = row.text("command");
-    let binary_role = match command {
-        "divrem" => Some("divisor"),
-        "gcd" | "gcdex" | "resultant" => Some("right"),
-        "compose" => Some("inner"),
-        _ => None,
-    };
-    let (input, extra_operand) = match (binary_role, operands.as_slice()) {
-        (None, [input]) => (*input, None),
-        (Some(role), [input, second]) => (*input, Some((role, *second))),
+    let (input, extra_operands): (&str, Vec<(&str, &str)>) = match (command, operands.as_slice()) {
+        ("divrem", [input, second]) => (*input, vec![("divisor", *second)]),
+        ("gcd" | "gcdex" | "resultant", [input, second]) => (*input, vec![("right", *second)]),
+        ("compose", [input, second]) => (*input, vec![("inner", *second)]),
+        ("refine", [input, width]) => (*input, vec![("width", *width)]),
+        ("count-roots", [input, lower, upper]) => {
+            let mut bounds = Vec::new();
+            if *lower != "-inf" {
+                bounds.push(("lower", *lower));
+            }
+            if *upper != "inf" {
+                bounds.push(("upper", *upper));
+            }
+            (*input, bounds)
+        }
+        ("divrem" | "gcd" | "gcdex" | "resultant" | "compose" | "refine" | "count-roots", _) => {
+            return Err(Disposition::Compared(Err(format!(
+                "{} operands for `{command}`",
+                operands.len()
+            ))));
+        }
+        (_, [input]) => (*input, Vec::new()),
         _ => {
             return Err(Disposition::Compared(Err(format!(
                 "{} operands, where a request has one input",
@@ -597,7 +612,7 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
     for (role, text) in &entries {
         request = request.with_operand(role, text);
     }
-    if let Some((role, text)) = extra_operand {
+    for (role, text) in extra_operands {
         request = request.with_operand(role, text);
     }
     Ok((request, limits, field))
@@ -661,11 +676,26 @@ fn cli_case(row: &Row) -> Disposition {
         Ok(request) => request,
         Err(disposition) => return disposition,
     };
+    let refine_width = if request.operation == "refine" {
+        request
+            .operands
+            .iter()
+            .find(|op| op.role == "width")
+            .map(|op| op.text.as_str())
+    } else {
+        None
+    };
     let outcome = run(&request, limits, false);
     let answer = row
         .get("stdout")
         .map(|stdout| stdout.strip_suffix('\n').unwrap_or(stdout));
-    Disposition::Compared(compare(row.text("kind"), answer, field, &outcome))
+    Disposition::Compared(compare_outcome(
+        row.text("kind"),
+        answer,
+        field,
+        refine_width,
+        &outcome,
+    ))
 }
 
 /// The text of the role `scope` for a scope of the `scope` column of the
@@ -716,10 +746,11 @@ fn observation(operation: &Operation, row: &Row) -> Disposition {
     };
     let request = observation_request(operation, row);
     let outcome = run(&request, limits, cancelled);
-    Disposition::Compared(compare(
+    Disposition::Compared(compare_outcome(
         row.text("result"),
         row.get("answer"),
         field,
+        None,
         &outcome,
     ))
 }
@@ -805,6 +836,14 @@ fn observed(outcome: &Outcome) -> String {
             Ok(text) => format!("ok {text}"),
             Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
         },
+        Ok(Settled::Value(Answer::Roots(roots))) => match roots.format_display(&mut wide()) {
+            Ok(text) => format!("ok {text}"),
+            Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
+        },
+        Ok(Settled::Value(Answer::RootCount(count))) => match count.format_display(&mut wide()) {
+            Ok(text) => format!("ok {text}"),
+            Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
+        },
         Ok(Settled::State(state)) => format!("{state:?}"),
         Ok(other) => format!("{other:?}"),
         Err(error) => match (error.kind(), error.exceeded()) {
@@ -861,10 +900,11 @@ fn split_answer(answer: &str) -> Expected<'_> {
 /// canonical form; and `field`, when the row sets one, is the field of
 /// `Limits` that a `ResourceLimit` must name. Never compares display text
 /// or work. Returns how they differ.
-fn compare(
+fn compare_outcome(
     result: &str,
     answer: Option<&str>,
     field: Option<LimitField>,
+    refine_width: Option<&str>,
     outcome: &Outcome,
 ) -> Result<(), String> {
     let expected = match (result, answer) {
@@ -954,6 +994,26 @@ fn compare(
                 }
             }
             Ok(())
+        }
+        (Named::Answer, Ok(Settled::Value(Answer::RootCount(count)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let (exp_distinct, exp_mult) = parse_root_count_expected(split_answer(answer).text)
+                .map_err(|msg| differ(&format!(", and {msg}")))?;
+            if count.distinct() == exp_distinct && count.with_multiplicity() == exp_mult {
+                Ok(())
+            } else {
+                Err(differ(""))
+            }
+        }
+        (Named::Answer, Ok(Settled::Value(Answer::Roots(roots)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let c = &mut wide();
+            verify_roots_answer(roots, split_answer(answer).text, refine_width, c)
+                .map_err(|msg| differ(&format!(", and {msg}")))
         }
         (Named::Answer, Ok(Settled::Value(_))) => Err(differ(
             ", and no comparison exists yet for this kind of value",
@@ -1138,6 +1198,241 @@ fn parse_squarefree_expected(
     Ok((leading, factors))
 }
 
+/// Parses `"distinct: <N>\nwith multiplicity: <M>"` from a CLI case expectation.
+fn parse_root_count_expected(text: &str) -> Result<(usize, usize), String> {
+    let rest = text
+        .strip_prefix("distinct: ")
+        .ok_or_else(|| "the expected root-count lacks `distinct: `".to_owned())?;
+    let (d_str, m_str) = rest
+        .split_once("\nwith multiplicity: ")
+        .ok_or_else(|| "the expected root-count lacks `\\nwith multiplicity: `".to_owned())?;
+    let distinct = d_str
+        .parse::<usize>()
+        .map_err(|_| format!("invalid distinct count {d_str:?}"))?;
+    let with_multiplicity = m_str
+        .parse::<usize>()
+        .map_err(|_| format!("invalid multiplicity count {m_str:?}"))?;
+    Ok((distinct, with_multiplicity))
+}
+
+enum ExpectedRootEntry {
+    Rational(Rational, u64),
+    Irrational(Polynomial<Rationals>, Rational, Rational, u64),
+}
+
+fn parse_rational_expected(text: &str, c: &mut Context) -> Result<Rational, String> {
+    let term =
+        parse(text, c).map_err(|e| format!("rational {text:?} fails to parse: {:?}", e.kind()))?;
+    term.as_number()
+        .cloned()
+        .ok_or_else(|| format!("expected rational number, got {text:?}"))
+}
+
+/// Parses multi-line `roots`/`refine` CLI expectations (`"[]"` or newline-separated entries).
+fn parse_roots_expected(
+    text: &str,
+    variable: &str,
+    c: &mut Context,
+) -> Result<Vec<ExpectedRootEntry>, String> {
+    if text == "[]" {
+        return Ok(Vec::new());
+    }
+    let ring = PolynomialRing::new(Rationals, variable, c)
+        .map_err(|e| format!("variable fails: {:?}", e.kind()))?;
+    let mut entries = Vec::new();
+    for line in text.lines() {
+        let (value_part, mult_str) = line
+            .split_once("; multiplicity: ")
+            .ok_or_else(|| format!("root line lacks `; multiplicity: `: {line:?}"))?;
+        let mult = mult_str
+            .parse::<u64>()
+            .map_err(|_| format!("invalid multiplicity {mult_str:?}"))?;
+        if mult == 0 {
+            return Err(format!("zero multiplicity in {line:?}"));
+        }
+        if let Some(inner) = value_part.strip_prefix("root(") {
+            let inner = inner
+                .strip_suffix(')')
+                .ok_or_else(|| format!("missing closing `)` in {value_part:?}"))?;
+            let (poly_str, interval_str) = inner
+                .rsplit_once(", (")
+                .ok_or_else(|| format!("missing `, (` interval in {value_part:?}"))?;
+            let interval_inner = interval_str
+                .strip_suffix(')')
+                .ok_or_else(|| format!("missing interval `)` in {value_part:?}"))?;
+            let (lower_str, upper_str) = interval_inner
+                .split_once(", ")
+                .ok_or_else(|| format!("missing `, ` in interval {interval_inner:?}"))?;
+            let poly_term = parse(poly_str, c)
+                .map_err(|e| format!("defining polynomial fails to parse: {:?}", e.kind()))?;
+            let poly = ring
+                .expand(&poly_term, c)
+                .map_err(|e| format!("defining polynomial is not polynomial: {:?}", e.kind()))?;
+            let lower = parse_rational_expected(lower_str, c)?;
+            let upper = parse_rational_expected(upper_str, c)?;
+            entries.push(ExpectedRootEntry::Irrational(poly, lower, upper, mult));
+        } else {
+            let r = parse_rational_expected(value_part, c)?;
+            entries.push(ExpectedRootEntry::Rational(r, mult));
+        }
+    }
+    Ok(entries)
+}
+
+/// Verifies `roots` against parsed multi-line CLI expectations, checking counts,
+/// multiplicities, monic squarefree defining polynomials, exact bracketing containment,
+/// mathematical root equivalence, and optional refinement width bound.
+fn verify_roots_answer(
+    roots: &RealRoots,
+    expected_text: &str,
+    refine_width: Option<&str>,
+    c: &mut Context,
+) -> Result<(), String> {
+    let expected = parse_roots_expected(expected_text, roots.variable(), c)?;
+    if expected.len() != roots.roots().len() {
+        return Err(format!(
+            "expected {} distinct roots, found {}",
+            expected.len(),
+            roots.roots().len()
+        ));
+    }
+    let width_bound = match refine_width {
+        Some(width_str) => Some(parse_rational_expected(width_str, c)?),
+        None => None,
+    };
+    let ring = PolynomialRing::new(Rationals, roots.variable(), c)
+        .map_err(|e| format!("variable fails: {:?}", e.kind()))?;
+    for (exp, found) in expected.iter().zip(roots.roots()) {
+        let (found_l, found_u) = found.interval();
+        if let Some(max_w) = &width_bound {
+            let width = found_u
+                .subtract(found_l, c)
+                .map_err(|e| format!("width subtract failed: {:?}", e.kind()))?;
+            if width
+                .compare(max_w, c)
+                .map_err(|e| format!("width compare failed: {:?}", e.kind()))?
+                == std::cmp::Ordering::Greater
+            {
+                return Err(format!("refined width {width:?} exceeds {max_w:?}"));
+            }
+        }
+        match exp {
+            ExpectedRootEntry::Rational(exp_r, exp_mult) => {
+                if found.multiplicity() != *exp_mult || found.rational() != Some(exp_r) {
+                    return Err("rational root or multiplicity mismatch".to_owned());
+                }
+            }
+            ExpectedRootEntry::Irrational(exp_poly, exp_l, exp_u, exp_mult) => {
+                if found.multiplicity() != *exp_mult {
+                    return Err("irrational root multiplicity mismatch".to_owned());
+                }
+                let Some(found_poly) = found.defining_polynomial() else {
+                    return Err("expected irrational root, found rational".to_owned());
+                };
+                if !found_poly.degree().is_some_and(|d| d >= 2)
+                    || found_poly.coefficients().last() != Some(&Rational::from(1_i64))
+                {
+                    return Err("defining polynomial is not monic of degree >= 2".to_owned());
+                }
+                let sqf = yun_squarefree(&ring, found_poly, c)
+                    .map_err(|e| format!("yun_squarefree failed: {:?}", e.kind()))?;
+                if sqf.factors().len() != 1 || sqf.factors()[0].multiplicity() != 1 {
+                    return Err("defining polynomial is not squarefree".to_owned());
+                }
+                if found_poly.degrees() != exp_poly.degrees()
+                    || found_poly.coefficients() != exp_poly.coefficients()
+                {
+                    return Err("defining polynomial mismatch".to_owned());
+                }
+                if found_l
+                    .compare(found_u, c)
+                    .map_err(|e| format!("interval compare failed: {:?}", e.kind()))?
+                    != std::cmp::Ordering::Less
+                    || exp_l
+                        .compare(exp_u, c)
+                        .map_err(|e| format!("expected interval compare failed: {:?}", e.kind()))?
+                        != std::cmp::Ordering::Less
+                {
+                    return Err("open interval is not ordered".to_owned());
+                }
+                let found_count = count_real_roots(found_poly, Some(found_l), Some(found_u), c)
+                    .map_err(|e| format!("count_real_roots failed: {:?}", e.kind()))?;
+                let left_at = count_real_roots(found_poly, Some(found_l), Some(found_l), c)
+                    .map_err(|e| format!("count_real_roots failed: {:?}", e.kind()))?;
+                let right_at = count_real_roots(found_poly, Some(found_u), Some(found_u), c)
+                    .map_err(|e| format!("count_real_roots failed: {:?}", e.kind()))?;
+                if found_count.distinct() != 1
+                    || left_at.distinct() != 0
+                    || right_at.distinct() != 0
+                {
+                    return Err("found interval does not strictly bracket unique root".to_owned());
+                }
+                let overlap_l = if found_l
+                    .compare(exp_l, c)
+                    .map_err(|e| format!("overlap compare failed: {:?}", e.kind()))?
+                    == std::cmp::Ordering::Greater
+                {
+                    found_l
+                } else {
+                    exp_l
+                };
+                let overlap_u = if found_u
+                    .compare(exp_u, c)
+                    .map_err(|e| format!("overlap compare failed: {:?}", e.kind()))?
+                    == std::cmp::Ordering::Less
+                {
+                    found_u
+                } else {
+                    exp_u
+                };
+                if overlap_l
+                    .compare(overlap_u, c)
+                    .map_err(|e| format!("overlap compare failed: {:?}", e.kind()))?
+                    != std::cmp::Ordering::Less
+                {
+                    return Err("found interval does not overlap expected bracket".to_owned());
+                }
+                let overlap_count = count_real_roots(exp_poly, Some(overlap_l), Some(overlap_u), c)
+                    .map_err(|e| format!("overlap count failed: {:?}", e.kind()))?;
+                if overlap_count.distinct() != 1 {
+                    return Err("overlap does not uniquely bracket expected root".to_owned());
+                }
+                let exp_isolated = isolate_real_roots(&ring, exp_poly, c)
+                    .map_err(|e| format!("isolate_real_roots failed: {:?}", e.kind()))?;
+                let exp_l_root = RealRoot::from_rational(exp_l, c)
+                    .map_err(|e| format!("from_rational failed: {:?}", e.kind()))?;
+                let exp_u_root = RealRoot::from_rational(exp_u, c)
+                    .map_err(|e| format!("from_rational failed: {:?}", e.kind()))?;
+                let mut matched = 0_usize;
+                for candidate in exp_isolated.roots() {
+                    let gt_l = candidate
+                        .compare(&exp_l_root, c)
+                        .map_err(|e| format!("compare failed: {:?}", e.kind()))?
+                        == std::cmp::Ordering::Greater;
+                    let lt_u = candidate
+                        .compare(&exp_u_root, c)
+                        .map_err(|e| format!("compare failed: {:?}", e.kind()))?
+                        == std::cmp::Ordering::Less;
+                    if gt_l && lt_u {
+                        if found
+                            .compare(candidate, c)
+                            .map_err(|e| format!("root compare failed: {:?}", e.kind()))?
+                            != std::cmp::Ordering::Equal
+                        {
+                            return Err("isolated root is not mathematically equal".to_owned());
+                        }
+                        matched += 1;
+                    }
+                }
+                if matched != 1 {
+                    return Err("expected bracket did not isolate a unique root".to_owned());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // The tests
 
@@ -1287,6 +1582,9 @@ fn a_command_is_registered_when_the_command_entry_runs_it() {
         "discriminant",
         "compose",
         "squarefree",
+        "roots",
+        "count-roots",
+        "refine",
     ] {
         assert!(registered(command), "{command}");
     }
@@ -1299,7 +1597,8 @@ fn a_command_is_registered_when_the_command_entry_runs_it() {
 // that it records. Of the 9 cases of `eval`, 2 are usage errors; of
 // the 256 polynomial expansions of the library, 96 have the full budget,
 // the budget 0 or a cancelled flag, and 160 depend on how work is counted;
-// of the 16 cases of `univariate_polynomials`, 3 are usage errors.
+// of the 16 cases of `univariate_polynomials`, 3 are usage errors; of the
+// 12 cases of `real_roots`, 1 is a usage error.
 #[test]
 fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
     let vectors = vectors();
@@ -1322,8 +1621,31 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
             ("exact_numbers", 7, 2, 0),
             ("polynomials", 5 + 96, 0, 160),
             ("univariate_polynomials", 13, 3, 0),
+            ("real_roots", 11, 1, 0),
         ]
     );
+}
+
+#[test]
+fn real_roots_slice_replays_12_cli_cases_without_pending() {
+    let real_roots = slice("real_roots");
+    assert!(enabled(real_roots));
+    assert!(
+        SLICES
+            .iter()
+            .filter(|s| !enabled(s))
+            .all(|s| s.name != "real_roots")
+    );
+    let selection = select(real_roots, vectors());
+    assert_eq!(selection.rows(), [12, 0, 0]);
+    let replay = replay(&selection);
+    assert!(
+        replay.differences.is_empty(),
+        "{} differences:\n{}",
+        replay.differences.len(),
+        replay.differences.join("\n")
+    );
+    assert_eq!((replay.compared, replay.usage, replay.budget), (11, 1, 0));
 }
 
 // The slices whose commands the dispatch table does not register yet are
@@ -1361,14 +1683,13 @@ fn the_pending_slices_are_counted() {
             "series",
             "univariate_factorization",
             "multivariate_polynomials",
-            "real_roots",
             "real_algebraic_numbers",
             "complex_algebraic_numbers",
             "number_fields",
             "real_sets_and_inequalities",
         ]
     );
-    assert_eq!(rows, [130, 9_597, 972]);
+    assert_eq!(rows, [118, 9_597, 972]);
 }
 
 // A library observation that needs an operand which a request of release

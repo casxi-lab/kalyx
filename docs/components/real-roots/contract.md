@@ -326,14 +326,19 @@ The command-entry, display, round-trip, slice, and invariant tests in
 `tests/command.rs`, `tests/slices.rs`, `tests/root_names.rs`, and
 `src/command/tests.rs` exercise:
 
-- `roots`, `count-roots` (with both bounded and omitted optional `lower`/`upper`
-  roles), and `refine` through `execute` for positive results and error
-  attribution (`Syntax`, `Unsupported`, `UnknownSymbol`, `NotPolynomial`,
+- `command_entry_positive_examples_for_roots_count_roots_and_refine` and
+  `command_entry_negative_examples_for_roots_count_roots_and_refine` in
+  `tests/command.rs`: `roots`, `count-roots` (with bounded, point, omitted
+  `lower`/`upper`, and unbounded roles), and `refine` through `execute` and
+  `serialize` for positive results and error attribution (`Syntax`,
+  `Unsupported`, `UnknownSymbol`, `NotPolynomial`, `NonIntegerExponent`,
   `OutsideDomain`, and `InvalidInterval`);
 - `roots_and_root_count_display_deterministically_and_charge_output_bytes` and
   `roots_and_root_count_display_grammar_parses_back`: deterministic display,
-  exact `max_output_bytes` limits, cancellation with no partial output, and
-  display-grammar round-trip parsing;
-- `real_roots` slice replay over `vectors/cli_cases.tsv` in `tests/slices.rs`;
+  cumulative `charge_output` accounting, exact `max_output_bytes` limits,
+  cancellation with no partial output, and display-grammar round-trip parsing;
+- `real_roots_slice_replays_12_cli_cases_without_pending` in `tests/slices.rs`:
+  full `real_roots` slice replay over `vectors/cli_cases.tsv` (11 compared
+  cases with zero differences plus 1 CLI usage error);
 - `value_kinds_public_enums_root_names_and_cd43_checks_pass` and
   `the_dispatch_table_holds_all_thirteen_operations` in `src/command/tests.rs`.
