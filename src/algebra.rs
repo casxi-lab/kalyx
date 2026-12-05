@@ -73,3 +73,5 @@ pub use compose::compose;
 pub use gcd::{MULTIMODULAR_GCD_MAX_PRIMES, multimodular_gcd};
 pub use resultant::{discriminant, subresultant_resultant};
 pub use squarefree::{SquarefreeDecomposition, SquarefreeFactor, yun_squarefree};
+#[cfg(test)]
+pub(crate) use squarefree::{reset_yun_squarefree_call_count, yun_squarefree_call_count};

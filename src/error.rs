@@ -133,6 +133,9 @@ pub enum FaultKind {
     /// element; the methods of a coefficient field assume that their
     /// elements belong to the receiver and do not report it.
     VariableMismatch,
+    /// An interval with reversed endpoints (`lower > upper`) or a
+    /// non-positive refinement width (`max_width <= 0`).
+    InvalidInterval,
 }
 
 impl FaultKind {
@@ -150,7 +153,8 @@ impl FaultKind {
             | Self::NotPolynomial
             | Self::Unsupported
             | Self::OutsideDomain
-            | Self::VariableMismatch => ErrorClass::Input,
+            | Self::VariableMismatch
+            | Self::InvalidInterval => ErrorClass::Input,
         }
     }
 }
@@ -836,7 +840,7 @@ mod tests {
         MathState::IterationLimit,
     ];
 
-    const FAULTS: [FaultKind; 9] = [
+    const FAULTS: [FaultKind; 10] = [
         FaultKind::Syntax,
         FaultKind::UnknownSymbol,
         FaultKind::DivisionByZero,
@@ -846,6 +850,7 @@ mod tests {
         FaultKind::Internal,
         FaultKind::OutsideDomain,
         FaultKind::VariableMismatch,
+        FaultKind::InvalidInterval,
     ];
 
     fn span(start: usize, end: usize) -> Option<Span> {

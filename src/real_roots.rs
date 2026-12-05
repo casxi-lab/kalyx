@@ -1,0 +1,598 @@
+//! Exact real root isolation, counting, refinement, and comparison for
+//! univariate polynomials over $\mathbb{Q}$.
+//!
+//! Real roots are isolated on the monic square-free components produced by
+//! [`yun_squarefree`](crate::algebra::yun_squarefree) using primitive integer
+//! Sturm remainder sequences and iterative Cauchy-bound bisection. Rational
+//! roots from degree-1 square-free components and exact dyadic midpoint hits
+//! are normalized to exact point intervals $[r, r]$ with no defining
+//! polynomial; all remaining roots are represented by strict open intervals
+//! $(l, u)$ together with a monic square-free defining polynomial of degree
+//! at least $2$.
+//!
+//! All algorithms are iterative, pre-check integer bit growth before creating
+//! larger integers, charge work and check storage deterministically, and
+//! preserve receiver values and retained context storage on failure or
+//! cancellation.
+//!
+//! The rules of this module are stated in the component contract,
+//! `docs/components/real-roots/contract.md`.
+
+mod comparison;
+mod sign;
+mod sturm;
+#[cfg(test)]
+mod tests;
+
+use std::boxed::Box;
+use std::cmp::Ordering;
+
+use crate::algebra::yun_squarefree;
+use crate::coefficient::Rationals;
+use crate::context::{Storage, StorageCost};
+use crate::number::Rational;
+use crate::polynomial::{Polynomial, PolynomialRing};
+use crate::{Completeness, Context, Error, FaultKind, LimitField, LimitScope, Result};
+
+use sign::evaluate_rational_poly_sign;
+use sturm::{
+    IsolatedComponentRoot, Sturm, bit_length, internal, linear_root, midpoint,
+    polynomial_storage_no_var,
+};
+
+/// Maximum polynomial degree supported by `Polynomial`: `i64::MAX`.
+const DEGREE_WIDTH: u64 = i64::MAX as u64;
+
+/// Finite counts of real roots, distinguishing distinct roots from roots
+/// counted with multiplicity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RootCount {
+    distinct: usize,
+    with_multiplicity: usize,
+}
+
+impl RootCount {
+    /// Number of distinct real roots.
+    #[must_use]
+    pub const fn distinct(&self) -> usize {
+        self.distinct
+    }
+
+    /// Total number of real roots counted with multiplicity.
+    #[must_use]
+    pub const fn with_multiplicity(&self) -> usize {
+        self.with_multiplicity
+    }
+
+    /// Logical storage cost of this count record.
+    #[must_use]
+    pub(crate) fn storage(&self) -> Storage {
+        let bytes = bit_length(self.distinct as u64)
+            .saturating_add(bit_length(self.with_multiplicity as u64))
+            .saturating_add(8);
+        Storage::new(1, bytes)
+    }
+}
+
+/// An isolated real root: either an exact rational point $[r, r]$ or a
+/// strict open isolating interval $(l, u)$ containing a unique root of a monic
+/// square-free defining polynomial of degree at least $2$, with its positive
+/// multiplicity.
+///
+/// `RealRoot` does not implement `PartialEq` or `Eq` because mathematical
+/// equality across different interval widths or defining polynomials requires
+/// charged computation; use [`RealRoot::compare`] instead.
+#[derive(Clone, Debug)]
+pub struct RealRoot {
+    polynomial: Option<Polynomial<Rationals>>,
+    lower: Rational,
+    upper: Rational,
+    multiplicity: u64,
+}
+
+impl RealRoot {
+    /// The exact rational value when this root is represented as a point
+    /// interval `[r, r]`, or `None` for an open-interval root.
+    #[must_use]
+    pub const fn rational(&self) -> Option<&Rational> {
+        if self.polynomial.is_none() {
+            Some(&self.lower)
+        } else {
+            None
+        }
+    }
+
+    /// The monic square-free defining polynomial of degree at least `2` for
+    /// an open-interval root, or `None` for an exact rational point root.
+    #[must_use]
+    pub const fn defining_polynomial(&self) -> Option<&Polynomial<Rationals>> {
+        self.polynomial.as_ref()
+    }
+
+    /// Isolating endpoints `(lower, upper)`.
+    ///
+    /// Equal `[r, r]` for an exact rational root, and strictly ordered
+    /// `(lower < upper)` for an open-interval root whose endpoints are not
+    /// roots of the defining polynomial.
+    #[must_use]
+    pub const fn interval(&self) -> (&Rational, &Rational) {
+        (&self.lower, &self.upper)
+    }
+
+    /// Positive multiplicity of this root in the source polynomial.
+    #[must_use]
+    pub const fn multiplicity(&self) -> u64 {
+        self.multiplicity
+    }
+
+    /// Logical storage cost of this root certificate.
+    #[must_use]
+    pub(crate) fn storage(&self) -> Storage {
+        let mut total = Storage::new(1, bit_length(self.multiplicity).saturating_add(4))
+            .saturating_add(self.lower.storage())
+            .saturating_add(self.upper.storage());
+        if let Some(poly) = &self.polynomial {
+            total = total.saturating_add(polynomial_storage_no_var(poly));
+        }
+        total
+    }
+
+    /// Returns a refined copy of this root whose isolating interval satisfies
+    /// `upper - lower <= max_width`.
+    ///
+    /// Exact rational point roots stay `[r, r]`. Open-interval roots whose width
+    /// already satisfies `upper - lower <= max_width` pass without shrinking.
+    /// If a bisection midpoint lands directly on a root of the defining
+    /// polynomial, the returned root is promoted to an exact rational point
+    /// `[mid, mid]`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Fault(InvalidInterval)` when `max_width <= 0`, `ResourceLimit`
+    /// when limits are exceeded, `Cancelled` or `DeadlineExceeded` on request
+    /// interruption, and `Fault(Internal)` if an internal invariant fails.
+    pub fn refine(&self, max_width: &Rational, context: &mut Context) -> Result<Self> {
+        self.check(context)?;
+        check_positive_width(max_width, context)?;
+        self.refine_checked(max_width, context)
+    }
+
+    fn refine_checked(&self, max_width: &Rational, context: &mut Context) -> Result<Self> {
+        let mut result = self.clone();
+        let mut left_sign: Option<Ordering> = None;
+        while result.polynomial.is_some() {
+            let width = result.upper.subtract(&result.lower, context)?;
+            if width.compare(max_width, context)? != Ordering::Greater {
+                break;
+            }
+            left_sign = Some(result.bisect_with_left_sign(left_sign, context)?);
+        }
+        result.check(context)?;
+        Ok(result)
+    }
+
+    /// Performs one bisection step on an open-interval root, optionally reusing
+    /// the cached sign of `self.lower`, and promoting exact midpoint hits to
+    /// `[mid, mid]`.
+    pub(super) fn bisect_with_left_sign(
+        &mut self,
+        known_left: Option<Ordering>,
+        context: &mut Context,
+    ) -> Result<Ordering> {
+        context.charge(1)?;
+        let Some(poly) = self.polynomial.clone() else {
+            return Ok(Ordering::Equal);
+        };
+        let mid = midpoint(&self.lower, &self.upper, context)?;
+        let left = match known_left {
+            Some(sign) => sign,
+            None => evaluate_rational_poly_sign(&poly, &self.lower, context)?,
+        };
+        if left == Ordering::Equal {
+            return Err(internal("open root interval endpoint is a root"));
+        }
+        let mid_sign = evaluate_rational_poly_sign(&poly, &mid, context)?;
+        if mid_sign == Ordering::Equal {
+            self.polynomial = None;
+            self.lower = mid.clone();
+            self.upper = mid;
+            return Ok(Ordering::Equal);
+        }
+        if left == mid_sign {
+            self.lower = mid;
+        } else {
+            self.upper = mid;
+        }
+        Ok(left)
+    }
+
+    /// Re-validates this root's invariants and resource limits against `context`.
+    pub(super) fn check(&self, context: &mut Context) -> Result<()> {
+        check_rational_bits(&self.lower, context)?;
+        check_rational_bits(&self.upper, context)?;
+        if self.multiplicity == 0 {
+            return Err(internal("real root multiplicity must be positive"));
+        }
+        if let Some(poly) = &self.polynomial {
+            let Some(deg) = poly.degree() else {
+                return Err(internal("open root has zero defining polynomial"));
+            };
+            if deg < 2 {
+                return Err(internal("open root defining polynomial has degree < 2"));
+            }
+            context.check_width_at(LimitField::Exponent, DEGREE_WIDTH, Some(deg), None)?;
+            check_poly_coeff_bits(poly, context)?;
+            if self.lower.compare(&self.upper, context)? != Ordering::Less {
+                return Err(internal(
+                    "open root interval does not satisfy lower < upper",
+                ));
+            }
+        } else if self.lower != self.upper {
+            return Err(internal("rational root interval endpoints differ"));
+        }
+        context.check_storage(self.storage(), LimitScope::Value)
+    }
+}
+
+/// Complete list of distinct isolated real roots of a univariate polynomial
+/// over $\mathbb{Q}[x]$, sorted in strictly increasing mathematical order with
+/// pairwise strictly disjoint isolating intervals (`upper[i] < lower[i+1]`).
+///
+/// `RealRoots` does not implement `PartialEq` or `Eq`; compare individual
+/// roots with [`RealRoot::compare`].
+#[derive(Clone, Debug)]
+pub struct RealRoots {
+    variable: Box<str>,
+    roots: Vec<RealRoot>,
+    completeness: Completeness,
+}
+
+impl RealRoots {
+    /// The variable name of the polynomial ring in which the roots were isolated.
+    #[must_use]
+    pub fn variable(&self) -> &str {
+        &self.variable
+    }
+
+    /// Isolated distinct roots in strictly increasing order with strictly
+    /// pairwise disjoint intervals.
+    #[must_use]
+    pub fn roots(&self) -> &[RealRoot] {
+        &self.roots
+    }
+
+    /// Total distinct and multiplicity-weighted counts of the isolated roots.
+    #[must_use]
+    pub fn count(&self) -> RootCount {
+        let mut with_multiplicity = 0_usize;
+        for root in &self.roots {
+            with_multiplicity = with_multiplicity.saturating_add(root.multiplicity as usize);
+        }
+        RootCount {
+            distinct: self.roots.len(),
+            with_multiplicity,
+        }
+    }
+
+    /// Whether the returned root list is mathematically complete.
+    #[must_use]
+    pub const fn completeness(&self) -> Completeness {
+        self.completeness
+    }
+
+    /// Logical storage cost of this root list.
+    #[must_use]
+    pub fn storage(&self) -> Storage {
+        let mut total = Storage::new(1, self.variable.len() as u64);
+        for root in &self.roots {
+            total = total.saturating_add(root.storage());
+        }
+        total
+    }
+
+    /// Refines every root interval to at most `max_width`, preserving variable,
+    /// ascending order, pairwise disjointness, multiplicities, and completeness.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Fault(InvalidInterval)` when `max_width <= 0`, `ResourceLimit`
+    /// when limits are exceeded, `Cancelled` or `DeadlineExceeded` on request
+    /// interruption, and `Fault(Internal)` if an internal invariant fails.
+    pub fn refine(&self, max_width: &Rational, context: &mut Context) -> Result<Self> {
+        self.check(context)?;
+        check_positive_width(max_width, context)?;
+
+        let mut refined_roots = Vec::with_capacity(self.roots.len());
+        for root in &self.roots {
+            refined_roots.push(root.refine_checked(max_width, context)?);
+        }
+
+        let result = Self {
+            variable: self.variable.clone(),
+            roots: refined_roots,
+            completeness: self.completeness,
+        };
+        result.check(context)?;
+        Ok(result)
+    }
+
+    fn check(&self, context: &mut Context) -> Result<()> {
+        context.charge(1)?;
+        let mut nodes = Some(1_u64);
+        let mut bytes = Some(self.variable.len() as u64);
+        for root in &self.roots {
+            root.check(context)?;
+            let rs = root.storage();
+            nodes = nodes.and_then(|n| n.checked_add(rs.nodes));
+            bytes = bytes.and_then(|b| b.checked_add(rs.bytes));
+        }
+        match (nodes, bytes) {
+            (Some(n), Some(b)) => context.check_storage(Storage::new(n, b), LimitScope::Value),
+            (None, _) => context.check_bound_at(LimitField::Nodes, None, None),
+            (Some(n), None) => {
+                context.check_storage(Storage::new(n, 0), LimitScope::Value)?;
+                context.check_bound_at(LimitField::StorageBytes, None, None)
+            }
+        }
+    }
+}
+
+/// Isolates all real roots of `polynomial` in `ring` ($\mathbb{Q}[x]$).
+///
+/// Decomposes `polynomial` into monic square-free components via
+/// [`yun_squarefree`], isolates linear factors directly as exact rationals and
+/// higher-degree components by primitive integer Sturm bisection with midpoint
+/// deflation, and orders and separates all isolating intervals so they are
+/// strictly ascending and pairwise disjoint (`upper[i] < lower[i+1]`).
+///
+/// # Errors
+///
+/// Returns `Fault(OutsideDomain)` when `polynomial` is zero, `ResourceLimit`
+/// when limits are exceeded, `Cancelled` or `DeadlineExceeded` on request
+/// interruption, and `Fault(Internal)` if an internal invariant fails.
+pub fn isolate_real_roots(
+    ring: &PolynomialRing<Rationals>,
+    polynomial: &Polynomial<Rationals>,
+    context: &mut Context,
+) -> Result<RealRoots> {
+    check_polynomial_in_ring(ring, polynomial, context)?;
+
+    if polynomial.is_zero() {
+        return Err(zero_polynomial_error());
+    }
+
+    if polynomial.degree() == Some(0) {
+        context.charge(1)?;
+        let empty = RealRoots {
+            variable: Box::from(ring.variable()),
+            roots: Vec::new(),
+            completeness: Completeness::Complete,
+        };
+        empty.check(context)?;
+        return Ok(empty);
+    }
+
+    let decomp = yun_squarefree(ring, polynomial, context)?;
+    let mut roots = Vec::new();
+
+    for entry in decomp.factors() {
+        let factor = entry.factor();
+        let multiplicity = entry.multiplicity();
+        match factor.degree() {
+            Some(1) => {
+                context.charge(1)?;
+                let r = linear_root(factor, context)?;
+                roots.push(RealRoot {
+                    polynomial: None,
+                    lower: r.clone(),
+                    upper: r,
+                    multiplicity,
+                });
+            }
+            Some(deg) if deg >= 2 => {
+                let sturm = Sturm::new(factor, context)?;
+                let component_roots = sturm.isolate(ring, factor, context)?;
+                for iso in component_roots {
+                    context.charge(1)?;
+                    match iso {
+                        IsolatedComponentRoot::Rational(r) => {
+                            roots.push(RealRoot {
+                                polynomial: None,
+                                lower: r.clone(),
+                                upper: r,
+                                multiplicity,
+                            });
+                        }
+                        IsolatedComponentRoot::Algebraic {
+                            polynomial: def_poly,
+                            lower,
+                            upper,
+                        } => {
+                            roots.push(RealRoot {
+                                polynomial: Some(def_poly),
+                                lower,
+                                upper,
+                                multiplicity,
+                            });
+                        }
+                    }
+                }
+            }
+            _ => return Err(internal("square-free factor has degree < 1")),
+        }
+    }
+
+    // Insertion sort orders roots mathematically and narrows overlapping hulls
+    // until all pairs are strictly disjoint.
+    let mut i = 1_usize;
+    while i < roots.len() {
+        let mut j = i;
+        while j > 0 {
+            let (left, right) = roots.split_at_mut(j);
+            if comparison::separate_pair(&mut left[j - 1], &mut right[0], context)?
+                == Ordering::Less
+            {
+                break;
+            }
+            roots.swap(j - 1, j);
+            j -= 1;
+        }
+        i += 1;
+    }
+
+    // Verify strict pairwise disjointness and ascending order.
+    let mut k = 1_usize;
+    while k < roots.len() {
+        if roots[k - 1].upper.compare(&roots[k].lower, context)? != Ordering::Less {
+            return Err(internal(
+                "isolated root intervals are not strictly disjoint",
+            ));
+        }
+        k += 1;
+    }
+
+    let result = RealRoots {
+        variable: Box::from(ring.variable()),
+        roots,
+        completeness: Completeness::Complete,
+    };
+    result.check(context)?;
+    Ok(result)
+}
+
+/// Counts distinct and multiplicity-weighted real roots of `polynomial` in
+/// the closed interval `[lower, upper]`, where `None` stands for $-\infty$ on
+/// `lower` or $+\infty$ on `upper`.
+///
+/// Equal endpoints `[a, a]` count the root at `a` if `polynomial(a) == 0`.
+///
+/// # Errors
+///
+/// Returns `Fault(InvalidInterval)` when both bounds are given and
+/// `lower > upper`, `Fault(OutsideDomain)` when `polynomial` is zero (even on
+/// a point interval `[a, a]`), `ResourceLimit` when limits are exceeded,
+/// `Cancelled` or `DeadlineExceeded` on request interruption, and
+/// `Fault(Internal)` if an internal invariant fails.
+pub fn count_real_roots(
+    polynomial: &Polynomial<Rationals>,
+    lower: Option<&Rational>,
+    upper: Option<&Rational>,
+    context: &mut Context,
+) -> Result<RootCount> {
+    check_polynomial_without_ring(polynomial, context)?;
+    if let Some(l) = lower {
+        check_rational_bits(l, context)?;
+        context.check_storage(l.storage(), LimitScope::Value)?;
+    }
+    if let Some(u) = upper {
+        check_rational_bits(u, context)?;
+        context.check_storage(u.storage(), LimitScope::Value)?;
+    }
+    if let (Some(l), Some(u)) = (lower, upper)
+        && l.compare(u, context)? == Ordering::Greater
+    {
+        return Err(Error::new(
+            FaultKind::InvalidInterval,
+            None,
+            "lower endpoint exceeds upper endpoint",
+        ));
+    }
+
+    if polynomial.is_zero() {
+        return Err(zero_polynomial_error());
+    }
+
+    if polynomial.degree() == Some(0) {
+        context.charge(1)?;
+        let count = RootCount {
+            distinct: 0,
+            with_multiplicity: 0,
+        };
+        context.check_storage(count.storage(), LimitScope::Value)?;
+        return Ok(count);
+    }
+
+    let ring = PolynomialRing::new(Rationals, "x", context)?;
+    let decomp = yun_squarefree(&ring, polynomial, context)?;
+    let mut distinct = 0_usize;
+    let mut with_multiplicity = 0_usize;
+
+    for entry in decomp.factors() {
+        let sturm = Sturm::new(entry.factor(), context)?;
+        let factor_count = sturm.closed_count(lower, upper, context)?;
+        distinct = distinct
+            .checked_add(factor_count)
+            .ok_or_else(|| internal("distinct root count overflow"))?;
+        let mult_usize = usize::try_from(entry.multiplicity())
+            .map_err(|_| internal("multiplicity exceeds usize"))?;
+        let weighted = factor_count
+            .checked_mul(mult_usize)
+            .ok_or_else(|| internal("multiplicity-weighted root count overflow"))?;
+        with_multiplicity = with_multiplicity
+            .checked_add(weighted)
+            .ok_or_else(|| internal("total root count overflow"))?;
+    }
+
+    let count = RootCount {
+        distinct,
+        with_multiplicity,
+    };
+    context.check_storage(count.storage(), LimitScope::Value)?;
+    Ok(count)
+}
+
+fn zero_polynomial_error() -> Error {
+    Error::new(
+        FaultKind::OutsideDomain,
+        None,
+        "zero polynomial has infinitely many roots",
+    )
+}
+
+fn check_rational_bits(value: &Rational, context: &Context) -> Result<()> {
+    let bits = value.numerator().bits().max(value.denominator().bits());
+    context.check(LimitField::IntegerBits, bits)
+}
+
+fn check_positive_width(width: &Rational, context: &mut Context) -> Result<()> {
+    check_rational_bits(width, context)?;
+    context.charge(1)?;
+    if !width.is_positive() {
+        return Err(Error::new(
+            FaultKind::InvalidInterval,
+            None,
+            "maximum root interval width must be positive",
+        ));
+    }
+    Ok(())
+}
+
+fn check_poly_coeff_bits(polynomial: &Polynomial<Rationals>, context: &Context) -> Result<()> {
+    for coeff in polynomial.coefficients() {
+        check_rational_bits(coeff, context)?;
+    }
+    Ok(())
+}
+
+fn check_polynomial_in_ring(
+    ring: &PolynomialRing<Rationals>,
+    polynomial: &Polynomial<Rationals>,
+    context: &Context,
+) -> Result<()> {
+    if let Some(degree) = polynomial.degree() {
+        context.check_width_at(LimitField::Exponent, DEGREE_WIDTH, Some(degree), None)?;
+    }
+    check_poly_coeff_bits(polynomial, context)?;
+    context.check_storage(ring.storage(polynomial), LimitScope::Value)
+}
+
+fn check_polynomial_without_ring(
+    polynomial: &Polynomial<Rationals>,
+    context: &Context,
+) -> Result<()> {
+    if let Some(degree) = polynomial.degree() {
+        context.check_width_at(LimitField::Exponent, DEGREE_WIDTH, Some(degree), None)?;
+    }
+    check_poly_coeff_bits(polynomial, context)?;
+    context.check_storage(polynomial_storage_no_var(polynomial), LimitScope::Value)
+}

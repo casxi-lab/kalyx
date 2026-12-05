@@ -14,6 +14,37 @@ use crate::{Context, LimitField, LimitScope, Result};
 use super::gcd::multimodular_gcd;
 use super::primitive::{check_polynomial, internal};
 
+#[cfg(test)]
+mod call_counter {
+    use std::cell::Cell;
+
+    thread_local! {
+        static CALL_COUNT: Cell<u64> = const { Cell::new(0) };
+    }
+
+    pub(super) fn record() {
+        CALL_COUNT.with(|count| count.set(count.get().saturating_add(1)));
+    }
+
+    pub(crate) fn get() -> u64 {
+        CALL_COUNT.with(Cell::get)
+    }
+
+    pub(crate) fn reset() {
+        CALL_COUNT.with(|count| count.set(0));
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn yun_squarefree_call_count() -> u64 {
+    call_counter::get()
+}
+
+#[cfg(test)]
+pub(crate) fn reset_yun_squarefree_call_count() {
+    call_counter::reset();
+}
+
 /// One monic square-free factor with its multiplicity in a
 /// [`SquarefreeDecomposition`].
 #[derive(Clone, Debug)]
@@ -158,6 +189,8 @@ pub fn yun_squarefree(
     polynomial: &Polynomial<Rationals>,
     context: &mut Context,
 ) -> Result<SquarefreeDecomposition> {
+    #[cfg(test)]
+    let () = call_counter::record();
     check_polynomial(ring, polynomial, context)?;
 
     let variable: Box<str> = Box::from(ring.variable());
