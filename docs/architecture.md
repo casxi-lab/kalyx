@@ -106,6 +106,12 @@ exceptions are listed here:
   exemption list of its
   [contract](components/registry/contract.md#exemption-list), each with the
   release that is to fill it.
+- **The block elimination orders land with the multivariate monomial orders.**
+  `MonomialOrder::Block` is delivered with `MonomialOrder` in release 0.2 so
+  the monomial order type and its comparison core ship complete and tested,
+  while its first production caller is ideals and polynomial systems in
+  release 0.4; `MonomialOrder` and `Block` are `#[non_exhaustive]` so general
+  within-block orders can follow there.
 
 ### Release 0.1
 
@@ -133,7 +139,7 @@ when each release is planned, except where the plan already fixes them.
 | Integer kernel: the arithmetic of `Integer`, GCD, LCM, extended GCD, modular inverse, modular power and Chinese remaindering (`number`; implemented, [contract](components/numbers/contract.md#the-integer-kernel)) | 0.2 | A1; Chinese remaindering is planned for A2 in 0.4, with the fast arithmetic; no A3 upgrade | the multimodular GCD of univariate polynomials over $\mathbb{Q}$ in `algebra` (which calls `Integers` exact division and Chinese remaindering) and the factorization of polynomials over $\mathbb{Q}$, 0.2 |
 | Coefficient-field interface and fields beyond $\mathbb{Q}[x]$: $\mathbb F_p$ (`PrimeField` in `coefficient`; implemented, [contract](components/numbers/contract.md#prime-fields)), $\mathbb{Z}$ and $\mathbb{Z}/n$ (`Integers`, `ResidueRing`; implemented, [integers](components/numbers/contract.md#integers), [residue rings](components/numbers/contract.md#residue-rings)), homomorphisms (`CoefficientMap`; the maps of the integers and the rationals implemented, [maps](components/numbers/contract.md#maps)), $\mathbb{Q}(a)$ | 0.2 | A2 for the interface; A1 for $\mathbb F_p$, $\mathbb{Z}$, $\mathbb{Z}/n$ and the maps; A3 upgrades in 0.2 for prime fields and monomial orders | $\mathbb F_p$: the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented) and the Berlekamp factorization, 0.2; $\mathbb{Z}$: the primitive part and trial division of the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented), 0.2; the reduction $\mathbb{Q} \to \mathbb F_p$: the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented), 0.2; $\mathbb{Z}/n$: the Hensel lifting, 0.2; the interface, the maps of the integers and $\mathbb{Q}(a)$: real root isolation and algebraic numbers, and basic polynomial algorithms over $\mathbb{Q}$, 0.2 |
 | Univariate polynomials over a coefficient ring: the shared algorithms, each implemented once (division with remainder, the remainder alone, the monic form, the monic GCD, the extended GCD and modular powers over a coefficient field; evaluation over a coefficient ring), the polynomial ring as a coefficient ring, and the maps of polynomials coefficient by coefficient, which restore a [mark of the context](components/context/contract.md#frames-and-temporaries) when they stop (`polynomial`; implemented, [contract](components/polynomials/contract.md)) | 0.2 | A1; A2 for the specification of the univariate polynomials, with the polynomial ring as a coefficient ring; no A3 upgrade | the multimodular GCD, the resultant, the square-free factorization, the polynomial composition (implemented in `algebra`) and the Berlekamp factorization of polynomials over $\mathbb{Q}$, 0.2 |
-| Multivariate polynomials and monomial orders: multivariate rings over a coefficient ring, the monomial orders `lex`, `grlex`, `grevlex` and the block elimination orders, the ring operations, and the expansion of terms and the conversion back to terms over $\mathbb{Q}$ ([contract](components/multivariate/contract.md)) | 0.2 | A2 | basic polynomial algorithms over $\mathbb{Q}$, 0.2 |
+| Multivariate polynomials and monomial orders: multivariate rings over a coefficient ring, the monomial orders `lex`, `grlex`, `grevlex` and the block elimination orders, the ring operations, partial derivatives, evaluation, substitution, `CoefficientRing` for multivariate rings, and the expansion of terms and the conversion back to terms over $\mathbb{Q}$ (`multivariate`; implemented, [contract](components/multivariate/contract.md)) | 0.2 | A2 | for `lex`, `grlex`, `grevlex` and multivariate rings: multivariate GCD and factorization over $\mathbb{Q}$ in 0.2 (the second [exception](#components) covers block elimination orders, whose first production caller is ideals and polynomial systems in 0.4) |
 | Elimination skeleton: Gauss–Jordan elimination over a coefficient field (`elimination`, crate-internal; implemented, [contract](components/elimination/contract.md)) | 0.2 | A1; no A3 upgrade | the null space computation of the Berlekamp factorization over $\mathbb F_p$, 0.2 |
 | Function registry: the records of the eleven functions of function expressions and the identity list (`registry`, crate-internal; implemented, [contract](components/registry/contract.md)) | 0.2 | A1; A3 upgrade in 0.3 | the function-expression baseline, with the derivatives and the Taylor series of function expressions, 0.2; the call constructor of the term core reads the records in the same release and is not counted as the first caller |
 | Shared result types: `Evidence`, `Truth` and `Completeness` (implemented, [contract](components/shared-results/contract.md)); then `Guarantee` | 0.2; `Guarantee` in 0.3 | A1; no A3 upgrade; the tier of `Guarantee` is set when 0.3 is planned | the assumption queries of function expressions (`Evidence`, `Truth`; the assumption system of the same release answers them through these types and is not counted), root lists and `RealSet` (`Completeness`), zero tests of algebraic numbers (`Evidence`), 0.2; numerical evaluation (`Guarantee`), 0.3 |
@@ -1905,6 +1911,17 @@ symbol name.
   The number of terms of a polynomial is bounded through this cost. Over a
   coefficient ring other than $\mathbb{Q}$, a coefficient $c$ costs the
   `measure` $(n_c, b_c)$ of the ring in place of $(1, \mathrm{rb}(c))$.
+- A multivariate polynomial of $n$ variables costs $(1, 4)$ when it is zero;
+  otherwise, with $(n_c, b_c)$ the `measure` of a coefficient $c$ in its
+  coefficient ring (which is $(1, \mathrm{rb}(c))$ over $\mathbb{Q}$), each of
+  its $m$ nonzero terms starts from $(n_c, b_c)$ and adds
+  $(2, \ell_i + 4)$ for each variable $x_i$ with exponent $1$ and
+  $(4, \ell_i + \lvert e_i \rvert + 12)$ for each variable $x_i$ with
+  exponent $e_i \ge 2$, each addition between terms adds $(1, 4)$, and, when
+  no term has positive total degree, the sum of all variable name lengths adds
+  $(0, \sum_{i=1}^n \ell_i)$ once more. At $n = 1$ this matches
+  `PolynomialRing::storage` identically, and at $n = 0$ a nonzero constant
+  costs $(n_c, b_c)$.
 - An integer $z$ costs $(1, \lvert z \rvert + 4)$, the cost of the rational
   $z/1$, wherever it occurs. A result of several integers, such as a
   quotient with its remainder, a GCD with its Bézout coefficients or a

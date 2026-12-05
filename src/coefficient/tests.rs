@@ -3,9 +3,11 @@
 //! checks of the coefficient traits are in `tests/coefficient.rs`.
 
 use super::{
-    CoefficientRing, PrimeField, ResidueRing, RingInverse, UnitInverse, require_same_parent,
+    CoefficientRing, PrimeField, Rationals, ResidueRing, RingInverse, UnitInverse,
+    require_same_parent,
 };
 use crate::context::CancelFlag;
+use crate::multivariate::{MonomialOrder, MultivariateRing};
 use crate::number::Integer;
 use crate::{Context, ErrorClass, ErrorKind, FaultKind, Limits};
 
@@ -111,4 +113,79 @@ fn residue_witnesses_of_the_pair_check() {
         tagged_quotient((7, 1), (7, 3), roomy).unwrap(),
         Integer::from(5_i64)
     );
+}
+
+// Negative: multivariate rings differing in coefficient ring, variable names
+// or order, variable count, or monomial order (including `Block(0)` vs
+// `GradedReverseLex`) fail `require_same_parent` with `Fault(VariableMismatch)`,
+// and `same_parent` charges deterministically: `coeffs.same_parent` + 1 +
+// sum_{i < min(n1, n2)} (min(len_a, len_b) + 1), even when coefficient rings differ.
+#[test]
+fn different_multivariate_rings_fail_with_variable_mismatch() {
+    let built = &mut Context::new(Limits::new(), CancelFlag::new());
+    let f5 = PrimeField::new(5, built).unwrap();
+    let f7 = PrimeField::new(7, built).unwrap();
+
+    let f5_xy_lex = MultivariateRing::new(f5, &["x", "y"], MonomialOrder::Lex, built).unwrap();
+    let f7_xy_lex = MultivariateRing::new(f7, &["x", "y"], MonomialOrder::Lex, built).unwrap();
+
+    let q_xy_lex =
+        MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::Lex, built).unwrap();
+    let q_yx_lex =
+        MultivariateRing::new(Rationals, &["y", "x"], MonomialOrder::Lex, built).unwrap();
+    let q_xz_lex =
+        MultivariateRing::new(Rationals, &["x", "z"], MonomialOrder::Lex, built).unwrap();
+    let q_x_lex = MultivariateRing::new(Rationals, &["x"], MonomialOrder::Lex, built).unwrap();
+    let q_xy_grlex =
+        MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::GradedLex, built).unwrap();
+    let q_xy_grevlex = MultivariateRing::new(
+        Rationals,
+        &["x", "y"],
+        MonomialOrder::GradedReverseLex,
+        built,
+    )
+    .unwrap();
+    let q_xy_block0 =
+        MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::block(0), built).unwrap();
+    let q_xy_block1 =
+        MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::block(1), built).unwrap();
+    let q_ab_cde_lex =
+        MultivariateRing::new(Rationals, &["ab", "cde"], MonomialOrder::Lex, built).unwrap();
+
+    // PrimeField mismatch still charges 1 + (1+1) + (1+1) = 5 deterministically.
+    let c = &mut Context::new(Limits::new(), CancelFlag::new());
+    for (left, right) in [(&f5_xy_lex, &f7_xy_lex), (&f7_xy_lex, &f5_xy_lex)] {
+        let before = c.work_used();
+        let error = require_same_parent(left, right, c).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::VariableMismatch));
+        assert_eq!(error.kind().class(), ErrorClass::Input);
+        assert_eq!(error.span(), None);
+        assert!(error.exceeded().is_none());
+        assert_eq!(c.work_used() - before, 5);
+    }
+
+    for (left, right, expected_charge) in [
+        (&q_xy_lex, &q_yx_lex, 5_u64),
+        (&q_xy_lex, &q_xz_lex, 5),
+        (&q_xy_lex, &q_x_lex, 3),
+        (&q_xy_lex, &q_xy_grlex, 5),
+        (&q_xy_grevlex, &q_xy_block0, 5),
+        (&q_xy_block0, &q_xy_block1, 5),
+        (&q_xy_lex, &q_ab_cde_lex, 5),
+    ] {
+        let before = c.work_used();
+        let error = require_same_parent(left, right, c).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::VariableMismatch));
+        assert_eq!(error.kind().class(), ErrorClass::Input);
+        assert_eq!(error.span(), None);
+        assert_eq!(c.work_used() - before, expected_charge);
+    }
+
+    // Identical rings (including freshly constructed equal rings) succeed.
+    let q_xy_lex_copy =
+        MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::Lex, built).unwrap();
+    let before = c.work_used();
+    require_same_parent(&q_xy_lex, &q_xy_lex_copy, c).unwrap();
+    assert_eq!(c.work_used() - before, 5);
+    require_same_parent(&q_xy_block0, &q_xy_block0, c).unwrap();
 }

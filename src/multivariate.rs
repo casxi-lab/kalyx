@@ -10,6 +10,15 @@
 //! monomial order, so the last term is the leading term and the zero
 //! polynomial has no term.
 //!
+//! Ring operations (`zero`, `one`, `constant`, `generator`, `from_terms`,
+//! `negate`, `add`, `subtract`, `multiply`, `power`), partial derivatives
+//! (`derivative`), evaluation (`evaluate`), simultaneous substitution
+//! (`substitute`) and [`CoefficientRing`](crate::coefficient::CoefficientRing)
+//! exist once over every coefficient ring whose zero test always decides;
+//! over $\mathbb{Q}$, [`MultivariateRing::expand`] expands a [`Term`] into a
+//! polynomial and [`MultivariateRing::to_term`] converts a polynomial back into
+//! a canonical [`Term`].
+//!
 //! ```
 //! use kalyx::coefficient::Rationals;
 //! use kalyx::context::CancelFlag;
@@ -40,17 +49,24 @@
 //! The rules of this module are stated in the component contract,
 //! `docs/components/multivariate/contract.md`.
 
+mod arithmetic;
+mod coefficient_ring;
+mod conversion;
+mod evaluation;
+mod expansion;
 mod order;
 mod ring;
 mod terms;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::fmt;
 
 use crate::coefficient::{CoefficientRing, Rationals};
 use crate::context::Storage;
+use crate::term::Term;
 use crate::{Context, Result};
 use terms::MultivariateTerms;
 
@@ -270,6 +286,232 @@ where
         context: &mut Context,
     ) -> Result<bool> {
         ring::is_monic(self, polynomial, context)
+    }
+
+    /// The negation $-a$.
+    ///
+    /// # Errors
+    ///
+    /// `ResourceLimit` with `LimitField::Exponent`, `LimitField::Nodes`,
+    /// `LimitField::StorageBytes` or `LimitField::Work`, errors of `negate` of
+    /// the coefficient ring, and `Cancelled` or `DeadlineExceeded` from the
+    /// context.
+    pub fn negate(
+        &self,
+        polynomial: &MultivariatePolynomial<K>,
+        context: &mut Context,
+    ) -> Result<MultivariatePolynomial<K>> {
+        arithmetic::negate(self, polynomial, context)
+    }
+
+    /// The sum $a + b$.
+    ///
+    /// # Errors
+    ///
+    /// `ResourceLimit` with `LimitField::Exponent`, `LimitField::Nodes`,
+    /// `LimitField::StorageBytes` or `LimitField::Work`, errors of `negate`,
+    /// `add` and `zero_test` of the coefficient ring, and `Cancelled` or
+    /// `DeadlineExceeded` from the context.
+    pub fn add(
+        &self,
+        left: &MultivariatePolynomial<K>,
+        right: &MultivariatePolynomial<K>,
+        context: &mut Context,
+    ) -> Result<MultivariatePolynomial<K>> {
+        arithmetic::add(self, left, right, context)
+    }
+
+    /// The difference $a - b$.
+    ///
+    /// # Errors
+    ///
+    /// `ResourceLimit` with `LimitField::Exponent`, `LimitField::Nodes`,
+    /// `LimitField::StorageBytes` or `LimitField::Work`, errors of `negate`,
+    /// `subtract` and `zero_test` of the coefficient ring, and `Cancelled` or
+    /// `DeadlineExceeded` from the context.
+    pub fn subtract(
+        &self,
+        left: &MultivariatePolynomial<K>,
+        right: &MultivariatePolynomial<K>,
+        context: &mut Context,
+    ) -> Result<MultivariatePolynomial<K>> {
+        arithmetic::subtract(self, left, right, context)
+    }
+
+    /// The product $a \cdot b$.
+    ///
+    /// Checks that the sum of total degrees fits within
+    /// `min(max_exponent, 2^32 - 1)` before any coefficient arithmetic, and
+    /// checks each partial sum against storage limits.
+    ///
+    /// # Errors
+    ///
+    /// `ResourceLimit` with `LimitField::Exponent`, `LimitField::Nodes`,
+    /// `LimitField::StorageBytes` or `LimitField::Work`, errors of `add`,
+    /// `multiply` and `zero_test` of the coefficient ring, and `Cancelled` or
+    /// `DeadlineExceeded` from the context.
+    pub fn multiply(
+        &self,
+        left: &MultivariatePolynomial<K>,
+        right: &MultivariatePolynomial<K>,
+        context: &mut Context,
+    ) -> Result<MultivariatePolynomial<K>> {
+        arithmetic::multiply(self, left, right, context)
+    }
+
+    /// The power $a^k$ by repeated squaring from the highest binary digit of
+    /// `exponent` down.
+    ///
+    /// By convention, $a^0 = 1$ for every polynomial $a$, including $0^0 = 1$,
+    /// and $0^k = 0$ for every $k \ge 1$. Checks `exponent` and
+    /// `exponent * deg(a)` against `min(max_exponent, 2^32 - 1)` before any
+    /// charge.
+    ///
+    /// # Errors
+    ///
+    /// `ResourceLimit` with `LimitField::Exponent`, `LimitField::Nodes`,
+    /// `LimitField::StorageBytes` or `LimitField::Work`, errors of the
+    /// coefficient ring, and `Cancelled` or `DeadlineExceeded` from the
+    /// context.
+    pub fn power(
+        &self,
+        base: &MultivariatePolynomial<K>,
+        exponent: u64,
+        context: &mut Context,
+    ) -> Result<MultivariatePolynomial<K>> {
+        arithmetic::power(self, base, exponent, context)
+    }
+
+    /// The partial derivative $\partial a / \partial x_i$ with respect to
+    /// `variable`.
+    ///
+    /// Looks up `variable` in `self.variables()`, charging
+    /// `min(variable.len(), entry.len()) + 1` per variable compared, then
+    /// differentiates each term without dividing coefficients (using
+    /// `from_integer` and `multiply` and dropping zero results via `zero_test`).
+    ///
+    /// # Errors
+    ///
+    /// `Fault(UnknownSymbol)` (without a span) when `variable` is not in
+    /// `self.variables()`; `ResourceLimit` with `LimitField::Exponent`,
+    /// `LimitField::Nodes`, `LimitField::StorageBytes` or `LimitField::Work`;
+    /// errors of `from_integer`, `multiply` and `zero_test` of the coefficient
+    /// ring; and `Cancelled` or `DeadlineExceeded` from the context.
+    pub fn derivative(
+        &self,
+        polynomial: &MultivariatePolynomial<K>,
+        variable: &str,
+        context: &mut Context,
+    ) -> Result<MultivariatePolynomial<K>> {
+        arithmetic::derivative(self, polynomial, variable, context)
+    }
+
+    /// Evaluates `polynomial` at `values`, one element of `K` per variable of
+    /// `self` in order.
+    ///
+    /// Checks `values.len() == self.variables().len()` first before any
+    /// charge. By convention, $c^0 = 1$ for every coefficient element $c$,
+    /// including $0^0 = 1$.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(OutsideDomain)` (without a span) when `values.len()` differs from
+    /// `self.variables().len()`; errors of `zero`, `one`, `multiply` and `add`
+    /// of the coefficient ring; and `ResourceLimit`, `Cancelled` or
+    /// `DeadlineExceeded` from the context.
+    pub fn evaluate(
+        &self,
+        polynomial: &MultivariatePolynomial<K>,
+        values: &[K::Element],
+        context: &mut Context,
+    ) -> Result<K::Element> {
+        evaluation::evaluate(self, polynomial, values, context)
+    }
+
+    /// Simultaneously substitutes the polynomials in `values` for their named
+    /// variables in `polynomial`, leaving unbound variables as generators.
+    ///
+    /// Validates every key in `values` against `self.variables()` first before
+    /// inspecting the polynomial.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(UnknownSymbol)` (without a span) when any key in `values` is not
+    /// in `self.variables()`; `ResourceLimit` with `LimitField::Exponent`,
+    /// `LimitField::Nodes`, `LimitField::StorageBytes` or `LimitField::Work`;
+    /// errors of the coefficient ring; and `Cancelled` or `DeadlineExceeded`
+    /// from the context.
+    pub fn substitute(
+        &self,
+        polynomial: &MultivariatePolynomial<K>,
+        values: &BTreeMap<String, MultivariatePolynomial<K>>,
+        context: &mut Context,
+    ) -> Result<MultivariatePolynomial<K>> {
+        evaluation::substitute(self, polynomial, values, context)
+    }
+}
+
+impl MultivariateRing<Rationals> {
+    /// Expands `term` into a multivariate polynomial over $\mathbb{Q}$.
+    ///
+    /// Checks `term.depth()` against `max_depth` first before any charge, then
+    /// walks `term` top-down on an explicit heap stack (node before children,
+    /// children in stored order, power base before exponent).
+    ///
+    /// ```
+    /// use kalyx::coefficient::Rationals;
+    /// use kalyx::context::CancelFlag;
+    /// use kalyx::multivariate::{MonomialOrder, MultivariateRing};
+    /// use kalyx::{Context, Limits, parse};
+    ///
+    /// let mut context = Context::new(Limits::new(), CancelFlag::new());
+    /// let ring = MultivariateRing::new(
+    ///     Rationals,
+    ///     &["x", "y"],
+    ///     MonomialOrder::Lex,
+    ///     &mut context,
+    /// )?;
+    /// let term = parse("(x + y)^2", &mut context)?;
+    /// let poly = ring.expand(&term, &mut context)?;
+    /// let back = ring.to_term(&poly, &mut context)?;
+    /// assert_eq!(back.display(&mut context)?, "x^2 + y^2 + 2*x*y");
+    /// # Ok::<(), kalyx::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// `ResourceLimit` with `LimitField::Depth` when `term.depth()` exceeds
+    /// `max_depth` before any charge; `Fault(UnknownSymbol)` for a symbol not
+    /// in `self.variables()`; `Fault(NotPolynomial)` for a negative exponent,
+    /// constant, call or condition; `ResourceLimit` with
+    /// `LimitField::Exponent`, `LimitField::Nodes`, `LimitField::StorageBytes`,
+    /// `LimitField::IntegerBits` or `LimitField::Work`; and `Cancelled` or
+    /// `DeadlineExceeded` from the context.
+    pub fn expand(
+        &self,
+        term: &Term,
+        context: &mut Context,
+    ) -> Result<MultivariatePolynomial<Rationals>> {
+        expansion::expand(self, term, context)
+    }
+
+    /// Converts `polynomial` over $\mathbb{Q}$ back into a canonical [`Term`]
+    /// strictly through the constructors of `Term`.
+    ///
+    /// The zero polynomial becomes `0`; each nonzero term becomes the product of
+    /// its coefficient and positive-exponent variables in ring variable order;
+    /// a single term returns its term directly (`3xy` is a product, not a sum).
+    ///
+    /// # Errors
+    ///
+    /// `ResourceLimit` from the constructors of [`Term`] or from charging one
+    /// unit per term, and `Cancelled` or `DeadlineExceeded` from the context.
+    pub fn to_term(
+        &self,
+        polynomial: &MultivariatePolynomial<Rationals>,
+        context: &mut Context,
+    ) -> Result<Term> {
+        conversion::to_term(self, polynomial, context)
     }
 }
 
