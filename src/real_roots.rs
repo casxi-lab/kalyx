@@ -26,12 +26,14 @@ mod tests;
 
 use std::boxed::Box;
 use std::cmp::Ordering;
+use std::fmt::Write as _;
 
 use crate::algebra::yun_squarefree;
 use crate::coefficient::Rationals;
 use crate::context::{Storage, StorageCost};
 use crate::number::Rational;
 use crate::polynomial::{Polynomial, PolynomialRing};
+use crate::term::Term;
 use crate::{Completeness, Context, Error, FaultKind, LimitField, LimitScope, Result};
 
 use sign::evaluate_rational_poly_sign;
@@ -71,6 +73,32 @@ impl RootCount {
             .saturating_add(bit_length(self.with_multiplicity as u64))
             .saturating_add(8);
         Storage::new(1, bytes)
+    }
+
+    /// Formats the count as a single printable ASCII line
+    /// `"distinct: <N>; with multiplicity: <M>"`, charging every byte to
+    /// `context` via [`Context::charge_output`] before constructing the output.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ResourceLimit` when `max_output_bytes` or `max_work` is
+    /// exceeded, and `Cancelled` or `DeadlineExceeded` on request
+    /// interruption, returning no partial output.
+    pub fn format_display(&self, context: &mut Context) -> Result<String> {
+        const DISTINCT: &str = "distinct: ";
+        const WITH_MULTIPLICITY: &str = "; with multiplicity: ";
+        let distinct_len = decimal_digits(self.distinct as u64);
+        let mult_len = decimal_digits(self.with_multiplicity as u64);
+        let mut out = String::new();
+        context.charge_output(DISTINCT.len() as u64)?;
+        out.push_str(DISTINCT);
+        context.charge_output(distinct_len)?;
+        let _ = write!(out, "{}", self.distinct);
+        context.charge_output(WITH_MULTIPLICITY.len() as u64)?;
+        out.push_str(WITH_MULTIPLICITY);
+        context.charge_output(mult_len)?;
+        let _ = write!(out, "{}", self.with_multiplicity);
+        Ok(out)
     }
 }
 
@@ -334,6 +362,91 @@ impl RealRoots {
         };
         result.check(context)?;
         Ok(result)
+    }
+
+    /// Formats the isolated root list as a single-line printable ASCII string
+    /// in [`variable`](RealRoots::variable):
+    ///
+    /// - `"[]"` when the list is empty;
+    /// - otherwise `entry; entry; ...`, where each exact rational root `[r, r]`
+    ///   is formatted as `<rational>; multiplicity: <N>` and each open-interval
+    ///   root `(l, u)` with defining polynomial `p` is formatted as
+    ///   `root(<poly>, (<lower>, <upper>)); multiplicity: <N>`.
+    ///
+    /// Every output byte is charged to `context` via
+    /// [`Context::charge_output`], so exceeding `max_output_bytes` or
+    /// `max_work`, or hitting cancellation or a deadline, fails with no partial
+    /// output.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ResourceLimit` when `max_output_bytes`, `max_work`,
+    /// `max_integer_bits`, `max_exponent`, `max_nodes`, `max_storage_bytes`, or
+    /// `max_depth` is exceeded, and `Cancelled` or `DeadlineExceeded` on
+    /// request interruption, returning no partial output.
+    pub fn format_display(&self, context: &mut Context) -> Result<String> {
+        const ENTRY_SEP: &str = "; ";
+        const MULT_PREFIX: &str = "; multiplicity: ";
+        const ROOT_PREFIX: &str = "root(";
+        const POLY_SEP: &str = ", (";
+        const ENDPOINT_SEP: &str = ", ";
+        const ROOT_SUFFIX: &str = ")); multiplicity: ";
+
+        if self.roots.is_empty() {
+            context.charge_output(2)?;
+            return Ok(String::from("[]"));
+        }
+
+        let mut out = String::new();
+        let mut ring: Option<PolynomialRing<Rationals>> = None;
+        let mut index = 0;
+        while index < self.roots.len() {
+            if index > 0 {
+                context.charge_output(ENTRY_SEP.len() as u64)?;
+                out.push_str(ENTRY_SEP);
+            }
+            let root = &self.roots[index];
+            match root.defining_polynomial() {
+                None => {
+                    let r_term = Term::number(root.lower.clone(), context)?;
+                    let r_text = r_term.display(context)?;
+                    out.push_str(&r_text);
+                    context.charge_output(MULT_PREFIX.len() as u64)?;
+                    out.push_str(MULT_PREFIX);
+                }
+                Some(poly) => {
+                    context.charge_output(ROOT_PREFIX.len() as u64)?;
+                    out.push_str(ROOT_PREFIX);
+                    let active_ring = match &ring {
+                        Some(existing) => existing,
+                        None => {
+                            let built = PolynomialRing::new(Rationals, &self.variable, context)?;
+                            ring.insert(built)
+                        }
+                    };
+                    let poly_term = active_ring.to_term(poly, context)?;
+                    let poly_text = poly_term.display(context)?;
+                    out.push_str(&poly_text);
+                    context.charge_output(POLY_SEP.len() as u64)?;
+                    out.push_str(POLY_SEP);
+                    let lower_term = Term::number(root.lower.clone(), context)?;
+                    let lower_text = lower_term.display(context)?;
+                    out.push_str(&lower_text);
+                    context.charge_output(ENDPOINT_SEP.len() as u64)?;
+                    out.push_str(ENDPOINT_SEP);
+                    let upper_term = Term::number(root.upper.clone(), context)?;
+                    let upper_text = upper_term.display(context)?;
+                    out.push_str(&upper_text);
+                    context.charge_output(ROOT_SUFFIX.len() as u64)?;
+                    out.push_str(ROOT_SUFFIX);
+                }
+            }
+            let mult_len = decimal_digits(root.multiplicity);
+            context.charge_output(mult_len)?;
+            let _ = write!(out, "{}", root.multiplicity);
+            index += 1;
+        }
+        Ok(out)
     }
 
     fn check(&self, context: &mut Context) -> Result<()> {
@@ -616,4 +729,15 @@ fn check_polynomial_without_ring(
     }
     check_poly_coeff_bits(polynomial, context)?;
     context.check_storage(polynomial_storage_no_var(polynomial), LimitScope::Value)
+}
+
+/// Number of decimal digits in `value` (at least `1`).
+const fn decimal_digits(value: u64) -> u64 {
+    let mut rest = value / 10;
+    let mut digits = 1;
+    while rest > 0 {
+        rest /= 10;
+        digits += 1;
+    }
+    digits
 }

@@ -28,7 +28,13 @@
 //! - `discriminant` returns the discriminant of the input polynomial;
 //! - `compose` returns the composition of the input polynomial with `inner`;
 //! - `squarefree` returns the Yun square-free decomposition of the input
-//!   polynomial as [`Answer::Squarefree`].
+//!   polynomial as [`Answer::Squarefree`];
+//! - `roots` isolates the distinct real roots of the input polynomial as
+//!   [`Answer::Roots`];
+//! - `count-roots` counts distinct and multiplicity-weighted real roots in
+//!   `[lower, upper]` (defaulting to unbounded) as [`Answer::RootCount`];
+//! - `refine` isolates and refines all real root intervals of the input
+//!   polynomial to at most `width` as [`Answer::Roots`].
 //!
 //! An unknown operation, settings other than the default and an entry
 //! of the table with a role that the operation does not read fail with
@@ -69,6 +75,7 @@ mod tests;
 pub use line::serialize;
 
 use crate::algebra::SquarefreeDecomposition;
+use crate::real_roots::{RealRoots, RootCount};
 use crate::term::Term;
 use crate::{Context, Error, FaultKind, Result, Settled};
 
@@ -114,7 +121,8 @@ impl Settings {
 /// outcome echoes, so that the caller can tell which input, context and
 /// settings a result belongs to. [`Request::with_operand`] appends an entry
 /// to the operand table, for an operation whose signature reads roles of the
-/// table (such as `divrem`, `gcd`, `gcdex`, `resultant`, and `compose`).
+/// table (such as `divrem`, `gcd`, `gcdex`, `resultant`, `compose`,
+/// `count-roots`, and `refine`).
 ///
 /// ```
 /// use kalyx::Request;
@@ -148,7 +156,8 @@ impl Settings {
 #[non_exhaustive]
 pub struct Request {
     /// The name of the operation: for example `eval`, `expand`, `diff`, `divrem`,
-    /// `gcd`, `gcdex`, `resultant`, `discriminant`, `compose` or `squarefree`.
+    /// `gcd`, `gcdex`, `resultant`, `discriminant`, `compose`, `squarefree`,
+    /// `roots`, `count-roots` or `refine`.
     pub operation: String,
     /// The variable of the polynomial operations, a symbol name; `eval` does
     /// not read it.
@@ -243,7 +252,8 @@ impl Request {
 /// names the roles that it reads, whether each is required, optional or
 /// repeatable, and the start symbol of the input syntax that reads each.
 /// Operations whose signatures read no table roles (`eval`, `expand`, `diff`,
-/// `discriminant`, and `squarefree`) reject every entry as an unknown role.
+/// `discriminant`, `squarefree`, and `roots`) reject every entry as an unknown
+/// role.
 ///
 /// ```
 /// use kalyx::command::Operand;
@@ -429,6 +439,10 @@ pub enum Answer {
     Gcdex(GcdexAnswer),
     /// A Yun square-free decomposition (`squarefree`).
     Squarefree(SquarefreeDecomposition),
+    /// Isolated real roots of a univariate polynomial over $\mathbb{Q}$ (`roots`, `refine`).
+    Roots(RealRoots),
+    /// Distinct and multiplicity-weighted real root counts (`count-roots`).
+    RootCount(RootCount),
 }
 
 /// The outcome of a request: the versions of the request and its result.

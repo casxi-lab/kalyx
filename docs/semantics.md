@@ -296,8 +296,8 @@ canonical terms, never by this text.
 
 **Answer lines.** Structured values of the
 [table of value kinds](#value-kinds) that do not fit a single term (`divrem`,
-`gcdex`, `squarefree`, and kinds that later releases add) are written with an
-`answer` line. The fields after the versions:
+`gcdex`, `squarefree`, `roots`, `root-count`, and kinds that later releases add)
+are written with an `answer` line. The fields after the versions:
 
 | Field | Bytes |
 | --- | --- |
@@ -392,7 +392,7 @@ error⇥0⇥0⇥0⇥DivisionByZero⇥3..6⇥-⇥-⇥-⇥-⇥division by zero
 error⇥3⇥2⇥1⇥ResourceLimit⇥2..5⇥Field(max_exponent)⇥-⇥256⇥Required(257)⇥resource limit exceeded: max_exponent
 error⇥0⇥0⇥0⇥ResourceLimit⇥-⇥Field(max_nodes)⇥Value⇥12⇥Required(17)⇥resource limit exceeded: max_nodes
 error⇥0⇥0⇥0⇥UnknownSymbol⇥-⇥-⇥-⇥-⇥-⇥eval needs a number, and the input holds a symbol, which has no value
-error⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose and squarefree
+error⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots and refine
 error-at⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown role: the operation reads no operand of this role⇥1
 ```
 
@@ -454,6 +454,8 @@ is planned for release 0.2.
 | `divrem` | the answer `Answer::Divrem` | [rational univariate algebra](components/algebra/contract.md) | `answer` | none | none | [display](components/algebra/contract.md#display) | `tests/command.rs::new_value_kinds_display_deterministically_and_charge_output_bytes` | a display grammar reads it back | `tests/command.rs::new_value_kinds_display_grammar_parses_back` | release 0.3, planned |
 | `gcdex` | the answer `Answer::Gcdex` | [rational univariate algebra](components/algebra/contract.md) | `answer` | none | none | [display](components/algebra/contract.md#display) | `tests/command.rs::new_value_kinds_display_deterministically_and_charge_output_bytes` | a display grammar reads it back | `tests/command.rs::new_value_kinds_display_grammar_parses_back` | release 0.3, planned |
 | `squarefree` | the answer `Answer::Squarefree` | [rational univariate algebra](components/algebra/contract.md) | `answer` | none | none | [display](components/algebra/contract.md#display) | `tests/command.rs::new_value_kinds_display_deterministically_and_charge_output_bytes` | a display grammar reads it back | `tests/command.rs::new_value_kinds_display_grammar_parses_back` | release 0.3, planned |
+| `roots` | the answer `Answer::Roots` | [real root isolation](components/real-roots/contract.md) | `answer` | none | none | [display](components/real-roots/contract.md#display) | `tests/command.rs::roots_and_root_count_display_deterministically_and_charge_output_bytes` | a display grammar reads it back | `tests/command.rs::roots_and_root_count_display_grammar_parses_back` | release 0.3, planned |
+| `root-count` | the answer `Answer::RootCount` | [real root isolation](components/real-roots/contract.md) | `answer` | none | none | [display](components/real-roots/contract.md#display) | `tests/command.rs::roots_and_root_count_display_deterministically_and_charge_output_bytes` | a display grammar reads it back | `tests/command.rs::roots_and_root_count_display_grammar_parses_back` | release 0.3, planned |
 | `number` | a shape in a term, `TermKind::Number` | [term core](components/terms/contract.md) | `value`, in its answer | none | none | [display](components/terms/contract.md#display) | `tests/terms.rs::display_bytes_are_the_same_in_two_runs`, `tests/terms.rs::construction_order_does_not_change_the_display_bytes`, `tests/terms.rs::a_display_beyond_max_output_bytes_returns_no_text` | the input grammar reads it back | `tests/syntax_properties.rs::display_text_reads_back_as_the_same_term`, `tests/syntax.rs::the_display_of_a_term_reads_back` | release 0.3, planned |
 | `symbol` | a shape in a term, `TermKind::Symbol` | [term core](components/terms/contract.md) | `value`, in its answer | none | none | [display](components/terms/contract.md#display) | `tests/terms.rs::display_bytes_are_the_same_in_two_runs`, `tests/terms.rs::construction_order_does_not_change_the_display_bytes`, `tests/terms.rs::a_display_beyond_max_output_bytes_returns_no_text` | the input grammar reads it back | `tests/syntax_properties.rs::display_text_reads_back_as_the_same_term`, `tests/syntax.rs::the_display_of_a_term_reads_back` | release 0.3, planned |
 | `power` | a shape in a term, `TermKind::Power` | [term core](components/terms/contract.md) | `value`, in its answer | none | none | [display](components/terms/contract.md#display) | `tests/terms.rs::display_bytes_are_the_same_in_two_runs`, `tests/terms.rs::construction_order_does_not_change_the_display_bytes`, `tests/terms.rs::a_display_beyond_max_output_bytes_returns_no_text` | the input grammar reads it back | `tests/syntax_properties.rs::display_text_reads_back_as_the_same_term`, `tests/syntax.rs::the_display_of_a_term_reads_back` | release 0.3, planned |

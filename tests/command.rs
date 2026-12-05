@@ -25,6 +25,7 @@ use kalyx::command::{Answer, DivremAnswer, GcdexAnswer, Settings, serialize};
 use kalyx::context::{CancelFlag, CancelProbe, Clock};
 use kalyx::number::Rational;
 use kalyx::polynomial::{Polynomial, PolynomialRing};
+use kalyx::real_roots::{RealRoots, RootCount};
 use kalyx::syntax::parse;
 use kalyx::term::Term;
 use kalyx::{
@@ -1077,12 +1078,16 @@ fn assert_shape(text: &str, outcome: &Outcome) {
         }
         Ok(Settled::Value(Answer::Divrem(_)))
         | Ok(Settled::Value(Answer::Gcdex(_)))
-        | Ok(Settled::Value(Answer::Squarefree(_))) => {
+        | Ok(Settled::Value(Answer::Squarefree(_)))
+        | Ok(Settled::Value(Answer::Roots(_)))
+        | Ok(Settled::Value(Answer::RootCount(_))) => {
             assert_eq!((found[0], found.len()), ("answer", 8), "{text:?}");
             let expected_kind = match outcome.result() {
                 Ok(Settled::Value(Answer::Divrem(_))) => "divrem",
                 Ok(Settled::Value(Answer::Gcdex(_))) => "gcdex",
-                _ => "squarefree",
+                Ok(Settled::Value(Answer::Squarefree(_))) => "squarefree",
+                Ok(Settled::Value(Answer::Roots(_))) => "roots",
+                _ => "root-count",
             };
             assert_eq!(found[4], expected_kind, "{text:?}");
             assert_eq!((found[6], found[7]), ("-", "-"), "{text:?}");
@@ -2964,4 +2969,283 @@ fn new_value_kinds_display_grammar_parses_back() {
     assert!(parse_squarefree_display("", "x", c).is_err());
     assert!(parse_squarefree_display("108*(x + 1/2)^0", "x", c).is_err());
     assert!(parse_squarefree_display("108*(x + 1/2)^", "x", c).is_err());
+}
+
+// ---------------------------------------------------------------------------
+// Real roots and root count display determinism, charging, and round-trip
+
+fn roots_value(outcome: &Outcome) -> &RealRoots {
+    match outcome.result() {
+        Ok(Settled::Value(Answer::Roots(answer))) => answer,
+        other => panic!("expected Answer::Roots, got {other:?}"),
+    }
+}
+
+fn root_count_value(outcome: &Outcome) -> RootCount {
+    match outcome.result() {
+        Ok(Settled::Value(Answer::RootCount(answer))) => *answer,
+        other => panic!("expected Answer::RootCount, got {other:?}"),
+    }
+}
+
+#[derive(Debug)]
+enum ParsedRootEntry {
+    Rational(Rational, u64),
+    Irrational(Polynomial<Rationals>, Rational, Rational, u64),
+}
+
+fn parse_rational_text(text: &str, c: &mut Context) -> Result<Rational, String> {
+    let term = parse(text, c).map_err(|e| format!("bad rational {text:?}: {e}"))?;
+    term.as_number()
+        .cloned()
+        .ok_or_else(|| format!("expected rational number, got {text:?}"))
+}
+
+/// Parses `"distinct: <N>; with multiplicity: <M>"`.
+fn parse_root_count_display(text: &str) -> Result<(usize, usize), String> {
+    let rest = text
+        .strip_prefix("distinct: ")
+        .ok_or_else(|| format!("missing `distinct: ` prefix in {text:?}"))?;
+    let (distinct_str, mult_str) = rest
+        .split_once("; with multiplicity: ")
+        .ok_or_else(|| format!("missing `; with multiplicity: ` in {text:?}"))?;
+    let distinct = distinct_str
+        .parse::<usize>()
+        .map_err(|_| format!("invalid distinct count {distinct_str:?}"))?;
+    let with_multiplicity = mult_str
+        .parse::<usize>()
+        .map_err(|_| format!("invalid multiplicity count {mult_str:?}"))?;
+    Ok((distinct, with_multiplicity))
+}
+
+/// Parses the `roots` single-line ASCII display grammar into structured entries.
+fn parse_roots_display(
+    text: &str,
+    variable: &str,
+    c: &mut Context,
+) -> Result<Vec<ParsedRootEntry>, String> {
+    if text == "[]" {
+        return Ok(Vec::new());
+    }
+    let ring = PolynomialRing::new(Rationals, variable, c)
+        .map_err(|e| format!("invalid variable {variable:?}: {e}"))?;
+    let parts: Vec<&str> = text.split("; ").collect();
+    if !parts.len().is_multiple_of(2) || parts.is_empty() {
+        return Err(format!("malformed roots display {text:?}"));
+    }
+    let mut entries = Vec::with_capacity(parts.len() / 2);
+    for pair in parts.as_chunks::<2>().0 {
+        let value_part = pair[0];
+        let mult_str = pair[1]
+            .strip_prefix("multiplicity: ")
+            .ok_or_else(|| format!("missing `multiplicity: ` in {:?}", pair[1]))?;
+        let mult = mult_str
+            .parse::<u64>()
+            .map_err(|_| format!("invalid multiplicity {mult_str:?}"))?;
+        if mult == 0 {
+            return Err(format!("zero multiplicity in {text:?}"));
+        }
+        if let Some(inner) = value_part.strip_prefix("root(") {
+            let inner = inner
+                .strip_suffix(')')
+                .ok_or_else(|| format!("missing closing `)` in {value_part:?}"))?;
+            let (poly_str, interval_str) = inner
+                .rsplit_once(", (")
+                .ok_or_else(|| format!("missing `, (` interval in {value_part:?}"))?;
+            let interval_inner = interval_str
+                .strip_suffix(')')
+                .ok_or_else(|| format!("missing interval `)` in {value_part:?}"))?;
+            let (lower_str, upper_str) = interval_inner
+                .split_once(", ")
+                .ok_or_else(|| format!("missing `, ` in interval {interval_inner:?}"))?;
+            let poly_term =
+                parse(poly_str, c).map_err(|e| format!("bad polynomial {poly_str:?}: {e}"))?;
+            let poly = ring
+                .expand(&poly_term, c)
+                .map_err(|e| format!("non-polynomial {poly_str:?}: {e}"))?;
+            let lower = parse_rational_text(lower_str, c)?;
+            let upper = parse_rational_text(upper_str, c)?;
+            if lower
+                .compare(&upper, c)
+                .map_err(|e| format!("interval compare failed: {e}"))?
+                != std::cmp::Ordering::Less
+            {
+                return Err(format!("open interval not ordered in {value_part:?}"));
+            }
+            entries.push(ParsedRootEntry::Irrational(poly, lower, upper, mult));
+        } else {
+            let r = parse_rational_text(value_part, c)?;
+            entries.push(ParsedRootEntry::Rational(r, mult));
+        }
+    }
+    Ok(entries)
+}
+
+#[test]
+fn roots_and_root_count_display_deterministically_and_charge_output_bytes() {
+    let pairs = [
+        (
+            Request::new("roots", "x", "x^2 + 1"),
+            Request::new("roots", "x", "1 + x^2"),
+        ),
+        (
+            Request::new("roots", "x", "(x - 1)*(x + 2)"),
+            Request::new("roots", "x", "x^2 + x - 2"),
+        ),
+        (
+            Request::new("roots", "t", "(t^2 - 2)^2*(t - 1)"),
+            Request::new("roots", "t", "(t - 1)*(t^2 - 2)^2"),
+        ),
+        (
+            Request::new("refine", "x", "x^2 - 2").with_operand("width", "1/100"),
+            Request::new("refine", "x", "-2 + x^2").with_operand("width", "1/100"),
+        ),
+        (
+            Request::new("count-roots", "x", "(x - 1)^2*(x + 1)")
+                .with_operand("lower", "-1")
+                .with_operand("upper", "1"),
+            Request::new("count-roots", "x", "(x^2 - 1)*(x - 1)")
+                .with_operand("upper", "1")
+                .with_operand("lower", "-1"),
+        ),
+        (
+            Request::new("count-roots", "x", "x^2 - 2"),
+            Request::new("count-roots", "x", "-2 + x^2"),
+        ),
+    ];
+
+    for (req_a, req_b) in pairs {
+        let (out_a, _) = run(&req_a, Limits::new());
+        let (out_b, _) = run(&req_b, Limits::new());
+
+        let display_of = |outcome: &Outcome, ctx: &mut Context| match outcome.result() {
+            Ok(Settled::Value(Answer::Roots(r))) => r.format_display(ctx),
+            Ok(Settled::Value(Answer::RootCount(rc))) => rc.format_display(ctx),
+            other => panic!("unexpected answer: {other:?}"),
+        };
+
+        let c1 = &mut context(Limits::new());
+        let text1 = display_of(&out_a, c1).unwrap();
+        assert_eq!(c1.output_used(), text1.len() as u64);
+        assert!(
+            text1.bytes().all(|b| (0x20..0x7f).contains(&b)),
+            "{text1:?}"
+        );
+
+        let c2 = &mut context(Limits::new());
+        let text2 = display_of(&out_a, c2).unwrap();
+        assert_eq!(text1, text2);
+
+        let c3 = &mut context(Limits::new());
+        let text3 = display_of(&out_b, c3).unwrap();
+        assert_eq!(text1, text3);
+
+        let text_len = text1.len() as u64;
+        let exact = &mut context(Limits::new().with_max_output_bytes(text_len));
+        assert_eq!(display_of(&out_a, exact).unwrap(), text1);
+        for allowed in [0, text_len / 2, text_len - 1] {
+            let small = &mut context(Limits::new().with_max_output_bytes(allowed));
+            let retained_before = small.retained();
+            let err = display_of(&out_a, small).unwrap_err();
+            assert_limit(&err, LimitField::OutputBytes);
+            assert!(small.output_used() <= allowed);
+            assert_eq!(small.retained(), retained_before);
+        }
+
+        let c_line = &mut context(Limits::new());
+        let full_line = serialize(&out_a, c_line).unwrap();
+        assert_eq!(c_line.output_used(), full_line.len() as u64);
+        assert_eq!(
+            serialize(&out_b, &mut context(Limits::new())).unwrap(),
+            full_line
+        );
+
+        let line_len = full_line.len() as u64;
+        assert_eq!(
+            serialize(
+                &out_a,
+                &mut context(Limits::new().with_max_output_bytes(line_len))
+            )
+            .unwrap(),
+            full_line
+        );
+        let below = &mut context(Limits::new().with_max_output_bytes(line_len - 1));
+        let retained_before = below.retained();
+        let err = serialize(&out_a, below).unwrap_err();
+        assert_limit(&err, LimitField::OutputBytes);
+        assert!(below.output_used() < line_len);
+        assert_eq!(below.retained(), retained_before);
+
+        let probe = CountingProbe::never();
+        let counted_ctx = &mut observed(Limits::new(), FakeClock::at(0), &probe);
+        serialize(&out_a, counted_ctx).unwrap();
+        let line_points = probe.polls();
+        for k in 0..line_points {
+            let p = CountingProbe::after(k);
+            let c_cancel = &mut observed(Limits::new(), FakeClock::at(0), &p);
+            let err = serialize(&out_a, c_cancel).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Cancelled, "poll {k}");
+            assert!(c_cancel.output_used() < line_len);
+        }
+    }
+}
+
+#[test]
+fn roots_and_root_count_display_grammar_parses_back() {
+    let c = &mut context(wide());
+    let serialized_display = |outcome: &Outcome, ctx: &mut Context| -> String {
+        let line_bytes = serialize(outcome, ctx).unwrap();
+        let line_str = std::str::from_utf8(&line_bytes).unwrap();
+        assert_shape(line_str, outcome);
+        fields(line_str)[5].to_owned()
+    };
+
+    for (var, input) in [
+        ("x", "x^2 + 1"),
+        ("x", "5"),
+        ("x", "x - 3/2"),
+        ("t", "(t^2 - 2)^2*(t - 1)"),
+        ("x", "(x^2 - 2)*(x^2 - 3)"),
+    ] {
+        let (out, _) = run(&Request::new("roots", var, input), Limits::new());
+        let expected = roots_value(&out);
+        let line_text = serialized_display(&out, c);
+        assert_eq!(line_text, expected.format_display(c).unwrap());
+        let parsed = parse_roots_display(&line_text, expected.variable(), c).unwrap();
+        assert_eq!(parsed.len(), expected.roots().len(), "{line_text}");
+        for (entry, root) in parsed.iter().zip(expected.roots()) {
+            match (entry, root.defining_polynomial()) {
+                (ParsedRootEntry::Rational(r, m), None) => {
+                    assert_eq!(Some(r), root.rational(), "{line_text}");
+                    assert_eq!(*m, root.multiplicity(), "{line_text}");
+                }
+                (ParsedRootEntry::Irrational(poly, l, u, m), Some(exp_poly)) => {
+                    assert_poly_same(poly, exp_poly, &line_text);
+                    assert_eq!((l, u), root.interval(), "{line_text}");
+                    assert_eq!(*m, root.multiplicity(), "{line_text}");
+                }
+                other => panic!("entry shape mismatch: {other:?} in {line_text}"),
+            }
+        }
+    }
+
+    for req in [
+        Request::new("count-roots", "x", "x^2 + 1"),
+        Request::new("count-roots", "x", "(x - 1)^2*(x + 1)")
+            .with_operand("lower", "-1")
+            .with_operand("upper", "1"),
+        Request::new("count-roots", "t", "t^3 - t").with_operand("lower", "0"),
+    ] {
+        let (out, _) = run(&req, Limits::new());
+        let expected = root_count_value(&out);
+        let line_text = serialized_display(&out, c);
+        assert_eq!(line_text, expected.format_display(c).unwrap());
+        let (d, m) = parse_root_count_display(&line_text).unwrap();
+        assert_eq!((d, m), (expected.distinct(), expected.with_multiplicity()));
+    }
+
+    assert!(parse_roots_display("", "x", c).is_err());
+    assert!(parse_roots_display("1", "x", c).is_err());
+    assert!(parse_roots_display("root(-2 + x^2, (0, 1)); multiplicity: 0", "x", c).is_err());
+    assert!(parse_root_count_display("distinct: 1").is_err());
 }

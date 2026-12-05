@@ -9,7 +9,9 @@
 
 use crate::algebra;
 use crate::coefficient::Rationals;
+use crate::number::Rational;
 use crate::polynomial::{Polynomial, PolynomialRing};
+use crate::real_roots::{self, RealRoots};
 use crate::term::Term;
 use crate::{Context, Error, ErrorKind, FaultKind, Result, Settled};
 
@@ -39,10 +41,16 @@ pub(super) enum CommandOperation {
     Compose,
     /// `squarefree`: Yun square-free decomposition over $\mathbb{Q}[x]$.
     Squarefree,
+    /// `roots`: exact real root isolation over $\mathbb{Q}[x]$.
+    Roots,
+    /// `count-roots`: closed-interval real root counting over $\mathbb{Q}[x]$.
+    CountRoots,
+    /// `refine`: isolating interval refinement over $\mathbb{Q}[x]$.
+    Refine,
 }
 
 /// The dispatch table: each operation and its name.
-pub(super) const OPERATIONS: [(&str, CommandOperation); 10] = [
+pub(super) const OPERATIONS: [(&str, CommandOperation); 13] = [
     ("eval", CommandOperation::Eval),
     ("expand", CommandOperation::Expand),
     ("diff", CommandOperation::Diff),
@@ -53,6 +61,9 @@ pub(super) const OPERATIONS: [(&str, CommandOperation); 10] = [
     ("discriminant", CommandOperation::Discriminant),
     ("compose", CommandOperation::Compose),
     ("squarefree", CommandOperation::Squarefree),
+    ("roots", CommandOperation::Roots),
+    ("count-roots", CommandOperation::CountRoots),
+    ("refine", CommandOperation::Refine),
 ];
 
 /// The signature with one required role `"divisor"`.
@@ -75,6 +86,28 @@ const BINARY_RIGHT_SIGNATURE: Signature = Signature {
 const COMPOSE_SIGNATURE: Signature = Signature {
     roles: &[Role {
         name: "inner",
+        presence: Presence::Required,
+    }],
+};
+
+/// The signature with optional roles `"lower"` and `"upper"`.
+const COUNT_ROOTS_SIGNATURE: Signature = Signature {
+    roles: &[
+        Role {
+            name: "lower",
+            presence: Presence::Optional,
+        },
+        Role {
+            name: "upper",
+            presence: Presence::Optional,
+        },
+    ],
+};
+
+/// The signature with one required role `"width"`.
+const REFINE_SIGNATURE: Signature = Signature {
+    roles: &[Role {
+        name: "width",
         presence: Presence::Required,
     }],
 };
@@ -123,7 +156,7 @@ pub(super) fn lookup(name: &str) -> Result<(&'static str, CommandOperation)> {
     Err(Error::new(
         FaultKind::Unsupported,
         None,
-        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose and squarefree",
+        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots and refine",
     ))
 }
 
@@ -134,12 +167,15 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         | CommandOperation::Expand
         | CommandOperation::Diff
         | CommandOperation::Discriminant
-        | CommandOperation::Squarefree => Signature::INPUT_ONLY,
+        | CommandOperation::Squarefree
+        | CommandOperation::Roots => Signature::INPUT_ONLY,
         CommandOperation::Divrem => DIVREM_SIGNATURE,
         CommandOperation::Gcd | CommandOperation::Gcdex | CommandOperation::Resultant => {
             BINARY_RIGHT_SIGNATURE
         }
         CommandOperation::Compose => COMPOSE_SIGNATURE,
+        CommandOperation::CountRoots => COUNT_ROOTS_SIGNATURE,
+        CommandOperation::Refine => REFINE_SIGNATURE,
     }
 }
 
@@ -163,6 +199,9 @@ pub(super) fn run(
         CommandOperation::Discriminant => discriminant(name, &table, request, context),
         CommandOperation::Compose => compose(name, &table, request, context),
         CommandOperation::Squarefree => squarefree(name, &table, request, context),
+        CommandOperation::Roots => roots(name, &table, request, context),
+        CommandOperation::CountRoots => count_roots(name, &table, request, context),
+        CommandOperation::Refine => refine(name, &table, request, context),
     }
 }
 
@@ -336,6 +375,137 @@ fn squarefree(
         0,
     )?;
     Ok(Settled::Value(Answer::Squarefree(decomposition)))
+}
+
+/// `roots`: exact real root isolation in $\mathbb{Q}[x]$.
+fn roots(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let (ring, polynomial) = read_unary_polynomial(name, table, request, context)?;
+    let isolated = operands::in_operand(
+        real_roots::isolate_real_roots(&ring, &polynomial, context),
+        name,
+        0,
+    )?;
+    Ok(Settled::Value(Answer::Roots(isolated)))
+}
+
+/// `count-roots`: closed-interval real root counting in $\mathbb{Q}[x]$.
+fn count_roots(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let ring = ring(&request.variable, context)?;
+    let operands = operands::read(name, table, request, context)?;
+    let polynomial = operands::in_operand(ring.expand(&operands.input, context), name, 0)?;
+    let lower = read_optional_number(name, table, &operands, 0)?;
+    let upper = read_optional_number(name, table, &operands, 1)?;
+    let count = operands::in_operand(
+        real_roots::count_real_roots(&polynomial, lower.as_ref(), upper.as_ref(), context),
+        name,
+        0,
+    )?;
+    Ok(Settled::Value(Answer::RootCount(count)))
+}
+
+/// `refine`: isolates real roots in $\mathbb{Q}[x]$ and narrows all open
+/// intervals to at most `width`.
+fn refine(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let ring = ring(&request.variable, context)?;
+    let operands = operands::read(name, table, request, context)?;
+    let polynomial = operands::in_operand(ring.expand(&operands.input, context), name, 0)?;
+    let width = read_required_number(name, table, &operands, 0)?;
+    let isolated: RealRoots = operands::in_operand(
+        real_roots::isolate_real_roots(&ring, &polynomial, context),
+        name,
+        0,
+    )?;
+    let refined = operands::in_operand(isolated.refine(&width, context), name, 0)?;
+    Ok(Settled::Value(Answer::Roots(refined)))
+}
+
+/// Reads an optional number role operand at `role_index`, returning `None`
+/// when omitted or `Fault(UnknownSymbol)` at the entry's operand index when
+/// the parsed term holds a symbol.
+fn read_optional_number(
+    name: &'static str,
+    table: &Table<'_>,
+    operands: &operands::Operands,
+    role_index: usize,
+) -> Result<Option<Rational>> {
+    let (Some(entries), Some(terms)) =
+        (table.roles.get(role_index), operands.roles.get(role_index))
+    else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing role table entry for optional number",
+        ));
+    };
+    match (entries.first(), terms.first()) {
+        (None, None) => Ok(None),
+        (Some(entry), Some(term)) => extract_number(name, entry.index, term).map(Some),
+        _ => Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "role table length mismatch for optional number",
+        )),
+    }
+}
+
+/// Reads a required number role operand at `role_index`, returning
+/// `Fault(UnknownSymbol)` at the entry's operand index when the parsed term
+/// holds a symbol.
+fn read_required_number(
+    name: &'static str,
+    table: &Table<'_>,
+    operands: &operands::Operands,
+    role_index: usize,
+) -> Result<Rational> {
+    let (Some(entries), Some(terms)) =
+        (table.roles.get(role_index), operands.roles.get(role_index))
+    else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing role table entry for required number",
+        ));
+    };
+    let (Some(entry), Some(term)) = (entries.first(), terms.first()) else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing required number operand",
+        ));
+    };
+    extract_number(name, entry.index, term)
+}
+
+/// Extracts a rational number from a parsed `Term`, reporting
+/// `Fault(UnknownSymbol)` with the operand's cause frame if it holds a symbol.
+fn extract_number(name: &'static str, index: u64, term: &Term) -> Result<Rational> {
+    match term.as_number() {
+        Some(number) => Ok(number.clone()),
+        None => Err(operands::at_operand(
+            Error::new(
+                FaultKind::UnknownSymbol,
+                None,
+                "the operand needs a number, and it holds a symbol, which has no value",
+            ),
+            name,
+            index,
+        )),
+    }
 }
 
 /// Validates the request variable, reads `input`, and expands it into a

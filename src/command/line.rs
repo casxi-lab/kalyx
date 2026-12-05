@@ -119,6 +119,18 @@ pub fn serialize(outcome: &Outcome, context: &mut Context) -> Result<Vec<u8>> {
             |ctx| answer.format_display(ctx),
             context,
         ),
+        Ok(Settled::Value(Answer::Roots(answer))) => write_precharged_answer_line(
+            outcome,
+            b"roots",
+            |ctx| answer.format_display(ctx),
+            context,
+        ),
+        Ok(Settled::Value(Answer::RootCount(answer))) => write_precharged_answer_line(
+            outcome,
+            b"root-count",
+            |ctx| answer.format_display(ctx),
+            context,
+        ),
         Ok(Settled::State(state)) => {
             write_line(b"state", outcome, &[state_name(*state).to_vec()], context)
         }
