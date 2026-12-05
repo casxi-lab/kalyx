@@ -42,7 +42,12 @@
 //! characteristic, and the work accounting and cancellation of 1,000 runs
 //! for each ring, the remainder alone, the monic form, the extended GCD,
 //! evaluation, `same_parent` and the map of polynomials coefficient by
-//! coefficient among them.
+//! coefficient among them. The multivariate polynomial rings
+//! $\mathbb{Q}\[x, y\]$ and $\mathbb F_p\[x, y\]$ of the five primes run the
+//! same ring checks, accounting and cancellation through the adapter of
+//! `tests/field_properties/multivariate_rings.rs` over an independent sparse
+//! polynomial model, including `power`, `derivative`, `evaluate`, `substitute`
+//! and `same_parent`.
 
 #![allow(
     clippy::expect_used,
@@ -54,6 +59,7 @@
 mod field_properties;
 mod support;
 
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 
 use kalyx::coefficient::{
@@ -62,6 +68,7 @@ use kalyx::coefficient::{
     ResidueRing, RingInverse, RingQuotient, UnitInverse, ZeroTest,
 };
 use kalyx::context::{CancelFlag, Storage, StorageCost};
+use kalyx::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRing};
 use kalyx::number::{Integer, Rational};
 use kalyx::polynomial::{Polynomial, PolynomialBezout, PolynomialRing};
 use kalyx::{Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, Result};
@@ -75,6 +82,10 @@ use field_properties::elements::{
     characteristic_zero, commutativity, commuting_paths, distributivity, field_axioms,
     field_model_agreement, homomorphism, inverses, ring_axioms, ring_model_agreement,
     zero_divisors,
+};
+use field_properties::multivariate_rings::{
+    MultivariateOpCase, MultivariateRingAdapter, multivariate_inputs, multivariate_ops_accounting,
+    multivariate_parent_accounting, multivariate_parent_pairs,
 };
 use field_properties::polynomial_rings::{PolynomialRingAdapter, small_rational, zero_tests};
 use field_properties::primes::{self, PRIMES, PrimeAdapter};
@@ -2706,4 +2717,281 @@ fn polynomial_rings_are_charged_exactly_and_roll_back() {
 #[test]
 fn polynomial_rings_are_cancelled_at_every_charge_point() {
     polynomial_ring_accounting(Check::Cancellation);
+}
+
+// ---------------------------------------------------------------------------
+// The multivariate polynomial rings under the property-testing tool
+
+/// Fixed seed for the multivariate polynomial ring property and accounting tests.
+const MULTIVARIATE_RING_SEED: u64 = 0x4D56_0B00;
+
+/// Builds a multivariate ring adapter over $\mathbb{F}_p[x, y]$ with `order`.
+fn prime_multivariate_ring(
+    field: &PrimeAdapter,
+    order: MonomialOrder,
+) -> MultivariateRingAdapter<'_, PrimeField, PrimeAdapter> {
+    let ring = MultivariateRing::new(*field.field(), &["x", "y"], order, &mut roomy()).unwrap();
+    MultivariateRingAdapter::new(ring, field, <PrimeAdapter as Modelled>::sample)
+}
+
+/// Runs the ring-property checks on `adapter`: associativity, commutativity,
+/// distributivity and zero tests (1,000 seeded cases each against the sparse
+/// multivariate model, plus 50 large cases), ring axioms on 24 inputs with
+/// 600 drawn triples, and model agreement on 30 samples with 400 drawn pairs.
+fn multivariate_ring_laws<K, A>(
+    adapter: &MultivariateRingAdapter<'_, K, A>,
+    inputs: &[MultivariatePolynomial<K>],
+    integers: &[i64],
+    sequence: &mut Sequence,
+    seed_offset: u64,
+) where
+    K: CoefficientRing<Undecided = Infallible>,
+    A: Modelled<Ring = Library<K>>,
+{
+    let seed = MULTIVARIATE_RING_SEED ^ seed_offset;
+    associativity(adapter, seed);
+    commutativity(adapter, seed ^ 1);
+    distributivity(adapter, seed ^ 2);
+    zero_tests(adapter, seed ^ 3);
+    let all = triples(inputs.len(), 600, sequence);
+    assert_eq!((inputs.len(), all.len()), (24, 600), "{}", adapter.label());
+    ring_axioms(adapter, inputs, &all);
+    let samples: Vec<MultivariatePolynomial<K>> = (0..30)
+        .map(|_| adapter.element(&adapter.sample(sequence)))
+        .collect();
+    let some = pairs(samples.len(), 400, sequence);
+    assert_eq!(some.len(), 400, "{}", adapter.label());
+    ring_model_agreement(adapter, &samples, &some, integers, 120);
+}
+
+// The multivariate rings $\mathbb{Q}[x, y]$ and $\mathbb{F}_p[x, y]$ for the
+// five primes satisfy the ring axioms, canonical uniqueness, model agreement,
+// characteristic (including additive Frobenius), and exact three-valued
+// `ZeroTest` across 1,000 seeded cases each under `GradedReverseLex`, `Lex`
+// and `Block { first: 1 }`.
+#[test]
+fn multivariate_rings_satisfy_ring_axioms_under_property_tool() {
+    let orders = [
+        MonomialOrder::GradedReverseLex,
+        MonomialOrder::Lex,
+        MonomialOrder::block(1),
+    ];
+    let mut sequence = Sequence::new(MULTIVARIATE_RING_SEED ^ 4);
+
+    for (ord_idx, &order) in orders.iter().enumerate() {
+        let q_ring = MultivariateRing::new(Rationals, &["x", "y"], order, &mut roomy()).unwrap();
+        let q = MultivariateRingAdapter::new(q_ring, &RATIONALS, small_rational);
+        let mut q_coeff = |s: &mut Sequence| RATIONALS.element(&small_rational(&RATIONALS, s));
+        let inputs = multivariate_inputs(&q, &mut sequence, 23, 3, &mut q_coeff);
+        multivariate_ring_laws(&q, &inputs, &INTEGERS, &mut sequence, (ord_idx as u64) << 4);
+        characteristic_zero(&q, &INTEGERS);
+    }
+
+    for (prime_idx, field) in prime_fields().into_iter().enumerate() {
+        let p = field.modulus();
+        let integers = primes::integers(p);
+        for (ord_idx, &order) in orders.iter().enumerate() {
+            let fp = prime_multivariate_ring(&field, order);
+            let mut fp_coeff = |s: &mut Sequence| field.element(&field.sample(s));
+            let inputs = multivariate_inputs(&fp, &mut sequence, 23, 3, &mut fp_coeff);
+            let offset = ((prime_idx as u64 + 1) << 8) ^ ((ord_idx as u64) << 4);
+            multivariate_ring_laws(&fp, &inputs, &integers, &mut sequence, offset);
+            characteristic_prime(&fp, &integers);
+            if ord_idx == 0 {
+                if p <= 7 {
+                    let frob_inputs = multivariate_inputs(&fp, &mut sequence, 15, 2, &mut fp_coeff);
+                    let frob_pairs = pairs(frob_inputs.len(), 60, &mut sequence);
+                    additive_frobenius(&fp, &frob_inputs, &frob_pairs);
+                } else {
+                    let const_inputs: Vec<MultivariatePolynomial<PrimeField>> = (0..16)
+                        .map(|_| {
+                            fp.assembled(&[(
+                                vec![0, 0],
+                                field.element(&field.sample(&mut sequence)),
+                            )])
+                        })
+                        .collect();
+                    let frob_pairs = pairs(const_inputs.len(), 60, &mut sequence);
+                    additive_frobenius(&fp, &const_inputs, &frob_pairs);
+                }
+            }
+        }
+    }
+}
+
+/// Builds 117 pairs of multivariate polynomials for `ring_accounting` (5 + 5 * 117 = 590 runs).
+fn multivariate_accounting_pairs<K, A>(
+    adapter: &MultivariateRingAdapter<'_, K, A>,
+    zero: &K::Element,
+    one: &K::Element,
+    two: &K::Element,
+    sequence: &mut Sequence,
+    coefficient: &mut dyn FnMut(&mut Sequence) -> K::Element,
+) -> Vec<(MultivariatePolynomial<K>, MultivariatePolynomial<K>)>
+where
+    K: CoefficientRing<Undecided = Infallible>,
+    A: Modelled<Ring = Library<K>>,
+{
+    let zero_poly = adapter.assembled(&[]);
+    let x = adapter.assembled(&[(vec![1, 0], one.clone())]);
+    let y = adapter.assembled(&[(vec![0, 1], one.clone())]);
+    let p1 = adapter.assembled(&[
+        (vec![0, 0], two.clone()),
+        (vec![1, 0], one.clone()),
+        (vec![1, 1], two.clone()),
+    ]);
+    let p2 = adapter.assembled(&[(vec![0, 1], one.clone()), (vec![2, 0], two.clone())]);
+    let c0 = adapter.assembled(&[(vec![0, 0], zero.clone())]);
+    let mut result = vec![(p1, p2), (x, y), (zero_poly.clone(), c0)];
+    let generated = multivariate_inputs(adapter, sequence, 30, 2, coefficient);
+    let drawn = pairs(generated.len(), 114, sequence);
+    assert_eq!(drawn.len(), 114);
+    result.extend(
+        drawn
+            .into_iter()
+            .map(|(i, j)| (generated[i].clone(), generated[j].clone())),
+    );
+    assert_eq!(result.len(), 117);
+    result
+}
+
+/// Builds 100 cases for `multivariate_ops_accounting` (4 * 100 = 400 runs).
+fn multivariate_op_cases<K, A>(
+    adapter: &MultivariateRingAdapter<'_, K, A>,
+    sequence: &mut Sequence,
+    coefficient: &mut dyn FnMut(&mut Sequence) -> K::Element,
+) -> Vec<MultivariateOpCase<K>>
+where
+    K: CoefficientRing<Undecided = Infallible>,
+    A: Modelled<Ring = Library<K>>,
+{
+    let polys = multivariate_inputs(adapter, sequence, 99, 2, coefficient);
+    assert_eq!(polys.len(), 100);
+    let linear = multivariate_inputs(adapter, sequence, 20, 1, coefficient);
+    polys
+        .into_iter()
+        .enumerate()
+        .map(|(index, polynomial)| {
+            let exponent = (index % 4) as u64;
+            let variable = match index % 15 {
+                14 => "z",
+                _ if index % 2 == 0 => "x",
+                _ => "y",
+            }
+            .to_owned();
+            let point = if index % 20 == 19 {
+                vec![coefficient(sequence)]
+            } else {
+                vec![coefficient(sequence), coefficient(sequence)]
+            };
+            let mut bindings = BTreeMap::new();
+            match index % 4 {
+                0 => {
+                    bindings.insert("x".to_owned(), linear[index % linear.len()].clone());
+                }
+                1 => {
+                    bindings.insert("x".to_owned(), linear[index % linear.len()].clone());
+                    bindings.insert("y".to_owned(), linear[(index + 1) % linear.len()].clone());
+                }
+                2 => {
+                    bindings.insert("y".to_owned(), linear[index % linear.len()].clone());
+                }
+                _ => {
+                    if index % 16 == 15 {
+                        bindings.insert("z".to_owned(), linear[0].clone());
+                    }
+                }
+            }
+            MultivariateOpCase {
+                polynomial,
+                exponent,
+                variable,
+                point,
+                bindings,
+            }
+        })
+        .collect()
+}
+
+/// Runs 1,000 work-accounting or cancellation checks for $\mathbb{Q}[x, y]$
+/// and 1,000 for each $\mathbb{F}_p[x, y]$ (590 `CoefficientRing` element/zero-test
+/// runs + 400 `power`/`derivative`/`evaluate`/`substitute` runs + 10 `same_parent` runs).
+fn multivariate_ring_accounting(check: Check) {
+    let limits = Limits::new();
+    let mut sequence = Sequence::new(MULTIVARIATE_RING_SEED ^ 5);
+
+    let q_ring = MultivariateRing::new(
+        Rationals,
+        &["x", "y"],
+        MonomialOrder::GradedReverseLex,
+        &mut roomy(),
+    )
+    .unwrap();
+    let q = MultivariateRingAdapter::new(q_ring, &RATIONALS, small_rational);
+    let mut q_coeff = |s: &mut Sequence| match s.index(16) {
+        0 => RATIONALS.large(s),
+        _ => field_properties::rationals::coefficient(s),
+    };
+    let q_pairs = multivariate_accounting_pairs(
+        &q,
+        &Rational::from(0_i64),
+        &Rational::from(1_i64),
+        &Rational::from(2_i64),
+        &mut sequence,
+        &mut q_coeff,
+    );
+    let mut runs = ring_accounting(check, &q, &limits, &q_pairs);
+    assert_eq!(runs, 590);
+    let q_cases = multivariate_op_cases(&q, &mut sequence, &mut q_coeff);
+    runs += multivariate_ops_accounting(check, &q, &limits, &q_cases);
+    assert_eq!(runs, 990);
+    runs += multivariate_parent_accounting(
+        check,
+        &limits,
+        &multivariate_parent_pairs(&Rationals, &Rationals),
+    );
+    assert_eq!(runs, 1_000, "{}", q.label());
+
+    let orders = [
+        MonomialOrder::GradedReverseLex,
+        MonomialOrder::Lex,
+        MonomialOrder::block(1),
+    ];
+    let fields = prime_fields();
+    for (index, field) in fields.iter().enumerate() {
+        let target = *field.field();
+        let other = *fields[(index + 1) % fields.len()].field();
+        let fp = prime_multivariate_ring(field, orders[index % orders.len()]);
+        let mut fp_coeff = |s: &mut Sequence| field.element(&field.sample(s));
+        let fp_pairs = multivariate_accounting_pairs(
+            &fp,
+            &field.element(&0),
+            &field.element(&1),
+            &field.element(&(2 % field.modulus())),
+            &mut sequence,
+            &mut fp_coeff,
+        );
+        let mut runs = ring_accounting(check, &fp, &limits, &fp_pairs);
+        assert_eq!(runs, 590);
+        let fp_cases = multivariate_op_cases(&fp, &mut sequence, &mut fp_coeff);
+        runs += multivariate_ops_accounting(check, &fp, &limits, &fp_cases);
+        assert_eq!(runs, 990);
+        runs += multivariate_parent_accounting(
+            check,
+            &limits,
+            &multivariate_parent_pairs(&target, &other),
+        );
+        assert_eq!(runs, 1_000, "{}", fp.label());
+    }
+}
+
+// Work accounting (`budget - 1`, exact budget, preserved prior charges,
+// unchanged inputs and `Context::retained()`) and every-charge-point
+// cancellation across 1,000 seeded runs each for $\mathbb{Q}[x, y]$ and
+// $\mathbb{F}_p[x, y]$ over `CoefficientRing` operations, `same_parent`,
+// `power`, `derivative`, `evaluate` and `substitute`.
+#[test]
+fn multivariate_rings_charge_exactly_and_cancel_at_every_point() {
+    multivariate_ring_accounting(Check::Work);
+    multivariate_ring_accounting(Check::Cancellation);
 }
