@@ -574,9 +574,11 @@ polynomial inspectors, perform pure bounded reads and omit `context`.
   entry and $\min(\lvert x \rvert, \lvert v_i \rvert) + 1$ per variable
   compared. `to_term` charges 1 unit per term and builds strictly through
   `Term` constructors (`0` for zero, `Product` for a single multi-factor term
-  such as $3xy$, ring variable order). Arithmetic, `derivative`, `evaluate`,
-  and `substitute` charge 1 unit per loop step and result, plus the charges
-  of `CoefficientRing` operations.
+  such as $3xy$, ring variable order). Arithmetic, `derivative`, and
+  `substitute` charge 1 unit per loop step and polynomial result, plus variable
+  lookup in `derivative`/`substitute` and `CoefficientRing` operations;
+  `evaluate` charges 1 unit per term and squaring step plus `CoefficientRing`
+  operations and returns a `K::Element` without polynomial admission.
 - **Block orders.** `MonomialOrder::Block { first }` orders the first
   `first` variables by `grevlex` and breaks ties with `grevlex` on the
   remaining variables. Both `MonomialOrder` and `Block` are

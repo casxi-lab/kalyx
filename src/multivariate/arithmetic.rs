@@ -579,7 +579,8 @@ where
     if exponent == 0 {
         return ring::one(ring, context);
     }
-    raise(ring, base, exponent, context)
+    let result = copy(ring, base, context)?;
+    raise(ring, base, result, exponent, context)
 }
 
 /// Checks the total degree bound of `base^exponent` against
@@ -595,10 +596,11 @@ fn check_power_degree<E>(
     }
 }
 
-/// $a^k$ for $k \ge 1$, from the highest bit of $k$ down.
+/// $a^k$ for $k \ge 1$, from the highest bit of $k$ down, starting from `result = base`.
 fn raise<K>(
     ring: &MultivariateRing<K>,
     base: &MultivariatePolynomial<K>,
+    mut result: MultivariatePolynomial<K>,
     exponent: u64,
     context: &mut Context,
 ) -> Result<MultivariatePolynomial<K>>
@@ -606,7 +608,6 @@ where
     K: CoefficientRing<Undecided = Infallible>,
 {
     let mut bit = highest_bit(exponent) / 2;
-    let mut result = copy(ring, base, context)?;
     while bit > 0 {
         context.charge(STEP_CHARGE)?;
         result = multiply(ring, &result, &result, context)?;

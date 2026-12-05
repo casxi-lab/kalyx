@@ -309,7 +309,7 @@ where
     /// # Errors
     ///
     /// `ResourceLimit` with `LimitField::Exponent`, `LimitField::Nodes`,
-    /// `LimitField::StorageBytes` or `LimitField::Work`, errors of `negate`,
+    /// `LimitField::StorageBytes` or `LimitField::Work`, errors of
     /// `add` and `zero_test` of the coefficient ring, and `Cancelled` or
     /// `DeadlineExceeded` from the context.
     pub fn add(
@@ -538,6 +538,7 @@ impl<K: CoefficientRing> MultivariatePolynomial<K> {
 
     /// An iterator over the terms `(&[u32], &K::Element)` in strictly
     /// increasing monomial order.
+    #[must_use = "iterators are lazy and do nothing unless consumed"]
     pub fn terms(&self) -> impl DoubleEndedIterator<Item = (&[u32], &K::Element)> {
         self.terms.iter()
     }
