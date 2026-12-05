@@ -6,12 +6,12 @@ over a coefficient ring $K$ with a monomial order, and its polynomials; the
 monomial orders `lex`, `grlex`, `grevlex` and the block elimination orders;
 the canonical form of a polynomial, its leading term, its total degree and
 whether it is monic; the normalization of a list of terms; the storage cost,
-checks and charges; and, planned for the rest of release 0.2, the ring
-operations and powers, partial derivatives, evaluation, substitution,
-`CoefficientRing` for multivariate rings, and over $\mathbb{Q}$ the expansion
-of a term into a polynomial and the conversion of a polynomial back into a
-term. The [architecture](../../architecture.md#later-foundations) places the
-component among the later foundations and states the design rules of the
+checks and charges; the ring operations and powers, partial derivatives,
+evaluation, simultaneous substitution, and `CoefficientRing` for multivariate
+rings; and over $\mathbb{Q}$ the expansion of a term into a polynomial and the
+conversion of a polynomial back into a term. The
+[architecture](../../architecture.md#later-foundations) places the component
+among the later foundations and states the design rules of the
 [coefficient-field trait](../../architecture.md#coefficient-field-trait) that
 the polynomials are built on, and the
 [public API conventions](../../conventions/public-api.md) state the rules that
@@ -21,23 +21,22 @@ terms to the [term core](../terms/contract.md), the errors to the
 [errors and result states](../errors/contract.md), and the polynomials of one
 variable to the [polynomials](../polynomials/contract.md).
 
-**Status.** Partially implemented in `src/multivariate.rs` and
-`src/multivariate/`, at tier A2 (specification checked), as the
-[architecture](../../architecture.md#later-foundations) lists. `MonomialOrder`,
-`MultivariateRing<K>`, `MultivariatePolynomial<K>`, canonical forms,
-`from_terms`, `zero`, `one`, `constant`, `generator`, `is_monic` and `storage`
-are implemented; ring arithmetic, powers, partial derivatives, evaluation,
-substitution, term expansion and conversion back to terms, and
-`CoefficientRing` for `MultivariateRing<K>` are planned for release 0.2.
-Their Lean specification is in `verification/Kalyx/Spec/Multivariate/`, and
+**Status.** Implemented in `src/multivariate.rs` and `src/multivariate/`, with
+the seal of `CoefficientRing` in `src/coefficient.rs`, at tier A2
+(specification checked), as the
+[architecture](../../architecture.md#later-foundations) lists. Their Lean
+specification is in `verification/Kalyx/Spec/Multivariate/`, and
 `verification/statements.json` records the state of its statements, as
 [requirements and statements](#requirements-and-statements) lists. The
 specification is written anew for kalyx; the strict orders of `grevlex` and
 of the block orders, as well as `Monomial::cmp` and its six comparison helper
 functions in `src/multivariate/order.rs`, are taken over from the earlier
-implementation, as [PORTING](../../../PORTING.md) records. The first caller of
-the component in the library is planned to be the basic polynomial algorithms
-over $\mathbb{Q}$, in release 0.2.
+implementation, as [PORTING](../../../PORTING.md) records. The first production
+caller for `lex`, `grlex`, `grevlex` and multivariate rings is planned to be
+multivariate GCD and factorization over $\mathbb{Q}$, in release 0.2; block
+elimination orders are the second [exception](../../architecture.md#components)
+in the architecture, with their first production caller in ideals and
+polynomial systems in release 0.4.
 
 ## Scope
 
@@ -46,19 +45,17 @@ over $\mathbb{Q}$, in release 0.2.
   whose two blocks are both ordered by `grevlex`; the canonical form of a
   polynomial, its leading term, its total degree and whether it is monic;
   the normalization of a list of terms (`from_terms`), `zero`, `one`,
-  `constant`, `generator` and the storage cost `storage`; and, planned in the
-  implementation while already stated in the executable specification (tier A2)
-  in Lean, negation, sums, differences, products and powers, generic over the
-  coefficient ring, and over $\mathbb{Q}$ the expansion of a term into a
-  polynomial and the conversion of a polynomial back into a term.
+  `constant`, `generator` and the storage cost `storage`; negation, sums,
+  differences, products, powers by repeated squaring, partial derivatives,
+  evaluation, simultaneous substitution, and `CoefficientRing` for
+  `MultivariateRing<K>` (including `same_parent` and `measure`, and the
+  crate-internal pair check `require_same_parent` failing with
+  `VariableMismatch`), generic over `CoefficientRing<Undecided = Infallible>`;
+  and over $\mathbb{Q}$ the expansion of a term into a polynomial (`expand`)
+  and the conversion of a polynomial back into a term (`to_term`), together
+  with the executable specification (tier A2) in Lean, its statements and the
+  replays of its vectors.
 - **Excluded, with their owners.**
-  - Ring operations (`negate`, `add`, `subtract`, `multiply`, `power`), partial
-    derivatives, evaluation, substitution, term expansion (`expand`) and
-    conversion (`to_term`), the comparison of two rings with `same_parent` and
-    its charge, the pair check that fails with `VariableMismatch` for
-    polynomials of different rings, and `CoefficientRing` for
-    `MultivariateRing<K>`: planned for the remaining multivariate operations of
-    release 0.2, which add them to this contract.
   - The refinement of the monomial orders by the comparison of the
     implementation, with the order tag and the cached total degree of a
     monomial and the helpers of the comparison (tier A3): the A3 upgrade of
@@ -76,14 +73,15 @@ over $\mathbb{Q}$, in release 0.2.
     release 0.4 (`MonomialOrder` and `Block` are `#[non_exhaustive]` so general
     within-block orders can be added without breaking callers). Multivariate
     rational functions: release 0.4.
+  - Formal integration (`integral`): release 0.5.
   - A distinct `DimensionMismatch` fault kind for an exponent vector whose
     length is not the number of variables, a block split above the number of
     variables, or an evaluation value count that differs from the number of
     variables: the Lean specification excludes wrong vector lengths and block
     splits above $n$ by their types, the implementation reuses the existing
     `FaultKind::OutsideDomain` (for `Block { first > n }`, wrong exponent
-    vector lengths, `generator` indices $\ge n$, and reserved for evaluation
-    value counts $\ne n$, including subsequent command-entry callers), and
+    vector lengths, `generator` indices $\ge n$, and `evaluate` value counts
+    $\ne n$, to be followed by subsequent command-entry callers), and
     `DimensionMismatch` stays scheduled for release 0.3 as the
     [errors and result states](../errors/contract.md#kinds-of-the-earlier-implementation)
     list.
@@ -100,16 +98,14 @@ implementation of the casξ computer algebra system, and each such entry
 states the part of the requirement that applies to the multivariate
 polynomials. The other requirements of the component have no identifier
 there: the component numbers them `MVP-R01` to `MVP-R07`, each with a name of
-what it states. No identifier is ever renumbered or reused. `FLD-R06`,
-`FLD-R01`, `MVP-R01`, `MVP-R02` and `MVP-R03` are implemented here, `MVP-R04`
-and `MVP-R05` are partially implemented (builders and normalization), and
-`FLD-R03`, `MVP-R06` and `MVP-R07` are planned for release 0.2. The Lean
-specification states every requirement, as
+what it states. No identifier is ever renumbered or reused. All ten
+requirements (`FLD-R06`, `FLD-R01`, `MVP-R01` through `MVP-R07`, and `FLD-R03`)
+are implemented here. The Lean specification states every requirement, as
 [requirements and statements](#requirements-and-statements) lists.
 
 ### FLD-R06
 
-**Monomial orders.** Planned for release 0.2: a monomial in $n$ variables is
+**Monomial orders.** A monomial in $n$ variables is
 its exponent vector, $n$ natural numbers, the first variable the most
 significant, and the product of two monomials is the sum of their vectors.
 `lex` compares the exponents from the first variable; `grlex` compares the
@@ -190,11 +186,14 @@ assume that their operands belong to it; they never compare rings.
 
 - **Implemented here.** `MultivariateRing<K>::new`, `coefficient_ring`,
   `variables`, `order` and `storage` in `src/multivariate.rs` and
-  `src/multivariate/ring.rs`; `same_parent` for `MultivariateRing<K>` as a
-  `CoefficientRing` is planned for release 0.2.
-- **Evidence.** `multivariate_ring_and_dimension_faults_report_expected_kinds`
-  and `multivariate_canonical_forms_normalization_is_monic_and_storage_hold` in
-  `tests/multivariate.rs`, and the statements of the specification that
+  `src/multivariate/ring.rs`, and `CoefficientRing::same_parent` for
+  `MultivariateRing<K>` in `src/multivariate/coefficient_ring.rs`.
+- **Evidence.** `multivariate_ring_and_dimension_faults_report_expected_kinds`,
+  `multivariate_canonical_forms_normalization_is_monic_and_storage_hold` and
+  `multivariate_measure_matches_frozen_storage_formula` in
+  `tests/multivariate.rs`,
+  `different_multivariate_rings_fail_with_variable_mismatch` in
+  `src/coefficient/tests.rs`, and the statements of the specification that
   [requirements and statements](#requirements-and-statements) lists.
 
 ### MVP-R02
@@ -248,9 +247,8 @@ element of the parent is not part of this entry.
 
 ### MVP-R04
 
-**One implementation for every coefficient ring.** Partially implemented; the
-rest is planned for release 0.2:
-the stored form, the canonical forms, normalization, the leading term and
+**One implementation for every coefficient ring.**
+The stored form, the canonical forms, normalization, the leading term and
 the ring operations of [MVP-R05](#mvp-r05) and [FLD-R03](#fld-r03) exist
 once, for every coefficient ring of the coefficient-field trait whose zero
 test always decides, $\mathbb{Q}$ and the prime fields among them. They take
@@ -263,18 +261,21 @@ over $\mathbb F_5$. The expansion of terms and the conversion back to terms,
 [MVP-R06](#mvp-r06) and [MVP-R07](#mvp-r07), are over $\mathbb{Q}$ only.
 
 - **Implemented here.** `MultivariatePolynomial<K>`, `zero`, `one`,
-  `constant`, `generator`, `from_terms` and `is_monic` exist once, generic
-  over `K: CoefficientRing<Undecided = Infallible>`. `negate`, `add`,
-  `subtract`, `multiply` and `power` are planned for release 0.2.
+  `constant`, `generator`, `from_terms`, `is_monic`, `negate`, `add`,
+  `subtract`, `multiply`, `power`, `derivative`, `evaluate`, `substitute` and
+  `CoefficientRing for MultivariateRing<K>` exist once, generic over
+  `K: CoefficientRing<Undecided = Infallible>`, in `src/multivariate.rs` and
+  `src/multivariate/`.
 - **Evidence.** `multivariate_canonical_forms_normalization_is_monic_and_storage_hold`
-  in `tests/multivariate.rs` (including the $\mathbb F_5$ and $\mathbb{Z}/1$
-  cases), and the statements of the specification that
+  and `multivariate_operations_conversions_and_single_impl_hold` in
+  `tests/multivariate.rs` (covering $\mathbb{Q}$, $\mathbb F_2$,
+  $\mathbb F_5$ and $\mathbb{Z}/6$ and $\mathbb{Z}/1$), and the statements
+  of the specification that
   [requirements and statements](#requirements-and-statements) lists.
 
 ### MVP-R05
 
-**Ring operations.** Partially implemented; `negate`, `add`, `subtract` and
-`multiply` are planned for release 0.2: zero, one, the variable at a
+**Ring operations.** Zero, one, the variable at a
 position below the number of variables, the constant of an element of the
 coefficient ring, negation, sums, differences and products of a ring. A
 constant that the zero test finds zero is the zero polynomial. A sum or a
@@ -288,22 +289,22 @@ of the coefficient ring, the result is canonical and means the same
 operation of Mathlib on the polynomials that the operands mean: in
 $\mathbb{Q}[x, y]$ under `lex`, $(x + y)(x - y)$ is $x^2 - y^2$, stored as
 $-y^2$, $x^2$, and $x - x$ is the zero polynomial, with no term, not a term
-with the coefficient 0. The operations read no limits and add no failure of
-their own: their only failures are those of the methods of the coefficient
-ring that they call, passed on unchanged, and over a coefficient ring with
-its ring laws and an exact zero test none arises on canonical operands.
+with the coefficient 0.
 
 - **Implemented here.** `zero`, `one`, `constant` and `generator` in
-  `src/multivariate.rs` and `src/multivariate/ring.rs`; `negate`, `add`,
-  `subtract` and `multiply` are planned for release 0.2.
-- **Evidence.** `multivariate_canonical_forms_normalization_is_monic_and_storage_hold`
-  and `multivariate_ring_and_dimension_faults_report_expected_kinds` in
+  `src/multivariate/ring.rs`, `negate`, `add`, `subtract` and `multiply` in
+  `src/multivariate/arithmetic.rs`, and the `CoefficientRing` implementation
+  in `src/multivariate/coefficient_ring.rs`.
+- **Evidence.** `multivariate_canonical_forms_normalization_is_monic_and_storage_hold`,
+  `multivariate_operations_conversions_and_single_impl_hold`,
+  `multivariate_ring_and_dimension_faults_report_expected_kinds` and
+  `multivariate_fixture_ninety_six_rows_match_library` in
   `tests/multivariate.rs`, and the statements of the specification that
   [requirements and statements](#requirements-and-statements) lists.
 
 ### FLD-R03
 
-**Integer powers.** Planned for release 0.2, the part of the multivariate
+**Integer powers.** The part of the multivariate
 polynomials: the power of a polynomial to a natural exponent $k$, by
 repeated squaring from the highest binary digit of $k$, with $a^0 = 1$ for
 every polynomial $a$, including $0^0 = 1$, and $0^k = 0$ for $k \ge 1$. On
@@ -311,18 +312,16 @@ a canonical operand, as in [MVP-R05](#mvp-r05), the result is canonical and
 means the power of Mathlib, so over $\mathbb F_2$ the square of $x + y$ is
 $x^2 + y^2$. A ring of polynomials has no inverses, so there are no negative
 powers; a negative power in a term fails its expansion, as
-[MVP-R06](#mvp-r06) states. The limits of the exponent and of the degree,
-the order of their checks and the charges of the squarings are not part of
-this entry.
+[MVP-R06](#mvp-r06) states.
 
-- **Implemented here.** Nothing yet; planned for release 0.2.
-- **Evidence.** The statements of the specification that
-  [requirements and statements](#requirements-and-statements) lists; the
-  tests come with the implementation.
+- **Implemented here.** `power` in `src/multivariate/arithmetic.rs`.
+- **Evidence.** `multivariate_operations_conversions_and_single_impl_hold` in
+  `tests/multivariate.rs`, and the statements of the specification that
+  [requirements and statements](#requirements-and-statements) lists.
 
 ### MVP-R06
 
-**Expansion of terms.** Planned for release 0.2: a canonical term of the
+**Expansion of terms.** A canonical term of the
 [term core](../terms/contract.md) is expanded into a polynomial of a ring
 over $\mathbb{Q}$. The nodes are walked from the root, each node before its
 children and the children in their stored order, and the first failure is
@@ -341,14 +340,15 @@ cancel leave no term. When a term expands into a polynomial, the term is
 defined at every assignment, and its value is the value of the polynomial
 at the values of the names of the variables.
 
-- **Implemented here.** Nothing yet; planned for release 0.2.
-- **Evidence.** The statements of the specification that
-  [requirements and statements](#requirements-and-statements) lists; the
-  tests come with the implementation.
+- **Implemented here.** `expand` in `src/multivariate/expansion.rs`.
+- **Evidence.** `multivariate_operations_conversions_and_single_impl_hold` and
+  `multivariate_fixture_ninety_six_rows_match_library` in
+  `tests/multivariate.rs`, and the statements of the specification that
+  [requirements and statements](#requirements-and-statements) lists.
 
 ### MVP-R07
 
-**Conversion back to terms.** Planned for release 0.2: a polynomial of a
+**Conversion back to terms.** A polynomial of a
 ring over $\mathbb{Q}$ is converted back into a term of the term core only
 through the constructors of the term core, those of symbols, powers,
 products and sums. Each term of the polynomial, in its stored order, becomes
@@ -366,13 +366,13 @@ or fails with `ResourceLimit` naming `max_exponent`. The term that it
 returns is canonical and has the value of the polynomial at every
 assignment, and when the names of the variables are distinct, as in every
 ring that [MVP-R01](#mvp-r01) builds, it expands back into the polynomial by
-[MVP-R06](#mvp-r06). The display text of a polynomial and the charges of the
-conversion are not part of this entry.
+[MVP-R06](#mvp-r06).
 
-- **Implemented here.** Nothing yet; planned for release 0.2.
-- **Evidence.** The statements of the specification that
-  [requirements and statements](#requirements-and-statements) lists; the
-  tests come with the implementation.
+- **Implemented here.** `to_term` in `src/multivariate/conversion.rs`.
+- **Evidence.** `multivariate_operations_conversions_and_single_impl_hold` and
+  `multivariate_fixture_ninety_six_rows_match_library` in
+  `tests/multivariate.rs`, and the statements of the specification that
+  [requirements and statements](#requirements-and-statements) lists.
 
 ### Requirements and statements
 
@@ -475,10 +475,29 @@ The module `kalyx::multivariate` holds:
     returning `Result<Self>`, the constant-time accessors `coefficient_ring()`,
     `variables()` and `order()`, and `storage(polynomial)` returning `Storage`;
   - for every coefficient ring `K: CoefficientRing<Undecided = Infallible>`:
-    `zero(context)`, `one(context)`, `constant(value, context)`,
-    `generator(index, context)` and `from_terms(terms, context)`, each
-    returning `Result<MultivariatePolynomial<K>>`, and
-    `is_monic(polynomial, context)` returning `Result<bool>`.
+    - builders and inspection: `zero(context)`, `one(context)`,
+      `constant(value, context)`, `generator(index, context)`,
+      `from_terms(terms, context)`, and `is_monic(polynomial, context)`;
+    - ring arithmetic and powers: `negate(a, context)`, `add(a, b, context)`,
+      `subtract(a, b, context)`, `multiply(a, b, context)`, and
+      `power(a, exponent, context)` with a `u64` exponent, each returning
+      `Result<MultivariatePolynomial<K>>`;
+    - calculus, evaluation and substitution: `derivative(a, variable, context)`
+      returning `Result<MultivariatePolynomial<K>>`,
+      `evaluate(a, values, context)` for `&[K::Element]` returning
+      `Result<K::Element>`, and `substitute(a, values, context)` for
+      `&BTreeMap<String, MultivariatePolynomial<K>>` returning
+      `Result<MultivariatePolynomial<K>>`;
+    - the implementation of `CoefficientRing` in
+      `src/multivariate/coefficient_ring.rs` with
+      `Element = MultivariatePolynomial<K>` and `Undecided = Infallible`,
+      where `zero`, `one`, `negate`, `add`, `subtract` and `multiply` share
+      the inherent implementations, `zero_test` reads `is_zero` without
+      charging, `measure` delegates to `storage`, and `same_parent` compares
+      coefficient rings, variable lists in order and monomial orders;
+  - for `MultivariateRing<Rationals>`: `expand(term, context)` returning
+    `Result<MultivariatePolynomial<Rationals>>`, and
+    `to_term(polynomial, context)` returning `Result<Term>`;
 - `MultivariatePolynomial<K: CoefficientRing = Rationals>`, with `Clone`,
   a shallow `Debug` showing `total_degree` and `terms`, and constant-time
   accessors `is_zero()`, `total_degree()` (`Option<u32>`),
@@ -488,10 +507,14 @@ The module `kalyx::multivariate` holds:
 
 `MultivariatePolynomial` implements neither `PartialEq`, `Eq`, `PartialOrd`,
 `Ord` nor `Hash`: the `compile_fail` documentation test on
-`MultivariatePolynomial` checks that `==` does not compile (`E0369`), and
-another `compile_fail` documentation test on `zero` checks that code generic
-over `K: CoefficientRing` cannot call the builders (`E0599`). The ring
-constructor and operations that may allocate or charge take
+`MultivariatePolynomial` checks that `==` does not compile (`E0369`), another
+`compile_fail` documentation test on `zero` checks that code generic over
+`K: CoefficientRing` cannot call the operations (`E0599`), and a third on
+the `CoefficientRing` implementation in `src/multivariate/coefficient_ring.rs`
+checks that `MultivariateRing` does not implement `CoefficientField`
+(`E0277`). The seal of the coefficient traits is private to `src/coefficient.rs`,
+so `src/coefficient.rs` implements `sealed::Sealed` for `MultivariateRing<K>`.
+The ring constructor and operations that may allocate or charge take
 `context: &mut Context` last
 ([convention 1](../../conventions/public-api.md#1-request-context-last));
 `MonomialOrder::compare_exponents` and `MultivariateRing::storage`, like the
@@ -509,19 +532,53 @@ polynomial inspectors, perform pure bounded reads and omit `context`.
   `generator(index, context)` rejects `index >= variables.len()` with
   `FaultKind::OutsideDomain`. `from_terms` rejects any term whose exponent
   vector length differs from `variables.len()` with `FaultKind::OutsideDomain`.
-  Future evaluation and command-entry operations over multivariate rings
-  likewise reuse `FaultKind::OutsideDomain` for mismatched value counts.
+  `evaluate` checks `values.len() == variables.len()` first before any charge
+  and rejects any mismatch with `FaultKind::OutsideDomain` (without a span),
+  which subsequent command-entry callers follow. `derivative`, `substitute`
+  and `expand` reject any variable name not in `variables()` with
+  `FaultKind::UnknownSymbol` (without a span): `substitute` checks every key
+  in `values` first even when the polynomial is zero or omits that variable,
+  and `expand` expands the base of a `Power` before checking for a negative
+  exponent (so $z^{-1}$ in $\mathbb{Q}[x, y]$ fails with `UnknownSymbol`),
+  while negative exponents, constants, calls and conditions fail with
+  `FaultKind::NotPolynomial`.
 - **Exponent bounds and storage cost.** Every exponent and total degree of
-  a polynomial term is checked against $\min(\mathrm{max\_exponent}, 2^{32} - 1)$
-  as `LimitField::Exponent`. `MultivariateRing::storage` follows the
+  a polynomial term (and the product/power degree sums checked before
+  coefficient arithmetic in `multiply` and `power`) is checked against
+  $\min(\mathrm{max\_exponent}, 2^{32} - 1)$ as `LimitField::Exponent`.
+  `MultivariateRing::storage` and `CoefficientRing::measure` follow the
   [storage-bytes rules](../../architecture.md#storage-bytes): `(1, 4)` for
   the zero polynomial; otherwise summing `K::measure(c)` for each of the $m$
   nonzero terms, adding `(2, len(x_i) + 4)` per variable with exponent $1$
   and `(4, len(x_i) + |e_i| + 12)` per variable with exponent $e_i \ge 2$,
   adding $(m - 1) \cdot (1, 4)$ between terms, and adding
   $(0, \sum_{i=1}^n \mathrm{len}(x_i))$ when no term has positive total
-  degree. At $n = 1$ this agrees with `PolynomialRing::storage`; at $n = 0$
-  zero is `(1, 4)` and a nonzero constant costs `K::measure(c)`.
+  degree. At $n = 1$ this agrees identically with `PolynomialRing::storage`;
+  at $n = 0$ zero is `(1, 4)` and a nonzero constant costs `K::measure(c)`.
+  `CoefficientRing::measure` reads `storage` without charging.
+- **Powers, evaluation and parent checks.** `power` sets $a^0 = 1$ for every
+  polynomial $a$, including $0^0 = 1$, and $0^k = 0$ for $k \ge 1$;
+  `evaluate` sets $c^0 = 1$ for every coefficient element $c$, including
+  $0^0 = 1$; both document this convention. `CoefficientRing::same_parent`
+  first calls `self.coefficients.same_parent(&other.coefficients, context)?`,
+  then charges 1 unit for length/order comparison regardless of whether the
+  coefficient rings matched, then compares variable pairs up to
+  $\min(n_1, n_2)$ charging $\min(\lvert a_i \rvert, \lvert b_i \rvert) + 1$
+  per pair, and returns `true` iff the coefficient rings, variable lists in
+  order, and `MonomialOrder` values all agree (`Block { first: 0 }` differs
+  from `GradedReverseLex`). The crate-internal `require_same_parent` fails
+  with `FaultKind::VariableMismatch` when `same_parent` returns `false`.
+- **Traversal and charges.** `expand` checks `term.depth()` against
+  `LimitField::Depth` before any charge and traverses the term on an explicit
+  heap stack (`Vec`) with zero native recursion, charging 1 unit per node on
+  entry and $\min(\lvert x \rvert, \lvert v_i \rvert) + 1$ per variable
+  compared. `to_term` charges 1 unit per term and builds strictly through
+  `Term` constructors (`0` for zero, `Product` for a single multi-factor term
+  such as $3xy$, ring variable order). Arithmetic, `derivative`, and
+  `substitute` charge 1 unit per loop step and polynomial result, plus variable
+  lookup in `derivative`/`substitute` and `CoefficientRing` operations;
+  `evaluate` charges 1 unit per term and squaring step plus `CoefficientRing`
+  operations and returns a `K::Element` without polynomial admission.
 - **Block orders.** `MonomialOrder::Block { first }` orders the first
   `first` variables by `grevlex` and breaks ties with `grevlex` on the
   remaining variables. Both `MonomialOrder` and `Block` are
@@ -539,25 +596,39 @@ proof target is registered yet, and none of its code has been extracted.
   `Iterator::any` (R2) or `Iterator::flatten` (R3) is called, and outside
   tests no closure is given to a combinator, adapter or parameter (R4).
   `terms()` returns a named index-based iterator `TermsIter` without
-  closures, and `from_terms` uses bottom-up merge sort over position indices.
+  closures, `from_terms` uses bottom-up merge sort over position indices,
+  `expand` uses an explicit heap stack (`Vec<MultivariateFrame>`), and
+  `substitute` iterates `values.keys()` with a `for` loop without
+  closures. `CoefficientRing for MultivariateRing<K>` lives in its own
+  module `src/multivariate/coefficient_ring.rs` so trait methods never
+  collide with inherent methods in the proof-tooling inventory.
   No mutable borrow of an element is held across a write to another value
   (R5), and public and private types carry unique names across kalyx (R6).
 - **Loop shapes.** Each function has at most one loop at the top level of
   its body, and no function with a loop returns early via `?` before its
-  loop. Ring validation splits duplicate detection into `has_duplicate` and
-  `same_name`; `from_terms` splits input validation (`prepare_terms`),
-  merge sort (`sorted_order`, `merge_pass`, `merge_runs`), and sorted term
-  coalescing (`merge_sorted_terms`, `step_merge`, `flush_pending`); and
-  storage accounting splits `term_cost`, `variable_bytes` and `bit_length`.
-  `is_zero` unwraps `ZeroTest::Undecided(Infallible)` with an empty `match`.
+  loop. Ring validation splits duplicate detection into `has_duplicate`,
+  `same_name` and `lookup_variable`; `from_terms` splits input validation
+  (`prepare_terms`), merge sort (`sorted_order`, `merge_pass`, `merge_runs`),
+  and sorted term coalescing (`merge_sorted_terms`, `step_merge`,
+  `flush_pending`); arithmetic, calculus, evaluation, substitution, expansion,
+  conversion and `same_parent` each isolate loops into single-loop helpers
+  without `?` before the loop (`copy_terms`, `negated_terms`, `append`,
+  `merge`, `product_rows`, `scaled_terms`, `sum_exponent_entries`, `raise`,
+  `highest_bit`, `derived_terms`, `sum_of_terms`, `multiply_evaluated_powers`,
+  `raise_element`, `validate_bindings`, `substitute_terms`,
+  `multiply_substituted_factors`, `visit`, `monomial_terms`,
+  `collect_factors`, `compare_variable_lists`); and storage accounting splits
+  `term_cost`, `variable_bytes` and `bit_length`. `is_zero` unwraps
+  `ZeroTest::Undecided(Infallible)` with an empty `match`.
 - **Integer conversions.** `usize` to `u64` widens via `as` on 64-bit
   targets; `u32` total degrees are checked against `min(max_exponent, u32::MAX)`
   in `u64` before narrowing via `as u32`; `partial_degree` sums `u32`
   exponents in `u64`. Storage additions use `checked_add` and `saturating_add`.
 - **Design rules.** Domain and syntax checks precede charges where
-  specified; `validate_variables` charges per variable in ring construction
-  and `merge_runs` and `merge_sorted_terms` charge per step in sorting and
-  merging, while `has_duplicate`, `same_name`, `copy_variables`,
+  specified; `validate_variables` charges per variable in ring construction,
+  `lookup_variable` and `compare_variable_lists` charge per comparison, and
+  arithmetic, calculus, evaluation, substitution, expansion and conversion
+  charge per step, while `has_duplicate`, `same_name`, `copy_variables`,
   `prepare_terms`, `identity`, `term_cost`, `variable_bytes`, `bit_length`
   (at most 64 steps) and the monomial comparison helpers run without context
   charges (bounded by `max_nodes`, `max_input_bytes` or 64 bits); fields of

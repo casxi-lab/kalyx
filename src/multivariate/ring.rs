@@ -21,7 +21,7 @@ const RING_CHARGE: u64 = 1;
 const RESULT_CHARGE: u64 = 1;
 
 /// The work units charged for each step of a loop.
-const STEP_CHARGE: u64 = 1;
+pub(super) const STEP_CHARGE: u64 = 1;
 
 /// Validates the variable list and monomial order of a new ring, checks the
 /// node and input-byte limits, and charges the context.
@@ -82,7 +82,7 @@ fn has_duplicate(variables: &[&str], index: usize) -> bool {
 }
 
 /// Whether two byte strings are identical.
-fn same_name(left: &[u8], right: &[u8]) -> bool {
+pub(super) fn same_name(left: &[u8], right: &[u8]) -> bool {
     let mut index = 0;
     while index < left.len() && index < right.len() {
         if left[index] != right[index] {
@@ -91,6 +91,38 @@ fn same_name(left: &[u8], right: &[u8]) -> bool {
         index += 1;
     }
     left.len() == right.len()
+}
+
+/// The smaller of two byte lengths, as work units for comparing two names.
+pub(super) const fn shorter(left: usize, right: usize) -> u64 {
+    if left < right {
+        left as u64
+    } else {
+        right as u64
+    }
+}
+
+/// Finds `name` in `variables`, charging `min(name.len(), entry.len()) + 1`
+/// per variable compared, or returns `Fault(UnknownSymbol)` without a span.
+pub(super) fn lookup_variable(
+    variables: &[String],
+    name: &str,
+    context: &mut Context,
+) -> Result<usize> {
+    let mut index = 0;
+    while index < variables.len() {
+        let entry = &variables[index];
+        context.charge(shorter(name.len(), entry.len()).saturating_add(1))?;
+        if same_name(name.as_bytes(), entry.as_bytes()) {
+            return Ok(index);
+        }
+        index += 1;
+    }
+    Err(Error::new(
+        FaultKind::UnknownSymbol,
+        None,
+        "unknown variable in multivariate ring",
+    ))
 }
 
 /// Copies the variable names into owned strings in their given order.

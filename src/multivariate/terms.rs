@@ -171,8 +171,27 @@ impl<E> MultivariateTerms<E> {
         }
     }
 
+    /// The exponent vector and coefficient of the term at `index`, or `None`
+    /// past the last term.
+    pub(super) fn term(&self, index: usize) -> Option<(&[u32], &E)> {
+        if index < self.monomials.len() {
+            Some((self.monomials[index].as_slice(), &self.coefficients[index]))
+        } else {
+            None
+        }
+    }
+
+    /// The exponent vector of the first term, or `None` for no terms.
+    pub(super) fn first_monomial(&self) -> Option<&[u32]> {
+        if self.monomials.is_empty() {
+            None
+        } else {
+            Some(self.monomials[0].as_slice())
+        }
+    }
+
     /// The exponent vector of the last term, or `None` for no terms.
-    fn last_monomial(&self) -> Option<&[u32]> {
+    pub(super) fn last_monomial(&self) -> Option<&[u32]> {
         let length = self.monomials.len();
         if length == 0 {
             None
