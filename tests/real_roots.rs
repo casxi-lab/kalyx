@@ -51,7 +51,7 @@ use std::collections::BTreeSet;
 
 use kalyx::algebra::{multimodular_gcd, yun_squarefree};
 use kalyx::coefficient::Rationals;
-use kalyx::context::{CancelFlag, Storage};
+use kalyx::context::{CancelFlag, Storage, StorageCost};
 use kalyx::number::{Integer, Rational};
 use kalyx::polynomial::{Polynomial, PolynomialRing};
 use kalyx::real_roots::{RealRoot, count_real_roots, isolate_real_roots};
@@ -1238,6 +1238,37 @@ fn invalid_interval_reports_for_reversed_bounds_and_nonpositive_width() {
             assert_eq!(ctx.retained(), retained_before);
         }
     }
+
+    // Oversized max_width storage is rejected at LimitScope::Value before width check.
+    let small_root = RealRoot::from_rational(&Rational::from(1_i64), &mut ctx).unwrap();
+    let wide_neg = q(-2, 1, &mut ctx).power(661, &mut ctx).unwrap();
+    let max_bytes = wide_neg
+        .storage()
+        .bytes
+        .checked_sub(1)
+        .expect("rational width storage non-zero");
+    let mut tight_storage_ctx = Context::new(
+        Limits::new()
+            .with_max_integer_bits(4096)
+            .with_max_storage_bytes(max_bytes),
+        CancelFlag::new(),
+    );
+    assert!(
+        small_root
+            .refine(&Rational::from(1_i64), &mut tight_storage_ctx)
+            .is_ok(),
+        "receiver and small width must fit tight_storage_ctx"
+    );
+    let retained_before = tight_storage_ctx.retained();
+    let err = small_root
+        .refine(&wide_neg, &mut tight_storage_ctx)
+        .unwrap_err();
+    assert_limit(
+        &err,
+        LimitField::StorageBytes,
+        "oversized max_width storage",
+    );
+    assert_eq!(tight_storage_ctx.retained(), retained_before);
 }
 
 #[test]
@@ -1515,7 +1546,7 @@ fn root_count_work_fixture_2_rows_match_expected() {
 
         // Tight max_integer_bits below min_integer_bits must fail cleanly with
         // ResourceLimit(IntegerBits) before coefficient growth without panicking.
-        for tight_bits in [64_u64, 128, lo_bits - 1] {
+        for tight_bits in [64_u64, 128, lo_bits.saturating_sub(1)] {
             let mut tight_ctx = Context::new(
                 Limits::new()
                     .with_max_work(u64::MAX)

@@ -182,8 +182,12 @@ native call-stack recursion ([convention 15](../../conventions/public-api.md#15-
   are checked against `max_exponent` (capped by `i64::MAX`).
 - **Storage bounds (`LimitField::Nodes`, `LimitField::StorageBytes`).**
   Constructed values (`RealRoot`, `RealRoots`, `RootCount`) and checked inputs
-  are admitted at `LimitScope::Value`. Temporary Sturm remainder sequences and
-  isolation worklists check accumulated storage at `LimitScope::Temporary`.
+  (including interval bounds and `max_width`) are admitted at
+  `LimitScope::Value`: `RealRoots::storage()` is `1` node plus `variable.len()`
+  bytes plus the sum of `RealRoot::storage()` (`1` header node, endpoint
+  storage, multiplicity byte cost, and any defining-polynomial storage) over its
+  roots. Temporary Sturm remainder sequences and isolation worklists check
+  accumulated storage at `LimitScope::Temporary`.
 - **Work, cancellation, and deadlines.** Every Sturm construction, variation,
   Horner step, bisection step, and comparison step charges `context` and polls
   cancellation and deadlines deterministically

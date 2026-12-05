@@ -206,7 +206,7 @@ requirement.
 - The foundation faults are `Syntax`, `UnknownSymbol`, `DivisionByZero`,
   `NonIntegerExponent` (the exponent is not an integer constant),
   `NotPolynomial`, `Unsupported` and `Internal`. A feature adds a kind of its
-  own in the release that brings the feature, after the kinds before it: in
+  own in the release that brings the feature, after the kinds before it:
   in release 0.2 the integer kernel of the exact numbers added `OutsideDomain`,
   an argument outside the domain of an operation, the coefficient fields
   added `VariableMismatch` after it, values that must belong to the same

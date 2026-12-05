@@ -230,7 +230,27 @@ impl RealRoot {
         } else if self.lower != self.upper {
             return Err(internal("rational root interval endpoints differ"));
         }
-        context.check_storage(self.storage(), LimitScope::Value)
+        let mut nodes = Some(1_u64);
+        let mut bytes = Some(bit_length(self.multiplicity).saturating_add(4));
+        for part in [
+            Some(self.lower.storage()),
+            Some(self.upper.storage()),
+            self.polynomial.as_ref().map(polynomial_storage_no_var),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            nodes = nodes.and_then(|n| n.checked_add(part.nodes));
+            bytes = bytes.and_then(|b| b.checked_add(part.bytes));
+        }
+        match (nodes, bytes) {
+            (Some(n), Some(b)) => context.check_storage(Storage::new(n, b), LimitScope::Value),
+            (None, _) => context.check_bound_at(LimitField::Nodes, None, None),
+            (Some(n), None) => {
+                context.check_storage(Storage::new(n, 0), LimitScope::Value)?;
+                context.check_bound_at(LimitField::StorageBytes, None, None)
+            }
+        }
     }
 }
 
@@ -556,6 +576,7 @@ fn check_rational_bits(value: &Rational, context: &Context) -> Result<()> {
 
 fn check_positive_width(width: &Rational, context: &mut Context) -> Result<()> {
     check_rational_bits(width, context)?;
+    context.check_storage(width.storage(), LimitScope::Value)?;
     context.charge(1)?;
     if !width.is_positive() {
         return Err(Error::new(
