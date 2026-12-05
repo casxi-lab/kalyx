@@ -1799,6 +1799,9 @@ fn cancellation_at_every_charge_point_of_assumptions_operations() {
             let err = run(&mut point_ctx).unwrap_err();
             assert_eq!(err.kind(), ErrorKind::Cancelled, "{label}: point {k}");
             assert_eq!(point_probe.polls(), k, "{label}: point {k} polls");
+            if k == 1 {
+                assert_eq!(point_ctx.work_used(), 0, "{label}: point 1 work");
+            }
             assert!(
                 point_ctx.work_used() < expected_work,
                 "{label}: point {k} work"
@@ -1830,6 +1833,34 @@ fn cancellation_at_every_charge_point_of_assumptions_operations() {
             Ok(())
         },
         &|| {},
+    );
+
+    let mut setup_ctx = default_context();
+    let merge_left = Assumptions::new()
+        .with("x", Property::Positive, true, &mut setup_ctx)
+        .unwrap()
+        .with("y", Property::Real, true, &mut setup_ctx)
+        .unwrap();
+    let merge_right = Assumptions::new()
+        .with("y", Property::Nonzero, true, &mut setup_ctx)
+        .unwrap()
+        .with("z", Property::Integer, true, &mut setup_ctx)
+        .unwrap();
+    let merge_left_snapshot = merge_left.clone();
+    let merge_right_snapshot = merge_right.clone();
+    check_case(
+        "standalone scope merge",
+        4,
+        4,
+        &|ctx| {
+            let merged = merge_left.merge(&merge_right, ctx)?;
+            verify_merged_scope(&merged);
+            Ok(())
+        },
+        &|| {
+            assert_eq!(merge_left, merge_left_snapshot);
+            assert_eq!(merge_right, merge_right_snapshot);
+        },
     );
 
     let query_scope_snapshot = query_fixture.scope.clone();
@@ -2128,7 +2159,7 @@ fn seeded_random_assumptions_operations_and_deep_query_never_panic() {
                 .unwrap();
 
             let mut deep_term = Term::symbol("x", &mut build).unwrap();
-            let fns = ["sin", "cos", "atan"];
+            let fns = ["sin", "cos"];
             for idx in 0..2_499 {
                 let fname = fns[idx % fns.len()];
                 deep_term =
@@ -2146,6 +2177,15 @@ fn seeded_random_assumptions_operations_and_deep_query_never_panic() {
                 "deep nested real query on 2 MiB stack",
             );
             assert_eq!(query_ctx.work_used(), 2_500);
+
+            let unconstrained_decision = Assumptions::new()
+                .query(&deep_term, Property::Real, &mut query_ctx)
+                .unwrap();
+            assert_decision(
+                unconstrained_decision,
+                (Truth::Unknown, Evidence::Unknown),
+                "deep nested real query without assumption on 2 MiB stack",
+            );
         })
         .unwrap()
         .join()

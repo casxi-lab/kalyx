@@ -218,8 +218,9 @@ Each `Property` variant denotes an exact union of these six witness classes:
    - `cancellation_at_every_charge_point_of_assumptions_operations` verifies
      immediate cancellation (`0` work charged) and step-by-step cancellation
      at every charge point `1..=K` (`K = 8` for scope construction and merge,
-     `K = 7` for symbol and term queries, and `K = 23` for eleven-function
-     inference) with unchanged inputs and `Context::retained()`;
+     `K = 4` for standalone scope merge, `K = 7` for symbol and term queries,
+     and `K = 23` for eleven-function inference) with unchanged inputs and
+     `Context::retained()`;
    - `seeded_random_assumptions_operations_and_deep_query_never_panic` runs
      1,000 fixed-seed (`0x5EED_0000_0000_0104`) random library-entry calls
      across `with`, `merge`, `ask_symbol`, and `query` (covering all nine
