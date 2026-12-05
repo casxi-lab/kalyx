@@ -213,3 +213,37 @@ The crate-internal unit tests in `src/real_roots/tests.rs` exercise:
   `refine_promotes_dyadic_midpoint_and_leaves_already_satisfied_unchanged`, and
   `sturm_rejects_coefficient_growth_before_panicking`: core algorithm invariants
   and resource pre-checks.
+
+The integration and property tests in `tests/real_roots.rs` exercise:
+
+- `isolated_roots_are_disjoint_unique_and_bracket_exact_roots`: 1,000
+  fixed-seed random polynomials over $\mathbb{Q}[x]$ verified for strictly
+  increasing order, pairwise disjoint hulls, zero evaluation of rational roots,
+  open-interval defining-polynomial invariants, and agreement with an
+  independent dense rational Sturm oracle.
+- `root_multiplicities_match_yun_squarefree_decomposition`: multiplicity
+  agreement with `kalyx::algebra::yun_squarefree` and exact `[r, r]`
+  normalization for degree-1 factors and exact dyadic midpoint hits.
+- `count_real_roots_matches_independent_sign_variation_count`: `distinct` and
+  `with_multiplicity` counts across unbounded, half-unbounded, closed, and point
+  intervals against an independent sign-variation oracle.
+- `refine_shrinks_intervals_within_requested_width_bound`: `RealRoots::refine`,
+  `RealRoot::refine`, `RealRoot::from_rational`, and `RealRoot::compare` across
+  multiple widths, rational point preservation, and cross-multiplicity
+  comparison.
+- `endpoint_comparisons_use_corrected_rational_compare`: large-bit rational
+  endpoint and root comparisons near `max_integer_bits` without spurious
+  subtraction overflow.
+- `zero_polynomial_reports_outside_domain_for_roots_and_counts`: zero
+  polynomial rejection with `FaultKind::OutsideDomain` for
+  `isolate_real_roots` and `count_real_roots` (including `[1, 1]`).
+- `invalid_interval_reports_for_reversed_bounds_and_nonpositive_width`:
+  reversed count bounds and non-positive refinement widths returning
+  `FaultKind::InvalidInterval`.
+- `real_roots_fixture_192_rows_match_expected`: full 192-row replay of
+  `tests/fixtures/real-roots.tsv` verifying root counts, multiplicities, exact
+  radical/rational containment, refinement, and closed-interval counts.
+- `root_count_work_fixture_2_rows_match_expected`: 2-row replay of
+  `tests/fixtures/root-count-work.tsv` (`legendre-128` on `[-1, 1]` and
+  `chebyshev-u-128` on `[0, 0]`) under explicit work and bit limits, together
+  with tight `max_integer_bits` pre-check rejection before growth.

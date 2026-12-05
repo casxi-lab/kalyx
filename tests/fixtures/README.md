@@ -30,6 +30,17 @@ code (see [Sources](#sources)):
   `tests/multivariate.rs` checks expansion, `derivative`, `evaluate`, and
   `substitute` under `Lex`, `GradedLex`, and `GradedReverseLex`, excluding
   the `integral_y` column (`integral` belongs to release 0.5).
+- `real-roots.tsv` holds 192 factored polynomials in $x$ over $\mathbb{Q}$ with
+  their exact real roots (rational points and quadratic radicals with
+  multiplicities) and closed-interval root counts. The test
+  `real_roots_fixture_192_rows_match_expected` in `tests/real_roots.rs`
+  verifies isolation, refinement, exact containment, and interval counts for
+  every row.
+- `root-count-work.tsv` holds 2 degree-128 orthogonal polynomials
+  (`legendre-128` on $[-1, 1]$ and `chebyshev-u-128` on $[0, 0]$) with their
+  closed-interval root counts. The test
+  `root_count_work_fixture_2_rows_match_expected` in `tests/real_roots.rs`
+  verifies exact root counts and tight integer-bit limit pre-checks.
 
 ## Format
 
@@ -141,6 +152,45 @@ source	expanded	derivative_x	integral_y	evaluated	substituted
 row, any comment or empty line after it and a row without exactly six
 columns, and checks that the file has 96 rows.
 
+### `real-roots.tsv`
+
+```text
+id	expression	roots (multiplicity@center@radicand@sign)	lower	upper	distinct	total
+```
+
+| Column | Meaning |
+| --- | --- |
+| `id` | A unique name of the row (`roots_000` through `roots_191`). |
+| `expression` | A factored polynomial expression in $x$ over $\mathbb{Q}$ in the syntax of the parser. |
+| `roots (multiplicity@center@radicand@sign)` | `#`-separated root records `m@c@r@s` denoting the root $c + s\sqrt{r}$ of multiplicity $m$ ($s = 0, r = 0$ for rational $c$; $s \in \{-1, 1\}, r > 0$ for irrational roots), or `-` when there are no real roots. |
+| `lower` | The closed lower bound of the count interval, in rational syntax. |
+| `upper` | The closed upper bound of the count interval, in rational syntax. |
+| `distinct` | The number of distinct real roots in `[lower, upper]`. |
+| `total` | The multiplicity-weighted number of real roots in `[lower, upper]`. |
+
+`tests/real_roots.rs` rejects a file whose first line is not the header
+row, any comment or empty line after it, a row without exactly seven
+columns, or a repeated `id`, and checks that the file has 192 rows.
+
+### `root-count-work.tsv`
+
+```text
+id	polynomial	lower	upper	distinct	multiplicity
+```
+
+| Column | Meaning |
+| --- | --- |
+| `id` | A unique name of the row (`legendre-128` or `chebyshev-u-128`). |
+| `polynomial` | The exact expanded orthogonal polynomial in $x$ over $\mathbb{Q}$ ($P_{128}$ has 128 simple roots in $(-1, 1)$; $U_{128}(0) = 1$, so $[0, 0]$ has none). |
+| `lower` | The closed lower bound of the count interval. |
+| `upper` | The closed upper bound of the count interval. |
+| `distinct` | The number of distinct real roots in `[lower, upper]`. |
+| `multiplicity` | The multiplicity-weighted number of real roots in `[lower, upper]`. |
+
+`tests/real_roots.rs` rejects a file whose first line is not the header
+row, any comment or empty line after it, a row without exactly six columns,
+or a repeated `id`, and checks that the file has 2 rows.
+
 ## Sources
 
 The 518 rows of `integer_paths.tsv` come from
@@ -156,8 +206,12 @@ the 141 rows of `coefficients.tsv` from
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/coefficients.tsv`,
 the 99 rows of `advanced_algebra.tsv` from
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/advanced_algebra.tsv`,
-and the 96 rows of `multivariate.tsv` from
+the 96 rows of `multivariate.tsv` from
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/multivariate.tsv`,
+the 192 rows of `real-roots.tsv` from
+`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/real-roots.tsv`,
+and the 2 rows of `root-count-work.tsv` from
+`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/root-count-work.tsv`,
 fixtures of the earlier implementation, unchanged and in their order there;
 only their comment lines were replaced by the header row. The expected
 values were computed by an independent generator with exact rational
@@ -170,11 +224,19 @@ rows below the header row is
 `c8c81ed1e8f902e799ff2ef0a5d98ac95e7255597fbf390038e53cf2e184a479` for
 `coefficients.tsv`,
 `650d7c9034aa42e89a78617ad7728ee2ef4aed23461406a7968676571368a663` for
-`advanced_algebra.tsv`, and
+`advanced_algebra.tsv`,
 `88706f68c95c5c86406dc7a57d97221e7d9e00b684496e3ca10acb1e7bd7000b` for
-`multivariate.tsv`, the same as that of the rows below the comment lines
+`multivariate.tsv`,
+`64f92144c0ffe2e5b41021e90dc0df27808582473d33fdb7d98f17c457f16be9` for
+`real-roots.tsv`, and
+`3b7ad1e21076e6f3758fd01ccd569baf9dbd6a6fda19c16ce9f2154c6ebf365e` for
+`root-count-work.tsv`, the same as that of the rows below the comment lines
 of the source files. The SHA-256 of the source file
 `fixtures/advanced_algebra.tsv` in `cas-project` is
-`2a1c568c22f662d16ed73b0182c7c279dd52a014209818c8281e2914bd83a9bb`, and
+`2a1c568c22f662d16ed73b0182c7c279dd52a014209818c8281e2914bd83a9bb`,
 that of `fixtures/multivariate.tsv` is
-`3e7b5e2b13f36ffd85a1423c31859f1ca621147f70f18c1d44e48f470ae99db5`.
+`3e7b5e2b13f36ffd85a1423c31859f1ca621147f70f18c1d44e48f470ae99db5`,
+that of `fixtures/real-roots.tsv` is
+`a3fdbf8a0e094ea6d91891f14c98eb0baefa1180ee85386273fe7dec1eeda93c`, and
+that of `fixtures/root-count-work.tsv` is
+`0ebe788e073bf5392de15969fbbff876910ad9fd6dab755ff1101df5a8079d1b`.
