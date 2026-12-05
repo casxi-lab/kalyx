@@ -6,7 +6,7 @@ use kalyx::{
     CauseFrame, Error, ErrorClass, ErrorKind, FaultKind, LimitField, MathState, Settled, Span,
 };
 
-const FAULTS: [FaultKind; 9] = [
+const FAULTS: [FaultKind; 10] = [
     FaultKind::Syntax,
     FaultKind::UnknownSymbol,
     FaultKind::DivisionByZero,
@@ -16,6 +16,7 @@ const FAULTS: [FaultKind; 9] = [
     FaultKind::Internal,
     FaultKind::OutsideDomain,
     FaultKind::VariableMismatch,
+    FaultKind::InvalidInterval,
 ];
 
 // Carried over: code outside the library constructs errors of its own, with

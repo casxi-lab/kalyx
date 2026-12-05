@@ -37,5 +37,6 @@ multivariate
 number
 parse
 polynomial
+real_roots
 syntax
 term

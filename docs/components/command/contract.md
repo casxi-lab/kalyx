@@ -927,7 +927,7 @@ line fails under the context of the request; the job then publishes the
 
 The seven rows are those of release 0.1: the first row takes every answer
 where release 0.1 had a term, and the line of a row takes the `answer` and
-`error-at` lines. An answer whose completeness is unsolved, such as an
+`error-at` lines. An answer whose completeness is partial or unsolved, such as an
 incomplete list of roots, is still `Ok(Settled::Value(_))`, and its job
 ends `completed`: the terminal state says whether the request finished,
 not whether its answer is complete. A new variant of `Answer` or of

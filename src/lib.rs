@@ -25,6 +25,9 @@
 //! `grevlex` and block elimination orders. The [`algebra`] module holds exact univariate polynomial
 //! algebra over $\mathbb{Q}$: multimodular GCD, subresultant resultant and
 //! discriminant, polynomial composition, and Yun square-free factorization.
+//! The [`real_roots`] module holds exact real root isolation, closed-interval
+//! root counting, interval refinement, and mathematical root comparison over
+//! $\mathbb{Q}[x]$.
 //! The [`command`] module holds the command entry:
 //! [`execute`] runs a [`Request`] under a context and returns its
 //! [`Outcome`], and [`command::serialize`] writes an outcome as the line
@@ -48,6 +51,7 @@ mod error;
 pub mod multivariate;
 pub mod number;
 pub mod polynomial;
+pub mod real_roots;
 mod registry;
 mod shared;
 pub mod syntax;

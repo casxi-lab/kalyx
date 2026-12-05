@@ -275,6 +275,7 @@ fn every_kind_has_its_name() {
         (FaultKind::Internal, "Internal"),
         (FaultKind::OutsideDomain, "OutsideDomain"),
         (FaultKind::VariableMismatch, "VariableMismatch"),
+        (FaultKind::InvalidInterval, "InvalidInterval"),
     ] {
         let (text, _) = line(&outcome(Err(Error::new(fault, None, "fault"))));
         assert_eq!(
@@ -1682,6 +1683,7 @@ fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
         FaultKind::Internal,
         FaultKind::OutsideDomain,
         FaultKind::VariableMismatch,
+        FaultKind::InvalidInterval,
     ]
     .into_iter()
     .map(|fault| Error::new(fault, None, "fault"))

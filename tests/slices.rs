@@ -767,6 +767,7 @@ fn named(name: &str) -> Option<Named> {
         "Internal" => fault(FaultKind::Internal),
         "OutsideDomain" => fault(FaultKind::OutsideDomain),
         "VariableMismatch" => fault(FaultKind::VariableMismatch),
+        "InvalidInterval" => fault(FaultKind::InvalidInterval),
         _ => return None,
     })
 }
