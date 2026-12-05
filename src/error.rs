@@ -136,6 +136,9 @@ pub enum FaultKind {
     /// An interval with reversed endpoints (`lower > upper`) or a
     /// non-positive refinement width (`max_width <= 0`).
     InvalidInterval,
+    /// Facts about a symbol are inconsistent, or two assumption scopes
+    /// disagree on a symbol.
+    ContradictoryAssumptions,
 }
 
 impl FaultKind {
@@ -154,7 +157,8 @@ impl FaultKind {
             | Self::Unsupported
             | Self::OutsideDomain
             | Self::VariableMismatch
-            | Self::InvalidInterval => ErrorClass::Input,
+            | Self::InvalidInterval
+            | Self::ContradictoryAssumptions => ErrorClass::Input,
         }
     }
 }
@@ -840,7 +844,7 @@ mod tests {
         MathState::IterationLimit,
     ];
 
-    const FAULTS: [FaultKind; 10] = [
+    const FAULTS: [FaultKind; 11] = [
         FaultKind::Syntax,
         FaultKind::UnknownSymbol,
         FaultKind::DivisionByZero,
@@ -851,6 +855,7 @@ mod tests {
         FaultKind::OutsideDomain,
         FaultKind::VariableMismatch,
         FaultKind::InvalidInterval,
+        FaultKind::ContradictoryAssumptions,
     ];
 
     fn span(start: usize, end: usize) -> Option<Span> {

@@ -28,6 +28,8 @@
 //! The [`real_roots`] module holds exact real root isolation, closed-interval
 //! root counting, interval refinement, and mathematical root comparison over
 //! $\mathbb{Q}[x]$.
+//! The [`assumptions`] module holds explicit assumption scopes, symbol
+//! properties, and iterative property inference over terms.
 //! The [`command`] module holds the command entry:
 //! [`execute`] runs a [`Request`] under a context and returns its
 //! [`Outcome`], and [`command::serialize`] writes an outcome as the line
@@ -43,6 +45,7 @@
 const _: () = assert!(usize::BITS == 64, "kalyx supports only 64-bit targets");
 
 pub mod algebra;
+pub mod assumptions;
 pub mod coefficient;
 pub mod command;
 pub mod context;

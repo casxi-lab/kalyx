@@ -384,6 +384,7 @@ fn fault_name(fault: FaultKind) -> &'static [u8] {
         FaultKind::OutsideDomain => b"OutsideDomain",
         FaultKind::VariableMismatch => b"VariableMismatch",
         FaultKind::InvalidInterval => b"InvalidInterval",
+        FaultKind::ContradictoryAssumptions => b"ContradictoryAssumptions",
     }
 }
 
