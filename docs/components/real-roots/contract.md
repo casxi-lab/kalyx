@@ -321,10 +321,21 @@ The integration and property tests in `tests/real_roots.rs` exercise:
   `tests/fixtures/root-count-work.tsv` (`legendre-128` on `[-1, 1]` and
   `chebyshev-u-128` on `[0, 0]`) under explicit work and bit limits, together
   with tight `max_integer_bits` pre-check rejection before growth.
+- `representative_real_roots_inputs_succeed_at_exact_limits_and_fail_one_below`:
+  exact-limit success and one-below `ResourceLimit` verification across
+  representative `roots`, `count-roots` (including `legendre-128` and
+  `chebyshev-u-128`), and `refine` requests, together with tight
+  `max_integer_bits = 64` Sturm coefficient-growth pre-checks through
+  `execute`.
+- `cancellation_at_every_charge_point_of_real_roots_commands`: immediate and
+  step-by-step cancellation injection across execution and serialization
+  (exhaustive at every charge point for representative `roots`, `count-roots`,
+  and `refine` inputs, and deterministic head/strided/tail execution plus
+  exhaustive serialization points for `legendre-128` and `chebyshev-u-128`).
 
-The command-entry, display, round-trip, slice, and invariant tests in
-`tests/command.rs`, `tests/slices.rs`, `tests/root_names.rs`, and
-`src/command/tests.rs` exercise:
+The command-entry, display, round-trip, slice, random-request, and invariant
+tests in `tests/command.rs`, `tests/slices.rs`, `tests/random_requests.rs`,
+`tests/root_names.rs`, and `src/command/tests.rs` exercise:
 
 - `command_entry_positive_examples_for_roots_count_roots_and_refine` and
   `command_entry_negative_examples_for_roots_count_roots_and_refine` in
@@ -340,6 +351,10 @@ The command-entry, display, round-trip, slice, and invariant tests in
 - `real_roots_slice_replays_12_cli_cases_without_pending` in `tests/slices.rs`:
   full `real_roots` slice replay over `vectors/cli_cases.tsv` (11 compared
   cases with zero differences plus 1 CLI usage error);
+- `seeded_random_real_roots_requests_never_panic` in `tests/random_requests.rs`:
+  1,000 fixed-seed random requests across `roots`, `count-roots`, and `refine`
+  verifying zero panics, listed outcomes, deterministic execution and
+  serialization, nested-frame bounds, and bounded fallback lines;
 - `value_kinds_public_enums_root_names_and_completeness_checks_pass` and
   `the_dispatch_table_holds_all_thirteen_operations` in `src/command/tests.rs`,
   along with `the_crate_root_has_exactly_the_listed_public_names` and

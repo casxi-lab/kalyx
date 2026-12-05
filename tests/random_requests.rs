@@ -1081,3 +1081,318 @@ fn seeded_random_rational_algebra_requests_never_panic() {
     let total_errors: u64 = errors.values().sum();
     assert_eq!(total_successes + total_errors, RATIONAL_ALGEBRA_CASES);
 }
+
+// ---------------------------------------------------------------------------
+// 1,000 random requests across the real-root isolation, counting, and
+// refinement commands
+
+/// The dedicated seed for real-root random requests.
+const REAL_ROOTS_SEED: u64 = 0x5EED_0000_0000_0206;
+
+/// The number of random real-root requests.
+const REAL_ROOTS_CASES: u64 = 1_000;
+
+/// All three real-root commands.
+const REAL_ROOTS_OPERATIONS: [&str; 3] = ["roots", "count-roots", "refine"];
+
+fn real_roots_bound_text(random: &mut SplitMix64) -> String {
+    random
+        .pick(&[
+            "-5", "-2", "-1", "-1/2", "0", "1/3", "1", "2", "5", "1 - 1", "x", "1/0", "(", "",
+        ])
+        .to_owned()
+}
+
+fn real_roots_width_text(random: &mut SplitMix64) -> String {
+    random
+        .pick(&[
+            "1", "1/2", "1/16", "1/1000", "10", "0", "1 - 1", "-1/2", "-3", "x", "1/0", "(", "",
+        ])
+        .to_owned()
+}
+
+fn real_roots_input_text(random: &mut SplitMix64, active_var: &str) -> String {
+    let valid_var = match active_var {
+        "t" | "u" => active_var,
+        _ => "x",
+    };
+    match random.below(12) {
+        0..=5 => algebra_valid_poly(random, valid_var),
+        6 => format!("({valid_var}^2 - 2)*({valid_var} - 1)^2"),
+        7 => random.pick(&["0", "1", "-7/3", "2^10"]).to_owned(),
+        8 => random
+            .pick(&["1/x", "x^(-1)", "x^(1/2)", "y + 1", "1/0", "(", ""])
+            .to_owned(),
+        9 => {
+            let depth = 40 + random.below(140) as usize;
+            format!(
+                "{}({valid_var} + 1){}",
+                "(".repeat(depth),
+                ")".repeat(depth)
+            )
+        }
+        10 => random
+            .pick(&["x^5000", "x^4294967296", "2^200*x + 1"])
+            .to_owned(),
+        _ => format!("({valid_var}^2 - 2)^2*({valid_var}^2 - 3)"),
+    }
+}
+
+fn real_roots_request(index: u64) -> (Request, Limits) {
+    let mut random = SplitMix64(REAL_ROOTS_SEED.wrapping_add(index));
+    let op_idx = usize::try_from(index % (REAL_ROOTS_OPERATIONS.len() as u64)).unwrap();
+    let operation = REAL_ROOTS_OPERATIONS[op_idx];
+    let variable = algebra_variable(&mut random);
+    let input = real_roots_input_text(&mut random, variable);
+    let mut request = Request::new(operation, variable, &input)
+        .with_input_version(random.below(100))
+        .with_context_version(random.below(10))
+        .with_settings_version(random.below(100));
+
+    match operation {
+        "roots" => {
+            if random.below(8) == 0 {
+                let role = random.pick(&["lower", "width", "extra"]);
+                let text = real_roots_bound_text(&mut random);
+                request = request.with_operand(role, &text);
+            }
+        }
+        "count-roots" => match random.below(8) {
+            0 => {}
+            1 => {
+                let lo = real_roots_bound_text(&mut random);
+                request = request.with_operand("lower", &lo);
+            }
+            2 => {
+                let hi = real_roots_bound_text(&mut random);
+                request = request.with_operand("upper", &hi);
+            }
+            3 => {
+                let lo = real_roots_bound_text(&mut random);
+                let extra = real_roots_bound_text(&mut random);
+                request = request
+                    .with_operand("lower", &lo)
+                    .with_operand("lower", &extra);
+            }
+            4 => {
+                let lo = real_roots_bound_text(&mut random);
+                let hi = real_roots_bound_text(&mut random);
+                let extra = real_roots_bound_text(&mut random);
+                request = request
+                    .with_operand("lower", &lo)
+                    .with_operand("upper", &hi)
+                    .with_operand("extra", &extra);
+            }
+            _ => {
+                let lo = real_roots_bound_text(&mut random);
+                let hi = real_roots_bound_text(&mut random);
+                request = request
+                    .with_operand("lower", &lo)
+                    .with_operand("upper", &hi);
+            }
+        },
+        "refine" => match random.below(10) {
+            0 => {}
+            1 => {
+                let w1 = real_roots_width_text(&mut random);
+                let w2 = real_roots_width_text(&mut random);
+                request = request
+                    .with_operand("width", &w1)
+                    .with_operand("width", &w2);
+            }
+            2 => {
+                let w = real_roots_width_text(&mut random);
+                let extra = real_roots_bound_text(&mut random);
+                request = request
+                    .with_operand("width", &w)
+                    .with_operand("extra", &extra);
+            }
+            _ => {
+                let w = real_roots_width_text(&mut random);
+                request = request.with_operand("width", &w);
+            }
+        },
+        other => panic!("unexpected real-roots operation {other}"),
+    }
+
+    let limits = algebra_limits(&mut random);
+    (request, limits)
+}
+
+fn is_listed_real_roots(kind: ErrorKind) -> bool {
+    is_listed(kind)
+        || matches!(
+            kind,
+            ErrorKind::Fault(FaultKind::OutsideDomain | FaultKind::InvalidInterval)
+        )
+}
+
+fn verify_real_roots_case(
+    request: &Request,
+    limits: Limits,
+    nested: usize,
+    max_fallback_bytes: usize,
+) -> Result<(String, String), String> {
+    let mut ctx1 = Context::new(limits, CancelFlag::new());
+    let out1 = execute(request, &mut ctx1);
+    let name = match out1.result() {
+        Ok(Settled::Value(_)) => "value".to_owned(),
+        Ok(Settled::State(state)) => format!("state {state:?}"),
+        Ok(other) => return Err(format!("an unknown result: {other:?}")),
+        Err(error) if !is_listed_real_roots(error.kind()) => {
+            return Err(format!("an error of a kind not listed: {error:?}"));
+        }
+        Err(error) => match error.exceeded().map(|exceeded| exceeded.id()) {
+            Some(LimitId::Field(field)) => format!("ResourceLimit {}", field.name()),
+            Some(other) => format!("ResourceLimit {other:?}"),
+            None => format!("{:?}", error.kind()),
+        },
+    };
+
+    let ser1 = serialize(&out1, &mut ctx1);
+    if ctx1.retained() != Storage::ZERO || ctx1.open_frames() != 0 {
+        return Err(format!(
+            "retained or frames changed on first run: {request:?}"
+        ));
+    }
+
+    let mut ctx2 = Context::new(limits, CancelFlag::new());
+    let out2 = execute(request, &mut ctx2);
+    let ser2 = serialize(&out2, &mut ctx2);
+    if ctx2.retained() != Storage::ZERO || ctx2.open_frames() != 0 {
+        return Err(format!("retained or frames changed on rerun: {request:?}"));
+    }
+
+    if ctx1.work_used() != ctx2.work_used() || ctx1.output_used() != ctx2.output_used() {
+        return Err(format!(
+            "nondeterministic metering: ({}, {}) vs ({}, {})",
+            ctx1.work_used(),
+            ctx1.output_used(),
+            ctx2.work_used(),
+            ctx2.output_used()
+        ));
+    }
+    if outcome_status_tag(&out1) != outcome_status_tag(&out2) {
+        return Err(format!(
+            "nondeterministic outcome: {} vs {}",
+            outcome_status_tag(&out1),
+            outcome_status_tag(&out2)
+        ));
+    }
+    match (&ser1, &ser2) {
+        (Ok(b1), Ok(b2)) if b1 == b2 => {
+            verify_line_format(b1)?;
+        }
+        (Err(e1), Err(e2)) if e1.kind() == e2.kind() => {}
+        _ => return Err("nondeterministic serialization outcome".to_owned()),
+    }
+
+    if let Err(error) = out1.result() {
+        if error.frames().len().saturating_sub(1) > nested {
+            return Err(format!("more nested frames than the bound: {error:?}"));
+        }
+        let mut fresh = Context::new(Limits::new(), CancelFlag::new());
+        let fallback = serialize(&out1, &mut fresh)
+            .map_err(|err| format!("fallback error serialization failed: {err:?}"))?;
+        let tag = verify_line_format(&fallback)?;
+        if tag != "error" && tag != "error-at" {
+            return Err(format!("unexpected fallback tag {tag} for error outcome"));
+        }
+        if fallback.len() > max_fallback_bytes {
+            return Err(format!(
+                "fallback line length {} exceeded bound {max_fallback_bytes}",
+                fallback.len()
+            ));
+        }
+    }
+
+    if out1.result().is_ok() {
+        let mut wide_ctx = Context::new(wide_algebra_limits(), CancelFlag::new());
+        let wide_out = execute(request, &mut wide_ctx);
+        if outcome_status_tag(&wide_out) != outcome_status_tag(&out1) {
+            return Err(format!(
+                "accepted request changed outcome under wide limits: {} vs {}",
+                outcome_status_tag(&out1),
+                outcome_status_tag(&wide_out)
+            ));
+        }
+        let wide_line = serialize(&wide_out, &mut wide_ctx).map_err(|err| {
+            format!("accepted request failed serialization under wide limits: {err:?}")
+        })?;
+        verify_line_format(&wide_line)?;
+        if let Ok(line1) = &ser1
+            && line1 != &wide_line
+        {
+            return Err("accepted request line differed under wide limits".to_owned());
+        }
+    }
+
+    Ok((request.operation.clone(), name))
+}
+
+#[test]
+fn seeded_random_real_roots_requests_never_panic() {
+    let nested = nested_frames();
+    let max_fallback_bytes = fallback_bound();
+    let mut successes: BTreeMap<String, u64> = BTreeMap::new();
+    let mut errors: BTreeMap<String, u64> = BTreeMap::new();
+    let mut seen_outside_domain = false;
+    let mut seen_invalid_interval = false;
+    let mut seen_limit = false;
+
+    for index in 0..REAL_ROOTS_CASES {
+        let (request, limits) = real_roots_request(index);
+        let found = catch_unwind(AssertUnwindSafe(|| {
+            verify_real_roots_case(&request, limits, nested, max_fallback_bytes)
+        }));
+        let (op, name) = match found {
+            Ok(Ok(pair)) => pair,
+            Ok(Err(message)) => panic!(
+                "request {index} (seed {REAL_ROOTS_SEED:#x}): {message}; {request:?} under {limits:?}"
+            ),
+            Err(_) => panic!(
+                "request {index} (seed {REAL_ROOTS_SEED:#x}) panicked: {request:?} under {limits:?}"
+            ),
+        };
+        if name == "value" {
+            *successes.entry(op).or_default() += 1;
+        } else {
+            if name == "Fault(OutsideDomain)" {
+                seen_outside_domain = true;
+            } else if name == "Fault(InvalidInterval)" {
+                seen_invalid_interval = true;
+            } else if name.starts_with("ResourceLimit ") {
+                seen_limit = true;
+            }
+            *errors.entry(op).or_default() += 1;
+        }
+    }
+
+    println!("real roots successes: {successes:?}");
+    println!("real roots errors: {errors:?}");
+    assert!(
+        seen_outside_domain,
+        "expected Fault(OutsideDomain) across random batch"
+    );
+    assert!(
+        seen_invalid_interval,
+        "expected Fault(InvalidInterval) across random batch"
+    );
+    assert!(
+        seen_limit,
+        "expected ResourceLimit errors across random batch"
+    );
+    for op in REAL_ROOTS_OPERATIONS {
+        assert!(
+            successes.get(op).copied().unwrap_or(0) > 0,
+            "{op} had no successes: {successes:?}"
+        );
+        assert!(
+            errors.get(op).copied().unwrap_or(0) > 0,
+            "{op} had no errors: {errors:?}"
+        );
+    }
+    let total_successes: u64 = successes.values().sum();
+    let total_errors: u64 = errors.values().sum();
+    assert_eq!(total_successes + total_errors, REAL_ROOTS_CASES);
+}
