@@ -2143,6 +2143,7 @@ fn result_kind(name: &str) -> Option<ErrorKind> {
         "OutsideDomain" => ErrorKind::Fault(FaultKind::OutsideDomain),
         "VariableMismatch" => ErrorKind::Fault(FaultKind::VariableMismatch),
         "InvalidInterval" => ErrorKind::Fault(FaultKind::InvalidInterval),
+        "ContradictoryAssumptions" => ErrorKind::Fault(FaultKind::ContradictoryAssumptions),
         _ => return None,
     })
 }

@@ -799,6 +799,7 @@ fn named(name: &str) -> Option<Named> {
         "OutsideDomain" => fault(FaultKind::OutsideDomain),
         "VariableMismatch" => fault(FaultKind::VariableMismatch),
         "InvalidInterval" => fault(FaultKind::InvalidInterval),
+        "ContradictoryAssumptions" => fault(FaultKind::ContradictoryAssumptions),
         _ => return None,
     })
 }
