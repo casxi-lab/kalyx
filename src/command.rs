@@ -17,10 +17,20 @@
 //! - `eval` evaluates the input to its exact number;
 //! - `expand` expands the input as a polynomial in the variable of the
 //!   request and returns it as a term;
-//! - `diff` returns the derivative of that polynomial by the variable.
+//! - `diff` returns the derivative of that polynomial by the variable;
+//! - `divrem` divides the input polynomial by `divisor` and returns the
+//!   quotient and remainder as [`Answer::Divrem`];
+//! - `gcd` returns the monic greatest common divisor of the input and `right`
+//!   over $\mathbb{Q}[x]$;
+//! - `gcdex` returns the lowest-degree Bézout cofactors and monic greatest
+//!   common divisor of the input and `right` as [`Answer::Gcdex`];
+//! - `resultant` returns the Sylvester resultant of the input and `right`;
+//! - `discriminant` returns the discriminant of the input polynomial;
+//! - `compose` returns the composition of the input polynomial with `inner`;
+//! - `squarefree` returns the Yun square-free decomposition of the input
+//!   polynomial as [`Answer::Squarefree`].
 //!
-//! The three operations read the input alone and no role of the operand
-//! table. An unknown operation, settings other than the default and an entry
+//! An unknown operation, settings other than the default and an entry
 //! of the table with a role that the operation does not read fail with
 //! `Unsupported`, and a missing operand, an input that is empty or holds
 //! only whitespace, fails with `Syntax` at the end of the input.
@@ -58,6 +68,7 @@ mod tests;
 
 pub use line::serialize;
 
+use crate::algebra::SquarefreeDecomposition;
 use crate::term::Term;
 use crate::{Context, Error, FaultKind, Result, Settled};
 
@@ -136,10 +147,11 @@ impl Settings {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Request {
-    /// The name of the operation: `eval`, `expand` or `diff`.
+    /// The name of the operation: for example `eval`, `expand`, `diff`, `divrem`,
+    /// `gcd`, `gcdex`, `resultant`, `discriminant`, `compose` or `squarefree`.
     pub operation: String,
-    /// The variable of `expand` and `diff`, a symbol name; `eval` does not
-    /// read it.
+    /// The variable of the polynomial operations, a symbol name; `eval` does
+    /// not read it.
     pub variable: String,
     /// The input text, in the input syntax of `docs/semantics.md`: the
     /// operand of index 0.
@@ -268,14 +280,127 @@ impl Operand {
     }
 }
 
+/// The quotient and remainder returned by `divrem`.
+///
+/// Both parts are canonical terms in the variable of the request. Like
+/// [`Term`](crate::term::Term) and
+/// [`SquarefreeDecomposition`](crate::algebra::SquarefreeDecomposition), this
+/// type does not implement `PartialEq` or `Eq` so callers compare terms through
+/// a charged [`Context`].
+#[derive(Clone, Debug)]
+pub struct DivremAnswer {
+    quotient: Term,
+    remainder: Term,
+}
+
+impl DivremAnswer {
+    /// The quotient of the polynomial division.
+    #[must_use]
+    pub const fn quotient(&self) -> &Term {
+        &self.quotient
+    }
+
+    /// The remainder of the polynomial division.
+    #[must_use]
+    pub const fn remainder(&self) -> &Term {
+        &self.remainder
+    }
+
+    /// Formats the result as a single printable ASCII line
+    /// `"quotient: <q>; remainder: <r>"`, charging every byte to `context` via
+    /// [`Context::charge_output`] before constructing the output.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ResourceLimit` when `max_output_bytes`, `max_work`, or
+    /// `max_integer_bits` is exceeded, and `Cancelled` or `DeadlineExceeded`
+    /// on request interruption, returning no partial output.
+    pub fn format_display(&self, context: &mut Context) -> Result<String> {
+        const PREFIX: &str = "quotient: ";
+        const MIDDLE: &str = "; remainder: ";
+        context.charge_output(PREFIX.len() as u64)?;
+        let quotient = self.quotient.display(context)?;
+        context.charge_output(MIDDLE.len() as u64)?;
+        let remainder = self.remainder.display(context)?;
+        let mut out =
+            String::with_capacity(PREFIX.len() + quotient.len() + MIDDLE.len() + remainder.len());
+        out.push_str(PREFIX);
+        out.push_str(&quotient);
+        out.push_str(MIDDLE);
+        out.push_str(&remainder);
+        Ok(out)
+    }
+}
+
+/// The Bézout cofactors and greatest common divisor returned by `gcdex`.
+///
+/// The three terms satisfy `left * input + right * other = gcd`, with `gcd`
+/// monic (or `0` when both inputs are `0`) and cofactors of lowest degree.
+#[derive(Clone, Debug)]
+pub struct GcdexAnswer {
+    left: Term,
+    right: Term,
+    gcd: Term,
+}
+
+impl GcdexAnswer {
+    /// The Bézout cofactor multiplying the left (`input`) polynomial.
+    #[must_use]
+    pub const fn left(&self) -> &Term {
+        &self.left
+    }
+
+    /// The Bézout cofactor multiplying the `right` polynomial.
+    #[must_use]
+    pub const fn right(&self) -> &Term {
+        &self.right
+    }
+
+    /// The monic greatest common divisor (or `0` when both inputs are `0`).
+    #[must_use]
+    pub const fn gcd(&self) -> &Term {
+        &self.gcd
+    }
+
+    /// Formats the result as a single printable ASCII line
+    /// `"left: <s>; right: <t>; gcd: <g>"`, charging every byte to `context`
+    /// via [`Context::charge_output`] before constructing the output.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ResourceLimit` when `max_output_bytes`, `max_work`, or
+    /// `max_integer_bits` is exceeded, and `Cancelled` or `DeadlineExceeded`
+    /// on request interruption, returning no partial output.
+    pub fn format_display(&self, context: &mut Context) -> Result<String> {
+        const LEFT: &str = "left: ";
+        const RIGHT: &str = "; right: ";
+        const GCD: &str = "; gcd: ";
+        context.charge_output(LEFT.len() as u64)?;
+        let left = self.left.display(context)?;
+        context.charge_output(RIGHT.len() as u64)?;
+        let right = self.right.display(context)?;
+        context.charge_output(GCD.len() as u64)?;
+        let gcd = self.gcd.display(context)?;
+        let mut out = String::with_capacity(
+            LEFT.len() + left.len() + RIGHT.len() + right.len() + GCD.len() + gcd.len(),
+        );
+        out.push_str(LEFT);
+        out.push_str(&left);
+        out.push_str(RIGHT);
+        out.push_str(&right);
+        out.push_str(GCD);
+        out.push_str(&gcd);
+        Ok(out)
+    }
+}
+
 /// The value of a result, one variant for each kind of value that an
 /// operation returns.
 ///
 /// Each variant is a value kind of the table of value kinds in
-/// `docs/semantics.md`. A term, the only kind of this release, is written as
-/// a value line; a later kind is written as an answer line. Code that reads
-/// an answer matches its variants with a wildcard arm, since later releases
-/// add variants.
+/// `docs/semantics.md`. A term is written as a value line; the other kinds are
+/// written as answer lines. Code that reads an answer matches its variants
+/// with a wildcard arm, since later releases add variants.
 ///
 /// ```
 /// use kalyx::command::Answer;
@@ -298,6 +423,12 @@ impl Operand {
 pub enum Answer {
     /// A term of the term core.
     Term(Term),
+    /// A quotient and remainder from univariate polynomial division (`divrem`).
+    Divrem(DivremAnswer),
+    /// Bézout cofactors and greatest common divisor (`gcdex`).
+    Gcdex(GcdexAnswer),
+    /// A Yun square-free decomposition (`squarefree`).
+    Squarefree(SquarefreeDecomposition),
 }
 
 /// The outcome of a request: the versions of the request and its result.

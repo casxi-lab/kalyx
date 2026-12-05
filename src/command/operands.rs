@@ -29,7 +29,7 @@ pub(super) enum Presence {
         not(test),
         expect(
             dead_code,
-            reason = "no operation of this release reads a role of the table; the unit tests reach it"
+            reason = "no operation of this release reads an optional role; the unit tests reach it"
         )
     )]
     Optional,
@@ -89,13 +89,6 @@ pub(super) struct Operands {
     /// The term of the input, the operand 0.
     pub(super) input: Term,
     /// The terms of each role of the signature.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "no operation of this release reads a role of the table; the unit tests reach it"
-        )
-    )]
     pub(super) roles: Vec<Vec<Term>>,
 }
 

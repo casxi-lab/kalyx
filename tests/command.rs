@@ -19,10 +19,12 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use kalyx::algebra::SquarefreeDecomposition;
 use kalyx::coefficient::Rationals;
-use kalyx::command::{Answer, Settings, serialize};
+use kalyx::command::{Answer, DivremAnswer, GcdexAnswer, Settings, serialize};
 use kalyx::context::{CancelFlag, CancelProbe, Clock};
-use kalyx::polynomial::PolynomialRing;
+use kalyx::number::Rational;
+use kalyx::polynomial::{Polynomial, PolynomialRing};
 use kalyx::syntax::parse;
 use kalyx::term::Term;
 use kalyx::{
@@ -1072,6 +1074,24 @@ fn assert_shape(text: &str, outcome: &Outcome) {
             let c = &mut context(wide());
             let read = parse(found[4], c).expect(found[4]);
             assert!(read.equals(term, c).unwrap(), "{text:?}");
+        }
+        Ok(Settled::Value(Answer::Divrem(_)))
+        | Ok(Settled::Value(Answer::Gcdex(_)))
+        | Ok(Settled::Value(Answer::Squarefree(_))) => {
+            assert_eq!((found[0], found.len()), ("answer", 8), "{text:?}");
+            let expected_kind = match outcome.result() {
+                Ok(Settled::Value(Answer::Divrem(_))) => "divrem",
+                Ok(Settled::Value(Answer::Gcdex(_))) => "gcdex",
+                _ => "squarefree",
+            };
+            assert_eq!(found[4], expected_kind, "{text:?}");
+            assert_eq!((found[6], found[7]), ("-", "-"), "{text:?}");
+            for field in &found[4..8] {
+                assert!(
+                    field.bytes().all(|byte| (0x20..0x7f).contains(&byte)),
+                    "{field:?}"
+                );
+            }
         }
         Ok(other) => panic!("no operation of this release ends in a state: {other:?}"),
         Err(error) => {
@@ -2349,4 +2369,517 @@ fn the_examples_of_the_output_lines_hold() {
         assert_eq!(found, expected, "{request:?}");
         assert!(documented.contains(&found), "{found:?} in {documented:?}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Rational univariate algebra operations and new value kinds
+
+fn divrem_value(outcome: &Outcome) -> &DivremAnswer {
+    match outcome.result() {
+        Ok(Settled::Value(Answer::Divrem(answer))) => answer,
+        other => panic!("expected Answer::Divrem, got {other:?}"),
+    }
+}
+
+fn gcdex_value(outcome: &Outcome) -> &GcdexAnswer {
+    match outcome.result() {
+        Ok(Settled::Value(Answer::Gcdex(answer))) => answer,
+        other => panic!("expected Answer::Gcdex, got {other:?}"),
+    }
+}
+
+fn squarefree_value(outcome: &Outcome) -> &SquarefreeDecomposition {
+    match outcome.result() {
+        Ok(Settled::Value(Answer::Squarefree(answer))) => answer,
+        other => panic!("expected Answer::Squarefree, got {other:?}"),
+    }
+}
+
+fn assert_poly_same(
+    ring: &PolynomialRing<Rationals>,
+    found: &Polynomial<Rationals>,
+    expected: &Polynomial<Rationals>,
+    label: &str,
+) {
+    assert_eq!(found.degrees(), expected.degrees(), "{label}");
+    assert_eq!(found.coefficients(), expected.coefficients(), "{label}");
+    let _ = ring;
+}
+
+/// Parses `"quotient: <q>; remainder: <r>"` into canonical terms.
+fn parse_divrem_display(text: &str, c: &mut Context) -> Result<(Term, Term), String> {
+    let rest = text
+        .strip_prefix("quotient: ")
+        .ok_or_else(|| format!("missing `quotient: ` prefix in {text:?}"))?;
+    let (q_str, r_str) = rest
+        .split_once("; remainder: ")
+        .ok_or_else(|| format!("missing `; remainder: ` separator in {text:?}"))?;
+    let q = parse(q_str, c).map_err(|e| format!("bad quotient {q_str:?}: {e}"))?;
+    let r = parse(r_str, c).map_err(|e| format!("bad remainder {r_str:?}: {e}"))?;
+    Ok((q, r))
+}
+
+/// Parses `"left: <s>; right: <t>; gcd: <g>"` into canonical terms.
+fn parse_gcdex_display(text: &str, c: &mut Context) -> Result<(Term, Term, Term), String> {
+    let rest = text
+        .strip_prefix("left: ")
+        .ok_or_else(|| format!("missing `left: ` prefix in {text:?}"))?;
+    let (s_str, rest) = rest
+        .split_once("; right: ")
+        .ok_or_else(|| format!("missing `; right: ` separator in {text:?}"))?;
+    let (t_str, g_str) = rest
+        .split_once("; gcd: ")
+        .ok_or_else(|| format!("missing `; gcd: ` separator in {text:?}"))?;
+    let s = parse(s_str, c).map_err(|e| format!("bad left cofactor {s_str:?}: {e}"))?;
+    let t = parse(t_str, c).map_err(|e| format!("bad right cofactor {t_str:?}: {e}"))?;
+    let g = parse(g_str, c).map_err(|e| format!("bad gcd {g_str:?}: {e}"))?;
+    Ok((s, t, g))
+}
+
+/// Splits `text` on top-level `*` outside parentheses.
+fn split_top_level_stars(text: &str) -> Result<Vec<&str>, String> {
+    let mut parts = Vec::new();
+    let mut depth = 0_usize;
+    let mut start = 0_usize;
+    for (idx, ch) in text.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                if depth == 0 {
+                    return Err(format!("unbalanced `)` in {text:?}"));
+                }
+                depth -= 1;
+            }
+            '*' if depth == 0 => {
+                if start == idx {
+                    return Err(format!("empty factor in {text:?}"));
+                }
+                parts.push(&text[start..idx]);
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    if depth != 0 {
+        return Err(format!("unclosed `(` in {text:?}"));
+    }
+    if start >= text.len() {
+        return Err(format!("trailing `*` or empty input in {text:?}"));
+    }
+    parts.push(&text[start..]);
+    Ok(parts)
+}
+
+/// Parses a single `factor-power`: `"(<poly>)"` or `"(<poly>)^<m>"` with `m >= 1`.
+fn parse_factor_power(
+    segment: &str,
+    ring: &PolynomialRing<Rationals>,
+    c: &mut Context,
+) -> Result<(Polynomial<Rationals>, u64), String> {
+    let inner = segment
+        .strip_prefix('(')
+        .ok_or_else(|| format!("expected `(` in factor {segment:?}"))?;
+    let mut depth = 1_usize;
+    let mut close = None;
+    for (idx, ch) in inner.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(idx);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let close = close.ok_or_else(|| format!("unclosed `(` in factor {segment:?}"))?;
+    let poly_str = &inner[..close];
+    let tail = &inner[close + 1..];
+    let multiplicity = if tail.is_empty() {
+        1
+    } else if let Some(exp_str) = tail.strip_prefix('^') {
+        let m: u64 = exp_str
+            .parse()
+            .map_err(|_| format!("invalid multiplicity {exp_str:?} in {segment:?}"))?;
+        if m == 0 {
+            return Err(format!("zero multiplicity in {segment:?}"));
+        }
+        m
+    } else {
+        return Err(format!("unexpected trailing text {tail:?} in {segment:?}"));
+    };
+    let term = parse(poly_str, c).map_err(|e| format!("bad factor {poly_str:?}: {e}"))?;
+    let poly = ring
+        .expand(&term, c)
+        .map_err(|e| format!("factor {poly_str:?} not polynomial: {e}"))?;
+    Ok((poly, multiplicity))
+}
+
+/// Parsed square-free decomposition: leading coefficient and `(factor, multiplicity)` list.
+type ParsedSquarefree = (Rational, Vec<(Polynomial<Rationals>, u64)>);
+
+/// Parses the `squarefree` display grammar into `(leading, Vec<(factor, multiplicity)>)`.
+fn parse_squarefree_display(
+    text: &str,
+    variable: &str,
+    c: &mut Context,
+) -> Result<ParsedSquarefree, String> {
+    let ring = PolynomialRing::new(Rationals, variable, c)
+        .map_err(|e| format!("invalid variable {variable:?}: {e}"))?;
+    let parts = split_top_level_stars(text)?;
+    if parts.len() == 1 {
+        if text.starts_with('(') {
+            let (factor, mult) = parse_factor_power(text, &ring, c)?;
+            return Ok((Rational::from(1_i64), vec![(factor, mult)]));
+        }
+        let term = parse(text, c).map_err(|e| format!("bad squarefree display {text:?}: {e}"))?;
+        if let Some(num) = term.as_number() {
+            return Ok((num.clone(), Vec::new()));
+        }
+        let poly = ring
+            .expand(&term, c)
+            .map_err(|e| format!("squarefree factor not polynomial {text:?}: {e}"))?;
+        return Ok((Rational::from(1_i64), vec![(poly, 1)]));
+    }
+
+    let first_is_factor = parts[0].starts_with('(');
+    let any_factor_syntax = first_is_factor || parts[1..].iter().any(|seg| seg.starts_with('('));
+    if !any_factor_syntax {
+        let term = parse(text, c).map_err(|e| format!("bad squarefree display {text:?}: {e}"))?;
+        let poly = ring
+            .expand(&term, c)
+            .map_err(|e| format!("squarefree factor not polynomial {text:?}: {e}"))?;
+        return Ok((Rational::from(1_i64), vec![(poly, 1)]));
+    }
+
+    let (leading, factor_parts) = if first_is_factor {
+        (Rational::from(1_i64), &parts[..])
+    } else {
+        let lead_term =
+            parse(parts[0], c).map_err(|e| format!("bad leading {:?}: {e}", parts[0]))?;
+        let lead = lead_term
+            .as_number()
+            .ok_or_else(|| format!("leading {:?} is not a rational", parts[0]))?
+            .clone();
+        (lead, &parts[1..])
+    };
+    let mut factors = Vec::with_capacity(factor_parts.len());
+    for seg in factor_parts {
+        factors.push(parse_factor_power(seg, &ring, c)?);
+    }
+    Ok((leading, factors))
+}
+
+#[test]
+fn command_entry_positive_examples_for_all_seven_operations() {
+    let (outcome, _) = run(
+        &Request::new("divrem", "t", "t^2").with_operand("divisor", "t + 1"),
+        Limits::new(),
+    );
+    let dr = divrem_value(&outcome);
+    assert!(is(dr.quotient(), "t - 1"));
+    assert!(is(dr.remainder(), "1"));
+    assert_eq!(
+        line(&outcome),
+        "answer\t0\t0\t0\tdivrem\tquotient: -1 + t; remainder: 1\t-\t-\n"
+    );
+    assert_shape(&line(&outcome), &outcome);
+
+    let (outcome, _) = run(
+        &Request::new("gcd", "x", "x^2 - 1").with_operand("right", "x^2 - 2*x + 1"),
+        Limits::new(),
+    );
+    assert!(is(value(&outcome), "x - 1"));
+    assert_eq!(line(&outcome), "value\t0\t0\t0\t-1 + x\n");
+    assert_shape(&line(&outcome), &outcome);
+
+    let (outcome, _) = run(
+        &Request::new("gcdex", "x", "x^2 - 1").with_operand("right", "x - 1"),
+        Limits::new(),
+    );
+    let gx = gcdex_value(&outcome);
+    assert!(is(gx.left(), "0"));
+    assert!(is(gx.right(), "1"));
+    assert!(is(gx.gcd(), "x - 1"));
+    assert_eq!(
+        line(&outcome),
+        "answer\t0\t0\t0\tgcdex\tleft: 0; right: 1; gcd: -1 + x\t-\t-\n"
+    );
+    assert_shape(&line(&outcome), &outcome);
+
+    let (outcome, _) = run(
+        &Request::new("resultant", "x", "x^2 - 2").with_operand("right", "x - 1"),
+        Limits::new(),
+    );
+    assert!(is(value(&outcome), "-1"));
+    assert_eq!(line(&outcome), "value\t0\t0\t0\t-1\n");
+
+    let (outcome, _) = run(
+        &Request::new("discriminant", "t", "3*t^2 + t + 1"),
+        Limits::new(),
+    );
+    assert!(is(value(&outcome), "-11"));
+    assert_eq!(line(&outcome), "value\t0\t0\t0\t-11\n");
+
+    let (outcome, _) = run(
+        &Request::new("compose", "x", "x^2").with_operand("inner", "x + 1"),
+        Limits::new(),
+    );
+    assert!(is(value(&outcome), "1 + 2*x + x^2"));
+    assert_eq!(line(&outcome), "value\t0\t0\t0\t1 + 2*x + x^2\n");
+
+    let (outcome, _) = run(
+        &Request::new("squarefree", "x", "(2*x + 1)^2*(3*x - 2)^3"),
+        Limits::new(),
+    );
+    let sqf = squarefree_value(&outcome);
+    assert_eq!(sqf.leading(), &Rational::from(108_i64));
+    assert_eq!(sqf.factors().len(), 2);
+    assert_eq!(
+        line(&outcome),
+        "answer\t0\t0\t0\tsquarefree\t108*(1/2 + x)^2*(-2/3 + x)^3\t-\t-\n"
+    );
+    assert_shape(&line(&outcome), &outcome);
+}
+
+#[test]
+fn command_entry_negative_examples_for_all_seven_operations() {
+    // Missing required role fails with Syntax without span or frames.
+    for (op, role) in [
+        ("divrem", "divisor"),
+        ("gcd", "right"),
+        ("gcdex", "right"),
+        ("resultant", "right"),
+        ("compose", "inner"),
+    ] {
+        let (outcome, _) = run(&Request::new(op, "x", "x"), Limits::new());
+        let err = error(&outcome);
+        assert_fault(err, FaultKind::Syntax, None);
+        assert!(err.frames().is_empty(), "{op}");
+        assert!(err.message().ends_with(role), "{op}: {}", err.message());
+
+        // Duplicate required role fails at index 2.
+        let dup = Request::new(op, "x", "x")
+            .with_operand(role, "1")
+            .with_operand(role, "2");
+        let (outcome, _) = run(&dup, Limits::new());
+        assert_fault(error(&outcome), FaultKind::Syntax, None);
+        assert_eq!(frames(error(&outcome)), [(op, 2)]);
+
+        // Foreign symbol in the role operand carries the role's index 1.
+        let foreign = Request::new(op, "x", "x").with_operand(role, "y");
+        let (outcome, _) = run(&foreign, Limits::new());
+        assert_fault(error(&outcome), FaultKind::UnknownSymbol, None);
+        assert_eq!(frames(error(&outcome)), [(op, 1)]);
+        let serialized = line(&outcome);
+        assert!(serialized.starts_with("error-at\t"), "{serialized}");
+        assert!(serialized.ends_with("\t1\n"), "{serialized}");
+    }
+
+    // Division by zero in divrem.
+    let (outcome, _) = run(
+        &Request::new("divrem", "x", "1").with_operand("divisor", "0"),
+        Limits::new(),
+    );
+    assert_fault(error(&outcome), FaultKind::DivisionByZero, None);
+
+    // Unary operations reject foreign symbols, non-polynomials, and unknown roles.
+    for op in ["discriminant", "squarefree"] {
+        let (outcome, _) = run(&Request::new(op, "x", "x + y"), Limits::new());
+        assert_fault(error(&outcome), FaultKind::UnknownSymbol, None);
+        assert_eq!(frames(error(&outcome)), [(op, 0)]);
+
+        let (outcome, _) = run(&Request::new(op, "x", "x^(-1)"), Limits::new());
+        assert_fault(error(&outcome), FaultKind::NotPolynomial, None);
+        assert_eq!(frames(error(&outcome)), [(op, 0)]);
+
+        let (outcome, _) = run(
+            &Request::new(op, "x", "x").with_operand("right", "x"),
+            Limits::new(),
+        );
+        assert_fault(error(&outcome), FaultKind::Unsupported, None);
+        assert_eq!(frames(error(&outcome)), [(op, 1)]);
+    }
+
+    // All seven operations validate variable name before reading operands.
+    for op in [
+        "divrem",
+        "gcd",
+        "gcdex",
+        "resultant",
+        "discriminant",
+        "compose",
+        "squarefree",
+    ] {
+        let req_for = |var: &str| match op {
+            "divrem" => Request::new(op, var, "1").with_operand("divisor", "1"),
+            "gcd" | "gcdex" | "resultant" => Request::new(op, var, "1").with_operand("right", "1"),
+            "compose" => Request::new(op, var, "1").with_operand("inner", "1"),
+            _ => Request::new(op, var, "1"),
+        };
+        let (outcome, _) = run(&req_for("1x"), Limits::new());
+        assert_fault(error(&outcome), FaultKind::Syntax, None);
+        assert!(error(&outcome).frames().is_empty(), "{op}");
+
+        let (outcome, _) = run(&req_for("pi"), Limits::new());
+        assert_fault(error(&outcome), FaultKind::Unsupported, None);
+        assert!(error(&outcome).frames().is_empty(), "{op}");
+    }
+}
+
+#[test]
+fn new_value_kinds_display_deterministically_and_charge_output_bytes() {
+    let pairs = [
+        (
+            Request::new("divrem", "x", "(x + 1)^3 + 5").with_operand("divisor", "x + 2"),
+            Request::new("divrem", "x", "6 + 3*x + 3*x^2 + x^3").with_operand("divisor", "2 + x"),
+        ),
+        (
+            Request::new("gcdex", "x", "(x + 1)*(x - 1)").with_operand("right", "x - 1"),
+            Request::new("gcdex", "x", "-1 + x^2").with_operand("right", "-1 + x"),
+        ),
+        (
+            Request::new("squarefree", "x", "(2*x + 1)^2*(3*x - 2)^3"),
+            Request::new("squarefree", "x", "(-2 + 3*x)^3*(1 + 2*x)^2"),
+        ),
+    ];
+
+    for (req_a, req_b) in pairs {
+        let (out_a, _) = run(&req_a, Limits::new());
+        let (out_b, _) = run(&req_b, Limits::new());
+
+        let display_of = |outcome: &Outcome, ctx: &mut Context| match outcome.result() {
+            Ok(Settled::Value(Answer::Divrem(d))) => d.format_display(ctx),
+            Ok(Settled::Value(Answer::Gcdex(g))) => g.format_display(ctx),
+            Ok(Settled::Value(Answer::Squarefree(s))) => s.format_display(ctx),
+            other => panic!("unexpected answer: {other:?}"),
+        };
+
+        let c1 = &mut context(Limits::new());
+        let text1 = display_of(&out_a, c1).unwrap();
+        assert_eq!(c1.output_used(), text1.len() as u64);
+
+        let c2 = &mut context(Limits::new());
+        let text2 = display_of(&out_a, c2).unwrap();
+        assert_eq!(text1, text2);
+
+        let c3 = &mut context(Limits::new());
+        let text3 = display_of(&out_b, c3).unwrap();
+        assert_eq!(text1, text3);
+
+        // Exceeding max_output_bytes in format_display fails with ResourceLimit(OutputBytes).
+        let text_len = text1.len() as u64;
+        let exact = &mut context(Limits::new().with_max_output_bytes(text_len));
+        assert_eq!(display_of(&out_a, exact).unwrap(), text1);
+        for allowed in [0, text_len / 2, text_len - 1] {
+            let small = &mut context(Limits::new().with_max_output_bytes(allowed));
+            let retained_before = small.retained();
+            let err = display_of(&out_a, small).unwrap_err();
+            assert_limit(&err, LimitField::OutputBytes);
+            assert!(small.output_used() <= allowed);
+            assert_eq!(small.retained(), retained_before);
+        }
+
+        // Exact serialization line boundary + cancellation at every charge point.
+        let c_line = &mut context(Limits::new());
+        let full_line = serialize(&out_a, c_line).unwrap();
+        assert_eq!(c_line.output_used(), full_line.len() as u64);
+        assert_eq!(
+            serialize(&out_b, &mut context(Limits::new())).unwrap(),
+            full_line
+        );
+
+        let line_len = full_line.len() as u64;
+        assert_eq!(
+            serialize(
+                &out_a,
+                &mut context(Limits::new().with_max_output_bytes(line_len))
+            )
+            .unwrap(),
+            full_line
+        );
+        let below = &mut context(Limits::new().with_max_output_bytes(line_len - 1));
+        let retained_before = below.retained();
+        let err = serialize(&out_a, below).unwrap_err();
+        assert_limit(&err, LimitField::OutputBytes);
+        assert!(below.output_used() < line_len);
+        assert_eq!(below.retained(), retained_before);
+
+        let probe = CountingProbe::never();
+        let counted_ctx = &mut observed(Limits::new(), FakeClock::at(0), &probe);
+        serialize(&out_a, counted_ctx).unwrap();
+        let line_points = probe.polls();
+        for k in 0..line_points {
+            let p = CountingProbe::after(k);
+            let c_cancel = &mut observed(Limits::new(), FakeClock::at(0), &p);
+            let err = serialize(&out_a, c_cancel).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Cancelled, "poll {k}");
+            assert!(c_cancel.output_used() < line_len);
+        }
+    }
+}
+
+#[test]
+fn new_value_kinds_display_grammar_parses_back() {
+    let c = &mut context(wide());
+
+    // divrem round-trip
+    for (num, den) in [("x^3 + 1", "x + 1"), ("t^2", "t + 1"), ("0", "x + 1")] {
+        let var = if num.contains('t') { "t" } else { "x" };
+        let (out, _) = run(
+            &Request::new("divrem", var, num).with_operand("divisor", den),
+            Limits::new(),
+        );
+        let dr = divrem_value(&out);
+        let text = dr.format_display(c).unwrap();
+        let (q, r) = parse_divrem_display(&text, c).unwrap();
+        assert!(q.equals(dr.quotient(), c).unwrap(), "{text}");
+        assert!(r.equals(dr.remainder(), c).unwrap(), "{text}");
+    }
+
+    // gcdex round-trip
+    for (lhs, rhs) in [("x^2 - 1", "x - 1"), ("x^3 - 1", "x^2 - 1"), ("0", "0")] {
+        let (out, _) = run(
+            &Request::new("gcdex", "x", lhs).with_operand("right", rhs),
+            Limits::new(),
+        );
+        let gx = gcdex_value(&out);
+        let text = gx.format_display(c).unwrap();
+        let (s, t, g) = parse_gcdex_display(&text, c).unwrap();
+        assert!(s.equals(gx.left(), c).unwrap(), "{text}");
+        assert!(t.equals(gx.right(), c).unwrap(), "{text}");
+        assert!(g.equals(gx.gcd(), c).unwrap(), "{text}");
+    }
+
+    // squarefree round-trip across empty, constant, single-factor, and multi-factor shapes
+    for input in [
+        "0",
+        "-2/3",
+        "x^2 + 1",
+        "x^2 + 2*x",
+        "x^2",
+        "(2*x + 1)^2*(3*x - 2)^3",
+        "(x + 1)*(x^2 + 1)^2",
+    ] {
+        let (out, _) = run(&Request::new("squarefree", "x", input), Limits::new());
+        let sqf = squarefree_value(&out);
+        let text = sqf.format_display(c).unwrap();
+        let ring = PolynomialRing::new(Rationals, sqf.variable(), c).unwrap();
+        let (lead, factors) = parse_squarefree_display(&text, sqf.variable(), c).unwrap();
+        assert_eq!(&lead, sqf.leading(), "{input}: {text}");
+        assert_eq!(factors.len(), sqf.factors().len(), "{input}: {text}");
+        for ((parsed_poly, parsed_mult), expected) in factors.iter().zip(sqf.factors()) {
+            assert_eq!(*parsed_mult, expected.multiplicity(), "{input}: {text}");
+            assert_poly_same(&ring, parsed_poly, expected.factor(), &text);
+        }
+    }
+
+    // Negative grammar checks
+    assert!(parse_divrem_display("quotient: x; x", c).is_err());
+    assert!(parse_gcdex_display("left: 0; right: 1", c).is_err());
+    assert!(parse_squarefree_display("", "x", c).is_err());
+    assert!(parse_squarefree_display("108*(x + 1/2)^0", "x", c).is_err());
+    assert!(parse_squarefree_display("108*(x + 1/2)^", "x", c).is_err());
 }

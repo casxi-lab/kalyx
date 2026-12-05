@@ -101,6 +101,24 @@ pub fn serialize(outcome: &Outcome, context: &mut Context) -> Result<Vec<u8>> {
             write(&mut line, LINE_FEED, context)?;
             Ok(line)
         }
+        Ok(Settled::Value(Answer::Divrem(answer))) => write_precharged_answer_line(
+            outcome,
+            b"divrem",
+            |ctx| answer.format_display(ctx),
+            context,
+        ),
+        Ok(Settled::Value(Answer::Gcdex(answer))) => write_precharged_answer_line(
+            outcome,
+            b"gcdex",
+            |ctx| answer.format_display(ctx),
+            context,
+        ),
+        Ok(Settled::Value(Answer::Squarefree(answer))) => write_precharged_answer_line(
+            outcome,
+            b"squarefree",
+            |ctx| answer.format_display(ctx),
+            context,
+        ),
         Ok(Settled::State(state)) => {
             write_line(b"state", outcome, &[state_name(*state).to_vec()], context)
         }
@@ -113,6 +131,30 @@ pub fn serialize(outcome: &Outcome, context: &mut Context) -> Result<Vec<u8>> {
             }
         },
     }
+}
+
+/// Writes an `answer` line with no condition or assumptions (`-`, `-`) whose
+/// display text formatter `format_text` already charges every byte of its
+/// output via [`Context::charge_output`], avoiding double charging.
+fn write_precharged_answer_line(
+    outcome: &Outcome,
+    kind: &[u8],
+    format_text: impl FnOnce(&mut Context) -> Result<String>,
+    context: &mut Context,
+) -> Result<Vec<u8>> {
+    let estimate = [kind.to_vec(), Vec::new(), NONE.to_vec(), NONE.to_vec()];
+    let mut line = Vec::new();
+    reserve(&mut line, b"answer", outcome, &estimate, context);
+    write_head(&mut line, b"answer", outcome, context)?;
+    write_field(&mut line, kind, context)?;
+    write(&mut line, TAB, context)?;
+    let text = format_text(context)?;
+    // The display formatter already charged every byte of `text`.
+    line.extend_from_slice(text.as_bytes());
+    write_field(&mut line, NONE, context)?;
+    write_field(&mut line, NONE, context)?;
+    write(&mut line, LINE_FEED, context)?;
+    Ok(line)
 }
 
 /// The answer line of a value of the kind `kind` with the display text
@@ -129,7 +171,7 @@ pub fn serialize(outcome: &Outcome, context: &mut Context) -> Result<Vec<u8>> {
     not(test),
     expect(
         dead_code,
-        reason = "every answer of this release is a term, written as a value line; the unit tests reach it"
+        reason = "the answer lines of this release have no condition or assumptions and pre-charge their display; the unit tests reach this general helper"
     )
 )]
 pub(super) fn answer_line(

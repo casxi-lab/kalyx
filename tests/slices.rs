@@ -42,8 +42,12 @@ use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use full_vectors::{CLI_CASES, File, LIBRARY, ROOT_CALLS};
+use kalyx::coefficient::Rationals;
 use kalyx::command::Answer;
 use kalyx::context::CancelFlag;
+use kalyx::number::Rational;
+use kalyx::polynomial::{Polynomial, PolynomialRing};
+use kalyx::term::Term;
 use kalyx::{
     Context, ErrorKind, FaultKind, LimitExceeded, LimitField, LimitId, Limits, MathState, Outcome,
     Request, Settled, execute, parse,
@@ -567,19 +571,33 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
     if budget.is_some_and(|n| n != 0) {
         return Err(Disposition::Budget);
     }
-    let [input] = operands.as_slice() else {
-        return Err(Disposition::Compared(Err(format!(
-            "{} operands, where a request has one input",
-            operands.len()
-        ))));
+    let command = row.text("command");
+    let binary_role = match command {
+        "divrem" => Some("divisor"),
+        "gcd" | "gcdex" | "resultant" => Some("right"),
+        "compose" => Some("inner"),
+        _ => None,
+    };
+    let (input, extra_operand) = match (binary_role, operands.as_slice()) {
+        (None, [input]) => (*input, None),
+        (Some(role), [input, second]) => (*input, Some((role, *second))),
+        _ => {
+            return Err(Disposition::Compared(Err(format!(
+                "{} operands, where a request has one input",
+                operands.len()
+            ))));
+        }
     };
     let (limits, field) = if budget == Some(0) {
         (Limits::new().with_max_work(0), Some(LimitField::Work))
     } else {
         (Limits::new(), None)
     };
-    let mut request = Request::new(row.text("command"), variable, input);
+    let mut request = Request::new(command, variable, input);
     for (role, text) in &entries {
+        request = request.with_operand(role, text);
+    }
+    if let Some((role, text)) = extra_operand {
         request = request.with_operand(role, text);
     }
     Ok((request, limits, field))
@@ -774,6 +792,18 @@ fn observed(outcome: &Outcome) -> String {
             Ok(text) => format!("ok {text}"),
             Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
         },
+        Ok(Settled::Value(Answer::Divrem(divrem))) => match divrem.format_display(&mut wide()) {
+            Ok(text) => format!("ok {text}"),
+            Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
+        },
+        Ok(Settled::Value(Answer::Gcdex(gcdex))) => match gcdex.format_display(&mut wide()) {
+            Ok(text) => format!("ok {text}"),
+            Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
+        },
+        Ok(Settled::Value(Answer::Squarefree(sqf))) => match sqf.format_display(&mut wide()) {
+            Ok(text) => format!("ok {text}"),
+            Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
+        },
         Ok(Settled::State(state)) => format!("{state:?}"),
         Ok(other) => format!("{other:?}"),
         Err(error) => match (error.kind(), error.exceeded()) {
@@ -865,6 +895,65 @@ fn compare(
                 ))),
             }
         }
+        (Named::Answer, Ok(Settled::Value(Answer::Divrem(divrem)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let c = &mut wide();
+            let (exp_q, exp_r) = parse_divrem_expected(split_answer(answer).text, c)
+                .map_err(|msg| differ(&format!(", and {msg}")))?;
+            match (
+                divrem.quotient().equals(&exp_q, c),
+                divrem.remainder().equals(&exp_r, c),
+            ) {
+                (Ok(true), Ok(true)) => Ok(()),
+                (Ok(_), Ok(_)) => Err(differ("")),
+                (Err(error), _) | (_, Err(error)) => Err(differ(&format!(
+                    ", and the comparison failed with {:?}",
+                    error.kind()
+                ))),
+            }
+        }
+        (Named::Answer, Ok(Settled::Value(Answer::Gcdex(gcdex)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let c = &mut wide();
+            let (exp_s, exp_t, exp_g) = parse_gcdex_expected(split_answer(answer).text, c)
+                .map_err(|msg| differ(&format!(", and {msg}")))?;
+            match (
+                gcdex.left().equals(&exp_s, c),
+                gcdex.right().equals(&exp_t, c),
+                gcdex.gcd().equals(&exp_g, c),
+            ) {
+                (Ok(true), Ok(true), Ok(true)) => Ok(()),
+                (Ok(_), Ok(_), Ok(_)) => Err(differ("")),
+                (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => Err(differ(
+                    &format!(", and the comparison failed with {:?}", error.kind()),
+                )),
+            }
+        }
+        (Named::Answer, Ok(Settled::Value(Answer::Squarefree(sqf)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let c = &mut wide();
+            let (exp_lead, exp_factors) =
+                parse_squarefree_expected(split_answer(answer).text, sqf.variable(), c)
+                    .map_err(|msg| differ(&format!(", and {msg}")))?;
+            if &exp_lead != sqf.leading() || exp_factors.len() != sqf.factors().len() {
+                return Err(differ(""));
+            }
+            for ((exp_poly, exp_mult), found) in exp_factors.iter().zip(sqf.factors()) {
+                if *exp_mult != found.multiplicity()
+                    || exp_poly.degrees() != found.factor().degrees()
+                    || exp_poly.coefficients() != found.factor().coefficients()
+                {
+                    return Err(differ(""));
+                }
+            }
+            Ok(())
+        }
         (Named::Answer, Ok(Settled::Value(_))) => Err(differ(
             ", and no comparison exists yet for this kind of value",
         )),
@@ -883,6 +972,143 @@ fn compare(
         },
         _ => Err(differ("")),
     }
+}
+
+/// Parses `"quotient: <q>\nremainder: <r>"` from a CLI case expectation.
+fn parse_divrem_expected(text: &str, c: &mut Context) -> Result<(Term, Term), String> {
+    let rest = text
+        .strip_prefix("quotient: ")
+        .ok_or_else(|| "the expected divrem lacks `quotient: `".to_owned())?;
+    let (q_str, r_str) = rest
+        .split_once("\nremainder: ")
+        .ok_or_else(|| "the expected divrem lacks `\\nremainder: `".to_owned())?;
+    let q =
+        parse(q_str, c).map_err(|e| format!("expected quotient fails to parse: {:?}", e.kind()))?;
+    let r = parse(r_str, c)
+        .map_err(|e| format!("expected remainder fails to parse: {:?}", e.kind()))?;
+    Ok((q, r))
+}
+
+/// Parses `"left: <s>\nright: <t>\ngcd: <g>"` from a CLI case expectation.
+fn parse_gcdex_expected(text: &str, c: &mut Context) -> Result<(Term, Term, Term), String> {
+    let rest = text
+        .strip_prefix("left: ")
+        .ok_or_else(|| "the expected gcdex lacks `left: `".to_owned())?;
+    let (s_str, rest) = rest
+        .split_once("\nright: ")
+        .ok_or_else(|| "the expected gcdex lacks `\\nright: `".to_owned())?;
+    let (t_str, g_str) = rest
+        .split_once("\ngcd: ")
+        .ok_or_else(|| "the expected gcdex lacks `\\ngcd: `".to_owned())?;
+    let s = parse(s_str, c).map_err(|e| format!("expected left fails to parse: {:?}", e.kind()))?;
+    let t =
+        parse(t_str, c).map_err(|e| format!("expected right fails to parse: {:?}", e.kind()))?;
+    let g = parse(g_str, c).map_err(|e| format!("expected gcd fails to parse: {:?}", e.kind()))?;
+    Ok((s, t, g))
+}
+
+/// Parsed square-free decomposition: leading coefficient and `(factor, multiplicity)` list.
+type ParsedSquarefree = (Rational, Vec<(Polynomial<Rationals>, u64)>);
+
+/// Parses a `squarefree` expectation string into `(leading, Vec<(factor, multiplicity)>)`.
+fn parse_squarefree_expected(
+    text: &str,
+    variable: &str,
+    c: &mut Context,
+) -> Result<ParsedSquarefree, String> {
+    let ring = PolynomialRing::new(Rationals, variable, c)
+        .map_err(|e| format!("variable fails: {:?}", e.kind()))?;
+    let mut parts = Vec::new();
+    let mut depth = 0_usize;
+    let mut start = 0_usize;
+    for (idx, ch) in text.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                if depth == 0 {
+                    return Err("unbalanced `)` in expected squarefree".to_owned());
+                }
+                depth -= 1;
+            }
+            '*' if depth == 0 => {
+                parts.push(&text[start..idx]);
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    if depth != 0 {
+        return Err("unclosed `(` in expected squarefree".to_owned());
+    }
+    parts.push(&text[start..]);
+
+    if parts.len() == 1 {
+        let term = parse(text, c)
+            .map_err(|e| format!("expected squarefree fails to parse: {:?}", e.kind()))?;
+        if let Some(num) = term.as_number() {
+            return Ok((num.clone(), Vec::new()));
+        }
+        let poly = ring
+            .expand(&term, c)
+            .map_err(|e| format!("expected squarefree is not polynomial: {:?}", e.kind()))?;
+        return Ok((Rational::from(1_i64), vec![(poly, 1)]));
+    }
+
+    let parse_factor =
+        |seg: &str, c: &mut Context| -> Result<(Polynomial<Rationals>, u64), String> {
+            let inner = seg
+                .strip_prefix('(')
+                .ok_or_else(|| format!("expected factor `(` in {seg:?}"))?;
+            let mut d = 1_usize;
+            let mut close = None;
+            for (idx, ch) in inner.char_indices() {
+                match ch {
+                    '(' => d += 1,
+                    ')' => {
+                        d -= 1;
+                        if d == 0 {
+                            close = Some(idx);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let close = close.ok_or_else(|| format!("unclosed factor in {seg:?}"))?;
+            let poly_str = &inner[..close];
+            let tail = &inner[close + 1..];
+            let mult = if tail.is_empty() {
+                1
+            } else if let Some(exp) = tail.strip_prefix('^') {
+                exp.parse::<u64>()
+                    .map_err(|_| format!("invalid multiplicity in {seg:?}"))?
+            } else {
+                return Err(format!("unexpected trailing text in {seg:?}"));
+            };
+            let term =
+                parse(poly_str, c).map_err(|e| format!("factor fails to parse: {:?}", e.kind()))?;
+            let poly = ring
+                .expand(&term, c)
+                .map_err(|e| format!("factor is not polynomial: {:?}", e.kind()))?;
+            Ok((poly, mult))
+        };
+
+    let (leading, factor_parts) = if parts[0].starts_with('(') {
+        (Rational::from(1_i64), &parts[..])
+    } else {
+        let lead_term =
+            parse(parts[0], c).map_err(|e| format!("leading fails to parse: {:?}", e.kind()))?;
+        let lead = lead_term
+            .as_number()
+            .ok_or_else(|| "expected leading rational".to_owned())?
+            .clone();
+        (lead, &parts[1..])
+    };
+    let mut factors = Vec::with_capacity(factor_parts.len());
+    for seg in factor_parts {
+        factors.push(parse_factor(seg, c)?);
+    }
+    Ok((leading, factors))
 }
 
 // ---------------------------------------------------------------------------
@@ -1023,7 +1249,18 @@ fn the_rows_of_no_slice_are_the_sessions_and_the_unnamed_rows() {
 // table does not hold are not.
 #[test]
 fn a_command_is_registered_when_the_command_entry_runs_it() {
-    for command in ["eval", "expand", "diff"] {
+    for command in [
+        "eval",
+        "expand",
+        "diff",
+        "divrem",
+        "gcd",
+        "gcdex",
+        "resultant",
+        "discriminant",
+        "compose",
+        "squarefree",
+    ] {
         assert!(registered(command), "{command}");
     }
     for command in ["", "EVAL", "expand ", "no-such-command"] {
@@ -1034,7 +1271,8 @@ fn a_command_is_registered_when_the_command_entry_runs_it() {
 // Every row of an enabled slice that the replay compares has the outcome
 // that it records. Of the 9 cases of `eval`, 2 are usage errors; of
 // the 256 polynomial expansions of the library, 96 have the full budget,
-// the budget 0 or a cancelled flag, and 160 depend on how work is counted.
+// the budget 0 or a cancelled flag, and 160 depend on how work is counted;
+// of the 16 cases of `univariate_polynomials`, 3 are usage errors.
 #[test]
 fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
     let vectors = vectors();
@@ -1053,7 +1291,11 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
     );
     assert_eq!(
         enabled_slices,
-        [("exact_numbers", 7, 2, 0), ("polynomials", 5 + 96, 0, 160)]
+        [
+            ("exact_numbers", 7, 2, 0),
+            ("polynomials", 5 + 96, 0, 160),
+            ("univariate_polynomials", 13, 3, 0),
+        ]
     );
 }
 
@@ -1090,7 +1332,6 @@ fn the_pending_slices_are_counted() {
             "substitution",
             "function_derivatives",
             "series",
-            "univariate_polynomials",
             "univariate_factorization",
             "multivariate_polynomials",
             "real_roots",
@@ -1100,7 +1341,7 @@ fn the_pending_slices_are_counted() {
             "real_sets_and_inequalities",
         ]
     );
-    assert_eq!(rows, [146, 9_597, 972]);
+    assert_eq!(rows, [130, 9_597, 972]);
 }
 
 // A library observation that needs an operand which a request of release
