@@ -2,7 +2,9 @@
 //! orders: order axioms (total order, compatibility with multiplication,
 //! constant least, block elimination), FLD-R06 leading-term examples,
 //! ring/dimension/syntax/limit faults, canonical normalization, `is_monic`,
-//! and storage costs.
+//! storage costs, 96-row fixture replay, exact resource-bound limits,
+//! every-charge-point cancellation, 2 MiB stack depth traversal, and seeded
+//! random library calls.
 
 #![allow(
     clippy::expect_used,
@@ -19,6 +21,7 @@ mod support;
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::panic::catch_unwind;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
@@ -29,8 +32,8 @@ use kalyx::number::{Integer, Rational};
 use kalyx::polynomial::PolynomialRing;
 use kalyx::term::{Term, TermKind};
 use kalyx::{
-    Context, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, LimitScope, Limits, Span,
-    parse,
+    Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, LimitScope, Limits,
+    Span, parse,
 };
 use support::{Sequence, case};
 
@@ -1767,4 +1770,639 @@ fn multivariate_fixture_ninety_six_rows_match_library() {
             );
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Resource bounds, cancellation, rollback, deep traversal, and random calls
+
+const RB_HELD: Storage = Storage::new(2, 11);
+
+type PolySnapshot = (Vec<Vec<u32>>, Vec<Rational>);
+type MultivariateOp = Box<dyn Fn(&mut Context) -> kalyx::Result<MultivariatePolynomial<Rationals>>>;
+type RandomMvOutcome = std::result::Result<PolySnapshot, (ErrorKind, Option<LimitId>)>;
+
+fn snapshot_poly(poly: &MultivariatePolynomial<Rationals>) -> PolySnapshot {
+    (poly.monomials().to_vec(), poly.coefficients().to_vec())
+}
+
+struct MultivariateRepresentative {
+    name: &'static str,
+    expected: MultivariatePolynomial<Rationals>,
+    expected_work: u64,
+    expected_nodes: u64,
+    expected_bytes: u64,
+    expected_charges: u64,
+    run: MultivariateOp,
+    inputs: Box<dyn Fn() -> Vec<PolySnapshot>>,
+    exponent_limit: Option<u64>,
+}
+
+impl MultivariateRepresentative {
+    fn held_run(&self, mut c: Context) -> (kalyx::Result<MultivariatePolynomial<Rationals>>, u64) {
+        let before_inputs = (self.inputs)();
+        let token = c.reserve(RB_HELD).unwrap();
+        let retained_before = c.retained();
+        let outcome = (self.run)(&mut c);
+        assert_eq!(
+            c.retained(),
+            retained_before,
+            "{}: retained changed",
+            self.name
+        );
+        assert_eq!(
+            (self.inputs)(),
+            before_inputs,
+            "{}: inputs changed",
+            self.name
+        );
+        c.release(token);
+        (outcome, c.work_used())
+    }
+
+    fn least_storage_limit(&self, field: LimitField) -> u64 {
+        let mut limit = match field {
+            LimitField::Nodes => RB_HELD.nodes,
+            LimitField::StorageBytes => RB_HELD.bytes,
+            other => panic!("unexpected storage field {other:?}"),
+        };
+        loop {
+            let limits = match field {
+                LimitField::Nodes => Limits::new().with_max_nodes(limit),
+                LimitField::StorageBytes => Limits::new().with_max_storage_bytes(limit),
+                other => panic!("unexpected storage field {other:?}"),
+            };
+            let (outcome, _) = self.held_run(context(limits));
+            match outcome {
+                Ok(_) => return limit,
+                Err(error) => {
+                    assert_eq!(
+                        error.kind(),
+                        ErrorKind::ResourceLimit,
+                        "{}: {error}",
+                        self.name
+                    );
+                    let exceeded = error.exceeded().unwrap();
+                    assert_eq!(
+                        exceeded.id(),
+                        &LimitId::Field(field),
+                        "{}: {error}",
+                        self.name
+                    );
+                    let needed = exceeded.amount().value();
+                    assert!(needed > limit, "{}: {needed} <= {limit}", self.name);
+                    limit = needed;
+                }
+            }
+        }
+    }
+}
+
+fn rb_representatives() -> Vec<MultivariateRepresentative> {
+    let mut build = default_context();
+
+    // Representative multiply in Q[x, y] (grevlex):
+    // (x^2 y + 3/2 x - 1) * (2 x y^2 - y + 5/3)
+    // = 2 x^3 y^3 + 2 x^2 y^2 + 5/3 x^2 y - 2 x y^2 - 3/2 x y + 5/2 x + y - 5/3 (8 terms)
+    let r_b01 = MultivariateRing::new(
+        Rationals,
+        &["x", "y"],
+        MonomialOrder::GradedReverseLex,
+        &mut build,
+    )
+    .unwrap();
+    let a_b01 = r_b01
+        .from_terms(
+            &[
+                (&[2, 1], Rational::from(1_i64)),
+                (&[1, 0], rational(3, 2)),
+                (&[0, 0], Rational::from(-1_i64)),
+            ],
+            &mut build,
+        )
+        .unwrap();
+    let b_b01 = r_b01
+        .from_terms(
+            &[
+                (&[1, 2], Rational::from(2_i64)),
+                (&[0, 1], Rational::from(-1_i64)),
+                (&[0, 0], rational(5, 3)),
+            ],
+            &mut build,
+        )
+        .unwrap();
+    let exp_b01 = r_b01
+        .from_terms(
+            &[
+                (&[0, 0], rational(-5, 3)),
+                (&[0, 1], Rational::from(1_i64)),
+                (&[1, 0], rational(5, 2)),
+                (&[1, 1], rational(-3, 2)),
+                (&[1, 2], Rational::from(-2_i64)),
+                (&[2, 1], rational(5, 3)),
+                (&[2, 2], Rational::from(2_i64)),
+                (&[3, 3], Rational::from(2_i64)),
+            ],
+            &mut build,
+        )
+        .unwrap();
+    assert_eq!(exp_b01.monomials().len(), 8);
+    let a_b01_in = a_b01.clone();
+    let b_b01_in = b_b01.clone();
+    let b01 = MultivariateRepresentative {
+        name: "multiply",
+        expected: exp_b01,
+        expected_work: 37,
+        expected_nodes: 51,
+        expected_bytes: 202,
+        expected_charges: 37,
+        run: Box::new(move |c| r_b01.multiply(&a_b01, &b_b01, c)),
+        inputs: Box::new(move || vec![snapshot_poly(&a_b01_in), snapshot_poly(&b_b01_in)]),
+        exponent_limit: None,
+    };
+
+    // Representative power in Q[x, y] (lex): (x + 2y - 1/2)^4 (15 terms)
+    let r_b02 =
+        MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::Lex, &mut build).unwrap();
+    let a_b02 = r_b02
+        .from_terms(
+            &[
+                (&[1, 0], Rational::from(1_i64)),
+                (&[0, 1], Rational::from(2_i64)),
+                (&[0, 0], rational(-1, 2)),
+            ],
+            &mut build,
+        )
+        .unwrap();
+    let exp_b02 = r_b02
+        .from_terms(
+            &[
+                (&[0, 0], rational(1, 16)),
+                (&[0, 1], Rational::from(-1_i64)),
+                (&[0, 2], Rational::from(6_i64)),
+                (&[0, 3], Rational::from(-16_i64)),
+                (&[0, 4], Rational::from(16_i64)),
+                (&[1, 0], rational(-1, 2)),
+                (&[1, 1], Rational::from(6_i64)),
+                (&[1, 2], Rational::from(-24_i64)),
+                (&[1, 3], Rational::from(32_i64)),
+                (&[2, 0], rational(3, 2)),
+                (&[2, 1], Rational::from(-12_i64)),
+                (&[2, 2], Rational::from(24_i64)),
+                (&[3, 0], Rational::from(-2_i64)),
+                (&[3, 1], Rational::from(8_i64)),
+                (&[4, 0], Rational::from(1_i64)),
+            ],
+            &mut build,
+        )
+        .unwrap();
+    assert_eq!(exp_b02.monomials().len(), 15);
+    let a_b02_in = a_b02.clone();
+    let b02 = MultivariateRepresentative {
+        name: "power",
+        expected: exp_b02,
+        expected_work: 205,
+        expected_nodes: 93,
+        expected_bytes: 392,
+        expected_charges: 205,
+        run: Box::new(move |c| r_b02.power(&a_b02, 4, c)),
+        inputs: Box::new(move || vec![snapshot_poly(&a_b02_in)]),
+        exponent_limit: Some(4),
+    };
+
+    // Representative substitute in Q[x, y, z] (block(1)):
+    // x^2 y - 3 y z + 1/4 with { x -> y + z, y -> x^2 - 1 }
+    // = (y + z)^2 (x^2 - 1) - 3 (x^2 - 1) z + 1/4
+    let r_b03 = MultivariateRing::new(
+        Rationals,
+        &["x", "y", "z"],
+        MonomialOrder::block(1),
+        &mut build,
+    )
+    .unwrap();
+    let a_b03 = r_b03
+        .from_terms(
+            &[
+                (&[2, 1, 0], Rational::from(1_i64)),
+                (&[0, 1, 1], Rational::from(-3_i64)),
+                (&[0, 0, 0], rational(1, 4)),
+            ],
+            &mut build,
+        )
+        .unwrap();
+    let sub_x = r_b03
+        .from_terms(
+            &[
+                (&[0, 1, 0], Rational::from(1_i64)),
+                (&[0, 0, 1], Rational::from(1_i64)),
+            ],
+            &mut build,
+        )
+        .unwrap();
+    let sub_y = r_b03
+        .from_terms(
+            &[
+                (&[2, 0, 0], Rational::from(1_i64)),
+                (&[0, 0, 0], Rational::from(-1_i64)),
+            ],
+            &mut build,
+        )
+        .unwrap();
+    let bindings_b03 = BTreeMap::from([
+        ("x".to_owned(), sub_x.clone()),
+        ("y".to_owned(), sub_y.clone()),
+    ]);
+    let exp_b03 = r_b03
+        .from_terms(
+            &[
+                (&[0, 0, 0], rational(1, 4)),
+                (&[0, 0, 1], Rational::from(3_i64)),
+                (&[0, 0, 2], Rational::from(-1_i64)),
+                (&[0, 1, 1], Rational::from(-2_i64)),
+                (&[0, 2, 0], Rational::from(-1_i64)),
+                (&[2, 0, 1], Rational::from(-3_i64)),
+                (&[2, 0, 2], Rational::from(1_i64)),
+                (&[2, 1, 1], Rational::from(2_i64)),
+                (&[2, 2, 0], Rational::from(1_i64)),
+            ],
+            &mut build,
+        )
+        .unwrap();
+    let a_b03_in = a_b03.clone();
+    let sub_x_in = sub_x;
+    let sub_y_in = sub_y;
+    let b03 = MultivariateRepresentative {
+        name: "substitute",
+        expected: exp_b03,
+        expected_work: 96,
+        expected_nodes: 61,
+        expected_bytes: 233,
+        expected_charges: 93,
+        run: Box::new(move |c| r_b03.substitute(&a_b03, &bindings_b03, c)),
+        inputs: Box::new(move || {
+            vec![
+                snapshot_poly(&a_b03_in),
+                snapshot_poly(&sub_x_in),
+                snapshot_poly(&sub_y_in),
+            ]
+        }),
+        exponent_limit: None,
+    };
+
+    vec![b01, b02, b03]
+}
+
+#[test]
+fn representative_multivariate_ops_succeed_at_exact_limits_and_fail_one_below() {
+    let reps = rb_representatives();
+    for rep in &reps {
+        let name = rep.name;
+        let (outcome, work) = rep.held_run(default_context());
+        let poly = outcome.unwrap();
+        assert_eq!(
+            poly.monomials(),
+            rep.expected.monomials(),
+            "{name} monomials"
+        );
+        assert_eq!(
+            poly.coefficients(),
+            rep.expected.coefficients(),
+            "{name} coefficients"
+        );
+        let nodes = rep.least_storage_limit(LimitField::Nodes);
+        let bytes = rep.least_storage_limit(LimitField::StorageBytes);
+        assert_eq!(work, rep.expected_work, "{name} work");
+        assert_eq!(nodes - RB_HELD.nodes, rep.expected_nodes, "{name} nodes");
+        assert_eq!(bytes - RB_HELD.bytes, rep.expected_bytes, "{name} bytes");
+
+        let mut exact = Limits::new()
+            .with_max_work(work)
+            .with_max_nodes(nodes)
+            .with_max_storage_bytes(bytes);
+        if let Some(exp) = rep.exponent_limit {
+            exact = exact.with_max_exponent(exp);
+        }
+
+        let (exact_outcome, used) = rep.held_run(context(exact));
+        let exact_poly = exact_outcome.unwrap();
+        assert_eq!(
+            exact_poly.monomials(),
+            rep.expected.monomials(),
+            "{name} exact"
+        );
+        assert_eq!(
+            exact_poly.coefficients(),
+            rep.expected.coefficients(),
+            "{name} exact"
+        );
+        assert_eq!(used, work, "{name} exact work");
+
+        let mut checks = vec![
+            (LimitField::Work, work, exact.with_max_work(work - 1)),
+            (LimitField::Nodes, nodes, exact.with_max_nodes(nodes - 1)),
+            (
+                LimitField::StorageBytes,
+                bytes,
+                exact.with_max_storage_bytes(bytes - 1),
+            ),
+        ];
+        if let Some(exp) = rep.exponent_limit {
+            checks.push((LimitField::Exponent, exp, exact.with_max_exponent(exp - 1)));
+        }
+
+        for (field, needed, tight) in checks {
+            let (err_outcome, _) = rep.held_run(context(tight));
+            let err = err_outcome.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{name}: {field:?}");
+            let exceeded = err.exceeded().unwrap();
+            assert_eq!(exceeded.id(), &LimitId::Field(field), "{name}: {field:?}");
+            assert_eq!(exceeded.allowed(), needed - 1, "{name}: {field:?}");
+            assert_eq!(
+                exceeded.amount(),
+                LimitAmount::Required(needed),
+                "{name}: {field:?}"
+            );
+            let expected_scope = match field {
+                LimitField::Nodes | LimitField::StorageBytes => Some(LimitScope::Value),
+                _ => None,
+            };
+            assert_eq!(exceeded.scope(), expected_scope, "{name}: {field:?}");
+        }
+    }
+}
+
+#[test]
+fn cancellation_at_every_charge_point_of_multivariate_ops() {
+    let reps = rb_representatives();
+    for rep in &reps {
+        let name = rep.name;
+        let probe = CountingProbe::never();
+        let (outcome, work) = rep.held_run(observed(Limits::new(), &probe));
+        let poly = outcome.unwrap();
+        assert_eq!(poly.monomials(), rep.expected.monomials(), "{name}");
+        let points = probe.polls();
+        assert_eq!(points, rep.expected_charges, "{name} charge points");
+        assert_eq!(work, rep.expected_work, "{name} work");
+
+        // Immediate cancellation via CancelFlag.
+        let flag = CancelFlag::new();
+        flag.cancel();
+        let (flagged_outcome, flagged_work) = rep.held_run(Context::new(Limits::new(), flag));
+        assert_eq!(
+            flagged_outcome.unwrap_err().kind(),
+            ErrorKind::Cancelled,
+            "{name}: immediate cancel"
+        );
+        assert_eq!(flagged_work, 0, "{name}: immediate cancel work");
+
+        // Cancellation at every charge point 1..=K.
+        for k in 1..=points {
+            let point_probe = CountingProbe::after(k - 1);
+            let (point_outcome, used) = rep.held_run(observed(Limits::new(), &point_probe));
+            let err = point_outcome.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Cancelled, "{name}: point {k}");
+            assert_eq!(point_probe.polls(), k, "{name}: point {k} polls");
+            assert!(used < work, "{name}: point {k} work {used} < {work}");
+        }
+    }
+}
+
+#[test]
+fn deep_multivariate_ops_run_on_two_mib_thread_stack() {
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let mut build = context(
+                Limits::new()
+                    .with_max_depth(4_096)
+                    .with_max_work(1_000_000)
+                    .with_max_nodes(1_000_000)
+                    .with_max_storage_bytes(16 << 20),
+            );
+            let ring =
+                MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::Lex, &mut build)
+                    .unwrap();
+            let f = parse("1 + x + x^2 - x*(x + 1)", &mut build).unwrap();
+            let one = Term::number(Rational::from(1_i64), &mut build).unwrap();
+            let mut chain = parse("x + y", &mut build).unwrap();
+            for _ in 0..1_250 {
+                let scaled = Term::product(&[f.clone(), chain], &mut build).unwrap();
+                chain = Term::sum(&[scaled, one.clone()], &mut build).unwrap();
+            }
+            let depth = chain.depth();
+            assert_eq!(depth, 2_504);
+
+            // Runs expand, substitute, and to_term cleanly on 2 MiB stack with max_depth = 4096.
+            let mut run_ctx = context(
+                Limits::new()
+                    .with_max_depth(4_096)
+                    .with_max_work(1_000_000)
+                    .with_max_nodes(1_000_000)
+                    .with_max_storage_bytes(16 << 20),
+            );
+            let expanded = ring.expand(&chain, &mut run_ctx).unwrap();
+            assert_eq!(run_ctx.work_used(), 135_024);
+            assert_eq!(ring.storage(&expanded), Storage::new(9, 43));
+            assert_eq!(expanded.monomials(), &[vec![0, 0], vec![0, 1], vec![1, 0]]);
+            assert_eq!(
+                expanded.coefficients(),
+                &[
+                    Rational::from(1_250_i64),
+                    Rational::from(1_i64),
+                    Rational::from(1_i64),
+                ]
+            );
+
+            let sub_x = ring
+                .expand(&parse("x + 2*y", &mut run_ctx).unwrap(), &mut run_ctx)
+                .unwrap();
+            let sub_y = ring
+                .expand(&parse("y - 1", &mut run_ctx).unwrap(), &mut run_ctx)
+                .unwrap();
+            let bindings = BTreeMap::from([("x".to_owned(), sub_x), ("y".to_owned(), sub_y)]);
+            let substituted = ring.substitute(&expanded, &bindings, &mut run_ctx).unwrap();
+            assert_eq!(
+                substituted.monomials(),
+                &[vec![0, 0], vec![0, 1], vec![1, 0]]
+            );
+            assert_eq!(
+                substituted.coefficients(),
+                &[
+                    Rational::from(1_249_i64),
+                    Rational::from(3_i64),
+                    Rational::from(1_i64),
+                ]
+            );
+            let converted = ring.to_term(&substituted, &mut run_ctx).unwrap();
+            assert_eq!(converted.display(&mut run_ctx).unwrap(), "1249 + x + 3*y");
+
+            // Tightened max_depth < depth fails at entry with ResourceLimit(Depth) and 0 work.
+            let mut tight = context(Limits::new().with_max_depth(depth - 1).with_max_work(0));
+            let err = ring.expand(&chain, &mut tight).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+            let exceeded = err.exceeded().unwrap();
+            assert_eq!(exceeded.id(), &LimitId::Field(LimitField::Depth));
+            assert_eq!(exceeded.allowed(), depth - 1);
+            assert_eq!(exceeded.amount(), LimitAmount::Required(depth));
+            assert_eq!(tight.work_used(), 0);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+const RANDOM_MV_SEED: u64 = 0x5EED_0000_0000_0406;
+
+fn random_mv_poly(
+    ring: &MultivariateRing<Rationals>,
+    seq: &mut Sequence,
+    max_exp: i64,
+    c: &mut Context,
+) -> MultivariatePolynomial<Rationals> {
+    let term_count = seq.index(5);
+    let mut terms = Vec::with_capacity(term_count);
+    for _ in 0..term_count {
+        let e0 = u32::try_from(seq.next_in(0, max_exp)).unwrap();
+        let e1 = u32::try_from(seq.next_in(0, max_exp)).unwrap();
+        let num = seq.next_in(-7, 7);
+        let den = seq.next_in(1, 5);
+        terms.push(([e0, e1], rational(num, den)));
+    }
+    let refs: Vec<(&[u32], Rational)> = terms
+        .iter()
+        .map(|(p, coeff)| (p.as_slice(), coeff.clone()))
+        .collect();
+    ring.from_terms(&refs, c).unwrap()
+}
+
+fn random_mv_limits(seq: &mut Sequence) -> Limits {
+    let limits = Limits::new();
+    match seq.index(8) {
+        0 => limits.with_max_work(u64::try_from(seq.next_in(0, 60)).unwrap()),
+        1 => limits.with_max_nodes(u64::try_from(seq.next_in(0, 32)).unwrap()),
+        2 => limits.with_max_storage_bytes(u64::try_from(seq.next_in(0, 200)).unwrap()),
+        3 => limits.with_max_exponent(u64::try_from(seq.next_in(0, 8)).unwrap()),
+        _ => limits,
+    }
+}
+
+fn run_random_mv_case(index: u64) -> (RandomMvOutcome, bool, u64) {
+    let mut seq = Sequence::new(RANDOM_MV_SEED + index);
+    let mut build = context(
+        Limits::new()
+            .with_max_work(1_000_000)
+            .with_max_nodes(100_000)
+            .with_max_storage_bytes(1 << 20),
+    );
+    let order = *seq.pick(&[
+        MonomialOrder::Lex,
+        MonomialOrder::GradedLex,
+        MonomialOrder::GradedReverseLex,
+        MonomialOrder::block(1),
+    ]);
+    let ring = MultivariateRing::new(Rationals, &["x", "y"], order, &mut build).unwrap();
+    let a = random_mv_poly(&ring, &mut seq, 4, &mut build);
+    let b = random_mv_poly(&ring, &mut seq, 4, &mut build);
+    let op = seq.index(3);
+    let exp = u64::try_from(seq.next_in(0, 6)).unwrap();
+    let sub_x = random_mv_poly(&ring, &mut seq, 2, &mut build);
+    let sub_y = random_mv_poly(&ring, &mut seq, 2, &mut build);
+    let mut bindings = BTreeMap::new();
+    match seq.index(4) {
+        0 => {
+            bindings.insert("x".to_owned(), sub_x.clone());
+        }
+        1 => {
+            bindings.insert("x".to_owned(), sub_x.clone());
+            bindings.insert("y".to_owned(), sub_y.clone());
+        }
+        2 => {
+            bindings.insert("y".to_owned(), sub_y.clone());
+        }
+        _ => {
+            if seq.index(10) == 0 {
+                bindings.insert("z".to_owned(), sub_x.clone());
+            }
+        }
+    }
+    let limits = random_mv_limits(&mut seq);
+    let mut c = context(limits);
+    let held = c.reserve(RB_HELD);
+    let retained_before = c.retained();
+    let a_snap = snapshot_poly(&a);
+    let b_snap = snapshot_poly(&b);
+    let sub_x_snap = snapshot_poly(&sub_x);
+    let sub_y_snap = snapshot_poly(&sub_y);
+
+    let result: kalyx::Result<MultivariatePolynomial<Rationals>> = match op {
+        0 => ring.multiply(&a, &b, &mut c),
+        1 => ring.power(&a, exp, &mut c),
+        _ => ring.substitute(&a, &bindings, &mut c),
+    };
+
+    let unchanged = c.retained() == retained_before
+        && snapshot_poly(&a) == a_snap
+        && snapshot_poly(&b) == b_snap
+        && snapshot_poly(&sub_x) == sub_x_snap
+        && snapshot_poly(&sub_y) == sub_y_snap;
+    if let Ok(token) = held {
+        c.release(token);
+    }
+    let work = c.work_used();
+    let outcome = result
+        .map(|poly| {
+            assert_canonical_rationals(&poly, order, 2);
+            snapshot_poly(&poly)
+        })
+        .map_err(|err: Error| (err.kind(), err.exceeded().map(|e| e.id().clone())));
+    (outcome, unchanged, work)
+}
+
+#[test]
+fn seeded_random_multivariate_library_calls_never_panic() {
+    let mut ok_count = 0_u64;
+    let mut work_errs = 0_u64;
+    let mut node_errs = 0_u64;
+    let mut byte_errs = 0_u64;
+    let mut exp_errs = 0_u64;
+    let mut unknown_errs = 0_u64;
+
+    for index in 0..1_000_u64 {
+        let attempt = catch_unwind(|| run_random_mv_case(index));
+        assert!(attempt.is_ok(), "random multivariate case {index} panicked");
+        let (outcome, unchanged, work) = attempt.unwrap();
+        assert!(
+            unchanged,
+            "case {index}: inputs or retained storage changed"
+        );
+        let (replay_outcome, _, replay_work) = run_random_mv_case(index);
+        assert_eq!(
+            replay_outcome, outcome,
+            "case {index}: deterministic outcome"
+        );
+        assert_eq!(replay_work, work, "case {index}: deterministic work");
+
+        match outcome {
+            Ok(_) => ok_count += 1,
+            Err((ErrorKind::ResourceLimit, Some(LimitId::Field(LimitField::Work)))) => {
+                work_errs += 1
+            }
+            Err((ErrorKind::ResourceLimit, Some(LimitId::Field(LimitField::Nodes)))) => {
+                node_errs += 1
+            }
+            Err((ErrorKind::ResourceLimit, Some(LimitId::Field(LimitField::StorageBytes)))) => {
+                byte_errs += 1
+            }
+            Err((ErrorKind::ResourceLimit, Some(LimitId::Field(LimitField::Exponent)))) => {
+                exp_errs += 1
+            }
+            Err((ErrorKind::Fault(FaultKind::UnknownSymbol), None)) => unknown_errs += 1,
+            Err(other) => panic!("case {index}: unexpected error {other:?}"),
+        }
+    }
+    assert!(ok_count > 0);
+    assert!(work_errs > 0);
+    assert!(node_errs > 0);
+    assert!(byte_errs > 0);
+    assert!(exp_errs > 0);
+    assert!(unknown_errs > 0);
 }

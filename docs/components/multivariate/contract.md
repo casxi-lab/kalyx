@@ -159,7 +159,9 @@ is the number of variables of the ring.
   fields and ring-only construction.
 - **Evidence.** `multivariate_canonical_forms_normalization_is_monic_and_storage_hold`
   and `multivariate_ring_and_dimension_faults_report_expected_kinds` in
-  `tests/multivariate.rs`, and the statements of the specification that
+  `tests/multivariate.rs`,
+  `multivariate_rings_satisfy_ring_axioms_under_property_tool` in
+  `tests/coefficient.rs`, and the statements of the specification that
   [requirements and statements](#requirements-and-statements) lists.
 
 ### MVP-R01
@@ -192,6 +194,8 @@ assume that their operands belong to it; they never compare rings.
   `multivariate_canonical_forms_normalization_is_monic_and_storage_hold` and
   `multivariate_measure_matches_frozen_storage_formula` in
   `tests/multivariate.rs`,
+  `multivariate_rings_charge_exactly_and_cancel_at_every_point` in
+  `tests/coefficient.rs`,
   `different_multivariate_rings_fail_with_variable_mismatch` in
   `src/coefficient/tests.rs`, and the statements of the specification that
   [requirements and statements](#requirements-and-statements) lists.
@@ -242,7 +246,9 @@ element of the parent is not part of this entry.
   `src/multivariate.rs` and `src/multivariate/ring.rs`.
 - **Evidence.** `multivariate_canonical_forms_normalization_is_monic_and_storage_hold`
   and `multivariate_ring_and_dimension_faults_report_expected_kinds` in
-  `tests/multivariate.rs`, and the statements of the specification that
+  `tests/multivariate.rs`,
+  `multivariate_rings_satisfy_ring_axioms_under_property_tool` in
+  `tests/coefficient.rs`, and the statements of the specification that
   [requirements and statements](#requirements-and-statements) lists.
 
 ### MVP-R04
@@ -269,7 +275,9 @@ over $\mathbb F_5$. The expansion of terms and the conversion back to terms,
 - **Evidence.** `multivariate_canonical_forms_normalization_is_monic_and_storage_hold`
   and `multivariate_operations_conversions_and_single_impl_hold` in
   `tests/multivariate.rs` (covering $\mathbb{Q}$, $\mathbb F_2$,
-  $\mathbb F_5$ and $\mathbb{Z}/6$ and $\mathbb{Z}/1$), and the statements
+  $\mathbb F_5$ and $\mathbb{Z}/6$ and $\mathbb{Z}/1$),
+  `multivariate_rings_satisfy_ring_axioms_under_property_tool` in
+  `tests/coefficient.rs`, and the statements
   of the specification that
   [requirements and statements](#requirements-and-statements) lists.
 
@@ -297,9 +305,15 @@ with the coefficient 0.
   in `src/multivariate/coefficient_ring.rs`.
 - **Evidence.** `multivariate_canonical_forms_normalization_is_monic_and_storage_hold`,
   `multivariate_operations_conversions_and_single_impl_hold`,
-  `multivariate_ring_and_dimension_faults_report_expected_kinds` and
-  `multivariate_fixture_ninety_six_rows_match_library` in
-  `tests/multivariate.rs`, and the statements of the specification that
+  `multivariate_ring_and_dimension_faults_report_expected_kinds`,
+  `multivariate_fixture_ninety_six_rows_match_library`,
+  `representative_multivariate_ops_succeed_at_exact_limits_and_fail_one_below`,
+  `cancellation_at_every_charge_point_of_multivariate_ops`, and
+  `seeded_random_multivariate_library_calls_never_panic` in
+  `tests/multivariate.rs`,
+  `multivariate_rings_satisfy_ring_axioms_under_property_tool` and
+  `multivariate_rings_charge_exactly_and_cancel_at_every_point` in
+  `tests/coefficient.rs`, and the statements of the specification that
   [requirements and statements](#requirements-and-statements) lists.
 
 ### FLD-R03
@@ -315,7 +329,10 @@ powers; a negative power in a term fails its expansion, as
 [MVP-R06](#mvp-r06) states.
 
 - **Implemented here.** `power` in `src/multivariate/arithmetic.rs`.
-- **Evidence.** `multivariate_operations_conversions_and_single_impl_hold` in
+- **Evidence.** `multivariate_operations_conversions_and_single_impl_hold`,
+  `representative_multivariate_ops_succeed_at_exact_limits_and_fail_one_below`,
+  `cancellation_at_every_charge_point_of_multivariate_ops`, and
+  `seeded_random_multivariate_library_calls_never_panic` in
   `tests/multivariate.rs`, and the statements of the specification that
   [requirements and statements](#requirements-and-statements) lists.
 
@@ -341,8 +358,9 @@ defined at every assignment, and its value is the value of the polynomial
 at the values of the names of the variables.
 
 - **Implemented here.** `expand` in `src/multivariate/expansion.rs`.
-- **Evidence.** `multivariate_operations_conversions_and_single_impl_hold` and
-  `multivariate_fixture_ninety_six_rows_match_library` in
+- **Evidence.** `multivariate_operations_conversions_and_single_impl_hold`,
+  `multivariate_fixture_ninety_six_rows_match_library`, and
+  `deep_multivariate_ops_run_on_two_mib_thread_stack` in
   `tests/multivariate.rs`, and the statements of the specification that
   [requirements and statements](#requirements-and-statements) lists.
 
@@ -369,8 +387,9 @@ ring that [MVP-R01](#mvp-r01) builds, it expands back into the polynomial by
 [MVP-R06](#mvp-r06).
 
 - **Implemented here.** `to_term` in `src/multivariate/conversion.rs`.
-- **Evidence.** `multivariate_operations_conversions_and_single_impl_hold` and
-  `multivariate_fixture_ninety_six_rows_match_library` in
+- **Evidence.** `multivariate_operations_conversions_and_single_impl_hold`,
+  `multivariate_fixture_ninety_six_rows_match_library`, and
+  `deep_multivariate_ops_run_on_two_mib_thread_stack` in
   `tests/multivariate.rs`, and the statements of the specification that
   [requirements and statements](#requirements-and-statements) lists.
 
@@ -584,6 +603,28 @@ polynomial inspectors, perform pure bounded reads and omit `context`.
   remaining variables. Both `MonomialOrder` and `Block` are
   `#[non_exhaustive]` so general within-block monomial orders can be added in
   a future release without breaking callers.
+- **Property checks, resource bounds, cancellation and rollback.** In
+  `tests/coefficient.rs` and `tests/field_properties/multivariate_rings.rs`,
+  `multivariate_rings_satisfy_ring_axioms_under_property_tool` verifies the
+  ring axioms, model agreement against an independent sparse polynomial model,
+  characteristic (including additive Frobenius), and exact `ZeroTest` across
+  1,000 seeded cases each on $\mathbb{Q}[x, y]$ and $\mathbb F_p[x, y]$ for
+  the five primes (`GradedReverseLex`, `Lex`, and `Block { first: 1 }`), and
+  `multivariate_rings_charge_exactly_and_cancel_at_every_point` verifies
+  work accounting and every-point cancellation across 1,000 seeded runs per
+  ring covering `CoefficientRing` methods, `same_parent`, `power`,
+  `derivative`, `evaluate`, and `substitute`. In `tests/multivariate.rs`,
+  `representative_multivariate_ops_succeed_at_exact_limits_and_fail_one_below`
+  and `cancellation_at_every_charge_point_of_multivariate_ops` check exact
+  limits (`max_work`, `max_nodes`, `max_storage_bytes`, `max_exponent`),
+  one-below failures, and every-point cancellation ($1..=K$) on `multiply`,
+  `power`, and `substitute` while preserving inputs and `Context::retained()`,
+  `deep_multivariate_ops_run_on_two_mib_thread_stack` verifies 2,500-layer
+  nested `expand`, `substitute`, and `to_term` on a 2 MiB stack (and
+  `LimitField::Depth` rejection below depth), and
+  `seeded_random_multivariate_library_calls_never_panic` executes 1,000
+  fixed-seed random calls across `multiply`, `power`, and `substitute` with
+  mixed limits and zero panics.
 
 ## Extractability
 
