@@ -143,6 +143,9 @@ fn take_whole(
             });
             Ok(())
         }
+        TermShape::Condition(_) => Err(node::syntax_class_error(
+            "a condition cannot be an operand of a sum",
+        )),
     }
 }
 
@@ -527,7 +530,10 @@ fn sum_parts(sum: &Term) -> Result<(&Rational, &[Rational])> {
         | TermShape::Symbol(_)
         | TermShape::Call(_)
         | TermShape::Power(_)
-        | TermShape::Product(_) => Err(internal("the parts of a sum of a term that is not a sum")),
+        | TermShape::Product(_)
+        | TermShape::Condition(_) => {
+            Err(internal("the parts of a sum of a term that is not a sum"))
+        }
     }
 }
 

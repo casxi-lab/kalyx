@@ -15,8 +15,8 @@ use crate::context::{Storage, StorageCost};
 use crate::number::Rational;
 use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result};
 
-use super::Term;
 use super::exponent;
+use super::{CallClass, CondShape, Term};
 
 /// The shape of a node, with the data that the node holds itself. The
 /// children of the node are kept apart, in [`TermNode::children`].
@@ -37,6 +37,9 @@ pub(super) enum TermShape {
     /// A sum with this constant and one coefficient per monomial; the
     /// children are the cores of the monomials, in the same order.
     Sum(Rational, Vec<Rational>),
+    /// A condition node (`TermKind::Condition`); the children depend on the
+    /// condition shape.
+    Condition(CondShape),
 }
 
 /// A named constant of rank 1, an exact number other than 0. Constants are
@@ -65,24 +68,6 @@ impl NamedConstant {
 pub(super) struct CallHead {
     pub(super) name: Box<str>,
     pub(super) class: CallClass,
-}
-
-/// What the head of a call names. Calls of one name order `Registered`
-/// before `Formal`. The call constructor builds only registered calls.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "no constructor builds a formal call; only the tests of the term core build one"
-    )
-)]
-#[non_exhaustive]
-#[derive(Clone, Copy)]
-pub(super) enum CallClass {
-    /// A function of the function registry.
-    Registered,
-    /// A formal call, whose head the registry does not hold.
-    Formal,
 }
 
 /// One node of a term. A node never changes after it is built.
@@ -296,6 +281,17 @@ fn allocate(shape: TermShape, children: Vec<Term>, measure: NodeMeasure) -> Term
     }))
 }
 
+/// Whether `term` is a condition (`TermKind::Condition`).
+pub(super) fn is_condition(term: &Term) -> bool {
+    matches!(term.0.shape, TermShape::Condition(_))
+}
+
+/// The `Fault(Syntax)` error for an operand of the wrong syntax class
+/// (a condition in a value position or a value in a condition position).
+pub(super) fn syntax_class_error(message: &str) -> Error {
+    Error::new(FaultKind::Syntax, None, message)
+}
+
 /// Whether `term` is a sum.
 pub(super) fn is_sum(term: &Term) -> bool {
     matches!(term.0.shape, TermShape::Sum(_, _))
@@ -310,7 +306,8 @@ pub(super) fn constant_of(term: &Term) -> Option<NamedConstant> {
         | TermShape::Call(_)
         | TermShape::Power(_)
         | TermShape::Product(_)
-        | TermShape::Sum(_, _) => None,
+        | TermShape::Sum(_, _)
+        | TermShape::Condition(_) => None,
     }
 }
 
@@ -343,7 +340,8 @@ pub(super) fn is_negative_power(shape: &TermShape) -> bool {
         | TermShape::Symbol(_)
         | TermShape::Call(_)
         | TermShape::Product(_)
-        | TermShape::Sum(_, _) => false,
+        | TermShape::Sum(_, _)
+        | TermShape::Condition(_) => false,
     }
 }
 
@@ -361,6 +359,27 @@ fn shape_bytes(shape: &TermShape, children: usize) -> Option<u64> {
         TermShape::Power(exponent) => Some(exponent::rendered_bytes(*exponent).saturating_add(4)),
         TermShape::Product(coefficient) => product_bytes(coefficient, children),
         TermShape::Sum(constant, coefficients) => sum_bytes(constant, coefficients),
+        TermShape::Condition(condition) => condition_bytes(condition, children),
+    }
+}
+
+/// The logical bytes of a condition node besides those of its children.
+fn condition_bytes(condition: &CondShape, children: usize) -> Option<u64> {
+    match condition {
+        CondShape::Truth(true) => Some(4),
+        CondShape::Truth(false) => Some(5),
+        CondShape::Comparison(relation) => Some((relation.symbol().len() as u64).saturating_add(4)),
+        CondShape::Predicate(property) => (property.len() as u64).checked_add(7),
+        CondShape::Defined => Some(11),
+        CondShape::Not => Some(7),
+        CondShape::And => match (children as u64).checked_mul(4) {
+            Some(operators) => operators.checked_add(3),
+            None => None,
+        },
+        CondShape::Or => match (children as u64).checked_mul(4) {
+            Some(operators) => operators.checked_add(2),
+            None => None,
+        },
     }
 }
 

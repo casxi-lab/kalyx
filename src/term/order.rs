@@ -22,8 +22,8 @@ use std::cmp::Ordering;
 
 use crate::{Context, Result};
 
-use super::Term;
-use super::node::{CallClass, TermShape, internal};
+use super::node::{TermShape, internal};
+use super::{CallClass, CondShape, Relation, Term};
 
 /// A pending comparison of the total order.
 enum TermOrderStep {
@@ -39,6 +39,8 @@ enum TermOrderStep {
     Lengths(usize, usize),
     /// The heads of two calls.
     Heads(Term, Term),
+    /// The shapes and head data of two conditions.
+    ConditionHeads(Term, Term),
     /// The cursor of the children of two nodes at this position: the
     /// arguments of two calls, the bases of two powers or the factors of two
     /// products.
@@ -78,6 +80,7 @@ fn order_step(
         TermOrderStep::Exponents(left, right) => Ok(order_integers(left, right)),
         TermOrderStep::Lengths(left, right) => Ok(order_lengths(left, right)),
         TermOrderStep::Heads(left, right) => order_heads(&left, &right, context),
+        TermOrderStep::ConditionHeads(left, right) => order_condition_heads(&left, &right, context),
         TermOrderStep::Children(left, right, index) => {
             next_children(stack, left, right, index);
             Ok(Ordering::Equal)
@@ -132,6 +135,12 @@ fn order_terms(
             stack.push(TermOrderStep::Monomials(left.clone(), right.clone(), 0));
             Ok(Ordering::Equal)
         }
+        (TermShape::Condition(_), TermShape::Condition(_)) => {
+            stack.push(TermOrderStep::Lengths(lefts.len(), rights.len()));
+            stack.push(TermOrderStep::Children(left.clone(), right.clone(), 0));
+            stack.push(TermOrderStep::ConditionHeads(left.clone(), right.clone()));
+            Ok(Ordering::Equal)
+        }
         _ => Err(internal("two terms of one rank have different kinds")),
     }
 }
@@ -146,6 +155,7 @@ pub(super) fn rank(term: &Term) -> u8 {
         TermShape::Power(_) => 4,
         TermShape::Product(_) => 5,
         TermShape::Sum(_, _) => 6,
+        TermShape::Condition(_) => 7,
     }
 }
 
@@ -234,9 +244,59 @@ const fn class_rank(class: CallClass) -> u8 {
     }
 }
 
+/// The shapes and head data of two conditions: shape rank, then relation or
+/// property name.
+fn order_condition_heads(left: &Term, right: &Term, context: &mut Context) -> Result<Ordering> {
+    match (&left.0.shape, &right.0.shape) {
+        (TermShape::Condition(a), TermShape::Condition(b)) => {
+            let by_shape = order_integers(cond_shape_rank(a) as i64, cond_shape_rank(b) as i64);
+            if by_shape != Ordering::Equal {
+                return Ok(by_shape);
+            }
+            match (a, b) {
+                (CondShape::Comparison(rel_a), CondShape::Comparison(rel_b)) => Ok(order_integers(
+                    relation_rank(*rel_a) as i64,
+                    relation_rank(*rel_b) as i64,
+                )),
+                (CondShape::Predicate(name_a), CondShape::Predicate(name_b)) => {
+                    order_names(name_a, name_b, context)
+                }
+                _ => Ok(Ordering::Equal),
+            }
+        }
+        _ => Err(internal("condition heads of terms that are not conditions")),
+    }
+}
+
+/// The rank of a condition shape within rank 7.
+const fn cond_shape_rank(shape: &CondShape) -> u8 {
+    match shape {
+        CondShape::Truth(false) => 0,
+        CondShape::Truth(true) => 1,
+        CondShape::Comparison(_) => 2,
+        CondShape::Predicate(_) => 3,
+        CondShape::Defined => 4,
+        CondShape::Not => 5,
+        CondShape::And => 6,
+        CondShape::Or => 7,
+    }
+}
+
+/// The rank of a comparison relation.
+const fn relation_rank(relation: Relation) -> u8 {
+    match relation {
+        Relation::Eq => 0,
+        Relation::Ne => 1,
+        Relation::Lt => 2,
+        Relation::Le => 3,
+        Relation::Gt => 4,
+        Relation::Ge => 5,
+    }
+}
+
 /// Two names by their UTF-8 bytes, charging one unit per byte of the
 /// shorter name.
-fn order_names(left: &str, right: &str, context: &mut Context) -> Result<Ordering> {
+pub(super) fn order_names(left: &str, right: &str, context: &mut Context) -> Result<Ordering> {
     let (left, right) = (left.as_bytes(), right.as_bytes());
     let common = shorter(left.len(), right.len());
     if common > 0 {

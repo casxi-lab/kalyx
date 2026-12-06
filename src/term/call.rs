@@ -42,15 +42,13 @@ use crate::registry::{
 };
 use crate::{Context, Error, FaultKind, Result, Span};
 
-use super::Term;
 use super::exponent;
-use super::node::{
-    self, CallClass, CallHead, NamedConstant, TermShape, internal, is_minus_one, is_one,
-};
+use super::node::{self, CallHead, NamedConstant, TermShape, internal, is_minus_one, is_one};
 use super::product;
 use super::root;
 use super::sum;
 use super::symbol;
+use super::{CallClass, Term};
 
 /// The canonical term of the call of the registered function `name` with
 /// `arguments`, in their given order.
@@ -64,6 +62,7 @@ pub(super) fn call(name: &str, arguments: &[Term], context: &mut Context) -> Res
             "the number of arguments is not the arity of the function",
         ));
     }
+    check_value_arguments(arguments)?;
     match degree_position(&record) {
         Some(position) => match arguments.get(position) {
             Some(degree) => match literal_degree(id, degree, context)? {
@@ -74,6 +73,20 @@ pub(super) fn call(name: &str, arguments: &[Term], context: &mut Context) -> Res
         },
         None => rules(id, arguments, implicit_degree(id), context),
     }
+}
+
+/// Rejects any condition argument to a registered call with `Fault(Syntax)`.
+fn check_value_arguments(arguments: &[Term]) -> Result<()> {
+    let mut index = 0;
+    while index < arguments.len() {
+        if node::is_condition(&arguments[index]) {
+            return Err(node::syntax_class_error(
+                "a condition cannot be an argument of a registered call",
+            ));
+        }
+        index += 1;
+    }
+    Ok(())
 }
 
 /// The record of the function `name`: the name is checked as a symbol name,
@@ -147,7 +160,8 @@ fn literal_degree(id: FunctionId, degree: &Term, context: &Context) -> Result<Op
         | TermShape::Call(_)
         | TermShape::Power(_)
         | TermShape::Product(_)
-        | TermShape::Sum(_, _) => Ok(None),
+        | TermShape::Sum(_, _)
+        | TermShape::Condition(_) => Ok(None),
     }
 }
 
@@ -326,7 +340,8 @@ fn is_call_of(term: &Term, id: FunctionId) -> bool {
         | TermShape::Symbol(_)
         | TermShape::Power(_)
         | TermShape::Product(_)
-        | TermShape::Sum(_, _) => false,
+        | TermShape::Sum(_, _)
+        | TermShape::Condition(_) => false,
     }
 }
 
@@ -384,7 +399,8 @@ fn is_zero_or_witness(term: &Term) -> bool {
         | TermShape::Symbol(_)
         | TermShape::Call(_)
         | TermShape::Power(_)
-        | TermShape::Sum(_, _) => false,
+        | TermShape::Sum(_, _)
+        | TermShape::Condition(_) => false,
     }
 }
 
@@ -413,7 +429,8 @@ fn multiple_of(term: &Term, constant: NamedConstant) -> Option<Rational> {
         | TermShape::Symbol(_)
         | TermShape::Call(_)
         | TermShape::Power(_)
-        | TermShape::Sum(_, _) => None,
+        | TermShape::Sum(_, _)
+        | TermShape::Condition(_) => None,
     }
 }
 
@@ -450,7 +467,8 @@ fn is_beyond_one(term: &Term, context: &mut Context) -> Result<bool> {
         | TermShape::Call(_)
         | TermShape::Power(_)
         | TermShape::Product(_)
-        | TermShape::Sum(_, _) => Ok(false),
+        | TermShape::Sum(_, _)
+        | TermShape::Condition(_) => Ok(false),
     }
 }
 
@@ -467,7 +485,8 @@ fn is_negative(term: &Term) -> Result<bool> {
         TermShape::Constant(_)
         | TermShape::Symbol(_)
         | TermShape::Call(_)
-        | TermShape::Power(_) => Ok(false),
+        | TermShape::Power(_)
+        | TermShape::Condition(_) => Ok(false),
     }
 }
 
@@ -550,7 +569,8 @@ fn point_slot(items: &FunctionItems, operand: &Term) -> Option<FunctionPointValu
         | TermShape::Call(_)
         | TermShape::Power(_)
         | TermShape::Product(_)
-        | TermShape::Sum(_, _) => None,
+        | TermShape::Sum(_, _)
+        | TermShape::Condition(_) => None,
     }
 }
 

@@ -39,6 +39,9 @@ pub(super) fn power(base: &Term, exponent: i64, context: &mut Context) -> Result
             let value = value.power(exponent, context)?;
             node::number(value, context)
         }
+        TermShape::Condition(_) => Err(node::syntax_class_error(
+            "a condition cannot be the base of a power",
+        )),
         TermShape::Constant(_)
         | TermShape::Symbol(_)
         | TermShape::Call(_)
@@ -65,7 +68,8 @@ fn power_of_term(base: &Term, exponent: i64, context: &mut Context) -> Result<Te
         | TermShape::Constant(_)
         | TermShape::Symbol(_)
         | TermShape::Call(_)
-        | TermShape::Power(_) => power_of_atom(base.clone(), exponent, context),
+        | TermShape::Power(_)
+        | TermShape::Condition(_) => power_of_atom(base.clone(), exponent, context),
     }
 }
 
@@ -136,7 +140,8 @@ fn merge_step(base: &Term, exponent: i64, context: &Context) -> Result<Option<(T
         | TermShape::Symbol(_)
         | TermShape::Call(_)
         | TermShape::Product(_)
-        | TermShape::Sum(_, _) => return Ok(None),
+        | TermShape::Sum(_, _)
+        | TermShape::Condition(_) => return Ok(None),
     };
     if !exponent::mergeable(inner, exponent) {
         return Ok(None);

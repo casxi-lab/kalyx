@@ -1755,8 +1755,8 @@ fn answer_kind(answer: &Answer) -> &'static str {
 }
 
 /// The kind of a shape of a term with a display rule, as the table of value
-/// kinds names it; the constants and the calls, which no request builds
-/// yet, have no row.
+/// kinds names it; the constants, calls, and conditions, which no request
+/// builds yet, have no row.
 fn shape_kind(kind: TermKind) -> Option<&'static str> {
     match kind {
         TermKind::Number => Some("number"),
@@ -1764,7 +1764,7 @@ fn shape_kind(kind: TermKind) -> Option<&'static str> {
         TermKind::Power => Some("power"),
         TermKind::Product => Some("product"),
         TermKind::Sum => Some("sum"),
-        TermKind::Constant | TermKind::Call => None,
+        TermKind::Constant | TermKind::Call | TermKind::Condition => None,
     }
 }
 
@@ -1841,8 +1841,8 @@ fn assert_tests_exist(cell: &str) {
 // value model and encoding. The variants are read from the source of the
 // two enums: a value of each variant is listed below, so a new variant
 // fails until it is listed, and the matches above, which have no wildcard,
-// give it its row; only the constants and the calls, which the input
-// grammar does not read yet, have none.
+// give it its row; only the constants, the calls, and the conditions, which
+// the input grammar does not read yet, have none.
 #[test]
 fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() {
     let rows = table_rows(
@@ -1910,6 +1910,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         TermKind::Power,
         TermKind::Product,
         TermKind::Sum,
+        TermKind::Condition,
     ];
     let listed: Vec<String> = shapes.iter().map(|shape| format!("{shape:?}")).collect();
     assert_eq!(
@@ -1923,8 +1924,8 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         .collect();
     assert_eq!(
         without_row,
-        [TermKind::Constant, TermKind::Call],
-        "only the constants and the calls have no row"
+        [TermKind::Constant, TermKind::Call, TermKind::Condition],
+        "only the constants, the calls, and the conditions have no row"
     );
     let mut expected: Vec<&str> = answers.iter().map(answer_kind).collect();
     expected.extend(shapes.into_iter().filter_map(shape_kind));

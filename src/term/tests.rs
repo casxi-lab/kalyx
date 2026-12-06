@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 use std::rc::Rc;
 
 use super::exponent::mergeable;
-use super::node::{CallClass, TermShape, is_one};
+use super::node::{TermShape, is_one};
 use super::*;
 use crate::context::CancelFlag;
 use crate::registry::{
@@ -305,6 +305,16 @@ fn recount(term: &Term) -> (u64, u64, u64, bool) {
             }
             written + 4 * (operands - 1)
         }
+        TermShape::Condition(condition) => match condition {
+            CondShape::Truth(true) => 4,
+            CondShape::Truth(false) => 5,
+            CondShape::Comparison(relation) => relation.symbol().len() as u64 + 4,
+            CondShape::Predicate(property) => property.len() as u64 + 7,
+            CondShape::Defined => 11,
+            CondShape::Not => 7,
+            CondShape::And => 3 + 4 * children,
+            CondShape::Or => 2 + 4 * children,
+        },
     };
     (size, depth + 1, bytes + own, negative)
 }
@@ -1227,4 +1237,674 @@ fn call_charges(c: &mut Context) -> Vec<u64> {
     assert_eq!(twice, 2 + (2 + comparison) + (2 + comparison) + 1 + 1 + 1);
     charges.push(twice);
     charges
+}
+
+// ---------------------------------------------------------------------------
+// Conditions and formal calls (unit tests)
+
+#[test]
+fn conditions_rank_seven_and_order_within_rank() {
+    let c = &mut context();
+    let x = symbol("x", c);
+    let y = symbol("y", c);
+    let sum = Term::sum(&[x.clone(), y.clone()], c).unwrap();
+
+    let f_cond = Term::truth(false, c).unwrap();
+    let t_cond = Term::truth(true, c).unwrap();
+    let eq_cond = Term::comparison(Relation::Eq, &x, &y, c).unwrap();
+    let ne_cond = Term::comparison(Relation::Ne, &x, &y, c).unwrap();
+    let lt_cond = Term::comparison(Relation::Lt, &x, &y, c).unwrap();
+    let le_cond = Term::comparison(Relation::Le, &x, &y, c).unwrap();
+    let gt_cond = Term::comparison(Relation::Gt, &x, &y, c).unwrap();
+    let ge_cond = Term::comparison(Relation::Ge, &x, &y, c).unwrap();
+    let p_complex = Term::property("complex", &x, c).unwrap();
+    let p_real = Term::property("real", &x, c).unwrap();
+    let def_cond = Term::defined(&x, c).unwrap();
+    let not_cond = Term::not(&eq_cond, c).unwrap();
+    let and_cond = Term::and(&[eq_cond.clone(), def_cond.clone()], c).unwrap();
+    let or_cond = Term::or(&[eq_cond.clone(), def_cond.clone()], c).unwrap();
+
+    let chain = [
+        sum,
+        f_cond.clone(),
+        t_cond.clone(),
+        eq_cond.clone(),
+        ne_cond.clone(),
+        lt_cond.clone(),
+        le_cond.clone(),
+        gt_cond.clone(),
+        ge_cond.clone(),
+        p_complex.clone(),
+        p_real.clone(),
+        def_cond.clone(),
+        not_cond.clone(),
+        and_cond.clone(),
+        or_cond.clone(),
+    ];
+    let mut index = 0;
+    while index + 1 < chain.len() {
+        assert_eq!(order(&chain[index], &chain[index + 1], c), Ordering::Less);
+        assert_eq!(
+            order(&chain[index + 1], &chain[index], c),
+            Ordering::Greater
+        );
+        index += 1;
+    }
+    assert_eq!(f_cond.kind(), TermKind::Condition);
+    assert_eq!(f_cond.kind().rank(), 7);
+    assert!(f_cond.is_condition());
+    assert!(!x.is_condition());
+}
+
+#[test]
+fn conditions_and_formal_calls_match_recount_storage_and_debug() {
+    let c = &mut context();
+    let x = symbol("x", c);
+    let y = symbol("y", c);
+    let one = integer(1, c);
+
+    let items = [
+        Term::truth(true, c).unwrap(),
+        Term::truth(false, c).unwrap(),
+        Term::comparison(Relation::Eq, &x, &y, c).unwrap(),
+        Term::comparison(Relation::Lt, &x, &y, c).unwrap(),
+        Term::property("real", &x, c).unwrap(),
+        Term::defined(&x, c).unwrap(),
+        Term::not(&Term::comparison(Relation::Eq, &x, &y, c).unwrap(), c).unwrap(),
+        Term::and(
+            &[
+                Term::comparison(Relation::Gt, &x, &one, c).unwrap(),
+                Term::defined(&y, c).unwrap(),
+            ],
+            c,
+        )
+        .unwrap(),
+        Term::or(
+            &[
+                Term::comparison(Relation::Gt, &x, &one, c).unwrap(),
+                Term::defined(&y, c).unwrap(),
+            ],
+            c,
+        )
+        .unwrap(),
+        Term::piecewise(
+            &Term::comparison(Relation::Gt, &x, &one, c).unwrap(),
+            &x,
+            &y,
+            c,
+        )
+        .unwrap(),
+        Term::derivative(&x, "x", &one, c).unwrap(),
+        Term::substitute(&x, &[("y", y.clone()), ("x", one.clone())], c).unwrap(),
+    ];
+    for item in &items {
+        let (size, depth, bytes, negative) = recount(item);
+        assert_eq!(item.storage(), Storage::new(size, bytes));
+        assert_eq!(item.depth(), depth);
+        assert_eq!(item.has_negative_power(), negative);
+    }
+    assert_eq!(
+        items[0].storage(),
+        Storage::new(1, 4),
+        "true storage bytes = 4"
+    );
+    assert_eq!(
+        items[1].storage(),
+        Storage::new(1, 5),
+        "false storage bytes = 5"
+    );
+    assert_eq!(
+        items[2].storage(),
+        Storage::new(3, 1 + 1 + 6),
+        "x == y storage bytes"
+    );
+    assert_eq!(
+        items[3].storage(),
+        Storage::new(3, 1 + 1 + 5),
+        "x < y storage bytes"
+    );
+    assert_eq!(
+        items[4].storage(),
+        Storage::new(2, 1 + 4 + 7),
+        "is_real(x) storage bytes"
+    );
+    assert_eq!(
+        items[5].storage(),
+        Storage::new(2, 1 + 11),
+        "defined(x) storage bytes"
+    );
+    assert!(format!("{:?}", items[0]).contains("Truth(true)"));
+}
+
+#[test]
+fn formal_calls_order_after_registered_calls_of_same_name() {
+    let c = &mut context();
+    let x = symbol("x", c);
+    let reg_sin = registered("sin", std::slice::from_ref(&x), c);
+    let formal_sin = call("sin", CallClass::Formal, std::slice::from_ref(&x), c);
+    assert_eq!(reg_sin.call_class(), Some(CallClass::Registered));
+    assert_eq!(formal_sin.call_class(), Some(CallClass::Formal));
+    assert_eq!(x.call_class(), None);
+    assert_eq!(order(&reg_sin, &formal_sin, c), Ordering::Less);
+}
+
+#[test]
+fn property_names_match_assumptions_property_all_one_to_one() {
+    use crate::Span;
+    use crate::assumptions::Property;
+
+    let c = &mut context();
+    let x = symbol("x", c);
+    assert_eq!(Property::ALL.len(), 9);
+
+    let mut seen = Vec::new();
+    for prop in Property::ALL {
+        let name = prop.to_string();
+        assert!(!seen.contains(&name), "duplicate property name {name}");
+        seen.push(name.clone());
+
+        assert!(condition::check_property_name(&name).is_ok(), "{name}");
+        assert_eq!(name.parse::<Property>().unwrap(), prop);
+        let pred = Term::property(&name, &x, c).unwrap();
+        assert_eq!(
+            pred.as_condition().map(|(shape, _)| shape),
+            Some(&CondShape::Predicate(name))
+        );
+    }
+
+    let before = c.work_used();
+    for (bad, expected_span) in [
+        ("", Span::new(0, 0)),
+        ("Real", Span::new(0, 4)),
+        ("COMPLEX", Span::new(0, 7)),
+        ("real-1", Span::new(4, 5)),
+        ("1real", Span::new(0, 1)),
+        ("even", Span::new(0, 4)),
+        ("prime", Span::new(0, 5)),
+        ("pi", Span::new(0, 2)),
+        ("i", Span::new(0, 1)),
+        ("undefined", Span::new(0, 9)),
+        ("is_real", Span::new(0, 7)),
+    ] {
+        let err = condition::check_property_name(bad).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Syntax), "{bad}");
+        assert_eq!(err.span(), expected_span, "{bad}");
+        let term_err = Term::property(bad, &x, c).unwrap_err();
+        assert_eq!(
+            term_err.kind(),
+            ErrorKind::Fault(FaultKind::Syntax),
+            "{bad}"
+        );
+        assert_eq!(term_err.span(), expected_span, "{bad}");
+    }
+    assert_eq!(c.work_used(), before);
+}
+
+#[test]
+fn condition_and_formal_call_storage_formulas_and_negative_flags() {
+    use crate::assumptions::Property;
+
+    let c = &mut context();
+    let x = symbol("x", c);
+    let y = symbol("y", c);
+    let z = symbol("z", c);
+    let one = integer(1, c);
+    let two = integer(2, c);
+    let x_inv = x.power(-1, c).unwrap();
+    let pi_inv = Term::constant("pi", c).unwrap().power(-1, c).unwrap();
+
+    assert_eq!(Term::truth(true, c).unwrap().storage(), Storage::new(1, 4));
+    assert_eq!(Term::truth(false, c).unwrap().storage(), Storage::new(1, 5));
+
+    for (rel, own) in [
+        (Relation::Eq, 6_u64),
+        (Relation::Ne, 6),
+        (Relation::Lt, 5),
+        (Relation::Le, 6),
+        (Relation::Gt, 5),
+        (Relation::Ge, 6),
+    ] {
+        let cmp = Term::comparison(rel, &x, &y, c).unwrap();
+        assert_eq!(cmp.storage(), Storage::new(3, 1 + 1 + own), "{rel:?}");
+    }
+
+    for prop in Property::ALL {
+        let name = prop.to_string();
+        let pred = Term::property(&name, &x, c).unwrap();
+        let expected_own = ("is_".len() + name.len()) as u64 + 4;
+        assert_eq!(expected_own, name.len() as u64 + 7);
+        assert_eq!(pred.storage(), Storage::new(2, 1 + expected_own), "{name}");
+    }
+
+    assert_eq!(
+        Term::defined(&x, c).unwrap().storage(),
+        Storage::new(2, 1 + 11)
+    );
+
+    let eq = Term::comparison(Relation::Eq, &x, &y, c).unwrap();
+    let lt = Term::comparison(Relation::Lt, &x, &z, c).unwrap();
+    let def_y = Term::defined(&y, c).unwrap();
+    assert_eq!(
+        Term::not(&eq, c).unwrap().storage(),
+        Storage::new(1 + eq.size(), eq.storage().bytes + 7)
+    );
+
+    let and2 = Term::and(&[eq.clone(), def_y.clone()], c).unwrap();
+    assert_eq!(
+        and2.storage(),
+        Storage::new(
+            1 + eq.size() + def_y.size(),
+            eq.storage().bytes + def_y.storage().bytes + 3 + 4 * 2
+        )
+    );
+    let and3 = Term::and(&[eq.clone(), lt.clone(), def_y.clone()], c).unwrap();
+    assert_eq!(
+        and3.storage(),
+        Storage::new(
+            1 + eq.size() + lt.size() + def_y.size(),
+            eq.storage().bytes + lt.storage().bytes + def_y.storage().bytes + 3 + 4 * 3
+        )
+    );
+
+    let or2 = Term::or(&[eq.clone(), def_y.clone()], c).unwrap();
+    assert_eq!(
+        or2.storage(),
+        Storage::new(
+            1 + eq.size() + def_y.size(),
+            eq.storage().bytes + def_y.storage().bytes + 2 + 4 * 2
+        )
+    );
+    let or3 = Term::or(&[eq.clone(), lt.clone(), def_y.clone()], c).unwrap();
+    assert_eq!(
+        or3.storage(),
+        Storage::new(
+            1 + eq.size() + lt.size() + def_y.size(),
+            eq.storage().bytes + lt.storage().bytes + def_y.storage().bytes + 2 + 4 * 3
+        )
+    );
+
+    let pw = Term::piecewise(&eq, &x, &y, c).unwrap();
+    assert_eq!(
+        pw.storage(),
+        Storage::new(
+            1 + eq.size() + 2,
+            eq.storage().bytes + 2 + "piecewise".len() as u64 + 4 * 3
+        )
+    );
+
+    let deriv = Term::derivative(&x, "x", &two, c).unwrap();
+    assert_eq!(
+        deriv.storage(),
+        Storage::new(
+            1 + 1 + 1 + 1,
+            1 + 1 + two.storage().bytes + "derivative".len() as u64 + 4 * 3
+        )
+    );
+
+    let sub1 = Term::substitute(&x, &[("x", one.clone())], c).unwrap();
+    assert_eq!(
+        sub1.storage(),
+        Storage::new(
+            1 + 1 + 1 + 1,
+            1 + 1 + one.storage().bytes + "substitute".len() as u64 + 4 * 3
+        )
+    );
+    let sub2 = Term::substitute(&x, &[("y", two.clone()), ("x", one.clone())], c).unwrap();
+    assert_eq!(
+        sub2.storage(),
+        Storage::new(
+            1 + 1 + 2 + 2,
+            1 + 2 + one.storage().bytes + two.storage().bytes + "substitute".len() as u64 + 4 * 5
+        )
+    );
+
+    // Check negative-power flags and recursive measure agreement across negative & non-negative samples.
+    let neg_items = [
+        Term::comparison(Relation::Gt, &x_inv, &integer(0, c), c).unwrap(),
+        Term::comparison(Relation::Eq, &x, &pi_inv, c).unwrap(),
+        Term::property("real", &x_inv, c).unwrap(),
+        Term::defined(&x_inv, c).unwrap(),
+        Term::not(&Term::comparison(Relation::Eq, &x_inv, &one, c).unwrap(), c).unwrap(),
+        Term::and(&[eq.clone(), Term::defined(&x_inv, c).unwrap()], c).unwrap(),
+        Term::or(&[eq.clone(), Term::defined(&x_inv, c).unwrap()], c).unwrap(),
+        Term::piecewise(&eq, &x_inv, &one, c).unwrap(),
+        Term::piecewise(&Term::defined(&x_inv, c).unwrap(), &one, &two, c).unwrap(),
+        Term::piecewise(&Term::truth(true, c).unwrap(), &one, &x_inv, c).unwrap(),
+        Term::derivative(&x_inv, "x", &one, c).unwrap(),
+        Term::substitute(&x_inv, &[("y", x.clone())], c).unwrap(),
+        Term::substitute(&x, &[("y", x_inv)], c).unwrap(),
+    ];
+    for item in &neg_items {
+        let (size, depth, bytes, negative) = recount(item);
+        let text = show(item, c);
+        assert_eq!(item.size(), size, "{text}");
+        assert_eq!(item.depth(), depth, "{text}");
+        assert_eq!(item.storage(), Storage::new(size, bytes), "{text}");
+        assert_eq!(item.has_negative_power(), negative, "{text}");
+    }
+    assert!(!neg_items[1].has_negative_power());
+    assert!(!neg_items[9].has_negative_power());
+    assert!(neg_items[0].has_negative_power());
+    assert!(neg_items[10].has_negative_power());
+}
+
+#[test]
+fn conditions_and_formal_calls_complete_rank_order() {
+    use crate::assumptions::Property;
+
+    let c = &mut context();
+    let x = symbol("x", c);
+    let y = symbol("y", c);
+    let z = symbol("z", c);
+    let one = integer(1, c);
+    let sum_xy = Term::sum(&[x.clone(), y.clone()], c).unwrap();
+
+    // All 8 CondShape variants and all 6 Comparison relations + 9 Predicate names in byte order.
+    let mut chain = vec![
+        sum_xy,
+        Term::truth(false, c).unwrap(),
+        Term::truth(true, c).unwrap(),
+        Term::comparison(Relation::Eq, &x, &y, c).unwrap(),
+        Term::comparison(Relation::Eq, &x, &z, c).unwrap(),
+        Term::comparison(Relation::Eq, &y, &x, c).unwrap(),
+        Term::comparison(Relation::Ne, &x, &y, c).unwrap(),
+        Term::comparison(Relation::Lt, &x, &y, c).unwrap(),
+        Term::comparison(Relation::Le, &x, &y, c).unwrap(),
+        Term::comparison(Relation::Gt, &x, &y, c).unwrap(),
+        Term::comparison(Relation::Ge, &x, &y, c).unwrap(),
+    ];
+
+    let mut prop_names: Vec<String> = Property::ALL.iter().map(ToString::to_string).collect();
+    prop_names.sort();
+    assert_eq!(
+        prop_names,
+        [
+            "complex",
+            "integer",
+            "negative",
+            "nonnegative",
+            "nonpositive",
+            "nonzero",
+            "positive",
+            "real",
+            "zero",
+        ]
+    );
+    for name in &prop_names {
+        chain.push(Term::property(name, &x, c).unwrap());
+    }
+    chain.push(Term::property("zero", &y, c).unwrap());
+    chain.push(Term::defined(&x, c).unwrap());
+    chain.push(Term::defined(&y, c).unwrap());
+
+    let c1 = Term::comparison(Relation::Eq, &x, &y, c).unwrap();
+    let c2 = Term::comparison(Relation::Ne, &x, &y, c).unwrap();
+    let c3 = Term::comparison(Relation::Lt, &x, &y, c).unwrap();
+    chain.push(Term::not(&c1, c).unwrap());
+    chain.push(Term::not(&c2, c).unwrap());
+
+    // Lexicographic child order before length for And and Or.
+    chain.push(Term::and(&[c1.clone(), c2.clone()], c).unwrap());
+    chain.push(Term::and(&[c1.clone(), c2.clone(), c3.clone()], c).unwrap());
+    chain.push(Term::and(&[c1.clone(), c3.clone()], c).unwrap());
+    chain.push(Term::or(&[c1.clone(), c2.clone()], c).unwrap());
+    chain.push(Term::or(&[c1.clone(), c2, c3.clone()], c).unwrap());
+    chain.push(Term::or(&[c1.clone(), c3], c).unwrap());
+
+    let mut index = 0;
+    while index + 1 < chain.len() {
+        assert_eq!(
+            order(&chain[index], &chain[index + 1], c),
+            Ordering::Less,
+            "{} < {}",
+            show(&chain[index], c),
+            show(&chain[index + 1], c)
+        );
+        assert_eq!(
+            order(&chain[index + 1], &chain[index], c),
+            Ordering::Greater,
+            "{} > {}",
+            show(&chain[index + 1], c),
+            show(&chain[index], c)
+        );
+        index += 1;
+    }
+
+    // CallClass::Registered < CallClass::Formal for piecewise, derivative, substitute.
+    let formal_deriv = Term::derivative(&x, "x", &one, c).unwrap();
+    let formal_pw = Term::piecewise(&c1, &x, &y, c).unwrap();
+    let formal_sub = Term::substitute(&x, &[("x", one.clone())], c).unwrap();
+    let reg_deriv = call(
+        "derivative",
+        CallClass::Registered,
+        &[x.clone(), x.clone(), one.clone()],
+        c,
+    );
+    let reg_pw = call("piecewise", CallClass::Registered, &[c1, x.clone(), y], c);
+    let reg_sub = call("substitute", CallClass::Registered, &[x, one], c);
+
+    let call_chain = [
+        reg_deriv,
+        formal_deriv,
+        reg_pw,
+        formal_pw,
+        reg_sub,
+        formal_sub,
+    ];
+    let mut i = 0;
+    while i + 1 < call_chain.len() {
+        assert_eq!(order(&call_chain[i], &call_chain[i + 1], c), Ordering::Less);
+        assert_eq!(
+            order(&call_chain[i + 1], &call_chain[i], c),
+            Ordering::Greater
+        );
+        i += 1;
+    }
+}
+
+#[test]
+fn conditions_and_formal_calls_charge_table() {
+    let mut outputs = Vec::new();
+    for limits in [Limits::new(), Limits::new().with_max_work(u64::MAX)] {
+        let c = &mut Context::new(limits, CancelFlag::new());
+        outputs.push(condition_and_formal_charges(c));
+    }
+    assert_eq!(outputs[0], outputs[1]);
+}
+
+fn condition_and_formal_charges(c: &mut Context) -> Vec<u64> {
+    let x = symbol("x", c);
+    let y = symbol("y", c);
+    let z = symbol("z", c);
+    let zero = integer(0, c);
+    let one = integer(1, c);
+    let two = integer(2, c);
+    let sum_xy = Term::sum(&[x.clone(), y.clone()], c).unwrap();
+    let sym_true = symbol("true", c);
+    let sum_true_x = Term::sum(&[sym_true, x.clone()], c).unwrap();
+
+    let mut recorded = Vec::new();
+
+    // truth, comparison, property, defined
+    let w_true = work(c, |c| drop(Term::truth(true, c).unwrap()));
+    assert_eq!(w_true, 1);
+    recorded.push(w_true);
+    let w_false = work(c, |c| drop(Term::truth(false, c).unwrap()));
+    assert_eq!(w_false, 1);
+    recorded.push(w_false);
+    let w_cmp = work(c, |c| {
+        drop(Term::comparison(Relation::Eq, &x, &y, c).unwrap())
+    });
+    assert_eq!(w_cmp, 3);
+    recorded.push(w_cmp);
+    let w_prop = work(c, |c| drop(Term::property("real", &x, c).unwrap()));
+    assert_eq!(w_prop, 2);
+    recorded.push(w_prop);
+    let w_bad_prop = work(c, |c| assert!(Term::property("bogus", &x, c).is_err()));
+    assert_eq!(w_bad_prop, 0);
+    recorded.push(w_bad_prop);
+    let w_def = work(c, |c| drop(Term::defined(&x, c).unwrap()));
+    assert_eq!(w_def, 2);
+    recorded.push(w_def);
+
+    // not
+    let t = Term::truth(true, c).unwrap();
+    let f = Term::truth(false, c).unwrap();
+    let cmp = Term::comparison(Relation::Eq, &x, &y, c).unwrap();
+    let def_x = Term::defined(&x, c).unwrap();
+    let w_not_truth = work(c, |c| drop(Term::not(&t, c).unwrap()));
+    assert_eq!(w_not_truth, 2);
+    recorded.push(w_not_truth);
+    let not_cmp = Term::not(&cmp, c).unwrap();
+    let w_not_new = work(c, |c| drop(Term::not(&cmp, c).unwrap()));
+    assert_eq!(w_not_new, 3);
+    recorded.push(w_not_new);
+    let w_not_not = work(c, |c| drop(Term::not(&not_cmp, c).unwrap()));
+    assert_eq!(w_not_not, 1);
+    recorded.push(w_not_not);
+
+    // and, or
+    let w_and_empty = work(c, |c| drop(Term::and(&[], c).unwrap()));
+    assert_eq!(w_and_empty, 1);
+    recorded.push(w_and_empty);
+    let w_or_empty = work(c, |c| drop(Term::or(&[], c).unwrap()));
+    assert_eq!(w_or_empty, 1);
+    recorded.push(w_or_empty);
+    let w_and_single = work(c, |c| {
+        drop(Term::and(std::slice::from_ref(&cmp), c).unwrap())
+    });
+    assert_eq!(w_and_single, 2);
+    recorded.push(w_and_single);
+    let w_and_absorb = work(c, |c| {
+        drop(Term::and(&[f.clone(), cmp.clone()], c).unwrap())
+    });
+    assert_eq!(w_and_absorb, 3);
+    recorded.push(w_and_absorb);
+    let w_or_absorb = work(c, |c| drop(Term::or(&[t.clone(), cmp.clone()], c).unwrap()));
+    assert_eq!(w_or_absorb, 3);
+    recorded.push(w_or_absorb);
+
+    let cmp_vs_def = work(c, |c| {
+        assert_eq!(cmp.compare(&def_x, c).unwrap(), Ordering::Less)
+    });
+    let w_and_two = work(c, |c| {
+        drop(Term::and(&[cmp.clone(), def_x.clone()], c).unwrap())
+    });
+    // 2 pops + sorted_order(2 merges + 1 cmp) + unique_in_order(2 + 1 cmp) + node_charge(2) = 2 + (2+cmp) + (2+cmp) + 3
+    assert_eq!(w_and_two, 2 + (2 + cmp_vs_def) + (2 + cmp_vs_def) + 3);
+    recorded.push(w_and_two);
+
+    let and_two = Term::and(&[cmp.clone(), def_x.clone()], c).unwrap();
+    let w_and_nested = work(c, |c| {
+        drop(Term::and(&[and_two.clone(), not_cmp.clone()], c).unwrap())
+    });
+    let expected_unique = work(c, |c| {
+        drop(sort::unique_sorted(&[cmp.clone(), def_x.clone(), not_cmp.clone()], c).unwrap())
+    });
+    assert_eq!(w_and_nested, 4 + expected_unique + 4);
+    recorded.push(w_and_nested);
+
+    // piecewise, derivative, substitute
+    let w_pw_t = work(c, |c| drop(Term::piecewise(&t, &x, &y, c).unwrap()));
+    assert_eq!(w_pw_t, 1);
+    recorded.push(w_pw_t);
+    let w_pw_f = work(c, |c| drop(Term::piecewise(&f, &x, &y, c).unwrap()));
+    assert_eq!(w_pw_f, 1);
+    recorded.push(w_pw_f);
+    let w_pw = work(c, |c| drop(Term::piecewise(&cmp, &x, &y, c).unwrap()));
+    assert_eq!(w_pw, 4);
+    recorded.push(w_pw);
+
+    let w_d0 = work(c, |c| drop(Term::derivative(&x, "x", &zero, c).unwrap()));
+    assert_eq!(w_d0, 1);
+    recorded.push(w_d0);
+    let w_d2 = work(c, |c| drop(Term::derivative(&x, "x", &two, c).unwrap()));
+    assert_eq!(w_d2, 2 + 4);
+    recorded.push(w_d2);
+    let neg_one = integer(-1, c);
+    let w_d_bad = work(c, |c| {
+        assert!(Term::derivative(&x, "1x", &one, c).is_err());
+        assert!(Term::derivative(&x, "x", &neg_one, c).is_err());
+    });
+    assert_eq!(w_d_bad, 0);
+    recorded.push(w_d_bad);
+
+    let w_xy_cmp = work(c, |c| assert_eq!(x.compare(&y, c).unwrap(), Ordering::Less));
+    let w_sub = work(c, |c| {
+        drop(Term::substitute(&sum_xy, &[("y", two.clone()), ("x", one.clone())], c).unwrap())
+    });
+    // symbols "y"(2) + "x"(2) + sorted_order(2 + w_xy_cmp) + flatten(2 + w_xy_cmp) + node_charge(5)
+    assert_eq!(w_sub, 4 + (2 + w_xy_cmp) + (2 + w_xy_cmp) + 6);
+    recorded.push(w_sub);
+    let w_sub_empty = work(c, |c| assert!(Term::substitute(&sum_xy, &[], c).is_err()));
+    assert_eq!(w_sub_empty, 0);
+    recorded.push(w_sub_empty);
+
+    // compare on conditions
+    let w_cmp_truth = work(c, |c| assert_eq!(f.compare(&t, c).unwrap(), Ordering::Less));
+    assert_eq!(w_cmp_truth, 2);
+    recorded.push(w_cmp_truth);
+    let p_neg = Term::property("negative", &x, c).unwrap();
+    let p_nonneg = Term::property("nonnegative", &x, c).unwrap();
+    let w_cmp_pred = work(c, |c| {
+        assert_eq!(p_neg.compare(&p_nonneg, c).unwrap(), Ordering::Less)
+    });
+    assert_eq!(w_cmp_pred, 2 + 8);
+    recorded.push(w_cmp_pred);
+
+    // display on conditions and formal calls (work = steps + output bytes)
+    let out_before = c.output_used();
+    let w_disp_truth = work(c, |c| assert_eq!(t.display(c).unwrap(), "true"));
+    assert_eq!(c.output_used() - out_before, 4);
+    assert_eq!(w_disp_truth, 1 + 4);
+    recorded.push(w_disp_truth);
+
+    let out_before = c.output_used();
+    let w_disp_cmp = work(c, |c| assert_eq!(cmp.display(c).unwrap(), "x == y"));
+    assert_eq!(c.output_used() - out_before, 6);
+    // Term(cmp) + starts_with_truth_keyword(x) + Term(x) + Token(Eq) + Term(y) = 5 steps, + 6 output bytes
+    assert_eq!(w_disp_cmp, 5 + 6);
+    recorded.push(w_disp_cmp);
+
+    let cmp_true_sum = Term::comparison(Relation::Eq, &sum_true_x, &y, c).unwrap();
+    let out_before = c.output_used();
+    let w_disp_kw = work(c, |c| {
+        assert_eq!(cmp_true_sum.display(c).unwrap(), "(true + x) == y")
+    });
+    assert_eq!(c.output_used() - out_before, "(true + x) == y".len() as u64);
+    // Sum adds 2 steps in starts_with_truth_keyword; Term(sum_true_x, true) + Token(Close) + Monomial(0) + Token(Close_not: Term(x))
+    assert!(w_disp_kw > "(true + x) == y".len() as u64);
+    recorded.push(w_disp_kw);
+
+    // has_free_symbol and free_symbols
+    let w_free_num = work(c, |c| assert!(!one.has_free_symbol(c).unwrap()));
+    assert_eq!(w_free_num, 1);
+    recorded.push(w_free_num);
+
+    let w_free_sym = work(c, |c| assert!(x.has_free_symbol(c).unwrap()));
+    assert_eq!(w_free_sym, 1);
+    recorded.push(w_free_sym);
+
+    let w_syms_sym = work(c, |c| assert_eq!(x.free_symbols(c).unwrap(), vec!["x"]));
+    assert_eq!(w_syms_sym, 2);
+    recorded.push(w_syms_sym);
+
+    let deriv_closed = Term::derivative(&one, "x", &one, c).unwrap();
+    let w_free_deriv = work(c, |c| assert!(!deriv_closed.has_free_symbol(c).unwrap()));
+    assert_eq!(w_free_deriv, 3);
+    recorded.push(w_free_deriv);
+
+    let sub_closed = Term::substitute(&x, &[("x", two.clone())], c).unwrap();
+    let w_free_sub = work(c, |c| assert!(!sub_closed.has_free_symbol(c).unwrap()));
+    // Visit(sub) + Visit(x) + is_bound("x" vs "x": 1 + 1) + Unbind + Visit(two) = 6
+    assert_eq!(w_free_sub, 6);
+    recorded.push(w_free_sub);
+
+    let sub_multi = Term::substitute(&z, &[("xx", one), ("yy", two)], c).unwrap();
+    let w_free_sub_multi = work(c, |c| assert!(sub_multi.has_free_symbol(c).unwrap()));
+    // Visit(sub) + Visit(z) + check "yy"(1 + 1) + check "xx"(1 + 1) = 6 (short-circuits before Unbind)
+    assert_eq!(w_free_sub_multi, 6);
+    recorded.push(w_free_sub_multi);
+
+    recorded
 }

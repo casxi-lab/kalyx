@@ -160,8 +160,14 @@ Each `Property` variant denotes an exact union of these six witness classes:
   - `TermKind::Product` and `TermKind::Sum`: group combination preserving
     integrality, realness, non-zero status, real sign rules, and single-imaginary
     non-real detection ($a + b i$ with real $a$ and nonzero real $b$).
-  - `TermKind::Call`: dispatches exclusively through
-    `registry::items(id).inference` (without any duplicate function table):
+  - `TermKind::Call`: registered calls dispatch exclusively through
+    `registry::items(id).inference` (without any duplicate function table);
+    `Formal` calls (such as `piecewise`, `derivative`, and `substitute`) and
+    unregistered call heads yield `63` (`ALL_CLASSES`) immediately without
+    traversing their children (so conditions or bound variables inside formal
+    calls are not entered as value expressions);
+  - `TermKind::Condition`: rejected with `FaultKind::Syntax` (a condition has
+    no value property);
 
 | Function | Registry slot | Domain label | Inference rule |
 | --- | --- | --- | --- |

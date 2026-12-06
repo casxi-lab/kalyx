@@ -128,6 +128,11 @@ fn enter(
             None,
             "a constant is not a polynomial over the rationals",
         )),
+        TermKind::Condition => Err(Error::new(
+            FaultKind::NotPolynomial,
+            None,
+            "a condition is not a polynomial",
+        )),
     }
 }
 

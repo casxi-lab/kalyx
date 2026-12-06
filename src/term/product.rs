@@ -193,7 +193,8 @@ fn lone_sum(operands: &[Term]) -> Option<Term> {
             | TermShape::Symbol(_)
             | TermShape::Call(_)
             | TermShape::Power(_)
-            | TermShape::Product(_) => fits = false,
+            | TermShape::Product(_)
+            | TermShape::Condition(_) => fits = false,
         }
         index += 1;
     }
@@ -429,6 +430,7 @@ fn power_parts(state: &mut ProductState, term: &Term, q: i64, context: &mut Cont
         | TermShape::Call(_)
         | TermShape::Power(_)
         | TermShape::Sum(_, _) => atom_power_parts(state, term, q, context),
+        TermShape::Condition(_) => Err(internal("a condition as a factor of a radicand")),
     }
 }
 
@@ -483,9 +485,9 @@ fn atom_power_parts(
             push_item(state, term.clone(), q);
             Ok(())
         }
-        TermShape::Number(_) | TermShape::Product(_) => {
-            Err(internal("a number or a product as a factor of a radicand"))
-        }
+        TermShape::Number(_) | TermShape::Product(_) | TermShape::Condition(_) => Err(internal(
+            "a number, a product, or a condition as a factor of a radicand",
+        )),
     }
 }
 
@@ -581,6 +583,9 @@ fn take(
             });
             Ok(())
         }
+        TermShape::Condition(_) => Err(node::syntax_class_error(
+            "a condition cannot be a factor of a product",
+        )),
     }
 }
 
@@ -906,7 +911,8 @@ fn factor_slot(factor: &Term) -> Result<FactorSlot> {
         | TermShape::Symbol(_)
         | TermShape::Call(_)
         | TermShape::Product(_)
-        | TermShape::Sum(_, _) => Ok(FactorSlot {
+        | TermShape::Sum(_, _)
+        | TermShape::Condition(_) => Ok(FactorSlot {
             key: factor.clone(),
             negative: false,
             factor: factor.clone(),

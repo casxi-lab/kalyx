@@ -136,7 +136,7 @@ when each release is planned, except where the plan already fixes them.
 
 | Component | Release | Planned tiers | First production caller |
 | --- | --- | --- | --- |
-| Term core extension: constants (the named constants $\pi$ and $i$: implemented, [contract](components/terms/contract.md#trm-r13)), function-call nodes and the call constructor (the calls of the registered functions: implemented, [contract](components/terms/contract.md#trm-r14)), assumptions (implemented, [contract](components/assumptions/contract.md)) and conditions (planned) | 0.2 | A2 for canonical forms | the function-expression baseline (elementary functions, $\pi$, $i$, conditions and `piecewise`), 0.2 |
+| Term core extension: constants (the named constants $\pi$ and $i$: implemented, [contract](components/terms/contract.md#trm-r13)), function-call nodes and the call constructor (registered and formal calls: implemented, [contract](components/terms/contract.md#trm-r14)), assumptions (implemented, [contract](components/assumptions/contract.md)) and conditions (implemented, [contract](components/terms/contract.md#trm-r15)) | 0.2 | A2 for canonical forms | the function-expression baseline (elementary functions, $\pi$, $i$, conditions and `piecewise`), 0.2 |
 | Integer kernel: the arithmetic of `Integer`, GCD, LCM, extended GCD, modular inverse, modular power and Chinese remaindering (`number`; implemented, [contract](components/numbers/contract.md#the-integer-kernel)) | 0.2 | A1; Chinese remaindering is planned for A2 in 0.4, with the fast arithmetic; no A3 upgrade | the multimodular GCD of univariate polynomials over $\mathbb{Q}$ in `algebra` (which calls `Integers` exact division and Chinese remaindering) and the factorization of polynomials over $\mathbb{Q}$, 0.2 |
 | Coefficient-field interface and fields beyond $\mathbb{Q}[x]$: $\mathbb F_p$ (`PrimeField` in `coefficient`; implemented, [contract](components/numbers/contract.md#prime-fields)), $\mathbb{Z}$ and $\mathbb{Z}/n$ (`Integers`, `ResidueRing`; implemented, [integers](components/numbers/contract.md#integers), [residue rings](components/numbers/contract.md#residue-rings)), homomorphisms (`CoefficientMap`; the maps of the integers and the rationals implemented, [maps](components/numbers/contract.md#maps)), $\mathbb{Q}(a)$ | 0.2 | A2 for the interface; A1 for $\mathbb F_p$, $\mathbb{Z}$, $\mathbb{Z}/n$ and the maps; A3 upgrades in 0.2 for prime fields and monomial orders | $\mathbb F_p$: the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented) and the Berlekamp factorization, 0.2; $\mathbb{Z}$: the primitive part and trial division of the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented), 0.2; the reduction $\mathbb{Q} \to \mathbb F_p$: the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented), 0.2; $\mathbb{Z}/n$: the Hensel lifting, 0.2; the interface, the maps of the integers and $\mathbb{Q}(a)$: real root isolation and algebraic numbers, and basic polynomial algorithms over $\mathbb{Q}$, 0.2 |
 | Univariate polynomials over a coefficient ring: the shared algorithms, each implemented once (division with remainder, the remainder alone, the monic form, the monic GCD, the extended GCD and modular powers over a coefficient field; evaluation over a coefficient ring), the polynomial ring as a coefficient ring, and the maps of polynomials coefficient by coefficient, which restore a [mark of the context](components/context/contract.md#frames-and-temporaries) when they stop (`polynomial`; implemented, [contract](components/polynomials/contract.md)) | 0.2 | A1; A2 for the specification of the univariate polynomials, with the polynomial ring as a coefficient ring; no A3 upgrade | the multimodular GCD, the resultant, the square-free factorization, the polynomial composition (implemented in `algebra`) and the Berlekamp factorization of polynomials over $\mathbb{Q}$, 0.2 |
@@ -160,19 +160,15 @@ when each release is planned, except where the plan already fixes them.
 
 ## Term representation
 
-**Status:** implemented in `src/term.rs` for numbers, the named constants $\pi$
-and $i$, symbols, powers, products and sums; its
+**Status:** implemented in `src/term.rs` and `src/term/` for numbers, the named
+constants $\pi$ and $i$, symbols, registered and formal calls, powers,
+products, sums and conditions; its
 [contract](components/terms/contract.md) writes the rules of these kinds out as
-invariants, with the display grammar, the charges and the tests. The calls of
-the registered functions are implemented as well, with the rules of the call
-constructor and the powers of roots. The algebraic constants, the formal calls
-and the conditions are planned for release 0.2 and not implemented: no
-constructor builds an algebraic constant, a formal call or a condition yet.
-The subsections [constants](#constants) and [conditions](#conditions), and
-the parts of the other subsections that are marked as planned, such as the
-formal calls of the [rules of the call
-constructor](#rules-of-the-call-constructor), state the design rules that their
-code follows when it lands; the contract writes them out then.
+invariants, with the display grammar, the charges and the tests. The algebraic
+constants are planned for release 0.2 and not implemented: no constructor
+builds an algebraic constant yet. The subsection [constants](#constants) and
+the parts of the other subsections that are marked as planned state the design
+rules that their code follows when it lands.
 
 ### One shared immutable tree
 
@@ -215,13 +211,13 @@ measures the stack and the heap of requests on one host.
 | Power | 4 |
 | Product | 5 |
 | Sum | 6 |
-| Condition (reserved for conditions) | 7 |
+| Condition | 7 |
 
 A new kind takes a new rank and never changes the relative order of the
 existing kinds. Ranks 0 to 6 are the value classes and rank 7 is the kind of
-the [conditions](#conditions), and values and conditions are kept apart
-(planned): a condition is never an operand of a sum, a product, a power or a
-value argument of a call. Terms are totally ordered by rank first. Within a
+the [conditions](#conditions), and values and conditions are kept apart:
+a condition is never an operand of a sum, a product, a power or
+a value argument of a call. Terms are totally ordered by rank first. Within a
 rank:
 
 - numbers by value;
@@ -236,8 +232,9 @@ rank:
   coefficient;
 - sums by their monomials one by one (core, then coefficient), the number of
   monomials, then the constant;
-- conditions (planned): by shape first, then by the relation or the
-  property, then by their subterms one by one, then by the number of
+- conditions: by shape first (`Truth(false)`, `Truth(true)`, `Comparison`,
+  `Predicate`, `Defined`, `Not`, `And`, `Or`), then by the relation or the
+  property name, then by their subterms one by one, then by the number of
   subterms.
 
 Comparison is structural, and each step is charged. It takes the children
@@ -309,8 +306,9 @@ subterm fails at once and cannot be absorbed by the term around it:
   `max_exponent` before any large value is built.
 
 A branch of `piecewise` that a decided condition discards is never built,
-so it cannot fail ([branches](#branches), planned); every subterm that is
-built is evaluated strictly.
+so it cannot fail ([call nodes](#call-nodes); function-value branch builders in
+[branches](#branches) are planned); every subterm that is built is evaluated
+strictly.
 
 ### Negative-exponent invariant
 
@@ -327,7 +325,7 @@ N(\mathrm{input}) \subseteq N(\mathrm{output})
 ```
 
 The invariant is stated for the value classes, ranks 0 to 6. A
-[condition](#conditions) (planned) can lose a base by absorption, as
+[condition](#conditions) can lose a base by absorption, as
 $\mathrm{false} \land (1/x \gt 0) = \mathrm{false}$ loses $x$, but only where
 the condition has a value.
 
@@ -336,7 +334,7 @@ result is undefined wherever the base or the divisor is 0, unless the
 construction fails with `DivisionByZero`. The canonical form of an input
 without `piecewise` therefore never hides a point where a base of a negative
 power of the input is 0, and for an input without calls these are all the
-points where it is undefined; with `piecewise` (planned), this holds only in
+points where it is undefined; with `piecewise`, this holds only in
 the weaker form that the [terms
 contract](components/terms/contract.md#negative-exponents-and-witnesses)
 states, since the witness rules can drop a point where the input is undefined
@@ -430,34 +428,34 @@ depend on any rule about calls.
 The functions of the function registry, such as `sin`, `log`, `sqrt` and
 `rootn`, are calls of the class `Registered`, which the call constructor
 builds, and the rules of the registry apply to these calls only. The three
-special forms `piecewise`, `derivative` and `substitute` are planned as calls
-of the class `Formal`, with reserved head names and a variable number of
-arguments; a table of the special forms states the role of each argument,
-and the registry holds no record for them:
+special forms `piecewise`, `derivative` and `substitute` are implemented as
+calls of the class `Formal`, with reserved head names and a variable number of
+arguments; the term core states the role of each argument, and the registry
+holds no record for them:
 
 - `piecewise(c, a, b)` takes a [condition](#conditions) $c$ and two values,
-  as the [function values](#branches) state;
+  reduces `true` to $a$ and `false` to $b$, and otherwise builds a formal call;
 - `derivative(u, x, n)` takes an order $n$ between 1 and `max_exponent`, and
   `derivative(u, x, 0)` is $u$;
-- `substitute(u, x1 = v1, …)` keeps its bindings sorted by name, and a name
-  bound twice fails with `InvalidBinding`.
+- `substitute(u, x1 = v1, …)` keeps its bindings sorted by name; a duplicate
+  binding fails with `Fault(Syntax)` in the term core (`InvalidBinding` is
+  planned for simultaneous substitution and evaluation).
 
 The call constructor simplifies neither `derivative` nor `substitute`. The
-free symbols of a term and substitution skip the variable and binding
-positions that the table of special forms names, so substituting $x := 2$
-does not enter $u$ in `derivative(u, x, n)`.
+free symbols of a term skip only the variable slot (argument 1) of
+`derivative(u, x, n)`—so occurrences of $x$ inside $u$ remain free—and bind
+$x_1, \ldots, x_k$ inside $u$ in `substitute(u, x1 = v1, …)` while keeping
+symbols in $v_1, \ldots, v_k$ evaluated in the outer scope.
 
 ### Rules of the call constructor
 
-**Status:** implemented in the term core for the registered calls, reading the
-[function registry](components/registry/contract.md): the rules of the table
-below that apply in the call constructor and the powers of roots and of $i$.
-The row of an argument `undefined` has no case, since `undefined` is not a
-term. Planned: with the conditions, the rule of `piecewise`, the formal calls
-and the checks of their arguments; and with the
+**Status:** implemented in the term core for the registered calls (reading
+the [function registry](components/registry/contract.md)), the conditions, the
+rule of `piecewise`, the formal calls, the checks of their arguments, and the
+powers of roots and of $i$. The row of an argument `undefined` has no case,
+since `undefined` is not a term. Planned: with the
 [function values](#function-values), the conditions that the table leaves to
-the function value and the failure of a function value that the examples
-name. The [contract of the term
+the function value and the failure of a function value that the examples name. The [contract of the term
 core](components/terms/contract.md#the-call-constructor) fixes the rules
 below once, with their charges.
 
@@ -561,7 +559,9 @@ their identity, the entry `root_pow`, from the registry.
 
 ### Conditions
 
-**Status:** planned for release 0.2; no condition exists yet.
+**Status:** implemented in `src/term.rs` and `src/term/condition.rs`; reading
+conditions in the input grammar and building function values with them are
+planned for release 0.2.
 
 A condition is a term of rank 7. At each assignment of its symbols it is
 true, false or undefined. Its shapes are the truth values `true` and
@@ -779,10 +779,15 @@ and the builder gives it the condition
 C_c \land \bigl( (c \land C_a) \lor (\lnot c \land C_b) \bigr)
 ```
 
-which states this domain exactly, because a false operand makes a conjunction
-false under the strong Kleene connectives, whatever the other operand is.
-So $\mathrm{piecewise}(x \ne 0, \log(\log x), 0)$ is 0 at $x = 0$ and
-undefined at $x = 1$.
+Because a false operand makes a conjunction false under the strong Kleene
+connectives whatever the other operand is, $c \land C_a$ is false where $c$
+is false even when $C_a$ is undefined, so
+$\mathrm{piecewise}(x \ne 0, \log(\log x), 0)$ is 0 at $x = 0$ and undefined
+at $x = 1$. However, $C_c$ preserves $D_c$ only where the domain-free or
+strict condition atoms track it: the function-value builder does not separately
+enforce undefined points inside condition subexpressions or bases that appear
+with negative exponents only inside $c$, so the condition above gives that
+weaker guarantee rather than enforcing $D_c$ everywhere.
 
 - **Equal branches.** $\mathrm{piecewise}(c, a, a)$ is $a$, and the builder
   keeps $D_c$ in the condition: $\mathrm{piecewise}(1/x \gt 0, 1, 1)$ is 1

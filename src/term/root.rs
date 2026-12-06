@@ -49,12 +49,12 @@ use crate::number::{ExactQuotient, Integer, Rational};
 use crate::registry::{self, FunctionId, FunctionIdentityId};
 use crate::{Context, Result};
 
-use super::Term;
 use super::call;
 use super::exponent;
-use super::node::{self, CallClass, NamedConstant, TermShape, is_one, rational_bits};
+use super::node::{self, NamedConstant, TermShape, is_one, rational_bits};
 use super::product;
 use super::sum;
+use super::{CallClass, Term};
 
 /// The principal root of the rational `value`, the number `operand`, of
 /// the literal degree `degree`, normalized by the steps of the module; `None`
@@ -377,7 +377,8 @@ pub(super) fn root_degree(base: &Term) -> Option<i64> {
         | TermShape::Symbol(_)
         | TermShape::Power(_)
         | TermShape::Product(_)
-        | TermShape::Sum(_, _) => return None,
+        | TermShape::Sum(_, _)
+        | TermShape::Condition(_) => return None,
     };
     if !matches!(head.class, CallClass::Registered) {
         return None;
@@ -406,7 +407,8 @@ fn literal_root_degree(degree: &Term) -> Option<i64> {
         | TermShape::Call(_)
         | TermShape::Power(_)
         | TermShape::Product(_)
-        | TermShape::Sum(_, _) => return None,
+        | TermShape::Sum(_, _)
+        | TermShape::Condition(_) => return None,
     };
     if !value.is_integer() || !value.is_positive() {
         return None;
