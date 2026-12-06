@@ -62,7 +62,7 @@ mod lexer;
 mod parser;
 #[cfg(test)]
 mod tests;
-mod tree;
+pub(crate) mod tree;
 
 use crate::assumptions::Assumptions;
 use crate::term::Term;
@@ -162,4 +162,9 @@ pub fn parse_binding(source: &str, context: &mut Context) -> Result<(String, Ter
 pub fn parse_scope(source: &str, context: &mut Context) -> Result<Assumptions> {
     let facts = parser::read_scope(source, context)?;
     build::build_scope(source, &facts, context)
+}
+
+/// Parses `source` under `input` into a postorder syntax tree without building terms.
+pub(crate) fn read_tree(source: &str, context: &mut Context) -> Result<tree::SyntaxTree> {
+    parser::read(source, context)
 }

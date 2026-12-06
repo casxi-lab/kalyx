@@ -30,6 +30,9 @@
 //! $\mathbb{Q}[x]$.
 //! The [`assumptions`] module holds explicit assumption scopes, symbol
 //! properties, and iterative property inference over terms.
+//! The [`functions`] module holds [`functions::FunctionValue`], pairing a
+//! canonical term with its accumulated domain condition and explicit assumption
+//! scope, together with [`functions::remove_negative_exponents`].
 //! The [`command`] module holds the command entry:
 //! [`execute`] runs a [`Request`] under a context and returns its
 //! [`Outcome`], and [`command::serialize`] writes an outcome as the line
@@ -51,6 +54,7 @@ pub mod command;
 pub mod context;
 mod elimination;
 mod error;
+pub mod functions;
 pub mod multivariate;
 pub mod number;
 pub mod polynomial;

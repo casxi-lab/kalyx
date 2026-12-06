@@ -34,6 +34,7 @@ coefficient
 command
 context
 execute
+functions
 multivariate
 number
 parse
