@@ -1572,7 +1572,11 @@ mod tests {
         let r_poly = RationalFunction::from_term(&ring, &t_poly, &mut ctx).unwrap();
         let mut disp_ctx = default_ctx();
         let text_poly = r_poly.format_display(&mut disp_ctx).unwrap();
-        assert_eq!(text_poly, "1 + x");
+        assert!(
+            text_poly == "1 + x",
+            "unexpected unit-denominator display len={}",
+            text_poly.len()
+        );
         assert_eq!(disp_ctx.output_used(), text_poly.len() as u64);
 
         // Non-unit denominator displays as `(<num>)/(<den>)`.
@@ -1580,7 +1584,11 @@ mod tests {
         let r_frac = RationalFunction::from_term(&ring, &t_frac, &mut ctx).unwrap();
         let mut disp_ctx = default_ctx();
         let text_frac = r_frac.format_display(&mut disp_ctx).unwrap();
-        assert_eq!(text_frac, "(1)/(-1 + x)");
+        assert!(
+            text_frac == "(1)/(-1 + x)",
+            "unexpected fraction display len={}",
+            text_frac.len()
+        );
         assert_eq!(disp_ctx.output_used(), text_frac.len() as u64);
 
         // Exact output boundary: one byte short fails with ResourceLimit(OutputBytes).
@@ -1602,7 +1610,11 @@ mod tests {
             .unwrap();
         let mut disp_ctx = default_ctx();
         let text_empty = pf_empty.format_display(&mut disp_ctx).unwrap();
-        assert_eq!(text_empty, "polynomial: 1 + x; terms: none");
+        assert!(
+            text_empty == "polynomial: 1 + x; terms: none",
+            "unexpected empty partial-fractions display len={}",
+            text_empty.len()
+        );
         assert_eq!(disp_ctx.output_used(), text_empty.len() as u64);
 
         // PartialFractions display with non-empty terms.
@@ -1614,9 +1626,10 @@ mod tests {
             .unwrap();
         let mut disp_ctx = default_ctx();
         let text_pf = pf.format_display(&mut disp_ctx).unwrap();
-        assert_eq!(
-            text_pf,
-            "polynomial: 0; terms: (2)/(-1 + x)^1, (5)/(-1 + x)^2"
+        assert!(
+            text_pf == "polynomial: 0; terms: (2)/(-1 + x)^1, (5)/(-1 + x)^2",
+            "unexpected partial-fractions display len={}",
+            text_pf.len()
         );
         assert_eq!(disp_ctx.output_used(), text_pf.len() as u64);
 
@@ -1662,5 +1675,20 @@ mod tests {
             })
             .expect("spawn depth test thread");
         handle.join().expect("depth test thread panicked");
+    }
+
+    #[test]
+    fn verify_recomposition_rejects_tampered_partial_fractions_with_internal() {
+        let mut ctx = default_ctx();
+        let ring = PolynomialRing::new(Rationals, "x", &mut ctx).unwrap();
+        let term = parse("(2*x + 3)/(x - 1)^2", &mut ctx).unwrap();
+        let rf = RationalFunction::from_term(&ring, &term, &mut ctx).unwrap();
+        let mut pf = partial_fractions(&rf, &mut ctx)
+            .unwrap()
+            .into_value()
+            .unwrap();
+        pf.polynomial = ring.one(&mut ctx).unwrap();
+        let err = super::verify_recomposition(&pf, &rf, &mut ctx).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Internal));
     }
 }

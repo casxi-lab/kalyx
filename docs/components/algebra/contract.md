@@ -405,10 +405,12 @@ ordered, deduplicated list of monic positive-degree denominator conditions.
   b_i^{m_i}$, extracts $b_i$-adic remainders from power $m_i$ down to $1$
   (omitting zero remainders and verifying the final quotient is zero, else
   `Fault(Internal)`), and emits the terms for $b_i$ in ascending power order
-  $1 \dots m_i$. `partial_fractions` does not follow
+  $1 \dots m_i$. `RationalFunction::from_polynomials`,
+  `RationalFunction::from_term`, and `partial_fractions` do not follow
   [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
-  for its monic denominator normalization and canonical term ordering: both are
-  stated only in documentation and are not named in the result.
+  for their monic denominator normalization, canonical condition ordering, and
+  canonical term ordering: all three are stated only in documentation and are
+  not named in the result.
 - **Recomposition, self-check, and storage.** `PartialFractions::recompose`
   reconstructs $q + \sum_i n_i / b_i^{e_i}$ with `multimodular_gcd` reduction
   and monic denominator while retaining the exact stored `conditions` without

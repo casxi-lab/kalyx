@@ -52,8 +52,10 @@ code (see [Sources](#sources)):
 - `partial_fractions.tsv` holds 64 univariate rational expressions in $x$ over
   $\mathbb{Q}$ (each carrying a removable hole at $x - 11$) with their exact
   polynomial parts and proper partial fraction terms over monic irreducible
-  denominators, verified through `kalyx::algebra::RationalFunction::from_term`
-  and `kalyx::algebra::partial_fractions`.
+  denominators. The test `partial_fractions_fixture_matches_all_64_cases` in
+  `tests/partial_fractions.rs` verifies every row through
+  `kalyx::algebra::RationalFunction::from_term`,
+  `kalyx::algebra::partial_fractions`, and `PartialFractions::recompose`.
 
 ## Format
 
@@ -235,8 +237,9 @@ source	polynomial	terms
 | `polynomial` | The polynomial quotient part $q(x)$ in the syntax of the parser. |
 | `terms` | Semicolon-separated proper partial fraction records `base|power|numerator` in canonical order of monic irreducible base and ascending power. |
 
-The file has a single header line followed by 64 data rows with exactly three
-columns and no comment or empty lines.
+`tests/partial_fractions.rs` rejects a file whose first line is not the header
+row, any comment or empty line after it, or a row without exactly three
+columns, and checks that the file has 64 rows.
 
 ## Sources
 

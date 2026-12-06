@@ -695,6 +695,39 @@ fn partial_fractions_recompose_and_preserve_removable_holes() {
             &mut ctx
         ));
         assert_eq!(ctx.retained(), Storage::ZERO);
+
+        // Negative leading-coefficient denominators normalize to monic and flip
+        // numerator signs accurately.
+        let neg_num = parse_poly(&ring, "2*x + 6", &mut ctx);
+        let neg_den = parse_poly(&ring, "-4*x + 4", &mut ctx);
+        let neg_rf =
+            RationalFunction::from_polynomials(&ring, &neg_num, &neg_den, &[], &mut ctx).unwrap();
+        let exp_neg_num = parse_poly(&ring, "-1/2*x - 3/2", &mut ctx);
+        let exp_neg_den = parse_poly(&ring, "x - 1", &mut ctx);
+        assert_poly_eq(neg_rf.numerator(), &exp_neg_num, "neg-lc numerator");
+        assert_poly_eq(neg_rf.denominator(), &exp_neg_den, "neg-lc denominator");
+        assert_eq!(neg_rf.conditions().len(), 1);
+        assert_poly_eq(&neg_rf.conditions()[0], &exp_neg_den, "neg-lc cond");
+
+        let const_num = parse_poly(&ring, "6*x - 9", &mut ctx);
+        let const_den = parse_poly(&ring, "-3", &mut ctx);
+        let const_rf =
+            RationalFunction::from_polynomials(&ring, &const_num, &const_den, &[], &mut ctx)
+                .unwrap();
+        let exp_const_num = parse_poly(&ring, "-2*x + 3", &mut ctx);
+        let exp_one = ring.one(&mut ctx).unwrap();
+        assert_poly_eq(
+            const_rf.numerator(),
+            &exp_const_num,
+            "neg-const-den numerator",
+        );
+        assert_poly_eq(
+            const_rf.denominator(),
+            &exp_one,
+            "neg-const-den denominator",
+        );
+        assert!(const_rf.conditions().is_empty());
+        assert_eq!(ctx.retained(), Storage::ZERO);
     }
 
     // 3. `from_term` witness preservation cases.
@@ -755,6 +788,14 @@ fn partial_fractions_recompose_and_preserve_removable_holes() {
             expected_den: "x - 1",
             expected_conds: &["x^2 - 1"],
             hole_x: -1,
+        },
+        WitnessCase {
+            label: "reciprocal-of-reciprocal",
+            source: "1/(1/x)",
+            expected_num: "x",
+            expected_den: "1",
+            expected_conds: &["x"],
+            hole_x: 0,
         },
     ];
 
