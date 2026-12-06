@@ -78,8 +78,11 @@
 //! `docs/components/terms/contract.md`.
 
 mod call;
+mod condition;
 mod display;
 mod exponent;
+mod formal;
+mod free;
 mod node;
 mod order;
 mod power;
@@ -148,8 +151,8 @@ pub struct Term(Rc<TermNode>);
 /// The kind of a term.
 ///
 /// Terms are ordered by the rank of their kind first: number 0, constant 1,
-/// symbol 2, call 3, power 4, product 5 and sum 6; a new kind takes a new
-/// rank and never changes the order of the existing kinds.
+/// symbol 2, call 3, power 4, product 5, sum 6 and condition 7; a new kind
+/// takes a new rank and never changes the order of the existing kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum TermKind {
@@ -160,7 +163,8 @@ pub enum TermKind {
     /// A symbol.
     Symbol,
     /// A call of a function of the function registry, which
-    /// [`Term::call`](Term::call) builds.
+    /// [`Term::call`](Term::call) builds, or a formal call such as
+    /// `piecewise`, `derivative` or `substitute`.
     Call,
     /// An integer power of a base.
     Power,
@@ -168,6 +172,8 @@ pub enum TermKind {
     Product,
     /// A sum of a constant and monomials.
     Sum,
+    /// A condition of rank 7.
+    Condition,
 }
 
 impl TermKind {
@@ -182,8 +188,116 @@ impl TermKind {
             Self::Power => 4,
             Self::Product => 5,
             Self::Sum => 6,
+            Self::Condition => 7,
         }
     }
+}
+
+/// What the head of a call names.
+///
+/// Calls of one name order `Registered` before `Formal`.
+///
+/// ```compile_fail,E0004
+/// use kalyx::term::CallClass;
+///
+/// fn label(class: CallClass) -> &'static str {
+///     match class {
+///         CallClass::Registered => "registered",
+///         CallClass::Formal => "formal",
+///     }
+/// }
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CallClass {
+    /// A function of the function registry.
+    Registered,
+    /// A formal call, such as `piecewise`, `derivative` or `substitute`.
+    Formal,
+}
+
+/// A comparison relation between two value terms.
+///
+/// ```compile_fail,E0004
+/// use kalyx::term::Relation;
+///
+/// fn label(relation: Relation) -> &'static str {
+///     match relation {
+///         Relation::Eq => "==",
+///         Relation::Ne => "!=",
+///         Relation::Lt => "<",
+///         Relation::Le => "<=",
+///         Relation::Gt => ">",
+///         Relation::Ge => ">=",
+///     }
+/// }
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Relation {
+    /// Equality `==`.
+    Eq,
+    /// Inequality `!=`.
+    Ne,
+    /// Strict less-than `<`.
+    Lt,
+    /// Less-than-or-equal `<=`.
+    Le,
+    /// Strict greater-than `>`.
+    Gt,
+    /// Greater-than-or-equal `>=`.
+    Ge,
+}
+
+impl Relation {
+    /// The ASCII operator symbol of the relation.
+    #[must_use]
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            Self::Eq => "==",
+            Self::Ne => "!=",
+            Self::Lt => "<",
+            Self::Le => "<=",
+            Self::Gt => ">",
+            Self::Ge => ">=",
+        }
+    }
+}
+
+/// The shape of a condition term (`TermKind::Condition`).
+///
+/// ```compile_fail,E0004
+/// use kalyx::term::CondShape;
+///
+/// fn label(shape: &CondShape) -> &'static str {
+///     match shape {
+///         CondShape::Truth(_) => "truth",
+///         CondShape::Comparison(_) => "comparison",
+///         CondShape::Predicate(_) => "predicate",
+///         CondShape::Defined => "defined",
+///         CondShape::Not => "not",
+///         CondShape::And => "and",
+///         CondShape::Or => "or",
+///     }
+/// }
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CondShape {
+    /// A truth constant: `true` or `false` (no children).
+    Truth(bool),
+    /// A comparison of two values (`[left, right]`).
+    Comparison(Relation),
+    /// A property predicate `is_<name>(u)` (`[u]`).
+    Predicate(String),
+    /// Definedness predicate `defined(u)` (`[u]`).
+    Defined,
+    /// Strong Kleene negation `not(c)` (`[c]`).
+    Not,
+    /// Strong Kleene conjunction `and(c1, c2, ...)` (two or more conditions).
+    And,
+    /// Strong Kleene disjunction `or(c1, c2, ...)` (two or more conditions).
+    Or,
 }
 
 impl Term {
@@ -519,6 +633,137 @@ impl Term {
         product::product(Rational::from(1), &[self.clone(), inverse], context)
     }
 
+    /// The truth condition `true` or `false`.
+    ///
+    /// # Errors
+    ///
+    /// `ResourceLimit` when the node does not fit, and the request failures
+    /// of the charge.
+    pub fn truth(value: bool, context: &mut Context) -> Result<Self> {
+        condition::truth(value, context)
+    }
+
+    /// The comparison `left relation right` of two value terms.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(Syntax)` if `left` or `right` is a condition; `ResourceLimit`
+    /// when the node does not fit; and the request failures of the charge.
+    pub fn comparison(
+        relation: Relation,
+        left: &Self,
+        right: &Self,
+        context: &mut Context,
+    ) -> Result<Self> {
+        condition::comparison(relation, left, right, context)
+    }
+
+    /// The property predicate `is_<name>(operand)` on a value term.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(Syntax)` if `name` is not a valid lowercase property name or if
+    /// `operand` is a condition; `ResourceLimit` when the node does not fit;
+    /// and the request failures of the charge.
+    pub fn property(name: &str, operand: &Self, context: &mut Context) -> Result<Self> {
+        condition::property(name, operand, context)
+    }
+
+    /// The definedness predicate `defined(operand)` on a value term.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(Syntax)` if `operand` is a condition; `ResourceLimit` when the
+    /// node does not fit; and the request failures of the charge.
+    pub fn defined(operand: &Self, context: &mut Context) -> Result<Self> {
+        condition::defined(operand, context)
+    }
+
+    /// Strong Kleene negation `not(operand)` on a condition term.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(Syntax)` if `operand` is not a condition; `ResourceLimit` when
+    /// the node does not fit; and the request failures of the charge.
+    pub fn not(operand: &Self, context: &mut Context) -> Result<Self> {
+        condition::not(operand, context)
+    }
+
+    /// Strong Kleene conjunction `and(operands...)` on condition terms.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(Syntax)` if any operand is not a condition; `ResourceLimit` when
+    /// a node does not fit; and the request failures of the charges.
+    pub fn and(operands: &[Self], context: &mut Context) -> Result<Self> {
+        condition::and(operands, context)
+    }
+
+    /// Strong Kleene disjunction `or(operands...)` on condition terms.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(Syntax)` if any operand is not a condition; `ResourceLimit` when
+    /// a node does not fit; and the request failures of the charges.
+    pub fn or(operands: &[Self], context: &mut Context) -> Result<Self> {
+        condition::or(operands, context)
+    }
+
+    /// The formal conditional `piecewise(condition, then_branch, else_branch)`.
+    ///
+    /// Reduces `true` to `then_branch` and `false` to `else_branch`, and
+    /// otherwise builds a `Formal` `piecewise` call node.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(Syntax)` if `condition` is not a condition or either branch is a
+    /// condition; `ResourceLimit` when the node does not fit; and the request
+    /// failures of the charges.
+    pub fn piecewise(
+        condition: &Self,
+        then_branch: &Self,
+        else_branch: &Self,
+        context: &mut Context,
+    ) -> Result<Self> {
+        formal::piecewise(condition, then_branch, else_branch, context)
+    }
+
+    /// The formal derivative `derivative(expr, variable, order)`.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(Syntax)` if `expr` or `order` is a condition or `variable` is
+    /// malformed; `Fault(Unsupported)` if `variable` is a reserved name;
+    /// `Fault(OutsideDomain)` if `order` is not a non-negative integer;
+    /// `ResourceLimit` with `LimitField::Exponent` if `order` exceeds
+    /// `max_exponent`, or when a node does not fit; and the request failures
+    /// of the charges.
+    pub fn derivative(
+        expr: &Self,
+        variable: &str,
+        order: &Self,
+        context: &mut Context,
+    ) -> Result<Self> {
+        formal::derivative(expr, variable, order, context)
+    }
+
+    /// The formal simultaneous substitution `substitute(expr, bindings...)`.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(Syntax)` if `expr` or any bound value is a condition, `bindings`
+    /// is empty, any bound name is malformed, or a variable is bound more than
+    /// once; `Fault(Unsupported)` if any bound name is reserved;
+    /// `ResourceLimit` when a node does not fit; and the request failures of
+    /// the charges.
+    pub fn substitute(
+        expr: &Self,
+        bindings: &[(&str, Self)],
+        context: &mut Context,
+    ) -> Result<Self> {
+        formal::substitute(expr, bindings, context)
+    }
+
     /// The order of `self` and `other` in the total order of terms.
     ///
     /// Terms are ordered by the rank of their kind first; within a kind,
@@ -609,6 +854,34 @@ impl Term {
         witness::negative_bases(std::slice::from_ref(self), context)
     }
 
+    /// Returns `true` if this term contains at least one free symbol.
+    ///
+    /// `derivative(u, x, n)` skips only its variable slot so occurrences of `x`
+    /// inside `u` remain free; `substitute(u, x1 = v1, ...)` binds `x1..xk`
+    /// inside `u` and visits `v1..vk` under the outer bindings.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(Internal)` if an internal node invariant fails, and the request
+    /// failures of the charges.
+    pub fn has_free_symbol(&self, context: &mut Context) -> Result<bool> {
+        free::has_free_symbol(self, context)
+    }
+
+    /// Returns the sorted, deduplicated names of all free symbols in `self`.
+    ///
+    /// `derivative(u, x, n)` skips only its variable slot so occurrences of `x`
+    /// inside `u` remain free; `substitute(u, x1 = v1, ...)` binds `x1..xk`
+    /// inside `u` and visits `v1..vk` under the outer bindings.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(Internal)` if an internal node invariant fails, and the request
+    /// failures of the charges.
+    pub fn free_symbols(&self, context: &mut Context) -> Result<Vec<String>> {
+        free::free_symbols(self, context)
+    }
+
     /// The kind of the term.
     #[must_use]
     pub fn kind(&self) -> TermKind {
@@ -620,6 +893,29 @@ impl Term {
             TermShape::Power(_) => TermKind::Power,
             TermShape::Product(_) => TermKind::Product,
             TermShape::Sum(_, _) => TermKind::Sum,
+            TermShape::Condition(_) => TermKind::Condition,
+        }
+    }
+
+    /// Whether the term is a condition (`TermKind::Condition`).
+    #[must_use]
+    pub fn is_condition(&self) -> bool {
+        node::is_condition(self)
+    }
+
+    /// The class of a call node (`Registered` or `Formal`), or `None` for
+    /// non-call terms.
+    #[must_use]
+    pub fn call_class(&self) -> Option<CallClass> {
+        match &self.0.shape {
+            TermShape::Call(head) => Some(head.class),
+            TermShape::Number(_)
+            | TermShape::Constant(_)
+            | TermShape::Symbol(_)
+            | TermShape::Power(_)
+            | TermShape::Product(_)
+            | TermShape::Sum(_, _)
+            | TermShape::Condition(_) => None,
         }
     }
 
@@ -668,7 +964,8 @@ impl Term {
             | TermShape::Call(_)
             | TermShape::Power(_)
             | TermShape::Product(_)
-            | TermShape::Sum(_, _) => None,
+            | TermShape::Sum(_, _)
+            | TermShape::Condition(_) => None,
         }
     }
 
@@ -682,7 +979,8 @@ impl Term {
             | TermShape::Call(_)
             | TermShape::Power(_)
             | TermShape::Product(_)
-            | TermShape::Sum(_, _) => None,
+            | TermShape::Sum(_, _)
+            | TermShape::Condition(_) => None,
         }
     }
 
@@ -697,7 +995,8 @@ impl Term {
             | TermShape::Symbol(_)
             | TermShape::Power(_)
             | TermShape::Product(_)
-            | TermShape::Sum(_, _) => None,
+            | TermShape::Sum(_, _)
+            | TermShape::Condition(_) => None,
         }
     }
 
@@ -711,7 +1010,8 @@ impl Term {
             | TermShape::Call(_)
             | TermShape::Power(_)
             | TermShape::Product(_)
-            | TermShape::Sum(_, _) => None,
+            | TermShape::Sum(_, _)
+            | TermShape::Condition(_) => None,
         }
     }
 
@@ -730,7 +1030,8 @@ impl Term {
             | TermShape::Symbol(_)
             | TermShape::Call(_)
             | TermShape::Product(_)
-            | TermShape::Sum(_, _) => None,
+            | TermShape::Sum(_, _)
+            | TermShape::Condition(_) => None,
         }
     }
 
@@ -749,7 +1050,8 @@ impl Term {
             | TermShape::Symbol(_)
             | TermShape::Call(_)
             | TermShape::Power(_)
-            | TermShape::Sum(_, _) => None,
+            | TermShape::Sum(_, _)
+            | TermShape::Condition(_) => None,
         }
     }
 
@@ -770,8 +1072,49 @@ impl Term {
             | TermShape::Symbol(_)
             | TermShape::Call(_)
             | TermShape::Power(_)
-            | TermShape::Product(_) => None,
+            | TermShape::Product(_)
+            | TermShape::Condition(_) => None,
         }
+    }
+
+    /// The shape and children of a condition term.
+    #[must_use]
+    pub fn as_condition(&self) -> Option<(&CondShape, &[Self])> {
+        match &self.0.shape {
+            TermShape::Condition(shape) => Some((shape, &self.0.children)),
+            TermShape::Number(_)
+            | TermShape::Constant(_)
+            | TermShape::Symbol(_)
+            | TermShape::Call(_)
+            | TermShape::Power(_)
+            | TermShape::Product(_)
+            | TermShape::Sum(_, _) => None,
+        }
+    }
+
+    /// `(expr, variable, order)` when `self` is a formal `derivative` call.
+    #[must_use]
+    pub fn as_derivative(&self) -> Option<(&Self, &str, &Self)> {
+        formal::as_derivative(self)
+    }
+
+    /// The target `expr` when `self` is a formal `substitute` call.
+    #[must_use]
+    pub fn as_substitute_target(&self) -> Option<&Self> {
+        formal::as_substitute_target(self)
+    }
+
+    /// The number of bindings when `self` is a formal `substitute` call.
+    #[must_use]
+    pub fn substitute_binding_count(&self) -> Option<usize> {
+        formal::substitute_binding_count(self)
+    }
+
+    /// The `(variable, value)` pair at `index` when `self` is a formal
+    /// `substitute` call.
+    #[must_use]
+    pub fn substitute_binding(&self, index: usize) -> Option<(&str, &Self)> {
+        formal::substitute_binding(self, index)
     }
 }
 
@@ -803,6 +1146,9 @@ impl fmt::Debug for Term {
             }
             TermShape::Power(exponent) => {
                 view.field("exponent", exponent);
+            }
+            TermShape::Condition(shape) => {
+                view.field("shape", shape);
             }
             TermShape::Call(_) | TermShape::Product(_) | TermShape::Sum(_, _) => {}
         }

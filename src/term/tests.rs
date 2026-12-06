@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 use std::rc::Rc;
 
 use super::exponent::mergeable;
-use super::node::{CallClass, TermShape, is_one};
+use super::node::{TermShape, is_one};
 use super::*;
 use crate::context::CancelFlag;
 use crate::registry::{
@@ -305,6 +305,16 @@ fn recount(term: &Term) -> (u64, u64, u64, bool) {
             }
             written + 4 * (operands - 1)
         }
+        TermShape::Condition(condition) => match condition {
+            CondShape::Truth(true) => 4,
+            CondShape::Truth(false) => 5,
+            CondShape::Comparison(relation) => relation.symbol().len() as u64 + 4,
+            CondShape::Predicate(property) => property.len() as u64 + 7,
+            CondShape::Defined => 11,
+            CondShape::Not => 7,
+            CondShape::And => 3 + 4 * children,
+            CondShape::Or => 2 + 4 * children,
+        },
     };
     (size, depth + 1, bytes + own, negative)
 }
@@ -1227,4 +1237,153 @@ fn call_charges(c: &mut Context) -> Vec<u64> {
     assert_eq!(twice, 2 + (2 + comparison) + (2 + comparison) + 1 + 1 + 1);
     charges.push(twice);
     charges
+}
+
+// ---------------------------------------------------------------------------
+// Conditions and formal calls (unit tests)
+
+#[test]
+fn conditions_rank_seven_and_order_within_rank() {
+    let c = &mut context();
+    let x = symbol("x", c);
+    let y = symbol("y", c);
+    let sum = Term::sum(&[x.clone(), y.clone()], c).unwrap();
+
+    let f_cond = Term::truth(false, c).unwrap();
+    let t_cond = Term::truth(true, c).unwrap();
+    let eq_cond = Term::comparison(Relation::Eq, &x, &y, c).unwrap();
+    let ne_cond = Term::comparison(Relation::Ne, &x, &y, c).unwrap();
+    let lt_cond = Term::comparison(Relation::Lt, &x, &y, c).unwrap();
+    let le_cond = Term::comparison(Relation::Le, &x, &y, c).unwrap();
+    let gt_cond = Term::comparison(Relation::Gt, &x, &y, c).unwrap();
+    let ge_cond = Term::comparison(Relation::Ge, &x, &y, c).unwrap();
+    let p_complex = Term::property("complex", &x, c).unwrap();
+    let p_real = Term::property("real", &x, c).unwrap();
+    let def_cond = Term::defined(&x, c).unwrap();
+    let not_cond = Term::not(&eq_cond, c).unwrap();
+    let and_cond = Term::and(&[eq_cond.clone(), def_cond.clone()], c).unwrap();
+    let or_cond = Term::or(&[eq_cond.clone(), def_cond.clone()], c).unwrap();
+
+    let chain = [
+        sum,
+        f_cond.clone(),
+        t_cond.clone(),
+        eq_cond.clone(),
+        ne_cond.clone(),
+        lt_cond.clone(),
+        le_cond.clone(),
+        gt_cond.clone(),
+        ge_cond.clone(),
+        p_complex.clone(),
+        p_real.clone(),
+        def_cond.clone(),
+        not_cond.clone(),
+        and_cond.clone(),
+        or_cond.clone(),
+    ];
+    let mut index = 0;
+    while index + 1 < chain.len() {
+        assert_eq!(order(&chain[index], &chain[index + 1], c), Ordering::Less);
+        assert_eq!(
+            order(&chain[index + 1], &chain[index], c),
+            Ordering::Greater
+        );
+        index += 1;
+    }
+    assert_eq!(f_cond.kind(), TermKind::Condition);
+    assert_eq!(f_cond.kind().rank(), 7);
+    assert!(f_cond.is_condition());
+    assert!(!x.is_condition());
+}
+
+#[test]
+fn conditions_and_formal_calls_match_recount_storage_and_debug() {
+    let c = &mut context();
+    let x = symbol("x", c);
+    let y = symbol("y", c);
+    let one = integer(1, c);
+
+    let items = [
+        Term::truth(true, c).unwrap(),
+        Term::truth(false, c).unwrap(),
+        Term::comparison(Relation::Eq, &x, &y, c).unwrap(),
+        Term::comparison(Relation::Lt, &x, &y, c).unwrap(),
+        Term::property("real", &x, c).unwrap(),
+        Term::defined(&x, c).unwrap(),
+        Term::not(&Term::comparison(Relation::Eq, &x, &y, c).unwrap(), c).unwrap(),
+        Term::and(
+            &[
+                Term::comparison(Relation::Gt, &x, &one, c).unwrap(),
+                Term::defined(&y, c).unwrap(),
+            ],
+            c,
+        )
+        .unwrap(),
+        Term::or(
+            &[
+                Term::comparison(Relation::Gt, &x, &one, c).unwrap(),
+                Term::defined(&y, c).unwrap(),
+            ],
+            c,
+        )
+        .unwrap(),
+        Term::piecewise(
+            &Term::comparison(Relation::Gt, &x, &one, c).unwrap(),
+            &x,
+            &y,
+            c,
+        )
+        .unwrap(),
+        Term::derivative(&x, "x", &one, c).unwrap(),
+        Term::substitute(&x, &[("y", y.clone()), ("x", one.clone())], c).unwrap(),
+    ];
+    for item in &items {
+        let (size, depth, bytes, negative) = recount(item);
+        assert_eq!(item.storage(), Storage::new(size, bytes));
+        assert_eq!(item.depth(), depth);
+        assert_eq!(item.has_negative_power(), negative);
+    }
+    assert_eq!(
+        items[0].storage(),
+        Storage::new(1, 4),
+        "true storage bytes = 4"
+    );
+    assert_eq!(
+        items[1].storage(),
+        Storage::new(1, 5),
+        "false storage bytes = 5"
+    );
+    assert_eq!(
+        items[2].storage(),
+        Storage::new(3, 1 + 1 + 6),
+        "x == y storage bytes"
+    );
+    assert_eq!(
+        items[3].storage(),
+        Storage::new(3, 1 + 1 + 5),
+        "x < y storage bytes"
+    );
+    assert_eq!(
+        items[4].storage(),
+        Storage::new(2, 1 + 4 + 7),
+        "is_real(x) storage bytes"
+    );
+    assert_eq!(
+        items[5].storage(),
+        Storage::new(2, 1 + 11),
+        "defined(x) storage bytes"
+    );
+    assert!(format!("{:?}", items[0]).contains("Truth(true)"));
+}
+
+#[test]
+fn formal_calls_order_after_registered_calls_of_same_name() {
+    let c = &mut context();
+    let x = symbol("x", c);
+    let reg_sin = registered("sin", std::slice::from_ref(&x), c);
+    let formal_sin = call("sin", CallClass::Formal, std::slice::from_ref(&x), c);
+    assert_eq!(reg_sin.call_class(), Some(CallClass::Registered));
+    assert_eq!(formal_sin.call_class(), Some(CallClass::Formal));
+    assert_eq!(x.call_class(), None);
+    assert_eq!(order(&reg_sin, &formal_sin, c), Ordering::Less);
 }

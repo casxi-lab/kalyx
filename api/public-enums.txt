@@ -15,7 +15,9 @@
 # change.
 
 Answer src/command.rs
+CallClass src/term.rs
 Completeness src/shared.rs
+CondShape src/term.rs
 CrtResult src/number/integer.rs
 ErrorClass src/error.rs
 ErrorKind src/error.rs
@@ -31,6 +33,7 @@ MathState src/error.rs
 ModularInverse src/number/integer.rs
 MonomialOrder src/multivariate/order.rs
 Property src/assumptions.rs
+Relation src/term.rs
 RingInverse src/coefficient.rs
 RingQuotient src/coefficient.rs
 Settled src/error.rs

@@ -26,9 +26,10 @@
 use crate::number::Rational;
 use crate::{Context, LimitField, Result};
 
-use super::Term;
 use super::exponent;
+use super::formal;
 use super::node::{TermShape, internal, is_minus_one, is_one, is_sum, rational_bits};
+use super::{CondShape, Relation, Term};
 
 /// A pending step of the display.
 enum TermDisplayStep {
@@ -52,6 +53,10 @@ enum TermDisplayToken {
     Times,
     /// `, `, between two arguments.
     Comma,
+    /// ` = `, between a binding name and its value in `substitute`.
+    BindingEquals,
+    /// A comparison operator with spaces, such as ` == `.
+    Relation(Relation),
 }
 
 /// The display text of `term`.
@@ -95,7 +100,22 @@ fn write_token(text: &mut String, token: TermDisplayToken, context: &mut Context
         TermDisplayToken::Close => write(text, ")", context),
         TermDisplayToken::Times => write(text, "*", context),
         TermDisplayToken::Comma => write(text, ", ", context),
+        TermDisplayToken::BindingEquals => write(text, " = ", context),
+        TermDisplayToken::Relation(relation) => write_relation(text, relation, context),
     }
+}
+
+/// Writes a comparison relation surrounded by single spaces.
+fn write_relation(text: &mut String, relation: Relation, context: &mut Context) -> Result<()> {
+    let operator = match relation {
+        Relation::Eq => " == ",
+        Relation::Ne => " != ",
+        Relation::Lt => " < ",
+        Relation::Le => " <= ",
+        Relation::Gt => " > ",
+        Relation::Ge => " >= ",
+    };
+    write(text, operator, context)
 }
 
 /// Writes the text of one node and pushes the steps of its children.
@@ -110,6 +130,13 @@ fn display_term(
         TermShape::Constant(constant) => write(text, constant.name(), context),
         TermShape::Symbol(name) => write(text, name, context),
         TermShape::Call(head) => {
+            if formal::is_substitute_call(term) {
+                write(text, "substitute(", context)?;
+                stack.push(TermDisplayStep::Token(TermDisplayToken::Close));
+                push_substitute_bindings(stack, &term.0.children);
+                stack.push(TermDisplayStep::Term(term.0.children[0].clone(), false));
+                return Ok(());
+            }
             write(text, &head.name, context)?;
             write(text, "(", context)?;
             stack.push(TermDisplayStep::Token(TermDisplayToken::Close));
@@ -138,6 +165,131 @@ fn display_term(
             push_monomials(stack, term);
             Ok(())
         }
+        TermShape::Condition(condition) => {
+            display_condition(condition, &term.0.children, stack, text, context)
+        }
+    }
+}
+
+/// Writes a condition node and pushes the display steps of its children.
+fn display_condition(
+    condition: &CondShape,
+    children: &[Term],
+    stack: &mut Vec<TermDisplayStep>,
+    text: &mut String,
+    context: &mut Context,
+) -> Result<()> {
+    match condition {
+        CondShape::Truth(value) => write(text, if *value { "true" } else { "false" }, context),
+        CondShape::Comparison(relation) => {
+            let (Some(left), Some(right)) = (children.first(), children.get(1)) else {
+                return Err(internal("a comparison without two operands"));
+            };
+            let parenthesize = starts_with_truth_keyword(left, context)?;
+            stack.push(TermDisplayStep::Term(right.clone(), false));
+            stack.push(TermDisplayStep::Token(TermDisplayToken::Relation(
+                *relation,
+            )));
+            stack.push(TermDisplayStep::Term(left.clone(), parenthesize));
+            Ok(())
+        }
+        CondShape::Predicate(property) => {
+            let Some(operand) = children.first() else {
+                return Err(internal("a predicate without an operand"));
+            };
+            let mut prefix = String::from("is_");
+            prefix.push_str(property);
+            prefix.push('(');
+            write(text, &prefix, context)?;
+            stack.push(TermDisplayStep::Token(TermDisplayToken::Close));
+            stack.push(TermDisplayStep::Term(operand.clone(), false));
+            Ok(())
+        }
+        CondShape::Defined => {
+            let Some(operand) = children.first() else {
+                return Err(internal("a defined predicate without an operand"));
+            };
+            write(text, "defined(", context)?;
+            stack.push(TermDisplayStep::Token(TermDisplayToken::Close));
+            stack.push(TermDisplayStep::Term(operand.clone(), false));
+            Ok(())
+        }
+        CondShape::Not => {
+            let Some(operand) = children.first() else {
+                return Err(internal("a negation without an operand"));
+            };
+            write(text, "not(", context)?;
+            stack.push(TermDisplayStep::Token(TermDisplayToken::Close));
+            stack.push(TermDisplayStep::Term(operand.clone(), false));
+            Ok(())
+        }
+        CondShape::And => {
+            write(text, "and(", context)?;
+            stack.push(TermDisplayStep::Token(TermDisplayToken::Close));
+            push_joined(stack, children, TermDisplayToken::Comma);
+            Ok(())
+        }
+        CondShape::Or => {
+            write(text, "or(", context)?;
+            stack.push(TermDisplayStep::Token(TermDisplayToken::Close));
+            push_joined(stack, children, TermDisplayToken::Comma);
+            Ok(())
+        }
+    }
+}
+
+/// Returns `true` when the leftmost display token of `term` is `true` or
+/// `false`, so a comparison wraps its left side in parentheses to stay
+/// unambiguous.
+fn starts_with_truth_keyword(term: &Term, context: &mut Context) -> Result<bool> {
+    let mut current = term.clone();
+    loop {
+        context.charge(1)?;
+        match &current.0.shape {
+            TermShape::Symbol(name) => {
+                return Ok(name.as_ref() == "true" || name.as_ref() == "false");
+            }
+            TermShape::Power(_) => match current.0.children.first() {
+                Some(base) if is_atom(base) => current = base.clone(),
+                _ => return Ok(false),
+            },
+            TermShape::Product(coefficient) => {
+                if !is_one(coefficient) {
+                    return Ok(false);
+                }
+                match current.0.children.first() {
+                    Some(first) if !is_sum(first) => current = first.clone(),
+                    _ => return Ok(false),
+                }
+            }
+            TermShape::Sum(constant, coefficients) => {
+                if !constant.is_zero() {
+                    return Ok(false);
+                }
+                match (coefficients.first(), current.0.children.first()) {
+                    (Some(first_coeff), Some(first_core)) if is_one(first_coeff) => {
+                        current = first_core.clone();
+                    }
+                    _ => return Ok(false),
+                }
+            }
+            TermShape::Number(_)
+            | TermShape::Constant(_)
+            | TermShape::Call(_)
+            | TermShape::Condition(_) => return Ok(false),
+        }
+    }
+}
+
+/// Pushes `, x1 = v1, ..., xk = vk` in reverse onto `stack`.
+fn push_substitute_bindings(stack: &mut Vec<TermDisplayStep>, children: &[Term]) {
+    let mut index = children.len();
+    while index >= 3 {
+        index -= 2;
+        stack.push(TermDisplayStep::Term(children[index + 1].clone(), false));
+        stack.push(TermDisplayStep::Token(TermDisplayToken::BindingEquals));
+        stack.push(TermDisplayStep::Term(children[index].clone(), false));
+        stack.push(TermDisplayStep::Token(TermDisplayToken::Comma));
     }
 }
 
@@ -157,7 +309,10 @@ fn display_monomial(
         | TermShape::Symbol(_)
         | TermShape::Call(_)
         | TermShape::Power(_)
-        | TermShape::Product(_) => return Err(internal("a monomial of a term that is not a sum")),
+        | TermShape::Product(_)
+        | TermShape::Condition(_) => {
+            return Err(internal("a monomial of a term that is not a sum"));
+        }
     };
     let (coefficient, core) = match (coefficients.get(index), sum.0.children.get(index)) {
         (Some(coefficient), Some(core)) => (coefficient, core),

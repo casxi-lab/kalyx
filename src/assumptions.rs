@@ -24,7 +24,7 @@ use std::str::FromStr;
 use crate::context::{Storage, StorageCost};
 use crate::number::Rational;
 use crate::registry::{self, FunctionId, FunctionInference, FunctionRole};
-use crate::term::{Term, TermKind};
+use crate::term::{CallClass, Term, TermKind};
 use crate::{Context, Error, Evidence, FaultKind, LimitScope, Result, Truth};
 
 use infer::{ALL_CLASSES, group_masks, infer_call, power_mask};
@@ -541,17 +541,32 @@ impl Assumptions {
                 }
             }
             TermKind::Call => {
+                if node.call_class() != Some(CallClass::Registered) {
+                    values.push(ALL_CLASSES);
+                    return Ok(());
+                }
                 let Some(head) = node.as_call() else {
                     return Err(internal("call term without head name"));
                 };
                 let args = node.children();
                 let id = registry::lookup(head.as_bytes());
+                if id.is_none() {
+                    values.push(ALL_CLASSES);
+                    return Ok(());
+                }
                 let literal_degree =
                     id.and_then(|function_id| call_literal_degree(function_id, args));
                 stack.push(EvalStep::CombineCall(id, literal_degree, args.len()));
                 for arg in args.iter().rev() {
                     stack.push(EvalStep::Visit(arg));
                 }
+            }
+            TermKind::Condition => {
+                return Err(Error::new(
+                    FaultKind::Syntax,
+                    None,
+                    "a condition has no value property",
+                ));
             }
         }
         Ok(())

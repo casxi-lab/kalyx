@@ -23,11 +23,12 @@ release 0.2. Their Lean specification is in `verification/Kalyx/Spec/Terms/`,
 and `verification/statements.json` records the state of its statements, as
 [requirements and statements](#requirements-and-statements) lists. The
 named constants $\pi$ and $i$ and the principal roots of rationals of
-[TRM-R13](#trm-r13) and the calls of the registered functions of
-[TRM-R14](#trm-r14), with the rules of the
-[call constructor](#the-call-constructor), are implemented; the algebraic
-constants of [TRM-R13](#trm-r13), the formal calls of [TRM-R14](#trm-r14) and
-the conditions of [TRM-R15](#trm-r15) are planned for release 0.2. The term
+[TRM-R13](#trm-r13), the calls of the registered functions and formal special
+forms (`piecewise`, `derivative`, `substitute`) with free-symbol scoping of
+[TRM-R14](#trm-r14), and the conditions of [TRM-R15](#trm-r15) are implemented;
+the algebraic constants of [TRM-R13](#trm-r13) and the planned Lean
+specification alignment of `verification/Kalyx/Spec/Terms/Eval.lean` remain
+planned for release 0.2. The term
 core is written anew for kalyx after the design rules of the architecture: no
 code and no test is taken over from the earlier implementation, so
 [PORTING](../../../PORTING.md) has no row for it. Its first caller in the
@@ -64,11 +65,10 @@ states, gives the number of a canonical term.
     the serialization of its outcome as an output line: the
     [command entry](../command/contract.md), whose operation index links
     the section of `eval` here.
-  - The algebraic constants, the formal calls and the conditions, the
-    function values of calls with their conditions, assumptions, and the
-    explicit operation that removes negative exponents under conditions:
-    the term core extension and the function-expression baseline, release
-    0.2.
+  - The algebraic constants, the function values of calls with their
+    conditions, assumptions, and the explicit operation that removes negative
+    exponents under conditions: the term core extension and the
+    function-expression baseline, release 0.2.
   - The records of the functions: the
     [function registry](../registry/contract.md).
   - Simplification beyond the canonical forms: the rewriting engine, release
@@ -83,26 +83,44 @@ The module `kalyx::term` holds:
     `Rational`, `Term::constant(name, context)` for `pi` and `i`,
     `Term::symbol(name, context)`, `Term::call(name, arguments, context)`,
     which takes the name of a registered function and a slice of terms,
-    `Term::sum(terms, context)`
-    and `Term::product(terms, context)`, which take a slice of terms, and the
+    `Term::sum(terms, context)`, `Term::product(terms, context)`,
+    `Term::truth(value, context)`, `Term::comparison(relation, left, right, context)`,
+    `Term::property(name, operand, context)`, `Term::defined(operand, context)`,
+    `Term::not(operand, context)`, `Term::and(operands, context)`,
+    `Term::or(operands, context)`,
+    `Term::piecewise(condition, then_branch, else_branch, context)`,
+    `Term::derivative(expr, variable, order, context)`,
+    `Term::substitute(expr, bindings, context)`, and the
     methods `power(exponent, context)`, with an `i64` exponent,
     `negate(context)`, `subtract(other, context)` and
     `divide(other, context)`, each of which returns `Result<Term>`;
   - the charged traversals `compare(other, context)`, which returns
     `Result<Ordering>`, `equals(other, context)`, `display(context)`, which
-    returns `Result<String>`, and `negative_bases(context)`, which returns
-    $N(\mathrm{self})$ as a sorted `Result<Vec<Term>>`;
-  - the accessors `kind()`, `size()`, `depth()`, `has_negative_power()`,
-    `children()`, `as_number()`, `as_constant()`, `as_symbol()`,
-    `as_call()`, `as_power()`,
-    `as_product()` and `as_sum()`, which read the node, take no context,
+    returns `Result<String>`, `negative_bases(context)`, which returns
+    $N(\mathrm{self})$ as a sorted `Result<Vec<Term>>`,
+    `has_free_symbol(context)`, which returns `Result<bool>`, and
+    `free_symbols(context)`, which returns `Result<Vec<String>>`;
+  - the accessors `kind()`, `is_condition()`, `call_class()`, `size()`,
+    `depth()`, `has_negative_power()`, `children()`, `as_number()`,
+    `as_constant()`, `as_symbol()`, `as_call()`, `as_power()`,
+    `as_product()`, `as_sum()`, `as_condition()`, `as_derivative()`,
+    `as_substitute_target()`, `substitute_binding_count()` and
+    `substitute_binding(index)`, which read the node, take no context,
     charge nothing and return borrowed parts;
   - `Clone`, which only increments a count, a shallow `Debug`, and
     `StorageCost`;
 - `TermKind`, `#[non_exhaustive]`, with the variants `Number`, `Constant`,
-  `Symbol`, `Call`, `Power`, `Product` and `Sum`, the method
+  `Symbol`, `Call`, `Power`, `Product`, `Sum` and `Condition`, the method
   `rank()`, and
-  `Clone`, `Copy`, `Debug`, `PartialEq`, `Eq` and `Hash`.
+  `Clone`, `Copy`, `Debug`, `PartialEq`, `Eq` and `Hash`;
+- `CallClass`, `#[non_exhaustive]`, with the variants `Registered` and `Formal`,
+  `Clone`, `Copy`, `Debug`, `PartialEq`, `Eq` and `Hash`;
+- `Relation`, `#[non_exhaustive]`, with the variants `Eq`, `Ne`, `Lt`, `Le`,
+  `Gt` and `Ge`, the method `symbol()`, and
+  `Clone`, `Copy`, `Debug`, `PartialEq`, `Eq` and `Hash`;
+- `CondShape`, `#[non_exhaustive]`, with the variants `Truth(bool)`,
+  `Comparison(Relation)`, `Predicate(String)`, `Defined`, `Not`, `And` and
+  `Or`, and `Clone`, `Debug`, `PartialEq`, `Eq` and `Hash`.
 
 Every constructor and traversal takes the context last
 ([convention 1](../../conventions/public-api.md#1-request-context-last)).
@@ -115,23 +133,25 @@ checks that a term cannot move into a thread (`E0277`).
 
 The accessors give what the parser, the polynomials and the command entry
 read: `as_number()` the value of a number, `as_constant()` the name of a
-named constant, `as_symbol()` the name of a symbol, `as_call()` the head
-name of a call, whose arguments are its children, `as_power()` the base and
-the exponent, `as_product()` the
-coefficient and the factors, `as_sum()` the constant, the coefficients and
-the cores of the monomials, and `children()` the children of any node. They
-return references and plain values; there is no view type with a lifetime
-parameter.
+named constant, `as_symbol()` the name of a symbol, `as_call()` the head name of a call, `call_class()` its `CallClass`, whose
+arguments are its children, `as_power()` the base and the exponent,
+`as_product()` the coefficient and the factors, `as_sum()` the constant, the
+coefficients and the cores of the monomials, `as_condition()` the `CondShape`
+and operands of a condition, `as_derivative()`, `as_substitute_target()`,
+`substitute_binding_count()` and `substitute_binding()` the parts of formal
+`derivative` and `substitute` calls, and `children()` the children of any
+node. They return references and plain values; there is no view type with a
+lifetime parameter.
 
 Crate-internal: the shape `TermShape::Constant(NamedConstant)` of a named
 constant, with the `#[non_exhaustive]` enumeration `NamedConstant`
 (`ImaginaryUnit` and `Pi`), whose terms are ordered by the names of their
 constants, not by the variants; the shape
 `TermShape::Call(CallHead { name, class })` of a
-call node, with the class `CallClass`, which is `Registered` or
-`Formal` and `#[non_exhaustive]`: `Term::call` builds registered calls, and
-the test-only constructor `reserved_call` builds a call of any name and
-class, the formal calls among them; the check of an exponent against
+call node (`CallClass` is public): `Term::call` builds registered calls,
+`Term::piecewise`, `Term::derivative` and `Term::substitute` build formal
+special forms, and the test-only constructor `reserved_call` builds a call of
+any name and class; the check of an exponent against
 `max_exponent` and the width of `i64`, through the crate-internal
 `Context::check_width_at` of the [context](../context/contract.md#interface);
 and, for the [parser](../syntax/contract.md), the rule of symbol names
@@ -182,6 +202,7 @@ The crate root re-exports nothing of the component.
 | Power | 4 |
 | Product | 5 |
 | Sum | 6 |
+| Condition | 7 |
 
 A new kind takes a new rank and never changes the relative order of the
 existing kinds. `compare` orders terms by rank first, and within a rank:
@@ -195,7 +216,11 @@ existing kinds. `compare` orders terms by rank first, and within a rank:
 - products by their factors one by one, then the number of factors, then the
   coefficient;
 - sums by their monomials one by one, each by its core and then its
-  coefficient, then the number of monomials, then the constant.
+  coefficient, then the number of monomials, then the constant;
+- conditions by shape (`Truth(false)`, `Truth(true)`, `Comparison`,
+  `Predicate`, `Defined`, `Not`, `And`, `Or`), then by `Relation`
+  (`Eq`, `Ne`, `Lt`, `Le`, `Gt`, `Ge`) or by the UTF-8 bytes of the property
+  name, then by their operands one by one, then by the number of operands.
 
 "One by one" is lexicographic over the common positions: the first pair that
 differs decides, and the counts decide only when every common pair is equal.
@@ -663,8 +688,9 @@ fail under the default limits where release 0.1 gave a value.
   roots of step 3 of [products](#products) remove a call. `Term::call` builds
   the registered calls, by the rules of the
   [call constructor](#the-call-constructor), and stores the head name at its
-  own length; no constructor builds a formal call, which only test code
-  builds, through `reserved_call`. The constructors of release 0.1 never
+  own length; `Term::piecewise`, `Term::derivative` and `Term::substitute`
+  build formal special forms, while test code builds arbitrary formal calls
+  through `reserved_call`. The constructors of release 0.1 never
   produce a call from input without calls, so the canonical form and the
   order of a call-free term depend on no rule about calls. A call costs the
   bytes of its head name, its arguments and 4 bytes per argument, as
@@ -805,19 +831,63 @@ this release does with each:
 | Absolute values, and $\lvert \lvert u \rvert \rvert = \lvert u \rvert$ | call constructor | steps 6 and 7 |
 | Powers of roots: $(\sqrt[n]{u})^k = u^{\lfloor k/n \rfloor} (\sqrt[n]{u})^{k \bmod n}$ for a literal degree $n$ and $k \ge 1$, by the entry `root_pow` | term core, triggered by the head names `sqrt` and `rootn` | step 3 of [products](#products) and rule 7 of [powers](#powers) |
 | Powers of $i$: $i^k = i^{k \bmod 4}$ | term core, triggered by the constant $i$ | step 3 of [products](#products) and rule 7 of [powers](#powers) |
-| $\mathrm{piecewise}(\mathrm{true}, a, b) = a$ and $\mathrm{piecewise}(\mathrm{false}, a, b) = b$ | term core, triggered by the head name `piecewise` | planned, with the conditions |
+| $\mathrm{piecewise}(\mathrm{true}, a, b) = a$ and $\mathrm{piecewise}(\mathrm{false}, a, b) = b$ | term core, triggered by the head name `piecewise` | `Term::piecewise` in `src/term/formal.rs` |
 | Periodicity, also by literal multiples | `f-refine` | not applied: $\sin(x + 2 \pi)$ stays |
 | Rules that need an assumption, such as $\sqrt{u^2} = \lvert u \rvert$ for a real $u$ | `f-refine` | not applied: $\sqrt{x^2}$ stays |
 | Rules whose left side has a smaller domain, such as $\exp(\log u) = u$ | `f-refine` | not applied: $\exp(\log x)$ stays |
 | The instances of these rules on exact constants, such as $\exp(\log 2) = 2$ | `f-refine` | not applied: $\exp(\log 2)$ stays |
 | Merging equal branches, and removing negative exponents under conditions | function values | planned, with the function values |
 
-The class check of the arguments, the rule of `piecewise` and the checks of
-the order of `derivative` and of the bindings of `substitute` come with the
-conditions and the formal calls, which are planned. The rewritings that the
-architecture lists as not in the constructors of release 0.2, such as
-$\exp a \cdot \exp b = \exp(a + b)$, $\sin(\pi/6)$ and
+The rewritings that the architecture lists as not in the constructors of
+release 0.2, such as $\exp a \cdot \exp b = \exp(a + b)$, $\sin(\pi/6)$ and
 $\sqrt{8} = 2 \sqrt{2}$, are not applied.
+
+### Conditions, formal calls and free symbols
+
+- **Two-class separation.** Ranks 0 to 6 are value terms and rank 7 is
+  conditions. Value constructors (`sum`, `product`, `power`, `negate`,
+  `subtract`, `divide`, `call`) reject conditions with `Fault(Syntax)`;
+  `comparison`, `property` and `defined` reject condition operands with
+  `Fault(Syntax)`; `not`, `and` and `or` reject value operands with
+  `Fault(Syntax)` (checked across all top-level operands before any
+  short-circuit). `piecewise` requires a condition first and two values, and
+  `derivative` and `substitute` require values in all term arguments.
+- **Property predicates.** `Term::property(name, operand, context)` validates
+  `name` as an identifier via `symbol::invalid_span` (`Fault(Syntax)` with the
+  offending character span) and against the nine lowercase assumption property
+  names (`complex`, `real`, `integer`, `positive`, `negative`, `nonnegative`,
+  `nonpositive`, `zero`, `nonzero`; any other identifier fails with
+  `Fault(Syntax)` and span `0..name.len()`).
+- **Strong Kleene normalization.** `not(true) = false`, `not(false) = true`,
+  `not(not(c)) = c`. `and` and `or` flatten nested nodes of the same
+  connective, absorb `false` (for `and`) and `true` (for `or`), skip `true`
+  (for `and`) and `false` (for `or`), sort remaining operands in the total
+  term order and deduplicate them; empty `and`/`or` reduces to `true`/`false`,
+  and a single remaining operand returns that operand. Complementary operands
+  `c` and `not(c)` are never cancelled.
+- **Formal calls.**
+  - `Term::piecewise(c, a, b, context)`: checks classes, reduces `true` to $a$
+    and `false` to $b$ (charging 1 unit), and otherwise builds the `Formal`
+    call node `piecewise` with `[c, a, b]`.
+  - `Term::derivative(u, var, order, context)`: checks classes, validates `var`
+    with `symbol::check_name`, checks `order` is a non-negative integer
+    (`Fault(OutsideDomain)` otherwise), returns `u` (charging 1 unit) for
+    order `0`, checks positive orders against `max_exponent` (`LimitField::Exponent`),
+    and builds the `Formal` call node `derivative` with `[u, symbol(var), order]`.
+  - `Term::substitute(u, bindings, context)`: checks classes and non-empty
+    `bindings` (`Fault(Syntax)`), validates all binding names with
+    `symbol::check_name`, sorts bindings by name, rejects duplicate names with
+    `Fault(Syntax)`, and builds the `Formal` call node `substitute` with
+    `[u, sym1, val1, ...]`.
+- **Free symbols.** `has_free_symbol` and `free_symbols` walk the term
+  iteratively with an explicit binding stack:
+  - `derivative(u, x, n)` skips child index `1` (`x`) only, so occurrences of
+    `x` inside `u` remain free;
+  - `substitute(u, x1 = v1, ..., xk = vk)` binds `x1..xk` while visiting `u`,
+    pops them when leaving `u`, and visits `v1..vk` under the outer bindings.
+  (Planned Lean specification alignment of `verification/Kalyx/Spec/Terms/Eval.lean`,
+  whose `Term.freeSymbols` currently skips all variable and binding positions
+  without scoping `substitute` bindings separately.)
 
 ### Symbol names
 
@@ -857,7 +927,11 @@ per byte of the name.
   with the coefficient 1, and otherwise its factors, $\mathrm{rb}$ of the
   coefficient and $4m$. A sum costs its cores, $\mathrm{rb}(c) + 4$ for each
   coefficient $c$ other than 1, $\mathrm{rb}$ of the constant when it is not 0,
-  and 4 for each of the operators between its parts. So $c x^k$ with $c \ne 1$
+  and 4 for each of the operators between its parts. A condition node adds
+4 bytes for `true`, 5 for `false`, `rel.symbol().len() + 4` for a comparison,
+`prop.len() + 7` for `is_<prop>(u)`, 11 for `defined(u)`, 7 for `not(c)`,
+`3 + 4 * children` for `and(...)`, and `2 + 4 * children` for `or(...)`.
+So $c x^k$ with $c \ne 1$
   and $k \ge 2$ costs $\mathrm{rb}(c) + \ell + \lvert k \rvert + 12$ bytes, and
   $xy$ costs $\ell_x + \ell_y + 4$. Shared subterms count once per occurrence,
   as for the size.
@@ -948,6 +1022,11 @@ in every run.
 | A quarter turn | nothing for the index $2q \bmod 4$, which reads the low bits of the numerator of $q$ |
 | A principal root of a rational | 1 per step of the search of divisors: per integer $d$ from 2 that it reaches while $d$ is at most the degree and below the bit length of $q$, a divisor of the degree or not, and once more after each reduction by $d$; for each integer root of $a$, with $m$, $s$, $x$ and $t$ as [the call constructor](#the-call-constructor) states, its highest bit $2^m$ as $m$ doublings, each as `Integer::add`; 1 per bit chosen, with the halving of the bit as `Integer::divide_with_remainder`, the sum of the candidate as `Integer::add` and the divisions of $t$, which stop at the quotient 0, as `Integer::divide_with_remainder`; when bits remain, the start of Newton's method as `Integer::subtract` and `Integer::add`, and 1 per step, with the divisions of $t$ as `Integer::divide_with_remainder`, and for a step that continues, the difference $t - x$, its quotient by $d$ and the sum with $x$ as `Integer::subtract`, `Integer::divide_with_remainder` and `Integer::add`; then the exact divisions of the check as `Integer::exact_quotient`; `Rational::new` of a rational root; the negation of a negative rational and its quotient by $-4$ as `Rational::negate` and `Rational::divide`; and the result: the nodes of a number or a call, the constant node of $i$, which $i$, $c i$, $i \sqrt{-q}$ and $t i$ hold, the product $c i$ or $i \sqrt{-q}$ by the constructor of [products](#products), and $t + t i$ as the node of $t$, the product $t i$ and their sum by the constructors of products and [sums](#sums) |
 | A merged item of a product whose base is a root of a literal degree $n$ and whose exponent is $k \ge n$ | 1, then the parts of $u^{\lfloor k/n \rfloor}$: the power of a number or of a coefficient as `Rational::power`, the content of a sum, the products of coefficients, and the product of two exponents checked as an exponent; then each further round of the merging, charged as the first |
+| `truth`, `comparison`, `property`, `defined` | as node (`1 + children`) |
+| `not` | 1, then `truth` or node |
+| `and`, `or` | 1 per item popped from worklist, then `unique_sorted` and node or `truth` |
+| `piecewise`, `derivative`, `substitute` | 1 for truth reduction of `piecewise` or order 0 of `derivative`; otherwise symbol nodes, binding sort/duplicate check (1 + comparison per binding) and call node |
+| `has_free_symbol`, `free_symbols` | 1 per traversal stack step, 1 + byte comparison per bound entry checked at a symbol, and `unique_sorted` for `free_symbols`; `starts_with_truth_keyword` in comparison display charges 1 per leftmost step |
 
 The exponent and name checks, the checks of a call that this table does not
 name, and the accessors charge nothing. Drop is not
@@ -1009,7 +1088,14 @@ where the grammar needs them:
   and only `-` for a negative coefficient: `2 + x + y`, `1 - x`, `-x + y`,
   `-2*x - y`, `2*x + 2*y`, `x - z*(x + y)`, `5 + 0*x^(-1)`.
 - **Call.** Its name, `(`, its arguments joined by `, `, and `)`:
-  `sin(x)`, `rootn(x, 3)`, `sqrt(x)^(-2)`, `i*sqrt(12)`.
+  `sin(x)`, `rootn(x, 3)`, `sqrt(x)^(-2)`, `i*sqrt(12)`. For a formal
+  `substitute` call, bindings are written `x1 = v1` after the target:
+  `substitute(x + y, x = 1, y = 2)`.
+- **Condition.** `true` or `false`; `left REL right` with one space on each
+  side of `==`, `!=`, `<`, `<=`, `>` or `>=` (wrapping `left` in `(...)` when
+  its leftmost display token is `true` or `false`, as in `(true + x) == y`);
+  `is_<property>(u)`; `defined(u)`; `not(c)`; and `and(c1, c2, ...)` or
+  `or(c1, c2, ...)`.
 
 The order of the factors and of the monomials is their stored, canonical
 order, so the constant of a sum comes first and its monomials follow in the
@@ -1377,30 +1463,40 @@ root of a literal degree $n$, $\sqrt{u}$ of the degree 2 or
 $\mathrm{rootn}(u, n)$, are a rule of the term core: for $k \ge n$,
 $(\sqrt[n]{u})^k = u^{\lfloor k/n \rfloor} (\sqrt[n]{u})^{k \bmod n}$, whose
 factors return to the merging of the product, and a negative power of a root
-is not reduced. Planned for release 0.2, with the conditions: the formal
-calls, the check of the class of each argument, the rule of `piecewise` on
-a truth value, and the checks of the order of `derivative` and of the
-bindings of `substitute`, which are formal atoms of the term core.
+is not reduced. The formal special forms `piecewise`, `derivative` and
+`substitute` enforce two-class separation, the rule `piecewise(true/false, a, b)`,
+non-negative integer order checks for `derivative`, and sorted non-duplicate
+bindings for `substitute`, while `has_free_symbol` and `free_symbols` track
+free symbols with `substitute` binding scope and `derivative` variable-slot
+skipping.
 
-- **Implemented here.** `Term::call` and `as_call` in `src/term.rs`; the
-  call constructor in `src/term/call.rs`; the principal roots of rationals
-  and the roots of a literal degree in `src/term/root.rs`; the powers of
-  roots in the rounds of `src/term/product.rs` and in `src/term/power.rs`;
-  the call node, its order and its text in `src/term/node.rs`,
-  `src/term/order.rs` and `src/term/display.rs`.
+- **Implemented here.** `Term::call`, `Term::piecewise`, `Term::derivative`,
+  `Term::substitute`, `Term::has_free_symbol`, `Term::free_symbols`,
+  `call_class`, `as_call`, `as_derivative`, `as_substitute_target`,
+  `substitute_binding_count`, `substitute_binding` and `CallClass` in
+  `src/term.rs`; the call constructor in `src/term/call.rs`; formal calls in
+  `src/term/formal.rs`; free-symbol traversal in `src/term/free.rs`; the
+  principal roots of rationals and the roots of a literal degree in
+  `src/term/root.rs`; the powers of roots in the rounds of
+  `src/term/product.rs` and in `src/term/power.rs`; the call node, its order
+  and its text in `src/term/node.rs`, `src/term/order.rs` and
+  `src/term/display.rs`.
 - **Evidence.** In `src/term/tests.rs`:
   `calls_order_by_head_name_class_and_arguments`,
   `calls_are_atoms_of_sums_products_and_powers`,
   `the_cost_of_a_call_counts_its_name_and_arguments`,
   `the_call_constructor_reads_its_rules_from_the_registry`,
-  `values_q_pi_are_built_by_the_product_constructor` and
-  `calls_charge_the_amounts_of_the_charge_table`. Positive, in
+  `values_q_pi_are_built_by_the_product_constructor`,
+  `calls_charge_the_amounts_of_the_charge_table` and
+  `formal_calls_order_after_registered_calls_of_same_name`. Positive, in
   `tests/terms.rs`: `a_call_is_an_atom_of_sums_products_and_powers`,
   `rule_results_return_to_the_merging_worklist`,
   `powers_of_roots_reduce_by_the_degree`, `rootn_of_degree_one_or_two`,
   `parity_and_the_reflection_of_acos`,
-  `point_values_quarter_turns_and_absolute_values` and
-  `principal_roots_of_rationals_are_calls`. Negative, in `tests/terms.rs`:
+  `point_values_quarter_turns_and_absolute_values`,
+  `principal_roots_of_rationals_are_calls`,
+  `formal_calls_piecewise_derivative_and_substitute` and
+  `free_symbols_and_has_free_symbol_scope_rules`. Negative, in `tests/terms.rs`:
   `powers_of_roots_apply_only_to_positive_exponents`,
   `rule_boundary_examples_hold`,
   `unknown_names_and_wrong_arities_fail_with_syntax_before_the_domain`,
@@ -1408,7 +1504,8 @@ bindings of `substitute`, which are formal atoms of the term core.
   `rootn_degree_beyond_max_exponent_is_a_resource_limit`,
   `calls_outside_their_domain_on_exact_arguments_fail`,
   `rules_outside_the_constructor_are_not_applied`,
-  `minus_i_built_in_the_library_gives_one_sine`, and the recorded examples
+  `minus_i_built_in_the_library_gives_one_sine`,
+  `conditions_two_class_separation_rejects_mixed_operands`, and the recorded examples
   of the [defects of the earlier
   implementation](#defects-of-the-earlier-implementation),
   `products_stay_flat_with_distinct_operands` and
@@ -1648,6 +1745,13 @@ examples.
     fails although the result fits, and the numbers multiply in the order of
     the operands (`scaling_a_sum_builds_no_primitive_part`).
 
+16. **Conditions, formal calls and free symbols.** Two-class separation across
+    all value and condition constructors, the nine property names, strong
+    Kleene normalization without complement cancellation, display of `(true...) REL ...`,
+    `piecewise`, `derivative`, `substitute` and free-symbol scoping are tested
+    in `tests/terms.rs` and `src/term/tests.rs` as [TRM-R14](#trm-r14) and
+    [TRM-R15](#trm-r15) list, including deep conditions on a 2 MiB stack.
+
 ## Extractability
 
 The canonical forms are planned for tier A2 in release 0.2, so the term core
@@ -1667,8 +1771,9 @@ constructs R1 to R7, the provable design rules 1 to 9 and the loop shapes.
   the new value is computed and in a `match` whose arms both end the
   function, and no mutable borrow is held across a write to another value
   (R5). The enumerations have names that are unique in kalyx:
-  `TermKind`, `TermShape`, `NamedConstant`, `CallClass`, `TermOrderStep`,
-  `TermDisplayStep`, `TermDisplayToken`, `SumOperand` and `ProductRound`
+  `TermKind`, `CallClass`, `Relation`, `CondShape`, `TermShape`,
+  `NamedConstant`, `TermOrderStep`, `TermDisplayStep`, `TermDisplayToken`,
+  `SumOperand`, `ProductRound` and `FreeStep`
   (R6). R7 concerns Lean
   code, which the component does not have.
 - **Loop shapes.** A function has at most one loop, at the top level of its
@@ -1687,7 +1792,7 @@ constructs R1 to R7, the provable design rules 1 to 9 and the loop shapes.
   `?`; the content of a sum reads its first two coefficients without a loop; no
   loop condition is a macro.
 - **Traversal frames.** The frames of comparison and display,
-  `TermOrderStep` and `TermDisplayStep`, and the stacks of the collection of
+  `TermOrderStep`, `TermDisplayStep` and `FreeStep`, and the stacks of the collection of
   bases and of drop hold owned terms and copied scalars; no frame has a
   lifetime parameter.
 - **Integer conversions.** Conversions that cannot lose information are `as`
@@ -1721,9 +1826,7 @@ constructs R1 to R7, the provable design rules 1 to 9 and the loop shapes.
   The size, the depth, the logical bytes and the negative flag are fields of the
   node (5). The fields of `Term` and of its node are private, and a compile-time
   assertion keeps `Term` from being `Send` (6). The only `cfg` is `#[cfg(test)]`
-  on the test modules, one of which holds `reserved_call`; the class of calls,
-  whose variant `Formal` only the tests build, carries a lint expectation
-  selected by `cfg_attr`, which changes no shape (7). There is no `Cell` or
+  on the test modules, one of which holds `reserved_call` (7). There is no `Cell` or
   `RefCell`; the count of an `Rc` is visible only to the `Rc::try_unwrap` of
   drop, which a model treats with value semantics (8). The library forbids
   `unsafe` code (9).
@@ -1780,4 +1883,7 @@ src/term
 
 ## Current deviations
 
-None: the code and the tests follow every rule above.
+Algebraic constants remain planned for release 0.2, and planned Lean
+specification alignment of `verification/Kalyx/Spec/Terms/Eval.lean` (for
+`substitute` binding scope and `derivative` variable-slot skipping in
+`Term.freeSymbols`) is deferred to a later formal verification update.

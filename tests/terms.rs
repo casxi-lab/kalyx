@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
 use kalyx::number::{Integer, Rational};
 use kalyx::syntax::parse;
-use kalyx::term::{Term, TermKind};
+use kalyx::term::{CallClass, CondShape, Relation, Term, TermKind};
 use kalyx::{
     Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, LimitScope, Limits,
     Span,
@@ -3410,9 +3410,10 @@ fn the_accessors_expose_the_canonical_structure() {
         TermKind::Power,
         TermKind::Product,
         TermKind::Sum,
+        TermKind::Condition,
     ]
     .map(TermKind::rank);
-    assert_eq!(ranks, [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(ranks, [0, 1, 2, 3, 4, 5, 6, 7]);
     assert_eq!(
         format!("{:?}", Term::constant("pi", c).unwrap()),
         "Term { kind: Constant, name: \"pi\", children: 0, size: 1, depth: 1, .. }"
@@ -4133,4 +4134,527 @@ fn seeded_random_calls_and_constants_do_not_panic() {
     );
     assert!(counts.iter().all(|count| *count > 0), "{counts:?}");
     assert!(holding.iter().all(|count| *count > 0), "{holding:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Conditions, formal calls, and free-symbol scoping
+
+#[test]
+fn conditions_two_class_separation_rejects_mixed_operands() {
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let cond = Term::comparison(Relation::Gt, &x, &integer(0, c), c).unwrap();
+    let truth_false = Term::truth(false, c).unwrap();
+    let truth_true = Term::truth(true, c).unwrap();
+
+    // Value constructors reject conditions.
+    assert_fault(
+        &Term::sum(&[x.clone(), cond.clone()], c).unwrap_err(),
+        FaultKind::Syntax,
+    );
+    assert_fault(
+        &Term::product(&[x.clone(), cond.clone()], c).unwrap_err(),
+        FaultKind::Syntax,
+    );
+    assert_fault(&cond.power(2, c).unwrap_err(), FaultKind::Syntax);
+    assert_fault(&cond.negate(c).unwrap_err(), FaultKind::Syntax);
+    assert_fault(&x.subtract(&cond, c).unwrap_err(), FaultKind::Syntax);
+    assert_fault(&cond.subtract(&x, c).unwrap_err(), FaultKind::Syntax);
+    assert_fault(&x.divide(&cond, c).unwrap_err(), FaultKind::Syntax);
+    assert_fault(&cond.divide(&x, c).unwrap_err(), FaultKind::Syntax);
+    assert_fault(
+        &Term::call("sin", std::slice::from_ref(&cond), c).unwrap_err(),
+        FaultKind::Syntax,
+    );
+    assert_fault(
+        &Term::call("rootn", &[x.clone(), cond.clone()], c).unwrap_err(),
+        FaultKind::Syntax,
+    );
+
+    // Comparison and predicates reject conditions.
+    assert_fault(
+        &Term::comparison(Relation::Eq, &cond, &x, c).unwrap_err(),
+        FaultKind::Syntax,
+    );
+    assert_fault(
+        &Term::comparison(Relation::Eq, &x, &cond, c).unwrap_err(),
+        FaultKind::Syntax,
+    );
+    assert_fault(
+        &Term::property("real", &cond, c).unwrap_err(),
+        FaultKind::Syntax,
+    );
+    assert_fault(&Term::defined(&cond, c).unwrap_err(), FaultKind::Syntax);
+
+    // Connectives reject values even in presence of an absorbing truth value.
+    assert_fault(&Term::not(&x, c).unwrap_err(), FaultKind::Syntax);
+    assert_fault(
+        &Term::and(&[truth_false, x.clone()], c).unwrap_err(),
+        FaultKind::Syntax,
+    );
+    assert_fault(
+        &Term::or(&[truth_true.clone(), x.clone()], c).unwrap_err(),
+        FaultKind::Syntax,
+    );
+
+    // Formal special forms check classes of all arguments.
+    assert_fault(
+        &Term::piecewise(&x, &integer(1, c), &integer(2, c), c).unwrap_err(),
+        FaultKind::Syntax,
+    );
+    assert_fault(
+        &Term::piecewise(&truth_true, &cond, &integer(2, c), c).unwrap_err(),
+        FaultKind::Syntax,
+    );
+    assert_fault(
+        &Term::piecewise(&truth_true, &integer(1, c), &cond, c).unwrap_err(),
+        FaultKind::Syntax,
+    );
+    assert_fault(
+        &Term::derivative(&cond, "x", &integer(1, c), c).unwrap_err(),
+        FaultKind::Syntax,
+    );
+    assert_fault(
+        &Term::derivative(&x, "x", &cond, c).unwrap_err(),
+        FaultKind::Syntax,
+    );
+    assert_fault(
+        &Term::substitute(&cond, &[("x", integer(1, c))], c).unwrap_err(),
+        FaultKind::Syntax,
+    );
+    assert_fault(
+        &Term::substitute(&x, &[("x", cond)], c).unwrap_err(),
+        FaultKind::Syntax,
+    );
+}
+
+#[test]
+fn condition_property_validation_accepts_nine_names_and_rejects_others() {
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let names = [
+        "complex",
+        "real",
+        "integer",
+        "positive",
+        "negative",
+        "nonnegative",
+        "nonpositive",
+        "zero",
+        "nonzero",
+    ];
+    for name in names {
+        let pred = Term::property(name, &x, c).unwrap();
+        assert_eq!(show(&pred, c), format!("is_{name}(x)"));
+        let (shape, children) = pred.as_condition().unwrap();
+        assert_eq!(shape, &CondShape::Predicate(String::from(name)));
+        assert_eq!(children.len(), 1);
+    }
+
+    let empty = Term::property("", &x, c).unwrap_err();
+    assert_fault(&empty, FaultKind::Syntax);
+    assert_eq!(empty.span(), Span::new(0, 0));
+
+    let bad_char = Term::property("real-1", &x, c).unwrap_err();
+    assert_fault(&bad_char, FaultKind::Syntax);
+    assert_eq!(bad_char.span(), Span::new(4, 5));
+
+    for unknown in ["Real", "even", "prime", "pi"] {
+        let err = Term::property(unknown, &x, c).unwrap_err();
+        assert_fault(&err, FaultKind::Syntax);
+        assert_eq!(err.span(), Span::new(0, unknown.len()));
+    }
+}
+
+#[test]
+fn condition_strong_kleene_normalization_and_no_complement_cancellation() {
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let y = symbol("y", c);
+    let zero = integer(0, c);
+    let t = Term::truth(true, c).unwrap();
+    let f = Term::truth(false, c).unwrap();
+    let cx = Term::comparison(Relation::Eq, &x, &zero, c).unwrap();
+    let cy = Term::comparison(Relation::Gt, &y, &zero, c).unwrap();
+
+    // Negation identities.
+    assert!(equal(&Term::not(&t, c).unwrap(), &f, c));
+    assert!(equal(&Term::not(&f, c).unwrap(), &t, c));
+    let ncx = Term::not(&cx, c).unwrap();
+    assert!(equal(&Term::not(&ncx, c).unwrap(), &cx, c));
+
+    // Empty and singleton connectives.
+    assert!(equal(&Term::and(&[], c).unwrap(), &t, c));
+    assert!(equal(&Term::or(&[], c).unwrap(), &f, c));
+    assert!(equal(
+        &Term::and(std::slice::from_ref(&cx), c).unwrap(),
+        &cx,
+        c
+    ));
+    assert!(equal(
+        &Term::or(std::slice::from_ref(&cx), c).unwrap(),
+        &cx,
+        c
+    ));
+
+    // Identity, absorption, flattening, sorting, and deduplication.
+    let nested_and = Term::and(&[cy.clone(), cx.clone()], c).unwrap();
+    let flat_and = Term::and(&[t.clone(), nested_and.clone(), cx.clone()], c).unwrap();
+    assert!(equal(
+        &flat_and,
+        &Term::and(&[cx.clone(), cy.clone()], c).unwrap(),
+        c
+    ));
+    assert_eq!(show(&flat_and, c), "and(x == 0, y > 0)");
+
+    let absorbed_and = Term::and(
+        &[cx.clone(), Term::and(&[f.clone(), cy.clone()], c).unwrap()],
+        c,
+    )
+    .unwrap();
+    assert!(equal(&absorbed_and, &f, c));
+
+    let absorbed_or = Term::or(
+        &[cx.clone(), Term::or(&[t.clone(), cy.clone()], c).unwrap()],
+        c,
+    )
+    .unwrap();
+    assert!(equal(&absorbed_or, &t, c));
+
+    let flat_or = Term::or(&[f, cy, cx.clone(), cx.clone()], c).unwrap();
+    assert_eq!(show(&flat_or, c), "or(x == 0, y > 0)");
+
+    // Strong Kleene: c and not(c) never cancel (c could be undefined).
+    let both_and = Term::and(&[cx.clone(), ncx.clone()], c).unwrap();
+    assert_eq!(show(&both_and, c), "and(x == 0, not(x == 0))");
+    let both_or = Term::or(&[cx, ncx], c).unwrap();
+    assert_eq!(show(&both_or, c), "or(x == 0, not(x == 0))");
+}
+
+#[test]
+fn condition_display_and_truth_keyword_parentheses() {
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let y = symbol("y", c);
+    let sym_true = symbol("true", c);
+    let sym_false = symbol("false", c);
+
+    assert_eq!(show(&Term::truth(true, c).unwrap(), c), "true");
+    assert_eq!(show(&Term::truth(false, c).unwrap(), c), "false");
+    assert_eq!(
+        show(&Term::defined(&x.power(-1, c).unwrap(), c).unwrap(), c),
+        "defined(x^(-1))"
+    );
+
+    for (rel, op) in [
+        (Relation::Eq, "=="),
+        (Relation::Ne, "!="),
+        (Relation::Lt, "<"),
+        (Relation::Le, "<="),
+        (Relation::Gt, ">"),
+        (Relation::Ge, ">="),
+    ] {
+        assert_eq!(rel.symbol(), op);
+        let cmp = Term::comparison(rel, &x, &y, c).unwrap();
+        assert_eq!(show(&cmp, c), format!("x {op} y"));
+    }
+
+    // Left side starting with symbol `true` or `false` is wrapped in parentheses.
+    let c1 = Term::comparison(Relation::Eq, &sym_true, &x, c).unwrap();
+    assert_eq!(show(&c1, c), "(true) == x");
+    let c2 = Term::comparison(Relation::Lt, &sym_false, &y, c).unwrap();
+    assert_eq!(show(&c2, c), "(false) < y");
+    let sum_true = sum(&[sym_true.clone(), x.clone()], c);
+    let c3 = Term::comparison(Relation::Eq, &sum_true, &y, c).unwrap();
+    assert_eq!(show(&c3, c), "(true + x) == y");
+    let prod_true = product(&[sym_true.clone(), x.clone()], c);
+    let c4 = Term::comparison(Relation::Eq, &prod_true, &y, c).unwrap();
+    assert_eq!(show(&c4, c), "(true*x) == y");
+    let pow_true = power(&sym_true, 2, c);
+    let c5 = Term::comparison(Relation::Eq, &pow_true, &y, c).unwrap();
+    assert_eq!(show(&c5, c), "(true^2) == y");
+
+    // Left side starting with a non-keyword token is not parenthesized.
+    let two_plus_true = sum(&[integer(2, c), sym_true.clone()], c);
+    assert_eq!(
+        show(
+            &Term::comparison(Relation::Eq, &two_plus_true, &y, c).unwrap(),
+            c
+        ),
+        "2 + true == y"
+    );
+    let neg_true = sym_true.negate(c).unwrap();
+    assert_eq!(
+        show(
+            &Term::comparison(Relation::Eq, &neg_true, &y, c).unwrap(),
+            c
+        ),
+        "-true == y"
+    );
+    let factor_sum = product(&[sum_true.clone(), y.clone()], c);
+    assert_eq!(
+        show(
+            &Term::comparison(Relation::Eq, &factor_sum, &x, c).unwrap(),
+            c
+        ),
+        "y*(true + x) == x"
+    );
+    let pow_sum = power(&sum_true, 2, c);
+    assert_eq!(
+        show(&Term::comparison(Relation::Eq, &pow_sum, &y, c).unwrap(), c),
+        "(true + x)^2 == y"
+    );
+    assert_eq!(
+        show(
+            &Term::comparison(Relation::Eq, &x, &sym_true, c).unwrap(),
+            c
+        ),
+        "x == true"
+    );
+}
+
+#[test]
+fn formal_calls_piecewise_derivative_and_substitute() {
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let y = symbol("y", c);
+    let z = symbol("z", c);
+    let zero = integer(0, c);
+    let one = integer(1, c);
+    let two = integer(2, c);
+    let t = Term::truth(true, c).unwrap();
+    let f = Term::truth(false, c).unwrap();
+
+    // piecewise on truth drops unselected branch (including negative bases).
+    let inv = x.power(-1, c).unwrap();
+    let pw_t = Term::piecewise(&t, &one, &inv, c).unwrap();
+    assert!(equal(&pw_t, &one, c));
+    assert!(!pw_t.has_negative_power());
+    let pw_f = Term::piecewise(&f, &inv, &two, c).unwrap();
+    assert!(equal(&pw_f, &two, c));
+
+    // piecewise on non-truth builds Formal call.
+    let cond = Term::comparison(Relation::Gt, &x, &zero, c).unwrap();
+    let pw = Term::piecewise(&cond, &one, &two, c).unwrap();
+    assert_eq!(pw.kind(), TermKind::Call);
+    assert_eq!(pw.as_call(), Some("piecewise"));
+    assert_eq!(pw.call_class(), Some(CallClass::Formal));
+    assert_eq!(show(&pw, c), "piecewise(x > 0, 1, 2)");
+
+    // derivative: order 0 reduces; positive order stores [expr, sym(var), order].
+    let d0 = Term::derivative(&x, "x", &zero, c).unwrap();
+    assert!(equal(&d0, &x, c));
+    let x_sq = power(&x, 2, c);
+    let d2 = Term::derivative(&x_sq, "x", &two, c).unwrap();
+    assert_eq!(d2.call_class(), Some(CallClass::Formal));
+    assert_eq!(d2.as_call(), Some("derivative"));
+    assert_eq!(show(&d2, c), "derivative(x^2, x, 2)");
+    let (expr, var, ord) = d2.as_derivative().unwrap();
+    assert!(equal(expr, &x_sq, c));
+    assert_eq!(var, "x");
+    assert!(equal(ord, &two, c));
+    assert!(pw.as_derivative().is_none());
+
+    // derivative errors.
+    assert_fault(
+        &Term::derivative(&x, "pi", &one, c).unwrap_err(),
+        FaultKind::Unsupported,
+    );
+    assert_fault(
+        &Term::derivative(&x, "1x", &one, c).unwrap_err(),
+        FaultKind::Syntax,
+    );
+    for bad_order in [
+        integer(-1, c),
+        rational(1, 2, c),
+        y.clone(),
+        constant("pi", c),
+    ] {
+        assert_fault(
+            &Term::derivative(&x, "x", &bad_order, c).unwrap_err(),
+            FaultKind::OutsideDomain,
+        );
+    }
+    assert_limit(
+        &Term::derivative(&x, "x", &integer(5000, c), c).unwrap_err(),
+        LimitField::Exponent,
+    );
+
+    // substitute: sorts bindings, formats with `=`, exposes accessors.
+    let target = sum(&[x.clone(), y.clone()], c);
+    let sub = Term::substitute(&target, &[("y", two.clone()), ("x", one.clone())], c).unwrap();
+    assert_eq!(sub.call_class(), Some(CallClass::Formal));
+    assert_eq!(sub.as_call(), Some("substitute"));
+    assert_eq!(show(&sub, c), "substitute(x + y, x = 1, y = 2)");
+    assert!(equal(sub.as_substitute_target().unwrap(), &target, c));
+    assert_eq!(sub.substitute_binding_count(), Some(2));
+    let (n0, v0) = sub.substitute_binding(0).unwrap();
+    let (n1, v1) = sub.substitute_binding(1).unwrap();
+    assert_eq!(n0, "x");
+    assert!(equal(v0, &one, c));
+    assert_eq!(n1, "y");
+    assert!(equal(v1, &two, c));
+    assert!(sub.substitute_binding(2).is_none());
+
+    // Order-independence of bindings.
+    let sub2 = Term::substitute(&target, &[("x", one.clone()), ("y", two)], c).unwrap();
+    assert!(equal(&sub, &sub2, c));
+
+    // substitute errors: empty, duplicate, reserved, malformed.
+    assert_fault(
+        &Term::substitute(&target, &[], c).unwrap_err(),
+        FaultKind::Syntax,
+    );
+    assert_fault(
+        &Term::substitute(&target, &[("x", one.clone()), ("x", z)], c).unwrap_err(),
+        FaultKind::Syntax,
+    );
+    assert_fault(
+        &Term::substitute(&target, &[("pi", one)], c).unwrap_err(),
+        FaultKind::Unsupported,
+    );
+    assert_fault(
+        &Term::substitute(&target, &[("bad-name", y)], c).unwrap_err(),
+        FaultKind::Syntax,
+    );
+}
+
+#[test]
+fn free_symbols_and_has_free_symbol_scope_rules() {
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let y = symbol("y", c);
+    let z = symbol("z", c);
+    let one = integer(1, c);
+    let two = integer(2, c);
+    let pi = constant("pi", c);
+
+    assert!(!one.has_free_symbol(c).unwrap());
+    assert!(one.free_symbols(c).unwrap().is_empty());
+    assert!(!pi.has_free_symbol(c).unwrap());
+    assert!(pi.free_symbols(c).unwrap().is_empty());
+
+    // derivative skips only arg 1 (variable), leaving occurrences inside expr free.
+    let deriv_closed = Term::derivative(&one, "x", &one, c).unwrap();
+    assert!(!deriv_closed.has_free_symbol(c).unwrap());
+    assert!(deriv_closed.free_symbols(c).unwrap().is_empty());
+
+    let deriv_open = Term::derivative(&sum(&[x.clone(), y.clone()], c), "x", &one, c).unwrap();
+    assert!(deriv_open.has_free_symbol(c).unwrap());
+    assert_eq!(deriv_open.free_symbols(c).unwrap(), vec!["x", "y"]);
+
+    // substitute binds names inside u while keeping rhs values in outer scope.
+    let sub_closed = Term::substitute(&x, &[("x", two.clone())], c).unwrap();
+    assert!(!sub_closed.has_free_symbol(c).unwrap());
+    assert!(sub_closed.free_symbols(c).unwrap().is_empty());
+
+    let sub_rhs = Term::substitute(&x, &[("x", sum(&[x.clone(), one.clone()], c))], c).unwrap();
+    assert!(sub_rhs.has_free_symbol(c).unwrap());
+    assert_eq!(sub_rhs.free_symbols(c).unwrap(), vec!["x"]);
+
+    let sub_mixed = Term::substitute(&sum(&[x.clone(), y.clone()], c), &[("x", z)], c).unwrap();
+    assert!(sub_mixed.has_free_symbol(c).unwrap());
+    assert_eq!(sub_mixed.free_symbols(c).unwrap(), vec!["y", "z"]);
+
+    // Nested substitute: inner rhs sees outer binding; inner binding stays local.
+    let inner = Term::substitute(&y, &[("y", x.clone())], c).unwrap();
+    let outer_closed = Term::substitute(&inner, &[("x", two)], c).unwrap();
+    assert!(!outer_closed.has_free_symbol(c).unwrap());
+    assert!(outer_closed.free_symbols(c).unwrap().is_empty());
+
+    let outer_shadowed = Term::substitute(
+        &sum(
+            &[
+                x.clone(),
+                Term::substitute(&y, &[("y", y.clone())], c).unwrap(),
+            ],
+            c,
+        ),
+        &[("x", one)],
+        c,
+    )
+    .unwrap();
+    assert!(outer_shadowed.has_free_symbol(c).unwrap());
+    assert_eq!(outer_shadowed.free_symbols(c).unwrap(), vec!["y"]);
+
+    // Conditions and piecewise expose free symbols.
+    let cond = Term::and(
+        &[
+            Term::comparison(Relation::Eq, &x, &pi, c).unwrap(),
+            Term::property("real", &y, c).unwrap(),
+        ],
+        c,
+    )
+    .unwrap();
+    assert_eq!(cond.free_symbols(c).unwrap(), vec!["x", "y"]);
+}
+
+#[test]
+fn deep_conditions_and_formal_calls_run_on_two_mebibyte_stack() {
+    on_small_stack(|| {
+        let limits = wide();
+        let c = &mut context(limits);
+        let x = symbol("x", c);
+        let y = symbol("y", c);
+        let one = integer(1, c);
+        let mut cond = Term::comparison(Relation::Gt, &x, &integer(0, c), c).unwrap();
+        let mut step = 0;
+        while step < 25_000 {
+            let branch = Term::comparison(Relation::Lt, &y, &integer(step + 1, c), c).unwrap();
+            cond = if step % 2 == 0 {
+                Term::or(&[cond, branch], c).unwrap()
+            } else {
+                Term::and(&[cond, branch], c).unwrap()
+            };
+            step += 1;
+        }
+        let pw = Term::piecewise(&cond, &x, &one, c).unwrap();
+        assert!(pw.has_free_symbol(c).unwrap());
+        let free = pw.free_symbols(c).unwrap();
+        assert_eq!(free, vec!["x", "y"]);
+        assert!(pw.equals(&pw, c).unwrap());
+        let text = pw.display(c).unwrap();
+        assert!(text.starts_with("piecewise("));
+        drop(pw);
+        drop(cond);
+    });
+}
+
+#[test]
+fn assumptions_and_polynomial_expansions_handle_conditions_and_formal_calls() {
+    use kalyx::assumptions::{Assumptions, Property};
+    use kalyx::coefficient::Rationals;
+    use kalyx::multivariate::{MonomialOrder, MultivariateRing};
+    use kalyx::polynomial::PolynomialRing;
+    use kalyx::{Evidence, Truth};
+
+    let c = &mut default_context();
+    let x = symbol("x", c);
+    let one = integer(1, c);
+    let cond = Term::comparison(Relation::Gt, &x, &one, c).unwrap();
+    let pw = Term::piecewise(&cond, &one, &x, c).unwrap();
+
+    let scope = Assumptions::new()
+        .with("x", Property::Positive, true, c)
+        .unwrap();
+    assert_fault(
+        &scope.query(&cond, Property::Real, c).unwrap_err(),
+        FaultKind::Syntax,
+    );
+    assert_eq!(
+        scope.query(&pw, Property::Positive, c).unwrap(),
+        (Truth::Unknown, Evidence::Unknown)
+    );
+    assert_eq!(
+        scope.query(&pw, Property::Complex, c).unwrap(),
+        (Truth::True, Evidence::Proved)
+    );
+
+    let uni = PolynomialRing::new(Rationals, "x", c).unwrap();
+    assert_fault(&uni.expand(&cond, c).unwrap_err(), FaultKind::NotPolynomial);
+    let multi = MultivariateRing::new(Rationals, &["x"], MonomialOrder::Lex, c).unwrap();
+    assert_fault(
+        &multi.expand(&cond, c).unwrap_err(),
+        FaultKind::NotPolynomial,
+    );
 }
