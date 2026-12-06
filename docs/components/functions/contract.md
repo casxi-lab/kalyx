@@ -341,16 +341,17 @@ answer	INPUT_VERSION	CONTEXT_VERSION	SETTINGS_VERSION	function-value	TEXT	CONDIT
 
 ## Evidence
 
-| Requirement | Unit tests (`src/functions/tests.rs`) | Integration tests (`tests/functions.rs`) |
+| Requirement / section | Unit tests (`src/functions/tests.rs`) | Integration tests (`tests/functions.rs`, `tests/command.rs`, `tests/terms.rs`, `tests/slices.rs`, `tests/random_requests.rs`) |
 | --- | --- | --- |
-| `FEX-R01` | `asin_pi_rejected_in_both_parse_and_from_term` | `function_value_constructor_from_term_equals_display_and_storage`, `function_value_accumulates_call_and_formal_domain_conditions` |
-| `FEX-R02` | `call_domain_covers_all_eleven_registry_functions`, `asin_pi_rejected_in_both_parse_and_from_term` | `function_value_accumulates_call_and_formal_domain_conditions`, `function_value_library_domains_arity_and_syntax_ordering`, `function_value_representative_compound_expressions` |
-| `FEX-R03` | `strict_neg_base_conds_respects_connective_boundaries` | `strict_evaluation_and_lazy_piecewise_branches`, `function_value_representative_compound_expressions` |
-| `FEX-R04` | — | `function_value_accumulates_call_and_formal_domain_conditions`, `function_value_representative_compound_expressions` |
-| `FEX-R05` | `witness_helpers_handle_strict_positions_content_and_roots` | `explicit_negative_exponent_removal_preserves_term_constructor_canonical_form` |
-| `FEX-R06` | `witness_helpers_handle_strict_positions_content_and_roots` | `deep_function_values_and_witness_removal_on_a_2_mib_stack` |
-| `FEX-R07` | — | `function_value_constructor_from_term_equals_display_and_storage` (plus `compile_fail` doctests in `src/functions.rs`) |
-| `FEX-R08` | — | `function_value_limits_cancellation_and_rollback`, `seeded_random_function_values_and_witness_removal_never_panic` |
+| `FEX-R01` | `asin_pi_rejected_in_both_parse_and_from_term` | `function_value_constructor_from_term_equals_display_and_storage`, `function_value_accumulates_call_and_formal_domain_conditions`, `eleven_functions_construct_via_library_and_fexpr` |
+| `FEX-R02` | `call_domain_covers_all_eleven_registry_functions`, `asin_pi_rejected_in_both_parse_and_from_term`, `fexpr_calls_pass_through_term_call_constructor_and_registry` | `function_value_accumulates_call_and_formal_domain_conditions`, `function_value_library_domains_arity_and_syntax_ordering`, `function_value_representative_compound_expressions`, `eleven_functions_construct_via_library_and_fexpr`, `six_restricted_domain_functions_and_rootn_degree_negatives`, `five_total_domain_functions_have_negative_examples`, `fexpr_calls_pass_through_term_call_constructor_and_registry`, `parsed_sin_minus_i_equals_constructed_sin_neg_one_times_i` |
+| `FEX-R03` | `strict_neg_base_conds_respects_connective_boundaries` | `strict_evaluation_and_lazy_piecewise_branches`, `function_value_representative_compound_expressions`, `deep_1000_level_condition_has_at_most_d_nested_frames` |
+| `FEX-R04` | — | `function_value_accumulates_call_and_formal_domain_conditions`, `function_value_representative_compound_expressions`, `eval_handles_constants_calls_and_closed_formal_nodes_per_od_c19` |
+| `FEX-R05` | `witness_helpers_handle_strict_positions_content_and_roots` | `explicit_negative_exponent_removal_preserves_term_constructor_canonical_form`, `simplify_normalizes_only_and_matches_release_0_1_canonical_form` |
+| `FEX-R06` | `witness_helpers_handle_strict_positions_content_and_roots` | `deep_function_values_and_witness_removal_on_a_2_mib_stack`, `deep_1000_level_condition_has_at_most_d_nested_frames`, `deep_2mib_stack_and_seeded_10000_random_requests_never_panic` |
+| `FEX-R07` / Display | — | `function_value_constructor_from_term_equals_display_and_storage`, `new_function_expression_value_kinds_display_and_roundtrip` (plus `compile_fail` doctests in `src/functions.rs`) |
+| `FEX-R08` | — | `function_value_limits_cancellation_and_rollback`, `representative_fexpr_and_simplify_inputs_limits_and_cancellation`, `seeded_random_function_values_and_witness_removal_never_panic`, `deep_2mib_stack_and_seeded_10000_random_requests_never_panic` |
+| Command interface & slice replay | `cr_counters_track_fexpr_calls_constants_and_registry_records`, `fexpr_calls_pass_through_term_call_constructor_and_registry` | `eleven_functions_construct_via_library_and_fexpr`, `six_restricted_domain_functions_and_rootn_degree_negatives`, `five_total_domain_functions_have_negative_examples`, `simplify_normalizes_only_and_matches_release_0_1_canonical_form`, `eval_handles_constants_calls_and_closed_formal_nodes_per_od_c19`, `new_commands_missing_or_bad_operands_do_not_fall_back`, `function_expressions_slice_replays_3814_rows_without_pending` |
 
 ## Current deviations
 

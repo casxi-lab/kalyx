@@ -25,11 +25,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 use kalyx::assumptions::{Assumptions, Property};
+use kalyx::command::{Answer, serialize};
 use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
 use kalyx::functions::{FunctionValue, remove_negative_exponents};
 use kalyx::syntax::{parse, parse_condition, parse_scope};
-use kalyx::term::{CondShape, Term};
-use kalyx::{Context, Error, ErrorKind, FaultKind, LimitField, LimitId, LimitScope, Limits, Span};
+use kalyx::term::{CallClass, CondShape, Term, TermKind};
+use kalyx::{
+    Context, Error, ErrorKind, FaultKind, LimitField, LimitId, LimitScope, Limits, Request,
+    Settled, Span, execute,
+};
 use support::Sequence;
 
 // ---------------------------------------------------------------------------
@@ -1433,4 +1437,337 @@ fn seeded_random_function_values_and_witness_removal_never_panic() {
     assert!(domain_errs > 0);
     assert!(div_zero_errs > 0);
     assert!(limit_errs > 0);
+}
+
+// ---------------------------------------------------------------------------
+// 10. Call-constructor and registry verification via `fexpr`
+
+#[test]
+fn fexpr_calls_pass_through_term_call_constructor_and_registry() {
+    let c = &mut default_context();
+
+    let registered_cases = [
+        ("sin(x)", "sin", 1_usize),
+        ("cos(x)", "cos", 1),
+        ("tan(x)", "tan", 1),
+        ("asin(x)", "asin", 1),
+        ("acos(x)", "acos", 1),
+        ("atan(x)", "atan", 1),
+        ("exp(x)", "exp", 1),
+        ("log(x)", "log", 1),
+        ("sqrt(x)", "sqrt", 1),
+        ("rootn(x, 3)", "rootn", 2),
+        ("abs(x)", "abs", 1),
+    ];
+    for (src, head, arity) in registered_cases {
+        let outcome = execute(&Request::new("fexpr", "", src), c);
+        let Ok(Settled::Value(Answer::FunctionValue(fv))) = outcome.result() else {
+            panic!("expected FunctionValue for `{src}`");
+        };
+        assert_eq!(fv.term().kind(), TermKind::Call, "{src}");
+        assert_eq!(fv.term().call_class(), Some(CallClass::Registered), "{src}");
+        assert_eq!(fv.term().as_call(), Some(head), "{src}");
+        assert_eq!(fv.term().children().len(), arity, "{src}");
+    }
+
+    for constant_name in ["pi", "i"] {
+        let outcome = execute(&Request::new("fexpr", "", constant_name), c);
+        let Ok(Settled::Value(Answer::FunctionValue(fv))) = outcome.result() else {
+            panic!("expected FunctionValue for `{constant_name}`");
+        };
+        assert_eq!(fv.term().kind(), TermKind::Constant, "{constant_name}");
+        assert_eq!(fv.term().as_constant(), Some(constant_name));
+    }
+
+    // Canonical call-constructor reductions through `fexpr`.
+    for (src, expected_term) in [
+        ("sin(pi/2)", "1"),
+        ("sin(0)", "0"),
+        ("cos(pi)", "-1"),
+        ("rootn(x, 2)", "sqrt(x)"),
+        ("rootn(x, 1)", "x"),
+        ("abs(abs(x))", "abs(x)"),
+        ("sin(-x)", "-sin(x)"),
+        ("cos(-x)", "cos(x)"),
+    ] {
+        let outcome = execute(&Request::new("fexpr", "", src), c);
+        let Ok(Settled::Value(Answer::FunctionValue(fv))) = outcome.result() else {
+            panic!("expected FunctionValue for `{src}`");
+        };
+        assert_term_eq(fv.term(), expected_term, c);
+        assert_cond_eq(fv.condition(), "true", c);
+    }
+
+    // `rootn(x, 2)` produces a registered `sqrt` call; `rootn(x, 1)` reduces to symbol `x`.
+    let out_sqrt = execute(&Request::new("fexpr", "", "rootn(x, 2)"), c);
+    let Ok(Settled::Value(Answer::FunctionValue(fv_sqrt))) = out_sqrt.result() else {
+        panic!("expected FunctionValue");
+    };
+    assert_eq!(fv_sqrt.term().kind(), TermKind::Call);
+    assert_eq!(fv_sqrt.term().call_class(), Some(CallClass::Registered));
+    assert_eq!(fv_sqrt.term().as_call(), Some("sqrt"));
+
+    let out_x = execute(&Request::new("fexpr", "", "rootn(x, 1)"), c);
+    let Ok(Settled::Value(Answer::FunctionValue(fv_x))) = out_x.result() else {
+        panic!("expected FunctionValue");
+    };
+    assert_eq!(fv_x.term().kind(), TermKind::Symbol);
+}
+
+// ---------------------------------------------------------------------------
+// 11. Representative `fexpr`, `simplify`, and `eval` inputs: limits, cancellation, rollback
+
+#[test]
+fn representative_fexpr_and_simplify_inputs_limits_and_cancellation() {
+    let find_min_limit = |req: &Request, mut hi: u64, make_limits: &dyn Fn(u64) -> Limits| -> u64 {
+        let mut lo = 0_u64;
+        while lo + 1 < hi {
+            let mid = lo + (hi - lo) / 2;
+            let mut c = context(make_limits(mid));
+            if execute(req, &mut c).result().is_ok() {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        hi
+    };
+
+    let b_cases = [
+        (
+            "fexpr-calls-scope",
+            Request::new("fexpr", "", "log(x) + sin(pi/6) + rootn(x, 3)")
+                .with_operand("scope", "x: positive"),
+            "answer\t0\t0\t0\tfunction-value\tlog(x) + rootn(x, 3) + sin(1/6*pi)\tx != 0\tx: positive\n",
+        ),
+        (
+            "fexpr-piecewise-witness",
+            Request::new(
+                "fexpr",
+                "",
+                "piecewise(and(x >= 0, x != 1), (x^2*x^-1)/(x - 1), undefined)",
+            ),
+            "answer\t0\t0\t0\tfunction-value\tx*(-1 + x)^(-1)\tand(x != 0, x != 1, x >= 0)\t-\n",
+        ),
+        (
+            "fexpr-formal-nodes",
+            Request::new(
+                "fexpr",
+                "",
+                "derivative(sin(x), x, 2) + substitute(x^2 + y, x = 2, y = pi)",
+            ),
+            "answer\t0\t0\t0\tfunction-value\tderivative(sin(x), x, 2) + substitute(y + x^2, x = 2, y = pi)\tand(defined(derivative(sin(x), x, 2)), defined(substitute(y + x^2, x = 2, y = pi)))\t-\n",
+        ),
+        (
+            "simplify-witness",
+            Request::new("simplify", "", "2*sin(x + y) - sin(y + x) + x^2*x^-1 + i^3"),
+            "value\t0\t0\t0\t-i + sin(x + y) + x^2*x^(-1)\n",
+        ),
+        (
+            "eval-lazy-formal",
+            Request::new(
+                "eval",
+                "",
+                "piecewise(true, 7, 1/0) + substitute(x^2, x = 2) + i^2",
+            ),
+            "value\t0\t0\t0\t6 + substitute(x^2, x = 2)\n",
+        ),
+    ];
+
+    let held = Storage::new(2, 16);
+
+    for (id, req, expected_line) in b_cases {
+        let req_snapshot = req.clone();
+
+        // Baseline execution + serialization probes.
+        let exec_probe = CountingProbe::never();
+        let mut exec_ctx = observed_context(Limits::new(), &exec_probe);
+        let outcome = execute(&req, &mut exec_ctx);
+        assert!(outcome.result().is_ok(), "{id}: {:?}", outcome.result());
+        let exact_work = exec_ctx.work_used();
+        let k_exec = exec_probe.polls();
+        assert!(exact_work > 0, "{id}: expected positive work");
+        assert!(k_exec > 0 && k_exec <= 5_000, "{id}: k_exec={k_exec}");
+
+        let ser_probe = CountingProbe::never();
+        let mut ser_ctx = observed_context(Limits::new(), &ser_probe);
+        let line_bytes = serialize(&outcome, &mut ser_ctx).unwrap();
+        let line_text = String::from_utf8(line_bytes.clone()).unwrap();
+        assert_eq!(line_text, expected_line, "{id}: serialized line mismatch");
+        let exact_output_bytes = line_bytes.len() as u64;
+        let k_ser = ser_probe.polls();
+        assert_eq!(ser_ctx.output_used(), exact_output_bytes, "{id}");
+        assert!(k_ser > 0 && k_ser <= 5_000, "{id}: k_ser={k_ser}");
+
+        // Exact work boundary: exact passes, exact - 1 fails with `LimitField::Work`.
+        let mut ok_work = context(Limits::new().with_max_work(exact_work));
+        let g = ok_work.reserve(held).unwrap();
+        assert!(
+            execute(&req, &mut ok_work).result().is_ok(),
+            "{id}: exact work"
+        );
+        assert_eq!(ok_work.retained(), held, "{id}");
+        ok_work.release(g);
+
+        let mut fail_work = context(Limits::new().with_max_work(exact_work - 1));
+        let g = fail_work.reserve(held).unwrap();
+        let fail_out = execute(&req, &mut fail_work);
+        assert_limit(fail_out.result().as_ref().unwrap_err(), LimitField::Work);
+        assert_eq!(fail_work.retained(), held, "{id}");
+        assert_eq!(req, req_snapshot, "{id}");
+        fail_work.release(g);
+
+        // Exact peak nodes boundary: `min_nodes` passes, `min_nodes - 1` fails with `Nodes`.
+        let min_nodes = find_min_limit(&req, Limits::new().max_nodes, &|n| {
+            Limits::new().with_max_nodes(n)
+        });
+        assert!(min_nodes >= 2, "{id}: min_nodes={min_nodes}");
+        let mut ok_nodes = context(Limits::new().with_max_nodes(min_nodes));
+        assert!(
+            execute(&req, &mut ok_nodes).result().is_ok(),
+            "{id}: min_nodes"
+        );
+        let mut fail_nodes = context(Limits::new().with_max_nodes(min_nodes - 1));
+        let fail_out = execute(&req, &mut fail_nodes);
+        assert_limit(fail_out.result().as_ref().unwrap_err(), LimitField::Nodes);
+        assert_eq!(fail_nodes.retained(), Storage::ZERO, "{id}");
+
+        // Exact peak storage bytes boundary: `min_storage` passes, `min_storage - 1` fails.
+        let min_storage = find_min_limit(&req, Limits::new().max_storage_bytes, &|b| {
+            Limits::new().with_max_storage_bytes(b)
+        });
+        assert!(min_storage >= 2, "{id}: min_storage={min_storage}");
+        let mut ok_storage = context(Limits::new().with_max_storage_bytes(min_storage));
+        assert!(
+            execute(&req, &mut ok_storage).result().is_ok(),
+            "{id}: min_storage"
+        );
+        let mut fail_storage = context(Limits::new().with_max_storage_bytes(min_storage - 1));
+        let fail_out = execute(&req, &mut fail_storage);
+        assert_limit(
+            fail_out.result().as_ref().unwrap_err(),
+            LimitField::StorageBytes,
+        );
+        assert_eq!(fail_storage.retained(), Storage::ZERO, "{id}");
+
+        // Exact output bytes boundary on `serialize`: exact passes, exact - 1 fails
+        // with `OutputBytes` and zero partial output.
+        let mut ok_out = context(Limits::new().with_max_output_bytes(exact_output_bytes));
+        assert_eq!(serialize(&outcome, &mut ok_out).unwrap(), line_bytes);
+        assert_eq!(ok_out.output_used(), exact_output_bytes);
+
+        let mut fail_out_ctx = context(Limits::new().with_max_output_bytes(exact_output_bytes - 1));
+        let err = serialize(&outcome, &mut fail_out_ctx).unwrap_err();
+        assert_limit(&err, LimitField::OutputBytes);
+        assert!(fail_out_ctx.output_used() < exact_output_bytes);
+
+        // Inject cancellation at EVERY charge point `1..=k_exec` for `execute`.
+        for k in 1..=k_exec {
+            let probe = CountingProbe::after(k - 1);
+            let mut cancel_ctx = observed_context(Limits::new(), &probe);
+            let g = cancel_ctx.reserve(held).unwrap();
+            let cancel_out = execute(&req, &mut cancel_ctx);
+            let err = cancel_out.result().as_ref().unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Cancelled, "{id}: exec cancel at {k}");
+            assert_eq!(probe.polls(), k, "{id}: exec poll count at {k}");
+            assert_eq!(cancel_ctx.retained(), held, "{id}: exec retained at {k}");
+            assert_eq!(req, req_snapshot, "{id}: req mutated at {k}");
+            cancel_ctx.release(g);
+        }
+
+        // Inject cancellation at EVERY charge point `1..=k_ser` for `serialize`.
+        for k in 1..=k_ser {
+            let probe = CountingProbe::after(k - 1);
+            let mut cancel_ctx = observed_context(Limits::new(), &probe);
+            let g = cancel_ctx.reserve(held).unwrap();
+            let err = serialize(&outcome, &mut cancel_ctx).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Cancelled, "{id}: ser cancel at {k}");
+            assert_eq!(probe.polls(), k, "{id}: ser poll count at {k}");
+            assert_eq!(cancel_ctx.retained(), held, "{id}: ser retained at {k}");
+            cancel_ctx.release(g);
+        }
+    }
+
+    // Deep nested condition and deep call/`piecewise` on a 2 MiB thread stack.
+    on_small_stack(|| {
+        let wide = Limits::new()
+            .with_max_depth(2_048)
+            .with_max_work(50_000_000)
+            .with_max_nodes(500_000)
+            .with_max_storage_bytes(64 << 20)
+            .with_max_input_bytes(1 << 20)
+            .with_max_output_bytes(1 << 20);
+
+        let deep_cond_req = Request::new(
+            "fexpr",
+            "",
+            &format!(
+                "piecewise({}x > 0{}, 1, 2)",
+                "not(".repeat(1_000),
+                ")".repeat(1_000)
+            ),
+        );
+        let mut c = context(wide);
+        let out = execute(&deep_cond_req, &mut c);
+        assert!(
+            out.result().is_ok(),
+            "deep condition failed: {:?}",
+            out.result()
+        );
+        let cond_bytes = serialize(&out, &mut context(wide)).unwrap();
+        assert_eq!(cond_bytes.last(), Some(&b'\n'));
+
+        // Exact depth boundary for the 1,000-level condition.
+        let mut lo = 0_u64;
+        let mut hi = 2_048_u64;
+        while lo + 1 < hi {
+            let mid = lo + (hi - lo) / 2;
+            let mut probe_ctx = context(wide.with_max_depth(mid));
+            if execute(&deep_cond_req, &mut probe_ctx).result().is_ok() {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        let cond_min_depth = hi;
+        assert!(cond_min_depth > 1_000, "cond_min_depth={cond_min_depth}");
+        let mut tight_ctx = context(wide.with_max_depth(cond_min_depth - 1));
+        let tight_out = execute(&deep_cond_req, &mut tight_ctx);
+        let tight_err = tight_out.result().as_ref().unwrap_err();
+        assert_limit(tight_err, LimitField::Depth);
+        assert!(tight_err.frames().len().saturating_sub(1) <= 1);
+        let fb = serialize(&tight_out, &mut default_context()).unwrap();
+        assert_eq!(fb.last(), Some(&b'\n'));
+
+        // Default `max_depth = 128` fails cleanly with `ResourceLimit(Depth)`.
+        let mut def_ctx = default_context();
+        let def_out = execute(&deep_cond_req, &mut def_ctx);
+        let def_err = def_out.result().as_ref().unwrap_err();
+        assert_limit(def_err, LimitField::Depth);
+        assert!(def_err.frames().len().saturating_sub(1) <= 1);
+        assert_eq!(def_ctx.retained(), Storage::ZERO);
+
+        // Deep nested call + `piecewise` chain on the same 2 MiB stack.
+        let mut deep_call = String::from("piecewise(x > 0, x, 1)");
+        for idx in 0..400_usize {
+            deep_call = if idx % 2 == 0 {
+                format!("sin({deep_call})")
+            } else {
+                format!("cos({deep_call})")
+            };
+        }
+        let deep_call_req = Request::new("fexpr", "", &deep_call);
+        let mut c2 = context(wide);
+        let out2 = execute(&deep_call_req, &mut c2);
+        assert!(out2.result().is_ok(), "deep call failed");
+        let call_bytes = serialize(&out2, &mut context(wide)).unwrap();
+        assert_eq!(call_bytes.last(), Some(&b'\n'));
+
+        let mut def_call_ctx = default_context();
+        let def_call_out = execute(&deep_call_req, &mut def_call_ctx);
+        let def_call_err = def_call_out.result().as_ref().unwrap_err();
+        assert_limit(def_call_err, LimitField::Depth);
+        assert!(def_call_err.frames().len().saturating_sub(1) <= 1);
+        assert_eq!(def_call_ctx.retained(), Storage::ZERO);
+    });
 }

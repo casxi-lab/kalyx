@@ -5139,3 +5139,38 @@ fn assumptions_and_polynomial_expansions_handle_conditions_and_formal_calls() {
         FaultKind::NotPolynomial,
     );
 }
+
+#[test]
+fn parsed_sin_minus_i_equals_constructed_sin_neg_one_times_i() {
+    use kalyx::assumptions::Assumptions;
+    use kalyx::command::Answer;
+    use kalyx::functions::FunctionValue;
+    use kalyx::{Request, Settled, execute};
+
+    let c = &mut default_context();
+    let parsed = parse("sin(-i)", c).unwrap();
+    let fv = FunctionValue::parse("sin(-i)", Assumptions::new(), c).unwrap();
+    assert_eq!(fv.condition().display(c).unwrap(), "true");
+
+    let outcome = execute(&Request::new("fexpr", "", "sin(-i)"), c);
+    let cmd_fv = match outcome.result().as_ref().unwrap() {
+        Settled::Value(Answer::FunctionValue(fv)) => Some(fv),
+        _ => None,
+    }
+    .unwrap();
+    assert_eq!(cmd_fv.condition().display(c).unwrap(), "true");
+
+    let neg_one = integer(-1, c);
+    let imag = Term::constant("i", c).unwrap();
+    let neg_i = Term::product(&[neg_one.clone(), imag.clone()], c).unwrap();
+    let constructed = Term::call("sin", &[neg_i], c).unwrap();
+    let expected = Term::product(&[neg_one, Term::call("sin", &[imag], c).unwrap()], c).unwrap();
+
+    for candidate in [&parsed, fv.term(), cmd_fv.term(), &constructed] {
+        assert!(candidate.equals(&expected, c).unwrap());
+        assert_eq!(candidate.display(c).unwrap(), "-sin(i)");
+    }
+    assert!(parsed.equals(&constructed, c).unwrap());
+    assert!(fv.term().equals(&constructed, c).unwrap());
+    assert!(cmd_fv.term().equals(&constructed, c).unwrap());
+}

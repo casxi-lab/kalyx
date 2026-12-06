@@ -315,3 +315,57 @@ fn cr_counters_track_fexpr_calls_constants_and_registry_records() {
     assert_eq!(super::build::registry_record_count(), 1);
     assert_eq!(super::build::term_call_count(), 2);
 }
+
+#[test]
+fn fexpr_calls_pass_through_term_call_constructor_and_registry() {
+    use crate::registry::FunctionRole;
+
+    let mut context = ctx();
+    let single_calls = [
+        ("sin(x)", 1_u64, 0_u64, 1_u64),
+        ("cos(x)", 1, 0, 1),
+        ("tan(x)", 2, 0, 1),
+        ("asin(x)", 1, 0, 1),
+        ("acos(x)", 1, 0, 1),
+        ("atan(x)", 1, 0, 1),
+        ("exp(x)", 1, 0, 1),
+        ("log(x)", 1, 0, 1),
+        ("sqrt(x)", 1, 0, 1),
+        ("rootn(x, 3)", 1, 0, 1),
+        ("abs(x)", 1, 0, 1),
+        ("pi", 0, 1, 0),
+        ("i", 0, 1, 0),
+        ("pi + i", 0, 2, 0),
+        ("sin(pi/6) + cos(i) + tan(x) + rootn(x, 3)", 5, 2, 4),
+    ];
+    for (src, expected_calls, expected_consts, expected_records) in single_calls {
+        super::build::reset_cr_counters();
+        let req = crate::Request::new("fexpr", "", src);
+        let outcome = crate::execute(&req, &mut context);
+        assert!(outcome.result().is_ok(), "fexpr failed for `{src}`");
+        assert_eq!(
+            super::build::term_call_count(),
+            expected_calls,
+            "term_call_count mismatch for `{src}`"
+        );
+        assert_eq!(
+            super::build::term_constant_count(),
+            expected_consts,
+            "term_constant_count mismatch for `{src}`"
+        );
+        assert_eq!(
+            super::build::registry_record_count(),
+            expected_records,
+            "registry_record_count mismatch for `{src}`"
+        );
+    }
+
+    // Verify `rootn` registry metadata matches name, arity, and roles.
+    let rootn = registry::record(FunctionId::Rootn);
+    assert_eq!(&rootn.name[..rootn.length], b"rootn");
+    assert_eq!(rootn.arity, 2);
+    assert_eq!(
+        &rootn.roles[..rootn.arity],
+        &[FunctionRole::Operand, FunctionRole::Degree]
+    );
+}

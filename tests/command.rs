@@ -20,14 +20,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use kalyx::algebra::SquarefreeDecomposition;
+use kalyx::assumptions::Assumptions;
 use kalyx::coefficient::Rationals;
 use kalyx::command::{Answer, DivremAnswer, GcdexAnswer, Settings, serialize};
 use kalyx::context::{CancelFlag, CancelProbe, Clock};
+use kalyx::functions::FunctionValue;
 use kalyx::number::Rational;
 use kalyx::polynomial::{Polynomial, PolynomialRing};
 use kalyx::real_roots::{RealRoots, RootCount, count_real_roots};
-use kalyx::syntax::parse;
-use kalyx::term::Term;
+use kalyx::syntax::{parse, parse_condition, parse_scope};
+use kalyx::term::{CallClass, Term, TermKind};
 use kalyx::{
     Completeness, Context, Error, ErrorKind, FaultKind, LimitAmount, LimitExceeded, LimitField,
     LimitId, LimitScope, Limits, Outcome, Request, Settled, Span, execute,
@@ -1091,6 +1093,17 @@ fn assert_shape(text: &str, outcome: &Outcome) {
             };
             assert_eq!(found[4], expected_kind, "{text:?}");
             assert_eq!((found[6], found[7]), ("-", "-"), "{text:?}");
+            for field in &found[4..8] {
+                assert!(
+                    field.bytes().all(|byte| (0x20..0x7f).contains(&byte)),
+                    "{field:?}"
+                );
+            }
+        }
+        Ok(Settled::Value(Answer::FunctionValue(fv))) => {
+            assert_eq!((found[0], found.len()), ("answer", 8), "{text:?}");
+            assert_eq!(found[4], "function-value", "{text:?}");
+            assert_eq!(found[7] == "-", fv.assumptions().is_empty(), "{text:?}");
             for field in &found[4..8] {
                 assert!(
                     field.bytes().all(|byte| (0x20..0x7f).contains(&byte)),
@@ -3673,21 +3686,698 @@ fn command_entry_negative_examples_for_roots_count_roots_and_refine() {
     }
 }
 
+fn function_value(outcome: &Outcome) -> &FunctionValue {
+    match outcome.result() {
+        Ok(Settled::Value(Answer::FunctionValue(fv))) => fv,
+        other => panic!("expected Answer::FunctionValue, got {other:?}"),
+    }
+}
+
+fn fallback_bound() -> usize {
+    let bounds: Vec<usize> = CONTRACT
+        .split("$B = ")
+        .skip(1)
+        .filter_map(|after| {
+            let (token, _) = after.split_once('$')?;
+            token.parse().ok()
+        })
+        .collect();
+    assert!(!bounds.is_empty(), "command contract states numeric $B");
+    assert!(
+        bounds.windows(2).all(|pair| pair[0] == pair[1]),
+        "{bounds:?}"
+    );
+    bounds[0]
+}
+
+#[test]
+fn eleven_functions_construct_via_library_and_fexpr() {
+    let c = &mut context(Limits::new());
+    let empty = Assumptions::new();
+    let x_real = parse_scope("x: real", c).unwrap();
+
+    let cases = [
+        ("sin(x)", "sin(x)", "true"),
+        ("cos(x)", "cos(x)", "true"),
+        ("tan(x)", "tan(x)", "cos(x) != 0"),
+        ("asin(x)", "asin(x)", "and(x <= 1, x >= -1, is_real(x))"),
+        ("acos(x)", "acos(x)", "and(x <= 1, x >= -1, is_real(x))"),
+        ("atan(x)", "atan(x)", "is_real(x)"),
+        ("exp(x)", "exp(x)", "true"),
+        ("log(x)", "log(x)", "x != 0"),
+        ("sqrt(x)", "sqrt(x)", "true"),
+        ("rootn(x, 3)", "rootn(x, 3)", "true"),
+        ("rootn(x, 1 + 2)", "rootn(x, 3)", "true"),
+        ("rootn(x, n)", "rootn(x, n)", "and(n >= 1, is_integer(n))"),
+        ("abs(x)", "abs(x)", "true"),
+    ];
+
+    for (src, expected_term, expected_cond) in cases {
+        let lib_fv = FunctionValue::parse(src, empty.clone(), c)
+            .unwrap_or_else(|e| panic!("library parse failed for `{src}`: {e}"));
+        let (outcome, _) = run(&Request::new("fexpr", "", src), Limits::new());
+        let cmd_fv = function_value(&outcome);
+        assert!(
+            cmd_fv.equals(&lib_fv, c).unwrap(),
+            "library vs fexpr mismatch for `{src}`"
+        );
+        assert!(is(cmd_fv.term(), expected_term), "{src}");
+        let exp_c = parse_condition(expected_cond, c).unwrap();
+        assert!(cmd_fv.condition().equals(&exp_c, c).unwrap(), "{src}");
+        assert!(cmd_fv.assumptions().is_empty(), "{src}");
+
+        let serialized = line(&outcome);
+        let cols = fields(&serialized);
+        assert_eq!(cols.len(), 8, "{src}: {serialized}");
+        assert_eq!(cols[0], "answer");
+        assert_eq!(cols[4], "function-value");
+        assert_eq!(cols[7], "-");
+        assert_shape(&serialized, &outcome);
+
+        // With explicit `scope`, `fexpr` preserves scope as premise without rewriting.
+        let lib_scoped = FunctionValue::parse(src, x_real.clone(), c).unwrap();
+        let (scoped_outcome, _) = run(
+            &Request::new("fexpr", "", src).with_operand("scope", "x: real"),
+            Limits::new(),
+        );
+        let cmd_scoped = function_value(&scoped_outcome);
+        assert!(cmd_scoped.equals(&lib_scoped, c).unwrap(), "scoped `{src}`");
+        assert_eq!(cmd_scoped.assumptions(), &x_real, "scoped `{src}`");
+        let scoped_line = line(&scoped_outcome);
+        let scoped_cols = fields(&scoped_line);
+        assert_eq!(scoped_cols.len(), 8);
+        assert_eq!(scoped_cols[7], "x: real");
+    }
+}
+
+#[test]
+fn six_restricted_domain_functions_and_rootn_degree_negatives() {
+    let c = &mut context(Limits::new());
+    let empty = Assumptions::new();
+
+    // All six restricted-domain functions reject exact out-of-domain inputs via
+    // both library `FunctionValue::parse` and `fexpr`.
+    for src in [
+        "tan(pi/2)",
+        "tan(3*pi/2)",
+        "asin(2)",
+        "asin(pi)",
+        "asin(i)",
+        "acos(-2)",
+        "acos(pi)",
+        "acos(i)",
+        "atan(i)",
+        "atan(2*i)",
+        "log(0)",
+        "log(0*x^(-1))",
+        "rootn(x, 0)",
+    ] {
+        let lib_err = FunctionValue::parse(src, empty.clone(), c).unwrap_err();
+        assert_eq!(
+            lib_err.kind(),
+            ErrorKind::Fault(FaultKind::OutsideDomain),
+            "library `{src}`: {lib_err}"
+        );
+        assert!(lib_err.span().is_some(), "library `{src}` span");
+
+        let (outcome, _) = run(&Request::new("fexpr", "", src), Limits::new());
+        let cmd_err = error(&outcome);
+        assert_eq!(
+            cmd_err.kind(),
+            ErrorKind::Fault(FaultKind::OutsideDomain),
+            "fexpr `{src}`: {cmd_err}"
+        );
+        assert!(cmd_err.span().is_some(), "fexpr `{src}` span");
+        assert_eq!(frames(cmd_err), [("fexpr", 0)], "fexpr `{src}` frames");
+    }
+
+    // `rootn` degree negatives by value category: non-positive, non-integer,
+    // `pi`, `i` -> `OutsideDomain`; exceeding `max_exponent` -> `ResourceLimit`.
+    for deg in ["0", "-1", "-5", "2.5", "1/2", "pi", "i"] {
+        let src = format!("rootn(x, {deg})");
+        let lib_err = FunctionValue::parse(&src, empty.clone(), c).unwrap_err();
+        assert_eq!(
+            lib_err.kind(),
+            ErrorKind::Fault(FaultKind::OutsideDomain),
+            "library `{src}`: {lib_err}"
+        );
+        assert!(lib_err.span().is_some(), "library `{src}` span");
+
+        let (outcome, _) = run(&Request::new("fexpr", "", &src), Limits::new());
+        let cmd_err = error(&outcome);
+        assert_eq!(
+            cmd_err.kind(),
+            ErrorKind::Fault(FaultKind::OutsideDomain),
+            "fexpr `{src}`: {cmd_err}"
+        );
+        assert!(cmd_err.span().is_some(), "fexpr `{src}` span");
+        assert_eq!(frames(cmd_err), [("fexpr", 0)], "fexpr `{src}` frames");
+    }
+
+    let lib_exp_err = FunctionValue::parse("rootn(x, 4097)", empty, c).unwrap_err();
+    assert_limit(&lib_exp_err, LimitField::Exponent);
+    assert!(lib_exp_err.span().is_some());
+
+    let (outcome, _) = run(&Request::new("fexpr", "", "rootn(x, 4097)"), Limits::new());
+    let cmd_exp_err = error(&outcome);
+    assert_limit(cmd_exp_err, LimitField::Exponent);
+    assert!(cmd_exp_err.span().is_some());
+    assert_eq!(frames(cmd_exp_err), [("fexpr", 0)]);
+}
+
+#[test]
+fn five_total_domain_functions_have_negative_examples() {
+    let c = &mut context(Limits::new());
+    let empty = Assumptions::new();
+
+    for src in ["sin(x, y)", "cos()", "exp(1, 2)", "sqrt(x, 2)", "abs(x, y)"] {
+        let lib_err = FunctionValue::parse(src, empty.clone(), c).unwrap_err();
+        assert_eq!(
+            lib_err.kind(),
+            ErrorKind::Fault(FaultKind::Syntax),
+            "library `{src}`: {lib_err}"
+        );
+        assert!(lib_err.span().is_some(), "library `{src}` span");
+
+        let (outcome, _) = run(&Request::new("fexpr", "", src), Limits::new());
+        let cmd_err = error(&outcome);
+        assert_eq!(
+            cmd_err.kind(),
+            ErrorKind::Fault(FaultKind::Syntax),
+            "fexpr `{src}`: {cmd_err}"
+        );
+        assert!(cmd_err.span().is_some(), "fexpr `{src}` span");
+        assert_eq!(frames(cmd_err), [("fexpr", 0)], "fexpr `{src}` frames");
+    }
+}
+
+#[test]
+fn simplify_normalizes_only_and_matches_release_0_1_canonical_form() {
+    let c = &mut context(Limits::new());
+
+    let cases = [
+        ("2*x + 3*x + y", "5*x + y", false),
+        ("x/x", "x*x^(-1)", true),
+        ("1 + 1/x - 1/x", "1 + 0*x^(-1)", true),
+        ("0*x^(-1)", "0*x^(-1)", true),
+        ("x^2*x^(-1)", "x^2*x^(-1)", true),
+    ];
+
+    for (src, expected_display, expect_neg_power) in cases {
+        let (outcome, _) = run(&Request::new("simplify", "x", src), Limits::new());
+        let term = value(&outcome);
+        let parsed = parse(src, c).unwrap();
+        assert!(term.equals(&parsed, c).unwrap(), "{src}");
+        assert_eq!(term.has_negative_power(), expect_neg_power, "{src}");
+        assert_eq!(term.display(c).unwrap(), expected_display, "{src}");
+
+        let serialized = line(&outcome);
+        let cols = fields(&serialized);
+        assert_eq!(cols.len(), 5, "{src}: {serialized}");
+        assert_eq!(cols[0], "value");
+        assert_eq!(cols[4], expected_display);
+        assert_shape(&serialized, &outcome);
+    }
+
+    // `simplify` ignores `variable` completely, even empty, malformed, or reserved.
+    for var in ["", "1x", "pi", "i", "undefined"] {
+        let (outcome, _) = run(
+            &Request::new("simplify", var, "2*x + 3*x + y"),
+            Limits::new(),
+        );
+        assert!(is(value(&outcome), "5*x + y"), "var={var:?}");
+    }
+}
+
+#[test]
+fn eval_handles_constants_calls_and_closed_formal_nodes_per_od_c19() {
+    // Positives: constants, closed calls, lazy `piecewise`, and closed formal nodes.
+    let positives = [
+        ("i^3", "-i"),
+        ("sin(1)", "sin(1)"),
+        ("sqrt(2)", "sqrt(2)"),
+        ("piecewise(true, 7, 1/0)", "7"),
+        ("substitute(x^2, x = 2)", "substitute(x^2, x = 2)"),
+        (
+            "substitute(x + y, x = 2, y = pi)",
+            "substitute(x + y, x = 2, y = pi)",
+        ),
+        ("piecewise(pi > 0, 1, 2)", "piecewise(pi > 0, 1, 2)"),
+        ("derivative(pi, x, 1)", "derivative(pi, x, 1)"),
+    ];
+    for (src, expected) in positives {
+        let (outcome, _) = run(&Request::new("eval", "", src), Limits::new());
+        let term = value(&outcome);
+        assert!(is(term, expected), "`{src}` != `{expected}`");
+        let serialized = line(&outcome);
+        let cols = fields(&serialized);
+        assert_eq!(cols.len(), 5, "{src}: {serialized}");
+        assert_eq!(cols[0], "value");
+        assert_shape(&serialized, &outcome);
+    }
+
+    // Negatives: free symbols (including `true` in value position and unbound
+    // symbols in `substitute`/`derivative`) fail with `UnknownSymbol` at `("eval", 0)`.
+    for src in [
+        "sin(x)",
+        "substitute(x + y, x = 2)",
+        "substitute(x^2, x = y)",
+        "derivative(x^2, x, 1)",
+        "true",
+    ] {
+        let (outcome, _) = run(&Request::new("eval", "", src), Limits::new());
+        let err = error(&outcome);
+        assert_fault(err, FaultKind::UnknownSymbol, None);
+        assert_eq!(frames(err), [("eval", 0)], "{src}");
+    }
+
+    // Exact out-of-domain call in `eval` fails with `OutsideDomain` at `("eval", 0)`.
+    let (outcome, _) = run(&Request::new("eval", "", "log(0)"), Limits::new());
+    let err = error(&outcome);
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+    assert!(err.span().is_some());
+    assert_eq!(frames(err), [("eval", 0)]);
+}
+
+#[test]
+fn new_commands_missing_or_bad_operands_do_not_fall_back() {
+    // Missing or whitespace-only `input` for `fexpr` and `simplify` fails with
+    // `Syntax` at end of input, never falling back.
+    for op in ["fexpr", "simplify"] {
+        for (input, end) in [("", 0), ("   ", 3)] {
+            let (outcome, _) = run(&Request::new(op, "", input), Limits::new());
+            let err = error(&outcome);
+            assert_fault(err, FaultKind::Syntax, Span::new(end, end));
+            assert_eq!(frames(err), [(op, 0)], "{op}: {input:?}");
+        }
+    }
+
+    // Unknown roles fail with `Unsupported` and `error-at` index.
+    for (req, expected_index) in [
+        (
+            Request::new("fexpr", "", "x").with_operand("extra", "1"),
+            1_u64,
+        ),
+        (
+            Request::new("fexpr", "", "x")
+                .with_operand("scope", "x: real")
+                .with_operand("extra", "1"),
+            2,
+        ),
+        (
+            Request::new("simplify", "", "x").with_operand("scope", "x: real"),
+            1,
+        ),
+    ] {
+        let op = req.operation.as_str();
+        let (outcome, _) = run(&req, Limits::new());
+        let err = error(&outcome);
+        assert_fault(err, FaultKind::Unsupported, None);
+        assert_eq!(frames(err), [(op, expected_index)]);
+        let serialized = line(&outcome);
+        assert!(serialized.starts_with("error-at\t"), "{serialized}");
+        assert!(
+            serialized.ends_with(&format!("\t{expected_index}\n")),
+            "{serialized}"
+        );
+    }
+
+    // Duplicate `scope` on `fexpr` fails with `Syntax` and `error-at` index 2.
+    let dup = Request::new("fexpr", "", "x")
+        .with_operand("scope", "x: real")
+        .with_operand("scope", "x: positive");
+    let (outcome, _) = run(&dup, Limits::new());
+    let err = error(&outcome);
+    assert_fault(err, FaultKind::Syntax, None);
+    assert_eq!(frames(err), [("fexpr", 2)]);
+    let serialized = line(&outcome);
+    assert!(serialized.starts_with("error-at\t"), "{serialized}");
+    assert!(serialized.ends_with("\t2\n"), "{serialized}");
+
+    // Bad or contradictory `scope` on `fexpr` fails with `error-at` index 1 and span.
+    for (bad_scope, expected_fault) in [
+        ("", FaultKind::Syntax),
+        ("x: unknown_prop", FaultKind::Syntax),
+        ("pi: real", FaultKind::Unsupported),
+        (
+            "x: positive, x: negative",
+            FaultKind::ContradictoryAssumptions,
+        ),
+    ] {
+        let req = Request::new("fexpr", "", "x").with_operand("scope", bad_scope);
+        let (outcome, _) = run(&req, Limits::new());
+        let err = error(&outcome);
+        assert_eq!(
+            err.kind(),
+            ErrorKind::Fault(expected_fault),
+            "scope `{bad_scope}`: {err}"
+        );
+        assert!(err.span().is_some(), "scope `{bad_scope}` lacks span");
+        assert_eq!(frames(err), [("fexpr", 1)], "scope `{bad_scope}`");
+        let serialized = line(&outcome);
+        assert!(serialized.starts_with("error-at\t"), "{serialized}");
+        assert!(serialized.ends_with("\t1\n"), "{serialized}");
+    }
+
+    // `fexpr` and `simplify` ignore `variable` (even empty or reserved names).
+    for op in ["fexpr", "simplify"] {
+        for var in ["", "1x", "pi", "i", "undefined"] {
+            let (outcome, _) = run(&Request::new(op, var, "x + 1"), Limits::new());
+            assert!(outcome.result().is_ok(), "{op} var={var:?}");
+        }
+    }
+
+    // Reserved variable names (`pi`, `i`, `undefined`) on `expand` and `diff`
+    // fail with `Unsupported` without outdated release wording.
+    for op in ["expand", "diff"] {
+        for var in ["pi", "i", "undefined"] {
+            let (outcome, _) = run(&Request::new(op, var, "x"), Limits::new());
+            let err = error(&outcome);
+            assert_fault(err, FaultKind::Unsupported, None);
+            assert!(err.frames().is_empty(), "{op} var={var}");
+            assert!(
+                !err.message().contains("of a later release"),
+                "{op} var={var}: {}",
+                err.message()
+            );
+        }
+    }
+}
+
 #[test]
 fn new_function_expression_value_kinds_display_and_roundtrip() {
-    let req = Request::new("fexpr", "", "log(x)").with_operand("scope", "x: positive");
-    let (outcome, _) = run(&req, Limits::new());
-    let serialized = line(&outcome);
-    assert_eq!(
-        serialized,
-        "answer\t0\t0\t0\tfunction-value\tlog(x)\tx != 0\tx: positive\n"
-    );
-    let cols = fields(&serialized);
+    let check_serialize_bounds = |outcome: &Outcome, expected_line: &str| {
+        let mut c1 = context(Limits::new());
+        let b1 = serialize(outcome, &mut c1).unwrap();
+        let mut c2 = context(Limits::new());
+        let b2 = serialize(outcome, &mut c2).unwrap();
+        assert_eq!(b1, b2, "serialize must be byte-identical across runs");
+        assert_eq!(String::from_utf8(b1.clone()).unwrap(), expected_line);
+        assert_eq!(c1.output_used(), b1.len() as u64);
+        assert_eq!(c2.output_used(), b2.len() as u64);
+
+        let full = b1.len() as u64;
+        let mut exact_ctx = context(Limits::new().with_max_output_bytes(full));
+        let exact = serialize(outcome, &mut exact_ctx).unwrap();
+        assert_eq!(exact, b1);
+        assert_eq!(exact_ctx.output_used(), full);
+
+        // Zero, one-below, and field-boundary byte limits reject with no partial output.
+        let mut boundary_limits = vec![0_u64, full - 1];
+        for (pos, &byte) in b1.iter().enumerate() {
+            if byte == b'\t' && (pos as u64) > 0 && (pos as u64) < full {
+                boundary_limits.push(pos as u64);
+            }
+        }
+        for limit in boundary_limits {
+            let mut short_ctx = context(Limits::new().with_max_output_bytes(limit));
+            let err = serialize(outcome, &mut short_ctx).unwrap_err();
+            assert_limit(&err, LimitField::OutputBytes);
+            assert!(short_ctx.output_used() <= limit);
+        }
+    };
+
+    let check_term_display_bounds = |term: &Term| -> String {
+        let mut c1 = context(Limits::new());
+        let t1 = term.display(&mut c1).unwrap();
+        let mut c2 = context(Limits::new());
+        let t2 = term.display(&mut c2).unwrap();
+        assert_eq!(t1, t2);
+        assert_eq!(c1.output_used(), t1.len() as u64);
+
+        let full = t1.len() as u64;
+        let mut exact_ctx = context(Limits::new().with_max_output_bytes(full));
+        assert_eq!(term.display(&mut exact_ctx).unwrap(), t1);
+        assert_eq!(exact_ctx.output_used(), full);
+
+        for limit in [0_u64, full - 1] {
+            let mut short_ctx = context(Limits::new().with_max_output_bytes(limit));
+            let err = term.display(&mut short_ctx).unwrap_err();
+            assert_limit(&err, LimitField::OutputBytes);
+            assert!(short_ctx.output_used() <= limit);
+        }
+        t1
+    };
+
     let c = &mut context(Limits::new());
-    let reparsed_term = parse(cols[5], c).unwrap();
-    let reparsed_cond = kalyx::syntax::parse_condition(cols[6], c).unwrap();
-    let reparsed_scope = kalyx::syntax::parse_scope(cols[7], c).unwrap();
-    assert_eq!(reparsed_term.display(c).unwrap(), cols[5]);
-    assert_eq!(reparsed_cond.display(c).unwrap(), cols[6]);
-    assert!(reparsed_scope.contains_symbol("x"));
+
+    // 1. `function-value` (`Answer::FunctionValue`): empty scope, non-empty scope,
+    // all 14 positive-intersection `Assumptions` masks, multi-symbol order invariance,
+    // and full roundtrip via `parse`, `parse_condition`, `parse_scope`, `FunctionValue::new`.
+    let (plain_out, _) = run(&Request::new("fexpr", "", "sin(x)"), Limits::new());
+    check_serialize_bounds(
+        &plain_out,
+        "answer\t0\t0\t0\tfunction-value\tsin(x)\ttrue\t-\n",
+    );
+
+    let (compound_a, _) = run(
+        &Request::new("fexpr", "", "log(x) + tan(y)").with_operand("scope", "y: real, x: positive"),
+        Limits::new(),
+    );
+    let (compound_b, _) = run(
+        &Request::new("fexpr", "", "tan(y) + log(x)").with_operand("scope", "x: positive, y: real"),
+        Limits::new(),
+    );
+    let compound_line = line(&compound_a);
+    assert_eq!(compound_line, line(&compound_b));
+    check_serialize_bounds(&compound_a, &compound_line);
+    let cols = fields(&compound_line);
+    assert_eq!(cols.len(), 8);
+    assert_eq!(cols[4], "function-value");
+    assert_eq!(cols[7], "x: positive, y: real");
+    let rt_fv = FunctionValue::new(
+        parse(cols[5], c).unwrap(),
+        parse_condition(cols[6], c).unwrap(),
+        parse_scope(cols[7], c).unwrap(),
+        c,
+    )
+    .unwrap();
+    assert!(function_value(&compound_a).equals(&rt_fv, c).unwrap());
+
+    let fourteen_masks = [
+        ("x: zero", "x: zero"),
+        ("x: positive, x: integer", "x: integer, x: positive"),
+        ("x: integer, x: positive", "x: integer, x: positive"),
+        ("x: nonnegative, x: integer", "x: integer, x: nonnegative"),
+        ("x: negative, x: integer", "x: integer, x: negative"),
+        ("x: nonpositive, x: integer", "x: integer, x: nonpositive"),
+        ("x: nonzero, x: integer", "x: integer, x: nonzero"),
+        ("x: integer", "x: integer"),
+        ("x: positive", "x: positive"),
+        ("x: nonnegative", "x: nonnegative"),
+        ("x: negative", "x: negative"),
+        ("x: nonpositive", "x: nonpositive"),
+        ("x: nonzero, x: real", "x: real, x: nonzero"),
+        ("x: real", "x: real"),
+        ("x: nonzero", "x: nonzero"),
+    ];
+    for (scope_in, expected_scope) in fourteen_masks {
+        let (out, _) = run(
+            &Request::new("fexpr", "", "log(x)").with_operand("scope", scope_in),
+            Limits::new(),
+        );
+        let expected_line =
+            format!("answer\t0\t0\t0\tfunction-value\tlog(x)\tx != 0\t{expected_scope}\n");
+        check_serialize_bounds(&out, &expected_line);
+        let cols = fields(&expected_line);
+        let rt_scope = parse_scope(cols[7], c).unwrap();
+        assert_eq!(&rt_scope, function_value(&out).assumptions());
+    }
+
+    // 2. `condition` (`TermKind::Condition`): truth literals, comparisons
+    // (including `(true) == x`), properties, `defined`, `not`, `and`, `or`,
+    // and order invariance.
+    for src in [
+        "true",
+        "false",
+        "x > 0",
+        "x <= 1",
+        "(true) == x",
+        "is_real(x)",
+        "is_positive(x)",
+        "is_integer(n)",
+        "defined(1/x)",
+        "not(x > 0)",
+        "and(x != 0, y > 0)",
+        "or(x == 1, y < 0)",
+    ] {
+        let cond = parse_condition(src, c).unwrap();
+        assert_eq!(cond.kind(), TermKind::Condition, "{src}");
+        let displayed = check_term_display_bounds(&cond);
+        let reparsed = parse_condition(&displayed, c).unwrap();
+        assert!(cond.equals(&reparsed, c).unwrap(), "{src} -> {displayed}");
+    }
+    let and_a = parse_condition("and(y > 0, x != 0)", c).unwrap();
+    let and_b = parse_condition("and(x != 0, y > 0)", c).unwrap();
+    assert_eq!(and_a.display(c).unwrap(), and_b.display(c).unwrap());
+
+    // 3. `piecewise` (`TermKind::Call`, `CallClass::Formal` `piecewise`).
+    let (pw_a, _) = run(
+        &Request::new("simplify", "", "piecewise(x > 0, x + y, 1)"),
+        Limits::new(),
+    );
+    let (pw_b, _) = run(
+        &Request::new("simplify", "", "piecewise(x > 0, y + x, 1)"),
+        Limits::new(),
+    );
+    let pw_line = line(&pw_a);
+    assert_eq!(pw_line, line(&pw_b));
+    assert_eq!(value(&pw_a).kind(), TermKind::Call);
+    assert_eq!(value(&pw_a).call_class(), Some(CallClass::Formal));
+    check_serialize_bounds(&pw_a, &pw_line);
+    let pw_text = check_term_display_bounds(value(&pw_a));
+    assert!(parse(&pw_text, c).unwrap().equals(value(&pw_a), c).unwrap());
+
+    // 4. `formal-call` (`derivative`, `substitute` with multi-binding sorting).
+    let (deriv_a, _) = run(
+        &Request::new("simplify", "", "derivative(sin(x) + y, x, 2)"),
+        Limits::new(),
+    );
+    let (deriv_b, _) = run(
+        &Request::new("simplify", "", "derivative(y + sin(x), x, 2)"),
+        Limits::new(),
+    );
+    let deriv_line = line(&deriv_a);
+    assert_eq!(deriv_line, line(&deriv_b));
+    assert_eq!(value(&deriv_a).call_class(), Some(CallClass::Formal));
+    check_serialize_bounds(&deriv_a, &deriv_line);
+    let deriv_text = check_term_display_bounds(value(&deriv_a));
+    assert!(
+        parse(&deriv_text, c)
+            .unwrap()
+            .equals(value(&deriv_a), c)
+            .unwrap()
+    );
+
+    let (sub_a, _) = run(
+        &Request::new("simplify", "", "substitute(x + y, y = 2, x = 1)"),
+        Limits::new(),
+    );
+    let (sub_b, _) = run(
+        &Request::new("simplify", "", "substitute(y + x, x = 1, y = 2)"),
+        Limits::new(),
+    );
+    let sub_line = line(&sub_a);
+    assert_eq!(sub_line, line(&sub_b));
+    assert_eq!(value(&sub_a).call_class(), Some(CallClass::Formal));
+    check_serialize_bounds(&sub_a, &sub_line);
+    let sub_text = check_term_display_bounds(value(&sub_a));
+    assert_eq!(sub_text, "substitute(x + y, x = 1, y = 2)");
+    assert!(
+        parse(&sub_text, c)
+            .unwrap()
+            .equals(value(&sub_a), c)
+            .unwrap()
+    );
+
+    // 5. `constant` (`TermKind::Constant`: `pi`, `i`).
+    for src in ["pi", "i"] {
+        let (out, _) = run(&Request::new("eval", "", src), Limits::new());
+        assert_eq!(value(&out).kind(), TermKind::Constant, "{src}");
+        check_serialize_bounds(&out, &format!("value\t0\t0\t0\t{src}\n"));
+        let text = check_term_display_bounds(value(&out));
+        assert!(parse(&text, c).unwrap().equals(value(&out), c).unwrap());
+    }
+    let (const_a, _) = run(&Request::new("eval", "", "pi + i"), Limits::new());
+    let (const_b, _) = run(&Request::new("eval", "", "i + pi"), Limits::new());
+    assert_eq!(line(&const_a), line(&const_b));
+
+    // 6. `call` (`TermKind::Call`, `CallClass::Registered`: `sin(x)`, `rootn(x, 3)`).
+    for (src_a, src_b) in [
+        ("sin(x + y)", "sin(y + x)"),
+        ("rootn(x, 3)", "rootn(x, 1 + 2)"),
+    ] {
+        let (out_a, _) = run(&Request::new("simplify", "", src_a), Limits::new());
+        let (out_b, _) = run(&Request::new("simplify", "", src_b), Limits::new());
+        let call_line = line(&out_a);
+        assert_eq!(call_line, line(&out_b));
+        assert_eq!(value(&out_a).kind(), TermKind::Call);
+        assert_eq!(value(&out_a).call_class(), Some(CallClass::Registered));
+        check_serialize_bounds(&out_a, &call_line);
+        let text = check_term_display_bounds(value(&out_a));
+        assert!(parse(&text, c).unwrap().equals(value(&out_a), c).unwrap());
+    }
+}
+
+#[test]
+fn deep_1000_level_condition_has_at_most_d_nested_frames() {
+    let max_nested = nested_frames();
+    let max_fallback = fallback_bound();
+
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(move || {
+            let raised = Limits::new()
+                .with_max_depth(2_048)
+                .with_max_work(50_000_000)
+                .with_max_nodes(500_000)
+                .with_max_storage_bytes(64 << 20)
+                .with_max_input_bytes(1 << 20)
+                .with_max_output_bytes(1 << 20);
+
+            // 1,000-level nested `not(...)` condition inside `piecewise`.
+            let deep_not = format!(
+                "piecewise({}x > 0{}, 1, 2)",
+                "not(".repeat(1_000),
+                ")".repeat(1_000)
+            );
+            // 1,000-level nested alternating `and`/`or` condition inside `piecewise`.
+            let mut deep_bool = String::from("x > 0");
+            for level in 0..1_000_usize {
+                if level % 2 == 0 {
+                    deep_bool = format!("and(x != 0, {deep_bool})");
+                } else {
+                    deep_bool = format!("or(x < 0, {deep_bool})");
+                }
+            }
+            let deep_and_or = format!("piecewise({deep_bool}, 1, 2)");
+            // Failing 1,000-level nested condition with inner `log(0)`.
+            let deep_failing = format!(
+                "piecewise({}log(0) > 0{}, 1, 2)",
+                "not(".repeat(1_000),
+                ")".repeat(1_000)
+            );
+
+            // Raised `max_depth`: well-defined variants succeed; inner `log(0)` fails
+            // cleanly with `OutsideDomain`, nested frames <= d, and fallback line <= B.
+            for src in [&deep_not, &deep_and_or] {
+                let (outcome, _) = run(&Request::new("fexpr", "", src), raised);
+                let _ = function_value(&outcome);
+                let mut ser_ctx = context(raised);
+                let bytes = serialize(&outcome, &mut ser_ctx).unwrap();
+                assert_eq!(bytes.last(), Some(&b'\n'));
+            }
+
+            let (fail_out, _) = run(&Request::new("fexpr", "", &deep_failing), raised);
+            let fail_err = error(&fail_out);
+            assert_eq!(fail_err.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+            assert_eq!(frames(fail_err), [("fexpr", 0)]);
+            assert!(fail_err.frames().len().saturating_sub(1) <= max_nested);
+            let fallback = serialize(&fail_out, &mut context(Limits::new())).unwrap();
+            assert!(
+                fallback.len() <= max_fallback,
+                "fallback {} > {max_fallback}",
+                fallback.len()
+            );
+
+            // Default `max_depth = 128`: all three variants fail with
+            // `ResourceLimit(Field(max_depth))`, nested frames <= d, and fallback <= B.
+            let default_depth_limits = Limits::new().with_max_input_bytes(1 << 20);
+            for src in [&deep_not, &deep_and_or, &deep_failing] {
+                let (outcome, _) = run(&Request::new("fexpr", "", src), default_depth_limits);
+                let err = error(&outcome);
+                assert_limit(err, LimitField::Depth);
+                assert_eq!(frames(err), [("fexpr", 0)]);
+                assert!(err.frames().len().saturating_sub(1) <= max_nested);
+                let fallback = serialize(&outcome, &mut context(Limits::new())).unwrap();
+                assert!(
+                    fallback.len() <= max_fallback,
+                    "fallback {} > {max_fallback}",
+                    fallback.len()
+                );
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
