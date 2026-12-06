@@ -310,7 +310,7 @@ fn diff_gives_the_derivative_by_the_variable() {
 #[test]
 fn an_unknown_operation_is_unsupported_before_any_work() {
     for name in [
-        "simplify",
+        "solve",
         "",
         "EVAL",
         "Expand",
@@ -368,7 +368,7 @@ fn an_operation_without_an_operand_never_falls_back_to_a_result() {
             "error\t0\t0\t0\tSyntax\t0..0\t-\t-\t-\t-"
         );
     }
-    for (operation, input) in [("simplify", "eval"), ("", "expand"), ("eval x", "")] {
+    for (operation, input) in [("solve", "eval"), ("", "expand"), ("eval x", "")] {
         let (outcome, _) = run(&Request::new(operation, "x", input), Limits::new());
         assert_fault(error(&outcome), FaultKind::Unsupported, None);
     }
@@ -499,7 +499,7 @@ fn errors_outside_the_operands_have_no_frame() {
     let flag = CancelFlag::new();
     flag.cancel();
     for (request, limits, cancel) in [
-        (Request::new("simplify", "x", "1"), Limits::new(), false),
+        (Request::new("solve", "x", "1"), Limits::new(), false),
         (Request::new("expand", "1x", "x"), Limits::new(), false),
         (Request::new("diff", "pi", "x"), Limits::new(), false),
         (
@@ -697,7 +697,7 @@ fn the_outcome_echoes_the_versions_of_its_request() {
                 Context::new(Limits::new(), CancelFlag::new()),
             ),
             (
-                Request::new("simplify", "x", "1"),
+                Request::new("solve", "x", "1"),
                 Context::new(Limits::new(), CancelFlag::new()),
             ),
             (
@@ -1223,9 +1223,7 @@ fn operand(random: &mut SplitMix64, depth: u32) -> String {
 /// A request of the property: an operation, mostly of the table, a variable,
 /// mostly valid, an input and random versions.
 fn random_request(random: &mut SplitMix64) -> Request {
-    let operation = random.pick(&[
-        "eval", "expand", "diff", "eval", "expand", "diff", "simplify",
-    ]);
+    let operation = random.pick(&["eval", "expand", "diff", "eval", "expand", "diff", "solve"]);
     let variable = random.pick(&["x", "x", "t", "X", "", "pi"]);
     let input = match random.below(20) {
         0 => String::new(),
@@ -1902,7 +1900,7 @@ fn a_request_that_fails_before_its_first_charge_reports_its_own_error() {
     flag.cancel();
     for (request, limits, kind) in [
         (
-            Request::new("simplify", "x", "1"),
+            Request::new("solve", "x", "1"),
             Limits::new(),
             ErrorKind::Fault(FaultKind::Unsupported),
         ),
@@ -1930,7 +1928,7 @@ fn a_request_that_fails_before_its_first_charge_reports_its_own_error() {
     let c = &mut Context::new(Limits::new().with_max_input_bytes(4), flag.clone());
     let outcome = execute(&Request::new("eval", "x", "12345"), c);
     assert_limit(error(&outcome), LimitField::InputBytes);
-    let request = Request::new("simplify", "x", "1").with_operand("scope", "x: real");
+    let request = Request::new("solve", "x", "1").with_operand("scope", "x: real");
     let c = &mut Context::new(Limits::new(), flag.clone());
     let outcome = execute(&request, c);
     assert_fault(error(&outcome), FaultKind::Unsupported, None);
@@ -2341,7 +2339,7 @@ fn the_examples_of_the_output_lines_hold() {
             "error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-",
         ),
         (
-            Request::new("simplify", "x", "x"),
+            Request::new("solve", "x", "x"),
             Limits::new(),
             "error\t0\t0\t0\tUnsupported\t-\t-\t-\t-\t-",
         ),
@@ -3673,4 +3671,23 @@ fn command_entry_negative_examples_for_roots_count_roots_and_refine() {
             "{serialized}"
         );
     }
+}
+
+#[test]
+fn new_function_expression_value_kinds_display_and_roundtrip() {
+    let req = Request::new("fexpr", "", "log(x)").with_operand("scope", "x: positive");
+    let (outcome, _) = run(&req, Limits::new());
+    let serialized = line(&outcome);
+    assert_eq!(
+        serialized,
+        "answer\t0\t0\t0\tfunction-value\tlog(x)\tx != 0\tx: positive\n"
+    );
+    let cols = fields(&serialized);
+    let c = &mut context(Limits::new());
+    let reparsed_term = parse(cols[5], c).unwrap();
+    let reparsed_cond = kalyx::syntax::parse_condition(cols[6], c).unwrap();
+    let reparsed_scope = kalyx::syntax::parse_scope(cols[7], c).unwrap();
+    assert_eq!(reparsed_term.display(c).unwrap(), cols[5]);
+    assert_eq!(reparsed_cond.display(c).unwrap(), cols[6]);
+    assert!(reparsed_scope.contains_symbol("x"));
 }

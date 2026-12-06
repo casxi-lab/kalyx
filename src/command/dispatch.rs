@@ -8,7 +8,9 @@
 //! reads.
 
 use crate::algebra;
+use crate::assumptions::Assumptions;
 use crate::coefficient::Rationals;
+use crate::functions::FunctionValue;
 use crate::number::Rational;
 use crate::polynomial::{Polynomial, PolynomialRing};
 use crate::real_roots::{self, RealRoots};
@@ -21,7 +23,7 @@ use super::{Answer, DivremAnswer, GcdexAnswer, Request};
 /// An operation of the command entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CommandOperation {
-    /// `eval`: the exact number of the input.
+    /// `eval`: the canonical term of a closed input.
     Eval,
     /// `expand`: the polynomial of the input in the variable, as a term.
     Expand,
@@ -47,10 +49,14 @@ pub(super) enum CommandOperation {
     CountRoots,
     /// `refine`: isolating interval refinement over $\mathbb{Q}[x]$.
     Refine,
+    /// `fexpr`: function value $(t, C, S)$ from input and optional `scope`.
+    Fexpr,
+    /// `simplify`: term-core canonicalization without witness removal.
+    Simplify,
 }
 
 /// The dispatch table: each operation and its name.
-pub(super) const OPERATIONS: [(&str, CommandOperation); 13] = [
+pub(super) const OPERATIONS: [(&str, CommandOperation); 15] = [
     ("eval", CommandOperation::Eval),
     ("expand", CommandOperation::Expand),
     ("diff", CommandOperation::Diff),
@@ -64,6 +70,8 @@ pub(super) const OPERATIONS: [(&str, CommandOperation); 13] = [
     ("roots", CommandOperation::Roots),
     ("count-roots", CommandOperation::CountRoots),
     ("refine", CommandOperation::Refine),
+    ("fexpr", CommandOperation::Fexpr),
+    ("simplify", CommandOperation::Simplify),
 ];
 
 /// The signature with one required role `"divisor"`.
@@ -112,6 +120,14 @@ const REFINE_SIGNATURE: Signature = Signature {
     }],
 };
 
+/// The signature with one optional role `"scope"`.
+const SCOPE_SIGNATURE: Signature = Signature {
+    roles: &[Role {
+        name: "scope",
+        presence: Presence::Optional,
+    }],
+};
+
 /// The names of the nested categories: the fixed steps of the library that
 /// an operation enters and that are not operations of the dispatch table. A
 /// nested frame of an error takes the name of the operation that its step
@@ -156,7 +172,7 @@ pub(super) fn lookup(name: &str) -> Result<(&'static str, CommandOperation)> {
     Err(Error::new(
         FaultKind::Unsupported,
         None,
-        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots and refine",
+        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr and simplify",
     ))
 }
 
@@ -168,7 +184,8 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         | CommandOperation::Diff
         | CommandOperation::Discriminant
         | CommandOperation::Squarefree
-        | CommandOperation::Roots => Signature::INPUT_ONLY,
+        | CommandOperation::Roots
+        | CommandOperation::Simplify => Signature::INPUT_ONLY,
         CommandOperation::Divrem => DIVREM_SIGNATURE,
         CommandOperation::Gcd | CommandOperation::Gcdex | CommandOperation::Resultant => {
             BINARY_RIGHT_SIGNATURE
@@ -176,6 +193,7 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         CommandOperation::Compose => COMPOSE_SIGNATURE,
         CommandOperation::CountRoots => COUNT_ROOTS_SIGNATURE,
         CommandOperation::Refine => REFINE_SIGNATURE,
+        CommandOperation::Fexpr => SCOPE_SIGNATURE,
     }
 }
 
@@ -202,12 +220,13 @@ pub(super) fn run(
         CommandOperation::Roots => roots(name, &table, request, context),
         CommandOperation::CountRoots => count_roots(name, &table, request, context),
         CommandOperation::Refine => refine(name, &table, request, context),
+        CommandOperation::Fexpr => fexpr(name, &table, request, context),
+        CommandOperation::Simplify => simplify(name, &table, request, context),
     }
 }
 
-/// `eval`: the canonical term of the input, which must be a number. A term
-/// of this release that is not a number holds a symbol, and no symbol has a
-/// value in an evaluation; the variable of the request is not read.
+/// `eval`: the canonical term of a closed input (no free symbols); the
+/// variable of the request is not read.
 fn eval(
     name: &'static str,
     table: &Table<'_>,
@@ -215,14 +234,15 @@ fn eval(
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
     let term = operands::read(name, table, request, context)?.input;
-    if term.as_number().is_some() {
+    if term.as_number().is_some() || !operands::in_operand(term.has_free_symbol(context), name, 0)?
+    {
         Ok(Settled::Value(Answer::Term(term)))
     } else {
         Err(operands::at_operand(
             Error::new(
                 FaultKind::UnknownSymbol,
                 None,
-                "eval needs a number, and the input holds a symbol, which has no value",
+                "eval requires a closed term, and the input holds a free symbol, which has no value",
             ),
             name,
             0,
@@ -434,6 +454,53 @@ fn refine(
     Ok(Settled::Value(Answer::Roots(refined)))
 }
 
+/// `fexpr`: builds a [`FunctionValue`] from the input and optional `scope`
+/// operand; the variable of the request is not read.
+fn fexpr(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    operands::check_input_bytes(request, context)?;
+    let tree = operands::in_operand(crate::syntax::read_tree(&request.input, context), name, 0)?;
+    let scope = match table.roles.first() {
+        Some(entries) => match entries.first() {
+            Some(entry) => operands::in_operand(
+                crate::syntax::parse_scope(entry.text, context),
+                name,
+                entry.index,
+            )?,
+            None => Assumptions::new(),
+        },
+        None => {
+            return Err(Error::new(
+                FaultKind::Internal,
+                None,
+                "missing role table entry for optional scope",
+            ));
+        }
+    };
+    let value = operands::in_operand(
+        FunctionValue::build_from_syntax_tree(&request.input, tree, scope, context),
+        name,
+        0,
+    )?;
+    Ok(Settled::Value(Answer::FunctionValue(value)))
+}
+
+/// `simplify`: canonicalizes the input in the term core without removing
+/// negative-exponent witnesses; the variable of the request is not read.
+fn simplify(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let term = operands::read(name, table, request, context)?.input;
+    Ok(Settled::Value(Answer::Term(term)))
+}
+
 /// Reads an optional number role operand at `role_index`, returning `None`
 /// when omitted or `Fault(UnknownSymbol)` at the entry's operand index when
 /// the parsed term holds a symbol.
@@ -576,7 +643,7 @@ fn variable_error(error: Error) -> Error {
         ErrorKind::Fault(FaultKind::Unsupported) => Error::new(
             FaultKind::Unsupported,
             None,
-            "the variable is a name reserved for a constant of a later release",
+            "the variable is a reserved name: pi, i and undefined cannot be used as variable names",
         ),
         ErrorKind::ResourceLimit
         | ErrorKind::Cancelled

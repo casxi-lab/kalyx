@@ -117,8 +117,8 @@ impl SplitMix64 {
 /// An operation: mostly those of the dispatch table, sometimes another.
 fn operation(random: &mut SplitMix64) -> &'static str {
     random.pick(&[
-        "eval", "expand", "diff", "eval", "expand", "diff", "eval", "expand", "diff", "simplify",
-        "", "EVAL",
+        "eval", "expand", "diff", "eval", "expand", "diff", "eval", "expand", "diff", "solve", "",
+        "EVAL",
     ])
 }
 

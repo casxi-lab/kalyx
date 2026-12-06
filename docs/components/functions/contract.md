@@ -34,9 +34,11 @@ to [the term core](../terms/contract.md), the input grammar to
     lazy/strict/`undefined`/equal-branch handling for `piecewise`, strong
     Kleene definedness for `and`/`or`, and formal `derivative`/`substitute`
     condition scoping.
+  - Command entries `fexpr` and `simplify` in the command dispatch table
+    (`src/command/dispatch.rs`), `Answer::FunctionValue`, and single-line
+    `answer` serialization (`src/command/line.rs`, `Assumptions::format_scope`
+    in `src/assumptions.rs`).
 - **Excluded, with their owners.**
-  - Command entries `fexpr` and `simplify` and single-line `answer`
-    serialization: delivered in command-entry integration.
   - Scoped rewriting (`f-refine`) and assumption queries (`ask`, `f-ask`): the
     scoped rewriting and assumption-query components of release 0.2.
   - Simultaneous substitution and evaluation (`at`): the substitution and
@@ -260,6 +262,51 @@ via `Error::with_default_span`. No production path panics; broken internal
 invariants return `FaultKind::Internal`
 ([convention 12](../../conventions/public-api.md#12-no-panic)).
 
+## Command interface
+
+Two operations of the [command entry](../command/contract.md#the-dispatch-table)
+belong to this component. Neither reads `Request::variable`, and a missing or
+whitespace-only `input` fails with `Fault(Syntax)` at the end of `input` with
+no fallback.
+
+### `fexpr`
+
+- **Signature.** `input` (required, read with `input`); optional non-repeatable
+  table role `scope` (read with `scope_input`, defaulting to the empty
+  `Assumptions` scope). Does not read `variable`.
+- **Steps.** After command-entry steps 1–4:
+  1. When the operand table is non-empty, step 6 checks the total bytes of
+     `input` and `scope` against `max_input_bytes` (no span, no frame).
+  2. Step 7 reads `input` (operand 0) into a syntax tree with `read_tree`
+     (validating grammar, depth, nodes, unknown heads, arity, and duplicate
+     bindings before reading `scope`), and then reads optional `scope` (operand
+     `entry.index`) with `parse_scope`.
+  3. Step 8 builds `FunctionValue` from the parsed syntax tree and `scope`
+     (accumulating call and branch domains, handling `piecewise` and formal
+     calls, and finishing with `remove_negative_exponents`) without consulting
+     `scope`.
+- **Result.** `Settled::Value(Answer::FunctionValue(FunctionValue))`, written
+  as an eight-field `answer` line with `KIND = function-value`.
+- **Errors.** `Syntax`, `DivisionByZero`, `NonIntegerExponent`, `Unsupported`,
+  `OutsideDomain`, `ContradictoryAssumptions`, `ResourceLimit`, `Cancelled`,
+  `DeadlineExceeded`, and `Internal`. Errors in `input` carry the entry frame
+  `("fexpr", 0)`; errors in `scope` carry `("fexpr", entry.index)` with a byte
+  span into the `scope` operand.
+
+### `simplify`
+
+- **Signature.** `input` (required, read with `input`); no table roles
+  (`Signature::INPUT_ONLY`). Does not read `variable`.
+- **Steps.** After command-entry steps 1–4, reads `input` (operand 0) with
+  `parse`, performing term-core canonicalization only: negative-exponent
+  witnesses are kept intact (`remove_negative_exponents` is not called) and no
+  assumption scope is read.
+- **Result.** `Settled::Value(Answer::Term(Term))`, written as a five-field
+  `value` line.
+- **Errors.** `Syntax`, `DivisionByZero`, `NonIntegerExponent`, `Unsupported`,
+  `OutsideDomain`, `ResourceLimit`, `Cancelled`, `DeadlineExceeded`, and
+  `Internal`.
+
 ## Display
 
 `FunctionValue::display(&self, context: &mut Context) -> Result<String>`
@@ -270,6 +317,27 @@ failure or cancellation returns no partial output
 ([convention 10](../../conventions/public-api.md#10-bounded-output)). The
 output text is deterministic across runs and independent of sharing or
 assumptions.
+
+Through [`kalyx::command::serialize`](../command/contract.md#output-lines), an
+`Answer::FunctionValue` writes an eight-field `answer` line:
+
+```text
+answer	INPUT_VERSION	CONTEXT_VERSION	SETTINGS_VERSION	function-value	TEXT	CONDITION	ASSUMPTIONS
+```
+
+- `KIND` is `function-value`.
+- `TEXT` is `term().display(context)`.
+- `CONDITION` is `condition().display(context)` (`true` when the condition is
+  the truth literal `true`).
+- `ASSUMPTIONS` is `-` when `assumptions().is_empty()`; otherwise
+  `Assumptions::format_scope(context)` writes symbols in deterministic UTF-8
+  byte order, mapping each symbol's six-class mask to its shortest canonical
+  `Property::ALL`-ordered positive property list `<name>: <prop>` separated by
+  `", "` (`scope_input` syntax).
+- Every byte of every field, tab separator, and trailing line feed is charged
+  through `Context::charge_output` before writing, so
+  `context.output_used() == line.len() as u64` and any limit failure or
+  cancellation yields no partial output.
 
 ## Evidence
 

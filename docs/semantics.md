@@ -493,8 +493,8 @@ error⇥0⇥0⇥0⇥Syntax⇥0..0⇥-⇥-⇥-⇥-⇥expected a number, an identi
 error⇥0⇥0⇥0⇥DivisionByZero⇥3..6⇥-⇥-⇥-⇥-⇥division by zero
 error⇥3⇥2⇥1⇥ResourceLimit⇥2..5⇥Field(max_exponent)⇥-⇥256⇥Required(257)⇥resource limit exceeded: max_exponent
 error⇥0⇥0⇥0⇥ResourceLimit⇥-⇥Field(max_nodes)⇥Value⇥12⇥Required(17)⇥resource limit exceeded: max_nodes
-error⇥0⇥0⇥0⇥UnknownSymbol⇥-⇥-⇥-⇥-⇥-⇥eval needs a number, and the input holds a symbol, which has no value
-error⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots and refine
+error⇥0⇥0⇥0⇥UnknownSymbol⇥-⇥-⇥-⇥-⇥-⇥eval requires a closed term, and the input holds a free symbol, which has no value
+error⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr and simplify
 error-at⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown role: the operation reads no operand of this role⇥1
 ```
 
@@ -504,15 +504,14 @@ reaches; `eval` of the empty input, whose operand is missing; `eval` of
 `0*(1/0)`; `expand` of `x^257` under `max_exponent = 256`, with the input,
 context and settings versions 3, 2 and 1; `expand` of `(x+1)^5` under
 `max_nodes = 12`, whose power $(x + 1)^3$ needs 17 nodes; `eval` of `x`;
-the operation `simplify`, which this release does not have; and `eval` of
+the operation `solve`, which this release does not have; and `eval` of
 `1` with the operand table entry of the role `scope` and the text
 `x: real`, a role that `eval` does not read. The messages are those of this
 release.
 
-The lines of the kinds and operations of later releases look like these.
-They only illustrate the fields: the kind `function-value`, its text and its
-condition are those that a later operation may give, and `<message>` stands
-for the message:
+The first two lines below are live `answer` lines produced by `fexpr`
+(`kind = function-value`); the last three illustrate operand-table and nested
+`error-at` lines, where `<message>` stands for the error message:
 
 ```text
 answer⇥0⇥0⇥0⇥function-value⇥log(x)⇥x != 0⇥-
@@ -522,9 +521,9 @@ error-at⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥<message>⇥2
 error-at⇥0⇥0⇥0⇥OutsideDomain⇥3..5⇥-⇥-⇥-⇥-⇥<message>⇥0>ineq#0
 ```
 
-They are, in order: a function value, the term `log(x)` under the condition
-$x \ne 0$, without a scope; the same function value built under the scope
-`x: positive`, which its condition does not read; an error at the bytes
+They are, in order: `fexpr` of `log(x)`, yielding the term `log(x)` under the
+condition $x \ne 0$, without a scope; `fexpr` of `log(x)` under the `scope`
+operand `x: positive`, which its condition does not read; an error at the bytes
 `0..3` of the first entry of the operand table; an error of the second
 entry without a span, such as an unknown role; and a nested error, a
 relation of `rel-and` at the index 0 whose step `ineq` failed in its
@@ -539,16 +538,13 @@ the kind of an answer, a variant of `kalyx::command::Answer`, or a shape inside
 a term. The display rule of each kind is stated in the contract of its
 component, and the table links to it. The change that adds a kind that a
 request can build adds its row, every variant of `Answer` has exactly one row,
-and the test
+every `TermKind` has at least one row, and the test
 `the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape` in
 `src/command/tests.rs` checks that, and that each test that a row names is a
 function of the test file that it names. The display text of every kind is read
 back by the input grammar, with the round-trip tests that the row names, or by
 a display grammar that the row names with its parse test. The value model of
-the library and the encoding of its values are planned for release 0.3. The
-constants and the calls of the term core have no row until the input grammar
-reads them: no request builds one yet, and the grammar of calls and constants
-is planned for release 0.2.
+the library and the encoding of its values are planned for release 0.3.
 
 | Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -558,11 +554,17 @@ is planned for release 0.2.
 | `squarefree` | the answer `Answer::Squarefree` | [rational univariate algebra](components/algebra/contract.md) | `answer` | none | none | [display](components/algebra/contract.md#display) | `tests/command.rs::new_value_kinds_display_deterministically_and_charge_output_bytes` | a display grammar reads it back | `tests/command.rs::new_value_kinds_display_grammar_parses_back` | release 0.3, planned |
 | `roots` | the answer `Answer::Roots` | [real root isolation](components/real-roots/contract.md) | `answer` | none | none | [display](components/real-roots/contract.md#display) | `tests/command.rs::roots_and_root_count_display_deterministically_and_charge_output_bytes` | a display grammar reads it back | `tests/command.rs::roots_and_root_count_display_grammar_parses_back` | release 0.3, planned |
 | `root-count` | the answer `Answer::RootCount` | [real root isolation](components/real-roots/contract.md) | `answer` | none | none | [display](components/real-roots/contract.md#display) | `tests/command.rs::roots_and_root_count_display_deterministically_and_charge_output_bytes` | a display grammar reads it back | `tests/command.rs::roots_and_root_count_display_grammar_parses_back` | release 0.3, planned |
+| `function-value` | the answer `Answer::FunctionValue` | [function values](components/functions/contract.md) | `answer` | yes (`true` when trivial) | yes (`-` when empty) | [display](components/functions/contract.md#display) | `tests/command.rs::new_function_expression_value_kinds_display_and_roundtrip` | the input grammar reads it back | `tests/syntax_properties.rs::seeded_1000_displayed_terms_and_conditions_parse_back_equal`, `tests/command.rs::new_function_expression_value_kinds_display_and_roundtrip` | release 0.3, planned |
 | `number` | a shape in a term, `TermKind::Number` | [term core](components/terms/contract.md) | `value`, in its answer | none | none | [display](components/terms/contract.md#display) | `tests/terms.rs::display_bytes_are_the_same_in_two_runs`, `tests/terms.rs::construction_order_does_not_change_the_display_bytes`, `tests/terms.rs::a_display_beyond_max_output_bytes_returns_no_text` | the input grammar reads it back | `tests/syntax_properties.rs::display_text_reads_back_as_the_same_term`, `tests/syntax.rs::the_display_of_a_term_reads_back` | release 0.3, planned |
+| `constant` | a shape in a term, `TermKind::Constant` | [term core](components/terms/contract.md) | `value` or `answer`, in its answer | none | none | [display](components/terms/contract.md#display) | `tests/command.rs::new_function_expression_value_kinds_display_and_roundtrip` | the input grammar reads it back | `tests/syntax_properties.rs::seeded_1000_displayed_terms_and_conditions_parse_back_equal`, `tests/command.rs::new_function_expression_value_kinds_display_and_roundtrip` | release 0.3, planned |
 | `symbol` | a shape in a term, `TermKind::Symbol` | [term core](components/terms/contract.md) | `value`, in its answer | none | none | [display](components/terms/contract.md#display) | `tests/terms.rs::display_bytes_are_the_same_in_two_runs`, `tests/terms.rs::construction_order_does_not_change_the_display_bytes`, `tests/terms.rs::a_display_beyond_max_output_bytes_returns_no_text` | the input grammar reads it back | `tests/syntax_properties.rs::display_text_reads_back_as_the_same_term`, `tests/syntax.rs::the_display_of_a_term_reads_back` | release 0.3, planned |
+| `call` | a shape in a term, `TermKind::Call` (`CallClass::Registered`) | [term core](components/terms/contract.md) | `value` or `answer`, in its answer | none | none | [display](components/terms/contract.md#display) | `tests/command.rs::new_function_expression_value_kinds_display_and_roundtrip` | the input grammar reads it back | `tests/syntax_properties.rs::seeded_1000_displayed_terms_and_conditions_parse_back_equal`, `tests/command.rs::new_function_expression_value_kinds_display_and_roundtrip` | release 0.3, planned |
+| `piecewise` | a shape in a term, `TermKind::Call` (`CallClass::Formal`, `piecewise`) | [term core](components/terms/contract.md) / [function values](components/functions/contract.md) | `value` or `answer`, in its answer | none (first argument is a condition subterm) | none | [display](components/terms/contract.md#display) | `tests/command.rs::new_function_expression_value_kinds_display_and_roundtrip` | the input grammar reads it back | `tests/syntax_properties.rs::seeded_1000_displayed_terms_and_conditions_parse_back_equal`, `tests/command.rs::new_function_expression_value_kinds_display_and_roundtrip` | release 0.3, planned |
+| `formal-call` | a shape in a term, `TermKind::Call` (`CallClass::Formal`, `derivative` and `substitute`) | [term core](components/terms/contract.md) / [function values](components/functions/contract.md) | `value` or `answer`, in its answer | none | none | [display](components/terms/contract.md#display) | `tests/command.rs::new_function_expression_value_kinds_display_and_roundtrip` | the input grammar reads it back | `tests/syntax_properties.rs::seeded_1000_displayed_terms_and_conditions_parse_back_equal`, `tests/command.rs::new_function_expression_value_kinds_display_and_roundtrip` | release 0.3, planned |
 | `power` | a shape in a term, `TermKind::Power` | [term core](components/terms/contract.md) | `value`, in its answer | none | none | [display](components/terms/contract.md#display) | `tests/terms.rs::display_bytes_are_the_same_in_two_runs`, `tests/terms.rs::construction_order_does_not_change_the_display_bytes`, `tests/terms.rs::a_display_beyond_max_output_bytes_returns_no_text` | the input grammar reads it back | `tests/syntax_properties.rs::display_text_reads_back_as_the_same_term`, `tests/syntax.rs::the_display_of_a_term_reads_back` | release 0.3, planned |
 | `product` | a shape in a term, `TermKind::Product` | [term core](components/terms/contract.md) | `value`, in its answer | none | none | [display](components/terms/contract.md#display) | `tests/terms.rs::display_bytes_are_the_same_in_two_runs`, `tests/terms.rs::construction_order_does_not_change_the_display_bytes`, `tests/terms.rs::a_display_beyond_max_output_bytes_returns_no_text` | the input grammar reads it back | `tests/syntax_properties.rs::display_text_reads_back_as_the_same_term`, `tests/syntax.rs::the_display_of_a_term_reads_back` | release 0.3, planned |
 | `sum` | a shape in a term, `TermKind::Sum` | [term core](components/terms/contract.md) | `value`, in its answer | none | none | [display](components/terms/contract.md#display) | `tests/terms.rs::display_bytes_are_the_same_in_two_runs`, `tests/terms.rs::construction_order_does_not_change_the_display_bytes`, `tests/terms.rs::a_display_beyond_max_output_bytes_returns_no_text` | the input grammar reads it back | `tests/syntax_properties.rs::display_text_reads_back_as_the_same_term`, `tests/syntax.rs::the_display_of_a_term_reads_back` | release 0.3, planned |
+| `condition` | a shape in a term, `TermKind::Condition` | [term core](components/terms/contract.md) | `answer` (`CONDITION` column and `piecewise` first argument) | none | none | [display](components/terms/contract.md#display) | `tests/command.rs::new_function_expression_value_kinds_display_and_roundtrip` | the input grammar reads it back | `tests/syntax_properties.rs::seeded_1000_displayed_terms_and_conditions_parse_back_equal`, `tests/command.rs::new_function_expression_value_kinds_display_and_roundtrip` | release 0.3, planned |
 
 ## The command-line program
 
@@ -580,7 +582,7 @@ request, and the input is read by the grammar alone.
 | none | Line mode: one request per line of standard input. |
 | `--version` | Writes `kalyx` and the version of the package, such as `kalyx 0.1.0`, and a line feed. |
 | `--help` or `-h` | Writes the usage text. |
-| `[--limits LIMITS] OPERATION INPUT` | Argument mode: the request of `OPERATION` on `INPUT`, with the empty variable, which `eval` does not read. |
+| `[--limits LIMITS] OPERATION INPUT` | Argument mode: the request of `OPERATION` on `INPUT`, with the empty variable, which `eval`, `fexpr` and `simplify` do not read. |
 | `[--limits LIMITS] OPERATION VARIABLE INPUT` | Argument mode: the request of `OPERATION` on `INPUT` in `VARIABLE`, such as `expand x '(x+1)^2'`. |
 
 `LIMITS` has the format of the `limits` column of the
@@ -591,7 +593,7 @@ where `field` is a field of `Limits` and `value` the decimal digits of a
 default limits as well. Options are read only before the operation: every
 argument after it is an operand, so `kalyx eval -2` evaluates $-2$. The
 operation is given to the command entry as it is: an operation that the
-entry does not have, such as `simplify`, is a request that fails with
+entry does not have, such as `solve`, is a request that fails with
 `Unsupported`, never a usage error and never another operation. Any other
 form is a usage error: an operation without an input or with more than two
 operands, an option other than these, `--limits` without its value or

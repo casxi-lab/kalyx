@@ -83,7 +83,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
         .collect()
 }
 
-// The dispatch table holds the thirteen operations of this release, each once,
+// The dispatch table holds the fifteen operations of this release, each once,
 // and a lookup finds each by its name, byte for byte, and nothing else. The
 // operation index of the contract names the same operations in the same
 // order: the table is the one place that registers an operation, by name.
@@ -91,7 +91,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
 // its order, and no other name after the first of them, so it changes with
 // the table.
 #[test]
-fn the_dispatch_table_holds_all_thirteen_operations() {
+fn the_dispatch_table_holds_all_fifteen_operations() {
     assert_eq!(
         OPERATIONS,
         [
@@ -108,12 +108,14 @@ fn the_dispatch_table_holds_all_thirteen_operations() {
             ("roots", CommandOperation::Roots),
             ("count-roots", CommandOperation::CountRoots),
             ("refine", CommandOperation::Refine),
+            ("fexpr", CommandOperation::Fexpr),
+            ("simplify", CommandOperation::Simplify),
         ]
     );
     for (name, operation) in OPERATIONS {
         assert_eq!(lookup(name).unwrap(), (name, operation));
     }
-    for name in ["", "Eval", "eval ", " eval", "evaluate", "simplify", "dif"] {
+    for name in ["", "Eval", "eval ", " eval", "evaluate", "solve", "dif"] {
         let error = lookup(name).unwrap_err();
         assert_eq!(
             error.kind(),
@@ -138,13 +140,14 @@ fn the_dispatch_table_holds_all_thirteen_operations() {
             "squarefree" => "`Answer::Squarefree`",
             "roots" | "refine" => "`Answer::Roots`",
             "count-roots" => "`Answer::RootCount`",
+            "fexpr" => "`Answer::FunctionValue`",
             _ => "`Answer::Term`",
         };
         let expected_since = if i < 3 { "`v0.1.0`" } else { "`v0.2.0`" };
         assert_eq!(row[3], expected_result, "{row:?}");
         assert_eq!(row[4], expected_since, "{row:?}");
     }
-    let unknown = lookup("simplify").unwrap_err();
+    let unknown = lookup("solve").unwrap_err();
     let message = unknown.message();
     let words: Vec<&str> = message
         .split(|character: char| !(character.is_ascii_alphanumeric() || character == '-'))
@@ -682,7 +685,7 @@ fn operands_are_read_in_the_order_of_the_signature() {
 #[test]
 fn errors_outside_the_operands_have_no_frame() {
     let settings = check_default(&LaterSettings { precision: 53 }).unwrap_err();
-    let operation = lookup("simplify").unwrap_err();
+    let operation = lookup("solve").unwrap_err();
     let missing = probe(
         &ONE_REQUIRED,
         &Request::new(PROBE, "", "1"),
@@ -1240,7 +1243,7 @@ fn every_nested_category_writes_its_frame_in_the_location() {
 /// $B = 181 + K + Q + M + 20 + d \cdot (N + 22)$.
 const K: u64 = 24;
 const Q: u64 = 24;
-const M: u64 = 169;
+const M: u64 = 186;
 const N: u64 = 20;
 const B: u64 = 181 + K + Q + M + 20 + (NESTED_FRAMES as u64) * (N + 22);
 
@@ -1259,7 +1262,7 @@ fn longest_fallback_lines() -> Vec<Outcome> {
     );
     let limit = Error::resource_limit(exceeded, Span::new(usize::MAX, usize::MAX));
     let unknown = execute(
-        &Request::new("simplify", "x", "x"),
+        &Request::new("solve", "x", "x"),
         &mut context(Limits::new()),
     )
     .into_result()
@@ -1634,10 +1637,10 @@ fn longest_message() -> u64 {
 // operation; the contract states these values and $B$.
 #[test]
 fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
-    assert_eq!(B, 460);
+    assert_eq!(B, 477);
     const { assert!(B <= 65_536) };
     assert_eq!(longest_message(), M, "the longest message of the sources");
-    assert!(CONTRACT.contains("$B = 460$"), "the contract states B");
+    assert!(CONTRACT.contains("$B = 477$"), "the contract states B");
     let d = NESTED_FRAMES as u64;
     for (quantity, value) in [("K", K), ("Q", Q), ("M", M), ("d", d), ("N", N)] {
         let stated = format!("${quantity} = {value}$");
@@ -1751,20 +1754,22 @@ fn answer_kind(answer: &Answer) -> &'static str {
         Answer::Squarefree(_) => "squarefree",
         Answer::Roots(_) => "roots",
         Answer::RootCount(_) => "root-count",
+        Answer::FunctionValue(_) => "function-value",
     }
 }
 
-/// The kind of a shape of a term with a display rule, as the table of value
-/// kinds names it; the constants, calls, and conditions, which no request
-/// builds yet, have no row.
-fn shape_kind(kind: TermKind) -> Option<&'static str> {
+/// The kinds of a shape of a term with a display rule, as the table of value
+/// kinds names them; every variant of `TermKind` has at least one row.
+fn shape_kinds(kind: TermKind) -> &'static [&'static str] {
     match kind {
-        TermKind::Number => Some("number"),
-        TermKind::Symbol => Some("symbol"),
-        TermKind::Power => Some("power"),
-        TermKind::Product => Some("product"),
-        TermKind::Sum => Some("sum"),
-        TermKind::Constant | TermKind::Call | TermKind::Condition => None,
+        TermKind::Number => &["number"],
+        TermKind::Constant => &["constant"],
+        TermKind::Symbol => &["symbol"],
+        TermKind::Call => &["call", "piecewise", "formal-call"],
+        TermKind::Power => &["power"],
+        TermKind::Product => &["product"],
+        TermKind::Sum => &["sum"],
+        TermKind::Condition => &["condition"],
     }
 }
 
@@ -1841,8 +1846,7 @@ fn assert_tests_exist(cell: &str) {
 // value model and encoding. The variants are read from the source of the
 // two enums: a value of each variant is listed below, so a new variant
 // fails until it is listed, and the matches above, which have no wildcard,
-// give it its row; only the constants, the calls, and the conditions, which
-// the input grammar does not read yet, have none.
+// give every variant its row(s).
 #[test]
 fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() {
     let rows = table_rows(
@@ -1878,6 +1882,15 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
     let Settled::Value(count_answer @ Answer::RootCount(_)) = count_settled else {
         panic!("expected Answer::RootCount");
     };
+    let fexpr_settled = execute(
+        &Request::new("fexpr", "", "log(x)"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap();
+    let Settled::Value(fexpr_answer @ Answer::FunctionValue(_)) = fexpr_settled else {
+        panic!("expected Answer::FunctionValue");
+    };
     let answers = [
         Answer::Term(symbol.clone()),
         Answer::Divrem(super::DivremAnswer {
@@ -1892,6 +1905,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         sqf_answer,
         roots_answer,
         count_answer,
+        fexpr_answer,
     ];
     let listed: Vec<String> = answers
         .iter()
@@ -1920,15 +1934,18 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
     );
     let without_row: Vec<TermKind> = shapes
         .into_iter()
-        .filter(|shape| shape_kind(*shape).is_none())
+        .filter(|shape| shape_kinds(*shape).is_empty())
         .collect();
-    assert_eq!(
-        without_row,
-        [TermKind::Constant, TermKind::Call, TermKind::Condition],
-        "only the constants, the calls, and the conditions have no row"
+    assert!(
+        without_row.is_empty(),
+        "every TermKind has at least one row"
     );
     let mut expected: Vec<&str> = answers.iter().map(answer_kind).collect();
-    expected.extend(shapes.into_iter().filter_map(shape_kind));
+    expected.extend(
+        shapes
+            .into_iter()
+            .flat_map(|shape| shape_kinds(shape).iter().copied()),
+    );
     assert_eq!(kinds, expected);
     for row in &rows {
         assert_eq!(row.len(), 11, "{row:?}");
@@ -1957,6 +1974,22 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
                 "the answer `Answer::RootCount`".to_owned(),
                 "a display grammar reads it back",
             ),
+            "`function-value`" => (
+                "the answer `Answer::FunctionValue`".to_owned(),
+                "the input grammar reads it back",
+            ),
+            "`call`" => (
+                "a shape in a term, `TermKind::Call` (`CallClass::Registered`)".to_owned(),
+                "the input grammar reads it back",
+            ),
+            "`piecewise`" => (
+                "a shape in a term, `TermKind::Call` (`CallClass::Formal`, `piecewise`)".to_owned(),
+                "the input grammar reads it back",
+            ),
+            "`formal-call`" => (
+                "a shape in a term, `TermKind::Call` (`CallClass::Formal`, `derivative` and `substitute`)".to_owned(),
+                "the input grammar reads it back",
+            ),
             _ => {
                 let kind = row[0].replace('`', "");
                 let variant = kind[..1].to_uppercase() + &kind[1..];
@@ -1978,7 +2011,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
 // command-contract completeness wording invariants together.
 #[test]
 fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
-    the_dispatch_table_holds_all_thirteen_operations();
+    the_dispatch_table_holds_all_fifteen_operations();
     the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape();
     assert!(
         CONTRACT.contains("An answer whose completeness is partial or unsolved,"),

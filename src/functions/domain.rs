@@ -73,6 +73,8 @@ pub(super) fn call_domain(
         }
         FunctionDomain::CosineNonzero => {
             let operand = role_arg(record, args, FunctionRole::Operand)?;
+            #[cfg(test)]
+            let () = super::build::record_term_call();
             let cos_u = Term::call("cos", std::slice::from_ref(operand), context)?;
             nonzero_domain(&cos_u, context)
         }

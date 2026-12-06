@@ -303,3 +303,15 @@ fn asin_pi_rejected_in_both_parse_and_from_term() {
     let err = FunctionValue::from_term(&raw, Assumptions::new(), &mut context).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
 }
+
+#[test]
+fn cr_counters_track_fexpr_calls_constants_and_registry_records() {
+    let mut context = ctx();
+    super::build::reset_cr_counters();
+    let req = crate::Request::new("fexpr", "", "tan(x) + pi + i");
+    let outcome = crate::execute(&req, &mut context);
+    assert!(outcome.result().is_ok());
+    assert_eq!(super::build::term_constant_count(), 2);
+    assert_eq!(super::build::registry_record_count(), 1);
+    assert_eq!(super::build::term_call_count(), 2);
+}

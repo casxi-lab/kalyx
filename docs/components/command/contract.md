@@ -244,7 +244,7 @@ re-exports.
   | Field | Type | Meaning |
   | --- | --- | --- |
   | `operation` | `String` | the name of the operation, looked up in the dispatch table |
-  | `variable` | `String` | the variable of `expand` and `diff`; `eval` does not read it |
+  | `variable` | `String` | the variable of the polynomial operations; `eval`, `fexpr` and `simplify` do not read it |
   | `input` | `String` | the input text, the operand of index 0, in the [input syntax](../../semantics.md) |
   | `operands` | `Vec<Operand>` | the operand table: the entry `operands[k-1]` is the operand of index $k \ge 1$ |
   | `input_version` | `u64` | the version of the input, such as the revision of a cell; echoed |
@@ -268,8 +268,9 @@ re-exports.
   of a `Term`, `Answer::Divrem` of a `DivremAnswer`, `Answer::Gcdex` of a
   `GcdexAnswer`, `Answer::Squarefree` of a
   `kalyx::algebra::SquarefreeDecomposition`, `Answer::Roots` of a
-  `kalyx::real_roots::RealRoots`, and `Answer::RootCount` of a
-  `kalyx::real_roots::RootCount`.
+  `kalyx::real_roots::RealRoots`, `Answer::RootCount` of a
+  `kalyx::real_roots::RootCount`, and `Answer::FunctionValue` of a
+  `kalyx::functions::FunctionValue`.
 - `Outcome`, with private fields, built only by `execute`, with the accessors
   `input_version()`, `context_version()`, `settings_version()`, `result()`,
   which returns `&Result<Settled<Answer>>`, and `into_result()`; `Clone`
@@ -404,7 +405,7 @@ component, its signature, which gives its roles and so its number of
 operands, the variant of `Answer` that it returns and the version in which
 it first appears. What the operation reads, its steps, its result and the
 order of its errors are stated in the contract that the row links, and the
-test `the_dispatch_table_holds_all_thirteen_operations` in
+test `the_dispatch_table_holds_all_fifteen_operations` in
 `src/command/tests.rs` checks that the names of the index and of the
 message of an unknown operation are those of the table.
 
@@ -423,10 +424,12 @@ message of an unknown operation are those of the table.
 | `roots` | [real root isolation](../real-roots/contract.md#command-interface) | roles of the table: none; `input`, required, read with `input`; the typed field `variable` | `Answer::Roots` | `v0.2.0` |
 | `count-roots` | [real root isolation](../real-roots/contract.md#command-interface) | roles `lower` and `upper`, optional (defaulting to unbounded), read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::RootCount` | `v0.2.0` |
 | `refine` | [real root isolation](../real-roots/contract.md#command-interface) | role `width`, required, read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::Roots` | `v0.2.0` |
+| `fexpr` | [function values](../functions/contract.md#command-interface) | role `scope`, optional (defaulting to the empty scope), read with `scope_input`; `input`, required, read with `input` | `Answer::FunctionValue` | `v0.2.0` |
+| `simplify` | [function values](../functions/contract.md#command-interface) | roles of the table: none; `input`, required, read with `input` | `Answer::Term` | `v0.2.0` |
 
 Every operation of this release returns a value, `Settled::Value` of an
 `Answer::Term`, `Answer::Divrem`, `Answer::Gcdex`, `Answer::Squarefree`,
-`Answer::Roots` or `Answer::RootCount`;
+`Answer::Roots`, `Answer::RootCount` or `Answer::FunctionValue`;
 none ends in a state. `execute` does not follow
 [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
 for the exponent 0: every operation reads its input with `parse`, so `eval`
@@ -703,9 +706,9 @@ sets:
    library added, $K$, $Q$ and $M$ are constants of the library. Their
    current values are $K = 24$, `ContradictoryAssumptions`; $Q = 24$,
    `Field(max_storage_bytes)`, since the list of parameter names is empty;
-   $M = 169$, the message of an unknown operation; $d = 1$;
+   $M = 186$, the message of an unknown operation; $d = 1$;
    and $N = 20$, `algebraic-evaluation`, the longest frame name. So
-   $B = 460$, and $B \le$ 65,536, the default `max_output_bytes`. An error
+   $B = 477$, and $B \le$ 65,536, the default `max_output_bytes`. An error
    line holds no display text and the fallback line charges one work unit
    per byte, so a line of at most $B \le$ 65,536 bytes also fits the default
    `max_work` of 100,000 units, and under a fresh flag without a deadline
@@ -1211,7 +1214,7 @@ with `Unsupported` before any work.
   `an_unknown_operation_is_unsupported_before_any_work`. Also
   `one_context_accumulates_the_work_of_every_step`, which checks that the
   steps of an operation and its line charge one context, and
-  `the_dispatch_table_holds_all_thirteen_operations` in `src/command/tests.rs`,
+  `the_dispatch_table_holds_all_fifteen_operations` in `src/command/tests.rs`,
   which checks the table and that the names of the operation index of this
   contract and of the message of an unknown operation are those of the
   table.
@@ -1587,12 +1590,11 @@ has been extracted.
 ## Current deviations
 
 The evidence of the [fallback line](#the-fallback-line) for the nested
-categories and for deep conditions needs operations and a grammar that
-later changes deliver, so these twelve parts of it are missing from the
-tests. The change that delivers the operation or the grammar adds the part
-and removes its item here; the items are cleared before the tag `v0.3.0` is
-made, and those that are left then are named in the notice of that tag to
-krepi.
+categories needs operations that later changes deliver, so these eleven parts
+of it are missing from the tests. The change that delivers each operation adds
+the part and removes its item here; the items are cleared before the tag
+`v0.3.0` is made, and those that are left then are named in the notice of that
+tag to krepi.
 
 1. **The deepest chain.** An error of a request with exactly $d$ nested
    frames: with the first operation that enters a nested category, `alg-at`.
@@ -1616,6 +1618,3 @@ krepi.
     `field-value`.
 11. **`contains` in the random requests**, as the item before: with
     `contains`.
-12. **Deep conditions.** A request of 1,000 levels of conditions, under a
-    raised `max_depth`, with at most $d$ nested frames: with the grammar of
-    conditions.

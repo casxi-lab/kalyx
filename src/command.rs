@@ -14,7 +14,7 @@
 //!
 //! The operations are found by name in one dispatch table:
 //!
-//! - `eval` evaluates the input to its exact number;
+//! - `eval` evaluates a closed input to its canonical term;
 //! - `expand` expands the input as a polynomial in the variable of the
 //!   request and returns it as a term;
 //! - `diff` returns the derivative of that polynomial by the variable;
@@ -34,7 +34,11 @@
 //! - `count-roots` counts distinct and multiplicity-weighted real roots in
 //!   `[lower, upper]` (defaulting to unbounded) as [`Answer::RootCount`];
 //! - `refine` isolates and refines all real root intervals of the input
-//!   polynomial to at most `width` as [`Answer::Roots`].
+//!   polynomial to at most `width` as [`Answer::Roots`];
+//! - `fexpr` builds a [`FunctionValue`] from the input and optional `scope`
+//!   operand as [`Answer::FunctionValue`];
+//! - `simplify` canonicalizes the input in the term core without removing
+//!   negative-exponent witnesses.
 //!
 //! An unknown operation, settings other than the default and an entry
 //! of the table with a role that the operation does not read fail with
@@ -75,6 +79,7 @@ mod tests;
 pub use line::serialize;
 
 use crate::algebra::SquarefreeDecomposition;
+use crate::functions::FunctionValue;
 use crate::real_roots::{RealRoots, RootCount};
 use crate::term::Term;
 use crate::{Context, Error, FaultKind, Result, Settled};
@@ -122,7 +127,7 @@ impl Settings {
 /// settings a result belongs to. [`Request::with_operand`] appends an entry
 /// to the operand table, for an operation whose signature reads roles of the
 /// table (such as `divrem`, `gcd`, `gcdex`, `resultant`, `compose`,
-/// `count-roots`, and `refine`).
+/// `count-roots`, `refine`, and `fexpr`).
 ///
 /// ```
 /// use kalyx::Request;
@@ -157,10 +162,10 @@ impl Settings {
 pub struct Request {
     /// The name of the operation: for example `eval`, `expand`, `diff`, `divrem`,
     /// `gcd`, `gcdex`, `resultant`, `discriminant`, `compose`, `squarefree`,
-    /// `roots`, `count-roots` or `refine`.
+    /// `roots`, `count-roots`, `refine`, `fexpr` or `simplify`.
     pub operation: String,
-    /// The variable of the polynomial operations, a symbol name; `eval` does
-    /// not read it.
+    /// The variable of the polynomial operations, a symbol name; `eval`,
+    /// `fexpr` and `simplify` do not read it.
     pub variable: String,
     /// The input text, in the input syntax of `docs/semantics.md`: the
     /// operand of index 0.
@@ -252,8 +257,8 @@ impl Request {
 /// names the roles that it reads, whether each is required, optional or
 /// repeatable, and the start symbol of the input syntax that reads each.
 /// Operations whose signatures read no table roles (`eval`, `expand`, `diff`,
-/// `discriminant`, `squarefree`, and `roots`) reject every entry as an unknown
-/// role.
+/// `discriminant`, `squarefree`, `roots`, and `simplify`) reject every entry as
+/// an unknown role.
 ///
 /// ```
 /// use kalyx::command::Operand;
@@ -443,6 +448,9 @@ pub enum Answer {
     Roots(RealRoots),
     /// Distinct and multiplicity-weighted real root counts (`count-roots`).
     RootCount(RootCount),
+    /// A function value pairing a canonical term, domain condition, and
+    /// explicit assumption scope (`fexpr`).
+    FunctionValue(FunctionValue),
 }
 
 /// The outcome of a request: the versions of the request and its result.
@@ -645,8 +653,8 @@ impl Outcome {
 ///   whose role the operation does not read, with the frame of the operation
 ///   at the index of the entry;
 /// - `Fault(Syntax)` or `Fault(Unsupported)`, without a span and without a
-///   frame, for a variable of polynomial operations (those other than `eval`)
-///   that is not a symbol name or is reserved;
+///   frame, for a variable of polynomial operations (those other than `eval`,
+///   `fexpr` and `simplify`) that is not a symbol name or is reserved;
 /// - for an operation whose signature reads roles of the operand table:
 ///   `Fault(Syntax)`, without a span, for the second entry of a role that is
 ///   not repeatable, with the frame of the operation at the index of that
@@ -658,8 +666,8 @@ impl Outcome {
 /// - the errors of `parse`, each with a span into the operand that failed:
 ///   among them `Fault(Syntax)` with the empty span at the end of the operand
 ///   when it is missing, and `Fault(NonIntegerExponent)`;
-/// - `Fault(UnknownSymbol)` when the input of `eval` is not a number, and the
-///   errors of expansion, the algebraic algorithm (such as
+/// - `Fault(UnknownSymbol)` when the input of `eval` holds a free symbol, and
+///   the errors of expansion, the algebraic algorithm (such as
 ///   `Fault(DivisionByZero)` for a zero divisor in `divrem`), and conversion
 ///   back to a term or structured answer, all without a span;
 /// - the request failures of the charges.

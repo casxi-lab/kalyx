@@ -64,6 +64,8 @@ mod parser;
 mod tests;
 pub(crate) mod tree;
 
+pub(crate) use tree::SyntaxTree;
+
 use crate::assumptions::Assumptions;
 use crate::term::Term;
 use crate::{Context, Result};

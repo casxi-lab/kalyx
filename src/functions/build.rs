@@ -21,6 +21,72 @@ use super::witness;
 /// Work units charged per syntax or term build step.
 const BUILD_CHARGE: u64 = 1;
 
+#[cfg(test)]
+mod cr_counters {
+    use std::cell::Cell;
+
+    thread_local! {
+        static TERM_CALL_COUNT: Cell<u64> = const { Cell::new(0) };
+        static TERM_CONSTANT_COUNT: Cell<u64> = const { Cell::new(0) };
+        static REGISTRY_RECORD_COUNT: Cell<u64> = const { Cell::new(0) };
+    }
+
+    pub(super) fn record_term_call() {
+        TERM_CALL_COUNT.with(|count| count.set(count.get().saturating_add(1)));
+    }
+
+    pub(super) fn record_term_constant() {
+        TERM_CONSTANT_COUNT.with(|count| count.set(count.get().saturating_add(1)));
+    }
+
+    pub(super) fn record_registry_record() {
+        REGISTRY_RECORD_COUNT.with(|count| count.set(count.get().saturating_add(1)));
+    }
+
+    pub(super) fn term_call_count() -> u64 {
+        TERM_CALL_COUNT.with(Cell::get)
+    }
+
+    pub(super) fn term_constant_count() -> u64 {
+        TERM_CONSTANT_COUNT.with(Cell::get)
+    }
+
+    pub(super) fn registry_record_count() -> u64 {
+        REGISTRY_RECORD_COUNT.with(Cell::get)
+    }
+
+    pub(super) fn reset() {
+        TERM_CALL_COUNT.with(|count| count.set(0));
+        TERM_CONSTANT_COUNT.with(|count| count.set(0));
+        REGISTRY_RECORD_COUNT.with(|count| count.set(0));
+    }
+}
+
+#[cfg(test)]
+pub(super) fn record_term_call() {
+    cr_counters::record_term_call();
+}
+
+#[cfg(test)]
+pub(crate) fn term_call_count() -> u64 {
+    cr_counters::term_call_count()
+}
+
+#[cfg(test)]
+pub(crate) fn term_constant_count() -> u64 {
+    cr_counters::term_constant_count()
+}
+
+#[cfg(test)]
+pub(crate) fn registry_record_count() -> u64 {
+    cr_counters::registry_record_count()
+}
+
+#[cfg(test)]
+pub(crate) fn reset_cr_counters() {
+    cr_counters::reset();
+}
+
 /// Intermediate bottom-up result during function-value construction.
 struct BuiltValue {
     term: Term,
@@ -319,6 +385,8 @@ fn build_syntax_leaf(source: &str, node: SyntaxNode, context: &mut Context) -> R
         SyntaxShape::Constant => {
             context.charge_at(BUILD_CHARGE, range.span())?;
             let name = text_at(source, range)?;
+            #[cfg(test)]
+            let () = cr_counters::record_term_constant();
             let term = spanned(Term::constant(name, context), range)?;
             let condition = spanned(Term::truth(true, context), range)?;
             Ok(BuiltValue {
@@ -666,6 +734,10 @@ fn finish_syntax_node(
             let name = text_at(source, head)?;
             let id = registry::resolve(name.as_bytes(), head.span())?;
             let record = registry::record(id);
+            #[cfg(test)]
+            let () = cr_counters::record_registry_record();
+            #[cfg(test)]
+            let () = cr_counters::record_term_call();
             let term = spanned(Term::call(name, &arg_terms, context), range)?;
             let call_cond = spanned(domain::call_domain(id, &record, &arg_terms, context), range)?;
             if domain::is_truth(&call_cond) == Some(false) {
@@ -1170,6 +1242,8 @@ fn run_term_step<'a>(
                 args.push(item.term);
                 conds.push(item.condition);
             }
+            #[cfg(test)]
+            let () = cr_counters::record_term_call();
             let term = Term::call(name, &args, context)?;
             let call_cond = domain::call_domain(id, &record, &args, context)?;
             if domain::is_truth(&call_cond) == Some(false) {
@@ -1398,6 +1472,8 @@ fn visit_canonical_call<'a>(
             };
             let id = registry::resolve(name.as_bytes(), None)?;
             let record = registry::record(id);
+            #[cfg(test)]
+            let () = cr_counters::record_registry_record();
             let args = node.children();
             stack.push(TermStep::FinishRegisteredCall {
                 id,
