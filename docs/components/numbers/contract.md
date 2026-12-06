@@ -9,9 +9,9 @@ subtraits of the rings that are not fields and the maps between the
 structures. It applies to the module `src/number.rs` with its submodules
 `src/number/arithmetic.rs`, `src/number/integer.rs`, `src/number/literal.rs`
 and `src/number/power.rs`, and to the module `src/coefficient.rs` with its
-submodules `src/coefficient/prime.rs`, `src/coefficient/prime/traits.rs`,
-`src/coefficient/integers.rs`, `src/coefficient/residue.rs` and
-`src/coefficient/maps.rs`. The
+submodules `src/coefficient/certificate.rs`, `src/coefficient/prime.rs`,
+`src/coefficient/prime/traits.rs`, `src/coefficient/integers.rs`,
+`src/coefficient/residue.rs` and `src/coefficient/maps.rs`. The
 [architecture](../../architecture.md#coefficient-field-trait) places the
 component among the foundations and states the design rules of the trait,
 and the [public API conventions](../../conventions/public-api.md) state the
@@ -162,6 +162,13 @@ conversion for the parser, whose errors carry spans shifted by `offset`;
 the parser and `from_integer` of a prime field reads its remainder;
 `require_same_parent(left, right, context)` of `kalyx::coefficient`, the
 pair check of [the coefficient-field trait](#the-coefficient-field-trait);
+`IrreducibleCertificate` in `src/coefficient/certificate.rs`, a crate-internal
+witness holding a monic irreducible `Polynomial<Rationals>` of degree at least
+$1$, constructible only through `IrreducibleCertificate::new_checked` with a
+`VerifiedIrreducible` witness minted by the checked factorization path and
+readable through `IrreducibleCertificate::polynomial()` (downstream
+number-field constructors consume it; a `compile_fail,E0603` documentation test
+on `kalyx::coefficient` verifies external callers cannot name or construct it);
 `residue_remainder`, `residue_sum`, `residue_difference` and
 `residue_product` of the integer kernel, the residues of
 [residue rings](#residue-rings);
@@ -1695,15 +1702,23 @@ or combinator, and it builds nothing but its error. It has no caller outside its
 with its reason, which changes a lint and not the code: the function is the
 same in every build.
 
+The crate-internal certificate module `src/coefficient/certificate.rs` follows
+the same provable subset: `IrreducibleCertificate::new_checked` and
+`IrreducibleCertificate::polynomial` contain no loops, no closures or iterator
+combinators, no `unsafe`, no interior mutability, and no conditional
+compilation attributes, using only explicit `match` and `if` checks on the
+polynomial degree and leading coefficient.
+
 The module list of the component, the files that the `subset` step of
 `cargo xtask check` checks against the provable subset and that
 `cargo xtask formal check` inventories, holds the coefficient-field trait,
-the prime fields, the integers, the residue rings and the maps; the numbers
-are not listed:
+the irreducibility certificates, the prime fields, the integers, the residue
+rings and the maps; the numbers are not listed:
 
 ```paths
 src/coefficient.rs
 src/coefficient
+src/coefficient/certificate.rs
 ```
 
 ## Current deviations

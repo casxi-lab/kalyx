@@ -41,6 +41,14 @@ code (see [Sources](#sources)):
   closed-interval root counts. The test
   `root_count_work_fixture_2_rows_match_expected` in `tests/real_roots.rs`
   verifies exact root counts and tight integer-bit limit pre-checks.
+- `factorization.tsv` holds 320 expanded univariate polynomials in $x$ over
+  $\mathbb{Q}$ with their rational leading coefficients, complete monic
+  irreducible factorizations with multiplicities, square-free components, and
+  irreducibility proof labels. The test
+  `factorization_fixture_matches_all_320_cases` in `tests/factorization.rs`
+  computes every row through `kalyx::algebra::factor_univariate` and compares
+  the leading coefficient, irreducible factors, multiplicities, and
+  recomposition.
 
 ## Format
 
@@ -191,6 +199,25 @@ id	polynomial	lower	upper	distinct	multiplicity
 row, any comment or empty line after it, a row without exactly six columns,
 or a repeated `id`, and checks that the file has 2 rows.
 
+### `factorization.tsv`
+
+```text
+id	expanded_input	coefficient	irreducible_factors	squarefree_components	proofs
+```
+
+| Column | Meaning |
+| --- | --- |
+| `id` | A unique name of the row (`factor-000` through `factor-319`). |
+| `expanded_input` | An expanded univariate polynomial in $x$ over $\mathbb{Q}$ in the term syntax of the parser. |
+| `coefficient` | The rational leading coefficient of `expanded_input` (`0` for the zero polynomial). |
+| `irreducible_factors` | `#`-separated records `m@poly` giving each monic irreducible factor `poly` and its positive multiplicity `m`, or `-` for zero and constant inputs. |
+| `squarefree_components` | `#`-separated records `m@poly` giving the monic square-free components grouped by multiplicity, or `-` for zero and constant inputs. |
+| `proofs` | Comma-separated irreducibility proof labels for the irreducible factors (`constant`, `linear`, `Eisenstein(p)`, `cyclotomic-PhiN`, and so on). |
+
+`tests/factorization.rs` rejects a file whose first line is not the header
+row, any comment or empty line after it, a row without exactly six columns,
+or a repeated `id`, and checks that the file has 320 rows.
+
 ## Sources
 
 The 518 rows of `integer_paths.tsv` come from
@@ -212,6 +239,8 @@ the 192 rows of `real-roots.tsv` from
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/real-roots.tsv`,
 and the 2 rows of `root-count-work.tsv` from
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/root-count-work.tsv`,
+and the 320 rows of `factorization.tsv` from
+`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/factorization.tsv`,
 fixtures of the earlier implementation, unchanged and in their order there;
 only their comment lines were replaced by the header row. The expected
 values were computed by an independent generator with exact rational
@@ -228,15 +257,19 @@ rows below the header row is
 `88706f68c95c5c86406dc7a57d97221e7d9e00b684496e3ca10acb1e7bd7000b` for
 `multivariate.tsv`,
 `64f92144c0ffe2e5b41021e90dc0df27808582473d33fdb7d98f17c457f16be9` for
-`real-roots.tsv`, and
+`real-roots.tsv`,
 `3b7ad1e21076e6f3758fd01ccd569baf9dbd6a6fda19c16ce9f2154c6ebf365e` for
-`root-count-work.tsv`, the same as that of the rows below the comment lines
+`root-count-work.tsv`, and
+`cb3958f743ff60953743404d90399e6bc3447bcdb2b1df581e427219a101e031` for
+`factorization.tsv`, the same as that of the rows below the comment lines
 of the source files. The SHA-256 of the source file
 `fixtures/advanced_algebra.tsv` in `cas-project` is
 `2a1c568c22f662d16ed73b0182c7c279dd52a014209818c8281e2914bd83a9bb`,
 that of `fixtures/multivariate.tsv` is
 `3e7b5e2b13f36ffd85a1423c31859f1ca621147f70f18c1d44e48f470ae99db5`,
 that of `fixtures/real-roots.tsv` is
-`a3fdbf8a0e094ea6d91891f14c98eb0baefa1180ee85386273fe7dec1eeda93c`, and
+`a3fdbf8a0e094ea6d91891f14c98eb0baefa1180ee85386273fe7dec1eeda93c`,
 that of `fixtures/root-count-work.tsv` is
-`0ebe788e073bf5392de15969fbbff876910ad9fd6dab755ff1101df5a8079d1b`.
+`0ebe788e073bf5392de15969fbbff876910ad9fd6dab755ff1101df5a8079d1b`, and
+that of `fixtures/factorization.tsv` is
+`d863f82cc1fe42d39217ce913819b535a91d6782b9402a14a0c87b175a63c311`.

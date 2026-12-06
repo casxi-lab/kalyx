@@ -28,14 +28,6 @@
 //! The module is crate-internal. The rules of this module are stated in the
 //! component contract, `docs/components/elimination/contract.md`.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the elimination skeleton has no production caller yet; its unit tests reach it"
-    )
-)]
-
 use std::convert::Infallible;
 
 use crate::coefficient::{CoefficientField, ZeroTest};

@@ -15,7 +15,15 @@
 //!   evaluation;
 //! - [`yun_squarefree`], computing the square-free decomposition
 //!   [`SquarefreeDecomposition`] of [`SquarefreeFactor`]s and formatting it
-//!   without altering canonical `Term` sums.
+//!   without altering canonical `Term` sums;
+//! - [`factor_univariate`], computing the complete factorization
+//!   [`Factorization`] into monic [`IrreducibleFactor`]s over $\mathbb{Q}[x]$
+//!   using deterministic good-prime selection bounded by [`FACTOR_MAX_PRIMES`]
+//!   and [`FACTOR_MAX_PRIME_MODULUS`], Berlekamp factorization over
+//!   $\mathbb{F}_p[x]$, linear Hensel lifting over $\mathbb{Z}/p^k$,
+//!   deterministic subset recombination, recomposition self-checking, and
+//!   independent irreducibility verification up to degree
+//!   [`INDEPENDENT_IRREDUCIBILITY_MAX_DEGREE`].
 //!
 //! ```
 //! use kalyx::algebra::{
@@ -61,6 +69,7 @@
 //! ```
 
 mod compose;
+mod factorization;
 mod gcd;
 mod primes;
 mod primitive;
@@ -70,6 +79,13 @@ mod squarefree;
 mod tests;
 
 pub use compose::compose;
+pub(crate) use factorization::VerifiedIrreducible;
+#[cfg(test)]
+pub(crate) use factorization::cr_counters as factorization_cr_counters;
+pub use factorization::{
+    FACTOR_MAX_PRIME_MODULUS, FACTOR_MAX_PRIMES, Factorization,
+    INDEPENDENT_IRREDUCIBILITY_MAX_DEGREE, IrreducibleFactor, factor_univariate,
+};
 pub use gcd::{MULTIMODULAR_GCD_MAX_PRIMES, multimodular_gcd};
 pub use resultant::{discriminant, subresultant_resultant};
 pub use squarefree::{SquarefreeDecomposition, SquarefreeFactor, yun_squarefree};
