@@ -50,6 +50,15 @@
 //!
 //! The rules of this module are stated in the component contract,
 //! `docs/components/numbers/contract.md`.
+//!
+//! Irreducibility certificates are crate-internal and cannot be named or
+//! constructed from outside the library:
+//!
+//! ```compile_fail,E0603
+//! use kalyx::coefficient::IrreducibleCertificate;
+//!
+//! let _ = std::mem::size_of::<IrreducibleCertificate>();
+//! ```
 
 use std::convert::Infallible;
 
@@ -59,6 +68,7 @@ use crate::number::{Integer, Rational};
 use crate::polynomial::PolynomialRing;
 use crate::{Context, Error, FaultKind, LimitField, Result};
 
+mod certificate;
 mod integers;
 mod maps;
 mod prime;
@@ -68,6 +78,7 @@ pub(crate) mod test_fields;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use certificate::IrreducibleCertificate;
 pub use integers::Integers;
 pub use maps::{IntegerEmbedding, RationalReduction};
 pub use prime::{PrimeField, PrimeResidue};

@@ -3,13 +3,14 @@
 This contract states the exact algebra operations for univariate polynomials
 over $\mathbb{Q}$ in kalyx: division with remainder, multimodular greatest
 common divisor, extended Euclidean algorithm, subresultant resultant,
-discriminant, sparse Horner composition, Yun square-free decomposition, their
-display grammars and value kinds, and the seven command-entry operations
-`divrem`, `gcd`, `gcdex`, `resultant`, `discriminant`, `compose` and
-`squarefree`. It applies to the module `src/algebra.rs` with its submodules in
-`src/algebra/`, to the answer types and formatting in `src/command.rs` and
-`src/command/line.rs`, and to the operation handlers in
-`src/command/dispatch.rs`.
+discriminant, sparse Horner composition, Yun square-free decomposition,
+complete univariate factorization over $\mathbb{Q}$ with checked
+irreducibility certificates, their display grammars and value kinds, and the
+seven command-entry operations `divrem`, `gcd`, `gcdex`, `resultant`,
+`discriminant`, `compose` and `squarefree`. It applies to the module
+`src/algebra.rs` with its submodules in `src/algebra/`, to the answer types and
+formatting in `src/command.rs` and `src/command/line.rs`, and to the operation
+handlers in `src/command/dispatch.rs`.
 
 The [architecture](../../architecture.md#later-foundations) places this
 component among the later foundations of release 0.2, and the
@@ -34,22 +35,23 @@ kalyx after the design rules of the architecture.
 - **Included.**
   - Library algorithms in `kalyx::algebra`: `multimodular_gcd` with
     `MULTIMODULAR_GCD_MAX_PRIMES`, `subresultant_resultant`, `discriminant`,
-    `compose`, and `yun_squarefree` returning `SquarefreeDecomposition` and
-    `SquarefreeFactor`.
+    `compose`, `yun_squarefree` returning `SquarefreeDecomposition` and
+    `SquarefreeFactor`, and `factor_univariate` with `FACTOR_MAX_PRIMES`,
+    `FACTOR_MAX_PRIME_MODULUS`, `INDEPENDENT_IRREDUCIBILITY_MAX_DEGREE`,
+    `Factorization`, and `IrreducibleFactor`.
   - Command-entry answer types in `kalyx::command`: `DivremAnswer` and
     `GcdexAnswer`, the `Answer::Divrem`, `Answer::Gcdex` and
     `Answer::Squarefree` variants, and their `answer` line serialization in
     `kalyx::command::serialize`.
   - Command-entry dispatch in `execute` for `divrem`, `gcd`, `gcdex`,
     `resultant`, `discriminant`, `compose` and `squarefree`.
-  - The display grammars of `divrem`, `gcdex` and `squarefree` and their exact
-    output byte accounting.
+  - The display grammars of `divrem`, `gcdex`, `squarefree`, and
+    `Factorization::format_display` with their exact output byte accounting.
 - **Excluded, with their owners.**
   - Generic univariate ring arithmetic, division with remainder, and extended
     GCD over a coefficient field: [polynomials](../polynomials/contract.md).
-  - Complete univariate polynomial factorization over $\mathbb{Q}$ (Berlekamp
-    and Hensel lifting) and partial fraction decomposition (`factor`, `apart`):
-    the univariate factorization component of release 0.2.
+  - Univariate rational function values, partial fraction decomposition, and
+    the `factor` and `apart` command-entry operations: planned in release 0.2.
   - Multivariate polynomials, rational function fields $K(t)$, and subquadratic
     polynomial arithmetic with rational reconstruction: their respective
     components of releases 0.2 and 0.4.
@@ -73,6 +75,22 @@ The module `kalyx::algebra` exports:
   `leading() -> &Rational`, `factors() -> &[SquarefreeFactor]`, and
   `format_display(&self, context) -> Result<String>`, deriving `Clone` and
   `Debug`.
+- `FACTOR_MAX_PRIMES: u64 = 512`, the deterministic upper bound on candidate
+  primes tested when selecting a good modular reduction or performing degree-5
+  Rabin irreducibility verification.
+- `FACTOR_MAX_PRIME_MODULUS: u32 = 65_537`, the maximum prime modulus permitted
+  for Berlekamp factorization over $\mathbb{F}_p[x]$.
+- `INDEPENDENT_IRREDUCIBILITY_MAX_DEGREE: u64 = 5`, the maximum factor degree
+  checked by the independent irreducibility verifier.
+- `factor_univariate(ring, polynomial, context) -> Result<Settled<Factorization>>`.
+- `IrreducibleFactor`, with `factor() -> &Polynomial<Rationals>`,
+  `multiplicity() -> u64`, and crate-internal
+  `certificate() -> &IrreducibleCertificate`, deriving `Clone` and `Debug`.
+- `Factorization`, with `variable() -> &str`, `leading() -> &Rational`,
+  `factors() -> &[IrreducibleFactor]`,
+  `recompose(&self, ring, context) -> Result<Polynomial<Rationals>>`, and
+  `format_display(&self, context) -> Result<String>`, deriving `Clone` and
+  `Debug`.
 
 The module `kalyx::command` adds:
 
@@ -88,9 +106,10 @@ The module `kalyx::command` adds:
 
 Every function and formatting method takes `context: &mut Context` last
 ([convention 1](../../conventions/public-api.md#1-request-context-last)).
-`DivremAnswer`, `GcdexAnswer`, `SquarefreeDecomposition`, and `SquarefreeFactor`
-keep their fields private and omit `PartialEq` and `Eq` so arbitrarily large
-terms and polynomials are never compared without charging a `Context`
+`DivremAnswer`, `GcdexAnswer`, `SquarefreeDecomposition`, `SquarefreeFactor`,
+`Factorization`, and `IrreducibleFactor` keep their fields private and omit
+`PartialEq`, `Eq`, `Ord`, and `Hash` so arbitrarily large terms and polynomials
+are never compared without charging a `Context`
 ([convention 14](../../conventions/public-api.md#14-canonical-representation-and-equality)).
 None of the new types is re-exported at the crate root.
 
@@ -205,6 +224,113 @@ Both `yun_squarefree` and `execute("squarefree")` do not follow
 [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
 for this normalization and factor ordering.
 
+### ALG-R08
+
+**Complete univariate factorization over $\mathbb{Q}$ (`factor_univariate`).**
+`factor_univariate` decomposes $f \in \mathbb{Q}[x]$ into
+$$f(x) = c \prod_{i} p_i(x)^{m_i},$$
+where $c$ is the extracted leading rational coefficient (`0` for the zero
+polynomial, the constant value for nonzero constants, with an empty factor
+list), and the $p_i$ are distinct monic irreducible polynomials of degree at
+least $1$ with positive multiplicities $m_i \ge 1$, ordered by ascending degree
+and then canonical polynomial order (lexicographic order on coefficients in
+ascending degree $k = 0, 1, \dots, d$ under exact rational comparison, treating
+absent terms as $0$). `factor_univariate` does not follow
+[convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
+for this normalization and factor ordering: both are stated only in
+documentation and are not named in the result.
+
+- **Square-free reduction and deterministic good-prime selection.**
+  Positive-degree inputs first pass through `yun_squarefree`. Linear
+  square-free components are emitted directly. Each square-free component of
+  degree $d \ge 2$ is converted to a primitive integer polynomial with positive
+  leading coefficient via `Integers::exact_divide`, and candidate primes are
+  tested in deterministic ascending order starting at $p = 2$, bounded by
+  `FACTOR_MAX_PRIMES = 512` and $p \le$ `FACTOR_MAX_PRIME_MODULUS = 65_537`.
+  Primes dividing the leading coefficient or making $f \bmod p$ non-square-free
+  are skipped. At most `3` good primes are compared, keeping the reduction with
+  strictly fewest modular factors (ties keep the earlier prime) and stopping
+  immediately when a single modular factor proves irreducibility. If the prime
+  or modulus cap is reached after at least one good prime was found, the best
+  good prime found is used; if no good prime was found within the cap,
+  `factor_univariate` fails with `ResourceLimit` naming
+  `LimitId::Field(LimitField::Work)` without falling back to randomized primes.
+- **Berlekamp factorization and $d^2$ matrix reservation.** Over
+  $\mathbb{F}_p[x]$ (`PrimeField`), Berlekamp computes $x^{jp} \bmod f$ via
+  `PolynomialRing::<PrimeField>::power_mod`, assembles $A = Q^T - I$, reduces
+  $A$ through the crate-internal Gauss–Jordan `elimination` skeleton
+  (`elimination::reduce` and `elimination::complete`), and splits factors using
+  $\gcd(u, h - c)$ for $c \in [0, p)$ with every step charged, keeping the
+  $O(p)$ splitting step bounded by `FACTOR_MAX_PRIME_MODULUS = 65_537`. Before
+  allocating the $d \times d$ matrix, Berlekamp computes $d^2$ in checked
+  arithmetic and reserves storage for all $d^2$ cells via `Context::reserve`
+  under a `Context::mark` / `Context::restore` guard so every reservation is
+  released unconditionally on return or error. Exceeding storage limits returns
+  `ResourceLimit` without panicking or leaking reservations (tested by
+  `berlekamp_matrix_reservation_returns_resource_limit_without_panic`). The
+  product of the modular factors is verified equal to the monic modular input.
+- **Hensel lifting over $\mathbb{Z}/p^k$.** For components with at least two
+  modular factors, `factor_univariate` computes the strictly sound
+  Landau–Mignotte bound $B = 2^d \sum_i \lvert a_i \rvert$ (including
+  $\lvert \mathrm{lc}(f) \rvert$, pre-checking `max_integer_bits`), computes
+  Bézout cofactors in $\mathbb{F}_p[x]$ via `PolynomialRing::extended_gcd`,
+  and lifts linearly over `ResidueRing` ($\mathbb{Z}/p^k$) until
+  $p^k \gt 2 B$. The final lifted congruence
+  $\mathrm{lc}(f) \prod_i U_i \equiv f \pmod{p^k}$ is verified independently
+  over `ResidueRing`.
+- **Subset recombination and worst-case cutoff.** Lifted factors are recombined
+  by deterministic lexicographic search over subset sizes
+  $1 \dots \lfloor r/2 \rfloor$ with an exact constant-term divisibility
+  filter, symmetric lifting into $(-p^k/2, p^k/2]$, primitive normalization via
+  `Integers::exact_divide`, and exact integer polynomial trial division. Every
+  candidate subset charges work to `context`, so worst-case recombination
+  inputs (such as high-degree Swinnerton-Dyer polynomials) are bounded by
+  `max_work` and fail with `ResourceLimit(Work)` rather than panicking.
+- **Recomposition and storage.** `Factorization::recompose(ring, context)`
+  verifies that `ring.variable()` matches `Factorization::variable()` (failing
+  with `Fault(VariableMismatch)` otherwise) and multiplies `leading` by each
+  factor raised to its multiplicity. Aggregate storage across `leading` and all
+  factors is checked at `LimitScope::Value`.
+
+### ALG-R09
+
+**Self-checks, independent irreducibility verification, certificates, and
+failure classification.**
+
+- **Recomposition self-check.** Before returning, `factor_univariate` recomposes
+  its candidate factorization and verifies exact equality with the input
+  polynomial.
+- **Independent irreducibility verification for $\deg \le d_0 = 5$.** Every
+  candidate factor with degree at most
+  `INDEPENDENT_IRREDUCIBILITY_MAX_DEGREE = 5` is checked independently of
+  Berlekamp and Hensel lifting:
+  - degree $1$: proved irreducible;
+  - degrees $2$ and $3$: proved to have zero rational roots via
+    `real_roots::isolate_real_roots`, refining every open isolating interval to
+    width at most $1 / (2 a_d)$ (where $a_d > 0$ is the primitive leading
+    integer coefficient) and evaluating the unique candidate integer numerator;
+  - degree $4$: zero rational roots plus exact depressed quartic
+    $y^4 + p y^2 + q y + r$ quadratic-factorization test (checking
+    $p^2 - 4 r$ and $\pm 2 \sqrt{r} - p$ for rational squares when $q = 0$, and
+    testing that the resolvent cubic
+    $z^3 + 2 p z^2 + (p^2 - 4 r) z - q^2$ has no positive rational square root
+    when $q \ne 0$);
+  - degree $5$: zero rational roots plus Rabin irreducibility verification over
+    ascending good primes ($\gcd(x^{p^k} - x, g) = 1$ for $k \in \{1, 2\}$ and
+    $x^{p^5} \equiv x \pmod{g}$), bounded by `FACTOR_MAX_PRIMES` and
+    `FACTOR_MAX_PRIME_MODULUS`.
+- **Checked irreducibility certificates.** Each `IrreducibleFactor` holds a
+  crate-internal `kalyx::coefficient::IrreducibleCertificate` minted exclusively
+  after the monic, degree $\ge 1$, recomposition, and $\deg \le 5$ independent
+  irreducibility checks pass. External crates cannot name, construct, or access
+  the certificate.
+- **Failure classification (`FactorizationFailure`).** A mathematical self-check
+  failure (Berlekamp product mismatch, Hensel congruence mismatch, recomposition
+  mismatch, or independent irreducibility rejection) maps to
+  `Err(FaultKind::Internal)`. Legitimate abandonment of a bounded verification
+  method (such as degree-5 Rabin search exhausting the prime bound) maps to
+  `Ok(Settled::State(MathState::NotApplicable))`.
+
 ## Display
 
 Three new answer value kinds (`divrem`, `gcdex`, and `squarefree`) are
@@ -237,6 +363,11 @@ state:
   when `m_i > 1` (for example, `"108*(1/2 + x)^2*(-2/3 + x)^3"`). The factored
   primitive form stays strictly in the display layer and never alters canonical
   `Term` sums.
+- **`Factorization::format_display`** uses the same single-line printable ASCII
+  factored grammar and exact per-byte `Context::charge_output` accounting as
+  `SquarefreeDecomposition::format_display`, writing factors in their canonical
+  degree-then-polynomial order (for example,
+  `"108*(-2/3 + x)^3*(1/2 + x)^2"`).
 
 Every fixed delimiter, label, parenthesis, `*`, and exponent suffix is charged
 to `context` via `Context::charge_output` before being appended, and each term
@@ -310,6 +441,28 @@ Each operation is registered in the single dispatch table of
    charge point across representative inputs, including intermediate integer
    growth bounds against `max_integer_bits` and monic GCD result storage
    checks, plus seeded random requests through `execute` with zero panics.
+6. **Complete univariate factorization and certificates.** Exact recomposition
+   and canonical factor ordering (`ALG-R08`,
+   `factorization_recompose_matches_input_and_orders_factors`), deterministic
+   good-prime caps and modulus bounds
+   (`deterministic_good_prime_selection_obeys_prime_and_modulus_bounds`,
+   `deterministic_good_prime_selection_obeys_caps_and_tie_breaks`, and
+   `factor_max_primes_cap_exceeded_returns_resource_limit`), independent
+   irreducibility verification up to degree `5` (`ALG-R09`,
+   `independent_irreducibility_check_confirms_factors_up_to_degree_five`),
+   checked-only `IrreducibleCertificate` construction with `compile_fail`
+   doctests (`irreducible_certificate_is_only_constructible_via_checked_path`
+   and `irreducible_certificate_rejects_invalid_structural_invariants`),
+   Berlekamp $d^2$ matrix reservation failure without panic or leaked
+   reservations
+   (`berlekamp_matrix_reservation_returns_resource_limit_without_panic`),
+   `FactorizationFailure` separation between `FaultKind::Internal` and
+   `MathState::NotApplicable`
+   (`factorization_failure_distinguishes_internal_self_check_from_not_applicable`),
+   Swinnerton-Dyer inputs under default limits
+   (`swinnerton_dyer_inputs_succeed_or_hit_work_limit_without_panic`), and
+   verification of all 320 rows of `tests/fixtures/factorization.tsv`
+   (`factorization_fixture_matches_all_320_cases`).
 
 ## Extractability
 
