@@ -203,8 +203,8 @@ fn assert_canonical_monic_factors(
             assert_eq!(
                 compare_canonical_poly(prev, entry.factor(), context),
                 Ordering::Less,
-                "{label}: factors {prev:?} and {:?} must be strictly ordered",
-                entry.factor()
+                "{label}: factors at indices {} and {idx} must be strictly ordered",
+                idx - 1
             );
         }
     }
@@ -227,7 +227,7 @@ fn assert_display_determinism_and_output_boundary(
     );
     assert!(
         display_a.bytes().all(|b| (0x20..=0x7E).contains(&b)),
-        "{label}: display must be single-line printable ASCII: {display_a:?}"
+        "{label}: display must be single-line printable ASCII (len={exact_bytes})"
     );
 
     let mut ctx_b = default_context();
@@ -835,8 +835,7 @@ fn independent_irreducibility_check_confirms_factors_up_to_degree_five() {
             if deg <= INDEPENDENT_IRREDUCIBILITY_MAX_DEGREE {
                 assert!(
                     independently_is_irreducible_deg_le_5(entry.factor()),
-                    "{src}: independent verifier found reducible degree-{deg} factor {:?}",
-                    entry.factor()
+                    "{src}: independent verifier found reducible degree-{deg} factor"
                 );
             }
         }
@@ -955,7 +954,10 @@ fn swinnerton_dyer_inputs_succeed_or_hit_work_limit_without_panic() {
                 );
             }
             Ok(other) => {
-                panic!("unexpected settled outcome on degree-16 default: {other:?}");
+                panic!(
+                    "unexpected settled state on degree-16 default: {:?}",
+                    other.state()
+                );
             }
             Err(err) => {
                 assert_eq!(err.kind(), ErrorKind::ResourceLimit);
