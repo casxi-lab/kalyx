@@ -322,3 +322,37 @@ fn different_multivariate_rings_fail_with_variable_mismatch() {
         assert!(c_point.work_used() < needed, "charge point {k}");
     }
 }
+
+#[test]
+fn irreducible_certificate_is_only_constructible_via_checked_path() {
+    use crate::algebra::factor_univariate;
+    use crate::number::Rational;
+    use crate::parse;
+    use crate::polynomial::PolynomialRing;
+
+    // From `src/coefficient/tests.rs`, `IrreducibleCertificate` cannot be built
+    // directly because its `polynomial` field is private and `new_checked`
+    // requires a `VerifiedIrreducible` witness whose constructor is private to
+    // `crate::algebra::factorization`. The only way to obtain certificates is
+    // through the checked factorization pipeline.
+    let mut ctx = Context::new(Limits::new(), CancelFlag::new());
+    let ring = PolynomialRing::new(Rationals, "x", &mut ctx).unwrap();
+    let term = parse("(2*x - 1)*(x^2 + 1)*(x^3 - 2)", &mut ctx).unwrap();
+    let poly = ring.expand(&term, &mut ctx).unwrap();
+    let fac = factor_univariate(&ring, &poly, &mut ctx).unwrap();
+
+    assert_eq!(fac.factors().len(), 3);
+    for entry in fac.factors() {
+        let cert: &super::IrreducibleCertificate = entry.certificate();
+        assert_eq!(cert.polynomial().degrees(), entry.factor().degrees());
+        assert_eq!(
+            cert.polynomial().coefficients(),
+            entry.factor().coefficients()
+        );
+        assert!(cert.polynomial().degree().unwrap() >= 1);
+        assert_eq!(
+            cert.polynomial().coefficients().last(),
+            Some(&Rational::from(1_i64))
+        );
+    }
+}

@@ -442,15 +442,27 @@ Each operation is registered in the single dispatch table of
    growth bounds against `max_integer_bits` and monic GCD result storage
    checks, plus seeded random requests through `execute` with zero panics.
 6. **Complete univariate factorization and certificates.** Exact recomposition
-   and canonical factor ordering (`ALG-R08`), deterministic good-prime caps and
-   modulus bounds, independent irreducibility verification up to degree `5`
-   (`ALG-R09`), checked-only `IrreducibleCertificate` construction with
-   `compile_fail` doctests, Berlekamp $d^2$ matrix reservation failure without
-   panic or leaked reservations
+   and canonical factor ordering (`ALG-R08`,
+   `factorization_recompose_matches_input_and_orders_factors`), deterministic
+   good-prime caps and modulus bounds
+   (`deterministic_good_prime_selection_obeys_prime_and_modulus_bounds`,
+   `deterministic_good_prime_selection_obeys_caps_and_tie_breaks`, and
+   `factor_max_primes_cap_exceeded_returns_resource_limit`), independent
+   irreducibility verification up to degree `5` (`ALG-R09`,
+   `independent_irreducibility_check_confirms_factors_up_to_degree_five`),
+   checked-only `IrreducibleCertificate` construction with `compile_fail`
+   doctests (`irreducible_certificate_is_only_constructible_via_checked_path`
+   and `irreducible_certificate_rejects_invalid_structural_invariants`),
+   Berlekamp $d^2$ matrix reservation failure without panic or leaked
+   reservations
    (`berlekamp_matrix_reservation_returns_resource_limit_without_panic`),
    `FactorizationFailure` separation between `FaultKind::Internal` and
-   `MathState::NotApplicable`, Swinnerton-Dyer inputs under default limits, and
-   verification of all 320 rows of `tests/fixtures/factorization.tsv`.
+   `MathState::NotApplicable`
+   (`factorization_failure_distinguishes_internal_self_check_from_not_applicable`),
+   Swinnerton-Dyer inputs under default limits
+   (`swinnerton_dyer_inputs_succeed_or_hit_work_limit_without_panic`), and
+   verification of all 320 rows of `tests/fixtures/factorization.tsv`
+   (`factorization_fixture_matches_all_320_cases`).
 
 ## Extractability
 

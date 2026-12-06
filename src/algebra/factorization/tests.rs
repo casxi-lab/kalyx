@@ -313,3 +313,37 @@ fn berlekamp_direct_mod_p_splits_known_polynomials() {
     let factors = berlekamp_factor_mod_p(&field, &fp_ring, &f, &mut ctx).unwrap();
     assert_eq!(factors.len(), 2);
 }
+
+#[test]
+fn factor_max_primes_cap_exceeded_returns_resource_limit() {
+    use crate::algebra::primes::AscendingPrimes;
+
+    // Multiply the first FACTOR_MAX_PRIMES = 512 primes into the leading
+    // coefficient of lc * x^2 - 1 so every candidate prime up to the cap
+    // divides the leading coefficient and no good prime is found.
+    let limits = Limits::new()
+        .with_max_work(5_000_000)
+        .with_max_integer_bits(16_384);
+    let mut ctx = Context::new(limits, CancelFlag::new());
+    let mut primes = AscendingPrimes::new();
+    let mut lc = Integer::from(1_i64);
+    for _ in 0..FACTOR_MAX_PRIMES {
+        let p = primes.next_prime().expect("first 512 primes exist");
+        lc = lc.multiply(&Integer::from(u64::from(p)), &mut ctx).unwrap();
+    }
+    let prim_terms = vec![(0_u64, Integer::from(-1_i64)), (2_u64, lc)];
+
+    let err = select_good_prime(
+        &prim_terms,
+        "x",
+        FACTOR_MAX_PRIMES,
+        FACTOR_MAX_PRIME_MODULUS,
+        &mut ctx,
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    let exceeded = err.exceeded().expect("structured limit details");
+    assert_eq!(exceeded.id(), &LimitId::Field(LimitField::Work));
+    assert_eq!(exceeded.allowed(), FACTOR_MAX_PRIMES);
+    assert_eq!(ctx.retained(), Storage::ZERO);
+}
