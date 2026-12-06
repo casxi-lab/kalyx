@@ -11,16 +11,26 @@
     reason = "integration tests unwrap setup values and panic with context on failed assertions"
 )]
 
+#[allow(
+    dead_code,
+    reason = "the test support module also serves other integration test files"
+)]
+mod support;
+
 use std::collections::HashSet;
+use std::panic::catch_unwind;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 use kalyx::assumptions::{Assumptions, Property};
-use kalyx::context::{CancelFlag, Storage, StorageCost};
+use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
 use kalyx::number::{Integer, Rational};
 use kalyx::term::Term;
 use kalyx::{
-    Context, ErrorClass, ErrorKind, Evidence, FaultKind, LimitField, LimitId, LimitScope, Limits,
-    Span, Truth,
+    Context, Error, ErrorClass, ErrorKind, Evidence, FaultKind, LimitAmount, LimitField, LimitId,
+    LimitScope, Limits, Span, Truth,
 };
+use support::Sequence;
 
 fn default_context() -> Context {
     Context::new(Limits::new(), CancelFlag::new())
@@ -1233,4 +1243,951 @@ fn contradictory_scope_merge_reports_contradictory_assumptions() {
     assert_eq!(left, left_before);
     assert_eq!(right, right_before);
     assert_eq!(ctx.retained(), retained_before);
+}
+
+// ---------------------------------------------------------------------------
+// Resource bounds, cancellation, rollback, deep traversal, and random calls
+
+struct FixedClock(u64);
+
+impl Clock for FixedClock {
+    fn now(&mut self) -> u64 {
+        self.0
+    }
+
+    fn fork(&self) -> Box<dyn Clock> {
+        Box::new(Self(self.0))
+    }
+}
+
+#[derive(Clone)]
+struct CountingProbe {
+    polls: Arc<AtomicU64>,
+    cancel_after: u64,
+}
+
+impl CountingProbe {
+    fn after(cancel_after: u64) -> Self {
+        Self {
+            polls: Arc::new(AtomicU64::new(0)),
+            cancel_after,
+        }
+    }
+
+    fn never() -> Self {
+        Self::after(u64::MAX)
+    }
+
+    fn polls(&self) -> u64 {
+        self.polls.load(AtomicOrdering::SeqCst)
+    }
+}
+
+impl CancelProbe for CountingProbe {
+    fn is_cancelled(&mut self) -> bool {
+        let poll = self.polls.fetch_add(1, AtomicOrdering::SeqCst) + 1;
+        poll > self.cancel_after
+    }
+
+    fn fork(&self) -> Box<dyn CancelProbe> {
+        Box::new(self.clone())
+    }
+}
+
+fn observed(limits: Limits, probe: &CountingProbe) -> Context {
+    Context::with_observers(limits, Box::new(FixedClock(0)), Box::new(probe.clone()))
+}
+
+fn assert_resource_limit(
+    err: &Error,
+    expected_field: LimitField,
+    expected_scope: Option<LimitScope>,
+    expected_allowed: u64,
+    expected_required: u64,
+    label: &str,
+) {
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{label}: {err}");
+    let exceeded = err.exceeded().unwrap();
+    assert_eq!(exceeded.id(), &LimitId::Field(expected_field), "{label}");
+    assert_eq!(exceeded.scope(), expected_scope, "{label}");
+    assert_eq!(exceeded.allowed(), expected_allowed, "{label}");
+    assert_eq!(
+        exceeded.amount(),
+        LimitAmount::Required(expected_required),
+        "{label}"
+    );
+}
+
+fn run_scope_construction_and_merge(ctx: &mut Context) -> kalyx::Result<Assumptions> {
+    let empty = Assumptions::new();
+    let s1 =
+        empty
+            .with("x", Property::Positive, true, ctx)?
+            .with("y", Property::Real, true, ctx)?;
+    let s2 =
+        empty
+            .with("y", Property::Nonzero, true, ctx)?
+            .with("z", Property::Integer, true, ctx)?;
+    s1.merge(&s2, ctx)
+}
+
+fn verify_merged_scope(merged: &Assumptions) {
+    assert_eq!(merged.storage(), Storage::new(4, 14));
+    let mut check_ctx = default_context();
+    assert_decision(
+        merged
+            .ask_symbol("x", Property::Positive, &mut check_ctx)
+            .unwrap(),
+        (Truth::True, Evidence::Proved),
+        "merged x positive",
+    );
+    assert_decision(
+        merged
+            .ask_symbol("y", Property::Real, &mut check_ctx)
+            .unwrap(),
+        (Truth::True, Evidence::Proved),
+        "merged y real",
+    );
+    assert_decision(
+        merged
+            .ask_symbol("y", Property::Nonzero, &mut check_ctx)
+            .unwrap(),
+        (Truth::True, Evidence::Proved),
+        "merged y nonzero",
+    );
+    assert_decision(
+        merged
+            .ask_symbol("y", Property::Positive, &mut check_ctx)
+            .unwrap(),
+        (Truth::Unknown, Evidence::Unknown),
+        "merged y positive",
+    );
+    assert_decision(
+        merged
+            .ask_symbol("z", Property::Integer, &mut check_ctx)
+            .unwrap(),
+        (Truth::True, Evidence::Proved),
+        "merged z integer",
+    );
+}
+
+struct QueryFixture {
+    scope: Assumptions,
+    term_query: (Term, Property, (Truth, Evidence), &'static str),
+}
+
+fn build_symbol_and_term_fixture() -> QueryFixture {
+    let mut build = default_context();
+    let scope = Assumptions::new()
+        .with("x", Property::Positive, true, &mut build)
+        .unwrap()
+        .with("y", Property::Real, true, &mut build)
+        .unwrap();
+    let x = Term::symbol("x", &mut build).unwrap();
+    let y = Term::symbol("y", &mut build).unwrap();
+    let y_sq = y.power(2, &mut build).unwrap();
+    let x_mul_y_sq = Term::product(&[x, y_sq], &mut build).unwrap();
+    QueryFixture {
+        scope,
+        term_query: (
+            x_mul_y_sq,
+            Property::Nonnegative,
+            (Truth::True, Evidence::Proved),
+            "x * y^2 nonnegative",
+        ),
+    }
+}
+
+fn run_symbol_and_term_queries(
+    fixture: &QueryFixture,
+    ctx: &mut Context,
+) -> kalyx::Result<Vec<(Truth, Evidence)>> {
+    Ok(vec![
+        fixture.scope.ask_symbol("x", Property::Positive, ctx)?,
+        fixture.scope.ask_symbol("x", Property::Negative, ctx)?,
+        fixture.scope.ask_symbol("y", Property::Positive, ctx)?,
+        fixture
+            .scope
+            .query(&fixture.term_query.0, fixture.term_query.1, ctx)?,
+    ])
+}
+
+fn verify_symbol_and_term_results(results: &[(Truth, Evidence)]) {
+    let expected = [
+        (Truth::True, Evidence::Proved),
+        (Truth::False, Evidence::Refuted),
+        (Truth::Unknown, Evidence::Unknown),
+        (Truth::True, Evidence::Proved),
+    ];
+    assert_eq!(results.len(), expected.len());
+    for (idx, (&actual, &want)) in results.iter().zip(expected.iter()).enumerate() {
+        assert_decision(actual, want, &format!("symbol and term query #{idx}"));
+    }
+}
+
+struct InferenceFixture {
+    scope: Assumptions,
+    queries: Vec<(&'static str, Term, Property, (Truth, Evidence))>,
+}
+
+fn build_eleven_function_fixture() -> InferenceFixture {
+    let mut build = default_context();
+    let scope = Assumptions::new()
+        .with("r", Property::Real, true, &mut build)
+        .unwrap()
+        .with("p", Property::Positive, true, &mut build)
+        .unwrap()
+        .with("n", Property::Negative, true, &mut build)
+        .unwrap()
+        .with("nz", Property::Nonzero, true, &mut build)
+        .unwrap();
+    let r = Term::symbol("r", &mut build).unwrap();
+    let p = Term::symbol("p", &mut build).unwrap();
+    let n = Term::symbol("n", &mut build).unwrap();
+    let nz = Term::symbol("nz", &mut build).unwrap();
+    let three = Term::number(Rational::from(3_i64), &mut build).unwrap();
+
+    let queries = vec![
+        (
+            "sin(r) real",
+            Term::call("sin", std::slice::from_ref(&r), &mut build).unwrap(),
+            Property::Real,
+            (Truth::True, Evidence::Proved),
+        ),
+        (
+            "cos(r) real",
+            Term::call("cos", std::slice::from_ref(&r), &mut build).unwrap(),
+            Property::Real,
+            (Truth::True, Evidence::Proved),
+        ),
+        (
+            "tan(r) real",
+            Term::call("tan", std::slice::from_ref(&r), &mut build).unwrap(),
+            Property::Real,
+            (Truth::True, Evidence::Proved),
+        ),
+        (
+            "asin(r) real",
+            Term::call("asin", std::slice::from_ref(&r), &mut build).unwrap(),
+            Property::Real,
+            (Truth::True, Evidence::Proved),
+        ),
+        (
+            "acos(r) real",
+            Term::call("acos", std::slice::from_ref(&r), &mut build).unwrap(),
+            Property::Real,
+            (Truth::True, Evidence::Proved),
+        ),
+        (
+            "atan(r) real",
+            Term::call("atan", std::slice::from_ref(&r), &mut build).unwrap(),
+            Property::Real,
+            (Truth::True, Evidence::Proved),
+        ),
+        (
+            "exp(r) positive",
+            Term::call("exp", std::slice::from_ref(&r), &mut build).unwrap(),
+            Property::Positive,
+            (Truth::True, Evidence::Proved),
+        ),
+        (
+            "log(p) real",
+            Term::call("log", std::slice::from_ref(&p), &mut build).unwrap(),
+            Property::Real,
+            (Truth::True, Evidence::Proved),
+        ),
+        (
+            "sqrt(n) real",
+            Term::call("sqrt", std::slice::from_ref(&n), &mut build).unwrap(),
+            Property::Real,
+            (Truth::False, Evidence::Refuted),
+        ),
+        (
+            "rootn(p, 3) positive",
+            Term::call("rootn", &[p, three], &mut build).unwrap(),
+            Property::Positive,
+            (Truth::True, Evidence::Proved),
+        ),
+        (
+            "abs(nz) positive",
+            Term::call("abs", std::slice::from_ref(&nz), &mut build).unwrap(),
+            Property::Positive,
+            (Truth::True, Evidence::Proved),
+        ),
+    ];
+
+    InferenceFixture { scope, queries }
+}
+
+fn run_eleven_function_queries(
+    fixture: &InferenceFixture,
+    ctx: &mut Context,
+) -> kalyx::Result<Vec<(Truth, Evidence)>> {
+    let mut results = Vec::with_capacity(fixture.queries.len());
+    for (_, term, prop, _) in &fixture.queries {
+        results.push(fixture.scope.query(term, *prop, ctx)?);
+    }
+    Ok(results)
+}
+
+fn verify_eleven_function_results(fixture: &InferenceFixture, results: &[(Truth, Evidence)]) {
+    assert_eq!(results.len(), fixture.queries.len());
+    for ((label, _, _, expected), &actual) in fixture.queries.iter().zip(results.iter()) {
+        assert_decision(actual, *expected, label);
+    }
+}
+
+fn run_with_held_storage<T>(
+    limits: Limits,
+    frame_cost: Storage,
+    temp_cost: Storage,
+    op: impl FnOnce(&mut Context) -> kalyx::Result<T>,
+) -> (kalyx::Result<T>, u64, bool) {
+    let mut ctx = Context::new(limits, CancelFlag::new());
+    let frame = ctx.enter_frame().unwrap();
+    ctx.set_frame_cost(&frame, frame_cost).unwrap();
+    let temp = ctx.reserve(temp_cost).unwrap();
+    let retained_before = ctx.retained();
+    let outcome = op(&mut ctx);
+    let retained_unchanged = ctx.retained() == retained_before;
+    let work = ctx.work_used();
+    ctx.release(temp);
+    ctx.leave_frame(frame);
+    (outcome, work, retained_unchanged)
+}
+
+#[test]
+fn representative_assumptions_inputs_succeed_at_exact_limits_and_fail_one_below() {
+    // 1. Scope construction and merge.
+    let mut measure_ctx = default_context();
+    let merged = run_scope_construction_and_merge(&mut measure_ctx).unwrap();
+    let total_work = measure_ctx.work_used();
+    assert_eq!(total_work, 12);
+    verify_merged_scope(&merged);
+
+    let exact_limits = Limits::new()
+        .with_max_work(total_work)
+        .with_max_nodes(4)
+        .with_max_storage_bytes(14);
+    let mut exact_ctx = Context::new(exact_limits, CancelFlag::new());
+    let exact_merged = run_scope_construction_and_merge(&mut exact_ctx).unwrap();
+    assert_eq!(exact_ctx.work_used(), total_work);
+    assert_eq!(exact_merged, merged);
+
+    for (label, tight_limits, field, scope, allowed, required) in [
+        (
+            "scope construction work - 1",
+            exact_limits.with_max_work(total_work - 1),
+            LimitField::Work,
+            None,
+            total_work - 1,
+            total_work,
+        ),
+        (
+            "scope construction nodes - 1",
+            exact_limits.with_max_nodes(3),
+            LimitField::Nodes,
+            Some(LimitScope::Value),
+            3,
+            4,
+        ),
+        (
+            "scope construction storage_bytes - 1",
+            exact_limits.with_max_storage_bytes(13),
+            LimitField::StorageBytes,
+            Some(LimitScope::Value),
+            13,
+            14,
+        ),
+    ] {
+        let mut tight_ctx = Context::new(tight_limits, CancelFlag::new());
+        let err = run_scope_construction_and_merge(&mut tight_ctx).unwrap_err();
+        assert_resource_limit(&err, field, scope, allowed, required, label);
+        assert_eq!(tight_ctx.retained(), Storage::ZERO, "{label}");
+    }
+
+    // Standalone merge with an open frame and reserved temporary checks rollback of inputs and retained storage.
+    let mut build = default_context();
+    let s1 = Assumptions::new()
+        .with("x", Property::Positive, true, &mut build)
+        .unwrap()
+        .with("y", Property::Real, true, &mut build)
+        .unwrap();
+    let s2 = Assumptions::new()
+        .with("y", Property::Nonzero, true, &mut build)
+        .unwrap()
+        .with("z", Property::Integer, true, &mut build)
+        .unwrap();
+    let s1_before = s1.clone();
+    let s2_before = s2.clone();
+
+    let mut merge_measure = default_context();
+    let standalone_merged = s1.merge(&s2, &mut merge_measure).unwrap();
+    let merge_work = merge_measure.work_used();
+    assert_eq!(merge_work, 4);
+    assert_eq!(standalone_merged, merged);
+
+    let frame_cost = Storage::new(1, 5);
+    let temp_cost = Storage::new(1, 6);
+    let held_retained = Storage::new(2, 11);
+    let setup_work = 2_u64; // enter_frame + set_frame_cost
+
+    let exact_held_limits = Limits::new()
+        .with_max_work(setup_work + merge_work)
+        .with_max_nodes(held_retained.nodes + 4)
+        .with_max_storage_bytes(held_retained.bytes + 14);
+    let (held_merged, held_work, retained_ok) =
+        run_with_held_storage(exact_held_limits, frame_cost, temp_cost, |ctx| {
+            s1.merge(&s2, ctx)
+        });
+    assert!(retained_ok);
+    assert_eq!(held_merged.unwrap(), merged);
+    assert_eq!(held_work, setup_work + merge_work);
+
+    for (label, tight_limits, field, scope, allowed, required) in [
+        (
+            "standalone merge work - 1",
+            exact_held_limits.with_max_work(setup_work + merge_work - 1),
+            LimitField::Work,
+            None,
+            setup_work + merge_work - 1,
+            setup_work + merge_work,
+        ),
+        (
+            "standalone merge nodes - 1",
+            exact_held_limits.with_max_nodes(held_retained.nodes + 3),
+            LimitField::Nodes,
+            Some(LimitScope::Value),
+            held_retained.nodes + 3,
+            held_retained.nodes + 4,
+        ),
+        (
+            "standalone merge storage_bytes - 1",
+            exact_held_limits.with_max_storage_bytes(held_retained.bytes + 13),
+            LimitField::StorageBytes,
+            Some(LimitScope::Value),
+            held_retained.bytes + 13,
+            held_retained.bytes + 14,
+        ),
+    ] {
+        let (outcome, _, retained_ok) =
+            run_with_held_storage(tight_limits, frame_cost, temp_cost, |ctx| {
+                s1.merge(&s2, ctx)
+            });
+        let err = outcome.unwrap_err();
+        assert_resource_limit(&err, field, scope, allowed, required, label);
+        assert!(retained_ok, "{label}");
+        assert_eq!(s1, s1_before, "{label}");
+        assert_eq!(s2, s2_before, "{label}");
+    }
+
+    // 2. Direct symbol and algebraic term queries.
+    let query_fixture = build_symbol_and_term_fixture();
+    let scope_before = query_fixture.scope.clone();
+    let mut query_measure = default_context();
+    let query_results = run_symbol_and_term_queries(&query_fixture, &mut query_measure).unwrap();
+    let query_work = query_measure.work_used();
+    assert_eq!(query_work, 10);
+    verify_symbol_and_term_results(&query_results);
+
+    let (exact_query_results, exact_query_work, retained_ok) = run_with_held_storage(
+        Limits::new().with_max_work(setup_work + query_work),
+        frame_cost,
+        temp_cost,
+        |ctx| run_symbol_and_term_queries(&query_fixture, ctx),
+    );
+    assert!(retained_ok);
+    verify_symbol_and_term_results(&exact_query_results.unwrap());
+    assert_eq!(exact_query_work, setup_work + query_work);
+
+    let (tight_query_res, _, retained_ok) = run_with_held_storage(
+        Limits::new().with_max_work(setup_work + query_work - 1),
+        frame_cost,
+        temp_cost,
+        |ctx| run_symbol_and_term_queries(&query_fixture, ctx),
+    );
+    assert!(retained_ok);
+    assert_resource_limit(
+        &tight_query_res.unwrap_err(),
+        LimitField::Work,
+        None,
+        setup_work + query_work - 1,
+        setup_work + query_work,
+        "symbol and term queries work - 1",
+    );
+    assert_eq!(query_fixture.scope, scope_before);
+
+    // 3. Eleven registered function inferences.
+    let infer_fixture = build_eleven_function_fixture();
+    let infer_scope_before = infer_fixture.scope.clone();
+    let mut infer_measure = default_context();
+    let infer_results = run_eleven_function_queries(&infer_fixture, &mut infer_measure).unwrap();
+    let infer_work = infer_measure.work_used();
+    assert_eq!(infer_work, 23);
+    verify_eleven_function_results(&infer_fixture, &infer_results);
+
+    let (exact_infer_results, exact_infer_work, retained_ok) = run_with_held_storage(
+        Limits::new().with_max_work(setup_work + infer_work),
+        frame_cost,
+        temp_cost,
+        |ctx| run_eleven_function_queries(&infer_fixture, ctx),
+    );
+    assert!(retained_ok);
+    verify_eleven_function_results(&infer_fixture, &exact_infer_results.unwrap());
+    assert_eq!(exact_infer_work, setup_work + infer_work);
+
+    let (tight_infer_res, _, retained_ok) = run_with_held_storage(
+        Limits::new().with_max_work(setup_work + infer_work - 1),
+        frame_cost,
+        temp_cost,
+        |ctx| run_eleven_function_queries(&infer_fixture, ctx),
+    );
+    assert!(retained_ok);
+    assert_resource_limit(
+        &tight_infer_res.unwrap_err(),
+        LimitField::Work,
+        None,
+        setup_work + infer_work - 1,
+        setup_work + infer_work,
+        "eleven-function inference work - 1",
+    );
+    assert_eq!(infer_fixture.scope, infer_scope_before);
+}
+
+#[test]
+fn cancellation_at_every_charge_point_of_assumptions_operations() {
+    let query_fixture = build_symbol_and_term_fixture();
+    let infer_fixture = build_eleven_function_fixture();
+    let held = Storage::new(2, 11);
+
+    let check_case = |label: &str,
+                      expected_polls: u64,
+                      expected_work: u64,
+                      run: &dyn Fn(&mut Context) -> kalyx::Result<()>,
+                      verify_inputs: &dyn Fn()| {
+        let probe = CountingProbe::never();
+        let mut ctx = observed(Limits::new(), &probe);
+        let temp = ctx.reserve(held).unwrap();
+        run(&mut ctx).unwrap();
+        assert_eq!(probe.polls(), expected_polls, "{label}: polls");
+        assert_eq!(ctx.work_used(), expected_work, "{label}: work");
+        assert_eq!(ctx.retained(), held, "{label}: retained");
+        verify_inputs();
+        ctx.release(temp);
+
+        // Immediate cancellation before any work is charged.
+        let immediate_probe = CountingProbe::after(0);
+        let mut immediate_ctx = observed(Limits::new(), &immediate_probe);
+        let temp = immediate_ctx.reserve(held).unwrap();
+        let err = run(&mut immediate_ctx).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Cancelled, "{label}: immediate");
+        assert_eq!(immediate_probe.polls(), 1, "{label}: immediate polls");
+        assert_eq!(immediate_ctx.work_used(), 0, "{label}: immediate work");
+        assert_eq!(
+            immediate_ctx.retained(),
+            held,
+            "{label}: immediate retained"
+        );
+        verify_inputs();
+        immediate_ctx.release(temp);
+
+        // Step-by-step cancellation at every charge point 1..=K.
+        for k in 1..=expected_polls {
+            let point_probe = CountingProbe::after(k - 1);
+            let mut point_ctx = observed(Limits::new(), &point_probe);
+            let temp = point_ctx.reserve(held).unwrap();
+            let err = run(&mut point_ctx).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Cancelled, "{label}: point {k}");
+            assert_eq!(point_probe.polls(), k, "{label}: point {k} polls");
+            if k == 1 {
+                assert_eq!(point_ctx.work_used(), 0, "{label}: point 1 work");
+            }
+            assert!(
+                point_ctx.work_used() < expected_work,
+                "{label}: point {k} work"
+            );
+            assert_eq!(point_ctx.retained(), held, "{label}: point {k} retained");
+            verify_inputs();
+            point_ctx.release(temp);
+        }
+
+        // Exact charge-count allowance succeeds.
+        let pass_probe = CountingProbe::after(expected_polls);
+        let mut pass_ctx = observed(Limits::new(), &pass_probe);
+        let temp = pass_ctx.reserve(held).unwrap();
+        run(&mut pass_ctx).unwrap();
+        assert_eq!(pass_probe.polls(), expected_polls, "{label}: pass polls");
+        assert_eq!(pass_ctx.work_used(), expected_work, "{label}: pass work");
+        assert_eq!(pass_ctx.retained(), held, "{label}: pass retained");
+        verify_inputs();
+        pass_ctx.release(temp);
+    };
+
+    check_case(
+        "scope construction and merge",
+        8,
+        12,
+        &|ctx| {
+            let merged = run_scope_construction_and_merge(ctx)?;
+            verify_merged_scope(&merged);
+            Ok(())
+        },
+        &|| {},
+    );
+
+    let mut setup_ctx = default_context();
+    let merge_left = Assumptions::new()
+        .with("x", Property::Positive, true, &mut setup_ctx)
+        .unwrap()
+        .with("y", Property::Real, true, &mut setup_ctx)
+        .unwrap();
+    let merge_right = Assumptions::new()
+        .with("y", Property::Nonzero, true, &mut setup_ctx)
+        .unwrap()
+        .with("z", Property::Integer, true, &mut setup_ctx)
+        .unwrap();
+    let merge_left_snapshot = merge_left.clone();
+    let merge_right_snapshot = merge_right.clone();
+    check_case(
+        "standalone scope merge",
+        4,
+        4,
+        &|ctx| {
+            let merged = merge_left.merge(&merge_right, ctx)?;
+            verify_merged_scope(&merged);
+            Ok(())
+        },
+        &|| {
+            assert_eq!(merge_left, merge_left_snapshot);
+            assert_eq!(merge_right, merge_right_snapshot);
+        },
+    );
+
+    let query_scope_snapshot = query_fixture.scope.clone();
+    check_case(
+        "symbol and term queries",
+        7,
+        10,
+        &|ctx| {
+            let results = run_symbol_and_term_queries(&query_fixture, ctx)?;
+            verify_symbol_and_term_results(&results);
+            Ok(())
+        },
+        &|| {
+            assert_eq!(query_fixture.scope, query_scope_snapshot);
+        },
+    );
+
+    let infer_scope_snapshot = infer_fixture.scope.clone();
+    check_case(
+        "eleven-function inference",
+        23,
+        23,
+        &|ctx| {
+            let results = run_eleven_function_queries(&infer_fixture, ctx)?;
+            verify_eleven_function_results(&infer_fixture, &results);
+            Ok(())
+        },
+        &|| {
+            assert_eq!(infer_fixture.scope, infer_scope_snapshot);
+        },
+    );
+}
+
+const RANDOM_ASSUMPTIONS_SEED: u64 = 0x5EED_0000_0000_0104;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum RandomAssumptionsOutcome {
+    Scope { storage: Storage, len: usize },
+    Decision(Truth, Evidence),
+}
+
+type RandomAssumptionsResult =
+    std::result::Result<RandomAssumptionsOutcome, (ErrorKind, Option<FaultKind>, Option<LimitId>)>;
+
+fn build_random_assumptions_term(
+    seq: &mut Sequence,
+    symbols: &[&str],
+    depth: usize,
+    ctx: &mut Context,
+) -> Term {
+    if depth == 0 {
+        return match seq.index(5) {
+            0 => Term::number(rational(seq.next_in(-4, 4), seq.next_in(1, 3), ctx), ctx).unwrap(),
+            1 => Term::constant(seq.pick(&["pi", "i"]), ctx).unwrap(),
+            _ => Term::symbol(seq.pick(symbols), ctx).unwrap(),
+        };
+    }
+
+    match seq.index(6) {
+        0 => {
+            let base = build_random_assumptions_term(seq, symbols, depth - 1, ctx);
+            let exp = *seq.pick(&[-2_i64, -1, 0, 1, 2, 3]);
+            base.power(exp, ctx).unwrap_or(base)
+        }
+        1 => {
+            let left = build_random_assumptions_term(seq, symbols, depth - 1, ctx);
+            let right = build_random_assumptions_term(seq, symbols, depth - 1, ctx);
+            Term::product(&[left, right], ctx).unwrap()
+        }
+        2 => {
+            let left = build_random_assumptions_term(seq, symbols, depth - 1, ctx);
+            let right = build_random_assumptions_term(seq, symbols, depth - 1, ctx);
+            Term::sum(&[left, right], ctx).unwrap()
+        }
+        _ => {
+            let fn_name = *seq.pick(&[
+                "sin", "cos", "tan", "asin", "acos", "atan", "exp", "log", "sqrt", "rootn", "abs",
+            ]);
+            let arg = build_random_assumptions_term(seq, symbols, depth - 1, ctx);
+            if fn_name == "rootn" {
+                let deg = match seq.index(3) {
+                    0 => Term::number(Rational::from(2_i64), ctx).unwrap(),
+                    1 => Term::number(Rational::from(3_i64), ctx).unwrap(),
+                    _ => Term::symbol(seq.pick(symbols), ctx).unwrap(),
+                };
+                Term::call("rootn", &[arg.clone(), deg], ctx).unwrap_or(arg)
+            } else {
+                Term::call(fn_name, std::slice::from_ref(&arg), ctx).unwrap_or(arg)
+            }
+        }
+    }
+}
+
+fn build_random_scope(seq: &mut Sequence, symbols: &[&str], ctx: &mut Context) -> Assumptions {
+    let mut scope = Assumptions::new();
+    let count = seq.index(5);
+    for _ in 0..count {
+        let name = *seq.pick(symbols);
+        let prop = *seq.pick(&Property::ALL);
+        let holds = seq.index(2) == 0;
+        if let Ok(next) = scope.with(name, prop, holds, ctx) {
+            scope = next;
+        }
+    }
+    scope
+}
+
+fn run_random_assumptions_case(index: u64) -> (RandomAssumptionsResult, bool, u64) {
+    let mut seq = Sequence::new(RANDOM_ASSUMPTIONS_SEED + index);
+    let mut build = default_context();
+    let valid_symbols = ["x", "y", "z", "r", "p", "n", "nz", "w"];
+    let all_names = [
+        "x",
+        "y",
+        "z",
+        "r",
+        "p",
+        "n",
+        "nz",
+        "w",
+        "pi",
+        "i",
+        "undefined",
+        "",
+        "1bad",
+        "a b",
+    ];
+
+    let scope_a = build_random_scope(&mut seq, &valid_symbols, &mut build);
+    let scope_b = build_random_scope(&mut seq, &valid_symbols, &mut build);
+    let term = build_random_assumptions_term(&mut seq, &valid_symbols, 2, &mut build);
+    let name = *seq.pick(&all_names);
+    let name_2 = *seq.pick(&valid_symbols);
+    let prop = *seq.pick(&Property::ALL);
+    let prop_2 = *seq.pick(&Property::ALL);
+    let holds = seq.index(2) == 0;
+    let holds_2 = seq.index(2) == 0;
+    let op = seq.index(5);
+
+    let limits = match seq.index(7) {
+        0 => Limits::new().with_max_work(u64::try_from(seq.next_in(0, 12)).unwrap()),
+        1 => Limits::new().with_max_nodes(u64::try_from(seq.next_in(1, 6)).unwrap()),
+        2 => Limits::new().with_max_storage_bytes(u64::try_from(seq.next_in(8, 30)).unwrap()),
+        3 => Limits::new()
+            .with_max_work(u64::try_from(seq.next_in(1, 16)).unwrap())
+            .with_max_nodes(u64::try_from(seq.next_in(2, 8)).unwrap())
+            .with_max_storage_bytes(u64::try_from(seq.next_in(10, 40)).unwrap()),
+        _ => Limits::new(),
+    };
+
+    let mut ctx = Context::new(limits, CancelFlag::new());
+    let held_frame =
+        if limits.max_work >= 2 && limits.max_nodes >= 1 && limits.max_storage_bytes >= 5 {
+            let frame = ctx.enter_frame().unwrap();
+            ctx.set_frame_cost(&frame, Storage::new(1, 5)).unwrap();
+            Some(frame)
+        } else {
+            None
+        };
+    let held_temp = ctx.reserve(Storage::new(1, 4)).ok();
+    let retained_before = ctx.retained();
+    let scope_a_before = scope_a.clone();
+    let scope_b_before = scope_b.clone();
+
+    let result: kalyx::Result<RandomAssumptionsOutcome> =
+        match op {
+            0 => scope_a.with(name, prop, holds, &mut ctx).map(|scope| {
+                RandomAssumptionsOutcome::Scope {
+                    storage: scope.storage(),
+                    len: scope.len(),
+                }
+            }),
+            1 => scope_a
+                .merge(&scope_b, &mut ctx)
+                .map(|scope| RandomAssumptionsOutcome::Scope {
+                    storage: scope.storage(),
+                    len: scope.len(),
+                }),
+            2 => scope_a
+                .ask_symbol(name, prop, &mut ctx)
+                .map(|(truth, evidence)| RandomAssumptionsOutcome::Decision(truth, evidence)),
+            3 => scope_a
+                .query(&term, prop, &mut ctx)
+                .map(|(truth, evidence)| RandomAssumptionsOutcome::Decision(truth, evidence)),
+            _ => scope_a
+                .with(name, prop, holds, &mut ctx)
+                .and_then(|mid| mid.with(name_2, prop_2, holds_2, &mut ctx))
+                .map(|scope| RandomAssumptionsOutcome::Scope {
+                    storage: scope.storage(),
+                    len: scope.len(),
+                }),
+        };
+
+    let unchanged =
+        ctx.retained() == retained_before && scope_a == scope_a_before && scope_b == scope_b_before;
+    let work = ctx.work_used();
+    if let Some(temp) = held_temp {
+        ctx.release(temp);
+    }
+    if let Some(frame) = held_frame {
+        ctx.leave_frame(frame);
+    }
+
+    let summary = match result {
+        Ok(RandomAssumptionsOutcome::Scope { storage, len }) => {
+            assert_eq!(storage.nodes, len as u64 + 1);
+            assert!(storage.bytes >= 8);
+            Ok(RandomAssumptionsOutcome::Scope { storage, len })
+        }
+        Ok(RandomAssumptionsOutcome::Decision(truth, evidence)) => {
+            assert_eq!(evidence.truth(), truth);
+            assert_ne!(evidence, Evidence::NumericEvidence);
+            Ok(RandomAssumptionsOutcome::Decision(truth, evidence))
+        }
+        Err(err) => {
+            let fault = match err.kind() {
+                ErrorKind::Fault(kind) => Some(kind),
+                _ => None,
+            };
+            let limit = err.exceeded().map(|e| e.id().clone());
+            Err((err.kind(), fault, limit))
+        }
+    };
+
+    (summary, unchanged, work)
+}
+
+#[test]
+fn seeded_random_assumptions_operations_and_deep_query_never_panic() {
+    let mut ok_scope_count = 0_u64;
+    let mut ok_decision_count = 0_u64;
+    let mut contradictory_errs = 0_u64;
+    let mut unsupported_errs = 0_u64;
+    let mut syntax_errs = 0_u64;
+    let mut work_errs = 0_u64;
+    let mut node_errs = 0_u64;
+    let mut byte_errs = 0_u64;
+
+    for index in 0..1_000_u64 {
+        let attempt = catch_unwind(|| run_random_assumptions_case(index));
+        assert!(attempt.is_ok(), "random assumptions case {index} panicked");
+        let (outcome, unchanged, work) = attempt.unwrap();
+        assert!(
+            unchanged,
+            "case {index}: inputs or retained storage changed"
+        );
+        let (replay_outcome, _, replay_work) = run_random_assumptions_case(index);
+        assert_eq!(
+            replay_outcome, outcome,
+            "case {index}: deterministic outcome"
+        );
+        assert_eq!(replay_work, work, "case {index}: deterministic work");
+
+        match outcome {
+            Ok(RandomAssumptionsOutcome::Scope { .. }) => ok_scope_count += 1,
+            Ok(RandomAssumptionsOutcome::Decision(..)) => ok_decision_count += 1,
+            Err((_, Some(FaultKind::ContradictoryAssumptions), None)) => contradictory_errs += 1,
+            Err((_, Some(FaultKind::Unsupported), None)) => unsupported_errs += 1,
+            Err((_, Some(FaultKind::Syntax), None)) => syntax_errs += 1,
+            Err((ErrorKind::ResourceLimit, None, Some(LimitId::Field(LimitField::Work)))) => {
+                work_errs += 1
+            }
+            Err((ErrorKind::ResourceLimit, None, Some(LimitId::Field(LimitField::Nodes)))) => {
+                node_errs += 1
+            }
+            Err((
+                ErrorKind::ResourceLimit,
+                None,
+                Some(LimitId::Field(LimitField::StorageBytes)),
+            )) => byte_errs += 1,
+            Err(other) => panic!("case {index}: unexpected error {other:?}"),
+        }
+    }
+
+    assert!(ok_scope_count > 0);
+    assert!(ok_decision_count > 0);
+    assert!(contradictory_errs > 0);
+    assert!(unsupported_errs > 0);
+    assert!(syntax_errs > 0);
+    assert!(work_errs > 0);
+    assert!(node_errs > 0);
+    assert!(byte_errs > 0);
+
+    // Deeply nested call query on a 2 MiB thread stack without stack overflow.
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let wide = Limits::new()
+                .with_max_depth(3_000)
+                .with_max_work(100_000)
+                .with_max_nodes(100_000)
+                .with_max_storage_bytes(16 << 20);
+            let mut build = Context::new(wide, CancelFlag::new());
+            let scope = Assumptions::new()
+                .with("x", Property::Real, true, &mut build)
+                .unwrap();
+
+            let mut deep_term = Term::symbol("x", &mut build).unwrap();
+            let fns = ["sin", "cos"];
+            for idx in 0..2_499 {
+                let fname = fns[idx % fns.len()];
+                deep_term =
+                    Term::call(fname, std::slice::from_ref(&deep_term), &mut build).unwrap();
+            }
+            assert_eq!(deep_term.depth(), 2_500);
+
+            let mut query_ctx = Context::new(wide, CancelFlag::new());
+            let decision = scope
+                .query(&deep_term, Property::Real, &mut query_ctx)
+                .unwrap();
+            assert_decision(
+                decision,
+                (Truth::True, Evidence::Proved),
+                "deep nested real query on 2 MiB stack",
+            );
+            assert_eq!(query_ctx.work_used(), 2_500);
+
+            let unconstrained_decision = Assumptions::new()
+                .query(&deep_term, Property::Real, &mut query_ctx)
+                .unwrap();
+            assert_decision(
+                unconstrained_decision,
+                (Truth::Unknown, Evidence::Unknown),
+                "deep nested real query without assumption on 2 MiB stack",
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }

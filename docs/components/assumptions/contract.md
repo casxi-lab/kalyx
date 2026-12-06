@@ -17,15 +17,7 @@ function inference slots to the [function registry](../registry/contract.md).
 **Status.** Implemented in `src/assumptions.rs` and `src/assumptions/`, at tier
 A1 (tested with a written contract; no A3 upgrade). Its first production caller
 is the local normalization and assumption queries of function expressions in
-release 0.2.
-
-### Current deviations
-
-- Testing obligation 8 (representative inputs passing at exact limits and
-  failing one unit, node, or byte below, cancellation at every charge point,
-  1,000 seeded random operations without panicking, and querying deeply nested
-  terms on a 2 MiB thread stack) is pending the follow-up resource-bound test
-  batch.
+release 0.2. Current deviations: None.
 
 ## Interface
 
@@ -213,9 +205,27 @@ Each `Property` variant denotes an exact union of these six witness classes:
    compatible merges succeed, while contradictory single-symbol facts and
    contradictory scope merges fail with `FaultKind::ContradictoryAssumptions`
    (`ErrorClass::Input`) leaving inputs and `Context::retained()` unchanged.
-8. **Resource bounds, cancellation, randomized runs, and stack depth.**
-   Representative scope construction, symbol/term queries, and eleven-function
-   inference inputs pass at exact limits and fail with `ResourceLimit` at one
-   unit/node/byte below, fail with `Cancelled` at every charge point `1..=K`,
-   survive 1,000 seeded random operations without panicking, and query deeply
-   nested terms on a 2 MiB thread stack without stack overflow.
+8. **Resource bounds, cancellation, randomized runs, and stack depth.** In
+   `tests/assumptions.rs`:
+   - `representative_assumptions_inputs_succeed_at_exact_limits_and_fail_one_below`
+     verifies scope construction and merge (`12` work units total, `4`
+     standalone merge work units, storage `(4, 14)`), direct symbol and
+     `x * y^2` term queries (`10` work units), and eleven-function registry
+     inference queries (`23` work units) at exact `max_work`, `max_nodes`, and
+     `max_storage_bytes` limits (including with retained frames and
+     temporaries) and one unit, node, or byte below (`ResourceLimit` with
+     unchanged inputs and `Context::retained()`);
+   - `cancellation_at_every_charge_point_of_assumptions_operations` verifies
+     immediate cancellation (`0` work charged) and step-by-step cancellation
+     at every charge point `1..=K` (`K = 8` for scope construction and merge,
+     `K = 4` for standalone scope merge, `K = 7` for symbol and term queries,
+     and `K = 23` for eleven-function inference) with unchanged inputs and
+     `Context::retained()`;
+   - `seeded_random_assumptions_operations_and_deep_query_never_panic` runs
+     1,000 fixed-seed (`0x5EED_0000_0000_0104`) random library-entry calls
+     across `with`, `merge`, `ask_symbol`, and `query` (covering all nine
+     `Property` variants, all eleven registered functions, valid/reserved/invalid
+     names, compatible and contradictory scopes, and mixed limits)
+     deterministically without panicking while preserving inputs and
+     `Context::retained()`, and queries a 2,500-deep nested call term on a
+     2 MiB thread stack (`2,500` work units) without stack overflow.
