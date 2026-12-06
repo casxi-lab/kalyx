@@ -339,7 +339,10 @@ fn irreducible_certificate_is_only_constructible_via_checked_path() {
     let ring = PolynomialRing::new(Rationals, "x", &mut ctx).unwrap();
     let term = parse("(2*x - 1)*(x^2 + 1)*(x^3 - 2)", &mut ctx).unwrap();
     let poly = ring.expand(&term, &mut ctx).unwrap();
-    let fac = factor_univariate(&ring, &poly, &mut ctx).unwrap();
+    let fac = factor_univariate(&ring, &poly, &mut ctx)
+        .unwrap()
+        .into_value()
+        .unwrap();
 
     assert_eq!(fac.factors().len(), 3);
     for entry in fac.factors() {

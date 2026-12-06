@@ -56,7 +56,7 @@ pub const INDEPENDENT_IRREDUCIBILITY_MAX_DEGREE: u64 = 5;
 const MAX_GOOD_PRIMES_COMPARED: usize = 3;
 
 #[cfg(test)]
-pub(crate) mod cr_counters {
+pub(crate) mod foundation_counters {
     use std::cell::Cell;
 
     thread_local! {
@@ -135,13 +135,9 @@ impl FactorizationFailure {
         }
     }
 
-    /// Converts a self-check failure into `Error(FaultKind::Internal)`.
-    pub(crate) fn into_internal_error(self) -> Error {
-        match self {
-            Self::SelfCheck(message) | Self::MethodAbandoned(message) => {
-                Error::new(FaultKind::Internal, None, message)
-            }
-        }
+    /// Builds an internal fault for a failed mathematical self-check.
+    pub(crate) fn self_check_error(message: &'static str) -> Error {
+        Error::new(FaultKind::Internal, None, message)
     }
 }
 
@@ -163,7 +159,7 @@ impl FactorizationFailure {
 /// let mut context = Context::new(Limits::new(), CancelFlag::new());
 /// let ring = PolynomialRing::new(Rationals, "x", &mut context).unwrap();
 /// let p = ring.expand(&parse("x^2 + 1", &mut context).unwrap(), &mut context).unwrap();
-/// let fac = factor_univariate(&ring, &p, &mut context).unwrap();
+/// let fac = factor_univariate(&ring, &p, &mut context).unwrap().into_value().unwrap();
 /// let _cert = fac.factors()[0].certificate();
 /// ```
 #[derive(Clone, Debug)]
@@ -357,6 +353,11 @@ impl Factorization {
 /// [`INDEPENDENT_IRREDUCIBILITY_MAX_DEGREE`], and crate-internal
 /// [`IrreducibleCertificate`] minting.
 ///
+/// Returns `Ok(Settled::Value(Factorization))` when factorization and
+/// verification complete, or `Ok(Settled::State(MathState::NotApplicable))` if
+/// a bounded verification method (such as degree-5 Rabin irreducibility search)
+/// legitimately exhausts [`FACTOR_MAX_PRIMES`] without a witness.
+///
 /// # Errors
 ///
 /// Returns `ResourceLimit` when work, integer bit, exponent, node, or storage
@@ -368,24 +369,14 @@ pub fn factor_univariate(
     ring: &PolynomialRing<Rationals>,
     polynomial: &Polynomial<Rationals>,
     context: &mut Context,
-) -> Result<Factorization> {
-    match factor_univariate_with_limits(
+) -> Result<Settled<Factorization>> {
+    factor_univariate_with_limits(
         ring,
         polynomial,
         FACTOR_MAX_PRIMES,
         FACTOR_MAX_PRIME_MODULUS,
         context,
-    )? {
-        Settled::Value(factorization) => Ok(factorization),
-        Settled::State(MathState::NotApplicable) => Err(FactorizationFailure::MethodAbandoned(
-            "factorization verification abandoned within prime limit",
-        )
-        .into_internal_error()),
-        Settled::State(_) => Err(FactorizationFailure::SelfCheck(
-            "unexpected settled state in factor_univariate",
-        )
-        .into_internal_error()),
-    }
+    )
 }
 
 /// Crate-internal entry point for [`factor_univariate`] with explicit prime
@@ -587,10 +578,9 @@ pub(crate) fn select_good_prime(
     let (target_deg, leading) = match prim_terms.last() {
         Some((deg, lc)) if *deg >= 2 => (*deg, lc),
         _ => {
-            return Err(FactorizationFailure::SelfCheck(
+            return Err(FactorizationFailure::self_check_error(
                 "good prime selection requires degree >= 2",
-            )
-            .into_internal_error());
+            ));
         }
     };
 
@@ -605,29 +595,38 @@ pub(crate) fn select_good_prime(
 
     loop {
         let next_prime = primes.next_prime();
-        let over_cap = match next_prime {
-            Some(p) => primes_tried >= max_primes || p > max_prime_modulus,
-            None => true,
+        let cap_exceeded = match next_prime {
+            Some(_) if primes_tried >= max_primes => Some(LimitExceeded::new(
+                LimitId::Field(LimitField::Work),
+                None,
+                max_primes,
+                LimitAmount::Required(primes_tried.saturating_add(1)),
+            )),
+            Some(p) if p > max_prime_modulus => Some(LimitExceeded::new(
+                LimitId::Field(LimitField::Work),
+                None,
+                u64::from(max_prime_modulus),
+                LimitAmount::Required(u64::from(p)),
+            )),
+            None => Some(LimitExceeded::new(
+                LimitId::Field(LimitField::Work),
+                None,
+                u64::from(max_prime_modulus),
+                LimitAmount::Bound(u64::from(u32::MAX)),
+            )),
+            Some(_) => None,
         };
-        if over_cap {
+        if let Some(exceeded) = cap_exceeded {
             if let Some(found) = best {
                 return Ok(found);
             }
-            return Err(Error::resource_limit(
-                LimitExceeded::new(
-                    LimitId::Field(LimitField::Work),
-                    None,
-                    max_primes,
-                    LimitAmount::Required(primes_tried.saturating_add(1)),
-                ),
-                None,
-            ));
+            return Err(Error::resource_limit(exceeded, None));
         }
 
         let Some(prime) = next_prime else {
-            return Err(
-                FactorizationFailure::SelfCheck("prime stream missing value").into_internal_error(),
-            );
+            return Err(FactorizationFailure::self_check_error(
+                "prime stream missing value",
+            ));
         };
         primes_tried = primes_tried.saturating_add(1);
         context.charge(1)?;
@@ -641,7 +640,7 @@ pub(crate) fn select_good_prime(
         }
 
         #[cfg(test)]
-        let () = cr_counters::record_prime_field();
+        let () = foundation_counters::record_prime_field();
         let field = PrimeField::new(prime, context)?;
         let fp_ring = PolynomialRing::new(field, variable, context)?;
         let f_p = reduce_int_terms_to_fp(prim_terms, &field, &fp_ring, context)?;
@@ -674,10 +673,9 @@ pub(crate) fn select_good_prime(
         if good_count >= MAX_GOOD_PRIMES_COMPARED {
             return match best {
                 Some(found) => Ok(found),
-                None => Err(FactorizationFailure::SelfCheck(
+                None => Err(FactorizationFailure::self_check_error(
                     "missing best prime after good reductions",
-                )
-                .into_internal_error()),
+                )),
             };
         }
     }

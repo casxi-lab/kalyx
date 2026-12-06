@@ -82,7 +82,7 @@ The module `kalyx::algebra` exports:
   for Berlekamp factorization over $\mathbb{F}_p[x]$.
 - `INDEPENDENT_IRREDUCIBILITY_MAX_DEGREE: u64 = 5`, the maximum factor degree
   checked by the independent irreducibility verifier.
-- `factor_univariate(ring, polynomial, context) -> Result<Factorization>`.
+- `factor_univariate(ring, polynomial, context) -> Result<Settled<Factorization>>`.
 - `IrreducibleFactor`, with `factor() -> &Polynomial<Rationals>`,
   `multiplicity() -> u64`, and crate-internal
   `certificate() -> &IrreducibleCertificate`, deriving `Clone` and `Debug`.

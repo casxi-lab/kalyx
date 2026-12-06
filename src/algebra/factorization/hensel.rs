@@ -23,10 +23,9 @@ pub(crate) fn landau_mignotte_bound(
     let degree = match terms.last() {
         Some((deg, _)) => *deg,
         None => {
-            return Err(FactorizationFailure::SelfCheck(
+            return Err(FactorizationFailure::self_check_error(
                 "landau-mignotte bound on zero polynomial",
-            )
-            .into_internal_error());
+            ));
         }
     };
     let mut norm1 = Integer::from(0_i64);
@@ -61,25 +60,22 @@ pub(crate) fn hensel_lift(
     let (input_deg, leading) = match input_terms.last() {
         Some((deg, lc)) if *deg >= 2 => (*deg, lc),
         _ => {
-            return Err(
-                FactorizationFailure::SelfCheck("hensel input must have degree >= 2")
-                    .into_internal_error(),
-            );
+            return Err(FactorizationFailure::self_check_error(
+                "hensel input must have degree >= 2",
+            ));
         }
     };
     if mod_factors.len() < 2 {
-        return Err(FactorizationFailure::SelfCheck(
+        return Err(FactorizationFailure::self_check_error(
             "hensel lift requires at least two modular factors",
-        )
-        .into_internal_error());
+        ));
     }
 
     let leading_mod = field.from_integer(leading, context)?;
     if leading_mod.value() == 0 {
-        return Err(
-            FactorizationFailure::SelfCheck("hensel prime divides leading coefficient")
-                .into_internal_error(),
-        );
+        return Err(FactorizationFailure::self_check_error(
+            "hensel prime divides leading coefficient",
+        ));
     }
     let f_mod_p = reduce_int_terms_to_fp(input_terms, field, fp_ring, context)?;
     let f_monic_p = fp_ring.monic(&f_mod_p, context)?;
@@ -94,18 +90,16 @@ pub(crate) fn hensel_lift(
         context.charge(1)?;
         let div = fp_ring.divide_with_remainder(&f_monic_p, factor, context)?;
         if !div.remainder().is_zero() {
-            return Err(FactorizationFailure::SelfCheck(
+            return Err(FactorizationFailure::self_check_error(
                 "hensel cofactor division left nonzero remainder",
-            )
-            .into_internal_error());
+            ));
         }
         let other = fp_ring.multiply(div.quotient(), &lc_poly_p, context)?;
         let bezout = fp_ring.extended_gcd(&other, factor, context)?;
         if bezout.gcd().degree() != Some(0) {
-            return Err(
-                FactorizationFailure::SelfCheck("hensel modular factors are not coprime")
-                    .into_internal_error(),
-            );
+            return Err(FactorizationFailure::self_check_error(
+                "hensel modular factors are not coprime",
+            ));
         }
         let inv = fp_ring.remainder(bezout.left(), factor, context)?;
         cofactors.push(inv);
@@ -187,19 +181,18 @@ pub(crate) fn verify_hensel_congruence(
     let poly_ring = PolynomialRing::new(res_ring, variable, context)?;
     let expected = build_residue_poly(&poly_ring, input_terms, context)?;
     if !residue_polys_equal(&product, &expected) {
-        return Err(
-            FactorizationFailure::SelfCheck("hensel congruence verification failed")
-                .into_internal_error(),
-        );
+        return Err(FactorizationFailure::self_check_error(
+            "hensel congruence verification failed",
+        ));
     }
     Ok(())
 }
 
-/// Constructs a [`ResidueRing`] for `modulus` and records the CR call counter
-/// in test builds.
+/// Constructs a [`ResidueRing`] for `modulus` and records the foundation call
+/// counter in test builds.
 pub(crate) fn new_residue_ring(modulus: &Integer, context: &mut Context) -> Result<ResidueRing> {
     #[cfg(test)]
-    let () = super::cr_counters::record_residue_ring();
+    let () = super::foundation_counters::record_residue_ring();
     ResidueRing::new(modulus, context)
 }
 
@@ -336,10 +329,9 @@ fn compute_lift_error(
                 (pd, &zero, pc)
             }
             (None, None) => {
-                return Err(
-                    FactorizationFailure::SelfCheck("hensel error cursor out of bounds")
-                        .into_internal_error(),
-                );
+                return Err(FactorizationFailure::self_check_error(
+                    "hensel error cursor out of bounds",
+                ));
             }
         };
 
@@ -350,19 +342,17 @@ fn compute_lift_error(
         let quot = match Integers.exact_divide(&diff, modulus, context)? {
             RingQuotient::Quotient(q) => q,
             RingQuotient::Inexact => {
-                return Err(FactorizationFailure::SelfCheck(
+                return Err(FactorizationFailure::self_check_error(
                     "hensel intermediate congruence failed",
-                )
-                .into_internal_error());
+                ));
             }
         };
         let err_coeff = field.from_integer(&quot, context)?;
         if err_coeff.value() != 0 {
             if deg >= input_deg {
-                return Err(FactorizationFailure::SelfCheck(
+                return Err(FactorizationFailure::self_check_error(
                     "hensel error degree reached input degree",
-                )
-                .into_internal_error());
+                ));
             }
             error_terms.push((deg, err_coeff));
         }
@@ -423,10 +413,9 @@ fn add_scaled_fp_delta(
                 d_idx += 1;
             }
             (None, None) => {
-                return Err(
-                    FactorizationFailure::SelfCheck("hensel delta cursor out of bounds")
-                        .into_internal_error(),
-                );
+                return Err(FactorizationFailure::self_check_error(
+                    "hensel delta cursor out of bounds",
+                ));
             }
         }
     }

@@ -9,7 +9,7 @@ use crate::context::Storage;
 use crate::elimination::{self, EliminationRows};
 use crate::number::Integer;
 use crate::polynomial::{Polynomial, PolynomialRing};
-use crate::{Context, LimitField, Result};
+use crate::{Context, Error, LimitAmount, LimitExceeded, LimitField, LimitId, LimitScope, Result};
 
 use super::{FACTOR_MAX_PRIME_MODULUS, FactorizationFailure, bit_length};
 
@@ -47,10 +47,9 @@ impl EliminationRows for BerlekampRows {
 
     fn begin_reduction(&mut self, variables: usize, context: &mut Context) -> Result<Vec<usize>> {
         if variables > self.dim {
-            return Err(FactorizationFailure::SelfCheck(
+            return Err(FactorizationFailure::self_check_error(
                 "berlekamp elimination variables exceed width",
-            )
-            .into_internal_error());
+            ));
         }
         context.charge(1)?;
         Ok(Vec::new())
@@ -134,17 +133,15 @@ pub(crate) fn berlekamp_factor_mod_p(
     let degree = match f.degree() {
         Some(deg) if deg >= 1 => deg,
         _ => {
-            return Err(
-                FactorizationFailure::SelfCheck("berlekamp input must have degree >= 1")
-                    .into_internal_error(),
-            );
+            return Err(FactorizationFailure::self_check_error(
+                "berlekamp input must have degree >= 1",
+            ));
         }
     };
     if field.modulus() > FACTOR_MAX_PRIME_MODULUS {
-        return Err(FactorizationFailure::SelfCheck(
+        return Err(FactorizationFailure::self_check_error(
             "berlekamp modulus exceeds FACTOR_MAX_PRIME_MODULUS",
-        )
-        .into_internal_error());
+        ));
     }
     if degree == 1 {
         context.charge(1)?;
@@ -153,10 +150,9 @@ pub(crate) fn berlekamp_factor_mod_p(
 
     let (factor_count, basis) = berlekamp_nullspace(field, fp_ring, f, degree, context)?;
     if factor_count == 0 {
-        return Err(
-            FactorizationFailure::SelfCheck("berlekamp nullspace dimension is zero")
-                .into_internal_error(),
-        );
+        return Err(FactorizationFailure::self_check_error(
+            "berlekamp nullspace dimension is zero",
+        ));
     }
     if factor_count == 1 {
         return Ok(vec![f.clone()]);
@@ -196,10 +192,9 @@ pub(crate) fn berlekamp_factor_mod_p(
     }
 
     if factors.len() != factor_count {
-        return Err(FactorizationFailure::SelfCheck(
+        return Err(FactorizationFailure::self_check_error(
             "berlekamp did not split into expected factor count",
-        )
-        .into_internal_error());
+        ));
     }
 
     let mut monic_factors = Vec::with_capacity(factors.len());
@@ -228,10 +223,9 @@ pub(crate) fn berlekamp_factor_mod_p(
         product = fp_ring.multiply(&product, factor, context)?;
     }
     if !fp_polys_equal(&product, f) {
-        return Err(
-            FactorizationFailure::SelfCheck("berlekamp product verification failed")
-                .into_internal_error(),
-        );
+        return Err(FactorizationFailure::self_check_error(
+            "berlekamp product verification failed",
+        ));
     }
 
     Ok(monic_factors)
@@ -264,27 +258,36 @@ fn berlekamp_nullspace_reserved(
     context: &mut Context,
 ) -> Result<(usize, Vec<Polynomial<PrimeField>>)> {
     let Some(cells_u64) = degree.checked_mul(degree) else {
-        context.check_bound_at(LimitField::Nodes, None, None)?;
-        return Err(
-            FactorizationFailure::SelfCheck("berlekamp cell count overflow").into_internal_error(),
-        );
+        return Err(Error::resource_limit(
+            LimitExceeded::new(
+                LimitId::Field(LimitField::Nodes),
+                Some(LimitScope::Temporary),
+                context.limits().max_nodes,
+                LimitAmount::Bound(u64::MAX),
+            ),
+            None,
+        ));
     };
     let bytes_per_cell = bit_length(u64::from(field.modulus())).saturating_add(4);
     let Some(matrix_bytes) = cells_u64.checked_mul(bytes_per_cell) else {
-        context.check(LimitField::Nodes, cells_u64)?;
-        context.check_bound_at(LimitField::StorageBytes, None, None)?;
-        return Err(
-            FactorizationFailure::SelfCheck("berlekamp matrix byte overflow").into_internal_error(),
-        );
+        context.check_storage(Storage::new(cells_u64, 0), LimitScope::Temporary)?;
+        return Err(Error::resource_limit(
+            LimitExceeded::new(
+                LimitId::Field(LimitField::StorageBytes),
+                Some(LimitScope::Temporary),
+                context.limits().max_storage_bytes,
+                LimitAmount::Bound(u64::MAX),
+            ),
+            None,
+        ));
     };
     let matrix_cost = Storage::new(cells_u64, matrix_bytes);
     let _matrix_reservation = context.reserve(matrix_cost)?;
 
-    let dim = usize::try_from(degree).map_err(|_| {
-        FactorizationFailure::SelfCheck("berlekamp dimension exceeds usize").into_internal_error()
-    })?;
+    let dim = usize::try_from(degree)
+        .map_err(|_| FactorizationFailure::self_check_error("berlekamp dimension exceeds usize"))?;
     let total_cells = usize::try_from(cells_u64).map_err(|_| {
-        FactorizationFailure::SelfCheck("berlekamp matrix size exceeds usize").into_internal_error()
+        FactorizationFailure::self_check_error("berlekamp matrix size exceeds usize")
     })?;
 
     let zero = field.zero(context)?;
@@ -307,14 +310,12 @@ fn berlekamp_nullspace_reserved(
         let mut idx = 0_usize;
         while idx < degs.len() {
             let row = usize::try_from(degs[idx]).map_err(|_| {
-                FactorizationFailure::SelfCheck("power_mod degree exceeds dimension")
-                    .into_internal_error()
+                FactorizationFailure::self_check_error("power_mod degree exceeds dimension")
             })?;
             if row >= dim {
-                return Err(
-                    FactorizationFailure::SelfCheck("power_mod degree >= deg(f)")
-                        .into_internal_error(),
-                );
+                return Err(FactorizationFailure::self_check_error(
+                    "power_mod degree >= deg(f)",
+                ));
             }
             let cell_idx = rows.index(row, col);
             rows.cells[cell_idx] = coeffs[idx];
@@ -331,13 +332,13 @@ fn berlekamp_nullspace_reserved(
     }
 
     #[cfg(test)]
-    let () = super::cr_counters::record_elimination();
+    let () = super::foundation_counters::record_elimination();
     let reduction = elimination::reduce(field, &mut rows, dim, context)?;
     let pivots = elimination::complete(reduction);
 
-    let factor_count = dim.checked_sub(pivots.len()).ok_or_else(|| {
-        FactorizationFailure::SelfCheck("more pivots than matrix columns").into_internal_error()
-    })?;
+    let factor_count = dim
+        .checked_sub(pivots.len())
+        .ok_or_else(|| FactorizationFailure::self_check_error("more pivots than matrix columns"))?;
     if factor_count <= 1 {
         return Ok((factor_count, Vec::new()));
     }
@@ -345,9 +346,9 @@ fn berlekamp_nullspace_reserved(
     let mut is_pivot = vec![false; dim];
     for &p_col in &pivots {
         if p_col >= dim {
-            return Err(
-                FactorizationFailure::SelfCheck("pivot column out of range").into_internal_error()
-            );
+            return Err(FactorizationFailure::self_check_error(
+                "pivot column out of range",
+            ));
         }
         is_pivot[p_col] = true;
     }
@@ -434,10 +435,9 @@ fn split_factor_with_basis(
             output.push(g.clone());
             let div = fp_ring.divide_with_remainder(&rem, &g, context)?;
             if !div.remainder().is_zero() {
-                return Err(FactorizationFailure::SelfCheck(
+                return Err(FactorizationFailure::self_check_error(
                     "berlekamp gcd division left nonzero remainder",
-                )
-                .into_internal_error());
+                ));
             }
             rem = div.quotient().clone();
             let next_deg = rem.degree().unwrap_or(0);
@@ -458,10 +458,9 @@ fn split_factor_with_basis(
     }
 
     if rem.degree().unwrap_or(0) >= 1 && !fp_polys_equal(&rem, one_poly) {
-        return Err(
-            FactorizationFailure::SelfCheck("berlekamp split did not exhaust factor")
-                .into_internal_error(),
-        );
+        return Err(FactorizationFailure::self_check_error(
+            "berlekamp split did not exhaust factor",
+        ));
     }
     Ok(())
 }

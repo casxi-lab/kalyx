@@ -48,7 +48,7 @@ use kalyx::coefficient::Rationals;
 use kalyx::context::{CancelFlag, Storage};
 use kalyx::number::{Integer, Rational};
 use kalyx::polynomial::{Polynomial, PolynomialRing};
-use kalyx::{Context, ErrorKind, FaultKind, LimitField, LimitId, Limits, parse};
+use kalyx::{Context, ErrorKind, FaultKind, LimitField, LimitId, Limits, Settled, parse};
 
 /// Number of fixed-seed random polynomials checked in the recomposition and
 /// ordering property test.
@@ -571,7 +571,10 @@ fn factorization_recompose_matches_input_and_orders_factors() {
     // 1. Boundary cases: zero, constants, linear, negative non-monic, repeated
     //    factors, and higher-degree irreducibles.
     let zero_poly = ring.zero(&mut ctx).unwrap();
-    let zero_fac = factor_univariate(&ring, &zero_poly, &mut ctx).unwrap();
+    let zero_fac = factor_univariate(&ring, &zero_poly, &mut ctx)
+        .unwrap()
+        .into_value()
+        .unwrap();
     assert_eq!(zero_fac.variable(), "x");
     assert_eq!(zero_fac.leading(), &Rational::from(0_i64));
     assert!(zero_fac.factors().is_empty());
@@ -588,7 +591,10 @@ fn factorization_recompose_matches_input_and_orders_factors() {
         ("-7/3", rat(-7, 3, &mut ctx), "-7/3"),
     ] {
         let poly = parse_poly(&ring, src, &mut ctx);
-        let fac = factor_univariate(&ring, &poly, &mut ctx).unwrap();
+        let fac = factor_univariate(&ring, &poly, &mut ctx)
+            .unwrap()
+            .into_value()
+            .unwrap();
         assert_eq!(fac.leading(), &expected_lead, "{src}: leading");
         assert!(fac.factors().is_empty(), "{src}: no nonconstant factors");
         assert_poly_eq(&fac.recompose(&ring, &mut ctx).unwrap(), &poly, src);
@@ -618,7 +624,10 @@ fn factorization_recompose_matches_input_and_orders_factors() {
         ("x^6 + 2*x + 2", 1, "2 + 2*x + x^6"),
     ] {
         let poly = parse_poly(&ring, src, &mut ctx);
-        let fac = factor_univariate(&ring, &poly, &mut ctx).unwrap();
+        let fac = factor_univariate(&ring, &poly, &mut ctx)
+            .unwrap()
+            .into_value()
+            .unwrap();
         assert_eq!(fac.factors().len(), expected_count, "{src}: factor count");
         assert_canonical_monic_factors(&fac, &mut ctx, src);
         assert_poly_eq(&fac.recompose(&ring, &mut ctx).unwrap(), &poly, src);
@@ -634,8 +643,14 @@ fn factorization_recompose_matches_input_and_orders_factors() {
     // produce byte-identical display output.
     let expanded_form = parse_poly(&ring, "x^4 - 1", &mut ctx);
     let factored_form = parse_poly(&ring, "(x^2 + 1)*(x + 1)*(x - 1)", &mut ctx);
-    let fac_exp = factor_univariate(&ring, &expanded_form, &mut ctx).unwrap();
-    let fac_prod = factor_univariate(&ring, &factored_form, &mut ctx).unwrap();
+    let fac_exp = factor_univariate(&ring, &expanded_form, &mut ctx)
+        .unwrap()
+        .into_value()
+        .unwrap();
+    let fac_prod = factor_univariate(&ring, &factored_form, &mut ctx)
+        .unwrap()
+        .into_value()
+        .unwrap();
     assert_eq!(
         fac_exp.format_display(&mut ctx).unwrap(),
         fac_prod.format_display(&mut ctx).unwrap()
@@ -664,7 +679,10 @@ fn factorization_recompose_matches_input_and_orders_factors() {
             poly = ring.multiply(&poly, &block_pow, &mut ctx).unwrap();
         }
         let label = format!("random case {case}");
-        let fac = factor_univariate(&ring, &poly, &mut ctx).unwrap();
+        let fac = factor_univariate(&ring, &poly, &mut ctx)
+            .unwrap()
+            .into_value()
+            .unwrap();
         assert_canonical_monic_factors(&fac, &mut ctx, &label);
         let recomposed = fac.recompose(&ring, &mut ctx).unwrap();
         assert_poly_eq(&recomposed, &poly, &label);
@@ -697,14 +715,20 @@ fn deterministic_good_prime_selection_obeys_prime_and_modulus_bounds() {
         let ring_a = PolynomialRing::new(Rationals, "x", &mut ctx_a).unwrap();
         let poly_a = parse_poly(&ring_a, src, &mut ctx_a);
         let work_before_a = ctx_a.work_used();
-        let fac_a = factor_univariate(&ring_a, &poly_a, &mut ctx_a).unwrap();
+        let fac_a = factor_univariate(&ring_a, &poly_a, &mut ctx_a)
+            .unwrap()
+            .into_value()
+            .unwrap();
         let work_a = ctx_a.work_used() - work_before_a;
 
         let mut ctx_b = default_context();
         let ring_b = PolynomialRing::new(Rationals, "x", &mut ctx_b).unwrap();
         let poly_b = parse_poly(&ring_b, src, &mut ctx_b);
         let work_before_b = ctx_b.work_used();
-        let fac_b = factor_univariate(&ring_b, &poly_b, &mut ctx_b).unwrap();
+        let fac_b = factor_univariate(&ring_b, &poly_b, &mut ctx_b)
+            .unwrap()
+            .into_value()
+            .unwrap();
         let work_b = ctx_b.work_used() - work_before_b;
 
         assert_eq!(fac_a.factors().len(), expected_count, "{src}: factor count");
@@ -728,7 +752,10 @@ fn deterministic_good_prime_selection_obeys_prime_and_modulus_bounds() {
     let probe_ring = PolynomialRing::new(Rationals, "x", &mut probe).unwrap();
     let hard = parse_poly(&probe_ring, "(2310*x^2 + 1)*(x^2 - 2310)", &mut probe);
     let setup_work = probe.work_used();
-    let _ = factor_univariate(&probe_ring, &hard, &mut probe).unwrap();
+    let _ = factor_univariate(&probe_ring, &hard, &mut probe)
+        .unwrap()
+        .into_value()
+        .unwrap();
     let factor_work = probe.work_used() - setup_work;
     assert!(factor_work > 10);
 
@@ -795,7 +822,10 @@ fn independent_irreducibility_check_confirms_factors_up_to_degree_five() {
 
     for &(src, expected_factors) in cases {
         let poly = parse_poly(&ring, src, &mut ctx);
-        let fac = factor_univariate(&ring, &poly, &mut ctx).unwrap();
+        let fac = factor_univariate(&ring, &poly, &mut ctx)
+            .unwrap()
+            .into_value()
+            .unwrap();
         assert_eq!(fac.factors().len(), expected_factors, "{src}: factor count");
         assert_canonical_monic_factors(&fac, &mut ctx, src);
         assert_poly_eq(&fac.recompose(&ring, &mut ctx).unwrap(), &poly, src);
@@ -888,7 +918,9 @@ fn swinnerton_dyer_inputs_succeed_or_hit_work_limit_without_panic() {
         let ring = PolynomialRing::new(Rationals, "x", &mut ctx).unwrap();
         let poly = parse_poly(&ring, src, &mut ctx);
         let fac = factor_univariate(&ring, &poly, &mut ctx)
-            .unwrap_or_else(|err| panic!("expected default-limit success on {src}: {err}"));
+            .unwrap_or_else(|err| panic!("expected default-limit success on {src}: {err}"))
+            .into_value()
+            .unwrap_or_else(|| panic!("expected settled value on {src}"));
         assert_eq!(fac.leading(), &Rational::from(1_i64), "{src}: leading");
         assert_eq!(fac.factors().len(), expected_strs.len(), "{src}: count");
         assert_canonical_monic_factors(&fac, &mut ctx, src);
@@ -911,7 +943,7 @@ fn swinnerton_dyer_inputs_succeed_or_hit_work_limit_without_panic() {
         let ring = PolynomialRing::new(Rationals, "x", &mut ctx).unwrap();
         let poly = parse_poly(&ring, s4_src, &mut ctx);
         match factor_univariate(&ring, &poly, &mut ctx) {
-            Ok(fac) => {
+            Ok(Settled::Value(fac)) => {
                 assert_eq!(fac.leading(), &Rational::from(1_i64));
                 assert_eq!(fac.factors().len(), 1);
                 assert_eq!(fac.factors()[0].multiplicity(), 1);
@@ -921,6 +953,9 @@ fn swinnerton_dyer_inputs_succeed_or_hit_work_limit_without_panic() {
                     &poly,
                     "degree-16 default",
                 );
+            }
+            Ok(other) => {
+                panic!("unexpected settled outcome on degree-16 default: {other:?}");
             }
             Err(err) => {
                 assert_eq!(err.kind(), ErrorKind::ResourceLimit);
@@ -938,7 +973,10 @@ fn swinnerton_dyer_inputs_succeed_or_hit_work_limit_without_panic() {
         let mut ctx = Context::new(Limits::new().with_max_work(5_000_000), CancelFlag::new());
         let ring = PolynomialRing::new(Rationals, "x", &mut ctx).unwrap();
         let poly = parse_poly(&ring, s4_src, &mut ctx);
-        let fac = factor_univariate(&ring, &poly, &mut ctx).unwrap();
+        let fac = factor_univariate(&ring, &poly, &mut ctx)
+            .unwrap()
+            .into_value()
+            .unwrap();
         assert_eq!(fac.leading(), &Rational::from(1_i64));
         assert_eq!(fac.factors().len(), 1);
         assert_eq!(fac.factors()[0].multiplicity(), 1);
@@ -1021,7 +1059,9 @@ fn factorization_fixture_matches_all_320_cases() {
         expected_factors.sort_by(|a, b| compare_canonical_poly(&a.0, &b.0, &mut ctx));
 
         let actual = factor_univariate(&ring, &input, &mut ctx)
-            .unwrap_or_else(|err| panic!("{id}: factor_univariate failed: {err}"));
+            .unwrap_or_else(|err| panic!("{id}: factor_univariate failed: {err}"))
+            .into_value()
+            .unwrap_or_else(|| panic!("{id}: factor_univariate returned non-value settled state"));
         assert_eq!(
             actual.leading(),
             &expected_coeff,

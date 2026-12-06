@@ -81,7 +81,7 @@ mod tests;
 pub use compose::compose;
 pub(crate) use factorization::VerifiedIrreducible;
 #[cfg(test)]
-pub(crate) use factorization::cr_counters as factorization_cr_counters;
+pub(crate) use factorization::foundation_counters as factorization_foundation_counters;
 pub use factorization::{
     FACTOR_MAX_PRIME_MODULUS, FACTOR_MAX_PRIMES, Factorization,
     INDEPENDENT_IRREDUCIBILITY_MAX_DEGREE, IrreducibleFactor, factor_univariate,

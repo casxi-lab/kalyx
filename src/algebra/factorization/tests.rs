@@ -2,7 +2,10 @@ use crate::coefficient::{IrreducibleCertificate, PrimeField, Rationals};
 use crate::context::{CancelFlag, Storage};
 use crate::number::{Integer, Rational};
 use crate::polynomial::PolynomialRing;
-use crate::{Context, ErrorKind, FaultKind, LimitField, LimitId, Limits, MathState, parse};
+use crate::{
+    Context, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, Limits, MathState, Settled,
+    parse,
+};
 
 use super::berlekamp::berlekamp_factor_mod_p;
 use super::hensel::{hensel_lift, landau_mignotte_bound, verify_hensel_congruence};
@@ -11,7 +14,7 @@ use super::{
     FACTOR_MAX_PRIME_MODULUS, FACTOR_MAX_PRIMES, FactorizationFailure, VerifiedIrreducible,
     factor_univariate, factor_univariate_with_limits, select_good_prime,
 };
-use crate::algebra::factorization_cr_counters as cr_counters;
+use crate::algebra::factorization_foundation_counters as foundation_counters;
 use crate::algebra::primitive::{direct_exact_divide, to_primitive_integer_poly};
 
 fn default_ctx() -> Context {
@@ -47,7 +50,10 @@ fn irreducible_certificate_rejects_invalid_structural_invariants() {
     assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Internal));
 
     let poly = expand_poly(&ring, "x^4 - 1", &mut ctx);
-    let fac = factor_univariate(&ring, &poly, &mut ctx).unwrap();
+    let fac = factor_univariate(&ring, &poly, &mut ctx)
+        .unwrap()
+        .into_value()
+        .unwrap();
     assert_eq!(fac.factors().len(), 3);
     for entry in fac.factors() {
         assert_eq!(
@@ -80,6 +86,7 @@ fn deterministic_good_prime_selection_obeys_caps_and_tie_breaks() {
     let exceeded = err.exceeded().expect("limit details");
     assert_eq!(exceeded.id(), &LimitId::Field(LimitField::Work));
     assert_eq!(exceeded.allowed(), 3);
+    assert_eq!(exceeded.amount(), LimitAmount::Required(4));
 
     // Cap = 4 reaches p = 7 (good prime) and returns best even though < 3 good primes were seen.
     let (field, _, factors) =
@@ -87,13 +94,13 @@ fn deterministic_good_prime_selection_obeys_caps_and_tie_breaks() {
     assert_eq!(field.modulus(), 7);
     assert!(!factors.is_empty());
 
-    // Modulus cap below 7 rejects 30*x^2 - 1 with ResourceLimit(Work).
+    // Modulus cap below 7 rejects 30*x^2 - 1 with ResourceLimit(Work) and required > allowed.
     let err = select_good_prime(&prim.terms, "x", FACTOR_MAX_PRIMES, 5, &mut ctx).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::ResourceLimit);
-    assert_eq!(
-        err.exceeded().unwrap().id(),
-        &LimitId::Field(LimitField::Work)
-    );
+    let mod_exceeded = err.exceeded().expect("modulus cap limit details");
+    assert_eq!(mod_exceeded.id(), &LimitId::Field(LimitField::Work));
+    assert_eq!(mod_exceeded.allowed(), 5);
+    assert_eq!(mod_exceeded.amount(), LimitAmount::Required(7));
 }
 
 #[test]
@@ -145,7 +152,10 @@ fn factorization_failure_distinguishes_internal_self_check_from_not_applicable()
     assert_eq!(settled.state(), Some(MathState::NotApplicable));
 
     // Under default limits (512 primes), x^5 - 2 succeeds via p = 11.
-    let full = factor_univariate(&ring, &quintic, &mut ctx).unwrap();
+    let full = factor_univariate(&ring, &quintic, &mut ctx)
+        .unwrap()
+        .into_value()
+        .unwrap();
     assert_eq!(full.factors().len(), 1);
     assert_eq!(full.factors()[0].factor().degree(), Some(5));
 }
@@ -211,13 +221,15 @@ fn independent_irreducibility_verifier_handles_degrees_one_through_five() {
     }
 
     // Reducible cases (degrees 2..=4, including non-dyadic rational root 1/3,
-    // Sophie Germain x^4 + 4, biquadratic (x^2+2)(x^2+3), and q != 0 quartic
+    // Sophie Germain x^4 + 4, biquadratic (x^2+2)(x^2+3), minus_cand biquadratic
+    // x^4 - 3*x^2 + 1 = (x^2 + x - 1)*(x^2 - x - 1), and q != 0 quartic
     // (x^2+x+1)*(x^2-x+2)).
     for src in [
         "(x - 1/3)*(x + 1/5)",
         "(x - 1/3)*(x^2 + 1)",
         "x^4 + 4",
         "(x^2 + 2)*(x^2 + 3)",
+        "x^4 - 3*x^2 + 1",
         "(x^2 + x + 1)*(x^2 - x + 2)",
         "(x^2 + 2*x + 2)*(x^2 + 3*x + 5)",
         "x^4 - 2*x^3 + 3*x^2 - 2*x + 2",
@@ -238,6 +250,20 @@ fn independent_irreducibility_verifier_handles_degrees_one_through_five() {
             "expected reducible for {src}"
         );
     }
+
+    // A 2 + 3 reducible quintic has no rational roots and never has an
+    // irreducible mod-p reduction; verify_quintic must abandon rather than
+    // certify Irreducible.
+    let reducible_quintic = expand_poly(&ring, "(x^2 + 1)*(x^3 - 2)", &mut ctx);
+    let quintic_status = verify_irreducible_up_to_five(
+        &ring,
+        &reducible_quintic,
+        8,
+        FACTOR_MAX_PRIME_MODULUS,
+        &mut ctx,
+    )
+    .unwrap();
+    assert_eq!(quintic_status, IndependentIrreducibility::Abandoned);
 }
 
 #[test]
@@ -259,7 +285,7 @@ fn swinnerton_dyer_polynomials_do_not_panic_under_default_limits() {
         let ring = PolynomialRing::new(Rationals, "x", &mut ctx).unwrap();
         let poly = expand_poly(&ring, src, &mut ctx);
         match factor_univariate(&ring, &poly, &mut ctx) {
-            Ok(fac) => {
+            Ok(Settled::Value(fac)) => {
                 assert_eq!(
                     fac.factors().len(),
                     expected_count,
@@ -268,6 +294,9 @@ fn swinnerton_dyer_polynomials_do_not_panic_under_default_limits() {
                 let recomposed = fac.recompose(&ring, &mut ctx).unwrap();
                 assert_eq!(recomposed.degrees(), poly.degrees());
                 assert_eq!(recomposed.coefficients(), poly.coefficients());
+            }
+            Ok(Settled::State(state)) => {
+                panic!("unexpected settled state on {src}: {state:?}");
             }
             Err(err) if !must_succeed => {
                 assert_eq!(err.kind(), ErrorKind::ResourceLimit);
@@ -280,12 +309,15 @@ fn swinnerton_dyer_polynomials_do_not_panic_under_default_limits() {
 
 #[test]
 fn factor_univariate_exercises_prime_field_elimination_and_residue_ring() {
-    cr_counters::reset();
+    foundation_counters::reset();
     let mut ctx = default_ctx();
     let ring = PolynomialRing::new(Rationals, "x", &mut ctx).unwrap();
     let poly = expand_poly(&ring, "(2*x + 1)^2*(3*x - 2)^3*(x^4 - 1)", &mut ctx);
-    let fac = factor_univariate(&ring, &poly, &mut ctx).unwrap();
-    let (prime_calls, elim_calls, res_calls) = cr_counters::counts();
+    let fac = factor_univariate(&ring, &poly, &mut ctx)
+        .unwrap()
+        .into_value()
+        .unwrap();
+    let (prime_calls, elim_calls, res_calls) = foundation_counters::counts();
     assert!(prime_calls > 0, "expected PrimeField calls");
     assert!(elim_calls > 0, "expected elimination skeleton calls");
     assert!(res_calls > 0, "expected ResidueRing calls");
@@ -304,14 +336,45 @@ fn factor_univariate_exercises_prime_field_elimination_and_residue_ring() {
 #[test]
 fn berlekamp_direct_mod_p_splits_known_polynomials() {
     let mut ctx = default_ctx();
-    let field = PrimeField::new(3, &mut ctx).unwrap();
-    let fp_ring = PolynomialRing::new(field, "x", &mut ctx).unwrap();
-    let x = fp_ring.generator(&mut ctx).unwrap();
-    let x2 = fp_ring.power(&x, 2, &mut ctx).unwrap();
-    let one = fp_ring.one(&mut ctx).unwrap();
-    let f = fp_ring.subtract(&x2, &one, &mut ctx).unwrap();
-    let factors = berlekamp_factor_mod_p(&field, &fp_ring, &f, &mut ctx).unwrap();
-    assert_eq!(factors.len(), 2);
+
+    // p = 3: x^2 - 1 = (x - 1)(x + 1) and degree-1 base case x + 1.
+    let field3 = PrimeField::new(3, &mut ctx).unwrap();
+    let fp3_ring = PolynomialRing::new(field3, "x", &mut ctx).unwrap();
+    let x3 = fp3_ring.generator(&mut ctx).unwrap();
+    let one3 = fp3_ring.one(&mut ctx).unwrap();
+    let lin3 = fp3_ring.add(&x3, &one3, &mut ctx).unwrap();
+    let lin_factors = berlekamp_factor_mod_p(&field3, &fp3_ring, &lin3, &mut ctx).unwrap();
+    assert_eq!(lin_factors.len(), 1);
+    assert_eq!(lin_factors[0].degree(), Some(1));
+
+    let x2 = fp3_ring.power(&x3, 2, &mut ctx).unwrap();
+    let f3 = fp3_ring.subtract(&x2, &one3, &mut ctx).unwrap();
+    let factors3 = berlekamp_factor_mod_p(&field3, &fp3_ring, &f3, &mut ctx).unwrap();
+    assert_eq!(factors3.len(), 2);
+
+    // p = 2: x^3 + 1 = (x + 1)(x^2 + x + 1) in F_2[x].
+    let field2 = PrimeField::new(2, &mut ctx).unwrap();
+    let fp2_ring = PolynomialRing::new(field2, "x", &mut ctx).unwrap();
+    let x2_gen = fp2_ring.generator(&mut ctx).unwrap();
+    let one2 = fp2_ring.one(&mut ctx).unwrap();
+    let x2_cubed = fp2_ring.power(&x2_gen, 3, &mut ctx).unwrap();
+    let f2 = fp2_ring.add(&x2_cubed, &one2, &mut ctx).unwrap();
+    let factors2 = berlekamp_factor_mod_p(&field2, &fp2_ring, &f2, &mut ctx).unwrap();
+    assert_eq!(factors2.len(), 2);
+    assert_eq!(factors2[0].degree(), Some(1));
+    assert_eq!(factors2[1].degree(), Some(2));
+
+    // p = 5: x^5 - x splits completely into 5 linear factors over F_5[x].
+    let field5 = PrimeField::new(5, &mut ctx).unwrap();
+    let fp5_ring = PolynomialRing::new(field5, "x", &mut ctx).unwrap();
+    let x5 = fp5_ring.generator(&mut ctx).unwrap();
+    let x5_pow = fp5_ring.power(&x5, 5, &mut ctx).unwrap();
+    let f5 = fp5_ring.subtract(&x5_pow, &x5, &mut ctx).unwrap();
+    let factors5 = berlekamp_factor_mod_p(&field5, &fp5_ring, &f5, &mut ctx).unwrap();
+    assert_eq!(factors5.len(), 5);
+    for factor in &factors5 {
+        assert_eq!(factor.degree(), Some(1));
+    }
 }
 
 #[test]

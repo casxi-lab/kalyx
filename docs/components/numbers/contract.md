@@ -1718,7 +1718,6 @@ rings and the maps; the numbers are not listed:
 ```paths
 src/coefficient.rs
 src/coefficient
-src/coefficient/certificate.rs
 ```
 
 ## Current deviations

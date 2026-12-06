@@ -92,10 +92,9 @@ fn verify_quartic(
         compose(ring, poly, ring, &inner, context)?
     };
     if !coeff_at(&depressed, 3).is_zero() {
-        return Err(
-            FactorizationFailure::SelfCheck("depressed quartic has nonzero cubic term")
-                .into_internal_error(),
-        );
+        return Err(FactorizationFailure::self_check_error(
+            "depressed quartic has nonzero cubic term",
+        ));
     }
     let p = coeff_at(&depressed, 2);
     let q = coeff_at(&depressed, 1);
@@ -172,10 +171,9 @@ fn verify_quintic(
     let lc = match prim.terms.last() {
         Some((_, c)) => c,
         None => {
-            return Err(FactorizationFailure::SelfCheck(
+            return Err(FactorizationFailure::self_check_error(
                 "quintic verifier received zero polynomial",
-            )
-            .into_internal_error());
+            ));
         }
     };
 
@@ -267,10 +265,9 @@ pub(crate) fn find_rational_roots(
     let leading_int = match prim.terms.last() {
         Some((_, lc)) => lc.clone(),
         None => {
-            return Err(FactorizationFailure::SelfCheck(
+            return Err(FactorizationFailure::self_check_error(
                 "rational root search on zero primitive polynomial",
-            )
-            .into_internal_error());
+            ));
         }
     };
     let two_a = leading_int.multiply(&Integer::from(2_i64), context)?;

@@ -5,7 +5,7 @@ use crate::algebra::primitive::{
     IntegerPolyTerms, direct_exact_divide, make_primitive_terms, subtract_shifted_scaled,
 };
 use crate::coefficient::{CoefficientRing, ExactDivision, Integers, ResidueRing, RingQuotient};
-use crate::number::Integer;
+use crate::number::{self, Integer};
 use crate::polynomial::{Polynomial, PolynomialRing};
 use crate::{Context, Result};
 
@@ -23,8 +23,10 @@ struct LiftedFactor {
 /// polynomial `input`.
 struct ConstFilter {
     lc_res: Integer,
-    target: Integer,
-    target_abs: Integer,
+    lc: Integer,
+    lc_is_one: bool,
+    c0: Integer,
+    c0_abs: Integer,
 }
 
 /// One matched subset factorization step during recombination.
@@ -62,10 +64,9 @@ pub(crate) fn recombine_factors(
         let degree = match poly.degree() {
             Some(deg) if deg >= 1 => deg,
             _ => {
-                return Err(FactorizationFailure::SelfCheck(
+                return Err(FactorizationFailure::self_check_error(
                     "recombination lifted factor has degree < 1",
-                )
-                .into_internal_error());
+                ));
             }
         };
         let const_term = constant_term_residue(&poly);
@@ -83,19 +84,17 @@ pub(crate) fn recombine_factors(
         let input_deg = match input.last() {
             Some((deg, _)) => *deg,
             None => {
-                return Err(
-                    FactorizationFailure::SelfCheck("recombination residual became zero")
-                        .into_internal_error(),
-                );
+                return Err(FactorizationFailure::self_check_error(
+                    "recombination residual became zero",
+                ));
             }
         };
         let input_lc = match input.last() {
             Some((_, lc)) => lc.clone(),
             None => {
-                return Err(FactorizationFailure::SelfCheck(
+                return Err(FactorizationFailure::self_check_error(
                     "recombination residual missing leading coefficient",
-                )
-                .into_internal_error());
+                ));
             }
         };
         let lc_res = res_ring.from_integer(&input_lc, context)?;
@@ -183,10 +182,9 @@ pub(crate) fn recombine_factors(
 
     let final_deg = input.last().map_or(0, |(d, _)| *d);
     if final_deg < 1 {
-        return Err(
-            FactorizationFailure::SelfCheck("constant recombination residual")
-                .into_internal_error(),
-        );
+        return Err(FactorizationFailure::self_check_error(
+            "constant recombination residual",
+        ));
     }
     result.push(input);
     Ok(result)
@@ -200,9 +198,12 @@ fn constant_term_residue(poly: &Polynomial<ResidueRing>) -> Integer {
     }
 }
 
-/// Builds the exact constant-term divisibility filter for `input` when its
-/// constant term is nonzero and `lc(input) * input(0)` fits in
-/// `max_integer_bits`.
+/// Builds the exact constant-term divisibility filter for `input` whenever its
+/// constant term is nonzero.
+///
+/// The filter tests divisibility of `lc(input) * input(0)` without forming the
+/// product `lc(input) * input(0)` and without consulting `context.limits()`, so
+/// control flow and work charges depend solely on the operands.
 fn build_const_filter(
     input: &[(u64, Integer)],
     input_lc: &Integer,
@@ -213,22 +214,23 @@ fn build_const_filter(
         Some((0, c)) if !c.is_zero() => c,
         _ => return Ok(None),
     };
-    let prod_bits = input_lc.bits().saturating_add(const_coeff.bits());
-    if prod_bits > context.limits().max_integer_bits {
-        return Ok(None);
-    }
-    let target = input_lc.multiply(const_coeff, context)?;
-    let target_abs = target.absolute(context)?;
+    let c0_abs = const_coeff.absolute(context)?;
+    let lc_is_one = *input_lc == Integer::from(1_i64);
     Ok(Some(ConstFilter {
         lc_res: lc_res.clone(),
-        target,
-        target_abs,
+        lc: input_lc.clone(),
+        lc_is_one,
+        c0: const_coeff.clone(),
+        c0_abs,
     }))
 }
 
-/// Checks the exact necessary condition that the symmetric lift of
+/// Checks the exact necessary condition that the symmetric lift `sym` of
 /// `lc(input) * prod_{i in selection} lifted[i](0) mod modulus` is nonzero and
 /// divides `lc(input) * input(0)` in $\mathbb{Z}$.
+///
+/// By Euclid's lemma, `sym | lc * c0` iff `(sym / gcd(sym, lc)) | c0`, keeping
+/// all intermediates bounded by `max(bits(sym), bits(lc), bits(c0))`.
 fn passes_const_filter(
     filter: &ConstFilter,
     res_ring: &ResidueRing,
@@ -253,11 +255,24 @@ fn passes_const_filter(
     if sym.is_zero() {
         return Ok(false);
     }
-    let sym_abs = sym.absolute(context)?;
-    if sym_abs > filter.target_abs {
+    let rem_sym = if filter.lc_is_one {
+        sym
+    } else {
+        let g = number::gcd(&sym, &filter.lc, context)?;
+        match Integers.exact_divide(&sym, &g, context)? {
+            RingQuotient::Quotient(q) => q,
+            RingQuotient::Inexact => {
+                return Err(FactorizationFailure::self_check_error(
+                    "gcd did not divide constant-term candidate",
+                ));
+            }
+        }
+    };
+    let rem_abs = rem_sym.absolute(context)?;
+    if rem_abs > filter.c0_abs {
         return Ok(false);
     }
-    match Integers.exact_divide(&filter.target, &sym, context)? {
+    match Integers.exact_divide(&filter.c0, &rem_sym, context)? {
         RingQuotient::Quotient(_) => Ok(true),
         RingQuotient::Inexact => Ok(false),
     }
@@ -321,10 +336,9 @@ pub(crate) fn exact_divide_int_poly_quotient(
     let (div_deg, div_lc) = match divisor.last() {
         Some((d, c)) => (*d, c),
         None => {
-            return Err(FactorizationFailure::SelfCheck(
+            return Err(FactorizationFailure::self_check_error(
                 "integer trial division by zero polynomial",
-            )
-            .into_internal_error());
+            ));
         }
     };
     let divd_deg = match dividend.last() {
@@ -352,10 +366,9 @@ pub(crate) fn exact_divide_int_poly_quotient(
         if let Some(&(next_deg, _)) = next_rem.last()
             && next_deg >= rem_deg
         {
-            return Err(FactorizationFailure::SelfCheck(
+            return Err(FactorizationFailure::self_check_error(
                 "integer polynomial division step did not lower degree",
-            )
-            .into_internal_error());
+            ));
         }
         rem = next_rem;
     }

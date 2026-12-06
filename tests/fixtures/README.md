@@ -237,7 +237,7 @@ the 96 rows of `multivariate.tsv` from
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/multivariate.tsv`,
 the 192 rows of `real-roots.tsv` from
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/real-roots.tsv`,
-and the 2 rows of `root-count-work.tsv` from
+the 2 rows of `root-count-work.tsv` from
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/root-count-work.tsv`,
 and the 320 rows of `factorization.tsv` from
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/factorization.tsv`,
