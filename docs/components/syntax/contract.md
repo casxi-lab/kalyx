@@ -371,7 +371,8 @@ and the returned term does not name the grammar.
 - **Evidence.** `the_first_five_eval_vectors_parse_to_their_answers`,
   `every_evaluation_of_r02_is_decided_by_the_parser`,
   `precedence_and_associativity_follow_the_grammar`,
-  `a_unary_minus_may_start_every_operand`, `whitespace_separates_tokens`
+  `a_unary_minus_may_start_every_operand`, `whitespace_separates_tokens`,
+  `multi_argument_calls_constants_conditions_and_bindings_parse`
   and, in `src/syntax/tests.rs`,
   `tokens_cover_the_input_and_charge_its_bytes`,
   `the_tree_is_in_postorder_with_the_root_last` and
@@ -399,8 +400,9 @@ with `ResourceLimit`, its own field and a span.
   `read_one_fact` in `src/syntax/parser.rs`.
 - **Evidence.** `input_bytes_are_checked_before_any_byte_is_read`,
   `syntax_nodes_are_checked_against_max_nodes`,
-  `the_syntax_depth_is_checked_against_max_depth` and
-  `the_depth_vectors_of_r02`.
+  `the_syntax_depth_is_checked_against_max_depth`,
+  `the_depth_vectors_of_r02` and
+  `extended_entry_points_enforce_exact_resource_bounds`.
 
 ### Deep input on a small stack
 
@@ -413,7 +415,9 @@ stack that does not grow with its nesting.
   `max_depth` raised above the tested depth for the result and the default
   limits for the failure, unary minus signs nested as deeply, and
   10,000 products nested in sums, `x*(y+x*(y+...x...))`, which the builder
-  turns into a term of depth 20,001 on the same stack.
+  turns into a term of depth 20,001 on the same stack; and
+  `deep_calls_conditions_and_long_and_on_a_2_mib_stack` for deeply nested
+  `not`, `sin` and `piecewise` inputs and wide `and` calls on a 2 MiB stack.
 
 ### Calls, reserved names and command words
 
@@ -430,8 +434,9 @@ command words are ordinary symbols.
   in `src/syntax/parser.rs`, with `registry::lookup`/`record` and
   `is_reserved` of the term core.
 - **Evidence.** `function_call_syntax_is_unsupported`,
-  `reserved_names_are_unsupported`, `command_words_are_ordinary_names` and
-  `failures_come_in_reading_order`.
+  `reserved_names_are_unsupported`, `command_words_are_ordinary_names`,
+  `failures_come_in_reading_order` and
+  `multi_argument_calls_constants_conditions_and_bindings_parse`.
 
 ### Terms and scopes through their core constructors
 
@@ -450,7 +455,8 @@ returns does not name the convention.
   term core.
 - **Evidence.** `exponents_are_integer_constants`,
   `numbers_are_evaluated_strictly`, `the_error_vectors_of_r02`,
-  `every_evaluation_of_r02_is_decided_by_the_parser` and, in
+  `every_evaluation_of_r02_is_decided_by_the_parser`,
+  `multi_argument_calls_constants_conditions_and_bindings_parse` and, in
   `src/term/exponent.rs`, `integers_become_exponents_under_the_same_check`.
 
 ### Spans
@@ -462,7 +468,10 @@ Every error carries the span that [spans](#spans) states.
   and `spanned` in `src/syntax/build.rs`.
 - **Evidence.** `syntax_errors_carry_the_span_of_their_text`,
   `errors_of_the_term_core_carry_the_span_of_their_node`,
-  `request_failures_carry_the_span_of_their_step`, and, in
+  `request_failures_carry_the_span_of_their_step`,
+  `multi_argument_calls_constants_conditions_and_bindings_parse`,
+  `extended_entry_points_enforce_exact_resource_bounds`,
+  `cancellation_at_every_charge_point_across_entry_points`, and, in
   `src/syntax/tests.rs`, `chains_keep_the_ranges_of_their_operations` and
   `powers_and_negations_keep_their_ranges`; and, in `src/error.rs`,
   `a_default_span_fills_only_a_missing_span`.
@@ -475,8 +484,11 @@ reading order, as the [errors](#errors) state.
 - **Implemented here.** The two-stage architecture of `src/syntax.rs`, the
   loop of `src/syntax/parser.rs` reading one token at a time, and immediate
   validation of reserved names in symbol-name slots.
-- **Evidence.** `failures_come_in_reading_order`, and the property tests in
-  `tests/syntax_properties.rs`.
+- **Evidence.** `failures_come_in_reading_order`,
+  `multi_argument_calls_constants_conditions_and_bindings_parse`, and, in
+  `tests/syntax_properties.rs`,
+  `full_inputs_give_only_the_listed_errors_with_spans_in_the_input` and
+  `the_model_reads_the_examples_of_the_documents`.
 
 ### Display text reads back
 
@@ -488,9 +500,10 @@ that admit the text.
 - **Implemented here.** The extended grammar covering named constants,
   registered calls, formal calls (`piecewise`, `derivative`, `substitute`)
   and rank-7 conditions.
-- **Evidence.** `the_display_of_a_term_reads_back`, and the round trip of
-  [testing obligation 8](#testing-obligations) in
-  `tests/syntax_properties.rs`.
+- **Evidence.** `the_display_of_a_term_reads_back`, and, in
+  `tests/syntax_properties.rs`,
+  `display_text_reads_back_as_the_same_term` and
+  `seeded_1000_displayed_terms_and_conditions_parse_back_equal`.
 
 ### Accounting under the request context
 
@@ -501,7 +514,9 @@ depend on the limits.
   `SyntaxParser::complete` and `read_one_fact` in `src/syntax/parser.rs`, and
   the charges of `src/syntax/build.rs`.
 - **Evidence.** `charges_follow_the_charge_table`, the charge of a rejected
-  node in `syntax_nodes_are_checked_against_max_nodes`, and
+  node in `syntax_nodes_are_checked_against_max_nodes`,
+  `extended_entry_points_enforce_exact_resource_bounds`,
+  `cancellation_at_every_charge_point_across_entry_points`, and
   `tokens_cover_the_input_and_charge_its_bytes` in `src/syntax/tests.rs`.
 
 ### Arbitrary input
@@ -510,9 +525,10 @@ Every input gives a value or an error of the kinds that [errors](#errors)
 list, and never a panic.
 
 - **Implemented here.** The whole component.
-- **Evidence.** The random inputs of
-  [testing obligation 8](#testing-obligations) in
-  `tests/syntax_properties.rs`.
+- **Evidence.** In `tests/syntax_properties.rs`,
+  `restricted_inputs_give_a_term_a_syntax_error_or_a_resource_limit`,
+  `full_inputs_give_only_the_listed_errors_with_spans_in_the_input` and
+  `seeded_10000_random_syntax_inputs_never_panic`.
 
 ## Testing obligations
 

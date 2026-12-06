@@ -12,9 +12,13 @@
     reason = "the helpers of the tests unwrap their results, as the tests do"
 )]
 
-use kalyx::context::{CancelFlag, Storage};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+
+use kalyx::assumptions::{Assumptions, Property};
+use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage};
 use kalyx::number::{Integer, Rational};
-use kalyx::syntax::parse;
+use kalyx::syntax::{parse, parse_binding, parse_condition, parse_scope};
 use kalyx::term::{Term, TermKind};
 use kalyx::{
     Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, LimitScope, Limits,
@@ -1046,4 +1050,722 @@ fn parse_is_re_exported_at_the_root() {
     let c = &mut default_context();
     let term = kalyx::parse("2*x", c).unwrap();
     assert_eq!(term.display(c).unwrap(), "2*x");
+}
+
+// ---------------------------------------------------------------------------
+// Extended single grammar: calls, constants, conditions, bindings and scopes
+
+fn shown_condition(source: &str) -> String {
+    let c = &mut default_context();
+    let term = parse_condition(source, c).expect(source);
+    assert_eq!(term.kind(), TermKind::Condition, "{source}");
+    term.display(c).unwrap()
+}
+
+fn condition_failure(source: &str) -> Error {
+    parse_condition(source, &mut default_context()).expect_err(source)
+}
+
+fn binding_failure(source: &str) -> Error {
+    parse_binding(source, &mut default_context()).expect_err(source)
+}
+
+fn scope_failure(source: &str) -> Error {
+    parse_scope(source, &mut default_context()).expect_err(source)
+}
+
+// All eleven registered functions, special forms (`piecewise`, `derivative`,
+// `substitute`), named constants, lazy `piecewise` and `undefined`, reading
+// order, call arity spans, trailing commas, `parse_condition`, `parse_binding`,
+// `parse_scope`, colon/bang rejection and `sin(-i)` equivalence.
+#[test]
+fn multi_argument_calls_constants_conditions_and_bindings_parse() {
+    // All 11 registered functions, including binary `rootn`, plus ternary
+    // `piecewise`/`derivative` and variadic `substitute`.
+    for (source, expected) in [
+        ("sin(x)", "sin(x)"),
+        ("cos(x)", "cos(x)"),
+        ("tan(x)", "tan(x)"),
+        ("asin(x)", "asin(x)"),
+        ("acos(x)", "acos(x)"),
+        ("atan(x)", "atan(x)"),
+        ("exp(x)", "exp(x)"),
+        ("log(x)", "log(x)"),
+        ("sqrt(x)", "sqrt(x)"),
+        ("abs(x)", "abs(x)"),
+        ("rootn(x, 3)", "rootn(x, 3)"),
+        ("rootn(x, 1 + 2)", "rootn(x, 3)"),
+        ("rootn(x, n)", "rootn(x, n)"),
+        ("piecewise(x > 0, 1, 2)", "piecewise(x > 0, 1, 2)"),
+        ("derivative(x^2, x, 1)", "derivative(x^2, x, 1)"),
+        ("derivative(sin(x), x, 2)", "derivative(sin(x), x, 2)"),
+        ("substitute(x + 1, x = 2)", "substitute(1 + x, x = 2)"),
+        (
+            "substitute(x + y, x = 1, y = 2)",
+            "substitute(x + y, x = 1, y = 2)",
+        ),
+        (
+            "substitute(x + y + z, x = 1, y = sin(pi/2), z = 3)",
+            "substitute(x + y + z, x = 1, y = 1, z = 3)",
+        ),
+    ] {
+        assert_eq!(shown(source), expected, "{source}");
+    }
+
+    // Constants `pi`, `i`, `i^3`, `2*pi`, and ordinary symbols `Pi`, `I`,
+    // `undefined_`, `e`.
+    for (source, expected) in [("pi", "pi"), ("i", "i"), ("i^3", "-i"), ("2*pi", "2*pi")] {
+        assert_eq!(shown(source), expected, "{source}");
+    }
+    let c = &mut default_context();
+    assert_eq!(parse("pi", c).unwrap().kind(), TermKind::Constant);
+    assert_eq!(parse("i", c).unwrap().kind(), TermKind::Constant);
+    for name in ["Pi", "I", "undefined_", "e"] {
+        let term = parse(name, c).unwrap();
+        assert_eq!(term.kind(), TermKind::Symbol, "{name}");
+        assert_eq!(term.as_symbol(), Some(name), "{name}");
+    }
+
+    // Lazy `piecewise` skips the unselected branch without building or charging
+    // it; selected, symbolic, or standalone `undefined` fails with
+    // `OutsideDomain` at `undefined`'s span (excluding enclosing parentheses).
+    for (source, expected) in [
+        ("piecewise(true, 7, undefined)", "7"),
+        ("piecewise(true, 7, (undefined))", "7"),
+        ("piecewise(false, 1/0, 7)", "7"),
+        ("piecewise(false, log(0), 2)", "2"),
+        ("piecewise(not(not(true)), 7, 1/0)", "7"),
+    ] {
+        assert_eq!(shown(source), expected, "{source}");
+    }
+    for (source, start, end) in [
+        ("undefined", 0, 9),
+        ("-undefined", 1, 10),
+        ("(undefined)", 1, 10),
+        ("piecewise(true, undefined, 1)", 16, 25),
+        ("piecewise(false, 1, (undefined))", 21, 30),
+        ("piecewise(x > 0, 1, (undefined))", 21, 30),
+    ] {
+        assert_fault(
+            &default_failure(source),
+            FaultKind::OutsideDomain,
+            start,
+            end,
+        );
+    }
+
+    // Reading order: reading-stage syntax errors come before any building-stage
+    // domain, division-by-zero, or node-limit error.
+    for (source, start, end) in [
+        ("rootn(x, 0) + foo(y)", 14, 17),
+        ("1 + undefined + foo(y)", 16, 19),
+        ("piecewise(x > 0, 1, undefined) + foo(y)", 33, 36),
+        ("substitute(1/0, x = 1, x = 2)", 23, 24),
+        ("pi(2)", 0, 2),
+        ("pi$", 2, 3),
+        ("pi 1.", 3, 5),
+    ] {
+        assert_fault(&default_failure(source), FaultKind::Syntax, start, end);
+    }
+    assert_fault(
+        &failure("x(", Limits::new().with_max_nodes(0)),
+        FaultKind::Syntax,
+        0,
+        1,
+    );
+
+    // Arity mismatches and empty argument lists span the entire call.
+    for source in [
+        "sin()",
+        "sin(x, y)",
+        "rootn(x)",
+        "rootn(x, 2, 3)",
+        "piecewise(x > 0, 1)",
+        "piecewise(x > 0, 1, 2, 3)",
+        "derivative(x, x)",
+        "derivative(x, x, 1, 2)",
+        "substitute(x)",
+    ] {
+        assert_fault(&default_failure(source), FaultKind::Syntax, 0, source.len());
+    }
+    for source in [
+        "not()",
+        "not(true, false)",
+        "and()",
+        "and(true)",
+        "or()",
+        "or(false)",
+        "defined()",
+        "defined(x, y)",
+        "is_real()",
+        "is_real(x, y)",
+    ] {
+        assert_fault(
+            &condition_failure(source),
+            FaultKind::Syntax,
+            0,
+            source.len(),
+        );
+    }
+    // Trailing commas fail at `)`.
+    for (source, start, end) in [
+        ("sin(x,)", 6, 7),
+        ("derivative(x,)", 13, 14),
+        ("substitute(x, x = 1,)", 20, 21),
+    ] {
+        assert_fault(&default_failure(source), FaultKind::Syntax, start, end);
+    }
+
+    // `parse_condition`: truth literals, all 6 relations, all 9 property
+    // predicates, `defined`, connectives, lookahead disambiguation and
+    // parenthesized `true`/`false` comparison left-hand sides.
+    for (source, expected) in [
+        ("true", "true"),
+        ("false", "false"),
+        ("x == y", "x == y"),
+        ("x != y", "x != y"),
+        ("x < y", "x < y"),
+        ("x <= y", "x <= y"),
+        ("x > y", "x > y"),
+        ("x >= y", "x >= y"),
+        ("is_complex(x)", "is_complex(x)"),
+        ("is_real(x)", "is_real(x)"),
+        ("is_integer(x)", "is_integer(x)"),
+        ("is_positive(x)", "is_positive(x)"),
+        ("is_negative(x)", "is_negative(x)"),
+        ("is_nonnegative(x)", "is_nonnegative(x)"),
+        ("is_nonpositive(x)", "is_nonpositive(x)"),
+        ("is_zero(x)", "is_zero(x)"),
+        ("is_nonzero(x)", "is_nonzero(x)"),
+        ("defined(1/x)", "defined(x^(-1))"),
+        ("not(x > 0)", "not(x > 0)"),
+        ("and(x > 0, y < 1)", "and(y < 1, x > 0)"),
+        ("and(x > 0, y > 0)", "and(x > 0, y > 0)"),
+        ("or(x == 0, y != 0)", "or(x == 0, y != 0)"),
+        ("sin(x) > 0", "sin(x) > 0"),
+        ("not == 1", "not == 1"),
+        ("defined + 1 >= 0", "1 + defined >= 0"),
+        ("is_foo == 1", "is_foo == 1"),
+        ("is_real(true)", "is_real(true)"),
+        ("(true) == x", "(true) == x"),
+        ("(true + x) == y", "(true + x) == y"),
+        ("x == true", "x == true"),
+    ] {
+        assert_eq!(shown_condition(source), expected, "{source}");
+    }
+    for (source, start, end) in [
+        ("true == x", 5, 7),
+        ("false == x", 6, 8),
+        ("true(x)", 0, 4),
+        ("0 < x < 1", 6, 7),
+        ("(x > 0)", 3, 4),
+        ("stable(x)", 0, 6),
+        ("is_bogus(x)", 0, 8),
+        ("is_(x)", 0, 3),
+        ("not(x)", 5, 6),
+        ("defined(x > 0)", 10, 11),
+    ] {
+        assert_fault(&condition_failure(source), FaultKind::Syntax, start, end);
+    }
+    // `x: real` in `parse_condition` fails at `:` (1..2) with 0 work charged
+    // for `:` or whitespace before it (`x` charges 1 byte, `:` charges 0).
+    let c = &mut default_context();
+    assert_fault(
+        &parse_condition("x: real", c).unwrap_err(),
+        FaultKind::Syntax,
+        1,
+        2,
+    );
+    assert_eq!(c.work_used(), 1);
+    let c = &mut default_context();
+    assert_fault(
+        &parse_condition("x   : real", c).unwrap_err(),
+        FaultKind::Syntax,
+        4,
+        5,
+    );
+    assert_eq!(c.work_used(), 1);
+
+    // `parse_binding`: positives and negatives.
+    for (source, expected_name, expected_value) in [
+        ("x = 1 + 2", "x", "3"),
+        ("x = sin(pi/2)", "x", "1"),
+        ("true = 1", "true", "1"),
+    ] {
+        let c = &mut default_context();
+        let (name, value) = parse_binding(source, c).expect(source);
+        assert_eq!(name, expected_name, "{source}");
+        assert_eq!(value.display(c).unwrap(), expected_value, "{source}");
+    }
+    for (source, fault, start, end) in [
+        ("x == 1", FaultKind::Syntax, 2, 4),
+        ("1 = 2", FaultKind::Syntax, 0, 1),
+        ("pi = 1", FaultKind::Unsupported, 0, 2),
+        ("i = 1", FaultKind::Unsupported, 0, 1),
+        ("undefined = 1", FaultKind::Unsupported, 0, 9),
+        ("x =", FaultKind::Syntax, 3, 3),
+        ("x: 1", FaultKind::Syntax, 1, 2),
+        ("x = 1/0", FaultKind::DivisionByZero, 4, 7),
+    ] {
+        assert_fault(&binding_failure(source), fault, start, end);
+    }
+
+    // `parse_scope`: positives and negatives.
+    let c = &mut default_context();
+    let scope = parse_scope("x: positive, y: real", c).unwrap();
+    let expected = Assumptions::new()
+        .with("x", Property::Positive, true, c)
+        .unwrap()
+        .with("y", Property::Real, true, c)
+        .unwrap();
+    assert_eq!(scope, expected);
+
+    let tightened = parse_scope("x: positive, x: integer", c).unwrap();
+    let expected_tightened = Assumptions::new()
+        .with("x", Property::Positive, true, c)
+        .unwrap()
+        .with("x", Property::Integer, true, c)
+        .unwrap();
+    assert_eq!(tightened, expected_tightened);
+
+    assert_eq!(parse_scope("x: complex", c).unwrap(), Assumptions::new());
+    assert_eq!(
+        parse_scope("true: real", c).unwrap(),
+        Assumptions::new()
+            .with("true", Property::Real, true, c)
+            .unwrap()
+    );
+
+    for (source, fault, start, end) in [
+        ("", FaultKind::Syntax, 0, 0),
+        ("x", FaultKind::Syntax, 1, 1),
+        ("x:", FaultKind::Syntax, 2, 2),
+        ("x: positive,", FaultKind::Syntax, 12, 12),
+        ("x: Positive", FaultKind::Syntax, 3, 11),
+        ("x: unknown", FaultKind::Syntax, 3, 10),
+        ("pi: real", FaultKind::Unsupported, 0, 2),
+        ("i: real", FaultKind::Unsupported, 0, 1),
+        ("undefined: real", FaultKind::Unsupported, 0, 9),
+        (
+            "x: positive, x: negative",
+            FaultKind::ContradictoryAssumptions,
+            13,
+            24,
+        ),
+        ("x: positive, x: negative, bad!", FaultKind::Syntax, 29, 30),
+    ] {
+        assert_fault(&scope_failure(source), fault, start, end);
+    }
+
+    // `:` is rejected in `parse`, `parse_condition`, and `parse_binding` with
+    // 0 work charged when first; bare `!` is rejected with 0 work charged;
+    // top-level `=` and `,` are syntax errors in `parse`.
+    {
+        let c = &mut default_context();
+        assert_fault(&parse("  :", c).unwrap_err(), FaultKind::Syntax, 2, 3);
+        assert_eq!(c.work_used(), 0);
+        let c = &mut default_context();
+        assert_fault(
+            &parse_condition("  :", c).unwrap_err(),
+            FaultKind::Syntax,
+            2,
+            3,
+        );
+        assert_eq!(c.work_used(), 0);
+        let c = &mut default_context();
+        assert_fault(
+            &parse_binding("  :", c).unwrap_err(),
+            FaultKind::Syntax,
+            2,
+            3,
+        );
+        assert_eq!(c.work_used(), 0);
+
+        let c = &mut default_context();
+        assert_fault(&parse("  !", c).unwrap_err(), FaultKind::Syntax, 2, 3);
+        assert_eq!(c.work_used(), 0);
+        let c = &mut default_context();
+        assert_fault(
+            &parse_condition("  !", c).unwrap_err(),
+            FaultKind::Syntax,
+            2,
+            3,
+        );
+        assert_eq!(c.work_used(), 0);
+        let c = &mut default_context();
+        assert_fault(
+            &parse_binding("  !", c).unwrap_err(),
+            FaultKind::Syntax,
+            2,
+            3,
+        );
+        assert_eq!(c.work_used(), 0);
+        let c = &mut default_context();
+        assert_fault(&parse_scope("  !", c).unwrap_err(), FaultKind::Syntax, 2, 3);
+        assert_eq!(c.work_used(), 0);
+
+        assert_fault(&default_failure("x=1"), FaultKind::Syntax, 1, 2);
+        assert_fault(&default_failure("1, 2"), FaultKind::Syntax, 1, 2);
+    }
+
+    // `parse("sin(-i)")` equals `Term::call("sin", &[Term::constant("i").negate()])`
+    // and both display `-sin(i)`.
+    let c = &mut default_context();
+    let parsed_sin = parse("sin(-i)", c).unwrap();
+    let neg_i = Term::constant("i", c).unwrap().negate(c).unwrap();
+    let built_sin = Term::call("sin", &[neg_i], c).unwrap();
+    assert!(parsed_sin.equals(&built_sin, c).unwrap());
+    assert_eq!(parsed_sin.display(c).unwrap(), "-sin(i)");
+    assert_eq!(built_sin.display(c).unwrap(), "-sin(i)");
+}
+
+// ---------------------------------------------------------------------------
+// Resource bounds, cancellation and deep stacks for extended entry points
+
+// Exact-fit and one-below checks for `InputBytes`, `Depth`, `Nodes`, and `Work`
+// across all four entry points, verifying limit metadata, spans, and retained
+// storage rollback on failure.
+#[test]
+fn extended_entry_points_enforce_exact_resource_bounds() {
+    #[derive(Clone, Copy)]
+    enum Entry {
+        Parse,
+        Condition,
+        Binding,
+        Scope,
+    }
+
+    let run = |entry: Entry, source: &str, c: &mut Context| -> Result<(), Error> {
+        match entry {
+            Entry::Parse => parse(source, c).map(|_| ()),
+            Entry::Condition => parse_condition(source, c).map(|_| ()),
+            Entry::Binding => parse_binding(source, c).map(|_| ()),
+            Entry::Scope => parse_scope(source, c).map(|_| ()),
+        }
+    };
+
+    let cases = [
+        (
+            Entry::Parse,
+            "sin(x) + rootn(y, 3) + piecewise(x > 0, 1, 2) + derivative(x^2, x, 1) + substitute(x, x = 1)",
+        ),
+        (
+            Entry::Condition,
+            "not(and(x + 1 <= 2*y, is_positive(x), defined(1/x), or(true, false)))",
+        ),
+        (Entry::Binding, "x = sin(pi/2) + rootn(y, 3)"),
+        (Entry::Scope, "x: positive, y: integer, z: real"),
+    ];
+
+    for (entry, source) in cases {
+        let len = source.len() as u64;
+
+        // InputBytes: exact fit vs one below.
+        let c = &mut context(Limits::new().with_max_input_bytes(len));
+        run(entry, source, c).expect(source);
+        let c = &mut context(Limits::new().with_max_input_bytes(len - 1));
+        let err = run(entry, source, c).unwrap_err();
+        assert_limit(&err, LimitField::InputBytes, 0, source.len());
+        assert_eq!(err.exceeded().unwrap().amount(), LimitAmount::Required(len));
+        assert_eq!(c.work_used(), 0);
+        assert_eq!(c.retained(), Storage::ZERO);
+
+        // Work: exact fit vs one below.
+        let c = &mut default_context();
+        run(entry, source, c).expect(source);
+        let exact_work = c.work_used();
+        assert!(exact_work > 0, "{source}");
+        let c = &mut context(Limits::new().with_max_work(exact_work));
+        run(entry, source, c).expect(source);
+        let c = &mut context(Limits::new().with_max_work(exact_work - 1));
+        let err = run(entry, source, c).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{source}: {err}");
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Work)
+        );
+        assert!(err.span().is_some(), "{source}");
+        assert_eq!(c.retained(), Storage::ZERO);
+
+        // Depth: find least admitted `max_depth`, verify exact fit vs one below.
+        let min_depth = (1..=64)
+            .find(|&d| run(entry, source, &mut context(Limits::new().with_max_depth(d))).is_ok())
+            .expect(source);
+        let c = &mut context(Limits::new().with_max_depth(min_depth));
+        run(entry, source, c).expect(source);
+        let c = &mut context(Limits::new().with_max_depth(min_depth - 1));
+        let err = run(entry, source, c).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{source}: {err}");
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Depth)
+        );
+        assert_eq!(err.exceeded().unwrap().scope(), None);
+        assert!(err.span().is_some(), "{source}");
+        assert_eq!(c.retained(), Storage::ZERO);
+
+        // Nodes: find least admitted `max_nodes`, verify exact fit vs one below.
+        let min_nodes = (1..=256)
+            .find(|&n| run(entry, source, &mut context(Limits::new().with_max_nodes(n))).is_ok())
+            .expect(source);
+        let c = &mut context(Limits::new().with_max_nodes(min_nodes));
+        run(entry, source, c).expect(source);
+        let c = &mut context(Limits::new().with_max_nodes(min_nodes - 1));
+        let err = run(entry, source, c).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{source}: {err}");
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Nodes)
+        );
+        assert_eq!(err.exceeded().unwrap().scope(), Some(LimitScope::Value));
+        assert!(err.span().is_some(), "{source}");
+        assert_eq!(c.retained(), Storage::ZERO);
+    }
+
+    // Exact syntax depth pinning for call, condition, binding and scope shapes.
+    assert!(parse("sin(cos(x))", &mut context(Limits::new().with_max_depth(3))).is_ok());
+    assert_limit(
+        &failure("sin(cos(x))", Limits::new().with_max_depth(2)),
+        LimitField::Depth,
+        7,
+        8,
+    );
+    assert!(
+        parse_condition(
+            "and(x > 0, y > 0)",
+            &mut context(Limits::new().with_max_depth(3))
+        )
+        .is_ok()
+    );
+    assert_limit(
+        &parse_condition(
+            "and(x > 0, y > 0)",
+            &mut context(Limits::new().with_max_depth(2)),
+        )
+        .unwrap_err(),
+        LimitField::Depth,
+        6,
+        7,
+    );
+    assert!(parse_binding("x = 1", &mut context(Limits::new().with_max_depth(2))).is_ok());
+    assert_limit(
+        &parse_binding("x = 1", &mut context(Limits::new().with_max_depth(1))).unwrap_err(),
+        LimitField::Depth,
+        2,
+        3,
+    );
+    assert!(
+        parse_scope(
+            "x: real, y: positive",
+            &mut context(Limits::new().with_max_depth(1))
+        )
+        .is_ok()
+    );
+    assert_limit(
+        &parse_scope(
+            "x: real, y: positive",
+            &mut context(Limits::new().with_max_depth(0)),
+        )
+        .unwrap_err(),
+        LimitField::Depth,
+        0,
+        20,
+    );
+}
+
+#[derive(Clone, Copy)]
+struct FixedClock(u64);
+
+impl Clock for FixedClock {
+    fn now(&mut self) -> u64 {
+        self.0
+    }
+
+    fn fork(&self) -> Box<dyn Clock> {
+        Box::new(FixedClock(self.0))
+    }
+}
+
+#[derive(Clone)]
+struct CountingProbe {
+    polls: Arc<AtomicU64>,
+    cancel_after: u64,
+}
+
+impl CountingProbe {
+    fn after(cancel_after: u64) -> Self {
+        Self {
+            polls: Arc::new(AtomicU64::new(0)),
+            cancel_after,
+        }
+    }
+
+    fn never() -> Self {
+        Self::after(u64::MAX)
+    }
+
+    fn polls(&self) -> u64 {
+        self.polls.load(AtomicOrdering::SeqCst)
+    }
+}
+
+impl CancelProbe for CountingProbe {
+    fn is_cancelled(&mut self) -> bool {
+        let poll = self.polls.fetch_add(1, AtomicOrdering::SeqCst) + 1;
+        poll > self.cancel_after
+    }
+
+    fn fork(&self) -> Box<dyn CancelProbe> {
+        Box::new(self.clone())
+    }
+}
+
+fn observed_context(limits: Limits, probe: &CountingProbe) -> Context {
+    Context::with_observers(limits, Box::new(FixedClock(0)), Box::new(probe.clone()))
+}
+
+// Every charge point `1..=K` across all four entry points stops immediately
+// with `ErrorKind::Cancelled`, carries a valid span, and leaves `retained()`
+// unchanged.
+#[test]
+fn cancellation_at_every_charge_point_across_entry_points() {
+    #[derive(Clone, Copy)]
+    enum Entry {
+        Parse,
+        Condition,
+        Binding,
+        Scope,
+    }
+
+    let run = |entry: Entry, source: &str, c: &mut Context| -> Result<(), Error> {
+        match entry {
+            Entry::Parse => parse(source, c).map(|_| ()),
+            Entry::Condition => parse_condition(source, c).map(|_| ()),
+            Entry::Binding => parse_binding(source, c).map(|_| ()),
+            Entry::Scope => parse_scope(source, c).map(|_| ()),
+        }
+    };
+
+    let held = Storage::new(1, 8);
+    let cases = [
+        (
+            Entry::Parse,
+            "sin(pi*x) + rootn(y, 3) + piecewise(x > 0, 1, 2) + derivative(x^2, x, 1) + substitute(x, x = 1)",
+        ),
+        (
+            Entry::Condition,
+            "not(and(x + 1 <= 2*y, is_positive(x), defined(1/x), or(true, false)))",
+        ),
+        (Entry::Binding, "x = sin(y) + 2*pi"),
+        (Entry::Scope, "x: positive, y: integer, z: real"),
+    ];
+
+    for (entry, source) in cases {
+        let probe = CountingProbe::never();
+        let c = &mut observed_context(Limits::new(), &probe);
+        run(entry, source, c).expect(source);
+        let total_polls = probe.polls();
+        assert!(total_polls > 0, "{source}");
+
+        for k in 1..=total_polls {
+            let probe = CountingProbe::after(k - 1);
+            let c = &mut observed_context(Limits::new(), &probe);
+            let reserved = c.reserve(held).unwrap();
+            let err = run(entry, source, c).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Cancelled, "{source} at poll {k}");
+            let sp = err
+                .span()
+                .expect("cancelled parser error must carry a span");
+            assert!(
+                sp.end() <= source.len()
+                    && source.is_char_boundary(sp.start())
+                    && source.is_char_boundary(sp.end()),
+                "{source} at poll {k}: invalid span {sp:?}"
+            );
+            assert_eq!(probe.polls(), k, "{source} at poll {k}");
+            assert_eq!(c.retained(), held, "{source} at poll {k}");
+            c.release(reserved);
+            assert_eq!(c.retained(), Storage::ZERO);
+        }
+    }
+}
+
+// Deeply nested calls, conditions, piecewise trees, and wide flat `and(...)`
+// calls parse, build, and drop on a 2 MiB thread stack without overflowing it.
+#[test]
+fn deep_calls_conditions_and_long_and_on_a_2_mib_stack() {
+    on_small_stack(|| {
+        let wide = Limits::new()
+            .with_max_input_bytes(1 << 20)
+            .with_max_depth(10_000)
+            .with_max_nodes(1 << 20)
+            .with_max_storage_bytes(1 << 30)
+            .with_max_work(u64::MAX);
+
+        // 1. `not(not(...true...))` nested 2,000 levels.
+        let deep_not = format!("{}true{}", "not(".repeat(2_000), ")".repeat(2_000));
+        let c = &mut context(wide);
+        let term = parse_condition(&deep_not, c).unwrap();
+        assert_eq!(term.display(c).unwrap(), "true");
+        let err = parse_condition(&deep_not, &mut default_context()).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Depth)
+        );
+
+        // 2. `sin(sin(...x...))` nested 2,000 levels (builds term of depth 2,001).
+        let deep_sin = format!("{}x{}", "sin(".repeat(2_000), ")".repeat(2_000));
+        let c = &mut context(wide);
+        let term = parse(&deep_sin, c).unwrap();
+        assert_eq!(term.depth(), 2_001);
+        drop(term);
+        let err = default_failure(&deep_sin);
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Depth)
+        );
+
+        // 3. `piecewise` nested 1,000 levels.
+        let deep_pw = format!(
+            "{}1{}",
+            "piecewise(x > 0, ".repeat(1_000),
+            ", 0)".repeat(1_000)
+        );
+        let c = &mut context(wide);
+        let term = parse(&deep_pw, c).unwrap();
+        assert!(term.depth() >= 1_001);
+        drop(term);
+        let err = default_failure(&deep_pw);
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Depth)
+        );
+
+        // 4. Long `and(...)` with 1,000 arguments at exact syntax depth 2.
+        let long_and_truth = format!("and({})", vec!["true"; 1_000].join(", "));
+        let depth_two = wide.with_max_depth(2);
+        let c = &mut context(depth_two);
+        let term = parse_condition(&long_and_truth, c).unwrap();
+        assert_eq!(term.display(c).unwrap(), "true");
+        let err =
+            parse_condition(&long_and_truth, &mut context(wide.with_max_depth(1))).unwrap_err();
+        assert_limit(&err, LimitField::Depth, 3, 4);
+
+        // And 1,000 distinct symbolic comparisons in `and(...)` at depth 3.
+        let long_and_sym = format!(
+            "and({})",
+            (0..1_000)
+                .map(|i| format!("x_{i} > 0"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let c = &mut context(wide.with_max_depth(3));
+        let term = parse_condition(&long_and_sym, c).unwrap();
+        assert_eq!(term.depth(), 3);
+        assert_eq!(term.children().len(), 1_000);
+        drop(term);
+    });
 }
