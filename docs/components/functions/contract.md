@@ -266,14 +266,14 @@ assumptions.
 
 | Requirement | Unit tests (`src/functions/tests.rs`) | Integration tests (`tests/functions.rs`) |
 | --- | --- | --- |
-| `FEX-R01` | `asin_pi_rejected_in_both_parse_and_from_term` | `function_value_constructor_validation_storage_and_premise_scope` |
-| `FEX-R02` | `call_domain_covers_all_eleven_registry_functions`, `asin_pi_rejected_in_both_parse_and_from_term` | `function_value_call_domains_and_annihilated_subexpressions` |
-| `FEX-R03` | `strict_neg_base_conds_respects_connective_boundaries` | `function_value_piecewise_lazy_undefined_equal_branches_and_kleene` |
-| `FEX-R04` | — | `function_value_derivative_substitute_and_defined_scoping` |
-| `FEX-R05` | `witness_helpers_handle_strict_positions_content_and_roots` | `remove_negative_exponents_witnesses_merging_piecewise_and_idempotence` |
+| `FEX-R01` | `asin_pi_rejected_in_both_parse_and_from_term` | `function_value_constructor_from_term_equals_display_and_storage`, `function_value_accumulates_call_and_formal_domain_conditions` |
+| `FEX-R02` | `call_domain_covers_all_eleven_registry_functions`, `asin_pi_rejected_in_both_parse_and_from_term` | `function_value_accumulates_call_and_formal_domain_conditions`, `function_value_library_domains_arity_and_syntax_ordering`, `function_value_representative_compound_expressions` |
+| `FEX-R03` | `strict_neg_base_conds_respects_connective_boundaries` | `strict_evaluation_and_lazy_piecewise_branches`, `function_value_representative_compound_expressions` |
+| `FEX-R04` | — | `function_value_accumulates_call_and_formal_domain_conditions`, `function_value_representative_compound_expressions` |
+| `FEX-R05` | `witness_helpers_handle_strict_positions_content_and_roots` | `explicit_negative_exponent_removal_preserves_term_constructor_canonical_form` |
 | `FEX-R06` | `witness_helpers_handle_strict_positions_content_and_roots` | `deep_function_values_and_witness_removal_on_a_2_mib_stack` |
-| `FEX-R07` | — | `function_value_display_and_equals_contract` (plus `compile_fail` doctests in `src/functions.rs`) |
-| `FEX-R08` | — | `function_value_limits_cancellation_and_seeded_random_runs` |
+| `FEX-R07` | — | `function_value_constructor_from_term_equals_display_and_storage` (plus `compile_fail` doctests in `src/functions.rs`) |
+| `FEX-R08` | — | `function_value_limits_cancellation_and_rollback`, `seeded_random_function_values_and_witness_removal_never_panic` |
 
 ## Current deviations
 
