@@ -5058,3 +5058,833 @@ fn calls_and_constants_keep_the_negative_bases_of_operands() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Conditions, formal calls, strong Kleene normalization, and rank 7 order
+
+mod condition_properties {
+    use std::cmp::Ordering;
+
+    use kalyx::assumptions::Property;
+    use kalyx::context::StorageCost;
+    use kalyx::number::Rational;
+    use kalyx::term::{CallClass, CondShape, Relation, Term, TermKind};
+    use kalyx::{Context, ErrorKind, FaultKind};
+
+    use super::{CASES, Fraction, NAMES, SplitMix64, Tally, context};
+
+    const CONDITION_SEED: u64 = 0x5EED_0000_0000_0019;
+
+    const RELATIONS: [Relation; 6] = [
+        Relation::Eq,
+        Relation::Ne,
+        Relation::Lt,
+        Relation::Le,
+        Relation::Gt,
+        Relation::Ge,
+    ];
+
+    const VALUE_SYMBOLS: [&str; 5] = ["x", "y", "z", "true", "false"];
+
+    #[derive(Clone)]
+    enum CondExpr {
+        Truth(bool),
+        Comparison(Relation, Term, Term),
+        Predicate(Property, Term),
+        Defined(Term),
+        Not(Box<CondExpr>),
+        And(Vec<CondExpr>),
+        Or(Vec<CondExpr>),
+    }
+
+    fn draw_value(rng: &mut SplitMix64, depth: u32, ctx: &mut Context) -> Term {
+        if depth == 0 {
+            return match rng.below(5) {
+                0 => {
+                    let (n, d) = rng.pick(&[(-2, 1), (-1, 1), (0, 1), (1, 1), (2, 1), (1, 2)]);
+                    let q = Rational::from(n).divide(&Rational::from(d), ctx).unwrap();
+                    Term::number(q, ctx).unwrap()
+                }
+                1 => Term::constant(if rng.chance(1, 2) { "pi" } else { "i" }, ctx).unwrap(),
+                _ => {
+                    let sym = rng.pick(&VALUE_SYMBOLS);
+                    Term::symbol(sym, ctx).unwrap()
+                }
+            };
+        }
+        match rng.below(7) {
+            0 => draw_value(rng, 0, ctx),
+            1 => {
+                let b = draw_value(rng, depth - 1, ctx);
+                let exp = rng.pick(&[-2_i64, -1, 1, 2, 3]);
+                b.power(exp, ctx)
+                    .unwrap_or_else(|_| Term::symbol("x", ctx).unwrap())
+            }
+            2 => {
+                let a = draw_value(rng, depth - 1, ctx);
+                let b = draw_value(rng, depth - 1, ctx);
+                Term::product(&[a, b], ctx).unwrap_or_else(|_| Term::symbol("y", ctx).unwrap())
+            }
+            3 => {
+                let a = draw_value(rng, depth - 1, ctx);
+                let b = draw_value(rng, depth - 1, ctx);
+                Term::sum(&[a, b], ctx).unwrap()
+            }
+            4 => {
+                let a = draw_value(rng, depth - 1, ctx);
+                Term::call("sin", &[a], ctx).unwrap()
+            }
+            5 => {
+                let a = draw_value(rng, depth - 1, ctx);
+                let three = Term::number(Rational::from(3), ctx).unwrap();
+                Term::call("rootn", &[a, three], ctx).unwrap()
+            }
+            _ => {
+                let sym = Term::symbol(rng.pick(&NAMES), ctx).unwrap();
+                sym.power(-1, ctx).unwrap()
+            }
+        }
+    }
+
+    fn draw_cond_expr(rng: &mut SplitMix64, depth: u32, ctx: &mut Context) -> CondExpr {
+        if depth == 0 {
+            return match rng.below(4) {
+                0 => CondExpr::Truth(rng.chance(1, 2)),
+                1 => {
+                    let rel = rng.pick(&RELATIONS);
+                    let lhs = draw_value(rng, 1, ctx);
+                    let rhs = if rng.chance(1, 5) {
+                        lhs.clone()
+                    } else {
+                        draw_value(rng, 1, ctx)
+                    };
+                    CondExpr::Comparison(rel, lhs, rhs)
+                }
+                2 => CondExpr::Predicate(rng.pick(&Property::ALL), draw_value(rng, 1, ctx)),
+                _ => CondExpr::Defined(draw_value(rng, 1, ctx)),
+            };
+        }
+        match rng.below(7) {
+            0 => draw_cond_expr(rng, 0, ctx),
+            1 => CondExpr::Not(Box::new(draw_cond_expr(rng, depth - 1, ctx))),
+            2 | 3 => {
+                let len = rng.below(5) as usize;
+                let mut ops = Vec::with_capacity(len);
+                for _ in 0..len {
+                    ops.push(draw_cond_expr(rng, depth - 1, ctx));
+                }
+                CondExpr::And(ops)
+            }
+            4 | 5 => {
+                let len = rng.below(5) as usize;
+                let mut ops = Vec::with_capacity(len);
+                for _ in 0..len {
+                    ops.push(draw_cond_expr(rng, depth - 1, ctx));
+                }
+                CondExpr::Or(ops)
+            }
+            _ => {
+                let rel = rng.pick(&RELATIONS);
+                CondExpr::Comparison(rel, draw_value(rng, 1, ctx), draw_value(rng, 1, ctx))
+            }
+        }
+    }
+
+    fn build_cond(expr: &CondExpr, ctx: &mut Context) -> Term {
+        match expr {
+            CondExpr::Truth(v) => Term::truth(*v, ctx).unwrap(),
+            CondExpr::Comparison(rel, l, r) => Term::comparison(*rel, l, r, ctx).unwrap(),
+            CondExpr::Predicate(p, u) => Term::property(&p.to_string(), u, ctx).unwrap(),
+            CondExpr::Defined(u) => Term::defined(u, ctx).unwrap(),
+            CondExpr::Not(inner) => {
+                let c = build_cond(inner, ctx);
+                Term::not(&c, ctx).unwrap()
+            }
+            CondExpr::And(ops) => {
+                let built: Vec<Term> = ops.iter().map(|op| build_cond(op, ctx)).collect();
+                Term::and(&built, ctx).unwrap()
+            }
+            CondExpr::Or(ops) => {
+                let built: Vec<Term> = ops.iter().map(|op| build_cond(op, ctx)).collect();
+                Term::or(&built, ctx).unwrap()
+            }
+        }
+    }
+
+    /// Rebuilds a `CondExpr` with shuffled and duplicated operands on `and`/`or`
+    /// to test associativity, commutativity, flattening, and idempotence.
+    fn build_cond_regrouped(expr: &CondExpr, rng: &mut SplitMix64, ctx: &mut Context) -> Term {
+        match expr {
+            CondExpr::Truth(_)
+            | CondExpr::Comparison(_, _, _)
+            | CondExpr::Predicate(_, _)
+            | CondExpr::Defined(_) => build_cond(expr, ctx),
+            CondExpr::Not(inner) => {
+                let inner_term = build_cond_regrouped(inner, rng, ctx);
+                Term::not(&inner_term, ctx).unwrap()
+            }
+            CondExpr::And(ops) => {
+                let mut built: Vec<Term> = ops
+                    .iter()
+                    .map(|op| build_cond_regrouped(op, rng, ctx))
+                    .collect();
+                if !built.is_empty() {
+                    let dup = built[rng.index(built.len())].clone();
+                    built.push(dup);
+                    rng.shuffle(&mut built);
+                    if built.len() >= 3 {
+                        let mid = built.len() / 2;
+                        let left = Term::and(&built[..mid], ctx).unwrap();
+                        let right = Term::and(&built[mid..], ctx).unwrap();
+                        return Term::and(&[right, left], ctx).unwrap();
+                    }
+                }
+                Term::and(&built, ctx).unwrap()
+            }
+            CondExpr::Or(ops) => {
+                let mut built: Vec<Term> = ops
+                    .iter()
+                    .map(|op| build_cond_regrouped(op, rng, ctx))
+                    .collect();
+                if !built.is_empty() {
+                    let dup = built[rng.index(built.len())].clone();
+                    built.push(dup);
+                    rng.shuffle(&mut built);
+                    if built.len() >= 3 {
+                        let mid = built.len() / 2;
+                        let left = Term::or(&built[..mid], ctx).unwrap();
+                        let right = Term::or(&built[mid..], ctx).unwrap();
+                        return Term::or(&[right, left], ctx).unwrap();
+                    }
+                }
+                Term::or(&built, ctx).unwrap()
+            }
+        }
+    }
+
+    fn cond_shape_rank(shape: &CondShape) -> u8 {
+        match shape {
+            CondShape::Truth(false) => 0,
+            CondShape::Truth(true) => 1,
+            CondShape::Comparison(_) => 2,
+            CondShape::Predicate(_) => 3,
+            CondShape::Defined => 4,
+            CondShape::Not => 5,
+            CondShape::And => 6,
+            CondShape::Or => 7,
+            other => panic!("unexpected CondShape {other:?}"),
+        }
+    }
+
+    fn rel_rank(rel: Relation) -> u8 {
+        match rel {
+            Relation::Eq => 0,
+            Relation::Ne => 1,
+            Relation::Lt => 2,
+            Relation::Le => 3,
+            Relation::Gt => 4,
+            Relation::Ge => 5,
+            other => panic!("unexpected Relation {other:?}"),
+        }
+    }
+
+    /// Independent total order covering all 8 ranks, formal & registered calls, and all CondShapes.
+    fn ref_order(left: &Term, right: &Term) -> Ordering {
+        let lr = left.kind().rank();
+        let rr = right.kind().rank();
+        if lr != rr {
+            return lr.cmp(&rr);
+        }
+        match left.kind() {
+            TermKind::Number => Fraction::of(left.as_number().unwrap())
+                .order(&Fraction::of(right.as_number().unwrap())),
+            TermKind::Constant => left
+                .as_constant()
+                .unwrap()
+                .as_bytes()
+                .cmp(right.as_constant().unwrap().as_bytes()),
+            TermKind::Symbol => left
+                .as_symbol()
+                .unwrap()
+                .as_bytes()
+                .cmp(right.as_symbol().unwrap().as_bytes()),
+            TermKind::Call => {
+                let lc = match left.call_class().unwrap() {
+                    CallClass::Registered => 0_u8,
+                    CallClass::Formal => 1_u8,
+                    other => panic!("unexpected CallClass {other:?}"),
+                };
+                let rc = match right.call_class().unwrap() {
+                    CallClass::Registered => 0_u8,
+                    CallClass::Formal => 1_u8,
+                    other => panic!("unexpected CallClass {other:?}"),
+                };
+                left.as_call()
+                    .unwrap()
+                    .as_bytes()
+                    .cmp(right.as_call().unwrap().as_bytes())
+                    .then_with(|| lc.cmp(&rc))
+                    .then_with(|| ref_order_slice(left.children(), right.children()))
+                    .then_with(|| left.children().len().cmp(&right.children().len()))
+            }
+            TermKind::Power => {
+                let (lb, le) = left.as_power().unwrap();
+                let (rb, re) = right.as_power().unwrap();
+                ref_order(lb, rb).then_with(|| le.cmp(&re))
+            }
+            TermKind::Product => {
+                let (lc, lf) = left.as_product().unwrap();
+                let (rc, rf) = right.as_product().unwrap();
+                ref_order_slice(lf, rf)
+                    .then_with(|| lf.len().cmp(&rf.len()))
+                    .then_with(|| Fraction::of(lc).order(&Fraction::of(rc)))
+            }
+            TermKind::Sum => {
+                let (lk, lc, lcores) = left.as_sum().unwrap();
+                let (rk, rc, rcores) = right.as_sum().unwrap();
+                for ((lcore, lcoeff), (rcore, rcoeff)) in
+                    lcores.iter().zip(lc).zip(rcores.iter().zip(rc))
+                {
+                    let step = ref_order(lcore, rcore)
+                        .then_with(|| Fraction::of(lcoeff).order(&Fraction::of(rcoeff)));
+                    if step != Ordering::Equal {
+                        return step;
+                    }
+                }
+                lcores
+                    .len()
+                    .cmp(&rcores.len())
+                    .then_with(|| Fraction::of(lk).order(&Fraction::of(rk)))
+            }
+            TermKind::Condition => {
+                let (ls, lch) = left.as_condition().unwrap();
+                let (rs, rch) = right.as_condition().unwrap();
+                let by_shape = cond_shape_rank(ls).cmp(&cond_shape_rank(rs));
+                if by_shape != Ordering::Equal {
+                    return by_shape;
+                }
+                let by_head = match (ls, rs) {
+                    (CondShape::Comparison(lr), CondShape::Comparison(rr)) => {
+                        rel_rank(*lr).cmp(&rel_rank(*rr))
+                    }
+                    (CondShape::Predicate(ln), CondShape::Predicate(rn)) => {
+                        ln.as_bytes().cmp(rn.as_bytes())
+                    }
+                    _ => Ordering::Equal,
+                };
+                by_head
+                    .then_with(|| ref_order_slice(lch, rch))
+                    .then_with(|| lch.len().cmp(&rch.len()))
+            }
+            other => panic!("unexpected TermKind {other:?}"),
+        }
+    }
+
+    fn ref_order_slice(left: &[Term], right: &[Term]) -> Ordering {
+        for (l, r) in left.iter().zip(right) {
+            let step = ref_order(l, r);
+            if step != Ordering::Equal {
+                return step;
+            }
+        }
+        Ordering::Equal
+    }
+
+    fn check_condition_shape(term: &Term, ctx: &mut Context, tally: &mut Tally) {
+        assert_eq!(term.kind(), TermKind::Condition);
+        assert_eq!(term.kind().rank(), 7);
+        assert!(term.is_condition());
+        let (shape, children) = term.as_condition().unwrap();
+        match shape {
+            CondShape::Truth(v) => {
+                assert!(children.is_empty());
+                tally.add(if *v { "truth true" } else { "truth false" }, 1);
+            }
+            CondShape::Comparison(rel) => {
+                assert_eq!(children.len(), 2);
+                assert!(!children[0].is_condition());
+                assert!(!children[1].is_condition());
+                let _ = rel.symbol();
+                tally.add("comparison", 1);
+            }
+            CondShape::Predicate(name) => {
+                assert_eq!(children.len(), 1);
+                assert!(!children[0].is_condition());
+                assert!(name.parse::<Property>().is_ok());
+                tally.add("predicate", 1);
+            }
+            CondShape::Defined => {
+                assert_eq!(children.len(), 1);
+                assert!(!children[0].is_condition());
+                tally.add("defined", 1);
+            }
+            CondShape::Not => {
+                assert_eq!(children.len(), 1);
+                assert!(children[0].is_condition());
+                let (inner, _) = children[0].as_condition().unwrap();
+                assert!(!matches!(inner, CondShape::Truth(_) | CondShape::Not));
+                tally.add("not", 1);
+                check_condition_shape(&children[0], ctx, tally);
+            }
+            CondShape::And => {
+                assert!(children.len() >= 2);
+                tally.add("and", 1);
+                for i in 0..children.len() {
+                    let child = &children[i];
+                    let (cs, _) = child.as_condition().unwrap();
+                    assert!(!matches!(cs, CondShape::Truth(_) | CondShape::And));
+                    if i + 1 < children.len() {
+                        assert_eq!(
+                            child.compare(&children[i + 1], ctx).unwrap(),
+                            Ordering::Less
+                        );
+                    }
+                    check_condition_shape(child, ctx, tally);
+                }
+            }
+            CondShape::Or => {
+                assert!(children.len() >= 2);
+                tally.add("or", 1);
+                for i in 0..children.len() {
+                    let child = &children[i];
+                    let (cs, _) = child.as_condition().unwrap();
+                    assert!(!matches!(cs, CondShape::Truth(_) | CondShape::Or));
+                    if i + 1 < children.len() {
+                        assert_eq!(
+                            child.compare(&children[i + 1], ctx).unwrap(),
+                            Ordering::Less
+                        );
+                    }
+                    check_condition_shape(child, ctx, tally);
+                }
+            }
+            other => panic!("unexpected CondShape {other:?}"),
+        }
+    }
+
+    fn rebuild_any(term: &Term, ctx: &mut Context) -> Term {
+        if let Some(v) = term.as_number() {
+            return Term::number(v.clone(), ctx).unwrap();
+        }
+        if let Some(name) = term.as_constant() {
+            return Term::constant(name, ctx).unwrap();
+        }
+        if let Some(name) = term.as_symbol() {
+            return Term::symbol(name, ctx).unwrap();
+        }
+        if let Some((expr, var, order)) = term.as_derivative() {
+            return Term::derivative(&rebuild_any(expr, ctx), var, &rebuild_any(order, ctx), ctx)
+                .unwrap();
+        }
+        if let Some(target) = term.as_substitute_target() {
+            let count = term.substitute_binding_count().unwrap();
+            let mut bindings = Vec::with_capacity(count);
+            for i in 0..count {
+                let (name, val) = term.substitute_binding(i).unwrap();
+                bindings.push((name, rebuild_any(val, ctx)));
+            }
+            return Term::substitute(&rebuild_any(target, ctx), &bindings, ctx).unwrap();
+        }
+        if let Some(name) = term.as_call() {
+            if term.call_class() == Some(CallClass::Formal) && name == "piecewise" {
+                let ch = term.children();
+                return Term::piecewise(
+                    &rebuild_any(&ch[0], ctx),
+                    &rebuild_any(&ch[1], ctx),
+                    &rebuild_any(&ch[2], ctx),
+                    ctx,
+                )
+                .unwrap();
+            }
+            let args: Vec<Term> = term
+                .children()
+                .iter()
+                .map(|a| rebuild_any(a, ctx))
+                .collect();
+            return Term::call(name, &args, ctx).unwrap();
+        }
+        if let Some((base, exp)) = term.as_power() {
+            return rebuild_any(base, ctx).power(exp, ctx).unwrap();
+        }
+        if let Some((coeff, factors)) = term.as_product() {
+            let mut ops = vec![Term::number(coeff.clone(), ctx).unwrap()];
+            for f in factors {
+                ops.push(rebuild_any(f, ctx));
+            }
+            return Term::product(&ops, ctx).unwrap();
+        }
+        if let Some((constant, coeffs, cores)) = term.as_sum() {
+            let mut ops = vec![Term::number(constant.clone(), ctx).unwrap()];
+            for (k, c) in coeffs.iter().zip(cores) {
+                let kn = Term::number(k.clone(), ctx).unwrap();
+                ops.push(Term::product(&[kn, rebuild_any(c, ctx)], ctx).unwrap());
+            }
+            return Term::sum(&ops, ctx).unwrap();
+        }
+        let (shape, children) = term.as_condition().unwrap();
+        match shape {
+            CondShape::Truth(v) => Term::truth(*v, ctx).unwrap(),
+            CondShape::Comparison(rel) => Term::comparison(
+                *rel,
+                &rebuild_any(&children[0], ctx),
+                &rebuild_any(&children[1], ctx),
+                ctx,
+            )
+            .unwrap(),
+            CondShape::Predicate(name) => {
+                Term::property(name, &rebuild_any(&children[0], ctx), ctx).unwrap()
+            }
+            CondShape::Defined => Term::defined(&rebuild_any(&children[0], ctx), ctx).unwrap(),
+            CondShape::Not => Term::not(&rebuild_any(&children[0], ctx), ctx).unwrap(),
+            CondShape::And => {
+                let ops: Vec<Term> = children.iter().map(|c| rebuild_any(c, ctx)).collect();
+                Term::and(&ops, ctx).unwrap()
+            }
+            CondShape::Or => {
+                let ops: Vec<Term> = children.iter().map(|c| rebuild_any(c, ctx)).collect();
+                Term::or(&ops, ctx).unwrap()
+            }
+            other => panic!("unexpected CondShape {other:?}"),
+        }
+    }
+
+    fn assert_syntax(result: kalyx::Result<Term>, what: &str) {
+        let err = result.unwrap_err();
+        assert_eq!(
+            err.kind(),
+            ErrorKind::Fault(FaultKind::Syntax),
+            "{what}: {err}"
+        );
+    }
+
+    fn assert_same_term_and_bytes(left: &Term, right: &Term, ctx: &mut Context, what: &str) {
+        assert!(left.equals(right, ctx).unwrap(), "{what}");
+        assert_eq!(left.storage(), right.storage(), "{what}: storage");
+        assert_eq!(
+            left.display(ctx).unwrap(),
+            right.display(ctx).unwrap(),
+            "{what}: display"
+        );
+    }
+
+    fn assert_keeps_negative(operands: &[&Term], result: &Term, ctx: &mut Context, what: &str) {
+        let kept = result.negative_bases(ctx).unwrap();
+        assert_eq!(
+            result.has_negative_power(),
+            !kept.is_empty(),
+            "{what}: flag"
+        );
+        for op in operands {
+            for base in op.negative_bases(ctx).unwrap() {
+                assert!(
+                    kept.iter().any(|k| k.equals(&base, ctx).unwrap()),
+                    "{what}: lost negative base"
+                );
+            }
+        }
+    }
+
+    fn check_consistent_measures(term: &Term, ctx: &mut Context) {
+        let bases = term.negative_bases(ctx).unwrap();
+        assert_eq!(term.has_negative_power(), !bases.is_empty());
+        let free = term.free_symbols(ctx).unwrap();
+        assert_eq!(term.has_free_symbol(ctx).unwrap(), !free.is_empty());
+        let d1 = term.display(ctx).unwrap();
+        let d2 = term.display(ctx).unwrap();
+        assert_eq!(d1, d2);
+        let rebuilt = rebuild_any(term, ctx);
+        assert_same_term_and_bytes(term, &rebuilt, ctx, "idempotent rebuild");
+    }
+
+    fn check_case(rng: &mut SplitMix64, ctx: &mut Context, tally: &mut Tally) {
+        let v1 = draw_value(rng, 2, ctx);
+        let v2 = draw_value(rng, 2, ctx);
+        let v3 = draw_value(rng, 1, ctx);
+        let e1 = draw_cond_expr(rng, 2, ctx);
+        let e2 = draw_cond_expr(rng, 2, ctx);
+        let e3 = draw_cond_expr(rng, 1, ctx);
+
+        let c1 = build_cond(&e1, ctx);
+        let c1_regrouped = build_cond_regrouped(&e1, rng, ctx);
+        let c2 = build_cond(&e2, ctx);
+        let c3 = build_cond(&e3, ctx);
+
+        check_condition_shape(&c1, ctx, tally);
+        check_condition_shape(&c2, ctx, tally);
+        check_condition_shape(&c3, ctx, tally);
+        assert_same_term_and_bytes(&c1, &c1_regrouped, ctx, "regrouped condition");
+
+        // Strong Kleene laws on c1.
+        let t = Term::truth(true, ctx).unwrap();
+        let f = Term::truth(false, ctx).unwrap();
+        let nc1 = Term::not(&c1, ctx).unwrap();
+        let nnc1 = Term::not(&nc1, ctx).unwrap();
+        assert_same_term_and_bytes(&nnc1, &c1, ctx, "not(not(c)) == c");
+        assert_same_term_and_bytes(&Term::not(&t, ctx).unwrap(), &f, ctx, "not(true)");
+        assert_same_term_and_bytes(&Term::not(&f, ctx).unwrap(), &t, ctx, "not(false)");
+        assert_same_term_and_bytes(&Term::and(&[], ctx).unwrap(), &t, ctx, "empty and");
+        assert_same_term_and_bytes(&Term::or(&[], ctx).unwrap(), &f, ctx, "empty or");
+        assert_same_term_and_bytes(
+            &Term::and(std::slice::from_ref(&c1), ctx).unwrap(),
+            &c1,
+            ctx,
+            "singleton and",
+        );
+        assert_same_term_and_bytes(
+            &Term::or(std::slice::from_ref(&c1), ctx).unwrap(),
+            &c1,
+            ctx,
+            "singleton or",
+        );
+        assert_same_term_and_bytes(
+            &Term::and(&[c1.clone(), t.clone()], ctx).unwrap(),
+            &c1,
+            ctx,
+            "and identity",
+        );
+        assert_same_term_and_bytes(
+            &Term::or(&[c1.clone(), f.clone()], ctx).unwrap(),
+            &c1,
+            ctx,
+            "or identity",
+        );
+        assert_same_term_and_bytes(
+            &Term::and(&[c1.clone(), f.clone()], ctx).unwrap(),
+            &f,
+            ctx,
+            "and absorption",
+        );
+        assert_same_term_and_bytes(
+            &Term::or(&[c1.clone(), t.clone()], ctx).unwrap(),
+            &t,
+            ctx,
+            "or absorption",
+        );
+        assert_same_term_and_bytes(
+            &Term::and(&[c1.clone(), c1.clone()], ctx).unwrap(),
+            &c1,
+            ctx,
+            "and idempotent",
+        );
+        assert_same_term_and_bytes(
+            &Term::or(&[c1.clone(), c1.clone()], ctx).unwrap(),
+            &c1,
+            ctx,
+            "or idempotent",
+        );
+
+        // Non-cancellation of c and not(c) when c is not a truth literal.
+        let both_and = Term::and(&[c1.clone(), nc1.clone()], ctx).unwrap();
+        let both_or = Term::or(&[c1.clone(), nc1.clone()], ctx).unwrap();
+        if !matches!(c1.as_condition(), Some((CondShape::Truth(_), _))) {
+            let count_flat = |term: &Term, target: &CondShape| match term.as_condition() {
+                Some((s, ch)) if s == target => ch.len(),
+                _ => 1,
+            };
+            let expected_and_len =
+                count_flat(&c1, &CondShape::And) + count_flat(&nc1, &CondShape::And);
+            let expected_or_len =
+                count_flat(&c1, &CondShape::Or) + count_flat(&nc1, &CondShape::Or);
+            assert!(
+                matches!(both_and.as_condition(), Some((CondShape::And, ch)) if ch.len() == expected_and_len)
+            );
+            assert!(
+                matches!(both_or.as_condition(), Some((CondShape::Or, ch)) if ch.len() == expected_or_len)
+            );
+            tally.add("non-cancelling complements", 1);
+        }
+
+        // Comparisons stay unreduced even when operands are identical.
+        let rel = rng.pick(&RELATIONS);
+        let self_cmp = Term::comparison(rel, &v1, &v1, ctx).unwrap();
+        assert_eq!(
+            self_cmp.as_condition().map(|(s, _)| s),
+            Some(&CondShape::Comparison(rel))
+        );
+        assert_keeps_negative(&[&v1], &self_cmp, ctx, "comparison negative bases");
+        let prop = rng.pick(&Property::ALL);
+        let pred = Term::property(&prop.to_string(), &v1, ctx).unwrap();
+        assert_keeps_negative(&[&v1], &pred, ctx, "predicate negative bases");
+        let def = Term::defined(&v1, ctx).unwrap();
+        assert_keeps_negative(&[&v1], &def, ctx, "defined negative bases");
+        assert_keeps_negative(&[&c1], &nc1, ctx, "not negative bases");
+
+        // Two-class separation across all value and condition constructors.
+        let one = Term::number(Rational::from(1), ctx).unwrap();
+        let two = Term::number(Rational::from(2), ctx).unwrap();
+        assert_syntax(Term::sum(std::slice::from_ref(&c1), ctx), "sum(c)");
+        assert_syntax(Term::sum(&[v1.clone(), c1.clone()], ctx), "sum(v, c)");
+        assert_syntax(Term::product(std::slice::from_ref(&c1), ctx), "product(c)");
+        assert_syntax(
+            Term::product(&[v1.clone(), c1.clone()], ctx),
+            "product(v, c)",
+        );
+        for exp in [0_i64, 1, 2, -1] {
+            assert_syntax(c1.power(exp, ctx), "c^exp");
+        }
+        assert_syntax(c1.negate(ctx), "-c");
+        assert_syntax(v1.subtract(&c1, ctx), "v - c");
+        assert_syntax(c1.subtract(&v1, ctx), "c - v");
+        assert_syntax(v1.divide(&c1, ctx), "v / c");
+        let v1_is_zero = v1.as_number().is_some_and(Rational::is_zero)
+            || v1.as_product().is_some_and(|(coeff, _)| coeff.is_zero());
+        if v1_is_zero {
+            assert_eq!(
+                c1.divide(&v1, ctx).unwrap_err().kind(),
+                ErrorKind::Fault(FaultKind::DivisionByZero),
+                "c / 0"
+            );
+        } else {
+            assert_syntax(c1.divide(&v1, ctx), "c / v");
+        }
+        assert_syntax(Term::call("sin", std::slice::from_ref(&c1), ctx), "sin(c)");
+        assert_syntax(
+            Term::call("rootn", &[v1.clone(), c1.clone()], ctx),
+            "rootn(v, c)",
+        );
+        assert_syntax(
+            Term::call("rootn", &[c1.clone(), two.clone()], ctx),
+            "rootn(c, 2)",
+        );
+        assert_syntax(Term::comparison(rel, &c1, &v1, ctx), "comparison(c, v)");
+        assert_syntax(Term::comparison(rel, &v1, &c1, ctx), "comparison(v, c)");
+        assert_syntax(Term::property("real", &c1, ctx), "property(c)");
+        assert_syntax(Term::defined(&c1, ctx), "defined(c)");
+        assert_syntax(Term::not(&v1, ctx), "not(v)");
+        assert_syntax(Term::and(&[f.clone(), v1.clone()], ctx), "and(false, v)");
+        assert_syntax(Term::and(&[v1.clone(), f.clone()], ctx), "and(v, false)");
+        assert_syntax(Term::and(&[c1.clone(), v1.clone()], ctx), "and(c, v)");
+        assert_syntax(Term::or(&[t.clone(), v1.clone()], ctx), "or(true, v)");
+        assert_syntax(Term::or(&[v1.clone(), t.clone()], ctx), "or(v, true)");
+        assert_syntax(Term::or(&[c1.clone(), v1.clone()], ctx), "or(c, v)");
+        assert_syntax(Term::piecewise(&v1, &v2, &v3, ctx), "piecewise(v, v, v)");
+        assert_syntax(Term::piecewise(&c1, &c2, &v2, ctx), "piecewise(c, c, v)");
+        assert_syntax(Term::piecewise(&c1, &v2, &c2, ctx), "piecewise(c, v, c)");
+        assert_syntax(Term::derivative(&c1, "x", &one, ctx), "derivative(c, x, 1)");
+        assert_syntax(Term::derivative(&v1, "x", &c1, ctx), "derivative(v, x, c)");
+        assert_syntax(
+            Term::substitute(&c1, &[("x", v1.clone())], ctx),
+            "substitute(c, x = v)",
+        );
+        assert_syntax(
+            Term::substitute(&v1, &[("x", v2.clone()), ("y", c1.clone())], ctx),
+            "substitute(v, x = v, y = c)",
+        );
+
+        // Formal calls: piecewise, derivative, substitute.
+        let pw = Term::piecewise(&c1, &v1, &v2, ctx).unwrap();
+        tally.add("piecewise", 1);
+        let ord_val = Term::number(Rational::from(rng.below(4) as i64), ctx).unwrap();
+        let var = rng.pick(&NAMES);
+        let deriv = Term::derivative(&v1, var, &ord_val, ctx).unwrap();
+        tally.add("derivative", 1);
+        if ord_val.as_number().is_some_and(|q| !q.is_zero()) {
+            assert_keeps_negative(&[&v1], &deriv, ctx, "derivative negative bases");
+        }
+        let mut pairs = vec![("y", v2.clone()), ("x", v1.clone()), ("z", v3.clone())];
+        let count = (rng.below(3) as usize) + 1;
+        pairs.truncate(count);
+        rng.shuffle(&mut pairs);
+        let sub = Term::substitute(&v1, &pairs, ctx).unwrap();
+        tally.add("substitute", 1);
+        assert_keeps_negative(&[&v1], &sub, ctx, "substitute target negative bases");
+
+        for item in [&c1, &c2, &c3, &both_and, &both_or, &pw, &deriv, &sub] {
+            check_consistent_measures(item, ctx);
+        }
+
+        // Rank 7 total order across all 8 ranks and all 8 CondShape variants.
+        let x = Term::symbol("x", ctx).unwrap();
+        let y = Term::symbol("y", ctx).unwrap();
+        let eq_xy = Term::comparison(Relation::Eq, &x, &y, ctx).unwrap();
+        let ne_xy = Term::comparison(Relation::Ne, &x, &y, ctx).unwrap();
+        let pool = vec![
+            one,
+            Term::constant("pi", ctx).unwrap(),
+            x.clone(),
+            Term::call("sin", std::slice::from_ref(&x), ctx).unwrap(),
+            pw,
+            deriv,
+            sub,
+            x.power(2, ctx).unwrap(),
+            Term::product(&[x.clone(), y.clone()], ctx).unwrap(),
+            Term::sum(&[x, y], ctx).unwrap(),
+            f,
+            t,
+            self_cmp,
+            pred,
+            def,
+            Term::not(&eq_xy, ctx).unwrap(),
+            Term::and(&[eq_xy.clone(), ne_xy.clone()], ctx).unwrap(),
+            Term::or(&[eq_xy, ne_xy], ctx).unwrap(),
+            c1,
+            c2,
+            c3,
+            both_and,
+            both_or,
+        ];
+        for (i, a) in pool.iter().enumerate() {
+            assert_eq!(a.compare(a, ctx).unwrap(), Ordering::Equal, "reflexive");
+            assert_eq!(ref_order(a, a), Ordering::Equal);
+            for b in &pool[(i + 1)..] {
+                let ab = a.compare(b, ctx).unwrap();
+                let ba = b.compare(a, ctx).unwrap();
+                assert_eq!(ab, ref_order(a, b), "ref_order mismatch");
+                assert_eq!(ab, ba.reverse(), "antisymmetry");
+                if !a.is_condition() && b.is_condition() {
+                    assert_eq!(ab, Ordering::Less, "value < condition");
+                }
+            }
+        }
+        // Check transitivity on sampled triples.
+        for _ in 0..8 {
+            let a = &pool[rng.index(pool.len())];
+            let b = &pool[rng.index(pool.len())];
+            let c = &pool[rng.index(pool.len())];
+            let ab = a.compare(b, ctx).unwrap();
+            let bc = b.compare(c, ctx).unwrap();
+            let ac = a.compare(c, ctx).unwrap();
+            if ab != Ordering::Greater && bc != Ordering::Greater {
+                assert_ne!(ac, Ordering::Greater, "transitivity <=");
+            }
+            if ab == Ordering::Less && bc == Ordering::Less {
+                assert_eq!(ac, Ordering::Less, "transitivity <");
+            }
+        }
+    }
+
+    pub(super) fn run() {
+        let mut seeds = SplitMix64(CONDITION_SEED);
+        let mut tally = Tally::default();
+        for _ in 0..CASES {
+            let mut rng = SplitMix64(seeds.next());
+            let mut ctx = context();
+            check_case(&mut rng, &mut ctx, &mut tally);
+            tally.add("cases", 1);
+        }
+        assert_eq!(tally.get("cases"), CASES);
+        tally.require(
+            "conditions and rank 7 order",
+            &[
+                "truth true",
+                "truth false",
+                "comparison",
+                "predicate",
+                "defined",
+                "not",
+                "and",
+                "or",
+                "non-cancelling complements",
+                "piecewise",
+                "derivative",
+                "substitute",
+            ],
+        );
+        println!("conditions and rank 7 order: {}", tally.summary());
+    }
+}
+
+#[test]
+fn condition_terms_normalize_under_strong_kleene_and_rank_7_order() {
+    condition_properties::run();
+}

@@ -1487,16 +1487,25 @@ skipping.
   `the_cost_of_a_call_counts_its_name_and_arguments`,
   `the_call_constructor_reads_its_rules_from_the_registry`,
   `values_q_pi_are_built_by_the_product_constructor`,
-  `calls_charge_the_amounts_of_the_charge_table` and
-  `formal_calls_order_after_registered_calls_of_same_name`. Positive, in
+  `calls_charge_the_amounts_of_the_charge_table`,
+  `formal_calls_order_after_registered_calls_of_same_name`,
+  `conditions_and_formal_calls_match_recount_storage_and_debug`,
+  `condition_and_formal_call_storage_formulas_and_negative_flags`,
+  `conditions_and_formal_calls_complete_rank_order` and
+  `conditions_and_formal_calls_charge_table`. Positive, in
   `tests/terms.rs`: `a_call_is_an_atom_of_sums_products_and_powers`,
   `rule_results_return_to_the_merging_worklist`,
   `powers_of_roots_reduce_by_the_degree`, `rootn_of_degree_one_or_two`,
   `parity_and_the_reflection_of_acos`,
   `point_values_quarter_turns_and_absolute_values`,
   `principal_roots_of_rationals_are_calls`,
-  `formal_calls_piecewise_derivative_and_substitute` and
-  `free_symbols_and_has_free_symbol_scope_rules`. Negative, in `tests/terms.rs`:
+  `formal_calls_piecewise_derivative_and_substitute`,
+  `free_symbols_and_has_free_symbol_scope_rules`,
+  `representative_conditions_and_formal_calls_succeed_at_exact_limits_and_fail_one_below`,
+  `cancellation_at_every_charge_point_of_conditions_formal_calls_and_free_symbols`,
+  `deep_conditions_and_formal_calls_run_on_two_mebibyte_stack` and
+  `assumptions_and_polynomial_expansions_handle_conditions_and_formal_calls`.
+  Negative, in `tests/terms.rs`:
   `powers_of_roots_apply_only_to_positive_exponents`,
   `rule_boundary_examples_hold`,
   `unknown_names_and_wrong_arities_fail_with_syntax_before_the_domain`,
@@ -1510,14 +1519,15 @@ skipping.
   implementation](#defects-of-the-earlier-implementation),
   `products_stay_flat_with_distinct_operands` and
   `frozen_tree_defects_do_not_recur`. Properties, in
-  `tests/term_call_properties.rs`, as
-  [testing obligation 12](#testing-obligations) states. The statements of
-  the specification are those of
+  `tests/term_call_properties.rs`: the seven tests of
+  [testing obligation 12](#testing-obligations), and
+  `condition_terms_normalize_under_strong_kleene_and_rank_7_order`. The
+  statements of the specification are those of
   [requirements and statements](#requirements-and-statements).
 
 ### TRM-R15
 
-**Conditions.** Planned for release 0.2: the conditions are a kind of rank 7,
+**Conditions.** The conditions are a kind of rank 7,
 after the sums ([conditions](../../architecture.md#conditions)): the truth
 values, the comparisons, the property predicates, `defined`, `not`, `and` and
 `or`, ordered within the rank by shape, then by the relation or the property,
@@ -1531,10 +1541,32 @@ the term core that selects a branch and is the one exception to the
 negative-exponent invariant of [TRM-R06](#trm-r06), which the constructors of
 values keep. At each assignment a condition is true, false or undefined.
 
-- **Implemented here.** Nothing yet; planned for release 0.2.
-- **Evidence.** The statements of the specification that
-  [requirements and statements](#requirements-and-statements) lists; the
-  tests come with the implementation.
+- **Implemented here.** `Term::truth`, `Term::comparison`, `Term::property`,
+  `Term::defined`, `Term::not`, `Term::and`, `Term::or`, `is_condition`,
+  `as_condition`, `Relation` and `CondShape` in `src/term.rs`; condition
+  constructors, property validation and strong Kleene normalization in
+  `src/term/condition.rs`; `piecewise` branch selection in
+  `src/term/formal.rs`; and condition storage, ordering and display in
+  `src/term/node.rs`, `src/term/order.rs` and `src/term/display.rs`.
+- **Evidence.** In `src/term/tests.rs`:
+  `conditions_rank_seven_and_order_within_rank`,
+  `conditions_and_formal_calls_match_recount_storage_and_debug`,
+  `property_names_match_assumptions_property_all_one_to_one`,
+  `condition_and_formal_call_storage_formulas_and_negative_flags`,
+  `conditions_and_formal_calls_complete_rank_order` and
+  `conditions_and_formal_calls_charge_table`. In `tests/terms.rs`:
+  `conditions_two_class_separation_rejects_mixed_operands`,
+  `condition_property_validation_accepts_nine_names_and_rejects_others`,
+  `condition_strong_kleene_normalization_and_no_complement_cancellation`,
+  `condition_display_and_truth_keyword_parentheses`,
+  `representative_conditions_and_formal_calls_succeed_at_exact_limits_and_fail_one_below`,
+  `cancellation_at_every_charge_point_of_conditions_formal_calls_and_free_symbols`,
+  `deep_conditions_and_formal_calls_run_on_two_mebibyte_stack` and
+  `assumptions_and_polynomial_expansions_handle_conditions_and_formal_calls`.
+  Property, in `tests/term_call_properties.rs`:
+  `condition_terms_normalize_under_strong_kleene_and_rank_7_order`. The
+  statements of the specification are those of
+  [requirements and statements](#requirements-and-statements).
 
 ### Requirements and statements
 
@@ -1748,9 +1780,11 @@ examples.
 16. **Conditions, formal calls and free symbols.** Two-class separation across
     all value and condition constructors, the nine property names, strong
     Kleene normalization without complement cancellation, display of `(true...) REL ...`,
-    `piecewise`, `derivative`, `substitute` and free-symbol scoping are tested
-    in `tests/terms.rs` and `src/term/tests.rs` as [TRM-R14](#trm-r14) and
-    [TRM-R15](#trm-r15) list, including deep conditions on a 2 MiB stack.
+    `piecewise`, `derivative`, `substitute`, free-symbol scoping, exact
+    resource bounds and cancellation, `Assumptions::query`, and deep
+    conditions and formal calls on a 2 MiB stack are tested in
+    `tests/terms.rs`, `src/term/tests.rs` and `tests/term_call_properties.rs`
+    as [TRM-R14](#trm-r14) and [TRM-R15](#trm-r15) list.
 
 ## Extractability
 
