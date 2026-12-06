@@ -1,0 +1,317 @@
+//! Function values: a canonical [`Term`] paired with its accumulated domain
+//! condition and explicit [`Assumptions`] scope, together with negative-exponent
+//! witness removal under conditions.
+//!
+//! The term core keeps no domain condition and no assumption scope; calls of
+//! registered functions stay total uninterpreted atoms there, and negative
+//! exponents keep explicit witnesses so bases are never lost. A
+//! [`FunctionValue`] pairs a value term $t$, a canonical rank-7 condition $C$,
+//! and an explicit assumption scope $S$. The scope $S$ is the premise of the
+//! value and is never read while building a [`FunctionValue`].
+//!
+//! [`FunctionValue::parse`] parses an expression in the input grammar,
+//! accumulates call domains and branch conditions bottom-up (evaluating
+//! `piecewise` lazily when its condition reduces to `true` or `false`,
+//! handling `undefined` branches, and collapsing equal branches while keeping
+//! the condition's domain), and finishes with [`remove_negative_exponents`].
+//! [`FunctionValue::from_term`] accumulates domains from an already-built
+//! canonical term and applies [`remove_negative_exponents`].
+//!
+//! ```
+//! use kalyx::assumptions::Assumptions;
+//! use kalyx::context::CancelFlag;
+//! use kalyx::functions::{FunctionValue, remove_negative_exponents};
+//! use kalyx::term::Term;
+//! use kalyx::{Context, Limits, parse};
+//!
+//! let mut context = Context::new(Limits::new(), CancelFlag::new());
+//! let empty = Assumptions::new();
+//!
+//! let ratio = FunctionValue::parse("x / x", empty.clone(), &mut context)?;
+//! assert_eq!(ratio.display(&mut context)?, "1");
+//! assert_eq!(ratio.condition().display(&mut context)?, "x != 0");
+//!
+//! let absorbed = FunctionValue::parse("0 * log(x)", empty.clone(), &mut context)?;
+//! assert_eq!(absorbed.display(&mut context)?, "0");
+//! assert_eq!(absorbed.condition().display(&mut context)?, "x != 0");
+//!
+//! let raw = parse("x^2 / x", &mut context)?;
+//! let (clean, cond) = remove_negative_exponents(&raw, &mut context)?;
+//! assert_eq!(clean.display(&mut context)?, "x");
+//! assert_eq!(cond.display(&mut context)?, "x != 0");
+//!
+//! let from_bare = FunctionValue::from_term(&raw, empty, &mut context)?;
+//! assert_eq!(from_bare.display(&mut context)?, "x");
+//! assert_eq!(from_bare.condition().display(&mut context)?, "x != 0");
+//! # Ok::<(), kalyx::Error>(())
+//! ```
+//!
+//! The rules of this module are stated in the component contract,
+//! `docs/components/functions/contract.md`.
+
+mod build;
+mod domain;
+#[cfg(test)]
+mod tests;
+mod witness;
+
+use crate::assumptions::Assumptions;
+use crate::context::{Storage, StorageCost};
+use crate::term::Term;
+use crate::{Context, Error, FaultKind, LimitScope, Result};
+
+/// A function value $(t, C, S)$ pairing a canonical value [`Term`] $t$, its
+/// canonical rank-7 domain condition $C$, and its explicit [`Assumptions`]
+/// scope $S$.
+///
+/// All fields are private and every public constructor validates that `term`
+/// is a value, `condition` is a condition that is not the literal `false`, and
+/// the combined storage fits `LimitScope::Value`.
+///
+/// A `FunctionValue` cannot be compared with `==`: comparing terms walks both
+/// trees, so [`equals`](FunctionValue::equals) takes the context and charges
+/// each step.
+///
+/// ```compile_fail,E0369
+/// use kalyx::assumptions::Assumptions;
+/// use kalyx::context::CancelFlag;
+/// use kalyx::functions::FunctionValue;
+/// use kalyx::{Context, Limits};
+///
+/// let mut context = Context::new(Limits::new(), CancelFlag::new());
+/// let a = FunctionValue::parse("x", Assumptions::new(), &mut context).unwrap();
+/// let same = a == a.clone();
+/// ```
+///
+/// Because `FunctionValue` holds reference-counted [`Term`] handles, it is not
+/// `Send`:
+///
+/// ```compile_fail,E0277
+/// use kalyx::assumptions::Assumptions;
+/// use kalyx::context::CancelFlag;
+/// use kalyx::functions::FunctionValue;
+/// use kalyx::{Context, Limits};
+///
+/// let mut context = Context::new(Limits::new(), CancelFlag::new());
+/// let value = FunctionValue::parse("x", Assumptions::new(), &mut context).unwrap();
+/// std::thread::spawn(move || drop(value));
+/// ```
+#[derive(Clone, Debug)]
+pub struct FunctionValue {
+    term: Term,
+    condition: Term,
+    assumptions: Assumptions,
+}
+
+impl FunctionValue {
+    /// Constructs a validated function value from `term`, `condition`, and
+    /// `assumptions`.
+    ///
+    /// Checks the syntax classes of `term` and `condition`, charges one work
+    /// unit, rejects a literal `false` condition with `Fault(OutsideDomain)`,
+    /// and validates the three-part combined storage against `LimitScope::Value`.
+    ///
+    /// # Errors
+    ///
+    /// - `Fault(Syntax)` when `term` is a condition or `condition` is not a
+    ///   condition;
+    /// - `Fault(OutsideDomain)` when `condition` is the truth literal `false`;
+    /// - `ResourceLimit` when `max_work`, `max_nodes`, or `max_storage_bytes`
+    ///   is exceeded;
+    /// - `Cancelled` or `DeadlineExceeded` from the context.
+    pub fn new(
+        term: Term,
+        condition: Term,
+        assumptions: Assumptions,
+        context: &mut Context,
+    ) -> Result<Self> {
+        if term.is_condition() {
+            return Err(Error::new(
+                FaultKind::Syntax,
+                None,
+                "the term of a function value must be a value",
+            ));
+        }
+        if !condition.is_condition() {
+            return Err(Error::new(
+                FaultKind::Syntax,
+                None,
+                "the condition of a function value must be a condition",
+            ));
+        }
+        context.charge(1)?;
+        if domain::is_truth(&condition) == Some(false) {
+            return Err(Error::new(
+                FaultKind::OutsideDomain,
+                None,
+                "the domain condition of a function value is false",
+            ));
+        }
+        let storage = term
+            .storage()
+            .saturating_add(condition.storage())
+            .saturating_add(assumptions.storage());
+        context.check_storage(storage, LimitScope::Value)?;
+        Ok(Self {
+            term,
+            condition,
+            assumptions,
+        })
+    }
+
+    /// Parses `source` in the input expression grammar, accumulates domain
+    /// conditions and resolves `piecewise` branches, removes cancelled
+    /// negative-exponent witnesses, and pairs the result with `assumptions`.
+    ///
+    /// `assumptions` is stored as the premise of the returned value and is
+    /// never consulted during parsing or domain construction.
+    ///
+    /// # Errors
+    ///
+    /// - `Fault(Syntax)` for input outside the grammar;
+    /// - `Fault(Unsupported)` for reserved names in symbol-name slots;
+    /// - `Fault(OutsideDomain)` for exact out-of-domain call arguments,
+    ///   evaluated `undefined` outside a single-branch `piecewise`, `undefined`
+    ///   branches escaping into `derivative`, `substitute`, or `defined`, or a
+    ///   resulting `false` domain condition;
+    /// - `Fault(NonIntegerExponent)` and `Fault(DivisionByZero)` from strict
+    ///   term construction;
+    /// - `ResourceLimit`, `Cancelled`, `DeadlineExceeded`, and `Fault(Internal)`.
+    pub fn parse(source: &str, assumptions: Assumptions, context: &mut Context) -> Result<Self> {
+        let tree = crate::syntax::read_tree(source, context)?;
+        build::build_from_syntax(source, tree, assumptions, context)
+    }
+
+    /// Builds a function value from an already-constructed canonical value
+    /// `term` and `assumptions`, accumulating domain conditions over `term`
+    /// and removing cancelled negative-exponent witnesses.
+    ///
+    /// Note that calls already annihilated by bare [`Term`] constructors
+    /// (for example `0 * log(x)` collapsed to `0`, or `log(x) - log(x)`
+    /// collapsed to `0`) are no longer present in `term` and cannot be
+    /// recovered here; use [`FunctionValue::parse`] when domain conditions of
+    /// cancelled subexpressions must be preserved.
+    ///
+    /// # Errors
+    ///
+    /// - `Fault(Syntax)` when `term` is a condition;
+    /// - `Fault(OutsideDomain)` when `term` contains a call at an exact
+    ///   out-of-domain point or yields a `false` domain condition;
+    /// - `Fault(DivisionByZero)`, `ResourceLimit`, `Cancelled`,
+    ///   `DeadlineExceeded`, and `Fault(Internal)`.
+    pub fn from_term(term: &Term, assumptions: Assumptions, context: &mut Context) -> Result<Self> {
+        if term.is_condition() {
+            return Err(Error::new(
+                FaultKind::Syntax,
+                None,
+                "the term of a function value must be a value",
+            ));
+        }
+        build::build_from_term(term, assumptions, context)
+    }
+
+    /// The canonical value term of this function value.
+    #[must_use]
+    pub const fn term(&self) -> &Term {
+        &self.term
+    }
+
+    /// The canonical rank-7 domain condition of this function value.
+    #[must_use]
+    pub const fn condition(&self) -> &Term {
+        &self.condition
+    }
+
+    /// The explicit assumption scope of this function value.
+    #[must_use]
+    pub const fn assumptions(&self) -> &Assumptions {
+        &self.assumptions
+    }
+
+    /// The display text of the value term, charged and bounded against
+    /// `max_output_bytes`.
+    ///
+    /// Delegates to [`Term::display`] on [`term`](FunctionValue::term).
+    ///
+    /// # Errors
+    ///
+    /// As [`Term::display`].
+    pub fn display(&self, context: &mut Context) -> Result<String> {
+        self.term.display(context)
+    }
+
+    /// Structural equality of `self` and `other` across `term`, `condition`,
+    /// and `assumptions`, charged to `context`.
+    ///
+    /// Charges one work unit up front, compares `term` and `condition` with
+    /// [`Term::equals`], and when both match and the assumption scopes have
+    /// the same length, charges `self.assumptions.len()` work units before
+    /// comparing the canonical assumption maps.
+    ///
+    /// # Errors
+    ///
+    /// As [`Term::equals`], plus the request failures of the charges.
+    pub fn equals(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        context.charge(1)?;
+        if !self.term.equals(&other.term, context)? {
+            return Ok(false);
+        }
+        if !self.condition.equals(&other.condition, context)? {
+            return Ok(false);
+        }
+        if self.assumptions.len() != other.assumptions.len() {
+            return Ok(false);
+        }
+        if !self.assumptions.is_empty() {
+            context.charge(self.assumptions.len() as u64)?;
+        }
+        Ok(self.assumptions == other.assumptions)
+    }
+}
+
+impl StorageCost for FunctionValue {
+    /// The combined storage of `term`, `condition`, and `assumptions`,
+    /// saturating at `u64::MAX`.
+    fn storage(&self) -> Storage {
+        self.term
+            .storage()
+            .saturating_add(self.condition.storage())
+            .saturating_add(self.assumptions.storage())
+    }
+}
+
+/// Removes cancelled negative-exponent witnesses from strict positions of
+/// `term`, returning `(rewritten_term, condition)` where `condition` records
+/// $b \ne 0$ for every non-constant strict negative base $b$ cancelled out of
+/// `term` (and branch-scoped conditions for `piecewise`).
+///
+/// Uncancelled negative powers remain as written without emitting a redundant
+/// condition: `1/x` returns `(x^(-1), true)`, whereas `x/x` returns
+/// `(1, x != 0)` and `0 * x^(-1)` returns `(0, x != 0)`. Formal `derivative`
+/// and `substitute` calls are treated as opaque atoms.
+///
+/// # Errors
+///
+/// - `Fault(Syntax)` when `term` is a condition;
+/// - `Fault(DivisionByZero)` or `Fault(OutsideDomain)` when rewriting reveals
+///   an exact zero divisor or out-of-domain call argument;
+/// - `ResourceLimit`, `Cancelled`, `DeadlineExceeded`, and `Fault(Internal)`.
+pub fn remove_negative_exponents(term: &Term, context: &mut Context) -> Result<(Term, Term)> {
+    if term.is_condition() {
+        return Err(Error::new(
+            FaultKind::Syntax,
+            None,
+            "cannot remove negative exponents from a condition",
+        ));
+    }
+    witness::remove_negative_exponents(term, context)
+}
+
+mod send_guard {
+    pub(super) trait AmbiguousIfSend<A> {}
+    impl<T: ?Sized> AmbiguousIfSend<()> for T {}
+    impl<T: ?Sized + Send> AmbiguousIfSend<u8> for T {}
+
+    pub(super) const fn not_send<T: ?Sized + AmbiguousIfSend<A>, A>() {}
+}
+const _: () = send_guard::not_send::<FunctionValue, _>();

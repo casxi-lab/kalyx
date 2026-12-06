@@ -1996,7 +1996,8 @@ fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
         .collect();
     assert!(listed_roots.contains(&"real_roots"));
     assert!(listed_roots.contains(&"assumptions"));
-    assert_eq!(listed_roots.len(), 34);
+    assert!(listed_roots.contains(&"functions"));
+    assert_eq!(listed_roots.len(), 35);
     let enums_list = include_str!("../../api/public-enums.txt");
     assert!(
         enums_list

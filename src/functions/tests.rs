@@ -1,0 +1,305 @@
+//! Crate-internal unit tests for `kalyx::functions`.
+
+use crate::assumptions::Assumptions;
+use crate::context::CancelFlag;
+use crate::number::{Integer, Rational};
+use crate::registry::{self, FunctionId};
+use crate::syntax::{parse, parse_condition};
+use crate::term::Term;
+use crate::{Context, ErrorKind, FaultKind, Limits};
+
+use super::FunctionValue;
+use super::domain::{call_domain, is_truth, strict_neg_base_conds};
+use super::witness::{remove_negative_exponents, sort_and_dedup_terms, strict_negative_bases};
+
+fn ctx() -> Context {
+    Context::new(Limits::new(), CancelFlag::new())
+}
+
+#[test]
+fn call_domain_covers_all_eleven_registry_functions() {
+    let mut context = ctx();
+    let x = Term::symbol("x", &mut context).unwrap();
+    let n = Term::symbol("n", &mut context).unwrap();
+
+    // Total functions: sin, cos, exp, sqrt, abs -> true.
+    for id in [
+        FunctionId::Sin,
+        FunctionId::Cos,
+        FunctionId::Exp,
+        FunctionId::Sqrt,
+        FunctionId::Abs,
+    ] {
+        let record = registry::record(id);
+        let cond = call_domain(id, &record, std::slice::from_ref(&x), &mut context).unwrap();
+        assert_eq!(is_truth(&cond), Some(true), "expected true for {id:?}");
+    }
+
+    // log(x) -> x != 0; log(pi), log(i), log(2*i), log(-1) -> true; log(0) -> false.
+    let log_rec = registry::record(FunctionId::Log);
+    let cond = call_domain(
+        FunctionId::Log,
+        &log_rec,
+        std::slice::from_ref(&x),
+        &mut context,
+    )
+    .unwrap();
+    assert_eq!(cond.display(&mut context).unwrap(), "x != 0");
+    for src in ["2", "-1", "pi", "i", "3*pi", "2*i"] {
+        let arg = parse(src, &mut context).unwrap();
+        let c = call_domain(
+            FunctionId::Log,
+            &log_rec,
+            std::slice::from_ref(&arg),
+            &mut context,
+        )
+        .unwrap();
+        assert_eq!(is_truth(&c), Some(true), "expected log({src}) domain true");
+    }
+    let zero = Term::number(Rational::from(0_i64), &mut context).unwrap();
+    let log_zero = call_domain(
+        FunctionId::Log,
+        &log_rec,
+        std::slice::from_ref(&zero),
+        &mut context,
+    )
+    .unwrap();
+    assert_eq!(is_truth(&log_zero), Some(false));
+
+    // tan(x) -> cos(x) != 0; tan(0), tan(pi) -> true; tan(pi/2) -> false.
+    let tan_rec = registry::record(FunctionId::Tan);
+    let cond = call_domain(
+        FunctionId::Tan,
+        &tan_rec,
+        std::slice::from_ref(&x),
+        &mut context,
+    )
+    .unwrap();
+    assert_eq!(cond.display(&mut context).unwrap(), "cos(x) != 0");
+    let pi = parse("pi", &mut context).unwrap();
+    let tan_pi = call_domain(
+        FunctionId::Tan,
+        &tan_rec,
+        std::slice::from_ref(&pi),
+        &mut context,
+    )
+    .unwrap();
+    assert_eq!(is_truth(&tan_pi), Some(true));
+    let half_pi = parse("pi/2", &mut context).unwrap();
+    let tan_half_pi = call_domain(
+        FunctionId::Tan,
+        &tan_rec,
+        std::slice::from_ref(&half_pi),
+        &mut context,
+    )
+    .unwrap();
+    assert_eq!(is_truth(&tan_half_pi), Some(false));
+
+    // atan(x) -> is_real(x); atan(pi), atan(2*pi), atan(3/2) -> true; atan(i), atan(2*i) -> false.
+    let atan_rec = registry::record(FunctionId::Atan);
+    let cond = call_domain(
+        FunctionId::Atan,
+        &atan_rec,
+        std::slice::from_ref(&x),
+        &mut context,
+    )
+    .unwrap();
+    assert_eq!(cond.display(&mut context).unwrap(), "is_real(x)");
+    for src in ["0", "3/2", "pi", "-2*pi"] {
+        let arg = parse(src, &mut context).unwrap();
+        let c = call_domain(
+            FunctionId::Atan,
+            &atan_rec,
+            std::slice::from_ref(&arg),
+            &mut context,
+        )
+        .unwrap();
+        assert_eq!(is_truth(&c), Some(true), "expected atan({src}) domain true");
+    }
+    for src in ["i", "-2*i"] {
+        let arg = parse(src, &mut context).unwrap();
+        let c = call_domain(
+            FunctionId::Atan,
+            &atan_rec,
+            std::slice::from_ref(&arg),
+            &mut context,
+        )
+        .unwrap();
+        assert_eq!(
+            is_truth(&c),
+            Some(false),
+            "expected atan({src}) domain false"
+        );
+    }
+
+    // asin & acos: symbolic, rational, non-real, and pi-multiple bounds (3 < pi < 4).
+    for id in [FunctionId::Asin, FunctionId::Acos] {
+        let rec = registry::record(id);
+        let sym_c = call_domain(id, &rec, std::slice::from_ref(&x), &mut context).unwrap();
+        assert_eq!(
+            sym_c.display(&mut context).unwrap(),
+            "and(x <= 1, x >= -1, is_real(x))"
+        );
+
+        for src in ["-1", "0", "1/2", "1", "pi/4", "-pi/4", "pi/5"] {
+            let arg = parse(src, &mut context).unwrap();
+            let c = call_domain(id, &rec, std::slice::from_ref(&arg), &mut context).unwrap();
+            assert_eq!(is_truth(&c), Some(true), "expected {id:?}({src}) true");
+        }
+        for src in [
+            "2", "-3/2", "i", "2*i", "pi", "-pi", "pi/2", "pi/3", "-pi/3",
+        ] {
+            let arg = parse(src, &mut context).unwrap();
+            let c = call_domain(id, &rec, std::slice::from_ref(&arg), &mut context).unwrap();
+            assert_eq!(is_truth(&c), Some(false), "expected {id:?}({src}) false");
+        }
+        // Strictly between 1/4 and 1/3: e.g. 3*pi/10 is real, keeps numeric interval bounds.
+        let mid_pi = parse("3*pi/10", &mut context).unwrap();
+        let mid_c = call_domain(id, &rec, std::slice::from_ref(&mid_pi), &mut context).unwrap();
+        assert_eq!(
+            mid_c.display(&mut context).unwrap(),
+            "and(3/10*pi <= 1, 3/10*pi >= -1)"
+        );
+    }
+
+    // rootn(x, n): positive integer -> true; 0, -1, 1/2, pi, i -> false; symbolic -> is_integer(n) && n >= 1.
+    let rootn_rec = registry::record(FunctionId::Rootn);
+    let sym_rootn =
+        call_domain(FunctionId::Rootn, &rootn_rec, &[x.clone(), n], &mut context).unwrap();
+    assert_eq!(
+        sym_rootn.display(&mut context).unwrap(),
+        "and(n >= 1, is_integer(n))"
+    );
+    for deg in ["1", "2", "3", "1 + 2"] {
+        let d = parse(deg, &mut context).unwrap();
+        let c = call_domain(FunctionId::Rootn, &rootn_rec, &[x.clone(), d], &mut context).unwrap();
+        assert_eq!(is_truth(&c), Some(true), "expected rootn(x, {deg}) true");
+    }
+    for deg in ["0", "-2", "1/2", "pi", "i"] {
+        let d = parse(deg, &mut context).unwrap();
+        let c = call_domain(FunctionId::Rootn, &rootn_rec, &[x.clone(), d], &mut context).unwrap();
+        assert_eq!(is_truth(&c), Some(false), "expected rootn(x, {deg}) false");
+    }
+}
+
+#[test]
+fn strict_neg_base_conds_respects_connective_boundaries() {
+    let mut context = ctx();
+
+    let cmp = parse_condition("1/x > 0", &mut context).unwrap();
+    let conds = strict_neg_base_conds(&cmp, &mut context).unwrap();
+    assert_eq!(conds.len(), 1);
+    assert_eq!(conds[0].display(&mut context).unwrap(), "x != 0");
+
+    let neg = parse_condition("not(1/x > 0)", &mut context).unwrap();
+    let conds = strict_neg_base_conds(&neg, &mut context).unwrap();
+    assert_eq!(conds.len(), 1);
+    assert_eq!(conds[0].display(&mut context).unwrap(), "x != 0");
+
+    let pred = parse_condition("is_real(1/y)", &mut context).unwrap();
+    let conds = strict_neg_base_conds(&pred, &mut context).unwrap();
+    assert_eq!(conds.len(), 1);
+    assert_eq!(conds[0].display(&mut context).unwrap(), "y != 0");
+
+    // Non-strict connectives & defined & truth emit no strict-base guards.
+    for src in [
+        "and(1/x > 0, y > 0)",
+        "or(1/x > 0, y > 0)",
+        "defined(1/x)",
+        "true",
+        "false",
+    ] {
+        let c = parse_condition(src, &mut context).unwrap();
+        let out = strict_neg_base_conds(&c, &mut context).unwrap();
+        assert!(out.is_empty(), "expected empty for {src}");
+    }
+}
+
+#[test]
+fn witness_helpers_handle_strict_positions_content_and_roots() {
+    let mut context = ctx();
+
+    // Uncancelled 1/x stays x^(-1) with condition true.
+    let inv = parse("1/x", &mut context).unwrap();
+    let (clean, cond) = remove_negative_exponents(&inv, &mut context).unwrap();
+    assert_eq!(clean.display(&mut context).unwrap(), "x^(-1)");
+    assert_eq!(is_truth(&cond), Some(true));
+
+    // Sum content extraction: (2*x + 2*y) / (x + y) -> 2 with x + y != 0.
+    let sum_ratio = parse("(2*x + 2*y) / (x + y)", &mut context).unwrap();
+    let (clean, cond) = remove_negative_exponents(&sum_ratio, &mut context).unwrap();
+    assert_eq!(clean.display(&mut context).unwrap(), "2");
+    assert_eq!(cond.display(&mut context).unwrap(), "x + y != 0");
+
+    // Root lowering multi-round product: sqrt(x)^3 * sqrt(x)^(-1) * x^(-1) -> 1.
+    let root_prod = parse("sqrt(x)^3 * sqrt(x)^(-1) * x^(-1)", &mut context).unwrap();
+    let (clean, cond) = remove_negative_exponents(&root_prod, &mut context).unwrap();
+    assert_eq!(clean.display(&mut context).unwrap(), "1");
+    assert_eq!(
+        cond.display(&mut context).unwrap(),
+        "and(x != 0, sqrt(x) != 0)"
+    );
+    // Idempotence: second pass leaves clean unchanged with true.
+    let (clean2, cond2) = remove_negative_exponents(&clean, &mut context).unwrap();
+    assert!(clean2.equals(&clean, &mut context).unwrap());
+    assert_eq!(is_truth(&cond2), Some(true));
+
+    // Double-negative power respects max_exponent: (x^(-3))^(-3) = x^9 under default,
+    // stays unmerged under max_exponent = 5.
+    let dbl = parse("(x^(-3))^(-3)", &mut context).unwrap();
+    let (merged, cond) = remove_negative_exponents(&dbl, &mut context).unwrap();
+    assert_eq!(merged.display(&mut context).unwrap(), "x^9");
+    assert_eq!(cond.display(&mut context).unwrap(), "x != 0");
+
+    let mut tight = Context::new(Limits::new().with_max_exponent(5), CancelFlag::new());
+    let dbl_tight = parse("(x^(-3))^(-3)", &mut tight).unwrap();
+    let (kept, cond_tight) = remove_negative_exponents(&dbl_tight, &mut tight).unwrap();
+    assert_eq!(kept.display(&mut tight).unwrap(), "(x^(-3))^(-3)");
+    assert_eq!(is_truth(&cond_tight), Some(true));
+
+    // strict_negative_bases skips piecewise branches and formal derivative/substitute.
+    let pw = parse("piecewise(x > 0, 1/y, 1/z)", &mut context).unwrap();
+    assert!(
+        strict_negative_bases(&[pw], &mut context)
+            .unwrap()
+            .is_empty()
+    );
+    let deriv = parse("derivative(1/x, x, 1)", &mut context).unwrap();
+    assert!(
+        strict_negative_bases(&[deriv], &mut context)
+            .unwrap()
+            .is_empty()
+    );
+    let subst = parse("substitute(1/x, x = 1/y)", &mut context).unwrap();
+    assert!(
+        strict_negative_bases(&[subst], &mut context)
+            .unwrap()
+            .is_empty()
+    );
+
+    // sort_and_dedup_terms sorts and deduplicates in canonical term order.
+    let x = Term::symbol("x", &mut context).unwrap();
+    let y = Term::symbol("y", &mut context).unwrap();
+    let one = Term::number(
+        Rational::new(Integer::from(1_i64), Integer::from(1_i64), &mut context).unwrap(),
+        &mut context,
+    )
+    .unwrap();
+    let sorted =
+        sort_and_dedup_terms(&[y.clone(), x.clone(), one.clone(), y, x], &mut context).unwrap();
+    assert_eq!(sorted.len(), 3);
+    assert_eq!(sorted[0].display(&mut context).unwrap(), "1");
+    assert_eq!(sorted[1].display(&mut context).unwrap(), "x");
+    assert_eq!(sorted[2].display(&mut context).unwrap(), "y");
+}
+
+#[test]
+fn asin_pi_rejected_in_both_parse_and_from_term() {
+    let mut context = ctx();
+    let err = FunctionValue::parse("asin(pi)", Assumptions::new(), &mut context).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+
+    let raw = parse("asin(pi)", &mut context).unwrap();
+    let err = FunctionValue::from_term(&raw, Assumptions::new(), &mut context).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+}

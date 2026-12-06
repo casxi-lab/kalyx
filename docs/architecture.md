@@ -40,7 +40,8 @@ types](components/shared-results/contract.md),
 [polynomials](components/polynomials/contract.md), [function
 registry](components/registry/contract.md), [elimination
 skeleton](components/elimination/contract.md),
-[assumptions](components/assumptions/contract.md), [command
+[assumptions](components/assumptions/contract.md),
+[functions](components/functions/contract.md), [command
 entry](components/command/contract.md), co-signed with krepi); no other
 library component below is implemented yet. For the other components, the
 tables are the plan and the design rules are the rules that their code follows
@@ -705,10 +706,11 @@ condition decides between its heads and a symbol is stated in
 
 ## Function values
 
-**Status:** planned for release 0.2, with the function-expression baseline;
-not implemented. The commands named here, `fexpr`, `f-refine`, `ask`,
-`f-ask` and `at`, are planned commands of that baseline and do not exist
-yet.
+**Status:** `kalyx::functions` (`FunctionValue` and `remove_negative_exponents`)
+is implemented in `src/functions.rs` and `src/functions/`, with its
+[contract](components/functions/contract.md). The commands named here —
+`fexpr`, `simplify`, `f-refine`, `ask`, `f-ask` and `at` — remain planned and
+do not exist yet.
 
 The term core keeps no domain and no assumption. A function value adds
 them: it is a triple $(t, C, S)$ of a term $t$, a [condition](#conditions)

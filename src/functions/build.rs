@@ -1,0 +1,1537 @@
+//! Iterative explicit-stack builders for [`FunctionValue`] from parsed syntax
+//! trees and from canonical [`Term`] values.
+//!
+//! Neither builder uses native recursion: both run over explicit heap stacks
+//! and charge every visited node. Assumption scopes are never consulted here.
+
+use crate::assumptions::Assumptions;
+use crate::number::Rational;
+use crate::registry::{self, FunctionId, FunctionRecord};
+use crate::syntax::tree::{
+    SyntaxBindingNode, SyntaxNode, SyntaxOperand, SyntaxOperator, SyntaxRange, SyntaxShape,
+    SyntaxTree, text_at,
+};
+use crate::term::{CallClass, CondShape, Relation, Term, TermKind, integer_exponent};
+use crate::{Context, Error, FaultKind, Result};
+
+use super::FunctionValue;
+use super::domain;
+use super::witness;
+
+/// Work units charged per syntax or term build step.
+const BUILD_CHARGE: u64 = 1;
+
+/// Intermediate bottom-up result during function-value construction.
+struct BuiltValue {
+    term: Term,
+    condition: Term,
+    had_undefined_branch: bool,
+}
+
+/// One step on the explicit heap stack of [`build_from_syntax`].
+#[derive(Clone, Copy, Debug)]
+enum SyntaxStep {
+    Eval(usize),
+    Finish(usize),
+    PiecewiseBranch {
+        index: usize,
+        range: SyntaxRange,
+        condition: usize,
+        then_branch: usize,
+        else_branch: usize,
+    },
+    PiecewiseSelected {
+        index: usize,
+        range: SyntaxRange,
+        condition: usize,
+        selected: usize,
+    },
+    PiecewiseSingleUndefined {
+        index: usize,
+        range: SyntaxRange,
+        condition: usize,
+        branch: usize,
+        negate_cond: bool,
+    },
+    PiecewiseBoth {
+        index: usize,
+        range: SyntaxRange,
+        condition: usize,
+        then_branch: usize,
+        else_branch: usize,
+    },
+}
+
+/// Builds a [`FunctionValue`] from the postorder syntax tree `tree` of `source`.
+pub(super) fn build_from_syntax(
+    source: &str,
+    tree: SyntaxTree,
+    assumptions: Assumptions,
+    context: &mut Context,
+) -> Result<FunctionValue> {
+    let whole = SyntaxRange::new(0, source.len());
+    let count = tree.nodes.len();
+    if count == 0 {
+        return Err(Error::new(
+            FaultKind::Internal,
+            whole.span(),
+            "a syntax tree without a root",
+        ));
+    }
+    let root_index = count - 1;
+    let mut nodes: Vec<Option<SyntaxNode>> = tree.nodes.into_iter().map(Some).collect();
+    let mut vals: Vec<Option<BuiltValue>> = (0..count).map(|_| None).collect();
+    let mut stack = vec![SyntaxStep::Eval(root_index)];
+
+    while let Some(step) = stack.pop() {
+        run_syntax_step(
+            source, whole, step, &mut nodes, &mut vals, &mut stack, context,
+        )?;
+    }
+
+    let root = take_val(&mut vals, root_index, whole)?;
+    let (clean_term, witness_cond) = spanned(
+        witness::remove_negative_exponents(&root.term, context),
+        whole,
+    )?;
+    let final_cond = spanned(
+        domain::conjoin(&[root.condition, witness_cond], context),
+        whole,
+    )?;
+    spanned(
+        FunctionValue::new(clean_term, final_cond, assumptions, context),
+        whole,
+    )
+}
+
+/// Executes one step of the syntax builder stack.
+fn run_syntax_step(
+    source: &str,
+    whole: SyntaxRange,
+    step: SyntaxStep,
+    nodes: &mut [Option<SyntaxNode>],
+    vals: &mut [Option<BuiltValue>],
+    stack: &mut Vec<SyntaxStep>,
+    context: &mut Context,
+) -> Result<()> {
+    match step {
+        SyntaxStep::Eval(index) => {
+            eval_syntax_node(source, whole, index, nodes, vals, stack, context)
+        }
+        SyntaxStep::Finish(index) => {
+            let node = take_node(nodes, index, whole)?;
+            let range = node.range;
+            let built = finish_syntax_node(source, node, vals, context)?;
+            store_val(vals, index, built, range)
+        }
+        SyntaxStep::PiecewiseBranch {
+            index,
+            range,
+            condition,
+            then_branch,
+            else_branch,
+        } => dispatch_syntax_piecewise(
+            index,
+            range,
+            condition,
+            then_branch,
+            else_branch,
+            nodes,
+            vals,
+            stack,
+            context,
+        ),
+        SyntaxStep::PiecewiseSelected {
+            index,
+            range,
+            condition,
+            selected,
+        } => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let cond_val = take_val(vals, condition, range)?;
+            let sel_val = take_val(vals, selected, range)?;
+            let cond = spanned(
+                domain::conjoin(&[cond_val.condition, sel_val.condition], context),
+                range,
+            )?;
+            store_val(
+                vals,
+                index,
+                BuiltValue {
+                    term: sel_val.term,
+                    condition: cond,
+                    had_undefined_branch: cond_val.had_undefined_branch
+                        || sel_val.had_undefined_branch,
+                },
+                range,
+            )
+        }
+        SyntaxStep::PiecewiseSingleUndefined {
+            index,
+            range,
+            condition,
+            branch,
+            negate_cond,
+        } => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let cond_val = take_val(vals, condition, range)?;
+            let branch_val = take_val(vals, branch, range)?;
+            let guard = if negate_cond {
+                spanned(Term::not(&cond_val.term, context), range)?
+            } else {
+                cond_val.term
+            };
+            let cond = spanned(
+                domain::conjoin(&[cond_val.condition, guard, branch_val.condition], context),
+                range,
+            )?;
+            if domain::is_truth(&cond) == Some(false) {
+                return Err(Error::new(
+                    FaultKind::OutsideDomain,
+                    range.span(),
+                    "the domain condition of `piecewise` is false",
+                ));
+            }
+            store_val(
+                vals,
+                index,
+                BuiltValue {
+                    term: branch_val.term,
+                    condition: cond,
+                    had_undefined_branch: true,
+                },
+                range,
+            )
+        }
+        SyntaxStep::PiecewiseBoth {
+            index,
+            range,
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let cond_val = take_val(vals, condition, range)?;
+            let then_val = take_val(vals, then_branch, range)?;
+            let else_val = take_val(vals, else_branch, range)?;
+            let built = spanned(
+                combine_piecewise_both(cond_val, then_val, else_val, context),
+                range,
+            )?;
+            store_val(vals, index, built, range)
+        }
+    }
+}
+
+/// Evaluates a syntax leaf, schedules `piecewise` condition-first, or pushes
+/// composite children in reverse order before `Finish`.
+fn eval_syntax_node(
+    source: &str,
+    whole: SyntaxRange,
+    index: usize,
+    nodes: &mut [Option<SyntaxNode>],
+    vals: &mut [Option<BuiltValue>],
+    stack: &mut Vec<SyntaxStep>,
+    context: &mut Context,
+) -> Result<()> {
+    let classification = match nodes.get(index) {
+        Some(Some(node)) => match &node.shape {
+            SyntaxShape::Number(_)
+            | SyntaxShape::Constant
+            | SyntaxShape::Undefined
+            | SyntaxShape::Symbol
+            | SyntaxShape::Truth(_) => Some(None),
+            SyntaxShape::Piecewise {
+                condition,
+                then_branch,
+                else_branch,
+            } => Some(Some((node.range, *condition, *then_branch, *else_branch))),
+            _ => None,
+        },
+        _ => return Err(missing_node(whole)),
+    };
+    match classification {
+        Some(None) => {
+            let node = take_node(nodes, index, whole)?;
+            let range = node.range;
+            let built = build_syntax_leaf(source, node, context)?;
+            store_val(vals, index, built, range)
+        }
+        Some(Some((range, condition, then_branch, else_branch))) => {
+            let _ = take_node(nodes, index, whole)?;
+            check_child(condition, index, range)?;
+            check_child(then_branch, index, range)?;
+            check_child(else_branch, index, range)?;
+            stack.push(SyntaxStep::PiecewiseBranch {
+                index,
+                range,
+                condition,
+                then_branch,
+                else_branch,
+            });
+            stack.push(SyntaxStep::Eval(condition));
+            Ok(())
+        }
+        None => {
+            stack.push(SyntaxStep::Finish(index));
+            match nodes.get(index) {
+                Some(Some(node)) => push_syntax_children(node, index, stack),
+                _ => Err(missing_node(whole)),
+            }
+        }
+    }
+}
+
+/// Builds a leaf syntax node (`Number`, `Constant`, `Undefined`, `Symbol`, `Truth`).
+fn build_syntax_leaf(source: &str, node: SyntaxNode, context: &mut Context) -> Result<BuiltValue> {
+    let range = node.range;
+    match node.shape {
+        SyntaxShape::Number(value) => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let term = spanned(Term::number(value, context), range)?;
+            let condition = spanned(Term::truth(true, context), range)?;
+            Ok(BuiltValue {
+                term,
+                condition,
+                had_undefined_branch: false,
+            })
+        }
+        SyntaxShape::Constant => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let name = text_at(source, range)?;
+            let term = spanned(Term::constant(name, context), range)?;
+            let condition = spanned(Term::truth(true, context), range)?;
+            Ok(BuiltValue {
+                term,
+                condition,
+                had_undefined_branch: false,
+            })
+        }
+        SyntaxShape::Undefined => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            Err(Error::new(
+                FaultKind::OutsideDomain,
+                range.span(),
+                "`undefined` has no value",
+            ))
+        }
+        SyntaxShape::Symbol => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let name = text_at(source, range)?;
+            let term = spanned(Term::symbol(name, context), range)?;
+            let condition = spanned(Term::truth(true, context), range)?;
+            Ok(BuiltValue {
+                term,
+                condition,
+                had_undefined_branch: false,
+            })
+        }
+        SyntaxShape::Truth(value) => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let term = spanned(Term::truth(value, context), range)?;
+            let condition = spanned(Term::truth(true, context), range)?;
+            Ok(BuiltValue {
+                term,
+                condition,
+                had_undefined_branch: false,
+            })
+        }
+        _ => Err(missing_node(range)),
+    }
+}
+
+/// Pushes child `Eval` steps in reverse order so children evaluate left to right.
+fn push_syntax_children(
+    node: &SyntaxNode,
+    parent: usize,
+    stack: &mut Vec<SyntaxStep>,
+) -> Result<()> {
+    let range = node.range;
+    match &node.shape {
+        SyntaxShape::Negate(op)
+        | SyntaxShape::Reciprocal(op)
+        | SyntaxShape::Predicate { operand: op, .. }
+        | SyntaxShape::Defined(op)
+        | SyntaxShape::Not(op) => {
+            check_child(*op, parent, range)?;
+            stack.push(SyntaxStep::Eval(*op));
+            Ok(())
+        }
+        SyntaxShape::Power { base, exponent, .. } => {
+            check_child(*base, parent, range)?;
+            check_child(*exponent, parent, range)?;
+            stack.push(SyntaxStep::Eval(*exponent));
+            stack.push(SyntaxStep::Eval(*base));
+            Ok(())
+        }
+        SyntaxShape::Derivative { expr, order, .. } => {
+            check_child(*expr, parent, range)?;
+            check_child(*order, parent, range)?;
+            stack.push(SyntaxStep::Eval(*order));
+            stack.push(SyntaxStep::Eval(*expr));
+            Ok(())
+        }
+        SyntaxShape::Comparison { left, right, .. } => {
+            check_child(*left, parent, range)?;
+            check_child(*right, parent, range)?;
+            stack.push(SyntaxStep::Eval(*right));
+            stack.push(SyntaxStep::Eval(*left));
+            Ok(())
+        }
+        SyntaxShape::Sum(operands) | SyntaxShape::Product(operands) => {
+            for op in operands.iter().rev() {
+                check_child(op.node, parent, range)?;
+                stack.push(SyntaxStep::Eval(op.node));
+            }
+            Ok(())
+        }
+        SyntaxShape::Call { arguments, .. }
+        | SyntaxShape::And(arguments)
+        | SyntaxShape::Or(arguments) => {
+            for &arg in arguments.iter().rev() {
+                check_child(arg, parent, range)?;
+                stack.push(SyntaxStep::Eval(arg));
+            }
+            Ok(())
+        }
+        SyntaxShape::Substitute { target, bindings } => {
+            check_child(*target, parent, range)?;
+            for binding in bindings.iter().rev() {
+                check_child(binding.value, parent, range)?;
+                stack.push(SyntaxStep::Eval(binding.value));
+            }
+            stack.push(SyntaxStep::Eval(*target));
+            Ok(())
+        }
+        SyntaxShape::Number(_)
+        | SyntaxShape::Constant
+        | SyntaxShape::Undefined
+        | SyntaxShape::Symbol
+        | SyntaxShape::Truth(_)
+        | SyntaxShape::Piecewise { .. } => Err(missing_node(range)),
+    }
+}
+
+/// Dispatches `piecewise(c, a, b)` after `c` has been evaluated.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "syntax builder dispatch carries node indices and explicit stack slices"
+)]
+fn dispatch_syntax_piecewise(
+    index: usize,
+    range: SyntaxRange,
+    condition: usize,
+    then_branch: usize,
+    else_branch: usize,
+    nodes: &[Option<SyntaxNode>],
+    vals: &[Option<BuiltValue>],
+    stack: &mut Vec<SyntaxStep>,
+    context: &mut Context,
+) -> Result<()> {
+    let cond_truth = match vals.get(condition) {
+        Some(Some(val)) => domain::is_truth(&val.term),
+        _ => return Err(missing_operand(range)),
+    };
+    match cond_truth {
+        Some(true) => {
+            stack.push(SyntaxStep::PiecewiseSelected {
+                index,
+                range,
+                condition,
+                selected: then_branch,
+            });
+            stack.push(SyntaxStep::Eval(then_branch));
+            Ok(())
+        }
+        Some(false) => {
+            stack.push(SyntaxStep::PiecewiseSelected {
+                index,
+                range,
+                condition,
+                selected: else_branch,
+            });
+            stack.push(SyntaxStep::Eval(else_branch));
+            Ok(())
+        }
+        None => {
+            let then_undef = undefined_node_range(nodes, then_branch);
+            let else_undef = undefined_node_range(nodes, else_branch);
+            match (then_undef, else_undef) {
+                (Some(then_range), Some(else_range)) => {
+                    context.charge_at(BUILD_CHARGE, then_range.span())?;
+                    context.charge_at(BUILD_CHARGE, else_range.span())?;
+                    Err(Error::new(
+                        FaultKind::OutsideDomain,
+                        range.span(),
+                        "both branches of `piecewise` are undefined",
+                    ))
+                }
+                (Some(_), None) => {
+                    stack.push(SyntaxStep::PiecewiseSingleUndefined {
+                        index,
+                        range,
+                        condition,
+                        branch: else_branch,
+                        negate_cond: true,
+                    });
+                    stack.push(SyntaxStep::Eval(else_branch));
+                    Ok(())
+                }
+                (None, Some(_)) => {
+                    stack.push(SyntaxStep::PiecewiseSingleUndefined {
+                        index,
+                        range,
+                        condition,
+                        branch: then_branch,
+                        negate_cond: false,
+                    });
+                    stack.push(SyntaxStep::Eval(then_branch));
+                    Ok(())
+                }
+                (None, None) => {
+                    stack.push(SyntaxStep::PiecewiseBoth {
+                        index,
+                        range,
+                        condition,
+                        then_branch,
+                        else_branch,
+                    });
+                    stack.push(SyntaxStep::Eval(else_branch));
+                    stack.push(SyntaxStep::Eval(then_branch));
+                    Ok(())
+                }
+            }
+        }
+    }
+}
+
+/// Returns `Some(node.range)` if `nodes[index]` is `SyntaxShape::Undefined`.
+fn undefined_node_range(nodes: &[Option<SyntaxNode>], index: usize) -> Option<SyntaxRange> {
+    match nodes.get(index) {
+        Some(Some(SyntaxNode {
+            shape: SyntaxShape::Undefined,
+            range,
+        })) => Some(*range),
+        _ => None,
+    }
+}
+
+/// Finishes a composite syntax node whose children are stored in `vals`.
+fn finish_syntax_node(
+    source: &str,
+    node: SyntaxNode,
+    vals: &mut [Option<BuiltValue>],
+    context: &mut Context,
+) -> Result<BuiltValue> {
+    let range = node.range;
+    match node.shape {
+        SyntaxShape::Negate(operand) => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let op = take_val(vals, operand, range)?;
+            let term = spanned(op.term.negate(context), range)?;
+            Ok(BuiltValue {
+                term,
+                condition: op.condition,
+                had_undefined_branch: op.had_undefined_branch,
+            })
+        }
+        SyntaxShape::Reciprocal(operand) => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let op = take_val(vals, operand, range)?;
+            let term = spanned(op.term.power(-1, context), range)?;
+            Ok(BuiltValue {
+                term,
+                condition: op.condition,
+                had_undefined_branch: op.had_undefined_branch,
+            })
+        }
+        SyntaxShape::Power {
+            base,
+            exponent,
+            exponent_range,
+        } => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let base_val = take_val(vals, base, range)?;
+            let exp_val = take_val(vals, exponent, range)?;
+            let exp = exponent_value(&exp_val.term, exponent_range, context)?;
+            let term = spanned(base_val.term.power(exp, context), range)?;
+            let condition = spanned(
+                domain::conjoin(&[base_val.condition, exp_val.condition], context),
+                range,
+            )?;
+            Ok(BuiltValue {
+                term,
+                condition,
+                had_undefined_branch: base_val.had_undefined_branch || exp_val.had_undefined_branch,
+            })
+        }
+        SyntaxShape::Sum(operands) => {
+            let (terms, conds, had_undef) = take_chain(&operands, vals, context)?;
+            let term = spanned(Term::sum(&terms, context), range)?;
+            let condition = spanned(domain::conjoin(&conds, context), range)?;
+            Ok(BuiltValue {
+                term,
+                condition,
+                had_undefined_branch: had_undef,
+            })
+        }
+        SyntaxShape::Product(operands) => {
+            let (terms, conds, had_undef) = take_chain(&operands, vals, context)?;
+            let term = spanned(Term::product(&terms, context), range)?;
+            let condition = spanned(domain::conjoin(&conds, context), range)?;
+            Ok(BuiltValue {
+                term,
+                condition,
+                had_undefined_branch: had_undef,
+            })
+        }
+        SyntaxShape::Call { head, arguments } => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let (arg_terms, mut conds, had_undef) = take_val_list(&arguments, vals, range)?;
+            let name = text_at(source, head)?;
+            let id = registry::resolve(name.as_bytes(), head.span())?;
+            let record = registry::record(id);
+            let term = spanned(Term::call(name, &arg_terms, context), range)?;
+            let call_cond = spanned(domain::call_domain(id, &record, &arg_terms, context), range)?;
+            if domain::is_truth(&call_cond) == Some(false) {
+                return Err(Error::new(
+                    FaultKind::OutsideDomain,
+                    range.span(),
+                    "function call is outside its domain",
+                ));
+            }
+            conds.push(call_cond);
+            let condition = spanned(domain::conjoin(&conds, context), range)?;
+            Ok(BuiltValue {
+                term,
+                condition,
+                had_undefined_branch: had_undef,
+            })
+        }
+        SyntaxShape::Derivative {
+            expr,
+            variable,
+            order,
+        } => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let expr_val = take_val(vals, expr, range)?;
+            let order_val = take_val(vals, order, range)?;
+            let var_name = text_at(source, variable)?;
+            let term = spanned(
+                Term::derivative(&expr_val.term, var_name, &order_val.term, context),
+                range,
+            )?;
+            if term.as_derivative().is_some() {
+                if expr_val.had_undefined_branch {
+                    return Err(Error::new(
+                        FaultKind::OutsideDomain,
+                        range.span(),
+                        "derivative operand contains an undefined branch",
+                    ));
+                }
+                let def = spanned(Term::defined(&term, context), range)?;
+                let condition =
+                    spanned(domain::conjoin(&[def, order_val.condition], context), range)?;
+                Ok(BuiltValue {
+                    term,
+                    condition,
+                    had_undefined_branch: order_val.had_undefined_branch,
+                })
+            } else {
+                let condition = spanned(
+                    domain::conjoin(&[expr_val.condition, order_val.condition], context),
+                    range,
+                )?;
+                Ok(BuiltValue {
+                    term,
+                    condition,
+                    had_undefined_branch: expr_val.had_undefined_branch
+                        || order_val.had_undefined_branch,
+                })
+            }
+        }
+        SyntaxShape::Substitute { target, bindings } => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let target_val = take_val(vals, target, range)?;
+            let (pairs, rhs_conds, rhs_undef) = take_syntax_bindings(source, &bindings, vals)?;
+            let term = spanned(Term::substitute(&target_val.term, &pairs, context), range)?;
+            if target_val.had_undefined_branch {
+                return Err(Error::new(
+                    FaultKind::OutsideDomain,
+                    range.span(),
+                    "substitute target contains an undefined branch",
+                ));
+            }
+            let def = spanned(Term::defined(&term, context), range)?;
+            let mut all_conds = Vec::with_capacity(rhs_conds.len().saturating_add(1));
+            all_conds.push(def);
+            all_conds.extend(rhs_conds);
+            let condition = spanned(domain::conjoin(&all_conds, context), range)?;
+            Ok(BuiltValue {
+                term,
+                condition,
+                had_undefined_branch: rhs_undef,
+            })
+        }
+        SyntaxShape::Comparison {
+            relation,
+            left,
+            right,
+        } => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let l = take_val(vals, left, range)?;
+            let r = take_val(vals, right, range)?;
+            let term = spanned(Term::comparison(relation, &l.term, &r.term, context), range)?;
+            let condition = spanned(domain::conjoin(&[l.condition, r.condition], context), range)?;
+            Ok(BuiltValue {
+                term,
+                condition,
+                had_undefined_branch: l.had_undefined_branch || r.had_undefined_branch,
+            })
+        }
+        SyntaxShape::Predicate { property, operand } => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let op = take_val(vals, operand, range)?;
+            let prop_name = text_at(source, property)?;
+            let term = spanned(Term::property(prop_name, &op.term, context), range)?;
+            Ok(BuiltValue {
+                term,
+                condition: op.condition,
+                had_undefined_branch: op.had_undefined_branch,
+            })
+        }
+        SyntaxShape::Defined(operand) => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let op = take_val(vals, operand, range)?;
+            if op.had_undefined_branch {
+                return Err(Error::new(
+                    FaultKind::OutsideDomain,
+                    range.span(),
+                    "`defined` operand contains an undefined branch",
+                ));
+            }
+            let term = spanned(Term::defined(&op.term, context), range)?;
+            let condition = spanned(Term::truth(true, context), range)?;
+            Ok(BuiltValue {
+                term,
+                condition,
+                had_undefined_branch: false,
+            })
+        }
+        SyntaxShape::Not(operand) => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let op = take_val(vals, operand, range)?;
+            let term = spanned(Term::not(&op.term, context), range)?;
+            Ok(BuiltValue {
+                term,
+                condition: op.condition,
+                had_undefined_branch: op.had_undefined_branch,
+            })
+        }
+        SyntaxShape::And(operands) => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let ops = take_built_list(&operands, vals, range)?;
+            spanned(build_connective(true, ops, context), range)
+        }
+        SyntaxShape::Or(operands) => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let ops = take_built_list(&operands, vals, range)?;
+            spanned(build_connective(false, ops, context), range)
+        }
+        SyntaxShape::Number(_)
+        | SyntaxShape::Constant
+        | SyntaxShape::Undefined
+        | SyntaxShape::Symbol
+        | SyntaxShape::Truth(_)
+        | SyntaxShape::Piecewise { .. } => Err(missing_node(range)),
+    }
+}
+
+/// Combines `piecewise(c, a, b)` when both branches are non-`undefined` values.
+fn combine_piecewise_both(
+    cond_val: BuiltValue,
+    then_val: BuiltValue,
+    else_val: BuiltValue,
+    context: &mut Context,
+) -> Result<BuiltValue> {
+    let branch_cond = domain::combine_piecewise_condition(
+        &cond_val.condition,
+        &cond_val.term,
+        &then_val.condition,
+        &else_val.condition,
+        context,
+    )?;
+    let had_undef = cond_val.had_undefined_branch
+        || then_val.had_undefined_branch
+        || else_val.had_undefined_branch;
+    if then_val.term.equals(&else_val.term, context)? {
+        let mut parts = domain::strict_neg_base_conds(&cond_val.term, context)?;
+        parts.push(branch_cond);
+        let condition = domain::conjoin(&parts, context)?;
+        Ok(BuiltValue {
+            term: then_val.term,
+            condition,
+            had_undefined_branch: had_undef,
+        })
+    } else {
+        let term = Term::piecewise(&cond_val.term, &then_val.term, &else_val.term, context)?;
+        Ok(BuiltValue {
+            term,
+            condition: branch_cond,
+            had_undefined_branch: had_undef,
+        })
+    }
+}
+
+/// Builds `and(ops)` (`is_and == true`) or `or(ops)` (`is_and == false`) with
+/// strong Kleene definedness tracking.
+fn build_connective(
+    is_and: bool,
+    ops: Vec<BuiltValue>,
+    context: &mut Context,
+) -> Result<BuiltValue> {
+    let terms: Vec<Term> = ops.iter().map(|op| op.term.clone()).collect();
+    let combined = if is_and {
+        Term::and(&terms, context)?
+    } else {
+        Term::or(&terms, context)?
+    };
+    let absorbing = !is_and;
+    if domain::is_truth(&combined) == Some(absorbing) {
+        let condition = Term::truth(true, context)?;
+        return Ok(BuiltValue {
+            term: combined,
+            condition,
+            had_undefined_branch: false,
+        });
+    }
+    let mut all_true = true;
+    let mut any_undef = false;
+    for op in &ops {
+        context.charge(1)?;
+        if domain::is_truth(&op.condition) != Some(true) {
+            all_true = false;
+        }
+        if op.had_undefined_branch {
+            any_undef = true;
+        }
+    }
+    if all_true {
+        let condition = Term::truth(true, context)?;
+        return Ok(BuiltValue {
+            term: combined,
+            condition,
+            had_undefined_branch: any_undef,
+        });
+    }
+    let mut disjuncts = Vec::with_capacity(ops.len().saturating_add(1));
+    let mut all_conds = Vec::with_capacity(ops.len());
+    for op in ops {
+        let guard = if is_and {
+            Term::not(&op.term, context)?
+        } else {
+            op.term
+        };
+        disjuncts.push(Term::and(&[guard, op.condition.clone()], context)?);
+        all_conds.push(op.condition);
+    }
+    disjuncts.push(domain::conjoin(&all_conds, context)?);
+    let condition = Term::or(&disjuncts, context)?;
+    Ok(BuiltValue {
+        term: combined,
+        condition,
+        had_undefined_branch: any_undef,
+    })
+}
+
+/// Extracts an integer constant exponent, matching `src/syntax/build.rs`.
+fn exponent_value(exponent: &Term, range: SyntaxRange, context: &Context) -> Result<i64> {
+    match exponent.as_number() {
+        Some(value) if value.is_integer() => spanned(
+            integer_exponent(value.numerator(), range.span(), context),
+            range,
+        ),
+        _ => Err(Error::new(
+            FaultKind::NonIntegerExponent,
+            range.span(),
+            "an exponent is an integer constant",
+        )),
+    }
+}
+
+/// Takes chain operands for `Sum`/`Product`, charging `+` and `*` nodes.
+fn take_chain(
+    operands: &[SyntaxOperand],
+    vals: &mut [Option<BuiltValue>],
+    context: &mut Context,
+) -> Result<(Vec<Term>, Vec<Term>, bool)> {
+    let mut terms = Vec::with_capacity(operands.len());
+    let mut conds = Vec::with_capacity(operands.len());
+    let mut had_undef = false;
+    for operand in operands {
+        if matches!(
+            operand.operator,
+            SyntaxOperator::Add | SyntaxOperator::Multiply
+        ) {
+            context.charge_at(BUILD_CHARGE, operand.range.span())?;
+        }
+        let val = take_val(vals, operand.node, operand.range)?;
+        had_undef = had_undef || val.had_undefined_branch;
+        terms.push(val.term);
+        conds.push(val.condition);
+    }
+    Ok((terms, conds, had_undef))
+}
+
+/// Takes `(terms, conds, had_undef)` for a list of child node indices.
+fn take_val_list(
+    indices: &[usize],
+    vals: &mut [Option<BuiltValue>],
+    range: SyntaxRange,
+) -> Result<(Vec<Term>, Vec<Term>, bool)> {
+    let mut terms = Vec::with_capacity(indices.len());
+    let mut conds = Vec::with_capacity(indices.len());
+    let mut had_undef = false;
+    for &idx in indices {
+        let val = take_val(vals, idx, range)?;
+        had_undef = had_undef || val.had_undefined_branch;
+        terms.push(val.term);
+        conds.push(val.condition);
+    }
+    Ok((terms, conds, had_undef))
+}
+
+/// Takes `Vec<BuiltValue>` for a list of child node indices.
+fn take_built_list(
+    indices: &[usize],
+    vals: &mut [Option<BuiltValue>],
+    range: SyntaxRange,
+) -> Result<Vec<BuiltValue>> {
+    let mut list = Vec::with_capacity(indices.len());
+    for &idx in indices {
+        list.push(take_val(vals, idx, range)?);
+    }
+    Ok(list)
+}
+
+/// Takes `(name, term)` pairs and RHS conditions for `substitute` bindings.
+#[expect(
+    clippy::type_complexity,
+    reason = "returns binding pairs, RHS domain conditions, and undefined-branch flag together"
+)]
+fn take_syntax_bindings<'a>(
+    source: &'a str,
+    bindings: &[SyntaxBindingNode],
+    vals: &mut [Option<BuiltValue>],
+) -> Result<(Vec<(&'a str, Term)>, Vec<Term>, bool)> {
+    let mut pairs = Vec::with_capacity(bindings.len());
+    let mut conds = Vec::with_capacity(bindings.len());
+    let mut had_undef = false;
+    for binding in bindings {
+        let name = text_at(source, binding.name)?;
+        let val = take_val(vals, binding.value, binding.range)?;
+        had_undef = had_undef || val.had_undefined_branch;
+        pairs.push((name, val.term));
+        conds.push(val.condition);
+    }
+    Ok((pairs, conds, had_undef))
+}
+
+// ---------------------------------------------------------------------------
+// Iterative builder from an existing canonical Term
+
+/// One step on the explicit heap stack of [`build_from_term`].
+enum TermStep<'a> {
+    Visit(&'a Term),
+    FinishPower(i64),
+    FinishProduct {
+        coeff: &'a Rational,
+        count: usize,
+    },
+    FinishSum {
+        constant: &'a Rational,
+        coeffs: &'a [Rational],
+    },
+    FinishRegisteredCall {
+        id: FunctionId,
+        record: FunctionRecord,
+        name: &'a str,
+        arity: usize,
+    },
+    PiecewiseAfterCond {
+        then_branch: &'a Term,
+        else_branch: &'a Term,
+    },
+    PiecewiseSelected,
+    PiecewiseBoth,
+    FinishDerivative {
+        variable: &'a str,
+    },
+    FinishSubstitute {
+        names: Vec<&'a str>,
+    },
+    FinishComparison(Relation),
+    FinishPredicate(&'a str),
+    FinishDefined,
+    FinishNot,
+    FinishConnective {
+        is_and: bool,
+        count: usize,
+    },
+}
+
+/// Builds a [`FunctionValue`] from an existing canonical value [`Term`].
+pub(super) fn build_from_term(
+    term: &Term,
+    assumptions: Assumptions,
+    context: &mut Context,
+) -> Result<FunctionValue> {
+    let mut stack = vec![TermStep::Visit(term)];
+    let mut values: Vec<BuiltValue> = Vec::new();
+
+    while let Some(step) = stack.pop() {
+        run_term_step(step, &mut stack, &mut values, context)?;
+    }
+
+    if values.len() != 1 {
+        return Err(domain::internal(
+            "term builder ended without a single root value",
+        ));
+    }
+    let Some(root) = values.pop() else {
+        return Err(domain::internal("missing root value in term builder"));
+    };
+    let (clean_term, witness_cond) = witness::remove_negative_exponents(&root.term, context)?;
+    let final_cond = domain::conjoin(&[root.condition, witness_cond], context)?;
+    FunctionValue::new(clean_term, final_cond, assumptions, context)
+}
+
+/// Executes one step of the canonical-term builder stack.
+fn run_term_step<'a>(
+    step: TermStep<'a>,
+    stack: &mut Vec<TermStep<'a>>,
+    values: &mut Vec<BuiltValue>,
+    context: &mut Context,
+) -> Result<()> {
+    match step {
+        TermStep::Visit(node) => {
+            context.charge(BUILD_CHARGE)?;
+            visit_canonical_term(node, stack, values, context)
+        }
+        TermStep::FinishPower(exp) => {
+            let base = pop_built(values)?;
+            let term = base.term.power(exp, context)?;
+            values.push(BuiltValue {
+                term,
+                condition: base.condition,
+                had_undefined_branch: base.had_undefined_branch,
+            });
+            Ok(())
+        }
+        TermStep::FinishProduct { coeff, count } => {
+            let items = pop_built_n(values, count)?;
+            let mut factors = Vec::with_capacity(count.saturating_add(1));
+            let mut conds = Vec::with_capacity(count);
+            if *coeff != Rational::from(1_i64) {
+                factors.push(Term::number(coeff.clone(), context)?);
+            }
+            for item in items {
+                factors.push(item.term);
+                conds.push(item.condition);
+            }
+            let term = Term::product(&factors, context)?;
+            let condition = domain::conjoin(&conds, context)?;
+            values.push(BuiltValue {
+                term,
+                condition,
+                had_undefined_branch: false,
+            });
+            Ok(())
+        }
+        TermStep::FinishSum { constant, coeffs } => {
+            let items = pop_built_n(values, coeffs.len())?;
+            let mut summands = Vec::with_capacity(coeffs.len().saturating_add(1));
+            let mut conds = Vec::with_capacity(coeffs.len());
+            if !constant.is_zero() {
+                summands.push(Term::number(constant.clone(), context)?);
+            }
+            for (c, item) in coeffs.iter().zip(items) {
+                context.charge(BUILD_CHARGE)?;
+                conds.push(item.condition);
+                if c.is_zero() {
+                    let zero = Term::number(Rational::from(0_i64), context)?;
+                    summands.push(Term::product(&[zero, item.term], context)?);
+                } else if *c == Rational::from(1_i64) {
+                    summands.push(item.term);
+                } else {
+                    let num = Term::number(c.clone(), context)?;
+                    summands.push(Term::product(&[num, item.term], context)?);
+                }
+            }
+            let term = Term::sum(&summands, context)?;
+            let condition = domain::conjoin(&conds, context)?;
+            values.push(BuiltValue {
+                term,
+                condition,
+                had_undefined_branch: false,
+            });
+            Ok(())
+        }
+        TermStep::FinishRegisteredCall {
+            id,
+            record,
+            name,
+            arity,
+        } => {
+            let items = pop_built_n(values, arity)?;
+            let mut args = Vec::with_capacity(arity);
+            let mut conds = Vec::with_capacity(arity.saturating_add(1));
+            for item in items {
+                args.push(item.term);
+                conds.push(item.condition);
+            }
+            let term = Term::call(name, &args, context)?;
+            let call_cond = domain::call_domain(id, &record, &args, context)?;
+            if domain::is_truth(&call_cond) == Some(false) {
+                return Err(Error::new(
+                    FaultKind::OutsideDomain,
+                    None,
+                    "function call is outside its domain",
+                ));
+            }
+            conds.push(call_cond);
+            let condition = domain::conjoin(&conds, context)?;
+            values.push(BuiltValue {
+                term,
+                condition,
+                had_undefined_branch: false,
+            });
+            Ok(())
+        }
+        TermStep::PiecewiseAfterCond {
+            then_branch,
+            else_branch,
+        } => {
+            let Some(cond_val) = values.last() else {
+                return Err(domain::internal(
+                    "missing piecewise condition on term stack",
+                ));
+            };
+            match domain::is_truth(&cond_val.term) {
+                Some(true) => {
+                    stack.push(TermStep::PiecewiseSelected);
+                    stack.push(TermStep::Visit(then_branch));
+                }
+                Some(false) => {
+                    stack.push(TermStep::PiecewiseSelected);
+                    stack.push(TermStep::Visit(else_branch));
+                }
+                None => {
+                    stack.push(TermStep::PiecewiseBoth);
+                    stack.push(TermStep::Visit(else_branch));
+                    stack.push(TermStep::Visit(then_branch));
+                }
+            }
+            Ok(())
+        }
+        TermStep::PiecewiseSelected => {
+            let sel = pop_built(values)?;
+            let cond_val = pop_built(values)?;
+            let condition = domain::conjoin(&[cond_val.condition, sel.condition], context)?;
+            values.push(BuiltValue {
+                term: sel.term,
+                condition,
+                had_undefined_branch: false,
+            });
+            Ok(())
+        }
+        TermStep::PiecewiseBoth => {
+            let else_val = pop_built(values)?;
+            let then_val = pop_built(values)?;
+            let cond_val = pop_built(values)?;
+            let built = combine_piecewise_both(cond_val, then_val, else_val, context)?;
+            values.push(built);
+            Ok(())
+        }
+        TermStep::FinishDerivative { variable } => {
+            let order_val = pop_built(values)?;
+            let expr_val = pop_built(values)?;
+            let term = Term::derivative(&expr_val.term, variable, &order_val.term, context)?;
+            let condition = if term.as_derivative().is_some() {
+                let def = Term::defined(&term, context)?;
+                domain::conjoin(&[def, order_val.condition], context)?
+            } else {
+                domain::conjoin(&[expr_val.condition, order_val.condition], context)?
+            };
+            values.push(BuiltValue {
+                term,
+                condition,
+                had_undefined_branch: false,
+            });
+            Ok(())
+        }
+        TermStep::FinishSubstitute { names } => {
+            let rhs_vals = pop_built_n(values, names.len())?;
+            let target_val = pop_built(values)?;
+            let mut pairs = Vec::with_capacity(names.len());
+            let mut rhs_conds = Vec::with_capacity(names.len().saturating_add(1));
+            for (name, val) in names.into_iter().zip(rhs_vals) {
+                pairs.push((name, val.term));
+                rhs_conds.push(val.condition);
+            }
+            let term = Term::substitute(&target_val.term, &pairs, context)?;
+            let def = Term::defined(&term, context)?;
+            let mut all_conds = Vec::with_capacity(rhs_conds.len().saturating_add(1));
+            all_conds.push(def);
+            all_conds.extend(rhs_conds);
+            let condition = domain::conjoin(&all_conds, context)?;
+            values.push(BuiltValue {
+                term,
+                condition,
+                had_undefined_branch: false,
+            });
+            Ok(())
+        }
+        TermStep::FinishComparison(relation) => {
+            let r = pop_built(values)?;
+            let l = pop_built(values)?;
+            let term = Term::comparison(relation, &l.term, &r.term, context)?;
+            let condition = domain::conjoin(&[l.condition, r.condition], context)?;
+            values.push(BuiltValue {
+                term,
+                condition,
+                had_undefined_branch: false,
+            });
+            Ok(())
+        }
+        TermStep::FinishPredicate(prop) => {
+            let op = pop_built(values)?;
+            let term = Term::property(prop, &op.term, context)?;
+            values.push(BuiltValue {
+                term,
+                condition: op.condition,
+                had_undefined_branch: false,
+            });
+            Ok(())
+        }
+        TermStep::FinishDefined => {
+            let op = pop_built(values)?;
+            let term = Term::defined(&op.term, context)?;
+            let condition = Term::truth(true, context)?;
+            values.push(BuiltValue {
+                term,
+                condition,
+                had_undefined_branch: false,
+            });
+            Ok(())
+        }
+        TermStep::FinishNot => {
+            let op = pop_built(values)?;
+            let term = Term::not(&op.term, context)?;
+            values.push(BuiltValue {
+                term,
+                condition: op.condition,
+                had_undefined_branch: false,
+            });
+            Ok(())
+        }
+        TermStep::FinishConnective { is_and, count } => {
+            let ops = pop_built_n(values, count)?;
+            let built = build_connective(is_and, ops, context)?;
+            values.push(built);
+            Ok(())
+        }
+    }
+}
+
+/// Dispatches one canonical [`Term`] node onto `stack` or `values`.
+fn visit_canonical_term<'a>(
+    node: &'a Term,
+    stack: &mut Vec<TermStep<'a>>,
+    values: &mut Vec<BuiltValue>,
+    context: &mut Context,
+) -> Result<()> {
+    match node.kind() {
+        TermKind::Number | TermKind::Constant | TermKind::Symbol => {
+            let condition = Term::truth(true, context)?;
+            values.push(BuiltValue {
+                term: node.clone(),
+                condition,
+                had_undefined_branch: false,
+            });
+            Ok(())
+        }
+        TermKind::Power => {
+            let Some((base, exp)) = node.as_power() else {
+                return Err(domain::internal("power term without base and exponent"));
+            };
+            stack.push(TermStep::FinishPower(exp));
+            stack.push(TermStep::Visit(base));
+            Ok(())
+        }
+        TermKind::Product => {
+            let Some((coeff, factors)) = node.as_product() else {
+                return Err(domain::internal("product term without parts"));
+            };
+            stack.push(TermStep::FinishProduct {
+                coeff,
+                count: factors.len(),
+            });
+            for factor in factors.iter().rev() {
+                stack.push(TermStep::Visit(factor));
+            }
+            Ok(())
+        }
+        TermKind::Sum => {
+            let Some((constant, coeffs, cores)) = node.as_sum() else {
+                return Err(domain::internal("sum term without parts"));
+            };
+            if coeffs.len() != cores.len() {
+                return Err(domain::internal(
+                    "sum coefficients and cores differ in length",
+                ));
+            }
+            stack.push(TermStep::FinishSum { constant, coeffs });
+            for core in cores.iter().rev() {
+                stack.push(TermStep::Visit(core));
+            }
+            Ok(())
+        }
+        TermKind::Call => visit_canonical_call(node, stack),
+        TermKind::Condition => visit_canonical_condition(node, stack, values, context),
+    }
+}
+
+/// Dispatches a canonical `Call` node (`Registered` or `Formal`).
+fn visit_canonical_call<'a>(node: &'a Term, stack: &mut Vec<TermStep<'a>>) -> Result<()> {
+    match node.call_class() {
+        Some(CallClass::Registered) => {
+            let Some(name) = node.as_call() else {
+                return Err(domain::internal("call term without head name"));
+            };
+            let id = registry::resolve(name.as_bytes(), None)?;
+            let record = registry::record(id);
+            let args = node.children();
+            stack.push(TermStep::FinishRegisteredCall {
+                id,
+                record,
+                name,
+                arity: args.len(),
+            });
+            for arg in args.iter().rev() {
+                stack.push(TermStep::Visit(arg));
+            }
+            Ok(())
+        }
+        Some(CallClass::Formal) => {
+            if node.as_call() == Some("piecewise") && node.children().len() == 3 {
+                let children = node.children();
+                stack.push(TermStep::PiecewiseAfterCond {
+                    then_branch: &children[1],
+                    else_branch: &children[2],
+                });
+                stack.push(TermStep::Visit(&children[0]));
+                return Ok(());
+            }
+            if let Some((expr, variable, order)) = node.as_derivative() {
+                stack.push(TermStep::FinishDerivative { variable });
+                stack.push(TermStep::Visit(order));
+                stack.push(TermStep::Visit(expr));
+                return Ok(());
+            }
+            if let Some(target) = node.as_substitute_target()
+                && let Some(count) = node.substitute_binding_count()
+            {
+                let mut names = Vec::with_capacity(count);
+                let mut rhs_terms = Vec::with_capacity(count);
+                for idx in 0..count {
+                    let Some((name, val)) = node.substitute_binding(idx) else {
+                        return Err(domain::internal("missing substitute binding"));
+                    };
+                    names.push(name);
+                    rhs_terms.push(val);
+                }
+                stack.push(TermStep::FinishSubstitute { names });
+                for val in rhs_terms.into_iter().rev() {
+                    stack.push(TermStep::Visit(val));
+                }
+                stack.push(TermStep::Visit(target));
+                return Ok(());
+            }
+            Err(domain::internal("unknown formal call shape"))
+        }
+        _ => Err(domain::internal("call term without call class")),
+    }
+}
+
+/// Dispatches a canonical condition node (reached via `piecewise` conditions).
+fn visit_canonical_condition<'a>(
+    node: &'a Term,
+    stack: &mut Vec<TermStep<'a>>,
+    values: &mut Vec<BuiltValue>,
+    context: &mut Context,
+) -> Result<()> {
+    let Some((shape, children)) = node.as_condition() else {
+        return Err(domain::internal("condition term without shape"));
+    };
+    match shape {
+        CondShape::Truth(_) => {
+            let condition = Term::truth(true, context)?;
+            values.push(BuiltValue {
+                term: node.clone(),
+                condition,
+                had_undefined_branch: false,
+            });
+            Ok(())
+        }
+        CondShape::Comparison(relation) => {
+            if children.len() != 2 {
+                return Err(domain::internal(
+                    "comparison condition does not have 2 children",
+                ));
+            }
+            stack.push(TermStep::FinishComparison(*relation));
+            stack.push(TermStep::Visit(&children[1]));
+            stack.push(TermStep::Visit(&children[0]));
+            Ok(())
+        }
+        CondShape::Predicate(prop) => {
+            if children.len() != 1 {
+                return Err(domain::internal(
+                    "predicate condition does not have 1 child",
+                ));
+            }
+            stack.push(TermStep::FinishPredicate(prop.as_str()));
+            stack.push(TermStep::Visit(&children[0]));
+            Ok(())
+        }
+        CondShape::Defined => {
+            if children.len() != 1 {
+                return Err(domain::internal("defined condition does not have 1 child"));
+            }
+            stack.push(TermStep::FinishDefined);
+            stack.push(TermStep::Visit(&children[0]));
+            Ok(())
+        }
+        CondShape::Not => {
+            if children.len() != 1 {
+                return Err(domain::internal("not condition does not have 1 child"));
+            }
+            stack.push(TermStep::FinishNot);
+            stack.push(TermStep::Visit(&children[0]));
+            Ok(())
+        }
+        CondShape::And => {
+            stack.push(TermStep::FinishConnective {
+                is_and: true,
+                count: children.len(),
+            });
+            for child in children.iter().rev() {
+                stack.push(TermStep::Visit(child));
+            }
+            Ok(())
+        }
+        CondShape::Or => {
+            stack.push(TermStep::FinishConnective {
+                is_and: false,
+                count: children.len(),
+            });
+            for child in children.iter().rev() {
+                stack.push(TermStep::Visit(child));
+            }
+            Ok(())
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Stack and slot helpers
+
+fn check_child(child: usize, parent: usize, range: SyntaxRange) -> Result<()> {
+    if child < parent {
+        Ok(())
+    } else {
+        Err(Error::new(
+            FaultKind::Internal,
+            range.span(),
+            "a syntax tree is not in postorder",
+        ))
+    }
+}
+
+fn take_node(
+    nodes: &mut [Option<SyntaxNode>],
+    index: usize,
+    range: SyntaxRange,
+) -> Result<SyntaxNode> {
+    nodes
+        .get_mut(index)
+        .and_then(Option::take)
+        .ok_or_else(|| missing_node(range))
+}
+
+fn take_val(
+    vals: &mut [Option<BuiltValue>],
+    index: usize,
+    range: SyntaxRange,
+) -> Result<BuiltValue> {
+    vals.get_mut(index)
+        .and_then(Option::take)
+        .ok_or_else(|| missing_operand(range))
+}
+
+fn store_val(
+    vals: &mut [Option<BuiltValue>],
+    index: usize,
+    value: BuiltValue,
+    range: SyntaxRange,
+) -> Result<()> {
+    match vals.get_mut(index) {
+        Some(slot) => {
+            *slot = Some(value);
+            Ok(())
+        }
+        None => Err(Error::new(
+            FaultKind::Internal,
+            range.span(),
+            "a syntax node index is out of range",
+        )),
+    }
+}
+
+fn pop_built(values: &mut Vec<BuiltValue>) -> Result<BuiltValue> {
+    values
+        .pop()
+        .ok_or_else(|| domain::internal("missing value on term builder stack"))
+}
+
+fn pop_built_n(values: &mut Vec<BuiltValue>, count: usize) -> Result<Vec<BuiltValue>> {
+    if values.len() < count {
+        return Err(domain::internal("value stack underflow in term builder"));
+    }
+    let start = values.len() - count;
+    Ok(values.split_off(start))
+}
+
+fn missing_node(range: SyntaxRange) -> Error {
+    Error::new(
+        FaultKind::Internal,
+        range.span(),
+        "a syntax node is missing or already visited",
+    )
+}
+
+fn missing_operand(range: SyntaxRange) -> Error {
+    Error::new(
+        FaultKind::Internal,
+        range.span(),
+        "a syntax node whose operand is not built or already taken",
+    )
+}
+
+fn spanned<T>(result: Result<T>, range: SyntaxRange) -> Result<T> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(error) => Err(error.with_default_span(range.span())),
+    }
+}

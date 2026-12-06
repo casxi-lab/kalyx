@@ -18,19 +18,19 @@ use crate::{Error, FaultKind, Result, Span};
 /// A byte range of the source, from `start` up to, but not including, `end`.
 /// Every range of the parser has `start <= end`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct SyntaxRange {
-    pub(super) start: usize,
-    pub(super) end: usize,
+pub(crate) struct SyntaxRange {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
 }
 
 impl SyntaxRange {
     /// The range from `start` up to `end`.
-    pub(super) const fn new(start: usize, end: usize) -> Self {
+    pub(crate) const fn new(start: usize, end: usize) -> Self {
         Self { start, end }
     }
 
     /// The span of the range, for an error.
-    pub(super) const fn span(self) -> Option<Span> {
+    pub(crate) const fn span(self) -> Option<Span> {
         Span::new(self.start, self.end)
     }
 
@@ -42,7 +42,7 @@ impl SyntaxRange {
 
 /// The operator in front of an operand of a chain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SyntaxOperator {
+pub(crate) enum SyntaxOperator {
     /// The first operand of a chain, with no operator in front of it.
     Leading,
     /// `+`.
@@ -57,32 +57,32 @@ pub(super) enum SyntaxOperator {
 
 /// An operand of a chain.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct SyntaxOperand {
+pub(crate) struct SyntaxOperand {
     /// The operator in front of the operand.
-    pub(super) operator: SyntaxOperator,
+    pub(crate) operator: SyntaxOperator,
     /// The index of the node of the operand: after a `-` the node of its
     /// negation, and after a `/` the node of its reciprocal.
-    pub(super) node: usize,
+    pub(crate) node: usize,
     /// The range of the operation that the operand completes: from the start
     /// of the chain to the end of the operand, with its parentheses; for the
     /// leading operand, the range of the operand with its parentheses.
-    pub(super) range: SyntaxRange,
+    pub(crate) range: SyntaxRange,
 }
 
 /// A single binding `name = value` inside a `substitute` call.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct SyntaxBindingNode {
+pub(crate) struct SyntaxBindingNode {
     /// The range of the bound symbol name.
-    pub(super) name: SyntaxRange,
+    pub(crate) name: SyntaxRange,
     /// The index of the node of the bound value expression.
-    pub(super) value: usize,
+    pub(crate) value: usize,
     /// The range of the whole binding `name = value`.
-    pub(super) range: SyntaxRange,
+    pub(crate) range: SyntaxRange,
 }
 
 /// The shape of a syntax node.
 #[derive(Debug)]
-pub(super) enum SyntaxShape {
+pub(crate) enum SyntaxShape {
     /// A number literal, with its exact value.
     Number(Rational),
     /// A named constant (`pi` or `i`), whose name is the text of the range.
@@ -158,9 +158,9 @@ pub(super) enum SyntaxShape {
 
 /// A node of the syntax tree.
 #[derive(Debug)]
-pub(super) struct SyntaxNode {
+pub(crate) struct SyntaxNode {
     /// The shape of the node.
-    pub(super) shape: SyntaxShape,
+    pub(crate) shape: SyntaxShape,
     /// The range of the node, without the parentheses around it: the token of
     /// a number, constant, `undefined`, truth literal or identifier; from a
     /// unary minus to the end of its operand; from the start of the base of a
@@ -169,14 +169,14 @@ pub(super) struct SyntaxNode {
     /// of an operand of a chain, the operation that it completes; from the
     /// start of a call head to the end of its closing `)`; and from the start
     /// of the left operand of a comparison to the end of its right operand.
-    pub(super) range: SyntaxRange,
+    pub(crate) range: SyntaxRange,
 }
 
 /// The syntax tree of an expression or condition: its nodes in postorder, the
 /// root last.
 #[derive(Debug)]
-pub(super) struct SyntaxTree {
-    pub(super) nodes: Vec<SyntaxNode>,
+pub(crate) struct SyntaxTree {
+    pub(crate) nodes: Vec<SyntaxNode>,
 }
 
 /// The parsed form of a top-level binding `name = expression`.
@@ -207,7 +207,7 @@ pub(super) struct SyntaxFact {
 ///
 /// `Fault(Internal)` when the range is not a range of whole characters of
 /// the source, which no token of the lexer is.
-pub(super) fn text_at(source: &str, range: SyntaxRange) -> Result<&str> {
+pub(crate) fn text_at(source: &str, range: SyntaxRange) -> Result<&str> {
     match source.get(range.start..range.end) {
         Some(text) => Ok(text),
         None => Err(Error::new(
