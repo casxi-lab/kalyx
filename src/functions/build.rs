@@ -31,7 +31,10 @@ struct BuiltValue {
 /// One step on the explicit heap stack of [`build_from_syntax`].
 #[derive(Clone, Copy, Debug)]
 enum SyntaxStep {
-    Eval(usize),
+    Eval {
+        index: usize,
+        opaque: bool,
+    },
     Finish(usize),
     PiecewiseBranch {
         index: usize,
@@ -39,6 +42,7 @@ enum SyntaxStep {
         condition: usize,
         then_branch: usize,
         else_branch: usize,
+        opaque: bool,
     },
     PiecewiseSelected {
         index: usize,
@@ -59,6 +63,7 @@ enum SyntaxStep {
         condition: usize,
         then_branch: usize,
         else_branch: usize,
+        opaque: bool,
     },
 }
 
@@ -81,7 +86,10 @@ pub(super) fn build_from_syntax(
     let root_index = count - 1;
     let mut nodes: Vec<Option<SyntaxNode>> = tree.nodes.into_iter().map(Some).collect();
     let mut vals: Vec<Option<BuiltValue>> = (0..count).map(|_| None).collect();
-    let mut stack = vec![SyntaxStep::Eval(root_index)];
+    let mut stack = vec![SyntaxStep::Eval {
+        index: root_index,
+        opaque: false,
+    }];
 
     while let Some(step) = stack.pop() {
         run_syntax_step(
@@ -115,8 +123,8 @@ fn run_syntax_step(
     context: &mut Context,
 ) -> Result<()> {
     match step {
-        SyntaxStep::Eval(index) => {
-            eval_syntax_node(source, whole, index, nodes, vals, stack, context)
+        SyntaxStep::Eval { index, opaque } => {
+            eval_syntax_node(source, whole, index, opaque, nodes, vals, stack, context)
         }
         SyntaxStep::Finish(index) => {
             let node = take_node(nodes, index, whole)?;
@@ -130,12 +138,14 @@ fn run_syntax_step(
             condition,
             then_branch,
             else_branch,
+            opaque,
         } => dispatch_syntax_piecewise(
             index,
             range,
             condition,
             then_branch,
             else_branch,
+            opaque,
             nodes,
             vals,
             stack,
@@ -209,13 +219,14 @@ fn run_syntax_step(
             condition,
             then_branch,
             else_branch,
+            opaque,
         } => {
             context.charge_at(BUILD_CHARGE, range.span())?;
             let cond_val = take_val(vals, condition, range)?;
             let then_val = take_val(vals, then_branch, range)?;
             let else_val = take_val(vals, else_branch, range)?;
             let built = spanned(
-                combine_piecewise_both(cond_val, then_val, else_val, context),
+                combine_piecewise_both(cond_val, then_val, else_val, !opaque, context),
                 range,
             )?;
             store_val(vals, index, built, range)
@@ -225,10 +236,15 @@ fn run_syntax_step(
 
 /// Evaluates a syntax leaf, schedules `piecewise` condition-first, or pushes
 /// composite children in reverse order before `Finish`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "syntax builder evaluation carries node index, opacity, and explicit stack slices"
+)]
 fn eval_syntax_node(
     source: &str,
     whole: SyntaxRange,
     index: usize,
+    opaque: bool,
     nodes: &mut [Option<SyntaxNode>],
     vals: &mut [Option<BuiltValue>],
     stack: &mut Vec<SyntaxStep>,
@@ -268,14 +284,18 @@ fn eval_syntax_node(
                 condition,
                 then_branch,
                 else_branch,
+                opaque,
             });
-            stack.push(SyntaxStep::Eval(condition));
+            stack.push(SyntaxStep::Eval {
+                index: condition,
+                opaque,
+            });
             Ok(())
         }
         None => {
             stack.push(SyntaxStep::Finish(index));
             match nodes.get(index) {
-                Some(Some(node)) => push_syntax_children(node, index, stack),
+                Some(Some(node)) => push_syntax_children(node, index, opaque, stack),
                 _ => Err(missing_node(whole)),
             }
         }
@@ -344,6 +364,7 @@ fn build_syntax_leaf(source: &str, node: SyntaxNode, context: &mut Context) -> R
 fn push_syntax_children(
     node: &SyntaxNode,
     parent: usize,
+    opaque: bool,
     stack: &mut Vec<SyntaxStep>,
 ) -> Result<()> {
     let range = node.range;
@@ -351,37 +372,65 @@ fn push_syntax_children(
         SyntaxShape::Negate(op)
         | SyntaxShape::Reciprocal(op)
         | SyntaxShape::Predicate { operand: op, .. }
-        | SyntaxShape::Defined(op)
         | SyntaxShape::Not(op) => {
             check_child(*op, parent, range)?;
-            stack.push(SyntaxStep::Eval(*op));
+            stack.push(SyntaxStep::Eval { index: *op, opaque });
+            Ok(())
+        }
+        SyntaxShape::Defined(op) => {
+            check_child(*op, parent, range)?;
+            stack.push(SyntaxStep::Eval {
+                index: *op,
+                opaque: true,
+            });
             Ok(())
         }
         SyntaxShape::Power { base, exponent, .. } => {
             check_child(*base, parent, range)?;
             check_child(*exponent, parent, range)?;
-            stack.push(SyntaxStep::Eval(*exponent));
-            stack.push(SyntaxStep::Eval(*base));
+            stack.push(SyntaxStep::Eval {
+                index: *exponent,
+                opaque,
+            });
+            stack.push(SyntaxStep::Eval {
+                index: *base,
+                opaque,
+            });
             Ok(())
         }
         SyntaxShape::Derivative { expr, order, .. } => {
             check_child(*expr, parent, range)?;
             check_child(*order, parent, range)?;
-            stack.push(SyntaxStep::Eval(*order));
-            stack.push(SyntaxStep::Eval(*expr));
+            stack.push(SyntaxStep::Eval {
+                index: *order,
+                opaque,
+            });
+            stack.push(SyntaxStep::Eval {
+                index: *expr,
+                opaque: true,
+            });
             Ok(())
         }
         SyntaxShape::Comparison { left, right, .. } => {
             check_child(*left, parent, range)?;
             check_child(*right, parent, range)?;
-            stack.push(SyntaxStep::Eval(*right));
-            stack.push(SyntaxStep::Eval(*left));
+            stack.push(SyntaxStep::Eval {
+                index: *right,
+                opaque,
+            });
+            stack.push(SyntaxStep::Eval {
+                index: *left,
+                opaque,
+            });
             Ok(())
         }
         SyntaxShape::Sum(operands) | SyntaxShape::Product(operands) => {
             for op in operands.iter().rev() {
                 check_child(op.node, parent, range)?;
-                stack.push(SyntaxStep::Eval(op.node));
+                stack.push(SyntaxStep::Eval {
+                    index: op.node,
+                    opaque,
+                });
             }
             Ok(())
         }
@@ -390,7 +439,7 @@ fn push_syntax_children(
         | SyntaxShape::Or(arguments) => {
             for &arg in arguments.iter().rev() {
                 check_child(arg, parent, range)?;
-                stack.push(SyntaxStep::Eval(arg));
+                stack.push(SyntaxStep::Eval { index: arg, opaque });
             }
             Ok(())
         }
@@ -398,9 +447,15 @@ fn push_syntax_children(
             check_child(*target, parent, range)?;
             for binding in bindings.iter().rev() {
                 check_child(binding.value, parent, range)?;
-                stack.push(SyntaxStep::Eval(binding.value));
+                stack.push(SyntaxStep::Eval {
+                    index: binding.value,
+                    opaque,
+                });
             }
-            stack.push(SyntaxStep::Eval(*target));
+            stack.push(SyntaxStep::Eval {
+                index: *target,
+                opaque: true,
+            });
             Ok(())
         }
         SyntaxShape::Number(_)
@@ -415,7 +470,7 @@ fn push_syntax_children(
 /// Dispatches `piecewise(c, a, b)` after `c` has been evaluated.
 #[expect(
     clippy::too_many_arguments,
-    reason = "syntax builder dispatch carries node indices and explicit stack slices"
+    reason = "syntax builder dispatch carries node indices, opacity, and explicit stack slices"
 )]
 fn dispatch_syntax_piecewise(
     index: usize,
@@ -423,6 +478,7 @@ fn dispatch_syntax_piecewise(
     condition: usize,
     then_branch: usize,
     else_branch: usize,
+    opaque: bool,
     nodes: &[Option<SyntaxNode>],
     vals: &[Option<BuiltValue>],
     stack: &mut Vec<SyntaxStep>,
@@ -440,7 +496,10 @@ fn dispatch_syntax_piecewise(
                 condition,
                 selected: then_branch,
             });
-            stack.push(SyntaxStep::Eval(then_branch));
+            stack.push(SyntaxStep::Eval {
+                index: then_branch,
+                opaque,
+            });
             Ok(())
         }
         Some(false) => {
@@ -450,7 +509,10 @@ fn dispatch_syntax_piecewise(
                 condition,
                 selected: else_branch,
             });
-            stack.push(SyntaxStep::Eval(else_branch));
+            stack.push(SyntaxStep::Eval {
+                index: else_branch,
+                opaque,
+            });
             Ok(())
         }
         None => {
@@ -474,7 +536,10 @@ fn dispatch_syntax_piecewise(
                         branch: else_branch,
                         negate_cond: true,
                     });
-                    stack.push(SyntaxStep::Eval(else_branch));
+                    stack.push(SyntaxStep::Eval {
+                        index: else_branch,
+                        opaque,
+                    });
                     Ok(())
                 }
                 (None, Some(_)) => {
@@ -485,7 +550,10 @@ fn dispatch_syntax_piecewise(
                         branch: then_branch,
                         negate_cond: false,
                     });
-                    stack.push(SyntaxStep::Eval(then_branch));
+                    stack.push(SyntaxStep::Eval {
+                        index: then_branch,
+                        opaque,
+                    });
                     Ok(())
                 }
                 (None, None) => {
@@ -495,9 +563,16 @@ fn dispatch_syntax_piecewise(
                         condition,
                         then_branch,
                         else_branch,
+                        opaque,
                     });
-                    stack.push(SyntaxStep::Eval(else_branch));
-                    stack.push(SyntaxStep::Eval(then_branch));
+                    stack.push(SyntaxStep::Eval {
+                        index: else_branch,
+                        opaque,
+                    });
+                    stack.push(SyntaxStep::Eval {
+                        index: then_branch,
+                        opaque,
+                    });
                     Ok(())
                 }
             }
@@ -621,7 +696,8 @@ fn finish_syntax_node(
                 Term::derivative(&expr_val.term, var_name, &order_val.term, context),
                 range,
             )?;
-            if term.as_derivative().is_some() {
+            let is_zero_order = order_val.term.as_number().is_some_and(Rational::is_zero);
+            if !is_zero_order {
                 if expr_val.had_undefined_branch {
                     return Err(Error::new(
                         FaultKind::OutsideDomain,
@@ -752,6 +828,7 @@ fn combine_piecewise_both(
     cond_val: BuiltValue,
     then_val: BuiltValue,
     else_val: BuiltValue,
+    collapse_equal: bool,
     context: &mut Context,
 ) -> Result<BuiltValue> {
     let branch_cond = domain::combine_piecewise_condition(
@@ -764,7 +841,7 @@ fn combine_piecewise_both(
     let had_undef = cond_val.had_undefined_branch
         || then_val.had_undefined_branch
         || else_val.had_undefined_branch;
-    if then_val.term.equals(&else_val.term, context)? {
+    if collapse_equal && then_val.term.equals(&else_val.term, context)? {
         let mut parts = domain::strict_neg_base_conds(&cond_val.term, context)?;
         parts.push(branch_cond);
         let condition = domain::conjoin(&parts, context)?;
@@ -942,7 +1019,7 @@ fn take_syntax_bindings<'a>(
 
 /// One step on the explicit heap stack of [`build_from_term`].
 enum TermStep<'a> {
-    Visit(&'a Term),
+    Visit(&'a Term, bool),
     FinishPower(i64),
     FinishProduct {
         coeff: &'a Rational,
@@ -961,9 +1038,12 @@ enum TermStep<'a> {
     PiecewiseAfterCond {
         then_branch: &'a Term,
         else_branch: &'a Term,
+        opaque: bool,
     },
     PiecewiseSelected,
-    PiecewiseBoth,
+    PiecewiseBoth {
+        opaque: bool,
+    },
     FinishDerivative {
         variable: &'a str,
     },
@@ -986,7 +1066,7 @@ pub(super) fn build_from_term(
     assumptions: Assumptions,
     context: &mut Context,
 ) -> Result<FunctionValue> {
-    let mut stack = vec![TermStep::Visit(term)];
+    let mut stack = vec![TermStep::Visit(term, false)];
     let mut values: Vec<BuiltValue> = Vec::new();
 
     while let Some(step) = stack.pop() {
@@ -1014,9 +1094,9 @@ fn run_term_step<'a>(
     context: &mut Context,
 ) -> Result<()> {
     match step {
-        TermStep::Visit(node) => {
+        TermStep::Visit(node, opaque) => {
             context.charge(BUILD_CHARGE)?;
-            visit_canonical_term(node, stack, values, context)
+            visit_canonical_term(node, opaque, stack, values, context)
         }
         TermStep::FinishPower(exp) => {
             let base = pop_built(values)?;
@@ -1111,6 +1191,7 @@ fn run_term_step<'a>(
         TermStep::PiecewiseAfterCond {
             then_branch,
             else_branch,
+            opaque,
         } => {
             let Some(cond_val) = values.last() else {
                 return Err(domain::internal(
@@ -1120,16 +1201,16 @@ fn run_term_step<'a>(
             match domain::is_truth(&cond_val.term) {
                 Some(true) => {
                     stack.push(TermStep::PiecewiseSelected);
-                    stack.push(TermStep::Visit(then_branch));
+                    stack.push(TermStep::Visit(then_branch, opaque));
                 }
                 Some(false) => {
                     stack.push(TermStep::PiecewiseSelected);
-                    stack.push(TermStep::Visit(else_branch));
+                    stack.push(TermStep::Visit(else_branch, opaque));
                 }
                 None => {
-                    stack.push(TermStep::PiecewiseBoth);
-                    stack.push(TermStep::Visit(else_branch));
-                    stack.push(TermStep::Visit(then_branch));
+                    stack.push(TermStep::PiecewiseBoth { opaque });
+                    stack.push(TermStep::Visit(else_branch, opaque));
+                    stack.push(TermStep::Visit(then_branch, opaque));
                 }
             }
             Ok(())
@@ -1145,11 +1226,11 @@ fn run_term_step<'a>(
             });
             Ok(())
         }
-        TermStep::PiecewiseBoth => {
+        TermStep::PiecewiseBoth { opaque } => {
             let else_val = pop_built(values)?;
             let then_val = pop_built(values)?;
             let cond_val = pop_built(values)?;
-            let built = combine_piecewise_both(cond_val, then_val, else_val, context)?;
+            let built = combine_piecewise_both(cond_val, then_val, else_val, !opaque, context)?;
             values.push(built);
             Ok(())
         }
@@ -1157,7 +1238,8 @@ fn run_term_step<'a>(
             let order_val = pop_built(values)?;
             let expr_val = pop_built(values)?;
             let term = Term::derivative(&expr_val.term, variable, &order_val.term, context)?;
-            let condition = if term.as_derivative().is_some() {
+            let is_zero_order = order_val.term.as_number().is_some_and(Rational::is_zero);
+            let condition = if !is_zero_order {
                 let def = Term::defined(&term, context)?;
                 domain::conjoin(&[def, order_val.condition], context)?
             } else {
@@ -1247,6 +1329,7 @@ fn run_term_step<'a>(
 /// Dispatches one canonical [`Term`] node onto `stack` or `values`.
 fn visit_canonical_term<'a>(
     node: &'a Term,
+    opaque: bool,
     stack: &mut Vec<TermStep<'a>>,
     values: &mut Vec<BuiltValue>,
     context: &mut Context,
@@ -1266,7 +1349,7 @@ fn visit_canonical_term<'a>(
                 return Err(domain::internal("power term without base and exponent"));
             };
             stack.push(TermStep::FinishPower(exp));
-            stack.push(TermStep::Visit(base));
+            stack.push(TermStep::Visit(base, opaque));
             Ok(())
         }
         TermKind::Product => {
@@ -1278,7 +1361,7 @@ fn visit_canonical_term<'a>(
                 count: factors.len(),
             });
             for factor in factors.iter().rev() {
-                stack.push(TermStep::Visit(factor));
+                stack.push(TermStep::Visit(factor, opaque));
             }
             Ok(())
         }
@@ -1293,17 +1376,21 @@ fn visit_canonical_term<'a>(
             }
             stack.push(TermStep::FinishSum { constant, coeffs });
             for core in cores.iter().rev() {
-                stack.push(TermStep::Visit(core));
+                stack.push(TermStep::Visit(core, opaque));
             }
             Ok(())
         }
-        TermKind::Call => visit_canonical_call(node, stack),
-        TermKind::Condition => visit_canonical_condition(node, stack, values, context),
+        TermKind::Call => visit_canonical_call(node, opaque, stack),
+        TermKind::Condition => visit_canonical_condition(node, opaque, stack, values, context),
     }
 }
 
 /// Dispatches a canonical `Call` node (`Registered` or `Formal`).
-fn visit_canonical_call<'a>(node: &'a Term, stack: &mut Vec<TermStep<'a>>) -> Result<()> {
+fn visit_canonical_call<'a>(
+    node: &'a Term,
+    opaque: bool,
+    stack: &mut Vec<TermStep<'a>>,
+) -> Result<()> {
     match node.call_class() {
         Some(CallClass::Registered) => {
             let Some(name) = node.as_call() else {
@@ -1319,7 +1406,7 @@ fn visit_canonical_call<'a>(node: &'a Term, stack: &mut Vec<TermStep<'a>>) -> Re
                 arity: args.len(),
             });
             for arg in args.iter().rev() {
-                stack.push(TermStep::Visit(arg));
+                stack.push(TermStep::Visit(arg, opaque));
             }
             Ok(())
         }
@@ -1329,14 +1416,15 @@ fn visit_canonical_call<'a>(node: &'a Term, stack: &mut Vec<TermStep<'a>>) -> Re
                 stack.push(TermStep::PiecewiseAfterCond {
                     then_branch: &children[1],
                     else_branch: &children[2],
+                    opaque,
                 });
-                stack.push(TermStep::Visit(&children[0]));
+                stack.push(TermStep::Visit(&children[0], opaque));
                 return Ok(());
             }
             if let Some((expr, variable, order)) = node.as_derivative() {
                 stack.push(TermStep::FinishDerivative { variable });
-                stack.push(TermStep::Visit(order));
-                stack.push(TermStep::Visit(expr));
+                stack.push(TermStep::Visit(order, opaque));
+                stack.push(TermStep::Visit(expr, true));
                 return Ok(());
             }
             if let Some(target) = node.as_substitute_target()
@@ -1353,9 +1441,9 @@ fn visit_canonical_call<'a>(node: &'a Term, stack: &mut Vec<TermStep<'a>>) -> Re
                 }
                 stack.push(TermStep::FinishSubstitute { names });
                 for val in rhs_terms.into_iter().rev() {
-                    stack.push(TermStep::Visit(val));
+                    stack.push(TermStep::Visit(val, opaque));
                 }
-                stack.push(TermStep::Visit(target));
+                stack.push(TermStep::Visit(target, true));
                 return Ok(());
             }
             Err(domain::internal("unknown formal call shape"))
@@ -1367,6 +1455,7 @@ fn visit_canonical_call<'a>(node: &'a Term, stack: &mut Vec<TermStep<'a>>) -> Re
 /// Dispatches a canonical condition node (reached via `piecewise` conditions).
 fn visit_canonical_condition<'a>(
     node: &'a Term,
+    opaque: bool,
     stack: &mut Vec<TermStep<'a>>,
     values: &mut Vec<BuiltValue>,
     context: &mut Context,
@@ -1391,8 +1480,8 @@ fn visit_canonical_condition<'a>(
                 ));
             }
             stack.push(TermStep::FinishComparison(*relation));
-            stack.push(TermStep::Visit(&children[1]));
-            stack.push(TermStep::Visit(&children[0]));
+            stack.push(TermStep::Visit(&children[1], opaque));
+            stack.push(TermStep::Visit(&children[0], opaque));
             Ok(())
         }
         CondShape::Predicate(prop) => {
@@ -1402,7 +1491,7 @@ fn visit_canonical_condition<'a>(
                 ));
             }
             stack.push(TermStep::FinishPredicate(prop.as_str()));
-            stack.push(TermStep::Visit(&children[0]));
+            stack.push(TermStep::Visit(&children[0], opaque));
             Ok(())
         }
         CondShape::Defined => {
@@ -1410,7 +1499,7 @@ fn visit_canonical_condition<'a>(
                 return Err(domain::internal("defined condition does not have 1 child"));
             }
             stack.push(TermStep::FinishDefined);
-            stack.push(TermStep::Visit(&children[0]));
+            stack.push(TermStep::Visit(&children[0], true));
             Ok(())
         }
         CondShape::Not => {
@@ -1418,7 +1507,7 @@ fn visit_canonical_condition<'a>(
                 return Err(domain::internal("not condition does not have 1 child"));
             }
             stack.push(TermStep::FinishNot);
-            stack.push(TermStep::Visit(&children[0]));
+            stack.push(TermStep::Visit(&children[0], opaque));
             Ok(())
         }
         CondShape::And => {
@@ -1427,7 +1516,7 @@ fn visit_canonical_condition<'a>(
                 count: children.len(),
             });
             for child in children.iter().rev() {
-                stack.push(TermStep::Visit(child));
+                stack.push(TermStep::Visit(child, opaque));
             }
             Ok(())
         }
@@ -1437,7 +1526,7 @@ fn visit_canonical_condition<'a>(
                 count: children.len(),
             });
             for child in children.iter().rev() {
-                stack.push(TermStep::Visit(child));
+                stack.push(TermStep::Visit(child, opaque));
             }
             Ok(())
         }

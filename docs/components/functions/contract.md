@@ -179,6 +179,12 @@ evaluates `c` first:
   `derivative` ($n \ge 1$), the target of `substitute`, or the operand of
   `defined`, building fails with `FaultKind::OutsideDomain` rather than
   silently discarding the branch guard.
+- Equal-branch `piecewise` collapse is deferred inside opaque formal operands
+  (the operand of `derivative`, the target of `substitute`, and the operand of
+  `defined`) so $D_c$ is not silently erased when the enclosing node keeps only
+  its own `defined(...)` atom; when `derivative` has order `0`, the exposed
+  `piecewise` still collapses in the final strict `remove_negative_exponents`
+  pass while preserving its condition.
 
 ### FEX-R05
 
@@ -213,7 +219,8 @@ constructors:
 - The operation is idempotent: running `remove_negative_exponents` on its own
   output term returns the same term with condition `true`.
 
-`remove_negative_exponents` and `FunctionValue::parse` do not follow
+`remove_negative_exponents`, `FunctionValue::parse`, and
+`FunctionValue::from_term` do not follow
 [convention 17](../../conventions/public-api.md#17-no-implicit-conventions) for
 leaving uncancelled negative powers in the term rather than duplicating their
 nonzero conditions in $C$, for the $3 \lt \pi \lt 4$ cutoff on rational
@@ -236,10 +243,12 @@ terms solely via `Term::compare`.
 
 **Structural equality and bounded display.**
 `FunctionValue::equals` charges one work unit up front, compares `term` and
-`condition` via `Term::equals`, checks equal assumption scope lengths, and
-charges `assumptions.len()` work units (when non-zero) before comparing the
-canonical `Assumptions` maps. `FunctionValue::display` delegates to
-`Term::display` (see [Display](#display)).
+`condition` via `Term::equals` (a structural check, like `Term::equals`, that
+does not follow
+[convention 17](../../conventions/public-api.md#17-no-implicit-conventions)),
+checks equal assumption scope lengths, and charges `assumptions.len()` work
+units (when non-zero) before comparing the canonical `Assumptions` maps.
+`FunctionValue::display` delegates to `Term::display` (see [Display](#display)).
 
 ### FEX-R08
 

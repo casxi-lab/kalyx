@@ -29,7 +29,7 @@ univariate polynomials with expansion and differentiation, their shared
 algorithms, their maps coefficient by coefficient and the polynomial ring as
 a coefficient ring, the crate-internal function registry with the records of
 the eleven functions of function expressions, the crate-internal elimination
-skeleton, the assumption system and the command entry with the
+skeleton, the assumption system, function values and the command entry with the
 [output lines](semantics.md#output-lines) are implemented, each with
 its contract ([errors](components/errors/contract.md), [shared result
 types](components/shared-results/contract.md),

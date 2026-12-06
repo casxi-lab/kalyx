@@ -21,7 +21,6 @@
 //! use kalyx::assumptions::Assumptions;
 //! use kalyx::context::CancelFlag;
 //! use kalyx::functions::{FunctionValue, remove_negative_exponents};
-//! use kalyx::term::Term;
 //! use kalyx::{Context, Limits, parse};
 //!
 //! let mut context = Context::new(Limits::new(), CancelFlag::new());

@@ -475,6 +475,7 @@ fn finish_power(
     if exponent < 0
         && let Some((inner, inner_exp)) = base_star.as_power()
         && inner_exp < 0
+        && inner.kind() != TermKind::Power
     {
         let prod = i128::from(inner_exp) * i128::from(exponent);
         let max_exp = context.limits().max_exponent.min(i64::MAX as u64);

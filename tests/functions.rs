@@ -419,6 +419,112 @@ fn function_value_accumulates_call_and_formal_domain_conditions() {
         assert!(err.span().is_some(), "{src}");
     }
 
+    // Zero-order derivative wrapping an existing formal derivative must follow
+    // the order-0 reduction rule, preserving inner conditions and propagating
+    // erased `undefined` branch guards.
+    let nested_d0 = parse_fv(
+        "derivative(derivative(x, x, 1 + 0*log(y)), x, 0)",
+        empty.clone(),
+        c,
+    );
+    assert_fv_parts(
+        &nested_d0,
+        "derivative(x, x, 1)",
+        "and(y != 0, defined(derivative(x, x, 1)))",
+        c,
+    );
+    let nested_d0_undef = parse_fv(
+        "derivative(piecewise(y > 0, derivative(x, x, 1), undefined), z, 0)",
+        empty.clone(),
+        c,
+    );
+    assert_fv_parts(
+        &nested_d0_undef,
+        "derivative(x, x, 1)",
+        "and(y > 0, defined(derivative(x, x, 1)))",
+        c,
+    );
+    let wrapped_d1_err = FunctionValue::parse(
+        "derivative(derivative(piecewise(y > 0, derivative(x, x, 1), undefined), z, 0), z, 1)",
+        empty.clone(),
+        c,
+    )
+    .unwrap_err();
+    assert_fault(&wrapped_d1_err, FaultKind::OutsideDomain);
+
+    // Equal-branch `piecewise` collapse is deferred inside opaque formal
+    // operands (`defined`, `substitute` target, `derivative` operand) so $D_c$
+    // is never silently discarded; when `derivative` has order 0, the final
+    // strict witness-removal pass still collapses the exposed `piecewise`
+    // while preserving `y != 0`.
+    let def_eq_pw = parse_fv(
+        "piecewise(defined(piecewise(1/y > 0, 1, 1)), 1, 2)",
+        empty.clone(),
+        c,
+    );
+    assert_term_eq(
+        def_eq_pw.term(),
+        "piecewise(defined(piecewise(1/y > 0, 1, 1)), 1, 2)",
+        c,
+    );
+    let def_eq_pw_term = parse("piecewise(defined(piecewise(1/y > 0, 1, 1)), 1, 2)", c).unwrap();
+    let def_eq_pw_from = FunctionValue::from_term(&def_eq_pw_term, empty.clone(), c).unwrap();
+    assert!(def_eq_pw_from.equals(&def_eq_pw, c).unwrap());
+
+    let sub_eq_pw = parse_fv(
+        "substitute(piecewise(1/y > 0, x, x), x = 2)",
+        empty.clone(),
+        c,
+    );
+    assert_fv_parts(
+        &sub_eq_pw,
+        "substitute(piecewise(1/y > 0, x, x), x = 2)",
+        "defined(substitute(piecewise(1/y > 0, x, x), x = 2))",
+        c,
+    );
+    let sub_eq_pw_term = parse("substitute(piecewise(1/y > 0, x, x), x = 2)", c).unwrap();
+    let sub_eq_pw_from = FunctionValue::from_term(&sub_eq_pw_term, empty.clone(), c).unwrap();
+    assert!(sub_eq_pw_from.equals(&sub_eq_pw, c).unwrap());
+
+    let deriv1_eq_pw = parse_fv(
+        "derivative(piecewise(1/y > 0, x, x), x, 1)",
+        empty.clone(),
+        c,
+    );
+    assert_fv_parts(
+        &deriv1_eq_pw,
+        "derivative(piecewise(1/y > 0, x, x), x, 1)",
+        "defined(derivative(piecewise(1/y > 0, x, x), x, 1))",
+        c,
+    );
+    let deriv1_eq_pw_term = parse("derivative(piecewise(1/y > 0, x, x), x, 1)", c).unwrap();
+    let deriv1_eq_pw_from = FunctionValue::from_term(&deriv1_eq_pw_term, empty.clone(), c).unwrap();
+    assert!(deriv1_eq_pw_from.equals(&deriv1_eq_pw, c).unwrap());
+
+    let deriv0_eq_pw = parse_fv(
+        "derivative(piecewise(1/y > 0, x, x), x, 0)",
+        empty.clone(),
+        c,
+    );
+    assert_term_eq(deriv0_eq_pw.term(), "x", c);
+    assert!(has_top_level_conjunct(
+        deriv0_eq_pw.condition(),
+        "y != 0",
+        c
+    ));
+
+    let deriv0_nested_eq_pw = parse_fv(
+        "derivative(piecewise(1/y > 0, derivative(x, x, 1), derivative(x, x, 1)), z, 0)",
+        empty.clone(),
+        c,
+    );
+    assert_term_eq(deriv0_nested_eq_pw.term(), "derivative(x, x, 1)", c);
+    assert_cond_eq(
+        deriv0_nested_eq_pw.condition(),
+        "and(y != 0, or(1/y > 0, not(1/y > 0)), or(and(1/y > 0, defined(derivative(x, x, 1))), and(not(1/y > 0), defined(derivative(x, x, 1)))))",
+        c,
+    );
+
     // `defined(log(x))` does not hoist bare `x != 0` out of `piecewise`.
     let def_pw = parse_fv("piecewise(defined(log(x)), log(x), 0)", empty.clone(), c);
     assert_term_eq(def_pw.term(), "piecewise(defined(log(x)), log(x), 0)", c);
@@ -468,6 +574,11 @@ fn explicit_negative_exponent_removal_preserves_term_constructor_canonical_form(
         ("1/x", "x^(-1)", "true"),
         ("(x^(-1))^(-1)", "x", "x != 0"),
         ("(x^(-4000))^(-4000)", "(x^(-4000))^(-4000)", "true"),
+        (
+            "((x^(-4000))^(-4000))^(-1)",
+            "((x^(-4000))^(-4000))^(-1)",
+            "true",
+        ),
         ("((x/x)*y^(-1)) - y^(-1)", "0", "and(x != 0, y != 0)"),
         ("1 + ((x/x)*y^(-1)) - y^(-1)", "1", "and(x != 0, y != 0)"),
         ("(x/x - 1)*y^(-1)", "0", "and(x != 0, y != 0)"),
@@ -500,6 +611,37 @@ fn explicit_negative_exponent_removal_preserves_term_constructor_canonical_form(
         let fv = parse_fv(src, empty.clone(), c);
         assert_fv_parts(&fv, expected_term, expected_cond, c);
     }
+
+    // Tight `max_exponent`: nested double-negative power whose inner product
+    // exceeds `max_exponent` must stay unmerged even when the outer product fits.
+    let mut small_exp = Context::new(Limits::new().with_max_exponent(5), CancelFlag::new());
+    let nested_neg_src = "((x^(-2))^(-3))^(-1)";
+    let raw_nested_neg = parse(nested_neg_src, &mut small_exp).unwrap();
+    let (clean_nested_neg, cond_nested_neg) =
+        remove_negative_exponents(&raw_nested_neg, &mut small_exp).unwrap();
+    assert!(
+        clean_nested_neg
+            .equals(&raw_nested_neg, &mut small_exp)
+            .unwrap()
+    );
+    assert_cond_eq(&cond_nested_neg, "true", &mut small_exp);
+    let (clean_nested_neg2, cond_nested_neg2) =
+        remove_negative_exponents(&clean_nested_neg, &mut small_exp).unwrap();
+    assert!(
+        clean_nested_neg2
+            .equals(&clean_nested_neg, &mut small_exp)
+            .unwrap()
+    );
+    assert_cond_eq(&cond_nested_neg2, "true", &mut small_exp);
+    let fv_nested_neg =
+        FunctionValue::parse(nested_neg_src, empty.clone(), &mut small_exp).unwrap();
+    assert!(
+        fv_nested_neg
+            .term()
+            .equals(&raw_nested_neg, &mut small_exp)
+            .unwrap()
+    );
+    assert_cond_eq(fv_nested_neg.condition(), "true", &mut small_exp);
 
     // Non-primitive sum containing a `piecewise` subterm: witness removal emits
     // only the cancelled base guard, while `FunctionValue::parse` also retains
@@ -570,7 +712,7 @@ fn explicit_negative_exponent_removal_preserves_term_constructor_canonical_form(
     let err = remove_negative_exponents(&cond_term, c).unwrap_err();
     assert_fault(&err, FaultKind::Syntax);
 
-    // Idempotence across a diverse corpus of 16 terms.
+    // Idempotence across a diverse corpus of 19 terms.
     let corpus = [
         "x^2 * x^(-1)",
         "0 * x^(-1)",
@@ -579,6 +721,7 @@ fn explicit_negative_exponent_removal_preserves_term_constructor_canonical_form(
         "1/x",
         "(x^(-1))^(-1)",
         "(x^(-4000))^(-4000)",
+        "((x^(-4000))^(-4000))^(-1)",
         "((x/x)*y^(-1)) - y^(-1)",
         "1 + ((x/x)*y^(-1)) - y^(-1)",
         "(x/x - 1)*y^(-1)",
