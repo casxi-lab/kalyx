@@ -173,12 +173,12 @@ The crate root re-exports nothing of the component.
   children and four cached values. The shape is the kind with the data that the
   node holds itself: the value of a number, the constant of a named constant,
   the name of a symbol, the head of a call, the exponent of a power, the
-  coefficient of a product, or the constant of a sum and the coefficients of
-  its monomials. The children, a `Vec<Term>`, are the base of a power, the
-  factors of a product, the cores of the monomials of a sum and the arguments
-  of a call. The cached values are the tree size, the depth, the logical bytes
-  and whether $N$ of the term is not empty. A node never changes after it is
-  built.
+  coefficient of a product, the constant of a sum and the coefficients of its
+  monomials, or the shape of a condition. The children, a `Vec<Term>`, are the
+  base of a power, the factors of a product, the cores of the monomials of a
+  sum, the arguments of a call and the operands of a condition. The cached
+  values are the tree size, the depth, the logical bytes and whether $N$ of
+  the term is not empty. A node never changes after it is built.
 - **Sharing is invisible.** Cloning a term increments a count, and subterms
   may be shared, but no operation consults whether two terms share a node:
   equality and order compare structure, and every charge is the same for a
@@ -1025,7 +1025,7 @@ in every run.
 | `truth`, `comparison`, `property`, `defined` | as node (`1 + children`) |
 | `not` | 1, then `truth` or node |
 | `and`, `or` | 1 per item popped from worklist, then `unique_sorted` and node or `truth` |
-| `piecewise`, `derivative`, `substitute` | 1 for truth reduction of `piecewise` or order 0 of `derivative`; otherwise symbol nodes, binding sort/duplicate check (1 + comparison per binding) and call node |
+| `piecewise`, `derivative`, `substitute` | 1 for truth reduction of `piecewise` or order 0 of `derivative`; otherwise symbol nodes, binding sort (`sort::sorted_order`), duplicate check (1 per binding plus `compare` for each entry after the first) and call node |
 | `has_free_symbol`, `free_symbols` | 1 per traversal stack step, 1 + byte comparison per bound entry checked at a symbol, and `unique_sorted` for `free_symbols`; `starts_with_truth_keyword` in comparison display charges 1 per leftmost step |
 
 The exponent and name checks, the checks of a call that this table does not
@@ -1036,8 +1036,8 @@ request failure of the charge, and nothing that it built is returned.
 
 ### Traversal and drop
 
-- **No native recursion.** Comparison, display and the collection of
-  negative-exponent bases are each one loop over a stack on the heap. Their
+- **No native recursion.** Comparison, display, free-symbol collection and the
+  collection of negative-exponent bases are each one loop over a stack on the heap. Their
   frames hold owned terms, whose clones only increment a count, and copied
   scalars, never borrowed references; a field inside a node, such as a
   coefficient or a head, is read when the frame that holds both nodes is
@@ -1057,8 +1057,9 @@ request failure of the charge, and nothing that it built is returned.
   ([convention 15](../../conventions/public-api.md#15-depth)); a term is
   rejected by `max_depth` only when a node is built.
 - **Debug.** `Debug` for a term is shallow: it shows the kind, the value of a
-  number, the name of a constant or a symbol or the exponent of a power, the
-  number of children, the size and the depth, and never the children.
+  number, the name of a constant or a symbol, the exponent of a power or the
+  shape of a condition, the number of children, the size and the depth, and
+  never the children.
 
 ### Display
 
@@ -1161,8 +1162,10 @@ this component numbers its own, `TRM-R01` to `TRM-R15`, which are never
 renumbered or reused; the six canonical-form invariants come first.
 [TRM-R13](#trm-r13) to [TRM-R15](#trm-r15) state the constants, the calls and
 the conditions of release 0.2; of them the named constants, the principal
-roots of rationals and the registered calls are implemented, and the rest
-is planned. The Lean specification states every
+roots of rationals, the registered and formal calls and the conditions are
+implemented, and only the algebraic constants of [TRM-R13](#trm-r13) (together
+with the planned Lean specification alignment of
+`verification/Kalyx/Spec/Terms/Eval.lean`) remain planned. The Lean specification states every
 requirement, as [requirements and statements](#requirements-and-statements)
 lists. Tests are in `tests/terms.rs` unless the entry names
 `tests/term_properties.rs`, `tests/term_call_properties.rs`,

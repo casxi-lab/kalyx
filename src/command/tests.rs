@@ -1841,8 +1841,8 @@ fn assert_tests_exist(cell: &str) {
 // value model and encoding. The variants are read from the source of the
 // two enums: a value of each variant is listed below, so a new variant
 // fails until it is listed, and the matches above, which have no wildcard,
-// give it its row; only the constants and the calls, which the input
-// grammar does not read yet, have none.
+// give it its row; only the constants, the calls, and the conditions, which
+// the input grammar does not read yet, have none.
 #[test]
 fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() {
     let rows = table_rows(

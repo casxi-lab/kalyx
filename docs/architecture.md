@@ -306,8 +306,9 @@ subterm fails at once and cannot be absorbed by the term around it:
   `max_exponent` before any large value is built.
 
 A branch of `piecewise` that a decided condition discards is never built,
-so it cannot fail ([branches](#branches), planned); every subterm that is
-built is evaluated strictly.
+so it cannot fail ([call nodes](#call-nodes); function-value branch builders in
+[branches](#branches) are planned); every subterm that is built is evaluated
+strictly.
 
 ### Negative-exponent invariant
 
@@ -324,7 +325,7 @@ N(\mathrm{input}) \subseteq N(\mathrm{output})
 ```
 
 The invariant is stated for the value classes, ranks 0 to 6. A
-[condition](#conditions) (planned) can lose a base by absorption, as
+[condition](#conditions) can lose a base by absorption, as
 $\mathrm{false} \land (1/x \gt 0) = \mathrm{false}$ loses $x$, but only where
 the condition has a value.
 
@@ -333,7 +334,7 @@ result is undefined wherever the base or the divisor is 0, unless the
 construction fails with `DivisionByZero`. The canonical form of an input
 without `piecewise` therefore never hides a point where a base of a negative
 power of the input is 0, and for an input without calls these are all the
-points where it is undefined; with `piecewise` (planned), this holds only in
+points where it is undefined; with `piecewise`, this holds only in
 the weaker form that the [terms
 contract](components/terms/contract.md#negative-exponents-and-witnesses)
 states, since the witness rules can drop a point where the input is undefined
@@ -448,15 +449,13 @@ symbols in $v_1, \ldots, v_k$ evaluated in the outer scope.
 
 ### Rules of the call constructor
 
-**Status:** implemented in the term core for the registered calls, reading the
-[function registry](components/registry/contract.md): the rules of the table
-below that apply in the call constructor and the powers of roots and of $i$.
-The row of an argument `undefined` has no case, since `undefined` is not a
-term. Planned: with the conditions, the rule of `piecewise`, the formal calls
-and the checks of their arguments; and with the
+**Status:** implemented in the term core for the registered calls (reading
+the [function registry](components/registry/contract.md)), the conditions, the
+rule of `piecewise`, the formal calls, the checks of their arguments, and the
+powers of roots and of $i$. The row of an argument `undefined` has no case,
+since `undefined` is not a term. Planned: with the
 [function values](#function-values), the conditions that the table leaves to
-the function value and the failure of a function value that the examples
-name. The [contract of the term
+the function value and the failure of a function value that the examples name. The [contract of the term
 core](components/terms/contract.md#the-call-constructor) fixes the rules
 below once, with their charges.
 

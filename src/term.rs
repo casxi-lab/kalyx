@@ -1,7 +1,7 @@
 //! The term core: one immutable representation of numbers, the named
-//! constants $\pi$ and $i$, symbols, calls of registered functions, sums,
-//! products and integer powers, which its constructors keep in canonical
-//! form.
+//! constants $\pi$ and $i$, symbols, calls of registered functions and special
+//! forms (`piecewise`, `derivative`, `substitute`), sums, products, integer
+//! powers and conditions, which its constructors keep in canonical form.
 //!
 //! A [`Term`] is a shared, immutable tree: a reference-counted node that holds
 //! its kind, its children and cached values, the tree size, the depth, the
@@ -768,10 +768,13 @@ impl Term {
     ///
     /// Terms are ordered by the rank of their kind first; within a kind,
     /// numbers by value, named constants and symbols by the bytes of their
-    /// names, powers by base and then exponent, products by their factors one
-    /// by one, the number of factors and then the coefficient, and sums by
-    /// their monomials one by one (core, then coefficient), the number of
-    /// monomials and then the constant. The comparison is structural and never
+    /// names, calls by head name (UTF-8 bytes), class (`Registered` before
+    /// `Formal`), arguments one by one and argument count, powers by base and
+    /// then exponent, products by their factors one by one, the number of
+    /// factors and then the coefficient, sums by their monomials one by one
+    /// (core, then coefficient), the number of monomials and then the constant,
+    /// and conditions by shape, relation or property name, operands one by one
+    /// and operand count. The comparison is structural and never
     /// consults whether two terms share a node. It walks the children of two
     /// nodes one pair at a time and stops at the first pair that differs. It
     /// charges one unit per step, where the walk over the children of two nodes
@@ -947,8 +950,9 @@ impl Term {
 
     /// The children of the term in their stored order: the base of a power,
     /// the factors of a product, the cores of the monomials of a sum, the
-    /// arguments of a call in their given order, and none for a number, a
-    /// constant or a symbol.
+    /// arguments of a call in their given order (`[u, x1, v1, ...]` for
+    /// `substitute`), the operands of a condition, and none for a number, a
+    /// constant, a symbol, `true`, or `false`.
     #[must_use]
     pub fn children(&self) -> &[Self] {
         &self.0.children
