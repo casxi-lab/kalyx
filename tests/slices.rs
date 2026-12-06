@@ -43,12 +43,14 @@ use std::sync::OnceLock;
 
 use full_vectors::{CLI_CASES, File, LIBRARY, ROOT_CALLS};
 use kalyx::algebra::yun_squarefree;
+use kalyx::assumptions::Assumptions;
 use kalyx::coefficient::Rationals;
-use kalyx::command::Answer;
+use kalyx::command::{Answer, serialize};
 use kalyx::context::CancelFlag;
 use kalyx::number::Rational;
 use kalyx::polynomial::{Polynomial, PolynomialRing};
 use kalyx::real_roots::{RealRoot, RealRoots, count_real_roots, isolate_real_roots};
+use kalyx::syntax::{parse_condition, parse_scope};
 use kalyx::term::Term;
 use kalyx::{
     Context, ErrorKind, FaultKind, LimitExceeded, LimitField, LimitId, Limits, MathState, Outcome,
@@ -474,6 +476,8 @@ struct Replay {
     /// One line for each row whose outcome differs: the file, the id, what
     /// the row expects and what kalyx gave.
     differences: Vec<String>,
+    /// The `(file, id)` pairs of differing rows.
+    differing_ids: Vec<(&'static str, String)>,
 }
 
 impl Replay {
@@ -485,6 +489,7 @@ impl Replay {
                     let id = row.text("id");
                     self.differences
                         .push(format!("{} {id}: {difference}", file.name));
+                    self.differing_ids.push((file.name, id.to_owned()));
                 }
             }
             Disposition::Usage => self.usage += 1,
@@ -694,6 +699,7 @@ fn cli_case(row: &Row) -> Disposition {
         answer,
         field,
         refine_width,
+        None,
         &outcome,
     ))
 }
@@ -746,22 +752,44 @@ fn observation(operation: &Operation, row: &Row) -> Disposition {
     };
     let request = observation_request(operation, row);
     let outcome = run(&request, limits, cancelled);
+    let expected_scope = if !operation.scope_free {
+        scope_entry(row.text("scope"))
+    } else {
+        None
+    };
     Disposition::Compared(compare_outcome(
         row.text("result"),
         row.get("answer"),
         field,
         None,
+        expected_scope,
         &outcome,
     ))
 }
 
-/// Replays a root call: no request of the command entry has the form of a
-/// root call yet.
+/// Replays a root call: `parse` maps to `fexpr` with an optional `scope`
+/// entry; other root-call requests belong to pending slices.
 fn root_call(row: &Row) -> Disposition {
-    Disposition::Compared(Err(format!(
-        "the root call request `{}` has no request form yet",
-        row.text("request")
-    )))
+    match row.text("request") {
+        "parse" => {
+            let mut request = Request::new("fexpr", "x", row.text("source"));
+            if let Some(scope) = scope_entry(row.text("scope")) {
+                request = request.with_operand("scope", scope);
+            }
+            let outcome = run(&request, Limits::new(), false);
+            Disposition::Compared(compare_outcome(
+                row.text("result"),
+                row.get("answer"),
+                None,
+                None,
+                None,
+                &outcome,
+            ))
+        }
+        other => Disposition::Compared(Err(format!(
+            "the root call request `{other}` has no request form yet"
+        ))),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -845,6 +873,29 @@ fn observed(outcome: &Outcome) -> String {
             Ok(text) => format!("ok {text}"),
             Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
         },
+        Ok(Settled::Value(Answer::FunctionValue(_))) => match serialize(outcome, &mut wide()) {
+            Ok(bytes) => {
+                let line = String::from_utf8(bytes).expect("a line is UTF-8");
+                let cols: Vec<&str> = line
+                    .strip_suffix('\n')
+                    .expect("a line ends with a line feed")
+                    .split('\t')
+                    .collect();
+                let (text, cond, scope) = (cols[5], cols[6], cols[7]);
+                let mut out = format!("ok {text}");
+                if cond != "true" {
+                    out.push_str(" where ");
+                    out.push_str(cond);
+                }
+                if scope != "-" {
+                    out.push_str(" assuming {");
+                    out.push_str(scope);
+                    out.push('}');
+                }
+                out
+            }
+            Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
+        },
         Ok(Settled::State(state)) => format!("{state:?}"),
         Ok(other) => format!("{other:?}"),
         Err(error) => match (error.kind(), error.exceeded()) {
@@ -906,6 +957,7 @@ fn compare_outcome(
     answer: Option<&str>,
     field: Option<LimitField>,
     refine_width: Option<&str>,
+    expected_scope: Option<&str>,
     outcome: &Outcome,
 ) -> Result<(), String> {
     let expected = match (result, answer) {
@@ -1015,6 +1067,53 @@ fn compare_outcome(
             let c = &mut wide();
             verify_roots_answer(roots, split_answer(answer).text, refine_width, c)
                 .map_err(|msg| differ(&format!(", and {msg}")))
+        }
+        (Named::Answer, Ok(Settled::Value(Answer::FunctionValue(fv)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let c = &mut wide();
+            let exp = split_answer(answer);
+            let exp_term = parse(exp.text, c).map_err(|error| {
+                differ(&format!(
+                    ", and the answer fails to parse with {:?}",
+                    error.kind()
+                ))
+            })?;
+            let exp_cond =
+                parse_condition(exp.condition.unwrap_or("true"), c).map_err(|error| {
+                    differ(&format!(
+                        ", and the condition fails to parse with {:?}",
+                        error.kind()
+                    ))
+                })?;
+            let scope_text = expected_scope.or(exp.assumptions.as_deref());
+            let exp_assumptions = match scope_text {
+                Some(text) if !text.is_empty() => parse_scope(text, c).map_err(|error| {
+                    differ(&format!(
+                        ", and the scope fails to parse with {:?}",
+                        error.kind()
+                    ))
+                })?,
+                _ => Assumptions::new(),
+            };
+            let term_eq = fv.term().equals(&exp_term, c).map_err(|error| {
+                differ(&format!(
+                    ", and the term comparison failed with {:?}",
+                    error.kind()
+                ))
+            })?;
+            let cond_eq = fv.condition().equals(&exp_cond, c).map_err(|error| {
+                differ(&format!(
+                    ", and the condition comparison failed with {:?}",
+                    error.kind()
+                ))
+            })?;
+            if term_eq && cond_eq && fv.assumptions() == &exp_assumptions {
+                Ok(())
+            } else {
+                Err(differ(""))
+            }
         }
         (Named::Answer, Ok(Settled::Value(_))) => Err(differ(
             ", and no comparison exists yet for this kind of value",
@@ -1592,6 +1691,8 @@ fn a_command_is_registered_when_the_command_entry_runs_it() {
         "roots",
         "count-roots",
         "refine",
+        "fexpr",
+        "simplify",
     ] {
         assert!(registered(command), "{command}");
     }
@@ -1600,12 +1701,264 @@ fn a_command_is_registered_when_the_command_entry_runs_it() {
     }
 }
 
+/// The sorted `(file, id)` manifest of the 192 specification differences in the
+/// `function_expressions` slice against the earlier implementation:
+/// - unified grammar accepting function calls in `simplify` and symbolic degrees
+///   in `rootn` (and rejecting `stable(...)` and syntax-before-build errors),
+/// - error-kind alignment (`DivisionByZero` for `1/0` and `0^(-1)`,
+///   `NonIntegerExponent` for deferred non-integer/symbolic powers,
+///   `OutsideDomain` for `rootn(x, 0)`),
+/// - negative-exponent witness retention in `simplify` and omission of redundant
+///   nonzero conditions on uncancelled negative powers in `fexpr`,
+/// - `fexpr` treating `assumptions` as an unread premise without automatic
+///   scoped or algebraic-transcendental rewriting, and emitting `u != 0` /
+///   `cos(u) != 0` / strong Kleene `or(c, not(c))` conditions.
+const KNOWN_FUNCTION_EXPRESSION_DIFFERENCES: &[(&str, &str)] = &[
+    (
+        "cli_cases.tsv",
+        "symbolic/fexpr-simplifies-under-real-assumption",
+    ),
+    (
+        "cli_cases.tsv",
+        "symbolic/simplify-rejects-symbolic-denominator",
+    ),
+    ("library.tsv", "i02_neg_parse_w1000000"),
+    ("library.tsv", "i02_none_parse_w1000000"),
+    ("library.tsv", "i02_pos_parse_w1000000"),
+    ("library.tsv", "i02_real_parse_w1000000"),
+    ("library.tsv", "i03_neg_parse_w1000000"),
+    ("library.tsv", "i03_none_parse_w1000000"),
+    ("library.tsv", "i03_none_simplify_w1000000"),
+    ("library.tsv", "i03_pos_parse_w1000000"),
+    ("library.tsv", "i03_real_parse_w1000000"),
+    ("library.tsv", "i05_neg_parse_w1000000"),
+    ("library.tsv", "i05_none_parse_w1000000"),
+    ("library.tsv", "i05_pos_parse_w1000000"),
+    ("library.tsv", "i05_real_parse_w1000000"),
+    ("library.tsv", "i06_neg_parse_w1000000"),
+    ("library.tsv", "i06_none_parse_w1000000"),
+    ("library.tsv", "i06_pos_parse_w1000000"),
+    ("library.tsv", "i06_real_parse_w1000000"),
+    ("library.tsv", "i07_neg_parse_w1000000"),
+    ("library.tsv", "i07_none_parse_w1000000"),
+    ("library.tsv", "i07_pos_parse_w1000000"),
+    ("library.tsv", "i07_real_parse_w1000000"),
+    ("library.tsv", "i12_neg_parse_w1000000"),
+    ("library.tsv", "i12_none_parse_w1000000"),
+    ("library.tsv", "i12_pos_parse_w1000000"),
+    ("library.tsv", "i12_real_parse_w1000000"),
+    ("library.tsv", "i14_none_parse_w1000000"),
+    ("library.tsv", "i14_none_simplify_w1000000"),
+    ("library.tsv", "i14_pos_parse_w1000000"),
+    ("library.tsv", "i14_real_parse_w1000000"),
+    ("library.tsv", "i15_neg_parse_w1000000"),
+    ("library.tsv", "i15_none_parse_w1000000"),
+    ("library.tsv", "i15_pos_parse_w1000000"),
+    ("library.tsv", "i15_real_parse_w1000000"),
+    ("library.tsv", "i16_neg_parse_w1000000"),
+    ("library.tsv", "i16_none_simplify_w1000000"),
+    ("library.tsv", "i16_pos_parse_w1000000"),
+    ("library.tsv", "i17_neg_parse_w1000000"),
+    ("library.tsv", "i17_none_simplify_w1000000"),
+    ("library.tsv", "i17_pos_parse_w1000000"),
+    ("library.tsv", "i18_neg_parse_w1000000"),
+    ("library.tsv", "i18_none_simplify_w1000000"),
+    ("library.tsv", "i18_pos_parse_w1000000"),
+    ("library.tsv", "i18_real_parse_w1000000"),
+    ("library.tsv", "i19_neg_parse_w1000000"),
+    ("library.tsv", "i19_none_simplify_w1000000"),
+    ("library.tsv", "i19_pos_parse_w1000000"),
+    ("library.tsv", "i19_real_parse_w1000000"),
+    ("library.tsv", "i20_neg_parse_w1000000"),
+    ("library.tsv", "i20_none_parse_w1000000"),
+    ("library.tsv", "i20_none_simplify_w1000000"),
+    ("library.tsv", "i20_pos_parse_w1000000"),
+    ("library.tsv", "i20_real_parse_w1000000"),
+    ("library.tsv", "i21_none_simplify_w1000000"),
+    ("library.tsv", "i22_none_simplify_w1000000"),
+    ("library.tsv", "i23_none_simplify_w1000000"),
+    ("library.tsv", "i24_none_simplify_w1000000"),
+    ("library.tsv", "i25_none_simplify_w1000000"),
+    ("library.tsv", "i26_none_simplify_w1000000"),
+    ("library.tsv", "i27_none_simplify_w1000000"),
+    ("library.tsv", "i28_none_simplify_w1000000"),
+    ("library.tsv", "i29_none_simplify_w1000000"),
+    ("library.tsv", "i30_none_simplify_w1000000"),
+    ("library.tsv", "i31_none_simplify_w1000000"),
+    ("library.tsv", "i32_none_simplify_w1000000"),
+    ("library.tsv", "i33_none_simplify_w1000000"),
+    ("library.tsv", "i34_none_simplify_w1000000"),
+    ("library.tsv", "i35_none_simplify_w1000000"),
+    ("library.tsv", "i36_none_simplify_w1000000"),
+    ("library.tsv", "i37_none_simplify_w1000000"),
+    ("library.tsv", "i38_none_simplify_w1000000"),
+    ("library.tsv", "i39_none_simplify_w1000000"),
+    ("library.tsv", "i40_none_simplify_w1000000"),
+    ("library.tsv", "i41_none_simplify_w1000000"),
+    ("library.tsv", "i42_none_simplify_w1000000"),
+    ("library.tsv", "i43_none_simplify_w1000000"),
+    ("library.tsv", "i44_none_simplify_w1000000"),
+    ("library.tsv", "i45_none_simplify_w1000000"),
+    ("library.tsv", "i46_none_simplify_w1000000"),
+    ("library.tsv", "i47_none_simplify_w1000000"),
+    ("library.tsv", "i48_none_simplify_w1000000"),
+    ("library.tsv", "i49_neg_parse_w1000000"),
+    ("library.tsv", "i49_none_parse_w1000000"),
+    ("library.tsv", "i49_none_simplify_w1000000"),
+    ("library.tsv", "i49_pos_parse_w1000000"),
+    ("library.tsv", "i49_real_parse_w1000000"),
+    ("library.tsv", "i50_none_simplify_w1000000"),
+    ("library.tsv", "i51_none_simplify_w1000000"),
+    ("library.tsv", "i52_none_simplify_w1000000"),
+    ("library.tsv", "i53_none_simplify_w1000000"),
+    ("library.tsv", "i54_none_simplify_w1000000"),
+    ("library.tsv", "i55_none_simplify_w1000000"),
+    ("library.tsv", "i56_none_simplify_w1000000"),
+    ("library.tsv", "i57_none_simplify_w1000000"),
+    ("library.tsv", "i58_none_simplify_w1000000"),
+    ("library.tsv", "i61_neg_parse_w1000000"),
+    ("library.tsv", "i61_none_parse_w1000000"),
+    ("library.tsv", "i61_none_simplify_w1000000"),
+    ("library.tsv", "i61_pos_parse_w1000000"),
+    ("library.tsv", "i61_real_parse_w1000000"),
+    ("library.tsv", "i62_neg_parse_w1000000"),
+    ("library.tsv", "i62_none_parse_w1000000"),
+    ("library.tsv", "i62_none_simplify_w1000000"),
+    ("library.tsv", "i62_pos_parse_w1000000"),
+    ("library.tsv", "i62_real_parse_w1000000"),
+    ("library.tsv", "i63_neg_parse_w1000000"),
+    ("library.tsv", "i63_none_parse_w1000000"),
+    ("library.tsv", "i63_none_simplify_w1000000"),
+    ("library.tsv", "i63_pos_parse_w1000000"),
+    ("library.tsv", "i63_real_parse_w1000000"),
+    ("library.tsv", "i64_neg_parse_w1000000"),
+    ("library.tsv", "i64_none_parse_w1000000"),
+    ("library.tsv", "i64_none_simplify_w1000000"),
+    ("library.tsv", "i64_pos_parse_w1000000"),
+    ("library.tsv", "i64_real_parse_w1000000"),
+    ("library.tsv", "i65_none_simplify_w1000000"),
+    ("library.tsv", "i66_none_simplify_w1000000"),
+    ("library.tsv", "i67_none_simplify_w1000000"),
+    ("library.tsv", "i68_none_simplify_w1000000"),
+    ("library.tsv", "i69_neg_parse_w1000000"),
+    ("library.tsv", "i69_none_parse_w1000000"),
+    ("library.tsv", "i69_none_simplify_w1000000"),
+    ("library.tsv", "i69_pos_parse_w1000000"),
+    ("library.tsv", "i69_real_parse_w1000000"),
+    ("library.tsv", "i70_none_simplify_w1000000"),
+    ("library.tsv", "i71_none_simplify_w1000000"),
+    ("library.tsv", "i72_none_simplify_w1000000"),
+    ("library.tsv", "i73_none_simplify_w1000000"),
+    ("library.tsv", "i74_none_simplify_w1000000"),
+    ("library.tsv", "i75_none_simplify_w1000000"),
+    ("library.tsv", "i76_none_simplify_w1000000"),
+    ("library.tsv", "i77_none_simplify_w1000000"),
+    ("library.tsv", "i78_none_simplify_w1000000"),
+    ("library.tsv", "i79_none_simplify_w1000000"),
+    ("library.tsv", "i80_none_simplify_w1000000"),
+    ("library.tsv", "i81_none_simplify_w1000000"),
+    ("library.tsv", "i83_none_simplify_w1000000"),
+    ("library.tsv", "i84_none_simplify_w1000000"),
+    ("library.tsv", "i85_none_simplify_w1000000"),
+    ("library.tsv", "i86_none_simplify_w1000000"),
+    ("library.tsv", "i87_none_simplify_w1000000"),
+    ("library.tsv", "i87_pos_parse_w1000000"),
+    ("library.tsv", "i88_neg_parse_w1000000"),
+    ("library.tsv", "i88_none_simplify_w1000000"),
+    ("library.tsv", "i88_pos_parse_w1000000"),
+    ("library.tsv", "i88_real_parse_w1000000"),
+    ("library.tsv", "i89_neg_parse_w1000000"),
+    ("library.tsv", "i89_none_parse_w1000000"),
+    ("library.tsv", "i89_none_simplify_w1000000"),
+    ("library.tsv", "i89_pos_parse_w1000000"),
+    ("library.tsv", "i89_real_parse_w1000000"),
+    ("library.tsv", "i93_neg_parse_w1000000"),
+    ("library.tsv", "i93_none_parse_w1000000"),
+    ("library.tsv", "i93_pos_parse_w1000000"),
+    ("library.tsv", "i93_real_parse_w1000000"),
+    ("root_calls.tsv", "none_parse_33"),
+    ("root_calls.tsv", "none_parse_38"),
+    ("root_calls.tsv", "none_parse_39"),
+    ("root_calls.tsv", "none_parse_46"),
+    ("root_calls.tsv", "none_parse_47"),
+    ("root_calls.tsv", "none_parse_48"),
+    ("root_calls.tsv", "none_parse_55"),
+    ("root_calls.tsv", "none_parse_64"),
+    ("root_calls.tsv", "none_parse_68"),
+    ("root_calls.tsv", "none_parse_69"),
+    ("root_calls.tsv", "none_parse_74"),
+    ("root_calls.tsv", "none_parse_76"),
+    ("root_calls.tsv", "none_parse_77"),
+    ("root_calls.tsv", "none_parse_79"),
+    ("root_calls.tsv", "none_parse_80"),
+    ("root_calls.tsv", "none_parse_81"),
+    ("root_calls.tsv", "real_parse_20"),
+    ("root_calls.tsv", "real_parse_26"),
+    ("root_calls.tsv", "real_parse_33"),
+    ("root_calls.tsv", "real_parse_38"),
+    ("root_calls.tsv", "real_parse_39"),
+    ("root_calls.tsv", "real_parse_46"),
+    ("root_calls.tsv", "real_parse_47"),
+    ("root_calls.tsv", "real_parse_48"),
+    ("root_calls.tsv", "real_parse_55"),
+    ("root_calls.tsv", "real_parse_64"),
+    ("root_calls.tsv", "real_parse_68"),
+    ("root_calls.tsv", "real_parse_69"),
+    ("root_calls.tsv", "real_parse_70"),
+    ("root_calls.tsv", "real_parse_72"),
+    ("root_calls.tsv", "real_parse_74"),
+    ("root_calls.tsv", "real_parse_76"),
+    ("root_calls.tsv", "real_parse_77"),
+    ("root_calls.tsv", "real_parse_79"),
+    ("root_calls.tsv", "real_parse_80"),
+    ("root_calls.tsv", "real_parse_81"),
+];
+
+/// Verifies exact 1-for-1 set equality between `replay.differing_ids` and
+/// `KNOWN_FUNCTION_EXPRESSION_DIFFERENCES`, catching both unexpected new
+/// differences and stale expected entries.
+fn assert_known_function_expression_differences(replay: &Replay) {
+    assert!(
+        KNOWN_FUNCTION_EXPRESSION_DIFFERENCES
+            .windows(2)
+            .all(|pair| pair[0] < pair[1]),
+        "KNOWN_FUNCTION_EXPRESSION_DIFFERENCES must be strictly sorted and deduplicated"
+    );
+    let expected: BTreeSet<(&str, &str)> = KNOWN_FUNCTION_EXPRESSION_DIFFERENCES
+        .iter()
+        .copied()
+        .collect();
+    let observed: BTreeSet<(&str, &str)> = replay
+        .differing_ids
+        .iter()
+        .map(|(file, id)| (*file, id.as_str()))
+        .collect();
+    let unexpected: Vec<_> = replay
+        .differing_ids
+        .iter()
+        .zip(&replay.differences)
+        .filter(|((file, id), _)| !expected.contains(&(*file, id.as_str())))
+        .map(|(_, line)| line.as_str())
+        .collect();
+    let stale: Vec<_> = expected.difference(&observed).copied().collect();
+    assert!(
+        unexpected.is_empty() && stale.is_empty(),
+        "unexpected differences ({}):\n{}\nstale expected differences ({}): {stale:?}",
+        unexpected.len(),
+        unexpected.join("\n"),
+        stale.len()
+    );
+}
+
 // Every row of an enabled slice that the replay compares has the outcome
-// that it records. Of the 9 cases of `eval`, 2 are usage errors; of
+// that it records, except the accounted specification differences of
+// `function_expressions`. Of the 9 cases of `eval`, 2 are usage errors; of
 // the 256 polynomial expansions of the library, 96 have the full budget,
 // the budget 0 or a cancelled flag, and 160 depend on how work is counted;
-// of the 16 cases of `univariate_polynomials`, 3 are usage errors; of the
-// 12 cases of `real_roots`, 1 is a usage error.
+// of the 3,814 rows of `function_expressions`, 1,563 are compared, 1 is a
+// usage error, and 2,250 are intermediate budgets; of the 16 cases of
+// `univariate_polynomials`, 3 are usage errors; of the 12 cases of
+// `real_roots`, 1 is a usage error.
 #[test]
 fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
     let vectors = vectors();
@@ -1614,7 +1967,11 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
     for slice in SLICES.iter().filter(|slice| enabled(slice)) {
         let replay = replay(&select(slice, vectors));
         enabled_slices.push((slice.name, replay.compared, replay.usage, replay.budget));
-        differences.extend(replay.differences);
+        if slice.name == "function_expressions" {
+            assert_known_function_expression_differences(&replay);
+        } else {
+            differences.extend(replay.differences);
+        }
     }
     assert!(
         differences.is_empty(),
@@ -1627,10 +1984,32 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
         [
             ("exact_numbers", 7, 2, 0),
             ("polynomials", 5 + 96, 0, 160),
+            ("function_expressions", 1_563, 1, 2_250),
             ("univariate_polynomials", 13, 3, 0),
             ("real_roots", 11, 1, 0),
         ]
     );
+}
+
+#[test]
+fn function_expressions_slice_replays_3814_rows_without_pending() {
+    let fexpr_slice = slice("function_expressions");
+    assert!(enabled(fexpr_slice));
+    assert!(
+        SLICES
+            .iter()
+            .filter(|s| !enabled(s))
+            .all(|s| s.name != "function_expressions")
+    );
+    let selection = select(fexpr_slice, vectors());
+    assert_eq!(selection.rows(), [7, 3_645, 162]);
+    assert_eq!(selection.rows().iter().sum::<usize>(), 3_814);
+    let replay = replay(&selection);
+    assert_eq!(
+        (replay.compared, replay.usage, replay.budget),
+        (1_563, 1, 2_250)
+    );
+    assert_known_function_expression_differences(&replay);
 }
 
 #[test]
@@ -1683,7 +2062,6 @@ fn the_pending_slices_are_counted() {
     assert_eq!(
         pending,
         [
-            "function_expressions",
             "questions_and_refinement",
             "substitution",
             "function_derivatives",
@@ -1696,16 +2074,14 @@ fn the_pending_slices_are_counted() {
             "real_sets_and_inequalities",
         ]
     );
-    assert_eq!(rows, [118, 9_597, 972]);
+    assert_eq!(rows, [111, 5_952, 810]);
 }
 
-// A library observation that needs an operand which a request of release
-// 0.1 could not express, the scope of a scoped operation or an operand of
-// its command, becomes a request with entries of the operand table: the
-// scope `pos` the entry `scope` with `x: positive`, the property of `f-ask`
-// and the order of `f-diff` the entries of their roles. Run now, each is a
-// difference of its row, since the dispatch table does not hold its
-// command, which fails before its table is read.
+// A library observation of a still-pending slice that needs an operand
+// becomes a request with entries of the operand table: the property of
+// `f-ask` and the order of `f-diff` the entries of their roles. Run now,
+// each is a difference of its row, since the dispatch table does not hold
+// its command, which fails before its table is read.
 #[test]
 fn an_observation_that_a_request_cannot_express_is_a_difference() {
     let vectors = vectors();
@@ -1717,12 +2093,6 @@ fn an_observation_that_a_request_cannot_express_is_a_difference() {
             .unwrap()
     };
     let cases = [
-        (
-            operation("function_expressions", "parse"),
-            "i90_pos_parse_w1000000",
-            Request::new("fexpr", "x", "x").with_operand("scope", "x: positive"),
-            "expected ok x, observed Unsupported",
-        ),
         (
             operation("questions_and_refinement", "ask"),
             "i90_none_ask_w1000000",

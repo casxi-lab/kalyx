@@ -117,8 +117,8 @@ impl SplitMix64 {
 /// An operation: mostly those of the dispatch table, sometimes another.
 fn operation(random: &mut SplitMix64) -> &'static str {
     random.pick(&[
-        "eval", "expand", "diff", "eval", "expand", "diff", "eval", "expand", "diff", "simplify",
-        "", "EVAL",
+        "eval", "expand", "diff", "eval", "expand", "diff", "eval", "expand", "diff", "solve", "",
+        "EVAL",
     ])
 }
 
@@ -1348,4 +1348,409 @@ fn seeded_random_real_roots_requests_never_panic() {
     let total_successes: u64 = successes.values().sum();
     let total_errors: u64 = errors.values().sum();
     assert_eq!(total_successes + total_errors, REAL_ROOTS_CASES);
+}
+
+// ---------------------------------------------------------------------------
+// 2 MiB deep stack + 10,000 seeded random requests across `fexpr`, `simplify`, `eval`
+
+const FUNCTIONS_RANDOM_SEED: u64 = 0x5EED_0000_0000_0200;
+const FUNCTIONS_RANDOM_CASES: u64 = 10_000;
+const FUNCTIONS_OPERATIONS: [&str; 3] = ["fexpr", "simplify", "eval"];
+
+fn functions_random_cond(random: &mut SplitMix64, depth: u8) -> String {
+    if depth == 0 {
+        return random
+            .pick(&[
+                "true",
+                "false",
+                "x > 0",
+                "x != 0",
+                "x <= 1",
+                "pi > 0",
+                "1/x > 0",
+                "is_real(x)",
+                "is_integer(n)",
+                "defined(log(x))",
+            ])
+            .to_owned();
+    }
+    match random.below(4) {
+        0 => format!("not({})", functions_random_cond(random, depth - 1)),
+        1 => format!(
+            "and({}, {})",
+            functions_random_cond(random, depth - 1),
+            functions_random_cond(random, depth - 1)
+        ),
+        2 => format!(
+            "or({}, {})",
+            functions_random_cond(random, depth - 1),
+            functions_random_cond(random, depth - 1)
+        ),
+        _ => functions_random_cond(random, 0),
+    }
+}
+
+fn functions_random_expr(random: &mut SplitMix64, depth: u8) -> String {
+    if depth == 0 {
+        return random
+            .pick(&[
+                "0",
+                "1",
+                "-1",
+                "2",
+                "1/2",
+                "pi",
+                "i",
+                "x",
+                "y",
+                "n",
+                "x/x",
+                "1/0",
+                "undefined",
+                "(",
+                "",
+            ])
+            .to_owned();
+    }
+    match random.below(10) {
+        0 => {
+            let f = random.pick(&[
+                "sin", "cos", "tan", "asin", "acos", "atan", "exp", "log", "sqrt", "abs",
+            ]);
+            format!("{f}({})", functions_random_expr(random, depth - 1))
+        }
+        1 => {
+            let arg = functions_random_expr(random, depth - 1);
+            let deg = random.pick(&["1", "2", "3", "n", "0", "-1", "1/2", "pi", "i", "4097"]);
+            format!("rootn({arg}, {deg})")
+        }
+        2 => {
+            let cond = functions_random_cond(random, 1);
+            let a = functions_random_expr(random, depth - 1);
+            let b = if random.below(4) == 0 {
+                "undefined".to_owned()
+            } else {
+                functions_random_expr(random, depth - 1)
+            };
+            format!("piecewise({cond}, {a}, {b})")
+        }
+        3 => {
+            let body = functions_random_expr(random, depth - 1);
+            let ord = random.pick(&["0", "1", "2"]);
+            format!("derivative({body}, x, {ord})")
+        }
+        4 => {
+            let target = functions_random_expr(random, depth - 1);
+            let rhs = functions_random_expr(random, depth - 1);
+            format!("substitute({target}, x = {rhs})")
+        }
+        5 => {
+            let a = functions_random_expr(random, depth - 1);
+            let b = functions_random_expr(random, depth - 1);
+            let op = random.pick(&[" + ", " - ", " * ", " / "]);
+            format!("({a}){op}({b})")
+        }
+        6 => {
+            let base = functions_random_expr(random, depth - 1);
+            let exp = random.pick(&["-2", "-1", "0", "1", "2", "3", "1/2", "x"]);
+            format!("({base})^({exp})")
+        }
+        7 => random
+            .pick(&[
+                "sin(pi/6) + cos(0)",
+                "i^3 + pi",
+                "piecewise(true, 7, 1/0)",
+                "substitute(x^2, x = 2)",
+                "derivative(pi, x, 1)",
+                "log(0)",
+                "tan(pi/2)",
+                "asin(pi)",
+                "atan(i)",
+                "true",
+            ])
+            .to_owned(),
+        _ => functions_random_expr(random, 0),
+    }
+}
+
+fn functions_random_request(index: u64) -> (Request, Limits) {
+    let mut random = SplitMix64(FUNCTIONS_RANDOM_SEED.wrapping_add(index));
+    let operation = FUNCTIONS_OPERATIONS[(index % 3) as usize];
+    let variable = random.pick(&["x", "", "y", "pi", "1x"]);
+    let input = functions_random_expr(&mut random, 2);
+    let mut request = Request::new(operation, variable, &input)
+        .with_input_version(random.below(100))
+        .with_context_version(random.below(10))
+        .with_settings_version(random.below(100));
+
+    match operation {
+        "fexpr" => match random.below(10) {
+            0..=3 => {}
+            4 => {
+                let s = random.pick(&[
+                    "x: real",
+                    "x: positive",
+                    "x: integer, x: positive",
+                    "y: real, x: nonzero",
+                ]);
+                request = request.with_operand("scope", s);
+            }
+            5 => {
+                let bad = random.pick(&[
+                    "",
+                    "x: bogus",
+                    "pi: real",
+                    "x: positive, x: negative",
+                    "x: zero, x: nonzero",
+                ]);
+                request = request.with_operand("scope", bad);
+            }
+            6 => {
+                request = request
+                    .with_operand("scope", "x: real")
+                    .with_operand("scope", "x: positive");
+            }
+            7 => {
+                request = request.with_operand("extra", "1");
+            }
+            _ => {
+                request = request.with_operand("scope", "x: real");
+            }
+        },
+        "simplify" | "eval" => {
+            if random.below(12) == 0 {
+                request = request.with_operand("scope", "x: real");
+            }
+        }
+        other => panic!("unexpected operation {other}"),
+    }
+
+    let limits = match random.below(12) {
+        0 => Limits::new().with_max_work(1 + random.below(200)),
+        1 => Limits::new().with_max_nodes(1 + random.below(24)),
+        2 => Limits::new().with_max_storage_bytes(1 + random.below(96)),
+        3 => Limits::new().with_max_depth(1 + random.below(16)),
+        4 => Limits::new().with_max_output_bytes(1 + random.below(40)),
+        5 => Limits::new().with_max_exponent(1 + random.below(16)),
+        _ => Limits::new(),
+    };
+    (request, limits)
+}
+
+fn is_listed_functions(kind: ErrorKind) -> bool {
+    is_listed(kind)
+        || matches!(
+            kind,
+            ErrorKind::Fault(FaultKind::OutsideDomain | FaultKind::ContradictoryAssumptions)
+        )
+}
+
+fn check_functions_request(
+    request: &Request,
+    limits: Limits,
+    nested: usize,
+    max_fallback_bytes: usize,
+    check_determinism: bool,
+) -> Result<(String, String), String> {
+    let mut ctx = Context::new(limits, CancelFlag::new());
+    let outcome = execute(request, &mut ctx);
+    let name = match outcome.result() {
+        Ok(Settled::Value(Answer::FunctionValue(_))) if request.operation == "fexpr" => {
+            "value".to_owned()
+        }
+        Ok(Settled::Value(Answer::Term(_)))
+            if request.operation == "simplify" || request.operation == "eval" =>
+        {
+            "value".to_owned()
+        }
+        Ok(other) => {
+            return Err(format!(
+                "unexpected result for {}: {other:?}",
+                request.operation
+            ));
+        }
+        Err(error) if !is_listed_functions(error.kind()) => {
+            return Err(format!("unlisted error kind: {error:?}"));
+        }
+        Err(error) => {
+            if error.frames().len().saturating_sub(1) > nested {
+                return Err(format!("more nested frames than {nested}: {error:?}"));
+            }
+            let fb_ctx = &mut Context::new(Limits::new(), CancelFlag::new());
+            match serialize(&outcome, fb_ctx) {
+                Ok(fb) => {
+                    let kind = verify_line_format(&fb)?;
+                    if kind != "error" && kind != "error-at" {
+                        return Err(format!("expected error fallback line, got {kind}"));
+                    }
+                    if fb.len() > max_fallback_bytes {
+                        return Err(format!(
+                            "fallback line {} bytes > {max_fallback_bytes}",
+                            fb.len()
+                        ));
+                    }
+                }
+                Err(err) => return Err(format!("fallback serialize failed: {err:?}")),
+            }
+            match error.exceeded().map(|e| e.id()) {
+                Some(LimitId::Field(field)) => format!("ResourceLimit {}", field.name()),
+                Some(other) => format!("ResourceLimit {other:?}"),
+                None => format!("{:?}", error.kind()),
+            }
+        }
+    };
+
+    let ser = serialize(&outcome, &mut ctx);
+    if ctx.retained() != Storage::ZERO || ctx.open_frames() != 0 {
+        return Err(format!(
+            "leaked retained/frames: retained={:?} frames={}",
+            ctx.retained(),
+            ctx.open_frames()
+        ));
+    }
+    match &ser {
+        Ok(bytes) => {
+            verify_line_format(bytes)?;
+        }
+        Err(err) if err.kind() == ErrorKind::ResourceLimit => {}
+        Err(err) => return Err(format!("unexpected serialize error: {err:?}")),
+    }
+
+    if check_determinism {
+        let mut ctx2 = Context::new(limits, CancelFlag::new());
+        let out2 = execute(request, &mut ctx2);
+        let ser2 = serialize(&out2, &mut ctx2);
+        if outcome_status_tag(&outcome) != outcome_status_tag(&out2) {
+            return Err("non-deterministic outcome".to_owned());
+        }
+        match (&ser, &ser2) {
+            (Ok(b1), Ok(b2)) if b1 == b2 => {}
+            (Err(e1), Err(e2)) if e1.kind() == e2.kind() => {}
+            _ => return Err("non-deterministic serialize".to_owned()),
+        }
+    }
+
+    Ok((request.operation.clone(), name))
+}
+
+#[test]
+fn deep_2mib_stack_and_seeded_10000_random_requests_never_panic() {
+    let nested = nested_frames();
+    let max_fallback_bytes = fallback_bound();
+
+    // Part 1: 2 MiB thread stack deep calls, deep conditions, and deep `piecewise`
+    // under raised and default `max_depth`, via `execute` + `serialize`.
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(move || {
+            let raised = Limits::new()
+                .with_max_depth(2_048)
+                .with_max_work(50_000_000)
+                .with_max_nodes(500_000)
+                .with_max_storage_bytes(64 << 20)
+                .with_max_input_bytes(1 << 20)
+                .with_max_output_bytes(1 << 20);
+
+            let deep_call = format!("{}x{}", "sin(".repeat(500), ")".repeat(500));
+            let deep_cond = format!(
+                "piecewise({}x > 0{}, 1, 2)",
+                "not(".repeat(1_000),
+                ")".repeat(1_000)
+            );
+            let mut deep_pw = String::from("0");
+            for _ in 0..400_usize {
+                deep_pw = format!("piecewise(x > 0, {deep_pw}, 1)");
+            }
+
+            for src in [&deep_call, &deep_cond, &deep_pw] {
+                let req = Request::new("fexpr", "", src);
+                let mut ok_ctx = Context::new(raised, CancelFlag::new());
+                let out = execute(&req, &mut ok_ctx);
+                assert!(
+                    out.result().is_ok(),
+                    "raised deep failed: {:?}",
+                    out.result()
+                );
+                let line = serialize(&out, &mut Context::new(raised, CancelFlag::new())).unwrap();
+                verify_line_format(&line).unwrap();
+
+                let mut def_ctx = Context::new(Limits::new(), CancelFlag::new());
+                let def_out = execute(&req, &mut def_ctx);
+                let err = def_out.result().as_ref().unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+                assert_eq!(
+                    err.exceeded().unwrap().id(),
+                    &LimitId::Field(LimitField::Depth)
+                );
+                assert!(err.frames().len().saturating_sub(1) <= nested);
+                let fb = serialize(
+                    &def_out,
+                    &mut Context::new(Limits::new(), CancelFlag::new()),
+                )
+                .unwrap();
+                verify_line_format(&fb).unwrap();
+                assert!(fb.len() <= max_fallback_bytes);
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+
+    // Part 2: 10,000 fixed-seed random requests across `fexpr`, `simplify`, `eval`.
+    let mut successes: BTreeMap<String, u64> = BTreeMap::new();
+    let mut errors: BTreeMap<String, u64> = BTreeMap::new();
+    let mut seen_kinds: BTreeMap<String, u64> = BTreeMap::new();
+
+    for index in 0..FUNCTIONS_RANDOM_CASES {
+        let (request, limits) = functions_random_request(index);
+        let check_det = index.is_multiple_of(10);
+        let found = catch_unwind(AssertUnwindSafe(|| {
+            check_functions_request(&request, limits, nested, max_fallback_bytes, check_det)
+        }));
+        let (op, name) = match found {
+            Ok(Ok(pair)) => pair,
+            Ok(Err(message)) => panic!(
+                "request {index} (seed {FUNCTIONS_RANDOM_SEED:#x}): {message}; {request:?} under {limits:?}"
+            ),
+            Err(_) => panic!(
+                "request {index} (seed {FUNCTIONS_RANDOM_SEED:#x}) panicked: {request:?} under {limits:?}"
+            ),
+        };
+        if name == "value" {
+            *successes.entry(op).or_default() += 1;
+        } else {
+            *errors.entry(op).or_default() += 1;
+            *seen_kinds.entry(name).or_default() += 1;
+        }
+    }
+
+    for op in FUNCTIONS_OPERATIONS {
+        assert!(
+            successes.get(op).copied().unwrap_or(0) > 0,
+            "{op} had no successes: {successes:?}"
+        );
+        assert!(
+            errors.get(op).copied().unwrap_or(0) > 0,
+            "{op} had no errors: {errors:?}"
+        );
+    }
+    for required_err in [
+        "Fault(OutsideDomain)",
+        "Fault(ContradictoryAssumptions)",
+        "Fault(DivisionByZero)",
+        "Fault(Syntax)",
+        "Fault(UnknownSymbol)",
+        "Fault(Unsupported)",
+    ] {
+        assert!(
+            seen_kinds.get(required_err).copied().unwrap_or(0) > 0,
+            "missing {required_err} in {seen_kinds:?}"
+        );
+    }
+    assert!(
+        seen_kinds.keys().any(|k| k.starts_with("ResourceLimit ")),
+        "missing ResourceLimit in {seen_kinds:?}"
+    );
+    let total = successes.values().sum::<u64>() + errors.values().sum::<u64>();
+    assert_eq!(total, FUNCTIONS_RANDOM_CASES);
 }

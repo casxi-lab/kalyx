@@ -381,6 +381,67 @@ impl Assumptions {
         Ok(decide(self.mask(name), property.mask()))
     }
 
+    /// Formats `self` in canonical `scope_input` syntax (`name: prop, ...`),
+    /// iterating symbols in `BTreeMap` byte order and mapping each of the 14
+    /// positive-intersection masks to its shortest `Property::ALL`-ordered
+    /// positive property list.
+    ///
+    /// Returns an empty string when `self` is empty. Charges every output byte
+    /// via [`Context::charge_output`] before appending so any limit failure or
+    /// cancellation leaves no partial output.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(Internal)` when a symbol carries a mask that cannot be expressed
+    /// as a positive intersection in `scope_input` syntax; `ResourceLimit`
+    /// (`max_output_bytes` or `max_work`), `Cancelled`, or `DeadlineExceeded`
+    /// from the context.
+    pub(crate) fn format_scope(&self, context: &mut Context) -> Result<String> {
+        if self.is_empty() {
+            return Ok(String::new());
+        }
+        let mut out = String::new();
+        let mut first = true;
+        for (name, &mask) in &self.masks {
+            let props: &[&str] = match mask {
+                1 => &["zero"],
+                2 => &["integer", "positive"],
+                3 => &["integer", "nonnegative"],
+                4 => &["integer", "negative"],
+                5 => &["integer", "nonpositive"],
+                6 => &["integer", "nonzero"],
+                7 => &["integer"],
+                10 => &["positive"],
+                11 => &["nonnegative"],
+                20 => &["negative"],
+                21 => &["nonpositive"],
+                30 => &["real", "nonzero"],
+                31 => &["real"],
+                62 => &["nonzero"],
+                _ => {
+                    return Err(internal(
+                        "assumption scope mask cannot be formatted in scope syntax",
+                    ));
+                }
+            };
+            for &prop in props {
+                if !first {
+                    context.charge_output(2)?;
+                    out.push_str(", ");
+                }
+                let bytes = (name.len() as u64)
+                    .saturating_add(2)
+                    .saturating_add(prop.len() as u64);
+                context.charge_output(bytes)?;
+                out.push_str(name);
+                out.push_str(": ");
+                out.push_str(prop);
+                first = false;
+            }
+        }
+        Ok(out)
+    }
+
     /// Queries whether `term` satisfies `property` under `self`.
     ///
     /// Traverses `term` iteratively using an explicit heap stack (no native

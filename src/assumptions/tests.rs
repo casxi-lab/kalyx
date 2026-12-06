@@ -223,3 +223,77 @@ fn power_and_group_mask_rules_and_iterative_deep_query() {
         (Truth::True, Evidence::Proved)
     );
 }
+
+#[test]
+fn format_scope_covers_all_fourteen_masks_and_output_charging() {
+    let mut c = ctx();
+    assert_eq!(Assumptions::new().format_scope(&mut c).unwrap(), "");
+    assert_eq!(c.output_used(), 0);
+
+    let cases: &[(&[Property], &str)] = &[
+        (&[Property::Zero], "x: zero"),
+        (
+            &[Property::Positive, Property::Integer],
+            "x: integer, x: positive",
+        ),
+        (
+            &[Property::Nonnegative, Property::Integer],
+            "x: integer, x: nonnegative",
+        ),
+        (
+            &[Property::Negative, Property::Integer],
+            "x: integer, x: negative",
+        ),
+        (
+            &[Property::Nonpositive, Property::Integer],
+            "x: integer, x: nonpositive",
+        ),
+        (
+            &[Property::Nonzero, Property::Integer],
+            "x: integer, x: nonzero",
+        ),
+        (&[Property::Integer], "x: integer"),
+        (&[Property::Positive], "x: positive"),
+        (&[Property::Nonnegative], "x: nonnegative"),
+        (&[Property::Negative], "x: negative"),
+        (&[Property::Nonpositive], "x: nonpositive"),
+        (&[Property::Nonzero, Property::Real], "x: real, x: nonzero"),
+        (&[Property::Real], "x: real"),
+        (&[Property::Nonzero], "x: nonzero"),
+    ];
+    for (props, expected) in cases {
+        let mut scope = Assumptions::new();
+        for &prop in *props {
+            scope = scope.with("x", prop, true, &mut c).unwrap();
+        }
+        let mut out_ctx = ctx();
+        let text = scope.format_scope(&mut out_ctx).unwrap();
+        assert_eq!(text, *expected);
+        assert_eq!(out_ctx.output_used(), text.len() as u64);
+        let parsed = crate::syntax::parse_scope(&text, &mut c).unwrap();
+        assert_eq!(parsed, scope);
+    }
+
+    // Multi-symbol deterministic byte order, exact output limit, and one-below failure.
+    let multi = Assumptions::new()
+        .with("z", Property::Positive, true, &mut c)
+        .unwrap()
+        .with("a", Property::Integer, true, &mut c)
+        .unwrap()
+        .with("a", Property::Nonzero, true, &mut c)
+        .unwrap();
+    let mut exact = Context::new(Limits::new().with_max_output_bytes(35), CancelFlag::new());
+    let text = multi.format_scope(&mut exact).unwrap();
+    assert_eq!(text, "a: integer, a: nonzero, z: positive");
+    assert_eq!(exact.output_used(), 35);
+
+    let mut short = Context::new(Limits::new().with_max_output_bytes(34), CancelFlag::new());
+    let err = multi.format_scope(&mut short).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+
+    let non_real = Assumptions::new()
+        .with("x", Property::Real, false, &mut c)
+        .unwrap();
+    let err = non_real.format_scope(&mut ctx()).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Internal));
+}

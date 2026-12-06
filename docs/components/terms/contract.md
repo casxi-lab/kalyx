@@ -36,7 +36,7 @@ library is the [parser](../syntax/contract.md), which builds the term of every
 input through its constructors; the [command entry](../command/contract.md)
 reads the terms of its results and writes their display text, and its
 operation `eval`, which [evaluation of a request](#evaluation-of-a-request)
-states, gives the number of a canonical term.
+states, evaluates a closed input to its canonical term.
 
 ## Scope
 
@@ -1119,41 +1119,44 @@ of the error does not name it.
 ### Evaluation of a request
 
 The operation `eval` of the [command entry](../command/contract.md#the-dispatch-table)
-evaluates its input to its exact number. Its signature reads no role of the
-operand table: it reads `input`, which is required, with the start symbol
+evaluates a closed input to its canonical term. Its signature reads no role of
+the operand table: it reads `input`, which is required, with the start symbol
 `input`, and does not read the variable of the request. It returns
 `Answer::Term` and has been an operation since `v0.1.0`.
 
 1. **Reading.** The entry reads `input` with `parse`, as its order of a
-   request states; an error of the parser fails `eval` with that error,
-   with its span into the input and the entry frame of the index 0.
-2. **The number.** A canonical term that is a number is the result,
-   `Settled::Value` of `Answer::Term` of that number. A term that is not a
-   number fails with `Fault(UnknownSymbol)`, without a span and with the
-   entry frame of the index 0: the term core evaluates every numeric
-   subterm strictly, so in this release a term that the parser builds and
-   that is not a number holds a symbol, and no symbol has a value in an
-   evaluation.
+   request states; an error of the parser or of canonical term construction
+   fails `eval` with that error, with its span into the input and the entry
+   frame of the index 0.
+2. **Closed-term check.** A canonical term that is a number is returned
+   directly as `Settled::Value(Answer::Term(term))` without further traversal.
+   Any other canonical term is checked with `Term::has_free_symbol(context)`:
+   if it holds no free symbol, `eval` returns `Settled::Value(Answer::Term(term))`
+   (written as a `value` line, never `Settled::State(MathState::Unevaluated)`);
+   if it holds a free symbol, `eval` fails with `Fault(UnknownSymbol)`, without
+   a span and with the entry frame of the index 0. Under the free-symbol rules
+   of [TRM-R14](#trm-r14), names bound by `substitute(u, x_1 = v_1, ...)` are
+   not free inside `u` while symbols in the right-hand sides `v_i` remain free,
+   and in `derivative(u, x, n)` only the variable slot `1` is skipped while `x`
+   inside `u` stays free.
 
-Since the canonical form decides, `x - x` and `0*x` are 0, while `x/x` and
+Since the canonical form decides, `x - x` and `0*x` are `0`, while `x/x` and
 `0*x^(-1)` keep their witness of $x^{-1}$ and `(x+1)^2 - x^2 - 2*x - 1`,
 whose power of a sum the term core does not expand, holds $x$; all three
-fail. `eval` of `0^0` is 1, since `parse` reads every power with the
-exponent 0 as 1, as the [command entry](../command/contract.md#the-dispatch-table)
-states with its exponent 0. The earlier implementation evaluated the syntax
-of the input and failed at its first symbol with the span of the symbol; a
-term has no span.
+fail with `UnknownSymbol`. `eval` of `0^0` is `1`, since `parse` reads every
+power with the exponent 0 as `1`, as the
+[command entry](../command/contract.md#the-dispatch-table) states with its
+exponent 0. The earlier implementation evaluated the syntax of the input and
+failed at its first symbol with the span of the symbol; a term has no span.
 
-When the grammar reads constants and calls (planned for release 0.2),
-`eval` keeps this rule: an input that holds a free symbol fails with
-`UnknownSymbol`, an input whose canonical term cannot be built fails with
-the error of building it, and any other input gives its canonical term,
-which need not be a number. So `eval` of `i*i` is planned to give `-1`, of
-`i^3` `-i`, of `(1+i)^2` the term `(1 + i)^2`, whose power of a sum is not
-expanded, and of `sqrt(2)` and `sin(1)` those terms;
-`piecewise(true, 7, 1/0)` is to give `7`; `log(0)`, whose canonical term
-cannot be built, is to fail with `OutsideDomain`; and `true`, which in a
-value position is a symbol, with `UnknownSymbol`.
+With constants, registered calls and formal special forms in the grammar:
+`eval` of `i*i` gives `-1`, of `i^3` `-i`, of `(1+i)^2` the canonical term
+`(1 + i)^2`, and of `sqrt(2)` and `sin(1)` those canonical terms;
+`piecewise(true, 7, 1/0)` reduces to `7`; closed formal nodes such as
+`substitute(x^2, x = 2)`, `piecewise(pi > 0, 1, 2)` and
+`derivative(pi, x, 1)` return their canonical terms; `log(0)` fails with
+`OutsideDomain`; and `true` (a symbol in value position), `derivative(x^2, x, 1)`
+and `substitute(x + y, x = 2)` fail with `UnknownSymbol`.
 
 ## Requirements
 
@@ -1517,6 +1520,7 @@ skipping.
   `calls_outside_their_domain_on_exact_arguments_fail`,
   `rules_outside_the_constructor_are_not_applied`,
   `minus_i_built_in_the_library_gives_one_sine`,
+  `parsed_sin_minus_i_equals_constructed_sin_neg_one_times_i`,
   `conditions_two_class_separation_rejects_mixed_operands`, and the recorded examples
   of the [defects of the earlier
   implementation](#defects-of-the-earlier-implementation),

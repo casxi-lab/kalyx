@@ -34,9 +34,11 @@ to [the term core](../terms/contract.md), the input grammar to
     lazy/strict/`undefined`/equal-branch handling for `piecewise`, strong
     Kleene definedness for `and`/`or`, and formal `derivative`/`substitute`
     condition scoping.
+  - Command entries `fexpr` and `simplify` in the command dispatch table
+    (`src/command/dispatch.rs`), `Answer::FunctionValue`, and single-line
+    `answer` serialization (`src/command/line.rs`, `Assumptions::format_scope`
+    in `src/assumptions.rs`).
 - **Excluded, with their owners.**
-  - Command entries `fexpr` and `simplify` and single-line `answer`
-    serialization: delivered in command-entry integration.
   - Scoped rewriting (`f-refine`) and assumption queries (`ask`, `f-ask`): the
     scoped rewriting and assumption-query components of release 0.2.
   - Simultaneous substitution and evaluation (`at`): the substitution and
@@ -260,6 +262,51 @@ via `Error::with_default_span`. No production path panics; broken internal
 invariants return `FaultKind::Internal`
 ([convention 12](../../conventions/public-api.md#12-no-panic)).
 
+## Command interface
+
+Two operations of the [command entry](../command/contract.md#the-dispatch-table)
+belong to this component. Neither reads `Request::variable`, and a missing or
+whitespace-only `input` fails with `Fault(Syntax)` at the end of `input` with
+no fallback.
+
+### `fexpr`
+
+- **Signature.** `input` (required, read with `input`); optional non-repeatable
+  table role `scope` (read with `scope_input`, defaulting to the empty
+  `Assumptions` scope). Does not read `variable`.
+- **Steps.** After command-entry steps 1–4:
+  1. When the operand table is non-empty, step 6 checks the total bytes of
+     `input` and `scope` against `max_input_bytes` (no span, no frame).
+  2. Step 7 reads `input` (operand 0) into a syntax tree with `read_tree`
+     (validating grammar, depth, nodes, unknown heads, arity, and duplicate
+     bindings before reading `scope`), and then reads optional `scope` (operand
+     `entry.index`) with `parse_scope`.
+  3. Step 8 builds `FunctionValue` from the parsed syntax tree and `scope`
+     (accumulating call and branch domains, handling `piecewise` and formal
+     calls, and finishing with `remove_negative_exponents`) without consulting
+     `scope`.
+- **Result.** `Settled::Value(Answer::FunctionValue(FunctionValue))`, written
+  as an eight-field `answer` line with `KIND = function-value`.
+- **Errors.** `Syntax`, `DivisionByZero`, `NonIntegerExponent`, `Unsupported`,
+  `OutsideDomain`, `ContradictoryAssumptions`, `ResourceLimit`, `Cancelled`,
+  `DeadlineExceeded`, and `Internal`. Errors in `input` carry the entry frame
+  `("fexpr", 0)`; errors in `scope` carry `("fexpr", entry.index)` with a byte
+  span into the `scope` operand.
+
+### `simplify`
+
+- **Signature.** `input` (required, read with `input`); no table roles
+  (`Signature::INPUT_ONLY`). Does not read `variable`.
+- **Steps.** After command-entry steps 1–4, reads `input` (operand 0) with
+  `parse`, performing term-core canonicalization only: negative-exponent
+  witnesses are kept intact (`remove_negative_exponents` is not called) and no
+  assumption scope is read.
+- **Result.** `Settled::Value(Answer::Term(Term))`, written as a five-field
+  `value` line.
+- **Errors.** `Syntax`, `DivisionByZero`, `NonIntegerExponent`, `Unsupported`,
+  `OutsideDomain`, `ResourceLimit`, `Cancelled`, `DeadlineExceeded`, and
+  `Internal`.
+
 ## Display
 
 `FunctionValue::display(&self, context: &mut Context) -> Result<String>`
@@ -271,18 +318,40 @@ failure or cancellation returns no partial output
 output text is deterministic across runs and independent of sharing or
 assumptions.
 
+Through [`kalyx::command::serialize`](../command/contract.md#output-lines), an
+`Answer::FunctionValue` writes an eight-field `answer` line:
+
+```text
+answer	INPUT_VERSION	CONTEXT_VERSION	SETTINGS_VERSION	function-value	TEXT	CONDITION	ASSUMPTIONS
+```
+
+- `KIND` is `function-value`.
+- `TEXT` is `term().display(context)`.
+- `CONDITION` is `condition().display(context)` (`true` when the condition is
+  the truth literal `true`).
+- `ASSUMPTIONS` is `-` when `assumptions().is_empty()`; otherwise
+  `Assumptions::format_scope(context)` writes symbols in deterministic UTF-8
+  byte order, mapping each symbol's six-class mask to its shortest canonical
+  `Property::ALL`-ordered positive property list `<name>: <prop>` separated by
+  `", "` (`scope_input` syntax).
+- Every byte of every field, tab separator, and trailing line feed is charged
+  through `Context::charge_output` before writing, so
+  `context.output_used() == line.len() as u64` and any limit failure or
+  cancellation yields no partial output.
+
 ## Evidence
 
-| Requirement | Unit tests (`src/functions/tests.rs`) | Integration tests (`tests/functions.rs`) |
+| Requirement / section | Unit tests (`src/functions/tests.rs`) | Integration tests (`tests/functions.rs`, `tests/command.rs`, `tests/terms.rs`, `tests/slices.rs`, `tests/random_requests.rs`) |
 | --- | --- | --- |
-| `FEX-R01` | `asin_pi_rejected_in_both_parse_and_from_term` | `function_value_constructor_from_term_equals_display_and_storage`, `function_value_accumulates_call_and_formal_domain_conditions` |
-| `FEX-R02` | `call_domain_covers_all_eleven_registry_functions`, `asin_pi_rejected_in_both_parse_and_from_term` | `function_value_accumulates_call_and_formal_domain_conditions`, `function_value_library_domains_arity_and_syntax_ordering`, `function_value_representative_compound_expressions` |
-| `FEX-R03` | `strict_neg_base_conds_respects_connective_boundaries` | `strict_evaluation_and_lazy_piecewise_branches`, `function_value_representative_compound_expressions` |
-| `FEX-R04` | — | `function_value_accumulates_call_and_formal_domain_conditions`, `function_value_representative_compound_expressions` |
-| `FEX-R05` | `witness_helpers_handle_strict_positions_content_and_roots` | `explicit_negative_exponent_removal_preserves_term_constructor_canonical_form` |
-| `FEX-R06` | `witness_helpers_handle_strict_positions_content_and_roots` | `deep_function_values_and_witness_removal_on_a_2_mib_stack` |
-| `FEX-R07` | — | `function_value_constructor_from_term_equals_display_and_storage` (plus `compile_fail` doctests in `src/functions.rs`) |
-| `FEX-R08` | — | `function_value_limits_cancellation_and_rollback`, `seeded_random_function_values_and_witness_removal_never_panic` |
+| `FEX-R01` | `asin_pi_rejected_in_both_parse_and_from_term` | `function_value_constructor_from_term_equals_display_and_storage`, `function_value_accumulates_call_and_formal_domain_conditions`, `eleven_functions_construct_via_library_and_fexpr` |
+| `FEX-R02` | `call_domain_covers_all_eleven_registry_functions`, `asin_pi_rejected_in_both_parse_and_from_term`, `fexpr_calls_pass_through_term_call_constructor_and_registry` | `function_value_accumulates_call_and_formal_domain_conditions`, `function_value_library_domains_arity_and_syntax_ordering`, `function_value_representative_compound_expressions`, `eleven_functions_construct_via_library_and_fexpr`, `six_restricted_domain_functions_and_rootn_degree_negatives`, `five_total_domain_functions_have_negative_examples`, `fexpr_calls_pass_through_term_call_constructor_and_registry`, `parsed_sin_minus_i_equals_constructed_sin_neg_one_times_i` |
+| `FEX-R03` | `strict_neg_base_conds_respects_connective_boundaries` | `strict_evaluation_and_lazy_piecewise_branches`, `function_value_representative_compound_expressions`, `deep_1000_level_condition_has_at_most_d_nested_frames` |
+| `FEX-R04` | — | `function_value_accumulates_call_and_formal_domain_conditions`, `function_value_representative_compound_expressions`, `eval_handles_constants_calls_and_closed_formal_nodes` |
+| `FEX-R05` | `witness_helpers_handle_strict_positions_content_and_roots` | `explicit_negative_exponent_removal_preserves_term_constructor_canonical_form`, `simplify_normalizes_only_and_matches_release_0_1_canonical_form` |
+| `FEX-R06` | `witness_helpers_handle_strict_positions_content_and_roots` | `deep_function_values_and_witness_removal_on_a_2_mib_stack`, `deep_1000_level_condition_has_at_most_d_nested_frames`, `deep_2mib_stack_and_seeded_10000_random_requests_never_panic` |
+| `FEX-R07` / Display | — | `function_value_constructor_from_term_equals_display_and_storage`, `new_function_expression_value_kinds_display_and_roundtrip` (plus `compile_fail` doctests in `src/functions.rs`) |
+| `FEX-R08` | — | `function_value_limits_cancellation_and_rollback`, `representative_fexpr_and_simplify_inputs_limits_and_cancellation`, `seeded_random_function_values_and_witness_removal_never_panic`, `deep_2mib_stack_and_seeded_10000_random_requests_never_panic` |
+| Command interface & slice replay | `call_registry_counters_track_fexpr_calls_constants_and_registry_records`, `fexpr_calls_pass_through_term_call_constructor_and_registry` | `eleven_functions_construct_via_library_and_fexpr`, `six_restricted_domain_functions_and_rootn_degree_negatives`, `five_total_domain_functions_have_negative_examples`, `simplify_normalizes_only_and_matches_release_0_1_canonical_form`, `eval_handles_constants_calls_and_closed_formal_nodes`, `new_commands_missing_or_bad_operands_do_not_fall_back`, `function_expressions_slice_replays_3814_rows_without_pending` |
 
 ## Current deviations
 

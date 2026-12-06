@@ -139,7 +139,7 @@ fn argument_mode_writes_an_error_line_and_exits_with_1() {
 
     // An operation that the command entry does not have is a request that
     // fails, never a fallback to another operation.
-    let output = run(&["simplify", "x"], b"");
+    let output = run(&["solve", "x"], b"");
     assert_eq!(status(&output), 1);
     assert!(
         output

@@ -181,6 +181,17 @@ impl FunctionValue {
         build::build_from_syntax(source, tree, assumptions, context)
     }
 
+    /// Builds a [`FunctionValue`] from an already-parsed syntax tree and
+    /// explicit `assumptions` scope.
+    pub(crate) fn build_from_syntax_tree(
+        source: &str,
+        tree: crate::syntax::SyntaxTree,
+        assumptions: Assumptions,
+        context: &mut Context,
+    ) -> Result<Self> {
+        build::build_from_syntax(source, tree, assumptions, context)
+    }
+
     /// Builds a function value from an already-constructed canonical value
     /// `term` and `assumptions`, accumulating domain conditions over `term`
     /// and removing cancelled negative-exponent witnesses.
