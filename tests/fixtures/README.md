@@ -49,6 +49,11 @@ code (see [Sources](#sources)):
   computes every row through `kalyx::algebra::factor_univariate` and compares
   the leading coefficient, irreducible factors, multiplicities, and
   recomposition.
+- `partial_fractions.tsv` holds 64 univariate rational expressions in $x$ over
+  $\mathbb{Q}$ (each carrying a removable hole at $x - 11$) with their exact
+  polynomial parts and proper partial fraction terms over monic irreducible
+  denominators, verified through `kalyx::algebra::RationalFunction::from_term`
+  and `kalyx::algebra::partial_fractions`.
 
 ## Format
 
@@ -218,6 +223,21 @@ id	expanded_input	coefficient	irreducible_factors	squarefree_components	proofs
 row, any comment or empty line after it, a row without exactly six columns,
 or a repeated `id`, and checks that the file has 320 rows.
 
+### `partial_fractions.tsv`
+
+```text
+source	polynomial	terms
+```
+
+| Column | Meaning |
+| --- | --- |
+| `source` | A univariate rational expression in $x$ over $\mathbb{Q}$ in the syntax of the parser, with a removable hole at $x - 11$. |
+| `polynomial` | The polynomial quotient part $q(x)$ in the syntax of the parser. |
+| `terms` | Semicolon-separated proper partial fraction records `base|power|numerator` in canonical order of monic irreducible base and ascending power. |
+
+The file has a single header line followed by 64 data rows with exactly three
+columns and no comment or empty lines.
+
 ## Sources
 
 The 518 rows of `integer_paths.tsv` come from
@@ -239,8 +259,10 @@ the 192 rows of `real-roots.tsv` from
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/real-roots.tsv`,
 the 2 rows of `root-count-work.tsv` from
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/root-count-work.tsv`,
-and the 320 rows of `factorization.tsv` from
+the 320 rows of `factorization.tsv` from
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/factorization.tsv`,
+and the 64 rows of `partial_fractions.tsv` from
+`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/partial_fractions.tsv`,
 fixtures of the earlier implementation, unchanged and in their order there;
 only their comment lines were replaced by the header row. The expected
 values were computed by an independent generator with exact rational
@@ -259,9 +281,11 @@ rows below the header row is
 `64f92144c0ffe2e5b41021e90dc0df27808582473d33fdb7d98f17c457f16be9` for
 `real-roots.tsv`,
 `3b7ad1e21076e6f3758fd01ccd569baf9dbd6a6fda19c16ce9f2154c6ebf365e` for
-`root-count-work.tsv`, and
+`root-count-work.tsv`,
 `cb3958f743ff60953743404d90399e6bc3447bcdb2b1df581e427219a101e031` for
-`factorization.tsv`, the same as that of the rows below the comment lines
+`factorization.tsv`, and
+`3a0080c198bff8d2220f8ebba7907fe2dc26fcd665c0b660791cbeae54c9ca87` for
+`partial_fractions.tsv`, the same as that of the rows below the comment lines
 of the source files. The SHA-256 of the source file
 `fixtures/advanced_algebra.tsv` in `cas-project` is
 `2a1c568c22f662d16ed73b0182c7c279dd52a014209818c8281e2914bd83a9bb`,
@@ -270,6 +294,8 @@ that of `fixtures/multivariate.tsv` is
 that of `fixtures/real-roots.tsv` is
 `a3fdbf8a0e094ea6d91891f14c98eb0baefa1180ee85386273fe7dec1eeda93c`,
 that of `fixtures/root-count-work.tsv` is
-`0ebe788e073bf5392de15969fbbff876910ad9fd6dab755ff1101df5a8079d1b`, and
+`0ebe788e073bf5392de15969fbbff876910ad9fd6dab755ff1101df5a8079d1b`,
 that of `fixtures/factorization.tsv` is
-`d863f82cc1fe42d39217ce913819b535a91d6782b9402a14a0c87b175a63c311`.
+`d863f82cc1fe42d39217ce913819b535a91d6782b9402a14a0c87b175a63c311`, and
+that of `fixtures/partial_fractions.tsv` is
+`b891a7fd1d8c964de8fa7c4c09c1ac6c1a03e11a03af8d473e9aaff5593ba5df`.

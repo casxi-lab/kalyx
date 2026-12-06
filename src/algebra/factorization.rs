@@ -820,19 +820,25 @@ pub(crate) fn compare_canonical_polynomial(
 }
 
 /// Structural equality on canonical `Polynomial<Rationals>`.
-fn rational_polys_equal(left: &Polynomial<Rationals>, right: &Polynomial<Rationals>) -> bool {
+pub(super) fn rational_polys_equal(
+    left: &Polynomial<Rationals>,
+    right: &Polynomial<Rationals>,
+) -> bool {
     left.degrees() == right.degrees() && left.coefficients() == right.coefficients()
 }
 
 /// Checks the bit lengths of a rational's parts against `max_integer_bits`.
-fn check_rational_bits(value: &Rational, context: &Context) -> Result<()> {
+pub(super) fn check_rational_bits(value: &Rational, context: &Context) -> Result<()> {
     let bits = value.numerator().bits().max(value.denominator().bits());
     context.check(LimitField::IntegerBits, bits)
 }
 
 /// Checks every coefficient bit length of `polynomial` against
 /// `max_integer_bits`.
-fn check_poly_coeff_bits(polynomial: &Polynomial<Rationals>, context: &Context) -> Result<()> {
+pub(super) fn check_poly_coeff_bits(
+    polynomial: &Polynomial<Rationals>,
+    context: &Context,
+) -> Result<()> {
     for coeff in polynomial.coefficients() {
         check_rational_bits(coeff, context)?;
     }
@@ -883,7 +889,7 @@ pub(crate) const fn bit_length(value: u64) -> u64 {
 }
 
 /// Number of decimal digits in `value` (at least `1`).
-const fn decimal_digits(value: u64) -> u64 {
+pub(super) const fn decimal_digits(value: u64) -> u64 {
     let mut rest = value / 10;
     let mut digits = 1_u64;
     while rest > 0 {

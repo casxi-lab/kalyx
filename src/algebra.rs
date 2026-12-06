@@ -23,7 +23,12 @@
 //!   $\mathbb{F}_p[x]$, linear Hensel lifting over $\mathbb{Z}/p^k$,
 //!   deterministic subset recombination, recomposition self-checking, and
 //!   independent irreducibility verification up to degree
-//!   [`INDEPENDENT_IRREDUCIBILITY_MAX_DEGREE`].
+//!   [`INDEPENDENT_IRREDUCIBILITY_MAX_DEGREE`];
+//! - [`RationalFunction`] and [`partial_fractions`], representing reduced
+//!   univariate rational functions over $\mathbb{Q}$ with preserved monic
+//!   denominator conditions (without a $K(t)$ field type) and decomposing them
+//!   into canonical [`PartialFractions`] of [`PartialFractionTerm`]s with
+//!   recomposition self-checking.
 //!
 //! ```
 //! use kalyx::algebra::{
@@ -73,6 +78,7 @@ mod factorization;
 mod gcd;
 mod primes;
 mod primitive;
+mod rational;
 mod resultant;
 mod squarefree;
 #[cfg(test)]
@@ -87,6 +93,7 @@ pub use factorization::{
     INDEPENDENT_IRREDUCIBILITY_MAX_DEGREE, IrreducibleFactor, factor_univariate,
 };
 pub use gcd::{MULTIMODULAR_GCD_MAX_PRIMES, multimodular_gcd};
+pub use rational::{PartialFractionTerm, PartialFractions, RationalFunction, partial_fractions};
 pub use resultant::{discriminant, subresultant_resultant};
 pub use squarefree::{SquarefreeDecomposition, SquarefreeFactor, yun_squarefree};
 #[cfg(test)]
