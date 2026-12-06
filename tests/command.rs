@@ -773,7 +773,7 @@ fn error_lines_carry_the_kind_the_span_and_the_limit() {
         (
             Request::new("eval", "x", "sin(x)"),
             Limits::new(),
-            ["Unsupported", "0..4", "-", "-", "-", "-"],
+            ["UnknownSymbol", "-", "-", "-", "-", "-"],
         ),
         (
             Request::new("expand", "x", "x^257"),

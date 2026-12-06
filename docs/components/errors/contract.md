@@ -411,6 +411,16 @@ failures with mathematical outcomes. Each kind has this place in kalyx:
 The merges change the kinds that the answer vectors of later releases expect;
 the mapping above is fixed, so each difference is accepted by its row.
 
+The two-stage [parser](../syntax/contract.md#errors) also reports failures in
+reading order before building any term or scope: all syntax rules, call heads,
+arities, duplicate bindings, reserved symbol-slot names and parser limits are
+checked during reading before any domain, division-by-zero, exponent or
+contradiction check runs during building. When an input breaks more than one
+rule—for example, a domain fault followed by an unknown call head such as
+`rootn(x, 0) + foo(y)`—kalyx reports the reading-stage `FaultKind::Syntax`
+error rather than the building-stage `FaultKind::OutsideDomain` fault that a
+single-pass implementation might report first.
+
 ## Testing obligations
 
 1. **Boundaries.** The unit tests in `src/error.rs` check that `settle` keeps

@@ -502,39 +502,52 @@ fn twenty_thousand_nested_parentheses_on_a_2_mib_stack() {
 // ---------------------------------------------------------------------------
 // Function-call syntax, reserved names and command words
 
-// An identifier followed by `(`, with or without whitespace between them, is
-// function-call syntax, which fails with `Unsupported` and the span from the
-// start of the name to the end of the `(`, whatever follows.
+// An unknown identifier followed by `(`, with or without whitespace between
+// them, fails with `Syntax` and the span of the head name alone; registered
+// functions such as `sin` parse as calls.
 #[test]
 fn function_call_syntax_is_unsupported() {
     for (source, start, end) in [
-        ("f(x)", 0, 2),
-        ("f (x)", 0, 3),
-        ("sin(1)", 0, 4),
-        ("max(x, y)", 0, 4),
-        ("2*g(x)", 2, 4),
-        ("diff(x^2)", 0, 5),
-        ("f(", 0, 2),
+        ("f(x)", 0, 1),
+        ("f (x)", 0, 1),
+        ("max(x, y)", 0, 3),
+        ("2*g(x)", 2, 3),
+        ("diff(x^2)", 0, 4),
+        ("f(", 0, 1),
     ] {
-        assert_fault(&default_failure(source), FaultKind::Unsupported, start, end);
+        assert_fault(&default_failure(source), FaultKind::Syntax, start, end);
     }
+    assert_eq!(shown("sin(1)"), "sin(1)");
     // A number or a parenthesis before `(` is juxtaposition, not a call.
     assert_fault(&default_failure("2(x)"), FaultKind::Syntax, 1, 2);
     assert_fault(&default_failure("(f)(x)"), FaultKind::Syntax, 3, 4);
 }
 
-// `pi`, `i` and `undefined` are reserved for the constants of a later
-// release and fail with `Unsupported` and the span of the name, also before
-// `(`; names that only resemble them are symbols.
+// `pi` and `i` are named constants, `undefined` fails with `OutsideDomain`
+// when evaluated, calling any of them fails with `Syntax` at the head name,
+// and using any of them in a symbol-name slot fails with `Unsupported`. Names
+// that only resemble them are symbols.
 #[test]
 fn reserved_names_are_unsupported() {
+    for (source, expected) in [
+        ("pi", "pi"),
+        ("i", "i"),
+        ("2*pi", "2*pi"),
+        ("x + i*y", "x + i*y"),
+    ] {
+        assert_eq!(shown(source), expected, "{source}");
+    }
+    assert_fault(
+        &default_failure("undefined"),
+        FaultKind::OutsideDomain,
+        0,
+        9,
+    );
+    assert_fault(&default_failure("pi(2)"), FaultKind::Syntax, 0, 2);
     for (source, start, end) in [
-        ("pi", 0, 2),
-        ("i", 0, 1),
-        ("undefined", 0, 9),
-        ("2*pi", 2, 4),
-        ("x + i*y", 4, 5),
-        ("pi(2)", 0, 2),
+        ("derivative(x, pi, 1)", 14, 16),
+        ("derivative(x, i, 1)", 14, 15),
+        ("derivative(x, undefined, 1)", 14, 23),
     ] {
         assert_fault(&default_failure(source), FaultKind::Unsupported, start, end);
     }
@@ -690,21 +703,27 @@ fn syntax_errors_carry_the_span_of_their_text() {
 }
 
 // An input that breaks two rules fails with the first failure in reading
-// order: a reserved name fails before the token after it is read; any other
-// identifier reads the token after it, to detect function-call syntax,
-// before its node is checked; and a token that starts an operand right after
-// a complete operand fails at once with `Syntax`.
+// order: an identifier in value position reads the token after it to detect a
+// call before its node is checked; a reserved name in a symbol-name slot fails
+// before the token after it is read; and a token that starts an operand right
+// after a complete operand fails at once with `Syntax`.
 #[test]
 fn failures_come_in_reading_order() {
     for (source, start, end) in [
         ("pi(x)", 0, 2),
         ("pi (x)", 0, 2),
-        ("pi$", 0, 2),
-        ("pi 1.", 0, 2),
-        ("f(", 0, 2),
+        ("pi$", 2, 3),
+        ("pi 1.", 3, 5),
+        ("f(", 0, 1),
     ] {
-        assert_fault(&default_failure(source), FaultKind::Unsupported, start, end);
+        assert_fault(&default_failure(source), FaultKind::Syntax, start, end);
     }
+    assert_fault(
+        &default_failure("derivative(x, pi$)"),
+        FaultKind::Unsupported,
+        14,
+        16,
+    );
     for (source, start, end) in [
         ("1 pi", 2, 4),
         ("1 f(x)", 2, 3),
@@ -715,7 +734,7 @@ fn failures_come_in_reading_order() {
     }
     let none = Limits::new().with_max_nodes(0);
     assert_fault(&failure("x$", none), FaultKind::Syntax, 1, 2);
-    assert_fault(&failure("x(", none), FaultKind::Unsupported, 0, 2);
+    assert_fault(&failure("x(", none), FaultKind::Syntax, 0, 1);
     assert_limit(&failure("1$", none), LimitField::Nodes, 0, 1);
 }
 
@@ -973,10 +992,10 @@ fn charges_follow_the_charge_table() {
         drop(Term::product(&[two, x], c).unwrap());
     });
     assert_eq!(parse_work("2*x"), 4 + 1 + 3 + 3 + double);
-    // A rejected name charges only its token.
+    // A rejected unknown call head charges its name and `(`.
     let c = &mut default_context();
-    assert!(parse("pi", c).is_err());
-    assert_eq!(c.work_used(), 2);
+    assert!(parse("foo(", c).is_err());
+    assert_eq!(c.work_used(), 4);
     // A token is charged when it is read, also the `(` that opens a level
     // beyond `max_depth` and a literal beyond `max_integer_bits`, whose
     // digits are not charged: `x + 1.5` under 7 bits charges `x` 1, ` +` 2,

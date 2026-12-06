@@ -3,8 +3,10 @@
 //! The lexer reads one token at a time, when the parser asks for it, so its
 //! errors come in reading order. Whitespace (space, tab, line feed, form feed
 //! and carriage return) separates tokens and is otherwise skipped. A token is
-//! one of the operators `+ - * / ^`, a parenthesis, an identifier, a number
-//! literal or the end of the input:
+//! one of the operators `+ - * / ^`, a comparison operator `== != < <= > >=`,
+//! a binding sign `=`, a comma `,`, a parenthesis `( )`, a colon `:` (only in
+//! assumption scopes), an identifier, a number literal or the end of the
+//! input:
 //!
 //! - an identifier follows the rule of symbol names of the term core: an
 //!   ASCII letter or `_`, then ASCII letters, digits and `_`;
@@ -13,7 +15,9 @@
 //!   token, which the parser converts with the decimal literal function of the
 //!   exact numbers. Only the forms `1` and `1.5` are valid in this release,
 //!   and every other run, such as `.5`, `1.`, `1e3` or `2x`, is a syntax error
-//!   inside one literal, never two operands.
+//!   inside one literal, never two operands;
+//! - two-byte operators (`==`, `!=`, `<=`, `>=`) are scanned greedily; a bare
+//!   `!` not followed by `=` starts no token.
 //!
 //! Every other character starts no token and is a syntax error with the span
 //! of the whole character. Each token charges one work unit per byte that it
@@ -46,6 +50,24 @@ pub(super) enum SyntaxTokenKind {
     Open,
     /// `)`.
     Close,
+    /// `,`.
+    Comma,
+    /// `=`.
+    Assign,
+    /// `==`.
+    Equal,
+    /// `!=`.
+    NotEqual,
+    /// `<`.
+    Less,
+    /// `<=`.
+    LessEqual,
+    /// `>`.
+    Greater,
+    /// `>=`.
+    GreaterEqual,
+    /// `:` (recognized only in assumption scopes).
+    Colon,
     /// The end of the input, with an empty range at its end.
     End,
 }
@@ -60,6 +82,8 @@ pub(super) struct SyntaxToken {
 /// Reads the token that follows byte `*position` of `source`, after the
 /// whitespace before it, and moves `*position` to the end of the token.
 ///
+/// Recognizes `:` only when `allow_colon` is `true` (assumption scopes);
+/// outside a scope, `:` fails as an unknown character without charging.
 /// Scans the token, then charges one unit per byte from `*position` to the
 /// end of the token, and one more at the end of the input.
 ///
@@ -71,11 +95,12 @@ pub(super) struct SyntaxToken {
 pub(super) fn next_token(
     source: &str,
     position: &mut usize,
+    allow_colon: bool,
     context: &mut Context,
 ) -> Result<SyntaxToken> {
     let bytes = source.as_bytes();
     let start = skip_whitespace(bytes, *position);
-    let token = token_at(bytes, start)?;
+    let token = token_at(bytes, start, allow_colon)?;
     let read = token.range.end.saturating_sub(*position) as u64;
     let charge = if is_end(token.kind) {
         read.saturating_add(1)
@@ -104,7 +129,7 @@ fn skip_whitespace(bytes: &[u8], start: usize) -> usize {
 
 /// The token that starts at byte `start`, which is not whitespace and starts
 /// a character.
-fn token_at(bytes: &[u8], start: usize) -> Result<SyntaxToken> {
+fn token_at(bytes: &[u8], start: usize, allow_colon: bool) -> Result<SyntaxToken> {
     let byte = match bytes.get(start) {
         Some(byte) => *byte,
         None => return Ok(token(SyntaxTokenKind::End, start, start)),
@@ -117,7 +142,51 @@ fn token_at(bytes: &[u8], start: usize) -> Result<SyntaxToken> {
         b'^' => Ok(single(SyntaxTokenKind::Caret, start)),
         b'(' => Ok(single(SyntaxTokenKind::Open, start)),
         b')' => Ok(single(SyntaxTokenKind::Close, start)),
+        b',' => Ok(single(SyntaxTokenKind::Comma, start)),
+        b':' => {
+            if allow_colon {
+                Ok(single(SyntaxTokenKind::Colon, start))
+            } else {
+                Err(unknown_character(start, byte))
+            }
+        }
+        b'=' => {
+            if next_is_equal(bytes, start) {
+                Ok(double(SyntaxTokenKind::Equal, start))
+            } else {
+                Ok(single(SyntaxTokenKind::Assign, start))
+            }
+        }
+        b'!' => {
+            if next_is_equal(bytes, start) {
+                Ok(double(SyntaxTokenKind::NotEqual, start))
+            } else {
+                Err(unknown_character(start, byte))
+            }
+        }
+        b'<' => {
+            if next_is_equal(bytes, start) {
+                Ok(double(SyntaxTokenKind::LessEqual, start))
+            } else {
+                Ok(single(SyntaxTokenKind::Less, start))
+            }
+        }
+        b'>' => {
+            if next_is_equal(bytes, start) {
+                Ok(double(SyntaxTokenKind::GreaterEqual, start))
+            } else {
+                Ok(single(SyntaxTokenKind::Greater, start))
+            }
+        }
         _ => run_at(bytes, start, byte),
+    }
+}
+
+/// Whether the byte right after `start` is `=`.
+fn next_is_equal(bytes: &[u8], start: usize) -> bool {
+    match bytes.get(start.saturating_add(1)) {
+        Some(next) => *next == b'=',
+        None => false,
     }
 }
 
@@ -136,15 +205,21 @@ fn run_at(bytes: &[u8], start: usize, byte: u8) -> Result<SyntaxToken> {
             name_end(bytes, start),
         ))
     } else {
-        // Every byte before `start` that the lexer passed is ASCII, so
-        // `start` starts a character, and `byte` gives its length.
-        let range = SyntaxRange::new(start, start.saturating_add(character_length(byte)));
-        Err(Error::new(
-            FaultKind::Syntax,
-            range.span(),
-            "a character that is not part of the input syntax",
-        ))
+        Err(unknown_character(start, byte))
     }
+}
+
+/// The syntax error of a character starting with `byte` at `start` that
+/// starts no token.
+fn unknown_character(start: usize, byte: u8) -> Error {
+    // Every byte before `start` that the lexer passed is ASCII, so `start`
+    // starts a character, and `byte` gives its length.
+    let range = SyntaxRange::new(start, start.saturating_add(character_length(byte)));
+    Error::new(
+        FaultKind::Syntax,
+        range.span(),
+        "a character that is not part of the input syntax",
+    )
 }
 
 /// The end of the run of a number literal that starts at `start`: every
@@ -189,4 +264,9 @@ const fn token(kind: SyntaxTokenKind, start: usize, end: usize) -> SyntaxToken {
 /// The token of `kind` over the one byte at `start`.
 const fn single(kind: SyntaxTokenKind, start: usize) -> SyntaxToken {
     token(kind, start, start + 1)
+}
+
+/// The token of `kind` over the two bytes starting at `start`.
+const fn double(kind: SyntaxTokenKind, start: usize) -> SyntaxToken {
+    token(kind, start, start + 2)
 }
