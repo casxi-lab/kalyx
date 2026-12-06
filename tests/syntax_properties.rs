@@ -69,9 +69,10 @@
 //! which decides whether the input is in the grammar, which fault comes first
 //! when it is not, and, for numeric input, its value, its fault and the span
 //! of the fault. Where two rules apply to the same text, the order of
-//! failures of the contract decides: a reserved name or a call in the place
-//! of an operator fails with `Syntax`, and a reserved name before a malformed
-//! literal or a stray character with `Unsupported`. For numeric input in the
+//! failures of the contract decides: an unexpected identifier or call in the
+//! place of an operator fails with `Syntax`, and a reserved name in a
+//! symbol-name slot fails with `Unsupported` before a malformed literal or a
+//! stray character that follows it. For numeric input in the
 //! grammar, a small `max_depth` and a small `max_nodes` fail exactly when the
 //! syntax depth and the syntax nodes of the model exceed them, a small
 //! `max_depth` at the token that opens the first level beyond it. Every term
@@ -2694,7 +2695,7 @@ fn check_full(case: &mut Case, tally: &mut Tally) {
             tally.add("read as Unsupported", 1);
             assert!(
                 fails_with(result, FaultKind::Unsupported),
-                "the model reads a reserved name or a call first, the parser gives {}",
+                "the model reads a reserved name in a symbol-name slot first, the parser gives {}",
                 report(result)
             );
         }

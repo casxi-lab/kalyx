@@ -996,10 +996,14 @@ fn charges_follow_the_charge_table() {
         drop(Term::product(&[two, x], c).unwrap());
     });
     assert_eq!(parse_work("2*x"), 4 + 1 + 3 + 3 + double);
-    // A rejected unknown call head charges its name and `(`.
+    // A rejected unknown call head charges its name and `(`, and a reserved
+    // name in a symbol-name slot charges only its own token.
     let c = &mut default_context();
     assert!(parse("foo(", c).is_err());
     assert_eq!(c.work_used(), 4);
+    let c = &mut default_context();
+    assert!(parse_binding("pi = 1", c).is_err());
+    assert_eq!(c.work_used(), 2);
     // A token is charged when it is read, also the `(` that opens a level
     // beyond `max_depth` and a literal beyond `max_integer_bits`, whose
     // digits are not charged: `x + 1.5` under 7 bits charges `x` 1, ` +` 2,
@@ -1132,12 +1136,19 @@ fn multi_argument_calls_constants_conditions_and_bindings_parse() {
     for (source, expected) in [
         ("piecewise(true, 7, undefined)", "7"),
         ("piecewise(true, 7, (undefined))", "7"),
+        ("piecewise(true, 1, -undefined)", "1"),
         ("piecewise(false, 1/0, 7)", "7"),
         ("piecewise(false, log(0), 2)", "2"),
         ("piecewise(not(not(true)), 7, 1/0)", "7"),
     ] {
         assert_eq!(shown(source), expected, "{source}");
     }
+    // Replacing the skipped `else` branch `x` with `x + y` adds only reading
+    // work (4 extra bytes + 2 extra syntax nodes = 6) and zero building work.
+    assert_eq!(
+        parse_work("piecewise(true, 1, x + y)") - parse_work("piecewise(true, 1, x)"),
+        6
+    );
     for (source, start, end) in [
         ("undefined", 0, 9),
         ("-undefined", 1, 10),
@@ -1164,6 +1175,10 @@ fn multi_argument_calls_constants_conditions_and_bindings_parse() {
         ("pi(2)", 0, 2),
         ("pi$", 2, 3),
         ("pi 1.", 3, 5),
+        ("derivative(x, (x), 1)", 14, 15),
+        ("derivative(x, x + 1, 1)", 16, 17),
+        ("root(x^2 - 2, 0)", 0, 4),
+        ("croot(x^2 + 1, 0)", 0, 5),
     ] {
         assert_fault(&default_failure(source), FaultKind::Syntax, start, end);
     }
@@ -1250,11 +1265,13 @@ fn multi_argument_calls_constants_conditions_and_bindings_parse() {
         ("(true) == x", "(true) == x"),
         ("(true + x) == y", "(true + x) == y"),
         ("x == true", "x == true"),
+        ("piecewise(x > 0, 1, 2) == 1", "piecewise(x > 0, 1, 2) == 1"),
     ] {
         assert_eq!(shown_condition(source), expected, "{source}");
     }
     for (source, start, end) in [
         ("true == x", 5, 7),
+        ("true + 1 == 2", 5, 6),
         ("false == x", 6, 8),
         ("true(x)", 0, 4),
         ("0 < x < 1", 6, 7),
@@ -1291,6 +1308,7 @@ fn multi_argument_calls_constants_conditions_and_bindings_parse() {
         ("x = 1 + 2", "x", "3"),
         ("x = sin(pi/2)", "x", "1"),
         ("true = 1", "true", "1"),
+        ("x = substitute(y, y = 1)", "x", "substitute(y, y = 1)"),
     ] {
         let c = &mut default_context();
         let (name, value) = parse_binding(source, c).expect(source);

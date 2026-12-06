@@ -741,7 +741,7 @@ fn finish_call(
                     "`substitute` requires a target and at least one binding",
                 ));
             }
-            check_unique_bindings(source, &call.bindings)?;
+            check_unique_bindings(source, &call.bindings, context)?;
             let shape = SyntaxShape::Substitute {
                 target: call.args[0],
                 bindings: call.bindings,
@@ -805,23 +805,41 @@ fn finish_call(
     }
 }
 
-/// Verifies that every binding in `bindings` binds a distinct symbol name.
+/// Verifies that every binding in `bindings` binds a distinct symbol name,
+/// charging one work unit per binding at its name span.
 ///
 /// # Errors
 ///
-/// `Fault(Syntax)` at the span of the first duplicate name in reading order.
-fn check_unique_bindings(source: &str, bindings: &[SyntaxBindingNode]) -> Result<()> {
+/// `Fault(Syntax)` at the span of the first duplicate name in reading order,
+/// or the request failures of the charges.
+fn check_unique_bindings(
+    source: &str,
+    bindings: &[SyntaxBindingNode],
+    context: &mut Context,
+) -> Result<()> {
     let mut seen = BTreeSet::new();
     let mut index = 0;
     while index < bindings.len() {
-        let name = text_at(source, bindings[index].name)?;
-        if !seen.insert(name) {
-            return Err(syntax(
-                bindings[index].name,
-                "duplicate binding variable in `substitute`",
-            ));
-        }
+        insert_unique_binding(source, bindings[index].name, &mut seen, context)?;
         index += 1;
+    }
+    Ok(())
+}
+
+/// Charges one work unit for `name_range` and inserts its text into `seen`.
+fn insert_unique_binding<'a>(
+    source: &'a str,
+    name_range: SyntaxRange,
+    seen: &mut BTreeSet<&'a str>,
+    context: &mut Context,
+) -> Result<()> {
+    context.charge_at(NODE_CHARGE, name_range.span())?;
+    let name = text_at(source, name_range)?;
+    if !seen.insert(name) {
+        return Err(syntax(
+            name_range,
+            "duplicate binding variable in `substitute`",
+        ));
     }
     Ok(())
 }

@@ -203,6 +203,7 @@ same work under every limits that admit it.
 | A token | 1 per byte from the end of the previous token to the end of this one, its leading whitespace included (so two-byte tokens `==`, `!=`, `<=`, `>=` charge leading whitespace plus 2); the end of the input 1 more; charged after the token is scanned and before it is used |
 | A number literal | as `Rational::literal_at`: the check of 4 bits per digit against `max_integer_bits`, then 1 per digit |
 | A syntax node (reading) | 1, after its node check |
+| Checking `substitute` binding uniqueness | 1 per binding when `)` closes `substitute`, at the binding variable's span |
 | Building a syntax node | 1, before the term core or assumption system is called for it: a `-` or a `/` when its operand is negated or inverted, a `+` or a `*` when the chain takes its operand, a leaf or composite node when evaluated (unselected branches of a reduced `piecewise` are skipped without charge), a top-level binding after its value is built, and each scope fact before `Assumptions::with` |
 | The terms and scopes | the charges of the constructors of the term core and `Assumptions::with` |
 
@@ -239,7 +240,7 @@ span does not name its unit.
 | A `)` without its `(` | the `)` |
 | A `(` or call without its `)` | the empty span at the end of the input |
 | An unknown call head (value or condition position) or invalid `is_*` predicate head | the head identifier alone (not including `(`) |
-| An empty argument list `f()` or wrong argument count on a call | the whole call from the start of the head to the end of `)` |
+| An empty argument list `sin()` or wrong argument count on a known call | the whole call from the start of the head to the end of `)` |
 | A trailing comma in a call or scope | the `)` (in a call) or the empty span at the end (in a scope) |
 | A duplicate binding variable in `substitute` | the duplicate variable identifier |
 | A reserved name (`pi`, `i`, `undefined`) in a symbol-name slot (`derivative` variable, binding name, scope symbol) | the name |
@@ -312,6 +313,9 @@ rules apply to the same text, reading order decides:
   building-stage domain, division-by-zero, exponent or contradiction error:
   `rootn(x, 0) + foo(y)` fails with `Syntax` at `foo`, and
   `x: positive, x: negative, y: invalid` fails with `Syntax` at `invalid`.
+  Like argument counts, duplicate binding names in `substitute` are checked
+  when `)` closes the call, so reading errors inside earlier tokens of the
+  call are reported before duplicate-binding detection.
 - In a symbol-name slot (`derivative` variable, binding name, scope symbol),
   a reserved name fails with `Unsupported` as soon as it is read, before the
   token after it: `derivative(x, pi$)` fails with `Unsupported` at `pi`.
@@ -632,9 +636,9 @@ a rewrite; none of its code has been extracted.
   cites. Recorded as external: `Vec::pop`, `str::len` and `str::as_bytes`.
   Recorded as translated with library models: `Vec::push`, slice indexing and
   `len` of `Vec` and slices. Not recorded: `Vec::new`, `Vec::with_capacity`,
-  `Vec::reverse`, the `vec!` macro, `slice::get`, `slice::get_mut`,
+  `Vec::is_empty`, `Vec::reverse`, the `vec!` macro, `slice::get`, `slice::get_mut`,
   `slice::last`, `str::get` with a range, `str::strip_prefix`, `str::parse`
-  for `Property`, `BTreeSet::new` and `BTreeSet::insert` (for duplicate
+  for `Property`, `Result::is_ok`, `BTreeSet::new` and `BTreeSet::insert` (for duplicate
   binding checks in `substitute`), `Option::take`, `Option::is_none` in
   `Error::with_default_span`, `String::from`, and `saturating_add` and
   `saturating_sub` on `usize` and `u64`. An extraction also needs the

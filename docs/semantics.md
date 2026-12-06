@@ -71,7 +71,7 @@ value_call      = registered_call
                 | piecewise_call
                 | derivative_call
                 | substitute_call ;
-registered_call = identifier , "(" , expression , { "," , expression } , ")" ;
+registered_call = ? a function name held by the function registry ? , "(" , expression , { "," , expression } , ")" ;
 piecewise_call  = "piecewise" , "(" , condition , "," , expression , "," , expression , ")" ;
 derivative_call = "derivative" , "(" , expression , "," , identifier , "," , expression , ")" ;
 substitute_call = "substitute" , "(" , expression , "," , binding , { "," , binding } , ")" ;
@@ -121,8 +121,8 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
 
 - **Unary minus.** A unary minus binds less tightly than `^` and more tightly
   than `*` and `/`. It may start every value operand: the input, the contents
-  of parentheses, a value argument of a call, the right-hand side of a binding
-  or comparison, the operand after a binary operator and the operand of
+  of parentheses, a value argument of a call, the right-hand side of a binding,
+  either side of a comparison, the operand after a binary operator and the operand of
   another unary minus. So `2*-3+4` is $-2$, `1--1` is 2 and `--2` is 2.
 - **Unary minus after `^`.** It may follow `^`: the exponent of a power is a
   `unary`, which may itself be a power. So `2^-2` is $2^{-2} = 1/4$, `-2^-2`
@@ -344,7 +344,7 @@ exponent of a power, every operand of a chain after its first, every argument
 of a call, the right-hand side of a binding `=` and the right-hand side of a
 comparison, so `1+2+3` has the depth 2, a tower `2^3^4` the depth 3 and 127
 nested parentheses around a number the depth 128; and each primary, unary
-minus, binary operator, call, variable slot, binding `=`, comparison and scope
+minus, binary operator, call, variable slot, binding name and `=`, comparison and scope
 fact counts as a syntax node, while parentheses add none.
 
 ## Output lines
