@@ -1,12 +1,13 @@
 # Rational univariate algebra
 
 This contract states the exact algebra operations for univariate polynomials
-over $\mathbb{Q}$ in kalyx: division with remainder, multimodular greatest
-common divisor, extended Euclidean algorithm, subresultant resultant,
-discriminant, sparse Horner composition, Yun square-free decomposition,
-complete univariate factorization over $\mathbb{Q}$ with checked
-irreducibility certificates, their display grammars and value kinds, and the
-seven command-entry operations `divrem`, `gcd`, `gcdex`, `resultant`,
+and rational functions over $\mathbb{Q}$ in kalyx: division with remainder,
+multimodular greatest common divisor, extended Euclidean algorithm,
+subresultant resultant, discriminant, sparse Horner composition, Yun
+square-free decomposition, complete univariate factorization over $\mathbb{Q}$
+with checked irreducibility certificates, univariate rational function values
+and partial fraction decomposition, their display grammars and value kinds, and
+the seven command-entry operations `divrem`, `gcd`, `gcdex`, `resultant`,
 `discriminant`, `compose` and `squarefree`. It applies to the module
 `src/algebra.rs` with its submodules in `src/algebra/`, to the answer types and
 formatting in `src/command.rs` and `src/command/line.rs`, and to the operation
@@ -36,22 +37,24 @@ kalyx after the design rules of the architecture.
   - Library algorithms in `kalyx::algebra`: `multimodular_gcd` with
     `MULTIMODULAR_GCD_MAX_PRIMES`, `subresultant_resultant`, `discriminant`,
     `compose`, `yun_squarefree` returning `SquarefreeDecomposition` and
-    `SquarefreeFactor`, and `factor_univariate` with `FACTOR_MAX_PRIMES`,
+    `SquarefreeFactor`, `factor_univariate` with `FACTOR_MAX_PRIMES`,
     `FACTOR_MAX_PRIME_MODULUS`, `INDEPENDENT_IRREDUCIBILITY_MAX_DEGREE`,
-    `Factorization`, and `IrreducibleFactor`.
+    `Factorization`, and `IrreducibleFactor`, and univariate rational functions
+    and partial fractions (`RationalFunction`, `PartialFractionTerm`,
+    `PartialFractions`, and `partial_fractions`).
   - Command-entry answer types in `kalyx::command`: `DivremAnswer` and
     `GcdexAnswer`, the `Answer::Divrem`, `Answer::Gcdex` and
     `Answer::Squarefree` variants, and their `answer` line serialization in
     `kalyx::command::serialize`.
   - Command-entry dispatch in `execute` for `divrem`, `gcd`, `gcdex`,
     `resultant`, `discriminant`, `compose` and `squarefree`.
-  - The display grammars of `divrem`, `gcdex`, `squarefree`, and
-    `Factorization::format_display` with their exact output byte accounting.
+  - The display grammars of `divrem`, `gcdex`, `squarefree`,
+    `Factorization::format_display`, `RationalFunction::format_display`, and
+    `PartialFractions::format_display` with their exact output byte accounting.
 - **Excluded, with their owners.**
   - Generic univariate ring arithmetic, division with remainder, and extended
     GCD over a coefficient field: [polynomials](../polynomials/contract.md).
-  - Univariate rational function values, partial fraction decomposition, and
-    the `factor` and `apart` command-entry operations: planned in release 0.2.
+  - The `factor` and `apart` command-entry operations: planned in release 0.2.
   - Multivariate polynomials, rational function fields $K(t)$, and subquadratic
     polynomial arithmetic with rational reconstruction: their respective
     components of releases 0.2 and 0.4.
@@ -91,6 +94,25 @@ The module `kalyx::algebra` exports:
   `recompose(&self, ring, context) -> Result<Polynomial<Rationals>>`, and
   `format_display(&self, context) -> Result<String>`, deriving `Clone` and
   `Debug`.
+- `RationalFunction`, with `from_polynomials(ring, numerator, denominator,
+  conditions, context) -> Result<RationalFunction>`, `from_term(ring, term,
+  context) -> Result<RationalFunction>`, `variable() -> &str`,
+  `numerator() -> &Polynomial<Rationals>`,
+  `denominator() -> &Polynomial<Rationals>`,
+  `conditions() -> &[Polynomial<Rationals>]`, and
+  `format_display(&self, context) -> Result<String>`, deriving `Clone` and
+  `Debug`.
+- `PartialFractionTerm`, with `numerator() -> &Polynomial<Rationals>`,
+  `denominator_base() -> &Polynomial<Rationals>`, and `power() -> u64`,
+  deriving `Clone` and `Debug`.
+- `PartialFractions`, with `variable() -> &str`,
+  `polynomial() -> &Polynomial<Rationals>`,
+  `terms() -> &[PartialFractionTerm]`,
+  `conditions() -> &[Polynomial<Rationals>]`,
+  `recompose(&self, context) -> Result<RationalFunction>`, and
+  `format_display(&self, context) -> Result<String>`, deriving `Clone` and
+  `Debug`.
+- `partial_fractions(rational, context) -> Result<Settled<PartialFractions>>`.
 
 The module `kalyx::command` adds:
 
@@ -107,9 +129,10 @@ The module `kalyx::command` adds:
 Every function and formatting method takes `context: &mut Context` last
 ([convention 1](../../conventions/public-api.md#1-request-context-last)).
 `DivremAnswer`, `GcdexAnswer`, `SquarefreeDecomposition`, `SquarefreeFactor`,
-`Factorization`, and `IrreducibleFactor` keep their fields private and omit
-`PartialEq`, `Eq`, `Ord`, and `Hash` so arbitrarily large terms and polynomials
-are never compared without charging a `Context`
+`Factorization`, `IrreducibleFactor`, `RationalFunction`, `PartialFractions`,
+and `PartialFractionTerm` keep their fields private and omit `PartialEq`, `Eq`,
+`Ord`, and `Hash` so arbitrarily large terms and polynomials are never compared
+without charging a `Context`
 ([convention 14](../../conventions/public-api.md#14-canonical-representation-and-equality)).
 None of the new types is re-exported at the crate root.
 
@@ -331,6 +354,73 @@ failure classification.**
   method (such as degree-5 Rabin search exhausting the prime bound) maps to
   `Ok(Settled::State(MathState::NotApplicable))`.
 
+### ALG-R10
+
+**Univariate rational functions and partial fraction decomposition
+(`RationalFunction`, `PartialFractions`, and `partial_fractions`).**
+Univariate rational functions over $\mathbb{Q}$ are represented directly by
+`RationalFunction` without introducing a rational function field $K(t)$ type:
+each value stores its variable name, reduced numerator, reduced monic nonzero
+denominator (with $(0, 1)$ when the numerator is zero), and a canonically
+ordered, deduplicated list of monic positive-degree denominator conditions.
+
+- **Condition preservation and normalization.**
+  `RationalFunction::from_polynomials` validates `numerator`, `denominator`, and
+  every condition polynomial, rejects a zero `denominator` or zero condition
+  with `Fault(DivisionByZero)`, normalizes every positive-degree `denominator`
+  and condition via `PolynomialRing::monic` (omitting degree-0 constants),
+  sorts and deduplicates them under canonical polynomial order before reducing
+  `(numerator, denominator)` by `multimodular_gcd`, scales both so the reduced
+  denominator is monic, and checks aggregate storage at `LimitScope::Value`.
+- **Iterative term evaluation (`RationalFunction::from_term`).** `from_term`
+  checks `term.depth()` against `max_depth` before any charge and evaluates
+  `term` over an explicit heap stack with no native recursion, charging one unit
+  per entered node and the shorter byte length before comparing symbol names
+  (reporting `Fault(UnknownSymbol)` for other symbols and `Fault(NotPolynomial)`
+  for calls, constants, or conditions). All subterms are evaluated strictly so
+  removable holes and denominator witnesses are retained: `Power(base, 0)`
+  retains `base.conditions()` and returns `1/1`; `Power(base, exp < 0)` uses
+  `exp.unsigned_abs()` (safe for `i64::MIN`), rejects a zero `base` numerator
+  with `Fault(DivisionByZero)`, records `base.numerator()` when its degree is at
+  least $1$, and normalizes the reciprocal denominator to monic; products
+  evaluate every factor even when the leading coefficient is `0` (such as
+  $0 \cdot b^{-1}$) with `multimodular_gcd` cross-reduction and merged
+  conditions; and sums evaluate every monomial core even when its coefficient is
+  `0` (such as $b^{-1} - b^{-1}$), combining via $g = \gcd(d_1, d_2)$ and
+  reducing the result via `multimodular_gcd` while merging all conditions.
+- **Partial fraction decomposition (`partial_fractions`).** `partial_fractions`
+  reconstructs the polynomial ring in `rational.variable()`, validates the
+  numerator, denominator, and preserved conditions, and splits
+  `numerator / denominator` via `PolynomialRing::divide_with_remainder` into a
+  polynomial quotient $q$ and proper remainder $r$. When $r = 0$ or
+  $\deg(\mathrm{den}) = 0$, the term list is empty. Otherwise the denominator is
+  factored via `factor_univariate`; if factorization settles in
+  `Settled::State(s)` (such as `MathState::NotApplicable`), `partial_fractions`
+  propagates `Ok(Settled::State(s))` untouched. For each monic irreducible
+  factor $(b_i, m_i)$ in canonical ascending degree then polynomial order,
+  `partial_fractions` computes the cofactor $c_i = \mathrm{den} / b_i^{m_i}$
+  (failing with `Fault(Internal)` on nonzero remainder), computes the inverse of
+  $c_i$ modulo $b_i^{m_i}$ via `PolynomialRing::extended_gcd` (failing with
+  `Fault(Internal)` if not coprime), forms $d_i = (r \cdot c_i^{-1}) \bmod
+  b_i^{m_i}$, extracts $b_i$-adic remainders from power $m_i$ down to $1$
+  (omitting zero remainders and verifying the final quotient is zero, else
+  `Fault(Internal)`), and emits the terms for $b_i$ in ascending power order
+  $1 \dots m_i$. `RationalFunction::from_polynomials`,
+  `RationalFunction::from_term`, and `partial_fractions` do not follow
+  [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
+  for their monic denominator normalization, canonical condition ordering, and
+  canonical term ordering: all three are stated only in documentation and are
+  not named in the result.
+- **Recomposition, self-check, and storage.** `PartialFractions::recompose`
+  reconstructs $q + \sum_i n_i / b_i^{e_i}$ with `multimodular_gcd` reduction
+  and monic denominator while retaining the exact stored `conditions` without
+  inventing composite-product conditions. Before returning, `partial_fractions`
+  calls `PartialFractions::recompose` and verifies exact equality of variable,
+  numerator, denominator, and preserved conditions with the input
+  `RationalFunction` (failing with `Fault(Internal)` on mismatch), and checks
+  aggregate storage across `polynomial`, all `terms`, and all `conditions` at
+  `LimitScope::Value` using checked `u64` arithmetic.
+
 ## Display
 
 Three new answer value kinds (`divrem`, `gcdex`, and `squarefree`) are
@@ -368,6 +458,25 @@ state:
   `SquarefreeDecomposition::format_display`, writing factors in their canonical
   degree-then-polynomial order (for example,
   `"108*(-2/3 + x)^3*(1/2 + x)^2"`).
+- **`RationalFunction::format_display`**: single-line printable ASCII
+  ```text
+  rational-text = term-text
+                | "(" , term-text , ")/(" , term-text , ")" ;
+  ```
+  where bare `term-text` is used when `denominator` is the constant polynomial
+  `1`, and `(<num>)/(<den>)` otherwise. Preserved conditions remain accessible
+  through `RationalFunction::conditions()` and are not appended inside
+  `format_display`.
+- **`PartialFractions::format_display`**: single-line printable ASCII
+  ```text
+  partial-fractions-text = "polynomial: " , term-text , "; terms: " ,
+                           ( "none" | pf-term , { ", " , pf-term } ) ;
+  pf-term                = "(" , term-text , ")/(" , term-text , ")^" , power ;
+  ```
+  where `"none"` is written when `terms` is empty, and otherwise each term
+  writes its parenthesized numerator and monic irreducible base raised to
+  `^<power>` in canonical order (for example,
+  `"polynomial: 0; terms: (2)/(-1 + x)^1, (5)/(-1 + x)^2"`).
 
 Every fixed delimiter, label, parenthesis, `*`, and exponent suffix is charged
 to `context` via `Context::charge_output` before being appended, and each term
@@ -463,6 +572,19 @@ Each operation is registered in the single dispatch table of
    (`swinnerton_dyer_inputs_succeed_or_hit_work_limit_without_panic`), and
    verification of all 320 rows of `tests/fixtures/factorization.tsv`
    (`factorization_fixture_matches_all_320_cases`).
+7. **Univariate rational functions and partial fractions (`ALG-R10`).**
+   Reduction, monic normalization, and canonical condition retention in
+   `RationalFunction::from_polynomials` and iterative `from_term` (including
+   removable holes, $0 \cdot b^{-1}$, $(b^{-1})^0$, $b^{-1} - b^{-1}$,
+   `i64::MIN` negative exponents, deep nesting on a 2 MiB stack, and domain
+   faults), exact decomposition, canonical ordering, `recompose` self-check,
+   `Settled::State(MathState::NotApplicable)` propagation, exact per-byte
+   `format_display` output bounds for both `RationalFunction` and
+   `PartialFractions` (`tests/partial_fractions.rs`:
+   `partial_fractions_recompose_and_preserve_removable_holes` and
+   `rational_function_and_partial_fractions_reject_zero_denominator`), and
+   verification of all 64 rows of `tests/fixtures/partial_fractions.tsv`
+   (`partial_fractions_fixture_matches_all_64_cases`).
 
 ## Extractability
 
@@ -470,6 +592,34 @@ This component is at tier A1 with no upgrade to A2 or A3 planned; it is not
 extracted for Lean proofs and is outside the provable-subset module list. Its
 unit tests that verify foundation call counts isolate test-only hooks inside
 `#[cfg(test)]` modules.
+
+## Evidence
+
+For `ALG-R10` (univariate rational functions and partial fractions), the
+integration and property tests in `tests/partial_fractions.rs` exercise:
+
+- `partial_fractions_recompose_and_preserve_removable_holes`: boundary cases,
+  `from_polynomials` condition normalization, `from_term` witness preservation,
+  deep nested rational evaluation on a 2 MiB thread stack, and 64 fixed-seed
+  synthetic rational functions verifying proper-fraction invariants, strict
+  canonical `(base, power)` ordering, exact `recompose` equality,
+  removable-hole retention, deterministic display across runs and construction
+  orders, and exact `max_output_bytes` boundary enforcement for both
+  `RationalFunction::format_display` and `PartialFractions::format_display`.
+- `rational_function_and_partial_fractions_reject_zero_denominator`:
+  `FaultKind::DivisionByZero` for zero denominators, zero extra conditions, and
+  algebraically zero denominators, `FaultKind::UnknownSymbol` for foreign
+  symbols, `FaultKind::NotPolynomial` for calls, constants, and conditions, and
+  `ResourceLimit` (`Depth`, `Exponent`, `Work`) with zero retained storage.
+- `partial_fractions_fixture_matches_all_64_cases`: strict TSV parser
+  validation and exact verification of all 64 rows of
+  `tests/fixtures/partial_fractions.tsv`, including polynomial part, proper
+  partial fraction terms, exact recomposition, and removable-hole condition
+  retention at $x = 11$.
+
+Crate-internal unit tests in `src/algebra/rational.rs` additionally cover
+`i64::MIN` negative-exponent handling and `Settled::State(MathState::NotApplicable)`
+propagation from bounded denominator factorization.
 
 ## Current deviations
 
