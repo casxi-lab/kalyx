@@ -578,8 +578,11 @@ Each operation is registered in the single dispatch table of
    faults), exact decomposition, canonical ordering, `recompose` self-check,
    `Settled::State(MathState::NotApplicable)` propagation, exact per-byte
    `format_display` output bounds for both `RationalFunction` and
-   `PartialFractions`, and verification of all 64 rows of
-   `tests/fixtures/partial_fractions.tsv`.
+   `PartialFractions` (`tests/partial_fractions.rs`:
+   `partial_fractions_recompose_and_preserve_removable_holes` and
+   `rational_function_and_partial_fractions_reject_zero_denominator`), and
+   verification of all 64 rows of `tests/fixtures/partial_fractions.tsv`
+   (`partial_fractions_fixture_matches_all_64_cases`).
 
 ## Extractability
 
@@ -587,6 +590,34 @@ This component is at tier A1 with no upgrade to A2 or A3 planned; it is not
 extracted for Lean proofs and is outside the provable-subset module list. Its
 unit tests that verify foundation call counts isolate test-only hooks inside
 `#[cfg(test)]` modules.
+
+## Evidence
+
+For `ALG-R10` (univariate rational functions and partial fractions), the
+integration and property tests in `tests/partial_fractions.rs` exercise:
+
+- `partial_fractions_recompose_and_preserve_removable_holes`: boundary cases,
+  `from_polynomials` condition normalization, `from_term` witness preservation,
+  deep nested rational evaluation on a 2 MiB thread stack, and 64 fixed-seed
+  synthetic rational functions verifying proper-fraction invariants, strict
+  canonical `(base, power)` ordering, exact `recompose` equality,
+  removable-hole retention, deterministic display across runs and construction
+  orders, and exact `max_output_bytes` boundary enforcement for both
+  `RationalFunction::format_display` and `PartialFractions::format_display`.
+- `rational_function_and_partial_fractions_reject_zero_denominator`:
+  `FaultKind::DivisionByZero` for zero denominators, zero extra conditions, and
+  algebraically zero denominators, `FaultKind::UnknownSymbol` for foreign
+  symbols, `FaultKind::NotPolynomial` for calls, constants, and conditions, and
+  `ResourceLimit` (`Depth`, `Exponent`, `Work`) with zero retained storage.
+- `partial_fractions_fixture_matches_all_64_cases`: strict TSV parser
+  validation and exact verification of all 64 rows of
+  `tests/fixtures/partial_fractions.tsv`, including polynomial part, proper
+  partial fraction terms, exact recomposition, and removable-hole condition
+  retention at $x = 11$.
+
+Crate-internal unit tests in `src/algebra/rational.rs` additionally cover
+`i64::MIN` negative-exponent handling and `Settled::State(MathState::NotApplicable)`
+propagation from bounded denominator factorization.
 
 ## Current deviations
 
