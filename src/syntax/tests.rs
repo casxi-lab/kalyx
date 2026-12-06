@@ -3,10 +3,11 @@
 //! the errors of the term core.
 
 use super::lexer::{SyntaxTokenKind, next_token};
-use super::parser::read;
+use super::parser::{read, read_binding, read_condition, read_scope};
 use super::tree::{SyntaxOperator, SyntaxRange, SyntaxShape, SyntaxTree};
+use crate::assumptions::Property;
 use crate::context::CancelFlag;
-use crate::{Context, Limits};
+use crate::{Context, ErrorKind, FaultKind, Limits, Span};
 
 fn context() -> Context {
     Context::new(Limits::new(), CancelFlag::new())
@@ -14,12 +15,12 @@ fn context() -> Context {
 
 /// The kinds and ranges of the tokens of `source`, up to the end, and the
 /// work that reading them charged.
-fn tokens(source: &str) -> (Vec<(SyntaxTokenKind, usize, usize)>, u64) {
+fn tokens(source: &str, allow_colon: bool) -> (Vec<(SyntaxTokenKind, usize, usize)>, u64) {
     let mut context = context();
     let mut position = 0;
     let mut read = Vec::new();
     loop {
-        let token = next_token(source, &mut position, &mut context).unwrap();
+        let token = next_token(source, &mut position, allow_colon, &mut context).unwrap();
         read.push((token.kind, token.range.start, token.range.end));
         if matches!(token.kind, SyntaxTokenKind::End) {
             return (read, context.work_used());
@@ -31,14 +32,66 @@ fn tree(source: &str) -> SyntaxTree {
     read(source, &mut context()).unwrap()
 }
 
+fn cond_tree(source: &str) -> SyntaxTree {
+    read_condition(source, &mut context()).unwrap()
+}
+
+fn check_postorder(label: &str, nodes: &[super::tree::SyntaxNode]) {
+    let mut held = vec![0_u32; nodes.len()];
+    for (index, node) in nodes.iter().enumerate() {
+        let operands: Vec<usize> = match &node.shape {
+            SyntaxShape::Number(_)
+            | SyntaxShape::Constant
+            | SyntaxShape::Undefined
+            | SyntaxShape::Symbol
+            | SyntaxShape::Truth(_) => Vec::new(),
+            SyntaxShape::Negate(operand)
+            | SyntaxShape::Reciprocal(operand)
+            | SyntaxShape::Predicate { operand, .. }
+            | SyntaxShape::Defined(operand)
+            | SyntaxShape::Not(operand) => vec![*operand],
+            SyntaxShape::Power { base, exponent, .. } => vec![*base, *exponent],
+            SyntaxShape::Sum(operands) | SyntaxShape::Product(operands) => {
+                operands.iter().map(|operand| operand.node).collect()
+            }
+            SyntaxShape::Call { arguments, .. }
+            | SyntaxShape::And(arguments)
+            | SyntaxShape::Or(arguments) => arguments.clone(),
+            SyntaxShape::Piecewise {
+                condition,
+                then_branch,
+                else_branch,
+            } => vec![*condition, *then_branch, *else_branch],
+            SyntaxShape::Derivative { expr, order, .. } => vec![*expr, *order],
+            SyntaxShape::Substitute { target, bindings } => {
+                let mut list = vec![*target];
+                list.extend(bindings.iter().map(|binding| binding.value));
+                list
+            }
+            SyntaxShape::Comparison { left, right, .. } => vec![*left, *right],
+        };
+        for operand in operands {
+            assert!(operand < index, "{label}");
+            held[operand] += 1;
+        }
+    }
+    let root = nodes.len() - 1;
+    for (index, count) in held.iter().enumerate() {
+        assert_eq!(*count, u32::from(index != root), "{label}");
+    }
+}
+
 // A literal runs over letters, digits, `_` and points; an identifier over
 // letters, digits and `_`; whitespace separates tokens; reading the whole
 // input charges its bytes and one unit for its end.
 #[test]
 fn tokens_cover_the_input_and_charge_its_bytes() {
-    use SyntaxTokenKind::{Caret, Close, End, Identifier, Minus, Number, Open, Plus, Slash, Star};
+    use SyntaxTokenKind::{
+        Assign, Caret, Close, Colon, Comma, End, Equal, Greater, GreaterEqual, Identifier, Less,
+        LessEqual, Minus, NotEqual, Number, Open, Plus, Slash, Star,
+    };
     let source = " x_1+(2.5e3)*-y^\t2/ 1.x ";
-    let (read, work) = tokens(source);
+    let (read, work) = tokens(source, false);
     assert_eq!(
         read,
         vec![
@@ -58,7 +111,37 @@ fn tokens_cover_the_input_and_charge_its_bytes() {
         ]
     );
     assert_eq!(work, source.len() as u64 + 1);
-    assert_eq!(tokens(""), (vec![(End, 0, 0)], 1));
+    assert_eq!(tokens("", false), (vec![(End, 0, 0)], 1));
+
+    // Extended operators, comma, assignment, comparisons and scope-only colon.
+    let extended = ", = == != < <= > >= :";
+    let (read, work) = tokens(extended, true);
+    assert_eq!(
+        read,
+        vec![
+            (Comma, 0, 1),
+            (Assign, 2, 3),
+            (Equal, 4, 6),
+            (NotEqual, 7, 9),
+            (Less, 10, 11),
+            (LessEqual, 12, 14),
+            (Greater, 15, 16),
+            (GreaterEqual, 17, 19),
+            (Colon, 20, 21),
+            (End, 21, 21),
+        ]
+    );
+    assert_eq!(work, extended.len() as u64 + 1);
+
+    // Colon outside scope_input and bare `!` fail in the lexer without charging.
+    for source in ["  :", "  !x"] {
+        let mut c = context();
+        let mut pos = 0;
+        let error = next_token(source, &mut pos, false, &mut c).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Syntax));
+        assert_eq!(error.span(), Span::new(2, 3));
+        assert_eq!(c.work_used(), 0);
+    }
 }
 
 // The nodes are in postorder: every operand comes before the node that holds
@@ -70,30 +153,40 @@ fn the_tree_is_in_postorder_with_the_root_last() {
         "((x))",
         "a*b/c - -d^-e",
         "(1 + 2) * x / (3 - y)^2",
+        "sin(pi*x) + rootn(x, 3) + i",
+        "piecewise(and(x > 0, is_real(x)), 1, 2)",
+        "derivative(x^2 + 1, x, 2)",
+        "substitute(x + y, x = 1, y = sin(z))",
     ] {
-        let nodes = tree(source).nodes;
-        let mut held = vec![0_u32; nodes.len()];
-        for (index, node) in nodes.iter().enumerate() {
-            let operands: Vec<usize> = match &node.shape {
-                SyntaxShape::Number(_) | SyntaxShape::Symbol => Vec::new(),
-                SyntaxShape::Negate(operand) | SyntaxShape::Reciprocal(operand) => {
-                    vec![*operand]
-                }
-                SyntaxShape::Power { base, exponent, .. } => vec![*base, *exponent],
-                SyntaxShape::Sum(operands) | SyntaxShape::Product(operands) => {
-                    operands.iter().map(|operand| operand.node).collect()
-                }
-            };
-            for operand in operands {
-                assert!(operand < index, "{source}");
-                held[operand] += 1;
-            }
-        }
-        let root = nodes.len() - 1;
-        for (index, count) in held.iter().enumerate() {
-            assert_eq!(*count, u32::from(index != root), "{source}");
-        }
+        check_postorder(source, &tree(source).nodes);
     }
+    for source in [
+        "true",
+        "x + 1 <= 2*y",
+        "(true) == x",
+        "not(and(is_positive(x), defined(1/x), or(x == 1, y != 0)))",
+    ] {
+        check_postorder(source, &cond_tree(source).nodes);
+    }
+    let binding = read_binding("x = sin(y) + 1", &mut context()).unwrap();
+    check_postorder("binding", &binding.tree.nodes);
+    let facts = read_scope("x: positive, y: integer", &mut context()).unwrap();
+    assert_eq!(facts.len(), 2);
+    assert_eq!(facts[0].property, Property::Positive);
+    assert_eq!(facts[1].property, Property::Integer);
+}
+
+// Parentheses widen `outer` without adding a node, so `(undefined)` inside
+// `piecewise` still points directly to `SyntaxShape::Undefined` in Stage 1.
+#[test]
+fn parenthesized_undefined_in_piecewise_keeps_undefined_shape() {
+    let nodes = tree("piecewise(x > 0, 1, (undefined))").nodes;
+    check_postorder("piecewise(x > 0, 1, (undefined))", &nodes);
+    let SyntaxShape::Piecewise { else_branch, .. } = &nodes[nodes.len() - 1].shape else {
+        panic!("expected piecewise root: {:?}", nodes.last());
+    };
+    assert!(matches!(nodes[*else_branch].shape, SyntaxShape::Undefined));
+    assert_eq!(nodes[*else_branch].range, SyntaxRange::new(21, 30));
 }
 
 // A chain is one node; each operand after the first carries the range of

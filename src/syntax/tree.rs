@@ -1,16 +1,18 @@
-//! The syntax tree: the parsed form of an input, before any term is built.
+//! The syntax tree: the parsed form of an input, before any term or scope is
+//! built.
 //!
 //! The tree is a vector of nodes in postorder: every node comes after the
 //! nodes of its operands, which it names by their indices, so the root is the
-//! last node and the builder takes the nodes in order. A chain of `+` and `-`,
-//! or of `*` and `/`, is one node with its operands in order; the operand
-//! after a `-` is its negation and the operand after a `/` its reciprocal,
-//! each a node of its own right after the nodes of the operand, so the
-//! builder applies them, as a left-associative reading does, before it builds
-//! the next operand. Parentheses add no node; they widen the range of the
-//! operand that they enclose.
+//! last node. A chain of `+` and `-`, or of `*` and `/`, is one node with its
+//! operands in order; the operand after a `-` is its negation and the operand
+//! after a `/` its reciprocal, each a node of its own right after the nodes of
+//! the operand, so the builder applies them, as a left-associative reading
+//! does, before it builds the next operand. Parentheses add no node; they
+//! widen the range of the operand that they enclose.
 
+use crate::assumptions::Property;
 use crate::number::Rational;
+use crate::term::Relation;
 use crate::{Error, FaultKind, Result, Span};
 
 /// A byte range of the source, from `start` up to, but not including, `end`.
@@ -67,12 +69,28 @@ pub(super) struct SyntaxOperand {
     pub(super) range: SyntaxRange,
 }
 
+/// A single binding `name = value` inside a `substitute` call.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SyntaxBindingNode {
+    /// The range of the bound symbol name.
+    pub(super) name: SyntaxRange,
+    /// The index of the node of the bound value expression.
+    pub(super) value: usize,
+    /// The range of the whole binding `name = value`.
+    pub(super) range: SyntaxRange,
+}
+
 /// The shape of a syntax node.
 #[derive(Debug)]
 pub(super) enum SyntaxShape {
     /// A number literal, with its exact value.
     Number(Rational),
-    /// An identifier, whose name is the text of the range of the node.
+    /// A named constant (`pi` or `i`), whose name is the text of the range.
+    Constant,
+    /// The `undefined` primary; valid in Stage 1 and fails with
+    /// `OutsideDomain` if evaluated in Stage 2.
+    Undefined,
+    /// An identifier symbol, whose name is the text of the range of the node.
     Symbol,
     /// A unary minus, or the operand after a `-` of a chain, negated: the
     /// index of the operand.
@@ -91,6 +109,51 @@ pub(super) enum SyntaxShape {
     Sum(Vec<SyntaxOperand>),
     /// A chain of `*` and `/`, with its operands in order.
     Product(Vec<SyntaxOperand>),
+    /// A call of a registered function, with the range of its head name and
+    /// the indices of its argument nodes in order.
+    Call {
+        head: SyntaxRange,
+        arguments: Vec<usize>,
+    },
+    /// A `piecewise(condition, then_branch, else_branch)` special form.
+    Piecewise {
+        condition: usize,
+        then_branch: usize,
+        else_branch: usize,
+    },
+    /// A `derivative(expr, variable, order)` special form.
+    Derivative {
+        expr: usize,
+        variable: SyntaxRange,
+        order: usize,
+    },
+    /// A `substitute(target, bindings...)` special form.
+    Substitute {
+        target: usize,
+        bindings: Vec<SyntaxBindingNode>,
+    },
+    /// A condition truth literal (`true` or `false`).
+    Truth(bool),
+    /// A comparison `left relation right` between two value expressions.
+    Comparison {
+        relation: Relation,
+        left: usize,
+        right: usize,
+    },
+    /// A property predicate `is_<property>(operand)`, where `property` covers
+    /// the suffix after `"is_"`.
+    Predicate {
+        property: SyntaxRange,
+        operand: usize,
+    },
+    /// A definedness predicate `defined(operand)`.
+    Defined(usize),
+    /// A condition negation `not(operand)`.
+    Not(usize),
+    /// A condition conjunction `and(operands...)`.
+    And(Vec<usize>),
+    /// A condition disjunction `or(operands...)`.
+    Or(Vec<usize>),
 }
 
 /// A node of the syntax tree.
@@ -99,19 +162,43 @@ pub(super) struct SyntaxNode {
     /// The shape of the node.
     pub(super) shape: SyntaxShape,
     /// The range of the node, without the parentheses around it: the token of
-    /// a number or an identifier, from a unary minus to the end of its
-    /// operand, from the start of the base of a power to the end of its
-    /// exponent, from the start of the first operand of a chain to the end of
-    /// its last, and for the negation or the reciprocal of an operand of a
-    /// chain, the operation that it completes, from the start of the chain to
-    /// the end of the operand.
+    /// a number, constant, `undefined`, truth literal or identifier; from a
+    /// unary minus to the end of its operand; from the start of the base of a
+    /// power to the end of its exponent; from the start of the first operand
+    /// of a chain to the end of its last; for the negation or the reciprocal
+    /// of an operand of a chain, the operation that it completes; from the
+    /// start of a call head to the end of its closing `)`; and from the start
+    /// of the left operand of a comparison to the end of its right operand.
     pub(super) range: SyntaxRange,
 }
 
-/// The syntax tree of an input: its nodes in postorder, the root last.
+/// The syntax tree of an expression or condition: its nodes in postorder, the
+/// root last.
 #[derive(Debug)]
 pub(super) struct SyntaxTree {
     pub(super) nodes: Vec<SyntaxNode>,
+}
+
+/// The parsed form of a top-level binding `name = expression`.
+#[derive(Debug)]
+pub(super) struct SyntaxBindingTree {
+    /// The range of the bound symbol name.
+    pub(super) name: SyntaxRange,
+    /// The range of the whole binding `name = expression`.
+    pub(super) range: SyntaxRange,
+    /// The syntax tree of the bound value expression.
+    pub(super) tree: SyntaxTree,
+}
+
+/// One parsed fact `name: property` of an assumption scope.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SyntaxFact {
+    /// The range of the symbol name.
+    pub(super) name: SyntaxRange,
+    /// The validated mathematical property.
+    pub(super) property: Property,
+    /// The range of the whole fact `name: property`.
+    pub(super) range: SyntaxRange,
 }
 
 /// The text of `range` in `source`.

@@ -1,74 +1,476 @@
-//! The builder: turns the syntax tree into a term through the constructors
-//! of the term core.
+//! The builder: turns the parsed syntax tree or scope into canonical terms or
+//! an assumption scope through the constructors of the term core and
+//! assumptions module.
 //!
-//! The nodes of the tree are in postorder, so the builder takes them in
-//! order, in one loop without a stack: the terms of the operands of a node
-//! are built before the node, from left to right, and each is taken once by
-//! the node that holds it. Each syntax node charges one unit before the
-//! builder calls the term core for it, and an error of the term core, which
-//! carries no span, gets the span of the node whose term failed:
+//! The nodes of a syntax tree are in postorder, and the builder drives
+//! evaluation from an explicit heap stack without native recursion. Every
+//! construct except `piecewise` evaluates its children from left to right
+//! before building its node. `piecewise` evaluates its condition first; when
+//! that condition canonicalizes to `true` or `false`, the unselected branch is
+//! skipped completely without building or charging any of its nodes.
 //!
-//! - a number is `Term::number` of its value, and an identifier
-//!   `Term::symbol` of its name;
-//! - a unary minus is the negation of its operand;
-//! - a chain of `+` and `-` is the canonical sum of its operands, where the
-//!   operand after a `-` is negated as soon as it is built, with the span of
-//!   its subtraction;
-//! - a chain of `*` and `/` is the canonical product of its operands, where
-//!   the operand after a `/` is raised to the power $-1$ as soon as it is
-//!   built, with the span of its division, so a divisor 0 fails with
-//!   `DivisionByZero` there, before the next operand is built;
-//! - a power raises its base to its exponent, which must be a number that is
-//!   an integer: otherwise it fails with `NonIntegerExponent`, and an integer
-//!   beyond `max_exponent` or the width of `i64` with `ResourceLimit`, both
-//!   with the span of the exponent and its parentheses.
+//! Each evaluated syntax node charges one unit before the builder calls the
+//! term core or assumptions module for it, and an error without a span gets
+//! the span of the syntax node whose construction failed.
 
-use crate::term::{Term, integer_exponent};
+use crate::assumptions::Assumptions;
+use crate::term::{CondShape, Term, integer_exponent};
 use crate::{Context, Error, FaultKind, Result};
 
 use super::tree::{
-    SyntaxNode, SyntaxOperand, SyntaxOperator, SyntaxRange, SyntaxShape, SyntaxTree, text_at,
+    SyntaxBindingNode, SyntaxBindingTree, SyntaxFact, SyntaxNode, SyntaxOperand, SyntaxOperator,
+    SyntaxRange, SyntaxShape, SyntaxTree, text_at,
 };
 
-/// The work units charged for each syntax node, before the term core builds
-/// its term.
+/// The work units charged for each syntax node, before its term or scope fact
+/// is built.
 const BUILD_CHARGE: u64 = 1;
 
-/// The term of the syntax tree `tree` of `source`.
+/// One step on the explicit heap stack of the builder.
+#[derive(Clone, Copy, Debug)]
+enum SyntaxBuildStep {
+    /// Evaluate the syntax node at this index and store its term in `terms`.
+    Eval(usize),
+    /// Build the composite syntax node at this index from its evaluated children.
+    Finish(usize),
+    /// Dispatch the branches of a `piecewise` node after its condition is built.
+    PiecewiseBranch {
+        index: usize,
+        range: SyntaxRange,
+        condition: usize,
+        then_branch: usize,
+        else_branch: usize,
+    },
+    /// Charge and return the chosen branch of a reduced `piecewise` node.
+    PiecewiseSelected {
+        index: usize,
+        range: SyntaxRange,
+        selected: usize,
+    },
+    /// Build a formal `piecewise` node after condition and both branches are built.
+    PiecewiseBoth {
+        index: usize,
+        range: SyntaxRange,
+        condition: usize,
+        then_branch: usize,
+        else_branch: usize,
+    },
+}
+
+/// The canonical term of the syntax tree `tree` of `source`.
 ///
 /// # Errors
 ///
 /// The errors of the term core and of the charges, each with the span of the
-/// syntax node whose term failed; `Fault(NonIntegerExponent)` and
-/// `ResourceLimit` with `LimitField::Exponent` for an exponent that is not an
-/// integer within the limits; and `Fault(Internal)` when the tree is not in
-/// postorder.
+/// syntax node whose term failed; `Fault(OutsideDomain)` when an `undefined`
+/// node is evaluated; `Fault(NonIntegerExponent)` and `ResourceLimit` with
+/// `LimitField::Exponent` for an exponent that is not an integer within the
+/// limits; and `Fault(Internal)` when the tree is not in postorder.
 pub(super) fn build(source: &str, tree: SyntaxTree, context: &mut Context) -> Result<Term> {
-    let mut nodes = tree.nodes;
+    let whole = SyntaxRange::new(0, source.len());
+    let count = tree.nodes.len();
+    if count == 0 {
+        return Err(no_root(whole));
+    }
+    let root_index = count - 1;
+    let nodes = into_slots(tree.nodes);
+    let terms = empty_terms(count);
+    run_build(source, whole, root_index, nodes, terms, context)
+}
+
+/// The `(name, term)` pair of the parsed binding `binding` of `source`.
+pub(super) fn build_binding(
+    source: &str,
+    binding: SyntaxBindingTree,
+    context: &mut Context,
+) -> Result<(String, Term)> {
+    let value = build(source, binding.tree, context)?;
+    context.charge_at(BUILD_CHARGE, binding.range.span())?;
+    let name = text_at(source, binding.name)?;
+    Ok((String::from(name), value))
+}
+
+/// The assumption scope of the parsed `facts` of `source`.
+pub(super) fn build_scope(
+    source: &str,
+    facts: &[SyntaxFact],
+    context: &mut Context,
+) -> Result<Assumptions> {
+    let mut scope = Assumptions::new();
+    let mut index = 0;
+    while index < facts.len() {
+        let fact = facts[index];
+        context.charge_at(BUILD_CHARGE, fact.range.span())?;
+        let name = text_at(source, fact.name)?;
+        scope = spanned(scope.with(name, fact.property, true, context), fact.range)?;
+        index += 1;
+    }
+    Ok(scope)
+}
+
+/// Wraps each node in `Some`, preserving indices.
+fn into_slots(mut nodes: Vec<SyntaxNode>) -> Vec<Option<SyntaxNode>> {
     nodes.reverse();
-    let mut terms: Vec<Option<Term>> = Vec::with_capacity(nodes.len());
+    let mut slots = Vec::with_capacity(nodes.len());
     while let Some(node) = nodes.pop() {
-        let term = build_node(source, node, &mut terms, context)?;
-        terms.push(Some(term));
+        slots.push(Some(node));
     }
-    root(terms, SyntaxRange::new(0, source.len()))
+    slots
 }
 
-/// The term of the root, the last node of the tree; `whole` is the range of
-/// the whole source.
-fn root(mut terms: Vec<Option<Term>>, whole: SyntaxRange) -> Result<Term> {
-    match terms.pop() {
-        Some(Some(term)) => Ok(term),
-        Some(None) | None => Err(Error::new(
-            FaultKind::Internal,
-            whole.span(),
-            "a syntax tree without a root",
-        )),
+/// Allocates `count` empty term slots.
+fn empty_terms(count: usize) -> Vec<Option<Term>> {
+    let mut terms = Vec::with_capacity(count);
+    while terms.len() < count {
+        terms.push(None);
+    }
+    terms
+}
+
+/// Drives the explicit heap stack of the builder until the root term is built.
+fn run_build(
+    source: &str,
+    whole: SyntaxRange,
+    root_index: usize,
+    mut nodes: Vec<Option<SyntaxNode>>,
+    mut terms: Vec<Option<Term>>,
+    context: &mut Context,
+) -> Result<Term> {
+    let mut stack = vec![SyntaxBuildStep::Eval(root_index)];
+    while let Some(step) = stack.pop() {
+        build_step(
+            source, whole, step, &mut nodes, &mut terms, &mut stack, context,
+        )?;
+    }
+    take(&mut terms, root_index, whole)
+}
+
+/// Executes one step of the builder stack.
+fn build_step(
+    source: &str,
+    whole: SyntaxRange,
+    step: SyntaxBuildStep,
+    nodes: &mut [Option<SyntaxNode>],
+    terms: &mut [Option<Term>],
+    stack: &mut Vec<SyntaxBuildStep>,
+    context: &mut Context,
+) -> Result<()> {
+    match step {
+        SyntaxBuildStep::Eval(index) => {
+            eval_node(source, whole, index, nodes, terms, stack, context)
+        }
+        SyntaxBuildStep::Finish(index) => {
+            let node = take_node(nodes, index, whole)?;
+            let range = node.range;
+            let term = finish_node(source, node, terms, context)?;
+            store_term(terms, index, term, range)
+        }
+        SyntaxBuildStep::PiecewiseBranch {
+            index,
+            range,
+            condition,
+            then_branch,
+            else_branch,
+        } => dispatch_piecewise(
+            index,
+            range,
+            condition,
+            then_branch,
+            else_branch,
+            terms,
+            stack,
+        ),
+        SyntaxBuildStep::PiecewiseSelected {
+            index,
+            range,
+            selected,
+        } => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let term = take(terms, selected, range)?;
+            store_term(terms, index, term, range)
+        }
+        SyntaxBuildStep::PiecewiseBoth {
+            index,
+            range,
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let cond_term = take(terms, condition, range)?;
+            let then_term = take(terms, then_branch, range)?;
+            let else_term = take(terms, else_branch, range)?;
+            let term = spanned(
+                Term::piecewise(&cond_term, &then_term, &else_term, context),
+                range,
+            )?;
+            store_term(terms, index, term, range)
+        }
     }
 }
 
-/// The term of `node`, whose operands are built and wait in `terms`.
-fn build_node(
+/// Evaluates a leaf node directly, schedules lazy branching for `piecewise`,
+/// or schedules child evaluations before `Finish` for composite nodes.
+fn eval_node(
+    source: &str,
+    whole: SyntaxRange,
+    index: usize,
+    nodes: &mut [Option<SyntaxNode>],
+    terms: &mut [Option<Term>],
+    stack: &mut Vec<SyntaxBuildStep>,
+    context: &mut Context,
+) -> Result<()> {
+    let leaf_or_piecewise = match nodes.get(index) {
+        Some(Some(node)) => match &node.shape {
+            SyntaxShape::Number(_)
+            | SyntaxShape::Constant
+            | SyntaxShape::Undefined
+            | SyntaxShape::Symbol
+            | SyntaxShape::Truth(_) => Some(None),
+            SyntaxShape::Piecewise {
+                condition,
+                then_branch,
+                else_branch,
+            } => Some(Some((node.range, *condition, *then_branch, *else_branch))),
+            _ => None,
+        },
+        _ => return Err(missing_node(whole)),
+    };
+    match leaf_or_piecewise {
+        Some(None) => {
+            let node = take_node(nodes, index, whole)?;
+            let range = node.range;
+            let term = build_leaf(source, node, context)?;
+            store_term(terms, index, term, range)
+        }
+        Some(Some((range, condition, then_branch, else_branch))) => {
+            let _ = take_node(nodes, index, whole)?;
+            check_child(condition, index, range)?;
+            check_child(then_branch, index, range)?;
+            check_child(else_branch, index, range)?;
+            stack.push(SyntaxBuildStep::PiecewiseBranch {
+                index,
+                range,
+                condition,
+                then_branch,
+                else_branch,
+            });
+            stack.push(SyntaxBuildStep::Eval(condition));
+            Ok(())
+        }
+        None => {
+            stack.push(SyntaxBuildStep::Finish(index));
+            match nodes.get(index) {
+                Some(Some(node)) => push_children(node, index, stack),
+                _ => Err(missing_node(whole)),
+            }
+        }
+    }
+}
+
+/// Builds a leaf node (`Number`, `Constant`, `Undefined`, `Symbol`, `Truth`).
+fn build_leaf(source: &str, node: SyntaxNode, context: &mut Context) -> Result<Term> {
+    let range = node.range;
+    match node.shape {
+        SyntaxShape::Number(value) => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            spanned(Term::number(value, context), range)
+        }
+        SyntaxShape::Constant => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let name = text_at(source, range)?;
+            spanned(Term::constant(name, context), range)
+        }
+        SyntaxShape::Undefined => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            Err(Error::new(
+                FaultKind::OutsideDomain,
+                range.span(),
+                "`undefined` has no value",
+            ))
+        }
+        SyntaxShape::Symbol => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let name = text_at(source, range)?;
+            spanned(Term::symbol(name, context), range)
+        }
+        SyntaxShape::Truth(value) => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            spanned(Term::truth(value, context), range)
+        }
+        _ => Err(missing_node(range)),
+    }
+}
+
+/// Pushes child `Eval` steps in reverse order onto `stack` so they evaluate
+/// from left to right.
+fn push_children(node: &SyntaxNode, parent: usize, stack: &mut Vec<SyntaxBuildStep>) -> Result<()> {
+    let range = node.range;
+    match &node.shape {
+        SyntaxShape::Negate(operand)
+        | SyntaxShape::Reciprocal(operand)
+        | SyntaxShape::Predicate { operand, .. }
+        | SyntaxShape::Defined(operand)
+        | SyntaxShape::Not(operand) => {
+            check_child(*operand, parent, range)?;
+            stack.push(SyntaxBuildStep::Eval(*operand));
+            Ok(())
+        }
+        SyntaxShape::Power { base, exponent, .. } => {
+            check_child(*base, parent, range)?;
+            check_child(*exponent, parent, range)?;
+            stack.push(SyntaxBuildStep::Eval(*exponent));
+            stack.push(SyntaxBuildStep::Eval(*base));
+            Ok(())
+        }
+        SyntaxShape::Derivative { expr, order, .. } => {
+            check_child(*expr, parent, range)?;
+            check_child(*order, parent, range)?;
+            stack.push(SyntaxBuildStep::Eval(*order));
+            stack.push(SyntaxBuildStep::Eval(*expr));
+            Ok(())
+        }
+        SyntaxShape::Comparison { left, right, .. } => {
+            check_child(*left, parent, range)?;
+            check_child(*right, parent, range)?;
+            stack.push(SyntaxBuildStep::Eval(*right));
+            stack.push(SyntaxBuildStep::Eval(*left));
+            Ok(())
+        }
+        SyntaxShape::Sum(operands) | SyntaxShape::Product(operands) => {
+            push_reversed_operands(operands, parent, range, stack)
+        }
+        SyntaxShape::Call { arguments, .. }
+        | SyntaxShape::And(arguments)
+        | SyntaxShape::Or(arguments) => push_reversed_indices(arguments, parent, range, stack),
+        SyntaxShape::Substitute { target, bindings } => {
+            check_child(*target, parent, range)?;
+            push_reversed_bindings(bindings, parent, range, stack)?;
+            stack.push(SyntaxBuildStep::Eval(*target));
+            Ok(())
+        }
+        SyntaxShape::Number(_)
+        | SyntaxShape::Constant
+        | SyntaxShape::Undefined
+        | SyntaxShape::Symbol
+        | SyntaxShape::Truth(_)
+        | SyntaxShape::Piecewise { .. } => Err(missing_node(range)),
+    }
+}
+
+/// Pushes `Eval(operands[k].node)` from last to first.
+fn push_reversed_operands(
+    operands: &[SyntaxOperand],
+    parent: usize,
+    range: SyntaxRange,
+    stack: &mut Vec<SyntaxBuildStep>,
+) -> Result<()> {
+    let mut index = operands.len();
+    while index > 0 {
+        index -= 1;
+        let child = operands[index].node;
+        check_child(child, parent, range)?;
+        stack.push(SyntaxBuildStep::Eval(child));
+    }
+    Ok(())
+}
+
+/// Pushes `Eval(indices[k])` from last to first.
+fn push_reversed_indices(
+    indices: &[usize],
+    parent: usize,
+    range: SyntaxRange,
+    stack: &mut Vec<SyntaxBuildStep>,
+) -> Result<()> {
+    let mut index = indices.len();
+    while index > 0 {
+        index -= 1;
+        let child = indices[index];
+        check_child(child, parent, range)?;
+        stack.push(SyntaxBuildStep::Eval(child));
+    }
+    Ok(())
+}
+
+/// Pushes `Eval(bindings[k].value)` from last to first.
+fn push_reversed_bindings(
+    bindings: &[SyntaxBindingNode],
+    parent: usize,
+    range: SyntaxRange,
+    stack: &mut Vec<SyntaxBuildStep>,
+) -> Result<()> {
+    let mut index = bindings.len();
+    while index > 0 {
+        index -= 1;
+        let child = bindings[index].value;
+        check_child(child, parent, range)?;
+        stack.push(SyntaxBuildStep::Eval(child));
+    }
+    Ok(())
+}
+
+/// Decides which branch(es) of a `piecewise` node to evaluate after its
+/// condition is built.
+fn dispatch_piecewise(
+    index: usize,
+    range: SyntaxRange,
+    condition: usize,
+    then_branch: usize,
+    else_branch: usize,
+    terms: &mut [Option<Term>],
+    stack: &mut Vec<SyntaxBuildStep>,
+) -> Result<()> {
+    match condition_truth(terms, condition) {
+        Some(true) => {
+            let _ = take(terms, condition, range)?;
+            stack.push(SyntaxBuildStep::PiecewiseSelected {
+                index,
+                range,
+                selected: then_branch,
+            });
+            stack.push(SyntaxBuildStep::Eval(then_branch));
+            Ok(())
+        }
+        Some(false) => {
+            let _ = take(terms, condition, range)?;
+            stack.push(SyntaxBuildStep::PiecewiseSelected {
+                index,
+                range,
+                selected: else_branch,
+            });
+            stack.push(SyntaxBuildStep::Eval(else_branch));
+            Ok(())
+        }
+        None => {
+            stack.push(SyntaxBuildStep::PiecewiseBoth {
+                index,
+                range,
+                condition,
+                then_branch,
+                else_branch,
+            });
+            stack.push(SyntaxBuildStep::Eval(else_branch));
+            stack.push(SyntaxBuildStep::Eval(then_branch));
+            Ok(())
+        }
+    }
+}
+
+/// Returns `Some(true)` or `Some(false)` if `terms[index]` is a truth
+/// condition literal.
+fn condition_truth(terms: &[Option<Term>], index: usize) -> Option<bool> {
+    match terms.get(index) {
+        Some(Some(term)) => match term.as_condition() {
+            Some((CondShape::Truth(value), _)) => Some(*value),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Builds a composite node whose children have already been evaluated into
+/// `terms`.
+fn finish_node(
     source: &str,
     node: SyntaxNode,
     terms: &mut [Option<Term>],
@@ -76,15 +478,6 @@ fn build_node(
 ) -> Result<Term> {
     let range = node.range;
     match node.shape {
-        SyntaxShape::Number(value) => {
-            context.charge_at(BUILD_CHARGE, range.span())?;
-            spanned(Term::number(value, context), range)
-        }
-        SyntaxShape::Symbol => {
-            context.charge_at(BUILD_CHARGE, range.span())?;
-            let name = text_at(source, range)?;
-            spanned(Term::symbol(name, context), range)
-        }
         SyntaxShape::Negate(operand) => {
             context.charge_at(BUILD_CHARGE, range.span())?;
             let operand = take(terms, operand, range)?;
@@ -108,6 +501,77 @@ fn build_node(
             let factors = chain_terms(&operands, terms, context)?;
             spanned(Term::product(&factors, context), range)
         }
+        SyntaxShape::Call { head, arguments } => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let args = take_list(&arguments, terms, range)?;
+            let name = text_at(source, head)?;
+            spanned(Term::call(name, &args, context), range)
+        }
+        SyntaxShape::Derivative {
+            expr,
+            variable,
+            order,
+        } => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let expr_term = take(terms, expr, range)?;
+            let order_term = take(terms, order, range)?;
+            let var_name = text_at(source, variable)?;
+            spanned(
+                Term::derivative(&expr_term, var_name, &order_term, context),
+                range,
+            )
+        }
+        SyntaxShape::Substitute { target, bindings } => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let target_term = take(terms, target, range)?;
+            let pairs = take_bindings(source, &bindings, terms)?;
+            spanned(Term::substitute(&target_term, &pairs, context), range)
+        }
+        SyntaxShape::Comparison {
+            relation,
+            left,
+            right,
+        } => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let left_term = take(terms, left, range)?;
+            let right_term = take(terms, right, range)?;
+            spanned(
+                Term::comparison(relation, &left_term, &right_term, context),
+                range,
+            )
+        }
+        SyntaxShape::Predicate { property, operand } => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let operand_term = take(terms, operand, range)?;
+            let prop_name = text_at(source, property)?;
+            spanned(Term::property(prop_name, &operand_term, context), range)
+        }
+        SyntaxShape::Defined(operand) => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let operand_term = take(terms, operand, range)?;
+            spanned(Term::defined(&operand_term, context), range)
+        }
+        SyntaxShape::Not(operand) => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let operand_term = take(terms, operand, range)?;
+            spanned(Term::not(&operand_term, context), range)
+        }
+        SyntaxShape::And(operands) => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let args = take_list(&operands, terms, range)?;
+            spanned(Term::and(&args, context), range)
+        }
+        SyntaxShape::Or(operands) => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let args = take_list(&operands, terms, range)?;
+            spanned(Term::or(&args, context), range)
+        }
+        SyntaxShape::Number(_)
+        | SyntaxShape::Constant
+        | SyntaxShape::Undefined
+        | SyntaxShape::Symbol
+        | SyntaxShape::Truth(_)
+        | SyntaxShape::Piecewise { .. } => Err(missing_node(range)),
     }
 }
 
@@ -197,6 +661,69 @@ fn chain_term(
     }
 }
 
+/// Takes the terms at `indices` out of `terms`, in order.
+fn take_list(
+    indices: &[usize],
+    terms: &mut [Option<Term>],
+    range: SyntaxRange,
+) -> Result<Vec<Term>> {
+    let mut list = Vec::with_capacity(indices.len());
+    let mut index = 0;
+    while index < indices.len() {
+        let term = take(terms, indices[index], range)?;
+        list.push(term);
+        index += 1;
+    }
+    Ok(list)
+}
+
+/// Takes the `(name, term)` pairs of `bindings` out of `terms`, in order.
+fn take_bindings<'a>(
+    source: &'a str,
+    bindings: &[SyntaxBindingNode],
+    terms: &mut [Option<Term>],
+) -> Result<Vec<(&'a str, Term)>> {
+    let mut list = Vec::with_capacity(bindings.len());
+    let mut index = 0;
+    while index < bindings.len() {
+        let binding = bindings[index];
+        let name = text_at(source, binding.name)?;
+        let value = take(terms, binding.value, binding.range)?;
+        list.push((name, value));
+        index += 1;
+    }
+    Ok(list)
+}
+
+/// Verifies that `child` precedes `parent` in postorder.
+fn check_child(child: usize, parent: usize, range: SyntaxRange) -> Result<()> {
+    if child < parent {
+        Ok(())
+    } else {
+        Err(Error::new(
+            FaultKind::Internal,
+            range.span(),
+            "a syntax tree is not in postorder",
+        ))
+    }
+}
+
+/// Takes the syntax node `index` out of `nodes`.
+fn take_node(
+    nodes: &mut [Option<SyntaxNode>],
+    index: usize,
+    range: SyntaxRange,
+) -> Result<SyntaxNode> {
+    let taken = match nodes.get_mut(index) {
+        Some(slot) => slot.take(),
+        None => None,
+    };
+    match taken {
+        Some(node) => Ok(node),
+        None => Err(missing_node(range)),
+    }
+}
+
 /// Takes the term of the node `index` out of `terms`, where it waits for the
 /// one node that holds it.
 fn take(terms: &mut [Option<Term>], index: usize, range: SyntaxRange) -> Result<Term> {
@@ -212,6 +739,44 @@ fn take(terms: &mut [Option<Term>], index: usize, range: SyntaxRange) -> Result<
             "a syntax node whose operand is not built or already taken",
         )),
     }
+}
+
+/// Stores `term` into `terms[index]`.
+fn store_term(
+    terms: &mut [Option<Term>],
+    index: usize,
+    term: Term,
+    range: SyntaxRange,
+) -> Result<()> {
+    match terms.get_mut(index) {
+        Some(slot) => {
+            *slot = Some(term);
+            Ok(())
+        }
+        None => Err(Error::new(
+            FaultKind::Internal,
+            range.span(),
+            "a syntax node index is out of range",
+        )),
+    }
+}
+
+/// The fault of an empty syntax tree.
+fn no_root(whole: SyntaxRange) -> Error {
+    Error::new(
+        FaultKind::Internal,
+        whole.span(),
+        "a syntax tree without a root",
+    )
+}
+
+/// The fault of a missing or already visited syntax node.
+fn missing_node(range: SyntaxRange) -> Error {
+    Error::new(
+        FaultKind::Internal,
+        range.span(),
+        "a syntax node is missing or already visited",
+    )
 }
 
 /// `result`, with the span of `range` on an error that has no span.

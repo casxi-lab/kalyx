@@ -1,39 +1,47 @@
-//! The parser: reads the tokens of an input into its syntax tree, in one loop
-//! over an explicit stack of open constructs.
+//! The parser: reads the tokens of an input into its syntax tree or scope, in
+//! one loop over an explicit stack of open constructs.
 //!
-//! The parser reads an operand, then the token after it. A unary minus, an
-//! opening parenthesis and the `^` of a power open a construct whose operand
-//! is read next; a binary operator either continues the chain on top of the
-//! stack, when it has the precedence of that chain, or first closes, one per
-//! step, the constructs that bind more tightly than it. A `)` closes the
-//! constructs down to its `(`, and the end of the input closes all of them.
-//! The precedence, from the tightest: `^`, which is right-associative, then a
-//! unary minus, then `*` and `/`, then `+` and `-`, both left-associative.
+//! The parser reads an operand, condition, binding or scope fact, then the
+//! token after it. A unary minus, an opening parenthesis, a call, a binding
+//! sign `=`, a comparison operator and the `^` of a power open a construct
+//! whose operand is read next; a binary arithmetic operator either continues
+//! the chain on top of the stack, when it has the precedence of that chain, or
+//! first closes, one per step, the constructs that bind more tightly than it.
+//! A `)` closes the constructs down to its `(` or call, `,` advances to the
+//! next argument of an open call, and the end of the input closes all open
+//! constructs. The arithmetic precedence, from the tightest: `^`, which is
+//! right-associative, then a unary minus, then `*` and `/`, then `+` and `-`,
+//! both left-associative; comparisons sit below `+` and `-` and do not chain.
 //!
 //! Every operand is read at a level: the whole input at level 1, and one
 //! level deeper the contents of parentheses, the operand of a unary minus,
-//! the exponent of a power and every operand of a chain after its first. The
-//! level of an operand is compared with `max_depth` before the parser reads
-//! it. Each syntax node, a number, an identifier, a unary minus, a power and
-//! each operator of a chain, is checked with `check_storage` at scope `Value`
-//! as the count of syntax nodes so far, with no bytes, and charged one unit
-//! when it is complete.
+//! the exponent of a power, every operand of a chain after its first, every
+//! argument of a call, the right-hand side of a binding `=`, and the
+//! right-hand side of a comparison. The level of an operand is compared with
+//! `max_depth` before the parser reads it. Each syntax node is checked with
+//! `check_storage` at scope `Value` as the count of syntax nodes so far, with
+//! no bytes, and charged one unit when it is complete.
 
+use std::collections::BTreeSet;
+
+use crate::assumptions::Property;
 use crate::context::Storage;
 use crate::number::Rational;
-use crate::term::is_reserved;
+use crate::registry;
+use crate::term::{Relation, is_reserved};
 use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result};
 
 use super::lexer::{SyntaxToken, SyntaxTokenKind, next_token};
 use super::tree::{
-    SyntaxNode, SyntaxOperand, SyntaxOperator, SyntaxRange, SyntaxShape, SyntaxTree, text_at,
+    SyntaxBindingNode, SyntaxBindingTree, SyntaxFact, SyntaxNode, SyntaxOperand, SyntaxOperator,
+    SyntaxRange, SyntaxShape, SyntaxTree, text_at,
 };
 
 /// The work units charged for each syntax node, after its check.
 const NODE_CHARGE: u64 = 1;
 
-/// A complete operand: its node, its range with the parentheses around it,
-/// and the level at which it was read.
+/// A complete operand or condition: its node, its range with the parentheses
+/// around it, and the level at which it was read.
 #[derive(Clone, Copy, Debug)]
 struct SyntaxPart {
     node: usize,
@@ -41,7 +49,7 @@ struct SyntaxPart {
     level: u64,
 }
 
-/// The two kinds of chains.
+/// The two kinds of arithmetic chains.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SyntaxChainKind {
     /// A chain of `+` and `-`.
@@ -50,9 +58,9 @@ enum SyntaxChainKind {
     Product,
 }
 
-/// An open chain whose next operand is being read: its operands so far, the
-/// operator in front of the next one, the start of its first operand and its
-/// level, the level of its first operand.
+/// An open arithmetic chain whose next operand is being read: its operands so
+/// far, the operator in front of the next one, the start of its first operand
+/// and its level, the level of its first operand.
 #[derive(Debug)]
 struct SyntaxChain {
     kind: SyntaxChainKind,
@@ -60,6 +68,55 @@ struct SyntaxChain {
     pending: SyntaxOperator,
     start: usize,
     level: u64,
+}
+
+/// The kind of an open call construct.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SyntaxCallKind {
+    /// A function of the function registry, with its fixed arity.
+    Registered(usize),
+    /// `piecewise(condition, then_branch, else_branch)`.
+    Piecewise,
+    /// `derivative(expr, variable, order)`.
+    Derivative,
+    /// `substitute(target, binding, ...)`.
+    Substitute,
+    /// `not(condition)`.
+    Not,
+    /// `and(condition, condition, ...)`.
+    And,
+    /// `or(condition, condition, ...)`.
+    Or,
+    /// `defined(value)`.
+    Defined,
+    /// `is_<property>(value)`, with the range of `<property>`.
+    Predicate(SyntaxRange),
+}
+
+/// The syntactic role expected at an argument position of a call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SyntaxArgRole {
+    /// A value expression.
+    Value,
+    /// A condition.
+    Condition,
+    /// A bare non-reserved symbol identifier (`derivative` argument 1).
+    Variable,
+    /// A binding `identifier = expression` (`substitute` arguments 1..).
+    Binding,
+}
+
+/// An open call whose arguments are being read.
+#[derive(Debug)]
+struct SyntaxCall {
+    kind: SyntaxCallKind,
+    head: SyntaxRange,
+    level: u64,
+    arg_level: u64,
+    args: Vec<usize>,
+    variable: Option<SyntaxRange>,
+    bindings: Vec<SyntaxBindingNode>,
+    count: usize,
 }
 
 /// An open construct on the stack of the parser.
@@ -75,62 +132,191 @@ enum SyntaxFrame {
     Power { base: SyntaxPart },
     /// A chain of `+` and `-`, or of `*` and `/`.
     Chain(SyntaxChain),
+    /// A function, special-form, predicate or connective call.
+    Call(SyntaxCall),
+    /// A binding `name = value` (either `binding_input` or inside `substitute`).
+    Binding { name: SyntaxRange, level: u64 },
+    /// The left-hand value expression of a comparison at `level`.
+    ComparisonLeft { level: u64 },
+    /// The right-hand value expression of a comparison at `level`.
+    ComparisonRight {
+        left: SyntaxPart,
+        relation: Relation,
+        level: u64,
+    },
 }
 
 /// The next step of the parser.
 #[derive(Debug)]
 enum SyntaxStep {
-    /// Read an operand at this level.
+    /// Read a value operand at this level.
     Operand(u64),
-    /// Read the token after this operand.
+    /// Read the token after this value operand.
     Operator(SyntaxPart),
-    /// Apply this token, already read, after this operand.
+    /// Apply this token, already read, after this value operand.
     Follow(SyntaxPart, SyntaxToken),
+    /// Read a condition at this level.
+    Condition(u64),
+    /// Read the token after this complete condition.
+    CondOperator(SyntaxPart),
+    /// Apply this token, already read, after this complete condition.
+    CondFollow(SyntaxPart, SyntaxToken),
+    /// Read an argument of the call on top of `frames`; `true` right after `(`.
+    CallArg(bool),
+    /// Read the top-level binding of `binding_input` at this level.
+    BindingStart(u64),
 }
 
 /// The state of the parser: the position of the lexer, the nodes so far, the
-/// stack of open constructs and the count of syntax nodes.
+/// stack of open constructs, the count of syntax nodes and, for
+/// `binding_input`, the name and whole range of the top-level binding.
 struct SyntaxParser {
     position: usize,
     nodes: Vec<SyntaxNode>,
     frames: Vec<SyntaxFrame>,
     count: u64,
+    binding_name: Option<SyntaxRange>,
+    binding_range: Option<SyntaxRange>,
 }
 
-/// Reads `source` into its syntax tree.
-///
-/// Checks the bytes of the source against `max_input_bytes` and the level 1
-/// of the whole input against `max_depth`, both with the span of the whole
-/// source, before it reads any byte; then reads the tokens.
-///
-/// # Errors
-///
-/// `ResourceLimit` with `LimitField::InputBytes`, `LimitField::Depth` or
-/// `LimitField::Nodes`; `Fault(Syntax)`; `Fault(Unsupported)` for
-/// function-call syntax and the reserved names; the errors of the decimal
-/// literal function; and the request failures of the charges.
+/// Reads `source` as a value expression (`input`) into its syntax tree.
 pub(super) fn read(source: &str, context: &mut Context) -> Result<SyntaxTree> {
+    check_entry(source, context)?;
+    let parser = read_tokens_from(source, SyntaxStep::Operand(1), context)?;
+    Ok(SyntaxTree {
+        nodes: parser.nodes,
+    })
+}
+
+/// Reads `source` as a condition (`condition_input`) into its syntax tree.
+pub(super) fn read_condition(source: &str, context: &mut Context) -> Result<SyntaxTree> {
+    check_entry(source, context)?;
+    let parser = read_tokens_from(source, SyntaxStep::Condition(1), context)?;
+    Ok(SyntaxTree {
+        nodes: parser.nodes,
+    })
+}
+
+/// Reads `source` as a binding (`binding_input`) into its name and syntax tree.
+pub(super) fn read_binding(source: &str, context: &mut Context) -> Result<SyntaxBindingTree> {
+    check_entry(source, context)?;
+    let parser = read_tokens_from(source, SyntaxStep::BindingStart(1), context)?;
+    let whole = SyntaxRange::new(0, source.len());
+    match (parser.binding_name, parser.binding_range) {
+        (Some(name), Some(range)) => Ok(SyntaxBindingTree {
+            name,
+            range,
+            tree: SyntaxTree {
+                nodes: parser.nodes,
+            },
+        }),
+        _ => Err(internal(whole)),
+    }
+}
+
+/// Reads `source` as an assumption scope (`scope_input`) into its list of facts.
+pub(super) fn read_scope(source: &str, context: &mut Context) -> Result<Vec<SyntaxFact>> {
+    check_entry(source, context)?;
+    read_scope_facts(source, context)
+}
+
+/// Checks `max_input_bytes` and level 1 against `max_depth` before reading
+/// any byte of `source`.
+fn check_entry(source: &str, context: &Context) -> Result<()> {
     let whole = SyntaxRange::new(0, source.len());
     context.check_at(LimitField::InputBytes, source.len() as u64, whole.span())?;
     context.check_at(LimitField::Depth, 1, whole.span())?;
-    read_tokens(source, context)
+    Ok(())
 }
 
-/// Reads the tokens of `source` until the input is complete.
-fn read_tokens(source: &str, context: &mut Context) -> Result<SyntaxTree> {
+/// Reads tokens from `source` starting at `initial`, until the input is
+/// complete.
+fn read_tokens_from(
+    source: &str,
+    initial: SyntaxStep,
+    context: &mut Context,
+) -> Result<SyntaxParser> {
     let mut parser = SyntaxParser {
         position: 0,
         nodes: Vec::new(),
         frames: Vec::new(),
         count: 0,
+        binding_name: None,
+        binding_range: None,
     };
-    let mut step = SyntaxStep::Operand(1);
+    let mut step = initial;
     while let Some(next) = advance(source, &mut parser, step, context)? {
         step = next;
     }
-    Ok(SyntaxTree {
-        nodes: parser.nodes,
-    })
+    Ok(parser)
+}
+
+/// Reads the comma-separated facts of `scope_input`.
+fn read_scope_facts(source: &str, context: &mut Context) -> Result<Vec<SyntaxFact>> {
+    let mut position = 0;
+    let mut count: u64 = 0;
+    let mut facts = Vec::new();
+    let mut more = true;
+    while more {
+        let (fact, has_next) = read_one_fact(source, &mut position, &mut count, context)?;
+        facts.push(fact);
+        more = has_next;
+    }
+    Ok(facts)
+}
+
+/// Reads one `identifier : property` fact and its following `,` or end of
+/// input; returns the fact and whether another fact follows.
+fn read_one_fact(
+    source: &str,
+    position: &mut usize,
+    count: &mut u64,
+    context: &mut Context,
+) -> Result<(SyntaxFact, bool)> {
+    let sym_tok = next_token(source, position, true, context)?;
+    if !matches!(sym_tok.kind, SyntaxTokenKind::Identifier) {
+        return Err(syntax(sym_tok.range, "expected a symbol name"));
+    }
+    let sym_name = text_at(source, sym_tok.range)?;
+    if is_reserved(sym_name.as_bytes()) {
+        return Err(reserved_symbol(sym_tok.range));
+    }
+    let colon_tok = next_token(source, position, true, context)?;
+    if !matches!(colon_tok.kind, SyntaxTokenKind::Colon) {
+        return Err(syntax(colon_tok.range, "expected `:`"));
+    }
+    let prop_tok = next_token(source, position, true, context)?;
+    if !matches!(prop_tok.kind, SyntaxTokenKind::Identifier) {
+        return Err(syntax(prop_tok.range, "expected a property name"));
+    }
+    let prop_text = text_at(source, prop_tok.range)?;
+    let property = match prop_text.parse::<Property>() {
+        Ok(property) => property,
+        Err(_) => return Err(syntax(prop_tok.range, "unknown assumption property")),
+    };
+    let fact_range = sym_tok.range.through(prop_tok.range);
+    let next_count = (*count).saturating_add(1);
+    context.check_storage_at(
+        Storage::new(next_count, 0),
+        LimitScope::Value,
+        fact_range.span(),
+    )?;
+    context.charge_at(NODE_CHARGE, fact_range.span())?;
+    *count = next_count;
+    let fact = SyntaxFact {
+        name: sym_tok.range,
+        property,
+        range: fact_range,
+    };
+    let sep_tok = next_token(source, position, true, context)?;
+    match sep_tok.kind {
+        SyntaxTokenKind::Comma => Ok((fact, true)),
+        SyntaxTokenKind::End => Ok((fact, false)),
+        _ => Err(syntax(
+            sep_tok.range,
+            "expected `,` or the end of the input",
+        )),
+    }
 }
 
 /// Takes one step, and returns the next one, or `None` when the input is
@@ -143,19 +329,38 @@ fn advance(
 ) -> Result<Option<SyntaxStep>> {
     match step {
         SyntaxStep::Operand(level) => {
-            let token = next_token(source, &mut parser.position, context)?;
+            let token = next_token(source, &mut parser.position, false, context)?;
             let next = operand(source, parser, token, level, context)?;
             Ok(Some(next))
         }
         SyntaxStep::Operator(part) => {
-            let token = next_token(source, &mut parser.position, context)?;
-            follow(parser, part, token, context)
+            let token = next_token(source, &mut parser.position, false, context)?;
+            follow(source, parser, part, token, context)
         }
-        SyntaxStep::Follow(part, token) => follow(parser, part, token, context),
+        SyntaxStep::Follow(part, token) => follow(source, parser, part, token, context),
+        SyntaxStep::Condition(level) => {
+            let token = next_token(source, &mut parser.position, false, context)?;
+            let next = condition_start(source, parser, token, level, context)?;
+            Ok(Some(next))
+        }
+        SyntaxStep::CondOperator(part) => {
+            let token = next_token(source, &mut parser.position, false, context)?;
+            cond_follow(source, parser, part, token, context)
+        }
+        SyntaxStep::CondFollow(part, token) => cond_follow(source, parser, part, token, context),
+        SyntaxStep::CallArg(first) => {
+            let next = call_arg(source, parser, first, context)?;
+            Ok(Some(next))
+        }
+        SyntaxStep::BindingStart(level) => {
+            let token = next_token(source, &mut parser.position, false, context)?;
+            let next = start_binding(source, parser, token, level, true, context)?;
+            Ok(Some(next))
+        }
     }
 }
 
-/// Starts the operand that `token` begins, at `level`.
+/// Starts the value operand that `token` begins, at `level`.
 fn operand(
     source: &str,
     parser: &mut SyntaxParser,
@@ -187,21 +392,14 @@ fn operand(
             Ok(SyntaxStep::Operator(part))
         }
         SyntaxTokenKind::Identifier => identifier(source, parser, token, level, context),
-        SyntaxTokenKind::Plus
-        | SyntaxTokenKind::Star
-        | SyntaxTokenKind::Slash
-        | SyntaxTokenKind::Caret
-        | SyntaxTokenKind::Close
-        | SyntaxTokenKind::End => Err(syntax(
+        _ => Err(syntax(
             token.range,
             "expected a number, an identifier, `-` or `(`",
         )),
     }
 }
 
-/// Reads the identifier `token` at `level`, which is a symbol unless it is a
-/// reserved name or the name of function-call syntax; reads the token after
-/// it to tell.
+/// Reads an identifier `token` in value position at `level`.
 fn identifier(
     source: &str,
     parser: &mut SyntaxParser,
@@ -210,27 +408,445 @@ fn identifier(
     context: &mut Context,
 ) -> Result<SyntaxStep> {
     let name = text_at(source, token.range)?;
-    if is_reserved(name.as_bytes()) {
-        return Err(Error::new(
-            FaultKind::Unsupported,
-            token.range.span(),
-            "the name is reserved for a constant of a later release",
-        ));
-    }
-    let next = next_token(source, &mut parser.position, context)?;
+    let next = next_token(source, &mut parser.position, false, context)?;
     if matches!(next.kind, SyntaxTokenKind::Open) {
-        return Err(Error::new(
-            FaultKind::Unsupported,
-            token.range.through(next.range).span(),
-            "function calls are not supported in this release",
-        ));
+        let kind = match value_call_kind(name) {
+            Some(kind) => kind,
+            None => return Err(syntax(token.range, "unknown function")),
+        };
+        return open_call(parser, kind, token.range, next.range, level, context);
     }
-    let part = parser.node(SyntaxShape::Symbol, token.range, level, context)?;
+    let shape = identifier_shape(name);
+    let part = parser.node(shape, token.range, level, context)?;
     Ok(SyntaxStep::Follow(part, next))
 }
 
-/// Applies `token`, the token after the complete operand `part`.
+/// Starts a condition at `level` from its first token `token`.
+fn condition_start(
+    source: &str,
+    parser: &mut SyntaxParser,
+    token: SyntaxToken,
+    level: u64,
+    context: &mut Context,
+) -> Result<SyntaxStep> {
+    match token.kind {
+        SyntaxTokenKind::Identifier => condition_identifier(source, parser, token, level, context),
+        SyntaxTokenKind::Number | SyntaxTokenKind::Minus | SyntaxTokenKind::Open => {
+            parser.frames.push(SyntaxFrame::ComparisonLeft { level });
+            operand(source, parser, token, level, context)
+        }
+        _ => Err(syntax(
+            token.range,
+            "expected a condition or the left side of a comparison",
+        )),
+    }
+}
+
+/// Reads an identifier `token` at the start of a condition at `level`, with
+/// two-token lookahead to distinguish truth literals, condition heads, value
+/// calls on the left of a comparison, and bare identifiers on the left of a
+/// comparison.
+fn condition_identifier(
+    source: &str,
+    parser: &mut SyntaxParser,
+    token: SyntaxToken,
+    level: u64,
+    context: &mut Context,
+) -> Result<SyntaxStep> {
+    let name = text_at(source, token.range)?;
+    let next = next_token(source, &mut parser.position, false, context)?;
+    if name == "true" || name == "false" {
+        if matches!(next.kind, SyntaxTokenKind::Open) {
+            return Err(syntax(token.range, "unknown condition head"));
+        }
+        let part = parser.node(
+            SyntaxShape::Truth(name == "true"),
+            token.range,
+            level,
+            context,
+        )?;
+        return Ok(SyntaxStep::CondFollow(part, next));
+    }
+    if matches!(next.kind, SyntaxTokenKind::Open) {
+        return condition_call(parser, name, token.range, next.range, level, context);
+    }
+    parser.frames.push(SyntaxFrame::ComparisonLeft { level });
+    let shape = identifier_shape(name);
+    let part = parser.node(shape, token.range, level, context)?;
+    Ok(SyntaxStep::Follow(part, next))
+}
+
+/// Resolves an identifier followed by `(` at the start of a condition.
+fn condition_call(
+    parser: &mut SyntaxParser,
+    name: &str,
+    head: SyntaxRange,
+    open: SyntaxRange,
+    level: u64,
+    context: &mut Context,
+) -> Result<SyntaxStep> {
+    match name {
+        "not" => open_call(parser, SyntaxCallKind::Not, head, open, level, context),
+        "and" => open_call(parser, SyntaxCallKind::And, head, open, level, context),
+        "or" => open_call(parser, SyntaxCallKind::Or, head, open, level, context),
+        "defined" => open_call(parser, SyntaxCallKind::Defined, head, open, level, context),
+        _ => {
+            if let Some(suffix) = name.strip_prefix("is_") {
+                if suffix.parse::<Property>().is_ok() {
+                    let property = SyntaxRange::new(head.start.saturating_add(3), head.end);
+                    return open_call(
+                        parser,
+                        SyntaxCallKind::Predicate(property),
+                        head,
+                        open,
+                        level,
+                        context,
+                    );
+                }
+                return Err(syntax(head, "unknown property predicate"));
+            }
+            if let Some(kind) = value_call_kind(name) {
+                parser.frames.push(SyntaxFrame::ComparisonLeft { level });
+                return open_call(parser, kind, head, open, level, context);
+            }
+            Err(syntax(head, "unknown function or condition head"))
+        }
+    }
+}
+
+/// The call kind of `name` in value position, querying the function registry
+/// for registered functions and recognizing the three special forms.
+fn value_call_kind(name: &str) -> Option<SyntaxCallKind> {
+    if let Some(id) = registry::lookup(name.as_bytes()) {
+        let arity = registry::record(id).arity;
+        return Some(SyntaxCallKind::Registered(arity));
+    }
+    match name {
+        "piecewise" => Some(SyntaxCallKind::Piecewise),
+        "derivative" => Some(SyntaxCallKind::Derivative),
+        "substitute" => Some(SyntaxCallKind::Substitute),
+        _ => None,
+    }
+}
+
+/// The leaf shape of a bare identifier (not followed by `(`) in value position.
+fn identifier_shape(name: &str) -> SyntaxShape {
+    match name {
+        "pi" | "i" => SyntaxShape::Constant,
+        "undefined" => SyntaxShape::Undefined,
+        _ => SyntaxShape::Symbol,
+    }
+}
+
+/// Opens a call frame after its head and `(`, checking `max_depth` for its
+/// arguments.
+fn open_call(
+    parser: &mut SyntaxParser,
+    kind: SyntaxCallKind,
+    head: SyntaxRange,
+    open: SyntaxRange,
+    level: u64,
+    context: &mut Context,
+) -> Result<SyntaxStep> {
+    let arg_level = deeper(level, open, context)?;
+    parser.frames.push(SyntaxFrame::Call(SyntaxCall {
+        kind,
+        head,
+        level,
+        arg_level,
+        args: Vec::new(),
+        variable: None,
+        bindings: Vec::new(),
+        count: 0,
+    }));
+    Ok(SyntaxStep::CallArg(true))
+}
+
+/// Reads the next argument of the call frame on top of `parser.frames`.
+fn call_arg(
+    source: &str,
+    parser: &mut SyntaxParser,
+    first: bool,
+    context: &mut Context,
+) -> Result<SyntaxStep> {
+    let (kind, head, arg_level, count) = match parser.frames.last() {
+        Some(SyntaxFrame::Call(call)) => (call.kind, call.head, call.arg_level, call.count),
+        _ => return Err(internal(SyntaxRange::new(parser.position, parser.position))),
+    };
+    let token = next_token(source, &mut parser.position, false, context)?;
+    if first && matches!(token.kind, SyntaxTokenKind::Close) {
+        return Err(syntax(
+            head.through(token.range),
+            "a call requires at least one argument",
+        ));
+    }
+    match arg_role(kind, count) {
+        SyntaxArgRole::Value => operand(source, parser, token, arg_level, context),
+        SyntaxArgRole::Condition => condition_start(source, parser, token, arg_level, context),
+        SyntaxArgRole::Variable => call_variable_arg(source, parser, token, context),
+        SyntaxArgRole::Binding => start_binding(source, parser, token, arg_level, false, context),
+    }
+}
+
+/// The expected role of argument `index` of a call of `kind`.
+const fn arg_role(kind: SyntaxCallKind, index: usize) -> SyntaxArgRole {
+    match kind {
+        SyntaxCallKind::Registered(_) | SyntaxCallKind::Defined | SyntaxCallKind::Predicate(_) => {
+            SyntaxArgRole::Value
+        }
+        SyntaxCallKind::Piecewise => {
+            if index == 0 {
+                SyntaxArgRole::Condition
+            } else {
+                SyntaxArgRole::Value
+            }
+        }
+        SyntaxCallKind::Derivative => {
+            if index == 1 {
+                SyntaxArgRole::Variable
+            } else {
+                SyntaxArgRole::Value
+            }
+        }
+        SyntaxCallKind::Substitute => {
+            if index == 0 {
+                SyntaxArgRole::Value
+            } else {
+                SyntaxArgRole::Binding
+            }
+        }
+        SyntaxCallKind::Not | SyntaxCallKind::And | SyntaxCallKind::Or => SyntaxArgRole::Condition,
+    }
+}
+
+/// Reads a bare variable argument (`derivative` argument 1) from `token` and
+/// advances past its separator `,` or `)`.
+fn call_variable_arg(
+    source: &str,
+    parser: &mut SyntaxParser,
+    token: SyntaxToken,
+    context: &mut Context,
+) -> Result<SyntaxStep> {
+    if !matches!(token.kind, SyntaxTokenKind::Identifier) {
+        return Err(syntax(token.range, "expected a symbol name"));
+    }
+    let name = text_at(source, token.range)?;
+    if is_reserved(name.as_bytes()) {
+        return Err(reserved_symbol(token.range));
+    }
+    parser.complete(token.range, context)?;
+    let mut call = match parser.frames.pop() {
+        Some(SyntaxFrame::Call(call)) => call,
+        _ => return Err(internal(token.range)),
+    };
+    call.variable = Some(token.range);
+    call.count = call.count.saturating_add(1);
+    let next = next_token(source, &mut parser.position, false, context)?;
+    match next.kind {
+        SyntaxTokenKind::Comma => {
+            parser.frames.push(SyntaxFrame::Call(call));
+            Ok(SyntaxStep::CallArg(false))
+        }
+        SyntaxTokenKind::Close => finish_call(source, parser, call, next, context),
+        _ => Err(syntax(next.range, "expected `,` or `)`")),
+    }
+}
+
+/// Starts a binding `identifier = expression` at `level` from its first token.
+fn start_binding(
+    source: &str,
+    parser: &mut SyntaxParser,
+    token: SyntaxToken,
+    level: u64,
+    top_level: bool,
+    context: &mut Context,
+) -> Result<SyntaxStep> {
+    if !matches!(token.kind, SyntaxTokenKind::Identifier) {
+        return Err(syntax(token.range, "expected a symbol name"));
+    }
+    let name = text_at(source, token.range)?;
+    if is_reserved(name.as_bytes()) {
+        return Err(reserved_symbol(token.range));
+    }
+    parser.complete(token.range, context)?;
+    let eq = next_token(source, &mut parser.position, false, context)?;
+    if !matches!(eq.kind, SyntaxTokenKind::Assign) {
+        return Err(syntax(eq.range, "expected `=`"));
+    }
+    let inner = deeper(level, eq.range, context)?;
+    if top_level {
+        parser.binding_name = Some(token.range);
+    }
+    parser.frames.push(SyntaxFrame::Binding {
+        name: token.range,
+        level,
+    });
+    Ok(SyntaxStep::Operand(inner))
+}
+
+/// Completes a call at its closing `)`, checking its arity (and binding
+/// uniqueness for `substitute`) before emitting its node.
+fn finish_call(
+    source: &str,
+    parser: &mut SyntaxParser,
+    call: SyntaxCall,
+    close_token: SyntaxToken,
+    context: &mut Context,
+) -> Result<SyntaxStep> {
+    let whole = call.head.through(close_token.range);
+    match call.kind {
+        SyntaxCallKind::Registered(arity) => {
+            if call.count != arity || call.args.len() != arity {
+                return Err(syntax(whole, "wrong number of arguments"));
+            }
+            let shape = SyntaxShape::Call {
+                head: call.head,
+                arguments: call.args,
+            };
+            let part = parser.node(shape, whole, call.level, context)?;
+            Ok(SyntaxStep::Operator(part))
+        }
+        SyntaxCallKind::Piecewise => {
+            if call.count != 3 || call.args.len() != 3 {
+                return Err(syntax(whole, "`piecewise` requires three arguments"));
+            }
+            let shape = SyntaxShape::Piecewise {
+                condition: call.args[0],
+                then_branch: call.args[1],
+                else_branch: call.args[2],
+            };
+            let part = parser.node(shape, whole, call.level, context)?;
+            Ok(SyntaxStep::Operator(part))
+        }
+        SyntaxCallKind::Derivative => {
+            if call.count != 3 || call.args.len() != 2 {
+                return Err(syntax(whole, "`derivative` requires three arguments"));
+            }
+            let variable = match call.variable {
+                Some(variable) => variable,
+                None => return Err(internal(whole)),
+            };
+            let shape = SyntaxShape::Derivative {
+                expr: call.args[0],
+                variable,
+                order: call.args[1],
+            };
+            let part = parser.node(shape, whole, call.level, context)?;
+            Ok(SyntaxStep::Operator(part))
+        }
+        SyntaxCallKind::Substitute => {
+            if call.count < 2 || call.args.len() != 1 || call.bindings.is_empty() {
+                return Err(syntax(
+                    whole,
+                    "`substitute` requires a target and at least one binding",
+                ));
+            }
+            check_unique_bindings(source, &call.bindings, context)?;
+            let shape = SyntaxShape::Substitute {
+                target: call.args[0],
+                bindings: call.bindings,
+            };
+            let part = parser.node(shape, whole, call.level, context)?;
+            Ok(SyntaxStep::Operator(part))
+        }
+        SyntaxCallKind::Not => {
+            if call.count != 1 || call.args.len() != 1 {
+                return Err(syntax(whole, "`not` requires one condition argument"));
+            }
+            let part = parser.node(SyntaxShape::Not(call.args[0]), whole, call.level, context)?;
+            Ok(SyntaxStep::CondOperator(part))
+        }
+        SyntaxCallKind::And => {
+            if call.count < 2 || call.args.len() < 2 {
+                return Err(syntax(
+                    whole,
+                    "`and` requires at least two condition arguments",
+                ));
+            }
+            let part = parser.node(SyntaxShape::And(call.args), whole, call.level, context)?;
+            Ok(SyntaxStep::CondOperator(part))
+        }
+        SyntaxCallKind::Or => {
+            if call.count < 2 || call.args.len() < 2 {
+                return Err(syntax(
+                    whole,
+                    "`or` requires at least two condition arguments",
+                ));
+            }
+            let part = parser.node(SyntaxShape::Or(call.args), whole, call.level, context)?;
+            Ok(SyntaxStep::CondOperator(part))
+        }
+        SyntaxCallKind::Defined => {
+            if call.count != 1 || call.args.len() != 1 {
+                return Err(syntax(whole, "`defined` requires one value argument"));
+            }
+            let part = parser.node(
+                SyntaxShape::Defined(call.args[0]),
+                whole,
+                call.level,
+                context,
+            )?;
+            Ok(SyntaxStep::CondOperator(part))
+        }
+        SyntaxCallKind::Predicate(property) => {
+            if call.count != 1 || call.args.len() != 1 {
+                return Err(syntax(
+                    whole,
+                    "a property predicate requires one value argument",
+                ));
+            }
+            let shape = SyntaxShape::Predicate {
+                property,
+                operand: call.args[0],
+            };
+            let part = parser.node(shape, whole, call.level, context)?;
+            Ok(SyntaxStep::CondOperator(part))
+        }
+    }
+}
+
+/// Verifies that every binding in `bindings` binds a distinct symbol name,
+/// charging one work unit per binding at its name span.
+///
+/// # Errors
+///
+/// `Fault(Syntax)` at the span of the first duplicate name in reading order,
+/// or the request failures of the charges.
+fn check_unique_bindings(
+    source: &str,
+    bindings: &[SyntaxBindingNode],
+    context: &mut Context,
+) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    let mut index = 0;
+    while index < bindings.len() {
+        insert_unique_binding(source, bindings[index].name, &mut seen, context)?;
+        index += 1;
+    }
+    Ok(())
+}
+
+/// Charges one work unit for `name_range` and inserts its text into `seen`.
+fn insert_unique_binding<'a>(
+    source: &'a str,
+    name_range: SyntaxRange,
+    seen: &mut BTreeSet<&'a str>,
+    context: &mut Context,
+) -> Result<()> {
+    context.charge_at(NODE_CHARGE, name_range.span())?;
+    let name = text_at(source, name_range)?;
+    if !seen.insert(name) {
+        return Err(syntax(
+            name_range,
+            "duplicate binding variable in `substitute`",
+        ));
+    }
+    Ok(())
+}
+
+/// Applies `token`, the token after the complete value operand `part`.
 fn follow(
+    source: &str,
     parser: &mut SyntaxParser,
     part: SyntaxPart,
     token: SyntaxToken,
@@ -242,23 +858,34 @@ fn follow(
             parser.frames.push(SyntaxFrame::Power { base: part });
             Ok(Some(SyntaxStep::Operand(inner)))
         }
-        SyntaxTokenKind::Number | SyntaxTokenKind::Identifier | SyntaxTokenKind::Open => Err(
-            syntax(token.range, "expected an operator or the end of the input"),
-        ),
+        SyntaxTokenKind::Number
+        | SyntaxTokenKind::Identifier
+        | SyntaxTokenKind::Open
+        | SyntaxTokenKind::Assign
+        | SyntaxTokenKind::Colon => Err(syntax(
+            token.range,
+            "expected an operator or the end of the input",
+        )),
         SyntaxTokenKind::Plus
         | SyntaxTokenKind::Minus
         | SyntaxTokenKind::Star
         | SyntaxTokenKind::Slash
         | SyntaxTokenKind::Close
-        | SyntaxTokenKind::End => close(parser, part, token, context),
+        | SyntaxTokenKind::Comma
+        | SyntaxTokenKind::Equal
+        | SyntaxTokenKind::NotEqual
+        | SyntaxTokenKind::Less
+        | SyntaxTokenKind::LessEqual
+        | SyntaxTokenKind::Greater
+        | SyntaxTokenKind::GreaterEqual
+        | SyntaxTokenKind::End => close(source, parser, part, token, context),
     }
 }
 
-/// Applies the binary operator, the `)` or the end of the input `token`
-/// after the operand `part` to the construct on top of the stack: closes it
-/// when it binds more tightly than the token, and otherwise continues it or
-/// opens a new chain.
+/// Applies `token` after the complete value operand `part` to the construct on
+/// top of the stack.
 fn close(
+    source: &str,
     parser: &mut SyntaxParser,
     part: SyntaxPart,
     token: SyntaxToken,
@@ -285,10 +912,56 @@ fn close(
             Ok(Some(SyntaxStep::Follow(power, token)))
         }
         Some(SyntaxFrame::Chain(chain)) => chain_step(parser, chain, part, token, context),
+        Some(SyntaxFrame::Call(call)) => {
+            call_value_step(source, parser, call, part, token, context)
+        }
+        Some(SyntaxFrame::Binding { name, level }) => {
+            binding_step(source, parser, name, level, part, token, context)
+        }
+        Some(SyntaxFrame::ComparisonLeft { level }) => {
+            comparison_left_step(parser, level, part, token, context)
+        }
+        Some(SyntaxFrame::ComparisonRight {
+            left,
+            relation,
+            level,
+        }) => comparison_right_step(parser, left, relation, level, part, token, context),
     }
 }
 
-/// Applies `token` after the operand `part` when no construct is open.
+/// Applies `token` after a complete condition `part`.
+fn cond_follow(
+    source: &str,
+    parser: &mut SyntaxParser,
+    part: SyntaxPart,
+    token: SyntaxToken,
+    context: &mut Context,
+) -> Result<Option<SyntaxStep>> {
+    match parser.frames.pop() {
+        None => match token.kind {
+            SyntaxTokenKind::End => Ok(None),
+            _ => Err(syntax(token.range, "expected the end of the input")),
+        },
+        Some(SyntaxFrame::Call(mut call)) => match token.kind {
+            SyntaxTokenKind::Comma => {
+                call.args.push(part.node);
+                call.count = call.count.saturating_add(1);
+                parser.frames.push(SyntaxFrame::Call(call));
+                Ok(Some(SyntaxStep::CallArg(false)))
+            }
+            SyntaxTokenKind::Close => {
+                call.args.push(part.node);
+                call.count = call.count.saturating_add(1);
+                let next = finish_call(source, parser, call, token, context)?;
+                Ok(Some(next))
+            }
+            _ => Err(syntax(token.range, "expected `,` or `)`")),
+        },
+        Some(_) => Err(internal(token.range)),
+    }
+}
+
+/// Applies `token` after the value operand `part` when no construct is open.
 fn outermost(
     parser: &mut SyntaxParser,
     part: SyntaxPart,
@@ -302,10 +975,17 @@ fn outermost(
         | SyntaxTokenKind::Minus
         | SyntaxTokenKind::Star
         | SyntaxTokenKind::Slash => start_chain(parser, part, token, context),
-        SyntaxTokenKind::Number
-        | SyntaxTokenKind::Identifier
-        | SyntaxTokenKind::Caret
-        | SyntaxTokenKind::Open => Err(internal(token.range)),
+        SyntaxTokenKind::Comma
+        | SyntaxTokenKind::Equal
+        | SyntaxTokenKind::NotEqual
+        | SyntaxTokenKind::Less
+        | SyntaxTokenKind::LessEqual
+        | SyntaxTokenKind::Greater
+        | SyntaxTokenKind::GreaterEqual => Err(syntax(
+            token.range,
+            "expected an operator or the end of the input",
+        )),
+        _ => Err(internal(token.range)),
     }
 }
 
@@ -328,7 +1008,6 @@ fn group(
             };
             Ok(Some(SyntaxStep::Operator(enclosed)))
         }
-        SyntaxTokenKind::End => Err(syntax(token.range, "expected `)`")),
         SyntaxTokenKind::Plus
         | SyntaxTokenKind::Minus
         | SyntaxTokenKind::Star
@@ -336,10 +1015,231 @@ fn group(
             parser.frames.push(SyntaxFrame::Group { open, level });
             start_chain(parser, part, token, context)
         }
-        SyntaxTokenKind::Number
-        | SyntaxTokenKind::Identifier
-        | SyntaxTokenKind::Caret
-        | SyntaxTokenKind::Open => Err(internal(token.range)),
+        SyntaxTokenKind::End
+        | SyntaxTokenKind::Comma
+        | SyntaxTokenKind::Equal
+        | SyntaxTokenKind::NotEqual
+        | SyntaxTokenKind::Less
+        | SyntaxTokenKind::LessEqual
+        | SyntaxTokenKind::Greater
+        | SyntaxTokenKind::GreaterEqual => Err(syntax(token.range, "expected `)`")),
+        _ => Err(internal(token.range)),
+    }
+}
+
+/// Applies `token` after a value argument `part` of an open call `call`.
+fn call_value_step(
+    source: &str,
+    parser: &mut SyntaxParser,
+    mut call: SyntaxCall,
+    part: SyntaxPart,
+    token: SyntaxToken,
+    context: &mut Context,
+) -> Result<Option<SyntaxStep>> {
+    match token.kind {
+        SyntaxTokenKind::Plus
+        | SyntaxTokenKind::Minus
+        | SyntaxTokenKind::Star
+        | SyntaxTokenKind::Slash => {
+            parser.frames.push(SyntaxFrame::Call(call));
+            start_chain(parser, part, token, context)
+        }
+        SyntaxTokenKind::Comma => {
+            call.args.push(part.node);
+            call.count = call.count.saturating_add(1);
+            parser.frames.push(SyntaxFrame::Call(call));
+            Ok(Some(SyntaxStep::CallArg(false)))
+        }
+        SyntaxTokenKind::Close => {
+            call.args.push(part.node);
+            call.count = call.count.saturating_add(1);
+            let next = finish_call(source, parser, call, token, context)?;
+            Ok(Some(next))
+        }
+        SyntaxTokenKind::End
+        | SyntaxTokenKind::Equal
+        | SyntaxTokenKind::NotEqual
+        | SyntaxTokenKind::Less
+        | SyntaxTokenKind::LessEqual
+        | SyntaxTokenKind::Greater
+        | SyntaxTokenKind::GreaterEqual => Err(syntax(token.range, "expected `,` or `)`")),
+        _ => Err(internal(token.range)),
+    }
+}
+
+/// Applies `token` after the value expression `part` of an open binding.
+fn binding_step(
+    source: &str,
+    parser: &mut SyntaxParser,
+    name: SyntaxRange,
+    level: u64,
+    part: SyntaxPart,
+    token: SyntaxToken,
+    context: &mut Context,
+) -> Result<Option<SyntaxStep>> {
+    match token.kind {
+        SyntaxTokenKind::Plus
+        | SyntaxTokenKind::Minus
+        | SyntaxTokenKind::Star
+        | SyntaxTokenKind::Slash => {
+            parser.frames.push(SyntaxFrame::Binding { name, level });
+            start_chain(parser, part, token, context)
+        }
+        _ => finish_binding(source, parser, name, part, token, context),
+    }
+}
+
+/// Closes an open binding at `token`, either at the root of `binding_input`
+/// or inside a `substitute` call.
+fn finish_binding(
+    source: &str,
+    parser: &mut SyntaxParser,
+    name: SyntaxRange,
+    part: SyntaxPart,
+    token: SyntaxToken,
+    context: &mut Context,
+) -> Result<Option<SyntaxStep>> {
+    let range = name.through(part.outer);
+    match parser.frames.pop() {
+        None => match token.kind {
+            SyntaxTokenKind::End => {
+                parser.complete(range, context)?;
+                parser.binding_range = Some(range);
+                Ok(None)
+            }
+            SyntaxTokenKind::Close
+            | SyntaxTokenKind::Comma
+            | SyntaxTokenKind::Equal
+            | SyntaxTokenKind::NotEqual
+            | SyntaxTokenKind::Less
+            | SyntaxTokenKind::LessEqual
+            | SyntaxTokenKind::Greater
+            | SyntaxTokenKind::GreaterEqual => {
+                Err(syntax(token.range, "expected the end of the input"))
+            }
+            _ => Err(internal(token.range)),
+        },
+        Some(SyntaxFrame::Call(mut call)) => match token.kind {
+            SyntaxTokenKind::Comma => {
+                parser.complete(range, context)?;
+                call.bindings.push(SyntaxBindingNode {
+                    name,
+                    value: part.node,
+                    range,
+                });
+                call.count = call.count.saturating_add(1);
+                parser.frames.push(SyntaxFrame::Call(call));
+                Ok(Some(SyntaxStep::CallArg(false)))
+            }
+            SyntaxTokenKind::Close => {
+                parser.complete(range, context)?;
+                call.bindings.push(SyntaxBindingNode {
+                    name,
+                    value: part.node,
+                    range,
+                });
+                call.count = call.count.saturating_add(1);
+                let next = finish_call(source, parser, call, token, context)?;
+                Ok(Some(next))
+            }
+            SyntaxTokenKind::End
+            | SyntaxTokenKind::Equal
+            | SyntaxTokenKind::NotEqual
+            | SyntaxTokenKind::Less
+            | SyntaxTokenKind::LessEqual
+            | SyntaxTokenKind::Greater
+            | SyntaxTokenKind::GreaterEqual => Err(syntax(token.range, "expected `,` or `)`")),
+            _ => Err(internal(token.range)),
+        },
+        Some(_) => Err(internal(token.range)),
+    }
+}
+
+/// Applies `token` after the left-hand value expression `part` of a comparison.
+fn comparison_left_step(
+    parser: &mut SyntaxParser,
+    level: u64,
+    part: SyntaxPart,
+    token: SyntaxToken,
+    context: &mut Context,
+) -> Result<Option<SyntaxStep>> {
+    match token.kind {
+        SyntaxTokenKind::Plus
+        | SyntaxTokenKind::Minus
+        | SyntaxTokenKind::Star
+        | SyntaxTokenKind::Slash => {
+            parser.frames.push(SyntaxFrame::ComparisonLeft { level });
+            start_chain(parser, part, token, context)
+        }
+        _ => match relation_of(token.kind) {
+            Some(relation) => {
+                let inner = deeper(level, token.range, context)?;
+                parser.frames.push(SyntaxFrame::ComparisonRight {
+                    left: part,
+                    relation,
+                    level,
+                });
+                Ok(Some(SyntaxStep::Operand(inner)))
+            }
+            None => Err(syntax(token.range, "expected a comparison operator")),
+        },
+    }
+}
+
+/// Applies `token` after the right-hand value expression `part` of a comparison.
+fn comparison_right_step(
+    parser: &mut SyntaxParser,
+    left: SyntaxPart,
+    relation: Relation,
+    level: u64,
+    part: SyntaxPart,
+    token: SyntaxToken,
+    context: &mut Context,
+) -> Result<Option<SyntaxStep>> {
+    match token.kind {
+        SyntaxTokenKind::Plus
+        | SyntaxTokenKind::Minus
+        | SyntaxTokenKind::Star
+        | SyntaxTokenKind::Slash => {
+            parser.frames.push(SyntaxFrame::ComparisonRight {
+                left,
+                relation,
+                level,
+            });
+            start_chain(parser, part, token, context)
+        }
+        SyntaxTokenKind::End
+        | SyntaxTokenKind::Comma
+        | SyntaxTokenKind::Close
+        | SyntaxTokenKind::Equal
+        | SyntaxTokenKind::NotEqual
+        | SyntaxTokenKind::Less
+        | SyntaxTokenKind::LessEqual
+        | SyntaxTokenKind::Greater
+        | SyntaxTokenKind::GreaterEqual => {
+            let range = left.outer.through(part.outer);
+            let shape = SyntaxShape::Comparison {
+                relation,
+                left: left.node,
+                right: part.node,
+            };
+            let condition = parser.node(shape, range, level, context)?;
+            Ok(Some(SyntaxStep::CondFollow(condition, token)))
+        }
+        _ => Err(internal(token.range)),
+    }
+}
+
+/// The comparison relation corresponding to `kind`, if any.
+const fn relation_of(kind: SyntaxTokenKind) -> Option<Relation> {
+    match kind {
+        SyntaxTokenKind::Equal => Some(Relation::Eq),
+        SyntaxTokenKind::NotEqual => Some(Relation::Ne),
+        SyntaxTokenKind::Less => Some(Relation::Lt),
+        SyntaxTokenKind::LessEqual => Some(Relation::Le),
+        SyntaxTokenKind::Greater => Some(Relation::Gt),
+        SyntaxTokenKind::GreaterEqual => Some(Relation::Ge),
+        _ => None,
     }
 }
 
@@ -366,15 +1266,16 @@ fn chain_step(
             SyntaxTokenKind::Plus
             | SyntaxTokenKind::Minus
             | SyntaxTokenKind::Close
+            | SyntaxTokenKind::Comma
+            | SyntaxTokenKind::Equal
+            | SyntaxTokenKind::NotEqual
+            | SyntaxTokenKind::Less
+            | SyntaxTokenKind::LessEqual
+            | SyntaxTokenKind::Greater
+            | SyntaxTokenKind::GreaterEqual
             | SyntaxTokenKind::End,
         ) => false,
-        (
-            SyntaxChainKind::Sum | SyntaxChainKind::Product,
-            SyntaxTokenKind::Number
-            | SyntaxTokenKind::Identifier
-            | SyntaxTokenKind::Caret
-            | SyntaxTokenKind::Open,
-        ) => return Err(internal(token.range)),
+        _ => return Err(internal(token.range)),
     };
     if continues {
         continue_chain(parser, chain, part, token, context)
@@ -438,12 +1339,7 @@ const fn chain_operator(token: SyntaxToken) -> Option<(SyntaxChainKind, SyntaxOp
         SyntaxTokenKind::Minus => Some((SyntaxChainKind::Sum, SyntaxOperator::Subtract)),
         SyntaxTokenKind::Star => Some((SyntaxChainKind::Product, SyntaxOperator::Multiply)),
         SyntaxTokenKind::Slash => Some((SyntaxChainKind::Product, SyntaxOperator::Divide)),
-        SyntaxTokenKind::Number
-        | SyntaxTokenKind::Identifier
-        | SyntaxTokenKind::Caret
-        | SyntaxTokenKind::Open
-        | SyntaxTokenKind::Close
-        | SyntaxTokenKind::End => None,
+        _ => None,
     }
 }
 
@@ -550,6 +1446,16 @@ fn deeper(level: u64, range: SyntaxRange, context: &Context) -> Result<u64> {
 /// A syntax error at `range`.
 fn syntax(range: SyntaxRange, message: &str) -> Error {
     Error::new(FaultKind::Syntax, range.span(), message)
+}
+
+/// The fault of a reserved name (`pi`, `i`, `undefined`) used where a symbol
+/// name is required, at `range`.
+fn reserved_symbol(range: SyntaxRange) -> Error {
+    Error::new(
+        FaultKind::Unsupported,
+        range.span(),
+        "the name is reserved and cannot be used as a symbol",
+    )
 }
 
 /// The fault of a state that the rules of the parser exclude, at `range`.

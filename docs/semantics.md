@@ -1,9 +1,12 @@
 # Input syntax and semantics
 
 This document states the one grammar of the input of kalyx, the text of an
-expression that a request gives to the library, and how that text becomes a
-term of the [term core](components/terms/contract.md). The parser,
-`kalyx::syntax::parse` (also `kalyx::parse`), reads it. Its
+expression, condition, binding or assumption scope that a request gives to the
+library, and how that text becomes a term of the
+[term core](components/terms/contract.md) or an
+[assumption scope](components/assumptions/contract.md). The parser exposes
+four entry points in `kalyx::syntax`: `parse` (also `kalyx::parse`),
+`parse_condition`, `parse_binding` and `parse_scope`. Its
 [contract](components/syntax/contract.md) states the limits of the parser
 with their measures, its charges, its spans and errors, and its tests. The
 section [output lines](#output-lines) states the bytes of the one output
@@ -13,26 +16,32 @@ the kinds of values that a line writes, and the last section,
 [the command-line program](#the-command-line-program), the forms of the
 program `kalyx`, its line format and its exit statuses.
 
-**Status.** The grammar of this release reads numbers, identifiers, the binary
-operators `+`, `-`, `*`, `/` and `^`, parentheses and unary minus, and is
-implemented in `src/syntax.rs` and `src/syntax/`. Later releases extend it as
+**Status.** The grammar of this release reads value expressions (numbers, the
+named constants `pi` and `i`, `undefined`, identifiers, calls of registered
+functions and of the special forms `piecewise`, `derivative` and `substitute`,
+the binary operators `+`, `-`, `*`, `/` and `^`, parentheses and unary minus),
+conditions (`true`, `false`, comparisons `==`, `!=`, `<`, `<=`, `>`, `>=`,
+property predicates `is_<property>`, `defined`, and the connectives `not`,
+`and` and `or`), bindings (`identifier = expression`) and assumption scopes
+(`identifier: property, ...`), and is implemented in `src/syntax.rs` and
+`src/syntax/`. Later releases extend it as
 [the single-grammar rule](#the-single-grammar-rule) states. The output lines
 are implemented in `src/command/line.rs`, and the command-line program in
 `src/main.rs`.
 
 ## The single-grammar rule
 
-kalyx has one input grammar. Every expression that the library reads is read
-by this grammar, and a feature that needs more syntax extends this grammar; it
-never writes a scanner or a parser of its own. An extension only adds
-productions for input that the grammar rejects, and never changes the meaning
-or the canonical form of input that the grammar accepts: an input accepted by
-this release reads the same in every later release. For this reason the
-reserved names, function-call syntax, juxtaposition and the number literals
-beyond the forms `1` and `1.5` are errors today, so that later releases can
+kalyx has one input grammar. Every expression, condition, binding and
+assumption scope that the library reads is read by this grammar, and a feature
+that needs more syntax extends this grammar; it never writes a scanner or a
+parser of its own. An extension only adds productions for input that the
+grammar rejects, and never changes the meaning or the canonical form of input
+that the grammar accepts: an input accepted by an earlier release reads the
+same in every later release. For this reason juxtaposition and number literals
+beyond the forms `1` and `1.5` remain errors today, so that later releases can
 give them a meaning.
 
-The rule covers the text of expressions. The arguments of the command-line
+The rule covers the text of operands. The arguments of the command-line
 program and the tab-separated fields and limits of its input lines frame a
 request around that text and are outside the grammar; see
 [the command-line program](#the-command-line-program).
@@ -44,21 +53,56 @@ The grammar in ISO EBNF, where `,` is concatenation, `|` alternation,
 words:
 
 ```text
-input      = expression ;
-expression = term , { ( "+" | "-" ) , term } ;
-term       = unary , { ( "*" | "/" ) , unary } ;
-unary      = "-" , unary | power ;
-power      = primary , [ "^" , unary ] ;
-primary    = number | identifier | "(" , expression , ")" ;
-number     = digit , { digit } , [ "." , digit , { digit } ] ;
-identifier = ( letter | "_" ) , { letter | digit | "_" } ;
-letter     = ? an ASCII letter, "A" to "Z" or "a" to "z" ? ;
-digit      = ? an ASCII digit, "0" to "9" ? ;
+input           = expression ;
+condition_input = condition ;
+binding_input   = binding ;
+scope_input     = fact , { "," , fact } ;
+
+expression      = term , { ( "+" | "-" ) , term } ;
+term            = unary , { ( "*" | "/" ) , unary } ;
+unary           = "-" , unary | power ;
+power           = primary , [ "^" , unary ] ;
+primary         = number
+                | value_call
+                | identifier
+                | "(" , expression , ")" ;
+
+value_call      = registered_call
+                | piecewise_call
+                | derivative_call
+                | substitute_call ;
+registered_call = ? a function name held by the function registry ? , "(" , expression , { "," , expression } , ")" ;
+piecewise_call  = "piecewise" , "(" , condition , "," , expression , "," , expression , ")" ;
+derivative_call = "derivative" , "(" , expression , "," , identifier , "," , expression , ")" ;
+substitute_call = "substitute" , "(" , expression , "," , binding , { "," , binding } , ")" ;
+binding         = identifier , "=" , expression ;
+
+condition       = "true"
+                | "false"
+                | connective_call
+                | predicate_call
+                | comparison ;
+connective_call = "not" , "(" , condition , ")"
+                | ( "and" | "or" ) , "(" , condition , "," , condition , { "," , condition } , ")" ;
+predicate_call  = ( "defined" | property_head ) , "(" , expression , ")" ;
+property_head   = "is_" , property_name ;
+comparison      = expression , relation , expression ;
+relation        = "==" | "!=" | "<" | "<=" | ">" | ">=" ;
+
+fact            = identifier , ":" , property_name ;
+property_name   = "complex" | "real" | "integer" | "positive" | "negative"
+                | "nonnegative" | "nonpositive" | "zero" | "nonzero" ;
+
+number          = digit , { digit } , [ "." , digit , { digit } ] ;
+identifier      = ( letter | "_" ) , { letter | digit | "_" } ;
+letter          = ? an ASCII letter, "A" to "Z" or "a" to "z" ? ;
+digit           = ? an ASCII digit, "0" to "9" ? ;
 ```
 
 The [lexical rules](#lexical-rules) below add what the productions do not
 show: where whitespace may stand, how far a number literal extends, the
-reserved names and function-call syntax.
+reserved names, the registered function names and two-token lookahead in
+condition position.
 
 ### Precedence and associativity
 
@@ -66,31 +110,48 @@ From the tightest binding to the loosest:
 
 | Operators | Associativity | Examples |
 | --- | --- | --- |
-| Parentheses | grouping | `(1+2)*3` is 9 |
+| Parentheses and calls | grouping | `(1+2)*3` is 9; `sin(x)^2` is $(\sin x)^2$ |
 | `^` | right | `2^3^2` is $2^9 = 512$; `(2^3)^2` is 64 |
 | unary `-` | prefix | `-2^2` is $-4$; `(-2)^2` is 4; `-3^2*2` is $-18$ |
 | `*`, `/` | left | `8/4/2` is 1; `2/3*3` is 2 |
 | `+`, `-` | left | `5-2-1` is 2 |
+| `==`, `!=`, `<`, `<=`, `>`, `>=` | non-associative (conditions only) | `x + 1 <= 2*y`; `0 < x < 1` is a syntax error |
 
 So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
 
 - **Unary minus.** A unary minus binds less tightly than `^` and more tightly
-  than `*` and `/`. It may start every operand: the input, the contents of
-  parentheses, the operand after a binary operator and the operand of another
-  unary minus. So `2*-3+4` is $-2$, `1--1` is 2 and `--2` is 2.
+  than `*` and `/`. It may start every value operand: the input, the contents
+  of parentheses, a value argument of a call, the right-hand side of a binding,
+  either side of a comparison, the operand after a binary operator and the operand of
+  another unary minus. So `2*-3+4` is $-2$, `1--1` is 2 and `--2` is 2.
 - **Unary minus after `^`.** It may follow `^`: the exponent of a power is a
   `unary`, which may itself be a power. So `2^-2` is $2^{-2} = 1/4$, `-2^-2`
   is $-1/4$, and `2^-1^2` is $2^{-(1^2)} = 1/2$.
 - **No unary plus.** `+1` and `1++2` are syntax errors.
+- **Disjoint value and condition classes.** Values and conditions never mix
+  implicitly. Comparisons, `true`, `false`, `not`, `and`, `or`, `defined` and
+  `is_<property>` are recognized as conditions only in condition position
+  (`condition_input`, the first argument of `piecewise`, and the arguments of
+  `not`, `and` and `or`). In condition position, two-token lookahead
+  distinguishes a bare `true` or `false` (truth literal, so `true == x` fails
+  at `==`, while `(true) == x` compares the symbol `true` with `x`), a
+  condition head followed by `(` (`not(`, `and(`, `or(`, `defined(`,
+  `is_<property>(`), a value call followed by `(` starting the left-hand side
+  of a comparison (`sin(x) > 0`), and any bare identifier such as `not == 1`
+  or `defined + 1 >= 0` starting the left-hand side of a comparison.
 
 ### Lexical rules
 
 - **Characters and whitespace.** The input is UTF-8 text, and every token is
   ASCII. Whitespace, which is space, tab, line feed, form feed and carriage
-  return, separates tokens and has no other meaning. Any other character that
-  starts no token, such as a vertical tab, `=`, `,` or any character outside
-  ASCII, is a syntax error with the span of the whole character: `1+λ` fails
-  at bytes 2 to 4.
+  return, separates tokens and has no other meaning. The punctuation and
+  operator tokens are `+`, `-`, `*`, `/`, `^`, `(`, `)`, `,`, `=`, `==`, `!=`,
+  `<`, `<=`, `>`, `>=`, and (only in `scope_input`) `:`. The two-byte
+  operators `==`, `!=`, `<=` and `>=` are scanned greedily. A bare `!` not
+  followed by `=`, a `:` outside `scope_input`, or any other character that
+  starts no token (such as a vertical tab or any character outside ASCII) is a
+  syntax error with the span of the whole character: `1+λ` fails at bytes 2 to
+  4.
 - **Number literals.** A number literal starts with a digit or a point, and
   the token runs over every ASCII letter, digit, `_` and point that follows
   without whitespace. The whole run is one literal, and in this release it
@@ -108,29 +169,42 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
 - **Identifiers.** An identifier is an ASCII letter or `_`, followed by ASCII
   letters, digits and `_`: the rule of
   [symbol names](components/terms/contract.md#symbol-names) of the term core,
-  which the parser shares with it. Identifiers are case-sensitive, and an
-  identifier is the name of a symbol.
-- **Reserved names.** `pi`, `i` and `undefined` are reserved for the constants
-  $\pi$, $i$ and the undefined value of a later release. Where an operand is
-  expected, they fail with `Unsupported` and the span of the name as soon as
-  they are read, before the token after them, also when `(` follows: `pi(x)`
-  fails with the span of `pi`. Names that only resemble them, such as `Pi`,
-  `ii` or `pi2`, are ordinary identifiers. A later release takes the names of
-  new constants only from this list or from spellings that are errors in this
-  release.
-- **Function-call syntax.** An identifier followed by `(`, with or without
-  whitespace between them, is function-call syntax: `f(x)`, `f (x)` and
-  `max(x, y)`. It is reserved for the function calls of a later release and,
-  where an operand is expected, fails with `Unsupported` and the span from the
-  start of the name to the end of the `(`, whatever follows it.
+  which the parser shares with it. Identifiers are case-sensitive. Not
+  followed by `(`, an identifier in value position is a named constant (`pi`,
+  `i`), the undefined primary (`undefined`), or an ordinary symbol (`x`,
+  `true`, `sin`, `not`, `is_real`, and so on).
+- **Reserved names.** `pi`, `i` and `undefined` are reserved: `pi` and `i`
+  name the constants $\pi$ and $i$, and `undefined` denotes the undefined
+  primary, which is accepted during reading and fails with `OutsideDomain` if
+  evaluated during building (so `piecewise(true, 1, undefined)` yields `1`).
+  None of the three is a symbol name: where a symbol name is required (the
+  variable slot of `derivative`, a binding name in `binding_input` or
+  `substitute`, or a symbol name in `scope_input`), each fails with
+  `Unsupported` and the span of the name as soon as it is read. Calling any of
+  them (`pi(x)`, `i(x)`, `undefined(x)`) fails with `Syntax` at the name.
+  Names that only resemble them, such as `Pi`, `ii`, `pi2` or `undefined_`,
+  are ordinary symbols.
+- **Calls.** An identifier followed by `(`, with or without whitespace between
+  them, is a call. In value position, the accepted heads are the eleven
+  functions of the [function registry](components/registry/contract.md)
+  (`sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `exp`, `log`, `sqrt`, `rootn`
+  and `abs`, whose arities come from the registry) and the three special forms
+  `piecewise`, `derivative` and `substitute`. In condition position, the
+  accepted condition heads are `not` (arity 1), `and` and `or` (arity at least
+  2), `defined` (arity 1), and `is_<property>` (arity 1, where `<property>` is
+  one of the nine lowercase property names of `kalyx::assumptions::Property`),
+  while a value call head begins the left-hand side of a comparison. Any other
+  call head fails with `Syntax` and the span of the head name alone. Empty
+  argument lists and arity mismatches fail with `Syntax` over the whole call;
+  trailing commas fail with `Syntax` at `)`. Duplicate binding variables in
+  `substitute` fail during reading with `Syntax` at the duplicate name.
 
 ### What the grammar does not contain
 
 - **Juxtaposition.** Two operands with no operator between them, such as
   `2 x`, `x y`, `2(x + 1)` or `(x + 1)(x - 1)`, are a syntax error at the
-  second operand, also when it is a reserved name or function-call syntax:
-  `1 pi` and `1 f(x)` fail with `Syntax` at `pi` and at `f`. A later release
-  may read juxtaposition as multiplication.
+  second operand: `1 pi`, `1 f(x)` and `1 2x` fail with `Syntax` at `pi`, `f`
+  and `2x`. A later release may read juxtaposition as multiplication.
   It will never split a number literal: the run of letters, digits, `_` and
   points that follows a digit stays one literal token, so `2x`, `1e3` and
   `1.5` are never read as the products `2*x`, `1*e3` or `1*.5`, and the
@@ -141,28 +215,43 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
   [command entry](components/command/contract.md), by the name of the
   operation that a request gives apart from its input, before it gives the
   input to `parse`. Inside an expression, a word such as `eval`, `expand` or
-  `diff` is an ordinary identifier, so `diff` is the symbol named `diff`,
-  and `diff(x)` is function-call syntax.
-- **Other notation.** Unary plus, `**`, comparisons, assignments, commas,
-  brackets and operators outside ASCII are not part of the grammar and are
-  syntax errors.
+  `diff` is an ordinary symbol, and `diff(x)` fails as an unknown call head
+  with `Syntax` at `diff`.
+- **Other notation.** Unary plus, `**`, parenthesized conditions such as
+  `(x > 0)`, chained comparisons such as `0 < x < 1`, bare `!`, `:` outside
+  `scope_input`, brackets and operators outside ASCII are not part of the
+  grammar and are syntax errors.
 
 ## From syntax to terms
 
-The parser reads the whole input first, and only then builds the term, so
-every syntax error and every limit of the parser is reported before any term
-is built. The term is then built through the constructors of the term core,
-which keep it in canonical form:
+The parser reads the whole input first, and only then builds the term or
+assumption scope, so every syntax error, unknown call head, arity mismatch,
+duplicate binding and parser limit is reported before any term or scope is
+built. Terms are built through the constructors of the term core, which keep
+them in canonical form, and scopes through `Assumptions::with`:
 
-| Syntax | Term |
+| Syntax | Result |
 | --- | --- |
 | a number literal | `Term::number` of its exact value |
-| an identifier | `Term::symbol` of its name |
+| `pi`, `i` | `Term::constant` of its name |
+| `undefined` | `Fault(OutsideDomain)` when evaluated |
+| any other bare identifier (value position) | `Term::symbol` of its name |
 | `-a` | `a.negate()`, the product of $-1$ and $a$ |
 | a chain `a + b - c` | `Term::sum` of $a$, $b$ and $-c$: every operand after a `-` is negated first, which is `a.subtract(c)` |
 | a chain `a * b / c` | `Term::product` of $a$, $b$ and $c^{-1}$: every operand after a `/` is raised to the power $-1$ first, which is `a.divide(c)` |
 | `a ^ e` | `a.power(k)`, where $e$ is the integer constant $k$ |
 | `( a )` | $a$ |
+| a registered call `f(a1, ...)` | `Term::call(f, &[a1, ...])` |
+| `piecewise(c, a, b)` | $a$ when $c$ reduces to `true` ($b$ skipped), $b$ when $c$ reduces to `false` ($a$ skipped), else `Term::piecewise(&c, &a, &b)` |
+| `derivative(u, x, n)` | `Term::derivative(&u, x, &n)` |
+| `substitute(u, x1 = v1, ...)` | `Term::substitute(&u, &[(x1, v1), ...])` |
+| `true`, `false` (condition position) | `Term::truth` |
+| `a rel b` | `Term::comparison(rel, &a, &b)` |
+| `is_<property>(u)` | `Term::property(property, &u)` |
+| `defined(u)` | `Term::defined(&u)` |
+| `not(c)`, `and(c1, ...)`, `or(c1, ...)` | `Term::not`, `Term::and`, `Term::or` |
+| `x = v` (`binding_input`) | `(String::from(x), v)` |
+| `x1: p1, ...` (`scope_input`) | `Assumptions::new()` extended left to right by `with(xk, pk, true)` |
 
 - **Order.** Operands are built before their operation, from left to right,
   and the first failure ends the request. In a chain, the operand after a
@@ -173,6 +262,14 @@ which keep it in canonical form:
   `NonIntegerExponent`. The sum or the product of a whole chain is then built
   by one call of the term core, so a long sum or product is sorted and merged
   once, not once per operator.
+- **Lazy `piecewise`.** `piecewise(c, a, b)` evaluates `c` first. When `c`
+  canonicalizes to `true`, the builder skips `b` completely without building
+  or charging any node of `b`, builds `a`, charges the `piecewise` node, and
+  returns `a`. When `c` canonicalizes to `false`, it skips `a` completely and
+  returns `b`. Thus `piecewise(true, 1, undefined)` and
+  `piecewise(true, 1, 1/0)` yield `1`, and `piecewise(false, log(0), 2)`
+  yields `2`. When `c` does not reduce to `true` or `false`, `a` is built then
+  `b`, and `Term::piecewise` builds the formal node.
 - **Exponents.** The exponent of a power is built after its base and before
   the power, so `(1/0)^(1/0)` fails at the division of its base. It must be a
   number that is an integer; otherwise the power fails with
@@ -183,24 +280,25 @@ which keep it in canonical form:
   rules of the term core: a magnitude beyond `max_exponent` or beyond
   $2^{63} - 1$ fails with `ResourceLimit` naming `max_exponent`, also with
   the span of the exponent.
-- **Strict numeric evaluation.** Numbers are evaluated exactly as their terms
-  are built, so an invalid numeric subterm fails at once and cannot be
-  absorbed by the term around it. `0*(1/0)` and `(1/0)^0` fail with
-  `DivisionByZero` at the division `1/0`, `0^(-1)` and `0^-1` at the power,
-  and `x/(x-x)` at the division, because $x - x$ is 0; `0^0` is 1. Terms are
-  not simplified beyond their canonical form, so `x/x` is $x \cdot x^{-1}$,
-  not 1, while `x - x` is 0.
+- **Strict numeric evaluation.** Outside the unselected branch of a reduced
+  `piecewise`, numbers and domain checks are evaluated strictly as their terms
+  are built, so an invalid subterm fails at once and cannot be absorbed by the
+  term around it. `0*(1/0)` and `(1/0)^0` fail with `DivisionByZero` at the
+  division `1/0`, `0^(-1)` and `0^-1` at the power, `x/(x-x)` at the division
+  because $x - x$ is 0, and `log(0)` and `undefined` with `OutsideDomain`;
+  `0^0` is 1. Terms are not simplified beyond their canonical form, so `x/x`
+  is $x \cdot x^{-1}$, not 1, while `x - x` is 0 and $\pi / \pi = 1$.
 
 ## Reading display text back
 
-The [display text](components/terms/contract.md#display) of every term that the
-constructors of this release build without the named constants is input of this
-grammar that reads back as the same term, so display text can be given to
-`parse` again; the grammar does not read the constants yet, so the text of a
-term with $\pi$ or $i$ fails with `Unsupported`:
+The [display text](components/terms/contract.md#display) of every canonical
+value term that the term core builds is input of `parse` that reads back as
+the same term, and the display text of every canonical condition term is input
+of `parse_condition` that reads back as the same condition:
 
 - a number is its integer or fraction, `-3/4`, which reads as $-3$ divided
   by 4, since a unary minus binds more tightly than `/`;
+- the named constants `pi` and `i` read back as `Term::constant`;
 - a negative exponent is written in parentheses, `x^(-1)`, and a base that
   is not a constant, a symbol or a call is in parentheses, `(x + y)^(-2)` and
   `(x^(-1))^0`;
@@ -209,13 +307,15 @@ term with $\pi$ or $i$ fails with `Unsupported`:
   sum among its factors in parentheses;
 - a sum writes its constant first and its monomials after ` + ` or ` - `,
   `-3/4 + x - 1/2*y`, and keeps a witness monomial with the coefficient 0,
-  `5 + 0*x^(-1)`, which reads back as the same witness.
-
-The display grammar also has a form for calls, `f(a, b)`, such as `sin(x)`
-and `rootn(x, 3)`, in which the display writes the calls that `Term::call`
-builds. The input grammar does not read function-call syntax yet: it fails
-with `Unsupported` until the grammar adds calls, so the display text of a call
-does not read back.
+  `5 + 0*x^(-1)`, which reads back as the same witness;
+- a registered call `sin(x)` or `rootn(x, 3)` and a formal call
+  `piecewise(x > 0, 1, 2)`, `derivative(x^2, x, 1)` or
+  `substitute(x + y, x = 1, y = 2)` read back as the same call;
+- a condition writes `true`, `false`, comparisons `a rel b` (wrapping `a` in
+  parentheses as `(true) == x` when its leftmost token is `true` or `false`),
+  `is_<property>(u)`, `defined(u)`, `not(c)`, `and(c1, c2, ...)` and
+  `or(c1, c2, ...)`, each of which `parse_condition` reads back as the same
+  condition.
 
 Display text is read under the limits of the request like any other input,
 and it can need more than its term. Its syntax depth can exceed the depth of
@@ -240,10 +340,12 @@ and checks the number of its syntax nodes with `check_storage` at scope
 `Value`, so against `max_nodes`. The [contract](components/syntax/contract.md)
 defines the measures. In short, the whole input is at level 1, and one level
 deeper are the contents of parentheses, the operand of a unary minus, the
-exponent of a power and every operand of a chain after its first, so
-`1+2+3` has the depth 2, a tower `2^3^4` the depth 3 and 127 nested
-parentheses around a number the depth 128; and a syntax node is a number, an
-identifier, a unary minus or a binary operator, so parentheses add none.
+exponent of a power, every operand of a chain after its first, every argument
+of a call, the right-hand side of a binding `=` and the right-hand side of a
+comparison, so `1+2+3` has the depth 2, a tower `2^3^4` the depth 3 and 127
+nested parentheses around a number the depth 128; and each primary, unary
+minus, binary operator, call, variable slot, binding name and `=`, comparison and scope
+fact counts as a syntax node, while parentheses add none.
 
 ## Output lines
 

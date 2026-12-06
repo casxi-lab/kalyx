@@ -25,6 +25,20 @@
 //!   negative exponents, the witness shapes and scaled sums, displays each
 //!   and parses the text back: the term read `Term::equals` the term, and its
 //!   display is the same text.
+//! - `seeded_10000_random_syntax_inputs_never_panic` runs 10,000 random
+//!   inputs across all four entry points (`parse`, `parse_condition`,
+//!   `parse_binding` and `parse_scope`) over the full alphabet including
+//!   `,`, `=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `!`, `:`, reserved names,
+//!   registered, formal and condition heads, whitespace, and stray/non-ASCII
+//!   characters, verifying zero panics, contract-listed error kinds, valid
+//!   char-boundary spans and limit monotonicity.
+//! - `seeded_1000_displayed_terms_and_conditions_parse_back_equal` builds
+//!   1,000 random canonical value terms (including `pi`, `i`, all eleven
+//!   registered functions and `piecewise`, `derivative`, `substitute`) and
+//!   rank-7 conditions (including comparisons with `true`/`false` LHS
+//!   parenthesization, all nine `is_<property>`, `defined`, `not`, `and`,
+//!   `or`), plus binding and assumption scope round trips, verifying that
+//!   display text parses back equal with identical display text.
 //! - `numeric_input_has_the_value_of_an_independent_evaluator` writes 3,000
 //!   random expressions of the grammar over numbers, with `/`, `^`, decimal
 //!   literals, unary minus signs, parentheses and every kind of whitespace,
@@ -40,8 +54,9 @@
 //! - an error carries a span on character boundaries of the input, which
 //!   begins and ends at the boundaries of tokens, except where the table of
 //!   spans allows one character of a literal, an empty span or the whole
-//!   input; the span of `Unsupported` is a reserved name or a name and its
-//!   `(`, that of `NonIntegerExponent` an exponent after `^`;
+//!   input; the span of `Unsupported` is a reserved name (`pi`, `i`,
+//!   `undefined`) in a symbol-name slot, and that of `NonIntegerExponent` is
+//!   an exponent after `^`;
 //! - a `ResourceLimit` names a field of `Limits` that the parser or the term
 //!   core checks, with the value in force and the scope `Value` exactly for
 //!   `max_nodes` and `max_storage_bytes`;
@@ -54,9 +69,10 @@
 //! which decides whether the input is in the grammar, which fault comes first
 //! when it is not, and, for numeric input, its value, its fault and the span
 //! of the fault. Where two rules apply to the same text, the order of
-//! failures of the contract decides: a reserved name or a call in the place
-//! of an operator fails with `Syntax`, and a reserved name before a malformed
-//! literal or a stray character with `Unsupported`. For numeric input in the
+//! failures of the contract decides: an unexpected identifier or call in the
+//! place of an operator fails with `Syntax`, and a reserved name in a
+//! symbol-name slot fails with `Unsupported` before a malformed literal or a
+//! stray character that follows it. For numeric input in the
 //! grammar, a small `max_depth` and a small `max_nodes` fail exactly when the
 //! syntax depth and the syntax nodes of the model exceed them, a small
 //! `max_depth` at the token that opens the first level beyond it. Every term
@@ -85,10 +101,11 @@
     reason = "a failed check panics, and the guard of its case prints the seed and the input"
 )]
 
+use kalyx::assumptions::{Assumptions, Property};
 use kalyx::context::CancelFlag;
 use kalyx::number::{Integer, Rational};
-use kalyx::syntax::parse;
-use kalyx::term::{Term, TermKind};
+use kalyx::syntax::{parse, parse_binding, parse_condition, parse_scope};
+use kalyx::term::{Relation, Term, TermKind};
 use kalyx::{
     Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, LimitScope, Limits,
     Span,
@@ -114,6 +131,8 @@ const RESTRICTED_SEED: u64 = 0x5EED_0000_0000_0101;
 const FULL_SEED: u64 = 0x5EED_0000_0000_0102;
 const ROUND_TRIP_SEED: u64 = 0x5EED_0000_0000_0103;
 const NUMERIC_SEED: u64 = 0x5EED_0000_0000_0104;
+const ALL_ENTRIES_SEED: u64 = 0x5EED_0000_0000_0105;
+const EXTENDED_ROUND_TRIP_SEED: u64 = 0x5EED_0000_0000_0106;
 
 /// The names reserved for constants, which are not symbols.
 const RESERVED: [&str; 3] = ["pi", "i", "undefined"];
@@ -432,15 +451,20 @@ fn parse_checked(source: &str, limits: &Limits) -> Run {
     }
 }
 
-/// Asserts the rules that every error of `parse` follows: it carries a span,
-/// a half-open range of byte offsets on character boundaries of the source;
-/// its kind is one that the contract lists; and a `ResourceLimit` names a
-/// field of `Limits` that the parser or the term core checks, with the value
-/// in force, and the scope `Value` exactly for the retained totals. The
-/// contexts of the tests are never cancelled and have no deadline, so
-/// `Cancelled` and `DeadlineExceeded` cannot occur; `Internal` is a broken
-/// invariant, and `UnknownSymbol` and `NotPolynomial` belong to later stages.
+/// Asserts the rules that every error of the parser follows: it carries a
+/// span, a half-open range of byte offsets on character boundaries of the
+/// source; its kind is one that the contract lists; and a `ResourceLimit`
+/// names a field of `Limits` that the parser, the term core or the assumption
+/// system checks, with the value in force, and the scope `Value` exactly for
+/// the retained totals. The contexts of the tests are never cancelled and have
+/// no deadline, so `Cancelled` and `DeadlineExceeded` cannot occur; `Internal`
+/// is a broken invariant, and `UnknownSymbol` and `NotPolynomial` belong to
+/// later stages.
 fn check_error(source: &str, limits: &Limits, error: &Error) {
+    check_error_for(source, limits, error, false);
+}
+
+fn check_error_for(source: &str, limits: &Limits, error: &Error, is_scope: bool) {
     let span = error
         .span()
         .unwrap_or_else(|| panic!("an error without a span: {error}"));
@@ -487,12 +511,11 @@ fn check_error(source: &str, limits: &Limits, error: &Error) {
             };
             assert_eq!(exceeded.allowed(), allowed, "{error}");
         }
+        ErrorKind::Fault(FaultKind::Syntax | FaultKind::Unsupported) => {}
+        ErrorKind::Fault(FaultKind::ContradictoryAssumptions) if is_scope => {}
         ErrorKind::Fault(
-            FaultKind::Syntax
-            | FaultKind::Unsupported
-            | FaultKind::NonIntegerExponent
-            | FaultKind::DivisionByZero,
-        ) => {}
+            FaultKind::OutsideDomain | FaultKind::NonIntegerExponent | FaultKind::DivisionByZero,
+        ) if !is_scope => {}
         kind => panic!(
             "parse returns an error of a kind that the contract does not list: {kind:?} ({error})"
         ),
@@ -539,34 +562,30 @@ fn check_alignment(source: &str, error: &Error) {
 }
 
 /// Asserts what the text under the span of a fault shows, where the
-/// contract says what it is: a reserved name, or a name, whitespace and `(`
-/// of function-call syntax, each starting at a token boundary, for
+/// contract says what it is: a reserved name (`pi`, `i`, `undefined`) in a
+/// symbol-name slot, starting and ending at token boundaries, for
 /// `Unsupported`; an exponent, right after `^` and whitespace, for
 /// `NonIntegerExponent`; and only input with `/` or `^`, the operators that
 /// introduce a negative power, has a `DivisionByZero`.
-fn check_fault_text(source: &str, result: &Result<Term, Error>) {
-    let Err(error) = result else { return };
+fn check_fault_error(source: &str, error: &Error) {
     let Some(span) = error.span() else { return };
     let text = &source[span.start()..span.end()];
     let before = source.as_bytes()[..span.start()].last().copied();
     match error.kind() {
         ErrorKind::Fault(FaultKind::Unsupported) => {
-            let reserved = RESERVED.contains(&text);
             assert!(
-                reserved || is_call_text(text),
-                "the span of Unsupported is neither a reserved name nor a call: {text:?}"
+                RESERVED.contains(&text),
+                "the span of Unsupported is not a reserved name: {text:?}"
             );
             assert!(
                 !before.is_some_and(is_literal_byte),
                 "the name of Unsupported does not start a token: {text:?}"
             );
-            if reserved {
-                let after = source.as_bytes().get(span.end()).copied();
-                assert!(
-                    !after.is_some_and(is_name_byte),
-                    "the reserved name of Unsupported does not end a token: {text:?}"
-                );
-            }
+            let after = source.as_bytes().get(span.end()).copied();
+            assert!(
+                !after.is_some_and(is_name_byte),
+                "the reserved name of Unsupported does not end a token: {text:?}"
+            );
         }
         ErrorKind::Fault(FaultKind::NonIntegerExponent) => {
             let before = source[..span.start()].trim_end_matches(is_space_char);
@@ -583,13 +602,10 @@ fn check_fault_text(source: &str, result: &Result<Term, Error>) {
     }
 }
 
-/// Whether `text` is a name, optional whitespace and `(`.
-fn is_call_text(text: &str) -> bool {
-    let Some(name) = text.strip_suffix('(') else {
-        return false;
-    };
-    let name = name.trim_end_matches(is_space_char).as_bytes();
-    !name.is_empty() && is_name_start(name[0]) && name.iter().all(|byte| is_name_byte(*byte))
+fn check_fault_text(source: &str, result: &Result<Term, Error>) {
+    if let Err(error) = result {
+        check_fault_error(source, error);
+    }
 }
 
 /// Asserts that `run`, under limits no larger than those of `reference`, has
@@ -777,6 +793,9 @@ enum Lexeme {
     Operator(u8),
     Open,
     Close,
+    Comma,
+    Assign,
+    Relation,
     /// A character that starts no token.
     Stray,
 }
@@ -868,6 +887,25 @@ fn lex(source: &str) -> Vec<Token> {
                 b'+' | b'-' | b'*' | b'/' | b'^' => Lexeme::Operator(byte),
                 b'(' => Lexeme::Open,
                 b')' => Lexeme::Close,
+                b',' => Lexeme::Comma,
+                b'=' => {
+                    if bytes.get(at) == Some(&b'=') {
+                        at += 1;
+                        Lexeme::Relation
+                    } else {
+                        Lexeme::Assign
+                    }
+                }
+                b'!' if bytes.get(at) == Some(&b'=') => {
+                    at += 1;
+                    Lexeme::Relation
+                }
+                b'<' | b'>' => {
+                    if bytes.get(at) == Some(&b'=') {
+                        at += 1;
+                    }
+                    Lexeme::Relation
+                }
                 _ => {
                     while !source.is_char_boundary(at) {
                         at += 1;
@@ -924,25 +962,45 @@ struct ModelTree {
 
 /// What the model reads in an input.
 enum Reading {
-    /// The input is in the grammar, with no reserved name and no
-    /// function-call syntax.
+    /// The input is in the grammar, with no reserved name in a symbol slot
+    /// and no syntax error.
     Tree(ModelTree),
     /// The first fault in reading order is `Syntax`.
     Syntax,
-    /// The first fault in reading order is a reserved name or function-call
-    /// syntax: `Unsupported`.
+    /// The first fault in reading order is a reserved name in a symbol-name
+    /// slot: `Unsupported`.
     Unsupported,
     /// Two rules apply to the same text, and the order of failures of the
     /// contract decides the first fault, for the reason given: an identifier
     /// where an operator is expected is a second operand, `Syntax`, also when
-    /// it is a reserved name or a call; and a reserved name fails before the
-    /// token after it is read, `Unsupported`, also when that token is a
-    /// malformed literal or a stray character.
+    /// it is a reserved name or a call; and a reserved name in a symbol-name
+    /// slot fails before the token after it is read, `Unsupported`, also when
+    /// that token is a malformed literal or a stray character.
     Ordered(FaultKind, &'static str),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModelCallKind {
+    Registered(usize),
+    Piecewise,
+    Derivative,
+    Substitute,
+    Not,
+    And,
+    Or,
+    Defined,
+    Predicate,
+}
+
+struct ModelCall {
+    kind: ModelCallKind,
+    head_start: usize,
+    count: usize,
+    bindings: Vec<String>,
+    is_condition: bool,
+}
+
 /// An operation waiting on the stack of the reader.
-#[derive(Clone, Copy)]
 enum Pending {
     /// A `(` and its start.
     Open(usize),
@@ -950,6 +1008,26 @@ enum Pending {
     Negate(usize),
     /// A binary operator and its start.
     Binary(u8, usize),
+    /// An open call.
+    Call(ModelCall),
+    /// The value expression of a binding inside `substitute`.
+    Binding,
+    /// The left-hand side of a comparison in condition position.
+    ComparisonLeft,
+    /// The right-hand side of a comparison in condition position.
+    ComparisonRight,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Expect {
+    Value,
+    ValueFollow,
+    Condition,
+    CondFollow,
+    Variable,
+    VariableFollow,
+    BindingName,
+    BindingEq,
 }
 
 /// How tightly a binary operator binds; a unary minus binds with 3, between
@@ -962,83 +1040,416 @@ fn binding(operator: u8) -> u8 {
     }
 }
 
+fn model_value_call_kind(name: &str) -> Option<ModelCallKind> {
+    match name {
+        "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "exp" | "log" | "sqrt" | "abs" => {
+            Some(ModelCallKind::Registered(1))
+        }
+        "rootn" => Some(ModelCallKind::Registered(2)),
+        "piecewise" => Some(ModelCallKind::Piecewise),
+        "derivative" => Some(ModelCallKind::Derivative),
+        "substitute" => Some(ModelCallKind::Substitute),
+        _ => None,
+    }
+}
+
+fn model_cond_call_kind(name: &str) -> Option<ModelCallKind> {
+    match name {
+        "not" => Some(ModelCallKind::Not),
+        "and" => Some(ModelCallKind::And),
+        "or" => Some(ModelCallKind::Or),
+        "defined" => Some(ModelCallKind::Defined),
+        _ => name.strip_prefix("is_").and_then(|suffix| {
+            suffix
+                .parse::<Property>()
+                .ok()
+                .map(|_| ModelCallKind::Predicate)
+        }),
+    }
+}
+
+fn model_arg_expect(kind: ModelCallKind, index: usize) -> Expect {
+    match kind {
+        ModelCallKind::Registered(_) | ModelCallKind::Defined | ModelCallKind::Predicate => {
+            Expect::Value
+        }
+        ModelCallKind::Piecewise => {
+            if index == 0 {
+                Expect::Condition
+            } else {
+                Expect::Value
+            }
+        }
+        ModelCallKind::Derivative => {
+            if index == 1 {
+                Expect::Variable
+            } else {
+                Expect::Value
+            }
+        }
+        ModelCallKind::Substitute => {
+            if index == 0 {
+                Expect::Value
+            } else {
+                Expect::BindingName
+            }
+        }
+        ModelCallKind::Not | ModelCallKind::And | ModelCallKind::Or => Expect::Condition,
+    }
+}
+
+fn flush_arithmetic(
+    pending: &mut Vec<Pending>,
+    nodes: &mut Vec<ModelNode>,
+    operands: &mut Vec<usize>,
+) {
+    while matches!(
+        pending.last(),
+        Some(Pending::Negate(_) | Pending::Binary(_, _))
+    ) {
+        let operation = pending.pop().unwrap();
+        apply(operation, nodes, operands);
+    }
+}
+
+fn finish_model_call(
+    call: ModelCall,
+    close_end: usize,
+    nodes: &mut Vec<ModelNode>,
+    operands: &mut Vec<usize>,
+) -> Option<Expect> {
+    let valid = match call.kind {
+        ModelCallKind::Registered(arity) => call.count == arity,
+        ModelCallKind::Piecewise | ModelCallKind::Derivative => call.count == 3,
+        ModelCallKind::Substitute => {
+            if call.count < 2 {
+                false
+            } else {
+                let mut seen = std::collections::BTreeSet::new();
+                call.bindings.iter().all(|name| seen.insert(name.as_str()))
+            }
+        }
+        ModelCallKind::Not | ModelCallKind::Defined | ModelCallKind::Predicate => call.count == 1,
+        ModelCallKind::And | ModelCallKind::Or => call.count >= 2,
+    };
+    if !valid {
+        return None;
+    }
+    let span = (call.head_start, close_end);
+    operands.push(nodes.len());
+    nodes.push(ModelNode {
+        shape: Shape::Name,
+        span,
+        outer: span,
+        opens: Vec::new(),
+    });
+    Some(if call.is_condition {
+        Expect::CondFollow
+    } else {
+        Expect::ValueFollow
+    })
+}
+
+fn reserved_slot_reading(next: Option<Lexeme>) -> Reading {
+    match next {
+        Some(Lexeme::Malformed | Lexeme::Stray) => Reading::Ordered(
+            FaultKind::Unsupported,
+            "a reserved name in a symbol slot before a malformed literal or a stray character",
+        ),
+        _ => Reading::Unsupported,
+    }
+}
+
 /// Reads `source` in the grammar with the precedence and associativity of
 /// `docs/semantics.md`: `^` binds tightest and is right-associative, a unary
 /// minus binds less tightly than `^` and more tightly than `*` and `/`, and
 /// `*`, `/`, `+` and `-` are left-associative. A unary minus may start every
-/// operand, there is no unary plus, and an identifier followed by `(` is
-/// function-call syntax.
+/// operand, there is no unary plus, registered and special-form calls parse
+/// with their arity and role rules, and `pi`/`i`/`undefined` are accepted as
+/// leaves in value position while rejected with `Unsupported` in symbol-name
+/// slots.
 fn read_model(source: &str) -> Reading {
     let tokens = lex(source);
     let mut nodes: Vec<ModelNode> = Vec::new();
     let mut operands: Vec<usize> = Vec::new();
     let mut pending: Vec<Pending> = Vec::new();
-    let mut expect_operand = true;
-    for (index, token) in tokens.iter().enumerate() {
+    let mut expect = Expect::Value;
+    let mut index = 0;
+    while index < tokens.len() {
+        let token = tokens[index];
         let next = tokens.get(index + 1).map(|token| token.lexeme);
         let text = &source[token.start..token.end];
-        if expect_operand {
-            match token.lexeme {
+        match expect {
+            Expect::Value => match token.lexeme {
                 Lexeme::Number => {
-                    leaf(&mut nodes, &mut operands, Shape::Literal, token);
-                    expect_operand = false;
+                    leaf(&mut nodes, &mut operands, Shape::Literal, &token);
+                    expect = Expect::ValueFollow;
+                    index += 1;
                 }
                 Lexeme::Name => {
                     if next == Some(Lexeme::Open) {
-                        return Reading::Unsupported;
-                    }
-                    if RESERVED.contains(&text) {
-                        return match next {
-                            None
-                            | Some(
-                                Lexeme::Operator(_) | Lexeme::Close | Lexeme::Number | Lexeme::Name,
-                            ) => Reading::Unsupported,
-                            Some(_) => Reading::Ordered(
-                                FaultKind::Unsupported,
-                                "a reserved name before a malformed literal or a stray character",
-                            ),
+                        let Some(kind) = model_value_call_kind(text) else {
+                            return Reading::Syntax;
                         };
+                        pending.push(Pending::Call(ModelCall {
+                            kind,
+                            head_start: token.start,
+                            count: 0,
+                            bindings: Vec::new(),
+                            is_condition: false,
+                        }));
+                        index += 2;
+                        if tokens.get(index).map(|t| t.lexeme) == Some(Lexeme::Close) {
+                            return Reading::Syntax;
+                        }
+                        expect = model_arg_expect(kind, 0);
+                    } else {
+                        leaf(&mut nodes, &mut operands, Shape::Name, &token);
+                        expect = Expect::ValueFollow;
+                        index += 1;
                     }
-                    leaf(&mut nodes, &mut operands, Shape::Name, token);
-                    expect_operand = false;
                 }
-                Lexeme::Operator(b'-') => pending.push(Pending::Negate(token.start)),
-                Lexeme::Open => pending.push(Pending::Open(token.start)),
+                Lexeme::Operator(b'-') => {
+                    pending.push(Pending::Negate(token.start));
+                    index += 1;
+                }
+                Lexeme::Open => {
+                    pending.push(Pending::Open(token.start));
+                    index += 1;
+                }
                 _ => return Reading::Syntax,
+            },
+            Expect::Condition => match token.lexeme {
+                Lexeme::Name => {
+                    if text == "true" || text == "false" {
+                        if next == Some(Lexeme::Open) {
+                            return Reading::Syntax;
+                        }
+                        leaf(&mut nodes, &mut operands, Shape::Name, &token);
+                        expect = Expect::CondFollow;
+                        index += 1;
+                    } else if next == Some(Lexeme::Open) {
+                        if let Some(kind) = model_cond_call_kind(text) {
+                            pending.push(Pending::Call(ModelCall {
+                                kind,
+                                head_start: token.start,
+                                count: 0,
+                                bindings: Vec::new(),
+                                is_condition: true,
+                            }));
+                            index += 2;
+                            if tokens.get(index).map(|t| t.lexeme) == Some(Lexeme::Close) {
+                                return Reading::Syntax;
+                            }
+                            expect = model_arg_expect(kind, 0);
+                        } else if text.starts_with("is_") {
+                            return Reading::Syntax;
+                        } else if let Some(kind) = model_value_call_kind(text) {
+                            pending.push(Pending::ComparisonLeft);
+                            pending.push(Pending::Call(ModelCall {
+                                kind,
+                                head_start: token.start,
+                                count: 0,
+                                bindings: Vec::new(),
+                                is_condition: false,
+                            }));
+                            index += 2;
+                            if tokens.get(index).map(|t| t.lexeme) == Some(Lexeme::Close) {
+                                return Reading::Syntax;
+                            }
+                            expect = model_arg_expect(kind, 0);
+                        } else {
+                            return Reading::Syntax;
+                        }
+                    } else {
+                        pending.push(Pending::ComparisonLeft);
+                        leaf(&mut nodes, &mut operands, Shape::Name, &token);
+                        expect = Expect::ValueFollow;
+                        index += 1;
+                    }
+                }
+                Lexeme::Number | Lexeme::Operator(b'-') | Lexeme::Open => {
+                    pending.push(Pending::ComparisonLeft);
+                    expect = Expect::Value;
+                }
+                _ => return Reading::Syntax,
+            },
+            Expect::Variable => {
+                if token.lexeme != Lexeme::Name {
+                    return Reading::Syntax;
+                }
+                if RESERVED.contains(&text) {
+                    return reserved_slot_reading(next);
+                }
+                expect = Expect::VariableFollow;
+                index += 1;
             }
-        } else {
-            match token.lexeme {
+            Expect::VariableFollow => match token.lexeme {
+                Lexeme::Comma => {
+                    let Some(Pending::Call(call)) = pending.last_mut() else {
+                        return Reading::Syntax;
+                    };
+                    call.count += 1;
+                    expect = model_arg_expect(call.kind, call.count);
+                    index += 1;
+                }
+                Lexeme::Close => {
+                    let Some(Pending::Call(mut call)) = pending.pop() else {
+                        return Reading::Syntax;
+                    };
+                    call.count += 1;
+                    let Some(next_expect) =
+                        finish_model_call(call, token.end, &mut nodes, &mut operands)
+                    else {
+                        return Reading::Syntax;
+                    };
+                    expect = next_expect;
+                    index += 1;
+                }
+                _ => return Reading::Syntax,
+            },
+            Expect::BindingName => {
+                if token.lexeme != Lexeme::Name {
+                    return Reading::Syntax;
+                }
+                if RESERVED.contains(&text) {
+                    return reserved_slot_reading(next);
+                }
+                let Some(Pending::Call(call)) = pending.last_mut() else {
+                    return Reading::Syntax;
+                };
+                call.bindings.push(text.to_owned());
+                expect = Expect::BindingEq;
+                index += 1;
+            }
+            Expect::BindingEq => {
+                if token.lexeme != Lexeme::Assign {
+                    return Reading::Syntax;
+                }
+                pending.push(Pending::Binding);
+                expect = Expect::Value;
+                index += 1;
+            }
+            Expect::ValueFollow => match token.lexeme {
                 Lexeme::Operator(operator) => {
-                    while let Some(&top) = pending.last() {
-                        let applies = match top {
-                            Pending::Open(_) => false,
+                    while let Some(top) = pending.last() {
+                        let applies = match *top {
                             Pending::Negate(_) => binding(operator) <= 3,
                             Pending::Binary(previous, _) => {
                                 binding(previous) > binding(operator)
                                     || (binding(previous) == binding(operator) && operator != b'^')
                             }
+                            _ => false,
                         };
                         if !applies {
                             break;
                         }
-                        pending.pop();
-                        apply(top, &mut nodes, &mut operands);
+                        let operation = pending.pop().unwrap();
+                        apply(operation, &mut nodes, &mut operands);
                     }
                     pending.push(Pending::Binary(operator, token.start));
-                    expect_operand = true;
+                    expect = Expect::Value;
+                    index += 1;
                 }
-                Lexeme::Close => loop {
+                Lexeme::Relation => {
+                    flush_arithmetic(&mut pending, &mut nodes, &mut operands);
                     match pending.pop() {
-                        None => return Reading::Syntax,
+                        Some(Pending::ComparisonLeft) => {
+                            pending.push(Pending::ComparisonRight);
+                            expect = Expect::Value;
+                            index += 1;
+                        }
+                        _ => return Reading::Syntax,
+                    }
+                }
+                Lexeme::Comma => {
+                    flush_arithmetic(&mut pending, &mut nodes, &mut operands);
+                    match pending.pop() {
+                        Some(Pending::Call(mut call)) => {
+                            let _ = operands.pop();
+                            call.count += 1;
+                            let next_expect = model_arg_expect(call.kind, call.count);
+                            pending.push(Pending::Call(call));
+                            expect = next_expect;
+                            index += 1;
+                        }
+                        Some(Pending::Binding) => {
+                            let _ = operands.pop();
+                            let Some(Pending::Call(mut call)) = pending.pop() else {
+                                return Reading::Syntax;
+                            };
+                            call.count += 1;
+                            let next_expect = model_arg_expect(call.kind, call.count);
+                            pending.push(Pending::Call(call));
+                            expect = next_expect;
+                            index += 1;
+                        }
+                        Some(Pending::ComparisonRight) => {
+                            let right = operands.pop().unwrap();
+                            let left = operands.pop().unwrap();
+                            let span = (nodes[left].outer.0, nodes[right].outer.1);
+                            operands.push(nodes.len());
+                            nodes.push(ModelNode {
+                                shape: Shape::Name,
+                                span,
+                                outer: span,
+                                opens: Vec::new(),
+                            });
+                            expect = Expect::CondFollow;
+                        }
+                        _ => return Reading::Syntax,
+                    }
+                }
+                Lexeme::Close => {
+                    flush_arithmetic(&mut pending, &mut nodes, &mut operands);
+                    match pending.pop() {
                         Some(Pending::Open(start)) => {
                             let node = &mut nodes[*operands.last().unwrap()];
                             node.outer = (start, token.end);
                             node.opens.push(start);
-                            break;
+                            index += 1;
                         }
-                        Some(operation) => apply(operation, &mut nodes, &mut operands),
+                        Some(Pending::Call(mut call)) => {
+                            let _ = operands.pop();
+                            call.count += 1;
+                            let Some(next_expect) =
+                                finish_model_call(call, token.end, &mut nodes, &mut operands)
+                            else {
+                                return Reading::Syntax;
+                            };
+                            expect = next_expect;
+                            index += 1;
+                        }
+                        Some(Pending::Binding) => {
+                            let _ = operands.pop();
+                            let Some(Pending::Call(mut call)) = pending.pop() else {
+                                return Reading::Syntax;
+                            };
+                            call.count += 1;
+                            let Some(next_expect) =
+                                finish_model_call(call, token.end, &mut nodes, &mut operands)
+                            else {
+                                return Reading::Syntax;
+                            };
+                            expect = next_expect;
+                            index += 1;
+                        }
+                        Some(Pending::ComparisonRight) => {
+                            let right = operands.pop().unwrap();
+                            let left = operands.pop().unwrap();
+                            let span = (nodes[left].outer.0, nodes[right].outer.1);
+                            operands.push(nodes.len());
+                            nodes.push(ModelNode {
+                                shape: Shape::Name,
+                                span,
+                                outer: span,
+                                opens: Vec::new(),
+                            });
+                            expect = Expect::CondFollow;
+                        }
+                        _ => return Reading::Syntax,
                     }
-                },
+                }
                 Lexeme::Name if RESERVED.contains(&text) || next == Some(Lexeme::Open) => {
                     return Reading::Ordered(
                         FaultKind::Syntax,
@@ -1046,17 +1457,47 @@ fn read_model(source: &str) -> Reading {
                     );
                 }
                 _ => return Reading::Syntax,
-            }
+            },
+            Expect::CondFollow => match token.lexeme {
+                Lexeme::Comma => {
+                    let Some(Pending::Call(mut call)) = pending.pop() else {
+                        return Reading::Syntax;
+                    };
+                    let _ = operands.pop();
+                    call.count += 1;
+                    let next_expect = model_arg_expect(call.kind, call.count);
+                    pending.push(Pending::Call(call));
+                    expect = next_expect;
+                    index += 1;
+                }
+                Lexeme::Close => {
+                    let Some(Pending::Call(mut call)) = pending.pop() else {
+                        return Reading::Syntax;
+                    };
+                    let _ = operands.pop();
+                    call.count += 1;
+                    let Some(next_expect) =
+                        finish_model_call(call, token.end, &mut nodes, &mut operands)
+                    else {
+                        return Reading::Syntax;
+                    };
+                    expect = next_expect;
+                    index += 1;
+                }
+                _ => return Reading::Syntax,
+            },
         }
     }
-    if expect_operand {
+    if expect != Expect::ValueFollow {
         return Reading::Syntax;
     }
     while let Some(operation) = pending.pop() {
-        if let Pending::Open(_) = operation {
-            return Reading::Syntax;
+        match operation {
+            Pending::Negate(_) | Pending::Binary(_, _) => {
+                apply(operation, &mut nodes, &mut operands);
+            }
+            _ => return Reading::Syntax,
         }
-        apply(operation, &mut nodes, &mut operands);
     }
     assert_eq!(operands, [nodes.len() - 1], "the root is the last node");
     Reading::Tree(ModelTree { nodes })
@@ -1092,7 +1533,7 @@ fn apply(operation: Pending, nodes: &mut Vec<ModelNode>, operands: &mut Vec<usiz
             };
             (shape, (nodes[left].outer.0, nodes[right].outer.1))
         }
-        Pending::Open(_) => panic!("a parenthesis is not an operation"),
+        _ => panic!("not an arithmetic operation"),
     };
     operands.push(nodes.len());
     nodes.push(ModelNode {
@@ -1433,8 +1874,8 @@ const NAMES: [&str; 20] = [
     "undefine",
 ];
 
-/// Function-call syntax.
-const CALLS: [&str; 9] = [
+/// Function-call syntax, both valid and invalid.
+const CALLS: [&str; 15] = [
     "f(",
     "sin (",
     "max(x, y)",
@@ -1444,6 +1885,12 @@ const CALLS: [&str; 9] = [
     "g\t(",
     "undefined(",
     "h(x",
+    "sin(x)",
+    "rootn(x, 3)",
+    "piecewise(x > 0, 1, 2)",
+    "derivative(x, pi, 1)",
+    "derivative(x, pi$)",
+    "substitute(x, i = 1)",
 ];
 
 /// Number literals, valid and malformed.
@@ -1551,7 +1998,7 @@ const LARGE_EXPONENTS: [&str; 9] = [
 ];
 
 /// Inputs at the edges of the term core and the limits, with names.
-const EDGE_INPUTS: [&str; 22] = [
+const EDGE_INPUTS: [&str; 26] = [
     "1/(x-x)",
     "(x+y)^4096*(y+x)^4096",
     "9^9^9",
@@ -1574,6 +2021,10 @@ const EDGE_INPUTS: [&str; 22] = [
     "(x^-1)^0 * y",
     "-3/4 + x - 1/2*y",
     "5 + 0*x^(-1)",
+    "derivative(x, pi, 1)",
+    "derivative(x, pi$)",
+    "substitute(x, i = 1)",
+    "piecewise(true, 7, undefined)",
 ];
 
 /// Which productions the expression writer uses.
@@ -2175,12 +2626,13 @@ fn full_inputs_give_only_the_listed_errors_with_spans_in_the_input() {
             "read as Syntax",
             "read as Unsupported",
             "read in the order of failures: a reserved name or a call where an operator is expected",
-            "read in the order of failures: a reserved name before a malformed literal or a stray character",
+            "read in the order of failures: a reserved name in a symbol slot before a malformed literal or a stray character",
             "values compared with the model",
             "terms read back from their display",
             "generous limits: a term",
             "generous limits: Syntax",
             "generous limits: Unsupported",
+            "generous limits: OutsideDomain",
             "generous limits: NonIntegerExponent",
             "generous limits: DivisionByZero",
             "generous limits: ResourceLimit max_exponent",
@@ -2243,7 +2695,7 @@ fn check_full(case: &mut Case, tally: &mut Tally) {
             tally.add("read as Unsupported", 1);
             assert!(
                 fails_with(result, FaultKind::Unsupported),
-                "the model reads a reserved name or a call first, the parser gives {}",
+                "the model reads a reserved name in a symbol-name slot first, the parser gives {}",
                 report(result)
             );
         }
@@ -2890,21 +3342,40 @@ fn the_model_reads_the_examples_of_the_documents() {
         assert!(matches!(read_model(source), Reading::Syntax), "{source:?}");
     }
     for source in [
-        "pi",
-        "i",
-        "undefined",
-        "2*pi",
-        "x + i*y",
         "pi(2)",
         "pi(x)",
         "pi (x)",
+        "i(2)",
+        "undefined(x)",
         "f(x)",
         "f (x)",
-        "sin(1)",
         "max(x, y)",
         "2*g(x)",
         "diff(x^2)",
         "f(",
+        "pi$",
+        "pi 1.",
+        "sin()",
+        "sin(x, y)",
+        "rootn(x)",
+        "rootn(x, 2, 3)",
+        "piecewise(x > 0, 1)",
+        "piecewise(x > 0, 1, 2, 3)",
+        "derivative(x, x)",
+        "derivative(x, x, 1, 2)",
+        "substitute(x)",
+        "substitute(x, x = 1, x = 2)",
+        "sin(x,)",
+    ] {
+        assert!(matches!(read_model(source), Reading::Syntax), "{source:?}");
+    }
+    for source in [
+        "derivative(x, pi, 1)",
+        "derivative(x, i, 1)",
+        "derivative(x, undefined, 1)",
+        "substitute(x, pi = 1)",
+        "substitute(x, i = 1)",
+        "substitute(x, undefined = 1)",
     ] {
         assert!(
             matches!(read_model(source), Reading::Unsupported),
@@ -2915,8 +3386,7 @@ fn the_model_reads_the_examples_of_the_documents() {
         ("1 pi", FaultKind::Syntax),
         ("1 f(x)", FaultKind::Syntax),
         ("x f(1)", FaultKind::Syntax),
-        ("pi$", FaultKind::Unsupported),
-        ("pi 1.", FaultKind::Unsupported),
+        ("derivative(x, pi$)", FaultKind::Unsupported),
     ] {
         assert!(
             matches!(read_model(source), Reading::Ordered(found, _) if found == fault),
@@ -2924,6 +3394,26 @@ fn the_model_reads_the_examples_of_the_documents() {
         );
     }
     for source in [
+        "pi",
+        "i",
+        "undefined",
+        "2*pi",
+        "x + i*y",
+        "sin(1)",
+        "cos(x)",
+        "tan(x)",
+        "asin(x)",
+        "acos(x)",
+        "atan(x)",
+        "exp(x)",
+        "log(x)",
+        "sqrt(x)",
+        "rootn(x, 3)",
+        "abs(x)",
+        "piecewise(x > 0, 1, 2)",
+        "piecewise(true, 7, undefined)",
+        "derivative(x^2, x, 1)",
+        "substitute(x + y, x = 1, y = 2)",
         "Pi",
         "ii",
         "pi2",
@@ -2935,6 +3425,10 @@ fn the_model_reads_the_examples_of_the_documents() {
     ] {
         assert!(matches!(read_model(source), Reading::Tree(_)), "{source:?}");
     }
+    // `undefined` parses during reading and fails with `OutsideDomain` on build.
+    let err = parse("undefined", &mut context(generous())).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+    assert_eq!(err.span(), Span::new(0, 9));
     for (source, fault, start, end) in [
         ("0*(1/0)", FaultKind::DivisionByZero, 3, 6),
         ("(1)/0", FaultKind::DivisionByZero, 0, 5),
@@ -3021,4 +3515,1054 @@ fn the_model_reads_the_examples_of_the_documents() {
         model_tree(source).depth_failure(source.len(), 128),
         Some(((127, 128), 129))
     );
+}
+
+// ---------------------------------------------------------------------------
+// All four entry points over the full single-grammar alphabet
+
+const REGISTERED_UNARY: [&str; 10] = [
+    "sin", "cos", "tan", "asin", "acos", "atan", "exp", "log", "sqrt", "abs",
+];
+
+const REGISTERED_ALL: [&str; 11] = [
+    "sin", "cos", "tan", "asin", "acos", "atan", "exp", "log", "sqrt", "rootn", "abs",
+];
+
+const FORMAL_HEADS: [&str; 3] = ["piecewise", "derivative", "substitute"];
+
+const CONDITION_HEADS: [&str; 16] = [
+    "true",
+    "false",
+    "not",
+    "and",
+    "or",
+    "defined",
+    "is_complex",
+    "is_real",
+    "is_integer",
+    "is_positive",
+    "is_negative",
+    "is_nonnegative",
+    "is_nonpositive",
+    "is_zero",
+    "is_nonzero",
+    "is_bogus",
+];
+
+const PROPERTY_NAMES: [&str; 9] = [
+    "complex",
+    "real",
+    "integer",
+    "positive",
+    "negative",
+    "nonnegative",
+    "nonpositive",
+    "zero",
+    "nonzero",
+];
+
+const RELATIONS: [Relation; 6] = [
+    Relation::Eq,
+    Relation::Ne,
+    Relation::Lt,
+    Relation::Le,
+    Relation::Gt,
+    Relation::Ge,
+];
+
+const RELATION_TOKENS: [&str; 6] = ["==", "!=", "<", "<=", ">", ">="];
+
+const EXTENDED_OP_PIECES: [&str; 22] = [
+    "+", "-", "*", "/", "^", "(", ")", ",", "=", "==", "!=", "<", "<=", ">", ">=", "!", ":", "**",
+    "--", "^-", "/-", "-(",
+];
+
+const EXTENDED_SYMBOLS: [&str; 18] = [
+    "x",
+    "y",
+    "z",
+    "n",
+    "x_1",
+    "_",
+    "Pi",
+    "I",
+    "undefined_",
+    "e",
+    "true",
+    "false",
+    "not",
+    "and",
+    "or",
+    "defined",
+    "is_real",
+    "sin",
+];
+
+#[derive(Clone, Copy)]
+enum EntryPoint {
+    Value,
+    Condition,
+    Binding,
+    Scope,
+}
+
+impl EntryPoint {
+    const ALL: [Self; 4] = [Self::Value, Self::Condition, Self::Binding, Self::Scope];
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Value => "parse",
+            Self::Condition => "parse_condition",
+            Self::Binding => "parse_binding",
+            Self::Scope => "parse_scope",
+        }
+    }
+
+    const fn is_scope(self) -> bool {
+        matches!(self, Self::Scope)
+    }
+}
+
+enum EntryOutput {
+    Value(Term),
+    Binding(String, Term),
+    Scope(Assumptions),
+}
+
+struct EntryRun {
+    result: Result<EntryOutput, Error>,
+    work: u64,
+}
+
+fn entry_outcome(result: &Result<EntryOutput, Error>) -> String {
+    match result {
+        Ok(_) => String::from("ok"),
+        Err(error) => match (error.kind(), error.exceeded()) {
+            (ErrorKind::ResourceLimit, Some(exceeded)) => {
+                format!("ResourceLimit {}", exceeded.id().name())
+            }
+            (ErrorKind::Fault(fault), _) => format!("{fault:?}"),
+            (kind, _) => format!("{kind:?}"),
+        },
+    }
+}
+
+fn run_entry_checked(entry: EntryPoint, source: &str, limits: &Limits) -> EntryRun {
+    let c = &mut context(*limits);
+    let result = match entry {
+        EntryPoint::Value => parse(source, c).map(EntryOutput::Value),
+        EntryPoint::Condition => parse_condition(source, c).map(EntryOutput::Value),
+        EntryPoint::Binding => parse_binding(source, c).map(|(k, v)| EntryOutput::Binding(k, v)),
+        EntryPoint::Scope => parse_scope(source, c).map(EntryOutput::Scope),
+    };
+    let length = source.len() as u64;
+    match &result {
+        Err(error) => {
+            check_error_for(source, limits, error, entry.is_scope());
+            check_fault_error(source, error);
+            if length > limits.max_input_bytes {
+                assert!(
+                    is_limit(error, LimitField::InputBytes),
+                    "{}: input longer than max_input_bytes failed with {}",
+                    entry.name(),
+                    entry_outcome(&result)
+                );
+                assert_eq!(error.span(), Span::new(0, source.len()), "{error}");
+                assert_eq!(
+                    error.exceeded().unwrap().amount(),
+                    LimitAmount::Required(length),
+                    "{error}"
+                );
+            } else {
+                assert!(
+                    !is_limit(error, LimitField::InputBytes),
+                    "{}: input within max_input_bytes failed with InputBytes: {error}",
+                    entry.name()
+                );
+                if limits.max_depth == 0 {
+                    assert!(
+                        is_limit(error, LimitField::Depth)
+                            && error.span() == Span::new(0, source.len())
+                            && error.exceeded().unwrap().amount() == LimitAmount::Required(1),
+                        "{}: under max_depth 0 gave {error}",
+                        entry.name()
+                    );
+                }
+            }
+        }
+        Ok(output) => {
+            assert!(
+                length <= limits.max_input_bytes,
+                "{}: input longer than max_input_bytes succeeded",
+                entry.name()
+            );
+            assert!(
+                limits.max_depth >= 1,
+                "{}: input succeeded under max_depth 0",
+                entry.name()
+            );
+            if matches!(entry, EntryPoint::Condition)
+                && let EntryOutput::Value(term) = output
+            {
+                assert_eq!(
+                    term.kind(),
+                    TermKind::Condition,
+                    "parse_condition returned a non-condition term"
+                );
+            }
+        }
+    }
+    EntryRun {
+        result,
+        work: c.work_used(),
+    }
+}
+
+fn assert_entry_consistent(entry: EntryPoint, run: &EntryRun, reference: &EntryRun) {
+    match (&run.result, &reference.result) {
+        (Err(error), _) if error.kind() == ErrorKind::ResourceLimit => return,
+        (Ok(EntryOutput::Value(a)), Ok(EntryOutput::Value(b))) => assert!(
+            a.equals(b, &mut context(reading())).unwrap(),
+            "{}: smaller limits returned a different term",
+            entry.name()
+        ),
+        (Ok(EntryOutput::Binding(na, a)), Ok(EntryOutput::Binding(nb, b))) => {
+            assert_eq!(
+                na,
+                nb,
+                "{}: smaller limits changed binding name",
+                entry.name()
+            );
+            assert!(
+                a.equals(b, &mut context(reading())).unwrap(),
+                "{}: smaller limits returned a different binding value",
+                entry.name()
+            );
+        }
+        (Ok(EntryOutput::Scope(a)), Ok(EntryOutput::Scope(b))) => assert_eq!(
+            a,
+            b,
+            "{}: smaller limits returned a different scope",
+            entry.name()
+        ),
+        (Err(error), Err(expected)) => assert!(
+            error.kind() == expected.kind() && error.span() == expected.span(),
+            "{}: smaller limits gave {} ({error}) where larger limits gave {} ({expected})",
+            entry.name(),
+            entry_outcome(&run.result),
+            entry_outcome(&reference.result)
+        ),
+        _ => panic!(
+            "{}: smaller limits gave {} where larger limits gave {}",
+            entry.name(),
+            entry_outcome(&run.result),
+            entry_outcome(&reference.result)
+        ),
+    }
+    assert_eq!(
+        run.work,
+        reference.work,
+        "{}: identical outcome under smaller limits charged different work ({} vs {})",
+        entry.name(),
+        run.work,
+        reference.work
+    );
+}
+
+fn write_extended_char(random: &mut SplitMix64, text: &mut String) {
+    const LETTERS: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_";
+    match random.below(28) {
+        0..=4 => text.push_str(random.pick(&DIGITS)),
+        5..=8 => text.push(char::from(random.pick(LETTERS))),
+        9..=15 => text.push_str(random.pick(&EXTENDED_OP_PIECES)),
+        16 | 17 => text.push(' '),
+        18 => text.push_str(random.pick(&SPACES)),
+        19 | 20 => text.push_str(random.pick(&STRAY_ASCII)),
+        21 | 22 => text.push_str(random.pick(&NON_ASCII)),
+        23 => text.push_str(random.pick(&RESERVED)),
+        24 => text.push_str(random.pick(&REGISTERED_ALL)),
+        25 => text.push_str(random.pick(&FORMAL_HEADS)),
+        26 => text.push_str(random.pick(&CONDITION_HEADS)),
+        _ => text.push_str(random.pick(&PROPERTY_NAMES)),
+    }
+}
+
+fn write_extended_token_soup(random: &mut SplitMix64, text: &mut String) {
+    let count = random.below(50);
+    for _ in 0..count {
+        match random.below(12) {
+            0 | 1 => text.push_str(random.pick(&EXTENDED_SYMBOLS)),
+            2 => text.push_str(random.pick(&RESERVED)),
+            3 => text.push_str(random.pick(&REGISTERED_ALL)),
+            4 => text.push_str(random.pick(&FORMAL_HEADS)),
+            5 => text.push_str(random.pick(&CONDITION_HEADS)),
+            6 => text.push_str(random.pick(&PROPERTY_NAMES)),
+            7 | 8 => text.push_str(random.pick(&NUMBER_PIECES)),
+            9 | 10 => text.push_str(random.pick(&EXTENDED_OP_PIECES)),
+            _ => {
+                if random.chance(1, 2) {
+                    text.push_str(random.pick(&STRAY_ASCII));
+                } else {
+                    text.push_str(random.pick(&NON_ASCII));
+                }
+            }
+        }
+        if random.chance(2, 3) {
+            write_space(random, text);
+        }
+    }
+}
+
+fn write_extended_value(random: &mut SplitMix64, depth: u32, text: &mut String) {
+    if depth == 0 {
+        match random.below(5) {
+            0 => write_literal(random, text),
+            1 => text.push_str(random.pick(&RESERVED)),
+            _ => text.push_str(random.pick(&EXTENDED_SYMBOLS)),
+        }
+        return;
+    }
+    match random.below(10) {
+        0 => write_expression(random, FULL_GRAMMAR, depth - 1, text),
+        1 => {
+            text.push_str(random.pick(&REGISTERED_UNARY));
+            text.push('(');
+            write_space(random, text);
+            write_extended_value(random, depth - 1, text);
+            write_space(random, text);
+            text.push(')');
+        }
+        2 => {
+            text.push_str("rootn(");
+            write_extended_value(random, depth - 1, text);
+            text.push_str(", ");
+            if random.chance(1, 2) {
+                text.push_str(random.pick(&["0", "1", "2", "3", "4", "-1", "n"]));
+            } else {
+                write_extended_value(random, depth - 1, text);
+            }
+            text.push(')');
+        }
+        3 => {
+            text.push_str("piecewise(");
+            write_extended_condition(random, depth - 1, text);
+            text.push_str(", ");
+            write_extended_value(random, depth - 1, text);
+            text.push_str(", ");
+            write_extended_value(random, depth - 1, text);
+            text.push(')');
+        }
+        4 => {
+            text.push_str("derivative(");
+            write_extended_value(random, depth - 1, text);
+            text.push_str(", ");
+            if random.chance(1, 5) {
+                text.push_str(random.pick(&RESERVED));
+            } else {
+                text.push_str(random.pick(&EXTENDED_SYMBOLS));
+            }
+            text.push_str(", ");
+            text.push_str(random.pick(&["0", "1", "2", "-1", "1/2", "x"]));
+            text.push(')');
+        }
+        5 => {
+            text.push_str("substitute(");
+            write_extended_value(random, depth - 1, text);
+            let bindings = 1 + random.below(3);
+            for _ in 0..bindings {
+                text.push_str(", ");
+                if random.chance(1, 5) {
+                    text.push_str(random.pick(&RESERVED));
+                } else {
+                    text.push_str(random.pick(&EXTENDED_SYMBOLS));
+                }
+                text.push_str(" = ");
+                write_extended_value(random, depth - 1, text);
+            }
+            text.push(')');
+        }
+        6 => {
+            write_extended_value(random, depth - 1, text);
+            write_space(random, text);
+            text.push_str(random.pick(&["+", "-", "*", "/"]));
+            write_space(random, text);
+            write_extended_value(random, depth - 1, text);
+        }
+        7 => {
+            text.push('-');
+            write_extended_value(random, depth - 1, text);
+        }
+        8 => {
+            text.push('(');
+            write_extended_value(random, depth - 1, text);
+            text.push(')');
+        }
+        _ => text.push_str(random.pick(&RESERVED)),
+    }
+}
+
+fn write_extended_condition(random: &mut SplitMix64, depth: u32, text: &mut String) {
+    if depth == 0 {
+        match random.below(4) {
+            0 => text.push_str("true"),
+            1 => text.push_str("false"),
+            2 => {
+                text.push_str(random.pick(&["x", "y", "(true)", "(false)", "sin(x)", "not"]));
+                write_space(random, text);
+                text.push_str(random.pick(&RELATION_TOKENS));
+                write_space(random, text);
+                text.push_str(random.pick(&["0", "1", "x", "pi", "true"]));
+            }
+            _ => {
+                text.push_str("is_");
+                text.push_str(random.pick(&PROPERTY_NAMES));
+                text.push('(');
+                text.push_str(random.pick(&["x", "y", "pi", "true"]));
+                text.push(')');
+            }
+        }
+        return;
+    }
+    match random.below(8) {
+        0 => text.push_str(random.pick(&["true", "false"])),
+        1 | 2 => {
+            write_extended_value(random, depth - 1, text);
+            write_space(random, text);
+            text.push_str(random.pick(&RELATION_TOKENS));
+            write_space(random, text);
+            write_extended_value(random, depth - 1, text);
+        }
+        3 => {
+            text.push_str("is_");
+            if random.chance(1, 8) {
+                text.push_str(random.pick(&["bogus", "", "Real"]));
+            } else {
+                text.push_str(random.pick(&PROPERTY_NAMES));
+            }
+            text.push('(');
+            write_extended_value(random, depth - 1, text);
+            text.push(')');
+        }
+        4 => {
+            text.push_str("defined(");
+            write_extended_value(random, depth - 1, text);
+            text.push(')');
+        }
+        5 => {
+            text.push_str("not(");
+            write_extended_condition(random, depth - 1, text);
+            text.push(')');
+        }
+        6 => {
+            text.push_str("and(");
+            let count = 2 + random.below(3);
+            for i in 0..count {
+                if i > 0 {
+                    text.push_str(", ");
+                }
+                write_extended_condition(random, depth - 1, text);
+            }
+            text.push(')');
+        }
+        _ => {
+            text.push_str("or(");
+            let count = 2 + random.below(3);
+            for i in 0..count {
+                if i > 0 {
+                    text.push_str(", ");
+                }
+                write_extended_condition(random, depth - 1, text);
+            }
+            text.push(')');
+        }
+    }
+}
+
+fn write_extended_binding(random: &mut SplitMix64, depth: u32, text: &mut String) {
+    if random.chance(1, 5) {
+        text.push_str(random.pick(&RESERVED));
+    } else {
+        text.push_str(random.pick(&EXTENDED_SYMBOLS));
+    }
+    write_space(random, text);
+    text.push_str(random.pick(&["=", "=", "=", "=", "==", ":"]));
+    write_space(random, text);
+    write_extended_value(random, depth, text);
+}
+
+fn write_extended_scope(random: &mut SplitMix64, text: &mut String) {
+    let count = 1 + random.below(6);
+    for i in 0..count {
+        if i > 0 {
+            write_space(random, text);
+            text.push(',');
+            write_space(random, text);
+        }
+        if random.chance(1, 7) {
+            text.push_str(random.pick(&RESERVED));
+        } else {
+            text.push_str(random.pick(&["x", "y", "z", "true", "n", "Pi"]));
+        }
+        write_space(random, text);
+        text.push(':');
+        write_space(random, text);
+        if random.chance(1, 8) {
+            text.push_str(random.pick(&["Positive", "unknown", "real_"]));
+        } else {
+            text.push_str(random.pick(&PROPERTY_NAMES));
+        }
+    }
+}
+
+fn write_all_entries_input(
+    entry: EntryPoint,
+    random: &mut SplitMix64,
+    text: &mut String,
+    tally: &mut Tally,
+) {
+    match random.below(10) {
+        0 | 1 => {
+            tally.add("char soups", 1);
+            for _ in 0..soup_length(random) {
+                write_extended_char(random, text);
+            }
+        }
+        2 | 3 => {
+            tally.add("token soups", 1);
+            write_extended_token_soup(random, text);
+        }
+        4..=7 => {
+            tally.add("structured inputs", 1);
+            let depth = 1 + random.below(3) as u32;
+            match entry {
+                EntryPoint::Value => write_extended_value(random, depth, text),
+                EntryPoint::Condition => write_extended_condition(random, depth, text),
+                EntryPoint::Binding => write_extended_binding(random, depth, text),
+                EntryPoint::Scope => write_extended_scope(random, text),
+            }
+            if random.chance(2, 5) {
+                mutate(random, text, write_extended_char);
+            }
+        }
+        _ => {
+            tally.add("edge and deep inputs", 1);
+            let depth = 1 + random.below(200) as usize;
+            match entry {
+                EntryPoint::Value => match random.below(4) {
+                    0 => {
+                        text.push_str(&"sin(".repeat(depth));
+                        text.push('x');
+                        text.push_str(&")".repeat(depth));
+                    }
+                    1 => text.push_str(random.pick(&EDGE_INPUTS)),
+                    2 => text.push_str(random.pick(&[
+                        "piecewise(true, 7, undefined)",
+                        "piecewise(x > 0, 1, (undefined))",
+                        "substitute(1/0, x = 1, x = 2)",
+                        "rootn(x, 0) + foo(y)",
+                        "sin(x,)",
+                        "pi(2)",
+                        "x: real",
+                        "!x",
+                    ])),
+                    _ => write_deep_full(random, text),
+                },
+                EntryPoint::Condition => match random.below(3) {
+                    0 => {
+                        text.push_str(&"not(".repeat(depth));
+                        text.push_str("true");
+                        text.push_str(&")".repeat(depth));
+                    }
+                    1 => {
+                        text.push_str("and(");
+                        for i in 0..depth.max(2) {
+                            if i > 0 {
+                                text.push_str(", ");
+                            }
+                            text.push_str("true");
+                        }
+                        text.push(')');
+                    }
+                    _ => text.push_str(random.pick(&[
+                        "true == x",
+                        "(true) == x",
+                        "(true + x) == y",
+                        "0 < x < 1",
+                        "(x > 0)",
+                        "is_bogus(x)",
+                        "is_(x)",
+                        "not(x)",
+                        "defined(x > 0)",
+                        "x: real",
+                    ])),
+                },
+                EntryPoint::Binding => {
+                    if random.chance(1, 2) {
+                        text.push_str("x = ");
+                        text.push_str(&"(".repeat(depth));
+                        text.push_str("pi");
+                        text.push_str(&")".repeat(depth));
+                    } else {
+                        text.push_str(random.pick(&[
+                            "pi = 1",
+                            "i = 1",
+                            "undefined = 1",
+                            "true = 1",
+                            "x == 1",
+                            "x: 1",
+                            "x = 1/0",
+                            "x =",
+                        ]));
+                    }
+                }
+                EntryPoint::Scope => {
+                    if random.chance(1, 2) {
+                        for i in 0..depth.min(80) {
+                            if i > 0 {
+                                text.push_str(", ");
+                            }
+                            text.push_str(&format!("x_{i}: real"));
+                        }
+                    } else {
+                        text.push_str(random.pick(&[
+                            "",
+                            "x",
+                            "x:",
+                            "x: positive,",
+                            "x: positive, x: negative",
+                            "x: positive, x: integer",
+                            "pi: real",
+                            "i: real",
+                            "undefined: real",
+                            "x: Positive",
+                            "x: positive, x: negative, bad!",
+                        ]));
+                    }
+                }
+            }
+            if random.chance(1, 4) {
+                mutate(random, text, write_extended_char);
+            }
+        }
+    }
+}
+
+#[test]
+fn seeded_10000_random_syntax_inputs_never_panic() {
+    let property = "seeded_10000_random_syntax_inputs_never_panic";
+    let tally = run(property, ALL_ENTRIES_SEED, INPUTS, check_all_entries);
+    tally.require(
+        property,
+        &[
+            "inputs with characters outside ASCII",
+            "parse: ok",
+            "parse: Syntax",
+            "parse: Unsupported",
+            "parse: OutsideDomain",
+            "parse: DivisionByZero",
+            "parse_condition: ok",
+            "parse_condition: Syntax",
+            "parse_binding: ok",
+            "parse_binding: Syntax",
+            "parse_binding: Unsupported",
+            "parse_scope: ok",
+            "parse_scope: Syntax",
+            "parse_scope: Unsupported",
+            "parse_scope: ContradictoryAssumptions",
+            "small limit: ResourceLimit max_input_bytes",
+            "small limit: ResourceLimit max_depth",
+            "small limit: ResourceLimit max_nodes",
+            "small limit: ResourceLimit max_work",
+        ],
+    );
+}
+
+fn check_all_entries(case: &mut Case, tally: &mut Tally) {
+    let entry = EntryPoint::ALL[(case.index as usize) % EntryPoint::ALL.len()];
+    let mut source = String::new();
+    write_all_entries_input(entry, &mut case.random, &mut source, tally);
+    case.input(&source);
+    case.note(format!("entry point: {}", entry.name()));
+    note_input(&source, tally);
+
+    let wide = generous();
+    let reference = run_entry_checked(entry, &source, &wide);
+    tally.add(
+        format!("{}: {}", entry.name(), entry_outcome(&reference.result)),
+        1,
+    );
+
+    let default = run_entry_checked(entry, &source, &Limits::new());
+    assert_entry_consistent(entry, &default, &reference);
+
+    let (field, limits) = small_limits(&mut case.random, source.len(), &FULL_SMALL);
+    case.note(format!(
+        "small limit: {} = {}",
+        field.name(),
+        limits.get(field)
+    ));
+    let small = run_entry_checked(entry, &source, &limits);
+    tally.add(format!("small limit: {}", entry_outcome(&small.result)), 1);
+    assert_entry_consistent(entry, &small, &reference);
+}
+
+// ---------------------------------------------------------------------------
+// Extended display round trips: values, conditions, bindings and scopes
+
+fn assert_condition_reads_back(term: &Term) -> String {
+    let c = &mut context(reading());
+    let text = term.display(c).unwrap();
+    let read = parse_condition(&text, c).unwrap_or_else(|error| {
+        panic!(
+            "condition display text {text:?} did not parse back: {} ({error})",
+            outcome(&Err(error.clone()))
+        )
+    });
+    assert!(
+        read.equals(term, c).unwrap(),
+        "condition display text {text:?} parsed back as {:?}",
+        read.display(c).unwrap()
+    );
+    assert_eq!(read.display(c).unwrap(), text);
+    text
+}
+
+fn random_extended_value(
+    random: &mut SplitMix64,
+    depth: u32,
+    c: &mut Context,
+) -> Result<Term, Error> {
+    if depth == 0 || random.chance(1, 5) {
+        return match random.below(8) {
+            0 => Term::constant("pi", c),
+            1 => Term::constant("i", c),
+            2 | 3 => random_number(random, c),
+            _ => Term::symbol(random.pick(&EXTENDED_SYMBOLS), c),
+        };
+    }
+    let below = depth - 1;
+    match random.below(14) {
+        0 => Term::constant("pi", c),
+        1 => Term::constant("i", c),
+        2..=4 => {
+            let func = random.pick(&REGISTERED_UNARY);
+            let arg = if random.chance(2, 3) {
+                random_extended_value(random, below, c)?
+            } else {
+                Term::symbol(random.pick(&["x", "y", "z"]), c)?
+            };
+            Term::call(func, &[arg], c)
+        }
+        5 => {
+            let radicand = random_extended_value(random, below, c)?;
+            let degree = match random.below(4) {
+                0 => number(2, c)?,
+                1 => number(3, c)?,
+                2 => number(4 + random.below(4) as i64, c)?,
+                _ => Term::symbol(random.pick(&["n", "y"]), c)?,
+            };
+            Term::call("rootn", &[radicand, degree], c)
+        }
+        6 => {
+            let cond = random_extended_condition(random, below, c)?;
+            let then_branch = random_extended_value(random, below, c)?;
+            let else_branch = random_extended_value(random, below, c)?;
+            Term::piecewise(&cond, &then_branch, &else_branch, c)
+        }
+        7 => {
+            let expr = random_extended_value(random, below, c)?;
+            let var = random.pick(&["x", "y", "z", "true"]);
+            let order = number(random.below(4) as i64, c)?;
+            Term::derivative(&expr, var, &order, c)
+        }
+        8 => {
+            let target = random_extended_value(random, below, c)?;
+            let vars = ["x", "y", "z"];
+            let count = 1 + random.index(vars.len());
+            let mut bindings = Vec::with_capacity(count);
+            for var in &vars[..count] {
+                bindings.push((*var, random_extended_value(random, below, c)?));
+            }
+            Term::substitute(&target, &bindings, c)
+        }
+        9 => {
+            let a = random_extended_value(random, below, c)?;
+            let b = random_extended_value(random, below, c)?;
+            Term::sum(&[a, b], c)
+        }
+        10 => {
+            let a = random_extended_value(random, below, c)?;
+            let b = random_extended_value(random, below, c)?;
+            Term::product(&[a, b], c)
+        }
+        11 => random_extended_value(random, below, c)?.power(random.pick(&TERM_EXPONENTS), c),
+        12 => random_extended_value(random, below, c)?.negate(c),
+        _ => {
+            let a = random_extended_value(random, below, c)?;
+            let b = random_extended_value(random, below, c)?;
+            if random.chance(1, 2) {
+                a.subtract(&b, c)
+            } else {
+                a.divide(&b, c)
+            }
+        }
+    }
+}
+
+fn random_truth_lhs(random: &mut SplitMix64, c: &mut Context) -> Result<Term, Error> {
+    let x = Term::symbol("x", c)?;
+    let truth_sym = Term::symbol(if random.chance(1, 2) { "true" } else { "false" }, c)?;
+    match random.below(4) {
+        0 => Ok(truth_sym),
+        1 => Term::sum(&[truth_sym, x], c),
+        2 => Term::product(&[truth_sym, x], c),
+        _ => truth_sym.power(2, c),
+    }
+}
+
+fn random_extended_condition(
+    random: &mut SplitMix64,
+    depth: u32,
+    c: &mut Context,
+) -> Result<Term, Error> {
+    if depth == 0 {
+        return match random.below(5) {
+            0 => Term::truth(random.chance(1, 2), c),
+            1 => {
+                let rel = random.pick(&RELATIONS);
+                let lhs = if random.chance(1, 2) {
+                    random_truth_lhs(random, c)?
+                } else {
+                    random_extended_value(random, 1, c)?
+                };
+                let rhs = random_extended_value(random, 1, c)?;
+                Term::comparison(rel, &lhs, &rhs, c)
+            }
+            2 => {
+                let prop = random.pick(&PROPERTY_NAMES);
+                let operand = random_extended_value(random, 1, c)?;
+                Term::property(prop, &operand, c)
+            }
+            3 => {
+                let operand = random_extended_value(random, 1, c)?;
+                Term::defined(&operand, c)
+            }
+            _ => {
+                let rel = random.pick(&RELATIONS);
+                let lhs = random_truth_lhs(random, c)?;
+                let rhs = Term::symbol("y", c)?;
+                Term::comparison(rel, &lhs, &rhs, c)
+            }
+        };
+    }
+    let below = depth - 1;
+    match random.below(7) {
+        0 => Term::truth(random.chance(1, 2), c),
+        1 | 2 => {
+            let rel = random.pick(&RELATIONS);
+            let lhs = if random.chance(1, 3) {
+                random_truth_lhs(random, c)?
+            } else {
+                random_extended_value(random, below, c)?
+            };
+            let rhs = random_extended_value(random, below, c)?;
+            Term::comparison(rel, &lhs, &rhs, c)
+        }
+        3 => {
+            let prop = random.pick(&PROPERTY_NAMES);
+            let operand = random_extended_value(random, below, c)?;
+            Term::property(prop, &operand, c)
+        }
+        4 => {
+            let operand = random_extended_value(random, below, c)?;
+            Term::defined(&operand, c)
+        }
+        5 => {
+            let inner = random_extended_condition(random, below, c)?;
+            Term::not(&inner, c)
+        }
+        _ => {
+            let count = 2 + random.below(3);
+            let mut parts = Vec::with_capacity(count as usize);
+            for _ in 0..count {
+                parts.push(random_extended_condition(random, below, c)?);
+            }
+            if random.chance(1, 2) {
+                Term::and(&parts, c)
+            } else {
+                Term::or(&parts, c)
+            }
+        }
+    }
+}
+
+fn note_extended_forms(term: &Term, display_text: &str, tally: &mut Tally) {
+    if display_text.contains("(true)") {
+        tally.add("lhs (true)", 1);
+    }
+    if display_text.contains("(true + ") {
+        tally.add("lhs (true + ...)", 1);
+    }
+    if display_text.contains("(false)") {
+        tally.add("lhs (false)", 1);
+    }
+    if display_text.contains("(false*") {
+        tally.add("lhs (false*...)", 1);
+    }
+    let mut stack = vec![term.clone()];
+    while let Some(node) = stack.pop() {
+        match node.kind() {
+            TermKind::Constant => {
+                tally.add(format!("const {}", node.as_constant().unwrap()), 1);
+            }
+            TermKind::Call => {
+                tally.add(format!("call {}", node.as_call().unwrap()), 1);
+            }
+            TermKind::Condition => match node.as_condition().unwrap().0 {
+                kalyx::term::CondShape::Truth(v) => tally.add(format!("truth {v}"), 1),
+                kalyx::term::CondShape::Comparison(rel) => {
+                    tally.add(format!("rel {}", rel.symbol()), 1);
+                }
+                kalyx::term::CondShape::Predicate(prop) => {
+                    tally.add(format!("pred is_{prop}"), 1);
+                }
+                kalyx::term::CondShape::Defined => tally.add("pred defined", 1),
+                kalyx::term::CondShape::Not => tally.add("conn not", 1),
+                kalyx::term::CondShape::And => tally.add("conn and", 1),
+                kalyx::term::CondShape::Or => tally.add("conn or", 1),
+                _ => {}
+            },
+            _ => {}
+        }
+        stack.extend(node.children().iter().cloned());
+    }
+}
+
+fn check_binding_and_scope_round_trip(random: &mut SplitMix64, value: &Term, tally: &mut Tally) {
+    let c = &mut context(reading());
+    let name = random.pick(&EXTENDED_SYMBOLS);
+    let value_text = value.display(c).unwrap();
+    let binding_source = format!("{name} = {value_text}");
+    let (parsed_name, parsed_value) = parse_binding(&binding_source, c).unwrap_or_else(|error| {
+        panic!("binding {binding_source:?} failed to parse back: {error}");
+    });
+    assert_eq!(parsed_name, name);
+    assert!(parsed_value.equals(value, c).unwrap());
+    assert_eq!(parsed_value.display(c).unwrap(), value_text);
+    tally.add("binding round trips", 1);
+
+    let mut scope = Assumptions::new();
+    let mut facts = Vec::new();
+    let names = ["x", "y", "z", "true", "n"];
+    let count = 1 + random.below(4);
+    for _ in 0..count {
+        let sym = random.pick(&names);
+        let prop = random.pick(&Property::ALL);
+        if let Ok(next) = scope.with(sym, prop, true, c) {
+            scope = next;
+            facts.push(format!("{sym}: {prop}"));
+        }
+    }
+    if !facts.is_empty() {
+        let scope_source = facts.join(", ");
+        let parsed_scope = parse_scope(&scope_source, c).unwrap_or_else(|error| {
+            panic!("scope {scope_source:?} failed to parse back: {error}");
+        });
+        assert_eq!(parsed_scope, scope);
+        tally.add("scope round trips", 1);
+    }
+}
+
+#[test]
+fn seeded_1000_displayed_terms_and_conditions_parse_back_equal() {
+    let property = "seeded_1000_displayed_terms_and_conditions_parse_back_equal";
+    let tally = run(
+        property,
+        EXTENDED_ROUND_TRIP_SEED,
+        ROUND_TRIPS,
+        check_extended_round_trip,
+    );
+    tally.require(
+        property,
+        &[
+            "const pi",
+            "const i",
+            "call sin",
+            "call cos",
+            "call tan",
+            "call asin",
+            "call acos",
+            "call atan",
+            "call exp",
+            "call log",
+            "call sqrt",
+            "call rootn",
+            "call abs",
+            "call piecewise",
+            "call derivative",
+            "call substitute",
+            "truth true",
+            "truth false",
+            "rel ==",
+            "rel !=",
+            "rel <",
+            "rel <=",
+            "rel >",
+            "rel >=",
+            "lhs (true)",
+            "lhs (true + ...)",
+            "lhs (false)",
+            "lhs (false*...)",
+            "pred is_complex",
+            "pred is_real",
+            "pred is_integer",
+            "pred is_positive",
+            "pred is_negative",
+            "pred is_nonnegative",
+            "pred is_nonpositive",
+            "pred is_zero",
+            "pred is_nonzero",
+            "pred defined",
+            "conn not",
+            "conn and",
+            "conn or",
+            "binding round trips",
+            "scope round trips",
+        ],
+    );
+}
+
+fn check_extended_round_trip(case: &mut Case, tally: &mut Tally) {
+    let c = &mut context(generous());
+    let is_condition = case.index % 2 == 1;
+    for _ in 0..ATTEMPTS {
+        let built = if is_condition {
+            random_extended_condition(&mut case.random, 3, c)
+        } else {
+            random_extended_value(&mut case.random, 3, c)
+        };
+        match built {
+            Ok(term) => {
+                let text = term.display(c).unwrap();
+                case.input(&text);
+                if text.len() > 4_000 {
+                    tally.add("skipped text beyond 4000 bytes", 1);
+                    continue;
+                }
+                let round_tripped = if is_condition {
+                    assert_condition_reads_back(&term)
+                } else {
+                    let display = assert_reads_back(&term);
+                    if case.index.is_multiple_of(4) {
+                        check_binding_and_scope_round_trip(&mut case.random, &term, tally);
+                    }
+                    display
+                };
+                note_extended_forms(&term, &round_tripped, tally);
+                return;
+            }
+            Err(error) => tally.add(format!("redrawn after {}", outcome(&Err(error))), 1),
+        }
+    }
+    panic!("no extended term in {ATTEMPTS} attempts");
 }
