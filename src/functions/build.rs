@@ -22,7 +22,7 @@ use super::witness;
 const BUILD_CHARGE: u64 = 1;
 
 #[cfg(test)]
-mod cr_counters {
+mod call_registry_counters {
     use std::cell::Cell;
 
     thread_local! {
@@ -64,27 +64,27 @@ mod cr_counters {
 
 #[cfg(test)]
 pub(super) fn record_term_call() {
-    cr_counters::record_term_call();
+    call_registry_counters::record_term_call();
 }
 
 #[cfg(test)]
 pub(crate) fn term_call_count() -> u64 {
-    cr_counters::term_call_count()
+    call_registry_counters::term_call_count()
 }
 
 #[cfg(test)]
 pub(crate) fn term_constant_count() -> u64 {
-    cr_counters::term_constant_count()
+    call_registry_counters::term_constant_count()
 }
 
 #[cfg(test)]
 pub(crate) fn registry_record_count() -> u64 {
-    cr_counters::registry_record_count()
+    call_registry_counters::registry_record_count()
 }
 
 #[cfg(test)]
-pub(crate) fn reset_cr_counters() {
-    cr_counters::reset();
+pub(crate) fn reset_call_registry_counters() {
+    call_registry_counters::reset();
 }
 
 /// Intermediate bottom-up result during function-value construction.
@@ -386,7 +386,7 @@ fn build_syntax_leaf(source: &str, node: SyntaxNode, context: &mut Context) -> R
             context.charge_at(BUILD_CHARGE, range.span())?;
             let name = text_at(source, range)?;
             #[cfg(test)]
-            let () = cr_counters::record_term_constant();
+            let () = call_registry_counters::record_term_constant();
             let term = spanned(Term::constant(name, context), range)?;
             let condition = spanned(Term::truth(true, context), range)?;
             Ok(BuiltValue {
@@ -735,9 +735,9 @@ fn finish_syntax_node(
             let id = registry::resolve(name.as_bytes(), head.span())?;
             let record = registry::record(id);
             #[cfg(test)]
-            let () = cr_counters::record_registry_record();
+            let () = call_registry_counters::record_registry_record();
             #[cfg(test)]
-            let () = cr_counters::record_term_call();
+            let () = call_registry_counters::record_term_call();
             let term = spanned(Term::call(name, &arg_terms, context), range)?;
             let call_cond = spanned(domain::call_domain(id, &record, &arg_terms, context), range)?;
             if domain::is_truth(&call_cond) == Some(false) {
@@ -1243,7 +1243,7 @@ fn run_term_step<'a>(
                 conds.push(item.condition);
             }
             #[cfg(test)]
-            let () = cr_counters::record_term_call();
+            let () = call_registry_counters::record_term_call();
             let term = Term::call(name, &args, context)?;
             let call_cond = domain::call_domain(id, &record, &args, context)?;
             if domain::is_truth(&call_cond) == Some(false) {
@@ -1473,7 +1473,7 @@ fn visit_canonical_call<'a>(
             let id = registry::resolve(name.as_bytes(), None)?;
             let record = registry::record(id);
             #[cfg(test)]
-            let () = cr_counters::record_registry_record();
+            let () = call_registry_counters::record_registry_record();
             let args = node.children();
             stack.push(TermStep::FinishRegisteredCall {
                 id,

@@ -305,9 +305,9 @@ fn asin_pi_rejected_in_both_parse_and_from_term() {
 }
 
 #[test]
-fn cr_counters_track_fexpr_calls_constants_and_registry_records() {
+fn call_registry_counters_track_fexpr_calls_constants_and_registry_records() {
     let mut context = ctx();
-    super::build::reset_cr_counters();
+    super::build::reset_call_registry_counters();
     let req = crate::Request::new("fexpr", "", "tan(x) + pi + i");
     let outcome = crate::execute(&req, &mut context);
     assert!(outcome.result().is_ok());
@@ -339,7 +339,7 @@ fn fexpr_calls_pass_through_term_call_constructor_and_registry() {
         ("sin(pi/6) + cos(i) + tan(x) + rootn(x, 3)", 5, 2, 4),
     ];
     for (src, expected_calls, expected_consts, expected_records) in single_calls {
-        super::build::reset_cr_counters();
+        super::build::reset_call_registry_counters();
         let req = crate::Request::new("fexpr", "", src);
         let outcome = crate::execute(&req, &mut context);
         assert!(outcome.result().is_ok(), "fexpr failed for `{src}`");

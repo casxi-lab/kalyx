@@ -36,7 +36,7 @@ library is the [parser](../syntax/contract.md), which builds the term of every
 input through its constructors; the [command entry](../command/contract.md)
 reads the terms of its results and writes their display text, and its
 operation `eval`, which [evaluation of a request](#evaluation-of-a-request)
-states, gives the number of a canonical term.
+states, evaluates a closed input to its canonical term.
 
 ## Scope
 

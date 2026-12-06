@@ -733,9 +733,7 @@ sets:
    that category and adds the operation to the generator of the random
    requests, which would otherwise check nothing for it; until then
    [Current deviations](#current-deviations) lists the missing examples and
-   the operations that the generator lacks. The example of 1,000 levels of
-   conditions belongs to no category and waits for the grammar of
-   conditions, and is listed there as well. These deviations are cleared
+   the operations that the generator lacks. These deviations are cleared
    before the tag `v0.3.0` is made, and those that are left then are named
    in the notice of that tag to krepi.
 
@@ -1398,7 +1396,9 @@ limits.
   missing role with the longest name of a field and of a required role of
   the dispatch table;
   `a_deep_input_has_no_more_than_d_nested_frames`,
-  with 1,000 levels of parentheses; `ten_thousand_random_requests_never_panic`,
+  with 1,000 levels of parentheses;
+  `deep_1000_level_condition_has_at_most_d_nested_frames`,
+  with 1,000 levels of conditions; `ten_thousand_random_requests_never_panic`,
   which writes the fallback line of every error; and review, which checks
   that no place of the library builds a `LimitId::Parameter` with a name
   outside the list.

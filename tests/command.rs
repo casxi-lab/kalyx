@@ -3910,7 +3910,7 @@ fn simplify_normalizes_only_and_matches_release_0_1_canonical_form() {
 }
 
 #[test]
-fn eval_handles_constants_calls_and_closed_formal_nodes_per_od_c19() {
+fn eval_handles_constants_calls_and_closed_formal_nodes() {
     // Positives: constants, closed calls, lazy `piecewise`, and closed formal nodes.
     let positives = [
         ("i^3", "-i"),
