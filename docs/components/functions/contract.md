@@ -522,10 +522,11 @@ scope names are not supported in this release.
   1. Step 6 checks the total bytes of `input`, `property`, and optional `scope`
      against `max_input_bytes` (no span, no frame).
   2. Step 7 parses `input` (operand 0) into a canonical `Term` via `parse`,
-     charges 1 work unit and parses `property` (operand `entry.index`) via
-     `Property::from_str` (invalid keywords fail with `Fault(Syntax)` carrying
-     the trimmed byte span and frame `("ask", entry.index)`), and parses
-     optional literal `scope` (operand `entry.index`) via `parse_scope`.
+     charges `entry.text.len() + 1` work units and parses `property` (operand
+     `entry.index`) via `Property::from_str` (invalid keywords fail with
+     `Fault(Syntax)` carrying the trimmed byte span and frame
+     `("ask", entry.index)`), and parses optional literal `scope` (operand
+     `entry.index`) via `parse_scope`.
   3. Step 8 calls `scope.query(&term, property, context)` and constructs
      `QueryAnswer` with `(truth, evidence, None, scope)`.
 - **Result.** `Settled::Value(Answer::Query(QueryAnswer))`, written as an
@@ -545,9 +546,9 @@ scope names are not supported in this release.
   1. Step 6 checks the total bytes of `input`, `property`, and optional `scope`
      against `max_input_bytes` (no span, no frame).
   2. Step 7 reads `input` (operand 0) into a syntax tree with `read_tree`,
-     charges 1 work unit and parses `property` (operand `entry.index`) via
-     `Property::from_str`, and parses optional literal `scope` (operand
-     `entry.index`) via `parse_scope`.
+     charges `entry.text.len() + 1` work units and parses `property` (operand
+     `entry.index`) via `Property::from_str`, and parses optional literal
+     `scope` (operand `entry.index`) via `parse_scope`.
   3. Step 8 builds `FunctionValue` from the parsed syntax tree and `scope`
      (accumulating domain conditions and removing negative-exponent witnesses,
      without automatic scoped rewriting), queries
@@ -630,7 +631,7 @@ answer	INPUT_VERSION	CONTEXT_VERSION	SETTINGS_VERSION	query	TEXT	CONDITION	ASSUM
 | `FEX-R04` | — | `function_value_accumulates_call_and_formal_domain_conditions`, `function_value_representative_compound_expressions`, `eval_handles_constants_calls_and_closed_formal_nodes` |
 | `FEX-R05` | `witness_helpers_handle_strict_positions_content_and_roots` | `explicit_negative_exponent_removal_preserves_term_constructor_canonical_form`, `simplify_normalizes_only_and_matches_release_0_1_canonical_form` |
 | `FEX-R06` | `witness_helpers_handle_strict_positions_content_and_roots` | `deep_function_values_and_witness_removal_on_a_2_mib_stack`, `refinement_deep_nesting_on_a_2_mib_stack`, `deep_refinement_and_query_pass_on_a_2_mib_stack`, `deep_1000_level_condition_has_at_most_d_nested_frames`, `deep_2mib_stack_and_seeded_10000_random_requests_never_panic` |
-| `FEX-R07` / Display | `query_answer_line_serializes_with_exact_limits_and_cancellation`, `value_kinds_public_enums_and_dispatch_index_checks_pass` | `function_value_constructor_from_term_equals_display_and_storage`, `new_function_expression_value_kinds_display_and_roundtrip`, `query_truth_and_evidence_value_kinds_display_and_parse_back` (plus `compile_fail` doctests in `src/functions.rs` and `src/command.rs`) |
+| `FEX-R07` / Display | `query_answer_line_serializes_with_exact_limits_and_cancellation`, `value_kinds_public_enums_and_dispatch_index_checks_pass` | `function_value_constructor_from_term_equals_display_and_storage`, `new_function_expression_value_kinds_display_and_roundtrip`, `query_truth_and_evidence_value_kinds_display_and_parse_back`, `the_crate_root_has_exactly_the_listed_public_names`, `every_public_enum_is_listed_and_non_exhaustive_but_the_exceptions` (plus `compile_fail` doctests in `src/functions.rs` and `src/command.rs`) |
 | `FEX-R08` | — | `function_value_limits_cancellation_and_rollback`, `refinement_limits_cancellation_and_rollback`, `representative_fexpr_and_simplify_inputs_limits_and_cancellation`, `representative_f_refine_ask_and_f_ask_inputs_obey_limits_and_cancellation`, `deep_refinement_and_query_pass_on_a_2_mib_stack`, `seeded_random_function_values_and_witness_removal_never_panic`, `deep_2mib_stack_and_seeded_10000_random_requests_never_panic`, `seeded_1000_random_f_refine_ask_and_f_ask_requests_never_panic` |
 | `FEX-R09` | `refine_smoke_covers_termination_checklist_and_counters`, `refinement_reads_only_registry_slots_for_all_eleven_functions`, `ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence` | `scoped_refinement_rules_positive_and_negative_examples`, `term_call_and_fexpr_never_apply_scoped_or_domain_changing_rules`, `principal_strip_log_exp_handles_branch_cut_and_rejects_unproved`, `keeps_left_domain_preserves_and_discharges_conditions_under_scope`, `refinement_preserves_domains_when_bypassing_parse_and_merging_scopes` (plus doctest in `src/functions.rs`) |
 | `FEX-R10` | `refine_smoke_covers_termination_checklist_and_counters` | `frozen_40_termination_inputs_terminate_with_expected_results`, `refinement_is_deterministic_and_idempotent_across_double_runs`, `refinement_deep_nesting_on_a_2_mib_stack`, `refinement_limits_cancellation_and_rollback` |

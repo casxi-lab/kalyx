@@ -228,8 +228,8 @@ the unit tests of `src/command/tests.rs`.
 
 The module `kalyx::command` holds the component, and the crate root
 re-exports `Request`, `Outcome` and `execute`. `Operand`, `Answer`,
-`DivremAnswer`, `GcdexAnswer`, `Settings` and `serialize` are reached through
-`kalyx::command` and are not in the crate root. `CauseFrame`, the record of a cause frame, belongs to the
+`DivremAnswer`, `GcdexAnswer`, `QueryAnswer`, `Settings` and `serialize` are
+reached through `kalyx::command` and are not in the crate root. `CauseFrame`, the record of a cause frame, belongs to the
 [errors](../errors/contract.md), whose public items the crate root
 re-exports.
 
@@ -244,7 +244,7 @@ re-exports.
   | Field | Type | Meaning |
   | --- | --- | --- |
   | `operation` | `String` | the name of the operation, looked up in the dispatch table |
-  | `variable` | `String` | the variable of the polynomial operations; `eval`, `fexpr` and `simplify` do not read it |
+  | `variable` | `String` | the variable of the polynomial operations; `eval`, `fexpr`, `simplify`, `f-refine`, `ask` and `f-ask` do not read it |
   | `input` | `String` | the input text, the operand of index 0, in the [input syntax](../../semantics.md) |
   | `operands` | `Vec<Operand>` | the operand table: the entry `operands[k-1]` is the operand of index $k \ge 1$ |
   | `input_version` | `u64` | the version of the input, such as the revision of a cell; echoed |
@@ -272,8 +272,14 @@ re-exports.
   `kalyx::real_roots::RootCount`, `Answer::FunctionValue` of a
   `kalyx::functions::FunctionValue`, `Answer::Factorization` of a
   `kalyx::algebra::Factorization`, `Answer::PartialFractions` of a
-  `kalyx::algebra::PartialFractions`, and `Answer::RationalFunction` of a
-  `kalyx::algebra::RationalFunction`.
+  `kalyx::algebra::PartialFractions`, `Answer::RationalFunction` of a
+  `kalyx::algebra::RationalFunction`, and `Answer::Query` of a `QueryAnswer`.
+- `QueryAnswer`, with private fields (`compile_fail,E0451`), `Clone` and
+  `Debug`, built only by `execute` (`ask` and `f-ask`), carrying the
+  `Truth` and `Evidence` pair (`evidence.truth() == truth`), optional domain
+  condition (`None` for `ask`, `Some(&Term)` for `f-ask`), and `Assumptions`
+  scope, with zero-charge accessors `truth()`, `evidence()`, `condition()`,
+  and `scope()`, plus `format_display(&self, context: &mut Context) -> Result<String>`.
 - `Outcome`, with private fields, built only by `execute`, with the accessors
   `input_version()`, `context_version()`, `settings_version()`, `result()`,
   which returns `&Result<Settled<Answer>>`, and `into_result()`; `Clone`

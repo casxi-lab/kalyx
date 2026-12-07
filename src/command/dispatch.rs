@@ -688,14 +688,16 @@ fn read_required_property(
     parse_property_operand(name, *entry, context)
 }
 
-/// Parses one `property` operand entry by charging one unit, trimming ASCII
-/// whitespace, and parsing the exact keyword via [`Property::from_str`].
+/// Parses one `property` operand entry by charging `entry.text.len() + 1` work
+/// units, trimming ASCII whitespace, and parsing the exact keyword via
+/// [`Property::from_str`].
 fn parse_property_operand(
     name: &'static str,
     entry: Entry<'_>,
     context: &mut Context,
 ) -> Result<Property> {
-    operands::in_operand(context.charge(1), name, entry.index)?;
+    let charge = (entry.text.len() as u64).saturating_add(1);
+    operands::in_operand(context.charge(charge), name, entry.index)?;
     let bytes = entry.text.as_bytes();
     let mut start = 0;
     while start < bytes.len() && bytes[start].is_ascii_whitespace() {

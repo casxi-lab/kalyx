@@ -5716,6 +5716,7 @@ fn command_entry_negative_examples_for_f_refine_ask_and_f_ask() {
         ("  bogus  ", 2, 7),
         ("POSITIVE", 0, 8),
         ("real, positive", 0, 14),
+        ("  \u{03c0}  ", 2, 4),
     ];
     for (op_idx, op) in ["ask", "f-ask"].iter().enumerate() {
         for (p_idx, &(prop, start, end)) in bad_properties.iter().enumerate() {
