@@ -83,7 +83,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
         .collect()
 }
 
-// The dispatch table holds the fifteen operations of this release, each once,
+// The dispatch table holds the seventeen operations of this release, each once,
 // and a lookup finds each by its name, byte for byte, and nothing else. The
 // operation index of the contract names the same operations in the same
 // order: the table is the one place that registers an operation, by name.
@@ -91,7 +91,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
 // its order, and no other name after the first of them, so it changes with
 // the table.
 #[test]
-fn the_dispatch_table_holds_all_fifteen_operations() {
+fn the_dispatch_table_holds_all_seventeen_operations() {
     assert_eq!(
         OPERATIONS,
         [
@@ -110,6 +110,8 @@ fn the_dispatch_table_holds_all_fifteen_operations() {
             ("refine", CommandOperation::Refine),
             ("fexpr", CommandOperation::Fexpr),
             ("simplify", CommandOperation::Simplify),
+            ("factor", CommandOperation::Factor),
+            ("apart", CommandOperation::Apart),
         ]
     );
     for (name, operation) in OPERATIONS {
@@ -141,6 +143,8 @@ fn the_dispatch_table_holds_all_fifteen_operations() {
             "roots" | "refine" => "`Answer::Roots`",
             "count-roots" => "`Answer::RootCount`",
             "fexpr" => "`Answer::FunctionValue`",
+            "factor" => "`Answer::Factorization`",
+            "apart" => "`Answer::PartialFractions`",
             _ => "`Answer::Term`",
         };
         let expected_since = if i < 3 { "`v0.1.0`" } else { "`v0.2.0`" };
@@ -1243,7 +1247,7 @@ fn every_nested_category_writes_its_frame_in_the_location() {
 /// $B = 181 + K + Q + M + 20 + d \cdot (N + 22)$.
 const K: u64 = 24;
 const Q: u64 = 24;
-const M: u64 = 186;
+const M: u64 = 201;
 const N: u64 = 20;
 const B: u64 = 181 + K + Q + M + 20 + (NESTED_FRAMES as u64) * (N + 22);
 
@@ -1637,10 +1641,10 @@ fn longest_message() -> u64 {
 // operation; the contract states these values and $B$.
 #[test]
 fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
-    assert_eq!(B, 477);
+    assert_eq!(B, 492);
     const { assert!(B <= 65_536) };
     assert_eq!(longest_message(), M, "the longest message of the sources");
-    assert!(CONTRACT.contains("$B = 477$"), "the contract states B");
+    assert!(CONTRACT.contains("$B = 492$"), "the contract states B");
     let d = NESTED_FRAMES as u64;
     for (quantity, value) in [("K", K), ("Q", Q), ("M", M), ("d", d), ("N", N)] {
         let stated = format!("${quantity} = {value}$");
@@ -1755,6 +1759,9 @@ fn answer_kind(answer: &Answer) -> &'static str {
         Answer::Roots(_) => "roots",
         Answer::RootCount(_) => "root-count",
         Answer::FunctionValue(_) => "function-value",
+        Answer::Factorization(_) => "factorization",
+        Answer::PartialFractions(_) => "partial-fractions",
+        Answer::RationalFunction(_) => "rational-function",
     }
 }
 
@@ -1891,6 +1898,27 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
     let Settled::Value(fexpr_answer @ Answer::FunctionValue(_)) = fexpr_settled else {
         panic!("expected Answer::FunctionValue");
     };
+    let factor_settled = execute(
+        &Request::new("factor", "x", "x^2 - 1"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap();
+    let Settled::Value(factor_answer @ Answer::Factorization(_)) = factor_settled else {
+        panic!("expected Answer::Factorization");
+    };
+    let apart_settled = execute(
+        &Request::new("apart", "x", "1/(x^2 - 1)"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap();
+    let Settled::Value(Answer::PartialFractions(pf)) = apart_settled else {
+        panic!("expected Answer::PartialFractions");
+    };
+    let rational = pf.recompose(&mut context(Limits::new())).unwrap();
+    let apart_answer = Answer::PartialFractions(pf);
+    let rational_answer = Answer::RationalFunction(rational);
     let answers = [
         Answer::Term(symbol.clone()),
         Answer::Divrem(super::DivremAnswer {
@@ -1906,6 +1934,9 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         roots_answer,
         count_answer,
         fexpr_answer,
+        factor_answer,
+        apart_answer,
+        rational_answer,
     ];
     let listed: Vec<String> = answers
         .iter()
@@ -1978,6 +2009,18 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
                 "the answer `Answer::FunctionValue`".to_owned(),
                 "the input grammar reads it back",
             ),
+            "`factorization`" => (
+                "the answer `Answer::Factorization`".to_owned(),
+                "a display grammar reads it back",
+            ),
+            "`partial-fractions`" => (
+                "the answer `Answer::PartialFractions`".to_owned(),
+                "a display grammar reads it back",
+            ),
+            "`rational-function`" => (
+                "the answer `Answer::RationalFunction`".to_owned(),
+                "a display grammar reads it back",
+            ),
             "`call`" => (
                 "a shape in a term, `TermKind::Call` (`CallClass::Registered`)".to_owned(),
                 "the input grammar reads it back",
@@ -2011,7 +2054,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
 // command-contract completeness wording invariants together.
 #[test]
 fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
-    the_dispatch_table_holds_all_fifteen_operations();
+    the_dispatch_table_holds_all_seventeen_operations();
     the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape();
     assert!(
         CONTRACT.contains("An answer whose completeness is partial or unsolved,"),
@@ -2036,5 +2079,34 @@ fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
         enums_list
             .lines()
             .any(|line| line.trim() == "Answer src/command.rs")
+    );
+}
+
+// Verifies that the public `factor` command entry traverses `PrimeField`,
+// the Gauss–Jordan `elimination` skeleton, and `ResidueRing` ($\mathbb{Z}/n$).
+#[test]
+fn factor_calls_prime_field_elimination_skeleton_and_residue_ring() {
+    let before = crate::algebra::factorization_foundation_counters::counts();
+    let mut ctx = context(Limits::new());
+    let outcome = execute(&Request::new("factor", "x", "x^4 - 10*x^2 + 1"), &mut ctx);
+    let after = crate::algebra::factorization_foundation_counters::counts();
+    assert!(
+        matches!(
+            outcome.result(),
+            Ok(Settled::Value(Answer::Factorization(_)))
+        ),
+        "factor command must settle to Answer::Factorization"
+    );
+    assert!(
+        after.0.saturating_sub(before.0) >= 1,
+        "expected PrimeField call delta >= 1"
+    );
+    assert!(
+        after.1.saturating_sub(before.1) >= 1,
+        "expected elimination skeleton call delta >= 1"
+    );
+    assert!(
+        after.2.saturating_sub(before.2) >= 1,
+        "expected ResidueRing call delta >= 1"
     );
 }

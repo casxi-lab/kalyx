@@ -161,6 +161,30 @@ pub fn serialize(outcome: &Outcome, context: &mut Context) -> Result<Vec<u8>> {
             write(&mut line, LINE_FEED, context)?;
             Ok(line)
         }
+        Ok(Settled::Value(Answer::Factorization(answer))) => write_precharged_answer_line(
+            outcome,
+            b"factorization",
+            |ctx| answer.format_display(ctx),
+            context,
+        ),
+        Ok(Settled::Value(Answer::PartialFractions(answer))) => {
+            write_precharged_conditioned_answer_line(
+                outcome,
+                b"partial-fractions",
+                |ctx| answer.format_display(ctx),
+                |ctx| answer.format_conditions(ctx),
+                context,
+            )
+        }
+        Ok(Settled::Value(Answer::RationalFunction(answer))) => {
+            write_precharged_conditioned_answer_line(
+                outcome,
+                b"rational-function",
+                |ctx| answer.format_display(ctx),
+                |ctx| answer.format_conditions(ctx),
+                context,
+            )
+        }
         Ok(Settled::State(state)) => {
             write_line(b"state", outcome, &[state_name(*state).to_vec()], context)
         }
@@ -194,6 +218,33 @@ fn write_precharged_answer_line(
     // The display formatter already charged every byte of `text`.
     line.extend_from_slice(text.as_bytes());
     write_field(&mut line, NONE, context)?;
+    write_field(&mut line, NONE, context)?;
+    write(&mut line, LINE_FEED, context)?;
+    Ok(line)
+}
+
+/// Writes an `answer` line with precharged display text and condition
+/// formatters and no assumptions (`-`), avoiding double charging.
+fn write_precharged_conditioned_answer_line(
+    outcome: &Outcome,
+    kind: &[u8],
+    format_text: impl FnOnce(&mut Context) -> Result<String>,
+    format_condition: impl FnOnce(&mut Context) -> Result<String>,
+    context: &mut Context,
+) -> Result<Vec<u8>> {
+    let estimate = [kind.to_vec(), Vec::new(), Vec::new(), NONE.to_vec()];
+    let mut line = Vec::new();
+    reserve(&mut line, b"answer", outcome, &estimate, context);
+    write_head(&mut line, b"answer", outcome, context)?;
+    write_field(&mut line, kind, context)?;
+    write(&mut line, TAB, context)?;
+    let text = format_text(context)?;
+    // The display formatter already charged every byte of `text`.
+    line.extend_from_slice(text.as_bytes());
+    write(&mut line, TAB, context)?;
+    let condition = format_condition(context)?;
+    // The condition formatter already charged every byte of `condition`.
+    line.extend_from_slice(condition.as_bytes());
     write_field(&mut line, NONE, context)?;
     write(&mut line, LINE_FEED, context)?;
     Ok(line)

@@ -7,11 +7,11 @@ subresultant resultant, discriminant, sparse Horner composition, Yun
 square-free decomposition, complete univariate factorization over $\mathbb{Q}$
 with checked irreducibility certificates, univariate rational function values
 and partial fraction decomposition, their display grammars and value kinds, and
-the seven command-entry operations `divrem`, `gcd`, `gcdex`, `resultant`,
-`discriminant`, `compose` and `squarefree`. It applies to the module
-`src/algebra.rs` with its submodules in `src/algebra/`, to the answer types and
-formatting in `src/command.rs` and `src/command/line.rs`, and to the operation
-handlers in `src/command/dispatch.rs`.
+the nine command-entry operations `divrem`, `gcd`, `gcdex`, `resultant`,
+`discriminant`, `compose`, `squarefree`, `factor` and `apart`. It applies to
+the module `src/algebra.rs` with its submodules in `src/algebra/`, to the
+answer types and formatting in `src/command.rs` and `src/command/line.rs`, and
+to the operation handlers in `src/command/dispatch.rs`.
 
 The [architecture](../../architecture.md#later-foundations) places this
 component among the later foundations of release 0.2, and the
@@ -43,18 +43,20 @@ kalyx after the design rules of the architecture.
     and partial fractions (`RationalFunction`, `PartialFractionTerm`,
     `PartialFractions`, and `partial_fractions`).
   - Command-entry answer types in `kalyx::command`: `DivremAnswer` and
-    `GcdexAnswer`, the `Answer::Divrem`, `Answer::Gcdex` and
-    `Answer::Squarefree` variants, and their `answer` line serialization in
-    `kalyx::command::serialize`.
+    `GcdexAnswer`, the `Answer::Divrem`, `Answer::Gcdex`, `Answer::Squarefree`,
+    `Answer::Factorization`, `Answer::PartialFractions`, and
+    `Answer::RationalFunction` variants, and their `answer` line serialization
+    in `kalyx::command::serialize`.
   - Command-entry dispatch in `execute` for `divrem`, `gcd`, `gcdex`,
-    `resultant`, `discriminant`, `compose` and `squarefree`.
-  - The display grammars of `divrem`, `gcdex`, `squarefree`,
-    `Factorization::format_display`, `RationalFunction::format_display`, and
-    `PartialFractions::format_display` with their exact output byte accounting.
+    `resultant`, `discriminant`, `compose`, `squarefree`, `factor`, and
+    `apart`.
+  - The display grammars of `divrem`, `gcdex`, `squarefree`, `factorization`,
+    `rational-function`, and `partial-fractions`, plus `format_conditions` for
+    `RationalFunction` and `PartialFractions`, with their exact output byte
+    accounting.
 - **Excluded, with their owners.**
   - Generic univariate ring arithmetic, division with remainder, and extended
     GCD over a coefficient field: [polynomials](../polynomials/contract.md).
-  - The `factor` and `apart` command-entry operations: planned in release 0.2.
   - Multivariate polynomials, rational function fields $K(t)$, and subquadratic
     polynomial arithmetic with rational reconstruction: their respective
     components of releases 0.2 and 0.4.
@@ -99,8 +101,9 @@ The module `kalyx::algebra` exports:
   context) -> Result<RationalFunction>`, `variable() -> &str`,
   `numerator() -> &Polynomial<Rationals>`,
   `denominator() -> &Polynomial<Rationals>`,
-  `conditions() -> &[Polynomial<Rationals>]`, and
-  `format_display(&self, context) -> Result<String>`, deriving `Clone` and
+  `conditions() -> &[Polynomial<Rationals>]`,
+  `format_display(&self, context) -> Result<String>`, and
+  `format_conditions(&self, context) -> Result<String>`, deriving `Clone` and
   `Debug`.
 - `PartialFractionTerm`, with `numerator() -> &Polynomial<Rationals>`,
   `denominator_base() -> &Polynomial<Rationals>`, and `power() -> u64`,
@@ -109,8 +112,9 @@ The module `kalyx::algebra` exports:
   `polynomial() -> &Polynomial<Rationals>`,
   `terms() -> &[PartialFractionTerm]`,
   `conditions() -> &[Polynomial<Rationals>]`,
-  `recompose(&self, context) -> Result<RationalFunction>`, and
-  `format_display(&self, context) -> Result<String>`, deriving `Clone` and
+  `recompose(&self, context) -> Result<RationalFunction>`,
+  `format_display(&self, context) -> Result<String>`, and
+  `format_conditions(&self, context) -> Result<String>`, deriving `Clone` and
   `Debug`.
 - `partial_fractions(rational, context) -> Result<Settled<PartialFractions>>`.
 
@@ -122,8 +126,11 @@ The module `kalyx::command` adds:
 - `GcdexAnswer`, with `left() -> &Term`, `right() -> &Term`, `gcd() -> &Term`,
   and `format_display(&self, context) -> Result<String>`, deriving `Clone` and
   `Debug`.
-- `Answer::Divrem(DivremAnswer)`, `Answer::Gcdex(GcdexAnswer)`, and
-  `Answer::Squarefree(SquarefreeDecomposition)` on the `#[non_exhaustive]` enum
+- `Answer::Divrem(DivremAnswer)`, `Answer::Gcdex(GcdexAnswer)`,
+  `Answer::Squarefree(SquarefreeDecomposition)`,
+  `Answer::Factorization(Factorization)`,
+  `Answer::PartialFractions(PartialFractions)`, and
+  `Answer::RationalFunction(RationalFunction)` on the `#[non_exhaustive]` enum
   `Answer`.
 
 Every function and formatting method takes `context: &mut Context` last
@@ -249,8 +256,9 @@ for this normalization and factor ordering.
 
 ### ALG-R08
 
-**Complete univariate factorization over $\mathbb{Q}$ (`factor_univariate`).**
-`factor_univariate` decomposes $f \in \mathbb{Q}[x]$ into
+**Complete univariate factorization over $\mathbb{Q}$ (`factor_univariate` and
+`factor`).** Both `factor_univariate` and the `factor` command decompose
+$f \in \mathbb{Q}[x]$ into
 $$f(x) = c \prod_{i} p_i(x)^{m_i},$$
 where $c$ is the extracted leading rational coefficient (`0` for the zero
 polynomial, the constant value for nonzero constants, with an empty factor
@@ -258,8 +266,8 @@ list), and the $p_i$ are distinct monic irreducible polynomials of degree at
 least $1$ with positive multiplicities $m_i \ge 1$, ordered by ascending degree
 and then canonical polynomial order (lexicographic order on coefficients in
 ascending degree $k = 0, 1, \dots, d$ under exact rational comparison, treating
-absent terms as $0$). `factor_univariate` does not follow
-[convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
+absent terms as $0$). Both `factor_univariate` and `execute("factor")` do not
+follow [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
 for this normalization and factor ordering: both are stated only in
 documentation and are not named in the result.
 
@@ -357,7 +365,7 @@ failure classification.**
 ### ALG-R10
 
 **Univariate rational functions and partial fraction decomposition
-(`RationalFunction`, `PartialFractions`, and `partial_fractions`).**
+(`RationalFunction`, `PartialFractions`, `partial_fractions`, and `apart`).**
 Univariate rational functions over $\mathbb{Q}$ are represented directly by
 `RationalFunction` without introducing a rational function field $K(t)$ type:
 each value stores its variable name, reduced numerator, reduced monic nonzero
@@ -406,7 +414,8 @@ ordered, deduplicated list of monic positive-degree denominator conditions.
   (omitting zero remainders and verifying the final quotient is zero, else
   `Fault(Internal)`), and emits the terms for $b_i$ in ascending power order
   $1 \dots m_i$. `RationalFunction::from_polynomials`,
-  `RationalFunction::from_term`, and `partial_fractions` do not follow
+  `RationalFunction::from_term`, `partial_fractions`, and `execute("apart")` do
+  not follow
   [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
   for their monic denominator normalization, canonical condition ordering, and
   canonical term ordering: all three are stated only in documentation and are
@@ -423,10 +432,13 @@ ordered, deduplicated list of monic positive-degree denominator conditions.
 
 ## Display
 
-Three new answer value kinds (`divrem`, `gcdex`, and `squarefree`) are
-serialized as 8-field `answer` lines by `kalyx::command::serialize`, with
-condition `-` and assumptions `-`, as [the output lines](../../semantics.md#output-lines)
-state:
+Six answer value kinds (`divrem`, `gcdex`, `squarefree`, `factorization`,
+`partial-fractions`, and `rational-function`) are serialized as 8-field
+`answer` lines by `kalyx::command::serialize`: `divrem`, `gcdex`, `squarefree`,
+and `factorization` carry condition `-` and assumptions `-`, while
+`partial-fractions` and `rational-function` carry their formatted denominator
+condition in the `CONDITION` column and assumptions `-`, as
+[the output lines](../../semantics.md#output-lines) state:
 
 - **`divrem`** (`DivremAnswer::format_display`): single-line printable ASCII
   ```text
@@ -453,21 +465,24 @@ state:
   when `m_i > 1` (for example, `"108*(1/2 + x)^2*(-2/3 + x)^3"`). The factored
   primitive form stays strictly in the display layer and never alters canonical
   `Term` sums.
-- **`Factorization::format_display`** uses the same single-line printable ASCII
-  factored grammar and exact per-byte `Context::charge_output` accounting as
+- **`factorization`** (`Factorization::format_display`): uses the same
+  single-line printable ASCII factored grammar and exact per-byte
+  `Context::charge_output` accounting as
   `SquarefreeDecomposition::format_display`, writing factors in their canonical
   degree-then-polynomial order (for example,
   `"108*(-2/3 + x)^3*(1/2 + x)^2"`).
-- **`RationalFunction::format_display`**: single-line printable ASCII
+- **`rational-function`** (`RationalFunction::format_display` and
+  `RationalFunction::format_conditions`): single-line printable ASCII
   ```text
   rational-text = term-text
                 | "(" , term-text , ")/(" , term-text , ")" ;
   ```
   where bare `term-text` is used when `denominator` is the constant polynomial
   `1`, and `(<num>)/(<den>)` otherwise. Preserved conditions remain accessible
-  through `RationalFunction::conditions()` and are not appended inside
-  `format_display`.
-- **`PartialFractions::format_display`**: single-line printable ASCII
+  through `RationalFunction::conditions()` and are serialized into the
+  `CONDITION` column of an `answer` line via `RationalFunction::format_conditions`.
+- **`partial-fractions`** (`PartialFractions::format_display` and
+  `PartialFractions::format_conditions`): single-line printable ASCII
   ```text
   partial-fractions-text = "polynomial: " , term-text , "; terms: " ,
                            ( "none" | pf-term , { ", " , pf-term } ) ;
@@ -476,14 +491,31 @@ state:
   where `"none"` is written when `terms` is empty, and otherwise each term
   writes its parenthesized numerator and monic irreducible base raised to
   `^<power>` in canonical order (for example,
-  `"polynomial: 0; terms: (2)/(-1 + x)^1, (5)/(-1 + x)^2"`).
+  `"polynomial: 0; terms: (2)/(-1 + x)^1, (5)/(-1 + x)^2"`). Preserved
+  conditions are serialized into the `CONDITION` column via
+  `PartialFractions::format_conditions`.
+- **`CONDITION` column grammar (`format_conditions`)**: both
+  `RationalFunction::format_conditions` and `PartialFractions::format_conditions`
+  emit single-line printable ASCII valid `condition_input` parseable by
+  `kalyx::syntax::parse_condition`:
+  ```text
+  condition-column = "true"
+                   | poly-neq-zero
+                   | "and(" , poly-neq-zero , ", " , poly-neq-zero , { ", " , poly-neq-zero } , ")" ;
+  poly-neq-zero    = lhs-term-text , " != 0" ;
+  ```
+  where `"true"` is emitted when `conditions()` is empty, `<p_1> != 0` when
+  there is one condition, and `and(<p_1> != 0, ..., <p_k> != 0)` when there are
+  two or more conditions (parenthesizing `<p_i>` when its leftmost token is the
+  keyword `true` or `false`). Temporary storage is guarded by `Context::mark` /
+  `Context::restore` so zero temporary storage leaks on success or failure.
 
-Every fixed delimiter, label, parenthesis, `*`, and exponent suffix is charged
-to `context` via `Context::charge_output` before being appended, and each term
-or number segment charges its own bytes through `Term::display`, so
-`Context::output_used()` equals the exact byte count written. Exceeding
-`max_output_bytes` or `max_work`, or hitting cancellation or a deadline, fails
-and returns no partial output
+Every fixed delimiter, label, parenthesis, `*`, exponent suffix, and condition
+separator is charged to `context` via `Context::charge_output` before being
+appended, and each term or number segment charges its own bytes through
+`Term::display`, so `Context::output_used()` equals the exact byte count
+written. Exceeding `max_output_bytes` or `max_work`, or hitting cancellation or
+a deadline, fails and returns no partial output
 ([convention 10](../../conventions/public-api.md#10-bounded-output)).
 
 ## Command entry operations
@@ -501,6 +533,8 @@ Each operation is registered in the single dispatch table of
 | `discriminant` | `input`; no table roles; `variable` | `Answer::Term` (`value` line) |
 | `compose` | `input`; required role `inner` (start symbol `input`); `variable` | `Answer::Term` (`value` line) |
 | `squarefree` | `input`; no table roles; `variable` | `Answer::Squarefree` (`answer` line, kind `squarefree`) |
+| `factor` | `input`; no table roles; `variable` | `Answer::Factorization` (`answer` line, kind `factorization`) or `Settled::State(MathState::NotApplicable)` |
+| `apart` | `input`; no table roles; `variable` | `Answer::PartialFractions` (`answer` line, kind `partial-fractions`) or `Settled::State(MathState::NotApplicable)` |
 
 - **Step order and errors.** After checking settings, operation name, operand
   table entries, and required roles, `execute` validates `variable` via
@@ -508,19 +542,37 @@ Each operation is registered in the single dispatch table of
   `Syntax`, `Unsupported`, or variable-charge resource/interrupt failures such
   as `ResourceLimit(Work)`, `Cancelled`, or `DeadlineExceeded`, each without a
   span or cause frame), checks `max_input_bytes` across all operands when the
-  table is nonempty, parses `input` (operand `0`, attaching
+  table is nonempty, and parses `input` (operand `0`, attaching
   `CauseFrame::new(operation, 0)` on syntax or `NonIntegerExponent` failures)
   and any role operand (at its table index $k \ge 1$, attaching
-  `CauseFrame::new(operation, k)` on failure), expands them in the ring
-  (attaching `CauseFrame::new(operation, 0)` for `input` and
-  `CauseFrame::new(operation, k)` for the role operand on `UnknownSymbol`,
-  `NotPolynomial`, or resource/interrupt failures), runs the underlying
-  algorithm (attaching `CauseFrame::new(operation, 0)` on failure, including
-  `divrem`'s `Fault(DivisionByZero)`), and converts polynomial or rational
-  outputs back to canonical `Term`s (attaching `CauseFrame::new(operation, 0)`
-  on failure).
+  `CauseFrame::new(operation, k)` on failure).
+  - For polynomial operations (`divrem`, `gcd`, `gcdex`, `resultant`,
+    `discriminant`, `compose`, `squarefree`, and `factor`), `execute` expands
+    each operand in the ring (attaching `CauseFrame::new(operation, 0)` for
+    `input` and `CauseFrame::new(operation, k)` for the role operand on
+    `UnknownSymbol`, `NotPolynomial`, or resource/interrupt failures), runs the
+    underlying algorithm (attaching `CauseFrame::new(operation, 0)` on failure,
+    including `divrem`'s `Fault(DivisionByZero)`), and converts polynomial or
+    rational outputs back to canonical `Term`s where applicable (attaching
+    `CauseFrame::new(operation, 0)` on failure).
+  - For `apart`, `execute` validates `variable` via `PolynomialRing::new`
+    (without span or cause frame, matching the unary polynomial step order),
+    parses `input` (operand `0`), builds `RationalFunction::from_term(&ring,
+    &term, context)` (attaching `CauseFrame::new("apart", 0)` on
+    `DivisionByZero`, `UnknownSymbol`, `NotPolynomial`, or resource/interrupt
+    failures), and runs `partial_fractions(&rational, context)` (attaching
+    `CauseFrame::new("apart", 0)` on failure).
+- **State propagation (`factor` and `apart`).** Both `factor` and `apart`
+  propagate `Settled::State(MathState::NotApplicable)` untouched when complete
+  factorization legitimately abandons a bounded verification method.
 - **Zero divisor in `divrem`.** `divrem` rejects a zero `divisor` with
   `Fault(DivisionByZero)` without a span and with `CauseFrame::new("divrem", 0)`.
+- **Normalization and ordering conventions.** As stated in `ALG-R02`–`ALG-R10`,
+  `execute("factor")` and `execute("apart")` do not follow
+  [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
+  for their monic normalization, canonical factor ordering, canonical condition
+  ordering, and canonical partial-fraction term ordering: all are fixed by this
+  contract and are not named in the result.
 
 ## Testing obligations
 
