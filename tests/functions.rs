@@ -31,8 +31,8 @@ use kalyx::functions::{FunctionValue, remove_negative_exponents};
 use kalyx::syntax::{parse, parse_condition, parse_scope};
 use kalyx::term::{CallClass, CondShape, Term, TermKind};
 use kalyx::{
-    Context, Error, ErrorKind, FaultKind, LimitField, LimitId, LimitScope, Limits, Request,
-    Settled, Span, execute,
+    Context, Error, ErrorKind, Evidence, FaultKind, LimitField, LimitId, LimitScope, Limits,
+    Request, Settled, Span, Truth, execute,
 };
 use support::Sequence;
 
@@ -3146,4 +3146,143 @@ fn refinement_limits_cancellation_and_rollback() {
     assert_limit_field(&err, LimitField::Work, 30);
     assert!(tight_ctx.retained() == held);
     tight_ctx.release(g);
+}
+
+#[test]
+fn deep_refinement_and_query_pass_on_a_2_mib_stack() {
+    on_small_stack(|| {
+        let raised = Limits::new()
+            .with_max_depth(2_048)
+            .with_max_work(50_000_000)
+            .with_max_nodes(500_000)
+            .with_max_storage_bytes(64 << 20)
+            .with_max_input_bytes(1 << 20)
+            .with_max_output_bytes(1 << 20);
+        let held = Storage::new(2, 16);
+
+        // 1. 500-level nested `abs`/`sin` chain under `x: positive`.
+        let mut alt_src = String::from("x + 2*pi");
+        let mut alt_expected = String::from("x");
+        for idx in 0..500_usize {
+            let head = if idx % 2 == 0 { "sin" } else { "abs" };
+            alt_src = format!("{head}({alt_src})");
+            alt_expected = format!("{head}({alt_expected})");
+        }
+
+        // 2. 500-level nested `abs` chain under `x: positive` collapses to `x`.
+        let mut abs_src = String::from("x");
+        for _ in 0..500_usize {
+            abs_src = format!("abs({abs_src})");
+        }
+
+        // 3. 500-level nested `sin` chain around `abs(x)` under `x: positive`.
+        let mut sin_src = String::from("abs(x)");
+        let mut sin_expected = String::from("x");
+        for _ in 0..500_usize {
+            sin_src = format!("sin({sin_src})");
+            sin_expected = format!("sin({sin_expected})");
+        }
+
+        // 4. 500-level nested `piecewise` tree under `x: positive` collapses to `x`.
+        let mut pw_src = String::from("sqrt(x^2)");
+        for _ in 0..500_usize {
+            pw_src = format!("piecewise(x > 0, {pw_src}, 1)");
+        }
+
+        let mut verify_ctx = context(raised);
+
+        // Public `execute` for `f-refine` on all four 500-level shapes.
+        let refine_cases = [
+            (&alt_src, &alt_expected),
+            (&abs_src, &String::from("x")),
+            (&sin_src, &sin_expected),
+            (&pw_src, &String::from("x")),
+        ];
+        for (idx, (src, want)) in refine_cases.iter().enumerate() {
+            let req = Request::new("f-refine", "", src).with_operand("scope", "x: positive");
+            let mut c = context(raised);
+            let out = execute(&req, &mut c);
+            let Ok(Settled::Value(Answer::FunctionValue(fv))) = out.result() else {
+                panic!("deep f-refine failed at case={idx}");
+            };
+            let want_term = parse(want, &mut verify_ctx).unwrap();
+            assert!(
+                fv.term().equals(&want_term, &mut verify_ctx).unwrap(),
+                "deep f-refine term mismatch at case={idx}"
+            );
+            assert!(
+                is_truth(fv.condition()) == Some(true),
+                "deep f-refine condition mismatch at case={idx}"
+            );
+            let line = serialize(&out, &mut context(raised)).unwrap();
+            assert!(line.ends_with(b"\n"), "case={idx} line_len={}", line.len());
+
+            // Tight `max_depth` fails cleanly with `ResourceLimit(Depth)` and preserves retained storage.
+            let mut tight_depth = context(raised.with_max_depth(120));
+            let g = tight_depth.reserve(held).unwrap();
+            let depth_out = execute(&req, &mut tight_depth);
+            let err = depth_out.result().as_ref().unwrap_err();
+            assert_limit_field(err, LimitField::Depth, idx);
+            assert!(tight_depth.retained() == held, "depth retained case={idx}");
+            tight_depth.release(g);
+
+            // Tight `max_work` fails cleanly with `ResourceLimit(Work)` and preserves retained storage.
+            let mut tight_work = context(raised.with_max_work(50));
+            let g = tight_work.reserve(held).unwrap();
+            let work_out = execute(&req, &mut tight_work);
+            let err = work_out.result().as_ref().unwrap_err();
+            assert_limit_field(err, LimitField::Work, 10 + idx);
+            assert!(tight_work.retained() == held, "work retained case={idx}");
+            tight_work.release(g);
+        }
+
+        // Public `execute` for `f-ask` on all four 500-level shapes.
+        let ask_cases = [
+            (&alt_src, "real", Truth::True, Evidence::Proved),
+            (&abs_src, "positive", Truth::True, Evidence::Proved),
+            (&sin_src, "real", Truth::True, Evidence::Proved),
+            (&pw_src, "real", Truth::Unknown, Evidence::Unknown),
+        ];
+        for (idx, (src, prop, want_truth, want_ev)) in ask_cases.iter().enumerate() {
+            let req = Request::new("f-ask", "", src)
+                .with_operand("property", prop)
+                .with_operand("scope", "x: positive");
+            let mut c = context(raised);
+            let out = execute(&req, &mut c);
+            let Ok(Settled::Value(Answer::Query(ans))) = out.result() else {
+                panic!("deep f-ask failed at case={idx}");
+            };
+            assert!(
+                ans.truth() == *want_truth && ans.evidence() == *want_ev,
+                "deep f-ask answer mismatch at case={idx}"
+            );
+            assert!(ans.condition().is_some(), "missing condition at case={idx}");
+            let line = serialize(&out, &mut context(raised)).unwrap();
+            assert!(line.ends_with(b"\n"), "case={idx} line_len={}", line.len());
+
+            // Tight `max_depth` fails cleanly with `ResourceLimit(Depth)`.
+            let mut tight_depth = context(raised.with_max_depth(120));
+            let g = tight_depth.reserve(held).unwrap();
+            let depth_out = execute(&req, &mut tight_depth);
+            let err = depth_out.result().as_ref().unwrap_err();
+            assert_limit_field(err, LimitField::Depth, 20 + idx);
+            assert!(
+                tight_depth.retained() == held,
+                "f-ask depth retained case={idx}"
+            );
+            tight_depth.release(g);
+
+            // Tight `max_work` fails cleanly with `ResourceLimit(Work)`.
+            let mut tight_work = context(raised.with_max_work(50));
+            let g = tight_work.reserve(held).unwrap();
+            let work_out = execute(&req, &mut tight_work);
+            let err = work_out.result().as_ref().unwrap_err();
+            assert_limit_field(err, LimitField::Work, 30 + idx);
+            assert!(
+                tight_work.retained() == held,
+                "f-ask work retained case={idx}"
+            );
+            tight_work.release(g);
+        }
+    });
 }

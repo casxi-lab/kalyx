@@ -20,9 +20,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use kalyx::algebra::{Factorization, PartialFractions, RationalFunction, SquarefreeDecomposition};
-use kalyx::assumptions::Assumptions;
+use kalyx::assumptions::{Assumptions, Property};
 use kalyx::coefficient::Rationals;
-use kalyx::command::{Answer, DivremAnswer, GcdexAnswer, Settings, serialize};
+use kalyx::command::{Answer, DivremAnswer, GcdexAnswer, QueryAnswer, Settings, serialize};
 use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage};
 use kalyx::functions::FunctionValue;
 use kalyx::number::Rational;
@@ -31,8 +31,8 @@ use kalyx::real_roots::{RealRoots, RootCount, count_real_roots};
 use kalyx::syntax::{parse, parse_condition, parse_scope};
 use kalyx::term::{CallClass, Term, TermKind};
 use kalyx::{
-    Completeness, Context, Error, ErrorKind, FaultKind, LimitAmount, LimitExceeded, LimitField,
-    LimitId, LimitScope, Limits, Outcome, Request, Settled, Span, execute,
+    Completeness, Context, Error, ErrorKind, Evidence, FaultKind, LimitAmount, LimitExceeded,
+    LimitField, LimitId, LimitScope, Limits, Outcome, Request, Settled, Span, Truth, execute,
 };
 
 const VECTORS: &str = include_str!("../vectors/r02.tsv");
@@ -1152,6 +1152,29 @@ fn assert_shape(text: &str, outcome: &Outcome) {
                 assert!(
                     field.bytes().all(|byte| (0x20..0x7f).contains(&byte)),
                     "{field:?}"
+                );
+            }
+        }
+        Ok(Settled::Value(Answer::Query(q))) => {
+            assert!(
+                found[0] == "answer" && found.len() == 8,
+                "expected 8-field query answer line, got {} fields",
+                found.len()
+            );
+            assert!(found[4] == "query", "unexpected answer kind");
+            assert!(
+                (found[6] == "-") == q.condition().is_none(),
+                "condition column presence mismatch"
+            );
+            assert!(
+                (found[7] == "-") == q.scope().is_empty(),
+                "scope column presence mismatch"
+            );
+            for (idx, field) in found[4..8].iter().enumerate() {
+                assert!(
+                    field.bytes().all(|byte| (0x20..0x7f).contains(&byte)),
+                    "non-printable byte in query field {}",
+                    idx + 4
                 );
             }
         }
@@ -5322,4 +5345,1266 @@ fn factorization_and_rational_value_kinds_display_and_parse_back() {
     assert!(parse_rational_function_display("", "x", parse_ctx).is_err());
     assert!(parse_rational_function_display("(x + 1)/(0)", "x", parse_ctx).is_err());
     assert!(parse_rational_function_display("(x + 1)/(x - 1", "x", parse_ctx).is_err());
+}
+
+// ---------------------------------------------------------------------------
+// Scoped refinement and assumption query commands (`f-refine`, `ask`, `f-ask`)
+
+fn query_value(outcome: &Outcome) -> &QueryAnswer {
+    match outcome.result() {
+        Ok(Settled::Value(Answer::Query(q))) => q,
+        Ok(Settled::Value(_)) => panic!("expected Answer::Query value"),
+        Ok(Settled::State(state)) => panic!("expected Answer::Query value, got state {state:?}"),
+        Ok(_) => panic!("expected Answer::Query value, got unhandled settled variant"),
+        Err(err) => panic!("expected Answer::Query value, got error {:?}", err.kind()),
+    }
+}
+
+fn function_value_ref(outcome: &Outcome) -> &FunctionValue {
+    match outcome.result() {
+        Ok(Settled::Value(Answer::FunctionValue(fv))) => fv,
+        Ok(Settled::Value(_)) => panic!("expected Answer::FunctionValue"),
+        Ok(Settled::State(state)) => {
+            panic!("expected Answer::FunctionValue, got state {state:?}")
+        }
+        Ok(_) => panic!("expected Answer::FunctionValue, got unhandled settled variant"),
+        Err(err) => panic!("expected Answer::FunctionValue, got error {:?}", err.kind()),
+    }
+}
+
+fn assert_fault_safe(err: &Error, fault: FaultKind, expected_span: Option<Span>, case_idx: usize) {
+    assert!(
+        err.kind() == ErrorKind::Fault(fault),
+        "fault kind mismatch at case={case_idx}: got {:?}",
+        err.kind()
+    );
+    assert!(
+        err.span() == expected_span,
+        "span mismatch at case={case_idx}: got {:?} want {:?}",
+        err.span(),
+        expected_span
+    );
+}
+
+fn assert_limit_safe(err: &Error, field: LimitField, case_idx: usize) {
+    assert!(
+        err.kind() == ErrorKind::ResourceLimit,
+        "expected ResourceLimit at case={case_idx}, got {:?}",
+        err.kind()
+    );
+    let id = err.exceeded().map(|e| e.id().clone());
+    assert!(
+        id == Some(LimitId::Field(field)),
+        "limit field mismatch at case={case_idx}: got {id:?}"
+    );
+}
+
+/// Parses the `<truth>; evidence: <evidence>` display grammar of `QueryAnswer`
+/// back into `(Truth, Evidence)`.
+fn parse_query_display(text: &str) -> Result<(Truth, Evidence), &'static str> {
+    let (truth_str, ev_str) = text
+        .split_once("; evidence: ")
+        .ok_or("missing `; evidence: ` separator")?;
+    let truth = match truth_str {
+        "true" => Truth::True,
+        "false" => Truth::False,
+        "unknown" => Truth::Unknown,
+        _ => return Err("unknown truth keyword"),
+    };
+    let evidence = match ev_str {
+        "proved" => Evidence::Proved,
+        "refuted" => Evidence::Refuted,
+        "numeric-evidence" => Evidence::NumericEvidence,
+        "unknown" => Evidence::Unknown,
+        _ => return Err("unknown evidence keyword"),
+    };
+    Ok((truth, evidence))
+}
+
+#[test]
+fn command_entry_positive_examples_for_f_refine_ask_and_f_ask() {
+    let mut check_ctx = context(wide());
+
+    // 1. `f-refine` without and with literal `scope`.
+    let refine_cases = [
+        (
+            Request::new("f-refine", "", "sin(2*pi + x)")
+                .with_input_version(3)
+                .with_context_version(1)
+                .with_settings_version(2),
+            "sin(x)",
+            "true",
+            None,
+            "answer\t3\t1\t2\tfunction-value\tsin(x)\ttrue\t-\n",
+        ),
+        (
+            Request::new("f-refine", "", "exp(log(x))"),
+            "x",
+            "x != 0",
+            None,
+            "answer\t0\t0\t0\tfunction-value\tx\tx != 0\t-\n",
+        ),
+        (
+            Request::new("f-refine", "", "sqrt(x^2)").with_operand("scope", "x: positive"),
+            "x",
+            "true",
+            Some("x: positive"),
+            "answer\t0\t0\t0\tfunction-value\tx\ttrue\tx: positive\n",
+        ),
+        (
+            Request::new("f-refine", "", "sin(2*pi + exp(log(x)))")
+                .with_operand("scope", "x: positive"),
+            "sin(x)",
+            "true",
+            Some("x: positive"),
+            "answer\t0\t0\t0\tfunction-value\tsin(x)\ttrue\tx: positive\n",
+        ),
+        (
+            Request::new("f-refine", "", "piecewise(x > 0, sqrt(x^2), abs(x))")
+                .with_operand("scope", "x: real"),
+            "abs(x)",
+            "true",
+            Some("x: real"),
+            "answer\t0\t0\t0\tfunction-value\tabs(x)\ttrue\tx: real\n",
+        ),
+    ];
+
+    for (idx, (req, want_term, want_cond, want_scope, want_line)) in refine_cases.iter().enumerate()
+    {
+        let (outcome, ctx) = run(req, Limits::new());
+        assert_eq!(ctx.retained(), Storage::ZERO, "refine retained case={idx}");
+        let fv = function_value_ref(&outcome);
+        let exp_term = parse(want_term, &mut check_ctx).unwrap();
+        let exp_cond = parse_condition(want_cond, &mut check_ctx).unwrap();
+        let exp_scope = match want_scope {
+            Some(s) => parse_scope(s, &mut check_ctx).unwrap(),
+            None => Assumptions::new(),
+        };
+        assert!(
+            fv.term().equals(&exp_term, &mut check_ctx).unwrap(),
+            "refine term mismatch at case={idx}"
+        );
+        assert!(
+            fv.condition().equals(&exp_cond, &mut check_ctx).unwrap(),
+            "refine condition mismatch at case={idx}"
+        );
+        assert!(
+            fv.assumptions() == &exp_scope,
+            "refine scope mismatch at case={idx}"
+        );
+        let got_line = line(&outcome);
+        assert!(
+            got_line == *want_line,
+            "refine line mismatch at case={idx} got_len={} want_len={}",
+            got_line.len(),
+            want_line.len()
+        );
+        assert_shape(&got_line, &outcome);
+    }
+
+    // 2. `ask` across true/proved, false/refuted, unknown/unknown, with and without scope.
+    let ask_cases = [
+        (
+            Request::new("ask", "", "exp(x) + 1")
+                .with_operand("property", "positive")
+                .with_operand("scope", "x: real")
+                .with_input_version(5)
+                .with_context_version(2)
+                .with_settings_version(1),
+            Truth::True,
+            Evidence::Proved,
+            Some("x: real"),
+            "answer\t5\t2\t1\tquery\ttrue; evidence: proved\t-\tx: real\n",
+        ),
+        (
+            Request::new("ask", "", "exp(i)").with_operand("property", "  nonzero\t"),
+            Truth::True,
+            Evidence::Proved,
+            None,
+            "answer\t0\t0\t0\tquery\ttrue; evidence: proved\t-\t-\n",
+        ),
+        (
+            Request::new("ask", "", "-1 - x^2")
+                .with_operand("property", "positive")
+                .with_operand("scope", "x: real"),
+            Truth::False,
+            Evidence::Refuted,
+            Some("x: real"),
+            "answer\t0\t0\t0\tquery\tfalse; evidence: refuted\t-\tx: real\n",
+        ),
+        (
+            Request::new("ask", "", "x").with_operand("property", "positive"),
+            Truth::Unknown,
+            Evidence::Unknown,
+            None,
+            "answer\t0\t0\t0\tquery\tunknown; evidence: unknown\t-\t-\n",
+        ),
+    ];
+
+    for (idx, (req, want_truth, want_ev, want_scope, want_line)) in ask_cases.iter().enumerate() {
+        let (outcome, ctx) = run(req, Limits::new());
+        assert_eq!(ctx.retained(), Storage::ZERO, "ask retained case={idx}");
+        let q = query_value(&outcome);
+        assert!(q.truth() == *want_truth, "ask truth mismatch at case={idx}");
+        assert!(
+            q.evidence() == *want_ev,
+            "ask evidence mismatch at case={idx}"
+        );
+        assert!(q.condition().is_none(), "ask must have None condition");
+        let exp_scope = match want_scope {
+            Some(s) => parse_scope(s, &mut check_ctx).unwrap(),
+            None => Assumptions::new(),
+        };
+        assert!(q.scope() == &exp_scope, "ask scope mismatch at case={idx}");
+        let got_line = line(&outcome);
+        assert!(
+            got_line == *want_line,
+            "ask line mismatch at case={idx} got_len={} want_len={}",
+            got_line.len(),
+            want_line.len()
+        );
+        assert_shape(&got_line, &outcome);
+    }
+
+    // 3. `f-ask` preserves domain condition `C` and keeps the no-auto-rewrite boundary.
+    let f_ask_cases = [
+        (
+            Request::new("f-ask", "", "log(x)")
+                .with_operand("property", "real")
+                .with_operand("scope", "x: positive")
+                .with_input_version(9),
+            Truth::True,
+            Evidence::Proved,
+            "x != 0",
+            Some("x: positive"),
+            "answer\t9\t0\t0\tquery\ttrue; evidence: proved\tx != 0\tx: positive\n",
+        ),
+        (
+            Request::new("f-ask", "", "sqrt(x^2)")
+                .with_operand("property", "positive")
+                .with_operand("scope", "x: positive"),
+            Truth::True,
+            Evidence::Proved,
+            "true",
+            Some("x: positive"),
+            "answer\t0\t0\t0\tquery\ttrue; evidence: proved\ttrue\tx: positive\n",
+        ),
+        (
+            // `f-ask` does not auto-rewrite `exp(log(x)) -> x`; keeps `x != 0` and answers unknown.
+            Request::new("f-ask", "", "exp(log(x))")
+                .with_operand("property", "positive")
+                .with_operand("scope", "x: negative"),
+            Truth::Unknown,
+            Evidence::Unknown,
+            "x != 0",
+            Some("x: negative"),
+            "answer\t0\t0\t0\tquery\tunknown; evidence: unknown\tx != 0\tx: negative\n",
+        ),
+        (
+            // `f-ask` does not auto-rewrite `log(exp(x)) -> x`; keeps `exp(x) != 0` and answers unknown.
+            Request::new("f-ask", "", "log(exp(x))")
+                .with_operand("property", "positive")
+                .with_operand("scope", "x: positive"),
+            Truth::Unknown,
+            Evidence::Unknown,
+            "exp(x) != 0",
+            Some("x: positive"),
+            "answer\t0\t0\t0\tquery\tunknown; evidence: unknown\texp(x) != 0\tx: positive\n",
+        ),
+        (
+            Request::new("f-ask", "", "x")
+                .with_operand("property", "positive")
+                .with_operand("scope", "x: negative"),
+            Truth::False,
+            Evidence::Refuted,
+            "true",
+            Some("x: negative"),
+            "answer\t0\t0\t0\tquery\tfalse; evidence: refuted\ttrue\tx: negative\n",
+        ),
+    ];
+
+    for (idx, (req, want_truth, want_ev, want_cond, want_scope, want_line)) in
+        f_ask_cases.iter().enumerate()
+    {
+        let (outcome, ctx) = run(req, Limits::new());
+        assert_eq!(ctx.retained(), Storage::ZERO, "f-ask retained case={idx}");
+        let q = query_value(&outcome);
+        assert!(
+            q.truth() == *want_truth,
+            "f-ask truth mismatch at case={idx}"
+        );
+        assert!(
+            q.evidence() == *want_ev,
+            "f-ask evidence mismatch at case={idx}"
+        );
+        let cond = q.condition().expect("f-ask must carry Some(condition)");
+        let exp_cond = parse_condition(want_cond, &mut check_ctx).unwrap();
+        assert!(
+            cond.equals(&exp_cond, &mut check_ctx).unwrap(),
+            "f-ask condition mismatch at case={idx}"
+        );
+        let exp_scope = match want_scope {
+            Some(s) => parse_scope(s, &mut check_ctx).unwrap(),
+            None => Assumptions::new(),
+        };
+        assert!(
+            q.scope() == &exp_scope,
+            "f-ask scope mismatch at case={idx}"
+        );
+        let got_line = line(&outcome);
+        assert!(
+            got_line == *want_line,
+            "f-ask line mismatch at case={idx} got_len={} want_len={}",
+            got_line.len(),
+            want_line.len()
+        );
+        assert_shape(&got_line, &outcome);
+    }
+}
+
+#[test]
+fn command_entry_negative_examples_for_f_refine_ask_and_f_ask() {
+    // 1. Missing or whitespace-only `input` -> Syntax at end span, frame `(op, 0)`.
+    for (op_idx, op) in ["f-refine", "ask", "f-ask"].iter().enumerate() {
+        for (in_idx, (input, end)) in [("", 0_usize), ("   ", 3_usize)].iter().enumerate() {
+            let mut req = Request::new(op, "", input);
+            if *op != "f-refine" {
+                req = req.with_operand("property", "real");
+            }
+            let (outcome, ctx) = run(&req, Limits::new());
+            let err = error(&outcome);
+            assert_fault_safe(
+                err,
+                FaultKind::Syntax,
+                Span::new(*end, *end),
+                op_idx * 10 + in_idx,
+            );
+            assert!(
+                frames(err) == [(*op, 0)],
+                "empty input frame mismatch at case={}",
+                op_idx * 10 + in_idx
+            );
+            assert_eq!(ctx.retained(), Storage::ZERO);
+        }
+    }
+
+    // 2. Missing required `property` on `ask` and `f-ask` -> Syntax, no frame, no span.
+    for (idx, req) in [
+        Request::new("ask", "", "x"),
+        Request::new("ask", "", "x").with_operand("scope", "x: real"),
+        Request::new("f-ask", "", "log(x)"),
+        Request::new("f-ask", "", "log(x)").with_operand("scope", "x: positive"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let (outcome, ctx) = run(req, Limits::new());
+        let err = error(&outcome);
+        assert_fault_safe(err, FaultKind::Syntax, None, 100 + idx);
+        assert!(
+            frames(err).is_empty(),
+            "missing property should have no frames at case={idx}"
+        );
+        assert_eq!(ctx.retained(), Storage::ZERO);
+    }
+
+    // 3. Empty, whitespace-only, and invalid `property` -> Syntax with frame `(op, entry_idx)` and exact byte span.
+    let bad_properties = [
+        ("", 0_usize, 0_usize),
+        ("   ", 3, 3),
+        ("bogus", 0, 5),
+        ("  bogus  ", 2, 7),
+        ("POSITIVE", 0, 8),
+        ("real, positive", 0, 14),
+    ];
+    for (op_idx, op) in ["ask", "f-ask"].iter().enumerate() {
+        for (p_idx, &(prop, start, end)) in bad_properties.iter().enumerate() {
+            // `property` at operand index 1.
+            let req1 = Request::new(op, "", "x").with_operand("property", prop);
+            let (out1, ctx1) = run(&req1, Limits::new());
+            let err1 = error(&out1);
+            assert_fault_safe(
+                err1,
+                FaultKind::Syntax,
+                Span::new(start, end),
+                200 + op_idx * 20 + p_idx,
+            );
+            assert!(
+                frames(err1) == [(*op, 1)],
+                "bad property frame1 mismatch at case={}",
+                op_idx * 20 + p_idx
+            );
+            assert_eq!(ctx1.retained(), Storage::ZERO);
+
+            // `scope` at index 1, `property` at index 2.
+            let req2 = Request::new(op, "", "x")
+                .with_operand("scope", "x: real")
+                .with_operand("property", prop);
+            let (out2, ctx2) = run(&req2, Limits::new());
+            let err2 = error(&out2);
+            assert_fault_safe(
+                err2,
+                FaultKind::Syntax,
+                Span::new(start, end),
+                300 + op_idx * 20 + p_idx,
+            );
+            assert!(
+                frames(err2) == [(*op, 2)],
+                "bad property frame2 mismatch at case={}",
+                op_idx * 20 + p_idx
+            );
+            assert_eq!(ctx2.retained(), Storage::ZERO);
+        }
+    }
+
+    // 4. Duplicate `property` or `scope` -> Syntax, no span, frame `(op, second_idx)`.
+    let duplicate_cases = [
+        (
+            Request::new("f-refine", "", "x")
+                .with_operand("scope", "x: real")
+                .with_operand("scope", "x: positive"),
+            "f-refine",
+            2_u64,
+        ),
+        (
+            Request::new("ask", "", "x")
+                .with_operand("property", "real")
+                .with_operand("property", "positive"),
+            "ask",
+            2_u64,
+        ),
+        (
+            Request::new("f-ask", "", "x")
+                .with_operand("property", "real")
+                .with_operand("scope", "x: real")
+                .with_operand("scope", "x: positive"),
+            "f-ask",
+            3_u64,
+        ),
+    ];
+    for (idx, (req, op, second_idx)) in duplicate_cases.iter().enumerate() {
+        let (outcome, ctx) = run(req, Limits::new());
+        let err = error(&outcome);
+        assert_fault_safe(err, FaultKind::Syntax, None, 400 + idx);
+        assert!(
+            frames(err) == [(*op, *second_idx)],
+            "duplicate role frame mismatch at case={idx}"
+        );
+        assert_eq!(ctx.retained(), Storage::ZERO);
+    }
+
+    // 5. Unknown role -> Unsupported, no span, frame `(op, idx)`.
+    let unknown_role_cases = [
+        (
+            Request::new("f-refine", "", "x").with_operand("property", "real"),
+            "f-refine",
+            1_u64,
+        ),
+        (
+            Request::new("ask", "", "x")
+                .with_operand("property", "real")
+                .with_operand("extra", "1"),
+            "ask",
+            2_u64,
+        ),
+        (
+            Request::new("f-ask", "", "x")
+                .with_operand("order", "1")
+                .with_operand("property", "real"),
+            "f-ask",
+            1_u64,
+        ),
+    ];
+    for (idx, (req, op, bad_idx)) in unknown_role_cases.iter().enumerate() {
+        let (outcome, ctx) = run(req, Limits::new());
+        let err = error(&outcome);
+        assert_fault_safe(err, FaultKind::Unsupported, None, 500 + idx);
+        assert!(
+            frames(err) == [(*op, *bad_idx)],
+            "unknown role frame mismatch at case={idx}"
+        );
+        assert_eq!(ctx.retained(), Storage::ZERO);
+    }
+
+    // 6. Contradictory `scope` -> ContradictoryAssumptions with frame `(op, scope_idx)`.
+    for (op_idx, op) in ["f-refine", "ask", "f-ask"].iter().enumerate() {
+        for (s_idx, scope_src) in ["x: positive, x: negative", "x: zero, x: nonzero"]
+            .iter()
+            .enumerate()
+        {
+            let (req, scope_idx) = if *op == "f-refine" {
+                (
+                    Request::new(op, "", "x").with_operand("scope", scope_src),
+                    1_u64,
+                )
+            } else {
+                (
+                    Request::new(op, "", "x")
+                        .with_operand("property", "real")
+                        .with_operand("scope", scope_src),
+                    2_u64,
+                )
+            };
+            let (outcome, ctx) = run(&req, Limits::new());
+            let err = error(&outcome);
+            assert!(
+                err.kind() == ErrorKind::Fault(FaultKind::ContradictoryAssumptions),
+                "expected ContradictoryAssumptions at case={}",
+                op_idx * 10 + s_idx
+            );
+            assert!(
+                frames(err) == [(*op, scope_idx)],
+                "contradictory scope frame mismatch at case={}",
+                op_idx * 10 + s_idx
+            );
+            assert_eq!(ctx.retained(), Storage::ZERO);
+        }
+    }
+
+    // 7. Non-literal / stored-scope name in `scope` -> Syntax with frame and byte span.
+    for (op_idx, op) in ["f-refine", "ask", "f-ask"].iter().enumerate() {
+        for (s_idx, scope_src) in ["stored_scope", "{x: positive}", "$s", "x: bogus", ""]
+            .iter()
+            .enumerate()
+        {
+            let (req, scope_idx) = if *op == "f-refine" {
+                (
+                    Request::new(op, "", "x").with_operand("scope", scope_src),
+                    1_u64,
+                )
+            } else {
+                (
+                    Request::new(op, "", "x")
+                        .with_operand("property", "real")
+                        .with_operand("scope", scope_src),
+                    2_u64,
+                )
+            };
+            let (outcome, ctx) = run(&req, Limits::new());
+            let err = error(&outcome);
+            assert!(
+                err.kind() == ErrorKind::Fault(FaultKind::Syntax),
+                "expected Syntax for non-literal scope at case={}",
+                op_idx * 10 + s_idx
+            );
+            assert!(
+                frames(err) == [(*op, scope_idx)],
+                "non-literal scope frame mismatch at case={}",
+                op_idx * 10 + s_idx
+            );
+            let sp = err
+                .span()
+                .expect("non-literal scope syntax error carries span");
+            assert!(
+                sp.end() <= scope_src.len(),
+                "non-literal scope span out of bounds at case={}",
+                op_idx * 10 + s_idx
+            );
+            assert_eq!(ctx.retained(), Storage::ZERO);
+        }
+    }
+
+    // 8. Refuted domain condition in `f-refine` -> OutsideDomain at frame `("f-refine", 0)`.
+    for (idx, req) in [
+        Request::new("f-refine", "", "log(x)").with_operand("scope", "x: zero"),
+        Request::new("f-refine", "", "tan(pi/2)"),
+        Request::new("f-refine", "", "asin(x)").with_operand("scope", "x: zero, y: positive"),
+        Request::new("f-refine", "", "piecewise(x > 0, log(x), undefined)")
+            .with_operand("scope", "x: negative"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        if idx == 2 {
+            // Sanity check: `asin(0)` is inside domain, whereas `asin(2)` is outside domain.
+            let (ok_out, _) = run(req, Limits::new());
+            assert!(ok_out.result().is_ok(), "asin(x) under x: zero is defined");
+            let (bad_out, bad_ctx) = run(&Request::new("f-refine", "", "asin(2)"), Limits::new());
+            let err = error(&bad_out);
+            assert!(err.kind() == ErrorKind::Fault(FaultKind::OutsideDomain));
+            assert!(frames(err) == [("f-refine", 0)]);
+            assert_eq!(bad_ctx.retained(), Storage::ZERO);
+            continue;
+        }
+        let (outcome, ctx) = run(req, Limits::new());
+        let err = error(&outcome);
+        assert!(
+            err.kind() == ErrorKind::Fault(FaultKind::OutsideDomain),
+            "expected OutsideDomain at case={idx}, got {:?}",
+            err.kind()
+        );
+        assert!(
+            frames(err) == [("f-refine", 0)],
+            "OutsideDomain frame mismatch at case={idx}"
+        );
+        assert_eq!(ctx.retained(), Storage::ZERO);
+    }
+
+    // 9. `variable` is ignored even when empty, malformed, or reserved for all three commands.
+    for (v_idx, bad_var) in ["", "1x", "pi", "i", "undefined", "x y"].iter().enumerate() {
+        let r_ref =
+            Request::new("f-refine", bad_var, "sqrt(x^2)").with_operand("scope", "x: positive");
+        let (o_ref, _) = run(&r_ref, Limits::new());
+        assert!(
+            o_ref.result().is_ok(),
+            "f-refine should ignore variable at idx={v_idx}"
+        );
+
+        let r_ask = Request::new("ask", bad_var, "x")
+            .with_operand("property", "positive")
+            .with_operand("scope", "x: positive");
+        let (o_ask, _) = run(&r_ask, Limits::new());
+        assert!(
+            o_ask.result().is_ok(),
+            "ask should ignore variable at idx={v_idx}"
+        );
+
+        let r_fask = Request::new("f-ask", bad_var, "log(x)")
+            .with_operand("property", "real")
+            .with_operand("scope", "x: positive");
+        let (o_fask, _) = run(&r_fask, Limits::new());
+        assert!(
+            o_fask.result().is_ok(),
+            "f-ask should ignore variable at idx={v_idx}"
+        );
+    }
+}
+
+#[test]
+fn ask_and_f_ask_never_upgrade_numeric_evidence_or_unknown() {
+    let inputs = [
+        "0",
+        "2",
+        "-3/2",
+        "pi",
+        "i",
+        "x",
+        "x + 1",
+        "x^2",
+        "exp(x)",
+        "exp(x) + 1",
+        "log(x)",
+        "sin(x)",
+        "sqrt(x)",
+        "abs(x)",
+        "piecewise(x > 0, x, 1)",
+        "derivative(sin(x), x, 1)",
+        "substitute(x^2, x = y)",
+    ];
+    let scopes: [Option<&str>; 6] = [
+        None,
+        Some("x: real"),
+        Some("x: positive"),
+        Some("x: negative"),
+        Some("x: integer"),
+        Some("x: zero"),
+    ];
+
+    let mut true_count = 0_u64;
+    let mut false_count = 0_u64;
+    let mut unknown_count = 0_u64;
+
+    for (op_idx, op) in ["ask", "f-ask"].iter().enumerate() {
+        for (in_idx, input) in inputs.iter().enumerate() {
+            for (sc_idx, scope) in scopes.iter().enumerate() {
+                for (p_idx, prop) in Property::ALL.iter().enumerate() {
+                    let prop_name = prop.to_string();
+                    let mut req = Request::new(op, "", input).with_operand("property", &prop_name);
+                    if let Some(s) = scope {
+                        req = req.with_operand("scope", s);
+                    }
+                    let (outcome, ctx) = run(&req, Limits::new());
+                    assert_eq!(ctx.retained(), Storage::ZERO);
+                    let q = query_value(&outcome);
+                    let case_id = op_idx * 10_000 + in_idx * 100 + sc_idx * 10 + p_idx;
+                    assert!(
+                        q.evidence().truth() == q.truth(),
+                        "evidence/truth mismatch at case={case_id}"
+                    );
+                    assert!(
+                        q.evidence() != Evidence::NumericEvidence,
+                        "NumericEvidence must never be returned at case={case_id}"
+                    );
+                    match (q.truth(), q.evidence()) {
+                        (Truth::True, Evidence::Proved) => true_count += 1,
+                        (Truth::False, Evidence::Refuted) => false_count += 1,
+                        (Truth::Unknown, Evidence::Unknown) => unknown_count += 1,
+                        _ => panic!("inconsistent (truth, evidence) pair at case={case_id}"),
+                    }
+                }
+            }
+        }
+    }
+
+    assert!(true_count > 0, "expected at least one True/Proved answer");
+    assert!(
+        false_count > 0,
+        "expected at least one False/Refuted answer"
+    );
+    assert!(
+        unknown_count > 0,
+        "expected at least one Unknown/Unknown answer"
+    );
+}
+
+#[test]
+fn ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence() {
+    let mut check_ctx = context(wide());
+
+    // Public `ask` and `f-ask` return `Answer::Query` carrying `Truth` and `Evidence`.
+    let ask_proved = run(
+        &Request::new("ask", "", "exp(x) + 1")
+            .with_operand("property", "positive")
+            .with_operand("scope", "x: real"),
+        Limits::new(),
+    )
+    .0;
+    let q1 = query_value(&ask_proved);
+    assert!(q1.truth() == Truth::True && q1.evidence() == Evidence::Proved);
+
+    let ask_refuted = run(
+        &Request::new("ask", "", "x")
+            .with_operand("property", "positive")
+            .with_operand("scope", "x: negative"),
+        Limits::new(),
+    )
+    .0;
+    let q2 = query_value(&ask_refuted);
+    assert!(q2.truth() == Truth::False && q2.evidence() == Evidence::Refuted);
+
+    let f_ask_unknown = run(
+        &Request::new("f-ask", "", "log(x)").with_operand("property", "positive"),
+        Limits::new(),
+    )
+    .0;
+    let q3 = query_value(&f_ask_unknown);
+    assert!(q3.truth() == Truth::Unknown && q3.evidence() == Evidence::Unknown);
+    assert!(q3.condition().is_some());
+
+    // Public `f-refine` differentiates outcomes strictly according to `Assumptions::query`.
+    for (idx, (scope, want)) in [
+        (Some("x: positive"), "x"),
+        (Some("x: real"), "abs(x)"),
+        (None, "sqrt(x^2)"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut req = Request::new("f-refine", "", "sqrt(x^2)");
+        if let Some(s) = scope {
+            req = req.with_operand("scope", s);
+        }
+        let (out, _) = run(&req, Limits::new());
+        let fv = function_value_ref(&out);
+        let exp = parse(want, &mut check_ctx).unwrap();
+        assert!(
+            fv.term().equals(&exp, &mut check_ctx).unwrap(),
+            "f-refine scope dispatch mismatch at idx={idx}"
+        );
+    }
+
+    // Verify `docs/architecture.md` component table records implemented callers for
+    // the function registry, shared result types (`Evidence`, `Truth`), and assumption system.
+    let arch = include_str!("../docs/architecture.md");
+    let find_row = |prefix: &str| -> &str {
+        arch.lines()
+            .find(|line| line.starts_with(prefix))
+            .expect("architecture component table row exists")
+    };
+    let registry_row = find_row("| Function registry:");
+    assert!(
+        registry_row.contains("f-refine")
+            && registry_row.contains("ask")
+            && registry_row.contains("f-ask"),
+        "Function registry row must record f-refine, ask, and f-ask callers"
+    );
+    let shared_row = find_row("| Shared result types:");
+    assert!(
+        shared_row.contains("Evidence")
+            && shared_row.contains("Truth")
+            && shared_row.contains("ask")
+            && shared_row.contains("f-ask")
+            && shared_row.contains("f-refine"),
+        "Shared result types row must record Evidence/Truth callers"
+    );
+    let assumptions_row = find_row("| Assumption system");
+    assert!(
+        assumptions_row.contains("f-refine")
+            && assumptions_row.contains("ask")
+            && assumptions_row.contains("f-ask"),
+        "Assumption system row must record f-refine, ask, and f-ask callers"
+    );
+}
+
+#[test]
+fn query_truth_and_evidence_value_kinds_display_and_parse_back() {
+    let parse_ctx = &mut context(wide());
+    let held = Storage::new(2, 16);
+
+    let check_query_display_bounds = |q: &QueryAnswer, case_idx: usize| -> String {
+        let mut c1 = context(Limits::new());
+        let g1 = c1.reserve(held).unwrap();
+        let d1 = q.format_display(&mut c1).unwrap();
+        let exact = u64::try_from(d1.len()).unwrap();
+        assert_eq!(
+            c1.output_used(),
+            exact,
+            "display output_used case={case_idx}"
+        );
+        assert_eq!(c1.retained(), held, "display retained c1 case={case_idx}");
+        c1.release(g1);
+        assert!(
+            d1.bytes().all(|b| (0x20..=0x7E).contains(&b)),
+            "non-printable ASCII in display case={case_idx} len={exact}"
+        );
+
+        let mut c2 = context(Limits::new());
+        let d2 = q.format_display(&mut c2).unwrap();
+        assert!(
+            d1 == d2,
+            "non-deterministic format_display case={case_idx} len={exact}"
+        );
+        assert_eq!(c2.output_used(), exact);
+        assert_eq!(c2.retained(), Storage::ZERO);
+
+        let mut c_exact = context(Limits::new().with_max_output_bytes(exact));
+        let d_exact = q.format_display(&mut c_exact).unwrap();
+        assert!(
+            d_exact == d1,
+            "exact output limit mismatch case={case_idx} len={exact}"
+        );
+        assert_eq!(c_exact.output_used(), exact);
+
+        for allowed in [0_u64, exact / 2, exact.saturating_sub(1)] {
+            if allowed >= exact {
+                continue;
+            }
+            let mut c_short = context(Limits::new().with_max_output_bytes(allowed));
+            let g = c_short.reserve(held).unwrap();
+            let err = q.format_display(&mut c_short).unwrap_err();
+            assert_limit_safe(&err, LimitField::OutputBytes, case_idx);
+            assert!(c_short.output_used() <= allowed);
+            assert_eq!(c_short.retained(), held, "short retained case={case_idx}");
+            c_short.release(g);
+        }
+
+        // Cancellation at every charge point of `format_display`.
+        let probe = CountingProbe::never();
+        let mut counted = observed(Limits::new(), FakeClock::at(0), &probe);
+        let _ = q.format_display(&mut counted).unwrap();
+        let total_polls = probe.polls();
+        for k in 0..total_polls {
+            let p = CountingProbe::after(k);
+            let mut c_cancel = observed(Limits::new(), FakeClock::at(0), &p);
+            let g = c_cancel.reserve(held).unwrap();
+            let err = q.format_display(&mut c_cancel).unwrap_err();
+            assert!(
+                err.kind() == ErrorKind::Cancelled,
+                "format_display cancel case={case_idx} poll={k}"
+            );
+            assert_eq!(c_cancel.retained(), held);
+            c_cancel.release(g);
+        }
+        d1
+    };
+
+    let check_serialize_bounds = |outcome: &Outcome, case_idx: usize| -> String {
+        let mut c1 = context(Limits::new());
+        let g1 = c1.reserve(held).unwrap();
+        let b1 = serialize(outcome, &mut c1).unwrap();
+        let full = u64::try_from(b1.len()).unwrap();
+        assert_eq!(c1.output_used(), full, "line output_used case={case_idx}");
+        assert_eq!(c1.retained(), held, "line retained c1 case={case_idx}");
+        c1.release(g1);
+
+        let mut c2 = context(Limits::new());
+        let b2 = serialize(outcome, &mut c2).unwrap();
+        assert!(
+            b1 == b2,
+            "non-deterministic serialize case={case_idx} len={full}"
+        );
+
+        let mut c_exact = context(Limits::new().with_max_output_bytes(full));
+        let b_exact = serialize(outcome, &mut c_exact).unwrap();
+        assert!(
+            b_exact == b1,
+            "exact line output limit mismatch case={case_idx} len={full}"
+        );
+        assert_eq!(c_exact.output_used(), full);
+
+        let mut tight_limits = vec![0_u64, full - 1];
+        for (pos, &byte) in b1.iter().enumerate() {
+            if byte == b'\t' && pos > 0 && (pos as u64) < full {
+                tight_limits.push(pos as u64);
+            }
+        }
+        for allowed in tight_limits {
+            let mut c_short = context(Limits::new().with_max_output_bytes(allowed));
+            let g = c_short.reserve(held).unwrap();
+            let err = serialize(outcome, &mut c_short).unwrap_err();
+            assert_limit_safe(&err, LimitField::OutputBytes, 100 + case_idx);
+            assert!(c_short.output_used() <= allowed);
+            assert_eq!(c_short.retained(), held);
+            c_short.release(g);
+        }
+
+        let probe = CountingProbe::never();
+        let mut counted = observed(Limits::new(), FakeClock::at(0), &probe);
+        let _ = serialize(outcome, &mut counted).unwrap();
+        let total_polls = probe.polls();
+        for k in 0..total_polls {
+            let p = CountingProbe::after(k);
+            let mut c_cancel = observed(Limits::new(), FakeClock::at(0), &p);
+            let g = c_cancel.reserve(held).unwrap();
+            let err = serialize(outcome, &mut c_cancel).unwrap_err();
+            assert!(
+                err.kind() == ErrorKind::Cancelled,
+                "serialize cancel case={case_idx} poll={k}"
+            );
+            assert!(c_cancel.output_used() < full);
+            assert_eq!(c_cancel.retained(), held);
+            c_cancel.release(g);
+        }
+
+        let text = String::from_utf8(b1).expect("utf-8 answer line");
+        assert_shape(&text, outcome);
+        text
+    };
+
+    // Pairs of equivalent requests constructed with distinct operand/scope insertion orders.
+    let pairs = [
+        (
+            Request::new("ask", "", "exp(x) + 1")
+                .with_operand("property", "positive")
+                .with_operand("scope", "x: real, y: positive"),
+            Request::new("ask", "", "1 + exp(x)")
+                .with_operand("scope", "y: positive, x: real")
+                .with_operand("property", "positive"),
+        ),
+        (
+            Request::new("ask", "", "x")
+                .with_operand("property", "positive")
+                .with_operand("scope", "x: real, x: negative"),
+            Request::new("ask", "", "x")
+                .with_operand("scope", "x: negative")
+                .with_operand("property", "positive"),
+        ),
+        (
+            Request::new("ask", "", "x").with_operand("property", "positive"),
+            Request::new("ask", "", "x + 0").with_operand("property", " positive "),
+        ),
+        (
+            Request::new("f-ask", "", "log(x)")
+                .with_operand("property", "real")
+                .with_operand("scope", "y: integer, x: positive"),
+            Request::new("f-ask", "", "log(x)")
+                .with_operand("scope", "x: real, x: positive, y: integer")
+                .with_operand("property", "real"),
+        ),
+        (
+            Request::new("f-ask", "", "tan(x)")
+                .with_operand("property", "real")
+                .with_operand("scope", "x: real"),
+            Request::new("f-ask", "", "tan(x)")
+                .with_operand("scope", "x: real")
+                .with_operand("property", "real"),
+        ),
+    ];
+
+    for (idx, (req_a, req_b)) in pairs.iter().enumerate() {
+        let (out_a, _) = run(req_a, Limits::new());
+        let (out_b, _) = run(req_b, Limits::new());
+        let q_a = query_value(&out_a);
+        let q_b = query_value(&out_b);
+
+        let disp_a = check_query_display_bounds(q_a, idx * 2);
+        let disp_b = check_query_display_bounds(q_b, idx * 2 + 1);
+        assert!(
+            disp_a == disp_b,
+            "query display order mismatch at pair={idx} got_len={} want_len={}",
+            disp_a.len(),
+            disp_b.len()
+        );
+
+        let line_a = check_serialize_bounds(&out_a, idx * 2);
+        let line_b = check_serialize_bounds(&out_b, idx * 2 + 1);
+        assert!(
+            line_a == line_b,
+            "query line order mismatch at pair={idx} got_len={} want_len={}",
+            line_a.len(),
+            line_b.len()
+        );
+
+        // Parse-back roundtrip of TEXT, CONDITION, and SCOPE columns.
+        let cols = fields(&line_a);
+        assert_eq!(cols.len(), 8);
+        assert!(cols[0] == "answer" && cols[4] == "query");
+        assert!(
+            cols[5] == disp_a,
+            "query TEXT column mismatch at pair={idx} len={}",
+            cols[5].len()
+        );
+        let (parsed_truth, parsed_ev) =
+            parse_query_display(cols[5]).expect("valid query display grammar");
+        assert!(
+            parsed_truth == q_a.truth() && parsed_ev == q_a.evidence(),
+            "query parse-back mismatch at pair={idx}"
+        );
+        match q_a.condition() {
+            None => assert!(cols[6] == "-", "ask CONDITION must be `-` at pair={idx}"),
+            Some(cond) => {
+                let parsed_cond = parse_condition(cols[6], parse_ctx).unwrap();
+                assert!(
+                    parsed_cond.equals(cond, parse_ctx).unwrap(),
+                    "f-ask CONDITION roundtrip mismatch at pair={idx}"
+                );
+            }
+        }
+        if q_a.scope().is_empty() {
+            assert!(cols[7] == "-", "empty SCOPE must be `-` at pair={idx}");
+        } else {
+            let parsed_scope = parse_scope(cols[7], parse_ctx).unwrap();
+            assert!(
+                parsed_scope == *q_a.scope(),
+                "SCOPE roundtrip mismatch at pair={idx}"
+            );
+        }
+    }
+
+    // Grammar parse-back covers all 3 `Truth` and all 4 `Evidence` keywords, including `numeric-evidence`.
+    for (idx, (sample, want_truth, want_ev)) in [
+        ("true; evidence: proved", Truth::True, Evidence::Proved),
+        ("false; evidence: refuted", Truth::False, Evidence::Refuted),
+        (
+            "unknown; evidence: numeric-evidence",
+            Truth::Unknown,
+            Evidence::NumericEvidence,
+        ),
+        (
+            "unknown; evidence: unknown",
+            Truth::Unknown,
+            Evidence::Unknown,
+        ),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let (t, e) = parse_query_display(sample).expect("keyword sample parses");
+        assert!(
+            t == *want_truth && e == *want_ev && e.truth() == t,
+            "keyword parse-back mismatch at idx={idx}"
+        );
+    }
+
+    // Negative parse-back checks for malformed query display text.
+    for (idx, bad) in [
+        "",
+        "true",
+        "True; evidence: proved",
+        "true; evidence: Proved",
+        "true; evidence: numeric_evidence",
+        "unknown; evidence: unknown ",
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert!(
+            parse_query_display(bad).is_err(),
+            "malformed query display accepted at idx={idx}"
+        );
+    }
+}
+
+#[test]
+fn representative_f_refine_ask_and_f_ask_inputs_obey_limits_and_cancellation() {
+    let find_min_limit = |req: &Request, mut hi: u64, make_limits: &dyn Fn(u64) -> Limits| -> u64 {
+        let mut lo = 0_u64;
+        while lo + 1 < hi {
+            let mid = lo + (hi - lo) / 2;
+            let mut c = context(make_limits(mid));
+            if execute(req, &mut c).result().is_ok() {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        hi
+    };
+
+    let cases = [
+        (
+            Request::new("f-refine", "", "sqrt(x^2)").with_operand("scope", "x: positive"),
+            "answer\t0\t0\t0\tfunction-value\tx\ttrue\tx: positive\n",
+        ),
+        (
+            Request::new("f-refine", "", "sin(2*pi + exp(log(x)))")
+                .with_operand("scope", "x: positive"),
+            "answer\t0\t0\t0\tfunction-value\tsin(x)\ttrue\tx: positive\n",
+        ),
+        (
+            Request::new("f-refine", "", "piecewise(x > 0, sqrt(x^2), abs(x))")
+                .with_operand("scope", "x: real"),
+            "answer\t0\t0\t0\tfunction-value\tabs(x)\ttrue\tx: real\n",
+        ),
+        (
+            Request::new("ask", "", "exp(x) + 1")
+                .with_operand("property", "positive")
+                .with_operand("scope", "x: real"),
+            "answer\t0\t0\t0\tquery\ttrue; evidence: proved\t-\tx: real\n",
+        ),
+        (
+            Request::new("ask", "", "x").with_operand("property", "positive"),
+            "answer\t0\t0\t0\tquery\tunknown; evidence: unknown\t-\t-\n",
+        ),
+        (
+            Request::new("f-ask", "", "log(x)")
+                .with_operand("property", "real")
+                .with_operand("scope", "x: positive"),
+            "answer\t0\t0\t0\tquery\ttrue; evidence: proved\tx != 0\tx: positive\n",
+        ),
+    ];
+
+    let held = Storage::new(2, 16);
+
+    for (idx, (req, want_line)) in cases.iter().enumerate() {
+        let req_snapshot = req.clone();
+
+        // Baseline execution probe + work.
+        let exec_probe = CountingProbe::never();
+        let mut exec_ctx = observed(Limits::new(), FakeClock::at(0), &exec_probe);
+        let outcome = execute(req, &mut exec_ctx);
+        assert!(
+            outcome.result().is_ok(),
+            "baseline execute failed at case={idx}"
+        );
+        let exact_work = exec_ctx.work_used();
+        let total_polls = exec_probe.polls();
+        assert!(exact_work > 0, "expected positive work at case={idx}");
+        assert!(total_polls > 0, "expected positive polls at case={idx}");
+
+        // Baseline serialization probe + byte length.
+        let ser_probe = CountingProbe::never();
+        let mut ser_ctx = observed(Limits::new(), FakeClock::at(0), &ser_probe);
+        let line_bytes = serialize(&outcome, &mut ser_ctx).unwrap();
+        let line_len = line_bytes.len() as u64;
+        let ser_polls = ser_probe.polls();
+        assert!(
+            line_bytes == want_line.as_bytes(),
+            "serialized line mismatch at case={idx} got_len={} want_len={}",
+            line_bytes.len(),
+            want_line.len()
+        );
+        assert_eq!(ser_ctx.output_used(), line_len, "output_used case={idx}");
+        let line_text = String::from_utf8(line_bytes.clone()).unwrap();
+        assert_shape(&line_text, &outcome);
+
+        // Exact `max_work` succeeds; `exact_work - 1` fails with `ResourceLimit(Work)`.
+        let mut ok_work = context(Limits::new().with_max_work(exact_work));
+        let g = ok_work.reserve(held).unwrap();
+        let ok_out = execute(req, &mut ok_work);
+        assert!(ok_out.result().is_ok(), "exact work failed at case={idx}");
+        assert_eq!(ok_work.retained(), held, "exact work retained case={idx}");
+        ok_work.release(g);
+
+        let mut fail_work = context(Limits::new().with_max_work(exact_work - 1));
+        let g = fail_work.reserve(held).unwrap();
+        let fail_out = execute(req, &mut fail_work);
+        assert_limit_safe(error(&fail_out), LimitField::Work, idx);
+        assert_eq!(fail_work.retained(), held, "work fail retained case={idx}");
+        fail_work.release(g);
+
+        // Tight `max_nodes` boundary (`min_nodes` succeeds, `min_nodes - 1` fails with `Nodes`).
+        let min_nodes = find_min_limit(req, Limits::new().max_nodes, &|n| {
+            Limits::new().with_max_nodes(n)
+        });
+        assert!(min_nodes > 0, "expected positive min_nodes at case={idx}");
+        let mut ok_nodes = context(Limits::new().with_max_nodes(min_nodes));
+        assert!(
+            execute(req, &mut ok_nodes).result().is_ok(),
+            "min_nodes failed at case={idx}"
+        );
+        let mut fail_nodes = context(Limits::new().with_max_nodes(min_nodes - 1));
+        let g = fail_nodes.reserve(Storage::ZERO).unwrap();
+        let fail_nodes_out = execute(req, &mut fail_nodes);
+        assert_limit_safe(error(&fail_nodes_out), LimitField::Nodes, 10 + idx);
+        assert_eq!(fail_nodes.retained(), Storage::ZERO);
+        fail_nodes.release(g);
+
+        // Tight `max_storage_bytes` boundary (`min_storage` succeeds, `min_storage - 1` fails with `StorageBytes`).
+        let min_storage = find_min_limit(req, Limits::new().max_storage_bytes, &|b| {
+            Limits::new().with_max_storage_bytes(b)
+        });
+        assert!(
+            min_storage > 0,
+            "expected positive min_storage_bytes at case={idx}"
+        );
+        let mut ok_storage = context(Limits::new().with_max_storage_bytes(min_storage));
+        assert!(
+            execute(req, &mut ok_storage).result().is_ok(),
+            "min_storage failed at case={idx}"
+        );
+        let mut fail_storage = context(Limits::new().with_max_storage_bytes(min_storage - 1));
+        let g = fail_storage.reserve(Storage::ZERO).unwrap();
+        let fail_storage_out = execute(req, &mut fail_storage);
+        assert_limit_safe(error(&fail_storage_out), LimitField::StorageBytes, 20 + idx);
+        assert_eq!(fail_storage.retained(), Storage::ZERO);
+        fail_storage.release(g);
+
+        // `serialize` at `line_len` succeeds; `line_len - 1` fails with `OutputBytes` and zero partial output.
+        let mut ok_out_ctx = context(Limits::new().with_max_output_bytes(line_len));
+        let g = ok_out_ctx.reserve(held).unwrap();
+        let ok_bytes = serialize(&outcome, &mut ok_out_ctx).unwrap();
+        assert!(
+            ok_bytes == line_bytes,
+            "exact output limit bytes mismatch at case={idx}"
+        );
+        assert_eq!(ok_out_ctx.retained(), held);
+        ok_out_ctx.release(g);
+
+        let mut fail_out_ctx = context(Limits::new().with_max_output_bytes(line_len - 1));
+        let g = fail_out_ctx.reserve(held).unwrap();
+        let err = serialize(&outcome, &mut fail_out_ctx).unwrap_err();
+        assert_limit_safe(&err, LimitField::OutputBytes, 30 + idx);
+        assert!(fail_out_ctx.output_used() < line_len);
+        assert_eq!(fail_out_ctx.retained(), held);
+        fail_out_ctx.release(g);
+
+        // Inject cancellation at EVERY charge point `1..=total_polls` of `execute`.
+        for k in 1..=total_polls {
+            let probe = CountingProbe::after(k - 1);
+            let mut cancel_ctx = observed(Limits::new(), FakeClock::at(0), &probe);
+            let g = cancel_ctx.reserve(held).unwrap();
+            let cancel_out = execute(req, &mut cancel_ctx);
+            assert!(
+                error(&cancel_out).kind() == ErrorKind::Cancelled,
+                "expected Cancelled at case={idx} poll={k}"
+            );
+            assert_eq!(probe.polls(), k, "poll count mismatch at case={idx} k={k}");
+            assert_eq!(
+                cancel_ctx.retained(),
+                held,
+                "retained drift after cancel at case={idx} k={k}"
+            );
+            cancel_ctx.release(g);
+        }
+
+        // Inject cancellation at EVERY charge point `1..=ser_polls` of `serialize`.
+        for k in 1..=ser_polls {
+            let probe = CountingProbe::after(k - 1);
+            let mut cancel_ctx = observed(Limits::new(), FakeClock::at(0), &probe);
+            let g = cancel_ctx.reserve(held).unwrap();
+            let err = serialize(&outcome, &mut cancel_ctx).unwrap_err();
+            assert!(
+                err.kind() == ErrorKind::Cancelled,
+                "expected serialize Cancelled at case={idx} poll={k}"
+            );
+            assert_eq!(cancel_ctx.retained(), held);
+            cancel_ctx.release(g);
+        }
+
+        assert!(req == &req_snapshot, "request mutated at case={idx}");
+        println!(
+            "case={idx} exact_work={exact_work} total_polls={total_polls} min_nodes={min_nodes} min_storage_bytes={min_storage} line_bytes={line_len} ser_polls={ser_polls}"
+        );
+    }
 }
