@@ -54,7 +54,7 @@ use kalyx::syntax::{parse_condition, parse_scope};
 use kalyx::term::Term;
 use kalyx::{
     Context, ErrorKind, FaultKind, LimitExceeded, LimitField, LimitId, Limits, MathState, Outcome,
-    Request, Settled, execute, parse,
+    Request, Settled, Truth, execute, parse,
 };
 
 // ---------------------------------------------------------------------------
@@ -584,6 +584,7 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
         ("gcd" | "gcdex" | "resultant", [input, second]) => (*input, vec![("right", *second)]),
         ("compose", [input, second]) => (*input, vec![("inner", *second)]),
         ("refine", [input, width]) => (*input, vec![("width", *width)]),
+        ("ask" | "f-ask", [input, property]) => (*input, vec![("property", *property)]),
         ("count-roots", [input, lower, upper]) => {
             let mut bounds = Vec::new();
             if *lower != "-inf" {
@@ -594,7 +595,11 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
             }
             (*input, bounds)
         }
-        ("divrem" | "gcd" | "gcdex" | "resultant" | "compose" | "refine" | "count-roots", _) => {
+        (
+            "divrem" | "gcd" | "gcdex" | "resultant" | "compose" | "refine" | "count-roots" | "ask"
+            | "f-ask",
+            _,
+        ) => {
             return Err(Disposition::Compared(Err(format!(
                 "{} operands for `{command}`",
                 operands.len()
@@ -767,12 +772,48 @@ fn observation(operation: &Operation, row: &Row) -> Disposition {
     ))
 }
 
-/// Replays a root call: `parse` maps to `fexpr` with an optional `scope`
-/// entry; other root-call requests belong to pending slices.
+/// Replays a root call: `parse` maps to `fexpr`, `refine positive` maps to
+/// `f-refine` with `x: positive` (intersected with `x: real` for scope `real`),
+/// and `ask real` maps to `f-ask` with `property = real`; other root-call
+/// requests belong to pending slices.
 fn root_call(row: &Row) -> Disposition {
     match row.text("request") {
         "parse" => {
             let mut request = Request::new("fexpr", "x", row.text("source"));
+            if let Some(scope) = scope_entry(row.text("scope")) {
+                request = request.with_operand("scope", scope);
+            }
+            let outcome = run(&request, Limits::new(), false);
+            Disposition::Compared(compare_outcome(
+                row.text("result"),
+                row.get("answer"),
+                None,
+                None,
+                None,
+                &outcome,
+            ))
+        }
+        "refine positive" => {
+            let scope = match row.text("scope") {
+                "none" => "x: positive",
+                "real" => "x: real, x: positive",
+                other => panic!("unexpected root_call scope {other}"),
+            };
+            let request =
+                Request::new("f-refine", "x", row.text("source")).with_operand("scope", scope);
+            let outcome = run(&request, Limits::new(), false);
+            Disposition::Compared(compare_outcome(
+                row.text("result"),
+                row.get("answer"),
+                None,
+                None,
+                None,
+                &outcome,
+            ))
+        }
+        "ask real" => {
+            let mut request =
+                Request::new("f-ask", "x", row.text("source")).with_operand("property", "real");
             if let Some(scope) = scope_entry(row.text("scope")) {
                 request = request.with_operand("scope", scope);
             }
@@ -846,6 +887,16 @@ fn wide() -> Context {
     Context::new(limits, CancelFlag::new())
 }
 
+/// The lowercase ASCII keyword of `truth`, for difference reporting.
+fn truth_name(truth: Truth) -> &'static str {
+    match truth {
+        Truth::True => "true",
+        Truth::False => "false",
+        Truth::Unknown => "unknown",
+        _ => "unknown",
+    }
+}
+
 /// The outcome as the vectors write it, for the report of a difference.
 fn observed(outcome: &Outcome) -> String {
     match outcome.result() {
@@ -910,6 +961,7 @@ fn observed(outcome: &Outcome) -> String {
                 rf.conditions().len()
             )
         }
+        Ok(Settled::Value(Answer::Query(q))) => format!("ok {}", truth_name(q.truth())),
         Ok(Settled::State(state)) => format!("{state:?}"),
         Ok(_) => "ok (unhandled settled variant)".to_owned(),
         Err(error) => match (error.kind(), error.exceeded()) {
@@ -1183,6 +1235,24 @@ fn compare_outcome(
                 }
             }
             Ok(())
+        }
+        (Named::Answer, Ok(Settled::Value(Answer::Query(q)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let exp_truth = match split_answer(answer).text {
+                "true" | "True" => Truth::True,
+                "false" | "False" => Truth::False,
+                "unknown" | "Unknown" => Truth::Unknown,
+                other => {
+                    return Err(differ(&format!(", and `{other}` is not a truth keyword")));
+                }
+            };
+            if q.truth() == exp_truth {
+                Ok(())
+            } else {
+                Err(differ(""))
+            }
         }
         (Named::Answer, Ok(Settled::Value(_))) => Err(differ(
             ", and no comparison exists yet for this kind of value",
@@ -1898,6 +1968,9 @@ fn a_command_is_registered_when_the_command_entry_runs_it() {
         "simplify",
         "factor",
         "apart",
+        "f-refine",
+        "ask",
+        "f-ask",
     ] {
         assert!(registered(command), "{command}");
     }
@@ -2155,14 +2228,133 @@ fn assert_known_function_expression_differences(replay: &Replay) {
     );
 }
 
+/// The sorted `(file, id)` manifest of the 68 specification differences in the
+/// `questions_and_refinement` slice against the earlier implementation:
+/// - deferred non-integer and symbolic exponents (`NonIntegerExponent`),
+/// - error-kind alignment (`DivisionByZero` for `1/0` and `0^(-1)`),
+/// - unified grammar accepting symbolic degrees in `rootn`, rejecting
+///   `stable(...)`, and reporting syntax errors before building,
+/// - `u != 0` / `cos(u) != 0` domain condition syntax,
+/// - `f-ask` preserving the no-auto-rewrite boundary on function values, and
+/// - unconditional `rootn(x, 3)^6 = x^2` canonicalization in the term core.
+const KNOWN_QUESTIONS_AND_REFINEMENT_DIFFERENCES: &[(&str, &str)] = &[
+    ("library.tsv", "i02_neg_ask_w1000000"),
+    ("library.tsv", "i02_none_ask_w1000000"),
+    ("library.tsv", "i02_pos_ask_w1000000"),
+    ("library.tsv", "i02_real_ask_w1000000"),
+    ("library.tsv", "i03_neg_ask_w1000000"),
+    ("library.tsv", "i03_none_ask_w1000000"),
+    ("library.tsv", "i03_pos_ask_w1000000"),
+    ("library.tsv", "i03_real_ask_w1000000"),
+    ("library.tsv", "i05_neg_ask_w1000000"),
+    ("library.tsv", "i05_none_ask_w1000000"),
+    ("library.tsv", "i05_pos_ask_w1000000"),
+    ("library.tsv", "i05_real_ask_w1000000"),
+    ("library.tsv", "i06_neg_ask_w1000000"),
+    ("library.tsv", "i06_none_ask_w1000000"),
+    ("library.tsv", "i06_pos_ask_w1000000"),
+    ("library.tsv", "i06_real_ask_w1000000"),
+    ("library.tsv", "i07_neg_ask_w1000000"),
+    ("library.tsv", "i07_none_ask_w1000000"),
+    ("library.tsv", "i07_pos_ask_w1000000"),
+    ("library.tsv", "i07_real_ask_w1000000"),
+    ("library.tsv", "i12_neg_ask_w1000000"),
+    ("library.tsv", "i12_none_ask_w1000000"),
+    ("library.tsv", "i12_pos_ask_w1000000"),
+    ("library.tsv", "i12_real_ask_w1000000"),
+    ("library.tsv", "i15_neg_ask_w1000000"),
+    ("library.tsv", "i15_none_ask_w1000000"),
+    ("library.tsv", "i15_pos_ask_w1000000"),
+    ("library.tsv", "i15_real_ask_w1000000"),
+    ("library.tsv", "i49_neg_ask_w1000000"),
+    ("library.tsv", "i64_neg_ask_w1000000"),
+    ("library.tsv", "i64_pos_ask_w1000000"),
+    ("library.tsv", "i69_neg_ask_w1000000"),
+    ("library.tsv", "i69_none_ask_w1000000"),
+    ("library.tsv", "i69_pos_ask_w1000000"),
+    ("library.tsv", "i69_real_ask_w1000000"),
+    ("library.tsv", "i93_neg_ask_w1000000"),
+    ("library.tsv", "i93_none_ask_w1000000"),
+    ("library.tsv", "i93_pos_ask_w1000000"),
+    ("library.tsv", "i93_real_ask_w1000000"),
+    ("root_calls.tsv", "none_ask_real_47"),
+    ("root_calls.tsv", "none_ask_real_48"),
+    ("root_calls.tsv", "none_ask_real_55"),
+    ("root_calls.tsv", "none_ask_real_64"),
+    ("root_calls.tsv", "none_ask_real_79"),
+    ("root_calls.tsv", "none_ask_real_80"),
+    ("root_calls.tsv", "none_ask_real_81"),
+    ("root_calls.tsv", "none_refine_positive_47"),
+    ("root_calls.tsv", "none_refine_positive_48"),
+    ("root_calls.tsv", "none_refine_positive_55"),
+    ("root_calls.tsv", "none_refine_positive_64"),
+    ("root_calls.tsv", "none_refine_positive_69"),
+    ("root_calls.tsv", "none_refine_positive_80"),
+    ("root_calls.tsv", "none_refine_positive_81"),
+    ("root_calls.tsv", "real_ask_real_32"),
+    ("root_calls.tsv", "real_ask_real_47"),
+    ("root_calls.tsv", "real_ask_real_48"),
+    ("root_calls.tsv", "real_ask_real_55"),
+    ("root_calls.tsv", "real_ask_real_64"),
+    ("root_calls.tsv", "real_ask_real_77"),
+    ("root_calls.tsv", "real_ask_real_80"),
+    ("root_calls.tsv", "real_ask_real_81"),
+    ("root_calls.tsv", "real_refine_positive_47"),
+    ("root_calls.tsv", "real_refine_positive_48"),
+    ("root_calls.tsv", "real_refine_positive_55"),
+    ("root_calls.tsv", "real_refine_positive_64"),
+    ("root_calls.tsv", "real_refine_positive_69"),
+    ("root_calls.tsv", "real_refine_positive_80"),
+    ("root_calls.tsv", "real_refine_positive_81"),
+];
+
+/// Verifies exact 1-for-1 set equality between `replay.differing_ids` and
+/// `KNOWN_QUESTIONS_AND_REFINEMENT_DIFFERENCES`, catching both unexpected new
+/// differences and stale expected entries.
+fn assert_known_questions_and_refinement_differences(replay: &Replay) {
+    assert!(
+        KNOWN_QUESTIONS_AND_REFINEMENT_DIFFERENCES
+            .windows(2)
+            .all(|pair| pair[0] < pair[1]),
+        "KNOWN_QUESTIONS_AND_REFINEMENT_DIFFERENCES must be strictly sorted and deduplicated"
+    );
+    let expected: BTreeSet<(&str, &str)> = KNOWN_QUESTIONS_AND_REFINEMENT_DIFFERENCES
+        .iter()
+        .copied()
+        .collect();
+    let observed: BTreeSet<(&str, &str)> = replay
+        .differing_ids
+        .iter()
+        .map(|(file, id)| (*file, id.as_str()))
+        .collect();
+    let unexpected: Vec<_> = replay
+        .differing_ids
+        .iter()
+        .zip(&replay.differences)
+        .filter(|((file, id), _)| !expected.contains(&(*file, id.as_str())))
+        .map(|(_, line)| line.as_str())
+        .collect();
+    let stale: Vec<_> = expected.difference(&observed).copied().collect();
+    assert!(
+        unexpected.is_empty() && stale.is_empty(),
+        "unexpected differences ({}):\n{}\nstale expected differences ({}): {stale:?}",
+        unexpected.len(),
+        unexpected.join("\n"),
+        stale.len()
+    );
+}
+
 // Every row of an enabled slice that the replay compares has the outcome
 // that it records, except the accounted specification differences of
-// `function_expressions`. Of the 9 cases of `eval`, 2 are usage errors; of
-// the 256 polynomial expansions of the library, 96 have the full budget,
-// the budget 0 or a cancelled flag, and 160 depend on how work is counted;
-// of the 3,814 rows of `function_expressions`, 1,563 are compared, 1 is a
-// usage error, and 2,250 are intermediate budgets; of the 16 cases of
-// `univariate_polynomials`, 3 are usage errors; of the 7 cases of `univariate_factorization`, 1 is a usage error; of the 12 cases of
+// `function_expressions` and `questions_and_refinement`. Of the 9 cases of
+// `eval`, 2 are usage errors; of the 256 polynomial expansions of the library,
+// 96 have the full budget, the budget 0 or a cancelled flag, and 160 depend on
+// how work is counted; of the 3,814 rows of `function_expressions`, 1,563 are
+// compared, 1 is a usage error, and 2,250 are intermediate budgets; of the
+// 3,303 rows of `questions_and_refinement`, 1,443 are compared, 0 are usage
+// errors, and 1,860 are intermediate budgets; of the 16 cases of
+// `univariate_polynomials`, 3 are usage errors; of the 7 cases of
+// `univariate_factorization`, 1 is a usage error; of the 12 cases of
 // `real_roots`, 1 is a usage error.
 #[test]
 fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
@@ -2174,6 +2366,8 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
         enabled_slices.push((slice.name, replay.compared, replay.usage, replay.budget));
         if slice.name == "function_expressions" {
             assert_known_function_expression_differences(&replay);
+        } else if slice.name == "questions_and_refinement" {
+            assert_known_questions_and_refinement_differences(&replay);
         } else {
             differences.extend(replay.differences);
         }
@@ -2190,6 +2384,7 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
             ("exact_numbers", 7, 2, 0),
             ("polynomials", 5 + 96, 0, 160),
             ("function_expressions", 1_563, 1, 2_250),
+            ("questions_and_refinement", 1_443, 0, 1_860),
             ("univariate_polynomials", 13, 3, 0),
             ("univariate_factorization", 6, 1, 0),
             ("real_roots", 11, 1, 0),
@@ -2238,6 +2433,27 @@ fn function_expressions_slice_replays_3814_rows_without_pending() {
         (1_563, 1, 2_250)
     );
     assert_known_function_expression_differences(&replay);
+}
+
+#[test]
+fn questions_and_refinement_slice_replays_3303_rows_without_pending() {
+    let qr_slice = slice("questions_and_refinement");
+    assert!(enabled(qr_slice));
+    assert!(
+        SLICES
+            .iter()
+            .filter(|s| !enabled(s))
+            .all(|s| s.name != "questions_and_refinement")
+    );
+    let selection = select(qr_slice, vectors());
+    assert_eq!(selection.rows(), [3, 2_976, 324]);
+    assert_eq!(selection.rows().iter().sum::<usize>(), 3_303);
+    let replay = replay(&selection);
+    assert_eq!(
+        (replay.compared, replay.usage, replay.budget),
+        (1_443, 0, 1_860)
+    );
+    assert_known_questions_and_refinement_differences(&replay);
 }
 
 #[test]
@@ -2290,7 +2506,6 @@ fn the_pending_slices_are_counted() {
     assert_eq!(
         pending,
         [
-            "questions_and_refinement",
             "substitution",
             "function_derivatives",
             "series",
@@ -2301,14 +2516,14 @@ fn the_pending_slices_are_counted() {
             "real_sets_and_inequalities",
         ]
     );
-    assert_eq!(rows, [104, 5_952, 810]);
+    assert_eq!(rows, [101, 2_976, 486]);
 }
 
 // A library observation of a still-pending slice that needs an operand
-// becomes a request with entries of the operand table: the property of
-// `f-ask` and the order of `f-diff` the entries of their roles. Run now,
-// each is a difference of its row, since the dispatch table does not hold
-// its command, which fails before its table is read.
+// becomes a request with entries of the operand table: the order of `f-diff`
+// is an entry of its role. Run now, it is a difference of its row, since the
+// dispatch table does not hold its command, which fails before its table is
+// read.
 #[test]
 fn an_observation_that_a_request_cannot_express_is_a_difference() {
     let vectors = vectors();
@@ -2319,20 +2534,12 @@ fn an_observation_that_a_request_cannot_express_is_a_difference() {
             .find(|operation| operation.name == name)
             .unwrap()
     };
-    let cases = [
-        (
-            operation("questions_and_refinement", "ask"),
-            "i90_none_ask_w1000000",
-            Request::new("f-ask", "x", "x").with_operand("property", "positive"),
-            "expected ok unknown, observed Unsupported",
-        ),
-        (
-            operation("function_derivatives", "diff"),
-            "i90_none_diff_w1000000",
-            Request::new("f-diff", "x", "x").with_operand("order", "1"),
-            "expected ok 1, observed Unsupported",
-        ),
-    ];
+    let cases = [(
+        operation("function_derivatives", "diff"),
+        "i90_none_diff_w1000000",
+        Request::new("f-diff", "x", "x").with_operand("order", "1"),
+        "expected ok 1, observed Unsupported",
+    )];
     for (operation, id, request, difference) in cases {
         let row = vectors
             .library

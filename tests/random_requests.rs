@@ -1754,3 +1754,372 @@ fn deep_2mib_stack_and_seeded_10000_random_requests_never_panic() {
     let total = successes.values().sum::<u64>() + errors.values().sum::<u64>();
     assert_eq!(total, FUNCTIONS_RANDOM_CASES);
 }
+
+// ---------------------------------------------------------------------------
+// 1,000 random requests across `f-refine`, `ask`, and `f-ask`
+
+const QUERY_AND_REFINE_SEED: u64 = 0x5EED_0000_0000_0600;
+const QUERY_AND_REFINE_CASES: u64 = 1_000;
+const QUERY_AND_REFINE_OPERATIONS: [&str; 3] = ["f-refine", "ask", "f-ask"];
+
+fn query_refine_random_request(index: u64) -> (Request, Limits, bool) {
+    let mut random = SplitMix64(QUERY_AND_REFINE_SEED.wrapping_add(index));
+    let operation = QUERY_AND_REFINE_OPERATIONS[(index % 3) as usize];
+    let variable = random.pick(&["x", "", "y", "pi", "1x"]);
+    let input = match random.below(10) {
+        0 => String::new(),
+        1 => "   ".to_owned(),
+        2 => random
+            .pick(&[
+                "sqrt(x^2)",
+                "sin(2*pi + exp(log(x)))",
+                "piecewise(x > 0, sqrt(x^2), abs(x))",
+                "exp(x) + 1",
+                "log(x)",
+                "log(exp(x))",
+                "tan(x + pi)",
+                "abs(x)",
+                "sin(asin(x))",
+                "cos(acos(x))",
+                "tan(atan(x))",
+                "log(0)",
+                "1/0",
+            ])
+            .to_owned(),
+        _ => functions_random_expr(&mut random, 2),
+    };
+    let mut request = Request::new(operation, variable, &input)
+        .with_input_version(random.below(100))
+        .with_context_version(random.below(10))
+        .with_settings_version(random.below(100));
+
+    let valid_props = [
+        "complex",
+        "real",
+        "integer",
+        "positive",
+        "negative",
+        "nonnegative",
+        "nonpositive",
+        "zero",
+        "nonzero",
+    ];
+    let valid_scopes = [
+        "x: real",
+        "x: positive",
+        "x: negative",
+        "x: nonnegative",
+        "x: zero",
+        "x: integer, x: positive",
+        "y: real, x: nonzero",
+    ];
+    let bad_scopes = [
+        "",
+        "   ",
+        "stored_scope",
+        "x: bogus",
+        "pi: real",
+        "x: positive, x: negative",
+        "x: zero, x: nonzero",
+    ];
+
+    match operation {
+        "f-refine" => match random.below(10) {
+            0..=3 => {}
+            4..=6 => {
+                request = request.with_operand("scope", random.pick(&valid_scopes));
+            }
+            7 => {
+                request = request.with_operand("scope", random.pick(&bad_scopes));
+            }
+            8 => {
+                request = request
+                    .with_operand("scope", "x: real")
+                    .with_operand("scope", "x: positive");
+            }
+            _ => {
+                request = request.with_operand("property", "real");
+            }
+        },
+        "ask" | "f-ask" => {
+            match random.below(12) {
+                0 => {
+                    // Omit required `property`.
+                }
+                1 => {
+                    let bad_prop = random.pick(&["", "   ", "bogus", "POSITIVE", "real, x"]);
+                    request = request.with_operand("property", bad_prop);
+                }
+                2 => {
+                    request = request
+                        .with_operand("property", "real")
+                        .with_operand("property", "positive");
+                }
+                _ => {
+                    request = request.with_operand("property", random.pick(&valid_props));
+                }
+            }
+            match random.below(10) {
+                0..=3 => {}
+                4..=6 => {
+                    request = request.with_operand("scope", random.pick(&valid_scopes));
+                }
+                7 => {
+                    request = request.with_operand("scope", random.pick(&bad_scopes));
+                }
+                8 => {
+                    request = request
+                        .with_operand("scope", "x: real")
+                        .with_operand("scope", "x: positive");
+                }
+                _ => {
+                    request = request.with_operand("extra", "1");
+                }
+            }
+        }
+        _ => panic!("unexpected operation index"),
+    }
+
+    let limits = match random.below(12) {
+        0 => Limits::new().with_max_work(1 + random.below(120)),
+        1 => Limits::new().with_max_nodes(1 + random.below(24)),
+        2 => Limits::new().with_max_storage_bytes(1 + random.below(96)),
+        3 => Limits::new().with_max_depth(1 + random.below(16)),
+        4 => Limits::new().with_max_output_bytes(1 + random.below(40)),
+        5 => Limits::new().with_max_exponent(1 + random.below(16)),
+        _ => Limits::new(),
+    };
+    let cancel_before = random.below(16) == 0;
+    (request, limits, cancel_before)
+}
+
+fn verify_line_format_safe(line: &[u8]) -> Result<&'static str, String> {
+    if line.last() != Some(&b'\n') {
+        return Err(format!(
+            "serialized line lacks trailing newline (len={})",
+            line.len()
+        ));
+    }
+    let body = &line[..line.len() - 1];
+    if body.contains(&b'\n') {
+        return Err(format!(
+            "serialized line contains embedded newline (len={})",
+            line.len()
+        ));
+    }
+    let fields: Vec<&[u8]> = body.split(|b| *b == b'\t').collect();
+    match fields.first().copied() {
+        Some(b"value") if fields.len() == 5 => Ok("value"),
+        Some(b"answer") if fields.len() == 8 => Ok("answer"),
+        Some(b"error") if fields.len() == 11 => Ok("error"),
+        Some(b"error-at") if fields.len() == 12 => Ok("error-at"),
+        _ => Err(format!(
+            "unexpected serialized line tag or field count (fields={}, len={})",
+            fields.len(),
+            line.len()
+        )),
+    }
+}
+
+fn is_listed_query_refine(kind: ErrorKind) -> bool {
+    is_listed_functions(kind) || kind == ErrorKind::Cancelled
+}
+
+fn check_query_refine_request(
+    request: &Request,
+    limits: Limits,
+    cancel_before: bool,
+    nested: usize,
+    max_fallback_bytes: usize,
+    check_determinism: bool,
+) -> Result<(usize, String), String> {
+    let op_idx = match request.operation.as_str() {
+        "f-refine" => 0,
+        "ask" => 1,
+        "f-ask" => 2,
+        _ => return Err("unexpected operation index".to_owned()),
+    };
+    let held = Storage::new(2, 16);
+    let flag = CancelFlag::new();
+    if cancel_before {
+        flag.cancel();
+    }
+    let mut ctx = Context::new(limits, flag);
+    let guard = ctx.reserve(held).ok();
+    let expected_retained = ctx.retained();
+
+    let outcome = execute(request, &mut ctx);
+    if ctx.retained() != expected_retained || ctx.open_frames() != 0 {
+        return Err(format!(
+            "leaked retained/frames after execute: frames={}",
+            ctx.open_frames()
+        ));
+    }
+
+    let tag = match outcome.result() {
+        Ok(Settled::Value(Answer::FunctionValue(_))) if op_idx == 0 => "value".to_owned(),
+        Ok(Settled::Value(Answer::Query(q))) if op_idx == 1 || op_idx == 2 => {
+            if q.evidence().truth() != q.truth() {
+                return Err("QueryAnswer invariant evidence.truth() == truth violated".to_owned());
+            }
+            if op_idx == 1 && q.condition().is_some() {
+                return Err("ask returned Some(condition)".to_owned());
+            }
+            if op_idx == 2 && q.condition().is_none() {
+                return Err("f-ask returned None condition".to_owned());
+            }
+            "value".to_owned()
+        }
+        Ok(_) => return Err(format!("unexpected answer variant for op_idx={op_idx}")),
+        Err(error) if !is_listed_query_refine(error.kind()) => {
+            return Err(format!("unlisted error kind: {:?}", error.kind()));
+        }
+        Err(error) => {
+            if error.frames().len().saturating_sub(1) > nested {
+                return Err(format!(
+                    "nested frames {} exceeds {nested}",
+                    error.frames().len().saturating_sub(1)
+                ));
+            }
+            let fb_ctx = &mut Context::new(Limits::new(), CancelFlag::new());
+            match serialize(&outcome, fb_ctx) {
+                Ok(fb) => {
+                    let kind = verify_line_format_safe(&fb)?;
+                    if kind != "error" && kind != "error-at" {
+                        return Err(format!("expected error fallback line, got {kind}"));
+                    }
+                    if fb.len() > max_fallback_bytes {
+                        return Err(format!(
+                            "fallback line {} bytes > {max_fallback_bytes}",
+                            fb.len()
+                        ));
+                    }
+                }
+                Err(err) => return Err(format!("fallback serialize failed: {:?}", err.kind())),
+            }
+            match error.exceeded().map(|e| e.id()) {
+                Some(LimitId::Field(field)) => format!("ResourceLimit {}", field.name()),
+                Some(_) => "ResourceLimit parameter".to_owned(),
+                None => format!("{:?}", error.kind()),
+            }
+        }
+    };
+
+    let ser = serialize(&outcome, &mut ctx);
+    if ctx.retained() != expected_retained || ctx.open_frames() != 0 {
+        return Err(format!(
+            "leaked retained/frames after serialize: frames={}",
+            ctx.open_frames()
+        ));
+    }
+    if let Some(g) = guard {
+        ctx.release(g);
+    }
+    match &ser {
+        Ok(bytes) => {
+            let line_kind = verify_line_format_safe(bytes)?;
+            if outcome.result().is_ok() && line_kind != "answer" {
+                return Err(format!("expected answer line, got {line_kind}"));
+            }
+        }
+        Err(err)
+            if err.kind() == ErrorKind::ResourceLimit
+                || (cancel_before && err.kind() == ErrorKind::Cancelled) => {}
+        Err(err) => return Err(format!("unexpected serialize error: {:?}", err.kind())),
+    }
+
+    if check_determinism {
+        let flag2 = CancelFlag::new();
+        if cancel_before {
+            flag2.cancel();
+        }
+        let mut ctx2 = Context::new(limits, flag2);
+        let guard2 = ctx2.reserve(held).ok();
+        let out2 = execute(request, &mut ctx2);
+        let ser2 = serialize(&out2, &mut ctx2);
+        if let Some(g) = guard2 {
+            ctx2.release(g);
+        }
+        if outcome_status_tag(&outcome) != outcome_status_tag(&out2) {
+            return Err("non-deterministic outcome".to_owned());
+        }
+        match (&ser, &ser2) {
+            (Ok(b1), Ok(b2)) if b1 == b2 => {}
+            (Err(e1), Err(e2)) if e1.kind() == e2.kind() => {}
+            _ => return Err("non-deterministic serialize".to_owned()),
+        }
+    }
+
+    Ok((op_idx, tag))
+}
+
+#[test]
+fn seeded_1000_random_f_refine_ask_and_f_ask_requests_never_panic() {
+    let nested = nested_frames();
+    let max_fallback_bytes = fallback_bound();
+    let mut successes = [0_u64; 3];
+    let mut errors = [0_u64; 3];
+    let mut seen_kinds: BTreeMap<String, u64> = BTreeMap::new();
+
+    for index in 0..QUERY_AND_REFINE_CASES {
+        let (request, limits, cancel_before) = query_refine_random_request(index);
+        let check_det = index.is_multiple_of(5);
+        let found = catch_unwind(AssertUnwindSafe(|| {
+            check_query_refine_request(
+                &request,
+                limits,
+                cancel_before,
+                nested,
+                max_fallback_bytes,
+                check_det,
+            )
+        }));
+        let (op_idx, tag) = match found {
+            Ok(Ok(pair)) => pair,
+            Ok(Err(message)) => {
+                panic!("request {index} (seed {QUERY_AND_REFINE_SEED:#x}): {message}")
+            }
+            Err(_) => {
+                panic!("request {index} (seed {QUERY_AND_REFINE_SEED:#x}) panicked")
+            }
+        };
+        if tag == "value" {
+            successes[op_idx] += 1;
+        } else {
+            errors[op_idx] += 1;
+            *seen_kinds.entry(tag).or_default() += 1;
+        }
+    }
+
+    for op_idx in 0..3 {
+        assert!(
+            successes[op_idx] > 0,
+            "op_idx={op_idx} had no successes (count={})",
+            successes[op_idx]
+        );
+        assert!(
+            errors[op_idx] > 0,
+            "op_idx={op_idx} had no errors (count={})",
+            errors[op_idx]
+        );
+    }
+    for required_err in [
+        "Fault(Syntax)",
+        "Fault(Unsupported)",
+        "Fault(ContradictoryAssumptions)",
+        "Fault(OutsideDomain)",
+        "Cancelled",
+    ] {
+        assert!(
+            seen_kinds.get(required_err).copied().unwrap_or(0) > 0,
+            "missing required error kind {required_err}"
+        );
+    }
+    assert!(
+        seen_kinds.keys().any(|k| k.starts_with("ResourceLimit ")),
+        "missing ResourceLimit among {} error kinds",
+        seen_kinds.len()
+    );
+    let total: u64 = successes.iter().sum::<u64>() + errors.iter().sum::<u64>();
+    assert_eq!(total, QUERY_AND_REFINE_CASES);
+}

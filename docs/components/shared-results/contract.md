@@ -147,6 +147,26 @@ or a `Refuted` decides the test, which then gives `Zero` or `Nonzero`. Every
 coefficient field of the library is exact so far and always decides, with
 the reason `std::convert::Infallible`.
 
+## Display
+
+`Truth` and `Evidence` do not implement `std::fmt::Display`. When formatted as
+part of `kalyx::command::QueryAnswer` through `QueryAnswer::format_display`
+and `kalyx::command::serialize`
+([function values display](../functions/contract.md#display)), each variant
+maps to a fixed lowercase ASCII keyword:
+
+- `Truth`: `true` (`Truth::True`), `false` (`Truth::False`), and `unknown`
+  (`Truth::Unknown`).
+- `Evidence`: `proved` (`Evidence::Proved`), `refuted` (`Evidence::Refuted`),
+  `numeric-evidence` (`Evidence::NumericEvidence`), and `unknown`
+  (`Evidence::Unknown`).
+
+`QueryAnswer::format_display` formats the pair as
+`<truth>; evidence: <evidence>` and charges every output byte through
+`Context::charge_output` before allocating. Neither sub-value has an
+independent input syntax in this release; stable value encoding is planned
+for release 0.3.
+
 ## Requirements
 
 The shared result types had no requirement identifiers in the earlier

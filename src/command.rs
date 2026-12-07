@@ -43,7 +43,16 @@
 //!   $\mathbb{Q}[x]$ as [`Answer::Factorization`];
 //! - `apart` computes the partial fraction decomposition of the input
 //!   univariate rational function over $\mathbb{Q}$ as
-//!   [`Answer::PartialFractions`].
+//!   [`Answer::PartialFractions`];
+//! - `f-refine` builds a [`FunctionValue`] from the input and optional literal
+//!   `scope` operand and applies scoped local normalization via
+//!   [`FunctionValue::refine`], returning [`Answer::FunctionValue`];
+//! - `ask` queries whether the canonical [`Term`] of the input satisfies the
+//!   required `property` under an optional literal `scope`, returning
+//!   [`Answer::Query`];
+//! - `f-ask` builds a [`FunctionValue`] from the input and optional literal
+//!   `scope` without rewriting and queries its canonical term against the
+//!   required `property`, returning [`Answer::Query`] with its domain condition.
 //!
 //! An unknown operation, settings other than the default and an entry
 //! of the table with a role that the operation does not read fail with
@@ -84,10 +93,11 @@ mod tests;
 pub use line::serialize;
 
 use crate::algebra::{Factorization, PartialFractions, RationalFunction, SquarefreeDecomposition};
+use crate::assumptions::Assumptions;
 use crate::functions::FunctionValue;
 use crate::real_roots::{RealRoots, RootCount};
 use crate::term::Term;
-use crate::{Context, Error, FaultKind, Result, Settled};
+use crate::{Context, Error, Evidence, FaultKind, Result, Settled, Truth};
 
 /// The settings of a request: the choices that change the meaning of a
 /// request, such as the number domain of an evaluation. The default is the
@@ -132,7 +142,7 @@ impl Settings {
 /// settings a result belongs to. [`Request::with_operand`] appends an entry
 /// to the operand table, for an operation whose signature reads roles of the
 /// table (such as `divrem`, `gcd`, `gcdex`, `resultant`, `compose`,
-/// `count-roots`, `refine`, and `fexpr`).
+/// `count-roots`, `refine`, `fexpr`, `f-refine`, `ask`, and `f-ask`).
 ///
 /// ```
 /// use kalyx::Request;
@@ -167,10 +177,11 @@ impl Settings {
 pub struct Request {
     /// The name of the operation: for example `eval`, `expand`, `diff`, `divrem`,
     /// `gcd`, `gcdex`, `resultant`, `discriminant`, `compose`, `squarefree`,
-    /// `roots`, `count-roots`, `refine`, `fexpr`, `simplify`, `factor` or `apart`.
+    /// `roots`, `count-roots`, `refine`, `fexpr`, `simplify`, `factor`, `apart`,
+    /// `f-refine`, `ask` or `f-ask`.
     pub operation: String,
     /// The variable of the polynomial operations, a symbol name; `eval`,
-    /// `fexpr` and `simplify` do not read it.
+    /// `fexpr`, `simplify`, `f-refine`, `ask` and `f-ask` do not read it.
     pub variable: String,
     /// The input text, in the input syntax of `docs/semantics.md`: the
     /// operand of index 0.
@@ -414,6 +425,160 @@ impl GcdexAnswer {
     }
 }
 
+/// The structured answer of an assumption query (`ask` or `f-ask`), pairing a
+/// three-valued [`Truth`] with its [`Evidence`] level, an optional domain
+/// condition [`Term`] (`None` for `ask`, `Some(condition)` for `f-ask`), and
+/// the explicit [`Assumptions`] scope under which the query was answered.
+///
+/// All fields are private so the invariant `evidence.truth() == truth` holds
+/// for every constructed value. Like [`Term`](crate::term::Term) and
+/// [`DivremAnswer`], this type does not implement `PartialEq` or `Eq` so an
+/// optional condition term is compared through a charged [`Context`].
+///
+/// ```
+/// use kalyx::command::Answer;
+/// use kalyx::context::CancelFlag;
+/// use kalyx::{Context, Evidence, Limits, Request, Settled, Truth, execute};
+///
+/// let mut context = Context::new(Limits::new(), CancelFlag::new());
+/// let request = Request::new("ask", "", "x")
+///     .with_operand("property", "positive")
+///     .with_operand("scope", "x: positive");
+/// let outcome = execute(&request, &mut context);
+/// let Settled::Value(Answer::Query(answer)) = outcome.result().as_ref().unwrap() else {
+///     panic!("expected Answer::Query");
+/// };
+/// assert_eq!(answer.truth(), Truth::True);
+/// assert_eq!(answer.evidence(), Evidence::Proved);
+/// assert!(answer.condition().is_none());
+/// assert_eq!(answer.format_display(&mut context)?, "true; evidence: proved");
+/// # Ok::<(), kalyx::Error>(())
+/// ```
+///
+/// Its fields are private, so code outside the library cannot construct one
+/// with a struct literal:
+///
+/// ```compile_fail,E0451
+/// use kalyx::assumptions::Assumptions;
+/// use kalyx::command::QueryAnswer;
+/// use kalyx::{Evidence, Truth};
+///
+/// let _ = QueryAnswer {
+///     truth: Truth::True,
+///     evidence: Evidence::Proved,
+///     condition: None,
+///     scope: Assumptions::new(),
+/// };
+/// ```
+#[derive(Clone, Debug)]
+pub struct QueryAnswer {
+    truth: Truth,
+    evidence: Evidence,
+    condition: Option<Term>,
+    scope: Assumptions,
+}
+
+impl QueryAnswer {
+    /// Builds a validated [`QueryAnswer`], rejecting any `(truth, evidence)`
+    /// pair that violates `evidence.truth() == truth` with `Fault(Internal)`.
+    pub(super) fn new(
+        truth: Truth,
+        evidence: Evidence,
+        condition: Option<Term>,
+        scope: Assumptions,
+    ) -> Result<Self> {
+        if evidence.truth() != truth {
+            return Err(Error::new(
+                FaultKind::Internal,
+                None,
+                "query answer truth does not agree with its evidence",
+            ));
+        }
+        Ok(Self {
+            truth,
+            evidence,
+            condition,
+            scope,
+        })
+    }
+
+    /// The three-valued truth value decided by the query.
+    #[must_use]
+    pub const fn truth(&self) -> Truth {
+        self.truth
+    }
+
+    /// The evidence level backing [`truth`](Self::truth).
+    #[must_use]
+    pub const fn evidence(&self) -> Evidence {
+        self.evidence
+    }
+
+    /// The preserved domain condition of the queried expression (`None` for
+    /// `ask`, `Some(condition)` for `f-ask`).
+    #[must_use]
+    pub const fn condition(&self) -> Option<&Term> {
+        match &self.condition {
+            Some(term) => Some(term),
+            None => None,
+        }
+    }
+
+    /// The explicit assumption scope under which the query was answered.
+    #[must_use]
+    pub const fn scope(&self) -> &Assumptions {
+        &self.scope
+    }
+
+    /// Formats the query answer as a single printable ASCII line
+    /// `"<truth>; evidence: <evidence>"`, where `<truth>` is `"true"`,
+    /// `"false"`, or `"unknown"` and `<evidence>` is `"proved"`, `"refuted"`,
+    /// `"numeric-evidence"`, or `"unknown"`.
+    ///
+    /// Charges the exact output byte length via [`Context::charge_output`]
+    /// before allocating or returning any string, so a limit failure or
+    /// cancellation produces no partial output.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ResourceLimit` when `max_output_bytes` or `max_work` is
+    /// exceeded, and `Cancelled` or `DeadlineExceeded` on request
+    /// interruption, returning no partial output.
+    pub fn format_display(&self, context: &mut Context) -> Result<String> {
+        const SEPARATOR: &str = "; evidence: ";
+        let truth = truth_keyword(self.truth);
+        let evidence = evidence_keyword(self.evidence);
+        let len = (truth.len() as u64)
+            .saturating_add(SEPARATOR.len() as u64)
+            .saturating_add(evidence.len() as u64);
+        context.charge_output(len)?;
+        let mut out = String::with_capacity(truth.len() + SEPARATOR.len() + evidence.len());
+        out.push_str(truth);
+        out.push_str(SEPARATOR);
+        out.push_str(evidence);
+        Ok(out)
+    }
+}
+
+/// The lowercase ASCII keyword of `truth`.
+const fn truth_keyword(truth: Truth) -> &'static str {
+    match truth {
+        Truth::True => "true",
+        Truth::False => "false",
+        Truth::Unknown => "unknown",
+    }
+}
+
+/// The lowercase ASCII keyword of `evidence`.
+const fn evidence_keyword(evidence: Evidence) -> &'static str {
+    match evidence {
+        Evidence::Proved => "proved",
+        Evidence::Refuted => "refuted",
+        Evidence::NumericEvidence => "numeric-evidence",
+        Evidence::Unknown => "unknown",
+    }
+}
+
 /// The value of a result, one variant for each kind of value that an
 /// operation returns.
 ///
@@ -454,7 +619,7 @@ pub enum Answer {
     /// Distinct and multiplicity-weighted real root counts (`count-roots`).
     RootCount(RootCount),
     /// A function value pairing a canonical term, domain condition, and
-    /// explicit assumption scope (`fexpr`).
+    /// explicit assumption scope (`fexpr`, `f-refine`).
     FunctionValue(FunctionValue),
     /// Complete factorization of a univariate polynomial over $\mathbb{Q}$ (`factor`).
     Factorization(Factorization),
@@ -464,6 +629,9 @@ pub enum Answer {
     /// A reduced univariate rational function over $\mathbb{Q}$ with preserved
     /// denominator conditions.
     RationalFunction(RationalFunction),
+    /// An assumption query result pairing a [`Truth`] and [`Evidence`] with an
+    /// optional domain condition and explicit assumption scope (`ask`, `f-ask`).
+    Query(QueryAnswer),
 }
 
 /// The outcome of a request: the versions of the request and its result.
@@ -669,7 +837,8 @@ impl Outcome {
 ///   at the index of the entry;
 /// - `Fault(Syntax)` or `Fault(Unsupported)`, without a span and without a
 ///   frame, for a variable of polynomial operations (those other than `eval`,
-///   `fexpr` and `simplify`) that is not a symbol name or is reserved;
+///   `fexpr`, `simplify`, `f-refine`, `ask` and `f-ask`) that is not a symbol
+///   name or is reserved;
 /// - for an operation whose signature reads roles of the operand table:
 ///   `Fault(Syntax)`, without a span, for the second entry of a role that is
 ///   not repeatable, with the frame of the operation at the index of that

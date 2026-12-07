@@ -682,3 +682,73 @@ fn refinement_reads_only_registry_slots_for_all_eleven_functions() {
         );
     }
 }
+
+#[test]
+fn ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence() {
+    use crate::command::Answer;
+    use crate::{Evidence, Request, Settled, Truth, execute};
+
+    let mut context = ctx();
+
+    // 1. Public `ask` calls `Assumptions::query` and returns `(Truth, Evidence)`.
+    crate::assumptions::reset_query_call_count();
+    let before_ask = crate::assumptions::query_call_count();
+    let ask_req = Request::new("ask", "", "exp(x) + 1")
+        .with_operand("property", "positive")
+        .with_operand("scope", "x: real");
+    let ask_out = execute(&ask_req, &mut context);
+    let after_ask = crate::assumptions::query_call_count();
+    assert!(
+        after_ask.saturating_sub(before_ask) >= 1,
+        "expected Assumptions::query call from ask, delta={}",
+        after_ask.saturating_sub(before_ask)
+    );
+    let Ok(Settled::Value(Answer::Query(ask_ans))) = ask_out.result() else {
+        panic!("expected Answer::Query for ask");
+    };
+    assert!(ask_ans.truth() == Truth::True);
+    assert!(ask_ans.evidence() == Evidence::Proved);
+    assert!(ask_ans.evidence().truth() == ask_ans.truth());
+    assert!(ask_ans.condition().is_none());
+
+    // 2. Public `f-ask` calls `Assumptions::query`, returns `(Truth, Evidence)`, and keeps domain condition.
+    crate::assumptions::reset_query_call_count();
+    let before_f_ask = crate::assumptions::query_call_count();
+    let f_ask_req = Request::new("f-ask", "", "log(x)")
+        .with_operand("property", "real")
+        .with_operand("scope", "x: positive");
+    let f_ask_out = execute(&f_ask_req, &mut context);
+    let after_f_ask = crate::assumptions::query_call_count();
+    assert!(
+        after_f_ask.saturating_sub(before_f_ask) >= 1,
+        "expected Assumptions::query call from f-ask, delta={}",
+        after_f_ask.saturating_sub(before_f_ask)
+    );
+    let Ok(Settled::Value(Answer::Query(f_ask_ans))) = f_ask_out.result() else {
+        panic!("expected Answer::Query for f-ask");
+    };
+    assert!(f_ask_ans.truth() == Truth::True);
+    assert!(f_ask_ans.evidence() == Evidence::Proved);
+    assert!(f_ask_ans.evidence().truth() == f_ask_ans.truth());
+    let f_ask_cond = f_ask_ans.condition().expect("f-ask preserves condition");
+    let expected_cond = parse_condition("x != 0", &mut context).unwrap();
+    assert!(f_ask_cond.equals(&expected_cond, &mut context).unwrap());
+
+    // 3. Public `f-refine` calls `Assumptions::query` during scoped local normalization.
+    crate::assumptions::reset_query_call_count();
+    let before_refine = crate::assumptions::query_call_count();
+    let refine_req = Request::new("f-refine", "", "sqrt(x^2)").with_operand("scope", "x: positive");
+    let refine_out = execute(&refine_req, &mut context);
+    let after_refine = crate::assumptions::query_call_count();
+    assert!(
+        after_refine.saturating_sub(before_refine) >= 1,
+        "expected Assumptions::query call from f-refine, delta={}",
+        after_refine.saturating_sub(before_refine)
+    );
+    let Ok(Settled::Value(Answer::FunctionValue(fv))) = refine_out.result() else {
+        panic!("expected Answer::FunctionValue for f-refine");
+    };
+    let expected_term = parse("x", &mut context).unwrap();
+    assert!(fv.term().equals(&expected_term, &mut context).unwrap());
+    assert!(is_truth(fv.condition()) == Some(true));
+}
