@@ -50,9 +50,20 @@
 
 mod build;
 mod domain;
+mod refine;
 #[cfg(test)]
 mod tests;
 mod witness;
+
+#[cfg(test)]
+#[allow(
+    unused_imports,
+    reason = "crate-internal test counters consumed by unit and command-layer tests"
+)]
+pub(crate) use refine::{
+    refine_assumptions_query_count, refine_registry_identity_count, refine_registry_items_count,
+    reset_refine_counters,
+};
 
 use crate::assumptions::Assumptions;
 use crate::context::{Storage, StorageCost};
@@ -248,6 +259,56 @@ impl FunctionValue {
     /// As [`Term::display`].
     pub fn display(&self, context: &mut Context) -> Result<String> {
         self.term.display(context)
+    }
+
+    /// Refines `self` under the merged assumption scope
+    /// `self.assumptions().merge(extra, context)`.
+    ///
+    /// Performs iterative bottom-up local normalization driven exclusively by
+    /// the function registry slots and [`Assumptions::query`]: canonical
+    /// half-open periodic shifts (`(-pi, pi]` for period $2\pi$,
+    /// `(-pi/2, pi/2]` for period $\pi$, and `(-pi*i, pi*i]` for period
+    /// $2\pi i$), proved modulus sign rules, scoped identities
+    /// (`sqrt(u^2) = abs(u)` for proved real `u`, and `log(exp(u)) = u` on the
+    /// upper-closed principal strip $-\pi < \operatorname{Im} u \le \pi$),
+    /// domain-preserving inverse compositions (`exp(log(u))`, `sin(asin(u))`,
+    /// `cos(acos(u))`, `tan(atan(u))`), `piecewise` branch refinement,
+    /// negative-exponent witness removal for any newly exposed cancellations,
+    /// and scoped simplification of the domain condition. Formal `derivative`,
+    /// `substitute`, and `defined(...)` nodes remain opaque.
+    ///
+    /// `self` is immutable; any error or cancellation leaves `self` and
+    /// `context.retained()` unchanged.
+    ///
+    /// ```
+    /// use kalyx::assumptions::{Assumptions, Property};
+    /// use kalyx::context::CancelFlag;
+    /// use kalyx::functions::FunctionValue;
+    /// use kalyx::{Context, Limits};
+    ///
+    /// let mut context = Context::new(Limits::new(), CancelFlag::new());
+    /// let empty = Assumptions::new();
+    /// let pos = Assumptions::new().with("x", Property::Positive, true, &mut context)?;
+    ///
+    /// let fv = FunctionValue::parse("sin(2*pi + exp(log(sqrt(x^2))))", empty, &mut context)?;
+    /// let refined = fv.refine(&pos, &mut context)?;
+    /// assert_eq!(refined.display(&mut context)?, "sin(x)");
+    /// assert_eq!(refined.condition().display(&mut context)?, "true");
+    /// # Ok::<(), kalyx::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// - `Fault(ContradictoryAssumptions)` when `self.assumptions()` and
+    ///   `extra` conflict on any symbol;
+    /// - `Fault(OutsideDomain)` when a refined call hits an out-of-domain
+    ///   point or the simplified domain condition refutes to `false`;
+    /// - `Fault(DivisionByZero)` when rebuilding a refined subterm reveals an
+    ///   exact zero divisor;
+    /// - `ResourceLimit`, `Cancelled`, `DeadlineExceeded`, and
+    ///   `Fault(Internal)`.
+    pub fn refine(&self, extra: &Assumptions, context: &mut Context) -> Result<Self> {
+        refine::refine(self, extra, context)
     }
 
     /// Structural equality of `self` and `other` across `term`, `condition`,

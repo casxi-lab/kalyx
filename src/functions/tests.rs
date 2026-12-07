@@ -369,3 +369,177 @@ fn fexpr_calls_pass_through_term_call_constructor_and_registry() {
         &[FunctionRole::Operand, FunctionRole::Degree]
     );
 }
+
+#[test]
+fn refine_smoke_covers_termination_checklist_and_counters() {
+    use crate::assumptions::Property;
+
+    let mut context = ctx();
+    let empty = Assumptions::new();
+    let x_real = empty.with("x", Property::Real, true, &mut context).unwrap();
+    let x_pos = empty
+        .with("x", Property::Positive, true, &mut context)
+        .unwrap();
+    let x_neg = empty
+        .with("x", Property::Negative, true, &mut context)
+        .unwrap();
+    let x_nonneg = empty
+        .with("x", Property::Nonnegative, true, &mut context)
+        .unwrap();
+    let x_nonpos = empty
+        .with("x", Property::Nonpositive, true, &mut context)
+        .unwrap();
+    let x_zero = empty.with("x", Property::Zero, true, &mut context).unwrap();
+    let xy_real = x_real
+        .with("y", Property::Real, true, &mut context)
+        .unwrap();
+    let xy_pos = x_pos
+        .with("y", Property::Positive, true, &mut context)
+        .unwrap();
+
+    let cases: [(&Assumptions, &str, &str, &str); 39] = [
+        (&x_real, "sqrt(x^2)", "abs(x)", "true"),
+        (&empty, "sqrt(x^2)", "sqrt(x^2)", "true"),
+        (&x_real, "sqrt(x^4)", "sqrt(x^4)", "true"),
+        (&x_pos, "rootn(x^2, 2)", "x", "true"),
+        (&x_neg, "sqrt(x^2)", "-x", "true"),
+        (&x_nonneg, "abs(x)", "x", "true"),
+        (&x_nonpos, "abs(x)", "-x", "true"),
+        (&x_real, "abs(exp(x))", "exp(x)", "true"),
+        (&x_real, "log(exp(x))", "x", "true"),
+        (&x_real, "log(exp(x + i*pi))", "x + i*pi", "true"),
+        (&empty, "log(exp(pi*i))", "i*pi", "true"),
+        (&empty, "log(exp(-pi*i))", "i*pi", "true"),
+        (&empty, "log(exp(2*pi*i))", "0", "true"),
+        (&empty, "log(exp(4*i))", "log(exp(4*i))", "true"),
+        (&empty, "log(exp(x))", "log(exp(x))", "true"),
+        (&xy_real, "log(exp(x + i*y))", "log(exp(x + i*y))", "true"),
+        (&empty, "sin(-x + 2*pi)", "-sin(x)", "true"),
+        (&empty, "sin(-x + 3*pi/2)", "-sin(1/2*pi + x)", "true"),
+        (&empty, "sin(-x + pi)", "sin(pi - x)", "true"),
+        (&empty, "sin(-x - pi)", "-sin(pi + x)", "true"),
+        (&empty, "cos(-x - 3*pi)", "cos(pi + x)", "true"),
+        (&empty, "sin(-4*pi/3)", "sin(2/3*pi)", "true"),
+        (
+            &empty,
+            "tan(-x + pi/2)",
+            "tan(1/2*pi - x)",
+            "cos(1/2*pi - x) != 0",
+        ),
+        (
+            &empty,
+            "tan(-x + 3*pi/2)",
+            "tan(1/2*pi - x)",
+            "cos(1/2*pi + x) != 0",
+        ),
+        (&empty, "exp(-x + 2*pi*i)", "exp(-x)", "true"),
+        (&empty, "exp(x - 3*pi*i)", "exp(x + i*pi)", "true"),
+        (&empty, "exp(log(x))", "x", "x != 0"),
+        (&x_pos, "exp(log(x))", "x", "true"),
+        (
+            &empty,
+            "sin(asin(x))",
+            "x",
+            "and(x <= 1, x >= -1, is_real(x))",
+        ),
+        (&x_real, "cos(acos(x))", "x", "and(x <= 1, x >= -1)"),
+        (&x_real, "tan(atan(x))", "x", "true"),
+        (
+            &x_real,
+            "asin(sin(x))",
+            "asin(sin(x))",
+            "and(sin(x) <= 1, sin(x) >= -1)",
+        ),
+        (
+            &x_real,
+            "acos(cos(x))",
+            "acos(cos(x))",
+            "and(cos(x) <= 1, cos(x) >= -1)",
+        ),
+        (&x_real, "atan(tan(x))", "atan(tan(x))", "cos(x) != 0"),
+        (&xy_real, "exp(x)*exp(y)", "exp(x)*exp(y)", "true"),
+        (&x_pos, "sin(2*pi + exp(log(sqrt(x^2))))", "sin(x)", "true"),
+        (&x_pos, "piecewise(x > 0, sqrt(x^2), abs(x))", "x", "true"),
+        (
+            &x_real,
+            "piecewise(x > 0, sqrt(x^2), abs(x))",
+            "abs(x)",
+            "true",
+        ),
+        (
+            &xy_pos,
+            "derivative(sin(x + 2*pi), x, 1) + substitute(sqrt(x^2), x = y)",
+            "derivative(sin(2*pi + x), x, 1) + substitute(sqrt(x^2), x = y)",
+            "and(defined(derivative(sin(2*pi + x), x, 1)), defined(substitute(sqrt(x^2), x = y)))",
+        ),
+    ];
+
+    super::reset_refine_counters();
+    for (idx, (scope, input, want_term, want_cond)) in cases.iter().enumerate() {
+        let fv = FunctionValue::parse(input, empty.clone(), &mut context).unwrap();
+        let refined = fv.refine(scope, &mut context).unwrap();
+        assert_eq!(
+            refined.display(&mut context).unwrap(),
+            *want_term,
+            "term mismatch at case {}",
+            idx + 1
+        );
+        assert_eq!(
+            refined.condition().display(&mut context).unwrap(),
+            *want_cond,
+            "condition mismatch at case {}",
+            idx + 1
+        );
+        // Verify idempotence on every checklist case.
+        let refined_again = refined.refine(&empty, &mut context).unwrap();
+        assert!(
+            refined_again.equals(&refined, &mut context).unwrap(),
+            "not idempotent at case {}",
+            idx + 1
+        );
+    }
+    assert!(super::refine_registry_items_count() > 0);
+    assert!(super::refine_registry_identity_count() > 0);
+    assert!(super::refine_assumptions_query_count() > 0);
+
+    // Case 40: refuted domain condition fails with OutsideDomain.
+    let fv_log = FunctionValue::parse("log(x)", empty.clone(), &mut context).unwrap();
+    let err = fv_log.refine(&x_zero, &mut context).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+
+    // Additional parity x period and odd-parity inverse-composition edge checks.
+    for (scope, input, want_term, want_cond) in [
+        (&empty, "tan(atan(x))", "x", "is_real(x)"),
+        (&empty, "sin(-i + pi)", "-sin(i + pi)", "true"),
+        (&empty, "sin(i - 3*pi)", "sin(i + pi)", "true"),
+        (
+            &empty,
+            "tan(-i + pi/2)",
+            "-tan(i + 1/2*pi)",
+            "cos(i - 1/2*pi) != 0",
+        ),
+        (
+            &x_real,
+            "sin(-asin(x) + 2*pi)",
+            "-x",
+            "and(x <= 1, x >= -1)",
+        ),
+        (
+            &x_real,
+            "tan(-atan(x) + pi)",
+            "-x",
+            "cos(pi - atan(x)) != 0",
+        ),
+    ] {
+        let fv = FunctionValue::parse(input, empty.clone(), &mut context).unwrap();
+        let refined = fv.refine(scope, &mut context).unwrap();
+        assert_eq!(refined.display(&mut context).unwrap(), want_term, "{input}");
+        assert_eq!(
+            refined.condition().display(&mut context).unwrap(),
+            want_cond,
+            "{input}"
+        );
+        let again = refined.refine(&empty, &mut context).unwrap();
+        assert!(again.equals(&refined, &mut context).unwrap(), "{input}");
+    }
+}
