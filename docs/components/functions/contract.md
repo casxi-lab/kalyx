@@ -36,13 +36,14 @@ to [the term core](../terms/contract.md), the input grammar to
     Kleene definedness for `and`/`or`, formal `derivative`/`substitute`
     condition scoping, and iterative registry-driven scoped refinement
     (`FEX-R09`, `FEX-R10`).
-  - Command entries `fexpr` and `simplify` in the command dispatch table
-    (`src/command/dispatch.rs`), `Answer::FunctionValue`, and single-line
+  - Command entries `fexpr`, `simplify`, `f-refine`, `ask`, and `f-ask` in the
+    command dispatch table (`src/command/dispatch.rs`), `Answer::FunctionValue`,
+    `Answer::Query` with `QueryAnswer` (`src/command.rs`), and single-line
     `answer` serialization (`src/command/line.rs`, `Assumptions::format_scope`
     in `src/assumptions.rs`).
 - **Excluded, with their owners.**
-  - Command-entry operations `f-refine`, `ask`, and `f-ask` with `Answer::Query`
-    and `QueryAnswer`: planned in the command entry for release 0.2.
+  - Session-scoped `assume`, `assumptions`, and stored-name scope forms:
+    the session environment component of release 0.3.
   - Simultaneous substitution and evaluation (`at`): the substitution and
     evaluation component of release 0.2.
   - Symbolic differentiation rules: the symbolic differentiation component of
@@ -445,10 +446,11 @@ an explicit parameter or named in the result.
 
 ## Command interface
 
-Two operations of the [command entry](../command/contract.md#the-dispatch-table)
-belong to this component. Neither reads `Request::variable`, and a missing or
+Five operations of the [command entry](../command/contract.md#the-dispatch-table)
+belong to this component. None reads `Request::variable`, and a missing or
 whitespace-only `input` fails with `Fault(Syntax)` at the end of `input` with
-no fallback.
+no fallback. Scope operands take literal `scope_input` syntax only; session
+scope names are not supported in this release.
 
 ### `fexpr`
 
@@ -488,6 +490,77 @@ no fallback.
   `OutsideDomain`, `ResourceLimit`, `Cancelled`, `DeadlineExceeded`, and
   `Internal`.
 
+### `f-refine`
+
+- **Signature.** `input` (required, read with `input`); optional non-repeatable
+  table role `scope` (read with `scope_input`, defaulting to the empty
+  `Assumptions` scope). Does not read `variable`.
+- **Steps.** After command-entry steps 1–4:
+  1. When the operand table is non-empty, step 6 checks the total bytes of
+     `input` and `scope` against `max_input_bytes` (no span, no frame).
+  2. Step 7 reads `input` (operand 0) into a syntax tree with `read_tree`, then
+     reads optional literal `scope` (operand `entry.index`) with `parse_scope`.
+  3. Step 8 builds `FunctionValue` from the parsed syntax tree and `scope`, then
+     applies scoped local normalization via
+     `FunctionValue::refine(&Assumptions::new(), context)`.
+- **Result.** `Settled::Value(Answer::FunctionValue(FunctionValue))`, written
+  as an eight-field `answer` line with `KIND = function-value`.
+- **Errors.** `Syntax`, `DivisionByZero`, `NonIntegerExponent`, `Unsupported`,
+  `OutsideDomain`, `ContradictoryAssumptions`, `ResourceLimit`, `Cancelled`,
+  `DeadlineExceeded`, and `Internal`. Errors in `input` carry `("f-refine", 0)`;
+  errors in `scope` carry `("f-refine", entry.index)` with a byte span into the
+  `scope` operand.
+
+### `ask`
+
+- **Signature.** `input` (required, read with `input`); required non-repeatable
+  table role `property` (ASCII-whitespace-trimmed lowercase keyword parsed via
+  `Property::from_str`); optional non-repeatable table role `scope` (read with
+  `scope_input`, defaulting to the empty `Assumptions` scope). Does not read
+  `variable`.
+- **Steps.** After command-entry steps 1–4:
+  1. Step 6 checks the total bytes of `input`, `property`, and optional `scope`
+     against `max_input_bytes` (no span, no frame).
+  2. Step 7 parses `input` (operand 0) into a canonical `Term` via `parse`,
+     charges 1 work unit and parses `property` (operand `entry.index`) via
+     `Property::from_str` (invalid keywords fail with `Fault(Syntax)` carrying
+     the trimmed byte span and frame `("ask", entry.index)`), and parses
+     optional literal `scope` (operand `entry.index`) via `parse_scope`.
+  3. Step 8 calls `scope.query(&term, property, context)` and constructs
+     `QueryAnswer` with `(truth, evidence, None, scope)`.
+- **Result.** `Settled::Value(Answer::Query(QueryAnswer))`, written as an
+  eight-field `answer` line with `KIND = query` and `CONDITION = -`.
+- **Errors.** `Syntax`, `DivisionByZero`, `NonIntegerExponent`, `Unsupported`,
+  `OutsideDomain`, `ContradictoryAssumptions`, `ResourceLimit`, `Cancelled`,
+  `DeadlineExceeded`, and `Internal`.
+
+### `f-ask`
+
+- **Signature.** `input` (required, read with `input`); required non-repeatable
+  table role `property` (ASCII-whitespace-trimmed lowercase keyword parsed via
+  `Property::from_str`); optional non-repeatable table role `scope` (read with
+  `scope_input`, defaulting to the empty `Assumptions` scope). Does not read
+  `variable`.
+- **Steps.** After command-entry steps 1–4:
+  1. Step 6 checks the total bytes of `input`, `property`, and optional `scope`
+     against `max_input_bytes` (no span, no frame).
+  2. Step 7 reads `input` (operand 0) into a syntax tree with `read_tree`,
+     charges 1 work unit and parses `property` (operand `entry.index`) via
+     `Property::from_str`, and parses optional literal `scope` (operand
+     `entry.index`) via `parse_scope`.
+  3. Step 8 builds `FunctionValue` from the parsed syntax tree and `scope`
+     (accumulating domain conditions and removing negative-exponent witnesses,
+     without automatic scoped rewriting), queries
+     `fv.assumptions().query(fv.term(), property, context)`, and constructs
+     `QueryAnswer` with
+     `(truth, evidence, Some(fv.condition().clone()), fv.assumptions().clone())`.
+- **Result.** `Settled::Value(Answer::Query(QueryAnswer))`, written as an
+  eight-field `answer` line with `KIND = query` and
+  `CONDITION = fv.condition()`.
+- **Errors.** `Syntax`, `DivisionByZero`, `NonIntegerExponent`, `Unsupported`,
+  `OutsideDomain`, `ContradictoryAssumptions`, `ResourceLimit`, `Cancelled`,
+  `DeadlineExceeded`, and `Internal`.
+
 ## Display
 
 `FunctionValue::display(&self, context: &mut Context) -> Result<String>`
@@ -520,21 +593,48 @@ answer	INPUT_VERSION	CONTEXT_VERSION	SETTINGS_VERSION	function-value	TEXT	CONDIT
   `context.output_used() == line.len() as u64` and any limit failure or
   cancellation yields no partial output.
 
+`QueryAnswer::format_display(&self, context: &mut Context) -> Result<String>`
+formats the query pair as the single printable ASCII line
+`<truth>; evidence: <evidence>`, using the fixed lowercase ASCII keywords of
+`Truth` (`true`, `false`, `unknown`) and `Evidence` (`proved`, `refuted`,
+`numeric-evidence`, `unknown`) defined in
+[shared result types display](../shared-results/contract.md#display). It
+charges the exact output byte length via `Context::charge_output` before
+allocating or returning any string, so a limit failure or cancellation returns
+no partial output.
+
+Through [`kalyx::command::serialize`](../command/contract.md#output-lines), an
+`Answer::Query` writes an eight-field `answer` line:
+
+```text
+answer	INPUT_VERSION	CONTEXT_VERSION	SETTINGS_VERSION	query	TEXT	CONDITION	ASSUMPTIONS
+```
+
+- `KIND` is `query`.
+- `TEXT` is `answer.format_display(context)` (`<truth>; evidence: <evidence>`).
+- `CONDITION` is `-` for `ask` (`condition().is_none()`) and
+  `cond.display(context)` for `f-ask` (`true` when trivial).
+- `ASSUMPTIONS` is `-` when `scope().is_empty()`, and otherwise
+  `scope().format_scope(context)` in canonical `scope_input` syntax.
+- Every byte of the line is charged exactly once through
+  `Context::charge_output`, so `context.output_used() == line.len() as u64` and
+  any limit failure or cancellation yields no partial output.
+
 ## Evidence
 
-| Requirement / section | Unit tests (`src/functions/tests.rs`) | Integration tests (`tests/functions.rs`, `tests/command.rs`, `tests/terms.rs`, `tests/slices.rs`, `tests/random_requests.rs`) |
+| Requirement / section | Unit tests (`src/functions/tests.rs`, `src/command/tests.rs`) | Integration tests (`tests/functions.rs`, `tests/command.rs`, `tests/terms.rs`, `tests/slices.rs`, `tests/random_requests.rs`, `tests/root_names.rs`) |
 | --- | --- | --- |
 | `FEX-R01` | `asin_pi_rejected_in_both_parse_and_from_term` | `function_value_constructor_from_term_equals_display_and_storage`, `function_value_accumulates_call_and_formal_domain_conditions`, `eleven_functions_construct_via_library_and_fexpr` |
 | `FEX-R02` | `call_domain_covers_all_eleven_registry_functions`, `asin_pi_rejected_in_both_parse_and_from_term`, `fexpr_calls_pass_through_term_call_constructor_and_registry` | `function_value_accumulates_call_and_formal_domain_conditions`, `function_value_library_domains_arity_and_syntax_ordering`, `function_value_representative_compound_expressions`, `eleven_functions_construct_via_library_and_fexpr`, `six_restricted_domain_functions_and_rootn_degree_negatives`, `five_total_domain_functions_have_negative_examples`, `fexpr_calls_pass_through_term_call_constructor_and_registry`, `parsed_sin_minus_i_equals_constructed_sin_neg_one_times_i` |
 | `FEX-R03` | `strict_neg_base_conds_respects_connective_boundaries` | `strict_evaluation_and_lazy_piecewise_branches`, `function_value_representative_compound_expressions`, `deep_1000_level_condition_has_at_most_d_nested_frames` |
 | `FEX-R04` | — | `function_value_accumulates_call_and_formal_domain_conditions`, `function_value_representative_compound_expressions`, `eval_handles_constants_calls_and_closed_formal_nodes` |
 | `FEX-R05` | `witness_helpers_handle_strict_positions_content_and_roots` | `explicit_negative_exponent_removal_preserves_term_constructor_canonical_form`, `simplify_normalizes_only_and_matches_release_0_1_canonical_form` |
-| `FEX-R06` | `witness_helpers_handle_strict_positions_content_and_roots` | `deep_function_values_and_witness_removal_on_a_2_mib_stack`, `refinement_deep_nesting_on_a_2_mib_stack`, `deep_1000_level_condition_has_at_most_d_nested_frames`, `deep_2mib_stack_and_seeded_10000_random_requests_never_panic` |
-| `FEX-R07` / Display | — | `function_value_constructor_from_term_equals_display_and_storage`, `new_function_expression_value_kinds_display_and_roundtrip` (plus `compile_fail` doctests in `src/functions.rs`) |
-| `FEX-R08` | — | `function_value_limits_cancellation_and_rollback`, `refinement_limits_cancellation_and_rollback`, `representative_fexpr_and_simplify_inputs_limits_and_cancellation`, `seeded_random_function_values_and_witness_removal_never_panic`, `deep_2mib_stack_and_seeded_10000_random_requests_never_panic` |
-| `FEX-R09` | `refine_smoke_covers_termination_checklist_and_counters`, `refinement_reads_only_registry_slots_for_all_eleven_functions` | `scoped_refinement_rules_positive_and_negative_examples`, `term_call_and_fexpr_never_apply_scoped_or_domain_changing_rules`, `principal_strip_log_exp_handles_branch_cut_and_rejects_unproved`, `keeps_left_domain_preserves_and_discharges_conditions_under_scope`, `refinement_preserves_domains_when_bypassing_parse_and_merging_scopes` (plus doctest in `src/functions.rs`) |
+| `FEX-R06` | `witness_helpers_handle_strict_positions_content_and_roots` | `deep_function_values_and_witness_removal_on_a_2_mib_stack`, `refinement_deep_nesting_on_a_2_mib_stack`, `deep_refinement_and_query_pass_on_a_2_mib_stack`, `deep_1000_level_condition_has_at_most_d_nested_frames`, `deep_2mib_stack_and_seeded_10000_random_requests_never_panic` |
+| `FEX-R07` / Display | `query_answer_line_serializes_with_exact_limits_and_cancellation`, `value_kinds_public_enums_and_dispatch_index_checks_pass` | `function_value_constructor_from_term_equals_display_and_storage`, `new_function_expression_value_kinds_display_and_roundtrip`, `query_truth_and_evidence_value_kinds_display_and_parse_back` (plus `compile_fail` doctests in `src/functions.rs` and `src/command.rs`) |
+| `FEX-R08` | — | `function_value_limits_cancellation_and_rollback`, `refinement_limits_cancellation_and_rollback`, `representative_fexpr_and_simplify_inputs_limits_and_cancellation`, `representative_f_refine_ask_and_f_ask_inputs_obey_limits_and_cancellation`, `deep_refinement_and_query_pass_on_a_2_mib_stack`, `seeded_random_function_values_and_witness_removal_never_panic`, `deep_2mib_stack_and_seeded_10000_random_requests_never_panic`, `seeded_1000_random_f_refine_ask_and_f_ask_requests_never_panic` |
+| `FEX-R09` | `refine_smoke_covers_termination_checklist_and_counters`, `refinement_reads_only_registry_slots_for_all_eleven_functions`, `ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence` | `scoped_refinement_rules_positive_and_negative_examples`, `term_call_and_fexpr_never_apply_scoped_or_domain_changing_rules`, `principal_strip_log_exp_handles_branch_cut_and_rejects_unproved`, `keeps_left_domain_preserves_and_discharges_conditions_under_scope`, `refinement_preserves_domains_when_bypassing_parse_and_merging_scopes` (plus doctest in `src/functions.rs`) |
 | `FEX-R10` | `refine_smoke_covers_termination_checklist_and_counters` | `frozen_40_termination_inputs_terminate_with_expected_results`, `refinement_is_deterministic_and_idempotent_across_double_runs`, `refinement_deep_nesting_on_a_2_mib_stack`, `refinement_limits_cancellation_and_rollback` |
-| Command interface & slice replay | `call_registry_counters_track_fexpr_calls_constants_and_registry_records`, `fexpr_calls_pass_through_term_call_constructor_and_registry` | `eleven_functions_construct_via_library_and_fexpr`, `six_restricted_domain_functions_and_rootn_degree_negatives`, `five_total_domain_functions_have_negative_examples`, `simplify_normalizes_only_and_matches_release_0_1_canonical_form`, `eval_handles_constants_calls_and_closed_formal_nodes`, `new_commands_missing_or_bad_operands_do_not_fall_back`, `function_expressions_slice_replays_3814_rows_without_pending` |
+| Command interface & slice replay | `call_registry_counters_track_fexpr_calls_constants_and_registry_records`, `fexpr_calls_pass_through_term_call_constructor_and_registry`, `ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence`, `value_kinds_public_enums_and_dispatch_index_checks_pass` | `eleven_functions_construct_via_library_and_fexpr`, `six_restricted_domain_functions_and_rootn_degree_negatives`, `five_total_domain_functions_have_negative_examples`, `simplify_normalizes_only_and_matches_release_0_1_canonical_form`, `eval_handles_constants_calls_and_closed_formal_nodes`, `new_commands_missing_or_bad_operands_do_not_fall_back`, `command_entry_positive_examples_for_f_refine_ask_and_f_ask`, `command_entry_negative_examples_for_f_refine_ask_and_f_ask`, `ask_and_f_ask_never_upgrade_numeric_evidence_or_unknown`, `ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence`, `function_expressions_slice_replays_3814_rows_without_pending`, `questions_and_refinement_slice_replays_3303_rows_without_pending` |
 
 ## Current deviations
 

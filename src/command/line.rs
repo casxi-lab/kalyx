@@ -185,6 +185,35 @@ pub fn serialize(outcome: &Outcome, context: &mut Context) -> Result<Vec<u8>> {
                 context,
             )
         }
+        Ok(Settled::Value(Answer::Query(answer))) => {
+            let estimate = [b"query".to_vec(), Vec::new(), Vec::new(), Vec::new()];
+            let mut line = Vec::new();
+            reserve(&mut line, b"answer", outcome, &estimate, context);
+            write_head(&mut line, b"answer", outcome, context)?;
+            write_field(&mut line, b"query", context)?;
+            write(&mut line, TAB, context)?;
+            let text = answer.format_display(context)?;
+            // `QueryAnswer::format_display` already charged every byte of `text`.
+            line.extend_from_slice(text.as_bytes());
+            if let Some(cond) = answer.condition() {
+                write(&mut line, TAB, context)?;
+                let rendered = cond.display(context)?;
+                // `Term::display` already charged every byte of `rendered`.
+                line.extend_from_slice(rendered.as_bytes());
+            } else {
+                write_field(&mut line, NONE, context)?;
+            }
+            if answer.scope().is_empty() {
+                write_field(&mut line, NONE, context)?;
+            } else {
+                write(&mut line, TAB, context)?;
+                let scope = answer.scope().format_scope(context)?;
+                // `Assumptions::format_scope` already charged every byte of `scope`.
+                line.extend_from_slice(scope.as_bytes());
+            }
+            write(&mut line, LINE_FEED, context)?;
+            Ok(line)
+        }
         Ok(Settled::State(state)) => {
             write_line(b"state", outcome, &[state_name(*state).to_vec()], context)
         }

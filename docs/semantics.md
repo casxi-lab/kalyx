@@ -400,14 +400,14 @@ canonical terms, never by this text.
 **Answer lines.** Structured values of the
 [table of value kinds](#value-kinds) that do not fit a single term (`divrem`,
 `gcdex`, `squarefree`, `roots`, `root-count`, `function-value`,
-`factorization`, `partial-fractions`, `rational-function`, and kinds that later
-releases add) are written with an `answer` line. The fields after the versions:
+`factorization`, `partial-fractions`, `rational-function`, `query`, and kinds
+that later releases add) are written with an `answer` line. The fields after the versions:
 
 | Field | Bytes |
 | --- | --- |
 | Kind | the name of the kind of the value in the [table of value kinds](#value-kinds): lowercase ASCII letters and `-`, never renamed and never reused |
 | Text | the display text of the value, which the input grammar or the display grammar that the table names for the kind reads |
-| Condition | the condition of the value, written as a condition is written, so that it reads back as a condition; `true` for a conditioned kind (`function-value`, `partial-fractions`, `rational-function`) whose condition is trivial, and `-` only for a kind without a condition part |
+| Condition | the condition of the value, written as a condition is written, so that it reads back as a condition; `true` for a conditioned kind (`function-value`, `partial-fractions`, `rational-function`, and `query` from `f-ask`) whose condition is trivial, and `-` for a kind without a condition part (including `query` from `ask`) |
 | Assumptions | the scope of assumptions of the value, written as the role `scope` of a request is written, such as `x: positive`, so that it reads back as a scope; `-` for a kind without a scope part and for a scope without facts |
 
 The three fields are printable ASCII, so none is escaped.
@@ -496,7 +496,7 @@ error⇥0⇥0⇥0⇥DivisionByZero⇥3..6⇥-⇥-⇥-⇥-⇥division by zero
 error⇥3⇥2⇥1⇥ResourceLimit⇥2..5⇥Field(max_exponent)⇥-⇥256⇥Required(257)⇥resource limit exceeded: max_exponent
 error⇥0⇥0⇥0⇥ResourceLimit⇥-⇥Field(max_nodes)⇥Value⇥12⇥Required(17)⇥resource limit exceeded: max_nodes
 error⇥0⇥0⇥0⇥UnknownSymbol⇥-⇥-⇥-⇥-⇥-⇥eval requires a closed term, and the input holds a free symbol, which has no value
-error⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor and apart
+error⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask and f-ask
 error-at⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown role: the operation reads no operand of this role⇥1
 ```
 
@@ -533,11 +533,12 @@ operand 0.
 
 ## Value kinds
 
-Every kind of value that an answer can have, and every shape of a term that has
-a display rule, is a row of this table. The kind is the name that the kind
+Every kind of value that an answer can have, every shape of a term that has
+a display rule, and each sub-value of a structured answer with its own display
+rule is a row of this table. The kind is the name that the kind
 field of an [answer line](#output-lines) writes; the level says whether it is
-the kind of an answer, a variant of `kalyx::command::Answer`, or a shape inside
-a term. The display rule of each kind is stated in the contract of its
+the kind of an answer, a variant of `kalyx::command::Answer`, a shape inside
+a term, or a sub-value of an answer. The display rule of each kind is stated in the contract of its
 component, and the table links to it. The change that adds a kind that a
 request can build adds its row, every variant of `Answer` has exactly one row,
 every `TermKind` has at least one row, and the test
@@ -560,6 +561,7 @@ the library and the encoding of its values are planned for release 0.3.
 | `factorization` | the answer `Answer::Factorization` | [rational univariate algebra](components/algebra/contract.md) | `answer` | none | none | [display](components/algebra/contract.md#display) | `tests/command.rs::factorization_and_rational_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::factorization_and_rational_value_kinds_display_and_parse_back` | release 0.3, planned |
 | `partial-fractions` | the answer `Answer::PartialFractions` | [rational univariate algebra](components/algebra/contract.md) | `answer` | yes (`true` when empty) | none | [display](components/algebra/contract.md#display) | `tests/command.rs::factorization_and_rational_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::factorization_and_rational_value_kinds_display_and_parse_back` | release 0.3, planned |
 | `rational-function` | the answer `Answer::RationalFunction` | [rational univariate algebra](components/algebra/contract.md) | `answer` | yes (`true` when empty) | none | [display](components/algebra/contract.md#display) | `tests/command.rs::factorization_and_rational_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::factorization_and_rational_value_kinds_display_and_parse_back` | release 0.3, planned |
+| `query` | the answer `Answer::Query` | [function values](components/functions/contract.md) | `answer` | yes (`-` for `ask`, condition $C$ for `f-ask`) | yes (`-` when empty) | [display](components/functions/contract.md#display) | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | release 0.3, planned |
 | `number` | a shape in a term, `TermKind::Number` | [term core](components/terms/contract.md) | `value`, in its answer | none | none | [display](components/terms/contract.md#display) | `tests/terms.rs::display_bytes_are_the_same_in_two_runs`, `tests/terms.rs::construction_order_does_not_change_the_display_bytes`, `tests/terms.rs::a_display_beyond_max_output_bytes_returns_no_text` | the input grammar reads it back | `tests/syntax_properties.rs::display_text_reads_back_as_the_same_term`, `tests/syntax.rs::the_display_of_a_term_reads_back` | release 0.3, planned |
 | `constant` | a shape in a term, `TermKind::Constant` | [term core](components/terms/contract.md) | `value` or `answer`, in its answer | none | none | [display](components/terms/contract.md#display) | `tests/command.rs::new_function_expression_value_kinds_display_and_roundtrip` | the input grammar reads it back | `tests/syntax_properties.rs::seeded_1000_displayed_terms_and_conditions_parse_back_equal`, `tests/command.rs::new_function_expression_value_kinds_display_and_roundtrip` | release 0.3, planned |
 | `symbol` | a shape in a term, `TermKind::Symbol` | [term core](components/terms/contract.md) | `value`, in its answer | none | none | [display](components/terms/contract.md#display) | `tests/terms.rs::display_bytes_are_the_same_in_two_runs`, `tests/terms.rs::construction_order_does_not_change_the_display_bytes`, `tests/terms.rs::a_display_beyond_max_output_bytes_returns_no_text` | the input grammar reads it back | `tests/syntax_properties.rs::display_text_reads_back_as_the_same_term`, `tests/syntax.rs::the_display_of_a_term_reads_back` | release 0.3, planned |
@@ -570,6 +572,8 @@ the library and the encoding of its values are planned for release 0.3.
 | `product` | a shape in a term, `TermKind::Product` | [term core](components/terms/contract.md) | `value`, in its answer | none | none | [display](components/terms/contract.md#display) | `tests/terms.rs::display_bytes_are_the_same_in_two_runs`, `tests/terms.rs::construction_order_does_not_change_the_display_bytes`, `tests/terms.rs::a_display_beyond_max_output_bytes_returns_no_text` | the input grammar reads it back | `tests/syntax_properties.rs::display_text_reads_back_as_the_same_term`, `tests/syntax.rs::the_display_of_a_term_reads_back` | release 0.3, planned |
 | `sum` | a shape in a term, `TermKind::Sum` | [term core](components/terms/contract.md) | `value`, in its answer | none | none | [display](components/terms/contract.md#display) | `tests/terms.rs::display_bytes_are_the_same_in_two_runs`, `tests/terms.rs::construction_order_does_not_change_the_display_bytes`, `tests/terms.rs::a_display_beyond_max_output_bytes_returns_no_text` | the input grammar reads it back | `tests/syntax_properties.rs::display_text_reads_back_as_the_same_term`, `tests/syntax.rs::the_display_of_a_term_reads_back` | release 0.3, planned |
 | `condition` | a shape in a term, `TermKind::Condition` | [term core](components/terms/contract.md) | `answer` (`CONDITION` column and `piecewise` first argument) | none | none | [display](components/terms/contract.md#display) | `tests/command.rs::new_function_expression_value_kinds_display_and_roundtrip` | the input grammar reads it back | `tests/syntax_properties.rs::seeded_1000_displayed_terms_and_conditions_parse_back_equal`, `tests/command.rs::new_function_expression_value_kinds_display_and_roundtrip` | release 0.3, planned |
+| `truth` | a sub-value of `Answer::Query`, `Truth` | [shared result types](components/shared-results/contract.md) | `answer` (`query` text prefix) | none | none | [display](components/shared-results/contract.md#display) | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | release 0.3, planned |
+| `evidence` | a sub-value of `Answer::Query`, `Evidence` | [shared result types](components/shared-results/contract.md) | `answer` (`query` text `evidence` part) | none | none | [display](components/shared-results/contract.md#display) | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | release 0.3, planned |
 
 ## The command-line program
 
@@ -587,7 +591,7 @@ request, and the input is read by the grammar alone.
 | none | Line mode: one request per line of standard input. |
 | `--version` | Writes `kalyx` and the version of the package, such as `kalyx 0.1.0`, and a line feed. |
 | `--help` or `-h` | Writes the usage text. |
-| `[--limits LIMITS] OPERATION INPUT` | Argument mode: the request of `OPERATION` on `INPUT`, with the empty variable, which `eval`, `fexpr` and `simplify` do not read. |
+| `[--limits LIMITS] OPERATION INPUT` | Argument mode: the request of `OPERATION` on `INPUT`, with the empty variable, which `eval`, `fexpr`, `simplify`, `f-refine`, `ask` and `f-ask` do not read. |
 | `[--limits LIMITS] OPERATION VARIABLE INPUT` | Argument mode: the request of `OPERATION` on `INPUT` in `VARIABLE`, such as `expand x '(x+1)^2'`. |
 
 `LIMITS` has the format of the `limits` column of the

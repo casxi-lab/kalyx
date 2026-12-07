@@ -8,17 +8,17 @@
 //! reads.
 
 use crate::algebra;
-use crate::assumptions::Assumptions;
+use crate::assumptions::{Assumptions, Property};
 use crate::coefficient::Rationals;
 use crate::functions::FunctionValue;
 use crate::number::Rational;
 use crate::polynomial::{Polynomial, PolynomialRing};
 use crate::real_roots::{self, RealRoots};
 use crate::term::Term;
-use crate::{Context, Error, ErrorKind, FaultKind, Result, Settled};
+use crate::{Context, Error, ErrorKind, FaultKind, Result, Settled, Span};
 
-use super::operands::{self, Presence, Role, Signature, Table};
-use super::{Answer, DivremAnswer, GcdexAnswer, Request};
+use super::operands::{self, Entry, Presence, Role, Signature, Table};
+use super::{Answer, DivremAnswer, GcdexAnswer, QueryAnswer, Request};
 
 /// An operation of the command entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,10 +57,16 @@ pub(super) enum CommandOperation {
     Factor,
     /// `apart`: partial fraction decomposition of a univariate rational function over $\mathbb{Q}$.
     Apart,
+    /// `f-refine`: scoped local normalization of a function value $(t, C, S)$.
+    FRefine,
+    /// `ask`: assumption query against a canonical term with required `property` and optional `scope`.
+    Ask,
+    /// `f-ask`: assumption query against a function value preserving its domain condition.
+    FAsk,
 }
 
 /// The dispatch table: each operation and its name.
-pub(super) const OPERATIONS: [(&str, CommandOperation); 17] = [
+pub(super) const OPERATIONS: [(&str, CommandOperation); 20] = [
     ("eval", CommandOperation::Eval),
     ("expand", CommandOperation::Expand),
     ("diff", CommandOperation::Diff),
@@ -78,6 +84,9 @@ pub(super) const OPERATIONS: [(&str, CommandOperation); 17] = [
     ("simplify", CommandOperation::Simplify),
     ("factor", CommandOperation::Factor),
     ("apart", CommandOperation::Apart),
+    ("f-refine", CommandOperation::FRefine),
+    ("ask", CommandOperation::Ask),
+    ("f-ask", CommandOperation::FAsk),
 ];
 
 /// The signature with one required role `"divisor"`.
@@ -134,6 +143,20 @@ const SCOPE_SIGNATURE: Signature = Signature {
     }],
 };
 
+/// The signature with a required `"property"` role and an optional `"scope"` role.
+const PROPERTY_AND_SCOPE_SIGNATURE: Signature = Signature {
+    roles: &[
+        Role {
+            name: "property",
+            presence: Presence::Required,
+        },
+        Role {
+            name: "scope",
+            presence: Presence::Optional,
+        },
+    ],
+};
+
 /// The names of the nested categories: the fixed steps of the library that
 /// an operation enters and that are not operations of the dispatch table. A
 /// nested frame of an error takes the name of the operation that its step
@@ -178,7 +201,7 @@ pub(super) fn lookup(name: &str) -> Result<(&'static str, CommandOperation)> {
     Err(Error::new(
         FaultKind::Unsupported,
         None,
-        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor and apart",
+        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask and f-ask",
     ))
 }
 
@@ -201,7 +224,8 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         CommandOperation::Compose => COMPOSE_SIGNATURE,
         CommandOperation::CountRoots => COUNT_ROOTS_SIGNATURE,
         CommandOperation::Refine => REFINE_SIGNATURE,
-        CommandOperation::Fexpr => SCOPE_SIGNATURE,
+        CommandOperation::Fexpr | CommandOperation::FRefine => SCOPE_SIGNATURE,
+        CommandOperation::Ask | CommandOperation::FAsk => PROPERTY_AND_SCOPE_SIGNATURE,
     }
 }
 
@@ -232,6 +256,9 @@ pub(super) fn run(
         CommandOperation::Simplify => simplify(name, &table, request, context),
         CommandOperation::Factor => factor(name, &table, request, context),
         CommandOperation::Apart => apart(name, &table, request, context),
+        CommandOperation::FRefine => f_refine(name, &table, request, context),
+        CommandOperation::Ask => ask(name, &table, request, context),
+        CommandOperation::FAsk => f_ask(name, &table, request, context),
     }
 }
 
@@ -474,23 +501,7 @@ fn fexpr(
 ) -> Result<Settled<Answer>> {
     operands::check_input_bytes(request, context)?;
     let tree = operands::in_operand(crate::syntax::read_tree(&request.input, context), name, 0)?;
-    let scope = match table.roles.first() {
-        Some(entries) => match entries.first() {
-            Some(entry) => operands::in_operand(
-                crate::syntax::parse_scope(entry.text, context),
-                name,
-                entry.index,
-            )?,
-            None => Assumptions::new(),
-        },
-        None => {
-            return Err(Error::new(
-                FaultKind::Internal,
-                None,
-                "missing role table entry for optional scope",
-            ));
-        }
-    };
+    let scope = read_optional_scope(name, table, 0, context)?;
     let value = operands::in_operand(
         FunctionValue::build_from_syntax_tree(&request.input, tree, scope, context),
         name,
@@ -549,6 +560,178 @@ fn apart(
     match settled {
         Settled::Value(pf) => Ok(Settled::Value(Answer::PartialFractions(pf))),
         Settled::State(state) => Ok(Settled::State(state)),
+    }
+}
+
+/// `f-refine`: builds a [`FunctionValue`] from the input and optional literal
+/// `scope` operand, then applies scoped local normalization via
+/// [`FunctionValue::refine`]; the variable of the request is not read.
+fn f_refine(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    operands::check_input_bytes(request, context)?;
+    let tree = operands::in_operand(crate::syntax::read_tree(&request.input, context), name, 0)?;
+    let scope = read_optional_scope(name, table, 0, context)?;
+    let value = operands::in_operand(
+        FunctionValue::build_from_syntax_tree(&request.input, tree, scope, context),
+        name,
+        0,
+    )?;
+    let refined = operands::in_operand(value.refine(&Assumptions::new(), context), name, 0)?;
+    Ok(Settled::Value(Answer::FunctionValue(refined)))
+}
+
+/// `ask`: parses the input into a canonical [`Term`] and queries whether it
+/// satisfies the required `property` under an optional literal `scope`; the
+/// variable of the request is not read.
+fn ask(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    operands::check_input_bytes(request, context)?;
+    let term = operands::in_operand(crate::syntax::parse(&request.input, context), name, 0)?;
+    let property = read_required_property(name, table, 0, context)?;
+    let scope = read_optional_scope(name, table, 1, context)?;
+    let (truth, evidence) = operands::in_operand(scope.query(&term, property, context), name, 0)?;
+    let answer = operands::in_operand(QueryAnswer::new(truth, evidence, None, scope), name, 0)?;
+    Ok(Settled::Value(Answer::Query(answer)))
+}
+
+/// `f-ask`: builds a [`FunctionValue`] from the input and optional literal
+/// `scope` without auto-rewriting, then queries its canonical term against the
+/// required `property` and returns its preserved domain condition; the
+/// variable of the request is not read.
+fn f_ask(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    operands::check_input_bytes(request, context)?;
+    let tree = operands::in_operand(crate::syntax::read_tree(&request.input, context), name, 0)?;
+    let property = read_required_property(name, table, 0, context)?;
+    let scope = read_optional_scope(name, table, 1, context)?;
+    let value = operands::in_operand(
+        FunctionValue::build_from_syntax_tree(&request.input, tree, scope, context),
+        name,
+        0,
+    )?;
+    let (truth, evidence) = operands::in_operand(
+        value.assumptions().query(value.term(), property, context),
+        name,
+        0,
+    )?;
+    let answer = operands::in_operand(
+        QueryAnswer::new(
+            truth,
+            evidence,
+            Some(value.condition().clone()),
+            value.assumptions().clone(),
+        ),
+        name,
+        0,
+    )?;
+    Ok(Settled::Value(Answer::Query(answer)))
+}
+
+/// Reads an optional literal `scope` role operand at `role_index`, defaulting
+/// to the empty [`Assumptions`] scope when omitted.
+fn read_optional_scope(
+    name: &'static str,
+    table: &Table<'_>,
+    role_index: usize,
+    context: &mut Context,
+) -> Result<Assumptions> {
+    match table.roles.get(role_index) {
+        Some(entries) => match entries.first() {
+            Some(entry) => operands::in_operand(
+                crate::syntax::parse_scope(entry.text, context),
+                name,
+                entry.index,
+            ),
+            None => Ok(Assumptions::new()),
+        },
+        None => Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing role table entry for optional scope",
+        )),
+    }
+}
+
+/// Reads a required `property` role operand at `role_index`.
+fn read_required_property(
+    name: &'static str,
+    table: &Table<'_>,
+    role_index: usize,
+    context: &mut Context,
+) -> Result<Property> {
+    let Some(entries) = table.roles.get(role_index) else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing role table entry for required property",
+        ));
+    };
+    let Some(entry) = entries.first() else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing required property operand",
+        ));
+    };
+    parse_property_operand(name, *entry, context)
+}
+
+/// Parses one `property` operand entry by charging one unit, trimming ASCII
+/// whitespace, and parsing the exact keyword via [`Property::from_str`].
+fn parse_property_operand(
+    name: &'static str,
+    entry: Entry<'_>,
+    context: &mut Context,
+) -> Result<Property> {
+    operands::in_operand(context.charge(1), name, entry.index)?;
+    let bytes = entry.text.as_bytes();
+    let mut start = 0;
+    while start < bytes.len() && bytes[start].is_ascii_whitespace() {
+        start += 1;
+    }
+    let (start, end) = if start == bytes.len() {
+        (bytes.len(), bytes.len())
+    } else {
+        let mut end = bytes.len();
+        while end > start && bytes[end - 1].is_ascii_whitespace() {
+            end -= 1;
+        }
+        (start, end)
+    };
+    let Some(trimmed) = entry.text.get(start..end) else {
+        return Err(operands::at_operand(
+            Error::new(
+                FaultKind::Internal,
+                None,
+                "invalid UTF-8 boundary while trimming assumption property",
+            ),
+            name,
+            entry.index,
+        ));
+    };
+    match trimmed.parse::<Property>() {
+        Ok(property) => Ok(property),
+        Err(_) => Err(operands::at_operand(
+            Error::new(
+                FaultKind::Syntax,
+                Span::new(start, end),
+                "unknown assumption property: expected complex, real, integer, positive, negative, nonnegative, nonpositive, zero or nonzero",
+            ),
+            name,
+            entry.index,
+        )),
     }
 }
 

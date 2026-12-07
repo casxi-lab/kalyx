@@ -29,6 +29,37 @@ use crate::{Context, Error, Evidence, FaultKind, LimitScope, Result, Truth};
 
 use infer::{ALL_CLASSES, group_masks, infer_call, power_mask};
 
+#[cfg(test)]
+mod query_counter {
+    use std::cell::Cell;
+
+    thread_local! {
+        static CALL_COUNT: Cell<u64> = const { Cell::new(0) };
+    }
+
+    pub(super) fn record() {
+        CALL_COUNT.with(|count| count.set(count.get().saturating_add(1)));
+    }
+
+    pub(crate) fn get() -> u64 {
+        CALL_COUNT.with(Cell::get)
+    }
+
+    pub(crate) fn reset() {
+        CALL_COUNT.with(|count| count.set(0));
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn query_call_count() -> u64 {
+    query_counter::get()
+}
+
+#[cfg(test)]
+pub(crate) fn reset_query_call_count() {
+    query_counter::reset();
+}
+
 /// A mathematical property of a symbol or expression over $\mathbb{C}$.
 ///
 /// Each variant corresponds to an exact union of the six disjoint witness
@@ -461,6 +492,8 @@ impl Assumptions {
         property: Property,
         context: &mut Context,
     ) -> Result<(Truth, Evidence)> {
+        #[cfg(test)]
+        let () = query_counter::record();
         let mask = self.eval_term_mask(term, context)?;
         Ok(decide(mask, property.mask()))
     }

@@ -6,8 +6,10 @@
 //! the entry `operands[k-1]` of its table. A signature lists the roles of the
 //! table that an operation reads, in its order, each required, optional or
 //! repeatable; every signature reads the input first. Expression operands are
-//! read by `parse` (`input`), while `fexpr` reads its optional `scope` role
-//! with `parse_scope` (`scope_input`).
+//! read by `parse` (`input`), `fexpr`, `f-refine`, `ask`, and `f-ask` read
+//! their optional literal `scope` role with `parse_scope` (`scope_input`), and
+//! `ask` and `f-ask` read their required `property` role as a `Property`
+//! keyword.
 //! Unary operations without table roles use [`Signature::INPUT_ONLY`], while
 //! multi-operand operations declare required and optional roles in their
 //! signatures and unit tests also exercise synthetic signatures with repeatable

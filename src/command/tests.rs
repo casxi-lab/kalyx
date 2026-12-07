@@ -83,7 +83,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
         .collect()
 }
 
-// The dispatch table holds the seventeen operations of this release, each once,
+// The dispatch table holds the twenty operations of this release, each once,
 // and a lookup finds each by its name, byte for byte, and nothing else. The
 // operation index of the contract names the same operations in the same
 // order: the table is the one place that registers an operation, by name.
@@ -91,7 +91,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
 // its order, and no other name after the first of them, so it changes with
 // the table.
 #[test]
-fn the_dispatch_table_holds_all_seventeen_operations() {
+fn the_dispatch_table_holds_all_twenty_operations() {
     assert_eq!(
         OPERATIONS,
         [
@@ -112,6 +112,9 @@ fn the_dispatch_table_holds_all_seventeen_operations() {
             ("simplify", CommandOperation::Simplify),
             ("factor", CommandOperation::Factor),
             ("apart", CommandOperation::Apart),
+            ("f-refine", CommandOperation::FRefine),
+            ("ask", CommandOperation::Ask),
+            ("f-ask", CommandOperation::FAsk),
         ]
     );
     for (name, operation) in OPERATIONS {
@@ -142,9 +145,10 @@ fn the_dispatch_table_holds_all_seventeen_operations() {
             "squarefree" => "`Answer::Squarefree`",
             "roots" | "refine" => "`Answer::Roots`",
             "count-roots" => "`Answer::RootCount`",
-            "fexpr" => "`Answer::FunctionValue`",
+            "fexpr" | "f-refine" => "`Answer::FunctionValue`",
             "factor" => "`Answer::Factorization`",
             "apart" => "`Answer::PartialFractions`",
+            "ask" | "f-ask" => "`Answer::Query`",
             _ => "`Answer::Term`",
         };
         let expected_since = if i < 3 { "`v0.1.0`" } else { "`v0.2.0`" };
@@ -1247,7 +1251,7 @@ fn every_nested_category_writes_its_frame_in_the_location() {
 /// $B = 181 + K + Q + M + 20 + d \cdot (N + 22)$.
 const K: u64 = 24;
 const Q: u64 = 24;
-const M: u64 = 201;
+const M: u64 = 223;
 const N: u64 = 20;
 const B: u64 = 181 + K + Q + M + 20 + (NESTED_FRAMES as u64) * (N + 22);
 
@@ -1641,10 +1645,10 @@ fn longest_message() -> u64 {
 // operation; the contract states these values and $B$.
 #[test]
 fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
-    assert_eq!(B, 492);
+    assert_eq!(B, 514);
     const { assert!(B <= 65_536) };
     assert_eq!(longest_message(), M, "the longest message of the sources");
-    assert!(CONTRACT.contains("$B = 492$"), "the contract states B");
+    assert!(CONTRACT.contains("$B = 514$"), "the contract states B");
     let d = NESTED_FRAMES as u64;
     for (quantity, value) in [("K", K), ("Q", Q), ("M", M), ("d", d), ("N", N)] {
         let stated = format!("${quantity} = {value}$");
@@ -1762,6 +1766,7 @@ fn answer_variant(answer: &Answer) -> &'static str {
         Answer::Factorization(_) => "Factorization",
         Answer::PartialFractions(_) => "PartialFractions",
         Answer::RationalFunction(_) => "RationalFunction",
+        Answer::Query(_) => "Query",
     }
 }
 
@@ -1779,6 +1784,7 @@ fn answer_kind(answer: &Answer) -> &'static str {
         Answer::Factorization(_) => "factorization",
         Answer::PartialFractions(_) => "partial-fractions",
         Answer::RationalFunction(_) => "rational-function",
+        Answer::Query(_) => "query",
     }
 }
 
@@ -1927,6 +1933,15 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
     let rational = pf.recompose(&mut context(Limits::new())).unwrap();
     let apart_answer = Answer::PartialFractions(pf);
     let rational_answer = Answer::RationalFunction(rational);
+    let query_settled = execute(
+        &Request::new("ask", "", "x").with_operand("property", "positive"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap();
+    let Settled::Value(query_answer @ Answer::Query(_)) = query_settled else {
+        panic!("expected Answer::Query");
+    };
     let answers = [
         Answer::Term(symbol.clone()),
         Answer::Divrem(super::DivremAnswer {
@@ -1945,6 +1960,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         factor_answer,
         apart_answer,
         rational_answer,
+        query_answer,
     ];
     let listed: Vec<&str> = answers.iter().map(answer_variant).collect();
     assert_eq!(
@@ -1976,12 +1992,14 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         without_row.is_empty(),
         "every TermKind has at least one row"
     );
+    const SUB_VALUE_KINDS: [&str; 2] = ["truth", "evidence"];
     let mut expected: Vec<&str> = answers.iter().map(answer_kind).collect();
     expected.extend(
         shapes
             .into_iter()
             .flat_map(|shape| shape_kinds(shape).iter().copied()),
     );
+    expected.extend(SUB_VALUE_KINDS);
     assert_eq!(kinds, expected);
     for row in &rows {
         assert_eq!(row.len(), 11, "{row:?}");
@@ -2026,6 +2044,18 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
                 "the answer `Answer::RationalFunction`".to_owned(),
                 "a display grammar reads it back",
             ),
+            "`query`" => (
+                "the answer `Answer::Query`".to_owned(),
+                "a display grammar reads it back",
+            ),
+            "`truth`" => (
+                "a sub-value of `Answer::Query`, `Truth`".to_owned(),
+                "a display grammar reads it back",
+            ),
+            "`evidence`" => (
+                "a sub-value of `Answer::Query`, `Evidence`".to_owned(),
+                "a display grammar reads it back",
+            ),
             "`call`" => (
                 "a shape in a term, `TermKind::Call` (`CallClass::Registered`)".to_owned(),
                 "the input grammar reads it back",
@@ -2059,7 +2089,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
 // command-contract completeness wording invariants together.
 #[test]
 fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
-    the_dispatch_table_holds_all_seventeen_operations();
+    the_dispatch_table_holds_all_twenty_operations();
     the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape();
     assert!(
         CONTRACT.contains("An answer whose completeness is partial or unsolved,"),
@@ -2085,6 +2115,13 @@ fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
             .lines()
             .any(|line| line.trim() == "Answer src/command.rs")
     );
+}
+
+// Checks the value-kinds table, public-enums list, root-names list, and
+// dispatch-table operation index invariants together.
+#[test]
+fn value_kinds_public_enums_and_dispatch_index_checks_pass() {
+    value_kinds_public_enums_root_names_and_completeness_checks_pass();
 }
 
 // Verifies that the public `factor` command entry traverses `PrimeField`,
@@ -2215,6 +2252,231 @@ fn rational_function_answer_line_serializes_with_exact_limits_and_cancellation()
             assert_eq!(c_err.kind(), ErrorKind::Cancelled, "{label}: cancel k={k}");
             assert_eq!(cancel_probe.polls(), k, "{label}: polls k={k}");
             assert_eq!(c_ctx.retained(), Storage::ZERO, "{label}: retained k={k}");
+        }
+    }
+}
+
+// Exercises `QueryAnswer::new`, `QueryAnswer::format_display`, and the
+// `Answer::Query` serialization arm in `src/command/line.rs` across `ask`
+// (`CONDITION = -`) and `f-ask` (`CONDITION = C`), empty and non-empty scopes,
+// verifying exact 8-field line bytes, `output_used == bytes.len()`,
+// `Storage::ZERO` retained, tight `max_output_bytes` and `max_work` boundaries,
+// and cancellation rollback at every charge point `1..=K`.
+#[test]
+fn query_answer_line_serializes_with_exact_limits_and_cancellation() {
+    use crate::assumptions::Assumptions;
+    use crate::context::Storage;
+    use crate::{Evidence, Truth};
+
+    // Invariant enforcement in `QueryAnswer::new`.
+    for (pair_id, (truth, evidence)) in [
+        (Truth::True, Evidence::Unknown),
+        (Truth::True, Evidence::NumericEvidence),
+        (Truth::False, Evidence::Proved),
+        (Truth::Unknown, Evidence::Refuted),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let err = super::QueryAnswer::new(truth, evidence, None, Assumptions::new()).unwrap_err();
+        assert_eq!(
+            err.kind(),
+            ErrorKind::Fault(FaultKind::Internal),
+            "invalid pair {pair_id}"
+        );
+    }
+
+    // Valid numeric-evidence display formatting and exact output charge.
+    let numeric = super::QueryAnswer::new(
+        Truth::Unknown,
+        Evidence::NumericEvidence,
+        None,
+        Assumptions::new(),
+    )
+    .unwrap();
+    let mut num_ctx = context(Limits::new());
+    let num_text = numeric.format_display(&mut num_ctx).unwrap();
+    let expected_num = b"unknown; evidence: numeric-evidence";
+    assert!(
+        num_text.as_bytes() == expected_num,
+        "numeric evidence display length got {} expected {}",
+        num_text.len(),
+        expected_num.len()
+    );
+    assert_eq!(num_ctx.output_used(), expected_num.len() as u64);
+    assert_eq!(num_ctx.retained(), Storage::ZERO);
+
+    struct Case {
+        op: &'static str,
+        input: &'static str,
+        prop: &'static str,
+        scope: Option<&'static str>,
+        expected: &'static [u8],
+    }
+
+    let cases = [
+        Case {
+            op: "ask",
+            input: "x",
+            prop: "positive",
+            scope: None,
+            expected: b"answer\t1\t2\t3\tquery\tunknown; evidence: unknown\t-\t-\n",
+        },
+        Case {
+            op: "ask",
+            input: "x",
+            prop: "positive",
+            scope: Some("x: positive"),
+            expected: b"answer\t1\t2\t3\tquery\ttrue; evidence: proved\t-\tx: positive\n",
+        },
+        Case {
+            op: "ask",
+            input: "x",
+            prop: "positive",
+            scope: Some("x: negative"),
+            expected: b"answer\t1\t2\t3\tquery\tfalse; evidence: refuted\t-\tx: negative\n",
+        },
+        Case {
+            op: "f-ask",
+            input: "log(x)",
+            prop: "real",
+            scope: None,
+            expected: b"answer\t1\t2\t3\tquery\tunknown; evidence: unknown\tx != 0\t-\n",
+        },
+        Case {
+            op: "f-ask",
+            input: "log(x)",
+            prop: "real",
+            scope: Some("x: positive"),
+            expected: b"answer\t1\t2\t3\tquery\ttrue; evidence: proved\tx != 0\tx: positive\n",
+        },
+    ];
+
+    for (case_id, case) in cases.into_iter().enumerate() {
+        let mut req = Request::new(case.op, "", case.input).with_operand("property", case.prop);
+        if let Some(scope_text) = case.scope {
+            req = req.with_operand("scope", scope_text);
+        }
+        crate::assumptions::reset_query_call_count();
+        let mut build_ctx = context(Limits::new());
+        let settled = execute(&req, &mut build_ctx).into_result().unwrap();
+        assert!(
+            crate::assumptions::query_call_count() >= 1,
+            "case {case_id}: expected Assumptions::query invocation"
+        );
+        let Settled::Value(Answer::Query(qa)) = settled else {
+            panic!("case {case_id}: expected Answer::Query");
+        };
+        assert_eq!(qa.evidence().truth(), qa.truth(), "case {case_id}: truth");
+        assert_eq!(
+            qa.condition().is_some(),
+            case.op == "f-ask",
+            "case {case_id}: cond"
+        );
+        assert_eq!(
+            qa.scope().is_empty(),
+            case.scope.is_none(),
+            "case {case_id}: scope"
+        );
+        let out = outcome(Ok(Settled::Value(Answer::Query(qa))));
+
+        let probe = CountingProbe::never();
+        let mut ctx = observed(Limits::new(), &probe);
+        let bytes = serialize(&out, &mut ctx).unwrap();
+        let len = bytes.len() as u64;
+        let work = ctx.work_used();
+        let total_points = probe.polls();
+        assert_eq!(ctx.output_used(), len, "case {case_id}: output_used");
+        assert_eq!(ctx.retained(), Storage::ZERO, "case {case_id}: retained");
+        assert!(
+            total_points > 0,
+            "case {case_id}: expected >0 charge points"
+        );
+        assert!(
+            bytes.as_slice() == case.expected,
+            "case {case_id}: byte mismatch (got len={}, expected len={})",
+            bytes.len(),
+            case.expected.len()
+        );
+
+        // Exact max_output_bytes passes; one less fails with ResourceLimit(OutputBytes).
+        let mut exact_out = context(Limits::new().with_max_output_bytes(len));
+        let exact_bytes = serialize(&out, &mut exact_out).unwrap();
+        assert_eq!(
+            exact_bytes.len() as u64,
+            len,
+            "case {case_id}: exact output"
+        );
+        assert_eq!(
+            exact_out.retained(),
+            Storage::ZERO,
+            "case {case_id}: exact out retained"
+        );
+
+        let mut tight_out = context(Limits::new().with_max_output_bytes(len - 1));
+        let err = serialize(&out, &mut tight_out).unwrap_err();
+        assert_eq!(
+            err.kind(),
+            ErrorKind::ResourceLimit,
+            "case {case_id}: tight output kind"
+        );
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::OutputBytes),
+            "case {case_id}: tight output field"
+        );
+        assert_eq!(
+            tight_out.retained(),
+            Storage::ZERO,
+            "case {case_id}: tight out retained"
+        );
+
+        // Exact max_work passes; one less fails with ResourceLimit(Work).
+        let mut exact_work = context(Limits::new().with_max_work(work));
+        assert!(
+            serialize(&out, &mut exact_work).is_ok(),
+            "case {case_id}: exact work"
+        );
+        assert_eq!(
+            exact_work.retained(),
+            Storage::ZERO,
+            "case {case_id}: exact work retained"
+        );
+
+        let mut tight_work = context(Limits::new().with_max_work(work - 1));
+        let err = serialize(&out, &mut tight_work).unwrap_err();
+        assert_eq!(
+            err.kind(),
+            ErrorKind::ResourceLimit,
+            "case {case_id}: tight work kind"
+        );
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Work),
+            "case {case_id}: tight work field"
+        );
+        assert_eq!(
+            tight_work.retained(),
+            Storage::ZERO,
+            "case {case_id}: tight work retained"
+        );
+
+        // Cancellation at every charge point 1..=total_points returns Cancelled with zero leak.
+        for k in 1..=total_points {
+            let cancel_probe = CountingProbe::after(k - 1);
+            let mut c_ctx = observed(Limits::new(), &cancel_probe);
+            let c_err = serialize(&out, &mut c_ctx).unwrap_err();
+            assert_eq!(
+                c_err.kind(),
+                ErrorKind::Cancelled,
+                "case {case_id}: cancel k={k}"
+            );
+            assert_eq!(cancel_probe.polls(), k, "case {case_id}: polls k={k}");
+            assert_eq!(
+                c_ctx.retained(),
+                Storage::ZERO,
+                "case {case_id}: retained k={k}"
+            );
         }
     }
 }
