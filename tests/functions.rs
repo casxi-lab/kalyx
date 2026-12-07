@@ -2874,6 +2874,94 @@ fn refinement_preserves_domains_when_bypassing_parse_and_merging_scopes() {
             "non-total bivalent or folded unexpectedly at idx={biv_idx}"
         );
     }
+
+    // 12. Strong-Kleene connective domains inside erased `piecewise` guards
+    //     and `substitute` binding RHS domains.
+    let x_real_y_zero = parse_scope("x: real, y: zero", c).unwrap();
+    let x_pos_y_zero = parse_scope("x: positive, y: zero", c).unwrap();
+    let x_zero_y_zero = parse_scope("x: zero, y: zero", c).unwrap();
+    let y_zero = parse_scope("y: zero", c).unwrap();
+
+    let pw_or_log_src = "piecewise(abs(piecewise(or(x == 0, log(y) > 0), 1, 2)) >= 0, 1, 2)";
+    let pw_or_log_rz = parse_and_refine(pw_or_log_src, &x_real_y_zero, c).unwrap();
+    assert_refine_value(&pw_or_log_rz, "1", "x == 0", c, 95);
+
+    let err_pw_or_log_pz = parse_and_refine(pw_or_log_src, &x_pos_y_zero, c).unwrap_err();
+    assert_fault_kind(&err_pw_or_log_pz, FaultKind::OutsideDomain, 96);
+
+    let pw_or_log_real = parse_and_refine(pw_or_log_src, &x_real, c).unwrap();
+    let pw_or_log_real_term = pw_or_log_real.display(c).unwrap();
+    assert!(
+        pw_or_log_real_term == "1",
+        "unexpected term at case=97 len={}",
+        pw_or_log_real_term.len()
+    );
+    let pw_or_log_zz = pw_or_log_real.refine(&x_zero_y_zero, c).unwrap();
+    assert_refine_value(&pw_or_log_zz, "1", "true", c, 97);
+
+    let pw_or_div_src = "piecewise(abs(piecewise(or(x == 0, 1/y > 0), 1, 2)) >= 0, 1, 2)";
+    let pw_or_div_rz = parse_and_refine(pw_or_div_src, &x_real_y_zero, c).unwrap();
+    assert_refine_value(&pw_or_div_rz, "1", "x == 0", c, 98);
+
+    let pw_or_div_zz = parse_and_refine(pw_or_div_src, &x_zero_y_zero, c).unwrap();
+    assert_refine_value(&pw_or_div_zz, "1", "true", c, 99);
+
+    let err_pw_or_div_pz = parse_and_refine(pw_or_div_src, &x_pos_y_zero, c).unwrap_err();
+    assert_fault_kind(&err_pw_or_div_pz, FaultKind::OutsideDomain, 100);
+
+    let pw_and_div_src = "piecewise(abs(piecewise(and(x == 0, 1/y > 0), 1, 2)) >= 0, 1, 2)";
+    let pw_and_div_rz = parse_and_refine(pw_and_div_src, &x_real_y_zero, c).unwrap();
+    let pw_and_div_term = pw_and_div_rz.display(c).unwrap();
+    let pw_and_div_cond = pw_and_div_rz.condition().display(c).unwrap();
+    assert!(
+        pw_and_div_term == "1" && pw_and_div_cond.contains("not(x == 0)"),
+        "unexpected and-connective refinement at case=101 len={}",
+        pw_and_div_cond.len()
+    );
+    let pw_and_div_from_rz_pos = pw_and_div_rz.refine(&x_pos, c).unwrap();
+    assert_refine_value(&pw_and_div_from_rz_pos, "1", "true", c, 101);
+    let err_pw_and_div_from_rz_zero = pw_and_div_rz.refine(&x_zero, c).unwrap_err();
+    assert_fault_kind(&err_pw_and_div_from_rz_zero, FaultKind::OutsideDomain, 101);
+
+    let pw_and_div_pz = parse_and_refine(pw_and_div_src, &x_pos_y_zero, c).unwrap();
+    assert_refine_value(&pw_and_div_pz, "1", "true", c, 102);
+
+    let err_pw_and_div_zz = parse_and_refine(pw_and_div_src, &x_zero_y_zero, c).unwrap_err();
+    assert_fault_kind(&err_pw_and_div_zz, FaultKind::OutsideDomain, 103);
+
+    let sub_log_cond = parse_condition("is_complex(substitute(1, x = log(y)))", c).unwrap();
+    let err_sub_log_zero = FunctionValue::new(one.clone(), sub_log_cond.clone(), y_zero, c)
+        .unwrap()
+        .refine(&empty, c)
+        .unwrap_err();
+    assert_fault_kind(&err_sub_log_zero, FaultKind::OutsideDomain, 104);
+
+    let ref_sub_log = FunctionValue::new(one.clone(), sub_log_cond, empty.clone(), c)
+        .unwrap()
+        .refine(&empty, c)
+        .unwrap();
+    let ref_sub_log_term = ref_sub_log.display(c).unwrap();
+    let ref_sub_log_cond = ref_sub_log.condition().display(c).unwrap();
+    assert!(
+        ref_sub_log_term == "1"
+            && ref_sub_log_cond.contains("y != 0")
+            && ref_sub_log_cond.contains("defined(substitute(1, x = log(y)))"),
+        "missing substitute rhs or defined domain at case=105 len={}",
+        ref_sub_log_cond.len()
+    );
+
+    let sub_opaque_target = parse_condition("is_complex(substitute(1/x, x = 1))", c).unwrap();
+    let ref_sub_opaque = FunctionValue::new(one, sub_opaque_target, x_zero, c)
+        .unwrap()
+        .refine(&empty, c)
+        .unwrap();
+    assert_refine_value(
+        &ref_sub_opaque,
+        "1",
+        "defined(substitute(x^(-1), x = 1))",
+        c,
+        106,
+    );
 }
 
 #[test]
@@ -3033,4 +3121,29 @@ fn refinement_limits_cancellation_and_rollback() {
         assert!(pass_res.equals(&baseline, &mut setup).unwrap());
         pass_ctx.release(g);
     }
+
+    // Quadratic inner loop in `absorb_and_or` charges every comparison pair.
+    let mut clauses = Vec::with_capacity(40);
+    for idx in 0..40_usize {
+        clauses.push(format!("or(a{idx} == 0, b{idx} == 0)"));
+    }
+    let big_and_src = format!("and({})", clauses.join(", "));
+    let big_and_cond = parse_condition(&big_and_src, &mut setup).unwrap();
+    let one = parse("1", &mut setup).unwrap();
+    let big_and_fv = FunctionValue::new(one, big_and_cond, empty.clone(), &mut setup).unwrap();
+
+    let mut quad_ctx = context(Limits::new().with_max_work(100_000));
+    let _ = big_and_fv.refine(&empty, &mut quad_ctx).unwrap();
+    let quad_work = quad_ctx.work_used();
+    assert!(
+        quad_work >= 40 * 40,
+        "expected quadratic absorption work >= 1600, got {quad_work}"
+    );
+
+    let mut tight_ctx = context(Limits::new().with_max_work(40 * 40 - 1));
+    let g = tight_ctx.reserve(held).unwrap();
+    let err = big_and_fv.refine(&empty, &mut tight_ctx).unwrap_err();
+    assert_limit_field(&err, LimitField::Work, 30);
+    assert!(tight_ctx.retained() == held);
+    tight_ctx.release(g);
 }

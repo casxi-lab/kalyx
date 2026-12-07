@@ -1030,6 +1030,7 @@ enum DomainStep {
     Visit(Term),
     FinishCombine { extra: Option<Term>, count: usize },
     FinishPiecewise(Term),
+    FinishConnective { is_and: bool, children: Vec<Term> },
 }
 
 /// Iteratively collects the full domain obligations of value or condition
@@ -1037,9 +1038,9 @@ enum DomainStep {
 /// truth literal.
 ///
 /// Preserves negative-exponent nonzero bases, registered call domains,
-/// strong-Kleene `piecewise` branch domains, and opaque `defined(...)`
-/// predicates for formal `derivative`/`substitute` calls without native
-/// recursion.
+/// strong-Kleene connective and `piecewise` branch domains, and opaque
+/// `defined(...)` predicates (plus `substitute` binding RHS value domains)
+/// without native recursion.
 fn erased_term_domain(roots: &[Term], context: &mut Context) -> Result<Vec<Term>> {
     let mut out = Vec::new();
     for root in roots {
@@ -1137,6 +1138,22 @@ fn single_erased_domain(root: &Term, context: &mut Context) -> Result<Term> {
                                 steps.push(DomainStep::Visit(children[2].clone()));
                                 steps.push(DomainStep::Visit(children[1].clone()));
                                 steps.push(DomainStep::Visit(children[0].clone()));
+                            } else if head == "substitute" {
+                                let children = node.children();
+                                if children.len() < 3 || children.len() % 2 == 0 {
+                                    return Err(domain::internal(
+                                        "substitute call has malformed bindings",
+                                    ));
+                                }
+                                let rhs_count = (children.len() - 1) / 2;
+                                let def = Term::defined(&node, context)?;
+                                steps.push(DomainStep::FinishCombine {
+                                    extra: Some(def),
+                                    count: rhs_count,
+                                });
+                                for idx in (2..children.len()).step_by(2).rev() {
+                                    steps.push(DomainStep::Visit(children[idx].clone()));
+                                }
                             } else {
                                 vals.push(Term::defined(&node, context)?);
                             }
@@ -1151,11 +1168,20 @@ fn single_erased_domain(root: &Term, context: &mut Context) -> Result<Term> {
                             CondShape::Truth(_) | CondShape::Defined => {
                                 vals.push(Term::truth(true, context)?);
                             }
-                            CondShape::Comparison(_)
-                            | CondShape::Predicate(_)
-                            | CondShape::Not
-                            | CondShape::And
-                            | CondShape::Or => {
+                            CondShape::And | CondShape::Or => {
+                                if children.is_empty() {
+                                    vals.push(Term::truth(true, context)?);
+                                } else {
+                                    steps.push(DomainStep::FinishConnective {
+                                        is_and: matches!(shape, CondShape::And),
+                                        children: children.to_vec(),
+                                    });
+                                    for child in children.iter().rev() {
+                                        steps.push(DomainStep::Visit(child.clone()));
+                                    }
+                                }
+                            }
+                            CondShape::Comparison(_) | CondShape::Predicate(_) | CondShape::Not => {
                                 steps.push(DomainStep::FinishCombine {
                                     extra: None,
                                     count: children.len(),
@@ -1169,6 +1195,7 @@ fn single_erased_domain(root: &Term, context: &mut Context) -> Result<Term> {
                 }
             }
             DomainStep::FinishCombine { extra, count } => {
+                context.charge(REFINE_CHARGE)?;
                 if vals.len() < count {
                     return Err(domain::internal(
                         "domain stack underflow in erased_term_domain",
@@ -1177,6 +1204,7 @@ fn single_erased_domain(root: &Term, context: &mut Context) -> Result<Term> {
                 let start = vals.len() - count;
                 let mut parts = Vec::with_capacity(count.saturating_add(1));
                 for item in vals.drain(start..) {
+                    context.charge(REFINE_CHARGE)?;
                     if domain::is_truth(&item) != Some(true) {
                         parts.push(item);
                     }
@@ -1189,6 +1217,7 @@ fn single_erased_domain(root: &Term, context: &mut Context) -> Result<Term> {
                 vals.push(domain::conjoin(&parts, context)?);
             }
             DomainStep::FinishPiecewise(cond) => {
+                context.charge(REFINE_CHARGE)?;
                 let Some(else_dom) = vals.pop() else {
                     return Err(domain::internal(
                         "missing else domain on erased_term_domain stack",
@@ -1208,6 +1237,41 @@ fn single_erased_domain(root: &Term, context: &mut Context) -> Result<Term> {
                     &cond_dom, &cond, &then_dom, &else_dom, context,
                 )?;
                 vals.push(combined);
+            }
+            DomainStep::FinishConnective { is_and, children } => {
+                context.charge(REFINE_CHARGE)?;
+                if vals.len() < children.len() {
+                    return Err(domain::internal(
+                        "domain stack underflow in erased_term_domain",
+                    ));
+                }
+                let start = vals.len() - children.len();
+                let doms: Vec<Term> = vals.drain(start..).collect();
+                let mut all_true = true;
+                for dom in &doms {
+                    context.charge(REFINE_CHARGE)?;
+                    if domain::is_truth(dom) != Some(true) {
+                        all_true = false;
+                    }
+                }
+                if all_true {
+                    vals.push(Term::truth(true, context)?);
+                } else {
+                    let mut disjuncts = Vec::with_capacity(children.len().saturating_add(1));
+                    let mut all_doms = Vec::with_capacity(children.len());
+                    for (child, dom) in children.into_iter().zip(doms) {
+                        context.charge(REFINE_CHARGE)?;
+                        let guard = if is_and {
+                            Term::not(&child, context)?
+                        } else {
+                            child
+                        };
+                        disjuncts.push(Term::and(&[guard, dom.clone()], context)?);
+                        all_doms.push(dom);
+                    }
+                    disjuncts.push(domain::conjoin(&all_doms, context)?);
+                    vals.push(Term::or(&disjuncts, context)?);
+                }
             }
         }
     }
@@ -1263,6 +1327,7 @@ fn finish_connective(
     let mut disjuncts = Vec::with_capacity(items.len().saturating_add(1));
     let mut all_conds = Vec::with_capacity(items.len());
     for item in items {
+        context.charge(REFINE_CHARGE)?;
         let dom = domain::conjoin(&item.extra_conds, context)?;
         let guard = if is_and {
             Term::not(&item.term, context)?
@@ -1299,6 +1364,7 @@ fn absorb_and_or(cond: Term, context: &mut Context) -> Result<Term> {
         let mut absorbed = false;
         if let Some((CondShape::Or, disjuncts)) = child.as_condition() {
             for (other_idx, other) in children.iter().enumerate() {
+                context.charge(REFINE_CHARGE)?;
                 if other_idx == idx {
                     continue;
                 }
