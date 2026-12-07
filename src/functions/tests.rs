@@ -543,3 +543,125 @@ fn refine_smoke_covers_termination_checklist_and_counters() {
         assert!(again.equals(&refined, &mut context).unwrap(), "{input}");
     }
 }
+
+#[test]
+fn refinement_reads_only_registry_slots_for_all_eleven_functions() {
+    use crate::assumptions::Property;
+
+    let mut context = ctx();
+    let empty = Assumptions::new();
+    let x_real = empty.with("x", Property::Real, true, &mut context).unwrap();
+    let x_pos = empty
+        .with("x", Property::Positive, true, &mut context)
+        .unwrap();
+    let x_nonneg = empty
+        .with("x", Property::Nonnegative, true, &mut context)
+        .unwrap();
+    let n_pos_int = empty
+        .with("n", Property::Positive, true, &mut context)
+        .unwrap()
+        .with("n", Property::Integer, true, &mut context)
+        .unwrap();
+
+    // Exercise every one of the 11 registered functions through `FunctionValue::refine`,
+    // verifying each reads `registry::items(id)` at runtime.
+    let eleven_cases: [(&Assumptions, &str, &str, &str); 11] = [
+        (&empty, "sin(x + 2*pi)", "sin(x)", "true"),
+        (&empty, "cos(x + 2*pi)", "cos(x)", "true"),
+        (&empty, "tan(x + 2*pi)", "tan(x)", "cos(x) != 0"),
+        (&x_pos, "asin(x)", "asin(x)", "x <= 1"),
+        (&x_pos, "acos(x)", "acos(x)", "x <= 1"),
+        (&x_real, "atan(x)", "atan(x)", "true"),
+        (&empty, "exp(x + 2*pi*i)", "exp(x)", "true"),
+        (&x_real, "log(exp(x))", "x", "true"),
+        (&x_real, "sqrt(x^2)", "abs(x)", "true"),
+        (&n_pos_int, "rootn(x, n)", "rootn(x, n)", "true"),
+        (&x_nonneg, "abs(x)", "x", "true"),
+    ];
+
+    let mut total_items = 0_u64;
+    let mut total_identities = 0_u64;
+    let mut total_queries = 0_u64;
+
+    for (idx, (scope, input, want_term, want_cond)) in eleven_cases.iter().enumerate() {
+        super::reset_refine_counters();
+        let fv = FunctionValue::parse(input, empty.clone(), &mut context).unwrap();
+        let refined = fv.refine(scope, &mut context).unwrap();
+        let expected_term = parse(want_term, &mut context).unwrap();
+        let expected_cond = parse_condition(want_cond, &mut context).unwrap();
+        assert!(
+            refined.term().equals(&expected_term, &mut context).unwrap(),
+            "term mismatch at idx={idx}"
+        );
+        assert!(
+            refined
+                .condition()
+                .equals(&expected_cond, &mut context)
+                .unwrap(),
+            "condition mismatch at idx={idx}"
+        );
+        let items_hits = super::refine_registry_items_count();
+        assert!(items_hits > 0, "expected registry items hit at idx={idx}");
+        total_items = total_items.saturating_add(items_hits);
+        total_identities = total_identities.saturating_add(super::refine_registry_identity_count());
+        total_queries = total_queries.saturating_add(super::refine_assumptions_query_count());
+    }
+
+    // Also exercise all four domain-preserving inverse compositions so every
+    // scoped registry identity entry is visited.
+    super::reset_refine_counters();
+    for (idx, (scope, input)) in [
+        (&empty, "exp(log(x))"),
+        (&empty, "sin(asin(x))"),
+        (&empty, "cos(acos(x))"),
+        (&empty, "tan(atan(x))"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let fv = FunctionValue::parse(input, empty.clone(), &mut context).unwrap();
+        let refined = fv.refine(scope, &mut context).unwrap();
+        let expected_x = parse("x", &mut context).unwrap();
+        assert!(
+            refined.term().equals(&expected_x, &mut context).unwrap(),
+            "inverse identity mismatch at idx={idx}"
+        );
+    }
+    total_items = total_items.saturating_add(super::refine_registry_items_count());
+    total_identities = total_identities.saturating_add(super::refine_registry_identity_count());
+    total_queries = total_queries.saturating_add(super::refine_assumptions_query_count());
+
+    assert!(total_items >= 11, "items_count={total_items}");
+    assert!(total_identities > 0, "identity_count={total_identities}");
+    assert!(total_queries > 0, "query_count={total_queries}");
+
+    // Static check: `src/functions/refine.rs` must contain zero hardcoded
+    // `FunctionId::` variants and zero quoted registered function names.
+    let refine_src = include_str!("refine.rs");
+    assert!(
+        !refine_src.contains("FunctionId::"),
+        "refine.rs must not hardcode FunctionId variants"
+    );
+    let all_ids = [
+        FunctionId::Sin,
+        FunctionId::Cos,
+        FunctionId::Tan,
+        FunctionId::Asin,
+        FunctionId::Acos,
+        FunctionId::Atan,
+        FunctionId::Exp,
+        FunctionId::Log,
+        FunctionId::Sqrt,
+        FunctionId::Rootn,
+        FunctionId::Abs,
+    ];
+    for (idx, id) in all_ids.iter().enumerate() {
+        let rec = registry::record(*id);
+        let name = std::str::from_utf8(&rec.name[..rec.length]).unwrap();
+        let quoted = format!("\"{name}\"");
+        assert!(
+            !refine_src.contains(&quoted),
+            "refine.rs must not hardcode function name literal at idx={idx}"
+        );
+    }
+}
