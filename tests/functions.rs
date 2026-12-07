@@ -1771,3 +1771,1379 @@ fn representative_fexpr_and_simplify_inputs_limits_and_cancellation() {
         assert_eq!(def_call_ctx.retained(), Storage::ZERO);
     });
 }
+
+// ---------------------------------------------------------------------------
+// 12. Scoped refinement (`FunctionValue::refine`), termination, and properties
+
+fn scope_or_empty(spec: &str, ctx: &mut Context) -> Assumptions {
+    if spec.is_empty() {
+        Assumptions::new()
+    } else {
+        parse_scope(spec, ctx).unwrap()
+    }
+}
+
+fn assert_refine_term(actual: &Term, expected_src: &str, ctx: &mut Context, case_index: usize) {
+    let expected = parse(expected_src, ctx).unwrap();
+    assert!(
+        actual.equals(&expected, ctx).unwrap(),
+        "refined term mismatch at case={case_index}"
+    );
+}
+
+fn assert_refine_cond(actual: &Term, expected_src: &str, ctx: &mut Context, case_index: usize) {
+    let expected = parse_condition(expected_src, ctx).unwrap();
+    assert!(
+        actual.equals(&expected, ctx).unwrap(),
+        "refined condition mismatch at case={case_index}"
+    );
+}
+
+fn assert_refine_value(
+    fv: &FunctionValue,
+    expected_term: &str,
+    expected_cond: &str,
+    ctx: &mut Context,
+    case_index: usize,
+) {
+    assert_refine_term(fv.term(), expected_term, ctx, case_index);
+    assert_refine_cond(fv.condition(), expected_cond, ctx, case_index);
+}
+
+fn assert_fault_kind(err: &Error, expected: FaultKind, case_index: usize) {
+    assert!(
+        err.kind() == ErrorKind::Fault(expected),
+        "unexpected fault kind at case={case_index}"
+    );
+}
+
+fn assert_limit_field(err: &Error, expected: LimitField, case_index: usize) {
+    assert!(
+        err.kind() == ErrorKind::ResourceLimit
+            && err
+                .exceeded()
+                .is_some_and(|ex| *ex.id() == LimitId::Field(expected)),
+        "unexpected resource limit at case={case_index}"
+    );
+}
+
+fn parse_and_refine(
+    source: &str,
+    scope: &Assumptions,
+    ctx: &mut Context,
+) -> Result<FunctionValue, Error> {
+    let fv = FunctionValue::parse(source, Assumptions::new(), ctx)?;
+    fv.refine(scope, ctx)
+}
+
+#[test]
+fn scoped_refinement_rules_positive_and_negative_examples() {
+    let c = &mut default_context();
+
+    // Positive and negative examples covering all 13 scoped refinement rules:
+    // sqrt_sq, log_exp, abs_nonneg, abs_nonpos, period_twopi, period_pi,
+    // period_twopii, exp_log, sin_asin, cos_acos, tan_atan, condition_simplify,
+    // and piecewise_refine.
+    let ok_cases: [(&str, &str, &str, &str); 37] = [
+        // sqrt_sq (positive & negative)
+        ("x: real", "sqrt(x^2)", "abs(x)", "true"),
+        ("x: positive", "rootn(x^2, 2)", "x", "true"),
+        ("", "sqrt(x^2)", "sqrt(x^2)", "true"),
+        ("x: real", "sqrt(x^4)", "sqrt(x^4)", "true"),
+        // log_exp (positive & negative)
+        ("x: real", "log(exp(x))", "x", "true"),
+        ("", "log(exp(pi*i))", "i*pi", "true"),
+        ("", "log(exp(x))", "log(exp(x))", "true"),
+        ("", "log(exp(4*i))", "log(exp(4*i))", "true"),
+        // abs_nonneg (positive & negative)
+        ("x: nonnegative", "abs(x)", "x", "true"),
+        ("x: real", "abs(exp(x))", "exp(x)", "true"),
+        ("x: real", "abs(x)", "abs(x)", "true"),
+        ("", "abs(x)", "abs(x)", "true"),
+        // abs_nonpos (positive & negative)
+        ("x: nonpositive", "abs(x)", "-x", "true"),
+        ("x: negative", "abs(x)", "-x", "true"),
+        ("x: nonzero", "abs(x)", "abs(x)", "true"),
+        // period_twopi (positive & negative)
+        ("", "sin(x + 2*pi)", "sin(x)", "true"),
+        ("", "cos(-x - 3*pi)", "cos(pi + x)", "true"),
+        ("", "sin(x + pi)", "sin(pi + x)", "true"),
+        ("", "cos(x + pi)", "cos(pi + x)", "true"),
+        // period_pi (positive & negative)
+        ("", "tan(x + pi)", "tan(x)", "cos(pi + x) != 0"),
+        ("", "tan(x + 2*pi)", "tan(x)", "cos(x) != 0"),
+        (
+            "",
+            "tan(-x + 3*pi/2)",
+            "tan(1/2*pi - x)",
+            "cos(1/2*pi + x) != 0",
+        ),
+        (
+            "",
+            "tan(x + pi/2)",
+            "tan(1/2*pi + x)",
+            "cos(1/2*pi + x) != 0",
+        ),
+        // period_twopii (positive & negative)
+        ("", "exp(x + 2*pi*i)", "exp(x)", "true"),
+        ("", "exp(2*pi*i)", "1", "true"),
+        ("", "exp(x + pi*i)", "exp(x + i*pi)", "true"),
+        // exp_log (positive)
+        ("", "exp(log(x))", "x", "x != 0"),
+        ("x: positive", "exp(log(x))", "x", "true"),
+        // sin_asin (positive & negative)
+        ("", "sin(asin(x))", "x", "and(x <= 1, x >= -1, is_real(x))"),
+        ("x: real", "sin(asin(x))", "x", "and(x <= 1, x >= -1)"),
+        // cos_acos (positive & negative)
+        ("", "cos(acos(x))", "x", "and(x <= 1, x >= -1, is_real(x))"),
+        ("x: real", "cos(acos(x))", "x", "and(x <= 1, x >= -1)"),
+        // tan_atan (positive & negative)
+        ("", "tan(atan(x))", "x", "is_real(x)"),
+        ("x: real", "tan(atan(x))", "x", "true"),
+        // condition_simplify (positive & negative)
+        ("x: positive", "log(x)", "log(x)", "true"),
+        ("x: positive", "asin(x)", "asin(x)", "x <= 1"),
+        ("", "log(x)", "log(x)", "x != 0"),
+    ];
+
+    for (idx, (scope_src, input, want_term, want_cond)) in ok_cases.iter().enumerate() {
+        let scope = scope_or_empty(scope_src, c);
+        let refined = parse_and_refine(input, &scope, c).unwrap();
+        assert_refine_value(&refined, want_term, want_cond, c, idx);
+    }
+
+    // Negative reverse compositions for sin_asin, cos_acos, tan_atan.
+    let x_real = parse_scope("x: real", c).unwrap();
+    for (idx, (input, want_term, want_cond)) in [
+        (
+            "asin(sin(x))",
+            "asin(sin(x))",
+            "and(sin(x) <= 1, sin(x) >= -1)",
+        ),
+        (
+            "acos(cos(x))",
+            "acos(cos(x))",
+            "and(cos(x) <= 1, cos(x) >= -1)",
+        ),
+        ("atan(tan(x))", "atan(tan(x))", "cos(x) != 0"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let refined = parse_and_refine(input, &x_real, c).unwrap();
+        assert_refine_value(&refined, want_term, want_cond, c, 100 + idx);
+    }
+
+    // piecewise_refine (branch selection true/false, equal-branch collapse, and negative).
+    for (idx, (scope_src, input, want_term, want_cond)) in [
+        (
+            "x: positive",
+            "piecewise(x > 0, sqrt(x^2), abs(x))",
+            "x",
+            "true",
+        ),
+        ("x: negative", "piecewise(x > 0, x, abs(x))", "-x", "true"),
+        (
+            "x: real",
+            "piecewise(x > 0, sqrt(x^2), abs(x))",
+            "abs(x)",
+            "true",
+        ),
+        (
+            "x: real",
+            "piecewise(x > 0, x, -x)",
+            "piecewise(x > 0, x, -x)",
+            "true",
+        ),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let scope = scope_or_empty(scope_src, c);
+        let refined = parse_and_refine(input, &scope, c).unwrap();
+        assert_refine_value(&refined, want_term, want_cond, c, 200 + idx);
+    }
+
+    // Refuted conditions (exp_log and condition_simplify negative examples).
+    let x_zero = parse_scope("x: zero", c).unwrap();
+    for (idx, input) in ["exp(log(x))", "log(x)"].iter().enumerate() {
+        let err = parse_and_refine(input, &x_zero, c).unwrap_err();
+        assert_fault_kind(&err, FaultKind::OutsideDomain, 300 + idx);
+    }
+}
+
+#[test]
+fn term_call_and_fexpr_never_apply_scoped_or_domain_changing_rules() {
+    let c = &mut default_context();
+
+    // `Term::call` must never apply periodic shifts, sqrt_sq, log_exp, modulus
+    // sign rules, or domain-preserving inverse compositions.
+    let call_cases: [(&str, &str, &str); 13] = [
+        ("sin", "x + 2*pi", "sin(2*pi + x)"),
+        ("cos", "x + 2*pi", "cos(2*pi + x)"),
+        ("tan", "x + pi", "tan(pi + x)"),
+        ("exp", "x + 2*pi*i", "exp(2*i*pi + x)"),
+        ("exp", "2*pi*i", "exp(2*i*pi)"),
+        ("sqrt", "x^2", "sqrt(x^2)"),
+        ("log", "exp(x)", "log(exp(x))"),
+        ("log", "exp(pi*i)", "log(exp(i*pi))"),
+        ("abs", "x", "abs(x)"),
+        ("exp", "log(x)", "exp(log(x))"),
+        ("sin", "asin(x)", "sin(asin(x))"),
+        ("cos", "acos(x)", "cos(acos(x))"),
+        ("tan", "atan(x)", "tan(atan(x))"),
+    ];
+    for (idx, (head, arg_src, expected_src)) in call_cases.iter().enumerate() {
+        let arg = parse(arg_src, c).unwrap();
+        let built = Term::call(head, &[arg], c).unwrap();
+        assert_refine_term(&built, expected_src, c, idx);
+        assert!(
+            built.kind() == TermKind::Call && built.as_call() == Some(*head),
+            "Term::call unexpectedly reduced at case={idx}"
+        );
+    }
+
+    // `FunctionValue::parse`, `FunctionValue::from_term`, and `fexpr` never
+    // apply any scoped or domain-changing rule, even with a non-empty scope.
+    let fexpr_cases: [(&str, &str, &str); 14] = [
+        ("sin(x + 2*pi)", "sin(2*pi + x)", "true"),
+        ("cos(x + 2*pi)", "cos(2*pi + x)", "true"),
+        ("tan(x + pi)", "tan(pi + x)", "cos(pi + x) != 0"),
+        ("exp(x + 2*pi*i)", "exp(2*i*pi + x)", "true"),
+        ("exp(2*pi*i)", "exp(2*i*pi)", "true"),
+        ("sqrt(x^2)", "sqrt(x^2)", "true"),
+        ("log(exp(x))", "log(exp(x))", "exp(x) != 0"),
+        ("log(exp(pi*i))", "log(exp(i*pi))", "exp(i*pi) != 0"),
+        ("abs(x)", "abs(x)", "true"),
+        ("exp(log(x))", "exp(log(x))", "x != 0"),
+        (
+            "sin(asin(x))",
+            "sin(asin(x))",
+            "and(x <= 1, x >= -1, is_real(x))",
+        ),
+        (
+            "cos(acos(x))",
+            "cos(acos(x))",
+            "and(x <= 1, x >= -1, is_real(x))",
+        ),
+        (
+            "tan(atan(x))",
+            "tan(atan(x))",
+            "and(cos(atan(x)) != 0, is_real(x))",
+        ),
+        (
+            "piecewise(x > 0, sqrt(x^2), abs(x))",
+            "piecewise(x > 0, sqrt(x^2), abs(x))",
+            "or(x > 0, not(x > 0))",
+        ),
+    ];
+
+    for scope_src in ["x: positive", "x: negative", "x: real"] {
+        let scope = parse_scope(scope_src, c).unwrap();
+        for (idx, (src, expected_term, expected_cond)) in fexpr_cases.iter().enumerate() {
+            let parsed = FunctionValue::parse(src, scope.clone(), c).unwrap();
+            assert_refine_value(&parsed, expected_term, expected_cond, c, idx);
+            assert!(parsed.assumptions() == &scope);
+
+            let raw = parse(src, c).unwrap();
+            let from_term = FunctionValue::from_term(&raw, scope.clone(), c).unwrap();
+            assert!(
+                from_term.equals(&parsed, c).unwrap(),
+                "from_term disagreed with parse at case={idx}"
+            );
+
+            let req = Request::new("fexpr", "", src).with_operand("scope", scope_src);
+            let outcome = execute(&req, c);
+            let Ok(Settled::Value(Answer::FunctionValue(cmd_fv))) = outcome.result() else {
+                panic!("fexpr failed at case={idx}");
+            };
+            assert!(
+                cmd_fv.equals(&parsed, c).unwrap(),
+                "fexpr disagreed with parse at case={idx}"
+            );
+        }
+    }
+}
+
+#[test]
+fn principal_strip_log_exp_handles_branch_cut_and_rejects_unproved() {
+    let c = &mut default_context();
+
+    let cases: [(&str, &str, &str); 13] = [
+        // Exact principal strip `-pi < Im(u) <= pi`.
+        ("x: real", "log(exp(x))", "x"),
+        ("x: real", "log(exp(x + i*pi))", "x + i*pi"),
+        ("", "log(exp(pi*i))", "i*pi"),
+        // Lower branch cut `-pi*i` shifts by `+2*pi*i` to `+i*pi`, never `-i*pi`.
+        ("", "log(exp(-pi*i))", "i*pi"),
+        ("x: real", "log(exp(x - i*pi))", "x + i*pi"),
+        // `2*pi*i` shifts to `0`, then `exp(0) = 1` and `log(1) = 0`.
+        ("", "log(exp(2*pi*i))", "0"),
+        // Interior negative imaginary part `-1/2*i*pi` in `(-pi, pi]`.
+        ("x: real", "log(exp(x - 1/2*i*pi))", "x - 1/2*i*pi"),
+        // `3/2*i*pi` shifts to `-1/2*i*pi` via `period_twopii`, then `log_exp`.
+        ("", "log(exp(3/2*i*pi))", "-1/2*i*pi"),
+        ("x: real", "log(exp(x + 3/2*i*pi))", "x - 1/2*i*pi"),
+        // Unproved or non-pi-multiple imaginary parts stay unreduced.
+        ("", "log(exp(4*i))", "log(exp(4*i))"),
+        ("", "log(exp(x))", "log(exp(x))"),
+        ("x: real, y: real", "log(exp(x + i*y))", "log(exp(x + i*y))"),
+        ("", "log(exp(x + i*pi))", "log(exp(x + i*pi))"),
+    ];
+
+    for (idx, (scope_src, input, want_term)) in cases.iter().enumerate() {
+        let scope = scope_or_empty(scope_src, c);
+        let refined = parse_and_refine(input, &scope, c).unwrap();
+        assert_refine_value(&refined, want_term, "true", c, idx);
+    }
+
+    // Explicitly verify `-pi*i` never yields `-i*pi` and `2*pi*i` never yields `2*i*pi`.
+    let empty = Assumptions::new();
+    let neg_cut = parse_and_refine("log(exp(-pi*i))", &empty, c).unwrap();
+    let wrong_neg_cut = parse("-i*pi", c).unwrap();
+    assert!(!neg_cut.term().equals(&wrong_neg_cut, c).unwrap());
+
+    let two_pi_i = parse_and_refine("log(exp(2*pi*i))", &empty, c).unwrap();
+    let wrong_two_pi_i = parse("2*i*pi", c).unwrap();
+    assert!(!two_pi_i.term().equals(&wrong_two_pi_i, c).unwrap());
+}
+
+#[test]
+fn keeps_left_domain_preserves_and_discharges_conditions_under_scope() {
+    let c = &mut default_context();
+
+    // All four domain-preserving inverse compositions across empty, real,
+    // positive, and zero scopes.
+    let ok_cases: [(&str, &str, &str, &str); 15] = [
+        ("", "exp(log(x))", "x", "x != 0"),
+        ("x: real", "exp(log(x))", "x", "x != 0"),
+        ("x: positive", "exp(log(x))", "x", "true"),
+        ("", "sin(asin(x))", "x", "and(x <= 1, x >= -1, is_real(x))"),
+        ("x: real", "sin(asin(x))", "x", "and(x <= 1, x >= -1)"),
+        ("x: positive", "sin(asin(x))", "x", "x <= 1"),
+        ("x: zero", "sin(asin(x))", "x", "true"),
+        ("", "cos(acos(x))", "x", "and(x <= 1, x >= -1, is_real(x))"),
+        ("x: real", "cos(acos(x))", "x", "and(x <= 1, x >= -1)"),
+        ("x: positive", "cos(acos(x))", "x", "x <= 1"),
+        ("x: zero", "cos(acos(x))", "x", "true"),
+        ("", "tan(atan(x))", "x", "is_real(x)"),
+        ("x: real", "tan(atan(x))", "x", "true"),
+        ("x: positive", "tan(atan(x))", "x", "true"),
+        ("x: zero", "tan(atan(x))", "x", "true"),
+    ];
+    for (idx, (scope_src, input, want_term, want_cond)) in ok_cases.iter().enumerate() {
+        let scope = scope_or_empty(scope_src, c);
+        let refined = parse_and_refine(input, &scope, c).unwrap();
+        assert_refine_value(&refined, want_term, want_cond, c, idx);
+    }
+
+    // `exp(log(x))` under `{x: zero}` refutes `x != 0` with `OutsideDomain`.
+    let x_zero = parse_scope("x: zero", c).unwrap();
+    let err = parse_and_refine("exp(log(x))", &x_zero, c).unwrap_err();
+    assert_fault_kind(&err, FaultKind::OutsideDomain, 99);
+
+    // Reverse compositions never fire under any of the four scopes.
+    for (s_idx, scope_src) in ["", "x: real", "x: positive", "x: zero"].iter().enumerate() {
+        let scope = scope_or_empty(scope_src, c);
+        for (i_idx, input) in ["asin(sin(x))", "acos(cos(x))", "atan(tan(x))"]
+            .iter()
+            .enumerate()
+        {
+            let refined = parse_and_refine(input, &scope, c).unwrap();
+            assert_refine_term(&refined.term().clone(), input, c, s_idx * 10 + i_idx);
+        }
+    }
+}
+
+const TERMINATION_CHECKLIST_OK: [(&str, &str, &str, &str); 39] = [
+    ("x: real", "sqrt(x^2)", "abs(x)", "true"),
+    ("", "sqrt(x^2)", "sqrt(x^2)", "true"),
+    ("x: real", "sqrt(x^4)", "sqrt(x^4)", "true"),
+    ("x: positive", "rootn(x^2, 2)", "x", "true"),
+    ("x: negative", "sqrt(x^2)", "-x", "true"),
+    ("x: nonnegative", "abs(x)", "x", "true"),
+    ("x: nonpositive", "abs(x)", "-x", "true"),
+    ("x: real", "abs(exp(x))", "exp(x)", "true"),
+    ("x: real", "log(exp(x))", "x", "true"),
+    ("x: real", "log(exp(x + i*pi))", "x + i*pi", "true"),
+    ("", "log(exp(pi*i))", "i*pi", "true"),
+    ("", "log(exp(-pi*i))", "i*pi", "true"),
+    ("", "log(exp(2*pi*i))", "0", "true"),
+    ("", "log(exp(4*i))", "log(exp(4*i))", "true"),
+    ("", "log(exp(x))", "log(exp(x))", "true"),
+    (
+        "x: real, y: real",
+        "log(exp(x + i*y))",
+        "log(exp(x + i*y))",
+        "true",
+    ),
+    ("", "sin(-x + 2*pi)", "-sin(x)", "true"),
+    ("", "sin(-x + 3*pi/2)", "-sin(1/2*pi + x)", "true"),
+    ("", "sin(-x + pi)", "sin(pi - x)", "true"),
+    ("", "sin(-x - pi)", "-sin(pi + x)", "true"),
+    ("", "cos(-x - 3*pi)", "cos(pi + x)", "true"),
+    ("", "sin(-4*pi/3)", "sin(2/3*pi)", "true"),
+    (
+        "",
+        "tan(-x + pi/2)",
+        "tan(1/2*pi - x)",
+        "cos(1/2*pi - x) != 0",
+    ),
+    (
+        "",
+        "tan(-x + 3*pi/2)",
+        "tan(1/2*pi - x)",
+        "cos(1/2*pi + x) != 0",
+    ),
+    ("", "exp(-x + 2*pi*i)", "exp(-x)", "true"),
+    ("", "exp(x - 3*pi*i)", "exp(x + i*pi)", "true"),
+    ("", "exp(log(x))", "x", "x != 0"),
+    ("x: positive", "exp(log(x))", "x", "true"),
+    ("", "sin(asin(x))", "x", "and(x <= 1, x >= -1, is_real(x))"),
+    ("x: real", "cos(acos(x))", "x", "and(x <= 1, x >= -1)"),
+    ("x: real", "tan(atan(x))", "x", "true"),
+    (
+        "x: real",
+        "asin(sin(x))",
+        "asin(sin(x))",
+        "and(sin(x) <= 1, sin(x) >= -1)",
+    ),
+    (
+        "x: real",
+        "acos(cos(x))",
+        "acos(cos(x))",
+        "and(cos(x) <= 1, cos(x) >= -1)",
+    ),
+    ("x: real", "atan(tan(x))", "atan(tan(x))", "cos(x) != 0"),
+    ("x: real, y: real", "exp(x)*exp(y)", "exp(x)*exp(y)", "true"),
+    (
+        "x: positive",
+        "sin(2*pi + exp(log(sqrt(x^2))))",
+        "sin(x)",
+        "true",
+    ),
+    (
+        "x: positive",
+        "piecewise(x > 0, sqrt(x^2), abs(x))",
+        "x",
+        "true",
+    ),
+    (
+        "x: real",
+        "piecewise(x > 0, sqrt(x^2), abs(x))",
+        "abs(x)",
+        "true",
+    ),
+    (
+        "x: positive, y: positive",
+        "derivative(sin(x + 2*pi), x, 1) + substitute(sqrt(x^2), x = y)",
+        "derivative(sin(2*pi + x), x, 1) + substitute(sqrt(x^2), x = y)",
+        "and(defined(derivative(sin(2*pi + x), x, 1)), defined(substitute(sqrt(x^2), x = y)))",
+    ),
+];
+
+#[test]
+fn frozen_40_termination_inputs_terminate_with_expected_results() {
+    let mut setup = default_context();
+
+    for (idx, (scope_src, input, want_term, want_cond)) in
+        TERMINATION_CHECKLIST_OK.iter().enumerate()
+    {
+        let scope = scope_or_empty(scope_src, &mut setup);
+        let fv = FunctionValue::parse(input, Assumptions::new(), &mut setup).unwrap();
+        let mut refine_ctx = default_context();
+        let refined = fv.refine(&scope, &mut refine_ctx).unwrap();
+        assert!(
+            refine_ctx.work_used() > 0,
+            "expected positive work at case={}",
+            idx + 1
+        );
+        assert_refine_value(&refined, want_term, want_cond, &mut setup, idx + 1);
+
+        let term_text = refined.display(&mut setup).unwrap();
+        let cond_text = refined.condition().display(&mut setup).unwrap();
+        assert!(
+            term_text == *want_term,
+            "canonical display mismatch at case={} len={}",
+            idx + 1,
+            term_text.len()
+        );
+        assert!(
+            cond_text == *want_cond,
+            "canonical condition mismatch at case={} len={}",
+            idx + 1,
+            cond_text.len()
+        );
+    }
+
+    // Checklist item 40: refuted domain condition fails with `Fault(OutsideDomain)`.
+    let x_zero = parse_scope("x: zero", &mut setup).unwrap();
+    let fv_log = FunctionValue::parse("log(x)", Assumptions::new(), &mut setup).unwrap();
+    let mut refine_ctx = default_context();
+    let err = fv_log.refine(&x_zero, &mut refine_ctx).unwrap_err();
+    assert_fault_kind(&err, FaultKind::OutsideDomain, 40);
+}
+
+const RANDOM_REFINE_SEED: u64 = 0x5EED_0000_0000_0209;
+
+fn build_random_refine_source(seq: &mut Sequence, depth: usize) -> String {
+    let leaves = [
+        "x",
+        "y",
+        "-x",
+        "x^2",
+        "x + 2*pi",
+        "-x + 3*pi/2",
+        "x - pi",
+        "x + 2*pi*i",
+        "x - pi*i",
+        "x + i*pi",
+        "pi*i",
+        "-pi*i",
+        "2*pi*i",
+        "1/2*pi",
+        "4*i",
+    ];
+    if depth == 0 {
+        return String::from(*seq.pick(&leaves));
+    }
+
+    match seq.index(10) {
+        0 => {
+            let a = build_random_refine_source(seq, depth - 1);
+            let b = build_random_refine_source(seq, depth - 1);
+            format!("({a}) + ({b})")
+        }
+        1 => {
+            let a = build_random_refine_source(seq, depth - 1);
+            let b = build_random_refine_source(seq, depth - 1);
+            format!("({a}) * ({b})")
+        }
+        2 => {
+            let fname = *seq.pick(&[
+                "sin", "cos", "tan", "asin", "acos", "atan", "exp", "log", "sqrt", "abs",
+            ]);
+            let arg = build_random_refine_source(seq, depth - 1);
+            format!("{fname}({arg})")
+        }
+        3 => {
+            let arg = build_random_refine_source(seq, depth - 1);
+            let deg = *seq.pick(&["1", "2", "3", "n"]);
+            format!("rootn({arg}, {deg})")
+        }
+        4 => {
+            // Inverse compositions and branch-cut patterns.
+            let pair = *seq.pick(&[
+                "exp(log(ARG))",
+                "log(exp(ARG))",
+                "sin(asin(ARG))",
+                "cos(acos(ARG))",
+                "tan(atan(ARG))",
+                "asin(sin(ARG))",
+                "sqrt((ARG)^2)",
+                "abs(ARG)",
+            ]);
+            let arg = build_random_refine_source(seq, depth - 1);
+            pair.replace("ARG", &arg)
+        }
+        5 => {
+            // Periodic shifts with parity flips.
+            let head = *seq.pick(&["sin", "cos", "tan", "exp"]);
+            let shift = if head == "exp" {
+                *seq.pick(&["2*pi*i", "-3*pi*i", "pi*i", "-pi*i"])
+            } else {
+                *seq.pick(&["2*pi", "-3*pi", "pi", "3*pi/2", "-pi/2"])
+            };
+            let arg = build_random_refine_source(seq, depth - 1);
+            format!("{head}(({arg}) + ({shift}))")
+        }
+        6 => {
+            let cond = *seq.pick(&["x > 0", "x >= 0", "x < 0", "y > 0", "is_real(x)", "x != 0"]);
+            let then_b = build_random_refine_source(seq, depth - 1);
+            let else_b = build_random_refine_source(seq, depth - 1);
+            format!("piecewise({cond}, {then_b}, {else_b})")
+        }
+        7 => {
+            let inner = build_random_refine_source(seq, depth - 1);
+            let ord = *seq.pick(&["0", "1"]);
+            format!("derivative({inner}, x, {ord})")
+        }
+        8 => {
+            let target = build_random_refine_source(seq, depth - 1);
+            let rhs = build_random_refine_source(seq, depth - 1);
+            format!("substitute({target}, x = {rhs})")
+        }
+        _ => {
+            let inner = build_random_refine_source(seq, depth - 1);
+            format!("({inner})^2")
+        }
+    }
+}
+
+#[test]
+fn refinement_is_deterministic_and_idempotent_across_double_runs() {
+    let mut check_ctx = default_context();
+    let empty = Assumptions::new();
+
+    // Part 1: double-run determinism and idempotence on all 39 ok checklist cases.
+    for (idx, (scope_src, input, _, _)) in TERMINATION_CHECKLIST_OK.iter().enumerate() {
+        let scope = scope_or_empty(scope_src, &mut check_ctx);
+        let fv = FunctionValue::parse(input, Assumptions::new(), &mut check_ctx).unwrap();
+
+        let mut ctx_a = default_context();
+        let run_a = fv.refine(&scope, &mut ctx_a).unwrap();
+        let mut ctx_b = default_context();
+        let run_b = fv.refine(&scope, &mut ctx_b).unwrap();
+
+        assert!(
+            run_a.equals(&run_b, &mut check_ctx).unwrap(),
+            "double-run mismatch at checklist case={}",
+            idx + 1
+        );
+        assert!(
+            ctx_a.work_used() == ctx_b.work_used(),
+            "double-run work mismatch at checklist case={}",
+            idx + 1
+        );
+
+        let mut idem_empty_ctx = default_context();
+        let idem_empty = run_a.refine(&empty, &mut idem_empty_ctx).unwrap();
+        assert!(
+            idem_empty.equals(&run_a, &mut check_ctx).unwrap(),
+            "not idempotent under empty scope at checklist case={}",
+            idx + 1
+        );
+
+        let mut idem_scope_ctx = default_context();
+        let idem_scope = run_a.refine(&scope, &mut idem_scope_ctx).unwrap();
+        assert!(
+            idem_scope.equals(&run_a, &mut check_ctx).unwrap(),
+            "not idempotent under active scope at checklist case={}",
+            idx + 1
+        );
+    }
+
+    // Part 2: 240 seeded deterministic compound expressions covering all 11
+    // functions, signs, period shifts, piecewise, formal calls, and scopes.
+    let scope_specs = [
+        "",
+        "x: real",
+        "x: positive",
+        "x: negative",
+        "x: nonnegative",
+        "x: nonpositive",
+        "x: real, y: real",
+        "x: positive, y: negative, n: positive, n: integer",
+    ];
+    let mut ok_cases = 0_u64;
+    let mut err_cases = 0_u64;
+
+    for index in 0..240_u64 {
+        let attempt = catch_unwind(|| {
+            let mut seq = Sequence::new(RANDOM_REFINE_SEED + index);
+            let src = build_random_refine_source(&mut seq, 2);
+            let scope_src = *seq.pick(&scope_specs);
+
+            let mut setup = default_context();
+            let scope = scope_or_empty(scope_src, &mut setup);
+            let Ok(fv) = FunctionValue::parse(&src, Assumptions::new(), &mut setup) else {
+                return (false, true);
+            };
+
+            let mut ctx_a = default_context();
+            let res_a = fv.refine(&scope, &mut ctx_a);
+            let mut ctx_b = default_context();
+            let res_b = fv.refine(&scope, &mut ctx_b);
+
+            assert!(
+                ctx_a.work_used() == ctx_b.work_used(),
+                "seeded work mismatch at index={index}"
+            );
+
+            match (res_a, res_b) {
+                (Ok(a), Ok(b)) => {
+                    assert!(
+                        a.equals(&b, &mut setup).unwrap(),
+                        "seeded double-run mismatch at index={index}"
+                    );
+                    let mut idem_ctx = default_context();
+                    let idem = a.refine(&Assumptions::new(), &mut idem_ctx).unwrap();
+                    assert!(
+                        idem.equals(&a, &mut setup).unwrap(),
+                        "seeded idempotence mismatch at index={index}"
+                    );
+                    let mut idem_s_ctx = default_context();
+                    let idem_s = a.refine(&scope, &mut idem_s_ctx).unwrap();
+                    assert!(
+                        idem_s.equals(&a, &mut setup).unwrap(),
+                        "seeded scoped idempotence mismatch at index={index}"
+                    );
+                    (true, false)
+                }
+                (Err(ea), Err(eb)) => {
+                    assert!(
+                        ea.kind() == eb.kind(),
+                        "seeded error mismatch at index={index}"
+                    );
+                    assert!(
+                        ea.kind() != ErrorKind::Fault(FaultKind::Internal),
+                        "internal fault at index={index}"
+                    );
+                    (false, true)
+                }
+                _ => panic!("seeded ok/err disagreement at index={index}"),
+            }
+        });
+        assert!(attempt.is_ok(), "seeded case panicked at index={index}");
+        let (was_ok, was_err) = attempt.unwrap();
+        if was_ok {
+            ok_cases += 1;
+        }
+        if was_err {
+            err_cases += 1;
+        }
+    }
+
+    assert!(
+        ok_cases >= 120,
+        "expected >= 120 refined cases, got {ok_cases}"
+    );
+    assert!(ok_cases + err_cases == 240);
+}
+
+#[test]
+fn refinement_preserves_domains_when_bypassing_parse_and_merging_scopes() {
+    let c = &mut default_context();
+    let empty = Assumptions::new();
+    let x_real = parse_scope("x: real", c).unwrap();
+    let x_pos = parse_scope("x: positive", c).unwrap();
+    let x_neg = parse_scope("x: negative", c).unwrap();
+    let y_neg = parse_scope("y: negative", c).unwrap();
+    let n_pos_int = parse_scope("n: positive, n: integer", c).unwrap();
+    let cond_true = parse_condition("true", c).unwrap();
+
+    // 1. Bypassing `parse` via `FunctionValue::new` with a `true` condition
+    //    must still emit and preserve left-side domain obligations.
+    for (idx, (term_src, want_cond)) in [
+        ("exp(log(x))", "x != 0"),
+        ("sin(asin(x))", "and(x <= 1, x >= -1, is_real(x))"),
+        ("cos(acos(x))", "and(x <= 1, x >= -1, is_real(x))"),
+        ("tan(atan(x))", "is_real(x)"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let raw_term = parse(term_src, c).unwrap();
+        let fv = FunctionValue::new(raw_term, cond_true.clone(), empty.clone(), c).unwrap();
+        let refined = fv.refine(&empty, c).unwrap();
+        assert_refine_value(&refined, "x", want_cond, c, idx);
+    }
+
+    // 2. Non-total `or(1/x > 0, not(1/x > 0))` under `{x: real}` and
+    //    `or(log(x) > 0, not(log(x) > 0))` under `{x: positive}` must NOT fold
+    //    to `true` (domain-partial operands cannot be dropped by bivalent folding).
+    let one = parse("1", c).unwrap();
+    let non_total_inv = parse_condition("or(1/x > 0, not(1/x > 0))", c).unwrap();
+    let fv_inv = FunctionValue::new(one.clone(), non_total_inv.clone(), x_real.clone(), c).unwrap();
+    let ref_inv = fv_inv.refine(&empty, c).unwrap();
+    assert!(
+        ref_inv.condition().equals(&non_total_inv, c).unwrap(),
+        "non-total 1/x bivalent condition must not fold to true"
+    );
+    assert!(is_truth(ref_inv.condition()).is_none());
+
+    let non_total_log = parse_condition("or(log(x) > 0, not(log(x) > 0))", c).unwrap();
+    let fv_log_or = FunctionValue::new(one, non_total_log.clone(), x_pos.clone(), c).unwrap();
+    let ref_log_or = fv_log_or.refine(&empty, c).unwrap();
+    assert!(
+        ref_log_or.condition().equals(&non_total_log, c).unwrap(),
+        "non-total log(x) bivalent condition must not fold to true"
+    );
+
+    // 3. `piecewise(x > 0, sqrt(x^2), abs(x))` and equal-branch collapse:
+    //    preserves `or(x > 0, not(x > 0))` when `x` is unconstrained complex,
+    //    and folds to `true` when `{x: real}`.
+    let pw_parsed =
+        FunctionValue::parse("piecewise(x > 0, sqrt(x^2), abs(x))", empty.clone(), c).unwrap();
+    let pw_complex = pw_parsed.refine(&empty, c).unwrap();
+    assert_refine_value(
+        &pw_complex,
+        "piecewise(x > 0, sqrt(x^2), abs(x))",
+        "or(x > 0, not(x > 0))",
+        c,
+        10,
+    );
+    let pw_real = pw_parsed.refine(&x_real, c).unwrap();
+    assert_refine_value(&pw_real, "abs(x)", "true", c, 11);
+
+    let eq_pw_term = parse("piecewise(x > 0, abs(x), abs(x))", c).unwrap();
+    let eq_pw_new = FunctionValue::new(eq_pw_term, cond_true.clone(), empty.clone(), c).unwrap();
+    let eq_pw_complex = eq_pw_new.refine(&empty, c).unwrap();
+    assert_refine_value(&eq_pw_complex, "abs(x)", "or(x > 0, not(x > 0))", c, 12);
+    let eq_pw_real = eq_pw_new.refine(&x_real, c).unwrap();
+    assert_refine_value(&eq_pw_real, "abs(x)", "true", c, 13);
+
+    let raw_pw_term = parse("piecewise(x > 0, sqrt(x^2), abs(x))", c).unwrap();
+    let raw_pw_new = FunctionValue::new(raw_pw_term, cond_true.clone(), empty.clone(), c).unwrap();
+    let raw_pw_real = raw_pw_new.refine(&x_real, c).unwrap();
+    assert_refine_value(&raw_pw_real, "abs(x)", "true", c, 14);
+
+    // 4. `extra` scope merging: additive refinement, disjoint union, and
+    //    contradiction detection.
+    let fv_real_sq = FunctionValue::parse("sqrt(x^2)", x_real.clone(), c).unwrap();
+    let merged_pos = fv_real_sq.refine(&x_pos, c).unwrap();
+    assert_refine_value(&merged_pos, "x", "true", c, 20);
+    assert!(merged_pos.assumptions() == &x_pos);
+
+    let fv_two_vars = FunctionValue::parse("sqrt(x^2) + abs(y)", x_real.clone(), c).unwrap();
+    let merged_two = fv_two_vars.refine(&y_neg, c).unwrap();
+    assert_refine_value(&merged_two, "abs(x) - y", "true", c, 21);
+    let expected_two_scope = parse_scope("x: real, y: negative", c).unwrap();
+    assert!(merged_two.assumptions() == &expected_two_scope);
+
+    let fv_pos = FunctionValue::parse("abs(x)", x_pos.clone(), c).unwrap();
+    let err = fv_pos.refine(&x_neg, c).unwrap_err();
+    assert_fault_kind(&err, FaultKind::ContradictoryAssumptions, 22);
+
+    // 5. Sign-implied rational constant comparisons (direct and mirrored),
+    //    positive integer `n >= 1`, and non-real `i > 0` preservation.
+    let asin_pos = parse_and_refine("asin(x)", &x_pos, c).unwrap();
+    assert_refine_value(&asin_pos, "asin(x)", "x <= 1", c, 30);
+
+    let sin_asin_pos = parse_and_refine("sin(asin(x))", &x_pos, c).unwrap();
+    assert_refine_value(&sin_asin_pos, "x", "x <= 1", c, 31);
+
+    let x_sym = parse("x", c).unwrap();
+    for (idx, (scope, cond_src, expected_cond)) in [
+        (&x_pos, "-1 <= x", "true"),
+        (&x_pos, "0 < x", "true"),
+        (&x_neg, "1 >= x", "true"),
+        (&n_pos_int, "n >= 1", "true"),
+        (&n_pos_int, "1 <= n", "true"),
+        (&n_pos_int, "n >= 2", "n >= 2"),
+        (&empty, "i > 0", "i > 0"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let cond = parse_condition(cond_src, c).unwrap();
+        let fv = FunctionValue::new(x_sym.clone(), cond, (*scope).clone(), c).unwrap();
+        let refined = fv.refine(&empty, c).unwrap();
+        assert_refine_cond(refined.condition(), expected_cond, c, 40 + idx);
+    }
+
+    let rootn_pos_int = parse_and_refine("rootn(x, n)", &n_pos_int, c).unwrap();
+    assert_refine_value(&rootn_pos_int, "rootn(x, n)", "true", c, 50);
+
+    let imag_pw = parse_and_refine("piecewise(i > 0, 1, 2)", &empty, c).unwrap();
+    assert_refine_value(
+        &imag_pw,
+        "piecewise(i > 0, 1, 2)",
+        "or(i > 0, not(i > 0))",
+        c,
+        51,
+    );
+
+    // 6. Odd parity + inverse composition idempotence.
+    for (idx, (scope, input, want_term, want_cond)) in [
+        (
+            &empty,
+            "sin(-asin(x) + 2*pi)",
+            "-x",
+            "and(x <= 1, x >= -1, is_real(x))",
+        ),
+        (
+            &x_real,
+            "sin(-asin(x) + 2*pi)",
+            "-x",
+            "and(x <= 1, x >= -1)",
+        ),
+        (
+            &empty,
+            "tan(-atan(x) + pi)",
+            "-x",
+            "and(cos(pi - atan(x)) != 0, is_real(x))",
+        ),
+        (
+            &x_real,
+            "tan(-atan(x) + pi)",
+            "-x",
+            "cos(pi - atan(x)) != 0",
+        ),
+        (&empty, "tan(-atan(x) + 2*pi)", "-x", "is_real(x)"),
+        (&x_real, "tan(-atan(x) + 2*pi)", "-x", "true"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let refined = parse_and_refine(input, scope, c).unwrap();
+        assert_refine_value(&refined, want_term, want_cond, c, 60 + idx);
+        let again = refined.refine(&empty, c).unwrap();
+        assert!(
+            again.equals(&refined, c).unwrap(),
+            "odd-parity inverse composition not idempotent at case={idx}"
+        );
+    }
+
+    // 7. Newly exposed negative-exponent witness cancellation during refinement
+    //    and strong-Kleene unselected-branch preservation under `{x: zero}`.
+    let witness_pos = parse_and_refine("sqrt(x^2) * x^(-1)", &x_pos, c).unwrap();
+    assert_refine_value(&witness_pos, "1", "true", c, 70);
+
+    let witness_real = parse_and_refine("sqrt(x^2) * abs(x)^(-1)", &x_real, c).unwrap();
+    assert_refine_value(&witness_real, "1", "abs(x) != 0", c, 71);
+
+    let witness_exp_log = parse_and_refine("exp(log(x)) / x", &empty, c).unwrap();
+    assert_refine_value(&witness_exp_log, "1", "x != 0", c, 72);
+
+    let x_zero = parse_scope("x: zero", c).unwrap();
+    let pw_unselected_log = parse_and_refine("piecewise(x > 0, log(x), 1)", &x_zero, c).unwrap();
+    assert_refine_value(&pw_unselected_log, "1", "true", c, 73);
+
+    let pw_selected_log_err =
+        parse_and_refine("piecewise(x > 0, 1, log(x))", &x_zero, c).unwrap_err();
+    assert_fault_kind(&pw_selected_log_err, FaultKind::OutsideDomain, 74);
+
+    // 8. Negative-exponent comparison folding under sign scopes.
+    let inv_gt_zero = parse_condition("1/x > 0", c).unwrap();
+    let fv_inv_pos =
+        FunctionValue::new(x_sym.clone(), inv_gt_zero.clone(), x_pos.clone(), c).unwrap();
+    let ref_inv_pos = fv_inv_pos.refine(&empty, c).unwrap();
+    assert_refine_value(&ref_inv_pos, "x", "true", c, 75);
+
+    let fv_inv_neg = FunctionValue::new(x_sym.clone(), inv_gt_zero, x_neg, c).unwrap();
+    let err_inv_neg = fv_inv_neg.refine(&empty, c).unwrap_err();
+    assert_fault_kind(&err_inv_neg, FaultKind::OutsideDomain, 76);
+
+    // 9. Erased-atom domain preservation (piecewise branch negative powers,
+    //    partial registered calls, nested registry-range nonzero, formal calls).
+    let pw_nested_div_abs = parse_and_refine(
+        "piecewise(abs(piecewise(x > 0, 1, 1/y)) >= 0, 1, 2)",
+        &x_real,
+        c,
+    )
+    .unwrap();
+    assert_refine_value(
+        &pw_nested_div_abs,
+        "1",
+        "or(x > 0, and(y != 0, not(x > 0)))",
+        c,
+        77,
+    );
+
+    let pw_nested_div_complex = parse_and_refine(
+        "piecewise(is_complex(piecewise(x > 0, 1, 1/y)), 1, 2)",
+        &x_real,
+        c,
+    )
+    .unwrap();
+    assert_refine_value(
+        &pw_nested_div_complex,
+        "1",
+        "or(x > 0, and(y != 0, not(x > 0)))",
+        c,
+        78,
+    );
+
+    let pw_nested_div_exp = parse_and_refine(
+        "piecewise(exp(piecewise(x > 0, 1, 1/y)) != 0, 1, 2)",
+        &x_real,
+        c,
+    )
+    .unwrap();
+    assert_refine_value(
+        &pw_nested_div_exp,
+        "1",
+        "or(x > 0, and(y != 0, not(x > 0)))",
+        c,
+        79,
+    );
+
+    let one = parse("1", c).unwrap();
+    let is_real_asin = parse_condition("is_real(asin(x))", c).unwrap();
+    let ref_asin_dom = FunctionValue::new(one.clone(), is_real_asin, empty.clone(), c)
+        .unwrap()
+        .refine(&empty, c)
+        .unwrap();
+    assert_refine_value(
+        &ref_asin_dom,
+        "1",
+        "and(x <= 1, x >= -1, is_real(x))",
+        c,
+        80,
+    );
+
+    let is_real_tan = parse_condition("is_real(tan(x))", c).unwrap();
+    let ref_tan_dom = FunctionValue::new(one.clone(), is_real_tan, x_real.clone(), c)
+        .unwrap()
+        .refine(&empty, c)
+        .unwrap();
+    assert_refine_value(&ref_tan_dom, "1", "cos(x) != 0", c, 81);
+
+    let cos_atan_tan = parse_condition("cos(atan(tan(x))) != 0", c).unwrap();
+    let ref_cos_atan_tan = FunctionValue::new(one.clone(), cos_atan_tan, x_real.clone(), c)
+        .unwrap()
+        .refine(&empty, c)
+        .unwrap();
+    assert_refine_value(&ref_cos_atan_tan, "1", "cos(x) != 0", c, 82);
+
+    let abs_log_ge = parse_condition("abs(log(x)) >= 0", c).unwrap();
+    let ref_abs_log = FunctionValue::new(one.clone(), abs_log_ge, empty.clone(), c)
+        .unwrap()
+        .refine(&empty, c)
+        .unwrap();
+    assert_refine_value(&ref_abs_log, "1", "x != 0", c, 83);
+
+    let is_complex_deriv = parse_condition("is_complex(derivative(x, x, 1))", c).unwrap();
+    let ref_deriv_dom = FunctionValue::new(one.clone(), is_complex_deriv, empty.clone(), c)
+        .unwrap()
+        .refine(&empty, c)
+        .unwrap();
+    assert_refine_value(&ref_deriv_dom, "1", "defined(derivative(x, x, 1))", c, 84);
+
+    // 10. Negative-exponent witness removal inside refined condition operands.
+    let err_cond_witness_refuted =
+        parse_and_refine("0 * log(sqrt(x^2) * x^(-1) - 1)", &x_pos, c).unwrap_err();
+    assert_fault_kind(&err_cond_witness_refuted, FaultKind::OutsideDomain, 85);
+
+    let pw_cond_witness =
+        parse_and_refine("piecewise(sqrt(x^2) * x^(-1) == 1, 1, 2)", &x_pos, c).unwrap();
+    assert_refine_value(&pw_cond_witness, "1", "true", c, 86);
+
+    // 11. Strict negative-exponent survival on folded atoms under weak scopes,
+    //     large-integer period shifts, negative pi/2 tangent boundary, non-rational
+    //     pi multiples, and rootn/tan/piecewise non-totality in bivalent or.
+    let is_real_inv = parse_condition("is_real(1/x)", c).unwrap();
+    let ref_is_real_inv = FunctionValue::new(one.clone(), is_real_inv, x_real.clone(), c)
+        .unwrap()
+        .refine(&empty, c)
+        .unwrap();
+    assert_refine_value(&ref_is_real_inv, "1", "x != 0", c, 87);
+
+    let inv_ne_zero = parse_condition("1/x != 0", c).unwrap();
+    let ref_inv_ne_zero = FunctionValue::new(one.clone(), inv_ne_zero, empty.clone(), c)
+        .unwrap()
+        .refine(&empty, c)
+        .unwrap();
+    assert_refine_value(&ref_inv_ne_zero, "1", "x != 0", c, 88);
+
+    let pw_inv_eq_zero = parse_and_refine("piecewise(1/x == 0, 1, 2)", &empty, c).unwrap();
+    assert_refine_value(&pw_inv_eq_zero, "2", "x != 0", c, 89);
+
+    let big_period =
+        parse_and_refine("sin((100000000000000000000000000 + 1)/3 * pi)", &empty, c).unwrap();
+    assert_refine_value(&big_period, "-sin(1/3*pi)", "true", c, 90);
+
+    let tan_neg_half_pi = parse_and_refine("tan(x - pi/2)", &empty, c).unwrap();
+    assert_refine_value(
+        &tan_neg_half_pi,
+        "-tan(1/2*pi - x)",
+        "cos(1/2*pi - x) != 0",
+        c,
+        91,
+    );
+
+    let tan_i_neg_half_pi = parse_and_refine("tan(i - pi/2)", &empty, c).unwrap();
+    assert_refine_value(
+        &tan_i_neg_half_pi,
+        "tan(i + 1/2*pi)",
+        "cos(i - 1/2*pi) != 0",
+        c,
+        92,
+    );
+
+    let non_rat_sin = parse_and_refine("sin(x*pi)", &empty, c).unwrap();
+    assert_refine_value(&non_rat_sin, "sin(pi*x)", "true", c, 93);
+
+    let non_rat_exp = parse_and_refine("exp(x*i*pi)", &empty, c).unwrap();
+    assert_refine_value(&non_rat_exp, "exp(i*pi*x)", "true", c, 94);
+
+    for (biv_idx, cond_src) in [
+        "or(rootn(x, n) > 0, not(rootn(x, n) > 0))",
+        "or(tan(x) > 0, not(tan(x) > 0))",
+        "or(piecewise(x > 0, x, -x) > 0, not(piecewise(x > 0, x, -x) > 0))",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let cond = parse_condition(cond_src, c).unwrap();
+        let fv_biv = FunctionValue::new(x_sym.clone(), cond, x_real.clone(), c).unwrap();
+        let ref_biv = fv_biv.refine(&empty, c).unwrap();
+        assert!(
+            is_truth(ref_biv.condition()).is_none(),
+            "non-total bivalent or folded unexpectedly at idx={biv_idx}"
+        );
+    }
+
+    // 12. Strong-Kleene connective domains inside erased `piecewise` guards
+    //     and `substitute` binding RHS domains.
+    let x_real_y_zero = parse_scope("x: real, y: zero", c).unwrap();
+    let x_pos_y_zero = parse_scope("x: positive, y: zero", c).unwrap();
+    let x_zero_y_zero = parse_scope("x: zero, y: zero", c).unwrap();
+    let y_zero = parse_scope("y: zero", c).unwrap();
+
+    let pw_or_log_src = "piecewise(abs(piecewise(or(x == 0, log(y) > 0), 1, 2)) >= 0, 1, 2)";
+    let pw_or_log_rz = parse_and_refine(pw_or_log_src, &x_real_y_zero, c).unwrap();
+    assert_refine_value(&pw_or_log_rz, "1", "x == 0", c, 95);
+
+    let err_pw_or_log_pz = parse_and_refine(pw_or_log_src, &x_pos_y_zero, c).unwrap_err();
+    assert_fault_kind(&err_pw_or_log_pz, FaultKind::OutsideDomain, 96);
+
+    let pw_or_log_real = parse_and_refine(pw_or_log_src, &x_real, c).unwrap();
+    let pw_or_log_real_term = pw_or_log_real.display(c).unwrap();
+    assert!(
+        pw_or_log_real_term == "1",
+        "unexpected term at case=97 len={}",
+        pw_or_log_real_term.len()
+    );
+    let pw_or_log_zz = pw_or_log_real.refine(&x_zero_y_zero, c).unwrap();
+    assert_refine_value(&pw_or_log_zz, "1", "true", c, 97);
+
+    let pw_or_div_src = "piecewise(abs(piecewise(or(x == 0, 1/y > 0), 1, 2)) >= 0, 1, 2)";
+    let pw_or_div_rz = parse_and_refine(pw_or_div_src, &x_real_y_zero, c).unwrap();
+    assert_refine_value(&pw_or_div_rz, "1", "x == 0", c, 98);
+
+    let pw_or_div_zz = parse_and_refine(pw_or_div_src, &x_zero_y_zero, c).unwrap();
+    assert_refine_value(&pw_or_div_zz, "1", "true", c, 99);
+
+    let err_pw_or_div_pz = parse_and_refine(pw_or_div_src, &x_pos_y_zero, c).unwrap_err();
+    assert_fault_kind(&err_pw_or_div_pz, FaultKind::OutsideDomain, 100);
+
+    let pw_and_div_src = "piecewise(abs(piecewise(and(x == 0, 1/y > 0), 1, 2)) >= 0, 1, 2)";
+    let pw_and_div_rz = parse_and_refine(pw_and_div_src, &x_real_y_zero, c).unwrap();
+    let pw_and_div_term = pw_and_div_rz.display(c).unwrap();
+    let pw_and_div_cond = pw_and_div_rz.condition().display(c).unwrap();
+    assert!(
+        pw_and_div_term == "1" && pw_and_div_cond.contains("not(x == 0)"),
+        "unexpected and-connective refinement at case=101 len={}",
+        pw_and_div_cond.len()
+    );
+    let pw_and_div_from_rz_pos = pw_and_div_rz.refine(&x_pos, c).unwrap();
+    assert_refine_value(&pw_and_div_from_rz_pos, "1", "true", c, 101);
+    let err_pw_and_div_from_rz_zero = pw_and_div_rz.refine(&x_zero, c).unwrap_err();
+    assert_fault_kind(&err_pw_and_div_from_rz_zero, FaultKind::OutsideDomain, 101);
+
+    let pw_and_div_pz = parse_and_refine(pw_and_div_src, &x_pos_y_zero, c).unwrap();
+    assert_refine_value(&pw_and_div_pz, "1", "true", c, 102);
+
+    let err_pw_and_div_zz = parse_and_refine(pw_and_div_src, &x_zero_y_zero, c).unwrap_err();
+    assert_fault_kind(&err_pw_and_div_zz, FaultKind::OutsideDomain, 103);
+
+    let sub_log_cond = parse_condition("is_complex(substitute(1, x = log(y)))", c).unwrap();
+    let err_sub_log_zero = FunctionValue::new(one.clone(), sub_log_cond.clone(), y_zero, c)
+        .unwrap()
+        .refine(&empty, c)
+        .unwrap_err();
+    assert_fault_kind(&err_sub_log_zero, FaultKind::OutsideDomain, 104);
+
+    let ref_sub_log = FunctionValue::new(one.clone(), sub_log_cond, empty.clone(), c)
+        .unwrap()
+        .refine(&empty, c)
+        .unwrap();
+    let ref_sub_log_term = ref_sub_log.display(c).unwrap();
+    let ref_sub_log_cond = ref_sub_log.condition().display(c).unwrap();
+    assert!(
+        ref_sub_log_term == "1"
+            && ref_sub_log_cond.contains("y != 0")
+            && ref_sub_log_cond.contains("defined(substitute(1, x = log(y)))"),
+        "missing substitute rhs or defined domain at case=105 len={}",
+        ref_sub_log_cond.len()
+    );
+
+    let sub_opaque_target = parse_condition("is_complex(substitute(1/x, x = 1))", c).unwrap();
+    let ref_sub_opaque = FunctionValue::new(one, sub_opaque_target, x_zero, c)
+        .unwrap()
+        .refine(&empty, c)
+        .unwrap();
+    assert_refine_value(
+        &ref_sub_opaque,
+        "1",
+        "defined(substitute(x^(-1), x = 1))",
+        c,
+        106,
+    );
+}
+
+#[test]
+fn refinement_deep_nesting_on_a_2_mib_stack() {
+    on_small_stack(|| {
+        let wide = Limits::new()
+            .with_max_depth(2_048)
+            .with_max_work(50_000_000)
+            .with_max_nodes(500_000)
+            .with_max_storage_bytes(64 << 20)
+            .with_max_input_bytes(1 << 20)
+            .with_max_output_bytes(1 << 20);
+        let mut c = context(wide);
+        let empty = Assumptions::new();
+        let x_pos = parse_scope("x: positive", &mut c).unwrap();
+        let x_real = parse_scope("x: real", &mut c).unwrap();
+
+        // 500-level nested alternating `abs(...)` / `sin(...)` chain.
+        let mut alt_src = String::from("x + 2*pi");
+        let mut alt_expected = String::from("x");
+        for idx in 0..500_usize {
+            let head = if idx % 2 == 0 { "sin" } else { "abs" };
+            alt_src = format!("{head}({alt_src})");
+            alt_expected = format!("{head}({alt_expected})");
+        }
+        let fv_alt = FunctionValue::parse(&alt_src, empty.clone(), &mut c).unwrap();
+        assert!(fv_alt.term().depth() > 500);
+        let ref_alt = fv_alt.refine(&empty, &mut c).unwrap();
+        assert_refine_value(&ref_alt, &alt_expected, "true", &mut c, 1);
+
+        // 500-level nested `sin(...)` around `abs(x)` under `{x: positive}`.
+        let mut sin_src = String::from("abs(x)");
+        let mut sin_expected = String::from("x");
+        for _ in 0..500_usize {
+            sin_src = format!("sin({sin_src})");
+            sin_expected = format!("sin({sin_expected})");
+        }
+        let fv_sin = FunctionValue::parse(&sin_src, empty.clone(), &mut c).unwrap();
+        assert!(fv_sin.term().depth() > 500);
+        let ref_sin = fv_sin.refine(&x_pos, &mut c).unwrap();
+        assert_refine_value(&ref_sin, &sin_expected, "true", &mut c, 2);
+
+        // 500-level nested `piecewise(x > 0, ..., 1)`:
+        // collapses completely under `{x: positive}` and refines iteratively
+        // without stack overflow under `{x: real}`.
+        let mut pw_src = String::from("sqrt(x^2)");
+        for _ in 0..500_usize {
+            pw_src = format!("piecewise(x > 0, {pw_src}, 1)");
+        }
+        let fv_pw = FunctionValue::parse(&pw_src, empty, &mut c).unwrap();
+        assert!(fv_pw.term().depth() > 500);
+
+        let ref_pw_pos = fv_pw.refine(&x_pos, &mut c).unwrap();
+        assert_refine_value(&ref_pw_pos, "x", "true", &mut c, 3);
+
+        let ref_pw_real = fv_pw.refine(&x_real, &mut c).unwrap();
+        assert!(ref_pw_real.term().depth() > 500);
+        assert!(is_truth(ref_pw_real.condition()) == Some(true));
+    });
+}
+
+#[test]
+fn refinement_limits_cancellation_and_rollback() {
+    let mut setup = default_context();
+    let empty = Assumptions::new();
+    let held = Storage::new(2, 16);
+
+    let cases = [
+        ("x: positive", "sin(2*pi + exp(log(sqrt(x^2))))"),
+        ("x: real", "piecewise(x > 0, sqrt(x^2), abs(x))"),
+        ("", "tan(-x + 3*pi/2)"),
+    ];
+
+    for (idx, (scope_src, input)) in cases.iter().enumerate() {
+        let scope = scope_or_empty(scope_src, &mut setup);
+        let fv = FunctionValue::parse(input, empty.clone(), &mut setup).unwrap();
+        let fv_snapshot = fv.clone();
+        let scope_snapshot = scope.clone();
+
+        // Baseline work and cancel-poll count.
+        let baseline_probe = CountingProbe::never();
+        let mut baseline_ctx = observed_context(Limits::new(), &baseline_probe);
+        let baseline = fv.refine(&scope, &mut baseline_ctx).unwrap();
+        let exact_work = baseline_ctx.work_used();
+        let total_polls = baseline_probe.polls();
+        assert!(exact_work > 0, "expected positive work at case={idx}");
+        assert!(total_polls > 0, "expected positive polls at case={idx}");
+
+        // Work limit: `exact_work` succeeds, `exact_work - 1` fails with
+        // `ResourceLimit(Work)` and leaves `fv` and `context.retained()` intact.
+        let mut ok_ctx = context(Limits::new().with_max_work(exact_work));
+        let g = ok_ctx.reserve(held).unwrap();
+        let ok_res = fv.refine(&scope, &mut ok_ctx).unwrap();
+        assert!(ok_res.equals(&baseline, &mut setup).unwrap());
+        assert!(ok_ctx.retained() == held);
+        ok_ctx.release(g);
+
+        let mut fail_ctx = context(Limits::new().with_max_work(exact_work - 1));
+        let g = fail_ctx.reserve(held).unwrap();
+        let err = fv.refine(&scope, &mut fail_ctx).unwrap_err();
+        assert_limit_field(&err, LimitField::Work, idx);
+        assert!(fail_ctx.retained() == held);
+        assert!(fv.equals(&fv_snapshot, &mut setup).unwrap());
+        assert!(scope == scope_snapshot);
+        fail_ctx.release(g);
+
+        // Tight node and storage byte limits also roll back retained storage.
+        let mut node_ctx = context(Limits::new().with_max_nodes(2));
+        let g = node_ctx.reserve(Storage::new(1, 4)).unwrap();
+        let err = fv.refine(&scope, &mut node_ctx).unwrap_err();
+        assert_limit_field(&err, LimitField::Nodes, 10 + idx);
+        assert!(node_ctx.retained() == Storage::new(1, 4));
+        node_ctx.release(g);
+
+        let mut byte_ctx = context(Limits::new().with_max_storage_bytes(16));
+        let g = byte_ctx.reserve(Storage::new(1, 4)).unwrap();
+        let err = fv.refine(&scope, &mut byte_ctx).unwrap_err();
+        assert_limit_field(&err, LimitField::StorageBytes, 20 + idx);
+        assert!(byte_ctx.retained() == Storage::new(1, 4));
+        byte_ctx.release(g);
+
+        // Immediate cancellation via `CancelFlag`.
+        let flag = CancelFlag::new();
+        flag.cancel();
+        let mut flag_ctx = Context::new(Limits::new(), flag);
+        let g = flag_ctx.reserve(held).unwrap();
+        let err = fv.refine(&scope, &mut flag_ctx).unwrap_err();
+        assert!(err.kind() == ErrorKind::Cancelled);
+        assert!(flag_ctx.retained() == held);
+        assert!(fv.equals(&fv_snapshot, &mut setup).unwrap());
+        flag_ctx.release(g);
+
+        // Cancellation at every charge point `1..=total_polls`.
+        for k in 1..=total_polls {
+            let probe = CountingProbe::after(k - 1);
+            let mut cancel_ctx = observed_context(Limits::new(), &probe);
+            let g = cancel_ctx.reserve(held).unwrap();
+            let err = fv.refine(&scope, &mut cancel_ctx).unwrap_err();
+            assert!(
+                err.kind() == ErrorKind::Cancelled,
+                "expected cancellation at case={idx} poll={k}"
+            );
+            assert!(probe.polls() == k);
+            assert!(cancel_ctx.retained() == held);
+            assert!(fv.equals(&fv_snapshot, &mut setup).unwrap());
+            cancel_ctx.release(g);
+        }
+
+        // Exact poll budget succeeds with identical work and result.
+        let pass_probe = CountingProbe::after(total_polls);
+        let mut pass_ctx = observed_context(Limits::new(), &pass_probe);
+        let g = pass_ctx.reserve(held).unwrap();
+        let pass_res = fv.refine(&scope, &mut pass_ctx).unwrap();
+        assert!(pass_probe.polls() == total_polls);
+        assert!(pass_ctx.work_used() == exact_work);
+        assert!(pass_ctx.retained() == held);
+        assert!(pass_res.equals(&baseline, &mut setup).unwrap());
+        pass_ctx.release(g);
+    }
+
+    // Quadratic inner loop in `absorb_and_or` charges every comparison pair.
+    let mut clauses = Vec::with_capacity(40);
+    for idx in 0..40_usize {
+        clauses.push(format!("or(a{idx} == 0, b{idx} == 0)"));
+    }
+    let big_and_src = format!("and({})", clauses.join(", "));
+    let big_and_cond = parse_condition(&big_and_src, &mut setup).unwrap();
+    let one = parse("1", &mut setup).unwrap();
+    let big_and_fv = FunctionValue::new(one, big_and_cond, empty.clone(), &mut setup).unwrap();
+
+    let mut quad_ctx = context(Limits::new().with_max_work(100_000));
+    let _ = big_and_fv.refine(&empty, &mut quad_ctx).unwrap();
+    let quad_work = quad_ctx.work_used();
+    assert!(
+        quad_work >= 40 * 40,
+        "expected quadratic absorption work >= 1600, got {quad_work}"
+    );
+
+    let mut tight_ctx = context(Limits::new().with_max_work(40 * 40 - 1));
+    let g = tight_ctx.reserve(held).unwrap();
+    let err = big_and_fv.refine(&empty, &mut tight_ctx).unwrap_err();
+    assert_limit_field(&err, LimitField::Work, 30);
+    assert!(tight_ctx.retained() == held);
+    tight_ctx.release(g);
+}

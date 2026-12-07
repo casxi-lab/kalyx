@@ -1,8 +1,9 @@
 # Function values
 
 This contract states the function-value representation, registry-driven domain
-accumulation, `piecewise` and formal-call domain scoping, and negative-exponent
-witness removal under conditions in kalyx. It applies to `src/functions.rs` and
+accumulation, `piecewise` and formal-call domain scoping, negative-exponent
+witness removal under conditions, and scoped local normalization via
+`FunctionValue::refine` in kalyx. It applies to `src/functions.rs` and
 its submodules under `src/functions/`.
 
 The [architecture](../../architecture.md#function-values) defines the
@@ -25,22 +26,23 @@ to [the term core](../terms/contract.md), the input grammar to
 - **Included.**
   - `FunctionValue` in `kalyx::functions` with constructors
     `FunctionValue::new`, `FunctionValue::parse`, and
-    `FunctionValue::from_term`, zero-charge accessors `term`, `condition`, and
-    `assumptions`, charged bounded `display`, charged structural `equals`, and
-    `StorageCost`.
+    `FunctionValue::from_term`, scoped refinement `FunctionValue::refine`,
+    zero-charge accessors `term`, `condition`, and `assumptions`, charged
+    bounded `display`, charged structural `equals`, and `StorageCost`.
   - `remove_negative_exponents` in `kalyx::functions`.
   - Registry-driven call-domain accumulation across all eleven registered
     functions, bottom-up domain preservation across annihilated subexpressions,
     lazy/strict/`undefined`/equal-branch handling for `piecewise`, strong
-    Kleene definedness for `and`/`or`, and formal `derivative`/`substitute`
-    condition scoping.
+    Kleene definedness for `and`/`or`, formal `derivative`/`substitute`
+    condition scoping, and iterative registry-driven scoped refinement
+    (`FEX-R09`, `FEX-R10`).
   - Command entries `fexpr` and `simplify` in the command dispatch table
     (`src/command/dispatch.rs`), `Answer::FunctionValue`, and single-line
     `answer` serialization (`src/command/line.rs`, `Assumptions::format_scope`
     in `src/assumptions.rs`).
 - **Excluded, with their owners.**
-  - Scoped rewriting (`f-refine`) and assumption queries (`ask`, `f-ask`): the
-    scoped rewriting and assumption-query components of release 0.2.
+  - Command-entry operations `f-refine`, `ask`, and `f-ask` with `Answer::Query`
+    and `QueryAnswer`: planned in the command entry for release 0.2.
   - Simultaneous substitution and evaluation (`at`): the substitution and
     evaluation component of release 0.2.
   - Symbolic differentiation rules: the symbolic differentiation component of
@@ -66,6 +68,7 @@ The module `kalyx::functions` exports:
   - `assumptions(&self) -> &Assumptions` (zero charge)
   - `display(&self, context: &mut Context) -> Result<String>`
     ([convention 10](../../conventions/public-api.md#10-bounded-output))
+  - `refine(&self, extra: &Assumptions, context: &mut Context) -> Result<Self>`
   - `equals(&self, other: &Self, context: &mut Context) -> Result<bool>`
   - `impl StorageCost for FunctionValue`
 - `remove_negative_exponents(term: &Term, context: &mut Context) -> Result<(Term, Term)>`
@@ -234,8 +237,9 @@ by an explicit parameter.
 
 **Iterative traversal and charged collection operations.**
 Every traversal in `build_from_syntax`, `build_from_term`,
-`strict_negative_bases`, and `remove_negative_exponents` runs iteratively over
-an explicit heap stack with zero native recursion
+`strict_negative_bases`, `remove_negative_exponents`, and
+`FunctionValue::refine` runs iteratively over an explicit heap stack with zero
+native recursion
 ([convention 15](../../conventions/public-api.md#15-depth)). Sorting,
 deduplication, and set difference over `Term` lists use iterative bottom-up
 merge sort and two-pointer scans charging `context` at every step and comparing
@@ -261,6 +265,183 @@ cancellation, and deadlines. Errors from syntax building carry node byte spans
 via `Error::with_default_span`. No production path panics; broken internal
 invariants return `FaultKind::Internal`
 ([convention 12](../../conventions/public-api.md#12-no-panic)).
+
+### FEX-R09
+
+**Registry-driven scoped local normalization (`FunctionValue::refine`).**
+`FunctionValue::refine(&self, extra, context)` merges `self.assumptions()` with
+`extra` (failing with `FaultKind::ContradictoryAssumptions` on conflict) to
+form the active scope $S$, iteratively refines `self.term()` bottom-up under
+$S$, removes any newly exposed cancelled negative-exponent witnesses via
+`remove_negative_exponents` (repeating refinement only if witness removal
+changed the term), conjoins `self.condition()` with every preserved or newly
+emitted condition, simplifies the combined condition under $S$, and validates
+the final `(term, condition, scope)` through `FunctionValue::new` (rejecting a
+refuted `false` condition with `FaultKind::OutsideDomain` and checking combined
+`LimitScope::Value` storage).
+
+`FunctionValue::refine` is the sole execution site of scoped and
+domain-preserving local normalization rules: `Term::call`,
+`FunctionValue::parse`, `FunctionValue::from_term`, and `fexpr` never read
+assumption scopes and never apply periodic shifts, sign rules, or
+domain-changing inverse compositions. Every function property used by
+refinement is read strictly through `registry::lookup`, `registry::record`,
+`registry::items(id)` (`period`, `sign_rule`, `domain`, `principal_range`,
+`zeros_and_poles`, `inference`), and `registry::identity(...)` (with
+replacement call names taken from `registry::record(entry.records[...])`), with
+no separate per-function table. Formal `derivative`, `substitute`, and
+`defined(...)` nodes remain completely opaque.
+
+#### Scoped refinement rules
+
+| Rule | Registry slot / mechanism | Functions | Guard and action | Positive example | Negative example |
+| --- | --- | --- | --- | --- | --- |
+| `sqrt_sq` | `IDENTITIES[SqrtSq]` (`UnderAssumption`, `Real`) | `sqrt`, `abs` | Match exact $\sqrt{u^2}$ (`arg.as_power() == Some((u, 2))`; `rootn(u^2, 2)` already becomes `sqrt(u^2)` in `Term::call`); when `Assumptions::query(u, Real) == (True, Proved)`, rewrite to $\lvert u \rvert$ via `Term::call`. | `{x: real}`: `sqrt(x^2)` $\to$ `abs(x)` | `{}`: `sqrt(x^2)` stays `sqrt(x^2)`; `{x: real}`: `sqrt(x^4)` stays `sqrt(x^4)` |
+| `log_exp` | `IDENTITIES[LogExp]` (`UnderAssumption`, `PrincipalStrip`) | `log`, `exp` | Match $\log(\exp u)$; when $u$ is proved in $-\pi \lt \operatorname{Im} u \le \pi$ (`Assumptions::query(u, Real) == (True, Proved)`, or exact additive $u = r + c i\pi$ with proved `Real` $r$ and rational $-1 \lt c \le 1$; no transcendental approximation), rewrite to $u$. | `{x: real}`: `log(exp(x))` $\to$ `x`; `{}`: `log(exp(pi*i))` $\to$ `i*pi` | `{}`: `log(exp(x))` stays `log(exp(x))`; `{}`: `log(exp(4*i))` stays `log(exp(4*i))` |
+| `abs_nonneg` | `FunctionItems::sign_rule` (`Modulus`) | `abs` | Match $\lvert u \rvert$; when `Assumptions::query(u, Nonnegative) == (True, Proved)`, rewrite to $u$. | `{x: nonnegative}`: `abs(x)` $\to$ `x`; `{x: real}`: `abs(exp(x))` $\to$ `exp(x)` | `{x: real}`: `abs(x)` stays `abs(x)`; `{}`: `abs(x)` stays `abs(x)` |
+| `abs_nonpos` | `FunctionItems::sign_rule` (`Modulus`) | `abs` | Match $\lvert u \rvert$; when `Assumptions::query(u, Nonpositive) == (True, Proved)`, rewrite to $-u$. | `{x: nonpositive}`: `abs(x)` $\to$ `-x`; `{x: negative}`: `abs(x)` $\to$ `-x` | `{x: real}`: `abs(x)` stays `abs(x)`; `{x: nonzero}`: `abs(x)` stays `abs(x)` |
+| `period_twopi` | `FunctionItems::period` (`TwoPi`) | `sin`, `cos` | Decompose additive rational multiple $u = \text{rest} + q\pi$; when $q \notin (-1, 1]$, subtract $2 k \pi$ ($k = \lfloor (2a + D - 1)/(2D) \rfloor \ne 0$, $q = a/b$, $D = 2b$) to unique canonical residue $r \in (-1, 1]$ and rebuild via `Term::call`. | `{}`: `sin(x + 2*pi)` $\to$ `sin(x)`; `cos(-x - 3*pi)` $\to$ `cos(pi + x)` | `{}`: `sin(x + pi)` stays `sin(pi + x)`; `Term::call` keeps `sin(2*pi + x)` |
+| `period_pi` | `FunctionItems::period` (`Pi`) | `tan` | Decompose additive rational multiple $u = \text{rest} + q\pi$; when $q \notin (-1/2, 1/2]$, subtract $k\pi$ ($k \ne 0$, $D = b$) to unique canonical residue $r \in (-1/2, 1/2]$ and rebuild via `Term::call` while preserving domain $\cos u \ne 0$. | `{}`: `tan(x + pi)` $\to$ `tan(x)`; `tan(-x + 3*pi/2)` $\to$ `tan(1/2*pi - x)` | `{}`: `tan(x + pi/2)` stays `tan(1/2*pi + x)`; `Term::call` keeps `tan(pi + x)` |
+| `period_twopii` | `FunctionItems::period` (`TwoPiI`) | `exp` | Decompose additive rational multiple $u = \text{rest} + q i\pi$; when $q \notin (-1, 1]$, subtract $2 k i\pi$ ($k \ne 0$, $D = 2b$) to unique canonical residue $r \in (-1, 1]$ and rebuild via `Term::call`. | `{}`: `exp(x + 2*pi*i)` $\to$ `exp(x)`; `exp(2*pi*i)` $\to$ `1` | `{}`: `exp(x + pi*i)` stays `exp(x + i*pi)`; `Term::call` keeps `exp(2*i*pi)` |
+| `exp_log` | `IDENTITIES[ExpLog]` (`KeepsLeftDomain`, `Nonzero`) | `exp`, `log` | Match $\exp(\log u)$; rewrite directly to $u$ while conjoining left-side domain $u \ne 0$ into $C$, then simplify $C$ under $S$. | `{}`: `exp(log(x))` $\to$ `(x, x != 0)`; `{x: positive}`: $\to$ `(x, true)` | `{x: zero}`: `exp(log(x))` fails with `Fault(OutsideDomain)`; `Term::call` keeps `exp(log(x))` |
+| `sin_asin` | `IDENTITIES[SinAsin]` (`KeepsLeftDomain`, `RealUnitInterval`) | `sin`, `asin` | Match $\sin(\arcsin u)$; rewrite directly to $u$ while conjoining left-side domain `and(u <= 1, u >= -1, is_real(u))` into $C$, then simplify $C$ under $S$. | `{}`: `sin(asin(x))` $\to$ `(x, and(x <= 1, x >= -1, is_real(x)))`; `{x: real}`: $\to$ `(x, and(x <= 1, x >= -1))` | `{x: real}`: `asin(sin(x))` stays `asin(sin(x))`; `Term::call` keeps `sin(asin(x))` |
+| `cos_acos` | `IDENTITIES[CosAcos]` (`KeepsLeftDomain`, `RealUnitInterval`) | `cos`, `acos` | Match $\cos(\arccos u)$; rewrite directly to $u$ while conjoining left-side domain `and(u <= 1, u >= -1, is_real(u))` into $C$, then simplify $C$ under $S$. | `{}`: `cos(acos(x))` $\to$ `(x, and(x <= 1, x >= -1, is_real(x)))`; `{x: real}`: $\to$ `(x, and(x <= 1, x >= -1))` | `{x: real}`: `acos(cos(x))` stays `acos(cos(x))`; `Term::call` keeps `cos(acos(x))` |
+| `tan_atan` | `IDENTITIES[TanAtan]` (`KeepsLeftDomain`, `Real`) | `tan`, `atan` | Match $\tan(\arctan u)$; rewrite directly to $u$ while conjoining left-side domain `is_real(u)` into $C$, then simplify $C$ under $S$ (discharging $\cos(\arctan u) \ne 0$ via `zeros_and_poles` and `principal_range` while retaining `is_real(u)`). | `{}`: `tan(atan(x))` $\to$ `(x, is_real(x))`; `{x: real}`: $\to$ `(x, true)` | `{x: real}`: `atan(tan(x))` stays `atan(tan(x))`; `Term::call` keeps `tan(atan(x))` |
+| `condition_simplify` | `FunctionItems::inference`, `zeros_and_poles`, `principal_range`, `Assumptions::query` | all 11 functions | Refine value subterms inside atomic comparisons and predicates and remove any newly exposed cancelled negative-exponent witnesses (keeping `defined(...)` opaque); discharge or refute atomic `is_<prop>(u)` via `Assumptions::query`, exact rational comparisons, and sign/integer-implied comparisons `u rel c` and `c rel u` (never folding order relations `<, <=, >, >=` unless `u` is proved `Real`, and preserving full erased-operand domains — negative-exponent bases, registered call domains, strong-Kleene connective and `piecewise` branch domains, and formal `defined(...)` with `substitute` binding value domains — whenever an atom folds to a truth literal); fold strong Kleene `and`/`or`/`not` with lattice absorption `and(p, or(p, q)) -> p`; fold bivalent `or(..., c, ..., not(c), ...)` to `true` when `c` is an atomic order comparison with domain-total, proved-`Real` operands or an atomic `==`/`!=`/`is_<prop>` with domain-total operands; reject final `false` with `Fault(OutsideDomain)`. | `{x: positive}`: `log(x)` $\to$ `(log(x), true)`; `{}`: `log(exp(x))` discharges `exp(x) != 0`; `{x: positive}`: `asin(x)` simplifies condition to `x <= 1` | `{x: zero}`: `log(x)` fails with `Fault(OutsideDomain)`; `{}`: `log(x)` keeps `x != 0`; `{}`: `i > 0` stays unreduced |
+| `piecewise_refine` | `FunctionItems::inference` and `Assumptions::query` | `piecewise` and all 11 functions | Simplify guard `cond` via `condition_simplify` in guard mode (where literal `false` selects `else_branch` rather than failing): proved `true` selects refined `then_branch` (preserving guard domain); proved `false` selects refined `else_branch` (preserving guard domain); undecided `cond` refines both branches and collapses equal branches while conjoining guard domain and `or(cond, not(cond))`. | `{x: positive}`: `piecewise(x > 0, sqrt(x^2), abs(x))` $\to$ `(x, true)`; `{x: real}`: $\to$ `(abs(x), true)` | `{x: real}`: `piecewise(x > 0, x, -x)` stays `piecewise(x > 0, x, -x)`; `fexpr` never consults $S$ |
+
+#### Existing unconditional rules (reference only, untouched)
+
+The seven unconditional normalization rules executed by `Term::call` and
+`Term::power` (`src/term/call.rs`, `src/term/root.rs`) remain unchanged and are
+re-applied automatically whenever `FunctionValue::refine` rebuilds a call or
+power:
+
+| Rule | Registry slot | Functions | Summary | Positive example | Negative example |
+| --- | --- | --- | --- | --- | --- |
+| `point_values` | `at_zero`, `at_one`, `at_minus_one`, `at_unit` | all 11 functions | Exact point evaluations | `sin(0) = 0`, `log(1) = 0`, `abs(i) = 1` | `sin(1)` stays `sin(1)` |
+| `value_families` | `family`, `quarter_turns` | `sin`, `cos`, `tan`, `sqrt`, `rootn`, `abs` | Quarter turns, rational principal roots, exact constant modulus | `sin(pi/2) = 1`, `sqrt(-4) = 2*i`, `abs(-3*i) = 3` | `sin(pi/3)` stays `sin(pi/3)` |
+| `parity_reflection` | `parity` | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `abs` | Odd/even parity and `acos` reflection | `sin(-x) = -sin(x)`, `cos(-x) = cos(x)`, `acos(-x) = pi - acos(x)` | `exp(-x)` stays `exp(-x)` |
+| `rootn_one` | `IDENTITIES[RootnOne]` | `rootn` | `rootn(u, 1) = u` | `rootn(x, 1) = x` | `rootn(x, n)` stays `rootn(x, n)` |
+| `sqrt_eq_rootn` | `IDENTITIES[SqrtEqRootn]` | `sqrt`, `rootn` | `rootn(u, 2) = sqrt(u)` | `rootn(x, 2) = sqrt(x)` | `rootn(x, 3)` stays `rootn(x, 3)` |
+| `abs_abs` | `IDENTITIES[AbsAbs]` | `abs` | `abs(abs(u)) = abs(u)` | `abs(abs(x)) = abs(x)` | `abs(x)` stays `abs(x)` |
+| `root_pow` | `IDENTITIES[RootPow]` | `sqrt`, `rootn` | Power reduction `rootn(u, n)^k` for literal $n \ge 2$, $k \ge n$ | `sqrt(x)^2 = x`, `rootn(x, 3)^4 = x*rootn(x, 3)` | `sqrt(x)^(-2)` keeps negative exponent |
+
+`FunctionValue::refine` does not follow
+[convention 17](../../conventions/public-api.md#17-no-implicit-conventions) for
+its canonical half-open period residue intervals ($(-1, 1]\pi$ for `sin` and
+`cos`, $(-1/2, 1/2]\pi$ for `tan`, and $(-1, 1]i\pi$ for `exp`) or its
+upper-closed principal strip $-\pi \lt \operatorname{Im} u \le \pi$ for
+$\log(\exp u)$: both choices are fixed in this contract rather than chosen by
+an explicit parameter or named in the result.
+
+### FEX-R10
+
+**Termination, determinism, iterative execution, and checklist for
+`FunctionValue::refine`.**
+
+- **Lexicographic structural termination measure.** Every local rewrite step on
+  a value term strictly decreases the lexicographic 4-tuple
+
+  ```math
+  \mu(t) = \bigl(\#\text{call}(t),\; \#\text{sqrt}(t),\; \#\text{piecewise}(t),\; \#\text{non\_canonical\_period}(t)\bigr) \in \mathbb{N}^4,
+  ```
+
+  where $\#\text{call}(t)$ counts registered call nodes, $\#\text{sqrt}(t)$
+  counts `sqrt` calls, $\#\text{piecewise}(t)$ counts `piecewise` nodes, and
+  $\#\text{non\_canonical\_period}(t)$ counts periodic calls whose additive
+  $\pi$ or $i\pi$ coefficient lies outside its canonical half-open interval:
+  - `abs_nonneg`, `abs_nonpos`, `log_exp`, `exp_log`, `sin_asin`, `cos_acos`,
+    and `tan_atan` strictly decrease $\#\text{call}(t)$;
+  - `sqrt_sq` preserves $\#\text{call}(t)$ and strictly decreases
+    $\#\text{sqrt}(t)$ (replacing `sqrt` with `abs`);
+  - `piecewise_refine` branch selection and equal-branch collapse do not
+    increase $\#\text{call}$ or $\#\text{sqrt}$ and strictly decrease
+    $\#\text{piecewise}(t)$;
+  - `period_twopi`, `period_pi`, and `period_twopii` do not increase any of the
+    first three components and strictly decrease
+    $\#\text{non\_canonical\_period}(t)$.
+  - When a rewrite exposes a cancelled negative-exponent witness,
+    `remove_negative_exponents` strictly decreases the count of negative-power
+    occurrences before re-refining, and no local refinement rule ever introduces
+    a negative-exponent power.
+- **Parity $\times$ period non-cycling proof.** For any odd or even periodic
+  function $f \in \{\text{sin}, \text{cos}, \text{tan}\}$ with period
+  $P \in \{2, 1\}$ (in units of $\pi$), `Term::call` orders monomials in a sum
+  by kind rank and constant bytes, so $i \lt \pi \lt x$ (constant $i$ is the
+  only possible monomial core strictly preceding $\pi$). After a periodic shift
+  moves the coefficient $q$ of $\pi$ into $r \in (-P/2, P/2]$:
+  1. If $i$ occurs with nonzero coefficient $a$, then $a \gt 0$ already held
+     before the shift (by `Term::call` parity normalization) and shifting $\pi$
+     leaves $a \gt 0$ unchanged, so parity does not fire and $r \in (-P/2, P/2]$
+     is already canonical.
+  2. If $i$ does not occur, then either $r = 0$ (the $\pi$ term disappears and
+     stays $0 \in (-P/2, P/2]$ under any parity flip of the rest), or
+     $r \in (0, P/2]$ (content $r \gt 0$, so parity does not fire and $r$ is
+     canonical), or $r \in (-P/2, 0)$ (content $r \lt 0$, so parity negates the
+     operand once and maps $r$ strictly into $-r \in (0, P/2) \subset (-P/2, P/2]$
+     with positive content).
+  Thus parity and periodic reduction never cycle; every periodic node settles
+  in at most one shift and one parity normalization. For `exp`,
+  `FunctionParity::NoParity` holds, so parity never fires.
+- **No inverse rewrite loops.** Every rule decreases $\mu(t)$ strictly; no
+  inverse rewrite cycle is permitted. Any discovered cycle is treated as a
+  contract defect and must be resolved in the rule system rather than hidden
+  behind an arbitrary iteration cap.
+- **Determinism, idempotence, and iterative explicit stack.**
+  `FunctionValue::refine` is deterministic across runs and idempotent
+  (`fv.refine(extra, ctx)` refined again under an empty scope yields a
+  structurally equal `FunctionValue`). Traversal over both value trees and
+  condition trees runs over a single explicit heap stack with zero native
+  recursion (matching `FEX-R06` and
+  [convention 15](../../conventions/public-api.md#15-depth)), charging every
+  visited node and rewrite step so error or cancellation leaves `self` and
+  `Context::retained()` unchanged.
+
+#### Termination checklist
+
+| # | Scope | Input | Expected term or error | Expected condition | Rules exercised |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `x: real` | `sqrt(x^2)` | `abs(x)` | `true` | `sqrt_sq` |
+| 2 | `{}` | `sqrt(x^2)` | `sqrt(x^2)` | `true` | `sqrt_sq` (neg) |
+| 3 | `x: real` | `sqrt(x^4)` | `sqrt(x^4)` | `true` | `sqrt_sq` (neg) |
+| 4 | `x: positive` | `rootn(x^2, 2)` | `x` | `true` | `sqrt_eq_rootn`, `sqrt_sq`, `abs_nonneg` |
+| 5 | `x: negative` | `sqrt(x^2)` | `-x` | `true` | `sqrt_sq`, `abs_nonpos` |
+| 6 | `x: nonnegative` | `abs(x)` | `x` | `true` | `abs_nonneg` |
+| 7 | `x: nonpositive` | `abs(x)` | `-x` | `true` | `abs_nonpos` |
+| 8 | `x: real` | `abs(exp(x))` | `exp(x)` | `true` | `abs_nonneg`, `Exponential` inference |
+| 9 | `x: real` | `log(exp(x))` | `x` | `true` | `log_exp`, `condition_simplify` |
+| 10 | `x: real` | `log(exp(x + i*pi))` | `x + i*pi` | `true` | `log_exp`, `condition_simplify` |
+| 11 | `{}` | `log(exp(pi*i))` | `i*pi` | `true` | `log_exp`, `condition_simplify` |
+| 12 | `{}` | `log(exp(-pi*i))` | `i*pi` | `true` | `period_twopii`, `log_exp`, `condition_simplify` |
+| 13 | `{}` | `log(exp(2*pi*i))` | `0` | `true` | `period_twopii`, `point_values`, `condition_simplify` |
+| 14 | `{}` | `log(exp(4*i))` | `log(exp(4*i))` | `true` | `log_exp` (neg), `condition_simplify` |
+| 15 | `{}` | `log(exp(x))` | `log(exp(x))` | `true` | `log_exp` (neg), `condition_simplify` |
+| 16 | `x: real, y: real` | `log(exp(x + i*y))` | `log(exp(x + i*y))` | `true` | `log_exp` (neg), `condition_simplify` |
+| 17 | `{}` | `sin(-x + 2*pi)` | `-sin(x)` | `true` | `period_twopi`, `parity_reflection` |
+| 18 | `{}` | `sin(-x + 3*pi/2)` | `-sin(1/2*pi + x)` | `true` | `period_twopi`, `parity_reflection` |
+| 19 | `{}` | `sin(-x + pi)` | `sin(pi - x)` | `true` | `period_twopi` (boundary) |
+| 20 | `{}` | `sin(-x - pi)` | `-sin(pi + x)` | `true` | `parity_reflection`, `period_twopi` (boundary) |
+| 21 | `{}` | `cos(-x - 3*pi)` | `cos(pi + x)` | `true` | `parity_reflection`, `period_twopi` |
+| 22 | `{}` | `sin(-4*pi/3)` | `sin(2/3*pi)` | `true` | `parity_reflection`, `period_twopi` |
+| 23 | `{}` | `tan(-x + pi/2)` | `tan(1/2*pi - x)` | `cos(1/2*pi - x) != 0` | `period_pi` (boundary) |
+| 24 | `{}` | `tan(-x + 3*pi/2)` | `tan(1/2*pi - x)` | `cos(1/2*pi + x) != 0` | `period_pi`, `period_twopi`, `parity_reflection` |
+| 25 | `{}` | `exp(-x + 2*pi*i)` | `exp(-x)` | `true` | `period_twopii` |
+| 26 | `{}` | `exp(x - 3*pi*i)` | `exp(x + i*pi)` | `true` | `period_twopii` |
+| 27 | `{}` | `exp(log(x))` | `x` | `x != 0` | `exp_log` |
+| 28 | `x: positive` | `exp(log(x))` | `x` | `true` | `exp_log`, `condition_simplify` |
+| 29 | `{}` | `sin(asin(x))` | `x` | `and(x <= 1, x >= -1, is_real(x))` | `sin_asin` |
+| 30 | `x: real` | `cos(acos(x))` | `x` | `and(x <= 1, x >= -1)` | `cos_acos`, `condition_simplify` |
+| 31 | `x: real` | `tan(atan(x))` | `x` | `true` | `tan_atan`, `condition_simplify` |
+| 32 | `x: real` | `asin(sin(x))` | `asin(sin(x))` | `and(sin(x) <= 1, sin(x) >= -1)` | `sin_asin` (neg), `condition_simplify` |
+| 33 | `x: real` | `acos(cos(x))` | `acos(cos(x))` | `and(cos(x) <= 1, cos(x) >= -1)` | `cos_acos` (neg), `condition_simplify` |
+| 34 | `x: real` | `atan(tan(x))` | `atan(tan(x))` | `cos(x) != 0` | `tan_atan` (neg), `condition_simplify` |
+| 35 | `x: real, y: real` | `exp(x)*exp(y)` | `exp(x)*exp(y)` | `true` | out-of-scope algebraic product |
+| 36 | `x: positive` | `sin(2*pi + exp(log(sqrt(x^2))))` | `sin(x)` | `true` | `sqrt_sq`, `abs_nonneg`, `exp_log`, `condition_simplify`, `period_twopi` |
+| 37 | `x: positive` | `piecewise(x > 0, sqrt(x^2), abs(x))` | `x` | `true` | `piecewise_refine`, `sqrt_sq`, `abs_nonneg`, `condition_simplify` |
+| 38 | `x: real` | `piecewise(x > 0, sqrt(x^2), abs(x))` | `abs(x)` | `true` | `piecewise_refine`, `sqrt_sq`, `condition_simplify` |
+| 39 | `x: positive, y: positive` | `derivative(sin(x + 2*pi), x, 1) + substitute(sqrt(x^2), x = y)` | `derivative(sin(2*pi + x), x, 1) + substitute(sqrt(x^2), x = y)` | `and(defined(derivative(sin(2*pi + x), x, 1)), defined(substitute(sqrt(x^2), x = y)))` | opaque formal nodes |
+| 40 | `x: zero` | `log(x)` | `Fault(OutsideDomain)` | — | `condition_simplify` (refuted) |
 
 ## Command interface
 
@@ -348,9 +529,11 @@ answer	INPUT_VERSION	CONTEXT_VERSION	SETTINGS_VERSION	function-value	TEXT	CONDIT
 | `FEX-R03` | `strict_neg_base_conds_respects_connective_boundaries` | `strict_evaluation_and_lazy_piecewise_branches`, `function_value_representative_compound_expressions`, `deep_1000_level_condition_has_at_most_d_nested_frames` |
 | `FEX-R04` | — | `function_value_accumulates_call_and_formal_domain_conditions`, `function_value_representative_compound_expressions`, `eval_handles_constants_calls_and_closed_formal_nodes` |
 | `FEX-R05` | `witness_helpers_handle_strict_positions_content_and_roots` | `explicit_negative_exponent_removal_preserves_term_constructor_canonical_form`, `simplify_normalizes_only_and_matches_release_0_1_canonical_form` |
-| `FEX-R06` | `witness_helpers_handle_strict_positions_content_and_roots` | `deep_function_values_and_witness_removal_on_a_2_mib_stack`, `deep_1000_level_condition_has_at_most_d_nested_frames`, `deep_2mib_stack_and_seeded_10000_random_requests_never_panic` |
+| `FEX-R06` | `witness_helpers_handle_strict_positions_content_and_roots` | `deep_function_values_and_witness_removal_on_a_2_mib_stack`, `refinement_deep_nesting_on_a_2_mib_stack`, `deep_1000_level_condition_has_at_most_d_nested_frames`, `deep_2mib_stack_and_seeded_10000_random_requests_never_panic` |
 | `FEX-R07` / Display | — | `function_value_constructor_from_term_equals_display_and_storage`, `new_function_expression_value_kinds_display_and_roundtrip` (plus `compile_fail` doctests in `src/functions.rs`) |
-| `FEX-R08` | — | `function_value_limits_cancellation_and_rollback`, `representative_fexpr_and_simplify_inputs_limits_and_cancellation`, `seeded_random_function_values_and_witness_removal_never_panic`, `deep_2mib_stack_and_seeded_10000_random_requests_never_panic` |
+| `FEX-R08` | — | `function_value_limits_cancellation_and_rollback`, `refinement_limits_cancellation_and_rollback`, `representative_fexpr_and_simplify_inputs_limits_and_cancellation`, `seeded_random_function_values_and_witness_removal_never_panic`, `deep_2mib_stack_and_seeded_10000_random_requests_never_panic` |
+| `FEX-R09` | `refine_smoke_covers_termination_checklist_and_counters`, `refinement_reads_only_registry_slots_for_all_eleven_functions` | `scoped_refinement_rules_positive_and_negative_examples`, `term_call_and_fexpr_never_apply_scoped_or_domain_changing_rules`, `principal_strip_log_exp_handles_branch_cut_and_rejects_unproved`, `keeps_left_domain_preserves_and_discharges_conditions_under_scope`, `refinement_preserves_domains_when_bypassing_parse_and_merging_scopes` (plus doctest in `src/functions.rs`) |
+| `FEX-R10` | `refine_smoke_covers_termination_checklist_and_counters` | `frozen_40_termination_inputs_terminate_with_expected_results`, `refinement_is_deterministic_and_idempotent_across_double_runs`, `refinement_deep_nesting_on_a_2_mib_stack`, `refinement_limits_cancellation_and_rollback` |
 | Command interface & slice replay | `call_registry_counters_track_fexpr_calls_constants_and_registry_records`, `fexpr_calls_pass_through_term_call_constructor_and_registry` | `eleven_functions_construct_via_library_and_fexpr`, `six_restricted_domain_functions_and_rootn_degree_negatives`, `five_total_domain_functions_have_negative_examples`, `simplify_normalizes_only_and_matches_release_0_1_canonical_form`, `eval_handles_constants_calls_and_closed_formal_nodes`, `new_commands_missing_or_bad_operands_do_not_fall_back`, `function_expressions_slice_replays_3814_rows_without_pending` |
 
 ## Current deviations
