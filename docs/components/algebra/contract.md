@@ -673,6 +673,44 @@ Crate-internal unit tests in `src/algebra/rational.rs` additionally cover
 `i64::MIN` negative-exponent handling and `Settled::State(MathState::NotApplicable)`
 propagation from bounded denominator factorization.
 
+For command-entry dispatch, foundation call verification, slice replay, display
+value kinds, resource boundaries, cancellation, and random testing of `factor`
+and `apart`:
+
+- `src/command/tests.rs::factor_calls_prime_field_elimination_skeleton_and_residue_ring`:
+  verifies through the public `factor` command entry that complete univariate
+  factorization exercises `PrimeField`, the Gauss–Jordan `elimination` skeleton,
+  and `ResidueRing` ($\mathbb{Z}/n$).
+- `tests/command.rs::command_entry_positive_examples_for_factor_and_apart`:
+  positive `execute` and `serialize` coverage for `factor` (default and named
+  variables, constants, repeated non-monic, irreducible inputs) and `apart`
+  (trivial, single, and multi-clause removable-hole `CONDITION` columns).
+- `tests/command.rs::command_entry_negative_examples_for_factor_and_apart`:
+  negative `execute` coverage for invalid/reserved variables, empty inputs,
+  foreign symbols, fraction inputs to `factor`, zero and algebraically-zero
+  denominators in `apart`, non-polynomial calls/constants/conditions, and
+  unexpected operand roles (`error-at` frame attribution).
+- `tests/command.rs::factorization_and_rational_value_kinds_display_and_parse_back`:
+  determinism across runs and construction orders, exact per-byte
+  `Context::output_used()` accounting, tight `max_output_bytes` rejection with
+  no partial output, display-grammar readback for `factorization`,
+  `partial-fractions`, and `rational-function`, and `kalyx::syntax::parse_condition`
+  readback for `format_conditions`.
+- `tests/slices.rs::univariate_factorization_slice_replays_without_pending`:
+  replays all seven command-line cases of the `univariate_factorization` slice
+  with six compared rows, one usage row skipped, and zero differences.
+- `tests/factorization.rs::representative_factor_and_apart_inputs_obey_exact_limits_and_cancellation`
+  (with command-entry companion
+  `tests/partial_fractions.rs::apart_command_preserves_limits_and_holes_without_leak`):
+  exact resource-limit boundaries (`Work`, `Nodes`, `StorageBytes`,
+  `OutputBytes`), one-below `ResourceLimit` verification, Berlekamp $d^2$
+  temporary matrix reservation boundaries, and cancellation at every charge
+  point with `Storage::ZERO` retained and unchanged inputs.
+- `tests/factorization.rs::seeded_random_factor_and_apart_requests_never_panic`:
+  1,000 fixed-seed random `factor` and `apart` requests through `execute` and
+  `serialize` on a 2 MiB test thread stack with zero panics, bounded fallback
+  error lines, bounded nested frames, and zero retained storage.
+
 ## Current deviations
 
 None: the code and the tests follow every rule above.

@@ -896,6 +896,20 @@ fn observed(outcome: &Outcome) -> String {
             }
             Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
         },
+        Ok(Settled::Value(Answer::Factorization(fac))) => {
+            format!("ok (factorization, {} factors)", fac.factors().len())
+        }
+        Ok(Settled::Value(Answer::PartialFractions(pf))) => format!(
+            "ok (partial-fractions, {} terms, {} conditions)",
+            pf.terms().len(),
+            pf.conditions().len()
+        ),
+        Ok(Settled::Value(Answer::RationalFunction(rf))) => {
+            format!(
+                "ok (rational-function, {} conditions)",
+                rf.conditions().len()
+            )
+        }
         Ok(Settled::State(state)) => format!("{state:?}"),
         Ok(other) => format!("{other:?}"),
         Err(error) => match (error.kind(), error.exceeded()) {
@@ -1115,6 +1129,61 @@ fn compare_outcome(
                 Err(differ(""))
             }
         }
+        (Named::Answer, Ok(Settled::Value(Answer::Factorization(fac)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let c = &mut wide();
+            let (exp_lead, exp_factors) =
+                parse_squarefree_expected(split_answer(answer).text, fac.variable(), c)
+                    .map_err(|msg| differ(&format!(", and {msg}")))?;
+            if &exp_lead != fac.leading() || exp_factors.len() != fac.factors().len() {
+                return Err(differ(""));
+            }
+            for ((exp_poly, exp_mult), found) in exp_factors.iter().zip(fac.factors()) {
+                if *exp_mult != found.multiplicity()
+                    || exp_poly.degrees() != found.factor().degrees()
+                    || exp_poly.coefficients() != found.factor().coefficients()
+                {
+                    return Err(differ(""));
+                }
+            }
+            Ok(())
+        }
+        (Named::Answer, Ok(Settled::Value(Answer::PartialFractions(pf)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let c = &mut wide();
+            let (exp_poly, exp_terms, exp_conds) =
+                parse_partial_fractions_expected(split_answer(answer).text, pf.variable(), c)
+                    .map_err(|msg| differ(&format!(", and {msg}")))?;
+            if exp_poly.degrees() != pf.polynomial().degrees()
+                || exp_poly.coefficients() != pf.polynomial().coefficients()
+                || exp_terms.len() != pf.terms().len()
+                || exp_conds.len() != pf.conditions().len()
+            {
+                return Err(differ(""));
+            }
+            for ((exp_num, exp_base, exp_pow), found) in exp_terms.iter().zip(pf.terms()) {
+                if *exp_pow != found.power()
+                    || exp_num.degrees() != found.numerator().degrees()
+                    || exp_num.coefficients() != found.numerator().coefficients()
+                    || exp_base.degrees() != found.denominator_base().degrees()
+                    || exp_base.coefficients() != found.denominator_base().coefficients()
+                {
+                    return Err(differ(""));
+                }
+            }
+            for (exp_cond, found_cond) in exp_conds.iter().zip(pf.conditions()) {
+                if exp_cond.degrees() != found_cond.degrees()
+                    || exp_cond.coefficients() != found_cond.coefficients()
+                {
+                    return Err(differ(""));
+                }
+            }
+            Ok(())
+        }
         (Named::Answer, Ok(Settled::Value(_))) => Err(differ(
             ", and no comparison exists yet for this kind of value",
         )),
@@ -1296,6 +1365,140 @@ fn parse_squarefree_expected(
         factors.push(parse_factor(seg, c)?);
     }
     Ok((leading, factors))
+}
+
+/// Parsed multi-line `apart` expectation: polynomial part, proper terms
+/// `(numerator, denominator_base, power)`, and monic domain conditions.
+type ParsedPartialFractionsExpected = (
+    Polynomial<Rationals>,
+    Vec<(Polynomial<Rationals>, Polynomial<Rationals>, u64)>,
+    Vec<Polynomial<Rationals>>,
+);
+
+/// Finds the byte index in `s` of the `)` closing a leading `(` already stripped.
+fn matching_close_paren(s: &str) -> Option<usize> {
+    let mut depth = 1_usize;
+    for (idx, ch) in s.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(idx);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Parses a multi-line `apart` CLI expectation:
+/// ```text
+/// polynomial: <q>
+/// terms:
+///   (<num>)/(<base>)^<exp>
+/// domain: <p> != 0
+/// ```
+fn parse_partial_fractions_expected(
+    text: &str,
+    variable: &str,
+    c: &mut Context,
+) -> Result<ParsedPartialFractionsExpected, String> {
+    let ring = PolynomialRing::new(Rationals, variable, c)
+        .map_err(|e| format!("variable fails: {:?}", e.kind()))?;
+    let mut lines = text.lines();
+    let poly_line = lines
+        .next()
+        .ok_or_else(|| "expected apart output is empty".to_owned())?;
+    let poly_str = poly_line
+        .strip_prefix("polynomial: ")
+        .ok_or_else(|| "expected apart lacks `polynomial: `".to_owned())?;
+    let poly_term = parse(poly_str, c)
+        .map_err(|e| format!("expected polynomial fails to parse: {:?}", e.kind()))?;
+    let poly = ring
+        .expand(&poly_term, c)
+        .map_err(|e| format!("expected polynomial is not polynomial: {:?}", e.kind()))?;
+
+    let terms_header = lines
+        .next()
+        .ok_or_else(|| "expected apart lacks `terms:` line".to_owned())?;
+    let mut terms = Vec::new();
+    let mut domain_line: Option<&str> = None;
+    if terms_header == "terms: none" {
+        domain_line = lines.next();
+    } else if terms_header == "terms:" {
+        for line in lines.by_ref() {
+            if let Some(item) = line.strip_prefix("  ") {
+                let after_num = item
+                    .strip_prefix('(')
+                    .ok_or_else(|| "expected apart term lacks `(`".to_owned())?;
+                let num_close = matching_close_paren(after_num)
+                    .ok_or_else(|| "unclosed numerator paren in apart term".to_owned())?;
+                let num_str = &after_num[..num_close];
+                let after_den = after_num[num_close + 1..]
+                    .strip_prefix("/(")
+                    .ok_or_else(|| "expected apart term lacks `/(`".to_owned())?;
+                let den_close = matching_close_paren(after_den)
+                    .ok_or_else(|| "unclosed denominator paren in apart term".to_owned())?;
+                let base_str = &after_den[..den_close];
+                let exp_str = after_den[den_close + 1..]
+                    .strip_prefix('^')
+                    .ok_or_else(|| "expected apart term lacks `^`".to_owned())?;
+                let exp: u64 = exp_str
+                    .parse()
+                    .map_err(|_| "invalid apart term power".to_owned())?;
+                if exp == 0 {
+                    return Err("zero apart term power".to_owned());
+                }
+                let num_t = parse(num_str, c)
+                    .map_err(|e| format!("apart numerator fails to parse: {:?}", e.kind()))?;
+                let num_p = ring
+                    .expand(&num_t, c)
+                    .map_err(|e| format!("apart numerator not polynomial: {:?}", e.kind()))?;
+                let base_t = parse(base_str, c)
+                    .map_err(|e| format!("apart base fails to parse: {:?}", e.kind()))?;
+                let base_p = ring
+                    .expand(&base_t, c)
+                    .map_err(|e| format!("apart base not polynomial: {:?}", e.kind()))?;
+                terms.push((num_p, base_p, exp));
+            } else {
+                domain_line = Some(line);
+                break;
+            }
+        }
+    } else {
+        return Err("expected apart lacks `terms:` header".to_owned());
+    }
+
+    if lines.next().is_some() {
+        return Err("unexpected trailing line in expected apart output".to_owned());
+    }
+
+    let mut conditions = Vec::new();
+    if let Some(dline) = domain_line {
+        let rest = dline
+            .strip_prefix("domain: ")
+            .ok_or_else(|| "expected apart trailing line lacks `domain: `".to_owned())?;
+        for part in rest.split(", ") {
+            let lhs = part
+                .strip_suffix(" != 0")
+                .ok_or_else(|| "expected apart domain clause lacks ` != 0`".to_owned())?;
+            let term = parse(lhs, c)
+                .map_err(|e| format!("apart domain poly fails to parse: {:?}", e.kind()))?;
+            let poly = ring
+                .expand(&term, c)
+                .map_err(|e| format!("apart domain poly not polynomial: {:?}", e.kind()))?;
+            if poly.degree().is_some_and(|d| d >= 1) {
+                let monic = ring
+                    .monic(&poly, c)
+                    .map_err(|e| format!("apart domain monic failed: {:?}", e.kind()))?;
+                conditions.push(monic);
+            }
+        }
+    }
+
+    Ok((poly, terms, conditions))
 }
 
 /// Parses a canonical non-negative decimal `usize` without signs or leading zeros.
@@ -1693,6 +1896,8 @@ fn a_command_is_registered_when_the_command_entry_runs_it() {
         "refine",
         "fexpr",
         "simplify",
+        "factor",
+        "apart",
     ] {
         assert!(registered(command), "{command}");
     }
@@ -1957,7 +2162,8 @@ fn assert_known_function_expression_differences(replay: &Replay) {
 // the budget 0 or a cancelled flag, and 160 depend on how work is counted;
 // of the 3,814 rows of `function_expressions`, 1,563 are compared, 1 is a
 // usage error, and 2,250 are intermediate budgets; of the 16 cases of
-// `univariate_polynomials`, 3 are usage errors; of the 12 cases of
+// of the 16 cases of `univariate_polynomials`, 3 are usage errors; of the 7
+// cases of `univariate_factorization`, 1 is a usage error; of the 12 cases of
 // `real_roots`, 1 is a usage error.
 #[test]
 fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
@@ -1986,9 +2192,32 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
             ("polynomials", 5 + 96, 0, 160),
             ("function_expressions", 1_563, 1, 2_250),
             ("univariate_polynomials", 13, 3, 0),
+            ("univariate_factorization", 6, 1, 0),
             ("real_roots", 11, 1, 0),
         ]
     );
+}
+
+#[test]
+fn univariate_factorization_slice_replays_without_pending() {
+    let fac_slice = slice("univariate_factorization");
+    assert!(enabled(fac_slice));
+    assert!(
+        SLICES
+            .iter()
+            .filter(|s| !enabled(s))
+            .all(|s| s.name != "univariate_factorization")
+    );
+    let selection = select(fac_slice, vectors());
+    assert_eq!(selection.rows(), [7, 0, 0]);
+    let replay = replay(&selection);
+    assert!(
+        replay.differences.is_empty(),
+        "{} differences:\n{}",
+        replay.differences.len(),
+        replay.differences.join("\n")
+    );
+    assert_eq!((replay.compared, replay.usage, replay.budget), (6, 1, 0));
 }
 
 #[test]
@@ -2066,7 +2295,6 @@ fn the_pending_slices_are_counted() {
             "substitution",
             "function_derivatives",
             "series",
-            "univariate_factorization",
             "multivariate_polynomials",
             "real_algebraic_numbers",
             "complex_algebraic_numbers",
@@ -2074,7 +2302,7 @@ fn the_pending_slices_are_counted() {
             "real_sets_and_inequalities",
         ]
     );
-    assert_eq!(rows, [111, 5_952, 810]);
+    assert_eq!(rows, [104, 5_952, 810]);
 }
 
 // A library observation of a still-pending slice that needs an operand
