@@ -83,7 +83,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
         .collect()
 }
 
-// The dispatch table holds the fifteen operations of this release, each once,
+// The dispatch table holds the seventeen operations of this release, each once,
 // and a lookup finds each by its name, byte for byte, and nothing else. The
 // operation index of the contract names the same operations in the same
 // order: the table is the one place that registers an operation, by name.
@@ -91,7 +91,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
 // its order, and no other name after the first of them, so it changes with
 // the table.
 #[test]
-fn the_dispatch_table_holds_all_fifteen_operations() {
+fn the_dispatch_table_holds_all_seventeen_operations() {
     assert_eq!(
         OPERATIONS,
         [
@@ -110,6 +110,8 @@ fn the_dispatch_table_holds_all_fifteen_operations() {
             ("refine", CommandOperation::Refine),
             ("fexpr", CommandOperation::Fexpr),
             ("simplify", CommandOperation::Simplify),
+            ("factor", CommandOperation::Factor),
+            ("apart", CommandOperation::Apart),
         ]
     );
     for (name, operation) in OPERATIONS {
@@ -141,6 +143,8 @@ fn the_dispatch_table_holds_all_fifteen_operations() {
             "roots" | "refine" => "`Answer::Roots`",
             "count-roots" => "`Answer::RootCount`",
             "fexpr" => "`Answer::FunctionValue`",
+            "factor" => "`Answer::Factorization`",
+            "apart" => "`Answer::PartialFractions`",
             _ => "`Answer::Term`",
         };
         let expected_since = if i < 3 { "`v0.1.0`" } else { "`v0.2.0`" };
@@ -1243,7 +1247,7 @@ fn every_nested_category_writes_its_frame_in_the_location() {
 /// $B = 181 + K + Q + M + 20 + d \cdot (N + 22)$.
 const K: u64 = 24;
 const Q: u64 = 24;
-const M: u64 = 186;
+const M: u64 = 201;
 const N: u64 = 20;
 const B: u64 = 181 + K + Q + M + 20 + (NESTED_FRAMES as u64) * (N + 22);
 
@@ -1637,10 +1641,10 @@ fn longest_message() -> u64 {
 // operation; the contract states these values and $B$.
 #[test]
 fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
-    assert_eq!(B, 477);
+    assert_eq!(B, 492);
     const { assert!(B <= 65_536) };
     assert_eq!(longest_message(), M, "the longest message of the sources");
-    assert!(CONTRACT.contains("$B = 477$"), "the contract states B");
+    assert!(CONTRACT.contains("$B = 492$"), "the contract states B");
     let d = NESTED_FRAMES as u64;
     for (quantity, value) in [("K", K), ("Q", Q), ("M", M), ("d", d), ("N", N)] {
         let stated = format!("${quantity} = {value}$");
@@ -1744,6 +1748,23 @@ fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
 // ---------------------------------------------------------------------------
 // The table of value kinds
 
+/// The enum variant name of `answer`, matching the source declaration of
+/// `Answer` without formatting `answer` via `Debug`.
+fn answer_variant(answer: &Answer) -> &'static str {
+    match answer {
+        Answer::Term(_) => "Term",
+        Answer::Divrem(_) => "Divrem",
+        Answer::Gcdex(_) => "Gcdex",
+        Answer::Squarefree(_) => "Squarefree",
+        Answer::Roots(_) => "Roots",
+        Answer::RootCount(_) => "RootCount",
+        Answer::FunctionValue(_) => "FunctionValue",
+        Answer::Factorization(_) => "Factorization",
+        Answer::PartialFractions(_) => "PartialFractions",
+        Answer::RationalFunction(_) => "RationalFunction",
+    }
+}
+
 /// The kind of an answer, as the table of value kinds names it: one name
 /// for each variant of `Answer`, which this match lists.
 fn answer_kind(answer: &Answer) -> &'static str {
@@ -1755,6 +1776,9 @@ fn answer_kind(answer: &Answer) -> &'static str {
         Answer::Roots(_) => "roots",
         Answer::RootCount(_) => "root-count",
         Answer::FunctionValue(_) => "function-value",
+        Answer::Factorization(_) => "factorization",
+        Answer::PartialFractions(_) => "partial-fractions",
+        Answer::RationalFunction(_) => "rational-function",
     }
 }
 
@@ -1802,15 +1826,6 @@ fn variants(source: &'static str, name: &str) -> Vec<&'static str> {
         .collect();
     assert!(!names.is_empty(), "{name} has no variants");
     names
-}
-
-/// The name of the variant of a value from its `Debug` text.
-fn variant_name(debug: &str) -> String {
-    debug
-        .split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
-        .next()
-        .unwrap()
-        .to_owned()
 }
 
 /// The test files that the table of value kinds names.
@@ -1891,6 +1906,27 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
     let Settled::Value(fexpr_answer @ Answer::FunctionValue(_)) = fexpr_settled else {
         panic!("expected Answer::FunctionValue");
     };
+    let factor_settled = execute(
+        &Request::new("factor", "x", "x^2 - 1"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap();
+    let Settled::Value(factor_answer @ Answer::Factorization(_)) = factor_settled else {
+        panic!("expected Answer::Factorization");
+    };
+    let apart_settled = execute(
+        &Request::new("apart", "x", "1/(x^2 - 1)"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap();
+    let Settled::Value(Answer::PartialFractions(pf)) = apart_settled else {
+        panic!("expected Answer::PartialFractions");
+    };
+    let rational = pf.recompose(&mut context(Limits::new())).unwrap();
+    let apart_answer = Answer::PartialFractions(pf);
+    let rational_answer = Answer::RationalFunction(rational);
     let answers = [
         Answer::Term(symbol.clone()),
         Answer::Divrem(super::DivremAnswer {
@@ -1906,11 +1942,11 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         roots_answer,
         count_answer,
         fexpr_answer,
+        factor_answer,
+        apart_answer,
+        rational_answer,
     ];
-    let listed: Vec<String> = answers
-        .iter()
-        .map(|answer| variant_name(&format!("{answer:?}")))
-        .collect();
+    let listed: Vec<&str> = answers.iter().map(answer_variant).collect();
     assert_eq!(
         listed,
         variants(COMMAND, "Answer"),
@@ -1978,6 +2014,18 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
                 "the answer `Answer::FunctionValue`".to_owned(),
                 "the input grammar reads it back",
             ),
+            "`factorization`" => (
+                "the answer `Answer::Factorization`".to_owned(),
+                "a display grammar reads it back",
+            ),
+            "`partial-fractions`" => (
+                "the answer `Answer::PartialFractions`".to_owned(),
+                "a display grammar reads it back",
+            ),
+            "`rational-function`" => (
+                "the answer `Answer::RationalFunction`".to_owned(),
+                "a display grammar reads it back",
+            ),
             "`call`" => (
                 "a shape in a term, `TermKind::Call` (`CallClass::Registered`)".to_owned(),
                 "the input grammar reads it back",
@@ -2011,7 +2059,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
 // command-contract completeness wording invariants together.
 #[test]
 fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
-    the_dispatch_table_holds_all_fifteen_operations();
+    the_dispatch_table_holds_all_seventeen_operations();
     the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape();
     assert!(
         CONTRACT.contains("An answer whose completeness is partial or unsolved,"),
@@ -2037,4 +2085,136 @@ fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
             .lines()
             .any(|line| line.trim() == "Answer src/command.rs")
     );
+}
+
+// Verifies that the public `factor` command entry traverses `PrimeField`,
+// the Gauss–Jordan `elimination` skeleton, and `ResidueRing` ($\mathbb{Z}/n$).
+#[test]
+fn factor_calls_prime_field_elimination_skeleton_and_residue_ring() {
+    let before = crate::algebra::factorization_foundation_counters::counts();
+    let mut ctx = context(Limits::new());
+    let outcome = execute(&Request::new("factor", "x", "x^4 - 10*x^2 + 1"), &mut ctx);
+    let after = crate::algebra::factorization_foundation_counters::counts();
+    assert!(
+        matches!(
+            outcome.result(),
+            Ok(Settled::Value(Answer::Factorization(_)))
+        ),
+        "factor command must settle to Answer::Factorization"
+    );
+    assert!(
+        after.0.saturating_sub(before.0) >= 1,
+        "expected PrimeField call delta >= 1"
+    );
+    assert!(
+        after.1.saturating_sub(before.1) >= 1,
+        "expected elimination skeleton call delta >= 1"
+    );
+    assert!(
+        after.2.saturating_sub(before.2) >= 1,
+        "expected ResidueRing call delta >= 1"
+    );
+}
+
+// Exercises the `Answer::RationalFunction` serialization arm in `src/command/line.rs`
+// across unit/non-unit denominators and empty/single/multiple conditions, verifying
+// exact 8-field line bytes, `output_used == bytes.len()`, `Storage::ZERO` retained,
+// tight `max_output_bytes` and `max_work` boundaries, and cancellation at every
+// charge point.
+#[test]
+fn rational_function_answer_line_serializes_with_exact_limits_and_cancellation() {
+    use crate::algebra::RationalFunction;
+    use crate::coefficient::Rationals;
+    use crate::context::Storage;
+    use crate::polynomial::PolynomialRing;
+    use crate::syntax::parse;
+
+    let cases: [(&str, &str, &str, &str); 3] = [
+        ("x + 1", "1 + x", "true", "unit-denom-empty-cond"),
+        (
+            "(x + 1)/(x - 1)",
+            "(1 + x)/(-1 + x)",
+            "-1 + x != 0",
+            "single-cond",
+        ),
+        (
+            "((x + 1)/(x - 1))*(x - 11)/(x - 11)",
+            "(1 + x)/(-1 + x)",
+            "and(-11 + x != 0, -1 + x != 0)",
+            "removable-hole-multi-cond",
+        ),
+    ];
+
+    for (source, expected_text, expected_cond, label) in cases {
+        let mut build_ctx = context(Limits::new());
+        let ring = PolynomialRing::new(Rationals, "x", &mut build_ctx).unwrap();
+        let term = parse(source, &mut build_ctx).unwrap();
+        let rf = RationalFunction::from_term(&ring, &term, &mut build_ctx).unwrap();
+        let out = outcome(Ok(Settled::Value(Answer::RationalFunction(rf))));
+
+        let probe = CountingProbe::never();
+        let mut ctx = observed(Limits::new(), &probe);
+        let bytes = serialize(&out, &mut ctx).unwrap();
+        let len = bytes.len() as u64;
+        let work = ctx.work_used();
+        let total_points = probe.polls();
+        assert_eq!(ctx.output_used(), len, "{label}: output_used");
+        assert_eq!(ctx.retained(), Storage::ZERO, "{label}: retained");
+        assert!(total_points > 0, "{label}: expected >0 charge points");
+
+        let expected_line =
+            format!("answer\t1\t2\t3\trational-function\t{expected_text}\t{expected_cond}\t-\n");
+        assert!(
+            bytes.as_slice() == expected_line.as_bytes(),
+            "{label}: serialized line mismatch (got len={}, expected len={})",
+            bytes.len(),
+            expected_line.len()
+        );
+
+        // Exact max_output_bytes passes; one less fails with ResourceLimit(OutputBytes).
+        let mut exact_out = context(Limits::new().with_max_output_bytes(len));
+        let exact_bytes = serialize(&out, &mut exact_out).unwrap();
+        assert!(exact_bytes.len() as u64 == len, "{label}: exact output");
+        assert_eq!(exact_out.retained(), Storage::ZERO);
+
+        let mut tight_out = context(Limits::new().with_max_output_bytes(len - 1));
+        let err = serialize(&out, &mut tight_out).unwrap_err();
+        assert_eq!(
+            err.kind(),
+            ErrorKind::ResourceLimit,
+            "{label}: tight output"
+        );
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::OutputBytes)
+        );
+        assert_eq!(tight_out.retained(), Storage::ZERO);
+
+        // Exact max_work passes; one less fails with ResourceLimit(Work).
+        let mut exact_work = context(Limits::new().with_max_work(work));
+        assert!(
+            serialize(&out, &mut exact_work).is_ok(),
+            "{label}: exact work"
+        );
+        assert_eq!(exact_work.retained(), Storage::ZERO);
+
+        let mut tight_work = context(Limits::new().with_max_work(work - 1));
+        let err = serialize(&out, &mut tight_work).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{label}: tight work");
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Work)
+        );
+        assert_eq!(tight_work.retained(), Storage::ZERO);
+
+        // Cancellation at every charge point 1..=total_points returns Cancelled with zero leak.
+        for k in 1..=total_points {
+            let cancel_probe = CountingProbe::after(k - 1);
+            let mut c_ctx = observed(Limits::new(), &cancel_probe);
+            let c_err = serialize(&out, &mut c_ctx).unwrap_err();
+            assert_eq!(c_err.kind(), ErrorKind::Cancelled, "{label}: cancel k={k}");
+            assert_eq!(cancel_probe.polls(), k, "{label}: polls k={k}");
+            assert_eq!(c_ctx.retained(), Storage::ZERO, "{label}: retained k={k}");
+        }
+    }
 }

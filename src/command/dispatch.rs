@@ -53,10 +53,14 @@ pub(super) enum CommandOperation {
     Fexpr,
     /// `simplify`: term-core canonicalization without witness removal.
     Simplify,
+    /// `factor`: complete univariate polynomial factorization over $\mathbb{Q}[x]$.
+    Factor,
+    /// `apart`: partial fraction decomposition of a univariate rational function over $\mathbb{Q}$.
+    Apart,
 }
 
 /// The dispatch table: each operation and its name.
-pub(super) const OPERATIONS: [(&str, CommandOperation); 15] = [
+pub(super) const OPERATIONS: [(&str, CommandOperation); 17] = [
     ("eval", CommandOperation::Eval),
     ("expand", CommandOperation::Expand),
     ("diff", CommandOperation::Diff),
@@ -72,6 +76,8 @@ pub(super) const OPERATIONS: [(&str, CommandOperation); 15] = [
     ("refine", CommandOperation::Refine),
     ("fexpr", CommandOperation::Fexpr),
     ("simplify", CommandOperation::Simplify),
+    ("factor", CommandOperation::Factor),
+    ("apart", CommandOperation::Apart),
 ];
 
 /// The signature with one required role `"divisor"`.
@@ -172,7 +178,7 @@ pub(super) fn lookup(name: &str) -> Result<(&'static str, CommandOperation)> {
     Err(Error::new(
         FaultKind::Unsupported,
         None,
-        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr and simplify",
+        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor and apart",
     ))
 }
 
@@ -185,7 +191,9 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         | CommandOperation::Discriminant
         | CommandOperation::Squarefree
         | CommandOperation::Roots
-        | CommandOperation::Simplify => Signature::INPUT_ONLY,
+        | CommandOperation::Simplify
+        | CommandOperation::Factor
+        | CommandOperation::Apart => Signature::INPUT_ONLY,
         CommandOperation::Divrem => DIVREM_SIGNATURE,
         CommandOperation::Gcd | CommandOperation::Gcdex | CommandOperation::Resultant => {
             BINARY_RIGHT_SIGNATURE
@@ -222,6 +230,8 @@ pub(super) fn run(
         CommandOperation::Refine => refine(name, &table, request, context),
         CommandOperation::Fexpr => fexpr(name, &table, request, context),
         CommandOperation::Simplify => simplify(name, &table, request, context),
+        CommandOperation::Factor => factor(name, &table, request, context),
+        CommandOperation::Apart => apart(name, &table, request, context),
     }
 }
 
@@ -499,6 +509,47 @@ fn simplify(
 ) -> Result<Settled<Answer>> {
     let term = operands::read(name, table, request, context)?.input;
     Ok(Settled::Value(Answer::Term(term)))
+}
+
+/// `factor`: complete univariate polynomial factorization in $\mathbb{Q}[x]$.
+fn factor(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let (ring, polynomial) = read_unary_polynomial(name, table, request, context)?;
+    let settled = operands::in_operand(
+        algebra::factor_univariate(&ring, &polynomial, context),
+        name,
+        0,
+    )?;
+    match settled {
+        Settled::Value(factorization) => Ok(Settled::Value(Answer::Factorization(factorization))),
+        Settled::State(state) => Ok(Settled::State(state)),
+    }
+}
+
+/// `apart`: partial fraction decomposition of a univariate rational function
+/// over $\mathbb{Q}$.
+fn apart(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let ring = ring(&request.variable, context)?;
+    let term = operands::read(name, table, request, context)?.input;
+    let rational = operands::in_operand(
+        algebra::RationalFunction::from_term(&ring, &term, context),
+        name,
+        0,
+    )?;
+    let settled = operands::in_operand(algebra::partial_fractions(&rational, context), name, 0)?;
+    match settled {
+        Settled::Value(pf) => Ok(Settled::Value(Answer::PartialFractions(pf))),
+        Settled::State(state) => Ok(Settled::State(state)),
+    }
 }
 
 /// Reads an optional number role operand at `role_index`, returning `None`

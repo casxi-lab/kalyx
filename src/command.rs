@@ -38,7 +38,12 @@
 //! - `fexpr` builds a [`FunctionValue`] from the input and optional `scope`
 //!   operand as [`Answer::FunctionValue`];
 //! - `simplify` canonicalizes the input in the term core without removing
-//!   negative-exponent witnesses.
+//!   negative-exponent witnesses;
+//! - `factor` computes the complete factorization of the input polynomial over
+//!   $\mathbb{Q}[x]$ as [`Answer::Factorization`];
+//! - `apart` computes the partial fraction decomposition of the input
+//!   univariate rational function over $\mathbb{Q}$ as
+//!   [`Answer::PartialFractions`].
 //!
 //! An unknown operation, settings other than the default and an entry
 //! of the table with a role that the operation does not read fail with
@@ -78,7 +83,7 @@ mod tests;
 
 pub use line::serialize;
 
-use crate::algebra::SquarefreeDecomposition;
+use crate::algebra::{Factorization, PartialFractions, RationalFunction, SquarefreeDecomposition};
 use crate::functions::FunctionValue;
 use crate::real_roots::{RealRoots, RootCount};
 use crate::term::Term;
@@ -162,7 +167,7 @@ impl Settings {
 pub struct Request {
     /// The name of the operation: for example `eval`, `expand`, `diff`, `divrem`,
     /// `gcd`, `gcdex`, `resultant`, `discriminant`, `compose`, `squarefree`,
-    /// `roots`, `count-roots`, `refine`, `fexpr` or `simplify`.
+    /// `roots`, `count-roots`, `refine`, `fexpr`, `simplify`, `factor` or `apart`.
     pub operation: String,
     /// The variable of the polynomial operations, a symbol name; `eval`,
     /// `fexpr` and `simplify` do not read it.
@@ -257,8 +262,8 @@ impl Request {
 /// names the roles that it reads, whether each is required, optional or
 /// repeatable, and the start symbol of the input syntax that reads each.
 /// Operations whose signatures read no table roles (`eval`, `expand`, `diff`,
-/// `discriminant`, `squarefree`, `roots`, and `simplify`) reject every entry as
-/// an unknown role.
+/// `discriminant`, `squarefree`, `roots`, `simplify`, `factor`, and `apart`)
+/// reject every entry as an unknown role.
 ///
 /// ```
 /// use kalyx::command::Operand;
@@ -451,14 +456,24 @@ pub enum Answer {
     /// A function value pairing a canonical term, domain condition, and
     /// explicit assumption scope (`fexpr`).
     FunctionValue(FunctionValue),
+    /// Complete factorization of a univariate polynomial over $\mathbb{Q}$ (`factor`).
+    Factorization(Factorization),
+    /// Partial fraction decomposition of a univariate rational function over
+    /// $\mathbb{Q}$ (`apart`).
+    PartialFractions(PartialFractions),
+    /// A reduced univariate rational function over $\mathbb{Q}$ with preserved
+    /// denominator conditions.
+    RationalFunction(RationalFunction),
 }
 
 /// The outcome of a request: the versions of the request and its result.
 ///
 /// The result is a [`Settled`] answer, a value or a mathematical state, or
 /// the [`Error`] that ended the request, as every method with states returns
-/// it. No operation of this release ends in a state. Only [`execute`] builds
-/// an outcome, and [`serialize`] writes it as a line.
+/// it. Operations that may abandon a bounded verification method (`factor`
+/// and `apart`) can return [`Settled::State`] with
+/// [`MathState::NotApplicable`](crate::MathState::NotApplicable). Only
+/// [`execute`] builds an outcome, and [`serialize`] writes it as a line.
 #[derive(Clone, Debug)]
 #[must_use = "an outcome holds the result or the error of its request"]
 pub struct Outcome {

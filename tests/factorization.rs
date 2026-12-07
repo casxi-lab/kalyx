@@ -28,7 +28,14 @@
 //!   verification of the degree-16 case under raised `max_work`) with zero
 //!   panics and zero leaked reservations;
 //! - `factorization_fixture_matches_all_320_cases`: strict TSV validation and
-//!   exact verification of all 320 rows of `tests/fixtures/factorization.tsv`.
+//!   exact verification of all 320 rows of `tests/fixtures/factorization.tsv`;
+//! - `representative_factor_and_apart_inputs_obey_exact_limits_and_cancellation`:
+//!   exact resource-limit boundaries, one-below `ResourceLimit` checks, Berlekamp
+//!   $d^2$ matrix reservation boundaries, and cancellation at every charge point
+//!   for representative `factor` and `apart` requests;
+//! - `seeded_random_factor_and_apart_requests_never_panic`: 1,000 fixed-seed
+//!   random `factor` and `apart` requests through `execute` and `serialize` on
+//!   a 2 MiB test thread stack with zero panics and bounded fallback error lines.
 
 #![allow(
     clippy::panic,
@@ -39,16 +46,24 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::time::Instant;
 
 use kalyx::algebra::{
     FACTOR_MAX_PRIME_MODULUS, FACTOR_MAX_PRIMES, INDEPENDENT_IRREDUCIBILITY_MAX_DEGREE,
     factor_univariate,
 };
 use kalyx::coefficient::Rationals;
-use kalyx::context::{CancelFlag, Storage};
+use kalyx::command::{Answer, serialize};
+use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage};
 use kalyx::number::{Integer, Rational};
 use kalyx::polynomial::{Polynomial, PolynomialRing};
-use kalyx::{Context, ErrorKind, FaultKind, LimitField, LimitId, Limits, Settled, parse};
+use kalyx::{
+    Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, LimitScope, Limits,
+    MathState, Outcome, Request, Settled, execute, parse,
+};
 
 /// Number of fixed-seed random polynomials checked in the recomposition and
 /// ordering property test.
@@ -1092,4 +1107,828 @@ fn factorization_fixture_matches_all_320_cases() {
         assert_poly_eq(&recomposed, &input, &format!("{id}: recomposition"));
         assert_eq!(ctx.retained(), Storage::ZERO, "{id}: retained storage");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Resource boundaries, cancellation, and seeded random requests for `factor`
+// and `apart`
+
+/// Constant clock for deterministic cancellation polling without timeouts.
+#[derive(Clone, Default)]
+struct FixedClock;
+
+impl Clock for FixedClock {
+    fn now(&mut self) -> u64 {
+        0
+    }
+
+    fn fork(&self) -> Box<dyn Clock> {
+        Box::new(Self)
+    }
+}
+
+/// Probe that counts charge polls and triggers cancellation after `cancel_after`
+/// polls.
+#[derive(Clone)]
+struct CountingProbe {
+    polls: Arc<AtomicU64>,
+    cancel_after: u64,
+}
+
+impl CountingProbe {
+    fn after(cancel_after: u64) -> Self {
+        Self {
+            polls: Arc::new(AtomicU64::new(0)),
+            cancel_after,
+        }
+    }
+
+    fn never() -> Self {
+        Self::after(u64::MAX)
+    }
+
+    fn polls(&self) -> u64 {
+        self.polls.load(AtomicOrdering::SeqCst)
+    }
+}
+
+impl CancelProbe for CountingProbe {
+    fn is_cancelled(&mut self) -> bool {
+        let poll = self.polls.fetch_add(1, AtomicOrdering::SeqCst) + 1;
+        poll > self.cancel_after
+    }
+
+    fn fork(&self) -> Box<dyn CancelProbe> {
+        Box::new(self.clone())
+    }
+}
+
+/// Safe structural polynomial equality assertion that logs only lengths.
+fn assert_poly_eq_safe(left: &Polynomial<Rationals>, right: &Polynomial<Rationals>, label: &str) {
+    assert!(
+        left.degrees() == right.degrees(),
+        "{label}: degree slice mismatch ({} vs {})",
+        left.degrees().len(),
+        right.degrees().len()
+    );
+    assert!(
+        left.coefficients() == right.coefficients(),
+        "{label}: coefficient slice mismatch (len={})",
+        left.coefficients().len()
+    );
+}
+
+fn with_limit_field(limits: Limits, field: LimitField, value: u64) -> Limits {
+    match field {
+        LimitField::Work => limits.with_max_work(value),
+        LimitField::OutputBytes => limits.with_max_output_bytes(value),
+        LimitField::Nodes => limits.with_max_nodes(value),
+        LimitField::StorageBytes => limits.with_max_storage_bytes(value),
+        _ => panic!("unsupported limit field in boundary helper"),
+    }
+}
+
+fn run_execute_and_serialize(
+    request: &Request,
+    limits: Limits,
+) -> (Result<(Outcome, Vec<u8>), Error>, Context) {
+    let mut ctx = Context::new(limits, CancelFlag::new());
+    let outcome = execute(request, &mut ctx);
+    if let Err(err) = outcome.result() {
+        return (Err(err.clone()), ctx);
+    }
+    match serialize(&outcome, &mut ctx) {
+        Ok(bytes) => (Ok((outcome, bytes)), ctx),
+        Err(err) => (Err(err), ctx),
+    }
+}
+
+fn least_limit_for_field(
+    label: &str,
+    request: &Request,
+    base: Limits,
+    field: LimitField,
+) -> (u64, Option<LimitScope>) {
+    let mut limit = 0_u64;
+    let mut last_scope = None;
+    loop {
+        let limits = with_limit_field(base, field, limit);
+        let (result, ctx) = run_execute_and_serialize(request, limits);
+        assert_eq!(
+            ctx.retained(),
+            Storage::ZERO,
+            "{label}: retained during probe"
+        );
+        assert_eq!(ctx.open_frames(), 0, "{label}: open frames during probe");
+        match result {
+            Ok(_) => return (limit, last_scope),
+            Err(err) => {
+                assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{label}: probe kind");
+                let exceeded = err.exceeded().unwrap();
+                assert_eq!(exceeded.id(), &LimitId::Field(field), "{label}: probe id");
+                last_scope = exceeded.scope();
+                let needed = exceeded.amount().value();
+                assert_eq!(
+                    exceeded.amount(),
+                    LimitAmount::Required(needed),
+                    "{label}: expected exact Required amount"
+                );
+                assert!(needed > limit, "{label}: needed {needed} <= {limit}");
+                limit = needed;
+            }
+        }
+    }
+}
+
+enum ExpectedRepresentative {
+    Factor {
+        leading: (i64, i64),
+        factors: &'static [(&'static str, u64)],
+    },
+    Apart {
+        polynomial: &'static str,
+        terms: &'static [(&'static str, &'static str, u64)],
+        conditions: &'static [&'static str],
+    },
+}
+
+struct RepresentativeCase {
+    label: &'static str,
+    operation: &'static str,
+    variable: &'static str,
+    input: &'static str,
+    expected: ExpectedRepresentative,
+}
+
+fn assert_representative_outcome(case: &RepresentativeCase, outcome: &Outcome, line_bytes: &[u8]) {
+    let mut check_ctx = roomy_context();
+    let ring = PolynomialRing::new(Rationals, case.variable, &mut check_ctx).unwrap();
+    let line_str = std::str::from_utf8(line_bytes).expect("utf-8 line");
+    let cols: Vec<&str> = line_str
+        .strip_suffix('\n')
+        .expect("trailing newline")
+        .split('\t')
+        .collect();
+    assert_eq!(
+        cols.len(),
+        8,
+        "{}: expected 8-field answer line",
+        case.label
+    );
+    assert!(cols[0] == "answer", "{}: expected answer tag", case.label);
+
+    match (&case.expected, outcome.result()) {
+        (
+            ExpectedRepresentative::Factor { leading, factors },
+            Ok(Settled::Value(Answer::Factorization(fac))),
+        ) => {
+            assert!(cols[4] == "factorization", "{}", case.label);
+            assert!(cols[6] == "-", "{}", case.label);
+            assert!(cols[7] == "-", "{}", case.label);
+            let exp_lead = rat(leading.0, leading.1, &mut check_ctx);
+            assert!(
+                fac.leading() == &exp_lead,
+                "{}: leading mismatch",
+                case.label
+            );
+            assert_eq!(fac.factors().len(), factors.len(), "{}", case.label);
+            for (idx, (got, &(exp_src, exp_mult))) in fac.factors().iter().zip(*factors).enumerate()
+            {
+                assert_eq!(
+                    got.multiplicity(),
+                    exp_mult,
+                    "{}: factor {idx} mult",
+                    case.label
+                );
+                let exp_poly = parse_poly(&ring, exp_src, &mut check_ctx);
+                assert_poly_eq_safe(got.factor(), &exp_poly, case.label);
+            }
+            let disp = fac.format_display(&mut check_ctx).unwrap();
+            assert!(cols[5] == disp, "{}: display field mismatch", case.label);
+        }
+        (
+            ExpectedRepresentative::Apart {
+                polynomial,
+                terms,
+                conditions,
+            },
+            Ok(Settled::Value(Answer::PartialFractions(pf))),
+        ) => {
+            assert!(cols[4] == "partial-fractions", "{}", case.label);
+            assert!(cols[7] == "-", "{}", case.label);
+            let exp_poly = parse_poly(&ring, polynomial, &mut check_ctx);
+            assert_poly_eq_safe(pf.polynomial(), &exp_poly, case.label);
+            assert_eq!(pf.terms().len(), terms.len(), "{}", case.label);
+            for (idx, (got, &(exp_num, exp_base, exp_pow))) in
+                pf.terms().iter().zip(*terms).enumerate()
+            {
+                assert_eq!(got.power(), exp_pow, "{}: term {idx} power", case.label);
+                let exp_n = parse_poly(&ring, exp_num, &mut check_ctx);
+                let exp_b = parse_poly(&ring, exp_base, &mut check_ctx);
+                assert_poly_eq_safe(got.numerator(), &exp_n, case.label);
+                assert_poly_eq_safe(got.denominator_base(), &exp_b, case.label);
+            }
+            assert_eq!(pf.conditions().len(), conditions.len(), "{}", case.label);
+            for (idx, (got_c, &exp_c_src)) in pf.conditions().iter().zip(*conditions).enumerate() {
+                let exp_c = parse_poly(&ring, exp_c_src, &mut check_ctx);
+                assert_poly_eq_safe(got_c, &exp_c, &format!("{}: cond {idx}", case.label));
+            }
+            let disp = pf.format_display(&mut check_ctx).unwrap();
+            let cond = pf.format_conditions(&mut check_ctx).unwrap();
+            assert!(cols[5] == disp, "{}: display field mismatch", case.label);
+            assert!(cols[6] == cond, "{}: condition field mismatch", case.label);
+        }
+        _ => panic!("{}: unexpected outcome variant", case.label),
+    }
+}
+
+#[test]
+fn representative_factor_and_apart_inputs_obey_exact_limits_and_cancellation() {
+    let cases = [
+        RepresentativeCase {
+            label: "factor-quartic-t",
+            operation: "factor",
+            variable: "t",
+            input: "t^4 - 1",
+            expected: ExpectedRepresentative::Factor {
+                leading: (1, 1),
+                factors: &[("t - 1", 1), ("t + 1", 1), ("t^2 + 1", 1)],
+            },
+        },
+        RepresentativeCase {
+            label: "factor-repeated-non-monic",
+            operation: "factor",
+            variable: "x",
+            input: "(2*x + 1)^2*(3*x - 2)^3",
+            expected: ExpectedRepresentative::Factor {
+                leading: (108, 1),
+                factors: &[("x - 2/3", 3), ("x + 1/2", 2)],
+            },
+        },
+        RepresentativeCase {
+            label: "factor-irreducible-quartic",
+            operation: "factor",
+            variable: "x",
+            input: "x^4 - 10*x^2 + 1",
+            expected: ExpectedRepresentative::Factor {
+                leading: (1, 1),
+                factors: &[("x^4 - 10*x^2 + 1", 1)],
+            },
+        },
+        RepresentativeCase {
+            label: "apart-linear-pole",
+            operation: "apart",
+            variable: "x",
+            input: "(x + 1)/(x - 1)",
+            expected: ExpectedRepresentative::Apart {
+                polynomial: "1",
+                terms: &[("2", "x - 1", 1)],
+                conditions: &["x - 1"],
+            },
+        },
+        RepresentativeCase {
+            label: "apart-repeated-linear-and-quadratic",
+            operation: "apart",
+            variable: "x",
+            input: "(2*x^3 + x + 1)/((x - 1)^2*(x^2 + 1))",
+            expected: ExpectedRepresentative::Apart {
+                polynomial: "0",
+                terms: &[
+                    ("3/2", "x - 1", 1),
+                    ("2", "x - 1", 2),
+                    ("1/2*x + 1/2", "x^2 + 1", 1),
+                ],
+                conditions: &["x - 1", "x^2 + 1"],
+            },
+        },
+        RepresentativeCase {
+            label: "apart-removable-hole",
+            operation: "apart",
+            variable: "x",
+            input: "((x + 1)/(x - 1))*(x - 11)/(x - 11)",
+            expected: ExpectedRepresentative::Apart {
+                polynomial: "1",
+                terms: &[("2", "x - 1", 1)],
+                conditions: &["x - 11", "x - 1"],
+            },
+        },
+    ];
+
+    for case in &cases {
+        let start = Instant::now();
+        let request = Request::new(case.operation, case.variable, case.input);
+        let snapshot = request.clone();
+
+        // 1. Measure baseline work, output bytes, and charge points.
+        let count_probe = CountingProbe::never();
+        let mut measure_ctx = Context::with_observers(
+            Limits::new(),
+            Box::new(FixedClock),
+            Box::new(count_probe.clone()),
+        );
+        let outcome = execute(&request, &mut measure_ctx);
+        let exec_work = measure_ctx.work_used();
+        let exec_points = count_probe.polls();
+        let line_bytes = serialize(&outcome, &mut measure_ctx).unwrap();
+        let total_work = measure_ctx.work_used();
+        let total_points = count_probe.polls();
+        let output_bytes = measure_ctx.output_used();
+        assert_eq!(output_bytes, line_bytes.len() as u64);
+        assert_eq!(measure_ctx.retained(), Storage::ZERO);
+        assert_eq!(measure_ctx.open_frames(), 0);
+        assert!(exec_points > 0 && total_points > exec_points);
+        assert_representative_outcome(case, &outcome, &line_bytes);
+
+        // 2. Probe minimal passing limits for nodes and storage bytes.
+        let (nodes, nodes_scope) =
+            least_limit_for_field(case.label, &request, Limits::new(), LimitField::Nodes);
+        let (storage_bytes, storage_scope) = least_limit_for_field(
+            case.label,
+            &request,
+            Limits::new(),
+            LimitField::StorageBytes,
+        );
+
+        // 3. Exact limits pass and produce identical serialized bytes.
+        let exact = Limits::new()
+            .with_max_work(total_work)
+            .with_max_nodes(nodes)
+            .with_max_storage_bytes(storage_bytes)
+            .with_max_output_bytes(output_bytes);
+        let (exact_res, exact_ctx) = run_execute_and_serialize(&request, exact);
+        let (exact_outcome, exact_line) = exact_res.unwrap();
+        assert!(
+            exact_line == line_bytes,
+            "{}: exact-limit line mismatch (len={})",
+            case.label,
+            exact_line.len()
+        );
+        assert_representative_outcome(case, &exact_outcome, &exact_line);
+        assert_eq!(exact_ctx.work_used(), total_work);
+        assert_eq!(exact_ctx.output_used(), output_bytes);
+        assert_eq!(exact_ctx.retained(), Storage::ZERO);
+        assert_eq!(exact_ctx.open_frames(), 0);
+
+        // 4. Execution work - 1 stops `execute` with ResourceLimit(Work) and zero output.
+        {
+            let mut ctx = Context::new(exact.with_max_work(exec_work - 1), CancelFlag::new());
+            let out = execute(&request, &mut ctx);
+            let err = out.result().as_ref().unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::ResourceLimit,
+                "{}: exec_work-1",
+                case.label
+            );
+            assert_eq!(
+                err.exceeded().unwrap().id(),
+                &LimitId::Field(LimitField::Work)
+            );
+            assert_eq!(ctx.output_used(), 0);
+            assert_eq!(ctx.retained(), Storage::ZERO);
+            assert_eq!(ctx.open_frames(), 0);
+            assert_eq!(request, snapshot);
+        }
+
+        // 5. Each active limit tightened by 1 below exact fails with ResourceLimit
+        //    naming its structured LimitId, leaves Storage::ZERO retained, and
+        //    returns no partial line.
+        for (field, needed, expected_scope) in [
+            (LimitField::Work, total_work, None),
+            (LimitField::OutputBytes, output_bytes, None),
+            (LimitField::Nodes, nodes, nodes_scope),
+            (LimitField::StorageBytes, storage_bytes, storage_scope),
+        ] {
+            let allowed = needed - 1;
+            let (res, ctx) =
+                run_execute_and_serialize(&request, with_limit_field(exact, field, allowed));
+            let err = res.unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::ResourceLimit,
+                "{}: {field:?}-1",
+                case.label
+            );
+            let exceeded = err.exceeded().unwrap();
+            assert_eq!(
+                exceeded.id(),
+                &LimitId::Field(field),
+                "{}: {field:?}-1",
+                case.label
+            );
+            assert_eq!(exceeded.allowed(), allowed, "{}: {field:?}-1", case.label);
+            assert_eq!(
+                exceeded.scope(),
+                expected_scope,
+                "{}: {field:?}-1",
+                case.label
+            );
+            assert!(ctx.output_used() < output_bytes);
+            assert_eq!(ctx.retained(), Storage::ZERO);
+            assert_eq!(ctx.open_frames(), 0);
+            assert_eq!(request, snapshot);
+        }
+
+        // 6. Cancellation injected at every charge point 1..=K returns Cancelled
+        //    with Storage::ZERO retained and no partial line.
+        for k in 1..=total_points {
+            let probe = CountingProbe::after(k - 1);
+            let mut ctx = Context::with_observers(
+                Limits::new(),
+                Box::new(FixedClock),
+                Box::new(probe.clone()),
+            );
+            let out = execute(&request, &mut ctx);
+            if k <= exec_points {
+                let err = out.result().as_ref().unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::Cancelled, "{}: k={k}", case.label);
+                assert_eq!(probe.polls(), k, "{}: k={k}", case.label);
+                assert_eq!(ctx.output_used(), 0, "{}: k={k}", case.label);
+            } else {
+                assert!(out.result().is_ok(), "{}: k={k}", case.label);
+                let err = serialize(&out, &mut ctx).unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::Cancelled, "{}: k={k}", case.label);
+                assert_eq!(probe.polls(), k, "{}: k={k}", case.label);
+                assert!(ctx.output_used() < output_bytes, "{}: k={k}", case.label);
+            }
+            assert_eq!(ctx.retained(), Storage::ZERO, "{}: k={k}", case.label);
+            assert_eq!(ctx.open_frames(), 0, "{}: k={k}", case.label);
+            assert_eq!(request, snapshot);
+        }
+
+        let elapsed_ms = start.elapsed().as_millis();
+        println!(
+            "resource-boundary\t{}\texec_work={exec_work}\ttotal_work={total_work}\tnodes={nodes}\tstorage_bytes={storage_bytes}\toutput_bytes={output_bytes}\texec_points={exec_points}\ttotal_points={total_points}\telapsed_ms={elapsed_ms}",
+            case.label
+        );
+    }
+
+    // 7. Berlekamp d^2 matrix cell reservation boundary through `execute("factor", ...)`:
+    //    `x^16 + x + 1` is square-free of degree 16 (d^2 = 256 cells). With max_work
+    //    and max_exponent raised, tightening max_nodes below 256 (and independently
+    //    tightening max_storage_bytes below the matrix byte reservation) triggers
+    //    ResourceLimit(Temporary) before matrix allocation, with Storage::ZERO retained,
+    //    unchanged input, and Cancelled at every charge point 1..=K up to rejection.
+    {
+        let start = Instant::now();
+        let request = Request::new("factor", "x", "x^16 + x + 1");
+        let snapshot = request.clone();
+        let raised = Limits::new()
+            .with_max_work(5_000_000)
+            .with_max_exponent(512)
+            .with_max_integer_bits(16_384);
+
+        // Nodes rejection at Berlekamp d^2 = 256 matrix reservation.
+        let nodes_limit = 255_u64;
+        let nodes_limits = raised
+            .with_max_nodes(nodes_limit)
+            .with_max_storage_bytes(262_144);
+        let probe = CountingProbe::never();
+        let mut ctx =
+            Context::with_observers(nodes_limits, Box::new(FixedClock), Box::new(probe.clone()));
+        let out = execute(&request, &mut ctx);
+        let err = out.result().as_ref().unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+        let exceeded = err.exceeded().unwrap();
+        assert_eq!(exceeded.id(), &LimitId::Field(LimitField::Nodes));
+        assert_eq!(exceeded.scope(), Some(LimitScope::Temporary));
+        assert_eq!(exceeded.allowed(), nodes_limit);
+        let required_nodes = exceeded.amount().value();
+        assert!(required_nodes >= 256, "expected d^2 >= 256 nodes");
+        assert_eq!(ctx.output_used(), 0);
+        assert_eq!(ctx.retained(), Storage::ZERO);
+        assert_eq!(ctx.open_frames(), 0);
+        assert_eq!(request, snapshot);
+        let reject_work = ctx.work_used();
+        let reject_points = probe.polls();
+        assert!(reject_points > 0);
+
+        // StorageBytes rejection at Berlekamp d^2 matrix reservation (exact 1 below 1536).
+        let bytes_limit = 1_535_u64;
+        let bytes_limits = raised
+            .with_max_nodes(4_096)
+            .with_max_storage_bytes(bytes_limit);
+        let mut b_ctx = Context::new(bytes_limits, CancelFlag::new());
+        let b_out = execute(&request, &mut b_ctx);
+        let b_err = b_out.result().as_ref().unwrap_err();
+        assert_eq!(b_err.kind(), ErrorKind::ResourceLimit);
+        let b_exceeded = b_err.exceeded().unwrap();
+        assert_eq!(b_exceeded.id(), &LimitId::Field(LimitField::StorageBytes));
+        assert_eq!(b_exceeded.scope(), Some(LimitScope::Temporary));
+        assert_eq!(b_exceeded.allowed(), bytes_limit);
+        let required_bytes = b_exceeded.amount().value();
+        assert!(required_bytes > bytes_limit);
+        assert_eq!(b_ctx.output_used(), 0);
+        assert_eq!(b_ctx.retained(), Storage::ZERO);
+        assert_eq!(b_ctx.open_frames(), 0);
+        assert_eq!(request, snapshot);
+
+        // Cancellation at every charge point 1..=reject_points up to the rejection point.
+        for k in 1..=reject_points {
+            let cancel_probe = CountingProbe::after(k - 1);
+            let mut c_ctx = Context::with_observers(
+                nodes_limits,
+                Box::new(FixedClock),
+                Box::new(cancel_probe.clone()),
+            );
+            let c_out = execute(&request, &mut c_ctx);
+            let c_err = c_out.result().as_ref().unwrap_err();
+            assert_eq!(c_err.kind(), ErrorKind::Cancelled, "berlekamp-d2: k={k}");
+            assert_eq!(cancel_probe.polls(), k, "berlekamp-d2: k={k}");
+            assert_eq!(c_ctx.output_used(), 0);
+            assert_eq!(c_ctx.retained(), Storage::ZERO);
+            assert_eq!(c_ctx.open_frames(), 0);
+            assert_eq!(request, snapshot);
+        }
+
+        let elapsed_ms = start.elapsed().as_millis();
+        println!(
+            "resource-boundary\tfactor-berlekamp-d2\treject_work={reject_work}\tnodes_allowed={nodes_limit}\tnodes_required={required_nodes}\tbytes_allowed={bytes_limit}\tbytes_required={required_bytes}\treject_points={reject_points}\telapsed_ms={elapsed_ms}"
+        );
+    }
+}
+
+/// Command contract text used to extract `$d` and `$B` bounds without duplicating
+/// magic constants.
+const COMMAND_CONTRACT: &str = include_str!("../docs/components/command/contract.md");
+
+fn contract_bound(marker: &str) -> usize {
+    let values: Vec<usize> = COMMAND_CONTRACT
+        .split(marker)
+        .skip(1)
+        .filter_map(|rest| {
+            let (token, _) = rest.split_once('$')?;
+            token.parse().ok()
+        })
+        .collect();
+    assert!(!values.is_empty(), "command contract must state {marker}");
+    assert!(values.windows(2).all(|pair| pair[0] == pair[1]));
+    values[0]
+}
+
+fn verify_serialized_line_shape(line: &[u8]) -> Result<&'static str, &'static str> {
+    if line.last() != Some(&b'\n') {
+        return Err("missing trailing newline");
+    }
+    let body = &line[..line.len() - 1];
+    if body.contains(&b'\n') {
+        return Err("embedded newline");
+    }
+    let cols: Vec<&[u8]> = body.split(|&b| b == b'\t').collect();
+    match cols.first().copied() {
+        Some(b"answer") if cols.len() == 8 => Ok("answer"),
+        Some(b"state") if cols.len() == 5 => Ok("state"),
+        Some(b"error") if cols.len() == 11 => Ok("error"),
+        Some(b"error-at") if cols.len() == 12 => Ok("error-at"),
+        _ => Err("unexpected line tag or column count"),
+    }
+}
+
+fn random_factor_or_apart_request(index: u64) -> (Request, Limits) {
+    const RANDOM_REQUEST_SEED: u64 = 0x5EED_0000_0000_0401;
+    let mut rng = SplitMix64(RANDOM_REQUEST_SEED.wrapping_add(index));
+    let op = if index.is_multiple_of(2) {
+        "factor"
+    } else {
+        "apart"
+    };
+    let variable = rng.pick(&["x", "x", "x", "t", "t", "u", "1x", "pi", ""]);
+    let active_var = match variable {
+        "t" | "u" => variable,
+        _ => "x",
+    };
+
+    let gen_poly = |r: &mut SplitMix64, v: &str| -> String {
+        let mut expr = String::new();
+        let blocks = r.between(1, 2);
+        for b in 0..blocks {
+            if b > 0 {
+                expr.push('*');
+            }
+            let c0 = r.pick(&["-3", "-2", "-1", "1", "2", "3", "1/2", "-2/3", "0"]);
+            let c1 = r.pick(&["1", "-1", "2", "3", "1/2"]);
+            let form = r.below(4);
+            match form {
+                0 => expr.push_str(&format!("({c1}*{v} + {c0})")),
+                1 => expr.push_str(&format!("({v}^2 + {c0})")),
+                2 => expr.push_str(&format!("({v}^2 + {c1}*{v} + {c0})")),
+                _ => expr.push_str(&format!("({c1}*{v} + {c0})^2")),
+            }
+        }
+        expr
+    };
+
+    let input = match (op, rng.below(14)) {
+        ("factor", 0..=6) => gen_poly(&mut rng, active_var),
+        ("factor", 7) => rng
+            .pick(&["0", "1", "-7/3", "x^4 - 10*x^2 + 1", "t^4 - 1"])
+            .to_owned(),
+        ("factor", 8) => rng
+            .pick(&[
+                "x/x", "1/x", "x^(-1)", "sin(x)", "pi", "y + 1", "x^(1/2)", "(", "",
+            ])
+            .to_owned(),
+        ("apart", 0..=4) => {
+            let num = gen_poly(&mut rng, active_var);
+            let den = gen_poly(&mut rng, active_var);
+            format!("({num})/({den})")
+        }
+        ("apart", 5..=6) => {
+            let hole = rng.pick(&["7", "11", "13"]);
+            let p1 = gen_poly(&mut rng, active_var);
+            format!(
+                "(1/({active_var} - 1) + ({p1})/({active_var}^2 + 1))*({active_var} - {hole})/({active_var} - {hole})"
+            )
+        }
+        ("apart", 7) => rng
+            .pick(&[
+                "0",
+                "x^2 + 1",
+                "(x + 1)/(x - 1)",
+                "(2*x^3 + x + 1)/((x - 1)^2*(x^2 + 1))",
+            ])
+            .to_owned(),
+        ("apart", 8) => rng
+            .pick(&[
+                "1/0",
+                "1/(x - x)",
+                "1/((x + 1)^2 - x^2 - 2*x - 1)",
+                "1/y",
+                "sin(x)",
+                "pi",
+                "piecewise(x > 0, 1, 2)",
+                "(",
+                "",
+            ])
+            .to_owned(),
+        (_, 9) => {
+            let depth = usize::try_from(40 + rng.below(120)).unwrap();
+            format!(
+                "{}({active_var} + 1){}",
+                "(".repeat(depth),
+                ")".repeat(depth)
+            )
+        }
+        (_, 10) => rng
+            .pick(&["x^5000", "x^4294967296", "2^200*x + 1"])
+            .to_owned(),
+        (_, 11) => format!("({active_var} - 1)^2*({active_var} + 1)"),
+        (_, 12) => format!("({active_var}^3 - 2)"),
+        _ => format!("({active_var} + 1/2)^2"),
+    };
+
+    let mut request = Request::new(op, variable, &input)
+        .with_input_version(rng.below(100))
+        .with_context_version(rng.below(10))
+        .with_settings_version(rng.below(100));
+    if rng.below(10) == 0 {
+        let role = rng.pick(&["right", "scope", "extra"]);
+        request = request.with_operand(role, "x");
+    }
+
+    let limits = match rng.below(11) {
+        0 => Limits::new().with_max_work(1 + rng.below(800)),
+        1 => Limits::new().with_max_nodes(1 + rng.below(32)),
+        2 => Limits::new().with_max_storage_bytes(1 + rng.below(160)),
+        3 => Limits::new().with_max_integer_bits(1 + rng.below(48)),
+        4 => Limits::new().with_max_output_bytes(1 + rng.below(48)),
+        5 => Limits::new().with_max_depth(1 + rng.below(64)),
+        6 => Limits::new().with_max_frames(rng.below(2)),
+        _ => Limits::new(),
+    };
+    (request, limits)
+}
+
+fn is_valid_factor_apart_error(kind: ErrorKind) -> bool {
+    matches!(
+        kind,
+        ErrorKind::ResourceLimit
+            | ErrorKind::Fault(
+                FaultKind::Syntax
+                    | FaultKind::UnknownSymbol
+                    | FaultKind::DivisionByZero
+                    | FaultKind::NonIntegerExponent
+                    | FaultKind::NotPolynomial
+                    | FaultKind::Unsupported
+            )
+    )
+}
+
+#[test]
+fn seeded_random_factor_and_apart_requests_never_panic() {
+    const RANDOM_REQUEST_COUNT: u64 = 1_000;
+    let max_nested = contract_bound("$d = ");
+    let max_fallback = contract_bound("$B = ");
+    assert_eq!(max_nested, 1);
+    assert_eq!(max_fallback, 492);
+
+    let handle = std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(move || {
+            let mut factor_ok = 0_u64;
+            let mut apart_ok = 0_u64;
+            let mut factor_fault = 0_u64;
+            let mut apart_fault = 0_u64;
+            let mut factor_limit = 0_u64;
+            let mut apart_limit = 0_u64;
+
+            for index in 0..RANDOM_REQUEST_COUNT {
+                let (request, limits) = random_factor_or_apart_request(index);
+                let op = request.operation.clone();
+                let res = catch_unwind(AssertUnwindSafe(|| {
+                    let mut ctx = Context::new(limits, CancelFlag::new());
+                    let outcome = execute(&request, &mut ctx);
+                    let category: u8 = match outcome.result() {
+                        Ok(Settled::Value(Answer::Factorization(_))) if op == "factor" => 0,
+                        Ok(Settled::Value(Answer::PartialFractions(_))) if op == "apart" => 0,
+                        Ok(Settled::State(MathState::NotApplicable)) => 0,
+                        Ok(_) => return Err("unexpected settled variant"),
+                        Err(err) if !is_valid_factor_apart_error(err.kind()) => {
+                            return Err("unlisted error kind");
+                        }
+                        Err(err) => {
+                            if err.frames().len().saturating_sub(1) > max_nested {
+                                return Err("nested frames exceeded bound");
+                            }
+                            let mut fb_ctx = Context::new(Limits::new(), CancelFlag::new());
+                            let fb = serialize(&outcome, &mut fb_ctx)
+                                .map_err(|_| "fallback serialize failed")?;
+                            let fb_tag = verify_serialized_line_shape(&fb)?;
+                            if fb_tag != "error" && fb_tag != "error-at" {
+                                return Err("fallback line was not error/error-at");
+                            }
+                            if fb.len() > max_fallback {
+                                return Err("fallback line exceeded bound");
+                            }
+                            if fb_ctx.retained() != Storage::ZERO || fb_ctx.open_frames() != 0 {
+                                return Err("fallback leaked retained storage or frames");
+                            }
+                            if err.kind() == ErrorKind::ResourceLimit {
+                                2
+                            } else {
+                                1
+                            }
+                        }
+                    };
+
+                    let ser = serialize(&outcome, &mut ctx);
+                    if ctx.retained() != Storage::ZERO || ctx.open_frames() != 0 {
+                        return Err("context leaked retained storage or frames");
+                    }
+                    match &ser {
+                        Ok(bytes) => {
+                            let _ = verify_serialized_line_shape(bytes)?;
+                        }
+                        Err(err) if err.kind() == ErrorKind::ResourceLimit => {}
+                        Err(_) => return Err("unexpected serialize error kind"),
+                    }
+
+                    // Spot-check determinism on every 10th request.
+                    if index.is_multiple_of(10) {
+                        let mut ctx2 = Context::new(limits, CancelFlag::new());
+                        let out2 = execute(&request, &mut ctx2);
+                        let ser2 = serialize(&out2, &mut ctx2);
+                        if ctx2.retained() != Storage::ZERO || ctx2.open_frames() != 0 {
+                            return Err("rerun leaked retained storage or frames");
+                        }
+                        if ctx.work_used() != ctx2.work_used()
+                            || ctx.output_used() != ctx2.output_used()
+                        {
+                            return Err("non-deterministic metering");
+                        }
+                        match (&ser, &ser2) {
+                            (Ok(a), Ok(b)) if a == b => {}
+                            (Err(e1), Err(e2)) if e1.kind() == e2.kind() => {}
+                            _ => return Err("non-deterministic serialize result"),
+                        }
+                    }
+
+                    Ok(category)
+                }));
+
+                let category = match res {
+                    Ok(Ok(cat)) => cat,
+                    Ok(Err(reason)) => panic!("random request {index} failed: {reason}"),
+                    Err(_) => panic!("random request {index} panicked"),
+                };
+                match (op.as_str(), category) {
+                    ("factor", 0) => factor_ok += 1,
+                    ("factor", 1) => factor_fault += 1,
+                    ("factor", 2) => factor_limit += 1,
+                    ("apart", 0) => apart_ok += 1,
+                    ("apart", 1) => apart_fault += 1,
+                    ("apart", 2) => apart_limit += 1,
+                    _ => panic!("unexpected operation/category pair"),
+                }
+            }
+
+            assert_eq!(
+                factor_ok + factor_fault + factor_limit + apart_ok + apart_fault + apart_limit,
+                RANDOM_REQUEST_COUNT
+            );
+            assert!(factor_ok > 0 && factor_fault > 0 && factor_limit > 0);
+            assert!(apart_ok > 0 && apart_fault > 0 && apart_limit > 0);
+        })
+        .expect("spawn 2 MiB test thread");
+    handle.join().expect("random factor/apart thread panicked");
 }

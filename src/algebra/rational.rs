@@ -233,6 +233,29 @@ impl RationalFunction {
         out.push(')');
         Ok(out)
     }
+
+    /// Formats [`conditions`](RationalFunction::conditions) as a single-line
+    /// printable ASCII `condition_input` string with exact per-byte
+    /// [`Context::charge_output`] accounting:
+    ///
+    /// - `"true"` when [`conditions`](RationalFunction::conditions) is empty;
+    /// - `"<p_1> != 0"` when there is one condition;
+    /// - `"and(<p_1> != 0, ..., <p_k> != 0)"` when there are two or more
+    ///   conditions.
+    ///
+    /// Temporary storage is guarded by [`Context::mark`] and
+    /// [`Context::restore`] so zero temporary [`Storage`] leaks on success or
+    /// error. Exceeding `max_output_bytes` or `max_work`, or hitting
+    /// cancellation or a deadline, fails with no partial output.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ResourceLimit` when `max_output_bytes`, `max_work`,
+    /// `max_integer_bits`, `max_nodes`, or `max_storage_bytes` is exceeded,
+    /// and `Cancelled` or `DeadlineExceeded` on request interruption.
+    pub fn format_conditions(&self, context: &mut Context) -> Result<String> {
+        format_condition_list(&self.variable, &self.conditions, context)
+    }
 }
 
 /// One proper partial fraction term $n(x) / b(x)^e$ in a [`PartialFractions`]
@@ -432,6 +455,99 @@ impl PartialFractions {
 
         Ok(out)
     }
+
+    /// Formats [`conditions`](PartialFractions::conditions) as a single-line
+    /// printable ASCII `condition_input` string with exact per-byte
+    /// [`Context::charge_output`] accounting:
+    ///
+    /// - `"true"` when [`conditions`](PartialFractions::conditions) is empty;
+    /// - `"<p_1> != 0"` when there is one condition;
+    /// - `"and(<p_1> != 0, ..., <p_k> != 0)"` when there are two or more
+    ///   conditions.
+    ///
+    /// Temporary storage is guarded by [`Context::mark`] and
+    /// [`Context::restore`] so zero temporary [`Storage`] leaks on success or
+    /// error. Exceeding `max_output_bytes` or `max_work`, or hitting
+    /// cancellation or a deadline, fails with no partial output.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ResourceLimit` when `max_output_bytes`, `max_work`,
+    /// `max_integer_bits`, `max_nodes`, or `max_storage_bytes` is exceeded,
+    /// and `Cancelled` or `DeadlineExceeded` on request interruption.
+    pub fn format_conditions(&self, context: &mut Context) -> Result<String> {
+        format_condition_list(&self.variable, &self.conditions, context)
+    }
+}
+
+/// Formats a canonical slice of monic positive-degree denominator conditions
+/// as single-line printable ASCII `condition_input` inside a
+/// [`Context::mark`]/[`Context::restore`] guard so zero temporary [`Storage`]
+/// leaks on return or failure.
+fn format_condition_list(
+    variable: &str,
+    conditions: &[Polynomial<Rationals>],
+    context: &mut Context,
+) -> Result<String> {
+    let mark = context.mark();
+    let result = format_condition_list_inner(variable, conditions, context);
+    context.restore(mark);
+    result
+}
+
+/// Inner worker for [`format_condition_list`].
+fn format_condition_list_inner(
+    variable: &str,
+    conditions: &[Polynomial<Rationals>],
+    context: &mut Context,
+) -> Result<String> {
+    if conditions.is_empty() {
+        context.charge_output(4)?;
+        return Ok(String::from("true"));
+    }
+
+    let ring = PolynomialRing::new(Rationals, variable, context)?;
+    let is_truth_var = variable == "true" || variable == "false";
+    let one = Rational::from(1_i64);
+    let mut out = String::new();
+
+    if conditions.len() >= 2 {
+        context.charge_output(4)?;
+        out.push_str("and(");
+    }
+
+    let mut index = 0_usize;
+    while index < conditions.len() {
+        if index > 0 {
+            context.charge_output(2)?;
+            out.push_str(", ");
+        }
+        let poly = &conditions[index];
+        let term = ring.to_term(poly, context)?;
+        let needs_parens = is_truth_var
+            && poly.degrees().first().is_some_and(|&deg| deg >= 1)
+            && poly.coefficients().first().is_some_and(|c| *c == one);
+        if needs_parens {
+            context.charge_output(1)?;
+            out.push('(');
+        }
+        let poly_text = term.display(context)?;
+        out.push_str(&poly_text);
+        if needs_parens {
+            context.charge_output(1)?;
+            out.push(')');
+        }
+        context.charge_output(5)?;
+        out.push_str(" != 0");
+        index += 1;
+    }
+
+    if conditions.len() >= 2 {
+        context.charge_output(1)?;
+        out.push(')');
+    }
+
+    Ok(out)
 }
 
 /// Computes the exact partial fraction decomposition of `rational` over
@@ -1690,5 +1806,162 @@ mod tests {
         pf.polynomial = ring.one(&mut ctx).unwrap();
         let err = super::verify_recomposition(&pf, &rf, &mut ctx).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Internal));
+    }
+
+    #[test]
+    fn format_conditions_emits_valid_condition_input_and_charges_exact_bytes() {
+        let mut ctx = default_ctx();
+        let ring = PolynomialRing::new(Rationals, "x", &mut ctx).unwrap();
+
+        // Empty conditions -> "true" (4 bytes).
+        let t_empty = parse("x^2 + 1", &mut ctx).unwrap();
+        let rf_empty = RationalFunction::from_term(&ring, &t_empty, &mut ctx).unwrap();
+        let pf_empty = partial_fractions(&rf_empty, &mut ctx)
+            .unwrap()
+            .into_value()
+            .unwrap();
+        for kind_idx in 0..2 {
+            let mut c = default_ctx();
+            let text = if kind_idx == 0 {
+                rf_empty.format_conditions(&mut c).unwrap()
+            } else {
+                pf_empty.format_conditions(&mut c).unwrap()
+            };
+            assert!(
+                text == "true",
+                "unexpected empty condition len={}",
+                text.len()
+            );
+            assert_eq!(c.output_used(), 4);
+            assert_eq!(c.retained(), crate::context::Storage::ZERO);
+            let mut parse_ctx = default_ctx();
+            assert!(crate::syntax::parse_condition(&text, &mut parse_ctx).is_ok());
+
+            let mut tight = Context::new(Limits::new().with_max_output_bytes(3), CancelFlag::new());
+            let err = if kind_idx == 0 {
+                rf_empty.format_conditions(&mut tight).unwrap_err()
+            } else {
+                pf_empty.format_conditions(&mut tight).unwrap_err()
+            };
+            assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+            assert_eq!(
+                err.exceeded().unwrap().id(),
+                &LimitId::Field(LimitField::OutputBytes)
+            );
+            assert_eq!(tight.retained(), crate::context::Storage::ZERO);
+        }
+
+        // Single condition -> "-1 + x != 0".
+        let t_one = parse("1/(x - 1)", &mut ctx).unwrap();
+        let rf_one = RationalFunction::from_term(&ring, &t_one, &mut ctx).unwrap();
+        let pf_one = partial_fractions(&rf_one, &mut ctx)
+            .unwrap()
+            .into_value()
+            .unwrap();
+        for kind_idx in 0..2 {
+            let mut c = default_ctx();
+            let text = if kind_idx == 0 {
+                rf_one.format_conditions(&mut c).unwrap()
+            } else {
+                pf_one.format_conditions(&mut c).unwrap()
+            };
+            assert!(
+                text == "-1 + x != 0",
+                "unexpected single condition len={}",
+                text.len()
+            );
+            assert!(text.bytes().all(|b| (0x20..0x7f).contains(&b)));
+            assert_eq!(c.output_used(), text.len() as u64);
+            assert_eq!(c.retained(), crate::context::Storage::ZERO);
+            let mut parse_ctx = default_ctx();
+            assert!(crate::syntax::parse_condition(&text, &mut parse_ctx).is_ok());
+
+            let mut exact = Context::new(
+                Limits::new().with_max_output_bytes(text.len() as u64),
+                CancelFlag::new(),
+            );
+            let exact_text = if kind_idx == 0 {
+                rf_one.format_conditions(&mut exact).unwrap()
+            } else {
+                pf_one.format_conditions(&mut exact).unwrap()
+            };
+            assert!(exact_text == text, "exact limit mismatch");
+            assert_eq!(exact.retained(), crate::context::Storage::ZERO);
+
+            let mut tight = Context::new(
+                Limits::new().with_max_output_bytes(text.len() as u64 - 1),
+                CancelFlag::new(),
+            );
+            let err = if kind_idx == 0 {
+                rf_one.format_conditions(&mut tight).unwrap_err()
+            } else {
+                pf_one.format_conditions(&mut tight).unwrap_err()
+            };
+            assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+            assert_eq!(
+                err.exceeded().unwrap().id(),
+                &LimitId::Field(LimitField::OutputBytes)
+            );
+            assert_eq!(tight.retained(), crate::context::Storage::ZERO);
+        }
+
+        // Multiple conditions -> "and(-11 + x != 0, -1 + x != 0)".
+        let t_multi = parse("(x - 11)/(x - 11) + 1/(x - 1)", &mut ctx).unwrap();
+        let rf_multi = RationalFunction::from_term(&ring, &t_multi, &mut ctx).unwrap();
+        let pf_multi = partial_fractions(&rf_multi, &mut ctx)
+            .unwrap()
+            .into_value()
+            .unwrap();
+        for kind_idx in 0..2 {
+            let mut c = default_ctx();
+            let text = if kind_idx == 0 {
+                rf_multi.format_conditions(&mut c).unwrap()
+            } else {
+                pf_multi.format_conditions(&mut c).unwrap()
+            };
+            assert!(
+                text == "and(-11 + x != 0, -1 + x != 0)",
+                "unexpected multi condition len={}",
+                text.len()
+            );
+            assert!(text.bytes().all(|b| (0x20..0x7f).contains(&b)));
+            assert_eq!(c.output_used(), text.len() as u64);
+            assert_eq!(c.retained(), crate::context::Storage::ZERO);
+            let mut parse_ctx = default_ctx();
+            assert!(crate::syntax::parse_condition(&text, &mut parse_ctx).is_ok());
+
+            let mut tight = Context::new(
+                Limits::new().with_max_output_bytes(text.len() as u64 - 1),
+                CancelFlag::new(),
+            );
+            let err = if kind_idx == 0 {
+                rf_multi.format_conditions(&mut tight).unwrap_err()
+            } else {
+                pf_multi.format_conditions(&mut tight).unwrap_err()
+            };
+            assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+            assert_eq!(
+                err.exceeded().unwrap().id(),
+                &LimitId::Field(LimitField::OutputBytes)
+            );
+            assert_eq!(tight.retained(), crate::context::Storage::ZERO);
+        }
+
+        // Truth-keyword variable (`true`) parenthesizes bare left-hand side so
+        // `parse_condition` still accepts the output.
+        let ring_true = PolynomialRing::new(Rationals, "true", &mut ctx).unwrap();
+        let t_truth = parse("1/true", &mut ctx).unwrap();
+        let rf_truth = RationalFunction::from_term(&ring_true, &t_truth, &mut ctx).unwrap();
+        let mut c_truth = default_ctx();
+        let text_truth = rf_truth.format_conditions(&mut c_truth).unwrap();
+        assert!(
+            text_truth == "(true) != 0",
+            "unexpected truth-var condition len={}",
+            text_truth.len()
+        );
+        assert_eq!(c_truth.output_used(), text_truth.len() as u64);
+        assert_eq!(c_truth.retained(), crate::context::Storage::ZERO);
+        let mut parse_ctx = default_ctx();
+        assert!(crate::syntax::parse_condition(&text_truth, &mut parse_ctx).is_ok());
     }
 }

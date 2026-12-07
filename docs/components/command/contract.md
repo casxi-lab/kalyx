@@ -269,8 +269,11 @@ re-exports.
   `GcdexAnswer`, `Answer::Squarefree` of a
   `kalyx::algebra::SquarefreeDecomposition`, `Answer::Roots` of a
   `kalyx::real_roots::RealRoots`, `Answer::RootCount` of a
-  `kalyx::real_roots::RootCount`, and `Answer::FunctionValue` of a
-  `kalyx::functions::FunctionValue`.
+  `kalyx::real_roots::RootCount`, `Answer::FunctionValue` of a
+  `kalyx::functions::FunctionValue`, `Answer::Factorization` of a
+  `kalyx::algebra::Factorization`, `Answer::PartialFractions` of a
+  `kalyx::algebra::PartialFractions`, and `Answer::RationalFunction` of a
+  `kalyx::algebra::RationalFunction`.
 - `Outcome`, with private fields, built only by `execute`, with the accessors
   `input_version()`, `context_version()`, `settings_version()`, `result()`,
   which returns `&Result<Settled<Answer>>`, and `into_result()`; `Clone`
@@ -405,7 +408,7 @@ component, its signature, which gives its roles and so its number of
 operands, the variant of `Answer` that it returns and the version in which
 it first appears. What the operation reads, its steps, its result and the
 order of its errors are stated in the contract that the row links, and the
-test `the_dispatch_table_holds_all_fifteen_operations` in
+test `the_dispatch_table_holds_all_seventeen_operations` in
 `src/command/tests.rs` checks that the names of the index and of the
 message of an unknown operation are those of the table.
 
@@ -426,11 +429,16 @@ message of an unknown operation are those of the table.
 | `refine` | [real root isolation](../real-roots/contract.md#command-interface) | role `width`, required, read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::Roots` | `v0.2.0` |
 | `fexpr` | [function values](../functions/contract.md#command-interface) | role `scope`, optional (defaulting to the empty scope), read with `scope_input`; `input`, required, read with `input` | `Answer::FunctionValue` | `v0.2.0` |
 | `simplify` | [function values](../functions/contract.md#command-interface) | roles of the table: none; `input`, required, read with `input` | `Answer::Term` | `v0.2.0` |
+| `factor` | [rational univariate algebra](../algebra/contract.md#alg-r08) | roles of the table: none; `input`, required, read with `input`; the typed field `variable` | `Answer::Factorization` | `v0.2.0` |
+| `apart` | [rational univariate algebra](../algebra/contract.md#alg-r10) | roles of the table: none; `input`, required, read with `input`; the typed field `variable` | `Answer::PartialFractions` | `v0.2.0` |
 
-Every operation of this release returns a value, `Settled::Value` of an
-`Answer::Term`, `Answer::Divrem`, `Answer::Gcdex`, `Answer::Squarefree`,
-`Answer::Roots`, `Answer::RootCount` or `Answer::FunctionValue`;
-none ends in a state. `execute` does not follow
+Operations of this release return `Settled::Value` of an `Answer::Term`,
+`Answer::Divrem`, `Answer::Gcdex`, `Answer::Squarefree`, `Answer::Roots`,
+`Answer::RootCount`, `Answer::FunctionValue`, `Answer::Factorization`,
+`Answer::PartialFractions` or `Answer::RationalFunction`; `factor` and
+`apart` may also return `Settled::State(MathState::NotApplicable)` when
+complete factorization legitimately abandons a bounded verification method.
+`execute` does not follow
 [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
 for the exponent 0: every operation reads its input with `parse`, so `eval`
 of `0^0` is 1 and `expand` of `x^0` is 1, which only the documentation
@@ -706,9 +714,9 @@ sets:
    library added, $K$, $Q$ and $M$ are constants of the library. Their
    current values are $K = 24$, `ContradictoryAssumptions`; $Q = 24$,
    `Field(max_storage_bytes)`, since the list of parameter names is empty;
-   $M = 186$, the message of an unknown operation; $d = 1$;
+   $M = 201$, the message of an unknown operation; $d = 1$;
    and $N = 20$, `algebraic-evaluation`, the longest frame name. So
-   $B = 477$, and $B \le$ 65,536, the default `max_output_bytes`. An error
+   $B = 492$, and $B \le$ 65,536, the default `max_output_bytes`. An error
    line holds no display text and the fallback line charges one work unit
    per byte, so a line of at most $B \le$ 65,536 bytes also fits the default
    `max_work` of 100,000 units, and under a fresh flag without a deadline
@@ -1212,7 +1220,7 @@ with `Unsupported` before any work.
   `an_unknown_operation_is_unsupported_before_any_work`. Also
   `one_context_accumulates_the_work_of_every_step`, which checks that the
   steps of an operation and its line charge one context, and
-  `the_dispatch_table_holds_all_fifteen_operations` in `src/command/tests.rs`,
+  `the_dispatch_table_holds_all_seventeen_operations` in `src/command/tests.rs`,
   which checks the table and that the names of the operation index of this
   contract and of the message of an unknown operation are those of the
   table.

@@ -27,7 +27,10 @@
 //!   validation and exact verification of all 64 rows of
 //!   `tests/fixtures/partial_fractions.tsv`, including polynomial part, proper
 //!   partial fraction terms, exact recomposition, and removable-hole condition
-//!   retention at $x = 11$.
+//!   retention at $x = 11$;
+//! - `apart_command_preserves_limits_and_holes_without_leak`: command-entry
+//!   `apart` resource boundaries (`Work`, `Nodes`, `StorageBytes`, `OutputBytes`),
+//!   cancellation cleanup, and removable-hole condition serialization.
 
 #![allow(
     clippy::panic,
@@ -40,12 +43,15 @@ use std::cmp::Ordering;
 
 use kalyx::algebra::{PartialFractions, RationalFunction, partial_fractions};
 use kalyx::coefficient::Rationals;
+use kalyx::command::{Answer, serialize};
 use kalyx::context::{CancelFlag, Storage};
 use kalyx::number::{Integer, Rational};
 use kalyx::polynomial::{Polynomial, PolynomialRing};
 use kalyx::syntax::parse_condition;
 use kalyx::term::Term;
-use kalyx::{Context, ErrorKind, FaultKind, LimitField, LimitId, Limits, Settled, parse};
+use kalyx::{
+    Context, ErrorKind, FaultKind, LimitField, LimitId, Limits, Request, Settled, execute, parse,
+};
 
 /// Number of fixed-seed synthetic rational functions checked in the property
 /// suite.
@@ -1368,5 +1374,108 @@ fn partial_fractions_fixture_matches_all_64_cases() {
             let _ = assert_rational_display_boundary(&rf, &label);
             let _ = assert_pf_display_boundary(&pf, &label);
         }
+    }
+}
+
+#[test]
+fn apart_command_preserves_limits_and_holes_without_leak() {
+    let cases = [
+        ("(x + 1)/(x - 1)", 1_usize, 1_usize, "-1 + x != 0"),
+        (
+            "(2*x^3 + x + 1)/((x - 1)^2*(x^2 + 1))",
+            3_usize,
+            2_usize,
+            "and(-1 + x != 0, 1 + x^2 != 0)",
+        ),
+        (
+            "((x + 1)/(x - 1))*(x - 11)/(x - 11)",
+            1_usize,
+            2_usize,
+            "and(-11 + x != 0, -1 + x != 0)",
+        ),
+    ];
+
+    for &(input, expected_terms, expected_conds, expected_cond_col) in &cases {
+        let request = Request::new("apart", "x", input);
+        let mut ctx = default_context();
+        let outcome = execute(&request, &mut ctx);
+        let exec_work = ctx.work_used();
+        assert_eq!(ctx.retained(), Storage::ZERO);
+
+        let Ok(Settled::Value(Answer::PartialFractions(pf))) = outcome.result() else {
+            panic!("expected Answer::PartialFractions");
+        };
+        assert_eq!(pf.terms().len(), expected_terms);
+        assert_eq!(pf.conditions().len(), expected_conds);
+
+        let line_bytes = serialize(&outcome, &mut ctx).unwrap();
+        let total_work = ctx.work_used();
+        let output_bytes = ctx.output_used();
+        assert_eq!(output_bytes, line_bytes.len() as u64);
+        assert_eq!(ctx.retained(), Storage::ZERO);
+
+        let line_str = std::str::from_utf8(&line_bytes).expect("utf-8 answer line");
+        let cols: Vec<&str> = line_str
+            .strip_suffix('\n')
+            .expect("trailing newline")
+            .split('\t')
+            .collect();
+        assert_eq!(cols.len(), 8);
+        assert!(cols[0] == "answer", "apart tag mismatch");
+        assert!(cols[4] == "partial-fractions", "apart kind mismatch");
+        assert!(
+            cols[6] == expected_cond_col,
+            "apart condition column mismatch"
+        );
+        assert!(cols[7] == "-", "apart assumptions mismatch");
+
+        // Exact work and output limits succeed; 1 below fails cleanly with Storage::ZERO.
+        let mut exact_ctx = Context::new(
+            Limits::new()
+                .with_max_work(total_work)
+                .with_max_output_bytes(output_bytes),
+            CancelFlag::new(),
+        );
+        let exact_out = execute(&request, &mut exact_ctx);
+        let exact_bytes = serialize(&exact_out, &mut exact_ctx).unwrap();
+        assert!(exact_bytes == line_bytes, "exact-limit line mismatch");
+        assert_eq!(exact_ctx.retained(), Storage::ZERO);
+
+        let mut short_work_ctx = Context::new(
+            Limits::new().with_max_work(exec_work - 1),
+            CancelFlag::new(),
+        );
+        let short_out = execute(&request, &mut short_work_ctx);
+        let err = short_out.result().as_ref().unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Work)
+        );
+        assert_eq!(short_work_ctx.output_used(), 0);
+        assert_eq!(short_work_ctx.retained(), Storage::ZERO);
+
+        let mut short_out_ctx = Context::new(
+            Limits::new().with_max_output_bytes(output_bytes - 1),
+            CancelFlag::new(),
+        );
+        let err = serialize(&outcome, &mut short_out_ctx).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::OutputBytes)
+        );
+        assert_eq!(short_out_ctx.retained(), Storage::ZERO);
+
+        // Pre-cancelled flag stops cleanly with Cancelled and zero retained storage.
+        let flag = CancelFlag::new();
+        flag.cancel();
+        let mut cancel_ctx = Context::new(Limits::new(), flag);
+        let cancel_out = execute(&request, &mut cancel_ctx);
+        let err = cancel_out.result().as_ref().unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Cancelled);
+        assert_eq!(cancel_ctx.work_used(), 0);
+        assert_eq!(cancel_ctx.output_used(), 0);
+        assert_eq!(cancel_ctx.retained(), Storage::ZERO);
     }
 }

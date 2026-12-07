@@ -53,7 +53,7 @@ pub(super) struct Signature {
 impl Signature {
     /// The signature that reads the input alone and no role of the table,
     /// the signature of `eval`, `expand`, `diff`, `discriminant`, `squarefree`,
-    /// `roots` and `simplify`.
+    /// `roots`, `simplify`, `factor` and `apart`.
     pub(super) const INPUT_ONLY: Self = Self { roles: &[] };
 }
 

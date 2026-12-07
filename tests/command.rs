@@ -19,11 +19,11 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use kalyx::algebra::SquarefreeDecomposition;
+use kalyx::algebra::{Factorization, PartialFractions, RationalFunction, SquarefreeDecomposition};
 use kalyx::assumptions::Assumptions;
 use kalyx::coefficient::Rationals;
 use kalyx::command::{Answer, DivremAnswer, GcdexAnswer, Settings, serialize};
-use kalyx::context::{CancelFlag, CancelProbe, Clock};
+use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage};
 use kalyx::functions::FunctionValue;
 use kalyx::number::Rational;
 use kalyx::polynomial::{Polynomial, PolynomialRing};
@@ -187,7 +187,10 @@ fn run(request: &Request, limits: Limits) -> (Outcome, Context) {
 fn value(outcome: &Outcome) -> &Term {
     match outcome.result() {
         Ok(Settled::Value(Answer::Term(term))) => term,
-        other => panic!("not a value: {other:?}"),
+        Ok(Settled::Value(_)) => panic!("expected Answer::Term value"),
+        Ok(Settled::State(state)) => panic!("expected Answer::Term value, got state {state:?}"),
+        Ok(_) => panic!("expected Answer::Term value, got unhandled settled variant"),
+        Err(error) => panic!("expected Answer::Term value, got error {:?}", error.kind()),
     }
 }
 
@@ -195,7 +198,9 @@ fn value(outcome: &Outcome) -> &Term {
 fn error(outcome: &Outcome) -> &Error {
     match outcome.result() {
         Err(error) => error,
-        Ok(settled) => panic!("not an error: {settled:?}"),
+        Ok(Settled::Value(_)) => panic!("expected error, got settled value"),
+        Ok(Settled::State(state)) => panic!("expected error, got state {state:?}"),
+        Ok(_) => panic!("expected error, got unhandled settled variant"),
     }
 }
 
@@ -1064,11 +1069,19 @@ fn assert_shape(text: &str, outcome: &Outcome) {
         .bytes()
         .filter(|byte| (*byte < 0x20 && *byte != b'\t') || *byte == 0x7f)
         .count();
-    assert_eq!(control, 1, "only the line feed: {text:?}");
-    for version in &found[1..4] {
+    assert_eq!(
+        control,
+        1,
+        "only the line feed (len={}, fields={})",
+        text.len(),
+        found.len()
+    );
+    for (idx, version) in found[1..4].iter().enumerate() {
         assert!(
             version == &"0" || (!version.starts_with('0') && version.parse::<u64>().is_ok()),
-            "{text:?}"
+            "invalid version field at index {} (len={})",
+            idx + 1,
+            version.len()
         );
     }
     match outcome.result() {
@@ -1082,21 +1095,52 @@ fn assert_shape(text: &str, outcome: &Outcome) {
         | Ok(Settled::Value(Answer::Gcdex(_)))
         | Ok(Settled::Value(Answer::Squarefree(_)))
         | Ok(Settled::Value(Answer::Roots(_)))
-        | Ok(Settled::Value(Answer::RootCount(_))) => {
-            assert_eq!((found[0], found.len()), ("answer", 8), "{text:?}");
+        | Ok(Settled::Value(Answer::RootCount(_)))
+        | Ok(Settled::Value(Answer::Factorization(_))) => {
+            assert!(
+                found[0] == "answer" && found.len() == 8,
+                "expected 8-field answer line, got {} fields",
+                found.len()
+            );
             let expected_kind = match outcome.result() {
                 Ok(Settled::Value(Answer::Divrem(_))) => "divrem",
                 Ok(Settled::Value(Answer::Gcdex(_))) => "gcdex",
                 Ok(Settled::Value(Answer::Squarefree(_))) => "squarefree",
                 Ok(Settled::Value(Answer::Roots(_))) => "roots",
-                _ => "root-count",
+                Ok(Settled::Value(Answer::RootCount(_))) => "root-count",
+                _ => "factorization",
             };
-            assert_eq!(found[4], expected_kind, "{text:?}");
-            assert_eq!((found[6], found[7]), ("-", "-"), "{text:?}");
-            for field in &found[4..8] {
+            assert!(found[4] == expected_kind, "unexpected answer kind");
+            assert!(
+                found[6] == "-" && found[7] == "-",
+                "expected `-` condition and assumptions"
+            );
+            for (idx, field) in found[4..8].iter().enumerate() {
                 assert!(
                     field.bytes().all(|byte| (0x20..0x7f).contains(&byte)),
-                    "{field:?}"
+                    "non-printable byte in field {}",
+                    idx + 4
+                );
+            }
+        }
+        Ok(Settled::Value(Answer::PartialFractions(_)))
+        | Ok(Settled::Value(Answer::RationalFunction(_))) => {
+            assert!(
+                found[0] == "answer" && found.len() == 8,
+                "expected 8-field answer line, got {} fields",
+                found.len()
+            );
+            let expected_kind = match outcome.result() {
+                Ok(Settled::Value(Answer::PartialFractions(_))) => "partial-fractions",
+                _ => "rational-function",
+            };
+            assert!(found[4] == expected_kind, "unexpected answer kind");
+            assert!(found[7] == "-", "expected `-` assumptions");
+            for (idx, field) in found[4..8].iter().enumerate() {
+                assert!(
+                    field.bytes().all(|byte| (0x20..0x7f).contains(&byte)),
+                    "non-printable byte in field {}",
+                    idx + 4
                 );
             }
         }
@@ -1111,7 +1155,15 @@ fn assert_shape(text: &str, outcome: &Outcome) {
                 );
             }
         }
-        Ok(other) => panic!("no operation of this release ends in a state: {other:?}"),
+        Ok(Settled::State(state)) => {
+            assert!(
+                found[0] == "state" && found.len() == 5,
+                "expected 5-field state line for {state:?}, got {} fields",
+                found.len()
+            );
+        }
+        Ok(Settled::Value(_)) => panic!("unhandled Answer variant in assert_shape"),
+        Ok(_) => panic!("unhandled Settled variant in assert_shape"),
         Err(error) => {
             match location(error) {
                 None => assert_eq!((found[0], found.len()), ("error", 11), "{text:?}"),
@@ -4380,4 +4432,894 @@ fn deep_1000_level_condition_has_at_most_d_nested_frames() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// Complete univariate factorization and partial fractions command entry
+
+fn factorization_value(outcome: &Outcome) -> &Factorization {
+    match outcome.result() {
+        Ok(Settled::Value(Answer::Factorization(answer))) => answer,
+        _ => panic!("expected Answer::Factorization"),
+    }
+}
+
+fn partial_fractions_value(outcome: &Outcome) -> &PartialFractions {
+    match outcome.result() {
+        Ok(Settled::Value(Answer::PartialFractions(answer))) => answer,
+        _ => panic!("expected Answer::PartialFractions"),
+    }
+}
+
+fn assert_poly_eq_safe(
+    found: &Polynomial<Rationals>,
+    expected: &Polynomial<Rationals>,
+    label: &str,
+) {
+    assert!(
+        found.degrees() == expected.degrees(),
+        "{label}: degree count mismatch ({} vs {})",
+        found.degrees().len(),
+        expected.degrees().len()
+    );
+    assert!(
+        found.coefficients() == expected.coefficients(),
+        "{label}: coefficient mismatch (term_count={})",
+        found.coefficients().len()
+    );
+}
+
+fn parse_poly_in(
+    ring: &PolynomialRing<Rationals>,
+    source: &str,
+    c: &mut Context,
+) -> Polynomial<Rationals> {
+    let term = parse(source, c).unwrap();
+    ring.expand(&term, c).unwrap()
+}
+
+/// Finds the byte index in `s` of the `)` matching a leading `(` that was
+/// already stripped.
+fn matching_close_paren(s: &str) -> Option<usize> {
+    let mut depth = 1_usize;
+    for (idx, ch) in s.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(idx);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Parses the `factorization` display grammar into `(leading, Vec<(factor, multiplicity)>)`,
+/// returning only static error labels.
+fn parse_factorization_display(
+    text: &str,
+    variable: &str,
+    c: &mut Context,
+) -> Result<ParsedSquarefree, &'static str> {
+    parse_squarefree_display(text, variable, c).map_err(|_| "invalid factorization display")
+}
+
+/// Parsed partial fraction decomposition: `(polynomial, Vec<(numerator, denominator_base, power)>)`.
+type ParsedPartialFractions = (
+    Polynomial<Rationals>,
+    Vec<(Polynomial<Rationals>, Polynomial<Rationals>, u64)>,
+);
+
+/// Parses the `partial-fractions` single-line ASCII display grammar:
+/// `"polynomial: <q>; terms: none"` or
+/// `"polynomial: <q>; terms: (<n_1>)/(<b_1>)^<e_1>, ..."`.
+fn parse_partial_fractions_display(
+    text: &str,
+    variable: &str,
+    c: &mut Context,
+) -> Result<ParsedPartialFractions, &'static str> {
+    let ring = PolynomialRing::new(Rationals, variable, c).map_err(|_| "invalid variable")?;
+    let rest = text
+        .strip_prefix("polynomial: ")
+        .ok_or("missing polynomial prefix")?;
+    let (poly_str, terms_str) = rest
+        .split_once("; terms: ")
+        .ok_or("missing terms separator")?;
+    let poly_term = parse(poly_str, c).map_err(|_| "invalid polynomial term")?;
+    let poly = ring
+        .expand(&poly_term, c)
+        .map_err(|_| "non-polynomial part")?;
+    if terms_str == "none" {
+        return Ok((poly, Vec::new()));
+    }
+    if terms_str.is_empty() {
+        return Err("empty terms section");
+    }
+    let mut parsed_terms = Vec::new();
+    for item in terms_str.split(", ") {
+        let after_num_open = item
+            .strip_prefix('(')
+            .ok_or("missing numerator open paren")?;
+        let num_close = matching_close_paren(after_num_open).ok_or("unclosed numerator paren")?;
+        let num_str = &after_num_open[..num_close];
+        let after_num = &after_num_open[num_close + 1..];
+        let after_den_open = after_num
+            .strip_prefix("/(")
+            .ok_or("missing denominator separator")?;
+        let den_close = matching_close_paren(after_den_open).ok_or("unclosed denominator paren")?;
+        let base_str = &after_den_open[..den_close];
+        let tail = &after_den_open[den_close + 1..];
+        let power_str = tail.strip_prefix('^').ok_or("missing power caret")?;
+        let power: u64 = power_str.parse().map_err(|_| "invalid power")?;
+        if power == 0 {
+            return Err("zero power");
+        }
+        let num_term = parse(num_str, c).map_err(|_| "invalid term numerator")?;
+        let num_poly = ring
+            .expand(&num_term, c)
+            .map_err(|_| "non-polynomial numerator")?;
+        let base_term = parse(base_str, c).map_err(|_| "invalid denominator base")?;
+        let base_poly = ring
+            .expand(&base_term, c)
+            .map_err(|_| "non-polynomial denominator base")?;
+        parsed_terms.push((num_poly, base_poly, power));
+    }
+    Ok((poly, parsed_terms))
+}
+
+/// Parses the `rational-function` single-line ASCII display grammar:
+/// bare `<term-text>` (unit denominator) or `"(<num>)/(<den>)"`.
+fn parse_rational_function_display(
+    text: &str,
+    variable: &str,
+    c: &mut Context,
+) -> Result<(Polynomial<Rationals>, Polynomial<Rationals>), &'static str> {
+    if text.is_empty() {
+        return Err("empty rational-function display");
+    }
+    let ring = PolynomialRing::new(Rationals, variable, c).map_err(|_| "invalid variable")?;
+    if let Some(after_open) = text.strip_prefix('(') {
+        let num_close = matching_close_paren(after_open).ok_or("unclosed numerator paren")?;
+        let after_num = &after_open[num_close + 1..];
+        if let Some(after_slash_open) = after_num.strip_prefix("/(") {
+            let den_close =
+                matching_close_paren(after_slash_open).ok_or("unclosed denominator paren")?;
+            if den_close + 1 != after_slash_open.len() {
+                return Err("trailing characters after denominator");
+            }
+            let num_str = &after_open[..num_close];
+            let den_str = &after_slash_open[..den_close];
+            let num_term = parse(num_str, c).map_err(|_| "invalid numerator")?;
+            let den_term = parse(den_str, c).map_err(|_| "invalid denominator")?;
+            let num_poly = ring
+                .expand(&num_term, c)
+                .map_err(|_| "non-polynomial numerator")?;
+            let den_poly = ring
+                .expand(&den_term, c)
+                .map_err(|_| "non-polynomial denominator")?;
+            if den_poly.is_zero() {
+                return Err("zero denominator");
+            }
+            return Ok((num_poly, den_poly));
+        }
+        if !after_num.is_empty() {
+            return Err("unexpected trailing characters after parenthesized term");
+        }
+    }
+    let term = parse(text, c).map_err(|_| "invalid bare rational-function term")?;
+    let num_poly = ring
+        .expand(&term, c)
+        .map_err(|_| "non-polynomial bare rational-function term")?;
+    let one = ring.one(c).map_err(|_| "failed to construct unit")?;
+    Ok((num_poly, one))
+}
+
+#[test]
+fn command_entry_positive_examples_for_factor_and_apart() {
+    struct FactorPositiveCase {
+        variable: &'static str,
+        input: &'static str,
+        versions: (u64, u64, u64),
+        expected_lead: &'static str,
+        expected_count: usize,
+        expected_line: &'static str,
+    }
+
+    struct ApartPositiveCase {
+        variable: &'static str,
+        input: &'static str,
+        versions: (u64, u64, u64),
+        expected_terms: usize,
+        expected_conds: usize,
+        expected_display: &'static str,
+        expected_cond_col: &'static str,
+    }
+
+    let check_ctx = &mut context(wide());
+
+    // 1. Positive `factor` examples: default variable `x`, non-default `--var t`,
+    //    zero, rational constant, repeated non-monic, and irreducible quartic.
+    let factor_cases = [
+        FactorPositiveCase {
+            variable: "x",
+            input: "x^2 - 1",
+            versions: (0, 0, 0),
+            expected_lead: "1",
+            expected_count: 2,
+            expected_line: "answer\t0\t0\t0\tfactorization\t(-1 + x)*(1 + x)\t-\t-\n",
+        },
+        FactorPositiveCase {
+            variable: "t",
+            input: "t^4 - 1",
+            versions: (3, 2, 1),
+            expected_lead: "1",
+            expected_count: 3,
+            expected_line: "answer\t3\t2\t1\tfactorization\t(-1 + t)*(1 + t)*(1 + t^2)\t-\t-\n",
+        },
+        FactorPositiveCase {
+            variable: "x",
+            input: "0",
+            versions: (0, 0, 0),
+            expected_lead: "0",
+            expected_count: 0,
+            expected_line: "answer\t0\t0\t0\tfactorization\t0\t-\t-\n",
+        },
+        FactorPositiveCase {
+            variable: "x",
+            input: "-7/3",
+            versions: (0, 0, 0),
+            expected_lead: "-7/3",
+            expected_count: 0,
+            expected_line: "answer\t0\t0\t0\tfactorization\t-7/3\t-\t-\n",
+        },
+        FactorPositiveCase {
+            variable: "x",
+            input: "(2*x + 1)^2*(3*x - 2)^3",
+            versions: (0, 0, 0),
+            expected_lead: "108",
+            expected_count: 2,
+            expected_line: "answer\t0\t0\t0\tfactorization\t108*(-2/3 + x)^3*(1/2 + x)^2\t-\t-\n",
+        },
+        FactorPositiveCase {
+            variable: "x",
+            input: "x^4 - 10*x^2 + 1",
+            versions: (0, 0, 0),
+            expected_lead: "1",
+            expected_count: 1,
+            expected_line: "answer\t0\t0\t0\tfactorization\t1 - 10*x^2 + x^4\t-\t-\n",
+        },
+    ];
+
+    for case in &factor_cases {
+        let (iv, cv, sv) = case.versions;
+        let request = Request::new("factor", case.variable, case.input)
+            .with_input_version(iv)
+            .with_context_version(cv)
+            .with_settings_version(sv);
+        let mut ctx = context(Limits::new());
+        let outcome = execute(&request, &mut ctx);
+        assert_eq!(
+            ctx.retained(),
+            Storage::ZERO,
+            "factor retained after execute"
+        );
+        assert_eq!(
+            (
+                outcome.input_version(),
+                outcome.context_version(),
+                outcome.settings_version()
+            ),
+            (iv, cv, sv)
+        );
+        let fac = factorization_value(&outcome);
+        assert!(fac.variable() == case.variable, "factor variable mismatch");
+        let expected_lead = parse(case.expected_lead, check_ctx)
+            .unwrap()
+            .as_number()
+            .unwrap()
+            .clone();
+        assert!(fac.leading() == &expected_lead, "factor leading mismatch");
+        assert_eq!(fac.factors().len(), case.expected_count);
+
+        let bytes = serialize(&outcome, &mut ctx).unwrap();
+        assert_eq!(ctx.output_used(), bytes.len() as u64);
+        assert_eq!(
+            ctx.retained(),
+            Storage::ZERO,
+            "factor retained after serialize"
+        );
+        let text = String::from_utf8(bytes).expect("utf-8 answer line");
+        assert!(
+            text == case.expected_line,
+            "factor serialized line mismatch (len={} vs expected_len={})",
+            text.len(),
+            case.expected_line.len()
+        );
+        assert_shape(&text, &outcome);
+    }
+
+    // 2. Positive `apart` examples: trivial condition (`true`), single condition,
+    //    non-default variable `t`, repeated + quadratic denominator, and multiple /
+    //    removable-hole conditions (`and(...)`).
+    let apart_cases = [
+        ApartPositiveCase {
+            variable: "x",
+            input: "x^2 + 1",
+            versions: (0, 0, 0),
+            expected_terms: 0,
+            expected_conds: 0,
+            expected_display: "polynomial: 1 + x^2; terms: none",
+            expected_cond_col: "true",
+        },
+        ApartPositiveCase {
+            variable: "x",
+            input: "0",
+            versions: (0, 0, 0),
+            expected_terms: 0,
+            expected_conds: 0,
+            expected_display: "polynomial: 0; terms: none",
+            expected_cond_col: "true",
+        },
+        ApartPositiveCase {
+            variable: "x",
+            input: "(x + 1)/(x - 1)",
+            versions: (5, 4, 3),
+            expected_terms: 1,
+            expected_conds: 1,
+            expected_display: "polynomial: 1; terms: (2)/(-1 + x)^1",
+            expected_cond_col: "-1 + x != 0",
+        },
+        ApartPositiveCase {
+            variable: "t",
+            input: "(t + 1)/(t - 1)",
+            versions: (0, 0, 0),
+            expected_terms: 1,
+            expected_conds: 1,
+            expected_display: "polynomial: 1; terms: (2)/(-1 + t)^1",
+            expected_cond_col: "-1 + t != 0",
+        },
+        ApartPositiveCase {
+            variable: "x",
+            input: "((x + 1)/(x - 1))*(x - 11)/(x - 11)",
+            versions: (0, 0, 0),
+            expected_terms: 1,
+            expected_conds: 2,
+            expected_display: "polynomial: 1; terms: (2)/(-1 + x)^1",
+            expected_cond_col: "and(-11 + x != 0, -1 + x != 0)",
+        },
+        ApartPositiveCase {
+            variable: "x",
+            input: "(2*x^3 + x + 1)/((x - 1)^2*(x^2 + 1))",
+            versions: (0, 0, 0),
+            expected_terms: 3,
+            expected_conds: 2,
+            expected_display: "polynomial: 0; terms: (3/2)/(-1 + x)^1, (2)/(-1 + x)^2, (1/2 + 1/2*x)/(1 + x^2)^1",
+            expected_cond_col: "and(-1 + x != 0, 1 + x^2 != 0)",
+        },
+        ApartPositiveCase {
+            variable: "x",
+            input: "1/(x - 1) + 1/(x^2 + 1)",
+            versions: (0, 0, 0),
+            expected_terms: 2,
+            expected_conds: 2,
+            expected_display: "polynomial: 0; terms: (1)/(-1 + x)^1, (1)/(1 + x^2)^1",
+            expected_cond_col: "and(-1 + x != 0, 1 + x^2 != 0)",
+        },
+    ];
+
+    for case in &apart_cases {
+        let (iv, cv, sv) = case.versions;
+        let request = Request::new("apart", case.variable, case.input)
+            .with_input_version(iv)
+            .with_context_version(cv)
+            .with_settings_version(sv);
+        let mut ctx = context(Limits::new());
+        let outcome = execute(&request, &mut ctx);
+        assert_eq!(
+            ctx.retained(),
+            Storage::ZERO,
+            "apart retained after execute"
+        );
+        let pf = partial_fractions_value(&outcome);
+        assert!(pf.variable() == case.variable, "apart variable mismatch");
+        assert_eq!(pf.terms().len(), case.expected_terms);
+        assert_eq!(pf.conditions().len(), case.expected_conds);
+
+        let bytes = serialize(&outcome, &mut ctx).unwrap();
+        assert_eq!(ctx.output_used(), bytes.len() as u64);
+        assert_eq!(
+            ctx.retained(),
+            Storage::ZERO,
+            "apart retained after serialize"
+        );
+        let text = String::from_utf8(bytes).expect("utf-8 answer line");
+        let expected_line = format!(
+            "answer\t{iv}\t{cv}\t{sv}\tpartial-fractions\t{}\t{}\t-\n",
+            case.expected_display, case.expected_cond_col
+        );
+        assert!(
+            text == expected_line,
+            "apart serialized line mismatch (len={} vs expected_len={})",
+            text.len(),
+            expected_line.len()
+        );
+        let cols = fields(&text);
+        assert_eq!(cols.len(), 8);
+        assert!(cols[0] == "answer", "apart tag mismatch");
+        assert!(cols[4] == "partial-fractions", "apart kind mismatch");
+        assert!(
+            cols[6] == case.expected_cond_col,
+            "apart condition column mismatch"
+        );
+        assert!(cols[7] == "-", "apart assumptions mismatch");
+        assert_shape(&text, &outcome);
+    }
+}
+
+#[test]
+fn command_entry_negative_examples_for_factor_and_apart() {
+    // 1. Invalid and reserved variable names fail without span or frames and with zero work.
+    for op in ["factor", "apart"] {
+        for (var, expected_fault) in [
+            ("", FaultKind::Syntax),
+            ("1x", FaultKind::Syntax),
+            ("bad-name", FaultKind::Syntax),
+            ("pi", FaultKind::Unsupported),
+            ("i", FaultKind::Unsupported),
+            ("undefined", FaultKind::Unsupported),
+        ] {
+            let (outcome, ctx) = run(&Request::new(op, var, "x"), Limits::new());
+            let err = error(&outcome);
+            assert_fault(err, expected_fault, None);
+            assert!(
+                err.frames().is_empty(),
+                "{op}: invalid var must have no frames"
+            );
+            assert_eq!(ctx.work_used(), 0, "{op}: invalid var charges zero work");
+            assert_eq!(ctx.retained(), Storage::ZERO);
+        }
+
+        // Empty and whitespace-only input fail with Syntax at end..end and frame (op, 0).
+        for empty in ["", "   "] {
+            let (outcome, ctx) = run(&Request::new(op, "x", empty), Limits::new());
+            let err = error(&outcome);
+            let end = empty.len();
+            assert_fault(err, FaultKind::Syntax, Span::new(end, end));
+            assert_eq!(frames(err), [(op, 0)]);
+            assert_eq!(ctx.retained(), Storage::ZERO);
+        }
+
+        // Foreign symbol fails with UnknownSymbol and frame (op, 0).
+        for foreign in ["y", "x + y"] {
+            let (outcome, ctx) = run(&Request::new(op, "x", foreign), Limits::new());
+            let err = error(&outcome);
+            assert_fault(err, FaultKind::UnknownSymbol, None);
+            assert_eq!(frames(err), [(op, 0)]);
+            assert_eq!(ctx.retained(), Storage::ZERO);
+        }
+
+        // Unexpected operand role fails with Unsupported and `error-at` frame (op, 1).
+        for role in ["right", "scope"] {
+            let req = Request::new(op, "x", "x").with_operand(role, "x");
+            let (outcome, ctx) = run(&req, Limits::new());
+            let err = error(&outcome);
+            assert_fault(err, FaultKind::Unsupported, None);
+            assert_eq!(frames(err), [(op, 1)]);
+            assert_eq!(ctx.retained(), Storage::ZERO);
+            let serialized = line(&outcome);
+            assert!(
+                serialized.starts_with("error-at\t"),
+                "expected error-at tag"
+            );
+            assert!(
+                serialized.ends_with("\t1\n"),
+                "expected error-at location 1"
+            );
+            assert_shape(&serialized, &outcome);
+        }
+    }
+
+    // 2. Fraction and non-polynomial inputs to `factor` fail with NotPolynomial at frame 0.
+    for input in ["x/x", "1/x", "x^(-1)", "sin(x)", "pi"] {
+        let (outcome, ctx) = run(&Request::new("factor", "x", input), Limits::new());
+        let err = error(&outcome);
+        assert_fault(err, FaultKind::NotPolynomial, None);
+        assert_eq!(frames(err), [("factor", 0)]);
+        assert_eq!(ctx.retained(), Storage::ZERO);
+    }
+
+    // 3. Zero and algebraically-zero denominators in `apart` fail with DivisionByZero at frame 0.
+    for (input, expected_span) in [
+        ("1/0", Span::new(0, 3)),
+        ("1/(x - x)", Span::new(0, 9)),
+        ("1/((x + 1)^2 - x^2 - 2*x - 1)", None),
+    ] {
+        let (outcome, ctx) = run(&Request::new("apart", "x", input), Limits::new());
+        let err = error(&outcome);
+        assert_fault(err, FaultKind::DivisionByZero, expected_span);
+        assert_eq!(frames(err), [("apart", 0)]);
+        assert_eq!(ctx.retained(), Storage::ZERO);
+    }
+
+    // 4. Foreign symbol in denominator and non-polynomial calls/constants/conditions in `apart`.
+    {
+        let (outcome, ctx) = run(
+            &Request::new("apart", "x", "(x + 1)/(y - 1)"),
+            Limits::new(),
+        );
+        let err = error(&outcome);
+        assert_fault(err, FaultKind::UnknownSymbol, None);
+        assert_eq!(frames(err), [("apart", 0)]);
+        assert_eq!(ctx.retained(), Storage::ZERO);
+    }
+    for input in ["sin(x)", "pi", "piecewise(x > 0, 1, 2)"] {
+        let (outcome, ctx) = run(&Request::new("apart", "x", input), Limits::new());
+        let err = error(&outcome);
+        assert_fault(err, FaultKind::NotPolynomial, None);
+        assert_eq!(frames(err), [("apart", 0)]);
+        assert_eq!(ctx.retained(), Storage::ZERO);
+    }
+}
+
+#[test]
+fn factorization_and_rational_value_kinds_display_and_parse_back() {
+    let check_format_bounds =
+        |format_fn: &dyn Fn(&mut Context) -> kalyx::Result<String>, label: &str| -> String {
+            let mut c1 = context(Limits::new());
+            let t1 = format_fn(&mut c1).unwrap();
+            let exact = u64::try_from(t1.len()).unwrap();
+            assert_eq!(c1.output_used(), exact, "{label}: output_used mismatch");
+            assert_eq!(c1.retained(), Storage::ZERO, "{label}: retained c1");
+            assert!(
+                t1.bytes().all(|b| (0x20..=0x7E).contains(&b)),
+                "{label}: non-printable ASCII (len={exact})"
+            );
+
+            let mut c2 = context(Limits::new());
+            let t2 = format_fn(&mut c2).unwrap();
+            assert!(t1 == t2, "{label}: non-deterministic display (len={exact})");
+            assert_eq!(c2.output_used(), exact);
+            assert_eq!(c2.retained(), Storage::ZERO, "{label}: retained c2");
+
+            let mut c_exact = context(Limits::new().with_max_output_bytes(exact));
+            let t_exact = format_fn(&mut c_exact).unwrap();
+            assert!(t_exact == t1, "{label}: exact output limit mismatch");
+            assert_eq!(c_exact.output_used(), exact);
+            assert_eq!(c_exact.retained(), Storage::ZERO);
+
+            for allowed in [0_u64, exact / 2, exact.saturating_sub(1)] {
+                if allowed >= exact {
+                    continue;
+                }
+                let mut c_short = context(Limits::new().with_max_output_bytes(allowed));
+                let err = format_fn(&mut c_short).unwrap_err();
+                assert_limit(&err, LimitField::OutputBytes);
+                assert!(c_short.output_used() <= allowed);
+                assert_eq!(c_short.retained(), Storage::ZERO, "{label}: retained short");
+            }
+            t1
+        };
+
+    let check_serialize_bounds = |outcome: &Outcome, label: &str| -> String {
+        let mut c1 = context(Limits::new());
+        let b1 = serialize(outcome, &mut c1).unwrap();
+        let full = u64::try_from(b1.len()).unwrap();
+        assert_eq!(c1.output_used(), full, "{label}: line output_used");
+        assert_eq!(c1.retained(), Storage::ZERO, "{label}: line retained c1");
+
+        let mut c2 = context(Limits::new());
+        let b2 = serialize(outcome, &mut c2).unwrap();
+        assert!(
+            b1 == b2,
+            "{label}: non-deterministic serialize (len={full})"
+        );
+        assert_eq!(c2.output_used(), full);
+        assert_eq!(c2.retained(), Storage::ZERO);
+
+        let mut c_exact = context(Limits::new().with_max_output_bytes(full));
+        let b_exact = serialize(outcome, &mut c_exact).unwrap();
+        assert!(b_exact == b1, "{label}: exact line limit mismatch");
+        assert_eq!(c_exact.output_used(), full);
+        assert_eq!(c_exact.retained(), Storage::ZERO);
+
+        let mut tight_limits = vec![0_u64, full - 1];
+        for (pos, &byte) in b1.iter().enumerate() {
+            if byte == b'\t' && pos > 0 && (pos as u64) < full {
+                tight_limits.push(pos as u64);
+            }
+        }
+        for allowed in tight_limits {
+            let mut c_short = context(Limits::new().with_max_output_bytes(allowed));
+            let err = serialize(outcome, &mut c_short).unwrap_err();
+            assert_limit(&err, LimitField::OutputBytes);
+            assert!(c_short.output_used() <= allowed);
+            assert_eq!(c_short.retained(), Storage::ZERO);
+        }
+
+        // Cancellation at every charge point during serialize returns Cancelled and no partial output.
+        let probe = CountingProbe::never();
+        let mut counted = observed(Limits::new(), FakeClock::at(0), &probe);
+        let _ = serialize(outcome, &mut counted).unwrap();
+        let total_polls = probe.polls();
+        for k in 0..total_polls {
+            let p = CountingProbe::after(k);
+            let mut c_cancel = observed(Limits::new(), FakeClock::at(0), &p);
+            let err = serialize(outcome, &mut c_cancel).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Cancelled, "{label}: poll {k}");
+            assert!(c_cancel.output_used() < full);
+            assert_eq!(c_cancel.retained(), Storage::ZERO);
+        }
+
+        let text = String::from_utf8(b1).expect("utf-8 answer line");
+        assert_shape(&text, outcome);
+        text
+    };
+
+    let parse_ctx = &mut context(wide());
+
+    // -----------------------------------------------------------------------
+    // 1. `factorization` (`Answer::Factorization`)
+    let factor_pairs = [
+        ("t", "t^4 - 1", "(t^2 + 1)*(t + 1)*(t - 1)"),
+        ("x", "(2*x + 1)^2*(3*x - 2)^3", "(-2 + 3*x)^3*(1 + 2*x)^2"),
+        ("x", "x^4 - 10*x^2 + 1", "1 + x^4 - 10*x^2"),
+        ("x", "0", "x - x"),
+        ("x", "-7/3", "-14/6"),
+        ("x", "x", "x + 0"),
+    ];
+    for &(var, src_a, src_b) in &factor_pairs {
+        let (out_a, _) = run(&Request::new("factor", var, src_a), Limits::new());
+        let (out_b, _) = run(&Request::new("factor", var, src_b), Limits::new());
+        let fac_a = factorization_value(&out_a);
+        let fac_b = factorization_value(&out_b);
+
+        let disp_a = check_format_bounds(&|c| fac_a.format_display(c), "factorization-a");
+        let disp_b = check_format_bounds(&|c| fac_b.format_display(c), "factorization-b");
+        assert!(
+            disp_a == disp_b,
+            "factorization construction-order mismatch (len={})",
+            disp_a.len()
+        );
+
+        let line_a = check_serialize_bounds(&out_a, "factorization-line-a");
+        let line_b = check_serialize_bounds(&out_b, "factorization-line-b");
+        assert!(
+            line_a == line_b,
+            "factorization serialized construction-order mismatch (len={})",
+            line_a.len()
+        );
+        let cols = fields(&line_a);
+        assert_eq!(cols.len(), 8);
+        assert!(cols[4] == "factorization", "factorization kind mismatch");
+        assert!(cols[5] == disp_a, "factorization TEXT column mismatch");
+        assert!(cols[6] == "-", "factorization CONDITION column mismatch");
+        assert!(cols[7] == "-", "factorization ASSUMPTIONS column mismatch");
+
+        let (parsed_lead, parsed_factors) =
+            parse_factorization_display(cols[5], fac_a.variable(), parse_ctx).unwrap();
+        assert!(
+            &parsed_lead == fac_a.leading(),
+            "factorization readback leading mismatch"
+        );
+        assert_eq!(parsed_factors.len(), fac_a.factors().len());
+        for (idx, ((p_poly, p_mult), expected)) in
+            parsed_factors.iter().zip(fac_a.factors()).enumerate()
+        {
+            assert_eq!(*p_mult, expected.multiplicity(), "factor {idx} mult");
+            assert_poly_eq_safe(p_poly, expected.factor(), "factorization readback factor");
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 2. `partial-fractions` (`Answer::PartialFractions`)
+    let apart_pairs = [
+        ("x", "x^2 + 1", "1 + x^2"),
+        ("x", "(x + 1)/(x - 1)", "1 + 2/(x - 1)"),
+        (
+            "x",
+            "((x + 1)/(x - 1))*(x - 11)/(x - 11)",
+            "(x - 11)/(x - 11)*((x + 1)/(x - 1))",
+        ),
+        (
+            "x",
+            "(1/(x - 1) + 2/(x - 1)^2 + (x + 1)/(x^2 + 1))*(x - 11)/(x - 11)",
+            "((x + 1)/(x^2 + 1) + 2/(x - 1)^2 + 1/(x - 1))*(x - 11)/(x - 11)",
+        ),
+        (
+            "t",
+            "(2*t^3 + t + 1)/((t - 1)^2*(t^2 + 1))",
+            "(1 + t + 2*t^3)/((1 + t^2)*(-1 + t)^2)",
+        ),
+    ];
+    for &(var, src_a, src_b) in &apart_pairs {
+        let (out_a, _) = run(&Request::new("apart", var, src_a), Limits::new());
+        let (out_b, _) = run(&Request::new("apart", var, src_b), Limits::new());
+        let pf_a = partial_fractions_value(&out_a);
+        let pf_b = partial_fractions_value(&out_b);
+
+        let disp_a = check_format_bounds(&|c| pf_a.format_display(c), "pf-display-a");
+        let disp_b = check_format_bounds(&|c| pf_b.format_display(c), "pf-display-b");
+        assert!(
+            disp_a == disp_b,
+            "partial-fractions display construction-order mismatch (len={})",
+            disp_a.len()
+        );
+
+        let cond_a = check_format_bounds(&|c| pf_a.format_conditions(c), "pf-cond-a");
+        let cond_b = check_format_bounds(&|c| pf_b.format_conditions(c), "pf-cond-b");
+        assert!(
+            cond_a == cond_b,
+            "partial-fractions condition construction-order mismatch (len={})",
+            cond_a.len()
+        );
+
+        let line_a = check_serialize_bounds(&out_a, "pf-line-a");
+        let line_b = check_serialize_bounds(&out_b, "pf-line-b");
+        assert!(
+            line_a == line_b,
+            "partial-fractions line construction-order mismatch (len={})",
+            line_a.len()
+        );
+        let cols = fields(&line_a);
+        assert_eq!(cols.len(), 8);
+        assert!(cols[4] == "partial-fractions", "apart kind mismatch");
+        assert!(cols[5] == disp_a, "partial-fractions TEXT column mismatch");
+        assert!(
+            cols[6] == cond_a,
+            "partial-fractions CONDITION column mismatch"
+        );
+        assert!(cols[7] == "-", "apart ASSUMPTIONS column mismatch");
+
+        // Display-grammar readback to structurally equal polynomial and terms.
+        let (parsed_poly, parsed_terms) =
+            parse_partial_fractions_display(cols[5], pf_a.variable(), parse_ctx).unwrap();
+        assert_poly_eq_safe(&parsed_poly, pf_a.polynomial(), "pf readback poly");
+        assert_eq!(parsed_terms.len(), pf_a.terms().len());
+        for (idx, ((p_num, p_base, p_pow), expected)) in
+            parsed_terms.iter().zip(pf_a.terms()).enumerate()
+        {
+            assert_eq!(*p_pow, expected.power(), "pf readback term {idx} power");
+            assert_poly_eq_safe(p_num, expected.numerator(), "pf readback term num");
+            assert_poly_eq_safe(p_base, expected.denominator_base(), "pf readback term base");
+        }
+
+        // `parse_condition` reads `format_conditions` back cleanly.
+        let parsed_cond = parse_condition(cols[6], parse_ctx).unwrap();
+        assert_eq!(parsed_cond.kind(), TermKind::Condition);
+        let cond_redisplay = parsed_cond.display(parse_ctx).unwrap();
+        let reparsed_cond = parse_condition(&cond_redisplay, parse_ctx).unwrap();
+        assert!(
+            parsed_cond.equals(&reparsed_cond, parse_ctx).unwrap(),
+            "pf condition roundtrip mismatch"
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // 3. `rational-function` (`Answer::RationalFunction` / `RationalFunction`)
+    let ring_x = PolynomialRing::new(Rationals, "x", parse_ctx).unwrap();
+    let rf_pairs = [
+        ("0", "x - x"),
+        ("(x^2 - 1)/(x - 1)", "(x + 1)*(x - 1)/(x - 1)"),
+        ("(x + 1)/(x - 1)", "1 + 2/(x - 1)"),
+        (
+            "((x + 1)/(x - 1))*(x - 11)/(x - 11)",
+            "(x - 11)/(x - 11)*(1 + 2/(x - 1))",
+        ),
+        ("(1/(x - 1) + 1/(x^2 + 1))", "(1/(x^2 + 1) + 1/(x - 1))"),
+    ];
+    for &(src_a, src_b) in &rf_pairs {
+        let term_a = parse(src_a, parse_ctx).unwrap();
+        let term_b = parse(src_b, parse_ctx).unwrap();
+        let rf_a = RationalFunction::from_term(&ring_x, &term_a, parse_ctx).unwrap();
+        let rf_b = RationalFunction::from_term(&ring_x, &term_b, parse_ctx).unwrap();
+
+        let disp_a = check_format_bounds(&|c| rf_a.format_display(c), "rf-display-a");
+        let disp_b = check_format_bounds(&|c| rf_b.format_display(c), "rf-display-b");
+        assert!(
+            disp_a == disp_b,
+            "rational-function display order mismatch (len={})",
+            disp_a.len()
+        );
+
+        let cond_a = check_format_bounds(&|c| rf_a.format_conditions(c), "rf-cond-a");
+        let cond_b = check_format_bounds(&|c| rf_b.format_conditions(c), "rf-cond-b");
+        assert!(
+            cond_a == cond_b,
+            "rational-function condition order mismatch (len={})",
+            cond_a.len()
+        );
+
+        // Display-grammar readback to structurally equal numerator and denominator.
+        let (parsed_num, parsed_den) =
+            parse_rational_function_display(&disp_a, rf_a.variable(), parse_ctx).unwrap();
+        assert_poly_eq_safe(&parsed_num, rf_a.numerator(), "rf readback num");
+        assert_poly_eq_safe(&parsed_den, rf_a.denominator(), "rf readback den");
+
+        // `parse_condition` reads `format_conditions` back cleanly.
+        let parsed_cond = parse_condition(&cond_a, parse_ctx).unwrap();
+        assert_eq!(parsed_cond.kind(), TermKind::Condition);
+        let cond_redisplay = parsed_cond.display(parse_ctx).unwrap();
+        let reparsed_cond = parse_condition(&cond_redisplay, parse_ctx).unwrap();
+        assert!(
+            parsed_cond.equals(&reparsed_cond, parse_ctx).unwrap(),
+            "rf condition roundtrip mismatch"
+        );
+    }
+
+    // `RationalFunction::from_polynomials` with differently ordered, scaled, and
+    // duplicated conditions produces byte-identical display and condition text.
+    {
+        let num = parse_poly_in(&ring_x, "2*x + 2", parse_ctx);
+        let den = parse_poly_in(&ring_x, "2*x - 2", parse_ctx);
+        let c_a = parse_poly_in(&ring_x, "x - 11", parse_ctx);
+        let c_b = parse_poly_in(&ring_x, "3*x^2 + 3", parse_ctx);
+        let c_dup = parse_poly_in(&ring_x, "5*x - 55", parse_ctx);
+        let c_const = parse_poly_in(&ring_x, "7/2", parse_ctx);
+        let rf_fwd = RationalFunction::from_polynomials(
+            &ring_x,
+            &num,
+            &den,
+            &[c_a.clone(), c_b.clone()],
+            parse_ctx,
+        )
+        .unwrap();
+        let rf_rev = RationalFunction::from_polynomials(
+            &ring_x,
+            &num,
+            &den,
+            &[c_b, c_const, c_dup, c_a],
+            parse_ctx,
+        )
+        .unwrap();
+        let disp_fwd = check_format_bounds(&|c| rf_fwd.format_display(c), "rf-poly-fwd-disp");
+        let disp_rev = check_format_bounds(&|c| rf_rev.format_display(c), "rf-poly-rev-disp");
+        assert!(
+            disp_fwd == disp_rev,
+            "from_polynomials display order mismatch (len={})",
+            disp_fwd.len()
+        );
+        let cond_fwd = check_format_bounds(&|c| rf_fwd.format_conditions(c), "rf-poly-fwd-cond");
+        let cond_rev = check_format_bounds(&|c| rf_rev.format_conditions(c), "rf-poly-rev-cond");
+        assert!(
+            cond_fwd == cond_rev,
+            "from_polynomials condition order mismatch (len={})",
+            cond_fwd.len()
+        );
+        let parsed_cond = parse_condition(&cond_fwd, parse_ctx).unwrap();
+        assert_eq!(parsed_cond.kind(), TermKind::Condition);
+    }
+
+    // Truth-keyword variable (`true`) in `format_conditions` parenthesizes bare left-hand side
+    // so `parse_condition` reads it back cleanly.
+    {
+        let ring_true = PolynomialRing::new(Rationals, "true", parse_ctx).unwrap();
+        let num = parse_poly_in(&ring_true, "1", parse_ctx);
+        let den = parse_poly_in(&ring_true, "true", parse_ctx);
+        let rf_truth =
+            RationalFunction::from_polynomials(&ring_true, &num, &den, &[], parse_ctx).unwrap();
+        let cond_text = check_format_bounds(&|c| rf_truth.format_conditions(c), "rf-truth-cond");
+        assert!(
+            cond_text == "(true) != 0",
+            "truth-keyword condition mismatch (len={})",
+            cond_text.len()
+        );
+        let parsed_cond = parse_condition(&cond_text, parse_ctx).unwrap();
+        assert_eq!(parsed_cond.kind(), TermKind::Condition);
+    }
+
+    // Negative display-grammar parser checks.
+    assert!(parse_factorization_display("", "x", parse_ctx).is_err());
+    assert!(parse_factorization_display("108*(x + 1/2)^0", "x", parse_ctx).is_err());
+    assert!(parse_partial_fractions_display("polynomial: 1", "x", parse_ctx).is_err());
+    assert!(parse_partial_fractions_display("polynomial: 1; terms: ", "x", parse_ctx).is_err());
+    assert!(
+        parse_partial_fractions_display("polynomial: 0; terms: (2)/(x - 1)^0", "x", parse_ctx)
+            .is_err()
+    );
+    assert!(parse_rational_function_display("", "x", parse_ctx).is_err());
+    assert!(parse_rational_function_display("(x + 1)/(0)", "x", parse_ctx).is_err());
+    assert!(parse_rational_function_display("(x + 1)/(x - 1", "x", parse_ctx).is_err());
 }
