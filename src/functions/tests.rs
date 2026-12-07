@@ -478,23 +478,25 @@ fn refine_smoke_covers_termination_checklist_and_counters() {
     for (idx, (scope, input, want_term, want_cond)) in cases.iter().enumerate() {
         let fv = FunctionValue::parse(input, empty.clone(), &mut context).unwrap();
         let refined = fv.refine(scope, &mut context).unwrap();
-        assert_eq!(
-            refined.display(&mut context).unwrap(),
-            *want_term,
-            "term mismatch at case {}",
-            idx + 1
+        let term_text = refined.display(&mut context).unwrap();
+        assert!(
+            term_text == *want_term,
+            "term mismatch at case={} len={}",
+            idx + 1,
+            term_text.len()
         );
-        assert_eq!(
-            refined.condition().display(&mut context).unwrap(),
-            *want_cond,
-            "condition mismatch at case {}",
-            idx + 1
+        let cond_text = refined.condition().display(&mut context).unwrap();
+        assert!(
+            cond_text == *want_cond,
+            "condition mismatch at case={} len={}",
+            idx + 1,
+            cond_text.len()
         );
         // Verify idempotence on every checklist case.
         let refined_again = refined.refine(&empty, &mut context).unwrap();
         assert!(
             refined_again.equals(&refined, &mut context).unwrap(),
-            "not idempotent at case {}",
+            "not idempotent at case={}",
             idx + 1
         );
     }
@@ -508,7 +510,7 @@ fn refine_smoke_covers_termination_checklist_and_counters() {
     assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
 
     // Additional parity x period and odd-parity inverse-composition edge checks.
-    for (scope, input, want_term, want_cond) in [
+    for (edge_idx, (scope, input, want_term, want_cond)) in [
         (&empty, "tan(atan(x))", "x", "is_real(x)"),
         (&empty, "sin(-i + pi)", "-sin(i + pi)", "true"),
         (&empty, "sin(i - 3*pi)", "sin(i + pi)", "true"),
@@ -530,17 +532,32 @@ fn refine_smoke_covers_termination_checklist_and_counters() {
             "-x",
             "cos(pi - atan(x)) != 0",
         ),
-    ] {
+    ]
+    .iter()
+    .enumerate()
+    {
         let fv = FunctionValue::parse(input, empty.clone(), &mut context).unwrap();
         let refined = fv.refine(scope, &mut context).unwrap();
-        assert_eq!(refined.display(&mut context).unwrap(), want_term, "{input}");
-        assert_eq!(
-            refined.condition().display(&mut context).unwrap(),
-            want_cond,
-            "{input}"
+        let term_text = refined.display(&mut context).unwrap();
+        assert!(
+            term_text == *want_term,
+            "edge term mismatch at idx={} len={}",
+            edge_idx + 1,
+            term_text.len()
+        );
+        let cond_text = refined.condition().display(&mut context).unwrap();
+        assert!(
+            cond_text == *want_cond,
+            "edge condition mismatch at idx={} len={}",
+            edge_idx + 1,
+            cond_text.len()
         );
         let again = refined.refine(&empty, &mut context).unwrap();
-        assert!(again.equals(&refined, &mut context).unwrap(), "{input}");
+        assert!(
+            again.equals(&refined, &mut context).unwrap(),
+            "edge not idempotent at idx={}",
+            edge_idx + 1
+        );
     }
 }
 

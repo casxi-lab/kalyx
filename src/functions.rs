@@ -56,10 +56,6 @@ mod tests;
 mod witness;
 
 #[cfg(test)]
-#[allow(
-    unused_imports,
-    reason = "crate-internal test counters consumed by unit and command-layer tests"
-)]
 pub(crate) use refine::{
     refine_assumptions_query_count, refine_registry_identity_count, refine_registry_items_count,
     reset_refine_counters,

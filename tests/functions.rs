@@ -2711,9 +2711,169 @@ fn refinement_preserves_domains_when_bypassing_parse_and_merging_scopes() {
     let ref_inv_pos = fv_inv_pos.refine(&empty, c).unwrap();
     assert_refine_value(&ref_inv_pos, "x", "true", c, 75);
 
-    let fv_inv_neg = FunctionValue::new(x_sym, inv_gt_zero, x_neg, c).unwrap();
+    let fv_inv_neg = FunctionValue::new(x_sym.clone(), inv_gt_zero, x_neg, c).unwrap();
     let err_inv_neg = fv_inv_neg.refine(&empty, c).unwrap_err();
     assert_fault_kind(&err_inv_neg, FaultKind::OutsideDomain, 76);
+
+    // 9. Erased-atom domain preservation (piecewise branch negative powers,
+    //    partial registered calls, nested registry-range nonzero, formal calls).
+    let pw_nested_div_abs = parse_and_refine(
+        "piecewise(abs(piecewise(x > 0, 1, 1/y)) >= 0, 1, 2)",
+        &x_real,
+        c,
+    )
+    .unwrap();
+    assert_refine_value(
+        &pw_nested_div_abs,
+        "1",
+        "or(x > 0, and(y != 0, not(x > 0)))",
+        c,
+        77,
+    );
+
+    let pw_nested_div_complex = parse_and_refine(
+        "piecewise(is_complex(piecewise(x > 0, 1, 1/y)), 1, 2)",
+        &x_real,
+        c,
+    )
+    .unwrap();
+    assert_refine_value(
+        &pw_nested_div_complex,
+        "1",
+        "or(x > 0, and(y != 0, not(x > 0)))",
+        c,
+        78,
+    );
+
+    let pw_nested_div_exp = parse_and_refine(
+        "piecewise(exp(piecewise(x > 0, 1, 1/y)) != 0, 1, 2)",
+        &x_real,
+        c,
+    )
+    .unwrap();
+    assert_refine_value(
+        &pw_nested_div_exp,
+        "1",
+        "or(x > 0, and(y != 0, not(x > 0)))",
+        c,
+        79,
+    );
+
+    let one = parse("1", c).unwrap();
+    let is_real_asin = parse_condition("is_real(asin(x))", c).unwrap();
+    let ref_asin_dom = FunctionValue::new(one.clone(), is_real_asin, empty.clone(), c)
+        .unwrap()
+        .refine(&empty, c)
+        .unwrap();
+    assert_refine_value(
+        &ref_asin_dom,
+        "1",
+        "and(x <= 1, x >= -1, is_real(x))",
+        c,
+        80,
+    );
+
+    let is_real_tan = parse_condition("is_real(tan(x))", c).unwrap();
+    let ref_tan_dom = FunctionValue::new(one.clone(), is_real_tan, x_real.clone(), c)
+        .unwrap()
+        .refine(&empty, c)
+        .unwrap();
+    assert_refine_value(&ref_tan_dom, "1", "cos(x) != 0", c, 81);
+
+    let cos_atan_tan = parse_condition("cos(atan(tan(x))) != 0", c).unwrap();
+    let ref_cos_atan_tan = FunctionValue::new(one.clone(), cos_atan_tan, x_real.clone(), c)
+        .unwrap()
+        .refine(&empty, c)
+        .unwrap();
+    assert_refine_value(&ref_cos_atan_tan, "1", "cos(x) != 0", c, 82);
+
+    let abs_log_ge = parse_condition("abs(log(x)) >= 0", c).unwrap();
+    let ref_abs_log = FunctionValue::new(one.clone(), abs_log_ge, empty.clone(), c)
+        .unwrap()
+        .refine(&empty, c)
+        .unwrap();
+    assert_refine_value(&ref_abs_log, "1", "x != 0", c, 83);
+
+    let is_complex_deriv = parse_condition("is_complex(derivative(x, x, 1))", c).unwrap();
+    let ref_deriv_dom = FunctionValue::new(one.clone(), is_complex_deriv, empty.clone(), c)
+        .unwrap()
+        .refine(&empty, c)
+        .unwrap();
+    assert_refine_value(&ref_deriv_dom, "1", "defined(derivative(x, x, 1))", c, 84);
+
+    // 10. Negative-exponent witness removal inside refined condition operands.
+    let err_cond_witness_refuted =
+        parse_and_refine("0 * log(sqrt(x^2) * x^(-1) - 1)", &x_pos, c).unwrap_err();
+    assert_fault_kind(&err_cond_witness_refuted, FaultKind::OutsideDomain, 85);
+
+    let pw_cond_witness =
+        parse_and_refine("piecewise(sqrt(x^2) * x^(-1) == 1, 1, 2)", &x_pos, c).unwrap();
+    assert_refine_value(&pw_cond_witness, "1", "true", c, 86);
+
+    // 11. Strict negative-exponent survival on folded atoms under weak scopes,
+    //     large-integer period shifts, negative pi/2 tangent boundary, non-rational
+    //     pi multiples, and rootn/tan/piecewise non-totality in bivalent or.
+    let is_real_inv = parse_condition("is_real(1/x)", c).unwrap();
+    let ref_is_real_inv = FunctionValue::new(one.clone(), is_real_inv, x_real.clone(), c)
+        .unwrap()
+        .refine(&empty, c)
+        .unwrap();
+    assert_refine_value(&ref_is_real_inv, "1", "x != 0", c, 87);
+
+    let inv_ne_zero = parse_condition("1/x != 0", c).unwrap();
+    let ref_inv_ne_zero = FunctionValue::new(one.clone(), inv_ne_zero, empty.clone(), c)
+        .unwrap()
+        .refine(&empty, c)
+        .unwrap();
+    assert_refine_value(&ref_inv_ne_zero, "1", "x != 0", c, 88);
+
+    let pw_inv_eq_zero = parse_and_refine("piecewise(1/x == 0, 1, 2)", &empty, c).unwrap();
+    assert_refine_value(&pw_inv_eq_zero, "2", "x != 0", c, 89);
+
+    let big_period =
+        parse_and_refine("sin((100000000000000000000000000 + 1)/3 * pi)", &empty, c).unwrap();
+    assert_refine_value(&big_period, "-sin(1/3*pi)", "true", c, 90);
+
+    let tan_neg_half_pi = parse_and_refine("tan(x - pi/2)", &empty, c).unwrap();
+    assert_refine_value(
+        &tan_neg_half_pi,
+        "-tan(1/2*pi - x)",
+        "cos(1/2*pi - x) != 0",
+        c,
+        91,
+    );
+
+    let tan_i_neg_half_pi = parse_and_refine("tan(i - pi/2)", &empty, c).unwrap();
+    assert_refine_value(
+        &tan_i_neg_half_pi,
+        "tan(i + 1/2*pi)",
+        "cos(i - 1/2*pi) != 0",
+        c,
+        92,
+    );
+
+    let non_rat_sin = parse_and_refine("sin(x*pi)", &empty, c).unwrap();
+    assert_refine_value(&non_rat_sin, "sin(pi*x)", "true", c, 93);
+
+    let non_rat_exp = parse_and_refine("exp(x*i*pi)", &empty, c).unwrap();
+    assert_refine_value(&non_rat_exp, "exp(i*pi*x)", "true", c, 94);
+
+    for (biv_idx, cond_src) in [
+        "or(rootn(x, n) > 0, not(rootn(x, n) > 0))",
+        "or(tan(x) > 0, not(tan(x) > 0))",
+        "or(piecewise(x > 0, x, -x) > 0, not(piecewise(x > 0, x, -x) > 0))",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let cond = parse_condition(cond_src, c).unwrap();
+        let fv_biv = FunctionValue::new(x_sym.clone(), cond, x_real.clone(), c).unwrap();
+        let ref_biv = fv_biv.refine(&empty, c).unwrap();
+        assert!(
+            is_truth(ref_biv.condition()).is_none(),
+            "non-total bivalent or folded unexpectedly at idx={biv_idx}"
+        );
+    }
 }
 
 #[test]

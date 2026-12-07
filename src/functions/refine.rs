@@ -108,9 +108,11 @@ enum RefineStep {
     PiecewiseBoth,
     FinishComparison {
         relation: Relation,
+        carried: Vec<Term>,
     },
     FinishPredicate {
         property: String,
+        carried: Vec<Term>,
     },
     FinishNot,
     FinishConnective {
@@ -164,7 +166,12 @@ pub(super) fn refine(
         let mut next_parts = Vec::with_capacity(refined_cond.extra_conds.len().saturating_add(1));
         next_parts.push(refined_cond.term);
         next_parts.extend(refined_cond.extra_conds);
-        current_cond = domain::conjoin(&next_parts, context)?;
+        let next_cond = absorb_and_or(domain::conjoin(&next_parts, context)?, context)?;
+        if next_cond.equals(&current_cond, context)? {
+            current_cond = next_cond;
+            break;
+        }
+        current_cond = next_cond;
     }
 
     // `FunctionValue::new` rejects literal `false` with `Fault(OutsideDomain)`
@@ -315,16 +322,52 @@ fn run_step(
             results.push(finished);
             Ok(())
         }
-        RefineStep::FinishComparison { relation } => {
+        RefineStep::FinishComparison { relation, carried } => {
             let right = pop_one(results)?;
             let left = pop_one(results)?;
-            let finished = finish_comparison(relation, left, right, scope, context)?;
+            let (clean_left, w_left) = witness::remove_negative_exponents(&left.term, context)?;
+            let (clean_right, w_right) = witness::remove_negative_exponents(&right.term, context)?;
+            let left_changed = !clean_left.equals(&left.term, context)?;
+            let right_changed = !clean_right.equals(&right.term, context)?;
+            if left_changed || right_changed {
+                let mut next_carried = carried;
+                next_carried.extend(left.extra_conds);
+                next_carried.extend(right.extra_conds);
+                if domain::is_truth(&w_left) != Some(true) {
+                    next_carried.push(w_left);
+                }
+                if domain::is_truth(&w_right) != Some(true) {
+                    next_carried.push(w_right);
+                }
+                steps.push(RefineStep::FinishComparison {
+                    relation,
+                    carried: next_carried,
+                });
+                steps.push(RefineStep::Visit(clean_right));
+                steps.push(RefineStep::Visit(clean_left));
+                return Ok(());
+            }
+            let finished = finish_comparison(relation, left, right, carried, scope, context)?;
             results.push(finished);
             Ok(())
         }
-        RefineStep::FinishPredicate { property } => {
+        RefineStep::FinishPredicate { property, carried } => {
             let operand = pop_one(results)?;
-            let finished = finish_predicate(&property, operand, scope, context)?;
+            let (clean_op, w_op) = witness::remove_negative_exponents(&operand.term, context)?;
+            if !clean_op.equals(&operand.term, context)? {
+                let mut next_carried = carried;
+                next_carried.extend(operand.extra_conds);
+                if domain::is_truth(&w_op) != Some(true) {
+                    next_carried.push(w_op);
+                }
+                steps.push(RefineStep::FinishPredicate {
+                    property,
+                    carried: next_carried,
+                });
+                steps.push(RefineStep::Visit(clean_op));
+                return Ok(());
+            }
+            let finished = finish_predicate(&property, operand, carried, scope, context)?;
             results.push(finished);
             Ok(())
         }
@@ -478,6 +521,7 @@ fn visit_condition(
             }
             steps.push(RefineStep::FinishComparison {
                 relation: *relation,
+                carried: Vec::new(),
             });
             steps.push(RefineStep::Visit(children[1].clone()));
             steps.push(RefineStep::Visit(children[0].clone()));
@@ -491,6 +535,7 @@ fn visit_condition(
             }
             steps.push(RefineStep::FinishPredicate {
                 property: property.clone(),
+                carried: Vec::new(),
             });
             steps.push(RefineStep::Visit(children[0].clone()));
             Ok(())
@@ -939,23 +984,16 @@ fn finish_comparison(
     relation: Relation,
     left: RefinedNode,
     right: RefinedNode,
+    mut extra_conds: Vec<Term>,
     scope: &Assumptions,
     context: &mut Context,
 ) -> Result<RefinedNode> {
-    let mut extra_conds = left.extra_conds;
+    extra_conds.extend(left.extra_conds);
     extra_conds.extend(right.extra_conds);
 
-    if let Some(decided) = decide_comparison(
-        scope,
-        relation,
-        &left.term,
-        &right.term,
-        &mut extra_conds,
-        context,
-    )? {
-        let bases = witness::strict_negative_bases(&[left.term, right.term], context)?;
-        let neg_conds = domain::nonzero_conditions(&bases, context)?;
-        extra_conds.extend(neg_conds);
+    if let Some(decided) = decide_comparison(scope, relation, &left.term, &right.term, context)? {
+        let preserved = erased_term_domain(&[left.term, right.term], context)?;
+        extra_conds.extend(preserved);
         let term = Term::truth(decided, context)?;
         return Ok(RefinedNode { term, extra_conds });
     }
@@ -968,21 +1006,219 @@ fn finish_comparison(
 fn finish_predicate(
     property: &str,
     operand: RefinedNode,
+    mut extra_conds: Vec<Term>,
     scope: &Assumptions,
     context: &mut Context,
 ) -> Result<RefinedNode> {
-    let mut extra_conds = operand.extra_conds;
-    let prop = property.parse::<Property>()?;
+    extra_conds.extend(operand.extra_conds);
+    let prop = property
+        .parse::<Property>()
+        .map_err(|_| domain::internal("predicate condition has unknown property"))?;
     let (truth, _) = query_property(scope, &operand.term, prop, context)?;
     if let Some(decided) = truth_to_bool(truth) {
-        let bases = witness::strict_negative_bases(std::slice::from_ref(&operand.term), context)?;
-        let neg_conds = domain::nonzero_conditions(&bases, context)?;
-        extra_conds.extend(neg_conds);
+        let preserved = erased_term_domain(std::slice::from_ref(&operand.term), context)?;
+        extra_conds.extend(preserved);
         let term = Term::truth(decided, context)?;
         return Ok(RefinedNode { term, extra_conds });
     }
     let term = Term::property(property, &operand.term, context)?;
     Ok(RefinedNode { term, extra_conds })
+}
+
+/// One step on the explicit heap stack of [`erased_term_domain`].
+enum DomainStep {
+    Visit(Term),
+    FinishCombine { extra: Option<Term>, count: usize },
+    FinishPiecewise(Term),
+}
+
+/// Iteratively collects the full domain obligations of value or condition
+/// operands that are about to be erased when an atomic condition folds to a
+/// truth literal.
+///
+/// Preserves negative-exponent nonzero bases, registered call domains,
+/// strong-Kleene `piecewise` branch domains, and opaque `defined(...)`
+/// predicates for formal `derivative`/`substitute` calls without native
+/// recursion.
+fn erased_term_domain(roots: &[Term], context: &mut Context) -> Result<Vec<Term>> {
+    let mut out = Vec::new();
+    for root in roots {
+        let cond = single_erased_domain(root, context)?;
+        if domain::is_truth(&cond) != Some(true) {
+            out.push(cond);
+        }
+    }
+    Ok(out)
+}
+
+/// Computes the combined domain condition of one erased value or condition
+/// `root` using an explicit heap stack.
+fn single_erased_domain(root: &Term, context: &mut Context) -> Result<Term> {
+    let mut steps = vec![DomainStep::Visit(root.clone())];
+    let mut vals: Vec<Term> = Vec::new();
+
+    while let Some(step) = steps.pop() {
+        match step {
+            DomainStep::Visit(node) => {
+                context.charge(REFINE_CHARGE)?;
+                match node.kind() {
+                    TermKind::Number | TermKind::Constant | TermKind::Symbol => {
+                        vals.push(Term::truth(true, context)?);
+                    }
+                    TermKind::Power => {
+                        let Some((base, exp)) = node.as_power() else {
+                            return Err(domain::internal("power term without base and exponent"));
+                        };
+                        let extra = if exp < 0
+                            && !matches!(base.kind(), TermKind::Number | TermKind::Constant)
+                        {
+                            let zero = Term::number(Rational::from(0_i64), context)?;
+                            Some(Term::comparison(Relation::Ne, base, &zero, context)?)
+                        } else {
+                            None
+                        };
+                        steps.push(DomainStep::FinishCombine { extra, count: 1 });
+                        steps.push(DomainStep::Visit(base.clone()));
+                    }
+                    TermKind::Product | TermKind::Sum => {
+                        let children = node.children();
+                        if children.is_empty() {
+                            vals.push(Term::truth(true, context)?);
+                        } else {
+                            steps.push(DomainStep::FinishCombine {
+                                extra: None,
+                                count: children.len(),
+                            });
+                            for child in children.iter().rev() {
+                                steps.push(DomainStep::Visit(child.clone()));
+                            }
+                        }
+                    }
+                    TermKind::Call => match node.call_class() {
+                        Some(CallClass::Registered) => {
+                            let Some(head) = node.as_call() else {
+                                return Err(domain::internal(
+                                    "registered call term without head name",
+                                ));
+                            };
+                            let Some(id) = registry::lookup(head.as_bytes()) else {
+                                return Err(domain::internal(
+                                    "registered call head missing from registry",
+                                ));
+                            };
+                            let record = registry::record(id);
+                            let children = node.children();
+                            let call_dom = domain::call_domain(id, &record, children, context)?;
+                            let extra = if domain::is_truth(&call_dom) == Some(true) {
+                                None
+                            } else {
+                                Some(call_dom)
+                            };
+                            steps.push(DomainStep::FinishCombine {
+                                extra,
+                                count: children.len(),
+                            });
+                            for child in children.iter().rev() {
+                                steps.push(DomainStep::Visit(child.clone()));
+                            }
+                        }
+                        Some(CallClass::Formal) => {
+                            let Some(head) = node.as_call() else {
+                                return Err(domain::internal("formal call term without head name"));
+                            };
+                            if head == "piecewise" {
+                                let children = node.children();
+                                if children.len() != 3 {
+                                    return Err(domain::internal(
+                                        "piecewise call does not have 3 arguments",
+                                    ));
+                                }
+                                steps.push(DomainStep::FinishPiecewise(children[0].clone()));
+                                steps.push(DomainStep::Visit(children[2].clone()));
+                                steps.push(DomainStep::Visit(children[1].clone()));
+                                steps.push(DomainStep::Visit(children[0].clone()));
+                            } else {
+                                vals.push(Term::defined(&node, context)?);
+                            }
+                        }
+                        None => return Err(domain::internal("call term without call class")),
+                    },
+                    TermKind::Condition => {
+                        let Some((shape, children)) = node.as_condition() else {
+                            return Err(domain::internal("condition term without shape"));
+                        };
+                        match shape {
+                            CondShape::Truth(_) | CondShape::Defined => {
+                                vals.push(Term::truth(true, context)?);
+                            }
+                            CondShape::Comparison(_)
+                            | CondShape::Predicate(_)
+                            | CondShape::Not
+                            | CondShape::And
+                            | CondShape::Or => {
+                                steps.push(DomainStep::FinishCombine {
+                                    extra: None,
+                                    count: children.len(),
+                                });
+                                for child in children.iter().rev() {
+                                    steps.push(DomainStep::Visit(child.clone()));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            DomainStep::FinishCombine { extra, count } => {
+                if vals.len() < count {
+                    return Err(domain::internal(
+                        "domain stack underflow in erased_term_domain",
+                    ));
+                }
+                let start = vals.len() - count;
+                let mut parts = Vec::with_capacity(count.saturating_add(1));
+                for item in vals.drain(start..) {
+                    if domain::is_truth(&item) != Some(true) {
+                        parts.push(item);
+                    }
+                }
+                if let Some(cond) = extra
+                    && domain::is_truth(&cond) != Some(true)
+                {
+                    parts.push(cond);
+                }
+                vals.push(domain::conjoin(&parts, context)?);
+            }
+            DomainStep::FinishPiecewise(cond) => {
+                let Some(else_dom) = vals.pop() else {
+                    return Err(domain::internal(
+                        "missing else domain on erased_term_domain stack",
+                    ));
+                };
+                let Some(then_dom) = vals.pop() else {
+                    return Err(domain::internal(
+                        "missing then domain on erased_term_domain stack",
+                    ));
+                };
+                let Some(cond_dom) = vals.pop() else {
+                    return Err(domain::internal(
+                        "missing condition domain on erased_term_domain stack",
+                    ));
+                };
+                let combined = domain::combine_piecewise_condition(
+                    &cond_dom, &cond, &then_dom, &else_dom, context,
+                )?;
+                vals.push(combined);
+            }
+        }
+    }
+
+    if vals.len() != 1 {
+        return Err(domain::internal(
+            "erased_term_domain stack did not produce a single root condition",
+        ));
+    }
+    vals.pop()
+        .ok_or_else(|| domain::internal("missing root erased domain"))
 }
 
 /// Combines refined connective children with strong Kleene folding and, for
@@ -1009,7 +1245,7 @@ fn finish_connective(
     }
 
     let mut combined = if is_and {
-        Term::and(&terms, context)?
+        absorb_and_or(Term::and(&terms, context)?, context)?
     } else {
         Term::or(&terms, context)?
     };
@@ -1047,6 +1283,59 @@ fn finish_connective(
         term: combined,
         extra_conds,
     })
+}
+
+/// Applies the strong-Kleene lattice absorption law
+/// `and(..., p, ..., or(..., p, ...)) -> and(..., p, ...)`, which holds
+/// unconditionally over `{true, false, undefined}`.
+fn absorb_and_or(cond: Term, context: &mut Context) -> Result<Term> {
+    let Some((CondShape::And, children)) = cond.as_condition() else {
+        return Ok(cond);
+    };
+    let mut kept = Vec::with_capacity(children.len());
+    let mut dropped = false;
+    for (idx, child) in children.iter().enumerate() {
+        context.charge(REFINE_CHARGE)?;
+        let mut absorbed = false;
+        if let Some((CondShape::Or, disjuncts)) = child.as_condition() {
+            for (other_idx, other) in children.iter().enumerate() {
+                if other_idx == idx {
+                    continue;
+                }
+                if or_contains_conjunct(disjuncts, other, context)? {
+                    absorbed = true;
+                    break;
+                }
+            }
+        }
+        if absorbed {
+            dropped = true;
+        } else {
+            kept.push(child.clone());
+        }
+    }
+    if !dropped {
+        return Ok(cond);
+    }
+    domain::conjoin(&kept, context)
+}
+
+/// Returns `true` when `other` (either a single disjunct or a strictly smaller
+/// nested `Or` flattened into `disjuncts`) is subsumed by `disjuncts`, so that
+/// `and(other, or(disjuncts...))` absorbs to `other` in strong Kleene logic.
+fn or_contains_conjunct(disjuncts: &[Term], other: &Term, context: &mut Context) -> Result<bool> {
+    if let Some((CondShape::Or, other_disjuncts)) = other.as_condition() {
+        if other_disjuncts.is_empty() || other_disjuncts.len() >= disjuncts.len() {
+            return Ok(false);
+        }
+        for sub in other_disjuncts {
+            if !contains_sorted_term(disjuncts, sub, context)? {
+                return Ok(false);
+            }
+        }
+        return Ok(true);
+    }
+    contains_sorted_term(disjuncts, other, context)
 }
 
 /// Folds `or(..., c, ..., not(c), ...)` to `true` when `c` is a bivalent,
@@ -1210,7 +1499,6 @@ fn decide_comparison(
     relation: Relation,
     lhs: &Term,
     rhs: &Term,
-    extra_conds: &mut Vec<Term>,
     context: &mut Context,
 ) -> Result<Option<bool>> {
     if let (Some(a), Some(b)) = (lhs.as_number(), rhs.as_number()) {
@@ -1218,17 +1506,10 @@ fn decide_comparison(
         return Ok(Some(eval_relation(relation, ord)));
     }
     if let Some(c) = rhs.as_number() {
-        return decide_term_vs_rational(scope, relation, lhs, c, extra_conds, context);
+        return decide_term_vs_rational(scope, relation, lhs, c, context);
     }
     if let Some(c) = lhs.as_number() {
-        return decide_term_vs_rational(
-            scope,
-            flip_relation(relation),
-            rhs,
-            c,
-            extra_conds,
-            context,
-        );
+        return decide_term_vs_rational(scope, flip_relation(relation), rhs, c, context);
     }
     Ok(None)
 }
@@ -1240,7 +1521,6 @@ fn decide_term_vs_rational(
     relation: Relation,
     u: &Term,
     c: &Rational,
-    extra_conds: &mut Vec<Term>,
     context: &mut Context,
 ) -> Result<Option<bool>> {
     match relation {
@@ -1255,10 +1535,7 @@ fn decide_term_vs_rational(
                 if let Some(decided) = truth_to_bool(truth) {
                     return Ok(Some(decided));
                 }
-                if let Some(inner_dom) = registry_range_nonzero_domain(u, context)? {
-                    if domain::is_truth(&inner_dom) != Some(true) {
-                        extra_conds.push(inner_dom);
-                    }
+                if is_registry_range_nonzero(u) {
                     return Ok(Some(!is_eq));
                 }
                 return Ok(None);
@@ -1318,44 +1595,41 @@ fn decide_term_vs_rational(
     }
 }
 
-/// When `u = f(g(v))` is proved nonzero solely from the registry's
-/// `zeros_and_poles` and `principal_range` slots (specifically when `f` has
-/// zeros only at odd multiples of $\pi/2$ and `g` maps its domain into the
-/// open interval $(-\pi/2, \pi/2)$), returns `Some(domain(g(v)))` so the
-/// inner domain obligation is preserved whenever `u != 0` or `u == 0` folds.
-fn registry_range_nonzero_domain(u: &Term, context: &mut Context) -> Result<Option<Term>> {
+/// Returns `true` when `u = f(g(v))` is guaranteed nonzero solely from the
+/// registry's `zeros_and_poles` and `principal_range` slots (specifically when
+/// `f` has zeros only at odd multiples of $\pi/2$ and `g` maps its domain into
+/// the open interval $(-\pi/2, \pi/2)$).
+///
+/// The caller preserves all domain obligations of `u` (including `g(v)` and
+/// any nested subterms of `v`) via [`erased_term_domain`].
+fn is_registry_range_nonzero(u: &Term) -> bool {
     if u.kind() != TermKind::Call || u.call_class() != Some(CallClass::Registered) {
-        return Ok(None);
+        return false;
     }
     let Some(outer_head) = u.as_call() else {
-        return Ok(None);
+        return false;
     };
     let Some(outer_id) = registry::lookup(outer_head.as_bytes()) else {
-        return Ok(None);
+        return false;
     };
     let outer_items = read_items(outer_id);
     if outer_items.zeros_and_poles != FunctionZerosAndPoles::OddHalfPiMultiples {
-        return Ok(None);
+        return false;
     }
     let Some(arg) = u.children().first() else {
-        return Ok(None);
+        return false;
     };
     if arg.kind() != TermKind::Call || arg.call_class() != Some(CallClass::Registered) {
-        return Ok(None);
+        return false;
     }
     let Some(inner_head) = arg.as_call() else {
-        return Ok(None);
+        return false;
     };
     let Some(inner_id) = registry::lookup(inner_head.as_bytes()) else {
-        return Ok(None);
+        return false;
     };
     let inner_items = read_items(inner_id);
-    if inner_items.principal_range != FunctionRange::OpenHalfPi {
-        return Ok(None);
-    }
-    let inner_record = registry::record(inner_id);
-    let inner_domain = domain::call_domain(inner_id, &inner_record, arg.children(), context)?;
-    Ok(Some(inner_domain))
+    inner_items.principal_range == FunctionRange::OpenHalfPi
 }
 
 /// Decides `u relation c` when `u` is proved `Positive` ($u > 0$).
