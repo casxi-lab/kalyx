@@ -911,7 +911,7 @@ fn observed(outcome: &Outcome) -> String {
             )
         }
         Ok(Settled::State(state)) => format!("{state:?}"),
-        Ok(other) => format!("{other:?}"),
+        Ok(_) => "ok (unhandled settled variant)".to_owned(),
         Err(error) => match (error.kind(), error.exceeded()) {
             (ErrorKind::ResourceLimit, Some(exceeded)) => {
                 format!("ResourceLimit on {}", exceeded.id().name())
@@ -2162,8 +2162,7 @@ fn assert_known_function_expression_differences(replay: &Replay) {
 // the budget 0 or a cancelled flag, and 160 depend on how work is counted;
 // of the 3,814 rows of `function_expressions`, 1,563 are compared, 1 is a
 // usage error, and 2,250 are intermediate budgets; of the 16 cases of
-// of the 16 cases of `univariate_polynomials`, 3 are usage errors; of the 7
-// cases of `univariate_factorization`, 1 is a usage error; of the 12 cases of
+// `univariate_polynomials`, 3 are usage errors; of the 7 cases of `univariate_factorization`, 1 is a usage error; of the 12 cases of
 // `real_roots`, 1 is a usage error.
 #[test]
 fn the_rows_of_the_enabled_slices_replay_without_a_difference() {

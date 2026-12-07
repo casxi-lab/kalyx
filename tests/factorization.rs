@@ -1558,7 +1558,7 @@ fn representative_factor_and_apart_inputs_obey_exact_limits_and_cancellation() {
 
         let elapsed_ms = start.elapsed().as_millis();
         println!(
-            "rb-measure\t{}\texec_work={exec_work}\ttotal_work={total_work}\tnodes={nodes}\tstorage_bytes={storage_bytes}\toutput_bytes={output_bytes}\texec_points={exec_points}\ttotal_points={total_points}\telapsed_ms={elapsed_ms}",
+            "resource-boundary\t{}\texec_work={exec_work}\ttotal_work={total_work}\tnodes={nodes}\tstorage_bytes={storage_bytes}\toutput_bytes={output_bytes}\texec_points={exec_points}\ttotal_points={total_points}\telapsed_ms={elapsed_ms}",
             case.label
         );
     }
@@ -1643,7 +1643,7 @@ fn representative_factor_and_apart_inputs_obey_exact_limits_and_cancellation() {
 
         let elapsed_ms = start.elapsed().as_millis();
         println!(
-            "rb-measure\tfactor-berlekamp-d2\treject_work={reject_work}\tnodes_allowed={nodes_limit}\tnodes_required={required_nodes}\tbytes_allowed={bytes_limit}\tbytes_required={required_bytes}\treject_points={reject_points}\telapsed_ms={elapsed_ms}"
+            "resource-boundary\tfactor-berlekamp-d2\treject_work={reject_work}\tnodes_allowed={nodes_limit}\tnodes_required={required_nodes}\tbytes_allowed={bytes_limit}\tbytes_required={required_bytes}\treject_points={reject_points}\telapsed_ms={elapsed_ms}"
         );
     }
 }

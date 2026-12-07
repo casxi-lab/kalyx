@@ -1748,6 +1748,23 @@ fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
 // ---------------------------------------------------------------------------
 // The table of value kinds
 
+/// The enum variant name of `answer`, matching the source declaration of
+/// `Answer` without formatting `answer` via `Debug`.
+fn answer_variant(answer: &Answer) -> &'static str {
+    match answer {
+        Answer::Term(_) => "Term",
+        Answer::Divrem(_) => "Divrem",
+        Answer::Gcdex(_) => "Gcdex",
+        Answer::Squarefree(_) => "Squarefree",
+        Answer::Roots(_) => "Roots",
+        Answer::RootCount(_) => "RootCount",
+        Answer::FunctionValue(_) => "FunctionValue",
+        Answer::Factorization(_) => "Factorization",
+        Answer::PartialFractions(_) => "PartialFractions",
+        Answer::RationalFunction(_) => "RationalFunction",
+    }
+}
+
 /// The kind of an answer, as the table of value kinds names it: one name
 /// for each variant of `Answer`, which this match lists.
 fn answer_kind(answer: &Answer) -> &'static str {
@@ -1809,15 +1826,6 @@ fn variants(source: &'static str, name: &str) -> Vec<&'static str> {
         .collect();
     assert!(!names.is_empty(), "{name} has no variants");
     names
-}
-
-/// The name of the variant of a value from its `Debug` text.
-fn variant_name(debug: &str) -> String {
-    debug
-        .split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
-        .next()
-        .unwrap()
-        .to_owned()
 }
 
 /// The test files that the table of value kinds names.
@@ -1938,10 +1946,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         apart_answer,
         rational_answer,
     ];
-    let listed: Vec<String> = answers
-        .iter()
-        .map(|answer| variant_name(&format!("{answer:?}")))
-        .collect();
+    let listed: Vec<&str> = answers.iter().map(answer_variant).collect();
     assert_eq!(
         listed,
         variants(COMMAND, "Answer"),
@@ -2109,4 +2114,107 @@ fn factor_calls_prime_field_elimination_skeleton_and_residue_ring() {
         after.2.saturating_sub(before.2) >= 1,
         "expected ResidueRing call delta >= 1"
     );
+}
+
+// Exercises the `Answer::RationalFunction` serialization arm in `src/command/line.rs`
+// across unit/non-unit denominators and empty/single/multiple conditions, verifying
+// exact 8-field line bytes, `output_used == bytes.len()`, `Storage::ZERO` retained,
+// tight `max_output_bytes` and `max_work` boundaries, and cancellation at every
+// charge point.
+#[test]
+fn rational_function_answer_line_serializes_with_exact_limits_and_cancellation() {
+    use crate::algebra::RationalFunction;
+    use crate::coefficient::Rationals;
+    use crate::context::Storage;
+    use crate::polynomial::PolynomialRing;
+    use crate::syntax::parse;
+
+    let cases: [(&str, &str, &str, &str); 3] = [
+        ("x + 1", "1 + x", "true", "unit-denom-empty-cond"),
+        (
+            "(x + 1)/(x - 1)",
+            "(1 + x)/(-1 + x)",
+            "-1 + x != 0",
+            "single-cond",
+        ),
+        (
+            "((x + 1)/(x - 1))*(x - 11)/(x - 11)",
+            "(1 + x)/(-1 + x)",
+            "and(-11 + x != 0, -1 + x != 0)",
+            "removable-hole-multi-cond",
+        ),
+    ];
+
+    for (source, expected_text, expected_cond, label) in cases {
+        let mut build_ctx = context(Limits::new());
+        let ring = PolynomialRing::new(Rationals, "x", &mut build_ctx).unwrap();
+        let term = parse(source, &mut build_ctx).unwrap();
+        let rf = RationalFunction::from_term(&ring, &term, &mut build_ctx).unwrap();
+        let out = outcome(Ok(Settled::Value(Answer::RationalFunction(rf))));
+
+        let probe = CountingProbe::never();
+        let mut ctx = observed(Limits::new(), &probe);
+        let bytes = serialize(&out, &mut ctx).unwrap();
+        let len = bytes.len() as u64;
+        let work = ctx.work_used();
+        let total_points = probe.polls();
+        assert_eq!(ctx.output_used(), len, "{label}: output_used");
+        assert_eq!(ctx.retained(), Storage::ZERO, "{label}: retained");
+        assert!(total_points > 0, "{label}: expected >0 charge points");
+
+        let expected_line =
+            format!("answer\t1\t2\t3\trational-function\t{expected_text}\t{expected_cond}\t-\n");
+        assert!(
+            bytes.as_slice() == expected_line.as_bytes(),
+            "{label}: serialized line mismatch (got len={}, expected len={})",
+            bytes.len(),
+            expected_line.len()
+        );
+
+        // Exact max_output_bytes passes; one less fails with ResourceLimit(OutputBytes).
+        let mut exact_out = context(Limits::new().with_max_output_bytes(len));
+        let exact_bytes = serialize(&out, &mut exact_out).unwrap();
+        assert!(exact_bytes.len() as u64 == len, "{label}: exact output");
+        assert_eq!(exact_out.retained(), Storage::ZERO);
+
+        let mut tight_out = context(Limits::new().with_max_output_bytes(len - 1));
+        let err = serialize(&out, &mut tight_out).unwrap_err();
+        assert_eq!(
+            err.kind(),
+            ErrorKind::ResourceLimit,
+            "{label}: tight output"
+        );
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::OutputBytes)
+        );
+        assert_eq!(tight_out.retained(), Storage::ZERO);
+
+        // Exact max_work passes; one less fails with ResourceLimit(Work).
+        let mut exact_work = context(Limits::new().with_max_work(work));
+        assert!(
+            serialize(&out, &mut exact_work).is_ok(),
+            "{label}: exact work"
+        );
+        assert_eq!(exact_work.retained(), Storage::ZERO);
+
+        let mut tight_work = context(Limits::new().with_max_work(work - 1));
+        let err = serialize(&out, &mut tight_work).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{label}: tight work");
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Work)
+        );
+        assert_eq!(tight_work.retained(), Storage::ZERO);
+
+        // Cancellation at every charge point 1..=total_points returns Cancelled with zero leak.
+        for k in 1..=total_points {
+            let cancel_probe = CountingProbe::after(k - 1);
+            let mut c_ctx = observed(Limits::new(), &cancel_probe);
+            let c_err = serialize(&out, &mut c_ctx).unwrap_err();
+            assert_eq!(c_err.kind(), ErrorKind::Cancelled, "{label}: cancel k={k}");
+            assert_eq!(cancel_probe.polls(), k, "{label}: polls k={k}");
+            assert_eq!(c_ctx.retained(), Storage::ZERO, "{label}: retained k={k}");
+        }
+    }
 }

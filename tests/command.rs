@@ -187,7 +187,10 @@ fn run(request: &Request, limits: Limits) -> (Outcome, Context) {
 fn value(outcome: &Outcome) -> &Term {
     match outcome.result() {
         Ok(Settled::Value(Answer::Term(term))) => term,
-        other => panic!("not a value: {other:?}"),
+        Ok(Settled::Value(_)) => panic!("expected Answer::Term value"),
+        Ok(Settled::State(state)) => panic!("expected Answer::Term value, got state {state:?}"),
+        Ok(_) => panic!("expected Answer::Term value, got unhandled settled variant"),
+        Err(error) => panic!("expected Answer::Term value, got error {:?}", error.kind()),
     }
 }
 
@@ -195,7 +198,9 @@ fn value(outcome: &Outcome) -> &Term {
 fn error(outcome: &Outcome) -> &Error {
     match outcome.result() {
         Err(error) => error,
-        Ok(settled) => panic!("not an error: {settled:?}"),
+        Ok(Settled::Value(_)) => panic!("expected error, got settled value"),
+        Ok(Settled::State(state)) => panic!("expected error, got state {state:?}"),
+        Ok(_) => panic!("expected error, got unhandled settled variant"),
     }
 }
 
@@ -1064,11 +1069,19 @@ fn assert_shape(text: &str, outcome: &Outcome) {
         .bytes()
         .filter(|byte| (*byte < 0x20 && *byte != b'\t') || *byte == 0x7f)
         .count();
-    assert_eq!(control, 1, "only the line feed: {text:?}");
-    for version in &found[1..4] {
+    assert_eq!(
+        control,
+        1,
+        "only the line feed (len={}, fields={})",
+        text.len(),
+        found.len()
+    );
+    for (idx, version) in found[1..4].iter().enumerate() {
         assert!(
             version == &"0" || (!version.starts_with('0') && version.parse::<u64>().is_ok()),
-            "{text:?}"
+            "invalid version field at index {} (len={})",
+            idx + 1,
+            version.len()
         );
     }
     match outcome.result() {
@@ -1142,7 +1155,15 @@ fn assert_shape(text: &str, outcome: &Outcome) {
                 );
             }
         }
-        Ok(other) => panic!("no operation of this release ends in a state: {other:?}"),
+        Ok(Settled::State(state)) => {
+            assert!(
+                found[0] == "state" && found.len() == 5,
+                "expected 5-field state line for {state:?}, got {} fields",
+                found.len()
+            );
+        }
+        Ok(Settled::Value(_)) => panic!("unhandled Answer variant in assert_shape"),
+        Ok(_) => panic!("unhandled Settled variant in assert_shape"),
         Err(error) => {
             match location(error) {
                 None => assert_eq!((found[0], found.len()), ("error", 11), "{text:?}"),
