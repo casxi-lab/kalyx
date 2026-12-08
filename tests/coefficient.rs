@@ -62,16 +62,20 @@ mod support;
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 
+use kalyx::algebra::factor_univariate;
 use kalyx::coefficient::{
     CoefficientField, CoefficientMap, CoefficientRing, ExactDivision, IntegerEmbedding,
-    Integers as IntegerRing, MapResult, PrimeField, PrimeResidue, RationalReduction, Rationals,
-    ResidueRing, RingInverse, RingQuotient, UnitInverse, ZeroTest,
+    Integers as IntegerRing, IrreducibleCertificate, MapResult, NumberField, NumberFieldElement,
+    PrimeField, PrimeResidue, RationalEmbedding, RationalReduction, Rationals, ResidueRing,
+    RingInverse, RingQuotient, UnitInverse, ZeroTest,
 };
 use kalyx::context::{CancelFlag, Storage, StorageCost};
 use kalyx::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRing};
 use kalyx::number::{Integer, Rational};
 use kalyx::polynomial::{Polynomial, PolynomialBezout, PolynomialRing};
-use kalyx::{Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, Result};
+use kalyx::{
+    Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, Result, Settled, parse,
+};
 
 use field_properties::accounting::{
     Check, Run, cancellation, element_accounting, map_accounting, polynomial_accounting,
@@ -2994,4 +2998,549 @@ fn multivariate_ring_accounting(check: Check) {
 fn multivariate_rings_charge_exactly_and_cancel_at_every_point() {
     multivariate_ring_accounting(Check::Work);
     multivariate_ring_accounting(Check::Cancellation);
+}
+
+// ---------------------------------------------------------------------------
+// Number fields: certificate gate, element operations, limits, and storage
+
+/// Parses and expands `expr` in `Q[var]` and certifies that it is a single
+/// irreducible factor of multiplicity 1.
+fn certify_irreducible(var: &str, expr: &str, context: &mut Context) -> IrreducibleCertificate {
+    let ring = PolynomialRing::new(Rationals, var, context).unwrap();
+    let term = parse(expr, context).unwrap();
+    let poly = ring.expand(&term, context).unwrap();
+    let Settled::Value(fac) = factor_univariate(&ring, &poly, context).unwrap() else {
+        panic!("factor_univariate did not settle for irreducible test input");
+    };
+    assert_eq!(fac.factors().len(), 1);
+    assert_eq!(fac.factors()[0].multiplicity(), 1);
+    fac.factors()[0].certificate().clone()
+}
+
+/// Builds a [`NumberField`] from an irreducible polynomial expression `expr`
+/// in variable `var`.
+fn build_number_field(var: &str, expr: &str, context: &mut Context) -> NumberField {
+    let cert = certify_irreducible(var, expr, context);
+    NumberField::new(&cert, context).unwrap()
+}
+
+/// Parses `expr` in `Q[x]` and returns the expanded polynomial.
+fn rational_poly_in_x(expr: &str, context: &mut Context) -> Polynomial {
+    let ring = PolynomialRing::new(Rationals, "x", context).unwrap();
+    let term = parse(expr, context).unwrap();
+    ring.expand(&term, context).unwrap()
+}
+
+/// Asserts that `element` has the exact canonical sparse ascending-degree
+/// polynomial representation `(expected_degrees, expected_coeffs)`.
+fn assert_number_field_element(
+    element: &NumberFieldElement,
+    expected_degrees: &[u64],
+    expected_coeffs: &[Rational],
+) {
+    assert_eq!(element.degrees(), expected_degrees);
+    assert_eq!(element.coefficients(), expected_coeffs);
+    assert_eq!(element.as_polynomial().degrees(), expected_degrees);
+    assert_eq!(element.as_polynomial().coefficients(), expected_coeffs);
+    assert_eq!(element.degree(), expected_degrees.last().copied());
+    assert_eq!(element.is_zero(), expected_degrees.is_empty());
+}
+
+// Negative: constants, reducible polynomials, and repeated-factor
+// polynomials cannot obtain a certificate for themselves from
+// `factor_univariate`.
+#[test]
+fn non_irreducible_polynomials_cannot_produce_a_certificate_for_number_field() {
+    let c = &mut roomy();
+    let qx = PolynomialRing::new(Rationals, "x", c).unwrap();
+
+    // Constant 5: 0 factors, 0 certificates.
+    let constant = rational_poly_in_x("5", c);
+    let Settled::Value(fac_const) = factor_univariate(&qx, &constant, c).unwrap() else {
+        panic!("factor_univariate did not settle for constant");
+    };
+    assert!(fac_const.factors().is_empty());
+    assert_eq!(fac_const.leading(), &q(5, 1));
+
+    // Reducible x^2 - 1: splits into 2 linear factors, no degree-2 certificate.
+    let reducible = rational_poly_in_x("x^2 - 1", c);
+    let Settled::Value(fac_red) = factor_univariate(&qx, &reducible, c).unwrap() else {
+        panic!("factor_univariate did not settle for reducible polynomial");
+    };
+    assert_eq!(fac_red.factors().len(), 2);
+    for entry in fac_red.factors() {
+        assert_eq!(entry.multiplicity(), 1);
+        assert_eq!(entry.factor().degree(), Some(1));
+        assert_eq!(entry.certificate().polynomial().degree(), Some(1));
+    }
+
+    // Repeated-factor (x - 1)^2: single linear factor of multiplicity 2, no
+    // degree-2 certificate.
+    let repeated = rational_poly_in_x("(x - 1)^2", c);
+    let Settled::Value(fac_rep) = factor_univariate(&qx, &repeated, c).unwrap() else {
+        panic!("factor_univariate did not settle for repeated-factor polynomial");
+    };
+    assert_eq!(fac_rep.factors().len(), 1);
+    let only = &fac_rep.factors()[0];
+    assert_eq!(only.multiplicity(), 2);
+    assert_eq!(only.factor().degree(), Some(1));
+    assert_eq!(only.certificate().polynomial().degree(), Some(1));
+    assert_eq!(only.certificate().polynomial().degrees(), &[0, 1]);
+    assert_eq!(
+        only.certificate().polynomial().coefficients(),
+        &[q(-1, 1), q(1, 1)]
+    );
+}
+
+// Positive: number-field construction, element arithmetic, reduction
+// modulo `m`, extended-GCD inversion, `NumberField::new` receiving-context
+// limits, and `RationalEmbedding` across degrees 1 through 4.
+#[test]
+fn number_field_element_ops_reduce_modulo_m_and_invert_via_extended_gcd() {
+    let c = &mut roomy();
+
+    // 1. Degree 1: Q[x]/(x - 3/2)
+    let f1 = build_number_field("x", "x - 3/2", c);
+    assert_eq!(f1.degree(), 1);
+    assert_eq!(f1.minimal_polynomial().degrees(), &[0, 1]);
+    assert_eq!(f1.minimal_polynomial().coefficients(), &[q(-3, 2), q(1, 1)]);
+    let g1 = f1.generator(c).unwrap();
+    assert_number_field_element(&g1, &[0], &[q(3, 2)]);
+    let x_sq = rational_poly_in_x("x^2", c);
+    let g1_sq = f1.from_polynomial(&x_sq, c).unwrap();
+    assert_number_field_element(&g1_sq, &[0], &[q(9, 4)]);
+    let m1_poly = rational_poly_in_x("x - 3/2", c);
+    let zero_from_m1 = f1.from_polynomial(&m1_poly, c).unwrap();
+    assert_number_field_element(&zero_from_m1, &[], &[]);
+    assert_eq!(f1.zero_test(&zero_from_m1, c).unwrap(), ZeroTest::Zero);
+    assert_eq!(f1.zero_test(&g1, c).unwrap(), ZeroTest::Nonzero);
+    let g1_inv = f1.inverse(&g1, c).unwrap();
+    assert_number_field_element(&g1_inv, &[0], &[q(2, 3)]);
+    let g1_div = f1.divide(&g1_sq, &g1, c).unwrap();
+    assert_number_field_element(&g1_div, &[0], &[q(3, 2)]);
+    let f1_zero = f1.zero(c).unwrap();
+    let f1_one = f1.one(c).unwrap();
+    let f1_five = f1.from_integer(&Integer::from(5_i64), c).unwrap();
+    let f1_neg = f1.negate(&f1_five, c).unwrap();
+    assert_number_field_element(&f1_zero, &[], &[]);
+    assert_number_field_element(&f1_one, &[0], &[q(1, 1)]);
+    assert_number_field_element(&f1_neg, &[0], &[q(-5, 1)]);
+    let f1_sum = f1.add(&f1_five, &f1_neg, c).unwrap();
+    assert_eq!(f1.zero_test(&f1_sum, c).unwrap(), ZeroTest::Zero);
+
+    // 2. Degree 2: Q[x]/(x^2 - 2)
+    let f2 = build_number_field("x", "x^2 - 2", c);
+    assert_eq!(f2.degree(), 2);
+    assert_eq!(f2.minimal_polynomial().degrees(), &[0, 2]);
+    assert_eq!(f2.minimal_polynomial().coefficients(), &[q(-2, 1), q(1, 1)]);
+    let a2 = f2.generator(c).unwrap();
+    assert_number_field_element(&a2, &[1], &[q(1, 1)]);
+    let a2_sq = f2.multiply(&a2, &a2, c).unwrap();
+    assert_number_field_element(&a2_sq, &[0], &[q(2, 1)]);
+    let one2 = f2.one(c).unwrap();
+    let one_plus_a2 = f2.add(&one2, &a2, c).unwrap();
+    let inv_one_plus_a2 = f2.inverse(&one_plus_a2, c).unwrap();
+    assert_number_field_element(&inv_one_plus_a2, &[0, 1], &[q(-1, 1), q(1, 1)]);
+    let a2_inv = f2.inverse(&a2, c).unwrap();
+    assert_number_field_element(&a2_inv, &[1], &[q(1, 2)]);
+    let prod2 = f2.multiply(&a2, &a2_inv, c).unwrap();
+    assert_number_field_element(&prod2, &[0], &[q(1, 1)]);
+    let x2 = f2
+        .from_polynomial(&rational_poly_in_x("3 + 2*x", c), c)
+        .unwrap();
+    let quot2 = f2.divide(&x2, &one_plus_a2, c).unwrap();
+    let prod_inv2 = f2.multiply(&x2, &inv_one_plus_a2, c).unwrap();
+    assert_number_field_element(&quot2, &[0, 1], &[q(1, 1), q(1, 1)]);
+    let diff2 = f2.subtract(&quot2, &prod_inv2, c).unwrap();
+    assert_eq!(f2.zero_test(&diff2, c).unwrap(), ZeroTest::Zero);
+    let reduced2 = f2
+        .from_polynomial(&rational_poly_in_x("x^3 + 3*x^2 - x + 5", c), c)
+        .unwrap();
+    assert_number_field_element(&reduced2, &[0, 1], &[q(11, 1), q(1, 1)]);
+
+    // 3. Degree 2: Q[x]/(x^2 + 1)
+    let fi = build_number_field("x", "x^2 + 1", c);
+    assert_eq!(fi.degree(), 2);
+    let ai = fi.generator(c).unwrap();
+    let ai_sq = fi.multiply(&ai, &ai, c).unwrap();
+    assert_number_field_element(&ai_sq, &[0], &[q(-1, 1)]);
+    let ai_inv = fi.inverse(&ai, c).unwrap();
+    assert_number_field_element(&ai_inv, &[1], &[q(-1, 1)]);
+    let one_i = fi.one(c).unwrap();
+    let num_i = fi.add(&one_i, &ai, c).unwrap();
+    let den_i = fi.subtract(&one_i, &ai, c).unwrap();
+    let quot_i = fi.divide(&num_i, &den_i, c).unwrap();
+    assert_number_field_element(&quot_i, &[1], &[q(1, 1)]);
+
+    // 4. Degree 3: Q[x]/(x^3 - 2)
+    let f3 = build_number_field("x", "x^3 - 2", c);
+    assert_eq!(f3.degree(), 3);
+    let a3 = f3.generator(c).unwrap();
+    let a3_sq = f3.multiply(&a3, &a3, c).unwrap();
+    let a3_cu = f3.multiply(&a3_sq, &a3, c).unwrap();
+    assert_number_field_element(&a3_cu, &[0], &[q(2, 1)]);
+    let one3 = f3.one(c).unwrap();
+    let sum3 = f3.add(&f3.add(&one3, &a3, c).unwrap(), &a3_sq, c).unwrap();
+    let inv3 = f3.inverse(&sum3, c).unwrap();
+    assert_number_field_element(&inv3, &[0, 1], &[q(-1, 1), q(1, 1)]);
+    assert!(inv3.degree().unwrap() < f3.degree());
+    let check3 = f3.multiply(&sum3, &inv3, c).unwrap();
+    assert_number_field_element(&check3, &[0], &[q(1, 1)]);
+    let red3 = f3
+        .from_polynomial(&rational_poly_in_x("x^5 + x^3 + 1", c), c)
+        .unwrap();
+    assert_number_field_element(&red3, &[0, 2], &[q(3, 1), q(2, 1)]);
+
+    // 5. Degree 4: Q[x]/(x^4 + 1)
+    let f4 = build_number_field("x", "x^4 + 1", c);
+    assert_eq!(f4.degree(), 4);
+    let a4 = f4.generator(c).unwrap();
+    let a4_sq = f4.multiply(&a4, &a4, c).unwrap();
+    let a4_cu = f4.multiply(&a4_sq, &a4, c).unwrap();
+    let a4_4 = f4.multiply(&a4_cu, &a4, c).unwrap();
+    assert_number_field_element(&a4_4, &[0], &[q(-1, 1)]);
+    let a4_inv = f4.inverse(&a4, c).unwrap();
+    assert_number_field_element(&a4_inv, &[3], &[q(-1, 1)]);
+    let one4 = f4.one(c).unwrap();
+    let one_plus_a4 = f4.add(&one4, &a4, c).unwrap();
+    let inv_one_plus_a4 = f4.inverse(&one_plus_a4, c).unwrap();
+    assert_number_field_element(
+        &inv_one_plus_a4,
+        &[0, 1, 2, 3],
+        &[q(1, 2), q(-1, 2), q(1, 2), q(-1, 2)],
+    );
+    assert!(inv_one_plus_a4.degree().unwrap() < f4.degree());
+    let check4 = f4.multiply(&one_plus_a4, &inv_one_plus_a4, c).unwrap();
+    assert_number_field_element(&check4, &[0], &[q(1, 1)]);
+    let one_minus_a4 = f4.subtract(&one4, &a4, c).unwrap();
+    let div4 = f4.divide(&one_minus_a4, &one_plus_a4, c).unwrap();
+    let mul4 = f4.multiply(&one_minus_a4, &inv_one_plus_a4, c).unwrap();
+    assert_eq!(div4.degrees(), mul4.degrees());
+    assert_eq!(div4.coefficients(), mul4.coefficients());
+
+    // NumberField::new receiving-context limit checks on x^4 + 1025*x + 1
+    // (irreducible mod 2; degree = 4, terms = 3, max coeff bits = 11).
+    let cert_limits = certify_irreducible("x", "x^4 + 1025*x + 1", c);
+    let qa = PolynomialRing::new(Rationals, "a", c).unwrap();
+    let needed_storage = qa.storage(cert_limits.polynomial());
+    let needed_work = 2 + cert_limits.polynomial().degrees().len() as u64 + 1;
+    assert_eq!(needed_work, 6);
+
+    let mut c_exp = Context::new(Limits::new().with_max_exponent(3), CancelFlag::new());
+    let err_exp = NumberField::new(&cert_limits, &mut c_exp).unwrap_err();
+    assert_eq!(
+        outcome(&err_exp),
+        (
+            ErrorKind::ResourceLimit,
+            Some(LimitId::Field(LimitField::Exponent))
+        )
+    );
+    assert_eq!(c_exp.work_used(), 0);
+
+    let mut c_bits = Context::new(Limits::new().with_max_integer_bits(10), CancelFlag::new());
+    let err_bits = NumberField::new(&cert_limits, &mut c_bits).unwrap_err();
+    assert_eq!(
+        outcome(&err_bits),
+        (
+            ErrorKind::ResourceLimit,
+            Some(LimitId::Field(LimitField::IntegerBits))
+        )
+    );
+    assert_eq!(c_bits.work_used(), 0);
+
+    let mut c_nodes = Context::new(
+        Limits::new().with_max_nodes(needed_storage.nodes - 1),
+        CancelFlag::new(),
+    );
+    let err_nodes = NumberField::new(&cert_limits, &mut c_nodes).unwrap_err();
+    assert_eq!(
+        outcome(&err_nodes),
+        (
+            ErrorKind::ResourceLimit,
+            Some(LimitId::Field(LimitField::Nodes))
+        )
+    );
+
+    let mut c_bytes = Context::new(
+        Limits::new().with_max_storage_bytes(needed_storage.bytes - 1),
+        CancelFlag::new(),
+    );
+    let err_bytes = NumberField::new(&cert_limits, &mut c_bytes).unwrap_err();
+    assert_eq!(
+        outcome(&err_bytes),
+        (
+            ErrorKind::ResourceLimit,
+            Some(LimitId::Field(LimitField::StorageBytes))
+        )
+    );
+
+    for budget in 0..needed_work {
+        let mut c_work = Context::new(Limits::new().with_max_work(budget), CancelFlag::new());
+        let err_work = NumberField::new(&cert_limits, &mut c_work).unwrap_err();
+        assert_eq!(
+            outcome(&err_work),
+            (
+                ErrorKind::ResourceLimit,
+                Some(LimitId::Field(LimitField::Work))
+            ),
+            "work budget {budget}"
+        );
+    }
+
+    let mut c_exact = Context::new(
+        Limits::new()
+            .with_max_exponent(4)
+            .with_max_integer_bits(11)
+            .with_max_nodes(needed_storage.nodes)
+            .with_max_storage_bytes(needed_storage.bytes)
+            .with_max_work(needed_work),
+        CancelFlag::new(),
+    );
+    let built_exact = NumberField::new(&cert_limits, &mut c_exact).unwrap();
+    assert_eq!(built_exact.degree(), 4);
+    assert_eq!(c_exact.work_used(), needed_work);
+
+    // RationalEmbedding checks: source, target, totality, homomorphism,
+    // parallel-path commutativity with IntegerEmbedding, and bit-limit check.
+    let embed = RationalEmbedding::new(f2.clone());
+    assert_eq!(embed.source(), &Rationals);
+    assert!(embed.target().same_parent(&f2, c).unwrap());
+
+    let map_q = |r: &Rational, ctx: &mut Context| -> NumberFieldElement {
+        match embed.map(r, ctx).unwrap() {
+            MapResult::Mapped(image) => image,
+            _ => panic!("RationalEmbedding must always return MapResult::Mapped"),
+        }
+    };
+
+    let mapped_zero = map_q(&q(0, 1), c);
+    let mapped_one = map_q(&q(1, 1), c);
+    assert_number_field_element(&mapped_zero, &[], &[]);
+    assert_number_field_element(&mapped_one, &[0], &[q(1, 1)]);
+
+    let sample_rationals = [q(0, 1), q(1, 1), q(-3, 5), q(7, 4), q(-11, 6)];
+    for lhs in &sample_rationals {
+        let m_lhs = map_q(lhs, c);
+        let neg_q = Rationals.negate(lhs, c).unwrap();
+        let m_neg = map_q(&neg_q, c);
+        let f_neg = f2.negate(&m_lhs, c).unwrap();
+        assert_eq!(m_neg.degrees(), f_neg.degrees());
+        assert_eq!(m_neg.coefficients(), f_neg.coefficients());
+
+        for rhs in &sample_rationals {
+            let m_rhs = map_q(rhs, c);
+            let sum_q = Rationals.add(lhs, rhs, c).unwrap();
+            let sub_q = Rationals.subtract(lhs, rhs, c).unwrap();
+            let mul_q = Rationals.multiply(lhs, rhs, c).unwrap();
+
+            let m_sum = map_q(&sum_q, c);
+            let f_sum = f2.add(&m_lhs, &m_rhs, c).unwrap();
+            assert_eq!(m_sum.degrees(), f_sum.degrees());
+            assert_eq!(m_sum.coefficients(), f_sum.coefficients());
+
+            let m_sub = map_q(&sub_q, c);
+            let f_sub = f2.subtract(&m_lhs, &m_rhs, c).unwrap();
+            assert_eq!(m_sub.degrees(), f_sub.degrees());
+            assert_eq!(m_sub.coefficients(), f_sub.coefficients());
+
+            let m_mul = map_q(&mul_q, c);
+            let f_mul = f2.multiply(&m_lhs, &m_rhs, c).unwrap();
+            assert_eq!(m_mul.degrees(), f_mul.degrees());
+            assert_eq!(m_mul.coefficients(), f_mul.coefficients());
+        }
+    }
+
+    let z_to_q = IntegerEmbedding::new(Rationals);
+    let z_to_nf = IntegerEmbedding::new(f2.clone());
+    for n in [-100_i128, -1, 0, 1, 42, 1 << 40, 1 << 100] {
+        let z = integer_of(n);
+        let MapResult::Mapped(direct) = z_to_nf.map(&z, c).unwrap() else {
+            panic!("IntegerEmbedding into NumberField must always map");
+        };
+        let MapResult::Mapped(as_q) = z_to_q.map(&z, c).unwrap() else {
+            panic!("IntegerEmbedding into Rationals must always map");
+        };
+        let via_q = map_q(&as_q, c);
+        assert_eq!(direct.degrees(), via_q.degrees());
+        assert_eq!(direct.coefficients(), via_q.coefficients());
+    }
+
+    for oversized in [q(1025, 1), q(1, 1025)] {
+        let mut tight_bits =
+            Context::new(Limits::new().with_max_integer_bits(10), CancelFlag::new());
+        let err = embed.map(&oversized, &mut tight_bits).unwrap_err();
+        assert_eq!(
+            outcome(&err),
+            (
+                ErrorKind::ResourceLimit,
+                Some(LimitId::Field(LimitField::IntegerBits))
+            )
+        );
+        assert_eq!(tight_bits.work_used(), 0);
+    }
+}
+
+// Negative: `inverse(0)` and `divide(a, 0)` fail with
+// `Fault(DivisionByZero)` (no span) and `work_used == 0` before any limit
+// check or charge, and an oversized nonzero quotient fails
+// `ResourceLimit(IntegerBits)`.
+#[test]
+fn number_field_division_by_zero_and_bit_limits() {
+    let c = &mut roomy();
+    let quad = build_number_field("x", "x^2 - 2", c);
+    let cubic = build_number_field("x", "x^3 - 2", c);
+
+    for field in [&quad, &cubic] {
+        let zero = field.zero(c).unwrap();
+        let one = field.one(c).unwrap();
+        let alpha = field.generator(c).unwrap();
+        let one_plus_a = field.add(&one, &alpha, c).unwrap();
+        let dividends = [&zero, &one, &alpha, &one_plus_a];
+
+        let restricted_contexts = [
+            Context::new(Limits::new().with_max_work(0), CancelFlag::new()),
+            Context::new(Limits::new().with_max_integer_bits(0), CancelFlag::new()),
+            Context::new(
+                Limits::new().with_max_nodes(0).with_max_storage_bytes(0),
+                CancelFlag::new(),
+            ),
+            cancelled(Limits::new()),
+        ];
+
+        for mut ctx in restricted_contexts {
+            let err_inv = field.inverse(&zero, &mut ctx).unwrap_err();
+            assert_eq!(outcome(&err_inv), (DIVISION_BY_ZERO, None));
+            assert_eq!(err_inv.span(), None);
+            assert_eq!(ctx.work_used(), 0);
+
+            for dividend in dividends {
+                let err_div = field.divide(dividend, &zero, &mut ctx).unwrap_err();
+                assert_eq!(outcome(&err_div), (DIVISION_BY_ZERO, None));
+                assert_eq!(err_div.span(), None);
+                assert_eq!(ctx.work_used(), 0);
+            }
+        }
+    }
+
+    // Oversized nonzero inverse / quotient under a tight `max_integer_bits = 16`:
+    // inputs fit in 11 bits (`1024 = 2^10`), while norms / quotients need >= 20 bits.
+    let one = quad.one(c).unwrap();
+    let a = quad.generator(c).unwrap();
+    let c1024 = quad.from_integer(&Integer::from(1024_i64), c).unwrap();
+    let denom_inv = quad
+        .add(&one, &quad.multiply(&c1024, &a, c).unwrap(), c)
+        .unwrap();
+    let num_div = quad.add(&c1024, &a, c).unwrap();
+    let denom_div = quad.subtract(&c1024, &a, c).unwrap();
+
+    // Confirm both succeed under roomy limits.
+    let _inv_ok = quad.inverse(&denom_inv, c).unwrap();
+    let _div_ok = quad.divide(&num_div, &denom_div, c).unwrap();
+
+    let mut tight_inv = Context::new(Limits::new().with_max_integer_bits(16), CancelFlag::new());
+    let err_inv = quad.inverse(&denom_inv, &mut tight_inv).unwrap_err();
+    assert_eq!(
+        outcome(&err_inv),
+        (
+            ErrorKind::ResourceLimit,
+            Some(LimitId::Field(LimitField::IntegerBits))
+        )
+    );
+    assert_eq!(err_inv.span(), None);
+
+    let mut tight_div = Context::new(Limits::new().with_max_integer_bits(16), CancelFlag::new());
+    let err_div = quad
+        .divide(&num_div, &denom_div, &mut tight_div)
+        .unwrap_err();
+    assert_eq!(
+        outcome(&err_div),
+        (
+            ErrorKind::ResourceLimit,
+            Some(LimitId::Field(LimitField::IntegerBits))
+        )
+    );
+    assert_eq!(err_div.span(), None);
+}
+
+// Positive: `NumberField::measure(&e)` matches
+// `PolynomialRing::new(Rationals, "a").storage(e.as_polynomial())` and the
+// `docs/architecture.md#storage-bytes` polynomial formula, independent of the
+// minimal polynomial's size.
+#[test]
+fn number_field_elements_are_measured_by_the_polynomial_storage_formula() {
+    let c = &mut roomy();
+    let qa = PolynomialRing::new(Rationals, "a", c).unwrap();
+
+    let q_sqrt2 = build_number_field("x", "x^2 - 2", c);
+    let q_sqrt1021 = build_number_field("x", "x^2 - 1021", c);
+    let q_cbrt2 = build_number_field("x", "x^3 - 2", c);
+    let q_quartic_small = build_number_field("x", "x^4 + 1", c);
+    let q_quartic_large = build_number_field("x", "x^4 + 1025*x + 1", c);
+
+    // Zero, constant 3/5, linear `a`, and linear `1 + 2*a` across all 5 fields.
+    let poly_const = rational_poly_in_x("3/5", c);
+    let poly_linear = rational_poly_in_x("1 + 2*x", c);
+    let poly_deg2 = rational_poly_in_x("x^2", c);
+    let poly_deg3 = rational_poly_in_x("3/5 + 2*x - (7/11)*x^2 + x^3", c);
+
+    for field in [
+        &q_sqrt2,
+        &q_sqrt1021,
+        &q_cbrt2,
+        &q_quartic_small,
+        &q_quartic_large,
+    ] {
+        let zero = field.zero(c).unwrap();
+        assert_eq!(field.measure(&zero), Storage::new(1, 4));
+        assert_eq!(field.measure(&zero), qa.storage(zero.as_polynomial()));
+
+        // Constant 3/5: (1, |3| + |5| + 3 + 1) = (1, 2 + 3 + 3 + 1) = (1, 9).
+        let const_elem = field.from_polynomial(&poly_const, c).unwrap();
+        assert_eq!(field.measure(&const_elem), Storage::new(1, 9));
+        assert_eq!(
+            field.measure(&const_elem),
+            qa.storage(const_elem.as_polynomial())
+        );
+
+        // Linear `a`: (1 + 2, (1 + 1 + 3) + 1 + 4) = (3, 10).
+        let alpha = field.generator(c).unwrap();
+        assert_eq!(field.measure(&alpha), Storage::new(3, 10));
+        assert_eq!(field.measure(&alpha), qa.storage(alpha.as_polynomial()));
+
+        // `1 + 2*a`: (1, 5) + (3, 11) + (1, 4) = (5, 20).
+        let linear = field.from_polynomial(&poly_linear, c).unwrap();
+        assert_eq!(field.measure(&linear), Storage::new(5, 20));
+        assert_eq!(field.measure(&linear), qa.storage(linear.as_polynomial()));
+    }
+
+    // Degree-2 term `a^2` in cubic and quartic fields:
+    // (1 + 4, (1 + 1 + 3) + 1 + |2| + 12) = (5, 20).
+    for field in [&q_cbrt2, &q_quartic_small, &q_quartic_large] {
+        let deg2 = field.from_polynomial(&poly_deg2, c).unwrap();
+        assert_eq!(field.measure(&deg2), Storage::new(5, 20));
+        assert_eq!(field.measure(&deg2), qa.storage(deg2.as_polynomial()));
+    }
+
+    // Degree-3 element `3/5 + 2*a - (7/11)*a^2 + a^3` in both quartic fields:
+    // (1, 8) + (3, 11) + (5, 25) + (5, 20) + 3*(1, 4) = (17, 76).
+    for field in [&q_quartic_small, &q_quartic_large] {
+        let deg3 = field.from_polynomial(&poly_deg3, c).unwrap();
+        assert_eq!(field.measure(&deg3), Storage::new(17, 76));
+        assert_eq!(field.measure(&deg3), qa.storage(deg3.as_polynomial()));
+    }
+
+    // Independence from minimal-polynomial coefficient size.
+    for poly in [&poly_const, &poly_linear] {
+        let in_small = q_sqrt2.from_polynomial(poly, c).unwrap();
+        let in_large = q_sqrt1021.from_polynomial(poly, c).unwrap();
+        assert_eq!(q_sqrt2.measure(&in_small), q_sqrt1021.measure(&in_large));
+    }
+    for poly in [&poly_const, &poly_linear, &poly_deg2, &poly_deg3] {
+        let in_small = q_quartic_small.from_polynomial(poly, c).unwrap();
+        let in_large = q_quartic_large.from_polynomial(poly, c).unwrap();
+        assert_eq!(
+            q_quartic_small.measure(&in_small),
+            q_quartic_large.measure(&in_large)
+        );
+    }
 }
