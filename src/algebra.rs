@@ -38,7 +38,13 @@
 //!   by [`MULTIVARIATE_GCD_MAX_PRIMES`] and
 //!   [`MULTIVARIATE_GCD_MAX_PRIME_MODULUS`], recursive evaluation and Newton
 //!   interpolation over $\mathbb{F}_p$, Chinese remaindering, symmetric
-//!   lifting, and exact integer trial division.
+//!   lifting, and exact integer trial division;
+//! - [`factor_multivariate`], [`MultivariateFactorization`], and
+//!   [`MultivariateFactor`], computing the complete factorization into monic
+//!   irreducible factors in $\mathbb{Q}[x_1, \dots, x_n]$ via monomial content
+//!   extraction, recursive square-free decomposition, univariate delegation,
+//!   half-degree Kronecker substitution with full-base fallback, iterative
+//!   subset recombination, and mandatory recomposition self-checking.
 //!
 //! ```
 //! use kalyx::algebra::{
@@ -112,7 +118,8 @@ pub use gcd::{MULTIMODULAR_GCD_MAX_PRIMES, multimodular_gcd};
 pub(crate) use multivariate::multivariate_counters;
 pub use multivariate::{
     MULTIVARIATE_GCD_MAX_PRIME_MODULUS, MULTIVARIATE_GCD_MAX_PRIMES, MultivariateDivision,
-    multivariate_divide, multivariate_gcd,
+    MultivariateFactor, MultivariateFactorization, factor_multivariate, multivariate_divide,
+    multivariate_gcd,
 };
 pub use rational::{PartialFractionTerm, PartialFractions, RationalFunction, partial_fractions};
 pub use resultant::{discriminant, subresultant_resultant};

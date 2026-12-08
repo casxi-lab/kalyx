@@ -322,10 +322,6 @@ fn check_division_storage(
 ///
 /// Returns `Ok(Some(q))` iff `dividend == q * divisor`, or `Ok(None)` as soon
 /// as a working leading monomial is not divisible by `lt(divisor)`.
-#[allow(
-    dead_code,
-    reason = "crate-internal exact multivariate division shared with factorization and tests"
-)]
 pub(crate) fn exact_divide(
     ring: &MultivariateRing<Rationals>,
     dividend: &MultivariatePolynomial<Rationals>,

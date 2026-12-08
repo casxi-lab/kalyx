@@ -7,10 +7,11 @@ use crate::{Context, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, Lim
 
 use super::display::{format_multivariate_polynomial, format_multivariate_ring};
 use super::division::exact_divide;
+use super::factor::{MultivariateFactor, finalize_factorization};
 use super::gcd::{
     MULTIVARIATE_GCD_MAX_PRIME_MODULUS, MULTIVARIATE_GCD_MAX_PRIMES, multivariate_gcd_with_limits,
 };
-use super::{multivariate_counters, multivariate_divide, multivariate_gcd};
+use super::{factor_multivariate, multivariate_counters, multivariate_divide, multivariate_gcd};
 
 fn default_ctx() -> Context {
     Context::new(Limits::new(), CancelFlag::new())
@@ -732,4 +733,244 @@ fn multivariate_fast_paths_enforce_receiving_context_limits_and_exact_divide_deg
         got_same_deg.is_none(),
         "non-divisible same-degree pair near max_exponent must return Ok(None) via total-degree bound"
     );
+}
+
+#[test]
+fn finalize_factorization_rejects_mismatched_recomposition_with_internal_fault() {
+    let mut ctx = default_ctx();
+    let ring = MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::Lex, &mut ctx).unwrap();
+    let original = expand_poly(&ring, "x^2 - y^2", &mut ctx);
+    let wrong_factor = expand_poly(&ring, "x + y", &mut ctx);
+
+    let err = finalize_factorization(
+        &ring,
+        &original,
+        Rational::from(1_i64),
+        vec![MultivariateFactor::new_for_test(wrong_factor, 2)],
+        &mut ctx,
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Internal));
+    assert_eq!(ctx.retained(), Storage::ZERO);
+}
+
+#[test]
+fn factor_multivariate_exercises_all_foundation_hooks() {
+    let mut ctx = roomy_ctx();
+    let ring = MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::Lex, &mut ctx).unwrap();
+
+    // Non-trivial repeated factor with multi-prime coefficient plus reducible square-free cofactor
+    // exercises MultivariateRing, MonomialOrder, PrimeField, CRT, factor_multivariate, and factor_univariate.
+    let poly = expand_poly(&ring, "(x + 3*y + 1)^2*(x^2 - y^2)", &mut ctx);
+
+    foundation_counters::reset();
+    multivariate_counters::reset();
+
+    let fac = factor_multivariate(&ring, &poly, &mut ctx).unwrap();
+    let recomposed = fac.recompose(&mut ctx).unwrap();
+    assert_poly_eq(&recomposed, &poly, "foundation hook recomposition");
+    assert_eq!(
+        fac.format_display(&mut ctx).unwrap(),
+        "ring: Q[x,y]; order: lex; coefficient: 1; factors: (x - y)^1, (x + y)^1, (x + 3*y + 1)^2"
+    );
+
+    let fac_counts = foundation_counters::snapshot();
+    let mv_counts = multivariate_counters::snapshot();
+    assert!(
+        mv_counts.multivariate_ring > 0,
+        "factor_multivariate must exercise MultivariateRing"
+    );
+    assert!(
+        mv_counts.monomial_order > 0,
+        "factor_multivariate must exercise MonomialOrder"
+    );
+    assert!(
+        mv_counts.prime_field > 0,
+        "factor_multivariate must exercise PrimeField"
+    );
+    assert!(
+        mv_counts.crt > 0,
+        "factor_multivariate must exercise integer CRT"
+    );
+    assert!(
+        mv_counts.factor_multivariate > 0,
+        "factor_multivariate must record multivariate factorization hook"
+    );
+    assert!(
+        fac_counts.factor_univariate > 0,
+        "factor_multivariate must delegate to factor_univariate"
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+}
+
+#[test]
+fn factor_multivariate_handles_kronecker_edge_cases_orders_and_limits() {
+    let mut ctx = roomy_ctx();
+    let ring_xy =
+        MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::Lex, &mut ctx).unwrap();
+
+    // 1. Half-degree collapse: phi(1 + y - x^2) = 1 under B = 2.
+    let collapse = expand_poly(&ring_xy, "(x + y)*(1 + y - x^2)", &mut ctx);
+    let fac_collapse = factor_multivariate(&ring_xy, &collapse, &mut ctx).unwrap();
+    assert_poly_eq(
+        &fac_collapse.recompose(&mut ctx).unwrap(),
+        &collapse,
+        "half-degree collapse recomposition",
+    );
+    assert_eq!(fac_collapse.leading(), &Rational::from(-1_i64));
+    assert_eq!(fac_collapse.factors().len(), 2);
+    assert_eq!(
+        fac_collapse.format_display(&mut ctx).unwrap(),
+        "ring: Q[x,y]; order: lex; coefficient: -1; factors: (x + y)^1, (x^2 - y - 1)^1"
+    );
+
+    // 1b. Standalone half-degree constant-image irreducibility proof: 1 + y - x^2.
+    let const_img = expand_poly(&ring_xy, "1 + y - x^2", &mut ctx);
+    let fac_const_img = factor_multivariate(&ring_xy, &const_img, &mut ctx).unwrap();
+    assert_poly_eq(
+        &fac_const_img.recompose(&mut ctx).unwrap(),
+        &const_img,
+        "constant image irreducible",
+    );
+    assert_eq!(fac_const_img.factors().len(), 1);
+    assert_eq!(fac_const_img.leading(), &Rational::from(-1_i64));
+
+    // 2. Zero-image fallback: phi(y - x^2) = 0 under B = 2 triggers full-base fallback.
+    let zero_img_irred = expand_poly(&ring_xy, "y - x^2", &mut ctx);
+    let fac_z1 = factor_multivariate(&ring_xy, &zero_img_irred, &mut ctx).unwrap();
+    assert_poly_eq(
+        &fac_z1.recompose(&mut ctx).unwrap(),
+        &zero_img_irred,
+        "y - x^2 recomposition",
+    );
+    assert_eq!(fac_z1.factors().len(), 1);
+    assert_eq!(
+        fac_z1.format_display(&mut ctx).unwrap(),
+        "ring: Q[x,y]; order: lex; coefficient: -1; factors: (x^2 - y)^1"
+    );
+
+    let zero_img_red = expand_poly(&ring_xy, "(y - x^2)*(x + y + 1)", &mut ctx);
+    let fac_z2 = factor_multivariate(&ring_xy, &zero_img_red, &mut ctx).unwrap();
+    assert_poly_eq(
+        &fac_z2.recompose(&mut ctx).unwrap(),
+        &zero_img_red,
+        "(y - x^2)*(x + y + 1) recomposition",
+    );
+    assert_eq!(fac_z2.factors().len(), 2);
+    assert_eq!(
+        fac_z2.format_display(&mut ctx).unwrap(),
+        "ring: Q[x,y]; order: lex; coefficient: -1; factors: (x + y + 1)^1, (x^2 - y)^1"
+    );
+
+    // 3. Repeated univariate factor t^2 in Kronecker image: x^2 - 4*y^2.
+    let rep_t = expand_poly(&ring_xy, "x^2 - 4*y^2", &mut ctx);
+    let fac_rep_t = factor_multivariate(&ring_xy, &rep_t, &mut ctx).unwrap();
+    assert_poly_eq(
+        &fac_rep_t.recompose(&mut ctx).unwrap(),
+        &rep_t,
+        "x^2 - 4*y^2 recomposition",
+    );
+    assert_eq!(
+        fac_rep_t.format_display(&mut ctx).unwrap(),
+        "ring: Q[x,y]; order: lex; coefficient: 1; factors: (x - 2*y)^1, (x + 2*y)^1"
+    );
+
+    // 4. 3-variable Kronecker: x^3 + y^3 + z^3 - 3*x*y*z.
+    let ring_xyz =
+        MultivariateRing::new(Rationals, &["x", "y", "z"], MonomialOrder::Lex, &mut ctx).unwrap();
+    let cubic3 = expand_poly(&ring_xyz, "x^3 + y^3 + z^3 - 3*x*y*z", &mut ctx);
+    let fac_cubic3 = factor_multivariate(&ring_xyz, &cubic3, &mut ctx).unwrap();
+    assert_poly_eq(
+        &fac_cubic3.recompose(&mut ctx).unwrap(),
+        &cubic3,
+        "x^3 + y^3 + z^3 - 3xyz recomposition",
+    );
+    assert_eq!(fac_cubic3.factors().len(), 2);
+    assert_eq!(
+        fac_cubic3.format_display(&mut ctx).unwrap(),
+        "ring: Q[x,y,z]; order: lex; coefficient: 1; factors: (x + y + z)^1, (x^2 - x*y - x*z + y^2 - y*z + z^2)^1"
+    );
+
+    // 5. 0-variable ring Q[] (zero and nonzero constants).
+    let ring0 = MultivariateRing::new(Rationals, &[], MonomialOrder::Lex, &mut ctx).unwrap();
+    let zero0 = ring0.zero(&mut ctx).unwrap();
+    let fac_zero0 = factor_multivariate(&ring0, &zero0, &mut ctx).unwrap();
+    assert_eq!(fac_zero0.leading(), &Rational::from(0_i64));
+    assert!(fac_zero0.factors().is_empty());
+    assert_poly_eq(
+        &fac_zero0.recompose(&mut ctx).unwrap(),
+        &zero0,
+        "Q[] zero recomposition",
+    );
+    assert_eq!(
+        fac_zero0.format_display(&mut ctx).unwrap(),
+        "ring: Q[]; order: lex; coefficient: 0; factors: none"
+    );
+
+    let c_val = Rational::new(Integer::from(-7_i64), Integer::from(3_i64), &mut ctx).unwrap();
+    let const0 = ring0.constant(&c_val, &mut ctx).unwrap();
+    let fac_const0 = factor_multivariate(&ring0, &const0, &mut ctx).unwrap();
+    assert_eq!(fac_const0.leading(), &c_val);
+    assert!(fac_const0.factors().is_empty());
+    assert_poly_eq(
+        &fac_const0.recompose(&mut ctx).unwrap(),
+        &const0,
+        "Q[] constant recomposition",
+    );
+    assert_eq!(
+        fac_const0.format_display(&mut ctx).unwrap(),
+        "ring: Q[]; order: lex; coefficient: -7/3; factors: none"
+    );
+
+    // 6. Canonical factor ordering (x - y before x + y, degree-1 before degree-2) and exact output bytes.
+    let ordered_poly = expand_poly(&ring_xy, "(x + y)^2*(x - y)*(x^2 + y^2)", &mut ctx);
+    let fac_ordered = factor_multivariate(&ring_xy, &ordered_poly, &mut ctx).unwrap();
+    assert_poly_eq(
+        &fac_ordered.recompose(&mut ctx).unwrap(),
+        &ordered_poly,
+        "canonical ordered recomposition",
+    );
+    let expected_display =
+        "ring: Q[x,y]; order: lex; coefficient: 1; factors: (x - y)^1, (x + y)^2, (x^2 + y^2)^1";
+    let exact_bytes = u64::try_from(expected_display.len()).unwrap();
+    let mut exact_ctx = Context::new(
+        Limits::new().with_max_output_bytes(exact_bytes),
+        CancelFlag::new(),
+    );
+    assert_eq!(
+        fac_ordered.format_display(&mut exact_ctx).unwrap(),
+        expected_display
+    );
+    assert_eq!(exact_ctx.output_used(), exact_bytes);
+
+    let mut short_ctx = Context::new(
+        Limits::new().with_max_output_bytes(exact_bytes - 1),
+        CancelFlag::new(),
+    );
+    let out_err = fac_ordered.format_display(&mut short_ctx).unwrap_err();
+    assert_eq!(out_err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        out_err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::OutputBytes)
+    );
+    assert_eq!(short_ctx.retained(), Storage::ZERO);
+
+    // 7. Dimension mismatch -> Fault(OutsideDomain).
+    let ring_x = MultivariateRing::new(Rationals, &["x"], MonomialOrder::Lex, &mut ctx).unwrap();
+    let p_x = expand_poly(&ring_x, "x^2 - 1", &mut ctx);
+    let dim_err = factor_multivariate(&ring_xy, &p_x, &mut ctx).unwrap_err();
+    assert_eq!(dim_err.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+    assert_eq!(ctx.retained(), Storage::ZERO);
+
+    // 8. Tight max_exponent during Kronecker mapping -> ResourceLimit(Exponent) with zero retained storage.
+    let kronecker_heavy = expand_poly(&ring_xy, "(x^2 + y^2 + 1)*(x^2 - y^2 + 2)", &mut ctx);
+    // Input total degree is 4, half-degree base is B = 3, W = [1, 3], max t-exp = 4*3 = 12 > 6.
+    let mut tight_exp_ctx = Context::new(Limits::new().with_max_exponent(6), CancelFlag::new());
+    let exp_err = factor_multivariate(&ring_xy, &kronecker_heavy, &mut tight_exp_ctx).unwrap_err();
+    assert_eq!(exp_err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        exp_err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::Exponent)
+    );
+    assert_eq!(tight_exp_ctx.retained(), Storage::ZERO);
 }

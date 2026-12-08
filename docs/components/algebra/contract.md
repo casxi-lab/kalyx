@@ -8,7 +8,8 @@ Horner composition, Yun square-free decomposition, complete univariate
 factorization over $\mathbb{Q}$ with checked irreducibility certificates,
 univariate rational function values and partial fraction decomposition, ordered
 multivariate polynomial division with remainder, multimodular multivariate
-greatest common divisor, their display grammars and value kinds, and the nine
+greatest common divisor, complete multivariate factorization over $\mathbb{Q}$,
+their display grammars and value kinds, and the nine
 univariate command-entry operations `divrem`, `gcd`, `gcdex`, `resultant`,
 `discriminant`, `compose`, `squarefree`, `factor` and `apart`. It applies to
 the module `src/algebra.rs` with its submodules in `src/algebra/`, to the
@@ -46,9 +47,11 @@ kalyx after the design rules of the architecture.
     `Factorization`, and `IrreducibleFactor`, univariate rational functions
     and partial fractions (`RationalFunction`, `PartialFractionTerm`,
     `PartialFractions`, and `partial_fractions`), ordered multivariate
-    polynomial division (`multivariate_divide` and `MultivariateDivision`), and
+    polynomial division (`multivariate_divide` and `MultivariateDivision`),
     multimodular multivariate GCD (`multivariate_gcd` with
-    `MULTIVARIATE_GCD_MAX_PRIMES` and `MULTIVARIATE_GCD_MAX_PRIME_MODULUS`).
+    `MULTIVARIATE_GCD_MAX_PRIMES` and `MULTIVARIATE_GCD_MAX_PRIME_MODULUS`),
+    and complete multivariate factorization (`factor_multivariate`,
+    `MultivariateFactorization`, and `MultivariateFactor`).
   - Command-entry answer types in `kalyx::command`: `DivremAnswer` and
     `GcdexAnswer`, the `Answer::Divrem`, `Answer::Gcdex`, `Answer::Squarefree`,
     `Answer::Factorization`, `Answer::PartialFractions`, and
@@ -58,9 +61,10 @@ kalyx after the design rules of the architecture.
     `resultant`, `discriminant`, `compose`, `squarefree`, `factor`, and
     `apart`.
   - The display grammars of `divrem`, `gcdex`, `squarefree`, `factorization`,
-    `rational-function`, `partial-fractions`, and `multivariate-division`, plus
-    `format_conditions` for `RationalFunction` and `PartialFractions`, with
-    their exact output byte accounting.
+    `rational-function`, `partial-fractions`, `multivariate-division`, and
+    `multivariate-factorization`, plus `format_conditions` for
+    `RationalFunction` and `PartialFractions`, with their exact output byte
+    accounting.
 - **Excluded, with their owners.**
   - Generic univariate ring arithmetic, division with remainder, and extended
     GCD over a coefficient field: [polynomials](../polynomials/contract.md).
@@ -138,6 +142,14 @@ The module `kalyx::algebra` exports:
 - `MULTIVARIATE_GCD_MAX_PRIME_MODULUS: u32 = 65_537`, the maximum prime modulus
   permitted by `multivariate_gcd`.
 - `multivariate_gcd(ring, left, right, context) -> Result<MultivariatePolynomial<Rationals>>`.
+- `MultivariateFactor`, with `factor() -> &MultivariatePolynomial<Rationals>`
+  and `multiplicity() -> u64`, deriving `Clone` and `Debug`.
+- `MultivariateFactorization`, with `ring() -> &MultivariateRing<Rationals>`,
+  `leading() -> &Rational`, `factors() -> &[MultivariateFactor]`,
+  `recompose(&self, context) -> Result<MultivariatePolynomial<Rationals>>`, and
+  `format_display(&self, context) -> Result<String>`, deriving `Clone` and
+  `Debug`.
+- `factor_multivariate(ring, polynomial, context) -> Result<MultivariateFactorization>`.
 
 The module `kalyx::command` adds:
 
@@ -158,7 +170,8 @@ Every function and formatting method takes `context: &mut Context` last
 ([convention 1](../../conventions/public-api.md#1-request-context-last)).
 `DivremAnswer`, `GcdexAnswer`, `SquarefreeDecomposition`, `SquarefreeFactor`,
 `Factorization`, `IrreducibleFactor`, `RationalFunction`, `PartialFractions`,
-`PartialFractionTerm`, and `MultivariateDivision` keep their fields private and
+`PartialFractionTerm`, `MultivariateDivision`, `MultivariateFactor`, and
+`MultivariateFactorization` keep their fields private and
 omit `PartialEq`, `Eq`, `Ord`, and `Hash` so arbitrarily large terms and
 polynomials are never compared without charging a `Context`
 ([convention 14](../../conventions/public-api.md#14-canonical-representation-and-equality)).
@@ -529,6 +542,63 @@ this normalization: it is fixed by this contract and is not named in the result.
   `ErrorKind::ResourceLimit` naming `LimitId::Field(LimitField::Work)`, without
   falling back to randomized primes or complete factorization.
 
+### ALG-R13
+
+**Complete multivariate factorization over $\mathbb{Q}$ (`factor_multivariate`,
+`MultivariateFactorization`, and `MultivariateFactor`).** Given
+`ring: &MultivariateRing<Rationals>` and `polynomial`, `factor_multivariate`
+decomposes $f \in \mathbb{Q}[x_1, \dots, x_n]$ into
+$$f = c \prod_{i} f_i^{m_i},$$
+where $c$ is the leading rational coefficient under `ring.order()` (`0` for the
+zero polynomial, the constant value for nonzero constants including 0-variable
+rings $\mathbb{Q}[]$, with an empty factor list), and the $f_i$ are distinct
+monic irreducible polynomials of total degree at least $1$ with positive
+multiplicities $m_i \ge 1$, ordered by ascending total degree and then
+lexicographically on terms in strictly descending `ring.order()` (comparing
+monomials via `ring.order().compare_exponents` then coefficients via
+`Rational::compare`, with shorter term lists preceding longer ones).
+`factor_multivariate` does not follow
+[convention 17](../../conventions/public-api.md#17-no-implicit-conventions) for
+this monic normalization and canonical factor ordering: both are fixed by this
+contract and are not named in `MultivariateFactorization`.
+
+- **Validation, monomial content, and square-free preprocessing.** Exponent
+  vector lengths are validated against `ring.variables().len()` (failing with
+  `Fault(OutsideDomain)` on mismatch) together with `max_exponent`,
+  `max_integer_bits`, and storage checks. After extracting common monomial
+  factors $x_i^{e_i}$, positive-degree cofactors with at least two active
+  variables undergo recursive variable-by-variable content splitting and Musser
+  square-free decomposition via `MultivariateRing::derivative`,
+  `multivariate_gcd`, and exact division, tracking recursive depth with
+  `Context::enter_frame` / `leave_frame`. Single-active-variable components and
+  stripped single-variable contents delegate directly to `factor_univariate`
+  (failing with `Fault(Internal)` if univariate factorization does not settle
+  to `Settled::Value`).
+- **Half-degree Kronecker substitution with full-base fallback.** Remaining
+  genuinely multivariate square-free components with total degree $D \ge 2$
+  order their active variables by descending partial degree (ties by ascending
+  variable index) and apply half-degree Kronecker substitution with bases
+  $B_i = \min(d_i, \lfloor D/2 \rfloor) + 1$ and weights $W_0 = 1$,
+  $W_{i+1} = W_i B_i$, pre-checking the maximum mapped $t$-exponent against
+  `LimitField::Exponent` (and univariate degree width) before building $F(t)$.
+  If the half-degree image $F(t)$ vanishes identically, `factor_multivariate`
+  falls back to full injective bases $B_i = d_i + 1$ (again pre-checking
+  `LimitField::Exponent`). A nonzero constant half-degree image immediately
+  certifies irreducibility; otherwise $F(t)$ is factored via
+  `factor_univariate`, expanded with multiplicities in canonical order, and
+  recombined iteratively over deduplicated multiset combinations with degree
+  pruning, mixed-radix inverse decoding, degree-bound rejection, and exact
+  multivariate trial division.
+- **Mandatory recomposition self-check, storage, and rollback.** Before
+  returning, `factor_multivariate` checks aggregate storage across `ring`,
+  `leading`, and all `factors` at `LimitScope::Value` using checked `u64`
+  arithmetic, recomposes the candidate via
+  `MultivariateFactorization::recompose`, and verifies exact structural equality
+  with the input polynomial, failing with `Fault(Internal)` on any mismatch.
+  Both `factor_multivariate` and `MultivariateFactorization::recompose` guard
+  execution with `Context::mark` / `Context::restore` so `Context::retained()`
+  is restored unchanged on any error or interruption.
+
 ## Display
 
 Six answer value kinds (`divrem`, `gcdex`, `squarefree`, `factorization`,
@@ -608,9 +678,9 @@ condition in the `CONDITION` column and assumptions `-`, as
   two or more conditions (parenthesizing `<p_i>` when its leftmost token is the
   keyword `true` or `false`). Temporary storage is guarded by `Context::mark` /
   `Context::restore` so zero temporary storage leaks on success or failure.
-In addition, the library-level multivariate division result provides a
-single-line printable ASCII display formatter (not yet serialized as an
-`Answer` variant by `kalyx::command::serialize`):
+In addition, the library-level multivariate division and factorization results
+provide single-line printable ASCII display formatters (not yet serialized as
+`Answer` variants by `kalyx::command::serialize`):
 
 - **`multivariate-division`** (`MultivariateDivision::format_display`):
   single-line printable ASCII
@@ -626,6 +696,23 @@ single-line printable ASCII display formatter (not yet serialized as an
   formatted polynomial piece charges its exact byte count through
   `Context::charge_output` before being written, with no double charging and no
   partial output on failure.
+- **`multivariate-factorization`** (`MultivariateFactorization::format_display`):
+  single-line printable ASCII
+  ```text
+  multivariate-factorization-text = "ring: " , ring-text , "; coefficient: " ,
+                                    number-text , "; factors: " ,
+                                    ( "none" | mfactor-power , { ", " , mfactor-power } ) ;
+  mfactor-power                   = "(" , mpoly-text , ")^" , multiplicity ;
+  ```
+  where `ring-text` is `"Q[<v_1>,...,<v_n>]; order: <order>"`, `"none"` is
+  written when `factors` is empty (for example
+  `"ring: Q[]; order: lex; coefficient: 0; factors: none"`), and otherwise each
+  canonical monic factor is parenthesized and raised to `^<m_i>` (for example
+  `"ring: Q[x,y]; order: lex; coefficient: 1; factors: (x - y)^1, (x + y)^2"`).
+  Every fixed delimiter, coefficient, ring piece, polynomial piece, and
+  multiplicity charges its exact byte count through `Context::charge_output`
+  before being written, checking `max_integer_bits` on `leading` first, with no
+  double charging and no partial output on failure.
 
 Every fixed delimiter, label, parenthesis, `*`, exponent suffix, and condition
 separator is charged to `context` via `Context::charge_output` before being
@@ -767,6 +854,17 @@ Each operation is registered in the single dispatch table of
    tests over seeded multivariate pairs (covering `gcd(0, 0) = 0`, constants,
    passive variables, unlucky primes, and prime/modulus caps), and resource
    limit / cancellation / rollback checks.
+9. **Complete multivariate factorization (`ALG-R13`).** Complete factorization,
+   canonical monic factor ordering, mandatory `recompose` self-check (including
+   a unit test verifying `Fault(Internal)` on deliberate mismatch), foundation
+   hook verification (`MultivariateRing`, `MonomialOrder`, `PrimeField`,
+   `number::crt`, and `factor_univariate`), Kronecker half-degree collapse and
+   zero-image full-base fallback cases, `MultivariateFactorization::format_display`
+   exact output-byte bounds, verification of all 24 cases in
+   `tests/fixtures/multivariate_factors.tsv`, a non-factorization budget
+   negative test confirming `multivariate_gcd` stays independent of
+   factorization, and a linear-factor product workload comparison between
+   `multivariate_gcd` and `factor_multivariate`.
 
 ## Extractability
 
