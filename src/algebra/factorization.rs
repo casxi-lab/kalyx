@@ -59,10 +59,24 @@ const MAX_GOOD_PRIMES_COMPARED: usize = 3;
 pub(crate) mod foundation_counters {
     use std::cell::Cell;
 
+    /// Snapshot of thread-local call counts for univariate factorization hooks.
+    #[allow(
+        dead_code,
+        reason = "test-only snapshot struct consumed across unit test suites"
+    )]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) struct FoundationCounters {
+        pub prime_field: u64,
+        pub elimination: u64,
+        pub residue_ring: u64,
+        pub factor_univariate: u64,
+    }
+
     thread_local! {
         static PRIME_FIELD_CALLS: Cell<u64> = const { Cell::new(0) };
         static ELIMINATION_CALLS: Cell<u64> = const { Cell::new(0) };
         static RESIDUE_RING_CALLS: Cell<u64> = const { Cell::new(0) };
+        static FACTOR_UNIVARIATE_CALLS: Cell<u64> = const { Cell::new(0) };
     }
 
     pub(super) fn record_prime_field() {
@@ -77,6 +91,10 @@ pub(crate) mod foundation_counters {
         RESIDUE_RING_CALLS.with(|c| c.set(c.get().saturating_add(1)));
     }
 
+    pub(super) fn record_factor_univariate() {
+        FACTOR_UNIVARIATE_CALLS.with(|c| c.set(c.get().saturating_add(1)));
+    }
+
     pub(crate) fn counts() -> (u64, u64, u64) {
         (
             PRIME_FIELD_CALLS.with(Cell::get),
@@ -85,10 +103,24 @@ pub(crate) mod foundation_counters {
         )
     }
 
+    #[allow(
+        dead_code,
+        reason = "test-only snapshot accessor consumed across unit test suites"
+    )]
+    pub(crate) fn snapshot() -> FoundationCounters {
+        FoundationCounters {
+            prime_field: PRIME_FIELD_CALLS.with(Cell::get),
+            elimination: ELIMINATION_CALLS.with(Cell::get),
+            residue_ring: RESIDUE_RING_CALLS.with(Cell::get),
+            factor_univariate: FACTOR_UNIVARIATE_CALLS.with(Cell::get),
+        }
+    }
+
     pub(crate) fn reset() {
         PRIME_FIELD_CALLS.with(|c| c.set(0));
         ELIMINATION_CALLS.with(|c| c.set(0));
         RESIDUE_RING_CALLS.with(|c| c.set(0));
+        FACTOR_UNIVARIATE_CALLS.with(|c| c.set(0));
     }
 }
 
@@ -389,6 +421,9 @@ pub(crate) fn factor_univariate_with_limits(
     max_prime_modulus: u32,
     context: &mut Context,
 ) -> Result<Settled<Factorization>> {
+    #[cfg(test)]
+    let () = foundation_counters::record_factor_univariate();
+
     check_polynomial(ring, polynomial, context)?;
     check_poly_coeff_bits(polynomial, context)?;
 

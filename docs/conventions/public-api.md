@@ -467,6 +467,11 @@ does not name it, and the contract of its component says so at its rule:
   `PolynomialRing::power`, `PolynomialRing::monic`, `PolynomialRing::gcd`,
   `PolynomialRing::extended_gcd`, `PolynomialRing::power_mod` and
   `PolynomialRing::evaluate`;
+- in the [rational polynomial algebra](../components/algebra/contract.md#rules),
+  `multimodular_gcd`, `subresultant_resultant`, `discriminant`,
+  `yun_squarefree`, `factor_univariate`, `RationalFunction::from_polynomials`,
+  `RationalFunction::from_term`, `partial_fractions`, `multivariate_divide`,
+  and `multivariate_gcd`;
 - in the [parser](../components/syntax/contract.md), `parse`, for its
   grammar, for powers with the exponent 0 and for its measures of depth and
   nodes;

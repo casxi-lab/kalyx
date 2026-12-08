@@ -1,8 +1,8 @@
-//! Exact algebra for univariate polynomials over $\mathbb{Q}$.
+//! Exact algebra for univariate and multivariate polynomials over $\mathbb{Q}$.
 //!
 //! This module builds on [`polynomial`](crate::polynomial),
-//! [`coefficient`](crate::coefficient), and [`number`](crate::number) to
-//! provide:
+//! [`multivariate`](crate::multivariate), [`coefficient`](crate::coefficient),
+//! and [`number`](crate::number) to provide:
 //!
 //! - [`multimodular_gcd`], computing the monic GCD in $\mathbb{Q}[x]$ via a
 //!   deterministic ascending prime sequence bounded by
@@ -28,7 +28,17 @@
 //!   univariate rational functions over $\mathbb{Q}$ with preserved monic
 //!   denominator conditions (without a $K(t)$ field type) and decomposing them
 //!   into canonical [`PartialFractions`] of [`PartialFractionTerm`]s with
-//!   recomposition self-checking.
+//!   recomposition self-checking;
+//! - [`multivariate_divide`] and [`MultivariateDivision`], computing ordered
+//!   multivariate polynomial division with remainder in
+//!   $\mathbb{Q}[x_1, \dots, x_n]$ under a ring's
+//!   [`MonomialOrder`](crate::multivariate::MonomialOrder);
+//! - [`multivariate_gcd`], computing the monic multivariate GCD in
+//!   $\mathbb{Q}[x_1, \dots, x_n]$ via deterministic ascending primes bounded
+//!   by [`MULTIVARIATE_GCD_MAX_PRIMES`] and
+//!   [`MULTIVARIATE_GCD_MAX_PRIME_MODULUS`], recursive evaluation and Newton
+//!   interpolation over $\mathbb{F}_p$, Chinese remaindering, symmetric
+//!   lifting, and exact integer trial division.
 //!
 //! ```
 //! use kalyx::algebra::{
@@ -76,6 +86,7 @@
 mod compose;
 mod factorization;
 mod gcd;
+mod multivariate;
 mod primes;
 mod primitive;
 mod rational;
@@ -93,6 +104,16 @@ pub use factorization::{
     INDEPENDENT_IRREDUCIBILITY_MAX_DEGREE, IrreducibleFactor, factor_univariate,
 };
 pub use gcd::{MULTIMODULAR_GCD_MAX_PRIMES, multimodular_gcd};
+#[cfg(test)]
+#[allow(
+    unused_imports,
+    reason = "test-only instrumentation hooks consumed across unit test suites"
+)]
+pub(crate) use multivariate::multivariate_counters;
+pub use multivariate::{
+    MULTIVARIATE_GCD_MAX_PRIME_MODULUS, MULTIVARIATE_GCD_MAX_PRIMES, MultivariateDivision,
+    multivariate_divide, multivariate_gcd,
+};
 pub use rational::{PartialFractionTerm, PartialFractions, RationalFunction, partial_fractions};
 pub use resultant::{discriminant, subresultant_resultant};
 pub use squarefree::{SquarefreeDecomposition, SquarefreeFactor, yun_squarefree};

@@ -63,16 +63,16 @@ polynomial systems in release 0.4.
     [architecture](../../architecture.md#later-foundations) plans.
   - Reading the roles `variables` and `monomial_order` of a request into a
     ring, the names of the orders, the display text of rings and
-    polynomials, the monic form, the multivariate GCD and factorization: the
-    multivariate operations of the command entry over $\mathbb{Q}$, release
-    0.2. Coefficients other than $\mathbb{Q}$ in a request, and the
-    expansion of terms over them: release 0.4.
+    polynomials, the monic form, ordered multivariate polynomial division, the
+    multivariate GCD and factorization: the [algebra](../algebra/contract.md)
+    and command-entry operations over $\mathbb{Q}$, release 0.2. Coefficients
+    other than $\mathbb{Q}$ in a request, and the expansion of terms over them:
+    release 0.4.
   - Block orders with other orders in their blocks, the elimination of
-    variables with a Gröbner basis and the restriction of an order to the
-    remaining variables, ordered multivariate division and Gröbner bases:
-    release 0.4 (`MonomialOrder` and `Block` are `#[non_exhaustive]` so general
-    within-block orders can be added without breaking callers). Multivariate
-    rational functions: release 0.4.
+    variables with a Gröbner basis, the restriction of an order to the
+    remaining variables, and Gröbner bases: release 0.4 (`MonomialOrder` and
+    `Block` are `#[non_exhaustive]` so general within-block orders can be added
+    without breaking callers). Multivariate rational functions: release 0.4.
   - Formal integration (`integral`): release 0.5.
   - A distinct `DimensionMismatch` fault kind for an exponent vector whose
     length is not the number of variables, a block split above the number of

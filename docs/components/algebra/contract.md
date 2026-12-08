@@ -1,13 +1,15 @@
-# Rational univariate algebra
+# Rational polynomial algebra
 
-This contract states the exact algebra operations for univariate polynomials
-and rational functions over $\mathbb{Q}$ in kalyx: division with remainder,
-multimodular greatest common divisor, extended Euclidean algorithm,
-subresultant resultant, discriminant, sparse Horner composition, Yun
-square-free decomposition, complete univariate factorization over $\mathbb{Q}$
-with checked irreducibility certificates, univariate rational function values
-and partial fraction decomposition, their display grammars and value kinds, and
-the nine command-entry operations `divrem`, `gcd`, `gcdex`, `resultant`,
+This contract states the exact algebra operations for univariate and
+multivariate polynomials and univariate rational functions over $\mathbb{Q}$ in
+kalyx: univariate division with remainder, multimodular greatest common divisor,
+extended Euclidean algorithm, subresultant resultant, discriminant, sparse
+Horner composition, Yun square-free decomposition, complete univariate
+factorization over $\mathbb{Q}$ with checked irreducibility certificates,
+univariate rational function values and partial fraction decomposition, ordered
+multivariate polynomial division with remainder, multimodular multivariate
+greatest common divisor, their display grammars and value kinds, and the nine
+univariate command-entry operations `divrem`, `gcd`, `gcdex`, `resultant`,
 `discriminant`, `compose`, `squarefree`, `factor` and `apart`. It applies to
 the module `src/algebra.rs` with its submodules in `src/algebra/`, to the
 answer types and formatting in `src/command.rs` and `src/command/line.rs`, and
@@ -22,9 +24,11 @@ interface. The limits and charges belong to the
 prime fields and partial maps to the
 [exact numbers](../numbers/contract.md), canonical terms to the
 [term core](../terms/contract.md), univariate rings and shared polynomial
-algorithms to [polynomials](../polynomials/contract.md), output line formats and
-the table of value kinds to [the semantics](../../semantics.md), and request
-ordering and dispatch to the [command entry](../command/contract.md).
+algorithms to [polynomials](../polynomials/contract.md), multivariate rings and
+monomial orders to [multivariate polynomials](../multivariate/contract.md),
+output line formats and the table of value kinds to
+[the semantics](../../semantics.md), and request ordering and dispatch to the
+[command entry](../command/contract.md).
 
 **Status.** Implemented in `src/algebra.rs`, `src/algebra/`, `src/command.rs`,
 `src/command/line.rs` and `src/command/dispatch.rs` at tier A1 (tested with a
@@ -39,9 +43,12 @@ kalyx after the design rules of the architecture.
     `compose`, `yun_squarefree` returning `SquarefreeDecomposition` and
     `SquarefreeFactor`, `factor_univariate` with `FACTOR_MAX_PRIMES`,
     `FACTOR_MAX_PRIME_MODULUS`, `INDEPENDENT_IRREDUCIBILITY_MAX_DEGREE`,
-    `Factorization`, and `IrreducibleFactor`, and univariate rational functions
+    `Factorization`, and `IrreducibleFactor`, univariate rational functions
     and partial fractions (`RationalFunction`, `PartialFractionTerm`,
-    `PartialFractions`, and `partial_fractions`).
+    `PartialFractions`, and `partial_fractions`), ordered multivariate
+    polynomial division (`multivariate_divide` and `MultivariateDivision`), and
+    multimodular multivariate GCD (`multivariate_gcd` with
+    `MULTIVARIATE_GCD_MAX_PRIMES` and `MULTIVARIATE_GCD_MAX_PRIME_MODULUS`).
   - Command-entry answer types in `kalyx::command`: `DivremAnswer` and
     `GcdexAnswer`, the `Answer::Divrem`, `Answer::Gcdex`, `Answer::Squarefree`,
     `Answer::Factorization`, `Answer::PartialFractions`, and
@@ -51,15 +58,18 @@ kalyx after the design rules of the architecture.
     `resultant`, `discriminant`, `compose`, `squarefree`, `factor`, and
     `apart`.
   - The display grammars of `divrem`, `gcdex`, `squarefree`, `factorization`,
-    `rational-function`, and `partial-fractions`, plus `format_conditions` for
-    `RationalFunction` and `PartialFractions`, with their exact output byte
-    accounting.
+    `rational-function`, `partial-fractions`, and `multivariate-division`, plus
+    `format_conditions` for `RationalFunction` and `PartialFractions`, with
+    their exact output byte accounting.
 - **Excluded, with their owners.**
   - Generic univariate ring arithmetic, division with remainder, and extended
     GCD over a coefficient field: [polynomials](../polynomials/contract.md).
-  - Multivariate polynomials, rational function fields $K(t)$, and subquadratic
-    polynomial arithmetic with rational reconstruction: their respective
-    components of releases 0.2 and 0.4.
+  - Generic multivariate rings, monomial orders, ring arithmetic, partial
+    derivatives, evaluation, substitution, and term conversion:
+    [multivariate polynomials](../multivariate/contract.md).
+  - Rational function fields $K(t)$, Gröbner bases, elimination, and
+    subquadratic polynomial arithmetic with rational reconstruction: their
+    respective components of release 0.4.
   - Request ordering, operand table parsing, fallback error bounds, and line
     framing: the [command entry](../command/contract.md).
 
@@ -117,6 +127,17 @@ The module `kalyx::algebra` exports:
   `format_conditions(&self, context) -> Result<String>`, deriving `Clone` and
   `Debug`.
 - `partial_fractions(rational, context) -> Result<Settled<PartialFractions>>`.
+- `MultivariateDivision`, with `ring() -> &MultivariateRing<Rationals>`,
+  `quotients() -> &[MultivariatePolynomial<Rationals>]`,
+  `remainder() -> &MultivariatePolynomial<Rationals>`, and
+  `format_display(&self, context) -> Result<String>`, deriving `Clone` and
+  `Debug`.
+- `multivariate_divide(ring, dividend, divisors, context) -> Result<MultivariateDivision>`.
+- `MULTIVARIATE_GCD_MAX_PRIMES: u64 = 512`, the deterministic upper bound on
+  candidate primes tested by `multivariate_gcd`.
+- `MULTIVARIATE_GCD_MAX_PRIME_MODULUS: u32 = 65_537`, the maximum prime modulus
+  permitted by `multivariate_gcd`.
+- `multivariate_gcd(ring, left, right, context) -> Result<MultivariatePolynomial<Rationals>>`.
 
 The module `kalyx::command` adds:
 
@@ -137,9 +158,9 @@ Every function and formatting method takes `context: &mut Context` last
 ([convention 1](../../conventions/public-api.md#1-request-context-last)).
 `DivremAnswer`, `GcdexAnswer`, `SquarefreeDecomposition`, `SquarefreeFactor`,
 `Factorization`, `IrreducibleFactor`, `RationalFunction`, `PartialFractions`,
-and `PartialFractionTerm` keep their fields private and omit `PartialEq`, `Eq`,
-`Ord`, and `Hash` so arbitrarily large terms and polynomials are never compared
-without charging a `Context`
+`PartialFractionTerm`, and `MultivariateDivision` keep their fields private and
+omit `PartialEq`, `Eq`, `Ord`, and `Hash` so arbitrarily large terms and
+polynomials are never compared without charging a `Context`
 ([convention 14](../../conventions/public-api.md#14-canonical-representation-and-equality)).
 None of the new types is re-exported at the crate root.
 
@@ -432,6 +453,82 @@ ordered, deduplicated list of monic positive-degree denominator conditions.
   aggregate storage across `polynomial`, all `terms`, and all `conditions` at
   `LimitScope::Value` using checked `u64` arithmetic.
 
+### ALG-R11
+
+**Ordered multivariate polynomial division (`multivariate_divide` and
+`MultivariateDivision`).** Given a ring `ring: &MultivariateRing<Rationals>`, a
+`dividend`, and an ordered slice `divisors`, `multivariate_divide` computes
+`MultivariateDivision` holding `quotients = [q_1, ..., q_s]` and `remainder = r`
+such that
+$$f = \sum_{i=1}^{s} q_i d_i + r$$
+and no nonzero term of $r$ is divisible by $\mathrm{lt}(d_i)$ for any
+$1 \le i \le s$ under `ring.order()`.
+
+- **Validation and error order.** Exponent vector lengths of `dividend` and
+  every divisor are validated against `ring.variables().len()` (failing with
+  `Fault(OutsideDomain)` on mismatch) together with storage checks at
+  `LimitScope::Value`. Any zero divisor in `divisors` (checked in caller order)
+  fails with `Fault(DivisionByZero)`. An empty `divisors` slice charges one
+  work unit and returns empty `quotients` with `remainder = dividend`.
+- **Iterative ordered loop and divisor-order dependence.** Division runs
+  iteratively with no recursion: at each step, the first divisor in caller order
+  whose leading monomial divides the working dividend's leading monomial cancels
+  that leading term and updates its quotient; if no divisor divides the leading
+  monomial, that term moves into `remainder`. The result depends on both
+  `ring.order()` and the caller's ordering of `divisors`. `multivariate_divide`
+  does not follow
+  [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
+  for its first-matching-divisor selection rule: it is fixed by this contract
+  and is not named in `MultivariateDivision`.
+- **Storage and rollback.** Aggregate storage across all quotients and the
+  remainder is checked at `LimitScope::Value` using checked `u64` arithmetic,
+  and a `Context::mark` / `Context::restore` guard leaves `Context::retained()`
+  unchanged on any limit, cancellation, or deadline failure.
+
+### ALG-R12
+
+**Multimodular multivariate GCD (`multivariate_gcd`).** Given
+`ring: &MultivariateRing<Rationals>` and two polynomials `left` and `right`,
+`multivariate_gcd` computes their greatest common divisor in
+$\mathbb{Q}[x_1, \dots, x_n]$ normalized to monic form under `ring.order()`:
+$\gcd(0, 0) = 0$, $\gcd(f, 0) = \mathrm{monic}(f)$,
+$\gcd(0, g) = \mathrm{monic}(g)$, and the GCD with any nonzero constant is $1$;
+otherwise the leading coefficient under `ring.order()` is $1$.
+`multivariate_gcd` does not follow
+[convention 17](../../conventions/public-api.md#17-no-implicit-conventions) for
+this normalization: it is fixed by this contract and is not named in the result.
+
+- **Non-factorization invariant.** `multivariate_gcd` never invokes univariate
+  or multivariate complete factorization (`factor_univariate` or any complete
+  factorizer).
+- **Foundation pipeline.** After validating exponent lengths
+  (`Fault(OutsideDomain)` on mismatch) and storage, `multivariate_gcd` extracts
+  common monomial content, folds passive variables present in only one operand,
+  and delegates one-active-variable reductions to `multimodular_gcd`. For
+  $m \ge 2$ active variables, inputs are converted to primitive integer
+  polynomials via `Integers::exact_divide`, non-main variable content in
+  $x_1, \dots, x_{m-1}$ is extracted recursively, and the primitive-in-$x_0$
+  GCD is computed over deterministic ascending primes via `PrimeField`
+  (bounded by `MULTIVARIATE_GCD_MAX_PRIMES = 512` and
+  `MULTIVARIATE_GCD_MAX_PRIME_MODULUS = 65_537`, skipping primes dividing
+  either lex leading coefficient or lacking enough good evaluation points).
+  Over each prime field $\mathbb{F}_p$, recursive evaluation of the last
+  variable and incremental Newton interpolation with early termination
+  reconstructs the modular GCD using `PolynomialRing::<PrimeField>::gcd` at the
+  univariate base case. Modular images are scaled by
+  $L = \gcd_{\mathbb{Z}}(\mathrm{lc}_{\mathrm{lex}}(\bar{A}),
+  \mathrm{lc}_{\mathrm{lex}}(\bar{B})) \bmod p$, combined via `number::crt`,
+  symmetrically lifted into $(-M/2, M/2]$, made primitive, verified by exact
+  multivariate integer trial division against both operands, multiplied by the
+  extracted content and monomial factor, and normalized to monic form under
+  `ring.order()`. Recursive levels are tracked with `Context::enter_frame` /
+  `leave_frame`, and a `Context::mark` / `restore` guard restores
+  `Context::retained()` on any error.
+- **Prime and modulus caps.** Exceeding `MULTIVARIATE_GCD_MAX_PRIMES = 512`
+  candidate primes or `MULTIVARIATE_GCD_MAX_PRIME_MODULUS = 65_537` fails with
+  `ErrorKind::ResourceLimit` naming `LimitId::Field(LimitField::Work)`, without
+  falling back to randomized primes or complete factorization.
+
 ## Display
 
 Six answer value kinds (`divrem`, `gcdex`, `squarefree`, `factorization`,
@@ -511,6 +608,20 @@ condition in the `CONDITION` column and assumptions `-`, as
   two or more conditions (parenthesizing `<p_i>` when its leftmost token is the
   keyword `true` or `false`). Temporary storage is guarded by `Context::mark` /
   `Context::restore` so zero temporary storage leaks on success or failure.
+- **`multivariate-division`** (`MultivariateDivision::format_display`):
+  single-line printable ASCII
+  ```text
+  multivariate-division-text = "quotients: [" , [ mpoly-text , { "; " , mpoly-text } ] ,
+                               "]; remainder: " , mpoly-text ;
+  ```
+  where each `mpoly-text` formats a multivariate polynomial in strictly
+  descending monomial order under `ring.order()` (`"0"` for zero, positive
+  exponents joined by `"*"` with `"^e"` for $e \gt 1$, for example
+  `"quotients: [x + y; 1]; remainder: x + y + 1"` and
+  `"quotients: []; remainder: x^2 + 2*x*y + y^2"`). Every fixed delimiter and
+  formatted polynomial piece charges its exact byte count through
+  `Context::charge_output` before being written, with no double charging and no
+  partial output on failure.
 
 Every fixed delimiter, label, parenthesis, `*`, exponent suffix, and condition
 separator is charged to `context` via `Context::charge_output` before being
@@ -641,6 +752,16 @@ Each operation is registered in the single dispatch table of
    `rational_function_and_partial_fractions_reject_zero_denominator`), and
    verification of all 64 rows of `tests/fixtures/partial_fractions.tsv`
    (`partial_fractions_fixture_matches_all_64_cases`).
+8. **Ordered multivariate division and multimodular multivariate GCD (`ALG-R11`
+   and `ALG-R12`).** Recomposition and remainder-indivisibility invariants of
+   `multivariate_divide` (including divisor-order dependence, zero divisors,
+   empty divisor slices, and `MultivariateDivision::format_display` exact
+   output-byte bounds), non-factorization verification and foundation call
+   checks (`MultivariateRing`, `MonomialOrder`, `PrimeField`, `number::crt`) of
+   `multivariate_gcd`, exact divisibility and reference-agreement property
+   tests over seeded multivariate pairs (covering `gcd(0, 0) = 0`, constants,
+   passive variables, unlucky primes, and prime/modulus caps), and resource
+   limit / cancellation / rollback checks.
 
 ## Extractability
 
