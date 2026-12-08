@@ -759,8 +759,8 @@ fn factor_multivariate_exercises_all_foundation_hooks() {
     let mut ctx = roomy_ctx();
     let ring = MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::Lex, &mut ctx).unwrap();
 
-    // Non-trivial repeated factor with multi-prime coefficient plus reducible square-free cofactor
-    // exercises MultivariateRing, MonomialOrder, PrimeField, CRT, factor_multivariate, and factor_univariate.
+    // Repeated bivariate factor plus reducible square-free cofactor exercises
+    // MultivariateRing, MonomialOrder, PrimeField, CRT, factor_multivariate, and factor_univariate.
     let poly = expand_poly(&ring, "(x + 3*y + 1)^2*(x^2 - y^2)", &mut ctx);
 
     foundation_counters::reset();
@@ -822,6 +822,22 @@ fn factor_multivariate_handles_kronecker_edge_cases_orders_and_limits() {
     assert_eq!(
         fac_collapse.format_display(&mut ctx).unwrap(),
         "ring: Q[x,y]; order: lex; coefficient: -1; factors: (x + y)^1, (x^2 - y - 1)^1"
+    );
+
+    // 1a. Half-degree collapse where F(t) itself is irreducible (remaining.len() == 1):
+    // phi((x + y + 1)*(1 + y - x^2)) = (t^2 + t + 1) * 1 = t^2 + t + 1.
+    let collapse_irred_img = expand_poly(&ring_xy, "(x + y + 1)*(1 + y - x^2)", &mut ctx);
+    let fac_collapse_irred = factor_multivariate(&ring_xy, &collapse_irred_img, &mut ctx).unwrap();
+    assert_poly_eq(
+        &fac_collapse_irred.recompose(&mut ctx).unwrap(),
+        &collapse_irred_img,
+        "half-degree irreducible-image collapse recomposition",
+    );
+    assert_eq!(fac_collapse_irred.leading(), &Rational::from(-1_i64));
+    assert_eq!(fac_collapse_irred.factors().len(), 2);
+    assert_eq!(
+        fac_collapse_irred.format_display(&mut ctx).unwrap(),
+        "ring: Q[x,y]; order: lex; coefficient: -1; factors: (x + y + 1)^1, (x^2 - y - 1)^1"
     );
 
     // 1b. Standalone half-degree constant-image irreducibility proof: 1 + y - x^2.

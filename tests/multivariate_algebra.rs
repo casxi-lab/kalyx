@@ -2038,7 +2038,41 @@ fn assert_exact_factor_limit_boundary(
     let mut check_ctx = roomy_context();
     assert_factorization_invariants(ring, poly, &fac, &mut check_ctx, label);
 
-    // Failing at min_val - 1
+    // Strict failure at min_val - 1 with zero pre-held reservation
+    let mut strict_fail_ctx =
+        Context::new(set_limit(Limits::new(), min_val - 1), CancelFlag::new());
+    let strict_err = factor_multivariate(ring, poly, &mut strict_fail_ctx).expect_err(&format!(
+        "{label}: expected strict failure at {}",
+        min_val - 1
+    ));
+    assert_eq!(
+        strict_err.kind(),
+        ErrorKind::ResourceLimit,
+        "{label}: strict error kind"
+    );
+    let strict_exceeded = strict_err.exceeded().unwrap();
+    assert_eq!(
+        strict_exceeded.id(),
+        &LimitId::Field(field),
+        "{label}: strict limit field"
+    );
+    assert_eq!(
+        strict_exceeded.allowed(),
+        min_val - 1,
+        "{label}: strict allowed value"
+    );
+    assert_eq!(
+        strict_fail_ctx.retained(),
+        Storage::ZERO,
+        "{label}: strict fail retained"
+    );
+    assert_eq!(
+        strict_fail_ctx.open_frames(),
+        0,
+        "{label}: strict fail frames"
+    );
+
+    // Failing at min_val - 1 with a pre-held reservation verifies rollback leaves retained intact
     let mut fail_ctx = Context::new(set_limit(Limits::new(), min_val - 1), CancelFlag::new());
     let hold = fail_ctx.reserve(Storage::new(1, 16)).unwrap();
     let expected_ret = fail_ctx.retained();
@@ -2218,13 +2252,80 @@ fn multivariate_factorization_recompose_and_canonical_ordering() {
         }
     }
 
-    // 4. Dimension mismatch -> FaultKind::OutsideDomain
+    // 3b. Block elimination order and direct 1-variable ring Q[x]
+    let ring_block = MultivariateRing::new(
+        Rationals,
+        &["x", "y", "z"],
+        MonomialOrder::block(1),
+        &mut ctx,
+    )
+    .unwrap();
+    let block_poly = parse_mpoly(&ring_block, "(3*x + 2*y^2 + 5*z^3)*(x + y + 1)", &mut ctx);
+    let fac_block = factor_multivariate(&ring_block, &block_poly, &mut ctx).unwrap();
+    assert_eq!(fac_block.leading(), &Rational::from(3_i64));
+    assert_eq!(fac_block.factors().len(), 2);
+    assert_factorization_invariants(
+        &ring_block,
+        &block_poly,
+        &fac_block,
+        &mut ctx,
+        "3v-block(1)",
+    );
+    let block_disp = assert_factorization_display_invariants(&fac_block, "3v-block(1)");
+    assert!(
+        block_disp.starts_with("ring: Q[x,y,z]; order: block(1); coefficient: 3; factors: "),
+        "unexpected block(1) display: {block_disp}"
+    );
+
     let ring1 = MultivariateRing::new(Rationals, &["x"], MonomialOrder::Lex, &mut ctx).unwrap();
+    let uni_poly = parse_mpoly(&ring1, "2*x^3 - 2*x", &mut ctx);
+    let fac_uni = factor_multivariate(&ring1, &uni_poly, &mut ctx).unwrap();
+    assert_eq!(fac_uni.leading(), &Rational::from(2_i64));
+    assert_eq!(fac_uni.factors().len(), 3);
+    assert_factorization_invariants(&ring1, &uni_poly, &fac_uni, &mut ctx, "1v-Q[x]");
+    assert_eq!(
+        assert_factorization_display_invariants(&fac_uni, "1v-Q[x]"),
+        "ring: Q[x]; order: lex; coefficient: 2; factors: (x)^1, (x - 1)^1, (x + 1)^1"
+    );
+
+    // 4. Dimension mismatch -> FaultKind::OutsideDomain
     let ring2 =
         MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::Lex, &mut ctx).unwrap();
     let poly1 = parse_mpoly(&ring1, "x^2 - 1", &mut ctx);
     let dim_err = factor_multivariate(&ring2, &poly1, &mut ctx).unwrap_err();
     assert_eq!(dim_err.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+
+    // 4b. Direct MultivariateFactorization::recompose rollback under tight receiving limits
+    let recompose_poly = parse_mpoly(&ring2, "(257*x + y)*(x - 101*y)", &mut ctx);
+    let recompose_fac = factor_multivariate(&ring2, &recompose_poly, &mut ctx).unwrap();
+    let mut tight_work_ctx = Context::new(Limits::new().with_max_work(1), CancelFlag::new());
+    let hold_rw = tight_work_ctx.reserve(Storage::new(1, 16)).unwrap();
+    let expected_rw = tight_work_ctx.retained();
+    let err_rw = recompose_fac.recompose(&mut tight_work_ctx).unwrap_err();
+    assert_eq!(err_rw.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err_rw.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::Work)
+    );
+    assert_eq!(tight_work_ctx.retained(), expected_rw);
+    assert_eq!(tight_work_ctx.open_frames(), 0);
+    tight_work_ctx.release(hold_rw);
+    assert_eq!(tight_work_ctx.retained(), Storage::ZERO);
+
+    let mut tight_bits_ctx =
+        Context::new(Limits::new().with_max_integer_bits(4), CancelFlag::new());
+    let hold_rb = tight_bits_ctx.reserve(Storage::new(1, 16)).unwrap();
+    let expected_rb = tight_bits_ctx.retained();
+    let err_rb = recompose_fac.recompose(&mut tight_bits_ctx).unwrap_err();
+    assert_eq!(err_rb.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err_rb.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::IntegerBits)
+    );
+    assert_eq!(tight_bits_ctx.retained(), expected_rb);
+    assert_eq!(tight_bits_ctx.open_frames(), 0);
+    tight_bits_ctx.release(hold_rb);
+    assert_eq!(tight_bits_ctx.retained(), Storage::ZERO);
 
     // 5. Exact resource-limit boundaries (Work, Nodes, StorageBytes, IntegerBits)
     let rep_poly = parse_mpoly(&ring2, "(2*x^2 - 8*y^2)*(x + y + 1)", &mut ctx);

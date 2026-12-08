@@ -699,12 +699,12 @@ fn strip_univariate_contents(
     let n_vars = ring.variables().len();
     let mut work = comp.clone();
     let initial_active = active_variables(&work, n_vars);
+    let mut current_active = initial_active.clone();
 
     for var_idx in initial_active {
         if work.total_degree().unwrap_or(0) <= 1 {
             break;
         }
-        let current_active = active_variables(&work, n_vars);
         if current_active.len() <= 1 {
             break;
         }
@@ -754,6 +754,7 @@ fn strip_univariate_contents(
             ));
         };
         work = monic(ring, &next_work, context)?;
+        current_active = active_variables(&work, n_vars);
     }
 
     Ok(work)
