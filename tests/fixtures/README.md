@@ -56,6 +56,14 @@ code (see [Sources](#sources)):
   `tests/partial_fractions.rs` verifies every row through
   `kalyx::algebra::RationalFunction::from_term`,
   `kalyx::algebra::partial_fractions`, and `PartialFractions::recompose`.
+- `multivariate_factors.tsv` holds 24 expanded bivariate polynomials in $x, y$
+  over $\mathbb{Q}$ with their rational leading coefficients and complete monic
+  irreducible factorizations with multiplicities. The test
+  `multivariate_factors_fixture_matches_all_24_cases` in
+  `tests/multivariate_algebra.rs` computes every row through
+  `kalyx::algebra::factor_multivariate` across `Lex`, `GradedLex`, and
+  `GradedReverseLex` under default limits and verifies the leading coefficient,
+  irreducible factors, multiplicities, canonical ordering, and recomposition.
 
 ## Format
 
@@ -241,6 +249,22 @@ source	polynomial	terms
 row, any comment or empty line after it, or a row without exactly three
 columns, and checks that the file has 64 rows.
 
+### `multivariate_factors.tsv`
+
+```text
+polynomial	coefficient	factors
+```
+
+| Column | Meaning |
+| --- | --- |
+| `polynomial` | An expanded bivariate polynomial in $x, y$ over $\mathbb{Q}$ in the syntax of the parser. |
+| `coefficient` | The rational leading coefficient of `polynomial` written as an integer or reduced fraction `n/d`. |
+| `factors` | Semicolon-separated `factor|multiplicity` records giving each distinct monic irreducible factor `factor` in $x, y$ over $\mathbb{Q}$ and its positive multiplicity `multiplicity`. |
+
+`tests/multivariate_algebra.rs` rejects a file whose first line is not the
+header row, any comment or empty line after it, or a row without exactly three
+columns, and checks that the file has 24 rows.
+
 ## Sources
 
 The 518 rows of `integer_paths.tsv` come from
@@ -264,13 +288,16 @@ the 2 rows of `root-count-work.tsv` from
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/root-count-work.tsv`,
 the 320 rows of `factorization.tsv` from
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/factorization.tsv`,
-and the 64 rows of `partial_fractions.tsv` from
+the 64 rows of `partial_fractions.tsv` from
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/partial_fractions.tsv`,
+and the 24 rows of `multivariate_factors.tsv` from
+`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/multivariate_factors.tsv`,
 fixtures of the earlier implementation, unchanged and in their order there;
 only their comment lines were replaced by the header row. The expected
 values were computed by an independent generator with exact rational
 arithmetic on dense lists of coefficients, from the seed `0xCA53104` for
-`polynomial_algorithms.tsv` and seed `212146432` for `multivariate.tsv`;
+`polynomial_algorithms.tsv` and seed `212146432` for `multivariate.tsv` and
+`multivariate_factors.tsv`;
 the generator is not public. The SHA-256 of the
 rows below the header row is
 `6dbe7e7bba9d5f50795e30d0a797c0f95912da9feed374452f2515eae9d2cafe` for
@@ -286,9 +313,11 @@ rows below the header row is
 `3b7ad1e21076e6f3758fd01ccd569baf9dbd6a6fda19c16ce9f2154c6ebf365e` for
 `root-count-work.tsv`,
 `cb3958f743ff60953743404d90399e6bc3447bcdb2b1df581e427219a101e031` for
-`factorization.tsv`, and
+`factorization.tsv`,
 `3a0080c198bff8d2220f8ebba7907fe2dc26fcd665c0b660791cbeae54c9ca87` for
-`partial_fractions.tsv`, the same as that of the rows below the comment lines
+`partial_fractions.tsv`, and
+`f52ef0f6b631f64273a5040d5b90d837e8089fafaf8ddbe396786c59a015361e` for
+`multivariate_factors.tsv`, the same as that of the rows below the comment lines
 of the source files. The SHA-256 of the source file
 `fixtures/advanced_algebra.tsv` in `cas-project` is
 `2a1c568c22f662d16ed73b0182c7c279dd52a014209818c8281e2914bd83a9bb`,
@@ -299,6 +328,8 @@ that of `fixtures/real-roots.tsv` is
 that of `fixtures/root-count-work.tsv` is
 `0ebe788e073bf5392de15969fbbff876910ad9fd6dab755ff1101df5a8079d1b`,
 that of `fixtures/factorization.tsv` is
-`d863f82cc1fe42d39217ce913819b535a91d6782b9402a14a0c87b175a63c311`, and
+`d863f82cc1fe42d39217ce913819b535a91d6782b9402a14a0c87b175a63c311`,
 that of `fixtures/partial_fractions.tsv` is
-`b891a7fd1d8c964de8fa7c4c09c1ac6c1a03e11a03af8d473e9aaff5593ba5df`.
+`b891a7fd1d8c964de8fa7c4c09c1ac6c1a03e11a03af8d473e9aaff5593ba5df`, and
+that of `fixtures/multivariate_factors.tsv` is
+`ea27fdcbf294ee324a802936d8845d9975567a0539922fbedd707c4f3d2dd995`.
