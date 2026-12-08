@@ -390,6 +390,13 @@ fn exact_divide_inner(
         };
         q_max[k] = diff;
     }
+    let Some(q_total_max) = dividend
+        .total_degree()
+        .unwrap_or(0)
+        .checked_sub(divisor.total_degree().unwrap_or(0))
+    else {
+        return Ok(None);
+    };
     let mut quotient = ring.zero(context)?;
     let mut working = dividend.clone();
     let mut q_exp = vec![0_u32; n_vars];
@@ -400,12 +407,17 @@ fn exact_divide_inner(
             return Ok(None);
         }
         let lt_exp_owned = lt_exp.to_vec();
+        let mut q_total = 0_u64;
         for k in 0..n_vars {
             let diff = lt_exp_owned[k] - d_exp[k];
             if diff > q_max[k] {
                 return Ok(None);
             }
             q_exp[k] = diff;
+            q_total = q_total.saturating_add(u64::from(diff));
+        }
+        if q_total > u64::from(q_total_max) {
+            return Ok(None);
         }
         let q_coeff = Rationals.divide(lt_coeff, d_coeff, context)?;
         let q_term = ring.from_terms(&[(&q_exp, q_coeff)], context)?;

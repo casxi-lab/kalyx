@@ -1208,6 +1208,9 @@ fn sparse_exact_divide<D: SparseDomain>(
         };
         q_max[v] = diff;
     }
+    let Some(q_total_max) = dividend.total_degree().checked_sub(divisor.total_degree()) else {
+        return Ok(None);
+    };
 
     let Some((d_lt_exp, d_lt_coeff)) = divisor.terms.last() else {
         return Err(internal("nonzero sparse polynomial has no leading term"));
@@ -1225,12 +1228,17 @@ fn sparse_exact_divide<D: SparseDomain>(
             return Ok(None);
         };
         let mut q_exp = Vec::with_capacity(n_vars);
+        let mut q_total = 0_u64;
         for v in 0..n_vars {
             let diff = rem_lt_exp[v] - d_lt_exp[v];
             if diff > q_max[v] {
                 return Ok(None);
             }
             q_exp.push(diff);
+            q_total = q_total.saturating_add(u64::from(diff));
+        }
+        if q_total > q_total_max {
+            return Ok(None);
         }
 
         for (d_exp, d_coeff) in d_tail {

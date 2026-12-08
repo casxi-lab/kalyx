@@ -708,7 +708,7 @@ fn multivariate_fast_paths_enforce_receiving_context_limits_and_exact_divide_deg
     );
 
     // 3. exact_divide returns Ok(None) rather than ResourceLimit(Exponent) when a
-    //    non-divisible pair lies near max_exponent.
+    //    non-divisible pair lies near max_exponent (both per-variable and total-degree bounds).
     let dividend_near = expand_poly(&ring, "x*y^5", &mut build_ctx);
     let divisor_near = expand_poly(&ring, "x + y^2", &mut build_ctx);
     let mut bound_ctx = Context::new(Limits::new().with_max_exponent(6), CancelFlag::new());
@@ -716,5 +716,20 @@ fn multivariate_fast_paths_enforce_receiving_context_limits_and_exact_divide_deg
     assert!(
         got.is_none(),
         "non-divisible pair near max_exponent must return Ok(None) via per-variable degree bound"
+    );
+
+    let dividend_same_deg = expand_poly(&ring, "x^3 + y^3", &mut build_ctx);
+    let divisor_same_deg = expand_poly(&ring, "x + y^3", &mut build_ctx);
+    let mut tight_total_ctx = Context::new(Limits::new().with_max_exponent(3), CancelFlag::new());
+    let got_same_deg = exact_divide(
+        &ring,
+        &dividend_same_deg,
+        &divisor_same_deg,
+        &mut tight_total_ctx,
+    )
+    .unwrap();
+    assert!(
+        got_same_deg.is_none(),
+        "non-divisible same-degree pair near max_exponent must return Ok(None) via total-degree bound"
     );
 }
