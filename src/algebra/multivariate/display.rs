@@ -21,10 +21,6 @@ pub(crate) fn write_piece(out: &mut String, piece: &str, context: &mut Context) 
 ///
 /// Charges every emitted byte via [`Context::charge_output`] before appending
 /// it so any limit, cancellation, or deadline failure returns no partial output.
-#[allow(
-    dead_code,
-    reason = "crate-internal formatter shared with command entry and multivariate factorization"
-)]
 pub(crate) fn format_multivariate_ring(
     ring: &MultivariateRing<Rationals>,
     context: &mut Context,

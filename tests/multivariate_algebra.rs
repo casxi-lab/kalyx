@@ -1,11 +1,14 @@
-//! Integration and property tests for ordered multivariate polynomial division
-//! and multimodular multivariate GCD over $\mathbb{Q}[x_1, \dots, x_n]$.
+//! Integration and property tests for ordered multivariate polynomial division,
+//! multimodular multivariate GCD, and complete multivariate factorization over
+//! $\mathbb{Q}[x_1, \dots, x_n]$.
 //!
 //! These tests exercise `kalyx::algebra::{multivariate_divide,
-//! MultivariateDivision, multivariate_gcd}` strictly through public interfaces
-//! and compare `multivariate_gcd` against an independent recursive primitive
-//! polynomial remainder sequence (PRS) reference implementation over
-//! $\mathbb{Z}[x_1, \dots, x_n]$.
+//! MultivariateDivision, multivariate_gcd, factor_multivariate,
+//! MultivariateFactor, MultivariateFactorization}` strictly through public
+//! interfaces, compare `multivariate_gcd` against an independent recursive
+//! primitive polynomial remainder sequence (PRS) reference implementation over
+//! $\mathbb{Z}[x_1, \dots, x_n]$, and verify `factor_multivariate` against
+//! `tests/fixtures/multivariate_factors.tsv` and algebraic invariants.
 
 #![allow(
     clippy::panic,
@@ -14,11 +17,15 @@
     reason = "integration and property tests panic with diagnostic context on failed invariants"
 )]
 
+use std::cmp::Ordering;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::Instant;
 
-use kalyx::algebra::{MultivariateDivision, multivariate_divide, multivariate_gcd};
+use kalyx::algebra::{
+    MultivariateDivision, MultivariateFactorization, factor_multivariate, multivariate_divide,
+    multivariate_gcd,
+};
 use kalyx::coefficient::{CoefficientField, CoefficientRing, Rationals};
 use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage};
 use kalyx::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRing};
@@ -1748,4 +1755,937 @@ fn multivariate_division_and_gcd_respect_exact_limits_cancellation_rollback_and_
     println!(
         "resource-boundary\tdiv_work={div_exact_work}\tdiv_points={div_charge_points}\tgcd_work={gcd_exact_work}\tgcd_points={gcd_charge_points}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Multivariate factorization helpers
+
+const MULTIVARIATE_FACTORS_HEADER: &str = "polynomial\tcoefficient\tfactors";
+const MULTIVARIATE_FACTORS_EXPECTED_ROWS: usize = 24;
+
+#[derive(Debug)]
+struct MultivariateFactorFixtureRow {
+    polynomial: String,
+    coefficient: String,
+    factors: Vec<(String, u64)>,
+}
+
+fn parse_multivariate_factors_fixture(
+    text: &str,
+) -> Result<Vec<MultivariateFactorFixtureRow>, String> {
+    let mut lines = text.lines();
+    let header = lines
+        .next()
+        .ok_or_else(|| "missing TSV header row".to_string())?;
+    if header != MULTIVARIATE_FACTORS_HEADER {
+        return Err(format!("unexpected header row: {header:?}"));
+    }
+
+    let mut rows = Vec::new();
+    for (idx, line) in lines.enumerate() {
+        let line_no = idx + 2;
+        if line.is_empty() {
+            return Err(format!("line {line_no}: unexpected empty line"));
+        }
+        if line.starts_with('#') {
+            return Err(format!("line {line_no}: unexpected comment line"));
+        }
+        let cols: Vec<&str> = line.split('\t').collect();
+        if cols.len() != 3 {
+            return Err(format!(
+                "line {line_no}: expected 3 columns, found {}",
+                cols.len()
+            ));
+        }
+        if cols[0].is_empty() || cols[1].is_empty() || cols[2].is_empty() {
+            return Err(format!("line {line_no}: empty field"));
+        }
+        let mut factors = Vec::new();
+        for piece in cols[2].split(';') {
+            let parts: Vec<&str> = piece.split('|').collect();
+            if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() {
+                return Err(format!("line {line_no}: malformed factor entry {piece:?}"));
+            }
+            let mult = parts[1]
+                .parse::<u64>()
+                .map_err(|err| format!("line {line_no}: bad multiplicity {:?}: {err}", parts[1]))?;
+            if mult == 0 {
+                return Err(format!("line {line_no}: multiplicity must be positive"));
+            }
+            factors.push((parts[0].to_string(), mult));
+        }
+        rows.push(MultivariateFactorFixtureRow {
+            polynomial: cols[0].to_string(),
+            coefficient: cols[1].to_string(),
+            factors,
+        });
+    }
+
+    if rows.len() != MULTIVARIATE_FACTORS_EXPECTED_ROWS {
+        return Err(format!(
+            "expected {MULTIVARIATE_FACTORS_EXPECTED_ROWS} rows, found {}",
+            rows.len()
+        ));
+    }
+    Ok(rows)
+}
+
+fn parse_rational_str(text: &str, ctx: &mut Context) -> Rational {
+    let trimmed = text.trim();
+    if let Some((num_s, den_s)) = trimmed.split_once('/') {
+        let num = num_s.parse::<i64>().expect("parse rational numerator");
+        let den = den_s.parse::<i64>().expect("parse rational denominator");
+        Rational::new(Integer::from(num), Integer::from(den), ctx).unwrap()
+    } else {
+        let num = trimmed.parse::<i64>().expect("parse integer rational");
+        Rational::from(num)
+    }
+}
+
+/// Independent canonical order comparator for multivariate factors:
+/// ascending total degree, then lexicographic comparison of terms in strictly
+/// descending `ring.order()` (monomial then rational coefficient; shorter term
+/// list precedes longer).
+fn compare_canonical_factor(
+    ring: &MultivariateRing<Rationals>,
+    left: &MultivariatePolynomial<Rationals>,
+    right: &MultivariatePolynomial<Rationals>,
+    ctx: &mut Context,
+) -> Ordering {
+    let deg_ord = left.total_degree().cmp(&right.total_degree());
+    if deg_ord != Ordering::Equal {
+        return deg_ord;
+    }
+
+    let order = ring.order();
+    let mut left_iter = left.terms().rev();
+    let mut right_iter = right.terms().rev();
+    loop {
+        match (left_iter.next(), right_iter.next()) {
+            (Some((l_exp, l_coeff)), Some((r_exp, r_coeff))) => {
+                let exp_ord = order.compare_exponents(l_exp, r_exp);
+                if exp_ord != Ordering::Equal {
+                    return exp_ord;
+                }
+                let coeff_ord = l_coeff.compare(r_coeff, ctx).unwrap();
+                if coeff_ord != Ordering::Equal {
+                    return coeff_ord;
+                }
+            }
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (None, None) => return Ordering::Equal,
+        }
+    }
+}
+
+fn assert_factorization_invariants(
+    ring: &MultivariateRing<Rationals>,
+    input: &MultivariatePolynomial<Rationals>,
+    fac: &MultivariateFactorization,
+    ctx: &mut Context,
+    label: &str,
+) {
+    let recomposed = fac
+        .recompose(ctx)
+        .expect("recompose multivariate factorization");
+    assert_mpoly_eq(&recomposed, input, &format!("{label}: recomposition"));
+
+    if input.is_zero() {
+        assert!(
+            fac.leading().is_zero(),
+            "{label}: zero input leading must be 0"
+        );
+        assert!(
+            fac.factors().is_empty(),
+            "{label}: zero input has no factors"
+        );
+        return;
+    }
+
+    let (_, input_lc) = input
+        .leading_term()
+        .expect("nonzero input must have a leading term");
+    assert_eq!(fac.leading(), input_lc, "{label}: leading coefficient");
+
+    if input.total_degree() == Some(0) {
+        assert!(
+            fac.factors().is_empty(),
+            "{label}: nonzero constant has no factors"
+        );
+        return;
+    }
+
+    assert!(
+        !fac.factors().is_empty(),
+        "{label}: non-constant polynomial must have at least one factor"
+    );
+    for (idx, entry) in fac.factors().iter().enumerate() {
+        assert!(
+            entry.multiplicity() >= 1,
+            "{label}: factor[{idx}] multiplicity must be positive"
+        );
+        assert!(
+            entry.factor().total_degree().is_some_and(|deg| deg >= 1),
+            "{label}: factor[{idx}] must be non-constant"
+        );
+        assert!(
+            ring.is_monic(entry.factor(), ctx).unwrap(),
+            "{label}: factor[{idx}] must be monic under ring order"
+        );
+    }
+
+    for pair in fac.factors().windows(2) {
+        let ord = compare_canonical_factor(ring, pair[0].factor(), pair[1].factor(), ctx);
+        assert_eq!(
+            ord,
+            Ordering::Less,
+            "{label}: factors must be strictly increasing in canonical order"
+        );
+    }
+}
+
+fn assert_factorization_display_invariants(fac: &MultivariateFactorization, label: &str) -> String {
+    let mut ctx1 = default_context();
+    let text1 = fac.format_display(&mut ctx1).unwrap();
+    let exact_bytes = u64::try_from(text1.len()).unwrap();
+    assert_eq!(
+        ctx1.output_used(),
+        exact_bytes,
+        "{label}: output_used must equal formatted byte length"
+    );
+    assert_eq!(ctx1.retained(), Storage::ZERO, "{label}: display retained");
+    assert!(
+        text1.bytes().all(|b| (0x20..=0x7E).contains(&b)),
+        "{label}: display must be printable ASCII"
+    );
+
+    let mut ctx2 = default_context();
+    let text2 = fac.format_display(&mut ctx2).unwrap();
+    assert_eq!(text1, text2, "{label}: deterministic display");
+    assert_eq!(ctx2.output_used(), exact_bytes, "{label}: run2 output_used");
+
+    let mut ctx_exact = Context::new(
+        Limits::new().with_max_output_bytes(exact_bytes),
+        CancelFlag::new(),
+    );
+    let exact_text = fac.format_display(&mut ctx_exact).unwrap();
+    assert_eq!(exact_text, text1, "{label}: exact output budget text");
+    assert_eq!(ctx_exact.output_used(), exact_bytes);
+    assert_eq!(ctx_exact.retained(), Storage::ZERO);
+
+    let mut ctx_short = Context::new(
+        Limits::new().with_max_output_bytes(exact_bytes - 1),
+        CancelFlag::new(),
+    );
+    let pre_res = ctx_short.reserve(Storage::new(2, 32)).unwrap();
+    let expected_ret = ctx_short.retained();
+    let err = fac.format_display(&mut ctx_short).unwrap_err();
+    assert_eq!(
+        err.kind(),
+        ErrorKind::ResourceLimit,
+        "{label}: short output err"
+    );
+    let exceeded = err.exceeded().unwrap();
+    assert_eq!(
+        exceeded.id(),
+        &LimitId::Field(LimitField::OutputBytes),
+        "{label}: short output field"
+    );
+    assert_eq!(exceeded.allowed(), exact_bytes - 1);
+    assert!(ctx_short.output_used() < exact_bytes);
+    assert_eq!(ctx_short.retained(), expected_ret);
+    ctx_short.release(pre_res);
+    assert_eq!(ctx_short.retained(), Storage::ZERO);
+
+    text1
+}
+
+/// Binary searches the smallest limit value in `[1, upper]` for which
+/// `factor_multivariate` succeeds, then asserts that `min - 1` fails with
+/// `ErrorKind::ResourceLimit` naming `field` and leaves retained storage clean.
+fn assert_exact_factor_limit_boundary(
+    ring: &MultivariateRing<Rationals>,
+    poly: &MultivariatePolynomial<Rationals>,
+    field: LimitField,
+    upper: u64,
+    set_limit: impl Fn(Limits, u64) -> Limits,
+    label: &str,
+) -> u64 {
+    let mut lo = 1_u64;
+    let mut hi = upper;
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let mut ctx = Context::new(set_limit(Limits::new(), mid), CancelFlag::new());
+        if factor_multivariate(ring, poly, &mut ctx).is_ok() {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    let min_val = lo;
+    assert!(
+        min_val > 1,
+        "{label}: minimum limit {min_val} should exceed 1"
+    );
+
+    // Passing at exact minimum
+    let mut pass_ctx = Context::new(set_limit(Limits::new(), min_val), CancelFlag::new());
+    let fac = factor_multivariate(ring, poly, &mut pass_ctx)
+        .unwrap_or_else(|e| panic!("{label}: expected pass at {min_val}, got {e:?}"));
+    assert_eq!(pass_ctx.retained(), Storage::ZERO, "{label}: pass retained");
+    assert_eq!(pass_ctx.open_frames(), 0, "{label}: pass frames");
+    let mut check_ctx = roomy_context();
+    assert_factorization_invariants(ring, poly, &fac, &mut check_ctx, label);
+
+    // Strict failure at min_val - 1 with zero pre-held reservation
+    let mut strict_fail_ctx =
+        Context::new(set_limit(Limits::new(), min_val - 1), CancelFlag::new());
+    let strict_err = factor_multivariate(ring, poly, &mut strict_fail_ctx).expect_err(&format!(
+        "{label}: expected strict failure at {}",
+        min_val - 1
+    ));
+    assert_eq!(
+        strict_err.kind(),
+        ErrorKind::ResourceLimit,
+        "{label}: strict error kind"
+    );
+    let strict_exceeded = strict_err.exceeded().unwrap();
+    assert_eq!(
+        strict_exceeded.id(),
+        &LimitId::Field(field),
+        "{label}: strict limit field"
+    );
+    assert_eq!(
+        strict_exceeded.allowed(),
+        min_val - 1,
+        "{label}: strict allowed value"
+    );
+    assert_eq!(
+        strict_fail_ctx.retained(),
+        Storage::ZERO,
+        "{label}: strict fail retained"
+    );
+    assert_eq!(
+        strict_fail_ctx.open_frames(),
+        0,
+        "{label}: strict fail frames"
+    );
+
+    // Failing at min_val - 1 with a pre-held reservation verifies rollback leaves retained intact
+    let mut fail_ctx = Context::new(set_limit(Limits::new(), min_val - 1), CancelFlag::new());
+    let hold = fail_ctx.reserve(Storage::new(1, 16)).unwrap();
+    let expected_ret = fail_ctx.retained();
+    let err = factor_multivariate(ring, poly, &mut fail_ctx)
+        .expect_err(&format!("{label}: expected failure at {}", min_val - 1));
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{label}: error kind");
+    let exceeded = err.exceeded().unwrap();
+    assert_eq!(
+        exceeded.id(),
+        &LimitId::Field(field),
+        "{label}: limit field"
+    );
+    assert_eq!(exceeded.allowed(), min_val - 1, "{label}: allowed value");
+    assert_eq!(fail_ctx.retained(), expected_ret, "{label}: fail retained");
+    assert_eq!(fail_ctx.open_frames(), 0, "{label}: fail frames");
+    fail_ctx.release(hold);
+    assert_eq!(
+        fail_ctx.retained(),
+        Storage::ZERO,
+        "{label}: post-release retained"
+    );
+
+    min_val
+}
+
+// ---------------------------------------------------------------------------
+// Test 5: GCD succeeds within budget where full factorization hits work limit
+
+#[test]
+fn multivariate_gcd_succeeds_within_budget_where_full_factorization_hits_work_limit() {
+    let mut build_ctx = roomy_context();
+    let ring =
+        MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::Lex, &mut build_ctx).unwrap();
+    let (a_8, b_8, g_8) = build_linear_product_pair(&ring, 8, &mut build_ctx);
+
+    // 1. Default Limits::new(): multivariate_gcd succeeds while factor_multivariate hits max_work.
+    let mut ctx_gcd_def = default_context();
+    let got_def = multivariate_gcd(&ring, &a_8, &b_8, &mut ctx_gcd_def).unwrap();
+    let mgcd_work = ctx_gcd_def.work_used();
+    assert_mpoly_eq(&got_def, &g_8, "default limits gcd(A_8, B_8)");
+    assert_eq!(ctx_gcd_def.retained(), Storage::ZERO);
+    assert_eq!(ctx_gcd_def.open_frames(), 0);
+    assert!(
+        mgcd_work < Limits::new().get(LimitField::Work),
+        "multivariate_gcd(A_8, B_8) work {mgcd_work} must fit within default work limit"
+    );
+
+    let mut ctx_fac_def = default_context();
+    let fac_def_err = factor_multivariate(&ring, &a_8, &mut ctx_fac_def).unwrap_err();
+    assert_eq!(fac_def_err.kind(), ErrorKind::ResourceLimit);
+    let fac_def_exc = fac_def_err.exceeded().unwrap();
+    assert_eq!(fac_def_exc.id(), &LimitId::Field(LimitField::Work));
+    assert_eq!(fac_def_exc.allowed(), Limits::new().get(LimitField::Work));
+    assert_eq!(ctx_fac_def.retained(), Storage::ZERO);
+    assert_eq!(ctx_fac_def.open_frames(), 0);
+
+    // 2. Exact mgcd_work limit: multivariate_gcd still succeeds; factor_multivariate fails cleanly.
+    let exact_limits = Limits::new().with_max_work(mgcd_work);
+    let mut ctx_gcd_exact = Context::new(exact_limits, CancelFlag::new());
+    let got_exact = multivariate_gcd(&ring, &a_8, &b_8, &mut ctx_gcd_exact).unwrap();
+    assert_mpoly_eq(&got_exact, &g_8, "exact mgcd_work gcd(A_8, B_8)");
+    assert_eq!(ctx_gcd_exact.work_used(), mgcd_work);
+    assert_eq!(ctx_gcd_exact.retained(), Storage::ZERO);
+    assert_eq!(ctx_gcd_exact.open_frames(), 0);
+
+    let mut ctx_fac_exact = Context::new(exact_limits, CancelFlag::new());
+    let hold = ctx_fac_exact.reserve(Storage::new(2, 32)).unwrap();
+    let expected_ret = ctx_fac_exact.retained();
+    let fac_exact_err = factor_multivariate(&ring, &a_8, &mut ctx_fac_exact).unwrap_err();
+    assert_eq!(fac_exact_err.kind(), ErrorKind::ResourceLimit);
+    let fac_exact_exc = fac_exact_err.exceeded().unwrap();
+    assert_eq!(fac_exact_exc.id(), &LimitId::Field(LimitField::Work));
+    assert_eq!(fac_exact_exc.allowed(), mgcd_work);
+    assert_eq!(ctx_fac_exact.retained(), expected_ret);
+    assert_eq!(ctx_fac_exact.open_frames(), 0);
+    ctx_fac_exact.release(hold);
+    assert_eq!(ctx_fac_exact.retained(), Storage::ZERO);
+}
+
+// ---------------------------------------------------------------------------
+// Test 6: Multivariate factorization invariants, canonical order, limits, cancel, stack
+
+#[test]
+fn multivariate_factorization_recompose_and_canonical_ordering() {
+    let mut ctx = roomy_context();
+    let orders = [
+        MonomialOrder::Lex,
+        MonomialOrder::GradedLex,
+        MonomialOrder::GradedReverseLex,
+    ];
+
+    // 1. 0-variable ring Q[] across all three orders: zero and rational constants
+    for order in orders {
+        let ring0 = MultivariateRing::new(Rationals, &[], order, &mut ctx).unwrap();
+        let zero = ring0.zero(&mut ctx).unwrap();
+        let fac_z = factor_multivariate(&ring0, &zero, &mut ctx).unwrap();
+        assert_factorization_invariants(&ring0, &zero, &fac_z, &mut ctx, &format!("Q[] {order} 0"));
+        let disp_z = assert_factorization_display_invariants(&fac_z, &format!("Q[] {order} 0"));
+        assert!(disp_z.ends_with("coefficient: 0; factors: none"));
+
+        for (num, den) in [(5_i64, 1_i64), (-7, 1), (3, 4), (-11, 6)] {
+            let val = Rational::new(Integer::from(num), Integer::from(den), &mut ctx).unwrap();
+            let c = ring0.constant(&val, &mut ctx).unwrap();
+            let fac_c = factor_multivariate(&ring0, &c, &mut ctx).unwrap();
+            assert_factorization_invariants(
+                &ring0,
+                &c,
+                &fac_c,
+                &mut ctx,
+                &format!("Q[] {order} {num}/{den}"),
+            );
+            let disp_c = assert_factorization_display_invariants(
+                &fac_c,
+                &format!("Q[] {order} {num}/{den}"),
+            );
+            assert!(disp_c.ends_with("; factors: none"));
+        }
+    }
+
+    // 2. 2-variable cases across all three orders
+    let cases_2v: &[(&str, usize, &str)] = &[
+        ("0", 0, "zero-2v"),
+        ("7", 0, "const-pos-2v"),
+        ("-5/3", 0, "const-neg-frac-2v"),
+        ("x^3*y^2", 2, "pure-monomial"),
+        ("6*x^2*y^3*(x + y)", 3, "monomial-content"),
+        ("-6*x^2 + 24*y^2", 2, "non-monic-diff-squares"),
+        ("3/2*x^2 - 6*y^2", 2, "fractional-diff-squares"),
+        ("-4*(x + y)^3*(x - 2*y)^2", 2, "repeated-linear"),
+        ("(x^2 - 1)*(y^2 + 1)", 3, "univariate-factors-in-2v"),
+        ("x^3 - 1", 2, "pure-x-in-2v"),
+        ("y^2 - 4", 2, "pure-y-in-2v"),
+        ("x^2 - 4*y^2", 2, "x2-4y2"),
+        ("(x + y)*(1 + y - x^2)", 2, "mixed-deg-1"),
+        ("(y - x^2)*(x + y + 1)", 2, "mixed-deg-2"),
+    ];
+
+    for order in orders {
+        let ring2 = MultivariateRing::new(Rationals, &["x", "y"], order, &mut ctx).unwrap();
+        for &(expr, expected_distinct, tag) in cases_2v {
+            let poly = parse_mpoly(&ring2, expr, &mut ctx);
+            let fac = factor_multivariate(&ring2, &poly, &mut ctx).unwrap();
+            let label = format!("2v-{order}-{tag}");
+            assert_eq!(
+                fac.factors().len(),
+                expected_distinct,
+                "{label}: distinct irreducible factor count"
+            );
+            assert_factorization_invariants(&ring2, &poly, &fac, &mut ctx, &label);
+            assert_factorization_display_invariants(&fac, &label);
+        }
+    }
+
+    // 3. 3-variable products of known irreducibles across all three orders
+    let cases_3v: &[(&str, usize, &str)] = &[
+        ("0", 0, "zero-3v"),
+        ("-9/4", 0, "const-3v"),
+        ("x^2 + y^2 + z^2", 1, "irreducible-sum-squares-3v"),
+        ("(x + y + z)*(x*y + z)", 2, "linear-times-bilinear-3v"),
+        ("(x^2 + y)*(y^2 + z)", 2, "coupled-quadratics-3v"),
+        ("2*x*y*z*(x + y + z)^2", 4, "monomial-content-3v"),
+    ];
+
+    for order in orders {
+        let ring3 = MultivariateRing::new(Rationals, &["x", "y", "z"], order, &mut ctx).unwrap();
+        for &(expr, expected_distinct, tag) in cases_3v {
+            let poly = parse_mpoly(&ring3, expr, &mut ctx);
+            let fac = factor_multivariate(&ring3, &poly, &mut ctx).unwrap();
+            let label = format!("3v-{order}-{tag}");
+            assert_eq!(
+                fac.factors().len(),
+                expected_distinct,
+                "{label}: distinct irreducible factor count"
+            );
+            assert_factorization_invariants(&ring3, &poly, &fac, &mut ctx, &label);
+            assert_factorization_display_invariants(&fac, &label);
+        }
+    }
+
+    // 3b. Block elimination order and direct 1-variable ring Q[x]
+    let ring_block = MultivariateRing::new(
+        Rationals,
+        &["x", "y", "z"],
+        MonomialOrder::block(1),
+        &mut ctx,
+    )
+    .unwrap();
+    let block_poly = parse_mpoly(&ring_block, "(3*x + 2*y^2 + 5*z^3)*(x + y + 1)", &mut ctx);
+    let fac_block = factor_multivariate(&ring_block, &block_poly, &mut ctx).unwrap();
+    assert_eq!(fac_block.leading(), &Rational::from(3_i64));
+    assert_eq!(fac_block.factors().len(), 2);
+    assert_factorization_invariants(
+        &ring_block,
+        &block_poly,
+        &fac_block,
+        &mut ctx,
+        "3v-block(1)",
+    );
+    let block_disp = assert_factorization_display_invariants(&fac_block, "3v-block(1)");
+    assert!(
+        block_disp.starts_with("ring: Q[x,y,z]; order: block(1); coefficient: 3; factors: "),
+        "unexpected block(1) display: {block_disp}"
+    );
+
+    let ring1 = MultivariateRing::new(Rationals, &["x"], MonomialOrder::Lex, &mut ctx).unwrap();
+    let uni_poly = parse_mpoly(&ring1, "2*x^3 - 2*x", &mut ctx);
+    let fac_uni = factor_multivariate(&ring1, &uni_poly, &mut ctx).unwrap();
+    assert_eq!(fac_uni.leading(), &Rational::from(2_i64));
+    assert_eq!(fac_uni.factors().len(), 3);
+    assert_factorization_invariants(&ring1, &uni_poly, &fac_uni, &mut ctx, "1v-Q[x]");
+    assert_eq!(
+        assert_factorization_display_invariants(&fac_uni, "1v-Q[x]"),
+        "ring: Q[x]; order: lex; coefficient: 2; factors: (x)^1, (x - 1)^1, (x + 1)^1"
+    );
+
+    // 4. Dimension mismatch -> FaultKind::OutsideDomain
+    let ring2 =
+        MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::Lex, &mut ctx).unwrap();
+    let poly1 = parse_mpoly(&ring1, "x^2 - 1", &mut ctx);
+    let dim_err = factor_multivariate(&ring2, &poly1, &mut ctx).unwrap_err();
+    assert_eq!(dim_err.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+
+    // 4b. Direct MultivariateFactorization::recompose rollback under tight receiving limits
+    let recompose_poly = parse_mpoly(&ring2, "(257*x + y)*(x - 101*y)", &mut ctx);
+    let recompose_fac = factor_multivariate(&ring2, &recompose_poly, &mut ctx).unwrap();
+    let mut tight_work_ctx = Context::new(Limits::new().with_max_work(1), CancelFlag::new());
+    let hold_rw = tight_work_ctx.reserve(Storage::new(1, 16)).unwrap();
+    let expected_rw = tight_work_ctx.retained();
+    let err_rw = recompose_fac.recompose(&mut tight_work_ctx).unwrap_err();
+    assert_eq!(err_rw.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err_rw.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::Work)
+    );
+    assert_eq!(tight_work_ctx.retained(), expected_rw);
+    assert_eq!(tight_work_ctx.open_frames(), 0);
+    tight_work_ctx.release(hold_rw);
+    assert_eq!(tight_work_ctx.retained(), Storage::ZERO);
+
+    let mut tight_bits_ctx =
+        Context::new(Limits::new().with_max_integer_bits(4), CancelFlag::new());
+    let hold_rb = tight_bits_ctx.reserve(Storage::new(1, 16)).unwrap();
+    let expected_rb = tight_bits_ctx.retained();
+    let err_rb = recompose_fac.recompose(&mut tight_bits_ctx).unwrap_err();
+    assert_eq!(err_rb.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err_rb.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::IntegerBits)
+    );
+    assert_eq!(tight_bits_ctx.retained(), expected_rb);
+    assert_eq!(tight_bits_ctx.open_frames(), 0);
+    tight_bits_ctx.release(hold_rb);
+    assert_eq!(tight_bits_ctx.retained(), Storage::ZERO);
+
+    // 5. Exact resource-limit boundaries (Work, Nodes, StorageBytes, IntegerBits)
+    let rep_poly = parse_mpoly(&ring2, "(2*x^2 - 8*y^2)*(x + y + 1)", &mut ctx);
+    let rep_snap = (
+        rep_poly.monomials().to_vec(),
+        rep_poly.coefficients().to_vec(),
+    );
+
+    let probe = CountingProbe::never();
+    let mut measure_ctx =
+        Context::with_observers(Limits::new(), Box::new(FixedClock), Box::new(probe.clone()));
+    let rep_baseline = factor_multivariate(&ring2, &rep_poly, &mut measure_ctx).unwrap();
+    let exact_work = measure_ctx.work_used();
+    let charge_points = probe.polls();
+    assert!(exact_work > 1 && charge_points > 0);
+    assert_eq!(measure_ctx.retained(), Storage::ZERO);
+    assert_eq!(measure_ctx.open_frames(), 0);
+    assert_eq!(rep_baseline.factors().len(), 3);
+
+    // Work boundary (exact and exact - 1)
+    let mut work_pass_ctx =
+        Context::new(Limits::new().with_max_work(exact_work), CancelFlag::new());
+    let work_pass = factor_multivariate(&ring2, &rep_poly, &mut work_pass_ctx).unwrap();
+    assert_eq!(work_pass_ctx.work_used(), exact_work);
+    assert_eq!(work_pass_ctx.retained(), Storage::ZERO);
+    assert_eq!(work_pass_ctx.open_frames(), 0);
+    assert_eq!(work_pass.factors().len(), rep_baseline.factors().len());
+
+    let mut work_fail_ctx = Context::new(
+        Limits::new().with_max_work(exact_work - 1),
+        CancelFlag::new(),
+    );
+    let hold_w = work_fail_ctx.reserve(Storage::new(2, 32)).unwrap();
+    let ret_w = work_fail_ctx.retained();
+    let err_w = factor_multivariate(&ring2, &rep_poly, &mut work_fail_ctx).unwrap_err();
+    assert_eq!(err_w.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err_w.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::Work)
+    );
+    assert_eq!(err_w.exceeded().unwrap().allowed(), exact_work - 1);
+    assert_eq!(work_fail_ctx.retained(), ret_w);
+    assert_eq!(work_fail_ctx.open_frames(), 0);
+    work_fail_ctx.release(hold_w);
+    assert_eq!(work_fail_ctx.retained(), Storage::ZERO);
+
+    // Nodes, StorageBytes, IntegerBits exact one-below boundaries
+    let min_nodes = assert_exact_factor_limit_boundary(
+        &ring2,
+        &rep_poly,
+        LimitField::Nodes,
+        Limits::new().get(LimitField::Nodes),
+        Limits::with_max_nodes,
+        "factor-limit-nodes",
+    );
+    let min_storage_bytes = assert_exact_factor_limit_boundary(
+        &ring2,
+        &rep_poly,
+        LimitField::StorageBytes,
+        Limits::new().get(LimitField::StorageBytes),
+        Limits::with_max_storage_bytes,
+        "factor-limit-storage-bytes",
+    );
+    let big_bits_poly = parse_mpoly(&ring2, "(1000003*x^2 - 4000012*y^2)*(x + y + 1)", &mut ctx);
+    let min_integer_bits = assert_exact_factor_limit_boundary(
+        &ring2,
+        &big_bits_poly,
+        LimitField::IntegerBits,
+        Limits::new().get(LimitField::IntegerBits),
+        Limits::with_max_integer_bits,
+        "factor-limit-integer-bits",
+    );
+
+    // 6. Cancellation via CancelFlag and at every charge point 1..=charge_points
+    let flag = CancelFlag::new();
+    flag.cancel();
+    let mut flag_ctx = Context::new(Limits::new(), flag);
+    let hold_f = flag_ctx.reserve(Storage::new(1, 16)).unwrap();
+    let ret_f = flag_ctx.retained();
+    let flag_err = factor_multivariate(&ring2, &rep_poly, &mut flag_ctx).unwrap_err();
+    assert_eq!(flag_err.kind(), ErrorKind::Cancelled);
+    assert_eq!(flag_ctx.retained(), ret_f);
+    assert_eq!(flag_ctx.open_frames(), 0);
+    flag_ctx.release(hold_f);
+    assert_eq!(flag_ctx.retained(), Storage::ZERO);
+
+    for k in 1..=charge_points {
+        let c_probe = CountingProbe::after(k - 1);
+        let mut c_ctx = Context::with_observers(
+            Limits::new(),
+            Box::new(FixedClock),
+            Box::new(c_probe.clone()),
+        );
+        let hold = c_ctx.reserve(Storage::new(1, 16)).unwrap();
+        let ret = c_ctx.retained();
+        let err = factor_multivariate(&ring2, &rep_poly, &mut c_ctx).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Cancelled, "factor cancel k={k}");
+        assert_eq!(c_probe.polls(), k, "factor cancel polls k={k}");
+        assert_eq!(c_ctx.retained(), ret, "factor cancel retained k={k}");
+        assert_eq!(c_ctx.open_frames(), 0, "factor cancel frames k={k}");
+        c_ctx.release(hold);
+        assert_eq!(c_ctx.retained(), Storage::ZERO);
+    }
+
+    assert_eq!(rep_poly.monomials(), rep_snap.0.as_slice());
+    assert_eq!(rep_poly.coefficients(), rep_snap.1.as_slice());
+
+    // 7. 4-variable product on a 2 MiB thread stack
+    let handle = std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let mut t_ctx = roomy_context();
+            for order in [MonomialOrder::Lex, MonomialOrder::GradedReverseLex] {
+                let ring4 =
+                    MultivariateRing::new(Rationals, &["x", "y", "z", "w"], order, &mut t_ctx)
+                        .unwrap();
+                let prod = parse_mpoly(&ring4, "(x + y)*(z - w + 1)*(x + z + 2)", &mut t_ctx);
+                let fac = factor_multivariate(&ring4, &prod, &mut t_ctx).unwrap();
+                assert_eq!(fac.factors().len(), 3, "4-var factor count {order}");
+                assert_factorization_invariants(
+                    &ring4,
+                    &prod,
+                    &fac,
+                    &mut t_ctx,
+                    &format!("4-var-stack-{order}"),
+                );
+                assert_eq!(t_ctx.retained(), Storage::ZERO);
+                assert_eq!(t_ctx.open_frames(), 0);
+            }
+        })
+        .expect("spawn 2 MiB stack thread for 4-variable factorization");
+    handle.join().expect("2 MiB stack thread panicked");
+
+    eprintln!(
+        "factor-limits\twork={exact_work}\tpoints={charge_points}\tnodes={min_nodes}\tstorage_bytes={min_storage_bytes}\tinteger_bits={min_integer_bits}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Test 7: All 24 rows of tests/fixtures/multivariate_factors.tsv under default limits
+
+#[test]
+fn multivariate_factors_fixture_matches_all_24_cases() {
+    // Verify strict TSV reader rejections
+    assert!(parse_multivariate_factors_fixture("").is_err());
+    assert!(parse_multivariate_factors_fixture("wrong\theader\tline\n").is_err());
+    assert!(
+        parse_multivariate_factors_fixture(
+            "polynomial\tcoefficient\tfactors\n# comment\nx\t1\tx|1\n"
+        )
+        .is_err()
+    );
+    assert!(
+        parse_multivariate_factors_fixture("polynomial\tcoefficient\tfactors\n\nx\t1\tx|1\n")
+            .is_err()
+    );
+    assert!(
+        parse_multivariate_factors_fixture("polynomial\tcoefficient\tfactors\nx\t1\n").is_err()
+    );
+    assert!(
+        parse_multivariate_factors_fixture("polynomial\tcoefficient\tfactors\nx\t1\tx|1\textra\n")
+            .is_err()
+    );
+    assert!(
+        parse_multivariate_factors_fixture("polynomial\tcoefficient\tfactors\nx\t1\tx|1\n")
+            .is_err()
+    );
+
+    let raw = include_str!("fixtures/multivariate_factors.tsv");
+    let rows = parse_multivariate_factors_fixture(raw).expect("parse multivariate_factors.tsv");
+    assert_eq!(rows.len(), MULTIVARIATE_FACTORS_EXPECTED_ROWS);
+
+    let orders = [
+        MonomialOrder::Lex,
+        MonomialOrder::GradedLex,
+        MonomialOrder::GradedReverseLex,
+    ];
+
+    for order in orders {
+        let mut setup_ctx = roomy_context();
+        let ring = MultivariateRing::new(Rationals, &["x", "y"], order, &mut setup_ctx).unwrap();
+
+        let mut max_work = 0_u64;
+        let mut max_row = 0_usize;
+
+        for (idx, row) in rows.iter().enumerate() {
+            let poly = parse_mpoly(&ring, &row.polynomial, &mut setup_ctx);
+            let expected_coeff = parse_rational_str(&row.coefficient, &mut setup_ctx);
+            let expected_factors: Vec<(MultivariatePolynomial<Rationals>, u64)> = row
+                .factors
+                .iter()
+                .map(|(f_src, mult)| (parse_mpoly(&ring, f_src, &mut setup_ctx), *mult))
+                .collect();
+
+            // Must succeed under default Limits::new()!
+            let mut def_ctx = default_context();
+            let fac = factor_multivariate(&ring, &poly, &mut def_ctx).unwrap_or_else(|err| {
+                panic!(
+                    "row {idx} ({order}) failed under default limits (work_used={}): {err:?}",
+                    def_ctx.work_used()
+                )
+            });
+            let row_work = def_ctx.work_used();
+            assert_eq!(
+                def_ctx.retained(),
+                Storage::ZERO,
+                "row {idx} ({order}) retained"
+            );
+            assert_eq!(def_ctx.open_frames(), 0, "row {idx} ({order}) open_frames");
+            if row_work > max_work {
+                max_work = row_work;
+                max_row = idx;
+            }
+
+            let label = format!("fixture-row-{idx}-{order}");
+            assert_eq!(
+                fac.leading(),
+                &expected_coeff,
+                "{label}: leading coefficient"
+            );
+            assert_eq!(
+                fac.factors().len(),
+                expected_factors.len(),
+                "{label}: factor count"
+            );
+
+            for (exp_poly, exp_mult) in &expected_factors {
+                let matched = fac.factors().iter().any(|got| {
+                    got.multiplicity() == *exp_mult
+                        && got.factor().monomials() == exp_poly.monomials()
+                        && got.factor().coefficients() == exp_poly.coefficients()
+                });
+                assert!(
+                    matched,
+                    "{label}: missing expected factor (mult={exp_mult}, monomials={:?})",
+                    exp_poly.monomials()
+                );
+            }
+
+            assert_factorization_invariants(&ring, &poly, &fac, &mut setup_ctx, &label);
+        }
+
+        eprintln!(
+            "multivariate-factors-fixture\torder={order}\trows={}\tmax_work={max_work}\tmax_row={max_row}",
+            rows.len()
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Test 8: Frozen multivariate factorization baseline under default limits
+
+#[test]
+fn frozen_mfactor_cli_cases_succeed_under_default_limits() {
+    let mut def_ctx = default_context();
+    let ring =
+        MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::Lex, &mut def_ctx).unwrap();
+    let poly = parse_mpoly(&ring, "(x + y)^2 * (x - y)", &mut def_ctx);
+
+    let work_before = def_ctx.work_used();
+    let fac = factor_multivariate(&ring, &poly, &mut def_ctx).unwrap();
+    let factor_work = def_ctx.work_used() - work_before;
+    assert_eq!(def_ctx.retained(), Storage::ZERO);
+    assert_eq!(def_ctx.open_frames(), 0);
+
+    assert_eq!(fac.leading(), &Rational::from(1_i64));
+    assert_eq!(fac.factors().len(), 2);
+
+    let expected_f0 = parse_mpoly(&ring, "x - y", &mut def_ctx);
+    let expected_f1 = parse_mpoly(&ring, "x + y", &mut def_ctx);
+    assert_mpoly_eq(fac.factors()[0].factor(), &expected_f0, "mfactor f0");
+    assert_eq!(fac.factors()[0].multiplicity(), 1);
+    assert_mpoly_eq(fac.factors()[1].factor(), &expected_f1, "mfactor f1");
+    assert_eq!(fac.factors()[1].multiplicity(), 2);
+
+    let recomposed = fac.recompose(&mut def_ctx).unwrap();
+    assert_mpoly_eq(&recomposed, &poly, "mfactor recomposition");
+
+    let displayed = fac.format_display(&mut def_ctx).unwrap();
+    assert_eq!(
+        displayed,
+        "ring: Q[x,y]; order: lex; coefficient: 1; factors: (x - y)^1, (x + y)^2"
+    );
+    assert_eq!(def_ctx.retained(), Storage::ZERO);
+    assert_eq!(def_ctx.open_frames(), 0);
+
+    eprintln!(
+        "frozen-mfactor-baseline\tfactor_work={factor_work}\ttotal_work={}",
+        def_ctx.work_used()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Test 9: Linear-product GCD vs factor-and-trial-divide reference at k = 4, 8, 12
+
+#[test]
+fn linear_product_gcd_beats_factor_and_trial_divide_reference_at_k12() {
+    let mut build_ctx = roomy_context();
+    let ring =
+        MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::Lex, &mut build_ctx).unwrap();
+
+    let raised_limits = Limits::new()
+        .with_max_work(u64::MAX)
+        .with_max_output_bytes(u64::MAX)
+        .with_max_nodes(1 << 26)
+        .with_max_storage_bytes(1 << 34)
+        .with_max_integer_bits(1 << 16)
+        .with_max_exponent(1 << 16);
+
+    for k in [4_u32, 8, 12] {
+        let (a_k, b_k, g_k) = build_linear_product_pair(&ring, k, &mut build_ctx);
+
+        // Path 1: direct multimodular multivariate GCD
+        let mut ctx_gcd = Context::new(raised_limits, CancelFlag::new());
+        let start_gcd = Instant::now();
+        let g_gcd = multivariate_gcd(&ring, &a_k, &b_k, &mut ctx_gcd).unwrap();
+        let gcd_ms = start_gcd.elapsed().as_millis();
+        let mgcd_work = ctx_gcd.work_used();
+        assert_mpoly_eq(&g_gcd, &g_k, &format!("mgcd k={k}"));
+        assert_eq!(ctx_gcd.retained(), Storage::ZERO);
+        assert_eq!(ctx_gcd.open_frames(), 0);
+
+        // Path 2: full factorization of A_k followed by trial division into B_k
+        let mut ctx_ref = Context::new(raised_limits, CancelFlag::new());
+        let start_ref = Instant::now();
+        let fac = factor_multivariate(&ring, &a_k, &mut ctx_ref).unwrap();
+        let mut g_ref = ring.one(&mut ctx_ref).unwrap();
+        let mut b_rem = b_k.clone();
+        for entry in fac.factors() {
+            for _ in 0..entry.multiplicity() {
+                let div = multivariate_divide(
+                    &ring,
+                    &b_rem,
+                    std::slice::from_ref(entry.factor()),
+                    &mut ctx_ref,
+                )
+                .unwrap();
+                if div.remainder().is_zero() {
+                    b_rem = div.quotients()[0].clone();
+                    g_ref = ring.multiply(&g_ref, entry.factor(), &mut ctx_ref).unwrap();
+                } else {
+                    break;
+                }
+            }
+        }
+        let ref_ms = start_ref.elapsed().as_millis();
+        let ref_work = ctx_ref.work_used();
+        assert_mpoly_eq(&g_ref, &g_k, &format!("factor+trial-div reference k={k}"));
+        assert_eq!(ctx_ref.retained(), Storage::ZERO);
+        assert_eq!(ctx_ref.open_frames(), 0);
+
+        eprintln!(
+            "linear-product-comparison\tk={k}\tmgcd_work={mgcd_work}\tref_work={ref_work}\tgcd_ms={gcd_ms}\tref_ms={ref_ms}"
+        );
+
+        if k == 12 {
+            assert!(
+                mgcd_work < ref_work,
+                "at k=12, multivariate_gcd work ({mgcd_work}) must be strictly less than factor+trial-divide reference work ({ref_work})"
+            );
+        }
+    }
 }

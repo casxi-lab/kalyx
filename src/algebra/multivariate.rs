@@ -13,10 +13,16 @@
 //!   evaluation-and-interpolation algorithm over $\mathbb{F}_p$, Chinese
 //!   remaindering, symmetric lifting, and exact integer trial division, bounded
 //!   by [`MULTIVARIATE_GCD_MAX_PRIMES`] and
-//!   [`MULTIVARIATE_GCD_MAX_PRIME_MODULUS`].
+//!   [`MULTIVARIATE_GCD_MAX_PRIME_MODULUS`];
+//! - [`factor_multivariate`], [`MultivariateFactorization`], and
+//!   [`MultivariateFactor`], computing the complete factorization into monic
+//!   irreducible factors in $\mathbb{Q}[x_1, \dots, x_n]$ via monomial content
+//!   extraction, recursive square-free decomposition, univariate delegation,
+//!   half-degree Kronecker substitution with full-base fallback, iterative
+//!   subset recombination, and mandatory recomposition self-checking.
 //!
 //! ```
-//! use kalyx::algebra::{multivariate_divide, multivariate_gcd};
+//! use kalyx::algebra::{factor_multivariate, multivariate_divide, multivariate_gcd};
 //! use kalyx::coefficient::Rationals;
 //! use kalyx::context::CancelFlag;
 //! use kalyx::multivariate::{MonomialOrder, MultivariateRing};
@@ -46,33 +52,30 @@
 //!     ring.to_term(&gcd, &mut context)?.display(&mut context)?,
 //!     "x + y"
 //! );
+//!
+//! let product = ring.expand(&parse("(x - y)*(x + y)^2", &mut context)?, &mut context)?;
+//! let fac = factor_multivariate(&ring, &product, &mut context)?;
+//! assert_eq!(
+//!     fac.format_display(&mut context)?,
+//!     "ring: Q[x,y]; order: lex; coefficient: 1; factors: (x - y)^1, (x + y)^2"
+//! );
 //! # Ok::<(), kalyx::Error>(())
 //! ```
 
 mod display;
 mod division;
+mod factor;
 mod gcd;
 #[cfg(test)]
 mod tests;
 
-#[allow(
-    unused_imports,
-    reason = "crate-internal helpers shared with command entry and multivariate factorization"
-)]
 pub(crate) use display::{format_multivariate_polynomial, format_multivariate_ring};
 pub use division::{MultivariateDivision, multivariate_divide};
-#[allow(
-    unused_imports,
-    reason = "crate-internal helpers shared with multivariate factorization and tests"
-)]
 pub(crate) use division::{exact_divide, monic};
+pub use factor::{MultivariateFactor, MultivariateFactorization, factor_multivariate};
 pub use gcd::{MULTIVARIATE_GCD_MAX_PRIME_MODULUS, MULTIVARIATE_GCD_MAX_PRIMES, multivariate_gcd};
 
 #[cfg(test)]
-#[allow(
-    dead_code,
-    reason = "test-only instrumentation hooks consumed across unit test suites"
-)]
 pub(crate) mod multivariate_counters {
     use std::cell::Cell;
 

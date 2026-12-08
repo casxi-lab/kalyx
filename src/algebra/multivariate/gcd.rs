@@ -185,7 +185,10 @@ impl<C: Clone> SparsePoly<C> {
 }
 
 /// Runs `f` inside a tracked [`Context::enter_frame`] / `leave_frame` pair.
-fn with_frame<T>(context: &mut Context, f: impl FnOnce(&mut Context) -> Result<T>) -> Result<T> {
+pub(super) fn with_frame<T>(
+    context: &mut Context,
+    f: impl FnOnce(&mut Context) -> Result<T>,
+) -> Result<T> {
     let frame = context.enter_frame()?;
     let result = f(context);
     context.leave_frame(frame);
@@ -501,7 +504,7 @@ fn split_passive_variables(
 
 /// Builds a univariate `Polynomial<K>` from strictly increasing `(degree, coeff)`
 /// terms via sparse Horner evaluation.
-fn build_univariate_poly<K: CoefficientRing<Undecided = Infallible>>(
+pub(super) fn build_univariate_poly<K: CoefficientRing<Undecided = Infallible>>(
     ring: &PolynomialRing<K>,
     terms: &[(u64, K::Element)],
     context: &mut Context,
