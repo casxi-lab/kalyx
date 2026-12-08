@@ -91,6 +91,7 @@ use field_properties::multivariate_rings::{
     MultivariateOpCase, MultivariateRingAdapter, multivariate_inputs, multivariate_ops_accounting,
     multivariate_parent_accounting, multivariate_parent_pairs,
 };
+use field_properties::number_fields::{self, FIELD_SPECS, NumberFieldAdapter};
 use field_properties::polynomial_rings::{PolynomialRingAdapter, small_rational, zero_tests};
 use field_properties::primes::{self, PRIMES, PrimeAdapter};
 use field_properties::rationals::{
@@ -102,8 +103,8 @@ use field_properties::rings::{
 };
 use field_properties::univariate::{polynomial_laws, polynomial_model_agreement};
 use field_properties::{
-    Inspect, Integers, Library, Modelled, Polynomials, RingLayer, integer_of, pairs, polynomials,
-    roomy, triples,
+    Elements, Inspect, Integers, Library, Modelled, Polynomials, RingLayer, integer_of, pairs,
+    polynomials, roomy, triples,
 };
 use support::Sequence;
 
@@ -1113,6 +1114,39 @@ fn prime_fields_decide_every_zero_test_without_a_charge() {
     assert!(!five.same_parent(&seven, context).unwrap());
     assert!(!seven.same_parent(&five, context).unwrap());
     assert_eq!(context.work_used(), 0);
+
+    let mut sequence = Sequence::new(0xC0EF_010C);
+    for p in PRIMES {
+        let field = PrimeField::new(p, c).unwrap();
+        let p_i64 = i64::from(p);
+        let mut samples = vec![
+            field.zero(c).unwrap(),
+            field.one(c).unwrap(),
+            field.from_integer(&Integer::from(p_i64 - 1), c).unwrap(),
+        ];
+        for _ in 0..20 {
+            let draw = sequence.next_in(0, p_i64 - 1);
+            samples.push(field.from_integer(&Integer::from(draw), c).unwrap());
+        }
+        let mut zeros = 0_usize;
+        let mut nonzeros = 0_usize;
+        for residue in &samples {
+            let mut zero_ctx = Context::new(Limits::new().with_max_work(0), CancelFlag::new());
+            let answer: ZeroTest<Infallible> = field.zero_test(residue, &mut zero_ctx).unwrap();
+            assert_eq!(zero_ctx.work_used(), 0);
+            match answer {
+                ZeroTest::Zero => {
+                    assert_eq!(residue.value(), 0, "F_{p}: zero residue");
+                    zeros += 1;
+                }
+                ZeroTest::Nonzero => {
+                    assert_ne!(residue.value(), 0, "F_{p}: nonzero residue");
+                    nonzeros += 1;
+                }
+            }
+        }
+        assert!(zeros > 0 && nonzeros > 0, "F_{p}: observed zero & nonzero");
+    }
 }
 
 // `measure` of a prime field is one node and |r| + 4 bytes for the residue
@@ -3559,6 +3593,533 @@ fn number_field_elements_are_measured_by_the_polynomial_storage_formula() {
         assert_eq!(
             q_quartic_small.measure(&in_small),
             q_quartic_large.measure(&in_large)
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Number fields under the property-testing tool
+
+/// Four fixed rationals for `RationalEmbedding` work-accounting and
+/// cancellation checks.
+fn rational_embedding_accounting_inputs() -> Vec<(String, Rational)> {
+    [q(0, 1), q(1, 1), q(-3, 4), q(7, 5)]
+        .into_iter()
+        .map(|value| (value.to_string(), value))
+        .collect()
+}
+
+/// Applies `check` to `RationalEmbedding` into `adapter`'s number field on
+/// four fixed rationals.
+fn rational_embedding_accounting(check: Check, adapter: &NumberFieldAdapter, limits: &Limits) {
+    let embed = RationalEmbedding::new(adapter.field().clone());
+    let sources = rational_embedding_accounting_inputs();
+    let runs = map_accounting(
+        check,
+        adapter,
+        limits,
+        &|a: &Rational, c: &mut Context| embed.map(a, c),
+        &sources,
+    );
+    assert_eq!(runs, 4);
+}
+
+#[test]
+fn rational_embedding_preserves_ring_operations_and_parallel_paths() {
+    let mut sequence = Sequence::new(0xC0EF_0116);
+    let raw_rationals = small_rationals(&mut sequence, 40);
+    let values: Vec<Fraction> = raw_rationals.iter().map(|r| RATIONALS.value(r)).collect();
+    let some = pairs(values.len(), 1_000, &mut sequence);
+    assert_eq!(some.len(), 1_000);
+
+    let integers: [i128; 12] = [
+        0,
+        1,
+        -1,
+        2,
+        -7,
+        42,
+        1_024,
+        -12_345,
+        i128::from(i64::MAX),
+        i128::from(i64::MIN),
+        1 << 100,
+        -(1 << 100),
+    ];
+    let into_q = IntegerEmbedding::new(Rationals);
+    let limits = Limits::new();
+
+    for adapter in number_fields::fields() {
+        let field = adapter.field().clone();
+        let embed = RationalEmbedding::new(field.clone());
+        let into_nf = IntegerEmbedding::new(field);
+
+        for r in &raw_rationals {
+            let outcome = embed.map(r, &mut roomy()).unwrap();
+            assert!(
+                matches!(outcome, MapResult::Mapped(_)),
+                "{}: RationalEmbedding must always return MapResult::Mapped",
+                adapter.label()
+            );
+        }
+
+        homomorphism(
+            &RationalModel,
+            &adapter,
+            &|a: &Fraction, c: &mut Context| {
+                mapped("Q -> Q(a)", embed.map(&RATIONALS.element(a), c))
+            },
+            &values,
+            &some,
+        );
+
+        let direct =
+            |n: &i128, c: &mut Context| mapped("Z -> Q(a)", into_nf.map(&integer_of(*n), c));
+        let through = |n: &i128, c: &mut Context| {
+            let rational = mapped("Z -> Q", into_q.map(&integer_of(*n), c))?;
+            mapped("Q -> Q(a)", embed.map(&rational, c))
+        };
+        commuting_paths(
+            &adapter,
+            &integers,
+            &[("Z -> Q(a)", &direct), ("Z -> Q -> Q(a)", &through)],
+        );
+
+        rational_embedding_accounting(Check::Work, &adapter, &limits);
+        rational_embedding_accounting(Check::Cancellation, &adapter, &limits);
+    }
+}
+
+#[test]
+fn rational_embedding_maps_polynomials_and_commutes_with_evaluation() {
+    let c = &mut roomy();
+    let qx = PolynomialRing::new(Rationals, number_fields::VARIABLE, c).unwrap();
+    let sources: Vec<Polynomial> = [
+        "0",
+        "1",
+        "x",
+        "x^2 - 2",
+        "3/4*x^3 - x + 1/2",
+        "x^9 + 2*x^4 - 7/3",
+    ]
+    .iter()
+    .map(|expr| rational_poly_in_x(expr, c))
+    .collect();
+
+    let mut pair_seq = Sequence::new(0xC0EF_0105);
+    let poly_pairs = pairs(sources.len(), 36, &mut pair_seq);
+    assert_eq!(poly_pairs.len(), 36);
+    let mut point_seq = Sequence::new(0xC0EF_0118);
+
+    for adapter in number_fields::fields() {
+        let nf_ring = number_fields::polynomial_ring(&adapter);
+        let view = Polynomials {
+            ring: &nf_ring,
+            adapter: &adapter,
+        };
+        let elems = Elements(&adapter);
+        let embed = RationalEmbedding::new(adapter.field().clone());
+
+        let map_coeff = |r: &Rational, ctx: &mut Context| match embed.map(r, ctx).unwrap() {
+            MapResult::Mapped(image) => image,
+            _ => panic!("RationalEmbedding must always map coefficients"),
+        };
+        let map_poly =
+            |p: &Polynomial, ctx: &mut Context| match nf_ring.map(&embed, p, ctx).unwrap() {
+                MapResult::Mapped(image) => {
+                    assert!(view.canonical(&image, ctx), "mapped polynomial canonical");
+                    image
+                }
+                _ => panic!("PolynomialRing::map with RationalEmbedding must always map"),
+            };
+
+        let images: Vec<Polynomial<NumberField>> = sources.iter().map(|f| map_poly(f, c)).collect();
+
+        for (src, img) in sources.iter().zip(&images) {
+            assert_eq!(img.degree(), src.degree(), "degree preserved");
+            assert_eq!(img.degrees(), src.degrees(), "term degrees preserved");
+            assert_eq!(
+                img.coefficients().len(),
+                src.coefficients().len(),
+                "term count preserved"
+            );
+            for (src_c, img_c) in src.coefficients().iter().zip(img.coefficients()) {
+                let expected_c = map_coeff(src_c, c);
+                assert_eq!(
+                    adapter.representation(img_c),
+                    adapter.representation(&expected_c),
+                    "coefficient image preserved"
+                );
+            }
+        }
+
+        for &(i, j) in &poly_pairs {
+            let (f, g) = (&sources[i], &sources[j]);
+            let (mf, mg) = (&images[i], &images[j]);
+
+            let sum_q = qx.add(f, g, c).unwrap();
+            let sub_q = qx.subtract(f, g, c).unwrap();
+            let mul_q = qx.multiply(f, g, c).unwrap();
+
+            assert_eq!(
+                view.representation(&map_poly(&sum_q, c)),
+                view.representation(&view.add(mf, mg, c)),
+                "map(f + g) = map(f) + map(g)"
+            );
+            assert_eq!(
+                view.representation(&map_poly(&sub_q, c)),
+                view.representation(&view.subtract(mf, mg, c)),
+                "map(f - g) = map(f) - map(g)"
+            );
+            assert_eq!(
+                view.representation(&map_poly(&mul_q, c)),
+                view.representation(&view.multiply(mf, mg, c)),
+                "map(f * g) = map(f) * map(g)"
+            );
+        }
+
+        let mut points = vec![q(0, 1), q(1, 1), q(-3, 2)];
+        for _ in 0..2 {
+            points.push(q(point_seq.next_in(-9, 9), point_seq.next_in(1, 9)));
+        }
+        assert_eq!(points.len(), 5);
+
+        for (src, img) in sources.iter().zip(&images) {
+            for t in &points {
+                let f_of_t = qx.evaluate(src, t, c).unwrap();
+                let lhs = map_coeff(&f_of_t, c);
+                let mapped_t = map_coeff(t, c);
+                let rhs = nf_ring.evaluate(img, &mapped_t, c).unwrap();
+                assert!(adapter.canonical(&rhs), "evaluated value canonical");
+                assert_eq!(
+                    adapter.representation(&lhs),
+                    adapter.representation(&rhs),
+                    "{}: phi(f({t})) = (phi f)(phi({t}))",
+                    adapter.label()
+                );
+                assert!(elems.equal(&lhs, &rhs, c));
+            }
+        }
+    }
+}
+
+#[test]
+fn number_fields_are_associative() {
+    for adapter in number_fields::fields() {
+        associativity(&adapter, 0x0A55_0C1A);
+    }
+}
+
+#[test]
+fn number_fields_are_commutative() {
+    for adapter in number_fields::fields() {
+        commutativity(&adapter, 0xC033_07A7);
+    }
+}
+
+#[test]
+fn number_fields_are_distributive() {
+    for adapter in number_fields::fields() {
+        distributivity(&adapter, 0xD157_7B07);
+    }
+}
+
+#[test]
+fn number_fields_have_inverses_and_zero_has_none() {
+    for adapter in number_fields::fields() {
+        number_fields::inverses(&adapter, 0x1A7E_25E5);
+    }
+}
+
+#[test]
+fn number_fields_have_unique_canonical_forms() {
+    for adapter in number_fields::fields() {
+        number_fields::canonical_uniqueness(&adapter, 0xCA10_0CA1);
+    }
+}
+
+#[test]
+fn number_fields_satisfy_the_ring_and_field_axioms() {
+    let mut sequence = Sequence::new(0xC0EF_0101);
+    for adapter in number_fields::fields() {
+        let values = number_fields::elements(&adapter, &mut sequence, 16);
+        let all = triples(values.len(), 1_000, &mut sequence);
+        assert_eq!((values.len(), all.len()), (23, 1_000));
+        ring_axioms(&adapter, &values, &all);
+        field_axioms(&adapter, &values, &all);
+        zero_divisors(&adapter, &values);
+    }
+}
+
+#[test]
+fn number_fields_agree_with_the_coordinate_model() {
+    let mut sequence = Sequence::new(0xC0EF_0102);
+    let integers = [0_i64, 1, -1, 3, -1_024, i64::MAX, i64::MIN];
+    for adapter in number_fields::fields() {
+        let values = number_fields::elements(&adapter, &mut sequence, 20);
+        let some = pairs(values.len(), 1_000, &mut sequence);
+        assert_eq!(values.len(), 27);
+        assert_eq!(some.len(), 27 * 27);
+        ring_model_agreement(&adapter, &values, &some, &integers, 120);
+        field_model_agreement(&adapter, &values, &some);
+    }
+}
+
+#[test]
+fn number_fields_have_characteristic_zero() {
+    let integers = [
+        0_i64,
+        1,
+        -1,
+        2,
+        -7,
+        1_024,
+        1 << 40,
+        -(1 << 53),
+        i64::MAX,
+        i64::MIN,
+    ];
+    for adapter in number_fields::fields() {
+        characteristic_zero(&adapter, &integers);
+    }
+}
+
+#[test]
+fn number_field_polynomials_satisfy_the_polynomial_laws() {
+    let mut sequence = Sequence::new(0xC0EF_0106);
+    for adapter in number_fields::fields() {
+        let ring = number_fields::polynomial_ring(&adapter);
+        let (polys, points) = number_fields::polynomial_inputs(&adapter, &mut sequence, 12, 6);
+        assert_eq!(polys.len(), 13);
+        assert_eq!(points.len(), 3);
+        assert!(polys.iter().all(|p| p.degree() <= Some(6)));
+        let some_pairs = pairs(polys.len(), 60, &mut sequence);
+        let some_triples = triples(polys.len(), 12, &mut sequence);
+        polynomial_laws(&ring, &adapter, &polys, &some_pairs, &some_triples);
+        number_fields::polynomial_field_algorithms(&adapter, &ring, &polys, &some_pairs);
+
+        // Evaluation is a ring homomorphism at the generated evaluation points.
+        let c = &mut roomy();
+        let elems = Elements(&adapter);
+        let view = Polynomials {
+            ring: &ring,
+            adapter: &adapter,
+        };
+        for &(i, j) in &some_pairs[..12] {
+            let (a, b) = (&polys[i], &polys[j]);
+            let sum = view.add(a, b, c);
+            let prod = view.multiply(a, b, c);
+            for pt in &points {
+                let va = ring.evaluate(a, pt, c).unwrap();
+                let vb = ring.evaluate(b, pt, c).unwrap();
+                let vsum = ring.evaluate(&sum, pt, c).unwrap();
+                let vprod = ring.evaluate(&prod, pt, c).unwrap();
+                assert_eq!(
+                    adapter.representation(&vsum),
+                    adapter.representation(&elems.add(&va, &vb, c)),
+                    "evaluation preserves sum"
+                );
+                assert_eq!(
+                    adapter.representation(&vprod),
+                    adapter.representation(&elems.multiply(&va, &vb, c)),
+                    "evaluation preserves product"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn number_field_polynomials_agree_with_the_coordinate_model() {
+    let mut sequence = Sequence::new(0xC0EF_0107);
+    for adapter in number_fields::fields() {
+        let ring = number_fields::polynomial_ring(&adapter);
+        let (polys, _points) = number_fields::polynomial_inputs(&adapter, &mut sequence, 12, 6);
+        assert_eq!(polys.len(), 13);
+        assert!(polys.iter().all(|p| p.degree() <= Some(6)));
+        let some_pairs = pairs(polys.len(), 60, &mut sequence);
+        polynomial_model_agreement(&ring, &adapter, &polys, &some_pairs);
+    }
+}
+
+#[test]
+fn degree_one_number_field_agrees_with_the_rationals() {
+    let mut sequence = Sequence::new(0xC0EF_0108);
+    let (name, expr, minimal) = FIELD_SPECS[0];
+    let adapter = number_fields::build_field(name, expr, minimal);
+    assert_eq!(adapter.degree(), 1);
+
+    let c = &mut roomy();
+    let field = adapter.field();
+    let elems = Elements(&adapter);
+    let embed = RationalEmbedding::new(field.clone());
+    let generator = field.generator(c).unwrap();
+    let MapResult::Mapped(embedded_three_halves) = embed.map(&q(3, 2), c).unwrap() else {
+        panic!("RationalEmbedding must map 3/2");
+    };
+    assert_eq!(
+        adapter.representation(&generator),
+        adapter.representation(&embedded_three_halves)
+    );
+    assert!(elems.equal(&generator, &embedded_three_halves, c));
+
+    let values = number_fields::elements(&adapter, &mut sequence, 8);
+    assert_eq!(values.len(), 15);
+    let as_rationals: Vec<Rational> = values
+        .iter()
+        .map(|elem| {
+            assert!(
+                elem.degree().is_none_or(|d| d == 0),
+                "degree-1 field elements must be rational constants"
+            );
+            let r = elem
+                .coefficients()
+                .first()
+                .cloned()
+                .unwrap_or_else(|| q(0, 1));
+            let MapResult::Mapped(roundtrip) = embed.map(&r, c).unwrap() else {
+                panic!("RationalEmbedding must map every rational");
+            };
+            assert_eq!(
+                adapter.representation(elem),
+                adapter.representation(&roundtrip)
+            );
+            r
+        })
+        .collect();
+
+    for (x, rx) in values.iter().zip(&as_rationals) {
+        for (y, ry) in values.iter().zip(&as_rationals) {
+            let MapResult::Mapped(exp_add) =
+                embed.map(&Rationals.add(rx, ry, c).unwrap(), c).unwrap()
+            else {
+                panic!("RationalEmbedding must map sum");
+            };
+            assert_eq!(
+                adapter.representation(&elems.add(x, y, c)),
+                adapter.representation(&exp_add)
+            );
+            let MapResult::Mapped(exp_sub) = embed
+                .map(&Rationals.subtract(rx, ry, c).unwrap(), c)
+                .unwrap()
+            else {
+                panic!("RationalEmbedding must map difference");
+            };
+            assert_eq!(
+                adapter.representation(&elems.subtract(x, y, c)),
+                adapter.representation(&exp_sub)
+            );
+            let MapResult::Mapped(exp_mul) = embed
+                .map(&Rationals.multiply(rx, ry, c).unwrap(), c)
+                .unwrap()
+            else {
+                panic!("RationalEmbedding must map product");
+            };
+            assert_eq!(
+                adapter.representation(&elems.multiply(x, y, c)),
+                adapter.representation(&exp_mul)
+            );
+            if !y.is_zero() {
+                let MapResult::Mapped(exp_div) =
+                    embed.map(&Rationals.divide(rx, ry, c).unwrap(), c).unwrap()
+                else {
+                    panic!("RationalEmbedding must map quotient");
+                };
+                assert_eq!(
+                    adapter.representation(&elems.divide(x, y, c)),
+                    adapter.representation(&exp_div)
+                );
+            }
+        }
+    }
+}
+
+fn number_field_accounting(check: Check) {
+    let limits = Limits::new();
+    let all_fields = number_fields::fields();
+    for (index, adapter) in all_fields.iter().enumerate() {
+        let elems = number_fields::accounting_elements(adapter);
+        assert_eq!(elems.len(), 3);
+        let elem_runs = element_accounting(check, adapter, &limits, &elems);
+        assert_eq!(elem_runs, 26);
+
+        let ring = number_fields::polynomial_ring(adapter);
+        let polys = number_fields::accounting_polynomials(&ring, adapter);
+        assert_eq!(polys.len(), 2);
+        let factor = &elems[0].0;
+        let poly_runs = polynomial_accounting(check, &ring, adapter, &limits, factor, &polys);
+        assert_eq!(poly_runs, 16);
+
+        rational_embedding_accounting(check, adapter, &limits);
+
+        let (name, expr, minimal) = FIELD_SPECS[index];
+        let other_equal = number_fields::build_field(name, expr, minimal);
+        let other_different = all_fields[(index + 1) % all_fields.len()].field();
+        match check {
+            Check::Work => {
+                number_fields::same_parent_accounting(
+                    adapter,
+                    other_equal.field(),
+                    other_different,
+                );
+            }
+            Check::Cancellation => {
+                number_fields::same_parent_cancellation(
+                    adapter,
+                    other_equal.field(),
+                    other_different,
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn number_fields_are_charged_exactly_and_roll_back() {
+    number_field_accounting(Check::Work);
+}
+
+#[test]
+fn number_fields_are_cancelled_at_every_charge_point() {
+    number_field_accounting(Check::Cancellation);
+}
+
+#[test]
+fn number_fields_decide_every_zero_test_without_a_charge() {
+    let mut sequence = Sequence::new(0xC0EF_010B);
+    for adapter in number_fields::fields() {
+        let mut zeros = 0_usize;
+        let mut nonzeros = 0_usize;
+        for _ in 0..1_000 {
+            let value = adapter.sample(&mut sequence);
+            let elem = adapter.element(&value);
+            let mut zero_ctx = Context::new(Limits::new().with_max_work(0), CancelFlag::new());
+            let answer: ZeroTest<Infallible> =
+                adapter.field().zero_test(&elem, &mut zero_ctx).unwrap();
+            assert_eq!(zero_ctx.work_used(), 0);
+            match answer {
+                ZeroTest::Zero => {
+                    assert!(
+                        elem.is_zero(),
+                        "{}: ZeroTest::Zero must match is_zero",
+                        adapter.label()
+                    );
+                    zeros += 1;
+                }
+                ZeroTest::Nonzero => {
+                    assert!(
+                        !elem.is_zero(),
+                        "{}: ZeroTest::Nonzero must match !is_zero",
+                        adapter.label()
+                    );
+                    nonzeros += 1;
+                }
+            }
+        }
+        assert!(
+            zeros > 0 && nonzeros > 0,
+            "{}: observed {zeros} zeros and {nonzeros} nonzeros",
+            adapter.label()
         );
     }
 }

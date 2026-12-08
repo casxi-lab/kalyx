@@ -40,6 +40,7 @@
 pub mod accounting;
 pub mod elements;
 pub mod multivariate_rings;
+pub mod number_fields;
 pub mod polynomial_rings;
 pub mod primes;
 pub mod rationals;
