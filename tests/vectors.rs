@@ -18,7 +18,7 @@ use full_vectors::{FILES, File};
 const VECTORS: &str = include_str!("../vectors/r02.tsv");
 
 /// The fixed table of values of the `result` column.
-const RESULTS: [&str; 15] = [
+const RESULTS: [&str; 16] = [
     "ok",
     "ResourceLimit",
     "Cancelled",
@@ -34,6 +34,7 @@ const RESULTS: [&str; 15] = [
     "VariableMismatch",
     "InvalidInterval",
     "ContradictoryAssumptions",
+    "InvalidBinding",
 ];
 
 const OPERATIONS: [&str; 3] = ["eval", "expand", "diff"];

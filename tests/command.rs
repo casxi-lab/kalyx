@@ -19,12 +19,19 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use kalyx::algebra::{Factorization, PartialFractions, RationalFunction, SquarefreeDecomposition};
+use kalyx::algebra::{
+    Factorization, MultivariateDivision, MultivariateFactorization, PartialFractions,
+    RationalFunction, SquarefreeDecomposition,
+};
 use kalyx::assumptions::{Assumptions, Property};
 use kalyx::coefficient::Rationals;
-use kalyx::command::{Answer, DivremAnswer, GcdexAnswer, QueryAnswer, Settings, serialize};
+use kalyx::command::{
+    Answer, DivremAnswer, GcdexAnswer, MultivariatePolynomialAnswer, QueryAnswer, Settings,
+    serialize,
+};
 use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage};
 use kalyx::functions::FunctionValue;
+use kalyx::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRing};
 use kalyx::number::Rational;
 use kalyx::polynomial::{Polynomial, PolynomialRing};
 use kalyx::real_roots::{RealRoots, RootCount, count_real_roots};
@@ -1096,7 +1103,11 @@ fn assert_shape(text: &str, outcome: &Outcome) {
         | Ok(Settled::Value(Answer::Squarefree(_)))
         | Ok(Settled::Value(Answer::Roots(_)))
         | Ok(Settled::Value(Answer::RootCount(_)))
-        | Ok(Settled::Value(Answer::Factorization(_))) => {
+        | Ok(Settled::Value(Answer::Factorization(_)))
+        | Ok(Settled::Value(Answer::MultivariateRing(_)))
+        | Ok(Settled::Value(Answer::MultivariatePolynomial(_)))
+        | Ok(Settled::Value(Answer::MultivariateDivision(_)))
+        | Ok(Settled::Value(Answer::MultivariateFactorization(_))) => {
             assert!(
                 found[0] == "answer" && found.len() == 8,
                 "expected 8-field answer line, got {} fields",
@@ -1108,7 +1119,11 @@ fn assert_shape(text: &str, outcome: &Outcome) {
                 Ok(Settled::Value(Answer::Squarefree(_))) => "squarefree",
                 Ok(Settled::Value(Answer::Roots(_))) => "roots",
                 Ok(Settled::Value(Answer::RootCount(_))) => "root-count",
-                _ => "factorization",
+                Ok(Settled::Value(Answer::Factorization(_))) => "factorization",
+                Ok(Settled::Value(Answer::MultivariateRing(_))) => "multivariate-ring",
+                Ok(Settled::Value(Answer::MultivariatePolynomial(_))) => "multivariate-polynomial",
+                Ok(Settled::Value(Answer::MultivariateDivision(_))) => "multivariate-division",
+                _ => "multivariate-factorization",
             };
             assert!(found[4] == expected_kind, "unexpected answer kind");
             assert!(
@@ -2230,6 +2245,7 @@ fn result_kind(name: &str) -> Option<ErrorKind> {
         "VariableMismatch" => ErrorKind::Fault(FaultKind::VariableMismatch),
         "InvalidInterval" => ErrorKind::Fault(FaultKind::InvalidInterval),
         "ContradictoryAssumptions" => ErrorKind::Fault(FaultKind::ContradictoryAssumptions),
+        "InvalidBinding" => ErrorKind::Fault(FaultKind::InvalidBinding),
         _ => return None,
     })
 }
@@ -6607,5 +6623,1331 @@ fn representative_f_refine_ask_and_f_ask_inputs_obey_limits_and_cancellation() {
         println!(
             "case={idx} exact_work={exact_work} total_polls={total_polls} min_nodes={min_nodes} min_storage_bytes={min_storage} line_bytes={line_len} ser_polls={ser_polls}"
         );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Multivariate polynomial commands (`poly-ring`, `mpoly`, `mdiv`, `mgcd`,
+// `mfactor`, `mp-at`, `msubs`, `mdiff`)
+
+fn mring_value(outcome: &Outcome) -> &MultivariateRing<Rationals> {
+    match outcome.result() {
+        Ok(Settled::Value(Answer::MultivariateRing(ring))) => ring,
+        Ok(Settled::Value(_)) => panic!("expected Answer::MultivariateRing"),
+        Ok(Settled::State(state)) => {
+            panic!("expected Answer::MultivariateRing, got state {state:?}")
+        }
+        Ok(_) => panic!("expected Answer::MultivariateRing, got unhandled settled variant"),
+        Err(err) => panic!(
+            "expected Answer::MultivariateRing, got error {:?}",
+            err.kind()
+        ),
+    }
+}
+
+fn mpoly_value(outcome: &Outcome) -> &MultivariatePolynomialAnswer {
+    match outcome.result() {
+        Ok(Settled::Value(Answer::MultivariatePolynomial(poly))) => poly,
+        Ok(Settled::Value(_)) => panic!("expected Answer::MultivariatePolynomial"),
+        Ok(Settled::State(state)) => {
+            panic!("expected Answer::MultivariatePolynomial, got state {state:?}")
+        }
+        Ok(_) => panic!("expected Answer::MultivariatePolynomial, got unhandled settled variant"),
+        Err(err) => panic!(
+            "expected Answer::MultivariatePolynomial, got error {:?}",
+            err.kind()
+        ),
+    }
+}
+
+fn mdiv_value(outcome: &Outcome) -> &MultivariateDivision {
+    match outcome.result() {
+        Ok(Settled::Value(Answer::MultivariateDivision(div))) => div,
+        Ok(Settled::Value(_)) => panic!("expected Answer::MultivariateDivision"),
+        Ok(Settled::State(state)) => {
+            panic!("expected Answer::MultivariateDivision, got state {state:?}")
+        }
+        Ok(_) => panic!("expected Answer::MultivariateDivision, got unhandled settled variant"),
+        Err(err) => panic!(
+            "expected Answer::MultivariateDivision, got error {:?}",
+            err.kind()
+        ),
+    }
+}
+
+fn mfactor_value(outcome: &Outcome) -> &MultivariateFactorization {
+    match outcome.result() {
+        Ok(Settled::Value(Answer::MultivariateFactorization(fac))) => fac,
+        Ok(Settled::Value(_)) => panic!("expected Answer::MultivariateFactorization"),
+        Ok(Settled::State(state)) => {
+            panic!("expected Answer::MultivariateFactorization, got state {state:?}")
+        }
+        Ok(_) => {
+            panic!("expected Answer::MultivariateFactorization, got unhandled settled variant")
+        }
+        Err(err) => panic!(
+            "expected Answer::MultivariateFactorization, got error {:?}",
+            err.kind()
+        ),
+    }
+}
+
+fn assert_mpoly_eq(
+    actual: &MultivariatePolynomial<Rationals>,
+    expected: &MultivariatePolynomial<Rationals>,
+    label: &str,
+) {
+    assert_eq!(actual.monomials(), expected.monomials(), "{label}");
+    assert_eq!(actual.coefficients(), expected.coefficients(), "{label}");
+}
+
+fn expand_mpoly_in(
+    ring: &MultivariateRing<Rationals>,
+    source: &str,
+    ctx: &mut Context,
+) -> MultivariatePolynomial<Rationals> {
+    let term = parse(source, ctx).expect(source);
+    ring.expand(&term, ctx).expect(source)
+}
+
+fn is_ascii_ident(text: &str) -> bool {
+    let mut bytes = text.bytes();
+    bytes
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == b'_')
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+/// Parses the display grammar of `multivariate-ring`:
+/// `Q[<v1>,<v2>]; order: <order>` (or `Q[]; order: <order>`).
+fn parse_multivariate_ring_display(
+    text: &str,
+    ctx: &mut Context,
+) -> Result<MultivariateRing<Rationals>, String> {
+    if !text.bytes().all(|b| (0x20..=0x7E).contains(&b)) {
+        return Err("non-printable byte in multivariate-ring display".to_owned());
+    }
+    let rest = text
+        .strip_prefix("Q[")
+        .ok_or_else(|| "missing `Q[` prefix".to_owned())?;
+    let (vars_str, order_str) = rest
+        .split_once("]; order: ")
+        .ok_or_else(|| "missing `]; order: ` separator".to_owned())?;
+    let vars: Vec<&str> = if vars_str.is_empty() {
+        Vec::new()
+    } else {
+        let mut names = Vec::new();
+        for name in vars_str.split(',') {
+            if !is_ascii_ident(name) {
+                return Err(format!("invalid variable name {name:?}"));
+            }
+            names.push(name);
+        }
+        names
+    };
+    let order = match order_str {
+        "lex" => MonomialOrder::Lex,
+        "grlex" => MonomialOrder::GradedLex,
+        "grevlex" => MonomialOrder::GradedReverseLex,
+        other => return Err(format!("unknown monomial order {other:?}")),
+    };
+    MultivariateRing::new(Rationals, &vars, order, ctx)
+        .map_err(|err| format!("ring construction failed: {:?}", err.kind()))
+}
+
+/// Parses the display grammar of `multivariate-polynomial` in `ring`.
+fn parse_multivariate_polynomial_display(
+    ring: &MultivariateRing<Rationals>,
+    text: &str,
+    ctx: &mut Context,
+) -> Result<MultivariatePolynomial<Rationals>, String> {
+    if text.is_empty() || !text.bytes().all(|b| (0x20..=0x7E).contains(&b)) {
+        return Err("empty or non-printable multivariate-polynomial display".to_owned());
+    }
+    let term = parse(text, ctx).map_err(|err| format!("parse failed: {:?}", err.kind()))?;
+    ring.expand(&term, ctx)
+        .map_err(|err| format!("expand failed: {:?}", err.kind()))
+}
+
+type ParsedMultivariateDivisionDisplay = (
+    Vec<MultivariatePolynomial<Rationals>>,
+    MultivariatePolynomial<Rationals>,
+);
+
+/// Parses the display grammar of `multivariate-division`:
+/// `quotients: [<q_1>; <q_2>]; remainder: <r>` (or `quotients: []; remainder: <r>`).
+fn parse_multivariate_division_display(
+    ring: &MultivariateRing<Rationals>,
+    text: &str,
+    ctx: &mut Context,
+) -> Result<ParsedMultivariateDivisionDisplay, String> {
+    if !text.bytes().all(|b| (0x20..=0x7E).contains(&b)) {
+        return Err("non-printable byte in multivariate-division display".to_owned());
+    }
+    let rest = text
+        .strip_prefix("quotients: [")
+        .ok_or_else(|| "missing `quotients: [` prefix".to_owned())?;
+    let (quots_str, rem_str) = rest
+        .split_once("]; remainder: ")
+        .ok_or_else(|| "missing `]; remainder: ` separator".to_owned())?;
+    let mut quotients = Vec::new();
+    if !quots_str.is_empty() {
+        for piece in quots_str.split("; ") {
+            quotients.push(parse_multivariate_polynomial_display(ring, piece, ctx)?);
+        }
+    }
+    let remainder = parse_multivariate_polynomial_display(ring, rem_str, ctx)?;
+    Ok((quotients, remainder))
+}
+
+type ParsedMultivariateFactorizationDisplay = (
+    MultivariateRing<Rationals>,
+    Rational,
+    Vec<(MultivariatePolynomial<Rationals>, u64)>,
+);
+
+/// Parses the display grammar of `multivariate-factorization`:
+/// `ring: <ring>; coefficient: <c>; factors: none` or
+/// `ring: <ring>; coefficient: <c>; factors: (<f_1>)^<m_1>, ...`.
+fn parse_multivariate_factorization_display(
+    text: &str,
+    ctx: &mut Context,
+) -> Result<ParsedMultivariateFactorizationDisplay, String> {
+    if !text.bytes().all(|b| (0x20..=0x7E).contains(&b)) {
+        return Err("non-printable byte in multivariate-factorization display".to_owned());
+    }
+    let rest = text
+        .strip_prefix("ring: ")
+        .ok_or_else(|| "missing `ring: ` prefix".to_owned())?;
+    let (ring_str, rest) = rest
+        .split_once("; coefficient: ")
+        .ok_or_else(|| "missing `; coefficient: ` separator".to_owned())?;
+    let ring = parse_multivariate_ring_display(ring_str, ctx)?;
+    let (coeff_str, factors_str) = rest
+        .split_once("; factors: ")
+        .ok_or_else(|| "missing `; factors: ` separator".to_owned())?;
+    let leading = parse_rational_text(coeff_str, ctx)?;
+    if factors_str == "none" {
+        return Ok((ring, leading, Vec::new()));
+    }
+    if factors_str.is_empty() {
+        return Err("empty factors list".to_owned());
+    }
+    let mut factors = Vec::new();
+    for item in factors_str.split(", ") {
+        let inner = item
+            .strip_prefix('(')
+            .ok_or_else(|| format!("factor missing `(`: {item:?}"))?;
+        let close = matching_close_paren(inner)
+            .ok_or_else(|| format!("factor missing closing `)`: {item:?}"))?;
+        let poly = parse_multivariate_polynomial_display(&ring, &inner[..close], ctx)?;
+        let mult_str = inner[close + 1..]
+            .strip_prefix('^')
+            .ok_or_else(|| format!("factor missing `^`: {item:?}"))?;
+        let mult: u64 = mult_str
+            .parse()
+            .map_err(|_| format!("invalid factor multiplicity {mult_str:?}"))?;
+        if mult == 0 {
+            return Err("zero multiplicity".to_owned());
+        }
+        factors.push((poly, mult));
+    }
+    Ok((ring, leading, factors))
+}
+
+/// Builds a minimal valid request for any of the eight multivariate commands
+/// using the supplied `variables` and `monomial_order` role texts.
+fn base_multivariate_request(op: &str, vars: &str, order: &str, input: &str) -> Request {
+    let var = if op == "mdiff" { "x" } else { "" };
+    let req = Request::new(op, var, input)
+        .with_operand("variables", vars)
+        .with_operand("monomial_order", order);
+    match op {
+        "mgcd" => req.with_operand("right", "1"),
+        _ => req,
+    }
+}
+
+const MULTIVARIATE_OPS: [&str; 8] = [
+    "poly-ring",
+    "mpoly",
+    "mdiv",
+    "mgcd",
+    "mfactor",
+    "mp-at",
+    "msubs",
+    "mdiff",
+];
+
+#[test]
+fn multivariate_ring_and_order_request_fields_and_errors() {
+    // 1. Empty variable ring `Q[]` (`""` and whitespace-only `"   "`) across all 8 commands.
+    for vars in ["", "   "] {
+        for op in MULTIVARIATE_OPS {
+            let input = if op == "poly-ring" { "" } else { "3/2" };
+            let req = base_multivariate_request(op, vars, "lex", input);
+            let (outcome, _) = run(&req, Limits::new());
+            if op == "mdiff" {
+                // `mdiff` parses `Q[]` cleanly and then rejects `variable = "x"` as not in `Q[]`.
+                let err = error(&outcome);
+                assert_fault(err, FaultKind::UnknownSymbol, None);
+                assert_eq!(frames(err), [("mdiff", 0)]);
+            } else {
+                assert!(
+                    outcome.result().is_ok(),
+                    "empty ring Q[] failed for op={op} vars={vars:?}: {:?}",
+                    outcome.result()
+                );
+                let text = line(&outcome);
+                assert_shape(&text, &outcome);
+            }
+        }
+    }
+
+    // 2. All three monomial orders (`lex`, `grlex`, `grevlex`, plus trimmed) across all 8 commands.
+    for (order_text, expected_order) in [
+        ("lex", MonomialOrder::Lex),
+        ("grlex", MonomialOrder::GradedLex),
+        ("grevlex", MonomialOrder::GradedReverseLex),
+        ("  grlex  ", MonomialOrder::GradedLex),
+    ] {
+        for op in MULTIVARIATE_OPS {
+            let mut req = base_multivariate_request(op, "x, y", order_text, "x + y");
+            if op == "mp-at" {
+                req = req.with_operand("value", "1").with_operand("value", "2");
+            }
+            let (outcome, _) = run(&req, Limits::new());
+            assert!(
+                outcome.result().is_ok(),
+                "order {order_text:?} failed for op={op}"
+            );
+            match outcome.result() {
+                Ok(Settled::Value(Answer::MultivariateRing(r))) => {
+                    assert_eq!(r.order(), expected_order);
+                    assert_eq!(r.variables(), ["x", "y"]);
+                }
+                Ok(Settled::Value(Answer::MultivariatePolynomial(mp))) => {
+                    assert_eq!(mp.ring().order(), expected_order);
+                }
+                Ok(Settled::Value(Answer::MultivariateDivision(d))) => {
+                    assert_eq!(d.ring().order(), expected_order);
+                }
+                Ok(Settled::Value(Answer::MultivariateFactorization(f))) => {
+                    assert_eq!(f.ring().order(), expected_order);
+                }
+                Ok(Settled::Value(Answer::Term(t))) => {
+                    assert_eq!(op, "mp-at");
+                    assert!(is(t, "3"));
+                }
+                other => panic!("unexpected outcome for {op}: {other:?}"),
+            }
+        }
+    }
+
+    // 3. Missing required roles (`variables` or `monomial_order`) -> Syntax, no span/frame.
+    for op in MULTIVARIATE_OPS {
+        let var = if op == "mdiff" { "x" } else { "" };
+        for req in [
+            Request::new(op, var, "x").with_operand("monomial_order", "lex"),
+            Request::new(op, var, "x").with_operand("variables", "x"),
+            Request::new(op, var, "x"),
+        ] {
+            let (outcome, _) = run(&req, Limits::new());
+            let err = error(&outcome);
+            assert_fault(err, FaultKind::Syntax, None);
+            assert!(err.frames().is_empty(), "{op}: {:?}", err.frames());
+            let serialized = line(&outcome);
+            assert!(serialized.starts_with("error\t"), "{serialized}");
+        }
+    }
+
+    // 4. Duplicate non-repeatable roles -> Syntax with operand frame.
+    for op in MULTIVARIATE_OPS {
+        let dup_vars =
+            base_multivariate_request(op, "x", "lex", "x").with_operand("variables", "y");
+        let expected_idx = dup_vars.operands.len() as u64;
+        let (outcome, _) = run(&dup_vars, Limits::new());
+        let err = error(&outcome);
+        assert_fault(err, FaultKind::Syntax, None);
+        assert_eq!(frames(err), [(op, expected_idx)]);
+        let serialized = line(&outcome);
+        assert!(serialized.starts_with("error-at\t"), "{serialized}");
+        assert!(
+            serialized.ends_with(&format!("\t{expected_idx}\n")),
+            "{serialized}"
+        );
+
+        let dup_order =
+            base_multivariate_request(op, "x", "lex", "x").with_operand("monomial_order", "grlex");
+        let expected_idx = dup_order.operands.len() as u64;
+        let (outcome, _) = run(&dup_order, Limits::new());
+        let err = error(&outcome);
+        assert_fault(err, FaultKind::Syntax, None);
+        assert_eq!(frames(err), [(op, expected_idx)]);
+    }
+
+    // 5. Unknown roles -> Unsupported with operand frame.
+    for op in MULTIVARIATE_OPS {
+        let req = base_multivariate_request(op, "x", "lex", "x").with_operand("scope", "x: real");
+        let expected_idx = req.operands.len() as u64;
+        let (outcome, _) = run(&req, Limits::new());
+        let err = error(&outcome);
+        assert_fault(err, FaultKind::Unsupported, None);
+        assert_eq!(frames(err), [(op, expected_idx)]);
+        let serialized = line(&outcome);
+        assert!(serialized.starts_with("error-at\t"), "{serialized}");
+        assert!(
+            serialized.ends_with(&format!("\t{expected_idx}\n")),
+            "{serialized}"
+        );
+    }
+
+    // 6. Repeated, invalid, empty-segment, and reserved variable names -> Syntax with exact span & frame.
+    let bad_vars = [
+        ("x,x", Span::new(2, 3)),
+        ("2x", Span::new(0, 2)),
+        ("x,", Span::new(2, 2)),
+        (",x", Span::new(0, 0)),
+        ("x,,y", Span::new(2, 2)),
+        ("pi", Span::new(0, 2)),
+        ("i", Span::new(0, 1)),
+        ("undefined", Span::new(0, 9)),
+        ("x, pi", Span::new(3, 5)),
+    ];
+    for op in MULTIVARIATE_OPS {
+        for (vars, expected_span) in bad_vars {
+            let req = base_multivariate_request(op, vars, "lex", "x");
+            let (outcome, _) = run(&req, Limits::new());
+            let err = error(&outcome);
+            assert_fault(err, FaultKind::Syntax, expected_span);
+            assert_eq!(frames(err), [(op, 1)], "op={op} vars={vars:?}");
+        }
+    }
+
+    // 7. Unknown monomial orders -> Syntax with exact trimmed span & frame.
+    let bad_orders = [
+        ("bogus", Span::new(0, 5)),
+        ("", Span::new(0, 0)),
+        ("   ", Span::new(3, 3)),
+        ("block", Span::new(0, 5)),
+        ("  bogus  ", Span::new(2, 7)),
+    ];
+    for op in MULTIVARIATE_OPS {
+        for (order_text, expected_span) in bad_orders {
+            let req = base_multivariate_request(op, "x, y", order_text, "x");
+            let (outcome, _) = run(&req, Limits::new());
+            let err = error(&outcome);
+            assert_fault(err, FaultKind::Syntax, expected_span);
+            assert_eq!(frames(err), [(op, 2)], "op={op} order={order_text:?}");
+        }
+    }
+}
+
+#[test]
+fn command_entry_positive_examples_for_all_eight_multivariate_commands() {
+    let check_ctx = &mut context(wide());
+
+    // 1. `poly-ring`
+    let req = Request::new("poly-ring", "", "")
+        .with_operand("variables", "x,y")
+        .with_operand("monomial_order", "grevlex")
+        .with_input_version(3);
+    let (outcome, _) = run(&req, Limits::new());
+    let ring = mring_value(&outcome);
+    assert_eq!(ring.variables(), ["x", "y"]);
+    assert_eq!(ring.order(), MonomialOrder::GradedReverseLex);
+    let serialized = line(&outcome);
+    assert_shape(&serialized, &outcome);
+    assert_eq!(
+        serialized,
+        "answer\t3\t0\t0\tmultivariate-ring\tQ[x,y]; order: grevlex\t-\t-\n"
+    );
+
+    // 2. `mpoly`
+    let req = Request::new("mpoly", "", "(x + y)^2")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex");
+    let (outcome, _) = run(&req, Limits::new());
+    let mp = mpoly_value(&outcome);
+    let exp = expand_mpoly_in(mp.ring(), "x^2 + 2*x*y + y^2", check_ctx);
+    assert_mpoly_eq(mp.polynomial(), &exp, "mpoly (x+y)^2");
+    let serialized = line(&outcome);
+    assert_shape(&serialized, &outcome);
+    assert_eq!(
+        serialized,
+        "answer\t0\t0\t0\tmultivariate-polynomial\tx^2 + 2*x*y + y^2\t-\t-\n"
+    );
+
+    // 3. `mdiv` (0 divisors and 2 divisors)
+    let req0 = Request::new("mdiv", "", "x^2 + 1")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex");
+    let (out0, _) = run(&req0, Limits::new());
+    let div0 = mdiv_value(&out0);
+    assert!(div0.quotients().is_empty());
+    let exp_r0 = expand_mpoly_in(div0.ring(), "x^2 + 1", check_ctx);
+    assert_mpoly_eq(div0.remainder(), &exp_r0, "mdiv 0 divisors");
+    let line0 = line(&out0);
+    assert_shape(&line0, &out0);
+    assert_eq!(
+        line0,
+        "answer\t0\t0\t0\tmultivariate-division\tquotients: []; remainder: x^2 + 1\t-\t-\n"
+    );
+
+    let req2 = Request::new("mdiv", "", "x*y^2 + y^3 + 1")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex")
+        .with_operand("divisor", "x*y - 1")
+        .with_operand("divisor", "y^2 - 1");
+    let (out2, _) = run(&req2, Limits::new());
+    let div2 = mdiv_value(&out2);
+    assert_eq!(div2.quotients().len(), 2);
+    let exp_y = expand_mpoly_in(div2.ring(), "y", check_ctx);
+    let exp_rem = expand_mpoly_in(div2.ring(), "2*y + 1", check_ctx);
+    assert_mpoly_eq(&div2.quotients()[0], &exp_y, "mdiv q0");
+    assert_mpoly_eq(&div2.quotients()[1], &exp_y, "mdiv q1");
+    assert_mpoly_eq(div2.remainder(), &exp_rem, "mdiv rem");
+    let line2 = line(&out2);
+    assert_shape(&line2, &out2);
+    assert_eq!(
+        line2,
+        "answer\t0\t0\t0\tmultivariate-division\tquotients: [y; y]; remainder: 2*y + 1\t-\t-\n"
+    );
+
+    // 4. `mgcd`
+    let req = Request::new("mgcd", "", "x^2 - y^2")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex")
+        .with_operand("right", "x + y");
+    let (outcome, _) = run(&req, Limits::new());
+    let gcd = mpoly_value(&outcome);
+    let exp_gcd = expand_mpoly_in(gcd.ring(), "x + y", check_ctx);
+    assert_mpoly_eq(gcd.polynomial(), &exp_gcd, "mgcd x^2-y^2, x+y");
+    let serialized = line(&outcome);
+    assert_shape(&serialized, &outcome);
+    assert_eq!(
+        serialized,
+        "answer\t0\t0\t0\tmultivariate-polynomial\tx + y\t-\t-\n"
+    );
+
+    // 5. `mfactor`
+    let req = Request::new("mfactor", "", "6*(x + y)^2*(x - y)")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex");
+    let (outcome, _) = run(&req, Limits::new());
+    let fac = mfactor_value(&outcome);
+    assert_eq!(fac.leading(), &Rational::from(6_i64));
+    assert_eq!(fac.factors().len(), 2);
+    let exp_f0 = expand_mpoly_in(fac.ring(), "x - y", check_ctx);
+    let exp_f1 = expand_mpoly_in(fac.ring(), "x + y", check_ctx);
+    assert_mpoly_eq(fac.factors()[0].factor(), &exp_f0, "mfactor f0");
+    assert_eq!(fac.factors()[0].multiplicity(), 1);
+    assert_mpoly_eq(fac.factors()[1].factor(), &exp_f1, "mfactor f1");
+    assert_eq!(fac.factors()[1].multiplicity(), 2);
+    let serialized = line(&outcome);
+    assert_shape(&serialized, &outcome);
+    assert_eq!(
+        serialized,
+        "answer\t0\t0\t0\tmultivariate-factorization\tring: Q[x,y]; order: lex; coefficient: 6; factors: (x - y)^1, (x + y)^2\t-\t-\n"
+    );
+
+    // 6. `mp-at` (`Q[]` and `Q[x,y]`)
+    let req_empty = Request::new("mp-at", "", "1/2")
+        .with_operand("variables", "")
+        .with_operand("monomial_order", "lex");
+    let (out_empty, _) = run(&req_empty, Limits::new());
+    assert!(is(value(&out_empty), "1/2"));
+    let line_empty = line(&out_empty);
+    assert_shape(&line_empty, &out_empty);
+    assert_eq!(line_empty, "value\t0\t0\t0\t1/2\n");
+
+    let req_pt = Request::new("mp-at", "", "(x + y)^3")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex")
+        .with_operand("value", "1/2")
+        .with_operand("value", "-2/3");
+    let (out_pt, _) = run(&req_pt, Limits::new());
+    assert!(is(value(&out_pt), "-1/216"));
+    let line_pt = line(&out_pt);
+    assert_shape(&line_pt, &out_pt);
+    assert_eq!(line_pt, "value\t0\t0\t0\t-1/216\n");
+
+    // 7. `msubs` (simultaneous swap `x=y`, `y=x`)
+    let req = Request::new("msubs", "", "x + 2*y")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex")
+        .with_operand("binding", "x = y")
+        .with_operand("binding", "y = x");
+    let (outcome, _) = run(&req, Limits::new());
+    let sub = mpoly_value(&outcome);
+    let exp_sub = expand_mpoly_in(sub.ring(), "2*x + y", check_ctx);
+    assert_mpoly_eq(sub.polynomial(), &exp_sub, "msubs simultaneous swap");
+    let serialized = line(&outcome);
+    assert_shape(&serialized, &outcome);
+    assert_eq!(
+        serialized,
+        "answer\t0\t0\t0\tmultivariate-polynomial\t2*x + y\t-\t-\n"
+    );
+
+    // 8. `mdiff`
+    let req = Request::new("mdiff", "x", "x^2*y + 3*y^3")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex");
+    let (outcome, _) = run(&req, Limits::new());
+    let deriv = mpoly_value(&outcome);
+    let exp_deriv = expand_mpoly_in(deriv.ring(), "2*x*y", check_ctx);
+    assert_mpoly_eq(deriv.polynomial(), &exp_deriv, "mdiff x^2*y + 3*y^3");
+    let serialized = line(&outcome);
+    assert_shape(&serialized, &outcome);
+    assert_eq!(
+        serialized,
+        "answer\t0\t0\t0\tmultivariate-polynomial\t2*x*y\t-\t-\n"
+    );
+}
+
+#[test]
+fn command_entry_negative_examples_for_all_eight_multivariate_commands() {
+    // 1. `poly-ring`: duplicate variable & unknown order
+    let dup = Request::new("poly-ring", "", "")
+        .with_operand("variables", "x,x")
+        .with_operand("monomial_order", "lex");
+    let (outcome, _) = run(&dup, Limits::new());
+    let err = error(&outcome);
+    assert_fault(err, FaultKind::Syntax, Span::new(2, 3));
+    assert_eq!(frames(err), [("poly-ring", 1)]);
+    assert_shape(&line(&outcome), &outcome);
+
+    let bad_ord = Request::new("poly-ring", "", "")
+        .with_operand("variables", "x,y")
+        .with_operand("monomial_order", "bogus");
+    let (outcome, _) = run(&bad_ord, Limits::new());
+    let err = error(&outcome);
+    assert_fault(err, FaultKind::Syntax, Span::new(0, 5));
+    assert_eq!(frames(err), [("poly-ring", 2)]);
+
+    // 2. `mpoly`: unknown symbol & non-polynomial (`1/x`)
+    let unk = Request::new("mpoly", "", "z + 1")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex");
+    let (outcome, _) = run(&unk, Limits::new());
+    let err = error(&outcome);
+    assert_fault(err, FaultKind::UnknownSymbol, None);
+    assert_eq!(frames(err), [("mpoly", 0)]);
+
+    let nonpoly = Request::new("mpoly", "", "1/x")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex");
+    let (outcome, _) = run(&nonpoly, Limits::new());
+    let err = error(&outcome);
+    assert_fault(err, FaultKind::NotPolynomial, None);
+    assert_eq!(frames(err), [("mpoly", 0)]);
+
+    // 3. `mdiv`: zero divisor -> DivisionByZero
+    let zero_div = Request::new("mdiv", "", "x^2")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex")
+        .with_operand("divisor", "0");
+    let (outcome, _) = run(&zero_div, Limits::new());
+    let err = error(&outcome);
+    assert_fault(err, FaultKind::DivisionByZero, None);
+    assert_eq!(frames(err), [("mdiv", 0)]);
+
+    // 4. `mgcd`: missing `right` -> Syntax (no frame); non-polynomial `right` -> NotPolynomial at operand 3
+    let missing_right = Request::new("mgcd", "", "x + y")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex");
+    let (outcome, _) = run(&missing_right, Limits::new());
+    let err = error(&outcome);
+    assert_fault(err, FaultKind::Syntax, None);
+    assert!(err.frames().is_empty());
+
+    let nonpoly_right = Request::new("mgcd", "", "x + y")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex")
+        .with_operand("right", "1/y");
+    let (outcome, _) = run(&nonpoly_right, Limits::new());
+    let err = error(&outcome);
+    assert_fault(err, FaultKind::NotPolynomial, None);
+    assert_eq!(frames(err), [("mgcd", 3)]);
+
+    // 5. `mfactor`: non-polynomial & `--work 0` (`ResourceLimit(Work)`)
+    let nonpoly_fac = Request::new("mfactor", "", "1/x")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex");
+    let (outcome, _) = run(&nonpoly_fac, Limits::new());
+    let err = error(&outcome);
+    assert_fault(err, FaultKind::NotPolynomial, None);
+    assert_eq!(frames(err), [("mfactor", 0)]);
+
+    let zero_work = Request::new("mfactor", "", "x + y")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex");
+    let (outcome, _) = run(&zero_work, Limits::new().with_max_work(0));
+    assert_limit(error(&outcome), LimitField::Work);
+
+    // 6. `mp-at`: wrong value count (`OutsideDomain`) & symbolic value (`UnknownSymbol` with `value` frame)
+    let bad_count = Request::new("mp-at", "", "x + y")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex")
+        .with_operand("value", "1");
+    let (outcome, _) = run(&bad_count, Limits::new());
+    let err = error(&outcome);
+    assert_fault(err, FaultKind::OutsideDomain, None);
+    assert_eq!(frames(err), [("mp-at", 0)]);
+
+    let sym_val = Request::new("mp-at", "", "x + y")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex")
+        .with_operand("value", "1")
+        .with_operand("value", "y");
+    let (outcome, _) = run(&sym_val, Limits::new());
+    let err = error(&outcome);
+    assert_fault(err, FaultKind::UnknownSymbol, None);
+    assert_eq!(frames(err), [("mp-at", 4)]);
+
+    // 7. `msubs`: all binding shape errors -> `FaultKind::InvalidBinding` with `binding` frame & exact span
+    let invalid_bindings = [
+        ("x", Span::new(0, 1)),
+        ("  x  ", Span::new(2, 3)),
+        ("=1", Span::new(0, 0)),
+        ("2x=1", Span::new(0, 2)),
+        ("pi=1", Span::new(0, 2)),
+        ("i=1", Span::new(0, 1)),
+        ("undefined=1", Span::new(0, 9)),
+        ("x=", Span::new(2, 2)),
+        ("x =   ", Span::new(6, 6)),
+        ("x==1", Span::new(1, 3)),
+        ("x!=1", Span::new(1, 3)),
+        ("x<=1", Span::new(1, 3)),
+        ("x>=1", Span::new(1, 3)),
+    ];
+    for (binding, expected_span) in invalid_bindings {
+        let req = Request::new("msubs", "", "x + y")
+            .with_operand("variables", "x, y")
+            .with_operand("monomial_order", "lex")
+            .with_operand("binding", binding);
+        let (outcome, _) = run(&req, Limits::new());
+        let err = error(&outcome);
+        assert_fault(err, FaultKind::InvalidBinding, expected_span);
+        assert_eq!(frames(err), [("msubs", 3)], "binding={binding:?}");
+        let serialized = line(&outcome);
+        assert!(serialized.starts_with("error-at\t"), "{serialized}");
+        assert!(serialized.contains("\tInvalidBinding\t"), "{serialized}");
+        assert!(serialized.ends_with("\t3\n"), "{serialized}");
+    }
+
+    // Duplicate binding -> InvalidBinding at second binding operand (index 4)
+    let dup_bind = Request::new("msubs", "", "x")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex")
+        .with_operand("binding", "x=1")
+        .with_operand("binding", "x=2");
+    let (outcome, _) = run(&dup_bind, Limits::new());
+    let err = error(&outcome);
+    assert_fault(err, FaultKind::InvalidBinding, Span::new(0, 1));
+    assert_eq!(frames(err), [("msubs", 4)]);
+
+    // Non-empty RHS errors with shifted spans & operand frame
+    let rhs_div0_span = {
+        let mut c = context(Limits::new());
+        parse("1/0", &mut c)
+            .unwrap_err()
+            .span()
+            .and_then(|s| Span::new(s.start() + 4, s.end() + 4))
+    };
+    let rhs_div0 = Request::new("msubs", "", "x")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex")
+        .with_operand("binding", "x = 1/0");
+    let (outcome, _) = run(&rhs_div0, Limits::new());
+    let err = error(&outcome);
+    assert_fault(err, FaultKind::DivisionByZero, rhs_div0_span);
+    assert_eq!(frames(err), [("msubs", 3)]);
+
+    let rhs_syn = Request::new("msubs", "", "x")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex")
+        .with_operand("binding", "x = 1 +");
+    let (outcome, _) = run(&rhs_syn, Limits::new());
+    let err = error(&outcome);
+    assert_fault(err, FaultKind::Syntax, Span::new(7, 7));
+    assert_eq!(frames(err), [("msubs", 3)]);
+
+    let rhs_nonpoly = Request::new("msubs", "", "x")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex")
+        .with_operand("binding", "x = y^(-1)");
+    let (outcome, _) = run(&rhs_nonpoly, Limits::new());
+    let err = error(&outcome);
+    assert_fault(err, FaultKind::NotPolynomial, None);
+    assert_eq!(frames(err), [("msubs", 3)]);
+
+    // Unbound ring symbol on LHS -> UnknownSymbol with operand frame
+    let unbound = Request::new("msubs", "", "x")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex")
+        .with_operand("binding", "z = 1");
+    let (outcome, _) = run(&unbound, Limits::new());
+    let err = error(&outcome);
+    assert_fault(err, FaultKind::UnknownSymbol, None);
+    assert_eq!(frames(err), [("msubs", 3)]);
+
+    // 8. `mdiff`: malformed/reserved `Request.variable` at step 5 (no span/frame) and unknown ring symbol
+    for bad_var in ["", "1x", "x y"] {
+        let req = Request::new("mdiff", bad_var, "x")
+            .with_operand("variables", "x, y")
+            .with_operand("monomial_order", "lex");
+        let (outcome, _) = run(&req, Limits::new());
+        let err = error(&outcome);
+        assert_fault(err, FaultKind::Syntax, None);
+        assert!(err.frames().is_empty(), "mdiff bad_var={bad_var:?}");
+    }
+    for reserved in ["pi", "i", "undefined"] {
+        let req = Request::new("mdiff", reserved, "x")
+            .with_operand("variables", "x, y")
+            .with_operand("monomial_order", "lex");
+        let (outcome, _) = run(&req, Limits::new());
+        let err = error(&outcome);
+        assert_fault(err, FaultKind::Unsupported, None);
+        assert!(err.frames().is_empty(), "mdiff reserved={reserved:?}");
+    }
+    let not_in_ring = Request::new("mdiff", "z", "x + y")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex");
+    let (outcome, _) = run(&not_in_ring, Limits::new());
+    let err = error(&outcome);
+    assert_fault(err, FaultKind::UnknownSymbol, None);
+    assert_eq!(frames(err), [("mdiff", 0)]);
+}
+
+#[test]
+fn mp_at_value_count_mismatch_reports_outside_domain_closing_cd38() {
+    let cases: [(&str, &str, &[&str]); 4] = [
+        ("x, y", "x + y", &[]),
+        ("x, y", "x + y", &["1"]),
+        ("x, y", "x + y", &["1", "2", "3"]),
+        ("", "1/2", &["1"]),
+    ];
+    for (idx, (vars, input, vals)) in cases.iter().enumerate() {
+        let mut req = Request::new("mp-at", "", input)
+            .with_operand("variables", vars)
+            .with_operand("monomial_order", "lex");
+        for val in *vals {
+            req = req.with_operand("value", val);
+        }
+        let (outcome, _) = run(&req, Limits::new());
+        let err = error(&outcome);
+        assert_fault_safe(err, FaultKind::OutsideDomain, None, idx);
+        assert_eq!(frames(err), [("mp-at", 0)], "case={idx}");
+        let serialized = line(&outcome);
+        assert_shape(&serialized, &outcome);
+        assert!(serialized.contains("\tOutsideDomain\t"), "{serialized}");
+    }
+}
+
+#[test]
+fn multivariate_value_kinds_display_and_parse_back() {
+    let parse_ctx = &mut context(wide());
+    let held = Storage::new(2, 16);
+
+    let check_serialize_p0 = |outcome: &Outcome, case_idx: usize| -> String {
+        let mut c1 = context(Limits::new());
+        let g1 = c1.reserve(held).unwrap();
+        let b1 = serialize(outcome, &mut c1).unwrap();
+        let full = u64::try_from(b1.len()).unwrap();
+        assert_eq!(c1.output_used(), full, "output_used case={case_idx}");
+        assert_eq!(c1.retained(), held, "retained c1 case={case_idx}");
+        c1.release(g1);
+
+        let mut c2 = context(Limits::new());
+        let b2 = serialize(outcome, &mut c2).unwrap();
+        assert_eq!(b1, b2, "non-deterministic serialize case={case_idx}");
+        assert_eq!(c2.output_used(), full);
+        assert_eq!(c2.retained(), Storage::ZERO);
+
+        // Exact `max_output_bytes == len` succeeds.
+        let mut c_exact = context(Limits::new().with_max_output_bytes(full));
+        let b_exact = serialize(outcome, &mut c_exact).unwrap();
+        assert_eq!(b_exact, b1, "exact output limit mismatch case={case_idx}");
+        assert_eq!(c_exact.output_used(), full);
+        assert_eq!(c_exact.retained(), Storage::ZERO);
+
+        // `0`, tab boundaries, and `len - 1` fail with `ResourceLimit(OutputBytes)`,
+        // returning no partial output and leaving `retained()` unchanged.
+        let mut tight_limits = vec![0_u64, full - 1];
+        for (pos, &byte) in b1.iter().enumerate() {
+            if byte == b'\t' && pos > 0 && (pos as u64) < full {
+                tight_limits.push(pos as u64);
+            }
+        }
+        for allowed in tight_limits {
+            let mut c_short = context(Limits::new().with_max_output_bytes(allowed));
+            let err = serialize(outcome, &mut c_short).unwrap_err();
+            assert_limit_safe(&err, LimitField::OutputBytes, case_idx);
+            assert!(c_short.output_used() <= allowed);
+            assert_eq!(c_short.retained(), Storage::ZERO);
+        }
+
+        // Cancellation at every charge point `1..=K` during `serialize`.
+        let probe = CountingProbe::never();
+        let mut counted = observed(Limits::new(), FakeClock::at(0), &probe);
+        let _ = serialize(outcome, &mut counted).unwrap();
+        let total_polls = probe.polls();
+        assert!(total_polls > 0, "expected serialize polls case={case_idx}");
+        for k in 1..=total_polls {
+            let p = CountingProbe::after(k - 1);
+            let mut c_cancel = observed(Limits::new(), FakeClock::at(0), &p);
+            let err = serialize(outcome, &mut c_cancel).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::Cancelled,
+                "serialize cancel case={case_idx} poll={k}"
+            );
+            assert_eq!(c_cancel.retained(), Storage::ZERO);
+        }
+
+        let text = String::from_utf8(b1).expect("UTF-8 line");
+        assert_shape(&text, outcome);
+        text
+    };
+
+    // 1. `multivariate-ring`: Q[], Q[x,y] across orders & construction-order invariance.
+    let ring_pairs = [
+        (
+            Request::new("poly-ring", "", "")
+                .with_operand("variables", "")
+                .with_operand("monomial_order", "lex"),
+            Request::new("poly-ring", "", "")
+                .with_operand("monomial_order", " lex ")
+                .with_operand("variables", "   "),
+        ),
+        (
+            Request::new("poly-ring", "", "")
+                .with_operand("variables", "x,y")
+                .with_operand("monomial_order", "grevlex"),
+            Request::new("poly-ring", "", "")
+                .with_operand("monomial_order", "grevlex")
+                .with_operand("variables", " x , y "),
+        ),
+        (
+            Request::new("poly-ring", "", "")
+                .with_operand("variables", "x,y,z")
+                .with_operand("monomial_order", "grlex"),
+            Request::new("poly-ring", "", "")
+                .with_operand("variables", "x, y, z")
+                .with_operand("monomial_order", "grlex"),
+        ),
+    ];
+    for (idx, (req_a, req_b)) in ring_pairs.iter().enumerate() {
+        let (out_a, _) = run(req_a, Limits::new());
+        let (out_b, _) = run(req_b, Limits::new());
+        let line_a = check_serialize_p0(&out_a, idx);
+        let line_b = check_serialize_p0(&out_b, 10 + idx);
+        assert_eq!(line_a, line_b, "ring construction order mismatch idx={idx}");
+        let cols = fields(&line_a);
+        assert_eq!(cols[4], "multivariate-ring");
+        let parsed = parse_multivariate_ring_display(cols[5], parse_ctx).unwrap();
+        let orig = mring_value(&out_a);
+        assert_eq!(parsed.variables(), orig.variables());
+        assert_eq!(parsed.order(), orig.order());
+    }
+
+    // 2. `multivariate-polynomial`: zero `0`, constant in `Q[]`, multi-variable & construction-order invariance.
+    let poly_pairs = [
+        (
+            Request::new("mpoly", "", "0")
+                .with_operand("variables", "x, y")
+                .with_operand("monomial_order", "lex"),
+            Request::new("mpoly", "", "x*y - y*x")
+                .with_operand("variables", "x, y")
+                .with_operand("monomial_order", "lex"),
+        ),
+        (
+            Request::new("mpoly", "", "-3/4")
+                .with_operand("variables", "")
+                .with_operand("monomial_order", "lex"),
+            Request::new("mpoly", "", "-1/2 - 1/4")
+                .with_operand("variables", "")
+                .with_operand("monomial_order", "lex"),
+        ),
+        (
+            Request::new("mpoly", "", "(x + y)^2")
+                .with_operand("variables", "x, y")
+                .with_operand("monomial_order", "lex"),
+            Request::new("mpoly", "", "y^2 + 2*x*y + x^2")
+                .with_operand("variables", "x, y")
+                .with_operand("monomial_order", "lex"),
+        ),
+        (
+            Request::new("mpoly", "", "x^2*y + y^3 - 3/2*x*z + 1")
+                .with_operand("variables", "x, y, z")
+                .with_operand("monomial_order", "grevlex"),
+            Request::new("mpoly", "", "1 - 3/2*z*x + y^3 + y*x^2")
+                .with_operand("variables", "x, y, z")
+                .with_operand("monomial_order", "grevlex"),
+        ),
+    ];
+    for (idx, (req_a, req_b)) in poly_pairs.iter().enumerate() {
+        let (out_a, _) = run(req_a, Limits::new());
+        let (out_b, _) = run(req_b, Limits::new());
+        let line_a = check_serialize_p0(&out_a, 20 + idx);
+        let line_b = check_serialize_p0(&out_b, 30 + idx);
+        assert_eq!(line_a, line_b, "poly construction order mismatch idx={idx}");
+        let cols = fields(&line_a);
+        assert_eq!(cols[4], "multivariate-polynomial");
+        let orig = mpoly_value(&out_a);
+        let parsed =
+            parse_multivariate_polynomial_display(orig.ring(), cols[5], parse_ctx).unwrap();
+        assert_mpoly_eq(&parsed, orig.polynomial(), "mpoly parse-back");
+    }
+
+    // 3. `multivariate-division`: 0 divisors (`quotients: []; remainder: ...`) and 2 divisors.
+    let div_pairs = [
+        (
+            Request::new("mdiv", "", "(x + y)*(x - y)")
+                .with_operand("variables", "x, y")
+                .with_operand("monomial_order", "lex"),
+            Request::new("mdiv", "", "x^2 - y^2")
+                .with_operand("variables", "x, y")
+                .with_operand("monomial_order", "lex"),
+        ),
+        (
+            Request::new("mdiv", "", "x*y^2 + y^3 + 1")
+                .with_operand("variables", "x, y")
+                .with_operand("monomial_order", "lex")
+                .with_operand("divisor", "x*y - 1")
+                .with_operand("divisor", "y^2 - 1"),
+            Request::new("mdiv", "", "1 + y^3 + y^2*x")
+                .with_operand("variables", "x, y")
+                .with_operand("monomial_order", "lex")
+                .with_operand("divisor", "-1 + y*x")
+                .with_operand("divisor", "-1 + y^2"),
+        ),
+    ];
+    for (idx, (req_a, req_b)) in div_pairs.iter().enumerate() {
+        let (out_a, _) = run(req_a, Limits::new());
+        let (out_b, _) = run(req_b, Limits::new());
+        let line_a = check_serialize_p0(&out_a, 40 + idx);
+        let line_b = check_serialize_p0(&out_b, 50 + idx);
+        assert_eq!(line_a, line_b, "div construction order mismatch idx={idx}");
+        let cols = fields(&line_a);
+        assert_eq!(cols[4], "multivariate-division");
+        let orig = mdiv_value(&out_a);
+        let (parsed_quots, parsed_rem) =
+            parse_multivariate_division_display(orig.ring(), cols[5], parse_ctx).unwrap();
+        assert_eq!(parsed_quots.len(), orig.quotients().len());
+        for (p_q, o_q) in parsed_quots.iter().zip(orig.quotients()) {
+            assert_mpoly_eq(p_q, o_q, "mdiv quotient parse-back");
+        }
+        assert_mpoly_eq(&parsed_rem, orig.remainder(), "mdiv remainder parse-back");
+    }
+
+    // 4. `multivariate-factorization`: zero, constant (`factors: none`), multi-factor/multi-variable.
+    let fac_pairs = [
+        (
+            Request::new("mfactor", "", "0")
+                .with_operand("variables", "x, y")
+                .with_operand("monomial_order", "lex"),
+            Request::new("mfactor", "", "x - x")
+                .with_operand("variables", "x, y")
+                .with_operand("monomial_order", "lex"),
+        ),
+        (
+            Request::new("mfactor", "", "-5/2")
+                .with_operand("variables", "")
+                .with_operand("monomial_order", "grevlex"),
+            Request::new("mfactor", "", "-2 - 1/2")
+                .with_operand("variables", "")
+                .with_operand("monomial_order", "grevlex"),
+        ),
+        (
+            Request::new("mfactor", "", "6*(x + y)^2*(x - y)")
+                .with_operand("variables", "x, y")
+                .with_operand("monomial_order", "lex"),
+            Request::new("mfactor", "", "6*(x - y)*(y + x)^2")
+                .with_operand("variables", "x, y")
+                .with_operand("monomial_order", "lex"),
+        ),
+    ];
+    for (idx, (req_a, req_b)) in fac_pairs.iter().enumerate() {
+        let (out_a, _) = run(req_a, Limits::new());
+        let (out_b, _) = run(req_b, Limits::new());
+        let line_a = check_serialize_p0(&out_a, 60 + idx);
+        let line_b = check_serialize_p0(&out_b, 70 + idx);
+        assert_eq!(line_a, line_b, "fac construction order mismatch idx={idx}");
+        let cols = fields(&line_a);
+        assert_eq!(cols[4], "multivariate-factorization");
+        let orig = mfactor_value(&out_a);
+        let (parsed_ring, parsed_lead, parsed_factors) =
+            parse_multivariate_factorization_display(cols[5], parse_ctx).unwrap();
+        assert_eq!(parsed_ring.variables(), orig.ring().variables());
+        assert_eq!(parsed_ring.order(), orig.ring().order());
+        assert_eq!(&parsed_lead, orig.leading());
+        assert_eq!(parsed_factors.len(), orig.factors().len());
+        for ((p_f, p_m), o_entry) in parsed_factors.iter().zip(orig.factors()) {
+            assert_eq!(*p_m, o_entry.multiplicity());
+            assert_mpoly_eq(p_f, o_entry.factor(), "mfactor factor parse-back");
+        }
+    }
+
+    // Negative display-grammar parse-back checks.
+    assert!(parse_multivariate_ring_display("Z[x]; order: lex", parse_ctx).is_err());
+    assert!(parse_multivariate_ring_display("Q[x]; order: bogus", parse_ctx).is_err());
+    assert!(parse_multivariate_factorization_display("ring: Q[x]; order: lex", parse_ctx).is_err());
+}
+
+#[test]
+fn representative_multivariate_command_inputs_obey_exact_limits_and_cancellation() {
+    let find_min_limit = |req: &Request, mut hi: u64, make_limits: &dyn Fn(u64) -> Limits| -> u64 {
+        let mut c0 = context(make_limits(0));
+        if execute(req, &mut c0).result().is_ok() {
+            return 0;
+        }
+        let mut lo = 0_u64;
+        while lo + 1 < hi {
+            let mid = lo + (hi - lo) / 2;
+            let mut c = context(make_limits(mid));
+            if execute(req, &mut c).result().is_ok() {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        hi
+    };
+
+    let cases: [(&str, Request, &str); 8] = [
+        (
+            "B01",
+            Request::new("poly-ring", "", "")
+                .with_operand("variables", "x,y")
+                .with_operand("monomial_order", "grevlex"),
+            "answer\t0\t0\t0\tmultivariate-ring\tQ[x,y]; order: grevlex\t-\t-\n",
+        ),
+        (
+            "B02",
+            Request::new("mpoly", "", "(x + y)^3")
+                .with_operand("variables", "x,y")
+                .with_operand("monomial_order", "lex"),
+            "answer\t0\t0\t0\tmultivariate-polynomial\tx^3 + 3*x^2*y + 3*x*y^2 + y^3\t-\t-\n",
+        ),
+        (
+            "B03",
+            Request::new("mdiv", "", "x*y^2 + y^3 + 1")
+                .with_operand("variables", "x,y")
+                .with_operand("monomial_order", "lex")
+                .with_operand("divisor", "x*y - 1")
+                .with_operand("divisor", "y^2 - 1"),
+            "answer\t0\t0\t0\tmultivariate-division\tquotients: [y; y]; remainder: 2*y + 1\t-\t-\n",
+        ),
+        (
+            "B04",
+            Request::new("mgcd", "", "(x + y + 1)*(x + 2*y + 3)")
+                .with_operand("variables", "x,y")
+                .with_operand("monomial_order", "lex")
+                .with_operand("right", "(x + y + 1)*(x + 2*y + 5)"),
+            "answer\t0\t0\t0\tmultivariate-polynomial\tx + y + 1\t-\t-\n",
+        ),
+        (
+            "B05",
+            Request::new("mfactor", "", "6*(x + y)^2*(x - y)")
+                .with_operand("variables", "x,y")
+                .with_operand("monomial_order", "lex"),
+            "answer\t0\t0\t0\tmultivariate-factorization\tring: Q[x,y]; order: lex; coefficient: 6; factors: (x - y)^1, (x + y)^2\t-\t-\n",
+        ),
+        (
+            "B06",
+            Request::new("mp-at", "", "(x + y)^3")
+                .with_operand("variables", "x,y")
+                .with_operand("monomial_order", "lex")
+                .with_operand("value", "1/2")
+                .with_operand("value", "-2/3"),
+            "value\t0\t0\t0\t-1/216\n",
+        ),
+        (
+            "B07",
+            Request::new("msubs", "", "x + 2*y")
+                .with_operand("variables", "x,y")
+                .with_operand("monomial_order", "lex")
+                .with_operand("binding", "x = y + 1")
+                .with_operand("binding", "y = x - 1"),
+            "answer\t0\t0\t0\tmultivariate-polynomial\t2*x + y - 1\t-\t-\n",
+        ),
+        (
+            "B08",
+            Request::new("mdiff", "x", "x^3*y^2 + 2*x*y + y^3")
+                .with_operand("variables", "x,y")
+                .with_operand("monomial_order", "lex"),
+            "answer\t0\t0\t0\tmultivariate-polynomial\t3*x^2*y^2 + 2*y\t-\t-\n",
+        ),
+    ];
+
+    let check_ctx = &mut context(wide());
+
+    for (idx, (id, req, expected_line)) in cases.iter().enumerate() {
+        let op = req.operation.as_str();
+        let req_snapshot = req.clone();
+
+        // 1. Measure baseline work, charge points, and serialized line.
+        let exec_probe = CountingProbe::never();
+        let mut exec_ctx = observed(Limits::new(), FakeClock::at(0), &exec_probe);
+        let outcome = execute(req, &mut exec_ctx);
+        assert!(outcome.result().is_ok(), "{id} ({op}) baseline failed");
+        assert_eq!(exec_ctx.retained(), Storage::ZERO, "{id} baseline retained");
+        let work = exec_ctx.work_used();
+        let points = exec_probe.polls();
+        assert!(work > 0, "{id} expected positive work");
+        assert!(points > 0, "{id} expected positive charge points");
+
+        let baseline_line = line(&outcome);
+        assert_shape(&baseline_line, &outcome);
+        assert_eq!(baseline_line, *expected_line, "{id} serialized mismatch");
+
+        // Verify structural answer for each representative case.
+        match *id {
+            "B01" => {
+                let r = mring_value(&outcome);
+                assert_eq!(r.variables(), ["x", "y"]);
+                assert_eq!(r.order(), MonomialOrder::GradedReverseLex);
+            }
+            "B02" => {
+                let mp = mpoly_value(&outcome);
+                let exp = expand_mpoly_in(mp.ring(), "x^3 + 3*x^2*y + 3*x*y^2 + y^3", check_ctx);
+                assert_mpoly_eq(mp.polynomial(), &exp, id);
+            }
+            "B03" => {
+                let div = mdiv_value(&outcome);
+                assert_eq!(div.quotients().len(), 2);
+                let y = expand_mpoly_in(div.ring(), "y", check_ctx);
+                let rem = expand_mpoly_in(div.ring(), "2*y + 1", check_ctx);
+                assert_mpoly_eq(&div.quotients()[0], &y, "B03 q0");
+                assert_mpoly_eq(&div.quotients()[1], &y, "B03 q1");
+                assert_mpoly_eq(div.remainder(), &rem, "B03 rem");
+            }
+            "B04" => {
+                let mp = mpoly_value(&outcome);
+                let exp = expand_mpoly_in(mp.ring(), "x + y + 1", check_ctx);
+                assert_mpoly_eq(mp.polynomial(), &exp, id);
+            }
+            "B05" => {
+                let fac = mfactor_value(&outcome);
+                assert_eq!(fac.leading(), &Rational::from(6_i64));
+                assert_eq!(fac.factors().len(), 2);
+                let recomposed = fac.recompose(check_ctx).unwrap();
+                let orig = expand_mpoly_in(fac.ring(), "6*(x + y)^2*(x - y)", check_ctx);
+                assert_mpoly_eq(&recomposed, &orig, "B05 recompose");
+            }
+            "B06" => assert!(is(value(&outcome), "-1/216")),
+            "B07" => {
+                let mp = mpoly_value(&outcome);
+                let exp = expand_mpoly_in(mp.ring(), "2*x + y - 1", check_ctx);
+                assert_mpoly_eq(mp.polynomial(), &exp, id);
+            }
+            "B08" => {
+                let mp = mpoly_value(&outcome);
+                let exp = expand_mpoly_in(mp.ring(), "3*x^2*y^2 + 2*y", check_ctx);
+                assert_mpoly_eq(mp.polynomial(), &exp, id);
+            }
+            other => panic!("unexpected representative case id {other}"),
+        }
+
+        // Measure tight `max_nodes` and `max_storage_bytes` bounds.
+        let peak_nodes = find_min_limit(req, Limits::new().max_nodes, &|n| {
+            Limits::new().with_max_nodes(n)
+        });
+        let peak_bytes = find_min_limit(req, Limits::new().max_storage_bytes, &|b| {
+            Limits::new().with_max_storage_bytes(b)
+        });
+
+        println!(
+            "RB {id} ({op}): work={work} peak_nodes={peak_nodes} peak_bytes={peak_bytes} points={points}"
+        );
+
+        // 2. Exact `max_work == work` succeeds with same answer; `work - 1` fails with `ResourceLimit(Work)`.
+        let mut ok_work = context(Limits::new().with_max_work(work));
+        let ok_out = execute(req, &mut ok_work);
+        assert!(ok_out.result().is_ok(), "{id} exact work failed");
+        assert_eq!(line(&ok_out), baseline_line, "{id} exact work answer");
+        assert_eq!(
+            ok_work.retained(),
+            Storage::ZERO,
+            "{id} exact work retained"
+        );
+
+        let mut fail_work = context(Limits::new().with_max_work(work - 1));
+        let fail_out = execute(req, &mut fail_work);
+        assert_limit_safe(error(&fail_out), LimitField::Work, idx);
+        assert_eq!(
+            fail_work.retained(),
+            Storage::ZERO,
+            "{id} work - 1 retained"
+        );
+
+        // 3. Exact `max_nodes` and `max_storage_bytes` pass; `-1` fails when peak > 0.
+        let mut ok_nodes = context(Limits::new().with_max_nodes(peak_nodes));
+        let ok_nodes_out = execute(req, &mut ok_nodes);
+        assert!(
+            ok_nodes_out.result().is_ok(),
+            "{id} exact peak_nodes failed"
+        );
+        assert_eq!(ok_nodes.retained(), Storage::ZERO);
+        if peak_nodes > 0 {
+            let mut fail_nodes = context(Limits::new().with_max_nodes(peak_nodes - 1));
+            let fail_nodes_out = execute(req, &mut fail_nodes);
+            assert_limit_safe(error(&fail_nodes_out), LimitField::Nodes, 10 + idx);
+            assert_eq!(fail_nodes.retained(), Storage::ZERO);
+        }
+
+        let mut ok_bytes = context(Limits::new().with_max_storage_bytes(peak_bytes));
+        let ok_bytes_out = execute(req, &mut ok_bytes);
+        assert!(
+            ok_bytes_out.result().is_ok(),
+            "{id} exact peak_bytes failed"
+        );
+        assert_eq!(ok_bytes.retained(), Storage::ZERO);
+        if peak_bytes > 0 {
+            let mut fail_bytes = context(Limits::new().with_max_storage_bytes(peak_bytes - 1));
+            let fail_bytes_out = execute(req, &mut fail_bytes);
+            assert_limit_safe(error(&fail_bytes_out), LimitField::StorageBytes, 20 + idx);
+            assert_eq!(fail_bytes.retained(), Storage::ZERO);
+        }
+
+        // 4. Exact `max_output_bytes` passes; `-1` fails with `OutputBytes` and zero partial output.
+        let line_len = baseline_line.len() as u64;
+        let mut ok_out_ctx = context(Limits::new().with_max_output_bytes(line_len));
+        let ok_bytes_line = serialize(&outcome, &mut ok_out_ctx).unwrap();
+        assert_eq!(ok_bytes_line, baseline_line.as_bytes());
+        assert_eq!(ok_out_ctx.retained(), Storage::ZERO);
+
+        let mut fail_out_ctx = context(Limits::new().with_max_output_bytes(line_len - 1));
+        let err_out = serialize(&outcome, &mut fail_out_ctx).unwrap_err();
+        assert_limit_safe(&err_out, LimitField::OutputBytes, 30 + idx);
+        assert_eq!(fail_out_ctx.retained(), Storage::ZERO);
+
+        // 5. Cancellation at every charge point `1..=points`: fails with `Cancelled`,
+        //    `retained() == Storage::ZERO`, request unchanged, and `serialize` on the
+        //    same cancelled context fails with `Cancelled` leaving no partial line.
+        for k in 1..=points {
+            let probe = CountingProbe::after(k - 1);
+            let mut cancel_ctx = observed(Limits::new(), FakeClock::at(0), &probe);
+            let cancel_out = execute(req, &mut cancel_ctx);
+            assert_eq!(
+                error(&cancel_out).kind(),
+                ErrorKind::Cancelled,
+                "{id} cancel execute poll={k}/{points}"
+            );
+            assert_eq!(probe.polls(), k, "{id} cancel poll count k={k}");
+            assert_eq!(cancel_ctx.retained(), Storage::ZERO, "{id} cancel retained");
+            assert_eq!(req, &req_snapshot, "{id} request mutated");
+
+            let ser_err = serialize(&cancel_out, &mut cancel_ctx).unwrap_err();
+            assert_eq!(
+                ser_err.kind(),
+                ErrorKind::Cancelled,
+                "{id} cancel serialize poll={k}"
+            );
+            assert_eq!(cancel_ctx.output_used(), 0, "{id} partial output on cancel");
+            assert_eq!(cancel_ctx.retained(), Storage::ZERO);
+        }
     }
 }

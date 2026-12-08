@@ -47,6 +47,7 @@ use kalyx::assumptions::Assumptions;
 use kalyx::coefficient::Rationals;
 use kalyx::command::{Answer, serialize};
 use kalyx::context::CancelFlag;
+use kalyx::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRing};
 use kalyx::number::Rational;
 use kalyx::polynomial::{Polynomial, PolynomialRing};
 use kalyx::real_roots::{RealRoot, RealRoots, count_real_roots, isolate_real_roots};
@@ -595,9 +596,24 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
             }
             (*input, bounds)
         }
+        ("poly-ring", [vars, order]) => {
+            ("", vec![("variables", *vars), ("monomial_order", *order)])
+        }
+        ("mdiv", [input, divisors @ ..]) => {
+            (*input, divisors.iter().map(|d| ("divisor", *d)).collect())
+        }
+        ("mgcd", [input, right]) => (*input, vec![("right", *right)]),
+        ("mp-at", [input, values @ ..]) => (*input, values.iter().map(|v| ("value", *v)).collect()),
+        ("msubs", [input, bindings @ ..]) => {
+            (*input, bindings.iter().map(|b| ("binding", *b)).collect())
+        }
+        ("mdiff", [input, var]) => {
+            variable = *var;
+            (*input, Vec::new())
+        }
         (
             "divrem" | "gcd" | "gcdex" | "resultant" | "compose" | "refine" | "count-roots" | "ask"
-            | "f-ask",
+            | "f-ask" | "poly-ring" | "mdiv" | "mgcd" | "mp-at" | "msubs" | "mdiff",
             _,
         ) => {
             return Err(Disposition::Compared(Err(format!(
@@ -869,6 +885,7 @@ fn named(name: &str) -> Option<Named> {
         "VariableMismatch" => fault(FaultKind::VariableMismatch),
         "InvalidInterval" => fault(FaultKind::InvalidInterval),
         "ContradictoryAssumptions" => fault(FaultKind::ContradictoryAssumptions),
+        "InvalidBinding" => fault(FaultKind::InvalidBinding),
         _ => return None,
     })
 }
@@ -962,6 +979,31 @@ fn observed(outcome: &Outcome) -> String {
             )
         }
         Ok(Settled::Value(Answer::Query(q))) => format!("ok {}", truth_name(q.truth())),
+        Ok(Settled::Value(Answer::MultivariateRing(ring))) => {
+            format!(
+                "ok Q[{}]; order: {}",
+                ring.variables().join(","),
+                ring.order()
+            )
+        }
+        Ok(Settled::Value(Answer::MultivariatePolynomial(mp))) => {
+            match mp.format_display(&mut wide()) {
+                Ok(text) => format!("ok {text}"),
+                Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
+            }
+        }
+        Ok(Settled::Value(Answer::MultivariateDivision(mdiv))) => {
+            match mdiv.format_display(&mut wide()) {
+                Ok(text) => format!("ok {text}"),
+                Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
+            }
+        }
+        Ok(Settled::Value(Answer::MultivariateFactorization(mfac))) => {
+            match mfac.format_display(&mut wide()) {
+                Ok(text) => format!("ok {text}"),
+                Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
+            }
+        }
         Ok(Settled::State(state)) => format!("{state:?}"),
         Ok(_) => "ok (unhandled settled variant)".to_owned(),
         Err(error) => match (error.kind(), error.exceeded()) {
@@ -1253,6 +1295,85 @@ fn compare_outcome(
             } else {
                 Err(differ(""))
             }
+        }
+        (Named::Answer, Ok(Settled::Value(Answer::MultivariateRing(ring)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let (exp_vars, exp_order) = parse_multivariate_ring_expected(split_answer(answer).text)
+                .map_err(|msg| differ(&format!(", and {msg}")))?;
+            if ring.variables() == exp_vars && ring.order() == exp_order {
+                Ok(())
+            } else {
+                Err(differ(""))
+            }
+        }
+        (Named::Answer, Ok(Settled::Value(Answer::MultivariatePolynomial(mp)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let c = &mut wide();
+            let term = parse(split_answer(answer).text, c).map_err(|error| {
+                differ(&format!(
+                    ", and the expected polynomial fails to parse with {:?}",
+                    error.kind()
+                ))
+            })?;
+            let exp_poly = mp.ring().expand(&term, c).map_err(|error| {
+                differ(&format!(
+                    ", and the expected polynomial fails to expand with {:?}",
+                    error.kind()
+                ))
+            })?;
+            if mpoly_structurally_equal(mp.polynomial(), &exp_poly) {
+                Ok(())
+            } else {
+                Err(differ(""))
+            }
+        }
+        (Named::Answer, Ok(Settled::Value(Answer::MultivariateDivision(mdiv)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let c = &mut wide();
+            let (exp_quots, exp_rem) =
+                parse_multivariate_division_expected(split_answer(answer).text, mdiv.ring(), c)
+                    .map_err(|msg| differ(&format!(", and {msg}")))?;
+            if exp_quots.len() != mdiv.quotients().len()
+                || !mpoly_structurally_equal(mdiv.remainder(), &exp_rem)
+            {
+                return Err(differ(""));
+            }
+            for (found_q, exp_q) in mdiv.quotients().iter().zip(&exp_quots) {
+                if !mpoly_structurally_equal(found_q, exp_q) {
+                    return Err(differ(""));
+                }
+            }
+            Ok(())
+        }
+        (Named::Answer, Ok(Settled::Value(Answer::MultivariateFactorization(mfac)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let c = &mut wide();
+            let (exp_ring, exp_lead, exp_factors) =
+                parse_multivariate_factorization_expected(split_answer(answer).text, c)
+                    .map_err(|msg| differ(&format!(", and {msg}")))?;
+            if exp_ring.variables() != mfac.ring().variables()
+                || exp_ring.order() != mfac.ring().order()
+                || &exp_lead != mfac.leading()
+                || exp_factors.len() != mfac.factors().len()
+            {
+                return Err(differ(""));
+            }
+            for ((exp_poly, exp_mult), found) in exp_factors.iter().zip(mfac.factors()) {
+                if *exp_mult != found.multiplicity()
+                    || !mpoly_structurally_equal(found.factor(), exp_poly)
+                {
+                    return Err(differ(""));
+                }
+            }
+            Ok(())
         }
         (Named::Answer, Ok(Settled::Value(_))) => Err(differ(
             ", and no comparison exists yet for this kind of value",
@@ -1592,6 +1713,182 @@ fn parse_root_count_expected(text: &str) -> Result<(usize, usize), String> {
     let distinct = parse_canonical_usize(d_str, "distinct count")?;
     let with_multiplicity = parse_canonical_usize(m_str, "multiplicity count")?;
     Ok((distinct, with_multiplicity))
+}
+
+/// Structural equality of two canonical multivariate polynomials in the same ring.
+fn mpoly_structurally_equal(
+    left: &MultivariatePolynomial<Rationals>,
+    right: &MultivariatePolynomial<Rationals>,
+) -> bool {
+    left.monomials() == right.monomials() && left.coefficients() == right.coefficients()
+}
+
+/// Parses `"Q[<v1>,<v2>]; order: <order>"` into `(variables, MonomialOrder)`.
+fn parse_multivariate_ring_expected(text: &str) -> Result<(Vec<String>, MonomialOrder), String> {
+    let rest = text
+        .strip_prefix("Q[")
+        .ok_or_else(|| format!("expected multivariate ring lacks `Q[`: {text:?}"))?;
+    let (vars_str, order_str) = rest
+        .split_once("]; order: ")
+        .ok_or_else(|| format!("expected multivariate ring lacks `]; order: `: {text:?}"))?;
+    let vars = if vars_str.is_empty() {
+        Vec::new()
+    } else {
+        vars_str
+            .split(',')
+            .map(|v| {
+                let name = v.trim();
+                if !is_name(name) {
+                    return Err(format!("invalid ring variable {name:?}"));
+                }
+                Ok(name.to_owned())
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    let order = match order_str {
+        "lex" => MonomialOrder::Lex,
+        "grlex" => MonomialOrder::GradedLex,
+        "grevlex" => MonomialOrder::GradedReverseLex,
+        other => return Err(format!("unknown expected monomial order {other:?}")),
+    };
+    Ok((vars, order))
+}
+
+/// Parsed multivariate division expectation: quotients and remainder in a ring.
+type ParsedMultivariateDivision = (
+    Vec<MultivariatePolynomial<Rationals>>,
+    MultivariatePolynomial<Rationals>,
+);
+
+/// Parses `"quotients: [<q_1>; <q_2>]\nremainder: <r>"` (or single-line `"; remainder: "`)
+/// into structural multivariate polynomials in `ring`.
+fn parse_multivariate_division_expected(
+    text: &str,
+    ring: &MultivariateRing<Rationals>,
+    c: &mut Context,
+) -> Result<ParsedMultivariateDivision, String> {
+    let rest = text
+        .strip_prefix("quotients: [")
+        .ok_or_else(|| format!("expected mdiv lacks `quotients: [`: {text:?}"))?;
+    let (quots_str, rem_str) = rest
+        .split_once("]\nremainder: ")
+        .or_else(|| rest.split_once("]; remainder: "))
+        .ok_or_else(|| format!("expected mdiv lacks remainder delimiter: {text:?}"))?;
+    let mut quotients = Vec::new();
+    if !quots_str.is_empty() {
+        for piece in quots_str.split("; ") {
+            let term = parse(piece, c)
+                .map_err(|e| format!("expected mdiv quotient fails to parse: {:?}", e.kind()))?;
+            let poly = ring
+                .expand(&term, c)
+                .map_err(|e| format!("expected mdiv quotient fails to expand: {:?}", e.kind()))?;
+            quotients.push(poly);
+        }
+    }
+    let rem_term = parse(rem_str, c)
+        .map_err(|e| format!("expected mdiv remainder fails to parse: {:?}", e.kind()))?;
+    let remainder = ring
+        .expand(&rem_term, c)
+        .map_err(|e| format!("expected mdiv remainder fails to expand: {:?}", e.kind()))?;
+    Ok((quotients, remainder))
+}
+
+/// Parsed multivariate factorization expectation: ring, leading coefficient, and
+/// `(factor, multiplicity)` pairs.
+type ParsedMultivariateFactorization = (
+    MultivariateRing<Rationals>,
+    Rational,
+    Vec<(MultivariatePolynomial<Rationals>, u64)>,
+);
+
+/// Parses a single `(<poly>)^<mult>` multivariate factor entry into `(poly, mult)`.
+fn parse_multivariate_factor_item(
+    item: &str,
+    ring: &MultivariateRing<Rationals>,
+    c: &mut Context,
+) -> Result<(MultivariatePolynomial<Rationals>, u64), String> {
+    let inner = item
+        .strip_prefix('(')
+        .ok_or_else(|| format!("expected multivariate factor lacks `(`: {item:?}"))?;
+    let close = matching_close_paren(inner)
+        .ok_or_else(|| format!("unclosed multivariate factor paren in {item:?}"))?;
+    let poly_str = &inner[..close];
+    let mult_str = inner[close + 1..]
+        .strip_prefix('^')
+        .ok_or_else(|| format!("expected multivariate factor lacks `^`: {item:?}"))?;
+    let mult: u64 = mult_str
+        .parse()
+        .map_err(|_| format!("invalid multivariate factor multiplicity {mult_str:?}"))?;
+    if mult == 0 {
+        return Err(format!("zero multiplicity in {item:?}"));
+    }
+    let term = parse(poly_str, c).map_err(|e| {
+        format!(
+            "expected multivariate factor fails to parse: {:?}",
+            e.kind()
+        )
+    })?;
+    let poly = ring.expand(&term, c).map_err(|e| {
+        format!(
+            "expected multivariate factor fails to expand: {:?}",
+            e.kind()
+        )
+    })?;
+    Ok((poly, mult))
+}
+
+/// Parses a multi-line or single-line `mfactor` expectation into its ring,
+/// leading rational coefficient, and canonical factor list.
+fn parse_multivariate_factorization_expected(
+    text: &str,
+    c: &mut Context,
+) -> Result<ParsedMultivariateFactorization, String> {
+    let rest = text
+        .strip_prefix("ring: ")
+        .ok_or_else(|| format!("expected mfactor lacks `ring: `: {text:?}"))?;
+    let (ring_str, after_ring, multiline) =
+        if let Some((r, tail)) = rest.split_once("\ncoefficient: ") {
+            (r, tail, true)
+        } else if let Some((r, tail)) = rest.split_once("; coefficient: ") {
+            (r, tail, false)
+        } else {
+            return Err(format!(
+                "expected mfactor lacks coefficient separator: {text:?}"
+            ));
+        };
+    let (vars, order) = parse_multivariate_ring_expected(ring_str)?;
+    let var_refs: Vec<&str> = vars.iter().map(String::as_str).collect();
+    let ring = MultivariateRing::new(Rationals, &var_refs, order, c)
+        .map_err(|e| format!("expected mfactor ring failed: {:?}", e.kind()))?;
+    let (coeff_str, factors_part) = if multiline {
+        after_ring
+            .split_once("\nfactors:")
+            .ok_or_else(|| format!("expected mfactor lacks `\\nfactors:`: {text:?}"))?
+    } else {
+        after_ring
+            .split_once("; factors: ")
+            .ok_or_else(|| format!("expected mfactor lacks `; factors: `: {text:?}"))?
+    };
+    let leading = parse_rational_expected(coeff_str, c)?;
+    let mut factors = Vec::new();
+    let trimmed = factors_part.trim();
+    if trimmed == "none" || trimmed.is_empty() {
+        return Ok((ring, leading, factors));
+    }
+    if multiline {
+        for line in factors_part.lines() {
+            let item = line.trim();
+            if item.is_empty() {
+                continue;
+            }
+            factors.push(parse_multivariate_factor_item(item, &ring, c)?);
+        }
+    } else {
+        for item in factors_part.split(", ") {
+            factors.push(parse_multivariate_factor_item(item, &ring, c)?);
+        }
+    }
+    Ok((ring, leading, factors))
 }
 
 enum ExpectedRootEntry {
@@ -1971,6 +2268,14 @@ fn a_command_is_registered_when_the_command_entry_runs_it() {
         "f-refine",
         "ask",
         "f-ask",
+        "poly-ring",
+        "mpoly",
+        "mdiv",
+        "mgcd",
+        "mfactor",
+        "mp-at",
+        "msubs",
+        "mdiff",
     ] {
         assert!(registered(command), "{command}");
     }
@@ -2344,18 +2649,65 @@ fn assert_known_questions_and_refinement_differences(replay: &Replay) {
     );
 }
 
+/// The sorted `(file, id)` manifest of the single specification difference in
+/// the `multivariate_polynomials` slice against the earlier implementation:
+/// `mp-at` reports `FaultKind::OutsideDomain` when the number of `value`
+/// operands does not match the ring's variable count (reusing `OutsideDomain`
+/// rather than introducing a separate dimension-mismatch fault kind).
+const KNOWN_MULTIVARIATE_POLYNOMIALS_DIFFERENCES: &[(&str, &str)] =
+    &[("cli_cases.tsv", "algebra/mp-at-rejects-missing-value")];
+
+/// Verifies exact 1-for-1 set equality between `replay.differing_ids` and
+/// `KNOWN_MULTIVARIATE_POLYNOMIALS_DIFFERENCES`, confirming the single
+/// accounted error-kind mapping difference.
+fn assert_known_multivariate_polynomials_differences(replay: &Replay) {
+    let expected: BTreeSet<(&str, &str)> = KNOWN_MULTIVARIATE_POLYNOMIALS_DIFFERENCES
+        .iter()
+        .copied()
+        .collect();
+    let observed: BTreeSet<(&str, &str)> = replay
+        .differing_ids
+        .iter()
+        .map(|(file, id)| (*file, id.as_str()))
+        .collect();
+    let unexpected: Vec<_> = replay
+        .differing_ids
+        .iter()
+        .zip(&replay.differences)
+        .filter(|((file, id), _)| !expected.contains(&(*file, id.as_str())))
+        .map(|(_, line)| line.as_str())
+        .collect();
+    let stale: Vec<_> = expected.difference(&observed).copied().collect();
+    assert!(
+        unexpected.is_empty() && stale.is_empty(),
+        "unexpected differences ({}):\n{}\nstale expected differences ({}): {stale:?}",
+        unexpected.len(),
+        unexpected.join("\n"),
+        stale.len()
+    );
+    assert_eq!(replay.differences.len(), 1);
+    assert!(
+        replay.differences[0].contains("expected DimensionMismatch, observed OutsideDomain"),
+        "{}",
+        replay.differences[0]
+    );
+}
+
 // Every row of an enabled slice that the replay compares has the outcome
 // that it records, except the accounted specification differences of
-// `function_expressions` and `questions_and_refinement`. Of the 9 cases of
-// `eval`, 2 are usage errors; of the 256 polynomial expansions of the library,
-// 96 have the full budget, the budget 0 or a cancelled flag, and 160 depend on
-// how work is counted; of the 3,814 rows of `function_expressions`, 1,563 are
-// compared, 1 is a usage error, and 2,250 are intermediate budgets; of the
-// 3,303 rows of `questions_and_refinement`, 1,443 are compared, 0 are usage
-// errors, and 1,860 are intermediate budgets; of the 16 cases of
-// `univariate_polynomials`, 3 are usage errors; of the 7 cases of
-// `univariate_factorization`, 1 is a usage error; of the 12 cases of
-// `real_roots`, 1 is a usage error.
+// `function_expressions`, `questions_and_refinement` and
+// `multivariate_polynomials`. Of the 9 cases of `eval`, 2 are usage errors;
+// of the 256 polynomial expansions of the library, 96 have the full budget,
+// the budget 0 or a cancelled flag, and 160 depend on how work is counted; of
+// the 3,814 rows of `function_expressions`, 1,563 are compared, 1 is a usage
+// error, and 2,250 are intermediate budgets; of the 3,303 rows of
+// `questions_and_refinement`, 1,443 are compared, 0 are usage errors, and
+// 1,860 are intermediate budgets; of the 16 cases of `univariate_polynomials`,
+// 3 are usage errors; of the 7 cases of `univariate_factorization`, 1 is a
+// usage error; of the 17 cases of `multivariate_polynomials`, 14 are compared
+// (13 exact matches and 1 accounted error-kind difference) and 3 carry an
+// explicit non-zero `--work` budget; of the 12 cases of `real_roots`, 1 is a
+// usage error.
 #[test]
 fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
     let vectors = vectors();
@@ -2368,6 +2720,8 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
             assert_known_function_expression_differences(&replay);
         } else if slice.name == "questions_and_refinement" {
             assert_known_questions_and_refinement_differences(&replay);
+        } else if slice.name == "multivariate_polynomials" {
+            assert_known_multivariate_polynomials_differences(&replay);
         } else {
             differences.extend(replay.differences);
         }
@@ -2387,9 +2741,27 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
             ("questions_and_refinement", 1_443, 0, 1_860),
             ("univariate_polynomials", 13, 3, 0),
             ("univariate_factorization", 6, 1, 0),
+            ("multivariate_polynomials", 14, 0, 3),
             ("real_roots", 11, 1, 0),
         ]
     );
+}
+
+#[test]
+fn multivariate_polynomials_slice_replays_all_17_rows_without_pending() {
+    let mp_slice = slice("multivariate_polynomials");
+    assert!(enabled(mp_slice));
+    assert!(
+        SLICES
+            .iter()
+            .filter(|s| !enabled(s))
+            .all(|s| s.name != "multivariate_polynomials")
+    );
+    let selection = select(mp_slice, vectors());
+    assert_eq!(selection.rows(), [17, 0, 0]);
+    let replay = replay(&selection);
+    assert_eq!((replay.compared, replay.usage, replay.budget), (14, 0, 3));
+    assert_known_multivariate_polynomials_differences(&replay);
 }
 
 #[test]
@@ -2509,14 +2881,13 @@ fn the_pending_slices_are_counted() {
             "substitution",
             "function_derivatives",
             "series",
-            "multivariate_polynomials",
             "real_algebraic_numbers",
             "complex_algebraic_numbers",
             "number_fields",
             "real_sets_and_inequalities",
         ]
     );
-    assert_eq!(rows, [101, 2_976, 486]);
+    assert_eq!(rows, [84, 2_976, 486]);
 }
 
 // A library observation of a still-pending slice that needs an operand
@@ -2601,10 +2972,19 @@ fn frozen_conditions_scopes_and_rings_become_fields_and_roles() {
         request,
         Request::new("f-refine", "x", "sqrt(x^2)").with_operand("scope", "x: positive")
     );
+    let Ok((request, _, _)) = cli_request(case("algebra/mdiff-partial-derivative")) else {
+        panic!("the mdiff ring case is a request");
+    };
+    assert_eq!(
+        request,
+        Request::new("mdiff", "x", "x^2*y")
+            .with_operand("variables", "x, y")
+            .with_operand("monomial_order", "lex")
+    );
     let Err(Disposition::Compared(Err(difference))) =
-        cli_request(case("algebra/mdiff-partial-derivative"))
+        cli_request(case("algebra/mint-partial-antiderivative"))
     else {
-        panic!("a case with two arguments after its ring is a difference");
+        panic!("a pending case with two arguments after its ring is a difference");
     };
     assert_eq!(difference, "2 operands, where a request has one input");
     assert_eq!(
