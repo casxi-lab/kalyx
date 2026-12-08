@@ -2123,3 +2123,455 @@ fn seeded_1000_random_f_refine_ask_and_f_ask_requests_never_panic() {
     let total: u64 = successes.iter().sum::<u64>() + errors.iter().sum::<u64>();
     assert_eq!(total, QUERY_AND_REFINE_CASES);
 }
+
+// ---------------------------------------------------------------------------
+// 1,000 random requests across the eight multivariate polynomial commands and
+// 4-variable recursive stack-depth checks on a 2 MiB stack thread
+
+const MULTIVARIATE_RANDOM_SEED: u64 = 0x5EED_0000_0000_0800;
+const MULTIVARIATE_RANDOM_CASES: u64 = 1_000;
+const MULTIVARIATE_OPERATIONS: [&str; 8] = [
+    "poly-ring",
+    "mpoly",
+    "mdiv",
+    "mgcd",
+    "mfactor",
+    "mp-at",
+    "msubs",
+    "mdiff",
+];
+
+fn mv_poly_expr(random: &mut SplitMix64, vars: &[&str]) -> String {
+    if vars.is_empty() {
+        return random
+            .pick(&["0", "1", "-2", "3/2", "-5/4", "7"])
+            .to_owned();
+    }
+    let terms = 1 + random.below(3);
+    let mut expr = String::new();
+    for idx in 0..terms {
+        if idx > 0 {
+            expr.push_str(random.pick(&[" + ", " - "]));
+        }
+        let coeff = random.pick(&["1", "2", "3", "1/2", "-1", "-2/3", "5"]);
+        expr.push_str(coeff);
+        let factors = random.below(3);
+        for _ in 0..factors {
+            let v = random.pick(vars);
+            let exp = 1 + random.below(2);
+            if exp == 1 {
+                expr.push_str(&format!("*{v}"));
+            } else {
+                expr.push_str(&format!("*{v}^{exp}"));
+            }
+        }
+    }
+    if random.below(4) == 0 && vars.len() >= 2 {
+        format!("({expr})*({} + {})", vars[0], vars[1])
+    } else {
+        expr
+    }
+}
+
+fn multivariate_random_request(index: u64) -> (Request, Limits, bool) {
+    let mut random = SplitMix64(MULTIVARIATE_RANDOM_SEED.wrapping_add(index));
+    let op_idx = (index % 8) as usize;
+    let operation = MULTIVARIATE_OPERATIONS[op_idx];
+
+    let valid_rings: [(&str, &[&str]); 5] = [
+        ("", &[]),
+        ("x", &["x"]),
+        ("x, y", &["x", "y"]),
+        ("x,y", &["x", "y"]),
+        ("x, y, z", &["x", "y", "z"]),
+    ];
+    let bad_rings = ["x,x", "2x", "x,", ",x", "x,,y", "pi", "i", "undefined"];
+    let valid_orders = ["lex", "grlex", "grevlex", " lex "];
+    let bad_orders = ["bogus", "", "   ", "block"];
+
+    // ~75% valid ring/order so every command reaches both Ok and Err outcomes.
+    let (ring_text, ring_vars, ring_ok) = if random.below(8) == 0 {
+        (random.pick(&bad_rings), &[][..], false)
+    } else {
+        let (txt, vs) = valid_rings[random.below(valid_rings.len() as u64) as usize];
+        (txt, vs, true)
+    };
+    let order_text = if random.below(10) == 0 {
+        random.pick(&bad_orders)
+    } else {
+        random.pick(&valid_orders)
+    };
+
+    let input = if operation == "poly-ring" {
+        random.pick(&["", "x + 1", "ignored"]).to_owned()
+    } else {
+        match random.below(10) {
+            0 => random
+                .pick(&["1/x", "x^(-1)", "w + 1", "1/0", "x +", ""])
+                .to_owned(),
+            1 => "0".to_owned(),
+            _ => mv_poly_expr(&mut random, ring_vars),
+        }
+    };
+
+    let variable = if operation == "mdiff" {
+        match random.below(10) {
+            0 => random.pick(&["", "1x", "pi", "i", "undefined", "w"]),
+            _ => {
+                if ring_vars.is_empty() {
+                    "x"
+                } else {
+                    random.pick(ring_vars)
+                }
+            }
+        }
+    } else {
+        random.pick(&["", "x", "pi", "1bad"])
+    };
+
+    let mut request = Request::new(operation, variable, &input)
+        .with_input_version(random.below(100))
+        .with_context_version(random.below(10))
+        .with_settings_version(random.below(100));
+
+    // Attach required `variables` and `monomial_order` (occasionally omit/duplicate/add unknown).
+    match random.below(20) {
+        0 => {
+            request = request.with_operand("monomial_order", order_text);
+        }
+        1 => {
+            request = request.with_operand("variables", ring_text);
+        }
+        2 => {
+            request = request
+                .with_operand("variables", ring_text)
+                .with_operand("monomial_order", order_text)
+                .with_operand("extra", "1");
+        }
+        3 => {
+            request = request
+                .with_operand("variables", ring_text)
+                .with_operand("monomial_order", order_text)
+                .with_operand("variables", "x");
+        }
+        _ => {
+            request = request
+                .with_operand("variables", ring_text)
+                .with_operand("monomial_order", order_text);
+        }
+    }
+
+    // Attach command-specific roles.
+    match operation {
+        "mdiv" => {
+            let count = random.below(4);
+            for _ in 0..count {
+                let d = match random.below(8) {
+                    0 => "0".to_owned(),
+                    1 => random.pick(&["1/x", "w + 1", "x +"]).to_owned(),
+                    _ => {
+                        let p = mv_poly_expr(&mut random, ring_vars);
+                        if p == "0" { "1".to_owned() } else { p }
+                    }
+                };
+                request = request.with_operand("divisor", &d);
+            }
+        }
+        "mgcd" => {
+            if random.below(12) != 0 {
+                let r = match random.below(8) {
+                    0 => random.pick(&["1/y", "w + 1", "1/0", ""]).to_owned(),
+                    _ => mv_poly_expr(&mut random, ring_vars),
+                };
+                request = request.with_operand("right", &r);
+            }
+        }
+        "mp-at" => {
+            let target_len = if ring_ok && random.below(4) != 0 {
+                ring_vars.len()
+            } else {
+                random.below(4) as usize
+            };
+            for _ in 0..target_len {
+                let v = match random.below(10) {
+                    0 => random.pick(&["x", "1/0", "1 +"]),
+                    _ => random.pick(&["0", "1", "-1", "1/2", "-2/3", "3/5"]),
+                };
+                request = request.with_operand("value", v);
+            }
+        }
+        "msubs" => {
+            let count = random.below(3) as usize;
+            if count > 0 {
+                match random.below(6) {
+                    0 => {
+                        let bad = random.pick(&[
+                            "x",
+                            "2x=1",
+                            "pi=1",
+                            "i=1",
+                            "undefined=1",
+                            "x=",
+                            "x==1",
+                            "x!=1",
+                            "x<=1",
+                            "x>=1",
+                            "x = 1/0",
+                            "x = 1 +",
+                            "x = y^(-1)",
+                            "w = 1",
+                        ]);
+                        request = request.with_operand("binding", bad);
+                    }
+                    1 if !ring_vars.is_empty() => {
+                        let v = ring_vars[0];
+                        request = request
+                            .with_operand("binding", &format!("{v} = 1"))
+                            .with_operand("binding", &format!("{v} = 2"));
+                    }
+                    _ => {
+                        for &v in ring_vars.iter().take(count) {
+                            let rhs = mv_poly_expr(&mut random, ring_vars);
+                            request = request.with_operand("binding", &format!("{v} = {rhs}"));
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+
+    let limits = match random.below(14) {
+        0 => Limits::new().with_max_work(1 + random.below(80)),
+        1 => Limits::new().with_max_nodes(1 + random.below(32)),
+        2 => Limits::new().with_max_storage_bytes(1 + random.below(256)),
+        3 => Limits::new().with_max_output_bytes(1 + random.below(40)),
+        4 => Limits::new().with_max_depth(1 + random.below(12)),
+        _ => Limits::new(),
+    };
+    let cancel_before = random.below(20) == 0;
+    (request, limits, cancel_before)
+}
+
+fn is_listed_multivariate(kind: ErrorKind) -> bool {
+    matches!(
+        kind,
+        ErrorKind::ResourceLimit
+            | ErrorKind::Cancelled
+            | ErrorKind::Fault(
+                FaultKind::Syntax
+                    | FaultKind::UnknownSymbol
+                    | FaultKind::DivisionByZero
+                    | FaultKind::NonIntegerExponent
+                    | FaultKind::NotPolynomial
+                    | FaultKind::Unsupported
+                    | FaultKind::OutsideDomain
+                    | FaultKind::InvalidBinding
+            )
+    )
+}
+
+fn check_multivariate_random_request(
+    request: &Request,
+    limits: Limits,
+    cancel_before: bool,
+    nested: usize,
+    max_fallback_bytes: usize,
+) -> Result<(usize, String), String> {
+    let op_idx = MULTIVARIATE_OPERATIONS
+        .iter()
+        .position(|&op| op == request.operation)
+        .ok_or_else(|| format!("unexpected operation {}", request.operation))?;
+
+    let flag = CancelFlag::new();
+    if cancel_before {
+        flag.cancel();
+    }
+    let mut ctx = Context::new(limits, flag);
+    let outcome = execute(request, &mut ctx);
+    if ctx.retained() != Storage::ZERO || ctx.open_frames() != 0 {
+        return Err(format!(
+            "leaked retained/frames after execute: frames={}",
+            ctx.open_frames()
+        ));
+    }
+
+    let tag = match outcome.result() {
+        Ok(Settled::Value(Answer::MultivariateRing(_))) if op_idx == 0 => "value".to_owned(),
+        Ok(Settled::Value(Answer::MultivariatePolynomial(_)))
+            if matches!(op_idx, 1 | 3 | 6 | 7) =>
+        {
+            "value".to_owned()
+        }
+        Ok(Settled::Value(Answer::MultivariateDivision(_))) if op_idx == 2 => "value".to_owned(),
+        Ok(Settled::Value(Answer::MultivariateFactorization(_))) if op_idx == 4 => {
+            "value".to_owned()
+        }
+        Ok(Settled::Value(Answer::Term(_))) if op_idx == 5 => "value".to_owned(),
+        Ok(_) => return Err(format!("unexpected answer variant for op_idx={op_idx}")),
+        Err(error) if !is_listed_multivariate(error.kind()) => {
+            return Err(format!("unlisted error kind: {:?}", error.kind()));
+        }
+        Err(error) => {
+            if error.frames().len().saturating_sub(1) > nested {
+                return Err(format!(
+                    "nested frames {} exceeds {nested}",
+                    error.frames().len().saturating_sub(1)
+                ));
+            }
+            let fb_ctx = &mut Context::new(Limits::new(), CancelFlag::new());
+            match serialize(&outcome, fb_ctx) {
+                Ok(fb) => {
+                    let kind = verify_line_format_safe(&fb)?;
+                    if kind != "error" && kind != "error-at" {
+                        return Err(format!("expected error fallback line, got {kind}"));
+                    }
+                    if fb.len() > max_fallback_bytes {
+                        return Err(format!(
+                            "fallback line {} bytes > {max_fallback_bytes}",
+                            fb.len()
+                        ));
+                    }
+                }
+                Err(err) => return Err(format!("fallback serialize failed: {:?}", err.kind())),
+            }
+            match error.exceeded().map(|e| e.id()) {
+                Some(LimitId::Field(field)) => format!("ResourceLimit {}", field.name()),
+                Some(_) => "ResourceLimit parameter".to_owned(),
+                None => format!("{:?}", error.kind()),
+            }
+        }
+    };
+
+    let ser = serialize(&outcome, &mut ctx);
+    if ctx.retained() != Storage::ZERO || ctx.open_frames() != 0 {
+        return Err(format!(
+            "leaked retained/frames after serialize: frames={}",
+            ctx.open_frames()
+        ));
+    }
+    match &ser {
+        Ok(bytes) => {
+            let line_kind = verify_line_format_safe(bytes)?;
+            if outcome.result().is_ok() {
+                let want = if op_idx == 5 { "value" } else { "answer" };
+                if line_kind != want {
+                    return Err(format!("expected {want} line, got {line_kind}"));
+                }
+            }
+        }
+        Err(err)
+            if err.kind() == ErrorKind::ResourceLimit
+                || (cancel_before && err.kind() == ErrorKind::Cancelled) => {}
+        Err(err) => return Err(format!("unexpected serialize error: {:?}", err.kind())),
+    }
+
+    Ok((op_idx, tag))
+}
+
+#[test]
+fn multivariate_stack_depth_and_1000_seeded_random_requests_never_panic() {
+    let handle = std::thread::Builder::new()
+        .name("mv-2mib-stack".to_owned())
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let nested = nested_frames();
+            let max_fallback_bytes = fallback_bound();
+
+            // 1. 4-variable recursive `mgcd` and `mfactor` requests on the 2 MiB stack thread.
+            let mgcd_4var = Request::new("mgcd", "", "(w + x + y + z)*(w - x + 2*y - z)")
+                .with_operand("variables", "w, x, y, z")
+                .with_operand("monomial_order", "lex")
+                .with_operand("right", "(w + x + y + z)*(2*w + x - y + 3*z)");
+            let mut ctx = Context::new(Limits::new(), CancelFlag::new());
+            let gcd_out = execute(&mgcd_4var, &mut ctx);
+            assert!(gcd_out.result().is_ok(), "4-var mgcd failed on 2 MiB stack");
+            let gcd_line = String::from_utf8(serialize(&gcd_out, &mut ctx).unwrap()).unwrap();
+            assert_eq!(
+                gcd_line,
+                "answer\t0\t0\t0\tmultivariate-polynomial\tw + x + y + z\t-\t-\n"
+            );
+
+            let mfactor_4var = Request::new("mfactor", "", "(w + x)*(y + z)*(w + y - z)")
+                .with_operand("variables", "w, x, y, z")
+                .with_operand("monomial_order", "grevlex");
+            let mut ctx = Context::new(Limits::new(), CancelFlag::new());
+            let fac_out = execute(&mfactor_4var, &mut ctx);
+            assert!(
+                fac_out.result().is_ok(),
+                "4-var mfactor failed on 2 MiB stack"
+            );
+            let Settled::Value(Answer::MultivariateFactorization(fac)) =
+                fac_out.result().as_ref().unwrap()
+            else {
+                panic!("expected MultivariateFactorization");
+            };
+            assert_eq!(fac.factors().len(), 3);
+            let fac_line = serialize(&fac_out, &mut ctx).unwrap();
+            assert_eq!(verify_line_format_safe(&fac_line).unwrap(), "answer");
+
+            // 2. 1,000 fixed-seed random requests cycling across all 8 multivariate commands.
+            let mut successes = [0_u64; 8];
+            let mut errors = [0_u64; 8];
+            let mut seen_kinds: BTreeMap<String, u64> = BTreeMap::new();
+
+            for index in 0..MULTIVARIATE_RANDOM_CASES {
+                let (request, limits, cancel_before) = multivariate_random_request(index);
+                let found = catch_unwind(AssertUnwindSafe(|| {
+                    check_multivariate_random_request(
+                        &request,
+                        limits,
+                        cancel_before,
+                        nested,
+                        max_fallback_bytes,
+                    )
+                }));
+                let (op_idx, tag) = match found {
+                    Ok(Ok(pair)) => pair,
+                    Ok(Err(message)) => panic!(
+                        "multivariate random request {index} (seed {MULTIVARIATE_RANDOM_SEED:#x}): {message}"
+                    ),
+                    Err(_) => panic!(
+                        "multivariate random request {index} (seed {MULTIVARIATE_RANDOM_SEED:#x}) panicked"
+                    ),
+                };
+                if tag == "value" {
+                    successes[op_idx] += 1;
+                } else {
+                    errors[op_idx] += 1;
+                    *seen_kinds.entry(tag).or_default() += 1;
+                }
+            }
+
+            for (op_idx, op_name) in MULTIVARIATE_OPERATIONS.iter().enumerate() {
+                assert!(
+                    successes[op_idx] > 0,
+                    "{op_name} had no successes across {MULTIVARIATE_RANDOM_CASES} cases"
+                );
+                assert!(
+                    errors[op_idx] > 0,
+                    "{op_name} had no errors across {MULTIVARIATE_RANDOM_CASES} cases"
+                );
+            }
+            for required_err in [
+                "Fault(Syntax)",
+                "Fault(Unsupported)",
+                "Fault(InvalidBinding)",
+                "Fault(OutsideDomain)",
+            ] {
+                assert!(
+                    seen_kinds.get(required_err).copied().unwrap_or(0) > 0,
+                    "missing required error kind {required_err} in {seen_kinds:?}"
+                );
+            }
+            assert!(
+                seen_kinds.keys().any(|k| k.starts_with("ResourceLimit ")),
+                "missing ResourceLimit in {seen_kinds:?}"
+            );
+            let total: u64 = successes.iter().sum::<u64>() + errors.iter().sum::<u64>();
+            assert_eq!(total, MULTIVARIATE_RANDOM_CASES);
+        })
+        .expect("spawn 2 MiB stack thread");
+
+    handle.join().expect("2 MiB stack thread panicked");
+}

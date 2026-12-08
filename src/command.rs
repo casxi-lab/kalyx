@@ -52,7 +52,26 @@
 //!   [`Answer::Query`];
 //! - `f-ask` builds a [`FunctionValue`] from the input and optional literal
 //!   `scope` without rewriting and queries its canonical term against the
-//!   required `property`, returning [`Answer::Query`] with its domain condition.
+//!   required `property`, returning [`Answer::Query`] with its domain condition;
+//! - `poly-ring` constructs a multivariate polynomial ring over $\mathbb{Q}$
+//!   from required `variables` and `monomial_order`, returning
+//!   [`Answer::MultivariateRing`];
+//! - `mpoly` expands the input into a multivariate polynomial in the specified
+//!   ring and returns [`Answer::MultivariatePolynomial`];
+//! - `mdiv` performs ordered multivariate polynomial division by repeatable
+//!   `divisor` operands and returns [`Answer::MultivariateDivision`];
+//! - `mgcd` computes the monic multimodular greatest common divisor of the
+//!   input and `right`, returning [`Answer::MultivariatePolynomial`];
+//! - `mfactor` computes the complete multivariate factorization of the input
+//!   over $\mathbb{Q}$ and returns [`Answer::MultivariateFactorization`];
+//! - `mp-at` evaluates the input polynomial at repeatable rational `value`
+//!   operands and returns the rational result as [`Answer::Term`];
+//! - `msubs` simultaneously substitutes repeatable `binding` (`name = expr`)
+//!   operands into the input polynomial and returns
+//!   [`Answer::MultivariatePolynomial`];
+//! - `mdiff` computes the partial derivative of the input polynomial with
+//!   respect to the request's `variable` and returns
+//!   [`Answer::MultivariatePolynomial`].
 //!
 //! An unknown operation, settings other than the default and an entry
 //! of the table with a role that the operation does not read fail with
@@ -86,15 +105,21 @@
 
 mod dispatch;
 mod line;
+mod multivariate;
 mod operands;
 #[cfg(test)]
 mod tests;
 
 pub use line::serialize;
 
-use crate::algebra::{Factorization, PartialFractions, RationalFunction, SquarefreeDecomposition};
+use crate::algebra::{
+    Factorization, MultivariateDivision, MultivariateFactorization, PartialFractions,
+    RationalFunction, SquarefreeDecomposition,
+};
 use crate::assumptions::Assumptions;
+use crate::coefficient::Rationals;
 use crate::functions::FunctionValue;
+use crate::multivariate::{MultivariatePolynomial, MultivariateRing};
 use crate::real_roots::{RealRoots, RootCount};
 use crate::term::Term;
 use crate::{Context, Error, Evidence, FaultKind, Result, Settled, Truth};
@@ -142,7 +167,8 @@ impl Settings {
 /// settings a result belongs to. [`Request::with_operand`] appends an entry
 /// to the operand table, for an operation whose signature reads roles of the
 /// table (such as `divrem`, `gcd`, `gcdex`, `resultant`, `compose`,
-/// `count-roots`, `refine`, `fexpr`, `f-refine`, `ask`, and `f-ask`).
+/// `count-roots`, `refine`, `fexpr`, `f-refine`, `ask`, `f-ask`, `poly-ring`,
+/// `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`, and `mdiff`).
 ///
 /// ```
 /// use kalyx::Request;
@@ -178,10 +204,13 @@ pub struct Request {
     /// The name of the operation: for example `eval`, `expand`, `diff`, `divrem`,
     /// `gcd`, `gcdex`, `resultant`, `discriminant`, `compose`, `squarefree`,
     /// `roots`, `count-roots`, `refine`, `fexpr`, `simplify`, `factor`, `apart`,
-    /// `f-refine`, `ask` or `f-ask`.
+    /// `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`, `mdiv`, `mgcd`,
+    /// `mfactor`, `mp-at`, `msubs` or `mdiff`.
     pub operation: String,
-    /// The variable of the polynomial operations, a symbol name; `eval`,
-    /// `fexpr`, `simplify`, `f-refine`, `ask` and `f-ask` do not read it.
+    /// The variable of the univariate polynomial operations and `mdiff`, a
+    /// symbol name; `eval`, `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`,
+    /// `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at` and `msubs`
+    /// do not read it.
     pub variable: String,
     /// The input text, in the input syntax of `docs/semantics.md`: the
     /// operand of index 0.
@@ -579,6 +608,103 @@ const fn evidence_keyword(evidence: Evidence) -> &'static str {
     }
 }
 
+/// A multivariate polynomial over $\mathbb{Q}$ paired with its parent
+/// [`MultivariateRing`], returned by `mpoly`, `mgcd`, `msubs`, and `mdiff`.
+///
+/// Both fields are private so the polynomial always belongs to its stored
+/// ring. Like [`MultivariatePolynomial`] and [`DivremAnswer`], this type
+/// omits `PartialEq`, `Eq`, `Ord`, and `Hash` so arbitrarily large
+/// polynomials are never compared without charging a [`Context`].
+///
+/// ```
+/// use kalyx::command::Answer;
+/// use kalyx::context::CancelFlag;
+/// use kalyx::{Context, Limits, Request, Settled, execute};
+///
+/// let mut context = Context::new(Limits::new(), CancelFlag::new());
+/// let request = Request::new("mpoly", "", "(x + y)^2")
+///     .with_operand("variables", "x, y")
+///     .with_operand("monomial_order", "lex");
+/// let outcome = execute(&request, &mut context);
+/// let Settled::Value(Answer::MultivariatePolynomial(answer)) = outcome.result().as_ref().unwrap()
+/// else {
+///     panic!("expected Answer::MultivariatePolynomial");
+/// };
+/// assert_eq!(answer.ring().variables(), ["x", "y"]);
+/// assert_eq!(answer.polynomial().total_degree(), Some(2));
+/// assert_eq!(answer.format_display(&mut context)?, "x^2 + 2*x*y + y^2");
+/// # Ok::<(), kalyx::Error>(())
+/// ```
+///
+/// Its fields are private, so code outside the library cannot construct one
+/// with a struct literal:
+///
+/// ```compile_fail,E0451
+/// use kalyx::coefficient::Rationals;
+/// use kalyx::command::MultivariatePolynomialAnswer;
+/// use kalyx::context::CancelFlag;
+/// use kalyx::multivariate::{MonomialOrder, MultivariateRing};
+/// use kalyx::{Context, Limits};
+///
+/// let mut context = Context::new(Limits::new(), CancelFlag::new());
+/// let ring = MultivariateRing::new(Rationals, &["x"], MonomialOrder::Lex, &mut context).unwrap();
+/// let polynomial = ring.zero(&mut context).unwrap();
+/// let _ = MultivariatePolynomialAnswer { ring, polynomial };
+/// ```
+///
+/// It does not implement `PartialEq`; callers compare polynomials through
+/// their ring rather than with `==`:
+///
+/// ```compile_fail,E0369
+/// use kalyx::command::MultivariatePolynomialAnswer;
+///
+/// fn same(left: &MultivariatePolynomialAnswer, right: &MultivariatePolynomialAnswer) -> bool {
+///     left == right
+/// }
+/// ```
+#[derive(Clone, Debug)]
+pub struct MultivariatePolynomialAnswer {
+    ring: MultivariateRing<Rationals>,
+    polynomial: MultivariatePolynomial<Rationals>,
+}
+
+impl MultivariatePolynomialAnswer {
+    /// Builds a [`MultivariatePolynomialAnswer`] pairing `ring` and
+    /// `polynomial`.
+    pub(super) const fn new(
+        ring: MultivariateRing<Rationals>,
+        polynomial: MultivariatePolynomial<Rationals>,
+    ) -> Self {
+        Self { ring, polynomial }
+    }
+
+    /// The parent multivariate polynomial ring $\mathbb{Q}[x_1, \dots, x_n]$.
+    #[must_use]
+    pub const fn ring(&self) -> &MultivariateRing<Rationals> {
+        &self.ring
+    }
+
+    /// The canonical multivariate polynomial in [`ring`](Self::ring).
+    #[must_use]
+    pub const fn polynomial(&self) -> &MultivariatePolynomial<Rationals> {
+        &self.polynomial
+    }
+
+    /// Formats the polynomial as a single printable ASCII line in strictly
+    /// descending monomial order under [`ring().order()`](MultivariateRing::order),
+    /// charging every emitted byte to `context` via [`Context::charge_output`]
+    /// before writing.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ResourceLimit` when `max_output_bytes`, `max_work`, or
+    /// `max_integer_bits` is exceeded, and `Cancelled` or `DeadlineExceeded`
+    /// on request interruption, returning no partial output.
+    pub fn format_display(&self, context: &mut Context) -> Result<String> {
+        crate::algebra::format_multivariate_polynomial(&self.ring, &self.polynomial, context)
+    }
+}
+
 /// The value of a result, one variant for each kind of value that an
 /// operation returns.
 ///
@@ -632,6 +758,15 @@ pub enum Answer {
     /// An assumption query result pairing a [`Truth`] and [`Evidence`] with an
     /// optional domain condition and explicit assumption scope (`ask`, `f-ask`).
     Query(QueryAnswer),
+    /// A multivariate polynomial ring $\mathbb{Q}[x_1, \dots, x_n]$ (`poly-ring`).
+    MultivariateRing(MultivariateRing<Rationals>),
+    /// A multivariate polynomial over $\mathbb{Q}$ paired with its parent ring
+    /// (`mpoly`, `mgcd`, `msubs`, `mdiff`).
+    MultivariatePolynomial(MultivariatePolynomialAnswer),
+    /// Ordered multivariate polynomial division with remainder (`mdiv`).
+    MultivariateDivision(MultivariateDivision),
+    /// Complete multivariate polynomial factorization over $\mathbb{Q}$ (`mfactor`).
+    MultivariateFactorization(MultivariateFactorization),
 }
 
 /// The outcome of a request: the versions of the request and its result.
@@ -836,9 +971,8 @@ impl Outcome {
 ///   whose role the operation does not read, with the frame of the operation
 ///   at the index of the entry;
 /// - `Fault(Syntax)` or `Fault(Unsupported)`, without a span and without a
-///   frame, for a variable of polynomial operations (those other than `eval`,
-///   `fexpr`, `simplify`, `f-refine`, `ask` and `f-ask`) that is not a symbol
-///   name or is reserved;
+///   frame, for a variable of univariate polynomial operations or `mdiff`
+///   that is not a symbol name or is reserved;
 /// - for an operation whose signature reads roles of the operand table:
 ///   `Fault(Syntax)`, without a span, for the second entry of a role that is
 ///   not repeatable, with the frame of the operation at the index of that

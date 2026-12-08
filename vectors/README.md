@@ -85,7 +85,7 @@ The `result` column takes one value from this fixed table:
 | --- | --- |
 | `ok` | The request returns an answer. |
 | `ResourceLimit`, `Cancelled`, `DeadlineExceeded` | Request failures raised by the context. |
-| `Syntax`, `UnknownSymbol`, `DivisionByZero`, `NonIntegerExponent`, `NotPolynomial`, `Unsupported`, `Internal`, `OutsideDomain`, `VariableMismatch` | Faults of the input or of the library; no case of `r02.tsv` names `OutsideDomain`, which the integer kernel and the prime fields report, or `VariableMismatch`, which the pair check of the coefficient fields reports, since no operation of these cases reaches them. |
+| `Syntax`, `UnknownSymbol`, `DivisionByZero`, `NonIntegerExponent`, `NotPolynomial`, `Unsupported`, `Internal`, `OutsideDomain`, `VariableMismatch`, `InvalidInterval`, `ContradictoryAssumptions`, `InvalidBinding` | Faults of the input or of the library; no case of `r02.tsv` names the kinds added after release 0.1 (`OutsideDomain`, `VariableMismatch`, `InvalidInterval`, `ContradictoryAssumptions`, `InvalidBinding`), since no operation of these cases reaches them. |
 
 The error kinds of the earlier implementation that occur in these cases keep
 their names: `Syntax`, `UnknownSymbol`, `DivisionByZero`,

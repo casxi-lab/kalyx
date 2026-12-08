@@ -29,6 +29,8 @@ reversed interval endpoints or a non-positive refinement width.
 The assumption system (`kalyx::assumptions`) returns
 `ContradictoryAssumptions` for inconsistent symbol facts or conflicting
 assumption scopes.
+Multivariate polynomial substitution (`msubs`) in the command entry returns
+`InvalidBinding` for a malformed or duplicate binding.
 The rings that are not fields and the maps return an outcome of their own
 inside `Ok`, such as `Inexact`, `NonUnit` or `NotInDomain`: an enum of the
 answer that refines a `MathState` for one operation, not a `Settled` value.
@@ -101,6 +103,10 @@ add cause frames and for methods with states:
   nothing else: the [parser](../syntax/contract.md#spans) gives each error of
   the term core, which carries no span, the span of the syntax node whose
   term failed;
+- `Error::with_span_offset(offset)`, which shifts an error's present span
+  right by `offset` bytes (leaving a missing span as `None`) and changes
+  nothing else, used when a sub-slice of an operand (such as the right-hand
+  side of a binding in `msubs`) is parsed separately;
 - `CauseFrame::new(name, operand_index)`, which takes the name as a
   `&'static str` and stores it as an owned string, and
   `Error::with_outer_frame(frame)`, which puts `frame` before the cause
@@ -215,8 +221,10 @@ requirement.
   added `VariableMismatch` after it, values that must belong to the same
   parent structure and belong to different ones, real root isolation added
   `InvalidInterval`, an interval with reversed endpoints or a non-positive
-  refinement width, and the assumption system added `ContradictoryAssumptions`,
-  inconsistent facts or conflicting scopes for a symbol. `ErrorKind` and `FaultKind` are `#[non_exhaustive]`, so
+  refinement width, the assumption system added `ContradictoryAssumptions`,
+  inconsistent facts or conflicting scopes for a symbol, and multivariate
+  polynomial substitution (`msubs`) added `InvalidBinding`, a malformed or
+  duplicate binding in a substitution request. `ErrorKind` and `FaultKind` are `#[non_exhaustive]`, so
   code outside the library matches them with a wildcard arm.
 - `class()` sorts every kind into one of three classes: `Context` for the
   request failures, which a larger limit, a later deadline or no cancellation
@@ -399,7 +407,7 @@ failures with mathematical outcomes. Each kind has this place in kalyx:
 | `OutsideDomain` | `FaultKind::OutsideDomain`, a feature kind appended under the same name | the integer kernel of the exact numbers, 0.2 |
 | `VariableMismatch` | `FaultKind::VariableMismatch`, a feature kind appended under the same name | the pair check of the coefficient fields, 0.2 |
 | `ContradictoryAssumptions` | `FaultKind::ContradictoryAssumptions`, a feature kind appended under the same name | the assumption system (`kalyx::assumptions`), 0.2 |
-| `InvalidBinding` | feature kind, planned to be appended under the same name | the function-expression baseline, 0.2 |
+| `InvalidBinding` | `FaultKind::InvalidBinding`, a feature kind appended under the same name | multivariate polynomial substitution (`msubs`), 0.2 |
 | `InvalidInterval` | `FaultKind::InvalidInterval`, a feature kind appended under the same name | real root isolation, and real sets and inequalities, 0.2 |
 | `StaleEnvironment`, `DimensionMismatch` | feature kinds, appended under the same names | the computation environment with versioned requests, and the arrays of collection values, 0.3 |
 | `InvalidMatrix`, `SingularMatrix` | feature kinds, appended under the same names | exact rational matrices and linear systems, 0.4 |

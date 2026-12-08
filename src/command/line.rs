@@ -214,6 +214,32 @@ pub fn serialize(outcome: &Outcome, context: &mut Context) -> Result<Vec<u8>> {
             write(&mut line, LINE_FEED, context)?;
             Ok(line)
         }
+        Ok(Settled::Value(Answer::MultivariateRing(ring))) => write_precharged_answer_line(
+            outcome,
+            b"multivariate-ring",
+            |ctx| crate::algebra::format_multivariate_ring(ring, ctx),
+            context,
+        ),
+        Ok(Settled::Value(Answer::MultivariatePolynomial(answer))) => write_precharged_answer_line(
+            outcome,
+            b"multivariate-polynomial",
+            |ctx| answer.format_display(ctx),
+            context,
+        ),
+        Ok(Settled::Value(Answer::MultivariateDivision(answer))) => write_precharged_answer_line(
+            outcome,
+            b"multivariate-division",
+            |ctx| answer.format_display(ctx),
+            context,
+        ),
+        Ok(Settled::Value(Answer::MultivariateFactorization(answer))) => {
+            write_precharged_answer_line(
+                outcome,
+                b"multivariate-factorization",
+                |ctx| answer.format_display(ctx),
+                context,
+            )
+        }
         Ok(Settled::State(state)) => {
             write_line(b"state", outcome, &[state_name(*state).to_vec()], context)
         }
@@ -495,6 +521,7 @@ fn fault_name(fault: FaultKind) -> &'static [u8] {
         FaultKind::VariableMismatch => b"VariableMismatch",
         FaultKind::InvalidInterval => b"InvalidInterval",
         FaultKind::ContradictoryAssumptions => b"ContradictoryAssumptions",
+        FaultKind::InvalidBinding => b"InvalidBinding",
     }
 }
 
