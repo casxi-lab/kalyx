@@ -47,7 +47,13 @@
 //! same ring checks, accounting and cancellation through the adapter of
 //! `tests/field_properties/multivariate_rings.rs` over an independent sparse
 //! polynomial model, including `power`, `derivative`, `evaluate`, `substitute`
-//! and `same_parent`.
+//! and `same_parent`. The algebraic number fields $\mathbb{Q}(a)$ over five
+//! certified irreducible minimal polynomials run the ring and field checks,
+//! five 1,000-case property families, `PolynomialRing<NumberField>` laws and
+//! shared algorithms, `RationalEmbedding` homomorphisms and polynomial maps,
+//! exact three-valued zero tests, and work accounting and cancellation through
+//! the adapter of `tests/field_properties/number_fields.rs` over an
+//! independent coordinate-vector model.
 
 #![allow(
     clippy::expect_used,

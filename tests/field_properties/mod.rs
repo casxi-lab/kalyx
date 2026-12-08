@@ -32,8 +32,10 @@
 //! `polynomial_rings`, and those of multivariate polynomial rings as
 //! coefficient rings in `multivariate_rings`; the adapter of $\mathbb{Q}$
 //! with its model and its inputs is in `rationals`, that of the prime
-//! fields $\mathbb F_p$ in `primes`, and those of the integers and the
-//! residue rings, which are not fields, in `rings`.
+//! fields $\mathbb F_p$ in `primes`, that of the algebraic number fields
+//! $\mathbb{Q}(a)$ with its coordinate-vector model in `number_fields`, and
+//! those of the integers and the residue rings, which are not fields, in
+//! `rings`.
 //! This module holds the layers, the adapter and model traits, the integer
 //! model, and the helpers and generators of the checks.
 

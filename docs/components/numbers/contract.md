@@ -1102,7 +1102,7 @@ the checks and charges of the context. `MapResult` refines the state
   `IntegerEmbedding` into $\mathbb F_p$
   (`parallel_paths_from_the_integers_agree`), and the integers into a number
   field through the rationals agree with `IntegerEmbedding` into that number
-  field.
+  field (`rational_embedding_preserves_ring_operations_and_parallel_paths`).
 - **No frames.** The operations of `Integers` and `ResidueRing` and the maps
   open no frame and reserve no temporary
   (`scalar_operations_and_maps_hold_no_frame_or_reservation`); their
