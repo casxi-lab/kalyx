@@ -444,8 +444,10 @@ does not name it, and the contract of its component says so at its rule:
   `Integer::divide_with_remainder`, `Integer::bits`, `gcd`, `lcm`,
   `extended_gcd`, `modular_inverse`, `modular_power`, `Congruence::new`,
   `crt`, `Rational::power` and `PrimeResidue::value`, the least nonnegative
-  residues of `ResidueRing`, and `unit_inverse` of `Integers` and of
-  `ResidueRing`, with the divisor of a non-unit;
+  residues of `ResidueRing`, `unit_inverse` of `Integers` and of
+  `ResidueRing`, with the divisor of a non-unit, and `NumberField` and
+  `NumberFieldElement`, for the generator name `"a"` and the ascending-degree
+  canonical remainder convention;
 - in the [context](../components/context/contract.md), the bits that are
   checked against `max_integer_bits`, and the deadline of `with_deadline`
   with the readings of `Clock`;

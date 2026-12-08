@@ -22,7 +22,8 @@ its output lines, the command-line program `kalyx` and the repository checks.
 The errors and result states, the shared result types `Evidence`, `Truth` and
 `Completeness`, the context and limits, the exact numbers with the integer
 kernel, the two layers of the coefficient-field trait with `Rationals`, the
-prime fields, the integers and the residue rings, with the result-state
+prime fields, the number fields (`NumberField`, `NumberFieldElement` and
+`RationalEmbedding`), the integers and the residue rings, with the result-state
 subtraits and the maps of the integers and the rationals, the term core with
 its canonical forms, the parser of the [input syntax](semantics.md), the
 univariate polynomials with expansion and differentiation, their shared
@@ -139,7 +140,7 @@ when each release is planned, except where the plan already fixes them.
 | --- | --- | --- | --- |
 | Term core extension: constants (the named constants $\pi$ and $i$: implemented, [contract](components/terms/contract.md#trm-r13)), function-call nodes and the call constructor (registered and formal calls: implemented, [contract](components/terms/contract.md#trm-r14)), assumptions (implemented, [contract](components/assumptions/contract.md)) and conditions (implemented, [contract](components/terms/contract.md#trm-r15)) | 0.2 | A2 for canonical forms | the function-expression baseline (elementary functions, $\pi$, $i$, conditions and `piecewise`, implemented in `functions` and `fexpr`/`simplify`), 0.2 |
 | Integer kernel: the arithmetic of `Integer`, GCD, LCM, extended GCD, modular inverse, modular power and Chinese remaindering (`number`; implemented, [contract](components/numbers/contract.md#the-integer-kernel)) | 0.2 | A1; Chinese remaindering is planned for A2 in 0.4, with the fast arithmetic; no A3 upgrade | the multimodular GCD of univariate polynomials over $\mathbb{Q}$ in `algebra` (which calls `Integers` exact division and Chinese remaindering) and the factorization of polynomials over $\mathbb{Q}$, 0.2 |
-| Coefficient-field interface and fields beyond $\mathbb{Q}[x]$: $\mathbb F_p$ (`PrimeField` in `coefficient`; implemented, [contract](components/numbers/contract.md#prime-fields)), $\mathbb{Z}$ and $\mathbb{Z}/n$ (`Integers`, `ResidueRing`; implemented, [integers](components/numbers/contract.md#integers), [residue rings](components/numbers/contract.md#residue-rings)), homomorphisms (`CoefficientMap`; the maps of the integers and the rationals implemented, [maps](components/numbers/contract.md#maps)), $\mathbb{Q}(a)$ | 0.2 | A2 for the interface; A1 for $\mathbb F_p$, $\mathbb{Z}$, $\mathbb{Z}/n$ and the maps; A3 upgrades in 0.2 for prime fields and monomial orders | $\mathbb F_p$: the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented) and the Berlekamp factorization of univariate polynomials over $\mathbb{Q}$ in `algebra` / `factor` (implemented), 0.2; $\mathbb{Z}$: the primitive part and trial division of the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented), 0.2; the reduction $\mathbb{Q} \to \mathbb F_p$: the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented), 0.2; $\mathbb{Z}/n$: the Hensel lifting of univariate polynomial factorization over $\mathbb{Q}$ in `algebra` / `factor` (implemented), 0.2; the interface, the maps of the integers and $\mathbb{Q}(a)$: real root isolation and algebraic numbers, and basic polynomial algorithms over $\mathbb{Q}$, 0.2 |
+| Coefficient-field interface and fields beyond $\mathbb{Q}[x]$: $\mathbb F_p$ (`PrimeField` in `coefficient`; implemented, [contract](components/numbers/contract.md#prime-fields)), $\mathbb{Z}$ and $\mathbb{Z}/n$ (`Integers`, `ResidueRing`; implemented, [integers](components/numbers/contract.md#integers), [residue rings](components/numbers/contract.md#residue-rings)), homomorphisms (`CoefficientMap`; the maps of the integers and the rationals implemented, [maps](components/numbers/contract.md#maps)), $\mathbb{Q}(a)$ (`NumberField` and `RationalEmbedding` in `coefficient`; implemented, [number fields](components/numbers/contract.md#number-fields), [maps](components/numbers/contract.md#maps)) | 0.2 | A2 for the interface; A1 for $\mathbb F_p$, $\mathbb{Z}$, $\mathbb{Z}/n$ and the maps; A3 upgrades in 0.2 for prime fields and monomial orders | $\mathbb F_p$: the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented) and the Berlekamp factorization of univariate polynomials over $\mathbb{Q}$ in `algebra` / `factor` (implemented), 0.2; $\mathbb{Z}$: the primitive part and trial division of the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented), 0.2; the reduction $\mathbb{Q} \to \mathbb F_p$: the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented), 0.2; $\mathbb{Z}/n$: the Hensel lifting of univariate polynomial factorization over $\mathbb{Q}$ in `algebra` / `factor` (implemented), 0.2; the interface and the maps of the integers: real root isolation and algebraic numbers, and basic polynomial algorithms over $\mathbb{Q}$, 0.2; $\mathbb{Q}(a)$: number-field elements, 0.2 |
 | Univariate polynomials over a coefficient ring: the shared algorithms, each implemented once (division with remainder, the remainder alone, the monic form, the monic GCD, the extended GCD and modular powers over a coefficient field; evaluation over a coefficient ring), the polynomial ring as a coefficient ring, and the maps of polynomials coefficient by coefficient, which restore a [mark of the context](components/context/contract.md#frames-and-temporaries) when they stop (`polynomial`; implemented, [contract](components/polynomials/contract.md)) | 0.2 | A1; A2 for the specification of the univariate polynomials, with the polynomial ring as a coefficient ring; no A3 upgrade | the multimodular GCD, the resultant, the square-free factorization, the polynomial composition and the Berlekamp factorization (`power_mod` in univariate polynomial factorization over $\mathbb{Q}$, implemented in `algebra` / `factor`), 0.2 |
 | Multivariate polynomials and monomial orders: multivariate rings over a coefficient ring, the monomial orders `lex`, `grlex`, `grevlex` and the block elimination orders, the ring operations, partial derivatives, evaluation, substitution, `CoefficientRing` for multivariate rings, and the expansion of terms and the conversion back to terms over $\mathbb{Q}$ (`multivariate`; implemented, [contract](components/multivariate/contract.md)) | 0.2 | A2 | for `lex`, `grlex`, `grevlex` and multivariate rings: multivariate GCD and factorization over $\mathbb{Q}$ in 0.2 (the second [exception](#components) covers block elimination orders, whose first production caller is ideals and polynomial systems in 0.4) |
 | Elimination skeleton: Gauss–Jordan elimination over a coefficient field (`elimination`, crate-internal; implemented, [contract](components/elimination/contract.md)) | 0.2 | A1; no A3 upgrade | the null space computation of the Berlekamp factorization over $\mathbb F_p$ in univariate polynomial factorization over $\mathbb{Q}$ (implemented in `algebra` / `factor`), 0.2 |
@@ -1017,8 +1018,9 @@ pub struct Polynomial<K: CoefficientRing = Rationals> {
   `FractionField<K>` with
   `K: CoefficientField<Undecided = Infallible>`; and `MultivariateRing<K>`.
   Maps between structures form the separate trait
-  `CoefficientMap` over two parents, implemented so far for the integers
-  into a ring and for the rationals into a prime field; an argument outside
+  `CoefficientMap` over two parents, implemented for the integers into a ring,
+  for the rationals into a prime field and for the rationals into a number
+  field; an argument outside
   the domain of a map is a result state, not an error. Interval and ball types do not satisfy the ring
   axioms and never implement `CoefficientRing`; they are targets of maps
   only.
@@ -1031,11 +1033,10 @@ pub struct Polynomial<K: CoefficientRing = Rationals> {
   `FractionField<K>`, which is planned for 0.4, ahead of their first
   production callers in the same release, which the
   [later foundations](#later-foundations) list: the result-state subtraits
-  `ExactDivision` and `UnitInverse`, the prime fields, the integers, the
-  residue rings, the maps of the integers and the rationals, and the
-  implementation of `CoefficientRing` for `PolynomialRing<K>` are
-  implemented, and the number fields and `MultivariateRing<K>` are
-  planned.
+  `ExactDivision` and `UnitInverse`, the prime fields, the number fields, the
+  integers, the residue rings, the maps of the integers and the rationals, and
+  the implementations of `CoefficientRing` for `PolynomialRing<K>` and
+  `MultivariateRing<K>` are implemented.
 
 ## Algebraic numbers
 
@@ -1948,8 +1949,8 @@ symbol name.
   univariate polynomial over $\mathbb{Q}$ in the generator, of degree below
   that of the minimal polynomial, by the formula of univariate polynomials
   above, with the generator as its variable. The minimal polynomial belongs
-  to the parent and is not counted. Number fields are planned; this is the
-  formula that their `measure` is to use.
+  to the parent and is not counted. This is the `measure` of `NumberField`
+  ([number fields](components/numbers/contract.md#number-fields)).
 - The formulas of strings, lists, records and session bindings are fixed in
   0.3, where the value encoding uses the same formulas; those of matrices in
   0.4.

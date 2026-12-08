@@ -1102,7 +1102,7 @@ the checks and charges of the context. `MapResult` refines the state
   `IntegerEmbedding` into $\mathbb F_p$
   (`parallel_paths_from_the_integers_agree`), and the integers into a number
   field through the rationals agree with `IntegerEmbedding` into that number
-  field.
+  field (`rational_embedding_preserves_ring_operations_and_parallel_paths`).
 - **No frames.** The operations of `Integers` and `ResidueRing` and the maps
   open no frame and reserve no temporary
   (`scalar_operations_and_maps_hold_no_frame_or_reservation`); their
@@ -1178,12 +1178,15 @@ The canonical forms of the integers and the residue rings are those of
   `every_residue_triple_below_32_and_every_inverse_modulo_65521_is_exact`
   in `src/coefficient/prime/tests.rs`, which checks the kernels directly. For
   the number fields,
-  `number_field_element_ops_reduce_modulo_m_and_invert_via_extended_gcd` and
-  `non_irreducible_polynomials_cannot_produce_a_certificate_for_number_field`
-  in `tests/coefficient.rs`, together with the `compile_fail` and usage
+  `number_field_element_ops_reduce_modulo_m_and_invert_via_extended_gcd`,
+  `non_irreducible_polynomials_cannot_produce_a_certificate_for_number_field`,
+  `number_fields_have_unique_canonical_forms`,
+  `number_fields_agree_with_the_coordinate_model`,
+  `degree_one_number_field_agrees_with_the_rationals` and
+  `number_field_polynomials_agree_with_the_coordinate_model` in
+  `tests/coefficient.rs`, together with the `compile_fail` and usage
   documentation tests on `IrreducibleCertificate`, `IrreducibleFactor`,
-  `NumberField` and `NumberFieldElement`; the full 1,000-case property-testing
-  suite over five number fields is planned to follow.
+  `NumberField` and `NumberFieldElement`.
 
 ### FLD-R02
 
@@ -1207,8 +1210,11 @@ divisor; the inverse of zero and a quotient by zero fail with
 - **Implemented here.** `Rational::new`, `divide`, `inverse` and `power`, and
   `inverse` and `divide` of `Rationals`, `PrimeField` and `NumberField`.
 - **Evidence.** Positive: `rationals_have_inverses_and_zero_has_none`,
-  `prime_fields_have_inverses_and_zero_has_none` and
-  `number_field_element_ops_reduce_modulo_m_and_invert_via_extended_gcd` in
+  `prime_fields_have_inverses_and_zero_has_none`,
+  `number_field_element_ops_reduce_modulo_m_and_invert_via_extended_gcd`,
+  `number_fields_have_inverses_and_zero_has_none`,
+  `number_fields_satisfy_the_ring_and_field_axioms` and
+  `number_field_polynomials_satisfy_the_polynomial_laws` in
   `tests/coefficient.rs`. Negative:
   `division_by_zero_fails_before_any_charge`, with no work left and a bit
   limit of 0,
@@ -1218,9 +1224,7 @@ divisor; the inverse of zero and a quotient by zero fail with
   under `max_work = 0`, `max_integer_bits = 0` and cancellation. Also
   `integer_halving_and_zero_divisors_keep_their_results_and_errors` in
   `src/number/dyadic_tests.rs` and
-  `integer_paths_still_observe_work_cancellation_and_errors`. The full
-  1,000-case inverse property-testing suite over five number fields is planned
-  to follow.
+  `integer_paths_still_observe_work_cancellation_and_errors`.
 
 ### FLD-R03
 
@@ -1265,15 +1269,17 @@ residue rings are exact and never undecided, which their reason type
 - **Implemented here.** `zero_test` of `Rationals`, `PrimeField`,
   `NumberField`, `Integers` and `ResidueRing`.
 - **Evidence.** Positive: `rationals_decide_every_zero_test_without_a_charge`,
-  `prime_fields_decide_every_zero_test_without_a_charge`,
+  `prime_fields_decide_every_zero_test_without_a_charge` (across all five prime
+  fields, charging 0 work),
+  `number_fields_decide_every_zero_test_without_a_charge` (1,000 generated
+  elements per number field across five fields, charging 0 work),
   `zero_tests_of_integers_and_residues_are_exact` and
   `number_field_element_ops_reduce_modulo_m_and_invert_via_extended_gcd` in
   `tests/coefficient.rs`, together with the `NumberField` documentation test.
-  Negative: `rationals_have_inverses_and_zero_has_none` and
-  `prime_fields_have_inverses_and_zero_has_none` in `tests/coefficient.rs`,
+  Negative: `rationals_have_inverses_and_zero_has_none`,
+  `prime_fields_have_inverses_and_zero_has_none` and
+  `number_fields_have_inverses_and_zero_has_none` in `tests/coefficient.rs`,
   which check that the test answers zero exactly for the zero of the model.
-  The full 1,000-case three-valued `ZeroTest` cross-check across five number
-  fields and prime fields is planned to follow.
 
 ### FLD-R05
 
@@ -1329,16 +1335,16 @@ part of this entry.
 - **Evidence.** Positive, in `tests/coefficient.rs`:
   `every_edge_preserves_zero_one_sums_and_products`,
   `number_field_element_ops_reduce_modulo_m_and_invert_via_extended_gcd`,
+  `rational_embedding_preserves_ring_operations_and_parallel_paths`,
+  `rational_embedding_maps_polynomials_and_commutes_with_evaluation`,
   the map of the integers into the rationals in
   `the_stated_bounds_of_the_residue_and_map_witnesses_admit_their_results`,
   and the documentation tests of `IntegerEmbedding`, `RationalEmbedding` and
   `RationalReduction`. Negative: `reduction_outside_its_domain_is_not_in_domain`
   in `tests/coefficient.rs`, in which $1/7$ gives `MapResult::NotInDomain` in
   $\mathbb F_7$, and the documentation test of `RationalReduction`. Also
-  `scalar_operations_and_maps_hold_no_frame_or_reservation`. The full
-  1,000-case homomorphism and polynomial-map property suite for
-  `RationalEmbedding` is planned to follow. The statements of the
-  specification are those of
+  `scalar_operations_and_maps_hold_no_frame_or_reservation`. The statements of
+  the specification are those of
   [requirements and statements](#requirements-and-statements).
 
 ### FLD-R12
@@ -1407,6 +1413,8 @@ the number fields and the maps yet.
   `prime_fields_measure_their_elements_by_the_storage_formula`,
   `number_field_division_by_zero_and_bit_limits`,
   `number_field_elements_are_measured_by_the_polynomial_storage_formula`,
+  `number_fields_are_charged_exactly_and_roll_back`,
+  `number_fields_are_cancelled_at_every_charge_point`,
   `integers_and_residue_rings_check_and_charge_new_elements`, with one bit and
   one unit below every amount and a residue one byte beyond the storage
   limit, `integer_and_residue_rings_are_charged_exactly_and_roll_back`,
@@ -1421,8 +1429,6 @@ the number fields and the maps yet.
   `equal_adjacent_and_disjoint_product_bit_ranges_remain_exact`,
   `hundred_thousand_bit_widths_check_only_the_bound_of_the_cross_products` and
   `positive_comparison_preserves_every_small_bit_work_boundary_and_priority`.
-  The full exact-accounting, rollback and cancellation-at-every-charge-point
-  property suite over five number fields is planned to follow.
 
 ### FLD-R14
 
@@ -1595,14 +1601,15 @@ joined by no edge; their values agree as [FLD-R15](#fld-r15) states.
 - **Evidence.** Positive, in `tests/coefficient.rs`:
   `every_edge_preserves_zero_one_sums_and_products`,
   `parallel_paths_from_the_integers_agree`,
-  `number_field_element_ops_reduce_modulo_m_and_invert_via_extended_gcd`, plus
+  `number_field_element_ops_reduce_modulo_m_and_invert_via_extended_gcd`,
+  `rational_embedding_preserves_ring_operations_and_parallel_paths`,
+  `rational_embedding_maps_polynomials_and_commutes_with_evaluation`, plus
   the `RationalEmbedding` documentation test. Negative, in `src/coefficient/tests.rs`:
   `elements_of_different_prime_fields_fail_with_variable_mismatch`,
   `elements_of_different_number_fields_fail_with_variable_mismatch`,
   `cloned_and_separate_equal_number_fields_charge_identical_same_parent_work`,
   `residues_of_different_moduli_fail_with_variable_mismatch` and
-  `residue_witnesses_of_the_pair_check`. The parallel-path property suite over
-  five number fields is planned to follow. The statements of the
+  `residue_witnesses_of_the_pair_check`. The statements of the
   specification are those of
   [requirements and statements](#requirements-and-statements).
 
@@ -1780,6 +1787,58 @@ element operations of the coefficient fields alone decide.
    $\mathbb{Z}/4$, $\mathbb{Z}/6$ and $\mathbb{Z}/12$ are tested as [testing
    obligation 5](../polynomials/contract.md#testing-obligations) of the
    polynomials states (`residue_ring_polynomials_satisfy_the_ring_laws`).
+8. **Number fields.** `tests/field_properties/number_fields.rs` adapts the
+   property-testing tool to `NumberField` over the five certified fields
+   $a - 3/2$, $a^2 - 2$, $a^2 + 1$, $a^3 - 2$ and $a^4 + 1$ (built via
+   `factor_univariate` and `NumberField::new`) against an independent
+   coordinate-vector model `Basis` over reduced `i128` fractions (`Fraction`)
+   with polynomial convolution modulo the minimal polynomial and an independent
+   polynomial extended-GCD inverse. In `tests/coefficient.rs`, the five
+   1,000-case and 50-large-operand property families run on all five fields
+   from fixed seeds (`number_fields_are_associative`,
+   `number_fields_are_commutative`, `number_fields_are_distributive`,
+   `number_fields_have_inverses_and_zero_has_none`,
+   `number_fields_have_unique_canonical_forms`, with dedicated inverse and
+   canonical-uniqueness checks sampling genuine irrational elements); the ring
+   and field axioms and zero-divisor checks run on 1,000 triples per field
+   (`number_fields_satisfy_the_ring_and_field_axioms`); agreement with the
+   `Basis` model and fixed integer images runs across all pairs
+   (`number_fields_agree_with_the_coordinate_model`); characteristic zero is
+   checked on fixed integers (`number_fields_have_characteristic_zero`); and
+   the degree-1 field $\mathbb{Q}[a]/(a - 3/2)$ is checked against $\mathbb{Q}$
+   (`degree_one_number_field_agrees_with_the_rationals`). For
+   `PolynomialRing<NumberField>`, the polynomial laws, evaluation as a ring
+   homomorphism, and the shared `CoefficientField` algorithms
+   (`divide_with_remainder`, `remainder`, `monic`, `gcd` and `extended_gcd`,
+   including zero-divisor `DivisionByZero` before any charge) are checked
+   together with coefficient-wise agreement against the `Basis` model
+   (`number_field_polynomials_satisfy_the_polynomial_laws`,
+   `number_field_polynomials_agree_with_the_coordinate_model`).
+   `RationalEmbedding` is checked as a total homomorphism on 1,000 rational
+   pairs per field, along the parallel paths $\mathbb{Z} \to \mathbb{Q} \to
+   \mathbb{Q}(a)$ and $\mathbb{Z} \to \mathbb{Q}(a)$, and under
+   `PolynomialRing::map` with evaluation commutation $\varphi(f(t)) =
+   (\varphi f)(\varphi(t))$
+   (`rational_embedding_preserves_ring_operations_and_parallel_paths`,
+   `rational_embedding_maps_polynomials_and_commutes_with_evaluation`). Exact
+   three-valued `ZeroTest<Infallible>` without charging work is checked across
+   1,000 generated elements per number field and across all five prime fields
+   (`number_fields_decide_every_zero_test_without_a_charge`,
+   `prime_fields_decide_every_zero_test_without_a_charge`). Exact work
+   accounting, rollback with `Context::retained()` unchanged, and cancellation
+   at every charge point run across element operations, polynomial operations,
+   `RationalEmbedding::map` and `same_parent` for equal (cloned and separately
+   constructed) and distinct parents
+   (`number_fields_are_charged_exactly_and_roll_back`,
+   `number_fields_are_cancelled_at_every_charge_point`), alongside the
+   certificate, operation, zero-divisor, bit-limit, storage and parent-check
+   tests in `tests/coefficient.rs` and `src/coefficient/tests.rs`
+   (`non_irreducible_polynomials_cannot_produce_a_certificate_for_number_field`,
+   `number_field_element_ops_reduce_modulo_m_and_invert_via_extended_gcd`,
+   `number_field_division_by_zero_and_bit_limits`,
+   `number_field_elements_are_measured_by_the_polynomial_storage_formula`,
+   `cloned_and_separate_equal_number_fields_charge_identical_same_parent_work`
+   and `elements_of_different_number_fields_fail_with_variable_mismatch`).
 
 ## Extractability
 
