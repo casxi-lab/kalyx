@@ -52,6 +52,8 @@
 mod display;
 mod division;
 mod gcd;
+#[cfg(test)]
+mod tests;
 
 #[allow(
     unused_imports,
