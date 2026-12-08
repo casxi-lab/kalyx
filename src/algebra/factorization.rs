@@ -4,7 +4,7 @@
 //! [`elimination`](crate::elimination) skeleton, linear Hensel lifting over
 //! [`ResidueRing`](crate::coefficient::ResidueRing) ($\mathbb{Z}/p^k$),
 //! deterministic subset recombination, recomposition self-checking, independent
-//! irreducibility verification up to degree `5`, and crate-internal
+//! irreducibility verification up to degree `5`, and checked
 //! [`IrreducibleCertificate`] minting.
 
 mod berlekamp;
@@ -146,21 +146,27 @@ impl FactorizationFailure {
 ///
 /// Like [`Polynomial`], this type omits `PartialEq`, `Eq`, `Ord`, and `Hash`
 /// so arbitrarily large polynomials are never compared without charging a
-/// [`Context`]. Its crate-internal irreducibility certificate is inaccessible
-/// outside this library:
+/// [`Context`]. Its verified [`IrreducibleCertificate`] can be passed to
+/// [`NumberField::new`](crate::coefficient::NumberField::new):
 ///
-/// ```compile_fail,E0624
+/// ```
 /// use kalyx::algebra::factor_univariate;
-/// use kalyx::coefficient::Rationals;
+/// use kalyx::coefficient::{NumberField, Rationals};
 /// use kalyx::context::CancelFlag;
 /// use kalyx::polynomial::PolynomialRing;
-/// use kalyx::{Context, Limits, parse};
+/// use kalyx::{Context, Limits, Settled, parse};
 ///
 /// let mut context = Context::new(Limits::new(), CancelFlag::new());
-/// let ring = PolynomialRing::new(Rationals, "x", &mut context).unwrap();
-/// let p = ring.expand(&parse("x^2 + 1", &mut context).unwrap(), &mut context).unwrap();
-/// let fac = factor_univariate(&ring, &p, &mut context).unwrap().into_value().unwrap();
-/// let _cert = fac.factors()[0].certificate();
+/// let ring = PolynomialRing::new(Rationals, "x", &mut context)?;
+/// let p = ring.expand(&parse("x^2 + 1", &mut context)?, &mut context)?;
+/// match factor_univariate(&ring, &p, &mut context)? {
+///     Settled::Value(fac) => {
+///         let field = NumberField::new(fac.factors()[0].certificate(), &mut context)?;
+///         assert_eq!(field.degree(), 2);
+///     }
+///     _ => unreachable!("x^2 + 1 factors cleanly"),
+/// }
+/// # Ok::<(), kalyx::Error>(())
 /// ```
 #[derive(Clone, Debug)]
 pub struct IrreducibleFactor {
@@ -181,17 +187,10 @@ impl IrreducibleFactor {
         self.multiplicity
     }
 
-    /// The crate-internal irreducibility certificate of this factor, for
-    /// downstream number-field constructors.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "number-field constructors will consume IrreducibleCertificate; unit tests exercise it"
-        )
-    )]
+    /// The verified irreducibility certificate of this factor, for
+    /// constructing a [`NumberField`](crate::coefficient::NumberField).
     #[must_use]
-    pub(crate) const fn certificate(&self) -> &IrreducibleCertificate {
+    pub const fn certificate(&self) -> &IrreducibleCertificate {
         &self.certificate
     }
 }
@@ -350,7 +349,7 @@ impl Factorization {
 /// $\mathbb{F}_p[x]$, linear Hensel lifting over $\mathbb{Z}/p^k$,
 /// deterministic subset recombination, recomposition self-checking, independent
 /// irreducibility verification for every factor of degree at most
-/// [`INDEPENDENT_IRREDUCIBILITY_MAX_DEGREE`], and crate-internal
+/// [`INDEPENDENT_IRREDUCIBILITY_MAX_DEGREE`], and checked
 /// [`IrreducibleCertificate`] minting.
 ///
 /// Returns `Ok(Settled::Value(Factorization))` when factorization and

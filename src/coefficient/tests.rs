@@ -6,12 +6,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{
-    CoefficientRing, PrimeField, Rationals, ResidueRing, RingInverse, UnitInverse,
-    require_same_parent,
+    CoefficientField, CoefficientRing, NumberField, NumberFieldElement, PrimeField, Rationals,
+    ResidueRing, RingInverse, UnitInverse, require_same_parent,
 };
+use crate::algebra::factor_univariate;
 use crate::context::{CancelFlag, CancelProbe, Clock};
 use crate::multivariate::{MonomialOrder, MultivariateRing};
 use crate::number::Integer;
+use crate::parse;
+use crate::polynomial::PolynomialRing;
 use crate::{Context, ErrorClass, ErrorKind, FaultKind, LimitField, LimitId, Limits};
 
 // Negative: the element 2 of F_5 and the element 2 of F_7 have the same
@@ -358,4 +361,237 @@ fn irreducible_certificate_is_only_constructible_via_checked_path() {
             Some(&Rational::from(1_i64))
         );
     }
+}
+
+/// Factors an irreducible polynomial `expr` in variable `var` over $\mathbb{Q}$
+/// and builds a fresh [`NumberField`] from its sole certificate.
+fn build_number_field(var: &str, expr: &str, context: &mut Context) -> NumberField {
+    let ring = PolynomialRing::new(Rationals, var, context).unwrap();
+    let term = parse(expr, context).unwrap();
+    let poly = ring.expand(&term, context).unwrap();
+    let fac = factor_univariate(&ring, &poly, context)
+        .unwrap()
+        .into_value()
+        .unwrap();
+    assert_eq!(fac.factors().len(), 1);
+    assert_eq!(fac.factors()[0].multiplicity(), 1);
+    NumberField::new(fac.factors()[0].certificate(), context).unwrap()
+}
+
+/// Paired quotient helper mirroring [`tagged_quotient`] for [`NumberField`]:
+/// verifies `require_same_parent` before calling `divide`.
+fn number_field_tagged_quotient(
+    (left_field, numerator): (&NumberField, &NumberFieldElement),
+    (right_field, denominator): (&NumberField, &NumberFieldElement),
+    context: &mut Context,
+) -> crate::Result<NumberFieldElement> {
+    require_same_parent(left_field, right_field, context)?;
+    left_field.divide(numerator, denominator, context)
+}
+
+// Negative: `NumberField::same_parent` must compare defining
+// minimal-polynomial terms deterministically without any `Arc::ptr_eq`
+// shortcut. Cloned handles, self-comparisons, and separately constructed
+// equal parents (including those factored from a different source variable
+// name) all return `Ok(true)` with identical `work_used` and
+// `CountingProbe::polls()`, respect `max_work` and every charge-point
+// cancellation, and never call `Rational::compare` or fail `max_integer_bits`.
+#[test]
+fn cloned_and_separate_equal_number_fields_charge_identical_same_parent_work() {
+    let built = &mut Context::new(Limits::new(), CancelFlag::new());
+
+    let cases = [
+        ("x", "x^2 - 2", "x", "x^2 - 2", 3_u64),
+        ("x", "x^3 - 2", "x", "x^3 - 2", 3_u64),
+        ("x", "x^4 + x + 1", "x", "x^4 + x + 1", 4_u64),
+        ("x", "x^2 - 2", "t", "t^2 - 2", 3_u64),
+        ("x", "x^4 + x + 1", "t", "t^4 + t + 1", 4_u64),
+    ];
+
+    for (var1, expr1, var2, expr2, expected_charge) in cases {
+        let f1 = build_number_field(var1, expr1, built);
+        let f2 = build_number_field(var2, expr2, built);
+        let cloned = f1.clone();
+
+        let expected_terms = f1.minimal_polynomial().degrees().len() as u64;
+        assert_eq!(expected_charge, 1 + expected_terms);
+
+        let pairs = [(&f1, &cloned), (&f1, &f2), (&f1, &f1), (&f2, &f1)];
+        let mut observed = Vec::with_capacity(pairs.len());
+        for (left, right) in pairs {
+            let probe = CountingProbe::never();
+            let mut ctx = Context::with_observers(
+                Limits::new(),
+                Box::new(FixedClock),
+                Box::new(probe.clone()),
+            );
+            assert!(left.same_parent(right, &mut ctx).unwrap());
+            observed.push((ctx.work_used(), probe.polls()));
+        }
+
+        for &(work, polls) in &observed {
+            assert_eq!(work, expected_charge);
+            assert_eq!(polls, expected_charge);
+        }
+        assert_eq!(observed[0], observed[1]);
+        assert_eq!(observed[0], observed[2]);
+        assert_eq!(observed[0], observed[3]);
+    }
+
+    // 3-term minimal polynomial: x^4 + x + 1 (needed = 4, points = 4).
+    let quartic_1 = build_number_field("x", "x^4 + x + 1", built);
+    let quartic_2 = build_number_field("t", "t^4 + t + 1", built);
+    let quartic_clone = quartic_1.clone();
+    let needed = 4_u64;
+    let points = 4_u64;
+
+    for rhs in [&quartic_clone, &quartic_2] {
+        for budget in 0..needed {
+            let mut c_tight = Context::new(Limits::new().with_max_work(budget), CancelFlag::new());
+            let error = quartic_1.same_parent(rhs, &mut c_tight).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::ResourceLimit);
+            assert_eq!(
+                error.exceeded().unwrap().id(),
+                &LimitId::Field(LimitField::Work)
+            );
+        }
+
+        let mut c_exact = Context::new(Limits::new().with_max_work(needed), CancelFlag::new());
+        assert!(quartic_1.same_parent(rhs, &mut c_exact).unwrap());
+        assert_eq!(c_exact.work_used(), needed);
+
+        let flag = CancelFlag::new();
+        flag.cancel();
+        let mut c_flagged = Context::new(Limits::new(), flag);
+        let error = quartic_1.same_parent(rhs, &mut c_flagged).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Cancelled);
+        assert_eq!(c_flagged.work_used(), 0);
+
+        for k in 1..=points {
+            let point_probe = CountingProbe::after(k - 1);
+            let mut c_point = Context::with_observers(
+                Limits::new(),
+                Box::new(FixedClock),
+                Box::new(point_probe.clone()),
+            );
+            let error = quartic_1.same_parent(rhs, &mut c_point).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Cancelled, "charge point {k}");
+            assert_eq!(point_probe.polls(), k, "charge point {k}");
+            assert!(c_point.work_used() < needed, "charge point {k}");
+        }
+    }
+
+    // Structural `Rational::eq` never calls `Rational::compare` and never fails
+    // `max_integer_bits`, even with `max_integer_bits = 0` on non-dyadic
+    // coefficients whose `Rational::compare` requires cross-products.
+    let large_1 = build_number_field("x", "x^2 - 1021", built);
+    let large_2 = build_number_field("t", "t^2 - 1021", built);
+    let other_quad = build_number_field("x", "x^2 - 2", built);
+    let non_dyadic_a = build_number_field("x", "x^2 - 2/3", built);
+    let non_dyadic_b = build_number_field("x", "x^2 - 3/5", built);
+    let mut zero_bits = Context::new(Limits::new().with_max_integer_bits(0), CancelFlag::new());
+    // Confirm the constant terms themselves require cross-products under `Rational::compare`.
+    let cmp_err = non_dyadic_a.minimal_polynomial().coefficients()[0]
+        .compare(
+            &non_dyadic_b.minimal_polynomial().coefficients()[0],
+            &mut zero_bits,
+        )
+        .unwrap_err();
+    assert_eq!(cmp_err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        cmp_err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::IntegerBits)
+    );
+    assert!(quartic_1.same_parent(&quartic_2, &mut zero_bits).unwrap());
+    assert!(large_1.same_parent(&large_2, &mut zero_bits).unwrap());
+    assert!(!large_1.same_parent(&other_quad, &mut zero_bits).unwrap());
+    assert!(
+        !non_dyadic_a
+            .same_parent(&non_dyadic_b, &mut zero_bits)
+            .unwrap()
+    );
+}
+
+// Negative (FLD-R05): `require_same_parent` on distinct number
+// fields fails with `Fault(VariableMismatch)` (`ErrorClass::Input`, no span,
+// no exceeded limit) in both orders with symmetric deterministic work charges,
+// and in a paired quotient fails `VariableMismatch` before `DivisionByZero`.
+#[test]
+fn elements_of_different_number_fields_fail_with_variable_mismatch() {
+    let built = &mut Context::new(Limits::new(), CancelFlag::new());
+    let q_sqrt2 = build_number_field("x", "x^2 - 2", built);
+    let q_sqrt2_copy = build_number_field("t", "t^2 - 2", built);
+    let q_sqrt3 = build_number_field("x", "x^2 - 3", built);
+    let q_i = build_number_field("x", "x^2 + 1", built);
+    let q_cbrt2 = build_number_field("x", "x^3 - 2", built);
+    let q_cubic_1 = build_number_field("x", "x^3 + x + 1", built);
+    let q_cubic_2 = build_number_field("x", "x^3 + x^2 + 1", built);
+    let q_cubic_3 = build_number_field("x", "x^3 - x - 1", built);
+
+    let mismatched_pairs = [
+        // Same degree, same term count: charges 1 + term_count.
+        (&q_sqrt2, &q_sqrt3, 3_u64),
+        (&q_sqrt2, &q_i, 3_u64),
+        (&q_cubic_1, &q_cubic_2, 4_u64),
+        // Different degree: charges 1.
+        (&q_sqrt2, &q_cbrt2, 1_u64),
+        // Same degree, different term count: charges 1.
+        (&q_cbrt2, &q_cubic_3, 1_u64),
+    ];
+
+    let c = &mut Context::new(Limits::new(), CancelFlag::new());
+    for (left, right, expected_charge) in mismatched_pairs {
+        for (a, b) in [(left, right), (right, left)] {
+            let before = c.work_used();
+            let error = require_same_parent(a, b, c).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::VariableMismatch));
+            assert_eq!(error.kind().class(), ErrorClass::Input);
+            assert_eq!(error.span(), None);
+            assert!(error.exceeded().is_none());
+            assert_eq!(c.work_used() - before, expected_charge);
+        }
+    }
+
+    // Equal parents succeed with symmetric work charges.
+    let before_lr = c.work_used();
+    require_same_parent(&q_sqrt2, &q_sqrt2_copy, c).unwrap();
+    let charge_lr = c.work_used() - before_lr;
+    let before_rl = c.work_used();
+    require_same_parent(&q_sqrt2_copy, &q_sqrt2, c).unwrap();
+    let charge_rl = c.work_used() - before_rl;
+    assert_eq!(charge_lr, 3);
+    assert_eq!(charge_rl, 3);
+
+    // Paired quotient: parent mismatch fails `VariableMismatch` before
+    // `DivisionByZero`; same-parent division by zero fails `DivisionByZero`;
+    // same-parent nonzero division succeeds.
+    let a_sqrt2 = q_sqrt2.generator(built).unwrap();
+    let zero_sqrt2 = q_sqrt2.zero(built).unwrap();
+    let zero_sqrt3 = q_sqrt3.zero(built).unwrap();
+    let two_sqrt2 = q_sqrt2.from_integer(&Integer::from(2_i64), built).unwrap();
+
+    let roomy = &mut Context::new(Limits::new(), CancelFlag::new());
+    let mismatch =
+        number_field_tagged_quotient((&q_sqrt2, &a_sqrt2), (&q_sqrt3, &zero_sqrt3), roomy)
+            .unwrap_err();
+    assert_eq!(
+        mismatch.kind(),
+        ErrorKind::Fault(FaultKind::VariableMismatch)
+    );
+    assert_eq!(mismatch.kind().class(), ErrorClass::Input);
+    assert_eq!(mismatch.span(), None);
+    assert!(mismatch.exceeded().is_none());
+
+    let div_zero =
+        number_field_tagged_quotient((&q_sqrt2, &a_sqrt2), (&q_sqrt2, &zero_sqrt2), roomy)
+            .unwrap_err();
+    assert_eq!(div_zero.kind(), ErrorKind::Fault(FaultKind::DivisionByZero));
+    assert_eq!(div_zero.span(), None);
+    assert!(div_zero.exceeded().is_none());
+
+    let quotient =
+        number_field_tagged_quotient((&q_sqrt2, &two_sqrt2), (&q_sqrt2_copy, &a_sqrt2), roomy)
+            .unwrap();
+    assert_eq!(quotient.degrees(), a_sqrt2.degrees());
+    assert_eq!(quotient.coefficients(), a_sqrt2.coefficients());
 }

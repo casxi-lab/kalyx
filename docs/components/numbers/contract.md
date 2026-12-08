@@ -3,15 +3,17 @@
 This contract states the exact numbers of kalyx, arbitrary-size integers and
 rationals, with the integer kernel, and the coefficient-field trait with its
 implementations: the field $\mathbb{Q}$ of rational numbers, the prime
-fields $\mathbb F_p$ of the primes $p \lt 2^{32}$, the ring $\mathbb{Z}$ of
-integers and the residue rings $\mathbb{Z}/n$, with the result-state
-subtraits of the rings that are not fields and the maps between the
-structures. It applies to the module `src/number.rs` with its submodules
-`src/number/arithmetic.rs`, `src/number/integer.rs`, `src/number/literal.rs`
-and `src/number/power.rs`, and to the module `src/coefficient.rs` with its
-submodules `src/coefficient/certificate.rs`, `src/coefficient/prime.rs`,
-`src/coefficient/prime/traits.rs`, `src/coefficient/integers.rs`,
-`src/coefficient/residue.rs` and `src/coefficient/maps.rs`. The
+fields $\mathbb F_p$ of the primes $p \lt 2^{32}$, the simple algebraic number
+fields $\mathbb{Q}(a)$, the ring $\mathbb{Z}$ of integers and the residue
+rings $\mathbb{Z}/n$, with the result-state subtraits of the rings that are
+not fields and the maps between the structures. It applies to the module
+`src/number.rs` with its submodules `src/number/arithmetic.rs`,
+`src/number/integer.rs`, `src/number/literal.rs` and `src/number/power.rs`,
+and to the module `src/coefficient.rs` with its submodules
+`src/coefficient/certificate.rs`, `src/coefficient/number_field.rs`,
+`src/coefficient/prime.rs`, `src/coefficient/prime/traits.rs`,
+`src/coefficient/integers.rs`, `src/coefficient/residue.rs` and
+`src/coefficient/maps.rs`. The
 [architecture](../../architecture.md#coefficient-field-trait) places the
 component among the foundations and states the design rules of the trait,
 and the [public API conventions](../../conventions/public-api.md) state the
@@ -20,30 +22,32 @@ to the [context](../context/contract.md), and the errors to the
 [errors and result states](../errors/contract.md).
 
 **Status.** Implemented in `src/number.rs` and `src/coefficient.rs`, at tier
-A0 (tested), with the integer kernel in `src/number/integer.rs` and the prime
+A0 (tested), with the integer kernel in `src/number/integer.rs`, the prime
 fields in `src/coefficient/prime.rs` and its child
-`src/coefficient/prime/traits.rs`, the integers in
+`src/coefficient/prime/traits.rs`, the simple algebraic number fields in
+`src/coefficient/number_field.rs` (with irreducibility certificates in
+`src/coefficient/certificate.rs`), the integers in
 `src/coefficient/integers.rs`, the residue rings in
 `src/coefficient/residue.rs` and the maps in `src/coefficient/maps.rs` at tier
 A1 (tested with a written contract); the trait is planned for tier A2 in
 release 0.2. Its Lean specification, with those of the rationals, the prime
-fields, the integers, the residue rings, the maps and the planned number
-fields, is in `verification/Kalyx/Spec/Fields/`; its statements are registered
-and proved, as [requirements and statements](#requirements-and-statements)
-lists. The first caller in the library is the [term
-core](../terms/contract.md), whose numbers, coefficients and constants are
-rationals; the [polynomials](../polynomials/contract.md) over $\mathbb{Q}$
-reach their coefficients through the coefficient-field trait. The integer
-kernel has no caller in the library yet but the prime fields, the integers and
-the residue rings, which have none themselves: its first production caller is
-planned to be the GCD and the factorization of polynomials over $\mathbb{Q}$,
-in release 0.2. The first production callers of the prime fields are planned
-to be the multimodular GCD over $\mathbb{Q}$ and the Berlekamp factorization,
-and those of the integers, of the reduction of the rationals into a prime
-field and of the residue rings, respectively, the primitive part of the GCD of
-polynomials over $\mathbb{Q}$, the multimodular GCD over $\mathbb{Q}$ and the
-Hensel lifting, all in release 0.2. Chinese remaindering is planned for tier
-A2 in release 0.4, and the kernel has no A3 upgrade.
+fields, the integers, the residue rings, the maps and the number fields, is in
+`verification/Kalyx/Spec/Fields/`; its statements are registered and proved,
+as [requirements and statements](#requirements-and-statements) lists. The
+first caller in the library is the [term core](../terms/contract.md), whose
+numbers, coefficients and constants are rationals; the
+[polynomials](../polynomials/contract.md) over $\mathbb{Q}$ reach their
+coefficients through the coefficient-field trait. The integer kernel has no
+caller in the library yet but the prime fields, the integers and the residue
+rings, which have none themselves: its first production caller is planned to
+be the GCD and the factorization of polynomials over $\mathbb{Q}$, in release
+0.2. The first production callers of the prime fields are planned to be the
+multimodular GCD over $\mathbb{Q}$ and the Berlekamp factorization, and those
+of the integers, of the reduction of the rationals into a prime field and of
+the residue rings, respectively, the primitive part of the GCD of polynomials
+over $\mathbb{Q}$, the multimodular GCD over $\mathbb{Q}$ and the Hensel
+lifting, all in release 0.2. Chinese remaindering is planned for tier A2 in
+release 0.4, and the kernel has no A3 upgrade.
 
 ## Scope
 
@@ -57,32 +61,34 @@ A2 in release 0.4, and the kernel has no A3 upgrade.
   GCD, modular inverse, modular power, congruences and Chinese
   remaindering. The two layers of the coefficient-field trait,
   `CoefficientRing` and `CoefficientField`, the zero test answer
-  `ZeroTest`, the field of rationals `Rationals`, and the prime fields
+  `ZeroTest`, the field of rationals `Rationals`, the prime fields
   `PrimeField` of the primes $p \lt 2^{32}$ with their elements
-  `PrimeResidue`, whose constructor decides that the modulus is prime. The
-  ring of integers `Integers` and the residue rings `ResidueRing`, with the
-  result-state subtraits `ExactDivision` and `UnitInverse`; the trait of
-  the maps between structures, `CoefficientMap`, with the maps
-  `IntegerEmbedding` of the integers into a ring and `RationalReduction` of
-  the rationals into a prime field. The crate-internal pair check of two
-  parents, which fails with `VariableMismatch` when they differ.
+  `PrimeResidue`, whose constructor decides that the modulus is prime, and
+  the simple algebraic number fields `NumberField` built from checked
+  irreducibility certificates `IrreducibleCertificate` with their elements
+  `NumberFieldElement`. The ring of integers `Integers` and the residue rings
+  `ResidueRing`, with the result-state subtraits `ExactDivision` and
+  `UnitInverse`; the trait of the maps between structures, `CoefficientMap`,
+  with the maps `IntegerEmbedding` of the integers into a ring,
+  `RationalEmbedding` of the rationals into a number field, and
+  `RationalReduction` of the rationals into a prime field. The crate-internal
+  pair check of two parents, which fails with `VariableMismatch` when they
+  differ.
 - **Excluded, with their owners.**
   - The GCDs of the reduction of rationals: the reduction that num-rational
     does inside its own constructor is used, and is not an interface of
     kalyx; the integer kernel takes no part in it.
-  - The number fields $\mathbb{Q}(a)$ and the map of the rationals into a
-    number field: the number fields of release 0.2, planned; their
-    requirements are stated below, marked as planned, and the Lean
-    specification of the coefficient fields states them already. Mapping
-    polynomials coefficient by coefficient: the
+  - Complex embeddings of number fields and command-entry operations for
+    algebraic numbers: planned later in release 0.2. Factorization over
+    number fields and common extension fields: planned in release 0.4.
+    Mapping polynomials coefficient by coefficient: the
     [polynomials](../polynomials/contract.md#fld-r11). The operations on
-    the polynomials over a prime field, division with remainder, the GCDs
-    and modular powers among them: the
+    the polynomials over a coefficient field, division with remainder, the
+    GCDs and modular powers among them: the
     [polynomials](../polynomials/contract.md#operations), whose shared
     algorithms exist once for every coefficient field. The Berlekamp
-    factorization: the basic polynomial algorithms over $\mathbb{Q}$,
-    release 0.2. Prime fields of larger primes and extension fields:
-    release 0.4.
+    factorization: the [univariate algebra](../algebra/contract.md) component.
+    Prime fields of larger primes and extension fields: release 0.4.
   - The layers that store a parent together with an element and call the
     pair check: with the first such layer; neither the
     [polynomials](../polynomials/contract.md#the-two-types-and-the-receiver-rule)
@@ -138,6 +144,14 @@ The module `kalyx::coefficient` holds `ZeroTest<U>`, the traits
 `modulus()`, and `Clone`, `Copy`, `Debug`, `PartialEq`, `Eq` and `Hash`,
 which implements both coefficient traits; and its element `PrimeResidue`,
 with the accessor `value()`, and `Clone`, `Copy` and `Debug`. It also holds
+the irreducibility certificates and simple algebraic number fields:
+`IrreducibleCertificate`, with `polynomial()` and `Clone` and `Debug` (private
+field, crate-internal checked constructor); `NumberField`, with
+`NumberField::new(certificate, context)`, `minimal_polynomial()`, `degree()`,
+`generator(context)` and `from_polynomial(polynomial, context)`, and `Clone`
+and `Debug`, implementing both coefficient traits; and its element
+`NumberFieldElement`, with `as_polynomial()`, `degrees()`, `coefficients()`,
+`degree()` and `is_zero()`, and `Clone` and `Debug`. It further holds
 the rings that are not fields: `Integers`, a zero-sized parent with
 `Clone`, `Copy`, `Debug`, `Default`, `PartialEq`, `Eq` and `Hash`, and
 `ResidueRing`, with `ResidueRing::new(n, context)` and the accessor
@@ -150,10 +164,11 @@ the maps: the trait `CoefficientMap`, with the associated types `Source`
 and `Target` and the methods `source()`, `target()` and `map(a, context)`,
 and its outcome `MapResult<E>` (`Mapped(E)` or `NotInDomain`);
 `IntegerEmbedding<K>`, with `IntegerEmbedding::new(target)` and `Clone`,
-`Debug`, `PartialEq`, `Eq` and `Hash`; and `RationalReduction`, with
-`RationalReduction::new(target)` and `Clone`, `Copy`, `Debug`, `PartialEq`,
-`Eq` and `Hash`. The three outcomes are `#[non_exhaustive]` and derive
-`Clone`, `Debug`, `PartialEq`, `Eq` and `Hash`.
+`Debug`, `PartialEq`, `Eq` and `Hash`; `RationalEmbedding`, with
+`RationalEmbedding::new(target)` and `Clone` and `Debug`; and
+`RationalReduction`, with `RationalReduction::new(target)` and `Clone`,
+`Copy`, `Debug`, `PartialEq`, `Eq` and `Hash`. The three outcomes are
+`#[non_exhaustive]` and derive `Clone`, `Debug`, `PartialEq`, `Eq` and `Hash`.
 
 Crate-internal: `Rational::literal_at(text, offset, context)`, the literal
 conversion for the parser, whose errors carry spans shifted by `offset`;
@@ -162,16 +177,16 @@ conversion for the parser, whose errors carry spans shifted by `offset`;
 the parser and `from_integer` of a prime field reads its remainder;
 `require_same_parent(left, right, context)` of `kalyx::coefficient`, the
 pair check of [the coefficient-field trait](#the-coefficient-field-trait);
-`IrreducibleCertificate` in `src/coefficient/certificate.rs`, a crate-internal
-witness holding a monic irreducible `Polynomial<Rationals>` of degree at least
-$1$, constructible only through `IrreducibleCertificate::new_checked` with a
-`VerifiedIrreducible` witness minted by the checked factorization path and
-readable through `IrreducibleCertificate::polynomial()` (downstream
-number-field constructors consume it; a `compile_fail,E0603` documentation test
-on `kalyx::coefficient` verifies external callers cannot name or construct it);
-`residue_remainder`, `residue_sum`, `residue_difference` and
-`residue_product` of the integer kernel, the residues of
-[residue rings](#residue-rings);
+`IrreducibleCertificate::new_checked(polynomial, witness)` in
+`src/coefficient/certificate.rs`, the sole constructor of
+`IrreducibleCertificate`, which requires a crate-internal
+`VerifiedIrreducible` token minted by the checked factorization path and
+re-verifies that the polynomial is non-zero, of degree at least $1$, and
+monic; `NumberField::from_rational(value, context)` in
+`src/coefficient/number_field.rs` (visible within `kalyx::coefficient` for
+`RationalEmbedding`); `residue_remainder`, `residue_sum`,
+`residue_difference` and `residue_product` of the integer kernel, the
+residues of [residue rings](#residue-rings);
 `Rational::binary(other, operation, span, context)`, the binary operations
 with the caller's span on the error; `words(bits)`, the machine words
 $\max(1, \lceil \mathit{bits} / 64 \rceil)$ by which the products, the
@@ -193,7 +208,12 @@ operators (`E0369`). The fields of `Congruence`, `IntegerDivision` and
 cannot be built from their fields (`E0451`) and that residues have no
 comparison operators (`E0369`), and the field of `ResidueRing`, whose
 `compile_fail` documentation test checks that a residue ring cannot be
-built from a modulus that its constructor did not check (`E0451`).
+built from a modulus that its constructor did not check (`E0451`). The
+`compile_fail` documentation tests of `IrreducibleCertificate` check that
+external crates cannot forge one via a struct literal (`E0451`) or call
+`new_checked` (`E0624`), and those of `NumberField` and `NumberFieldElement`
+check that their fields are private (`E0451`) and that neither implements
+uncharged `==` (`E0369`).
 
 ## Rules
 
@@ -642,15 +662,19 @@ in which nothing else is retained.
   before it combines the elements of two such pairs. It returns `Ok(())`
   when `left.same_parent(right, context)` is `true` and fails with
   `Fault(VariableMismatch)`, without a span, when it is `false`; its checks
-  and charges are those of `same_parent`, and a request failure of
-  `same_parent` is returned as it is. For `Rationals`, `PrimeField`,
-  `Integers` and `ResidueRing` it
-  charges nothing, so the pair check of the parents of the element 2 of
-  $\mathbb F_5$ and of the element 2 of $\mathbb F_7$, which have the same
-  residue, fails with `VariableMismatch` under a work limit of 0
+  and charges are those of `same_parent`, which charges nothing for
+  `Rationals`, `PrimeField`, `Integers` and `ResidueRing`, and charges
+  deterministically by minimal-polynomial terms for `NumberField`. A request
+  failure of `same_parent` is returned as it is. For `PrimeField`, the pair
+  check of the parents of the element 2 of $\mathbb F_5$ and of the element 2
+  of $\mathbb F_7$, which have the same residue, fails with `VariableMismatch`
+  under a work limit of 0
   (`elements_of_different_prime_fields_fail_with_variable_mismatch` in
-  `src/coefficient/tests.rs`). No layer stores such a pair in this
-  release, so the check has no caller outside its unit tests.
+  `src/coefficient/tests.rs`), and for `NumberField` distinct minimal
+  polynomials fail with `VariableMismatch` before any zero-divisor check
+  (`elements_of_different_number_fields_fail_with_variable_mismatch` in
+  `src/coefficient/tests.rs`). No layer stores such a pair in this release,
+  so the check has no caller outside its unit tests.
 - **Charging.** Each element operation checks the sizes of its result before
   it works and charges for itself, with an amount that depends only on its
   operands.
@@ -938,6 +962,104 @@ the integer $a$, one node and $\lvert a \rvert + 4$ bytes.
   (`residues_of_different_moduli_fail_with_variable_mismatch` in
   `src/coefficient/tests.rs`).
 
+### Number fields
+
+`NumberField` is the owned, lifetime-free (`Arc`-backed) parent of a simple
+algebraic number field $\mathbb{Q}(a) \cong \mathbb{Q}[a]/(m(a))$ defined by
+a certified monic irreducible minimal polynomial $m \in \mathbb{Q}[a]$ of
+degree $\ge 1$. Its `Element` is `NumberFieldElement`, an opaque wrapper
+holding a private canonical sparse ascending-degree `Polynomial<Rationals>`
+in the fixed generator `"a"` of degree strictly less than $\deg(m)$, which
+does not repeat its parent. Its `Undecided` is `std::convert::Infallible`.
+Neither `NumberField` nor `NumberFieldElement` implements `PartialEq`, `Eq`,
+`Ord` or `Hash`: parents are compared only through charged `same_parent`, and
+elements are compared through their field or their read-only views
+(`as_polynomial`, `degrees`, `coefficients`, `degree` and `is_zero`).
+
+- **Fixed generator and canonical remainder convention.** Regardless of the
+  variable name of the polynomial that was factored to obtain an
+  `IrreducibleCertificate`, `NumberField` fixes its internal polynomial ring
+  generator to `"a"`, and every `NumberFieldElement` is stored as the unique
+  sparse ascending-degree remainder in $\mathbb{Q}[a]$ of degree strictly
+  less than $\deg(m)$. `NumberField` and `NumberFieldElement` (`new`,
+  `minimal_polynomial`, `generator`, `from_polynomial`, `as_polynomial`,
+  `coefficients`) do not follow
+  [convention 17](../../conventions/public-api.md#17-no-implicit-conventions):
+  this fixed generator name and ascending canonical remainder representation
+  are stated only in documentation and are not named in each element.
+- **Construction.** `NumberField::new(certificate, context)` is the sole
+  public constructor and accepts only `&IrreducibleCertificate`, whose sole
+  public source is `IrreducibleFactor::certificate()` from checked
+  `factor_univariate` in [univariate algebra](../algebra/contract.md).
+  Constants (such as $5$), reducible polynomials (such as $x^2 - 1$), and
+  repeated-factor polynomials (such as $(x - 1)^2$) cannot produce a
+  certificate for themselves
+  (`non_irreducible_polynomials_cannot_produce_a_certificate_for_number_field`
+  in `tests/coefficient.rs`). `NumberField::new` re-verifies that the
+  certified polynomial is non-zero, has degree at least $1$, and is monic
+  (else `Fault(Internal)`); checks the degree against `max_exponent` (bounded
+  by `i64::MAX`) and every coefficient's bit length
+  $\max(\lvert n \rvert, \lvert d \rvert, 1)$ against `max_integer_bits`;
+  builds `PolynomialRing::new(Rationals, "a", context)`; checks storage at
+  `LimitScope::Value`; and charges the term copy (`raw.degrees().len()`) and
+  admission (`1`) work units before cloning the minimal polynomial into its
+  shared inner state.
+- **Element operations.** `minimal_polynomial()`, `degree()`, and every
+  accessor on `NumberFieldElement` (`as_polynomial`, `degrees`,
+  `coefficients`, `degree`, `is_zero`) charge nothing. `generator` builds $a$
+  in the internal ring and reduces it modulo $m$ via the shared
+  `PolynomialRing::remainder` algorithm of
+  [polynomials](../polynomials/contract.md) (so a degree-1 field with
+  $m(a) = a - r$ yields the rational constant $r$), and `from_polynomial`
+  reduces any `Polynomial<Rationals>` modulo $m$ through the same shared
+  `PolynomialRing::remainder`. `zero`, `one`, and `from_integer` build
+  constant polynomials in the internal ring (`from_integer` through
+  `Rationals::from_integer` and `PolynomialRing::constant`). `negate`, `add`,
+  and `subtract` delegate directly to the internal `PolynomialRing<Rationals>`,
+  preserving $\deg \lt \deg(m)$ without redundant division. `multiply`
+  delegates to `PolynomialRing::multiply` followed by the shared
+  `PolynomialRing::remainder` modulo $m$.
+- **Inverse, division, and zero.** `inverse` tests `a.is_zero()` first before
+  any limit check or charge, failing with `Fault(DivisionByZero)` without a
+  span; otherwise it calls the shared `PolynomialRing::extended_gcd` of
+  [polynomials](../polynomials/contract.md) on $(a, m)$, verifies that the
+  monic GCD is the constant polynomial $1$ (else `Fault(Internal)`), and
+  reduces the left Bézout cofactor modulo $m$ via `PolynomialRing::remainder`.
+  `divide` tests `b.is_zero()` first before any limit check or charge, failing
+  with `Fault(DivisionByZero)` without a span; otherwise it computes
+  `inverse(b)` and multiplies `a` by it
+  (`number_field_element_ops_reduce_modulo_m_and_invert_via_extended_gcd` and
+  `number_field_division_by_zero_and_bit_limits` in `tests/coefficient.rs`).
+- **Zero test.** `zero_test` is an $O(1)$ structural check (`a.is_zero()`)
+  that charges nothing and always answers `ZeroTest::Zero` or
+  `ZeroTest::Nonzero`, never `Undecided`.
+- **Parent equality (`same_parent`) and determinism.** `same_parent` strictly
+  forbids `Arc::ptr_eq` or any pointer-identity shortcut
+  ([convention 8](../../conventions/public-api.md#8-determinism)). It charges
+  `1` work unit for comparing degrees and nonzero term counts, returning
+  `Ok(false)` when either differs; otherwise it compares every degree and
+  coefficient pair across all `count` terms, charging `1` work unit per term
+  and comparing canonical `Rational` parts structurally (`==`, never calling
+  `Rational::compare` and never failing `max_integer_bits`), so equal-degree
+  equal-length comparisons charge `1 + count` deterministically and
+  symmetrically. Cloned handles (`field.clone()`) and separately constructed
+  equal parents execute identical steps with identical `work_used` and
+  cancellation-probe polls, correcting the pointer-identity shortcut
+  deviation of the earlier implementation
+  (`cloned_and_separate_equal_number_fields_charge_identical_same_parent_work`
+  in `src/coefficient/tests.rs`). The crate-internal pair check
+  `require_same_parent` reports `Fault(VariableMismatch)` without a span when
+  two number fields differ, before any zero-divisor check
+  (`elements_of_different_number_fields_fail_with_variable_mismatch` in
+  `src/coefficient/tests.rs`).
+- **Storage.** `measure` delegates in $O(1)$, with no context and no charge,
+  to `PolynomialRing::storage` in generator `"a"` ($\ell = 1$), matching the
+  number-field entry of
+  [the storage formulas](../../architecture.md#storage-bytes); the minimal
+  polynomial belongs to the parent and is not counted, and zero costs $(1, 4)$
+  (`number_field_elements_are_measured_by_the_polynomial_storage_formula` in
+  `tests/coefficient.rs`).
+
 ### Maps
 
 A map between coefficient structures implements `CoefficientMap`, a sealed
@@ -951,9 +1073,16 @@ the checks and charges of the context. `MapResult` refines the state
 
 - **The integers into a ring.** `IntegerEmbedding::new(target)` is the
   total map $n \mapsto n \cdot 1$ of `Integers` into any coefficient ring,
-  such as the integers themselves, `Rationals`, a `PrimeField` or a
-  `ResidueRing`; its image is
-  `from_integer` of the target, with its checks and charges.
+  such as the integers themselves, `Rationals`, a `PrimeField`, a
+  `NumberField` or a `ResidueRing`; its image is `from_integer` of the target,
+  with its checks and charges.
+- **The rationals into a number field.** `RationalEmbedding::new(target)` is
+  the total map $q \mapsto q \cdot 1$ of `Rationals` into a `NumberField`. It
+  checks $\max(\lvert n \rvert, \lvert d \rvert, 1)$ against
+  `max_integer_bits` and admits the constant polynomial $q \cdot 1$ in the
+  target field's internal polynomial ring; it always returns
+  `MapResult::Mapped`, never `NotInDomain`. Like `NumberField`, it omits
+  uncharged `PartialEq`, `Eq` and `Hash`.
 - **The rationals into a prime field.** `RationalReduction::new(target)` maps
   a rational $a/b$ in lowest terms to $a b^{-1}$ in $\mathbb F_p$ when
   $p \nmid b$. It reduces the denominator with `from_integer` of the field,
@@ -971,7 +1100,9 @@ the checks and charges of the context. `MapResult` refines the state
 - **Paths.** A ring homomorphism out of $\mathbb{Z}$ is unique, so the
   integers into $\mathbb F_p$ through the rationals agree with
   `IntegerEmbedding` into $\mathbb F_p$
-  (`parallel_paths_from_the_integers_agree`).
+  (`parallel_paths_from_the_integers_agree`), and the integers into a number
+  field through the rationals agree with `IntegerEmbedding` into that number
+  field.
 - **No frames.** The operations of `Integers` and `ResidueRing` and the maps
   open no frame and reserve no temporary
   (`scalar_operations_and_maps_hold_no_frame_or_reservation`); their
@@ -982,22 +1113,21 @@ the checks and charges of the context. `MapResult` refines the state
 The requirement identifiers are those of the coefficient fields of the
 earlier implementation of the casξ computer algebra system; they are never
 renumbered or reused. Each entry states the part of the requirement that
-applies to the rationals, the prime fields, the integers, the residue rings,
-the maps and the trait, as kalyx implements it, and the tests that are its
-evidence. Where a requirement extends to the number fields of release 0.2,
-which are not implemented yet, its entry states that part as planned;
-[FLD-R05](#fld-r05) applies to them alone. The Lean specification states
-every entry but the literals, as
+applies to the rationals, the prime fields, the number fields, the integers,
+the residue rings, the maps and the trait, as kalyx implements it, and the
+tests that are its evidence. Where complex embeddings of number fields remain
+planned for later in release 0.2, the entry states that part as planned. The
+Lean specification states every entry but the literals, as
 [requirements and statements](#requirements-and-statements) lists. Tests
 are in `tests/numbers.rs`, and those of FLD-R14 and FLD-R15 in
 `tests/integers.rs`, unless the entry names `tests/coefficient.rs`,
 `src/coefficient/tests.rs`, `tests/polynomial_properties.rs` or a file below
-`src/number/`; the tests of the integers as a coefficient ring, of the
-residue rings and of the maps are all in `tests/coefficient.rs`, apart from
-those of the pair check in `src/coefficient/tests.rs` and that of the
-products of polynomials over residue rings in
-`tests/polynomial_properties.rs`. The bit check of
-an integer is [CTX-R07](../context/contract.md#ctx-r07) of the context.
+`src/number/`; the tests of the number fields, of the integers as a
+coefficient ring, of the residue rings and of the maps are all in
+`tests/coefficient.rs`, apart from those of the pair check and `same_parent`
+in `src/coefficient/tests.rs` and that of products of polynomials over residue
+rings in `tests/polynomial_properties.rs`. The bit check of an integer is
+[CTX-R07](../context/contract.md#ctx-r07) of the context.
 
 ### FLD-R01
 
@@ -1009,17 +1139,20 @@ operation returns one.
 In a prime field every element is the least nonnegative residue of its
 class, which every method returns.
 
+In a number field $\mathbb{Q}(a)$ every element is a sparse ascending-degree
+polynomial in $a$ of degree strictly below $\deg(m)$, which denotes it
+uniquely, and every operation returns it.
+
 The canonical forms of the integers and the residue rings are those of
-[FLD-R14](#fld-r14) and [FLD-R15](#fld-r15). Planned: in a number field
-$\mathbb{Q}(a)$ every element is a polynomial in $a$ of degree below that of
-the minimal polynomial, which denotes it uniquely, and every operation
-returns it.
+[FLD-R14](#fld-r14) and [FLD-R15](#fld-r15).
 
 - **Implemented here.** The private fields of `Rational`, the reduction of
   `new` and of the kernels, and the fast paths, which build a fraction without
   a reduction only where it is canonical by construction; the private field
   of `PrimeResidue` and the kernels of `PrimeField`, which reduce every
-  result modulo $p$.
+  result modulo $p$; the private field of `NumberFieldElement` and the
+  certified constructor and shared `PolynomialRing::remainder` reduction of
+  `NumberField`.
 - **Evidence.** Positive: `rationals_are_canonical_and_displayed_deterministically`.
   Negative: `canonical_values_match_the_general_reduction` in
   `src/number/dyadic_tests.rs`, with unreduced inputs and negative
@@ -1043,7 +1176,14 @@ returns it.
   `prime_fields_have_unique_canonical_forms` and
   `prime_fields_agree_with_the_small_model` in `tests/coefficient.rs`, and
   `every_residue_triple_below_32_and_every_inverse_modulo_65521_is_exact`
-  in `src/coefficient/prime/tests.rs`, which checks the kernels directly.
+  in `src/coefficient/prime/tests.rs`, which checks the kernels directly. For
+  the number fields,
+  `number_field_element_ops_reduce_modulo_m_and_invert_via_extended_gcd` and
+  `non_irreducible_polynomials_cannot_produce_a_certificate_for_number_field`
+  in `tests/coefficient.rs`, together with the `compile_fail` and usage
+  documentation tests on `IrreducibleCertificate`, `IrreducibleFactor`,
+  `NumberField` and `NumberFieldElement`; the full 1,000-case property-testing
+  suite over five number fields is planned to follow.
 
 ### FLD-R02
 
@@ -1058,21 +1198,29 @@ The earlier requirement made the prime fields an exception, whose inverse of
 zero was an invariant failure; in kalyx it is `DivisionByZero` there too, as
 [prime fields](#prime-fields) states.
 
-Planned: in a number field the inverse of a nonzero element has the
-product 1 with it, and a quotient is the product with the inverse of the
-divisor; the inverse of zero and a quotient by zero are `DivisionByZero`.
+In a number field the inverse of a nonzero element is computed via the shared
+`PolynomialRing::extended_gcd` and reduced modulo $m$, so its product with
+the element is 1, and a quotient is the product with the inverse of the
+divisor; the inverse of zero and a quotient by zero fail with
+`DivisionByZero` before any limit check or charge.
 
 - **Implemented here.** `Rational::new`, `divide`, `inverse` and `power`, and
-  `inverse` and `divide` of `Rationals` and of `PrimeField`.
-- **Evidence.** Positive: `rationals_have_inverses_and_zero_has_none` and
-  `prime_fields_have_inverses_and_zero_has_none` in `tests/coefficient.rs`.
-  Negative: `division_by_zero_fails_before_any_charge`, with no work left and
-  a bit limit of 0, and
+  `inverse` and `divide` of `Rationals`, `PrimeField` and `NumberField`.
+- **Evidence.** Positive: `rationals_have_inverses_and_zero_has_none`,
+  `prime_fields_have_inverses_and_zero_has_none` and
+  `number_field_element_ops_reduce_modulo_m_and_invert_via_extended_gcd` in
+  `tests/coefficient.rs`. Negative:
+  `division_by_zero_fails_before_any_charge`, with no work left and a bit
+  limit of 0,
   `a_prime_field_inverts_zero_to_division_by_zero_without_a_charge` in
-  `tests/coefficient.rs`, under a bit limit of 1 and a cancellation. Also
+  `tests/coefficient.rs`, under a bit limit of 1 and a cancellation, and
+  `number_field_division_by_zero_and_bit_limits` in `tests/coefficient.rs`,
+  under `max_work = 0`, `max_integer_bits = 0` and cancellation. Also
   `integer_halving_and_zero_divisors_keep_their_results_and_errors` in
   `src/number/dyadic_tests.rs` and
-  `integer_paths_still_observe_work_cancellation_and_errors`.
+  `integer_paths_still_observe_work_cancellation_and_errors`. The full
+  1,000-case inverse property-testing suite over five number fields is planned
+  to follow.
 
 ### FLD-R03
 
@@ -1110,41 +1258,51 @@ it.
 ### FLD-R04
 
 **Zero tests.** A zero test answers zero, nonzero or undecided; the zero tests
-of the rationals, the prime fields, the integers and the residue rings are
-exact and never undecided, which their reason type `Infallible` makes
-impossible.
+of the rationals, the prime fields, the number fields, the integers and the
+residue rings are exact and never undecided, which their reason type
+`Infallible` makes impossible.
 
-Planned: the zero tests of the number fields are exact as well, and never
-undecided.
-
-- **Implemented here.** `zero_test` of `Rationals`, `PrimeField`, `Integers`
-  and `ResidueRing`.
+- **Implemented here.** `zero_test` of `Rationals`, `PrimeField`,
+  `NumberField`, `Integers` and `ResidueRing`.
 - **Evidence.** Positive: `rationals_decide_every_zero_test_without_a_charge`,
-  `prime_fields_decide_every_zero_test_without_a_charge` and
-  `zero_tests_of_integers_and_residues_are_exact` in
-  `tests/coefficient.rs`. Negative: `rationals_have_inverses_and_zero_has_none`
-  and `prime_fields_have_inverses_and_zero_has_none` in
-  `tests/coefficient.rs`, which check that the test answers zero exactly for
-  the zero of the model.
+  `prime_fields_decide_every_zero_test_without_a_charge`,
+  `zero_tests_of_integers_and_residues_are_exact` and
+  `number_field_element_ops_reduce_modulo_m_and_invert_via_extended_gcd` in
+  `tests/coefficient.rs`, together with the `NumberField` documentation test.
+  Negative: `rationals_have_inverses_and_zero_has_none` and
+  `prime_fields_have_inverses_and_zero_has_none` in `tests/coefficient.rs`,
+  which check that the test answers zero exactly for the zero of the model.
+  The full 1,000-case three-valued `ZeroTest` cross-check across five number
+  fields and prime fields is planned to follow.
 
 ### FLD-R05
 
-**Number-field compatibility.** Planned, with the number fields. The
-defining data of a number field, the parent of its elements, are its
-minimal polynomial and its embedding, and two number fields are the same
-parent exactly when both are equal: fields that are isomorphic but have
-different polynomials or different embeddings are different parents. The
+**Number-field compatibility.** The defining data of an algebraic number
+field parent in this release are its certified monic minimal polynomial
+(complex embeddings are planned later in release 0.2), and two number fields
+are the same parent exactly when their defining data are equal: fields that
+are isomorphic but have different minimal polynomials are different parents.
+Parent comparison through `same_parent` compares defining minimal polynomials
+term by term without pointer identity, so cloned handles and separately
+constructed equal parents incur identical work charges and probe polls. The
 sum, the difference, the product and the quotient of elements of two
 different number fields are `VariableMismatch`, and only those of such
 elements; the mismatch comes before a zero divisor. The Lean specification
-takes the embedding as data with a decidable equality; how an
-implementation compares embeddings, and what the comparison charges, are
-not part of this entry.
+takes the embedding as data with a decidable equality; how an implementation
+compares embeddings, and what the comparison charges, are not part of this
+entry.
 
-- **Implemented here.** Nothing yet: the number fields are planned for
-  release 0.2.
-- **Evidence.** Planned with the implementation; the statements of the
-  specification are those of
+- **Implemented here.** `NumberField::same_parent` in
+  `src/coefficient/number_field.rs` and `require_same_parent` in
+  `src/coefficient.rs` (complex embeddings remain planned for later in
+  release 0.2).
+- **Evidence.** Positive and determinism negative:
+  `cloned_and_separate_equal_number_fields_charge_identical_same_parent_work`
+  in `src/coefficient/tests.rs`. Mismatch negative:
+  `elements_of_different_number_fields_fail_with_variable_mismatch` in
+  `src/coefficient/tests.rs` (testing distinct minimal polynomials in both
+  orders and `VariableMismatch` before `DivisionByZero` in a paired quotient
+  helper). The statements of the specification are those of
   [requirements and statements](#requirements-and-statements).
 
 ### FLD-R11
@@ -1158,27 +1316,29 @@ image of every element. An element outside the domain is the result state
 `MapResult::NotInDomain`, which is not an error: apart from the checks and charges of
 the request context, a map never fails. The maps of release 0.2 are total
 maps $n \mapsto n \cdot 1$ of the integers into the rationals, a prime
-field and a residue ring, the total map of the rationals into a number
-field, which takes a rational to a constant, and the partial reduction of
-the rationals into a prime field $\mathbb F_p$, defined on the rationals
-whose denominator in lowest terms $p$ does not divide, which maps $a/b$ to
-$a b^{-1}$. Mapping polynomials coefficient by coefficient is not part of
-this entry.
+field, a number field and a residue ring, the total map of the rationals into
+a number field, which takes a rational to a constant, and the partial
+reduction of the rationals into a prime field $\mathbb F_p$, defined on the
+rationals whose denominator in lowest terms $p$ does not divide, which maps
+$a/b$ to $a b^{-1}$. Mapping polynomials coefficient by coefficient is not
+part of this entry.
 
 - **Implemented here.** `MapResult` and `CoefficientMap` in
-  `src/coefficient.rs`, and `IntegerEmbedding` and `RationalReduction` in
-  `src/coefficient/maps.rs`, as [maps](#maps) states; the total map of the
-  rationals into a number field is planned with the number fields.
+  `src/coefficient.rs`, and `IntegerEmbedding`, `RationalEmbedding` and
+  `RationalReduction` in `src/coefficient/maps.rs`, as [maps](#maps) states.
 - **Evidence.** Positive, in `tests/coefficient.rs`:
-  `every_edge_preserves_zero_one_sums_and_products`, the map of the integers
-  into the rationals in
+  `every_edge_preserves_zero_one_sums_and_products`,
+  `number_field_element_ops_reduce_modulo_m_and_invert_via_extended_gcd`,
+  the map of the integers into the rationals in
   `the_stated_bounds_of_the_residue_and_map_witnesses_admit_their_results`,
-  and the documentation tests of `IntegerEmbedding` and of
+  and the documentation tests of `IntegerEmbedding`, `RationalEmbedding` and
   `RationalReduction`. Negative: `reduction_outside_its_domain_is_not_in_domain`
   in `tests/coefficient.rs`, in which $1/7$ gives `MapResult::NotInDomain` in
   $\mathbb F_7$, and the documentation test of `RationalReduction`. Also
-  `scalar_operations_and_maps_hold_no_frame_or_reservation`.
-  The statements of the specification are those of
+  `scalar_operations_and_maps_hold_no_frame_or_reservation`. The full
+  1,000-case homomorphism and polynomial-map property suite for
+  `RationalEmbedding` is planned to follow. The statements of the
+  specification are those of
   [requirements and statements](#requirements-and-statements).
 
 ### FLD-R12
@@ -1194,8 +1354,15 @@ cancellation, the value is returned.
 
 The element operations of the prime fields check the bounds of
 [prime fields](#prime-fields) before their charges, which depend only on the
-modulus and, for `from_integer`, on the integer, and those of the residue
-rings check the bounds of [residue rings](#residue-rings) in the same order.
+modulus and, for `from_integer`, on the integer; those of the residue rings
+check the bounds of [residue rings](#residue-rings) in the same order; and
+those of the number fields delegate through the internal
+`PolynomialRing<Rationals>` and shared `PolynomialRing::remainder` and
+`extended_gcd`, with `NumberField::new` checking degree and coefficient bit
+lengths before building the internal ring and checking storage before charging
+term copy and admission, `RationalEmbedding::map` checking rational bit length
+and storage before charging, and `same_parent` charging deterministically from
+defining minimal-polynomial terms without pointer identity.
 
 The Lean specification states the bit checks of the rationals, the integers
 and the prime fields with `max_integer_bits` and `max_exponent` as explicit
@@ -1210,7 +1377,8 @@ The Lean specification does not state the bit checks of the residue rings,
 the number fields and the maps yet.
 
 - **Implemented here.** Every operation of `Rational`, of `Rationals`, of
-  `PrimeField`, of `Integers` and of `ResidueRing`, and the maps.
+  `PrimeField`, of `NumberField`, of `Integers` and of `ResidueRing`, and the
+  maps.
 - **Evidence.** Positive: `operations_charge_one_unit_and_powers_by_their_exponent`
   and `rational_products_quotients_and_powers_charge_word_products`.
   Negative: `an_addition_beyond_max_integer_bits_is_rejected_before_any_charge`,
@@ -1237,18 +1405,24 @@ the number fields and the maps yet.
   below every amount, `prime_fields_are_charged_exactly_and_roll_back`,
   `prime_fields_are_cancelled_at_every_charge_point`,
   `prime_fields_measure_their_elements_by_the_storage_formula`,
+  `number_field_division_by_zero_and_bit_limits`,
+  `number_field_elements_are_measured_by_the_polynomial_storage_formula`,
   `integers_and_residue_rings_check_and_charge_new_elements`, with one bit and
   one unit below every amount and a residue one byte beyond the storage
   limit, `integer_and_residue_rings_are_charged_exactly_and_roll_back`,
   `integer_and_residue_rings_are_cancelled_at_every_charge_point`,
   `integer_elements_are_measured_by_their_bits` and
-  `residues_are_measured_by_their_bits` in `tests/coefficient.rs`, and in
+  `residues_are_measured_by_their_bits` in `tests/coefficient.rs`,
+  `cloned_and_separate_equal_number_fields_charge_identical_same_parent_work`
+  in `src/coefficient/tests.rs`, and in
   `src/number/positive_compare_tests.rs`
   `the_comparison_takes_the_first_path_that_applies`,
   `positive_comparison_matches_an_independent_small_integer_oracle`,
   `equal_adjacent_and_disjoint_product_bit_ranges_remain_exact`,
   `hundred_thousand_bit_widths_check_only_the_bound_of_the_cross_products` and
   `positive_comparison_preserves_every_small_bit_work_boundary_and_priority`.
+  The full exact-accounting, rollback and cancellation-at-every-charge-point
+  property suite over five number fields is planned to follow.
 
 ### FLD-R14
 
@@ -1403,28 +1577,34 @@ no division or power method.
 **Identity of the parents and the homomorphism graph.** Parents are equal by
 their defining data only, not up to isomorphism: the integers have no parent
 value, a residue ring $\mathbb{Z}/n$ is determined by $n$, a prime field
-$\mathbb F_p$ by $p$, and a number field by its minimal polynomial and its
-embedding, as [FLD-R05](#fld-r05) states. The edges of the homomorphism
-graph of release 0.2 are the maps of [FLD-R11](#fld-r11), and its parallel
-paths commute: a ring homomorphism out of $\mathbb{Z}$ is unique, so the
-integers into $\mathbb F_p$ through the rationals agree with the map of the
-integers into $\mathbb F_p$, and the integers into a number field through
-the rationals agree with its `from_integer`. $\mathbb{Z}/p$ and
-$\mathbb F_p$ are different parents, joined by no edge; their values agree
-as [FLD-R15](#fld-r15) states. The parents of the number fields and the map
-into them are planned; the rest is implemented.
+$\mathbb F_p$ by $p$, and a number field by its minimal polynomial (with
+complex embeddings planned later in release 0.2), as [FLD-R05](#fld-r05)
+states. The edges of the homomorphism graph of release 0.2 are the maps of
+[FLD-R11](#fld-r11), and its parallel paths commute: a ring homomorphism out
+of $\mathbb{Z}$ is unique, so the integers into $\mathbb F_p$ through the
+rationals agree with the map of the integers into $\mathbb F_p$, and the
+integers into a number field through the rationals agree with its
+`from_integer`. $\mathbb{Z}/p$ and $\mathbb F_p$ are different parents,
+joined by no edge; their values agree as [FLD-R15](#fld-r15) states.
 
 - **Implemented here.** `same_parent` of `PrimeField` and of `ResidueRing`,
-  which compare the moduli, and of `Rationals` and `Integers`, which have
-  one parent each; the maps `IntegerEmbedding` and `RationalReduction`.
+  which compare the moduli, of `NumberField`, which compares minimal
+  polynomials deterministically without pointer identity, and of `Rationals`
+  and `Integers`, which have one parent each; the maps `IntegerEmbedding`,
+  `RationalEmbedding` and `RationalReduction`.
 - **Evidence.** Positive, in `tests/coefficient.rs`:
-  `every_edge_preserves_zero_one_sums_and_products` and
-  `parallel_paths_from_the_integers_agree`. Negative, in
-  `src/coefficient/tests.rs`:
+  `every_edge_preserves_zero_one_sums_and_products`,
+  `parallel_paths_from_the_integers_agree`,
+  `number_field_element_ops_reduce_modulo_m_and_invert_via_extended_gcd`, plus
+  the `RationalEmbedding` documentation test. Negative, in `src/coefficient/tests.rs`:
   `elements_of_different_prime_fields_fail_with_variable_mismatch`,
+  `elements_of_different_number_fields_fail_with_variable_mismatch`,
+  `cloned_and_separate_equal_number_fields_charge_identical_same_parent_work`,
   `residues_of_different_moduli_fail_with_variable_mismatch` and
-  `residue_witnesses_of_the_pair_check`. The statements of the specification
-  are those of [requirements and statements](#requirements-and-statements).
+  `residue_witnesses_of_the_pair_check`. The parallel-path property suite over
+  five number fields is planned to follow. The statements of the
+  specification are those of
+  [requirements and statements](#requirements-and-statements).
 
 ### Literals, without an identifier
 
@@ -1702,18 +1882,34 @@ or combinator, and it builds nothing but its error. It has no caller outside its
 with its reason, which changes a lint and not the code: the function is the
 same in every build.
 
-The crate-internal certificate module `src/coefficient/certificate.rs` follows
-the same provable subset: `IrreducibleCertificate::new_checked` and
-`IrreducibleCertificate::polynomial` contain no loops, no closures or iterator
-combinators, no `unsafe`, no interior mutability, and no conditional
-compilation attributes, using only explicit `match` and `if` checks on the
-polynomial degree and leading coefficient.
+The certificate module `src/coefficient/certificate.rs` follows the same
+provable subset: `IrreducibleCertificate::new_checked` (crate-internal) and
+`IrreducibleCertificate::polynomial` (public) contain no loops, no closures
+or iterator combinators, no `unsafe`, no interior mutability, and no
+conditional compilation attributes, using only explicit `match` and `if`
+checks on the polynomial degree and leading coefficient.
+
+The number-field module `src/coefficient/number_field.rs` and
+`RationalEmbedding` in `src/coefficient/maps.rs` follow the same provable
+subset. `NumberField` uses `std::sync::Arc` solely for shared immutable
+defining data with no interior mutability and no pointer-identity shortcut.
+The only loops in `src/coefficient/number_field.rs` are the explicit `while`
+index loops in `check_coefficient_bits` and `compare_minimal_polynomial_terms`,
+each the sole loop of its helper with no `?` and no `return` before the loop
+and using `.get(index)` instead of raw slice indexing. No closures, iterator
+combinators, `unsafe` blocks, interior-mutability types, or conditional
+compilation attributes appear outside test modules, and the inherent methods
+of `NumberField` and `NumberFieldElement` are disjoint from all trait and
+derived method names so every function has a unique key in the inventory of
+`cargo xtask formal check`. `src/coefficient/number_field.rs` and
+`src/coefficient/maps.rs` are already covered by the existing `src/coefficient`
+entry in the `paths` block below; `verification/` is unchanged.
 
 The module list of the component, the files that the `subset` step of
 `cargo xtask check` checks against the provable subset and that
 `cargo xtask formal check` inventories, holds the coefficient-field trait,
-the irreducibility certificates, the prime fields, the integers, the residue
-rings and the maps; the numbers are not listed:
+the irreducibility certificates, the number fields, the prime fields, the
+integers, the residue rings and the maps; the numbers are not listed:
 
 ```paths
 src/coefficient.rs

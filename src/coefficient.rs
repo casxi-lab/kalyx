@@ -1,16 +1,21 @@
 //! The coefficient-field trait: the element operations of the rings and
 //! fields whose elements are the coefficients of polynomials, with the field
 //! of rational numbers $\mathbb{Q}$, [`Rationals`], the prime fields
-//! $\mathbb F_p$ of the primes $p \lt 2^{32}$, [`PrimeField`], the ring of
-//! integers $\mathbb{Z}$, [`Integers`], the residue rings $\mathbb{Z}/n$,
-//! [`ResidueRing`], and the maps between them.
+//! $\mathbb F_p$ of the primes $p \lt 2^{32}$, [`PrimeField`], the simple
+//! algebraic number fields $\mathbb{Q}(a)$, [`NumberField`] (built from an
+//! [`IrreducibleCertificate`] with elements [`NumberFieldElement`]), the ring
+//! of integers $\mathbb{Z}$, [`Integers`], the residue rings $\mathbb{Z}/n$,
+//! [`ResidueRing`], and the maps between them ([`IntegerEmbedding`],
+//! [`RationalEmbedding`], and [`RationalReduction`]).
 //!
 //! A trait is implemented by a value that describes the ring or field, its
 //! *parent structure*, and the elements are its associated type: [`Rationals`]
 //! is a zero-sized parent whose elements are [`Rational`]s. A field defined
 //! by data known only at run time takes the same shape, and its elements do
 //! not repeat the parent: a [`PrimeField`] holds its prime modulus, and its
-//! elements are the [`PrimeResidue`]s $0 \le r \lt p$.
+//! elements are the [`PrimeResidue`]s $0 \le r \lt p$; a [`NumberField`] holds
+//! its certified minimal polynomial $m \in \mathbb{Q}[a]$, and its elements
+//! are the reduced [`NumberFieldElement`]s of degree below $\deg(m)$.
 //!
 //! There are two layers. [`CoefficientRing`] holds the ring operations and the
 //! zero test; [`CoefficientField`] adds the inverse and the quotient, so a
@@ -50,15 +55,6 @@
 //!
 //! The rules of this module are stated in the component contract,
 //! `docs/components/numbers/contract.md`.
-//!
-//! Irreducibility certificates are crate-internal and cannot be named or
-//! constructed from outside the library:
-//!
-//! ```compile_fail,E0603
-//! use kalyx::coefficient::IrreducibleCertificate;
-//!
-//! let _ = std::mem::size_of::<IrreducibleCertificate>();
-//! ```
 
 use std::convert::Infallible;
 
@@ -71,6 +67,7 @@ use crate::{Context, Error, FaultKind, LimitField, Result};
 mod certificate;
 mod integers;
 mod maps;
+mod number_field;
 mod prime;
 mod residue;
 #[cfg(test)]
@@ -78,9 +75,10 @@ pub(crate) mod test_fields;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use certificate::IrreducibleCertificate;
+pub use certificate::IrreducibleCertificate;
 pub use integers::Integers;
-pub use maps::{IntegerEmbedding, RationalReduction};
+pub use maps::{IntegerEmbedding, RationalEmbedding, RationalReduction};
+pub use number_field::{NumberField, NumberFieldElement};
 pub use prime::{PrimeField, PrimeResidue};
 pub use residue::ResidueRing;
 
