@@ -89,7 +89,7 @@ The module `kalyx::algebra` exports:
   checked by the independent irreducibility verifier.
 - `factor_univariate(ring, polynomial, context) -> Result<Settled<Factorization>>`.
 - `IrreducibleFactor`, with `factor() -> &Polynomial<Rationals>`,
-  `multiplicity() -> u64`, and crate-internal
+  `multiplicity() -> u64`, and
   `certificate() -> &IrreducibleCertificate`, deriving `Clone` and `Debug`.
 - `Factorization`, with `variable() -> &str`, `leading() -> &Rational`,
   `factors() -> &[IrreducibleFactor]`,
@@ -351,10 +351,12 @@ failure classification.**
     $x^{p^5} \equiv x \pmod{g}$), bounded by `FACTOR_MAX_PRIMES` and
     `FACTOR_MAX_PRIME_MODULUS`.
 - **Checked irreducibility certificates.** Each `IrreducibleFactor` holds a
-  crate-internal `kalyx::coefficient::IrreducibleCertificate` minted exclusively
-  after the monic, degree $\ge 1$, recomposition, and $\deg \le 5$ independent
-  irreducibility checks pass. External crates cannot name, construct, or access
-  the certificate.
+  public `kalyx::coefficient::IrreducibleCertificate` readable through
+  `IrreducibleFactor::certificate()` and `IrreducibleCertificate::polynomial()`,
+  whose private field and crate-internal `new_checked` constructor ensure it is
+  minted exclusively after the monic, degree $\ge 1$, recomposition, and
+  $\deg \le 5$ independent irreducibility checks pass. External crates can pass
+  certificates to `NumberField::new`, but cannot construct or forge them.
 - **Failure classification (`FactorizationFailure`).** A mathematical self-check
   failure (Berlekamp product mismatch, Hensel congruence mismatch, recomposition
   mismatch, or independent irreducibility rejection) maps to
@@ -611,8 +613,10 @@ Each operation is registered in the single dispatch table of
    `factor_max_primes_cap_exceeded_returns_resource_limit`), independent
    irreducibility verification up to degree `5` (`ALG-R09`,
    `independent_irreducibility_check_confirms_factors_up_to_degree_five`),
-   checked-only `IrreducibleCertificate` construction with `compile_fail`
-   doctests (`irreducible_certificate_is_only_constructible_via_checked_path`
+   checked-only crate-internal `IrreducibleCertificate::new_checked`
+   construction with public read-only `IrreducibleFactor::certificate()` and
+   `compile_fail` doctests on `IrreducibleCertificate`
+   (`irreducible_certificate_is_only_constructible_via_checked_path`
    and `irreducible_certificate_rejects_invalid_structural_invariants`),
    Berlekamp $d^2$ matrix reservation failure without panic or leaked
    reservations

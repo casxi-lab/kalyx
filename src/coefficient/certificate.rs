@@ -1,12 +1,16 @@
-//! Crate-internal irreducibility certificates for univariate polynomials over
-//! $\mathbb{Q}$.
+//! Irreducibility certificates for univariate polynomials over $\mathbb{Q}$.
 //!
 //! An [`IrreducibleCertificate`] witnesses that a univariate polynomial over
 //! [`Rationals`] is monic, has degree at least `1`, and passed the checked
-//! factorization and irreducibility verification path. Its field is private
-//! and its only constructor, [`IrreducibleCertificate::new_checked`], requires
-//! a [`VerifiedIrreducible`] token minted exclusively by the checked
-//! factorization pipeline while re-verifying the structural invariants.
+//! factorization and irreducibility verification path. The type and its
+//! [`polynomial`](IrreducibleCertificate::polynomial) accessor are public so
+//! callers can pass certificates from
+//! [`IrreducibleFactor::certificate`](crate::algebra::IrreducibleFactor::certificate)
+//! to [`NumberField::new`](crate::coefficient::NumberField::new). Its field is
+//! private and its only constructor, [`IrreducibleCertificate::new_checked`],
+//! is crate-internal and requires a [`VerifiedIrreducible`] token minted
+//! exclusively by the checked factorization pipeline while re-verifying the
+//! structural invariants.
 //!
 //! The module lies in the provable-subset directory `src/coefficient/` and
 //! uses no loops, closures, `unsafe`, interior mutability, or conditional
@@ -18,14 +22,43 @@ use crate::number::Rational;
 use crate::polynomial::Polynomial;
 use crate::{Error, FaultKind, Result};
 
-/// A crate-internal certificate attesting that its polynomial in
-/// $\mathbb{Q}[x]$ is monic, of degree at least `1`, and verified irreducible.
+/// A certificate attesting that its polynomial in $\mathbb{Q}[x]$ is monic,
+/// of degree at least `1`, and verified irreducible.
 ///
-/// Downstream number-field constructors consume this certificate so they never
-/// accept an unverified polynomial. External crates cannot name or construct
-/// this type.
+/// [`NumberField::new`](crate::coefficient::NumberField::new) accepts only a
+/// reference to this certificate so it never builds a number field from an
+/// unverified polynomial. External crates can read the certified polynomial
+/// through [`polynomial`](IrreducibleCertificate::polynomial) and clone or
+/// inspect it with `Debug`, but cannot forge a certificate via a struct
+/// literal or invoke the crate-internal constructor. Like [`Polynomial`], it
+/// omits `PartialEq`, `Eq`, `Ord`, and `Hash` so arbitrarily large polynomials
+/// are never compared without charging a [`Context`](crate::Context).
+///
+/// ```compile_fail,E0451
+/// use kalyx::coefficient::{IrreducibleCertificate, Rationals};
+/// use kalyx::context::CancelFlag;
+/// use kalyx::polynomial::PolynomialRing;
+/// use kalyx::{Context, Limits};
+///
+/// let mut context = Context::new(Limits::new(), CancelFlag::new());
+/// let ring = PolynomialRing::new(Rationals, "x", &mut context).unwrap();
+/// let polynomial = ring.generator(&mut context).unwrap();
+/// let _cert = IrreducibleCertificate { polynomial };
+/// ```
+///
+/// ```compile_fail,E0624
+/// use kalyx::coefficient::{IrreducibleCertificate, Rationals};
+/// use kalyx::context::CancelFlag;
+/// use kalyx::polynomial::PolynomialRing;
+/// use kalyx::{Context, Limits};
+///
+/// let mut context = Context::new(Limits::new(), CancelFlag::new());
+/// let ring = PolynomialRing::new(Rationals, "x", &mut context).unwrap();
+/// let poly = ring.generator(&mut context).unwrap();
+/// let _cert = IrreducibleCertificate::new_checked(poly, loop {});
+/// ```
 #[derive(Clone, Debug)]
-pub(crate) struct IrreducibleCertificate {
+pub struct IrreducibleCertificate {
     // Invariant: monic, degree >= 1, and verified irreducible over Q.
     polynomial: Polynomial<Rationals>,
 }
@@ -84,7 +117,7 @@ impl IrreducibleCertificate {
 
     /// The verified monic irreducible polynomial of degree at least `1`.
     #[must_use]
-    pub(crate) const fn polynomial(&self) -> &Polynomial<Rationals> {
+    pub const fn polynomial(&self) -> &Polynomial<Rationals> {
         &self.polynomial
     }
 }

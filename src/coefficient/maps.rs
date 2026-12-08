@@ -1,20 +1,21 @@
 //! The maps between the coefficient structures: the total maps
 //! $n \mapsto n \cdot 1$ of the integers into a ring, [`IntegerEmbedding`],
-//! and the partial reduction of the rationals into a prime field,
-//! [`RationalReduction`].
+//! the total embedding $q \mapsto q \cdot 1$ of the rationals into a number
+//! field, [`RationalEmbedding`], and the partial reduction of the rationals
+//! into a prime field, [`RationalReduction`].
 //!
 //! A ring homomorphism out of $\mathbb{Z}$ is unique, so the map of the
 //! integers into a ring is its `from_integer`, with its checks and charges,
 //! and the parallel paths from the integers agree: the integers into
-//! $\mathbb F_p$ through the rationals give the map of the integers into
-//! $\mathbb F_p$. A map holds its target parent and never fails for an
-//! element outside its domain, which is the result state
-//! [`MapResult::NotInDomain`]. The rules are stated in the component
-//! contract, `docs/components/numbers/contract.md`.
+//! $\mathbb F_p$ or $\mathbb{Q}(a)$ through the rationals give the map of the
+//! integers into $\mathbb F_p$ or $\mathbb{Q}(a)$. A map holds its target
+//! parent and never fails for an element outside its domain, which is the
+//! result state [`MapResult::NotInDomain`]. The rules are stated in the
+//! component contract, `docs/components/numbers/contract.md`.
 
 use crate::coefficient::{
-    CoefficientField, CoefficientMap, CoefficientRing, Integers, MapResult, PrimeField,
-    PrimeResidue, Rationals, ZeroTest, sealed,
+    CoefficientField, CoefficientMap, CoefficientRing, Integers, MapResult, NumberField,
+    NumberFieldElement, PrimeField, PrimeResidue, Rationals, ZeroTest, sealed,
 };
 use crate::number::{Integer, Rational};
 use crate::{Context, Result};
@@ -144,5 +145,77 @@ impl CoefficientMap for RationalReduction {
                 Ok(MapResult::Mapped(image))
             }
         }
+    }
+}
+
+/// The total embedding $q \mapsto q \cdot 1$ of the rationals $\mathbb{Q}$
+/// into a [`NumberField`] $\mathbb{Q}(a)$.
+///
+/// The map checks the bit length of `a` against `max_integer_bits` and builds
+/// the constant polynomial $a \cdot 1$ in the target number field's internal
+/// polynomial ring; the result is always [`MapResult::Mapped`], never
+/// [`MapResult::NotInDomain`]. Like [`NumberField`], this type omits
+/// `PartialEq`, `Eq`, and `Hash`.
+///
+/// ```
+/// use kalyx::algebra::factor_univariate;
+/// use kalyx::coefficient::{
+///     CoefficientMap, MapResult, NumberField, RationalEmbedding, Rationals,
+/// };
+/// use kalyx::context::CancelFlag;
+/// use kalyx::number::{Integer, Rational};
+/// use kalyx::polynomial::PolynomialRing;
+/// use kalyx::{Context, Limits, Settled, parse};
+///
+/// let mut context = Context::new(Limits::new(), CancelFlag::new());
+/// let ring = PolynomialRing::new(Rationals, "x", &mut context)?;
+/// let poly = ring.expand(&parse("x^2 - 2", &mut context)?, &mut context)?;
+/// let Settled::Value(fac) = factor_univariate(&ring, &poly, &mut context)? else {
+///     unreachable!("x^2 - 2 factors cleanly");
+/// };
+/// let field = NumberField::new(fac.factors()[0].certificate(), &mut context)?;
+/// let embed = RationalEmbedding::new(field);
+/// let three_halves = Rational::new(Integer::from(3_i64), Integer::from(2_i64), &mut context)?;
+/// match embed.map(&three_halves, &mut context)? {
+///     MapResult::Mapped(image) => {
+///         assert_eq!(image.degrees(), &[0]);
+///         assert_eq!(image.coefficients(), &[three_halves]);
+///     }
+///     _ => unreachable!("the embedding of the rationals into a number field is total"),
+/// }
+/// # Ok::<(), kalyx::Error>(())
+/// ```
+#[derive(Clone, Debug)]
+pub struct RationalEmbedding {
+    target: NumberField,
+}
+
+impl RationalEmbedding {
+    /// The total embedding of the rationals into `target`.
+    #[must_use]
+    pub const fn new(target: NumberField) -> Self {
+        Self { target }
+    }
+}
+
+impl sealed::Sealed for RationalEmbedding {}
+
+impl CoefficientMap for RationalEmbedding {
+    type Source = Rationals;
+    type Target = NumberField;
+
+    fn source(&self) -> &Rationals {
+        &Rationals
+    }
+
+    fn target(&self) -> &NumberField {
+        &self.target
+    }
+
+    /// The constant polynomial $a \cdot 1$ in the target number field, always
+    /// mapped.
+    fn map(&self, a: &Rational, context: &mut Context) -> Result<MapResult<NumberFieldElement>> {
+        let image = self.target.from_rational(a, context)?;
+        Ok(MapResult::Mapped(image))
     }
 }
