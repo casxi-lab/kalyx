@@ -364,8 +364,8 @@ impl NumberField {
         })
     }
 
-    /// Embeds a rational `value` as the constant polynomial $value \cdot 1$ in
-    /// this number field after checking its bit length against
+    /// Embeds a rational `value` as the constant polynomial $\mathit{value} \cdot 1$
+    /// in this number field after checking its bit length against
     /// `max_integer_bits`.
     #[allow(
         clippy::wrong_self_convention,

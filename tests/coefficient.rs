@@ -3128,6 +3128,24 @@ fn number_field_element_ops_reduce_modulo_m_and_invert_via_extended_gcd() {
     let f1_sum = f1.add(&f1_five, &f1_neg, c).unwrap();
     assert_eq!(f1.zero_test(&f1_sum, c).unwrap(), ZeroTest::Zero);
 
+    // 1b. Degree 1 with zero root: Q[x]/(x) reduces the generator to canonical zero.
+    let f1_zero_root = build_number_field("x", "x", c);
+    assert_eq!(f1_zero_root.degree(), 1);
+    let gen_zero = f1_zero_root.generator(c).unwrap();
+    assert_number_field_element(&gen_zero, &[], &[]);
+    assert_eq!(
+        f1_zero_root.zero_test(&gen_zero, c).unwrap(),
+        ZeroTest::Zero
+    );
+    let one_zero_root = f1_zero_root.one(c).unwrap();
+    let inv_one_zero_root = f1_zero_root.inverse(&one_zero_root, c).unwrap();
+    assert_number_field_element(&inv_one_zero_root, &[0], &[q(1, 1)]);
+    let inv_gen_err = f1_zero_root.inverse(&gen_zero, c).unwrap_err();
+    assert_eq!(
+        inv_gen_err.kind(),
+        ErrorKind::Fault(FaultKind::DivisionByZero)
+    );
+
     // 2. Degree 2: Q[x]/(x^2 - 2)
     let f2 = build_number_field("x", "x^2 - 2", c);
     assert_eq!(f2.degree(), 2);

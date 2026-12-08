@@ -1327,8 +1327,9 @@ part of this entry.
   `src/coefficient.rs`, and `IntegerEmbedding`, `RationalEmbedding` and
   `RationalReduction` in `src/coefficient/maps.rs`, as [maps](#maps) states.
 - **Evidence.** Positive, in `tests/coefficient.rs`:
-  `every_edge_preserves_zero_one_sums_and_products`, the map of the integers
-  into the rationals in
+  `every_edge_preserves_zero_one_sums_and_products`,
+  `number_field_element_ops_reduce_modulo_m_and_invert_via_extended_gcd`,
+  the map of the integers into the rationals in
   `the_stated_bounds_of_the_residue_and_map_witnesses_admit_their_results`,
   and the documentation tests of `IntegerEmbedding`, `RationalEmbedding` and
   `RationalReduction`. Negative: `reduction_outside_its_domain_is_not_in_domain`
@@ -1357,10 +1358,11 @@ modulus and, for `from_integer`, on the integer; those of the residue rings
 check the bounds of [residue rings](#residue-rings) in the same order; and
 those of the number fields delegate through the internal
 `PolynomialRing<Rationals>` and shared `PolynomialRing::remainder` and
-`extended_gcd`, with `NumberField::new` and `RationalEmbedding::map` checking
-coefficient bit lengths and storage before charging, and `same_parent`
-charging deterministically from defining minimal-polynomial terms without
-pointer identity.
+`extended_gcd`, with `NumberField::new` checking degree and coefficient bit
+lengths before building the internal ring and checking storage before charging
+term copy and admission, `RationalEmbedding::map` checking rational bit length
+and storage before charging, and `same_parent` charging deterministically from
+defining minimal-polynomial terms without pointer identity.
 
 The Lean specification states the bit checks of the rationals, the integers
 and the prime fields with `max_integer_bits` and `max_exponent` as explicit
@@ -1591,9 +1593,10 @@ joined by no edge; their values agree as [FLD-R15](#fld-r15) states.
   and `Integers`, which have one parent each; the maps `IntegerEmbedding`,
   `RationalEmbedding` and `RationalReduction`.
 - **Evidence.** Positive, in `tests/coefficient.rs`:
-  `every_edge_preserves_zero_one_sums_and_products` and
-  `parallel_paths_from_the_integers_agree`, plus the `RationalEmbedding`
-  documentation test. Negative, in `src/coefficient/tests.rs`:
+  `every_edge_preserves_zero_one_sums_and_products`,
+  `parallel_paths_from_the_integers_agree`,
+  `number_field_element_ops_reduce_modulo_m_and_invert_via_extended_gcd`, plus
+  the `RationalEmbedding` documentation test. Negative, in `src/coefficient/tests.rs`:
   `elements_of_different_prime_fields_fail_with_variable_mismatch`,
   `elements_of_different_number_fields_fail_with_variable_mismatch`,
   `cloned_and_separate_equal_number_fields_charge_identical_same_parent_work`,

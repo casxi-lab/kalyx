@@ -482,14 +482,34 @@ fn cloned_and_separate_equal_number_fields_charge_identical_same_parent_work() {
     }
 
     // Structural `Rational::eq` never calls `Rational::compare` and never fails
-    // `max_integer_bits`, even with `max_integer_bits = 0`.
+    // `max_integer_bits`, even with `max_integer_bits = 0` on non-dyadic
+    // coefficients whose `Rational::compare` requires cross-products.
     let large_1 = build_number_field("x", "x^2 - 1021", built);
     let large_2 = build_number_field("t", "t^2 - 1021", built);
     let other_quad = build_number_field("x", "x^2 - 2", built);
+    let non_dyadic_a = build_number_field("x", "x^2 - 2/3", built);
+    let non_dyadic_b = build_number_field("x", "x^2 - 3/5", built);
     let mut zero_bits = Context::new(Limits::new().with_max_integer_bits(0), CancelFlag::new());
+    // Confirm the constant terms themselves require cross-products under `Rational::compare`.
+    let cmp_err = non_dyadic_a.minimal_polynomial().coefficients()[0]
+        .compare(
+            &non_dyadic_b.minimal_polynomial().coefficients()[0],
+            &mut zero_bits,
+        )
+        .unwrap_err();
+    assert_eq!(cmp_err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        cmp_err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::IntegerBits)
+    );
     assert!(quartic_1.same_parent(&quartic_2, &mut zero_bits).unwrap());
     assert!(large_1.same_parent(&large_2, &mut zero_bits).unwrap());
     assert!(!large_1.same_parent(&other_quad, &mut zero_bits).unwrap());
+    assert!(
+        !non_dyadic_a
+            .same_parent(&non_dyadic_b, &mut zero_bits)
+            .unwrap()
+    );
 }
 
 // Negative (FLD-R05): `require_same_parent` on distinct number
