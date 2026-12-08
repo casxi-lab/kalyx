@@ -515,9 +515,9 @@ this normalization: it is fixed by this contract and is not named in the result.
   Over each prime field $\mathbb{F}_p$, recursive evaluation of the last
   variable and incremental Newton interpolation with early termination
   reconstructs the modular GCD using `PolynomialRing::<PrimeField>::gcd` at the
-  univariate base case. Modular images are scaled by
+  univariate base case. Modular images are scaled by $L \bmod p$, where
   $L = \gcd_{\mathbb{Z}}(\mathrm{lc}_{\mathrm{lex}}(\bar{A}),
-  \mathrm{lc}_{\mathrm{lex}}(\bar{B})) \bmod p$, combined via `number::crt`,
+  \mathrm{lc}_{\mathrm{lex}}(\bar{B}))$, combined via `number::crt`,
   symmetrically lifted into $(-M/2, M/2]$, made primitive, verified by exact
   multivariate integer trial division against both operands, multiplied by the
   extracted content and monomial factor, and normalized to monic form under
@@ -608,6 +608,10 @@ condition in the `CONDITION` column and assumptions `-`, as
   two or more conditions (parenthesizing `<p_i>` when its leftmost token is the
   keyword `true` or `false`). Temporary storage is guarded by `Context::mark` /
   `Context::restore` so zero temporary storage leaks on success or failure.
+In addition, the library-level multivariate division result provides a
+single-line printable ASCII display formatter (not yet serialized as an
+`Answer` variant by `kalyx::command::serialize`):
+
 - **`multivariate-division`** (`MultivariateDivision::format_display`):
   single-line printable ASCII
   ```text
@@ -625,10 +629,11 @@ condition in the `CONDITION` column and assumptions `-`, as
 
 Every fixed delimiter, label, parenthesis, `*`, exponent suffix, and condition
 separator is charged to `context` via `Context::charge_output` before being
-appended, and each term or number segment charges its own bytes through
-`Term::display`, so `Context::output_used()` equals the exact byte count
-written. Exceeding `max_output_bytes` or `max_work`, or hitting cancellation or
-a deadline, fails and returns no partial output
+appended, and each term, polynomial, or number segment charges its own bytes
+through `Term::display` or direct per-piece `Context::charge_output`, so
+`Context::output_used()` equals the exact byte count written. Exceeding
+`max_output_bytes` or `max_work`, or hitting cancellation or a deadline, fails
+and returns no partial output
 ([convention 10](../../conventions/public-api.md#10-bounded-output)).
 
 ## Command entry operations

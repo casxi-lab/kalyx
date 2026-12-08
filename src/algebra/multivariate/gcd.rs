@@ -7,11 +7,14 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 
-use crate::algebra::gcd::multimodular_gcd;
+use crate::algebra::gcd::{
+    DirectFoundations, GcdFoundations, multimodular_gcd_with_limit_and_foundations,
+};
 use crate::algebra::primes::AscendingPrimes;
 use crate::algebra::primitive::internal;
 use crate::coefficient::{
-    CoefficientRing, ExactDivision, Integers, PrimeField, PrimeResidue, Rationals, RingQuotient,
+    CoefficientRing, ExactDivision, Integers, MapResult, PrimeField, PrimeResidue,
+    RationalReduction, Rationals, RingQuotient,
 };
 use crate::multivariate::{MultivariatePolynomial, MultivariateRing};
 use crate::number::{self, Congruence, CrtResult, Integer, Rational};
@@ -347,7 +350,7 @@ fn multivariate_gcd_inner(
     });
 
     let active_gcd = if active_vars.len() == 1 {
-        fold_univariate_zpolys(&pieces, context)?
+        fold_univariate_zpolys(&pieces, max_primes, context)?
     } else {
         let Some(first) = pieces.first() else {
             return Err(internal(
@@ -552,8 +555,58 @@ fn build_univariate_poly<K: CoefficientRing<Undecided = Infallible>>(
     Ok(acc)
 }
 
-/// Folds 1-variable primitive `ZPoly`s using univariate [`multimodular_gcd`].
-fn fold_univariate_zpolys(pieces: &[ZPoly], context: &mut Context) -> Result<ZPoly> {
+/// Foundation wrapper forwarding univariate multimodular GCD calls to
+/// [`DirectFoundations`] while accurately recording foundation counters under
+/// test builds.
+struct TrackedUnivariateFoundations;
+
+impl GcdFoundations for TrackedUnivariateFoundations {
+    fn exact_divide_integer(
+        &self,
+        ring: &Integers,
+        a: &Integer,
+        b: &Integer,
+        context: &mut Context,
+    ) -> Result<RingQuotient<Integer>> {
+        DirectFoundations.exact_divide_integer(ring, a, b, context)
+    }
+
+    fn crt(&self, congruences: &[Congruence], context: &mut Context) -> Result<CrtResult> {
+        #[cfg(test)]
+        let () = super::multivariate_counters::record_crt();
+        DirectFoundations.crt(congruences, context)
+    }
+
+    fn map_rational_poly(
+        &self,
+        ring: &PolynomialRing<PrimeField>,
+        map: &RationalReduction,
+        poly: &Polynomial<Rationals>,
+        context: &mut Context,
+    ) -> Result<MapResult<Polynomial<PrimeField>>> {
+        #[cfg(test)]
+        let () = super::multivariate_counters::record_prime_field();
+        DirectFoundations.map_rational_poly(ring, map, poly, context)
+    }
+
+    fn prime_field_gcd(
+        &self,
+        ring: &PolynomialRing<PrimeField>,
+        left: &Polynomial<PrimeField>,
+        right: &Polynomial<PrimeField>,
+        context: &mut Context,
+    ) -> Result<Polynomial<PrimeField>> {
+        DirectFoundations.prime_field_gcd(ring, left, right, context)
+    }
+}
+
+/// Folds 1-variable primitive `ZPoly`s using univariate multimodular GCD with
+/// `max_primes` forwarded.
+fn fold_univariate_zpolys(
+    pieces: &[ZPoly],
+    max_primes: u64,
+    context: &mut Context,
+) -> Result<ZPoly> {
     let Some(first) = pieces.first() else {
         return Err(internal("empty univariate piece list in multivariate_gcd"));
     };
@@ -568,12 +621,14 @@ fn fold_univariate_zpolys(pieces: &[ZPoly], context: &mut Context) -> Result<ZPo
             return Ok(ZPoly::one(1));
         }
         let next = zpoly_to_univariate(&uni_ring, piece, context)?;
-        #[cfg(test)]
-        if acc.degree().unwrap_or(0) > 0 && next.degree().unwrap_or(0) > 0 {
-            super::multivariate_counters::record_prime_field();
-            super::multivariate_counters::record_crt();
-        }
-        acc = multimodular_gcd(&uni_ring, &acc, &next, context)?;
+        acc = multimodular_gcd_with_limit_and_foundations(
+            &uni_ring,
+            &acc,
+            &next,
+            max_primes,
+            &TrackedUnivariateFoundations,
+            context,
+        )?;
     }
 
     univariate_to_primitive_zpoly(&acc, context)
@@ -718,7 +773,7 @@ fn zpoly_gcd(
             return Ok(ZPoly::one(m));
         }
         if m == 1 {
-            return fold_univariate_zpolys(&[left.clone(), right.clone()], ctx);
+            return fold_univariate_zpolys(&[left.clone(), right.clone()], max_primes, ctx);
         }
 
         let (cont_a, a_bar) = zpoly_content_and_pp_x0(left, max_primes, max_prime_modulus, ctx)?;
@@ -765,7 +820,12 @@ fn zpoly_content_and_pp_x0(
             .then_with(|| a.terms.len().cmp(&b.terms.len()))
     });
 
-    let mut cont = prim_groups[0].clone();
+    let Some(first_group) = prim_groups.first() else {
+        return Err(internal(
+            "nonzero polynomial has empty x_0 coefficient groups",
+        ));
+    };
+    let mut cont = first_group.clone();
     for group in prim_groups.iter().skip(1) {
         if cont.is_constant() {
             return Ok((ZPoly::one(m - 1), poly.clone()));
@@ -1139,13 +1199,14 @@ fn sparse_exact_divide<D: SparseDomain>(
     }
 
     let n_vars = dividend.n_vars;
-    if dividend
-        .max_degrees()
-        .iter()
-        .zip(divisor.max_degrees().iter())
-        .any(|(a, b)| a < b)
-    {
-        return Ok(None);
+    let div_max = dividend.max_degrees();
+    let d_max = divisor.max_degrees();
+    let mut q_max = vec![0_u32; n_vars];
+    for v in 0..n_vars {
+        let Some(diff) = div_max[v].checked_sub(d_max[v]) else {
+            return Ok(None);
+        };
+        q_max[v] = diff;
     }
 
     let Some((d_lt_exp, d_lt_coeff)) = divisor.terms.last() else {
@@ -1163,7 +1224,14 @@ fn sparse_exact_divide<D: SparseDomain>(
         let Some(q_coeff) = domain.exact_div(&rem_lt_coeff, d_lt_coeff, context)? else {
             return Ok(None);
         };
-        let q_exp: Vec<u32> = (0..n_vars).map(|v| rem_lt_exp[v] - d_lt_exp[v]).collect();
+        let mut q_exp = Vec::with_capacity(n_vars);
+        for v in 0..n_vars {
+            let diff = rem_lt_exp[v] - d_lt_exp[v];
+            if diff > q_max[v] {
+                return Ok(None);
+            }
+            q_exp.push(diff);
+        }
 
         for (d_exp, d_coeff) in d_tail {
             context.charge(1)?;
@@ -1213,11 +1281,18 @@ fn sparse_multiply<D: SparseDomain>(
             let mut exp = Vec::with_capacity(n_vars);
             let mut total_deg = 0_u64;
             for v in 0..n_vars {
-                let Some(sum) = ae[v].checked_add(be[v]) else {
+                let sum_u64 = u64::from(ae[v]) + u64::from(be[v]);
+                let Ok(sum) = u32::try_from(sum_u64) else {
+                    context.check_width_at(
+                        LimitField::Exponent,
+                        u64::from(u32::MAX),
+                        Some(sum_u64),
+                        None,
+                    )?;
                     return Err(internal("exponent overflow in sparse_multiply"));
                 };
                 exp.push(sum);
-                total_deg = total_deg.saturating_add(u64::from(sum));
+                total_deg = total_deg.saturating_add(sum_u64);
             }
             if domain.check_exponent_width() {
                 context.check_width_at(
@@ -1468,7 +1543,7 @@ fn pgcd_mod_p_primitive(
             if diff.is_zero() {
                 test_now = true;
             } else {
-                let m_at_a = eval_univariate_fp(&mod_poly, a, p);
+                let m_at_a = eval_univariate_fp(&mod_poly, a, p, context)?;
                 if m_at_a == 0 {
                     return Err(internal(
                         "duplicate evaluation point in Newton interpolation",
@@ -1484,7 +1559,7 @@ fn pgcd_mod_p_primitive(
                     context,
                 )?;
             }
-            mod_poly = mul_univariate_linear_fp(&mod_poly, a, p);
+            mod_poly = mul_univariate_linear_fp(&mod_poly, a, p, context)?;
             n_points = n_points.saturating_add(1);
             if n_points > bound {
                 test_now = true;
@@ -1567,7 +1642,10 @@ fn fp_content_and_pp_x0(
     let mut sorted_coeffs: Vec<&FpPoly> = groups.iter().map(|(_, g)| g).collect();
     sorted_coeffs.sort_by_key(|g| g.terms.len());
 
-    let mut cont = fp_monic_lex(sorted_coeffs[0], p, context)?;
+    let Some(first_coeff) = sorted_coeffs.first() else {
+        return Err(internal("nonzero FpPoly has empty x_0 coefficient groups"));
+    };
+    let mut cont = fp_monic_lex(first_coeff, p, context)?;
     for coeff_poly in sorted_coeffs.iter().skip(1) {
         if cont.is_constant() {
             return Ok(Some((FpPoly::one(m - 1), poly.clone())));
@@ -1724,19 +1802,23 @@ fn fp_add_scaled_univariate_last(
     context: &mut Context,
 ) -> Result<FpPoly> {
     let m = acc.n_vars;
-    let mut delta_terms = Vec::with_capacity(diff.terms.len().saturating_mul(mod_poly.len()));
+    context.charge(mod_poly.len() as u64)?;
+    let mut nonzero_mod: Vec<(u32, u32)> = Vec::new();
+    for (deg, &mc) in mod_poly.iter().enumerate() {
+        if mc != 0 {
+            let Ok(deg_u32) = u32::try_from(deg) else {
+                return Err(internal("Newton interpolation degree exceeded u32"));
+            };
+            nonzero_mod.push((deg_u32, mc));
+        }
+    }
+    let mut delta_terms = Vec::new();
     for (prefix, c) in &diff.terms {
         let scaled = fp_mul(*c, inv_m, p);
-        for (deg, &mc) in mod_poly.iter().enumerate() {
-            if mc == 0 {
-                continue;
-            }
+        for &(deg_u32, mc) in &nonzero_mod {
             context.charge(1)?;
             let coeff = fp_mul(scaled, mc, p);
             if coeff != 0 {
-                let Ok(deg_u32) = u32::try_from(deg) else {
-                    return Err(internal("Newton interpolation degree exceeded u32"));
-                };
                 let mut exp = Vec::with_capacity(m);
                 exp.extend_from_slice(prefix);
                 exp.push(deg_u32);
@@ -1751,21 +1833,28 @@ fn fp_add_scaled_univariate_last(
     fp_merge_add(acc, &delta, false, p, context)
 }
 
-fn eval_univariate_fp(coeffs: &[u32], a: u32, p: u32) -> u32 {
-    coeffs
+fn eval_univariate_fp(coeffs: &[u32], a: u32, p: u32, context: &mut Context) -> Result<u32> {
+    context.charge(coeffs.len() as u64)?;
+    Ok(coeffs
         .iter()
         .rev()
-        .fold(0_u32, |acc, &c| fp_add(fp_mul(acc, a, p), c, p))
+        .fold(0_u32, |acc, &c| fp_add(fp_mul(acc, a, p), c, p)))
 }
 
-fn mul_univariate_linear_fp(coeffs: &[u32], a: u32, p: u32) -> Vec<u32> {
+fn mul_univariate_linear_fp(
+    coeffs: &[u32],
+    a: u32,
+    p: u32,
+    context: &mut Context,
+) -> Result<Vec<u32>> {
+    context.charge(coeffs.len() as u64)?;
     let neg_a = fp_neg(a, p);
     let mut out = vec![0_u32; coeffs.len() + 1];
     for (idx, &c) in coeffs.iter().enumerate() {
         out[idx] = fp_add(out[idx], fp_mul(c, neg_a, p), p);
         out[idx + 1] = fp_add(out[idx + 1], c, p);
     }
-    out
+    Ok(out)
 }
 
 /// Multiplies `a(x_0, ..., x_{k-1})` by `scale(x_1, ..., x_{k-1})` over

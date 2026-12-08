@@ -1468,7 +1468,7 @@ fn multivariate_gcd_divides_both_inputs_and_matches_reference_on_1000_seeded_cas
 // Test 3: Linear-factor product GCD benchmarks for k = 4, 8, 12 + baseline case
 
 #[test]
-fn gate5_gcd_matches_expected_g_k_for_k_4_8_12() {
+fn linear_product_gcd_matches_expected_g_k_for_k_4_8_12() {
     let mut build_ctx = roomy_context();
     let ring =
         MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::Lex, &mut build_ctx).unwrap();
@@ -1499,7 +1499,7 @@ fn gate5_gcd_matches_expected_g_k_for_k_4_8_12() {
         );
     }
 
-    // Verify baseline GCD case mgcd(x^2 - y^2, x + y) == x + y succeeds well
+    // Verify baseline GCD case multivariate_gcd(x^2 - y^2, x + y) == x + y succeeds well
     // within default Limits::new().
     let mut def_ctx = default_context();
     let def_ring =
@@ -1509,10 +1509,14 @@ fn gate5_gcd_matches_expected_g_k_for_k_4_8_12() {
     let work_before = def_ctx.work_used();
     let got_base = multivariate_gcd(&def_ring, &left, &right, &mut def_ctx).unwrap();
     let base_work = def_ctx.work_used() - work_before;
-    assert_mpoly_eq(&got_base, &right, "baseline mgcd(x^2 - y^2, x + y)");
+    assert_mpoly_eq(
+        &got_base,
+        &right,
+        "baseline multivariate_gcd(x^2 - y^2, x + y)",
+    );
     assert!(
         base_work < Limits::new().get(LimitField::Work) / 100,
-        "baseline mgcd work {base_work} should stay well within default work limit"
+        "baseline multivariate_gcd work {base_work} should stay well within default work limit"
     );
 }
 

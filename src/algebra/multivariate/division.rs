@@ -113,7 +113,8 @@ impl MultivariateDivision {
 }
 
 /// Validates that every term of `poly` has exponent vector length matching
-/// `ring.variables().len()` and that `poly` fits within storage limits.
+/// `ring.variables().len()`, that total degree and coefficient bit lengths fit
+/// within `context` limits, and that `poly` fits within storage limits.
 pub(crate) fn validate_poly(
     ring: &MultivariateRing<Rationals>,
     poly: &MultivariatePolynomial<Rationals>,
@@ -128,6 +129,18 @@ pub(crate) fn validate_poly(
                 "polynomial exponent vector length does not match ring variables",
             ));
         }
+    }
+    if let Some(degree) = poly.total_degree() {
+        context.check_width_at(
+            LimitField::Exponent,
+            u64::from(u32::MAX),
+            Some(u64::from(degree)),
+            None,
+        )?;
+    }
+    for coeff in poly.coefficients() {
+        let bits = coeff.numerator().bits().max(coeff.denominator().bits());
+        context.check(LimitField::IntegerBits, bits)?;
     }
     context.check_storage(ring.storage(poly), LimitScope::Value)
 }
@@ -354,6 +367,29 @@ fn exact_divide_inner(
         None => return Err(internal("nonzero divisor has no leading term")),
     };
     let n_vars = ring.variables().len();
+    let mut div_max = vec![0_u32; n_vars];
+    for exp in dividend.monomials() {
+        for (slot, &e) in div_max.iter_mut().zip(exp.iter()) {
+            if e > *slot {
+                *slot = e;
+            }
+        }
+    }
+    let mut d_max = vec![0_u32; n_vars];
+    for exp in divisor.monomials() {
+        for (slot, &e) in d_max.iter_mut().zip(exp.iter()) {
+            if e > *slot {
+                *slot = e;
+            }
+        }
+    }
+    let mut q_max = vec![0_u32; n_vars];
+    for k in 0..n_vars {
+        let Some(diff) = div_max[k].checked_sub(d_max[k]) else {
+            return Ok(None);
+        };
+        q_max[k] = diff;
+    }
     let mut quotient = ring.zero(context)?;
     let mut working = dividend.clone();
     let mut q_exp = vec![0_u32; n_vars];
@@ -365,7 +401,11 @@ fn exact_divide_inner(
         }
         let lt_exp_owned = lt_exp.to_vec();
         for k in 0..n_vars {
-            q_exp[k] = lt_exp_owned[k] - d_exp[k];
+            let diff = lt_exp_owned[k] - d_exp[k];
+            if diff > q_max[k] {
+                return Ok(None);
+            }
+            q_exp[k] = diff;
         }
         let q_coeff = Rationals.divide(lt_coeff, d_coeff, context)?;
         let q_term = ring.from_terms(&[(&q_exp, q_coeff)], context)?;

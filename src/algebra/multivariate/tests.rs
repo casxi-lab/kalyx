@@ -10,7 +10,7 @@ use super::division::exact_divide;
 use super::gcd::{
     MULTIVARIATE_GCD_MAX_PRIME_MODULUS, MULTIVARIATE_GCD_MAX_PRIMES, multivariate_gcd_with_limits,
 };
-use super::{multivariate_counters, multivariate_gcd};
+use super::{multivariate_counters, multivariate_divide, multivariate_gcd};
 
 fn default_ctx() -> Context {
     Context::new(Limits::new(), CancelFlag::new())
@@ -575,5 +575,146 @@ fn multivariate_gcd_with_limits_handles_prime_caps_and_unlucky_constructions() {
         &multivariate_gcd(&ring, &a_eval_spurious, &b_eval_spurious, &mut ctx).unwrap(),
         &g_eval,
         "unlucky evaluation extra-factor at y=0,1",
+    );
+}
+
+#[test]
+fn multivariate_gcd_edge_cases_block_order_dimensions_associates_and_unlucky_branches() {
+    let mut ctx = roomy_ctx();
+
+    // 1. Block elimination order monicity in Q[x, y, z] where Block(1) picks a
+    //    distinct leading term from Lex/GradedLex/GradedReverseLex.
+    let block_ring = MultivariateRing::new(
+        Rationals,
+        &["x", "y", "z"],
+        MonomialOrder::block(1),
+        &mut ctx,
+    )
+    .unwrap();
+    let common_raw = expand_poly(&block_ring, "3*x + 2*y^2 + 5*z^3", &mut ctx);
+    let cof1 = expand_poly(&block_ring, "x + y + 1", &mut ctx);
+    let cof2 = expand_poly(&block_ring, "2*x - z + 3", &mut ctx);
+    let a_block = block_ring.multiply(&common_raw, &cof1, &mut ctx).unwrap();
+    let b_block = block_ring.multiply(&common_raw, &cof2, &mut ctx).unwrap();
+    let got_block = multivariate_gcd(&block_ring, &a_block, &b_block, &mut ctx).unwrap();
+    let expected_block = super::division::monic(&block_ring, &common_raw, &mut ctx).unwrap();
+    assert_poly_eq(&got_block, &expected_block, "Block(1) monic GCD");
+    assert!(block_ring.is_monic(&got_block, &mut ctx).unwrap());
+
+    // 2. Wrong exponent-vector dimension rejected on both left and right operands.
+    let ring_xy =
+        MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::Lex, &mut ctx).unwrap();
+    let ring_x = MultivariateRing::new(Rationals, &["x"], MonomialOrder::Lex, &mut ctx).unwrap();
+    let p_xy = expand_poly(&ring_xy, "x + y", &mut ctx);
+    let p_x = expand_poly(&ring_x, "x + 1", &mut ctx);
+    let err_left = multivariate_gcd(&ring_xy, &p_x, &p_xy, &mut ctx).unwrap_err();
+    assert_eq!(err_left.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+    let err_right = multivariate_gcd(&ring_xy, &p_xy, &p_x, &mut ctx).unwrap_err();
+    assert_eq!(err_right.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+
+    // 3. Equal and negative-rational associate inputs: gcd(f, f) and gcd(f, -3/5 * f).
+    let f = expand_poly(&ring_xy, "-6/7*x^2 + 3/5*x*y - 9/11*y^2 + 1/2", &mut ctx);
+    let scale_coeff = Rational::new(Integer::from(-3_i64), Integer::from(5_i64), &mut ctx).unwrap();
+    let scale = ring_xy.constant(&scale_coeff, &mut ctx).unwrap();
+    let f_assoc = ring_xy.multiply(&f, &scale, &mut ctx).unwrap();
+    let expected_f = super::division::monic(&ring_xy, &f, &mut ctx).unwrap();
+    assert_poly_eq(
+        &multivariate_gcd(&ring_xy, &f, &f, &mut ctx).unwrap(),
+        &expected_f,
+        "gcd(f, f) is monic(f)",
+    );
+    assert_poly_eq(
+        &multivariate_gcd(&ring_xy, &f, &f_assoc, &mut ctx).unwrap(),
+        &expected_f,
+        "gcd(f, -3/5 * f) is monic(f)",
+    );
+
+    // 4. 3-variable evaluation point introducing spurious non-main-variable content
+    //    so lc_{x_0}(g_a) does not divide gamma_a at z = 0.
+    let ring_xyz =
+        MultivariateRing::new(Rationals, &["x", "y", "z"], MonomialOrder::Lex, &mut ctx).unwrap();
+    let a_spurious = expand_poly(&ring_xyz, "(x + 1)*((y + z)*x + y + 2*z)", &mut ctx);
+    let b_spurious = expand_poly(&ring_xyz, "(x + 1)*((y + 2*z)*x + 2*y + z)", &mut ctx);
+    let expected_spurious = expand_poly(&ring_xyz, "x + 1", &mut ctx);
+    assert_poly_eq(
+        &multivariate_gcd(&ring_xyz, &a_spurious, &b_spurious, &mut ctx).unwrap(),
+        &expected_spurious,
+        "3-variable lc_x0(g_a) not dividing gamma_a at z = 0",
+    );
+
+    // 5. Lucky-then-unlucky prime sequence: multi-prime GCD whose cofactors stay
+    //    coprime at small primes (p = 2, 3, 5) so CRT state initializes at lucky
+    //    degree, then become congruent modulo p = 7 (triggering gp_lm > state_lm skip).
+    let g_multi = expand_poly(&ring_xy, "x + 100003*y + 100019", &mut ctx);
+    let cof_a_lu = expand_poly(&ring_xy, "x + y + 1", &mut ctx);
+    let cof_b_lu = expand_poly(&ring_xy, "(x + y + 1) + 7*(x + 2*y + 3)", &mut ctx);
+    let a_lu = ring_xy.multiply(&g_multi, &cof_a_lu, &mut ctx).unwrap();
+    let b_lu = ring_xy.multiply(&g_multi, &cof_b_lu, &mut ctx).unwrap();
+    assert_poly_eq(
+        &multivariate_gcd(&ring_xy, &a_lu, &b_lu, &mut ctx).unwrap(),
+        &g_multi,
+        "lucky prime initializes CRT then later unlucky prime p = 7 is skipped",
+    );
+}
+
+#[test]
+fn multivariate_fast_paths_enforce_receiving_context_limits_and_exact_divide_degree_bounds() {
+    let mut build_ctx = roomy_ctx();
+    let ring =
+        MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::Lex, &mut build_ctx).unwrap();
+
+    // 1. Receiving-context max_exponent enforced on empty-divisors divide and gcd(f, 0).
+    let high_deg = expand_poly(&ring, "x^6 + y^2", &mut build_ctx);
+    let mut tight_exp = Context::new(Limits::new().with_max_exponent(4), CancelFlag::new());
+    let err_div_exp = multivariate_divide(&ring, &high_deg, &[], &mut tight_exp).unwrap_err();
+    assert_eq!(err_div_exp.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err_div_exp.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::Exponent)
+    );
+    let zero = ring.zero(&mut build_ctx).unwrap();
+    let err_gcd_exp = multivariate_gcd(&ring, &high_deg, &zero, &mut tight_exp).unwrap_err();
+    assert_eq!(err_gcd_exp.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err_gcd_exp.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::Exponent)
+    );
+
+    // 2. Receiving-context max_integer_bits enforced on empty-divisors divide and monic gcd(f, 0).
+    let wide_coeff = Rational::new(
+        Integer::from(1_i64 << 40),
+        Integer::from(1_i64),
+        &mut build_ctx,
+    )
+    .unwrap();
+    let wide_poly = ring
+        .from_terms(
+            &[(&[1, 0], Rational::from(1_i64)), (&[0, 0], wide_coeff)],
+            &mut build_ctx,
+        )
+        .unwrap();
+    let mut tight_bits = Context::new(Limits::new().with_max_integer_bits(16), CancelFlag::new());
+    let err_div_bits = multivariate_divide(&ring, &wide_poly, &[], &mut tight_bits).unwrap_err();
+    assert_eq!(err_div_bits.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err_div_bits.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::IntegerBits)
+    );
+    let err_gcd_bits = multivariate_gcd(&ring, &wide_poly, &zero, &mut tight_bits).unwrap_err();
+    assert_eq!(err_gcd_bits.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err_gcd_bits.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::IntegerBits)
+    );
+
+    // 3. exact_divide returns Ok(None) rather than ResourceLimit(Exponent) when a
+    //    non-divisible pair lies near max_exponent.
+    let dividend_near = expand_poly(&ring, "x*y^5", &mut build_ctx);
+    let divisor_near = expand_poly(&ring, "x + y^2", &mut build_ctx);
+    let mut bound_ctx = Context::new(Limits::new().with_max_exponent(6), CancelFlag::new());
+    let got = exact_divide(&ring, &dividend_near, &divisor_near, &mut bound_ctx).unwrap();
+    assert!(
+        got.is_none(),
+        "non-divisible pair near max_exponent must return Ok(None) via per-variable degree bound"
     );
 }
