@@ -19,9 +19,10 @@ use super::{Answer, MultivariatePolynomialAnswer, Request};
 ///
 /// Charges `text.len() + 1` work units first and one unit per comma-separated
 /// segment. Empty or ASCII-whitespace-only text returns an empty vector
-/// (representing $\mathbb{Q}[]$). Empty segments, invalid identifiers, reserved
-/// names (`pi`, `i`, `undefined`), and duplicates fail with `Fault(Syntax)`
-/// and the exact byte span into `text`.
+/// (representing $\mathbb{Q}[]$). Empty segments, invalid identifiers
+/// (first-invalid-character span), and duplicates fail with `Fault(Syntax)`;
+/// reserved names (`pi`, `i`, `undefined`) fail with `Fault(Unsupported)` and
+/// the whole-name byte span into `text`.
 pub(crate) fn parse_names(text: &str, context: &mut Context) -> Result<Vec<String>> {
     context.charge((text.len() as u64).saturating_add(1))?;
     let (whole_start, whole_end) = ascii_trim_bounds(text, 0, text.len());
@@ -53,19 +54,8 @@ pub(crate) fn parse_names(text: &str, context: &mut Context) -> Result<Vec<Strin
                 "invalid UTF-8 boundary while parsing variable names",
             ));
         };
-        if !is_valid_identifier(segment) {
-            return Err(Error::new(
-                FaultKind::Syntax,
-                Span::new(start, end),
-                "invalid variable name: expected a letter or `_` followed by letters, digits and `_`",
-            ));
-        }
-        if is_reserved_name(segment) {
-            return Err(Error::new(
-                FaultKind::Syntax,
-                Span::new(start, end),
-                "reserved name cannot be used as a ring variable",
-            ));
+        if let Err(error) = crate::term::check_name(segment) {
+            return Err(error.with_span_offset(start));
         }
         if !seen.insert(segment) {
             return Err(Error::new(
@@ -237,9 +227,10 @@ pub(super) fn msubs(
     let ring = read_multivariate_ring(name, table, request, context)?;
     let poly = read_and_expand_input(name, &ring, &request.input, context)?;
     let binding_entries = role_entries(table, 2, "missing binding role table")?;
+    let ring_vars: BTreeSet<&str> = ring.variables().iter().map(String::as_str).collect();
     let mut bindings = BTreeMap::new();
     for &entry in binding_entries {
-        parse_and_insert_binding(name, &ring, entry, &mut bindings, context)?;
+        parse_and_insert_binding(name, &ring, &ring_vars, entry, &mut bindings, context)?;
     }
     let substituted = operands::in_operand(ring.substitute(&poly, &bindings, context), name, 0)?;
     Ok(Settled::Value(Answer::MultivariatePolynomial(
@@ -255,17 +246,40 @@ pub(super) fn mdiff(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    // Step 5: validate `request.variable` without building a univariate ring.
+    // Step 5: validate and charge `request.variable` without building a univariate ring.
     if let Err(error) = crate::term::check_name(&request.variable) {
         return Err(variable_error(error));
     }
+    context.charge((request.variable.len() as u64).saturating_add(1))?;
     let ring = read_multivariate_ring(name, table, request, context)?;
+    check_ring_variable(&ring, &request.variable, context)?;
     let poly = read_and_expand_input(name, &ring, &request.input, context)?;
     let derivative =
         operands::in_operand(ring.derivative(&poly, &request.variable, context), name, 0)?;
     Ok(Settled::Value(Answer::MultivariatePolynomial(
         MultivariatePolynomialAnswer::new(ring, derivative),
     )))
+}
+
+/// Checks that `variable` belongs to `ring.variables()`, charging per variable
+/// compared and returning unframed `Fault(UnknownSymbol)` if absent.
+fn check_ring_variable(
+    ring: &MultivariateRing<Rationals>,
+    variable: &str,
+    context: &mut Context,
+) -> Result<()> {
+    for ring_var in ring.variables() {
+        let cmp_len = ring_var.len().min(variable.len()) as u64;
+        context.charge(cmp_len.saturating_add(1))?;
+        if ring_var == variable {
+            return Ok(());
+        }
+    }
+    Err(Error::new(
+        FaultKind::UnknownSymbol,
+        None,
+        "variable does not belong to the multivariate ring",
+    ))
 }
 
 /// Runs step 6 (`check_input_bytes`), reads required roles `variables` (role 0)
@@ -314,6 +328,7 @@ fn read_and_expand_input(
 fn parse_and_insert_binding(
     name: &'static str,
     ring: &MultivariateRing<Rationals>,
+    ring_vars: &BTreeSet<&str>,
     entry: Entry<'_>,
     bindings: &mut BTreeMap<String, MultivariatePolynomial<Rationals>>,
     context: &mut Context,
@@ -381,23 +396,17 @@ fn parse_and_insert_binding(
             entry.index,
         ));
     };
-    if !is_valid_identifier(lhs) {
+    if crate::term::check_name(lhs).is_err() {
+        let message = if crate::term::is_reserved(lhs.as_bytes()) {
+            "reserved name cannot be bound in a substitution"
+        } else {
+            "binding name must be a valid identifier"
+        };
         return Err(operands::at_operand(
             Error::new(
                 FaultKind::InvalidBinding,
                 Span::new(lhs_start, lhs_end),
-                "binding name must be a valid identifier",
-            ),
-            name,
-            entry.index,
-        ));
-    }
-    if is_reserved_name(lhs) {
-        return Err(operands::at_operand(
-            Error::new(
-                FaultKind::InvalidBinding,
-                Span::new(lhs_start, lhs_end),
-                "reserved name cannot be bound in a substitution",
+                message,
             ),
             name,
             entry.index,
@@ -447,7 +456,7 @@ fn parse_and_insert_binding(
             ));
         }
     };
-    if !ring.variables().iter().any(|var| var == lhs) {
+    if !ring_vars.contains(lhs) {
         return Err(operands::at_operand(
             Error::new(
                 FaultKind::UnknownSymbol,
@@ -505,23 +514,4 @@ fn ascii_trim_bounds(text: &str, range_start: usize, range_end: usize) -> (usize
         end -= 1;
     }
     (start, end)
-}
-
-/// Whether `text` matches `[A-Za-z_][A-Za-z0-9_]*`.
-fn is_valid_identifier(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let Some(&first) = bytes.first() else {
-        return false;
-    };
-    if !(first.is_ascii_alphabetic() || first == b'_') {
-        return false;
-    }
-    bytes[1..]
-        .iter()
-        .all(|&b| b.is_ascii_alphanumeric() || b == b'_')
-}
-
-/// Whether `text` is one of the reserved names `pi`, `i`, or `undefined`.
-fn is_reserved_name(text: &str) -> bool {
-    matches!(text, "pi" | "i" | "undefined")
 }

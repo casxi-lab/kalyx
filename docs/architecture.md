@@ -440,8 +440,8 @@ holds no record for them:
 - `derivative(u, x, n)` takes an order $n$ between 1 and `max_exponent`, and
   `derivative(u, x, 0)` is $u$;
 - `substitute(u, x1 = v1, …)` keeps its bindings sorted by name; a duplicate
-  binding fails with `Fault(Syntax)` in the term core (`InvalidBinding` is
-  planned for simultaneous substitution and evaluation).
+  binding fails with `Fault(Syntax)` in the term core (while command-level
+  simultaneous substitution uses `Fault(InvalidBinding)`).
 
 The call constructor simplifies neither `derivative` nor `substitute`. The
 free symbols of a term skip only the variable slot (argument 1) of

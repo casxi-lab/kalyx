@@ -651,6 +651,17 @@ const fn evidence_keyword(evidence: Evidence) -> &'static str {
 /// let polynomial = ring.zero(&mut context).unwrap();
 /// let _ = MultivariatePolynomialAnswer { ring, polynomial };
 /// ```
+///
+/// It does not implement `PartialEq`; callers compare polynomials through
+/// their ring rather than with `==`:
+///
+/// ```compile_fail,E0369
+/// use kalyx::command::MultivariatePolynomialAnswer;
+///
+/// fn same(left: &MultivariatePolynomialAnswer, right: &MultivariatePolynomialAnswer) -> bool {
+///     left == right
+/// }
+/// ```
 #[derive(Clone, Debug)]
 pub struct MultivariatePolynomialAnswer {
     ring: MultivariateRing<Rationals>,

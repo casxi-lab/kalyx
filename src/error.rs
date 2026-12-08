@@ -1170,7 +1170,24 @@ mod tests {
             assert_eq!(shifted.message(), error.message());
             assert_eq!(shifted.frames(), error.frames());
             assert_eq!(shifted.exceeded(), error.exceeded());
+
+            let identity = error.clone().with_span_offset(0);
+            assert_eq!(identity.span(), error.span());
+            assert_eq!(identity.kind(), error.kind());
+            assert_eq!(identity.message(), error.message());
+            assert_eq!(identity.frames(), error.frames());
+            assert_eq!(identity.exceeded(), error.exceeded());
         }
+        let framed = Error::new(FaultKind::DivisionByZero, span(0, 3), "division by zero")
+            .with_outer_frame(CauseFrame::new("msubs", 3));
+        let shifted_framed = framed.clone().with_span_offset(4);
+        assert_eq!(shifted_framed.span(), span(4, 7));
+        assert_eq!(shifted_framed.kind(), framed.kind());
+        assert_eq!(shifted_framed.message(), framed.message());
+        assert_eq!(shifted_framed.frames().len(), 1);
+        assert_eq!(shifted_framed.frames(), framed.frames());
+        assert_eq!(shifted_framed.exceeded(), framed.exceeded());
+
         let unplaced = Error::new(FaultKind::InvalidBinding, None, "invalid binding");
         let shifted = unplaced.clone().with_span_offset(7);
         assert_eq!(shifted.span(), None);

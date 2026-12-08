@@ -6891,7 +6891,7 @@ fn multivariate_ring_and_order_request_fields_and_errors() {
                 // `mdiff` parses `Q[]` cleanly and then rejects `variable = "x"` as not in `Q[]`.
                 let err = error(&outcome);
                 assert_fault(err, FaultKind::UnknownSymbol, None);
-                assert_eq!(frames(err), [("mdiff", 0)]);
+                assert!(err.frames().is_empty(), "{:?}", err.frames());
             } else {
                 assert!(
                     outcome.result().is_ok(),
@@ -7002,24 +7002,24 @@ fn multivariate_ring_and_order_request_fields_and_errors() {
         );
     }
 
-    // 6. Repeated, invalid, empty-segment, and reserved variable names -> Syntax with exact span & frame.
+    // 6. Repeated, invalid, and empty-segment variable names -> Syntax; reserved names -> Unsupported.
     let bad_vars = [
-        ("x,x", Span::new(2, 3)),
-        ("2x", Span::new(0, 2)),
-        ("x,", Span::new(2, 2)),
-        (",x", Span::new(0, 0)),
-        ("x,,y", Span::new(2, 2)),
-        ("pi", Span::new(0, 2)),
-        ("i", Span::new(0, 1)),
-        ("undefined", Span::new(0, 9)),
-        ("x, pi", Span::new(3, 5)),
+        ("x,x", FaultKind::Syntax, Span::new(2, 3)),
+        ("2x", FaultKind::Syntax, Span::new(0, 1)),
+        ("x,", FaultKind::Syntax, Span::new(2, 2)),
+        (",x", FaultKind::Syntax, Span::new(0, 0)),
+        ("x,,y", FaultKind::Syntax, Span::new(2, 2)),
+        ("pi", FaultKind::Unsupported, Span::new(0, 2)),
+        ("i", FaultKind::Unsupported, Span::new(0, 1)),
+        ("undefined", FaultKind::Unsupported, Span::new(0, 9)),
+        ("x, pi", FaultKind::Unsupported, Span::new(3, 5)),
     ];
     for op in MULTIVARIATE_OPS {
-        for (vars, expected_span) in bad_vars {
+        for (vars, expected_kind, expected_span) in bad_vars {
             let req = base_multivariate_request(op, vars, "lex", "x");
             let (outcome, _) = run(&req, Limits::new());
             let err = error(&outcome);
-            assert_fault(err, FaultKind::Syntax, expected_span);
+            assert_fault(err, expected_kind, expected_span);
             assert_eq!(frames(err), [(op, 1)], "op={op} vars={vars:?}");
         }
     }
@@ -7207,13 +7207,31 @@ fn command_entry_positive_examples_for_all_eight_multivariate_commands() {
 
 #[test]
 fn command_entry_negative_examples_for_all_eight_multivariate_commands() {
-    // 1. `poly-ring`: duplicate variable & unknown order
+    // 1. `poly-ring`: duplicate/malformed/reserved variables & unknown order
     let dup = Request::new("poly-ring", "", "")
         .with_operand("variables", "x,x")
         .with_operand("monomial_order", "lex");
     let (outcome, _) = run(&dup, Limits::new());
     let err = error(&outcome);
     assert_fault(err, FaultKind::Syntax, Span::new(2, 3));
+    assert_eq!(frames(err), [("poly-ring", 1)]);
+    assert_shape(&line(&outcome), &outcome);
+
+    let bad_ident = Request::new("poly-ring", "", "")
+        .with_operand("variables", "1x")
+        .with_operand("monomial_order", "lex");
+    let (outcome, _) = run(&bad_ident, Limits::new());
+    let err = error(&outcome);
+    assert_fault(err, FaultKind::Syntax, Span::new(0, 1));
+    assert_eq!(frames(err), [("poly-ring", 1)]);
+    assert_shape(&line(&outcome), &outcome);
+
+    let reserved_in_ring = Request::new("poly-ring", "", "")
+        .with_operand("variables", "x, pi")
+        .with_operand("monomial_order", "lex");
+    let (outcome, _) = run(&reserved_in_ring, Limits::new());
+    let err = error(&outcome);
+    assert_fault(err, FaultKind::Unsupported, Span::new(3, 5));
     assert_eq!(frames(err), [("poly-ring", 1)]);
     assert_shape(&line(&outcome), &outcome);
 
@@ -7411,17 +7429,36 @@ fn command_entry_negative_examples_for_all_eight_multivariate_commands() {
         assert_fault(err, FaultKind::Unsupported, None);
         assert!(err.frames().is_empty(), "mdiff reserved={reserved:?}");
     }
+    // Steps 3 and 4 charge 4 work units for the two required operands; `max_work = 5`
+    // fails specifically at step 5's `request.variable` charge ("x", cost 2), unframed.
+    let step5_work_mdiff = Request::new("mdiff", "x", "x + y")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex");
+    let (outcome, _) = run(&step5_work_mdiff, Limits::new().with_max_work(5));
+    let err = error(&outcome);
+    assert_limit(err, LimitField::Work);
+    assert_eq!(err.span(), None);
+    assert!(err.frames().is_empty());
+
     let not_in_ring = Request::new("mdiff", "z", "x + y")
         .with_operand("variables", "x, y")
         .with_operand("monomial_order", "lex");
     let (outcome, _) = run(&not_in_ring, Limits::new());
     let err = error(&outcome);
     assert_fault(err, FaultKind::UnknownSymbol, None);
-    assert_eq!(frames(err), [("mdiff", 0)]);
+    assert!(err.frames().is_empty());
+
+    let not_in_ring_before_input = Request::new("mdiff", "z", "1/0")
+        .with_operand("variables", "x, y")
+        .with_operand("monomial_order", "lex");
+    let (outcome, _) = run(&not_in_ring_before_input, Limits::new());
+    let err = error(&outcome);
+    assert_fault(err, FaultKind::UnknownSymbol, None);
+    assert!(err.frames().is_empty());
 }
 
 #[test]
-fn mp_at_value_count_mismatch_reports_outside_domain_closing_cd38() {
+fn mp_at_value_count_mismatch_reports_outside_domain() {
     let cases: [(&str, &str, &[&str]); 4] = [
         ("x, y", "x + y", &[]),
         ("x, y", "x + y", &["1"]),
@@ -7716,23 +7753,20 @@ fn representative_multivariate_command_inputs_obey_exact_limits_and_cancellation
         hi
     };
 
-    let cases: [(&str, Request, &str); 8] = [
+    let cases: [(Request, &str); 8] = [
         (
-            "B01",
             Request::new("poly-ring", "", "")
                 .with_operand("variables", "x,y")
                 .with_operand("monomial_order", "grevlex"),
             "answer\t0\t0\t0\tmultivariate-ring\tQ[x,y]; order: grevlex\t-\t-\n",
         ),
         (
-            "B02",
             Request::new("mpoly", "", "(x + y)^3")
                 .with_operand("variables", "x,y")
                 .with_operand("monomial_order", "lex"),
             "answer\t0\t0\t0\tmultivariate-polynomial\tx^3 + 3*x^2*y + 3*x*y^2 + y^3\t-\t-\n",
         ),
         (
-            "B03",
             Request::new("mdiv", "", "x*y^2 + y^3 + 1")
                 .with_operand("variables", "x,y")
                 .with_operand("monomial_order", "lex")
@@ -7741,7 +7775,6 @@ fn representative_multivariate_command_inputs_obey_exact_limits_and_cancellation
             "answer\t0\t0\t0\tmultivariate-division\tquotients: [y; y]; remainder: 2*y + 1\t-\t-\n",
         ),
         (
-            "B04",
             Request::new("mgcd", "", "(x + y + 1)*(x + 2*y + 3)")
                 .with_operand("variables", "x,y")
                 .with_operand("monomial_order", "lex")
@@ -7749,14 +7782,12 @@ fn representative_multivariate_command_inputs_obey_exact_limits_and_cancellation
             "answer\t0\t0\t0\tmultivariate-polynomial\tx + y + 1\t-\t-\n",
         ),
         (
-            "B05",
             Request::new("mfactor", "", "6*(x + y)^2*(x - y)")
                 .with_operand("variables", "x,y")
                 .with_operand("monomial_order", "lex"),
             "answer\t0\t0\t0\tmultivariate-factorization\tring: Q[x,y]; order: lex; coefficient: 6; factors: (x - y)^1, (x + y)^2\t-\t-\n",
         ),
         (
-            "B06",
             Request::new("mp-at", "", "(x + y)^3")
                 .with_operand("variables", "x,y")
                 .with_operand("monomial_order", "lex")
@@ -7765,7 +7796,6 @@ fn representative_multivariate_command_inputs_obey_exact_limits_and_cancellation
             "value\t0\t0\t0\t-1/216\n",
         ),
         (
-            "B07",
             Request::new("msubs", "", "x + 2*y")
                 .with_operand("variables", "x,y")
                 .with_operand("monomial_order", "lex")
@@ -7774,7 +7804,6 @@ fn representative_multivariate_command_inputs_obey_exact_limits_and_cancellation
             "answer\t0\t0\t0\tmultivariate-polynomial\t2*x + y - 1\t-\t-\n",
         ),
         (
-            "B08",
             Request::new("mdiff", "x", "x^3*y^2 + 2*x*y + y^3")
                 .with_operand("variables", "x,y")
                 .with_operand("monomial_order", "lex"),
@@ -7783,8 +7812,9 @@ fn representative_multivariate_command_inputs_obey_exact_limits_and_cancellation
     ];
 
     let check_ctx = &mut context(wide());
+    let held = Storage::new(2, 16);
 
-    for (idx, (id, req, expected_line)) in cases.iter().enumerate() {
+    for (idx, (req, expected_line)) in cases.iter().enumerate() {
         let op = req.operation.as_str();
         let req_snapshot = req.clone();
 
@@ -7792,63 +7822,73 @@ fn representative_multivariate_command_inputs_obey_exact_limits_and_cancellation
         let exec_probe = CountingProbe::never();
         let mut exec_ctx = observed(Limits::new(), FakeClock::at(0), &exec_probe);
         let outcome = execute(req, &mut exec_ctx);
-        assert!(outcome.result().is_ok(), "{id} ({op}) baseline failed");
-        assert_eq!(exec_ctx.retained(), Storage::ZERO, "{id} baseline retained");
+        assert!(
+            outcome.result().is_ok(),
+            "case={idx} ({op}) baseline failed"
+        );
+        assert_eq!(
+            exec_ctx.retained(),
+            Storage::ZERO,
+            "case={idx} baseline retained"
+        );
         let work = exec_ctx.work_used();
         let points = exec_probe.polls();
-        assert!(work > 0, "{id} expected positive work");
-        assert!(points > 0, "{id} expected positive charge points");
+        assert!(work > 0, "case={idx} expected positive work");
+        assert!(points > 0, "case={idx} expected positive charge points");
 
         let baseline_line = line(&outcome);
         assert_shape(&baseline_line, &outcome);
-        assert_eq!(baseline_line, *expected_line, "{id} serialized mismatch");
+        assert_eq!(
+            baseline_line, *expected_line,
+            "case={idx} serialized mismatch"
+        );
 
         // Verify structural answer for each representative case.
-        match *id {
-            "B01" => {
+        match idx {
+            0 => {
                 let r = mring_value(&outcome);
                 assert_eq!(r.variables(), ["x", "y"]);
                 assert_eq!(r.order(), MonomialOrder::GradedReverseLex);
             }
-            "B02" => {
+            1 => {
                 let mp = mpoly_value(&outcome);
                 let exp = expand_mpoly_in(mp.ring(), "x^3 + 3*x^2*y + 3*x*y^2 + y^3", check_ctx);
-                assert_mpoly_eq(mp.polynomial(), &exp, id);
+                assert_mpoly_eq(mp.polynomial(), &exp, op);
             }
-            "B03" => {
+            2 => {
                 let div = mdiv_value(&outcome);
                 assert_eq!(div.quotients().len(), 2);
                 let y = expand_mpoly_in(div.ring(), "y", check_ctx);
                 let rem = expand_mpoly_in(div.ring(), "2*y + 1", check_ctx);
-                assert_mpoly_eq(&div.quotients()[0], &y, "B03 q0");
-                assert_mpoly_eq(&div.quotients()[1], &y, "B03 q1");
-                assert_mpoly_eq(div.remainder(), &rem, "B03 rem");
+                assert_mpoly_eq(&div.quotients()[0], &y, "mdiv q0");
+                assert_mpoly_eq(&div.quotients()[1], &y, "mdiv q1");
+                assert_mpoly_eq(div.remainder(), &rem, "mdiv rem");
             }
-            "B04" => {
+            3 => {
                 let mp = mpoly_value(&outcome);
                 let exp = expand_mpoly_in(mp.ring(), "x + y + 1", check_ctx);
-                assert_mpoly_eq(mp.polynomial(), &exp, id);
+                assert_mpoly_eq(mp.polynomial(), &exp, op);
             }
-            "B05" => {
+            4 => {
                 let fac = mfactor_value(&outcome);
                 assert_eq!(fac.leading(), &Rational::from(6_i64));
                 assert_eq!(fac.factors().len(), 2);
                 let recomposed = fac.recompose(check_ctx).unwrap();
                 let orig = expand_mpoly_in(fac.ring(), "6*(x + y)^2*(x - y)", check_ctx);
-                assert_mpoly_eq(&recomposed, &orig, "B05 recompose");
+                assert_mpoly_eq(&recomposed, &orig, "mfactor recompose");
             }
-            "B06" => assert!(is(value(&outcome), "-1/216")),
-            "B07" => {
+            5 => assert!(is(value(&outcome), "-1/216")),
+            6 => {
                 let mp = mpoly_value(&outcome);
                 let exp = expand_mpoly_in(mp.ring(), "2*x + y - 1", check_ctx);
-                assert_mpoly_eq(mp.polynomial(), &exp, id);
+                assert_mpoly_eq(mp.polynomial(), &exp, op);
             }
-            "B08" => {
+            7 => {
                 let mp = mpoly_value(&outcome);
                 let exp = expand_mpoly_in(mp.ring(), "3*x^2*y^2 + 2*y", check_ctx);
-                assert_mpoly_eq(mp.polynomial(), &exp, id);
+                assert_mpoly_eq(mp.polynomial(), &exp, op);
             }
-            other => panic!("unexpected representative case id {other}"),
+            other => panic!("unexpected representative case index {other}"),
         }
 
         // Measure tight `max_nodes` and `max_storage_bytes` bounds.
@@ -7860,93 +7900,118 @@ fn representative_multivariate_command_inputs_obey_exact_limits_and_cancellation
         });
 
         println!(
-            "RB {id} ({op}): work={work} peak_nodes={peak_nodes} peak_bytes={peak_bytes} points={points}"
+            "case={idx} op={op} work={work} peak_nodes={peak_nodes} peak_bytes={peak_bytes} points={points}"
         );
 
         // 2. Exact `max_work == work` succeeds with same answer; `work - 1` fails with `ResourceLimit(Work)`.
         let mut ok_work = context(Limits::new().with_max_work(work));
+        let ok_work_guard = ok_work.reserve(held).unwrap();
         let ok_out = execute(req, &mut ok_work);
-        assert!(ok_out.result().is_ok(), "{id} exact work failed");
-        assert_eq!(line(&ok_out), baseline_line, "{id} exact work answer");
-        assert_eq!(
-            ok_work.retained(),
-            Storage::ZERO,
-            "{id} exact work retained"
-        );
+        assert!(ok_out.result().is_ok(), "case={idx} exact work failed");
+        assert_eq!(line(&ok_out), baseline_line, "case={idx} exact work answer");
+        assert_eq!(ok_work.retained(), held, "case={idx} exact work retained");
+        ok_work.release(ok_work_guard);
+        assert_eq!(ok_work.retained(), Storage::ZERO);
 
         let mut fail_work = context(Limits::new().with_max_work(work - 1));
+        let fail_work_guard = fail_work.reserve(held).unwrap();
         let fail_out = execute(req, &mut fail_work);
         assert_limit_safe(error(&fail_out), LimitField::Work, idx);
-        assert_eq!(
-            fail_work.retained(),
-            Storage::ZERO,
-            "{id} work - 1 retained"
-        );
+        assert_eq!(fail_work.retained(), held, "case={idx} work - 1 retained");
+        fail_work.release(fail_work_guard);
+        assert_eq!(fail_work.retained(), Storage::ZERO);
 
         // 3. Exact `max_nodes` and `max_storage_bytes` pass; `-1` fails when peak > 0.
-        let mut ok_nodes = context(Limits::new().with_max_nodes(peak_nodes));
+        let mut ok_nodes = context(Limits::new().with_max_nodes(peak_nodes + held.nodes));
+        let ok_nodes_guard = ok_nodes.reserve(held).unwrap();
         let ok_nodes_out = execute(req, &mut ok_nodes);
         assert!(
             ok_nodes_out.result().is_ok(),
-            "{id} exact peak_nodes failed"
+            "case={idx} exact peak_nodes failed"
         );
+        assert_eq!(ok_nodes.retained(), held);
+        ok_nodes.release(ok_nodes_guard);
         assert_eq!(ok_nodes.retained(), Storage::ZERO);
         if peak_nodes > 0 {
-            let mut fail_nodes = context(Limits::new().with_max_nodes(peak_nodes - 1));
+            let mut fail_nodes = context(Limits::new().with_max_nodes(peak_nodes + held.nodes - 1));
+            let fail_nodes_guard = fail_nodes.reserve(held).unwrap();
             let fail_nodes_out = execute(req, &mut fail_nodes);
             assert_limit_safe(error(&fail_nodes_out), LimitField::Nodes, 10 + idx);
+            assert_eq!(fail_nodes.retained(), held);
+            fail_nodes.release(fail_nodes_guard);
             assert_eq!(fail_nodes.retained(), Storage::ZERO);
         }
 
-        let mut ok_bytes = context(Limits::new().with_max_storage_bytes(peak_bytes));
+        let mut ok_bytes = context(Limits::new().with_max_storage_bytes(peak_bytes + held.bytes));
+        let ok_bytes_guard = ok_bytes.reserve(held).unwrap();
         let ok_bytes_out = execute(req, &mut ok_bytes);
         assert!(
             ok_bytes_out.result().is_ok(),
-            "{id} exact peak_bytes failed"
+            "case={idx} exact peak_bytes failed"
         );
+        assert_eq!(ok_bytes.retained(), held);
+        ok_bytes.release(ok_bytes_guard);
         assert_eq!(ok_bytes.retained(), Storage::ZERO);
         if peak_bytes > 0 {
-            let mut fail_bytes = context(Limits::new().with_max_storage_bytes(peak_bytes - 1));
+            let mut fail_bytes =
+                context(Limits::new().with_max_storage_bytes(peak_bytes + held.bytes - 1));
+            let fail_bytes_guard = fail_bytes.reserve(held).unwrap();
             let fail_bytes_out = execute(req, &mut fail_bytes);
             assert_limit_safe(error(&fail_bytes_out), LimitField::StorageBytes, 20 + idx);
+            assert_eq!(fail_bytes.retained(), held);
+            fail_bytes.release(fail_bytes_guard);
             assert_eq!(fail_bytes.retained(), Storage::ZERO);
         }
 
         // 4. Exact `max_output_bytes` passes; `-1` fails with `OutputBytes` and zero partial output.
         let line_len = baseline_line.len() as u64;
         let mut ok_out_ctx = context(Limits::new().with_max_output_bytes(line_len));
+        let ok_out_guard = ok_out_ctx.reserve(held).unwrap();
         let ok_bytes_line = serialize(&outcome, &mut ok_out_ctx).unwrap();
         assert_eq!(ok_bytes_line, baseline_line.as_bytes());
+        assert_eq!(ok_out_ctx.retained(), held);
+        ok_out_ctx.release(ok_out_guard);
         assert_eq!(ok_out_ctx.retained(), Storage::ZERO);
 
         let mut fail_out_ctx = context(Limits::new().with_max_output_bytes(line_len - 1));
+        let fail_out_guard = fail_out_ctx.reserve(held).unwrap();
         let err_out = serialize(&outcome, &mut fail_out_ctx).unwrap_err();
         assert_limit_safe(&err_out, LimitField::OutputBytes, 30 + idx);
+        assert_eq!(fail_out_ctx.retained(), held);
+        fail_out_ctx.release(fail_out_guard);
         assert_eq!(fail_out_ctx.retained(), Storage::ZERO);
 
         // 5. Cancellation at every charge point `1..=points`: fails with `Cancelled`,
-        //    `retained() == Storage::ZERO`, request unchanged, and `serialize` on the
-        //    same cancelled context fails with `Cancelled` leaving no partial line.
+        //    preserves caller-held storage without over-release, leaves request unchanged,
+        //    and `serialize` on the same cancelled context fails with `Cancelled` leaving
+        //    no partial line.
         for k in 1..=points {
             let probe = CountingProbe::after(k - 1);
             let mut cancel_ctx = observed(Limits::new(), FakeClock::at(0), &probe);
+            let cancel_guard = cancel_ctx.reserve(held).unwrap();
             let cancel_out = execute(req, &mut cancel_ctx);
             assert_eq!(
                 error(&cancel_out).kind(),
                 ErrorKind::Cancelled,
-                "{id} cancel execute poll={k}/{points}"
+                "case={idx} cancel execute poll={k}/{points}"
             );
-            assert_eq!(probe.polls(), k, "{id} cancel poll count k={k}");
-            assert_eq!(cancel_ctx.retained(), Storage::ZERO, "{id} cancel retained");
-            assert_eq!(req, &req_snapshot, "{id} request mutated");
+            assert_eq!(probe.polls(), k, "case={idx} cancel poll count k={k}");
+            assert_eq!(cancel_ctx.retained(), held, "case={idx} cancel retained");
+            assert_eq!(req, &req_snapshot, "case={idx} request mutated");
 
             let ser_err = serialize(&cancel_out, &mut cancel_ctx).unwrap_err();
             assert_eq!(
                 ser_err.kind(),
                 ErrorKind::Cancelled,
-                "{id} cancel serialize poll={k}"
+                "case={idx} cancel serialize poll={k}"
             );
-            assert_eq!(cancel_ctx.output_used(), 0, "{id} partial output on cancel");
+            assert_eq!(
+                cancel_ctx.output_used(),
+                0,
+                "case={idx} partial output on cancel"
+            );
+            assert_eq!(cancel_ctx.retained(), held);
+            cancel_ctx.release(cancel_guard);
             assert_eq!(cancel_ctx.retained(), Storage::ZERO);
         }
     }

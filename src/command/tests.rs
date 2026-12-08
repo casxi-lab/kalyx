@@ -2680,19 +2680,19 @@ fn multivariate_helpers_commands_and_answer_lines_behave_as_specified() {
         super::multivariate::parse_names(" x , y , _z1 ", &mut ctx).unwrap(),
         vec!["x", "y", "_z1"]
     );
-    for (bad, expected_span) in [
-        (",x", Span::new(0, 0)),
-        ("x,", Span::new(2, 2)),
-        ("x,,y", Span::new(2, 2)),
-        ("x, , y", Span::new(3, 3)),
-        ("1x", Span::new(0, 2)),
-        ("x, pi", Span::new(3, 5)),
-        ("i", Span::new(0, 1)),
-        ("undefined", Span::new(0, 9)),
-        ("x, y, x", Span::new(6, 7)),
+    for (bad, expected_kind, expected_span) in [
+        (",x", FaultKind::Syntax, Span::new(0, 0)),
+        ("x,", FaultKind::Syntax, Span::new(2, 2)),
+        ("x,,y", FaultKind::Syntax, Span::new(2, 2)),
+        ("x, , y", FaultKind::Syntax, Span::new(3, 3)),
+        ("1x", FaultKind::Syntax, Span::new(0, 1)),
+        ("x, pi", FaultKind::Unsupported, Span::new(3, 5)),
+        ("i", FaultKind::Unsupported, Span::new(0, 1)),
+        ("undefined", FaultKind::Unsupported, Span::new(0, 9)),
+        ("x, y, x", FaultKind::Syntax, Span::new(6, 7)),
     ] {
         let err = super::multivariate::parse_names(bad, &mut ctx).unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Syntax), "{bad:?}");
+        assert_eq!(err.kind(), ErrorKind::Fault(expected_kind), "{bad:?}");
         assert_eq!(err.span(), expected_span, "{bad:?}");
     }
 
@@ -2869,6 +2869,21 @@ fn multivariate_helpers_commands_and_answer_lines_behave_as_specified() {
     assert_eq!(reserved_var.span(), None);
     assert!(reserved_var.frames().is_empty());
 
+    // Steps 3 and 4 charge 2 + 2 = 4 work units for the two required operands;
+    // `max_work = 5` reaches step 5 and fails on `request.variable` ("x", cost 2)
+    // without a span or cause frame.
+    let step5_work_var = execute(
+        &Request::new("mdiff", "x", "x^2")
+            .with_operand("variables", "x, y")
+            .with_operand("monomial_order", "lex"),
+        &mut context(Limits::new().with_max_work(5)),
+    )
+    .into_result()
+    .unwrap_err();
+    assert_eq!(step5_work_var.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(step5_work_var.span(), None);
+    assert!(step5_work_var.frames().is_empty());
+
     let missing_var = execute(
         &Request::new("mdiff", "z", "x^2 + y")
             .with_operand("variables", "x, y")
@@ -2881,7 +2896,23 @@ fn multivariate_helpers_commands_and_answer_lines_behave_as_specified() {
         missing_var.kind(),
         ErrorKind::Fault(FaultKind::UnknownSymbol)
     );
-    assert_eq!(frames(&missing_var), [("mdiff", 0)]);
+    assert_eq!(missing_var.span(), None);
+    assert!(missing_var.frames().is_empty());
+
+    let missing_before_input = execute(
+        &Request::new("mdiff", "z", "1/0")
+            .with_operand("variables", "x, y")
+            .with_operand("monomial_order", "lex"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap_err();
+    assert_eq!(
+        missing_before_input.kind(),
+        ErrorKind::Fault(FaultKind::UnknownSymbol)
+    );
+    assert_eq!(missing_before_input.span(), None);
+    assert!(missing_before_input.frames().is_empty());
 
     let mdiff_ok = execute(
         &Request::new("mdiff", "x", "x^3*y + 2*x*y^2 + y")

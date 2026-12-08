@@ -597,7 +597,7 @@ request, and the input is read by the grammar alone.
 | none | Line mode: one request per line of standard input. |
 | `--version` | Writes `kalyx` and the version of the package, such as `kalyx 0.1.0`, and a line feed. |
 | `--help` or `-h` | Writes the usage text. |
-| `[--limits LIMITS] OPERATION INPUT` | Argument mode: the request of `OPERATION` on `INPUT`, with the empty variable, which `eval`, `fexpr`, `simplify`, `f-refine`, `ask` and `f-ask` do not read. |
+| `[--limits LIMITS] OPERATION INPUT` | Argument mode: the request of `OPERATION` on `INPUT`, with the empty variable, which `eval`, `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at` and `msubs` do not read. |
 | `[--limits LIMITS] OPERATION VARIABLE INPUT` | Argument mode: the request of `OPERATION` on `INPUT` in `VARIABLE`, such as `expand x '(x+1)^2'`. |
 
 `LIMITS` has the format of the `limits` column of the

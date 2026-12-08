@@ -813,21 +813,23 @@ Each operation is registered in the single dispatch table of
     `mfactor`, `mp-at`, `msubs`, and `mdiff`):
     - `mdiff` is the only multivariate operation that reads `Request.variable`.
       It validates `Request.variable` first at step 5 as a valid non-reserved
-      symbol name (reporting `Fault(Syntax)` or `Fault(Unsupported)` without a
-      span or cause frame, without constructing a univariate ring). The other
-      seven multivariate operations ignore `Request.variable`, and `poly-ring`
-      also ignores `Request.input`.
+      symbol name and charges `variable.len() + 1` work units (reporting
+      `Fault(Syntax)`, `Fault(Unsupported)`, or resource/interrupt failures
+      without a span or cause frame, without constructing a univariate ring).
+      The other seven multivariate operations ignore `Request.variable`, and
+      `poly-ring` also ignores `Request.input`.
     - Step 6 checks the byte sum of `input` and all operand table entries
       against `max_input_bytes`.
     - Step 7 reads `variables` (role 0, frame `entry.index`) as a
       comma-separated list of distinct non-reserved identifiers (empty or
       whitespace-only text gives $\mathbb{Q}[]$; empty segments such as `,x`,
-      `x,`, or `x,,y`, invalid identifiers, reserved names `pi`/`i`/`undefined`,
-      and duplicates fail with `Fault(Syntax)` and exact byte span into the
-      operand), reads `monomial_order` (role 1, frame `entry.index`) as exact
-      `lex`, `grlex`, or `grevlex` (failing with `Fault(Syntax)` and trimmed
-      span otherwise), and builds `MultivariateRing::new(Rationals, ...)`
-      (errors framed at `variables`).
+      `x,`, or `x,,y`, invalid identifiers with the span of the first invalid
+      character, and duplicates fail with `Fault(Syntax)`; reserved names
+      `pi`/`i`/`undefined` fail with `Fault(Unsupported)` and the whole-name
+      span into the operand), reads `monomial_order` (role 1, frame
+      `entry.index`) as exact `lex`, `grlex`, or `grevlex` (failing with
+      `Fault(Syntax)` and trimmed span otherwise), and builds
+      `MultivariateRing::new(Rationals, ...)` (errors framed at `variables`).
     - All multivariate operations other than `poly-ring` parse `input` (operand
       `0`) via `kalyx::syntax::parse` and expand it via
       `MultivariateRing::expand` (operand `0`).
@@ -850,16 +852,21 @@ Each operation is registered in the single dispatch table of
       right-hand side, or a duplicate bound variable fails with
       `Fault(InvalidBinding)` and exact byte span into the binding operand;
       errors from parsing the non-empty right-hand expression preserve their
-      own error kind (`Syntax`, `DivisionByZero`, `NonIntegerExponent`,
-      `OutsideDomain`, `ResourceLimit`, `Cancelled`, `DeadlineExceeded`) with
-      the span shifted by the right-hand byte offset and framed at the entry's
-      index; a valid bound name absent from `ring.variables()` fails with
-      `Fault(UnknownSymbol)` at the entry's index; each right-hand term is
-      expanded in `ring` at the entry's index; and `MultivariateRing::substitute`
-      performs simultaneous substitution (operand `0`).
-    - `mdiff` calls `MultivariateRing::derivative(&poly, &request.variable,
-      context)` (operand `0`, reporting `Fault(UnknownSymbol)` when
-      `Request.variable` is not a variable of `ring`).
+      own error kind (such as `Syntax`, `Unsupported`, `DivisionByZero`,
+      `NonIntegerExponent`, `OutsideDomain`, `ResourceLimit`, `Cancelled`, or
+      `DeadlineExceeded`) with the span shifted by the right-hand byte offset
+      and framed at the entry's index; a valid bound name absent from
+      `ring.variables()` fails with `Fault(UnknownSymbol)` at the entry's
+      index; each right-hand term is expanded in `ring` at the entry's index;
+      and `MultivariateRing::substitute` performs simultaneous substitution
+      (operand `0`).
+    - `mdiff` checks that `Request.variable` belongs to `ring.variables()`
+      immediately after building `ring` and before parsing or expanding `input`
+      (charging per variable compared and reporting `Fault(UnknownSymbol)` or
+      resource/interrupt failures without a span or cause frame), then parses
+      and expands `input` (operand `0`) and calls
+      `MultivariateRing::derivative(&poly, &request.variable, context)`
+      (operand `0`).
 - **State propagation (`factor` and `apart`).** Both `factor` and `apart`
   propagate `Settled::State(MathState::NotApplicable)` untouched when complete
   factorization legitimately abandons a bounded verification method.
