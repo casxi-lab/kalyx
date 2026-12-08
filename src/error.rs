@@ -139,6 +139,8 @@ pub enum FaultKind {
     /// Facts about a symbol are inconsistent, or two assumption scopes
     /// disagree on a symbol.
     ContradictoryAssumptions,
+    /// An invalid or duplicate binding in a substitution request.
+    InvalidBinding,
 }
 
 impl FaultKind {
@@ -158,7 +160,8 @@ impl FaultKind {
             | Self::OutsideDomain
             | Self::VariableMismatch
             | Self::InvalidInterval
-            | Self::ContradictoryAssumptions => ErrorClass::Input,
+            | Self::ContradictoryAssumptions
+            | Self::InvalidBinding => ErrorClass::Input,
         }
     }
 }
@@ -340,6 +343,20 @@ impl Error {
     pub(crate) fn with_default_span(mut self, span: Option<Span>) -> Self {
         if self.span.is_none() {
             self.span = span;
+        }
+        self
+    }
+
+    /// The error with its source span, if any, shifted right by `offset`
+    /// bytes; its kind, message, cause frames and exceeded limit stay the
+    /// same. Used when a sub-slice of an operand is parsed separately so the
+    /// reported span counts bytes from the start of the full operand text.
+    pub(crate) fn with_span_offset(mut self, offset: usize) -> Self {
+        if let Some(span) = self.span {
+            self.span = Span::new(
+                span.start.saturating_add(offset),
+                span.end.saturating_add(offset),
+            );
         }
         self
     }
@@ -844,7 +861,7 @@ mod tests {
         MathState::IterationLimit,
     ];
 
-    const FAULTS: [FaultKind; 11] = [
+    const FAULTS: [FaultKind; 12] = [
         FaultKind::Syntax,
         FaultKind::UnknownSymbol,
         FaultKind::DivisionByZero,
@@ -856,6 +873,7 @@ mod tests {
         FaultKind::VariableMismatch,
         FaultKind::InvalidInterval,
         FaultKind::ContradictoryAssumptions,
+        FaultKind::InvalidBinding,
     ];
 
     fn span(start: usize, end: usize) -> Option<Span> {
@@ -1136,6 +1154,28 @@ mod tests {
             assert_eq!(placed.exceeded(), error.exceeded());
             assert_eq!(error.clone().with_default_span(None).span(), None);
         }
+    }
+
+    // Shifting a span adds `offset` to both ends, leaves a missing span as
+    // `None`, and keeps the kind, message, cause frames and exceeded limit.
+    #[test]
+    fn with_span_offset_shifts_present_spans_and_preserves_other_fields() {
+        for error in failures() {
+            let shifted = error.clone().with_span_offset(4);
+            let expected = error
+                .span()
+                .and_then(|s| Span::new(s.start() + 4, s.end() + 4));
+            assert_eq!(shifted.span(), expected);
+            assert_eq!(shifted.kind(), error.kind());
+            assert_eq!(shifted.message(), error.message());
+            assert_eq!(shifted.frames(), error.frames());
+            assert_eq!(shifted.exceeded(), error.exceeded());
+        }
+        let unplaced = Error::new(FaultKind::InvalidBinding, None, "invalid binding");
+        let shifted = unplaced.clone().with_span_offset(7);
+        assert_eq!(shifted.span(), None);
+        assert_eq!(shifted.kind(), unplaced.kind());
+        assert_eq!(shifted.message(), unplaced.message());
     }
 
     // Cause frames are records only. Every constructor gives an error without

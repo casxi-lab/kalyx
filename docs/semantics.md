@@ -400,7 +400,9 @@ canonical terms, never by this text.
 **Answer lines.** Structured values of the
 [table of value kinds](#value-kinds) that do not fit a single term (`divrem`,
 `gcdex`, `squarefree`, `roots`, `root-count`, `function-value`,
-`factorization`, `partial-fractions`, `rational-function`, `query`, and kinds
+`factorization`, `partial-fractions`, `rational-function`, `query`,
+`multivariate-ring`, `multivariate-polynomial`, `multivariate-division`,
+`multivariate-factorization`, and kinds
 that later releases add) are written with an `answer` line. The fields after the versions:
 
 | Field | Bytes |
@@ -417,7 +419,7 @@ and in fields 5 to 11 of an `error-at` line:
 
 | Field | Bytes |
 | --- | --- |
-| Kind | `ResourceLimit`, `Cancelled` or `DeadlineExceeded` for a request failure; for a fault, the name of its kind: `Syntax`, `UnknownSymbol`, `DivisionByZero`, `NonIntegerExponent`, `NotPolynomial`, `Unsupported`, `Internal`, `OutsideDomain`, `VariableMismatch`, `InvalidInterval` or `ContradictoryAssumptions` |
+| Kind | `ResourceLimit`, `Cancelled` or `DeadlineExceeded` for a request failure; for a fault, the name of its kind: `Syntax`, `UnknownSymbol`, `DivisionByZero`, `NonIntegerExponent`, `NotPolynomial`, `Unsupported`, `Internal`, `OutsideDomain`, `VariableMismatch`, `InvalidInterval`, `ContradictoryAssumptions` or `InvalidBinding` |
 | Span | `start..end`, the half-open range of byte offsets into the text of the operand that the innermost cause frame of the error names, which is the input of the request for an error without a location; `-` when the error has no span |
 | Limit | for `ResourceLimit`, `Field(name)` with the name of a field of `Limits`, such as `Field(max_work)`, or `Parameter(name)` with the escaped name of a parameter of the request; otherwise `-` |
 | Scope | for `ResourceLimit` on `max_nodes` or `max_storage_bytes`, where the limit was reached: `Value`, `Frame` or `Temporary`; otherwise `-` |
@@ -496,7 +498,7 @@ error⇥0⇥0⇥0⇥DivisionByZero⇥3..6⇥-⇥-⇥-⇥-⇥division by zero
 error⇥3⇥2⇥1⇥ResourceLimit⇥2..5⇥Field(max_exponent)⇥-⇥256⇥Required(257)⇥resource limit exceeded: max_exponent
 error⇥0⇥0⇥0⇥ResourceLimit⇥-⇥Field(max_nodes)⇥Value⇥12⇥Required(17)⇥resource limit exceeded: max_nodes
 error⇥0⇥0⇥0⇥UnknownSymbol⇥-⇥-⇥-⇥-⇥-⇥eval requires a closed term, and the input holds a free symbol, which has no value
-error⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask and f-ask
+error⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs and mdiff
 error-at⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown role: the operation reads no operand of this role⇥1
 ```
 
@@ -562,6 +564,10 @@ the library and the encoding of its values are planned for release 0.3.
 | `partial-fractions` | the answer `Answer::PartialFractions` | [rational univariate algebra](components/algebra/contract.md) | `answer` | yes (`true` when empty) | none | [display](components/algebra/contract.md#display) | `tests/command.rs::factorization_and_rational_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::factorization_and_rational_value_kinds_display_and_parse_back` | release 0.3, planned |
 | `rational-function` | the answer `Answer::RationalFunction` | [rational univariate algebra](components/algebra/contract.md) | `answer` | yes (`true` when empty) | none | [display](components/algebra/contract.md#display) | `tests/command.rs::factorization_and_rational_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::factorization_and_rational_value_kinds_display_and_parse_back` | release 0.3, planned |
 | `query` | the answer `Answer::Query` | [function values](components/functions/contract.md) | `answer` | yes (`-` for `ask`, condition $C$ for `f-ask`) | yes (`-` when empty) | [display](components/functions/contract.md#display) | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | release 0.3, planned |
+| `multivariate-ring` | the answer `Answer::MultivariateRing` | [rational polynomial algebra](components/algebra/contract.md) | `answer` | none | none | [display](components/algebra/contract.md#display) | `tests/command.rs::multivariate_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::multivariate_value_kinds_display_and_parse_back` | release 0.3, planned |
+| `multivariate-polynomial` | the answer `Answer::MultivariatePolynomial` | [rational polynomial algebra](components/algebra/contract.md) | `answer` | none | none | [display](components/algebra/contract.md#display) | `tests/command.rs::multivariate_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::multivariate_value_kinds_display_and_parse_back` | release 0.3, planned |
+| `multivariate-division` | the answer `Answer::MultivariateDivision` | [rational polynomial algebra](components/algebra/contract.md) | `answer` | none | none | [display](components/algebra/contract.md#display) | `tests/command.rs::multivariate_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::multivariate_value_kinds_display_and_parse_back` | release 0.3, planned |
+| `multivariate-factorization` | the answer `Answer::MultivariateFactorization` | [rational polynomial algebra](components/algebra/contract.md) | `answer` | none | none | [display](components/algebra/contract.md#display) | `tests/command.rs::multivariate_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::multivariate_value_kinds_display_and_parse_back` | release 0.3, planned |
 | `number` | a shape in a term, `TermKind::Number` | [term core](components/terms/contract.md) | `value`, in its answer | none | none | [display](components/terms/contract.md#display) | `tests/terms.rs::display_bytes_are_the_same_in_two_runs`, `tests/terms.rs::construction_order_does_not_change_the_display_bytes`, `tests/terms.rs::a_display_beyond_max_output_bytes_returns_no_text` | the input grammar reads it back | `tests/syntax_properties.rs::display_text_reads_back_as_the_same_term`, `tests/syntax.rs::the_display_of_a_term_reads_back` | release 0.3, planned |
 | `constant` | a shape in a term, `TermKind::Constant` | [term core](components/terms/contract.md) | `value` or `answer`, in its answer | none | none | [display](components/terms/contract.md#display) | `tests/command.rs::new_function_expression_value_kinds_display_and_roundtrip` | the input grammar reads it back | `tests/syntax_properties.rs::seeded_1000_displayed_terms_and_conditions_parse_back_equal`, `tests/command.rs::new_function_expression_value_kinds_display_and_roundtrip` | release 0.3, planned |
 | `symbol` | a shape in a term, `TermKind::Symbol` | [term core](components/terms/contract.md) | `value`, in its answer | none | none | [display](components/terms/contract.md#display) | `tests/terms.rs::display_bytes_are_the_same_in_two_runs`, `tests/terms.rs::construction_order_does_not_change_the_display_bytes`, `tests/terms.rs::a_display_beyond_max_output_bytes_returns_no_text` | the input grammar reads it back | `tests/syntax_properties.rs::display_text_reads_back_as_the_same_term`, `tests/syntax.rs::the_display_of_a_term_reads_back` | release 0.3, planned |

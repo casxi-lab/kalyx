@@ -63,10 +63,26 @@ pub(super) enum CommandOperation {
     Ask,
     /// `f-ask`: assumption query against a function value preserving its domain condition.
     FAsk,
+    /// `poly-ring`: multivariate polynomial ring $\mathbb{Q}[x_1, \dots, x_n]$ with monomial order.
+    PolyRing,
+    /// `mpoly`: expand input into a multivariate polynomial over $\mathbb{Q}$.
+    Mpoly,
+    /// `mdiv`: ordered multivariate polynomial division with remainder.
+    Mdiv,
+    /// `mgcd`: monic multimodular multivariate greatest common divisor.
+    Mgcd,
+    /// `mfactor`: complete multivariate polynomial factorization over $\mathbb{Q}$.
+    Mfactor,
+    /// `mp-at`: evaluate a multivariate polynomial at rational points.
+    MpAt,
+    /// `msubs`: simultaneous polynomial substitution in a multivariate ring.
+    Msubs,
+    /// `mdiff`: partial derivative of a multivariate polynomial by `variable`.
+    Mdiff,
 }
 
 /// The dispatch table: each operation and its name.
-pub(super) const OPERATIONS: [(&str, CommandOperation); 20] = [
+pub(super) const OPERATIONS: [(&str, CommandOperation); 28] = [
     ("eval", CommandOperation::Eval),
     ("expand", CommandOperation::Expand),
     ("diff", CommandOperation::Diff),
@@ -87,6 +103,14 @@ pub(super) const OPERATIONS: [(&str, CommandOperation); 20] = [
     ("f-refine", CommandOperation::FRefine),
     ("ask", CommandOperation::Ask),
     ("f-ask", CommandOperation::FAsk),
+    ("poly-ring", CommandOperation::PolyRing),
+    ("mpoly", CommandOperation::Mpoly),
+    ("mdiv", CommandOperation::Mdiv),
+    ("mgcd", CommandOperation::Mgcd),
+    ("mfactor", CommandOperation::Mfactor),
+    ("mp-at", CommandOperation::MpAt),
+    ("msubs", CommandOperation::Msubs),
+    ("mdiff", CommandOperation::Mdiff),
 ];
 
 /// The signature with one required role `"divisor"`.
@@ -157,6 +181,96 @@ const PROPERTY_AND_SCOPE_SIGNATURE: Signature = Signature {
     ],
 };
 
+/// The signature with required `"variables"` and `"monomial_order"` roles.
+const MULTIVARIATE_RING_SIGNATURE: Signature = Signature {
+    roles: &[
+        Role {
+            name: "variables",
+            presence: Presence::Required,
+        },
+        Role {
+            name: "monomial_order",
+            presence: Presence::Required,
+        },
+    ],
+};
+
+/// The signature of `mdiv`: required `"variables"`, required `"monomial_order"`,
+/// and repeatable `"divisor"`.
+const MDIV_SIGNATURE: Signature = Signature {
+    roles: &[
+        Role {
+            name: "variables",
+            presence: Presence::Required,
+        },
+        Role {
+            name: "monomial_order",
+            presence: Presence::Required,
+        },
+        Role {
+            name: "divisor",
+            presence: Presence::Repeatable,
+        },
+    ],
+};
+
+/// The signature of `mgcd`: required `"variables"`, required `"monomial_order"`,
+/// and required `"right"`.
+const MGCD_SIGNATURE: Signature = Signature {
+    roles: &[
+        Role {
+            name: "variables",
+            presence: Presence::Required,
+        },
+        Role {
+            name: "monomial_order",
+            presence: Presence::Required,
+        },
+        Role {
+            name: "right",
+            presence: Presence::Required,
+        },
+    ],
+};
+
+/// The signature of `mp-at`: required `"variables"`, required `"monomial_order"`,
+/// and repeatable `"value"`.
+const MP_AT_SIGNATURE: Signature = Signature {
+    roles: &[
+        Role {
+            name: "variables",
+            presence: Presence::Required,
+        },
+        Role {
+            name: "monomial_order",
+            presence: Presence::Required,
+        },
+        Role {
+            name: "value",
+            presence: Presence::Repeatable,
+        },
+    ],
+};
+
+/// The signature of `msubs`: required `"variables"`, required `"monomial_order"`,
+/// and repeatable `"binding"`.
+const MSUBS_SIGNATURE: Signature = Signature {
+    roles: &[
+        Role {
+            name: "variables",
+            presence: Presence::Required,
+        },
+        Role {
+            name: "monomial_order",
+            presence: Presence::Required,
+        },
+        Role {
+            name: "binding",
+            presence: Presence::Repeatable,
+        },
+    ],
+};
+
 /// The names of the nested categories: the fixed steps of the library that
 /// an operation enters and that are not operations of the dispatch table. A
 /// nested frame of an error takes the name of the operation that its step
@@ -201,7 +315,7 @@ pub(super) fn lookup(name: &str) -> Result<(&'static str, CommandOperation)> {
     Err(Error::new(
         FaultKind::Unsupported,
         None,
-        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask and f-ask",
+        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs and mdiff",
     ))
 }
 
@@ -226,6 +340,14 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         CommandOperation::Refine => REFINE_SIGNATURE,
         CommandOperation::Fexpr | CommandOperation::FRefine => SCOPE_SIGNATURE,
         CommandOperation::Ask | CommandOperation::FAsk => PROPERTY_AND_SCOPE_SIGNATURE,
+        CommandOperation::PolyRing
+        | CommandOperation::Mpoly
+        | CommandOperation::Mfactor
+        | CommandOperation::Mdiff => MULTIVARIATE_RING_SIGNATURE,
+        CommandOperation::Mdiv => MDIV_SIGNATURE,
+        CommandOperation::Mgcd => MGCD_SIGNATURE,
+        CommandOperation::MpAt => MP_AT_SIGNATURE,
+        CommandOperation::Msubs => MSUBS_SIGNATURE,
     }
 }
 
@@ -259,6 +381,16 @@ pub(super) fn run(
         CommandOperation::FRefine => f_refine(name, &table, request, context),
         CommandOperation::Ask => ask(name, &table, request, context),
         CommandOperation::FAsk => f_ask(name, &table, request, context),
+        CommandOperation::PolyRing => {
+            super::multivariate::poly_ring(name, &table, request, context)
+        }
+        CommandOperation::Mpoly => super::multivariate::mpoly(name, &table, request, context),
+        CommandOperation::Mdiv => super::multivariate::mdiv(name, &table, request, context),
+        CommandOperation::Mgcd => super::multivariate::mgcd(name, &table, request, context),
+        CommandOperation::Mfactor => super::multivariate::mfactor(name, &table, request, context),
+        CommandOperation::MpAt => super::multivariate::mp_at(name, &table, request, context),
+        CommandOperation::Msubs => super::multivariate::msubs(name, &table, request, context),
+        CommandOperation::Mdiff => super::multivariate::mdiff(name, &table, request, context),
     }
 }
 
@@ -796,7 +928,7 @@ fn read_required_number(
 
 /// Extracts a rational number from a parsed `Term`, reporting
 /// `Fault(UnknownSymbol)` with the operand's cause frame if it holds a symbol.
-fn extract_number(name: &'static str, index: u64, term: &Term) -> Result<Rational> {
+pub(super) fn extract_number(name: &'static str, index: u64, term: &Term) -> Result<Rational> {
     match term.as_number() {
         Some(number) => Ok(number.clone()),
         None => Err(operands::at_operand(
@@ -869,7 +1001,7 @@ fn ring(variable: &str, context: &mut Context) -> Result<PolynomialRing> {
 
 /// The error of a variable that the ring rejected, without a span; a request
 /// failure of the charge, which has no span, stays as it is.
-fn variable_error(error: Error) -> Error {
+pub(super) fn variable_error(error: Error) -> Error {
     match error.kind() {
         ErrorKind::Fault(FaultKind::Syntax) => Error::new(
             FaultKind::Syntax,

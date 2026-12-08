@@ -9,12 +9,14 @@ factorization over $\mathbb{Q}$ with checked irreducibility certificates,
 univariate rational function values and partial fraction decomposition, ordered
 multivariate polynomial division with remainder, multimodular multivariate
 greatest common divisor, complete multivariate factorization over $\mathbb{Q}$,
-their display grammars and value kinds, and the nine
-univariate command-entry operations `divrem`, `gcd`, `gcdex`, `resultant`,
-`discriminant`, `compose`, `squarefree`, `factor` and `apart`. It applies to
-the module `src/algebra.rs` with its submodules in `src/algebra/`, to the
-answer types and formatting in `src/command.rs` and `src/command/line.rs`, and
-to the operation handlers in `src/command/dispatch.rs`.
+their display grammars and value kinds, the nine univariate command-entry
+operations `divrem`, `gcd`, `gcdex`, `resultant`, `discriminant`, `compose`,
+`squarefree`, `factor` and `apart`, and the eight multivariate command-entry
+operations `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`,
+and `mdiff`. It applies to the module `src/algebra.rs` with its submodules in
+`src/algebra/`, to the answer types and formatting in `src/command.rs` and
+`src/command/line.rs`, and to the operation handlers in
+`src/command/dispatch.rs` and `src/command/multivariate.rs`.
 
 The [architecture](../../architecture.md#later-foundations) places this
 component among the later foundations of release 0.2, and the
@@ -32,7 +34,8 @@ output line formats and the table of value kinds to
 [command entry](../command/contract.md).
 
 **Status.** Implemented in `src/algebra.rs`, `src/algebra/`, `src/command.rs`,
-`src/command/line.rs` and `src/command/dispatch.rs` at tier A1 (tested with a
+`src/command/line.rs`, `src/command/dispatch.rs`, and
+`src/command/multivariate.rs` at tier A1 (tested with a
 written contract). The algorithms and command handlers are written anew for
 kalyx after the design rules of the architecture.
 
@@ -52,16 +55,21 @@ kalyx after the design rules of the architecture.
     `MULTIVARIATE_GCD_MAX_PRIMES` and `MULTIVARIATE_GCD_MAX_PRIME_MODULUS`),
     and complete multivariate factorization (`factor_multivariate`,
     `MultivariateFactorization`, and `MultivariateFactor`).
-  - Command-entry answer types in `kalyx::command`: `DivremAnswer` and
-    `GcdexAnswer`, the `Answer::Divrem`, `Answer::Gcdex`, `Answer::Squarefree`,
-    `Answer::Factorization`, `Answer::PartialFractions`, and
-    `Answer::RationalFunction` variants, and their `answer` line serialization
-    in `kalyx::command::serialize`.
+  - Command-entry answer types in `kalyx::command`: `DivremAnswer`,
+    `GcdexAnswer`, and `MultivariatePolynomialAnswer`, the `Answer::Divrem`,
+    `Answer::Gcdex`, `Answer::Squarefree`, `Answer::Factorization`,
+    `Answer::PartialFractions`, `Answer::RationalFunction`,
+    `Answer::MultivariateRing`, `Answer::MultivariatePolynomial`,
+    `Answer::MultivariateDivision`, and `Answer::MultivariateFactorization`
+    variants, and their `answer` line serialization in
+    `kalyx::command::serialize`.
   - Command-entry dispatch in `execute` for `divrem`, `gcd`, `gcdex`,
-    `resultant`, `discriminant`, `compose`, `squarefree`, `factor`, and
-    `apart`.
+    `resultant`, `discriminant`, `compose`, `squarefree`, `factor`, `apart`,
+    `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`, and
+    `mdiff`.
   - The display grammars of `divrem`, `gcdex`, `squarefree`, `factorization`,
-    `rational-function`, `partial-fractions`, `multivariate-division`, and
+    `rational-function`, `partial-fractions`, `multivariate-ring`,
+    `multivariate-polynomial`, `multivariate-division`, and
     `multivariate-factorization`, plus `format_conditions` for
     `RationalFunction` and `PartialFractions`, with their exact output byte
     accounting.
@@ -159,16 +167,25 @@ The module `kalyx::command` adds:
 - `GcdexAnswer`, with `left() -> &Term`, `right() -> &Term`, `gcd() -> &Term`,
   and `format_display(&self, context) -> Result<String>`, deriving `Clone` and
   `Debug`.
+- `MultivariatePolynomialAnswer`, with `ring() -> &MultivariateRing<Rationals>`,
+  `polynomial() -> &MultivariatePolynomial<Rationals>`, and
+  `format_display(&self, context) -> Result<String>`, deriving `Clone` and
+  `Debug`.
 - `Answer::Divrem(DivremAnswer)`, `Answer::Gcdex(GcdexAnswer)`,
   `Answer::Squarefree(SquarefreeDecomposition)`,
   `Answer::Factorization(Factorization)`,
-  `Answer::PartialFractions(PartialFractions)`, and
-  `Answer::RationalFunction(RationalFunction)` on the `#[non_exhaustive]` enum
-  `Answer`.
+  `Answer::PartialFractions(PartialFractions)`,
+  `Answer::RationalFunction(RationalFunction)`,
+  `Answer::MultivariateRing(MultivariateRing<Rationals>)`,
+  `Answer::MultivariatePolynomial(MultivariatePolynomialAnswer)`,
+  `Answer::MultivariateDivision(MultivariateDivision)`, and
+  `Answer::MultivariateFactorization(MultivariateFactorization)` on the
+  `#[non_exhaustive]` enum `Answer`.
 
 Every function and formatting method takes `context: &mut Context` last
 ([convention 1](../../conventions/public-api.md#1-request-context-last)).
-`DivremAnswer`, `GcdexAnswer`, `SquarefreeDecomposition`, `SquarefreeFactor`,
+`DivremAnswer`, `GcdexAnswer`, `MultivariatePolynomialAnswer`,
+`SquarefreeDecomposition`, `SquarefreeFactor`,
 `Factorization`, `IrreducibleFactor`, `RationalFunction`, `PartialFractions`,
 `PartialFractionTerm`, `MultivariateDivision`, `MultivariateFactor`, and
 `MultivariateFactorization` keep their fields private and
@@ -601,10 +618,13 @@ contract and are not named in `MultivariateFactorization`.
 
 ## Display
 
-Six answer value kinds (`divrem`, `gcdex`, `squarefree`, `factorization`,
-`partial-fractions`, and `rational-function`) are serialized as 8-field
-`answer` lines by `kalyx::command::serialize`: `divrem`, `gcdex`, `squarefree`,
-and `factorization` carry condition `-` and assumptions `-`, while
+Ten answer value kinds (`divrem`, `gcdex`, `squarefree`, `factorization`,
+`partial-fractions`, `rational-function`, `multivariate-ring`,
+`multivariate-polynomial`, `multivariate-division`, and
+`multivariate-factorization`) are serialized as 8-field `answer` lines by
+`kalyx::command::serialize`: `divrem`, `gcdex`, `squarefree`, `factorization`,
+`multivariate-ring`, `multivariate-polynomial`, `multivariate-division`, and
+`multivariate-factorization` carry condition `-` and assumptions `-`, while
 `partial-fractions` and `rational-function` carry their formatted denominator
 condition in the `CONDITION` column and assumptions `-`, as
 [the output lines](../../semantics.md#output-lines) state:
@@ -678,10 +698,22 @@ condition in the `CONDITION` column and assumptions `-`, as
   two or more conditions (parenthesizing `<p_i>` when its leftmost token is the
   keyword `true` or `false`). Temporary storage is guarded by `Context::mark` /
   `Context::restore` so zero temporary storage leaks on success or failure.
-In addition, the library-level multivariate division and factorization results
-provide single-line printable ASCII display formatters (not yet serialized as
-`Answer` variants by `kalyx::command::serialize`):
-
+- **`multivariate-ring`**: single-line printable ASCII
+  ```text
+  multivariate-ring-text = "Q[" , [ identifier , { "," , identifier } ] ,
+                           "]; order: " , ( "lex" | "grlex" | "grevlex" ) ;
+  ```
+  for example `"Q[x,y]; order: lex"` and, for a 0-variable ring,
+  `"Q[]; order: lex"`. Every piece charges its exact byte count through
+  `Context::charge_output` before being written, with no partial output on
+  failure.
+- **`multivariate-polynomial`** (`MultivariatePolynomialAnswer::format_display`):
+  single-line printable ASCII writing `"0"` for the zero polynomial and
+  otherwise terms in strictly descending monomial order under `ring.order()`,
+  joining positive-exponent variables with `"*"` and `"^e"` for $e \gt 1$ (for
+  example `"x^2 + 2*x*y + y^2"`). Each term charges one work unit, checks
+  `max_integer_bits` on its coefficient, and charges every emitted byte via
+  `Context::charge_output` before appending.
 - **`multivariate-division`** (`MultivariateDivision::format_display`):
   single-line printable ASCII
   ```text
@@ -740,33 +772,94 @@ Each operation is registered in the single dispatch table of
 | `squarefree` | `input`; no table roles; `variable` | `Answer::Squarefree` (`answer` line, kind `squarefree`) |
 | `factor` | `input`; no table roles; `variable` | `Answer::Factorization` (`answer` line, kind `factorization`) or `Settled::State(MathState::NotApplicable)` |
 | `apart` | `input`; no table roles; `variable` | `Answer::PartialFractions` (`answer` line, kind `partial-fractions`) or `Settled::State(MathState::NotApplicable)` |
+| `poly-ring` | required roles `variables` and `monomial_order`; `input` and `variable` ignored | `Answer::MultivariateRing` (`answer` line, kind `multivariate-ring`) |
+| `mpoly` | `input`; required roles `variables` and `monomial_order` | `Answer::MultivariatePolynomial` (`answer` line, kind `multivariate-polynomial`) |
+| `mdiv` | `input`; required roles `variables` and `monomial_order`; repeatable role `divisor` (start symbol `input`) | `Answer::MultivariateDivision` (`answer` line, kind `multivariate-division`) |
+| `mgcd` | `input`; required roles `variables`, `monomial_order`, and `right` (start symbol `input`) | `Answer::MultivariatePolynomial` (`answer` line, kind `multivariate-polynomial`) |
+| `mfactor` | `input`; required roles `variables` and `monomial_order` | `Answer::MultivariateFactorization` (`answer` line, kind `multivariate-factorization`) |
+| `mp-at` | `input`; required roles `variables` and `monomial_order`; repeatable role `value` (start symbol `input`) | `Answer::Term` (`value` line) |
+| `msubs` | `input`; required roles `variables` and `monomial_order`; repeatable role `binding` (`name = expr`) | `Answer::MultivariatePolynomial` (`answer` line, kind `multivariate-polynomial`) |
+| `mdiff` | `input`; required roles `variables` and `monomial_order`; `variable` | `Answer::MultivariatePolynomial` (`answer` line, kind `multivariate-polynomial`) |
 
 - **Step order and errors.** After checking settings, operation name, operand
-  table entries, and required roles, `execute` validates `variable` via
-  `PolynomialRing::new(Rationals, &request.variable, context)` (reporting
-  `Syntax`, `Unsupported`, or variable-charge resource/interrupt failures such
-  as `ResourceLimit(Work)`, `Cancelled`, or `DeadlineExceeded`, each without a
-  span or cause frame), checks `max_input_bytes` across all operands when the
-  table is nonempty, and parses `input` (operand `0`, attaching
-  `CauseFrame::new(operation, 0)` on syntax or `NonIntegerExponent` failures)
-  and any role operand (at its table index $k \ge 1$, attaching
-  `CauseFrame::new(operation, k)` on failure).
-  - For polynomial operations (`divrem`, `gcd`, `gcdex`, `resultant`,
-    `discriminant`, `compose`, `squarefree`, and `factor`), `execute` expands
-    each operand in the ring (attaching `CauseFrame::new(operation, 0)` for
-    `input` and `CauseFrame::new(operation, k)` for the role operand on
-    `UnknownSymbol`, `NotPolynomial`, or resource/interrupt failures), runs the
-    underlying algorithm (attaching `CauseFrame::new(operation, 0)` on failure,
-    including `divrem`'s `Fault(DivisionByZero)`), and converts polynomial or
-    rational outputs back to canonical `Term`s where applicable (attaching
-    `CauseFrame::new(operation, 0)` on failure).
-  - For `apart`, `execute` validates `variable` via `PolynomialRing::new`
-    (without span or cause frame, matching the unary polynomial step order),
-    parses `input` (operand `0`), builds `RationalFunction::from_term(&ring,
-    &term, context)` (attaching `CauseFrame::new("apart", 0)` on
-    `DivisionByZero`, `UnknownSymbol`, `NotPolynomial`, or resource/interrupt
-    failures), and runs `partial_fractions(&rational, context)` (attaching
-    `CauseFrame::new("apart", 0)` on failure).
+  table entries, and required roles:
+  - For univariate polynomial operations (`divrem`, `gcd`, `gcdex`, `resultant`,
+    `discriminant`, `compose`, `squarefree`, `factor`, and `apart`), `execute`
+    validates `variable` via
+    `PolynomialRing::new(Rationals, &request.variable, context)` (reporting
+    `Syntax`, `Unsupported`, or variable-charge resource/interrupt failures such
+    as `ResourceLimit(Work)`, `Cancelled`, or `DeadlineExceeded`, each without a
+    span or cause frame), checks `max_input_bytes` across all operands when the
+    table is nonempty, and parses `input` (operand `0`, attaching
+    `CauseFrame::new(operation, 0)` on syntax or `NonIntegerExponent` failures)
+    and any role operand (at its table index $k \ge 1$, attaching
+    `CauseFrame::new(operation, k)` on failure).
+    - For `divrem`, `gcd`, `gcdex`, `resultant`, `discriminant`, `compose`,
+      `squarefree`, and `factor`, `execute` expands each operand in the ring
+      (attaching `CauseFrame::new(operation, 0)` for `input` and
+      `CauseFrame::new(operation, k)` for the role operand on `UnknownSymbol`,
+      `NotPolynomial`, or resource/interrupt failures), runs the underlying
+      algorithm (attaching `CauseFrame::new(operation, 0)` on failure,
+      including `divrem`'s `Fault(DivisionByZero)`), and converts polynomial or
+      rational outputs back to canonical `Term`s where applicable (attaching
+      `CauseFrame::new(operation, 0)` on failure).
+    - For `apart`, `execute` parses `input` (operand `0`), builds
+      `RationalFunction::from_term(&ring, &term, context)` (attaching
+      `CauseFrame::new("apart", 0)` on `DivisionByZero`, `UnknownSymbol`,
+      `NotPolynomial`, or resource/interrupt failures), and runs
+      `partial_fractions(&rational, context)` (attaching
+      `CauseFrame::new("apart", 0)` on failure).
+  - For multivariate operations (`poly-ring`, `mpoly`, `mdiv`, `mgcd`,
+    `mfactor`, `mp-at`, `msubs`, and `mdiff`):
+    - `mdiff` is the only multivariate operation that reads `Request.variable`.
+      It validates `Request.variable` first at step 5 as a valid non-reserved
+      symbol name (reporting `Fault(Syntax)` or `Fault(Unsupported)` without a
+      span or cause frame, without constructing a univariate ring). The other
+      seven multivariate operations ignore `Request.variable`, and `poly-ring`
+      also ignores `Request.input`.
+    - Step 6 checks the byte sum of `input` and all operand table entries
+      against `max_input_bytes`.
+    - Step 7 reads `variables` (role 0, frame `entry.index`) as a
+      comma-separated list of distinct non-reserved identifiers (empty or
+      whitespace-only text gives $\mathbb{Q}[]$; empty segments such as `,x`,
+      `x,`, or `x,,y`, invalid identifiers, reserved names `pi`/`i`/`undefined`,
+      and duplicates fail with `Fault(Syntax)` and exact byte span into the
+      operand), reads `monomial_order` (role 1, frame `entry.index`) as exact
+      `lex`, `grlex`, or `grevlex` (failing with `Fault(Syntax)` and trimmed
+      span otherwise), and builds `MultivariateRing::new(Rationals, ...)`
+      (errors framed at `variables`).
+    - All multivariate operations other than `poly-ring` parse `input` (operand
+      `0`) via `kalyx::syntax::parse` and expand it via
+      `MultivariateRing::expand` (operand `0`).
+    - `mdiv` parses and expands each repeatable `divisor` entry at its own
+      operand index (`0` divisors allowed) and delegates to
+      `multivariate_divide` (operand `0`; any zero divisor fails with
+      `Fault(DivisionByZero)`).
+    - `mgcd` parses and expands required `right` at its operand index and
+      delegates to `multivariate_gcd` (operand `0`).
+    - `mfactor` delegates to `factor_multivariate` (operand `0`).
+    - `mp-at` parses each repeatable `value` entry at its operand index and
+      requires a closed rational number (`Fault(UnknownSymbol)` at the entry's
+      index otherwise), then calls `MultivariateRing::evaluate` (operand `0`,
+      reporting `Fault(OutsideDomain)` when the number of `value` operands
+      differs from `ring.variables().len()`, including `0` values for
+      $\mathbb{Q}[]$) and wraps the result via `Term::number`.
+    - `msubs` parses each repeatable `binding` entry at its operand index in
+      table order as `name = expr`: missing `=`, comparison operators
+      (`!=`, `<=`, `>=`, `==`), empty/malformed/reserved left-hand name, empty
+      right-hand side, or a duplicate bound variable fails with
+      `Fault(InvalidBinding)` and exact byte span into the binding operand;
+      errors from parsing the non-empty right-hand expression preserve their
+      own error kind (`Syntax`, `DivisionByZero`, `NonIntegerExponent`,
+      `OutsideDomain`, `ResourceLimit`, `Cancelled`, `DeadlineExceeded`) with
+      the span shifted by the right-hand byte offset and framed at the entry's
+      index; a valid bound name absent from `ring.variables()` fails with
+      `Fault(UnknownSymbol)` at the entry's index; each right-hand term is
+      expanded in `ring` at the entry's index; and `MultivariateRing::substitute`
+      performs simultaneous substitution (operand `0`).
+    - `mdiff` calls `MultivariateRing::derivative(&poly, &request.variable,
+      context)` (operand `0`, reporting `Fault(UnknownSymbol)` when
+      `Request.variable` is not a variable of `ring`).
 - **State propagation (`factor` and `apart`).** Both `factor` and `apart`
   propagate `Settled::State(MathState::NotApplicable)` untouched when complete
   factorization legitimately abandons a bounded verification method.
@@ -938,6 +1031,33 @@ and `apart`:
   1,000 fixed-seed random `factor` and `apart` requests through `execute` and
   `serialize` on a 2 MiB test thread stack with zero panics, bounded fallback
   error lines, bounded nested frames, and zero retained storage.
+
+For command-entry dispatch, foundation call verification, display value kinds,
+slice replay, resource boundaries, cancellation, and random testing of the
+eight multivariate commands (`poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`,
+`mp-at`, `msubs`, and `mdiff`):
+
+- `src/command/tests.rs::mgcd_and_mfactor_command_entries_exercise_multivariate_foundations`:
+  verifies through the public `mgcd` and `mfactor` command entries that both
+  exercise `MultivariateRing`, `MonomialOrder`, `PrimeField`, and `number::crt`,
+  that `mfactor` delegates to `factor_univariate`, and that `mgcd` never
+  invokes univariate or multivariate factorization.
+- `src/command/tests.rs::value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass`:
+  verifies the 28-operation dispatch table, operation index, 15 `Answer`
+  variants in the value-kinds table, `api/root-names.txt` (35 entries),
+  `api/public-enums.txt`, `FaultKind::InvalidBinding`, and the updated fallback
+  line bounds ($M = 283$, $B = 574$).
+- `tests/command.rs::multivariate_value_kinds_display_and_parse_back`:
+  determinism across runs, exact per-byte `Context::output_used()` accounting,
+  tight `max_output_bytes` rejection with no partial output, and display-grammar
+  readback for `multivariate-ring`, `multivariate-polynomial`,
+  `multivariate-division`, and `multivariate-factorization`.
+- Integration, slice replay, resource-limit/cancellation boundary, and seeded
+  random tests covering all eight multivariate commands (positive/negative
+  cases, `mp-at` `OutsideDomain` on value-count mismatch, `msubs`
+  `InvalidBinding` and RHS span shifting, `mdiff` variable validation, exact
+  `Work`/`Nodes`/`StorageBytes`/`OutputBytes` boundaries, and cancellation at
+  every charge point with `Storage::ZERO` retained).
 
 ## Current deviations
 

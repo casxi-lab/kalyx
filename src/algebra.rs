@@ -111,16 +111,13 @@ pub use factorization::{
 };
 pub use gcd::{MULTIMODULAR_GCD_MAX_PRIMES, multimodular_gcd};
 #[cfg(test)]
-#[allow(
-    unused_imports,
-    reason = "test-only instrumentation hooks consumed across unit test suites"
-)]
-pub(crate) use multivariate::multivariate_counters;
+pub(crate) use multivariate::multivariate_counters as multivariate_foundation_counters;
 pub use multivariate::{
     MULTIVARIATE_GCD_MAX_PRIME_MODULUS, MULTIVARIATE_GCD_MAX_PRIMES, MultivariateDivision,
     MultivariateFactor, MultivariateFactorization, factor_multivariate, multivariate_divide,
     multivariate_gcd,
 };
+pub(crate) use multivariate::{format_multivariate_polynomial, format_multivariate_ring};
 pub use rational::{PartialFractionTerm, PartialFractions, RationalFunction, partial_fractions};
 pub use resultant::{discriminant, subresultant_resultant};
 pub use squarefree::{SquarefreeDecomposition, SquarefreeFactor, yun_squarefree};
