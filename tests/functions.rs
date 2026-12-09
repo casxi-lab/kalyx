@@ -20,6 +20,7 @@
 )]
 mod support;
 
+use std::collections::BTreeMap;
 use std::panic::catch_unwind;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
@@ -27,7 +28,7 @@ use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use kalyx::assumptions::{Assumptions, Property};
 use kalyx::command::{Answer, serialize};
 use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
-use kalyx::functions::{FunctionValue, remove_negative_exponents};
+use kalyx::functions::{FunctionValue, SeriesExpansion, remove_negative_exponents};
 use kalyx::number::{Integer, Rational};
 use kalyx::syntax::{parse, parse_condition, parse_scope};
 use kalyx::term::{CallClass, CondShape, Term, TermKind};
@@ -4921,4 +4922,1221 @@ fn porting_and_fixtures_readme_match_copied_fixture_sha256() {
         !porting.contains("| `src/algebra/rational.rs`"),
         "PORTING.md must not list a ported Rust source row for src/algebra/rational.rs"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Taylor and Laurent series expansion integration tests
+
+fn expand_series(
+    expr_src: &str,
+    scope: Assumptions,
+    var: &str,
+    center_src: &str,
+    order: u64,
+    ctx: &mut Context,
+) -> SeriesExpansion {
+    let fv = parse_fv(expr_src, scope, ctx);
+    let center = parse(center_src, ctx)
+        .unwrap_or_else(|err| panic!("failed to parse center `{center_src}`: {err}"));
+    fv.series(var, &center, order, ctx).unwrap_or_else(|err| {
+        panic!("expected series({expr_src}, {var}, {center_src}, {order}) to succeed, got {err}")
+    })
+}
+
+fn assert_series_coeffs(series: &SeriesExpansion, want: &[(i64, &str)], ctx: &mut Context) {
+    assert!(
+        series.is_evaluated(),
+        "expected evaluated series, got {}",
+        series.display(ctx).unwrap()
+    );
+    let coeffs = series.coefficients().unwrap();
+    let order_i64 = i64::try_from(series.order()).unwrap();
+    for pair in coeffs.windows(2) {
+        assert!(
+            pair[0].0 < pair[1].0,
+            "coefficients not strictly ascending: {}",
+            series.display(ctx).unwrap()
+        );
+    }
+    for (k, _) in coeffs {
+        assert!(
+            *k < order_i64,
+            "coefficient exponent {k} >= order {order_i64} in {}",
+            series.display(ctx).unwrap()
+        );
+    }
+    assert_eq!(
+        coeffs.len(),
+        want.len(),
+        "coefficient count mismatch: got {}",
+        series.display(ctx).unwrap()
+    );
+    for ((got_k, got_t), (want_k, want_src)) in coeffs.iter().zip(want.iter()) {
+        assert_eq!(
+            got_k,
+            want_k,
+            "exponent mismatch in {}",
+            series.display(ctx).unwrap()
+        );
+        assert_term_eq(got_t, want_src, ctx);
+    }
+}
+
+fn assert_series_unevaluated(
+    series: &SeriesExpansion,
+    var: &str,
+    center_src: &str,
+    order: u64,
+    ctx: &mut Context,
+) {
+    assert!(
+        !series.is_evaluated(),
+        "expected unevaluated series, got {}",
+        series.display(ctx).unwrap()
+    );
+    assert!(series.coefficients().is_none());
+    assert_eq!(series.variable(), var);
+    assert_term_eq(series.center(), center_src, ctx);
+    assert_eq!(series.order(), order);
+    let expected_center = parse(center_src, ctx).unwrap().display(ctx).unwrap();
+    let expected_text =
+        format!("series({var}, center: {expected_center}, order: {order}; unevaluated)");
+    assert_eq!(series.display(ctx).unwrap(), expected_text);
+}
+
+fn is_term_exact_zero(term: &Term) -> bool {
+    if let Some(q) = term.as_number() {
+        return q.is_zero();
+    }
+    if let Some((coeff, _)) = term.as_product() {
+        return coeff.is_zero();
+    }
+    false
+}
+
+/// Independent truncated Cauchy product of two evaluated series coefficient lists.
+fn cauchy_product_coeffs(
+    left: &[(i64, Term)],
+    right: &[(i64, Term)],
+    order: i64,
+    ctx: &mut Context,
+) -> Vec<(i64, Term)> {
+    let mut acc: BTreeMap<i64, Term> = BTreeMap::new();
+    for (i, a) in left {
+        for (j, b) in right {
+            let k = i + j;
+            if k >= order {
+                continue;
+            }
+            let raw_prod = Term::product(&[a.clone(), b.clone()], ctx).unwrap();
+            let (prod, _) = remove_negative_exponents(&raw_prod, ctx).unwrap();
+            let next = match acc.remove(&k) {
+                Some(prev) => {
+                    let raw_sum = Term::sum(&[prev, prod], ctx).unwrap();
+                    let (sum, _) = remove_negative_exponents(&raw_sum, ctx).unwrap();
+                    sum
+                }
+                None => prod,
+            };
+            if !is_term_exact_zero(&next) {
+                acc.insert(k, next);
+            }
+        }
+    }
+    acc.into_iter().collect()
+}
+
+fn binomial_coeff(n: u64, k: u64, ctx: &mut Context) -> Rational {
+    let k = k.min(n - k);
+    let mut acc = Rational::from(1_i64);
+    for i in 1..=k {
+        let num = Rational::from(i64::try_from(n - k + i).unwrap());
+        let den = Rational::from(i64::try_from(i).unwrap());
+        acc = acc.multiply(&num, ctx).unwrap().divide(&den, ctx).unwrap();
+    }
+    acc
+}
+
+fn factorial_rational(n: u64, ctx: &mut Context) -> Rational {
+    let mut acc = Rational::from(1_i64);
+    for i in 2..=n {
+        let factor = Rational::from(i64::try_from(i).unwrap());
+        acc = acc.multiply(&factor, ctx).unwrap();
+    }
+    acc
+}
+
+#[test]
+fn series_expansion_reports_center_order_truncation_coefficients_and_condition() {
+    let c = &mut default_context();
+    let empty = Assumptions::new();
+    let x_real = parse_scope("x: real", c).unwrap();
+    let zero = parse("0", c).unwrap();
+
+    // 1. Regular Taylor series retaining domain condition: `x/x` at 0.
+    let fv_ratio = parse_fv("x / x", empty.clone(), c);
+    let s_ratio = fv_ratio.series("x", &zero, 4, c).unwrap();
+    assert!(s_ratio.is_evaluated());
+    assert_eq!(s_ratio.variable(), "x");
+    assert_term_eq(s_ratio.center(), "0", c);
+    assert_eq!(s_ratio.order(), 4);
+    assert_series_coeffs(&s_ratio, &[(0, "1")], c);
+    assert_cond_eq(s_ratio.condition(), "x != 0", c);
+    assert_eq!(s_ratio.assumptions(), &empty);
+    assert!(s_ratio.source().equals(&fv_ratio, c).unwrap());
+    assert_eq!(
+        s_ratio.display(c).unwrap(),
+        "series(x, center: 0, order: 4; coefficients: [0: 1]; O((x-(0))^4))"
+    );
+
+    // 2. Regular Taylor series retaining call domain condition and scope: `tan(x)` at 0.
+    let fv_tan = parse_fv("tan(x)", x_real.clone(), c);
+    let s_tan = fv_tan.series("x", &zero, 6, c).unwrap();
+    assert!(s_tan.is_evaluated());
+    assert_eq!(s_tan.variable(), "x");
+    assert_term_eq(s_tan.center(), "0", c);
+    assert_eq!(s_tan.order(), 6);
+    assert_series_coeffs(&s_tan, &[(1, "1"), (3, "1/3"), (5, "2/15")], c);
+    assert_cond_eq(s_tan.condition(), "cos(x) != 0", c);
+    assert_eq!(s_tan.assumptions(), &x_real);
+    assert!(s_tan.source().equals(&fv_tan, c).unwrap());
+    assert_eq!(
+        s_tan.display(c).unwrap(),
+        "series(x, center: 0, order: 6; coefficients: [1: 1, 3: 1/3, 5: 2/15]; O((x-(0))^6))"
+    );
+
+    // Exact StorageCost accounting on an evaluated expansion.
+    let mut expected_tan_storage = fv_tan
+        .storage()
+        .saturating_add(Storage::new(0, 1))
+        .saturating_add(s_tan.center().storage())
+        .saturating_add(s_tan.condition().storage())
+        .saturating_add(s_tan.assumptions().storage());
+    for (_, term) in s_tan.coefficients().unwrap() {
+        expected_tan_storage = expected_tan_storage
+            .saturating_add(term.storage())
+            .saturating_add(Storage::new(1, 16));
+    }
+    assert_eq!(s_tan.storage(), expected_tan_storage);
+
+    // 3. `order == 0` on a regular input (`sin(x)` at 0) yields empty coefficients and `O((x-(0))^0)`.
+    let fv_sin = parse_fv("sin(x)", empty.clone(), c);
+    let s_sin0 = fv_sin.series("x", &zero, 0, c).unwrap();
+    assert!(s_sin0.is_evaluated());
+    assert_eq!(s_sin0.order(), 0);
+    assert_eq!(s_sin0.coefficients().map(<[_]>::len), Some(0));
+    assert_cond_eq(s_sin0.condition(), "true", c);
+    assert_eq!(
+        s_sin0.display(c).unwrap(),
+        "series(x, center: 0, order: 0; coefficients: []; O((x-(0))^0))"
+    );
+
+    // 4. `order == 0` on a pole input (`1/sin(x)` at 0) retains principal-part terms.
+    let s_pole0 = expand_series("1 / sin(x)", empty.clone(), "x", "0", 0, c);
+    assert!(s_pole0.is_evaluated());
+    assert_eq!(s_pole0.order(), 0);
+    assert_series_coeffs(&s_pole0, &[(-1, "1")], c);
+    assert_eq!(
+        s_pole0.display(c).unwrap(),
+        "series(x, center: 0, order: 0; coefficients: [-1: 1]; O((x-(0))^0))"
+    );
+
+    // 5. Unevaluated series (`log(x)` at 0) preserves complete metadata and storage cost.
+    let fv_log = parse_fv("log(x)", x_real.clone(), c);
+    let s_log = fv_log.series("x", &zero, 4, c).unwrap();
+    assert_series_unevaluated(&s_log, "x", "0", 4, c);
+    assert_cond_eq(s_log.condition(), "x != 0", c);
+    assert_eq!(s_log.assumptions(), &x_real);
+    assert!(s_log.source().equals(&fv_log, c).unwrap());
+    let expected_log_storage = fv_log
+        .storage()
+        .saturating_add(Storage::new(0, 1))
+        .saturating_add(s_log.center().storage())
+        .saturating_add(s_log.condition().storage())
+        .saturating_add(s_log.assumptions().storage());
+    assert_eq!(s_log.storage(), expected_log_storage);
+
+    // 6. Structural `equals`: true on equal expansions; false when any field differs.
+    let s_sin4_a = fv_sin.series("x", &zero, 4, c).unwrap();
+    let s_sin4_b = parse_fv("sin(x)", empty.clone(), c)
+        .series("x", &zero, 4, c)
+        .unwrap();
+    assert!(s_sin4_a.equals(&s_sin4_b, c).unwrap());
+    let s_log_b = parse_fv("log(x)", x_real.clone(), c)
+        .series("x", &zero, 4, c)
+        .unwrap();
+    assert!(s_log.equals(&s_log_b, c).unwrap());
+
+    // Variable differs (`x` vs `y` on constant `1`).
+    let s_const_x = expand_series("1", empty.clone(), "x", "0", 4, c);
+    let s_const_y = expand_series("1", empty.clone(), "y", "0", 4, c);
+    assert!(!s_const_x.equals(&s_const_y, c).unwrap());
+
+    // Center differs (`0` vs `1`).
+    let one = parse("1", c).unwrap();
+    let s_sin4_c1 = fv_sin.series("x", &one, 4, c).unwrap();
+    assert!(!s_sin4_a.equals(&s_sin4_c1, c).unwrap());
+
+    // Order differs (`4` vs `6`).
+    let s_sin6 = fv_sin.series("x", &zero, 6, c).unwrap();
+    assert!(!s_sin4_a.equals(&s_sin6, c).unwrap());
+
+    // Coefficients differ (`sin(x)` vs `cos(x)`), and evaluated vs unevaluated.
+    let s_cos4 = expand_series("cos(x)", empty.clone(), "x", "0", 4, c);
+    assert!(!s_sin4_a.equals(&s_cos4, c).unwrap());
+    assert!(!s_sin4_a.equals(&s_log, c).unwrap());
+
+    // Condition differs (`1` with `true` vs `1` with `x != 0`, identical coefficients `[0: 1]`).
+    let fv_one_cond = FunctionValue::new(
+        one.clone(),
+        parse_condition("x != 0", c).unwrap(),
+        empty.clone(),
+        c,
+    )
+    .unwrap();
+    let s_one_cond = fv_one_cond.series("x", &zero, 4, c).unwrap();
+    assert!(!s_const_x.equals(&s_one_cond, c).unwrap());
+
+    // Assumptions differ (`{}` vs `{x: real}`).
+    let s_sin4_real = parse_fv("sin(x)", x_real, c)
+        .series("x", &zero, 4, c)
+        .unwrap();
+    assert!(!s_sin4_a.equals(&s_sin4_real, c).unwrap());
+
+    // Source differs despite matching coefficients (`sin(x)` vs `x` at order 2 both give `[1: 1]`).
+    let s_sin2 = fv_sin.series("x", &zero, 2, c).unwrap();
+    let s_x2 = expand_series("x", empty, "x", "0", 2, c);
+    assert_series_coeffs(&s_sin2, &[(1, "1")], c);
+    assert_series_coeffs(&s_x2, &[(1, "1")], c);
+    assert!(!s_sin2.equals(&s_x2, c).unwrap());
+
+    assert_eq!(c.retained(), Storage::ZERO);
+}
+
+#[test]
+fn seeded_series_product_and_exp_log_roundtrip_properties() {
+    let mut seq = Sequence::new(0x5EED_0000_0000_0A01);
+    let wide = Limits::new()
+        .with_max_work(50_000_000)
+        .with_max_nodes(500_000)
+        .with_max_storage_bytes(64 << 20);
+    let c = &mut context(wide);
+    let empty = Assumptions::new();
+    let x_real = parse_scope("x: real", c).unwrap();
+
+    // Part A: 36 seeded product pairs covering regular Taylor factors, Laurent poles,
+    // and shifted centers.
+    let zero_factors: &[&str] = &[
+        "1 + 2*x - x^2",
+        "exp(x)",
+        "exp(-2*x)",
+        "sin(x)",
+        "cos(x)",
+        "tan(x)",
+        "log(1 + x)",
+        "sqrt(1 + x)",
+        "1 / (1 + x)",
+        "1 / x",
+        "1 / x^2",
+        "1 / sin(x)",
+        "1 / (1 - cos(x))",
+        "tan(x + pi/2)",
+        "x^(-1) + 2 + 3*x",
+    ];
+    let shifted_centers: &[(&str, &[&str])] = &[
+        (
+            "1",
+            &[
+                "x",
+                "x^2 - 1",
+                "exp(x - 1)",
+                "sin(x - 1)",
+                "cos(x - 1)",
+                "log(x)",
+                "sqrt(x)",
+                "1 / (x - 1)",
+                "1 / (x - 1)^2",
+                "1 / sin(x - 1)",
+            ],
+        ),
+        (
+            "-1",
+            &[
+                "2 + x",
+                "(x + 1)^2 + 1",
+                "exp(x + 1)",
+                "sin(x + 1)",
+                "cos(x + 1)",
+                "1 / (x + 1)",
+                "1 / sin(x + 1)",
+            ],
+        ),
+        (
+            "1/2",
+            &[
+                "1 + x",
+                "exp(2*x - 1)",
+                "sin(2*x - 1)",
+                "cos(2*x - 1)",
+                "log(2*x)",
+                "1 / (2*x - 1)",
+            ],
+        ),
+    ];
+
+    for case_idx in 0..36_usize {
+        let (center_src, f_src, g_src) = if case_idx < 22 {
+            let f = *seq.pick(zero_factors);
+            let g = *seq.pick(zero_factors);
+            ("0", f, g)
+        } else {
+            let (center_src, pool) = *seq.pick(shifted_centers);
+            let f = *seq.pick(pool);
+            let g = *seq.pick(pool);
+            (center_src, f, g)
+        };
+        let order = u64::try_from(seq.next_in(0, 6)).unwrap();
+        let prod_src = format!("({f_src}) * ({g_src})");
+
+        let s_fg = expand_series(&prod_src, empty.clone(), "x", center_src, order, c);
+        assert!(
+            s_fg.is_evaluated(),
+            "case {case_idx}: expected product `{prod_src}` at {center_src} order {order} to evaluate"
+        );
+
+        // Probe valuations to ensure each factor is expanded far enough for exact
+        // Cauchy multiplication even when the partner has a Laurent pole.
+        let probe_order = order + 4;
+        let probe_f = expand_series(f_src, empty.clone(), "x", center_src, probe_order, c);
+        let probe_g = expand_series(g_src, empty.clone(), "x", center_src, probe_order, c);
+        assert!(
+            probe_f.is_evaluated(),
+            "case {case_idx}: factor f `{f_src}`"
+        );
+        assert!(
+            probe_g.is_evaluated(),
+            "case {case_idx}: factor g `{g_src}`"
+        );
+
+        let order_i64 = i64::try_from(order).unwrap();
+        let probe_i64 = i64::try_from(probe_order).unwrap();
+        let vf = probe_f
+            .coefficients()
+            .unwrap()
+            .first()
+            .map_or(probe_i64, |(k, _)| *k);
+        let vg = probe_g
+            .coefficients()
+            .unwrap()
+            .first()
+            .map_or(probe_i64, |(k, _)| *k);
+
+        let need_f = u64::try_from((order_i64 - vg).max(order_i64).max(0)).unwrap();
+        let need_g = u64::try_from((order_i64 - vf).max(order_i64).max(0)).unwrap();
+
+        let s_f = expand_series(f_src, empty.clone(), "x", center_src, need_f, c);
+        let s_g = expand_series(g_src, empty.clone(), "x", center_src, need_g, c);
+        let expected_coeffs = cauchy_product_coeffs(
+            s_f.coefficients().unwrap(),
+            s_g.coefficients().unwrap(),
+            order_i64,
+            c,
+        );
+        let got_coeffs = s_fg.coefficients().unwrap();
+
+        assert_eq!(
+            got_coeffs.len(),
+            expected_coeffs.len(),
+            "case {case_idx} (`{prod_src}` at {center_src}, order {order}): length mismatch: got {}",
+            s_fg.display(c).unwrap()
+        );
+        for ((gk, gt), (ek, et)) in got_coeffs.iter().zip(expected_coeffs.iter()) {
+            assert_eq!(
+                gk, ek,
+                "case {case_idx} (`{prod_src}` at {center_src}, order {order}): exponent mismatch"
+            );
+            assert!(
+                gt.equals(et, c).unwrap(),
+                "case {case_idx} (`{prod_src}` at {center_src}, order {order}) at k={gk}: got `{}` != cauchy `{}`",
+                gt.display(c).unwrap(),
+                et.display(c).unwrap()
+            );
+        }
+        assert_eq!(s_fg.order(), order);
+        let fv_fg = parse_fv(&prod_src, empty.clone(), c);
+        assert!(
+            s_fg.condition().equals(fv_fg.condition(), c).unwrap(),
+            "case {case_idx} (`{prod_src}` at {center_src}, order {order}): condition mismatch: got `{}` != `{}`",
+            s_fg.condition().display(c).unwrap(),
+            fv_fg.condition().display(c).unwrap()
+        );
+    }
+
+    // Part B: 28 seeded `exp(log(f))` roundtrip cases on proved-positive / off-cut regular inputs.
+    // First 20 cases anchor at `f(c) = 1` so `exp(log(1)) = 1` yields directly identical
+    // unrefined coefficients; the remaining 8 test off-cut anchors (`f(c) > 1` or `i`)
+    // verifying both no-auto-refine raw terms and exact coefficient recovery after explicit refine.
+    let unit_centers: &[&str] = &["0", "1", "-1", "1/2"];
+    for case_idx in 0..20_usize {
+        let center_src = *seq.pick(unit_centers);
+        let order = u64::try_from(seq.next_in(0, 6)).unwrap();
+        let a = seq.next_in(-3, 3);
+        let b = seq.next_in(-2, 2);
+        let shift = if center_src == "0" {
+            String::from("x")
+        } else {
+            format!("(x - ({center_src}))")
+        };
+        let f_src = match case_idx % 5 {
+            0 => format!("1 + ({a})*{shift} + ({b})*{shift}^2"),
+            1 => format!("exp(({a})*{shift})"),
+            2 => format!("cos(({a})*{shift}) + ({b})*{shift}"),
+            3 => format!("1 + ({a})*sin({shift})"),
+            _ => format!("sqrt(1 + ({a})*{shift})"),
+        };
+        let roundtrip_src = format!("exp(log({f_src}))");
+
+        let s_f = expand_series(&f_src, x_real.clone(), "x", center_src, order, c);
+        let s_rt = expand_series(&roundtrip_src, x_real.clone(), "x", center_src, order, c);
+        assert!(
+            s_f.is_evaluated() && s_rt.is_evaluated(),
+            "roundtrip case {case_idx}: `{roundtrip_src}` at {center_src}"
+        );
+        assert_eq!(s_rt.order(), s_f.order());
+
+        let f_coeffs = s_f.coefficients().unwrap();
+        let rt_coeffs = s_rt.coefficients().unwrap();
+        assert_eq!(
+            rt_coeffs.len(),
+            f_coeffs.len(),
+            "roundtrip case {case_idx} (`{roundtrip_src}` at {center_src}, order {order}): got {} vs {}",
+            s_rt.display(c).unwrap(),
+            s_f.display(c).unwrap()
+        );
+        for ((rk, rt), (fk, ft)) in rt_coeffs.iter().zip(f_coeffs.iter()) {
+            assert_eq!(rk, fk, "roundtrip case {case_idx}: exponent mismatch");
+            assert!(
+                rt.equals(ft, c).unwrap(),
+                "roundtrip case {case_idx} (`{roundtrip_src}`) at k={rk}: got `{}` != `{}`",
+                rt.display(c).unwrap(),
+                ft.display(c).unwrap()
+            );
+        }
+
+        // Domain condition preservation: `exp(log(f))` either simplifies `exp(...) != 0`
+        // to `true` or retains the `f != 0` condition.
+        if case_idx % 5 == 1 {
+            assert_cond_eq(s_rt.condition(), "true", c);
+        } else {
+            let fv_f = parse_fv(&f_src, x_real.clone(), c);
+            if fv_f.term().as_number().is_none() {
+                let want_ne = Term::comparison(
+                    kalyx::term::Relation::Ne,
+                    fv_f.term(),
+                    &parse("0", c).unwrap(),
+                    c,
+                )
+                .unwrap();
+                assert!(
+                    s_rt.condition().equals(&want_ne, c).unwrap()
+                        || is_term_exact_zero(fv_f.term()),
+                    "roundtrip case {case_idx}: expected condition `{}` on `{roundtrip_src}`, got `{}`",
+                    want_ne.display(c).unwrap(),
+                    s_rt.condition().display(c).unwrap()
+                );
+            }
+        }
+    }
+
+    // Additional 8 seeded off-cut cases with `f(0) != 1` (positive integers `>= 2` or `i`).
+    for case_idx in 0..8_usize {
+        let order = u64::try_from(seq.next_in(2, 5)).unwrap();
+        let a = seq.next_in(-2, 2);
+        let b = seq.next_in(-2, 2);
+        let (scope, f_src) = match case_idx % 4 {
+            0 => (x_real.clone(), format!("2 + ({a})*x + ({b})*x^2")),
+            1 => (x_real.clone(), format!("2 + sin(x) + ({a})*x")),
+            2 => (x_real.clone(), format!("cos(x) + 2 + ({a})*x")),
+            _ => (empty.clone(), format!("i + ({a})*x")),
+        };
+        let roundtrip_src = format!("exp(log({f_src}))");
+
+        let s_f = expand_series(&f_src, scope.clone(), "x", "0", order, c);
+        let s_rt = expand_series(&roundtrip_src, scope.clone(), "x", "0", order, c);
+        assert!(s_f.is_evaluated() && s_rt.is_evaluated());
+        assert_eq!(s_rt.order(), order);
+
+        let f_coeffs = s_f.coefficients().unwrap();
+        let rt_coeffs = s_rt.coefficients().unwrap();
+        assert_eq!(
+            rt_coeffs.len(),
+            f_coeffs.len(),
+            "off-cut roundtrip case {case_idx} (`{roundtrip_src}` order {order}): rt={} vs f={}",
+            s_rt.display(c).unwrap(),
+            s_f.display(c).unwrap()
+        );
+        for ((rk, rt), (fk, ft)) in rt_coeffs.iter().zip(f_coeffs.iter()) {
+            assert_eq!(rk, fk);
+            let refined_rt = FunctionValue::from_term(rt, scope.clone(), c)
+                .unwrap()
+                .refine(&empty, c)
+                .unwrap();
+            assert!(
+                refined_rt.term().equals(ft, c).unwrap(),
+                "off-cut roundtrip case {case_idx} at k={rk}: refined `{}` != `{}`",
+                refined_rt.display(c).unwrap(),
+                ft.display(c).unwrap()
+            );
+        }
+    }
+
+    assert_eq!(c.retained(), Storage::ZERO);
+}
+
+#[test]
+fn bernoulli_generating_function_coefficients_match_independent_oracle() {
+    let wide = Limits::new()
+        .with_max_work(50_000_000)
+        .with_max_nodes(500_000)
+        .with_max_storage_bytes(64 << 20);
+    let c = &mut context(wide);
+    let empty = Assumptions::new();
+
+    // Independent exact rational Bernoulli recurrence oracle:
+    // B_0 = 1, and for n >= 1: B_n = -(1/(n+1)) * sum_{k=0}^{n-1} C(n+1, k) * B_k.
+    let mut bernoulli: Vec<Rational> = Vec::with_capacity(13);
+    bernoulli.push(Rational::from(1_i64));
+    for n in 1..=12_u64 {
+        let mut sum = Rational::from(0_i64);
+        for k in 0..n {
+            let binom = binomial_coeff(n + 1, k, c);
+            let term = binom
+                .multiply(&bernoulli[usize::try_from(k).unwrap()], c)
+                .unwrap();
+            sum = sum.add(&term, c).unwrap();
+        }
+        let neg_sum = sum.negate(c).unwrap();
+        let denom = Rational::from(i64::try_from(n + 1).unwrap());
+        bernoulli.push(neg_sum.divide(&denom, c).unwrap());
+    }
+
+    // Cross-check the independent recurrence against exact canonical values through B_12.
+    let known: &[(usize, i64, i64)] = &[
+        (0, 1, 1),
+        (1, -1, 2),
+        (2, 1, 6),
+        (3, 0, 1),
+        (4, -1, 30),
+        (5, 0, 1),
+        (6, 1, 42),
+        (7, 0, 1),
+        (8, -1, 30),
+        (9, 0, 1),
+        (10, 5, 66),
+        (11, 0, 1),
+        (12, -691, 2730),
+    ];
+    for &(n, num, den) in known {
+        let want = rat_frac(num, den, c);
+        assert_eq!(bernoulli[n], want, "oracle sanity mismatch at B_{n}");
+    }
+
+    // Expand `x / (exp(x) - 1)` at `center = 0` to `order = 13` (covers n = 0..=12).
+    let series = expand_series("x / (exp(x) - 1)", empty, "x", "0", 13, c);
+    assert!(series.is_evaluated());
+    assert_eq!(series.order(), 13);
+    let coeffs = series.coefficients().unwrap();
+
+    // Every exponent must lie in `0..=12` (removable singularity at 0 cancels the pole).
+    let mut coeff_map: BTreeMap<i64, &Term> = BTreeMap::new();
+    for (k, term) in coeffs {
+        assert!((0..13).contains(k), "unexpected exponent {k}");
+        coeff_map.insert(*k, term);
+    }
+
+    for n in 0..=12_u64 {
+        let k = i64::try_from(n).unwrap();
+        let expected_bn = &bernoulli[usize::try_from(n).unwrap()];
+        if expected_bn.is_zero() {
+            assert!(
+                !coeff_map.contains_key(&k),
+                "odd Bernoulli entry n={n} must be omitted, got {}",
+                coeff_map[&k].display(c).unwrap()
+            );
+        } else {
+            let term = coeff_map
+                .get(&k)
+                .unwrap_or_else(|| panic!("missing nonzero Bernoulli entry n={n}"));
+            let coeff_rat = term.as_number().unwrap_or_else(|| {
+                panic!(
+                    "expected exact rational coefficient at n={n}, got {}",
+                    term.display(c).unwrap()
+                )
+            });
+            let scaled = coeff_rat.multiply(&factorial_rational(n, c), c).unwrap();
+            assert_eq!(
+                &scaled, expected_bn,
+                "n! * c_{n} disagreed with Bernoulli oracle B_{n}"
+            );
+        }
+    }
+
+    assert_eq!(c.retained(), Storage::ZERO);
+}
+
+#[test]
+fn hidden_zero_leading_coefficient_division_and_composition_order_negatives() {
+    let wide = Limits::new()
+        .with_max_work(50_000_000)
+        .with_max_nodes(500_000)
+        .with_max_storage_bytes(64 << 20);
+    let c = &mut context(wide);
+    let empty = Assumptions::new();
+
+    // (a) Hidden-zero leading coefficients: must never divide by an unproved leading term.
+    let hidden_zero_cases: &[(&str, &str)] = &[
+        ("1 / ((sin(1)^2 + cos(1)^2 - 1) + x)", "0"),
+        ("1 / ((exp(log(2)) - 2) + x)", "0"),
+        ("1 / (sin(1) + x)", "0"),
+        ("tan(x)", "1"),
+    ];
+    for &(expr_src, center_src) in hidden_zero_cases {
+        let s = expand_series(expr_src, empty.clone(), "x", center_src, 4, c);
+        assert_series_unevaluated(&s, "x", center_src, 4, c);
+    }
+
+    // (b) Order propagation through division with valuation-3 and simple poles.
+    let s_div3 = expand_series("1 / (x - sin(x))", empty.clone(), "x", "0", 4, c);
+    assert_series_coeffs(
+        &s_div3,
+        &[(-3, "6"), (-1, "3/10"), (1, "11/1400"), (3, "17/126000")],
+        c,
+    );
+
+    let s_exp_sin_div = expand_series("exp(sin(x)) / (x * cos(x))", empty.clone(), "x", "0", 5, c);
+    assert_series_coeffs(
+        &s_exp_sin_div,
+        &[
+            (-1, "1"),
+            (0, "1"),
+            (1, "1"),
+            (2, "1/2"),
+            (3, "1/3"),
+            (4, "17/120"),
+        ],
+        c,
+    );
+
+    // Tight `max_exponent` prevents precision lifting from reaching `order = 4` on
+    // `1 / (x - sin(x))` (valuation 3 loses `2 * 3 = 6` orders during inversion,
+    // so `max_exponent = 6` and `9` must fail with `ResourceLimit(Exponent)` rather
+    // than silently truncating, while `max_exponent = 10` succeeds).
+    let fv_div3 = parse_fv("1 / (x - sin(x))", empty.clone(), c);
+    let zero = parse("0", c).unwrap();
+    for cap in [6_u64, 9_u64] {
+        let mut tight = context(Limits::new().with_max_exponent(cap));
+        let err = fv_div3.series("x", &zero, 4, &mut tight).unwrap_err();
+        assert_limit(&err, LimitField::Exponent);
+        assert_eq!(tight.retained(), Storage::ZERO);
+    }
+    let mut exact_cap = context(Limits::new().with_max_exponent(10));
+    let s_div3_exact = fv_div3.series("x", &zero, 4, &mut exact_cap).unwrap();
+    assert_series_coeffs(
+        &s_div3_exact,
+        &[(-3, "6"), (-1, "3/10"), (1, "11/1400"), (3, "17/126000")],
+        c,
+    );
+
+    // (c) Order propagation through high-valuation and pole-cancelling composition.
+    let s_comp_exp = expand_series("exp(x^2 + sin(x) - x)", empty.clone(), "x", "0", 7, c);
+    assert_series_coeffs(
+        &s_comp_exp,
+        &[
+            (0, "1"),
+            (2, "1"),
+            (3, "-1/6"),
+            (4, "1/2"),
+            (5, "-19/120"),
+            (6, "13/72"),
+        ],
+        c,
+    );
+
+    let s_comp_log = expand_series("log(1 + (x - sin(x)))", empty.clone(), "x", "0", 10, c);
+    assert_series_coeffs(
+        &s_comp_log,
+        &[
+            (3, "1/6"),
+            (5, "-1/120"),
+            (6, "-1/72"),
+            (7, "1/5040"),
+            (8, "1/720"),
+            (9, "559/362880"),
+        ],
+        c,
+    );
+
+    let s_comp_sin = expand_series("sin(tan(x) - x)", empty.clone(), "x", "0", 10, c);
+    assert_series_coeffs(
+        &s_comp_sin,
+        &[(3, "1/3"), (5, "2/15"), (7, "17/315"), (9, "89/5670")],
+        c,
+    );
+
+    // Composition whose inner argument requires division precision lifting:
+    // `(x - sin(x)) / x^2 = x/6 - x^3/120 + ...`; `max_exponent = 6` cannot reach
+    // order 5 and must fail cleanly with `ResourceLimit(Exponent)`, while `7` succeeds.
+    let fv_comp_div = parse_fv("exp((x - sin(x)) / x^2)", empty.clone(), c);
+    let mut tight_comp = context(Limits::new().with_max_exponent(6));
+    let err_comp = fv_comp_div
+        .series("x", &zero, 5, &mut tight_comp)
+        .unwrap_err();
+    assert_limit(&err_comp, LimitField::Exponent);
+    assert_eq!(tight_comp.retained(), Storage::ZERO);
+
+    let mut exact_comp = context(Limits::new().with_max_exponent(7));
+    let s_comp_div = fv_comp_div.series("x", &zero, 5, &mut exact_comp).unwrap();
+    assert_series_coeffs(
+        &s_comp_div,
+        &[
+            (0, "1"),
+            (1, "1/6"),
+            (2, "1/72"),
+            (3, "-49/6480"),
+            (4, "-211/155520"),
+        ],
+        c,
+    );
+
+    // Composing with a negative-valuation series produces an essential singularity -> unevaluated.
+    let s_ess = expand_series("exp(1 / sin(x))", empty, "x", "0", 4, c);
+    assert_series_unevaluated(&s_ess, "x", "0", 4, c);
+
+    assert_eq!(c.retained(), Storage::ZERO);
+}
+
+#[test]
+fn series_rejects_bad_variable_free_symbol_center_bad_order_and_keeps_no_auto_refine() {
+    let c = &mut default_context();
+    let empty = Assumptions::new();
+    let x_real = parse_scope("x: real", c).unwrap();
+    let x_pos = parse_scope("x: positive", c).unwrap();
+    let x_zero = parse_scope("x: zero", c).unwrap();
+    let a_pos = parse_scope("a: positive", c).unwrap();
+
+    let fv_sin = parse_fv("sin(x)", empty.clone(), c);
+    let zero = parse("0", c).unwrap();
+
+    // 1. Malformed variable names -> `Fault(Syntax)`.
+    for bad_var in ["", "1x", "x-1"] {
+        let err = fv_sin.series(bad_var, &zero, 4, c).unwrap_err();
+        assert_fault(&err, FaultKind::Syntax);
+    }
+
+    // 2. Reserved variable names -> `Fault(Unsupported)`.
+    for reserved in ["pi", "i", "undefined"] {
+        let err = fv_sin.series(reserved, &zero, 4, c).unwrap_err();
+        assert_fault(&err, FaultKind::Unsupported);
+    }
+
+    // 3. Condition center -> `Fault(Syntax)`.
+    for cond_src in ["x > 0", "true"] {
+        let cond = parse_condition(cond_src, c).unwrap();
+        let err = fv_sin.series("x", &cond, 4, c).unwrap_err();
+        assert_fault(&err, FaultKind::Syntax);
+    }
+
+    // 4. Center containing any free symbol -> `Fault(UnknownSymbol)`.
+    for sym_center in ["y", "1 + y", "sin(a)", "x"] {
+        let center = parse(sym_center, c).unwrap();
+        let err = fv_sin.series("x", &center, 4, c).unwrap_err();
+        assert_fault(&err, FaultKind::UnknownSymbol);
+    }
+
+    // Bound symbol inside formal `substitute` is not a free symbol; expansion returns unevaluated.
+    let formal_center = parse("substitute(y, y = 1)", c).unwrap();
+    let s_formal_center = fv_sin.series("x", &formal_center, 3, c).unwrap();
+    assert!(!s_formal_center.is_evaluated());
+    assert!(s_formal_center.coefficients().is_none());
+
+    // 5. Order exceeding `limits.max_exponent` or machine power bound -> `ResourceLimit(Exponent)`.
+    let mut small_exp = context(Limits::new().with_max_exponent(3));
+    let err_ord = fv_sin.series("x", &zero, 4, &mut small_exp).unwrap_err();
+    assert_limit(&err_ord, LimitField::Exponent);
+    assert_eq!(small_exp.retained(), Storage::ZERO);
+
+    let mut huge_exp = context(Limits::new().with_max_exponent(u64::MAX));
+    let err_huge = fv_sin
+        .series("x", &zero, u64::MAX, &mut huge_exp)
+        .unwrap_err();
+    assert_limit(&err_huge, LimitField::Exponent);
+    assert_eq!(huge_exp.retained(), Storage::ZERO);
+
+    // 6. Contradictory domain condition refuted under scope -> `Fault(OutsideDomain)`.
+    let fv_log_zero = parse_fv("log(x)", x_zero, c);
+    let err_dom = fv_log_zero.series("x", &zero, 3, c).unwrap_err();
+    assert_fault(&err_dom, FaultKind::OutsideDomain);
+
+    // 7. No automatic refinement: value-rewriting rules of `FunctionValue::refine` never run.
+    let s_log_exp = expand_series("log(exp(x))", x_real, "x", "1", 3, c);
+    assert_series_coeffs(&s_log_exp, &[(0, "log(exp(1))"), (1, "1")], c);
+    let one_term = parse("1", c).unwrap();
+    assert!(
+        !s_log_exp.coefficients().unwrap()[0]
+            .1
+            .equals(&one_term, c)
+            .unwrap(),
+        "log(exp(1)) must not be auto-refined to 1"
+    );
+
+    let s_exp_log_1 = expand_series("exp(log(x))", empty.clone(), "x", "1", 3, c);
+    assert_series_coeffs(&s_exp_log_1, &[(0, "1"), (1, "1")], c);
+    assert_cond_eq(s_exp_log_1.condition(), "x != 0", c);
+
+    let s_exp_log_2 = expand_series("exp(log(x))", x_pos, "x", "2", 3, c);
+    assert_series_coeffs(
+        &s_exp_log_2,
+        &[(0, "exp(log(2))"), (1, "1/2*exp(log(2))")],
+        c,
+    );
+
+    let s_ratio = expand_series("x / x", empty.clone(), "x", "0", 3, c);
+    assert_series_coeffs(&s_ratio, &[(0, "1")], c);
+    assert_cond_eq(s_ratio.condition(), "x != 0", c);
+
+    let s_sqrt_sq = expand_series("sqrt(a^2)", a_pos, "x", "0", 2, c);
+    assert_series_coeffs(&s_sqrt_sq, &[(0, "sqrt(a^2)")], c);
+
+    let s_period = expand_series("sin(2*pi + a)", empty, "x", "0", 2, c);
+    assert_series_coeffs(&s_period, &[(0, "sin(2*pi + a)")], c);
+
+    assert_eq!(c.retained(), Storage::ZERO);
+}
+
+#[test]
+fn all_eleven_registered_functions_taylor_series_at_regular_points() {
+    let c = &mut default_context();
+    let empty = Assumptions::new();
+    let x_real = parse_scope("x: real", c).unwrap();
+
+    type TaylorCase<'a> = (&'a Assumptions, &'a str, &'a str, u64, &'a [(i64, &'a str)]);
+    let cases: &[TaylorCase<'_>] = &[
+        // 1. exp
+        (
+            &empty,
+            "exp(x)",
+            "0",
+            5,
+            &[(0, "1"), (1, "1"), (2, "1/2"), (3, "1/6"), (4, "1/24")],
+        ),
+        (
+            &empty,
+            "exp(x)",
+            "1",
+            4,
+            &[
+                (0, "exp(1)"),
+                (1, "exp(1)"),
+                (2, "1/2*exp(1)"),
+                (3, "1/6*exp(1)"),
+            ],
+        ),
+        // 2. log (positive real and off-cut non-real)
+        (
+            &empty,
+            "log(1 + x)",
+            "0",
+            5,
+            &[(1, "1"), (2, "-1/2"), (3, "1/3"), (4, "-1/4")],
+        ),
+        (
+            &empty,
+            "log(x)",
+            "1",
+            5,
+            &[(1, "1"), (2, "-1/2"), (3, "1/3"), (4, "-1/4")],
+        ),
+        (
+            &empty,
+            "log(i + x)",
+            "0",
+            4,
+            &[(0, "log(i)"), (1, "-i"), (2, "1/2"), (3, "1/3*i")],
+        ),
+        // 3. sin
+        (
+            &empty,
+            "sin(x)",
+            "0",
+            6,
+            &[(1, "1"), (3, "-1/6"), (5, "1/120")],
+        ),
+        (
+            &empty,
+            "sin(x)",
+            "1",
+            4,
+            &[
+                (0, "sin(1)"),
+                (1, "cos(1)"),
+                (2, "-1/2*sin(1)"),
+                (3, "-1/6*cos(1)"),
+            ],
+        ),
+        // 4. cos
+        (
+            &empty,
+            "cos(x)",
+            "0",
+            6,
+            &[(0, "1"), (2, "-1/2"), (4, "1/24")],
+        ),
+        (&empty, "cos(x)", "pi/2", 4, &[(1, "-1"), (3, "1/6")]),
+        // 5. tan
+        (
+            &empty,
+            "tan(x)",
+            "0",
+            6,
+            &[(1, "1"), (3, "1/3"), (5, "2/15")],
+        ),
+        (
+            &empty,
+            "tan(x + pi)",
+            "0",
+            6,
+            &[(1, "1"), (3, "1/3"), (5, "2/15")],
+        ),
+        // 6. asin (real path)
+        (
+            &x_real,
+            "asin(x)",
+            "0",
+            6,
+            &[(1, "1"), (3, "1/6"), (5, "3/40")],
+        ),
+        (
+            &x_real,
+            "asin(x)",
+            "1/2",
+            3,
+            &[
+                (0, "asin(1/2)"),
+                (1, "sqrt(3/4)^(-1)"),
+                (2, "1/3*sqrt(3/4)^(-1)"),
+            ],
+        ),
+        // 7. acos (real path)
+        (
+            &x_real,
+            "acos(x)",
+            "0",
+            6,
+            &[(0, "1/2*pi"), (1, "-1"), (3, "-1/6"), (5, "-3/40")],
+        ),
+        (
+            &x_real,
+            "acos(x)",
+            "1/2",
+            3,
+            &[
+                (0, "acos(1/2)"),
+                (1, "-sqrt(3/4)^(-1)"),
+                (2, "-1/3*sqrt(3/4)^(-1)"),
+            ],
+        ),
+        // 8. atan (real path)
+        (
+            &x_real,
+            "atan(x)",
+            "0",
+            6,
+            &[(1, "1"), (3, "-1/3"), (5, "1/5")],
+        ),
+        (
+            &x_real,
+            "atan(x)",
+            "1",
+            4,
+            &[(0, "1/4*pi"), (1, "1/2"), (2, "-1/4"), (3, "1/12")],
+        ),
+        // 9. sqrt (anchored cleanly at exact root value)
+        (
+            &empty,
+            "sqrt(1 + x)",
+            "0",
+            5,
+            &[
+                (0, "1"),
+                (1, "1/2"),
+                (2, "-1/8"),
+                (3, "1/16"),
+                (4, "-5/128"),
+            ],
+        ),
+        (
+            &empty,
+            "sqrt(4 + x)",
+            "0",
+            4,
+            &[(0, "2"), (1, "1/4"), (2, "-1/64"), (3, "1/512")],
+        ),
+        // 10. rootn (degree >= 2 off cut, and degree 1 with no cut)
+        (
+            &empty,
+            "rootn(1 + x, 3)",
+            "0",
+            4,
+            &[(0, "1"), (1, "1/3"), (2, "-1/9"), (3, "5/81")],
+        ),
+        (
+            &empty,
+            "rootn(8 + x, 3)",
+            "0",
+            3,
+            &[(0, "2"), (1, "1/12"), (2, "-1/288")],
+        ),
+        (&empty, "rootn(x, 1)", "0", 3, &[(1, "1")]),
+        // 11. abs (real path, positive and negative regular points)
+        (&x_real, "abs(x)", "1", 3, &[(0, "1"), (1, "1")]),
+        (&x_real, "abs(x)", "-2", 3, &[(0, "2"), (1, "-1")]),
+        // Combined inverse trigonometric sum
+        (
+            &x_real,
+            "asin(x) + acos(x/2) + atan(x)",
+            "0",
+            5,
+            &[(0, "1/2*pi"), (1, "3/2"), (3, "-3/16")],
+        ),
+    ];
+
+    for &(scope, expr_src, center_src, order, want) in cases {
+        let s = expand_series(expr_src, scope.clone(), "x", center_src, order, c);
+        assert_series_coeffs(&s, want, c);
+        assert_eq!(s.order(), order);
+    }
+
+    // Explicitly verify `sqrt(4 + x)` produces clean exact anchor `2` without `exp(1/2*log(4))`.
+    let s_sqrt4 = expand_series("sqrt(4 + x)", empty, "x", "0", 4, c);
+    let text = s_sqrt4.display(c).unwrap();
+    assert!(
+        !text.contains("exp(") && !text.contains("log("),
+        "got {text}"
+    );
+
+    assert_eq!(c.retained(), Storage::ZERO);
+}
+
+#[test]
+fn laurent_series_at_poles_of_tan_and_reciprocals() {
+    let c = &mut default_context();
+    let empty = Assumptions::new();
+
+    type LaurentCase<'a> = (&'a str, &'a str, u64, &'a [(i64, &'a str)]);
+    let cases: &[LaurentCase<'_>] = &[
+        ("tan(x)", "pi/2", 3, &[(-1, "-1"), (1, "1/3")]),
+        ("tan(x)", "pi/2", 5, &[(-1, "-1"), (1, "1/3"), (3, "1/45")]),
+        ("tan(x)", "-pi/2", 3, &[(-1, "-1"), (1, "1/3")]),
+        ("tan(x)", "3*pi/2", 3, &[(-1, "-1"), (1, "1/3")]),
+        ("1 / sin(x)", "0", 4, &[(-1, "1"), (1, "1/6"), (3, "7/360")]),
+        (
+            "1 / sin(x)^2",
+            "0",
+            3,
+            &[(-2, "1"), (0, "1/3"), (2, "1/15")],
+        ),
+        (
+            "1 / (1 - cos(x))",
+            "0",
+            3,
+            &[(-2, "2"), (0, "1/6"), (2, "1/120")],
+        ),
+    ];
+
+    for &(expr_src, center_src, order, want) in cases {
+        let s = expand_series(expr_src, empty.clone(), "x", center_src, order, c);
+        assert_series_coeffs(&s, want, c);
+        assert_eq!(s.order(), order);
+    }
+
+    assert_eq!(c.retained(), Storage::ZERO);
+}
+
+#[test]
+fn log_and_sqrt_at_zero_and_branch_cuts_stay_unevaluated_not_laurent() {
+    let c = &mut default_context();
+    let empty = Assumptions::new();
+    let x_real = parse_scope("x: real", c).unwrap();
+
+    let unevaluated_cases: &[(&Assumptions, &str, &str)] = &[
+        // Branch points at 0 must stay unevaluated (both complex and real scopes), never Laurent.
+        (&empty, "log(x)", "0"),
+        (&x_real, "log(x)", "0"),
+        (&empty, "sqrt(x)", "0"),
+        (&x_real, "sqrt(x)", "0"),
+        (&empty, "rootn(x, 3)", "0"),
+        (&x_real, "rootn(x, 3)", "0"),
+        // Principal negative-real branch cut points and endpoint branch points.
+        (&empty, "log(-1 + x)", "0"),
+        (&x_real, "log(-1 + x)", "0"),
+        (&empty, "sqrt(-1 + x)", "0"),
+        (&x_real, "sqrt(-1 + x)", "0"),
+        (&empty, "rootn(-1 + x, 3)", "0"),
+        (&empty, "sqrt(1 - x^2)", "1"),
+        (&x_real, "sqrt(1 - x^2)", "1"),
+        // Inverse-trig endpoints `1` and `-1` under real scope.
+        (&x_real, "asin(x)", "1"),
+        (&x_real, "asin(x)", "-1"),
+        (&x_real, "acos(x)", "1"),
+        (&x_real, "acos(x)", "-1"),
+        // Modulus cusp at 0 under real scope.
+        (&x_real, "abs(x)", "0"),
+        // Real-only functions off the real path (empty scope or non-real operand).
+        (&empty, "asin(x)", "0"),
+        (&empty, "acos(x)", "0"),
+        (&empty, "atan(x)", "0"),
+        (&empty, "abs(x)", "1"),
+        (&empty, "abs(x)", "-2"),
+        (&x_real, "asin(i * x)", "0"),
+        // Essential singularities from negative operand valuation.
+        (&empty, "exp(1 / x)", "0"),
+        (&empty, "sin(1 / x)", "0"),
+        (&empty, "cos(1 / x)", "0"),
+        (&empty, "tan(1 / x)", "0"),
+        // Non-literal and variable-dependent root degrees.
+        (&empty, "rootn(1 + x, n)", "0"),
+        (&empty, "rootn(1 + x, x)", "2"),
+        // Formal nodes (`piecewise`, `derivative`, `substitute`).
+        (&x_real, "piecewise(x > 0, x, -x)", "0"),
+        (&x_real, "piecewise(x > 0, x, -x)", "1"),
+        (&empty, "derivative(sin(x), x, 1)", "0"),
+        (&empty, "substitute(x, x = 1)", "0"),
+        (&empty, "substitute(x + y, y = 1)", "0"),
+    ];
+
+    for &(scope, expr_src, center_src) in unevaluated_cases {
+        let s = expand_series(expr_src, scope.clone(), "x", center_src, 4, c);
+        assert_series_unevaluated(&s, "x", center_src, 4, c);
+    }
+
+    // Branch points at 0 must also stay unevaluated at order == 0 (never empty Taylor O(x^0)).
+    for expr_src in ["log(x)", "sqrt(x)", "rootn(x, 3)"] {
+        let s0 = expand_series(expr_src, empty.clone(), "x", "0", 0, c);
+        assert_series_unevaluated(&s0, "x", "0", 0, c);
+    }
+
+    // Raw negative-exponent witnesses constructed via `FunctionValue::new` must retain their
+    // nonzero base conditions in `SeriesExpansion::condition()`.
+    let zero_center = parse("0", c).unwrap();
+    let truth_true = Term::truth(true, c).unwrap();
+    for (raw_src, expected_cond) in [("0 * x^(-1)", "x != 0"), ("0 * y^(-1)", "y != 0")] {
+        let raw_term = parse(raw_src, c).unwrap();
+        let raw_fv = FunctionValue::new(raw_term, truth_true.clone(), empty.clone(), c).unwrap();
+        let s = raw_fv.series("x", &zero_center, 3, c).unwrap();
+        assert!(s.is_evaluated());
+        assert!(s.coefficients().unwrap().is_empty());
+        assert_eq!(s.condition().display(c).unwrap(), expected_cond);
+    }
+
+    assert_eq!(c.retained(), Storage::ZERO);
 }
