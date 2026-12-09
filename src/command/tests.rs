@@ -83,7 +83,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
         .collect()
 }
 
-// The dispatch table holds the twenty-eight operations of this release, each
+// The dispatch table holds the thirty operations of this release, each
 // once, and a lookup finds each by its name, byte for byte, and nothing else.
 // The operation index of the contract names the same operations in the same
 // order: the table is the one place that registers an operation, by name.
@@ -91,7 +91,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
 // its order, and no other name after the first of them, so it changes with
 // the table.
 #[test]
-fn the_dispatch_table_holds_all_twenty_eight_operations() {
+fn the_dispatch_table_holds_all_thirty_operations() {
     assert_eq!(
         OPERATIONS,
         [
@@ -123,6 +123,8 @@ fn the_dispatch_table_holds_all_twenty_eight_operations() {
             ("mp-at", CommandOperation::MpAt),
             ("msubs", CommandOperation::Msubs),
             ("mdiff", CommandOperation::Mdiff),
+            ("f-diff", CommandOperation::FDiff),
+            ("rat-diff", CommandOperation::RatDiff),
         ]
     );
     for (name, operation) in OPERATIONS {
@@ -153,9 +155,10 @@ fn the_dispatch_table_holds_all_twenty_eight_operations() {
             "squarefree" => "`Answer::Squarefree`",
             "roots" | "refine" => "`Answer::Roots`",
             "count-roots" => "`Answer::RootCount`",
-            "fexpr" | "f-refine" => "`Answer::FunctionValue`",
+            "fexpr" | "f-refine" | "f-diff" => "`Answer::FunctionValue`",
             "factor" => "`Answer::Factorization`",
             "apart" => "`Answer::PartialFractions`",
+            "rat-diff" => "`Answer::RationalFunction`",
             "ask" | "f-ask" => "`Answer::Query`",
             "poly-ring" => "`Answer::MultivariateRing`",
             "mpoly" | "mgcd" | "msubs" | "mdiff" => "`Answer::MultivariatePolynomial`",
@@ -1264,7 +1267,7 @@ fn every_nested_category_writes_its_frame_in_the_location() {
 /// $B = 181 + K + Q + M + 20 + d \cdot (N + 22)$.
 const K: u64 = 24;
 const Q: u64 = 24;
-const M: u64 = 283;
+const M: u64 = 301;
 const N: u64 = 20;
 const B: u64 = 181 + K + Q + M + 20 + (NESTED_FRAMES as u64) * (N + 22);
 
@@ -1658,10 +1661,10 @@ fn longest_message() -> u64 {
 // operation; the contract states these values and $B$.
 #[test]
 fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
-    assert_eq!(B, 574);
+    assert_eq!(B, 592);
     const { assert!(B <= 65_536) };
     assert_eq!(longest_message(), M, "the longest message of the sources");
-    assert!(CONTRACT.contains("$B = 574$"), "the contract states B");
+    assert!(CONTRACT.contains("$B = 592$"), "the contract states B");
     let d = NESTED_FRAMES as u64;
     for (quantity, value) in [("K", K), ("Q", Q), ("M", M), ("d", d), ("N", N)] {
         let stated = format!("${quantity} = {value}$");
@@ -2177,7 +2180,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
 // command-contract completeness wording invariants together.
 #[test]
 fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
-    the_dispatch_table_holds_all_twenty_eight_operations();
+    the_dispatch_table_holds_all_thirty_operations();
     the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape();
     assert!(
         CONTRACT.contains("An answer whose completeness is partial or unsolved,"),
@@ -3003,4 +3006,201 @@ fn multivariate_helpers_commands_and_answer_lines_behave_as_specified() {
             assert_eq!(c_ctx.retained(), Storage::ZERO);
         }
     }
+}
+
+// Verifies through the public `f-diff` command entry that symbolic
+// differentiation exercises all eleven registered function derivative/region
+// slots without invoking scoped refinement, and checks `f-diff` order/variable
+// validation and `rat-diff` command dispatch and serialization.
+#[test]
+fn f_diff_command_entry_exercises_registry_derivative_slots() {
+    let cases: [(Option<&str>, &str, &str); 11] = [
+        (None, "sin(x)", "cos(x)"),
+        (None, "cos(x)", "-sin(x)"),
+        (None, "tan(x)", "cos(x)^(-2)"),
+        (
+            Some("x: real"),
+            "asin(x)",
+            "piecewise(and(x < 1, x > -1), sqrt(1 - x^2)^(-1), derivative(asin(x), x, 1))",
+        ),
+        (
+            Some("x: real"),
+            "acos(x)",
+            "piecewise(and(x < 1, x > -1), -sqrt(1 - x^2)^(-1), derivative(acos(x), x, 1))",
+        ),
+        (Some("x: real"), "atan(x)", "(1 + x^2)^(-1)"),
+        (None, "exp(x)", "exp(x)"),
+        (Some("x: positive"), "log(x)", "x^(-1)"),
+        (Some("x: positive"), "sqrt(x)", "1/2*sqrt(x)^(-1)"),
+        (Some("x: positive"), "rootn(x, 3)", "1/3*rootn(x, 3)^(-2)"),
+        (Some("x: positive"), "abs(x)", "1"),
+    ];
+
+    crate::functions::reset_differentiate_counters();
+    crate::functions::reset_refine_counters();
+
+    for (idx, (scope, input, expected_display)) in cases.iter().enumerate() {
+        let mut req = Request::new("f-diff", "x", input);
+        if let Some(scope_text) = scope {
+            req = req.with_operand("scope", scope_text);
+        }
+        let mut c = context(Limits::new());
+        let out = execute(&req, &mut c);
+        let fv = match out.result() {
+            Ok(Settled::Value(Answer::FunctionValue(fv))) => fv,
+            other => panic!("case {idx} ({input}) expected FunctionValue, got {other:?}"),
+        };
+        assert_eq!(
+            fv.display(&mut context(Limits::new())).unwrap(),
+            *expected_display,
+            "display mismatch at case {idx} ({input})"
+        );
+    }
+
+    let counts = crate::functions::differentiate_registry_slot_counts();
+    for (slot, &hits) in counts.iter().enumerate() {
+        assert!(
+            hits >= 1,
+            "expected at least one registry derivative slot read for slot={slot}, counts={counts:?}"
+        );
+    }
+    assert_eq!(crate::functions::refine_registry_items_count(), 0);
+    assert_eq!(crate::functions::refine_registry_identity_count(), 0);
+    assert_eq!(crate::functions::refine_assumptions_query_count(), 0);
+
+    // `f-diff` optional `order` handling: 0, compound integer `1 + 1`, invalid
+    // orders -> Fault(OutsideDomain) framed at order operand, and exponent limits.
+    let zero_out = execute(
+        &Request::new("f-diff", "x", "sin(x + 2*pi)").with_operand("order", "0"),
+        &mut context(Limits::new()),
+    );
+    assert_eq!(
+        serialize(&zero_out, &mut context(Limits::new())).unwrap(),
+        b"answer\t0\t0\t0\tfunction-value\tsin(2*pi + x)\ttrue\t-\n"
+    );
+
+    let second_out = execute(
+        &Request::new("f-diff", "x", "sin(x)").with_operand("order", "1 + 1"),
+        &mut context(Limits::new()),
+    );
+    assert_eq!(
+        serialize(&second_out, &mut context(Limits::new())).unwrap(),
+        b"answer\t0\t0\t0\tfunction-value\t-sin(x)\ttrue\t-\n"
+    );
+
+    for bad_order in [
+        "-1",
+        "1/2",
+        "-3/2",
+        "x",
+        "pi",
+        "i",
+        "sin(1)",
+        "x + 1",
+        "piecewise(x > 0, 1, 2)",
+    ] {
+        let req = Request::new("f-diff", "x", "x^2")
+            .with_operand("scope", "x: real")
+            .with_operand("order", bad_order);
+        let err = execute(&req, &mut context(Limits::new()))
+            .into_result()
+            .unwrap_err();
+        assert_eq!(
+            err.kind(),
+            ErrorKind::Fault(FaultKind::OutsideDomain),
+            "bad order {bad_order:?}"
+        );
+        assert_eq!(err.span(), None, "bad order {bad_order:?}");
+        assert_eq!(
+            err.frames(),
+            &[CauseFrame::new("f-diff", 2)],
+            "bad order {bad_order:?}"
+        );
+    }
+
+    // Condition text in `order` (read with start symbol `input`) fails with Syntax at order index.
+    let cond_order = execute(
+        &Request::new("f-diff", "x", "x^2")
+            .with_operand("scope", "x: real")
+            .with_operand("order", "x > 0"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap_err();
+    assert_eq!(cond_order.kind(), ErrorKind::Fault(FaultKind::Syntax));
+    assert_eq!(cond_order.frames(), &[CauseFrame::new("f-diff", 2)]);
+
+    // Order > max_exponent -> ResourceLimit(Exponent) with Required(k) and frame.
+    let over_exp = execute(
+        &Request::new("f-diff", "x", "x^2").with_operand("order", "5"),
+        &mut context(Limits::new().with_max_exponent(4)),
+    )
+    .into_result()
+    .unwrap_err();
+    assert_eq!(over_exp.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(over_exp.span(), None);
+    assert_eq!(over_exp.frames(), &[CauseFrame::new("f-diff", 1)]);
+    let exceeded = over_exp.exceeded().unwrap();
+    assert_eq!(exceeded.id(), &LimitId::Field(LimitField::Exponent));
+    assert_eq!(exceeded.allowed(), 4);
+    assert_eq!(exceeded.amount(), LimitAmount::Required(5));
+
+    // Order > u64::MAX -> ResourceLimit(Exponent) with Bound(u64::MAX) even when max_exponent = u64::MAX.
+    let over_u64 = execute(
+        &Request::new("f-diff", "x", "x^2").with_operand("order", "2^100"),
+        &mut context(Limits::new().with_max_exponent(u64::MAX)),
+    )
+    .into_result()
+    .unwrap_err();
+    assert_eq!(over_u64.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(over_u64.span(), None);
+    assert_eq!(over_u64.frames(), &[CauseFrame::new("f-diff", 1)]);
+    let exceeded = over_u64.exceeded().unwrap();
+    assert_eq!(exceeded.id(), &LimitId::Field(LimitField::Exponent));
+    assert_eq!(exceeded.allowed(), u64::MAX);
+    assert_eq!(exceeded.amount(), LimitAmount::Bound(u64::MAX));
+
+    // Step-5 variable validation for `f-diff` and `rat-diff` (no span, no frame).
+    for op in ["f-diff", "rat-diff"] {
+        let bad_var = execute(&Request::new(op, "1x", "x"), &mut context(Limits::new()))
+            .into_result()
+            .unwrap_err();
+        assert_eq!(bad_var.kind(), ErrorKind::Fault(FaultKind::Syntax), "{op}");
+        assert_eq!(bad_var.span(), None, "{op}");
+        assert!(bad_var.frames().is_empty(), "{op}");
+
+        let reserved_var = execute(&Request::new(op, "pi", "x"), &mut context(Limits::new()))
+            .into_result()
+            .unwrap_err();
+        assert_eq!(
+            reserved_var.kind(),
+            ErrorKind::Fault(FaultKind::Unsupported),
+            "{op}"
+        );
+        assert_eq!(reserved_var.span(), None, "{op}");
+        assert!(reserved_var.frames().is_empty(), "{op}");
+    }
+
+    // `rat-diff` executes with `Signature::INPUT_ONLY`, preserves removable holes,
+    // and serializes as `rational-function`.
+    let rat_out = execute(
+        &Request::new("rat-diff", "x", "(x^2 - 1)/(x - 1)"),
+        &mut context(Limits::new()),
+    );
+    assert_eq!(
+        serialize(&rat_out, &mut context(Limits::new())).unwrap(),
+        b"answer\t0\t0\t0\trational-function\t1\t-1 + x != 0\t-\n"
+    );
+
+    let rat_extra_role = execute(
+        &Request::new("rat-diff", "x", "1/x").with_operand("order", "1"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap_err();
+    assert_eq!(
+        rat_extra_role.kind(),
+        ErrorKind::Fault(FaultKind::Unsupported)
+    );
+    assert_eq!(rat_extra_role.frames(), &[CauseFrame::new("rat-diff", 1)]);
 }

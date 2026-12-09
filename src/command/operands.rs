@@ -6,10 +6,11 @@
 //! the entry `operands[k-1]` of its table. A signature lists the roles of the
 //! table that an operation reads, in its order, each required, optional or
 //! repeatable; every signature reads the input first. Expression operands are
-//! read by `parse` (`input`), `fexpr`, `f-refine`, `ask`, and `f-ask` read
-//! their optional literal `scope` role with `parse_scope` (`scope_input`), and
-//! `ask` and `f-ask` read their required `property` role as a `Property`
-//! keyword.
+//! read by `parse` (`input`), `fexpr`, `f-refine`, `ask`, `f-ask`, and
+//! `f-diff` read their optional literal `scope` role with `parse_scope`
+//! (`scope_input`), `f-diff` reads its optional `order` role with `parse`
+//! (`input`), and `ask` and `f-ask` read their required `property` role as a
+//! `Property` keyword.
 //! Unary operations without table roles use [`Signature::INPUT_ONLY`], while
 //! multi-operand operations declare required and optional roles in their
 //! signatures and unit tests also exercise synthetic signatures with repeatable
@@ -55,7 +56,7 @@ pub(super) struct Signature {
 impl Signature {
     /// The signature that reads the input alone and no role of the table,
     /// the signature of `eval`, `expand`, `diff`, `discriminant`, `squarefree`,
-    /// `roots`, `simplify`, `factor` and `apart`.
+    /// `roots`, `simplify`, `factor`, `apart` and `rat-diff`.
     pub(super) const INPUT_ONLY: Self = Self { roles: &[] };
 }
 

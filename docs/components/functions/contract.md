@@ -39,18 +39,17 @@ to [the term core](../terms/contract.md), the input grammar to
     condition scoping, iterative registry-driven scoped refinement
     (`FEX-R09`, `FEX-R10`), and iterative registry-driven symbolic
     differentiation (`FEX-R11`).
-  - Command entries `fexpr`, `simplify`, `f-refine`, `ask`, and `f-ask` in the
-    command dispatch table (`src/command/dispatch.rs`), `Answer::FunctionValue`,
-    `Answer::Query` with `QueryAnswer` (`src/command.rs`), and single-line
-    `answer` serialization (`src/command/line.rs`, `Assumptions::format_scope`
-    in `src/assumptions.rs`).
+  - Command entries `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, and
+    `f-diff` in the command dispatch table (`src/command/dispatch.rs`),
+    `Answer::FunctionValue`, `Answer::Query` with `QueryAnswer`
+    (`src/command.rs`), and single-line `answer` serialization
+    (`src/command/line.rs`, `Assumptions::format_scope` in
+    `src/assumptions.rs`).
 - **Excluded, with their owners.**
   - Session-scoped `assume`, `assumptions`, and stored-name scope forms:
     the session environment component of release 0.3.
   - Simultaneous substitution and evaluation (`at`): the substitution and
     evaluation component of release 0.2.
-  - Command-level symbolic differentiation (`f-diff`): added separately in the
-    command entry while library `FunctionValue::differentiate` is included here.
   - Truncated power series and Laurent expansions: the Taylor series component
     of release 0.2.
 
@@ -519,21 +518,23 @@ differentiates `self` with respect to `variable` `order` times under
   `simplify_condition_only` (rejecting `false` with `Fault(OutsideDomain)`),
   and the final result is validated through `FunctionValue::new`.
 
-`FunctionValue::differentiate` does not follow
+`FunctionValue::differentiate` and `execute("f-diff")` do not follow
 [convention 17](../../conventions/public-api.md#17-no-implicit-conventions) for
-its principal branch cut $(-\infty, 0]$ (used for `log`, `sqrt`, and `rootn`)
-or its canonical branch-guard forms (`piecewise` guards for `asin`, `acos`,
+their principal branch cut $(-\infty, 0]$ (used for `log`, `sqrt`, and `rootn`)
+or their canonical branch-guard forms (`piecewise` guards for `asin`, `acos`,
 `sqrt`, `rootn`, `abs`, and domain/assumption interiors): these choices are
 fixed in this contract rather than chosen by an explicit parameter or named in
 the result.
 
 ## Command interface
 
-Five operations of the [command entry](../command/contract.md#the-dispatch-table)
-belong to this component. None reads `Request::variable`, and a missing or
-whitespace-only `input` fails with `Fault(Syntax)` at the end of `input` with
-no fallback. Scope operands take literal `scope_input` syntax only; session
-scope names are not supported in this release.
+Six operations of the [command entry](../command/contract.md#the-dispatch-table)
+belong to this component. `fexpr`, `simplify`, `f-refine`, `ask`, and `f-ask` do
+not read `Request::variable`, whereas `f-diff` reads `Request::variable` as its
+differentiation variable; for all six, a missing or whitespace-only `input`
+fails with `Fault(Syntax)` at the end of `input` with no fallback. Scope
+operands take literal `scope_input` syntax only; session scope names are not
+supported in this release.
 
 ### `fexpr`
 
@@ -644,6 +645,47 @@ scope names are not supported in this release.
 - **Errors.** `Syntax`, `DivisionByZero`, `NonIntegerExponent`, `Unsupported`,
   `OutsideDomain`, `ContradictoryAssumptions`, `ResourceLimit`, `Cancelled`,
   `DeadlineExceeded`, and `Internal`.
+
+### `f-diff`
+
+- **Signature.** `input` (required, read with `input`); optional non-repeatable
+  table role `scope` (read with `scope_input`, defaulting to the empty
+  `Assumptions` scope); optional non-repeatable table role `order` (read with
+  `input`, defaulting to `1`); typed field `variable`.
+- **Steps.** After command-entry steps 1–4:
+  1. Step 5 validates `Request::variable` as a non-reserved symbol identifier
+     (`Fault(Syntax)` for invalid names, `Fault(Unsupported)` for `pi`, `i`, or
+     `undefined`, without a span or cause frame) and charges
+     `variable.len() + 1` work units (unframed on resource or interrupt
+     failure).
+  2. When the operand table is non-empty, step 6 checks the total bytes of
+     `input` and all table operands against `max_input_bytes` (no span, no
+     frame).
+  3. Step 7 reads operands in signature order: `input` (operand 0) into a
+     syntax tree with `read_tree`, optional literal `scope` (operand
+     `entry.index`) with `parse_scope`, and optional `order` (operand
+     `entry.index`) with `parse` (zero charge when omitted). When `order` is
+     present, the canonical `Term` must be a nonnegative exact integer: any
+     non-number, negative number, or non-integer rational fails with
+     `Fault(OutsideDomain)` without a span and with frame
+     `("f-diff", entry.index)`; an integer exceeding `max_exponent` fails with
+     `ResourceLimit(Exponent)` (`Required(k)` when `k <= u64::MAX`, or
+     `Bound(u64::MAX)` when exceeding `u64::MAX`) with frame
+     `("f-diff", entry.index)`.
+  4. Step 8 builds `FunctionValue` from the parsed syntax tree and `scope`
+     (operand 0), then runs `FunctionValue::differentiate(&request.variable, order, context)`
+     (operand 0) without invoking `FunctionValue::refine` auto-refinement.
+- **Result.** `Settled::Value(Answer::FunctionValue(FunctionValue))`, written
+  as an eight-field `answer` line with `KIND = function-value`.
+- **Errors.** `Syntax`, `DivisionByZero`, `NonIntegerExponent`, `Unsupported`,
+  `OutsideDomain`, `ContradictoryAssumptions`, `ResourceLimit`, `Cancelled`,
+  `DeadlineExceeded`, and `Internal`. Errors in `input`, building, or
+  differentiation carry `("f-diff", 0)`; errors in `scope` or `order` carry
+  `("f-diff", entry.index)`.
+- **Conventions.** As stated in `FEX-R11`, `execute("f-diff")` does not follow
+  [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
+  for its principal branch cut $(-\infty, 0]$ or canonical branch-guard forms:
+  both are fixed by this contract and are not named in the result.
 
 ## Display
 

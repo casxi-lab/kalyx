@@ -245,7 +245,7 @@ re-exports.
   | Field | Type | Meaning |
   | --- | --- | --- |
   | `operation` | `String` | the name of the operation, looked up in the dispatch table |
-  | `variable` | `String` | the variable of the univariate polynomial operations and `mdiff`; `eval`, `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at` and `msubs` do not read it |
+  | `variable` | `String` | the variable of the univariate polynomial and rational-function operations, `mdiff`, and `f-diff`; `eval`, `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at` and `msubs` do not read it |
   | `input` | `String` | the input text, the operand of index 0, in the [input syntax](../../semantics.md) |
   | `operands` | `Vec<Operand>` | the operand table: the entry `operands[k-1]` is the operand of index $k \ge 1$ |
   | `input_version` | `u64` | the version of the input, such as the revision of a cell; echoed |
@@ -429,7 +429,7 @@ component, its signature, which gives its roles and so its number of
 operands, the variant of `Answer` that it returns and the version in which
 it first appears. What the operation reads, its steps, its result and the
 order of its errors are stated in the contract that the row links, and the
-test `the_dispatch_table_holds_all_twenty_eight_operations` in
+test `the_dispatch_table_holds_all_thirty_operations` in
 `src/command/tests.rs` checks that the names of the index and of the
 message of an unknown operation are those of the table.
 
@@ -463,6 +463,8 @@ message of an unknown operation are those of the table.
 | `mp-at` | [rational polynomial algebra](../algebra/contract.md#command-entry-operations) | roles `variables` and `monomial_order`, required; role `value`, repeatable, read with `input`; `input`, required, read with `input` | `Answer::Term` | `v0.2.0` |
 | `msubs` | [rational polynomial algebra](../algebra/contract.md#command-entry-operations) | roles `variables` and `monomial_order`, required; role `binding`, repeatable (`name = expr`); `input`, required, read with `input` | `Answer::MultivariatePolynomial` | `v0.2.0` |
 | `mdiff` | [rational polynomial algebra](../algebra/contract.md#command-entry-operations) | roles `variables` and `monomial_order`, required; `input`, required, read with `input`; the typed field `variable` | `Answer::MultivariatePolynomial` | `v0.2.0` |
+| `f-diff` | [function values](../functions/contract.md#command-interface) | role `scope`, optional (defaulting to the empty scope), read with `scope_input`; role `order`, optional (defaulting to `1`), read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::FunctionValue` | `v0.2.0` |
+| `rat-diff` | [rational polynomial algebra](../algebra/contract.md#command-entry-operations) | roles of the table: none; `input`, required, read with `input`; the typed field `variable` | `Answer::RationalFunction` | `v0.2.0` |
 
 Operations of this release return `Settled::Value` of an `Answer::Term`,
 `Answer::Divrem`, `Answer::Gcdex`, `Answer::Squarefree`, `Answer::Roots`,
@@ -748,9 +750,9 @@ sets:
    library added, $K$, $Q$ and $M$ are constants of the library. Their
    current values are $K = 24$, `ContradictoryAssumptions`; $Q = 24$,
    `Field(max_storage_bytes)`, since the list of parameter names is empty;
-   $M = 283$, the message of an unknown operation; $d = 1$;
+   $M = 301$, the message of an unknown operation; $d = 1$;
    and $N = 20$, `algebraic-evaluation`, the longest frame name. So
-   $B = 574$, and $B \le$ 65,536, the default `max_output_bytes`. An error
+   $B = 592$, and $B \le$ 65,536, the default `max_output_bytes`. An error
    line holds no display text and the fallback line charges one work unit
    per byte, so a line of at most $B \le$ 65,536 bytes also fits the default
    `max_work` of 100,000 units, and under a fresh flag without a deadline
@@ -1254,7 +1256,7 @@ with `Unsupported` before any work.
   `an_unknown_operation_is_unsupported_before_any_work`. Also
   `one_context_accumulates_the_work_of_every_step`, which checks that the
   steps of an operation and its line charge one context, and
-  `the_dispatch_table_holds_all_twenty_eight_operations` in `src/command/tests.rs`,
+  `the_dispatch_table_holds_all_thirty_operations` in `src/command/tests.rs`,
   which checks the table and that the names of the operation index of this
   contract and of the message of an unknown operation are those of the
   table.
