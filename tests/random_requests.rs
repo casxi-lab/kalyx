@@ -2575,3 +2575,375 @@ fn multivariate_stack_depth_and_1000_seeded_random_requests_never_panic() {
 
     handle.join().expect("2 MiB stack thread panicked");
 }
+
+// ---------------------------------------------------------------------------
+// Seeded 1,000 random requests for `f-diff` and `rat-diff`
+
+const DIFF_RANDOM_SEED: u64 = 0x5EED_0000_0000_0900;
+const DIFF_RANDOM_CASES: u64 = 1_000;
+const DIFF_OPERATIONS: [&str; 2] = ["f-diff", "rat-diff"];
+const DIFF_ELEVEN_FUNCTIONS: [&str; 11] = [
+    "sin", "cos", "tan", "asin", "acos", "atan", "exp", "log", "sqrt", "rootn", "abs",
+];
+
+fn diff_random_var(random: &mut SplitMix64) -> &'static str {
+    match random.below(20) {
+        0 => "",
+        1 => "1x",
+        2 => "x y",
+        3 => "pi",
+        4 => "i",
+        5 => "undefined",
+        6..=8 => "t",
+        9..=11 => "y",
+        _ => "x",
+    }
+}
+
+fn diff_random_rational_expr(random: &mut SplitMix64, var: &str) -> String {
+    let v = if matches!(var, "x" | "t" | "y") {
+        var
+    } else {
+        "x"
+    };
+    match random.below(12) {
+        0 => format!("({v}^2 - 1)/({v} - 1)"),
+        1 => format!("{v}/{v}"),
+        2 => format!("1/({v}^2 + 1) + {v}/({v} + 2)"),
+        3 => format!("({v}^3 - 2*{v} + 1)/({v}^2 + 3*{v} + 2)"),
+        4 => format!("3*{v}^4 - 5*{v}^2 + 7/2"),
+        5 => "1/0".to_owned(),
+        6 => format!("1/({v} - {v})"),
+        7 => format!("sin({v})"),
+        8 => format!("{v} + z"),
+        9 => format!("({v}^2 - 4)/({v} - 2) + 1/({v} + 1)^2"),
+        10 => format!("{v}^(1/2)"),
+        _ => format!("({v} + 1)/({v} - 3)"),
+    }
+}
+
+fn diff_random_function_expr(random: &mut SplitMix64, var: &str, depth: u8) -> String {
+    let v = if matches!(var, "x" | "t" | "y") {
+        var
+    } else {
+        "x"
+    };
+    if depth == 0 {
+        return match random.below(10) {
+            0 => v.to_owned(),
+            1 => format!("{v}^2 + 1"),
+            2 => format!("{v}^2 - 1"),
+            3 => format!("2*{v} + 3"),
+            4 => format!("{v}*y"),
+            5 => "1/0".to_owned(),
+            6 => format!("({v} + 1)^(-1)"),
+            7 => format!("{v}^(1/3)"),
+            8 => "0".to_owned(),
+            _ => format!("1 + {v}"),
+        };
+    }
+    match random.below(14) {
+        0..=5 => {
+            let f = random.pick(&DIFF_ELEVEN_FUNCTIONS);
+            let arg = diff_random_function_expr(random, v, depth - 1);
+            if f == "rootn" {
+                let deg = random.pick(&["0", "1", "2", "3", "4", "y"]);
+                format!("rootn({arg}, {deg})")
+            } else {
+                format!("{f}({arg})")
+            }
+        }
+        6 => {
+            let a = diff_random_function_expr(random, v, depth - 1);
+            let b = diff_random_function_expr(random, v, depth - 1);
+            let op = random.pick(&[" + ", " - ", " * "]);
+            format!("({a}){op}({b})")
+        }
+        7 => {
+            let a = diff_random_function_expr(random, v, depth - 1);
+            let b = diff_random_function_expr(random, v, depth - 1);
+            format!("({a})/({b})")
+        }
+        8 => {
+            let a = diff_random_function_expr(random, v, depth - 1);
+            let b = diff_random_function_expr(random, v, depth - 1);
+            format!("piecewise({v} > 0, {a}, {b})")
+        }
+        9 => {
+            let a = diff_random_function_expr(random, v, depth - 1);
+            let p = random.pick(&["0", "1", "2", "3", "(-1)"]);
+            format!("({a})^{p}")
+        }
+        10 => format!("0*log({v})"),
+        11 => format!("y*log({v})"),
+        12 => random.pick(&["", "1 +", "sin()", "foo(x)"]).to_owned(),
+        _ => functions_random_expr(random, 2),
+    }
+}
+
+fn diff_random_request(index: u64) -> (Request, Limits, bool) {
+    let mut random = SplitMix64(DIFF_RANDOM_SEED.wrapping_add(index));
+    let op_idx = (index % 2) as usize;
+    let operation = DIFF_OPERATIONS[op_idx];
+    let var = diff_random_var(&mut random);
+
+    // Ensure every built-in function is directly hit across the 1,000 cases.
+    let input = if operation == "f-diff" {
+        if (index / 2) < 11 {
+            let f = DIFF_ELEVEN_FUNCTIONS[(index / 2) as usize];
+            if f == "rootn" {
+                "rootn(x^2 + 1, 3)".to_owned()
+            } else {
+                format!("{f}(x)")
+            }
+        } else {
+            diff_random_function_expr(&mut random, var, 2)
+        }
+    } else {
+        diff_random_rational_expr(&mut random, var)
+    };
+
+    let mut request = Request::new(operation, var, &input);
+
+    if operation == "f-diff" {
+        // Attach optional `scope` role (valid, empty, contradictory, syntax-error, duplicate).
+        match random.below(10) {
+            0 => {}
+            1 => request = request.with_operand("scope", ""),
+            2 => request = request.with_operand("scope", "x: positive, x: negative"),
+            3 => request = request.with_operand("scope", "x: bogus"),
+            4 => {
+                request = request
+                    .with_operand("scope", "x: real")
+                    .with_operand("scope", "y: real");
+            }
+            5 => request = request.with_operand("scope", "x: positive"),
+            6 => request = request.with_operand("scope", "x: real, y: real"),
+            7 => request = request.with_operand("scope", "t: real"),
+            _ => request = request.with_operand("scope", "x: real"),
+        }
+
+        // Attach optional `order` role (omitted, 0, 1..5, negative, fractional, symbolic, huge, condition, duplicate).
+        match random.below(18) {
+            0..=3 => {}
+            4 => request = request.with_operand("order", "0"),
+            5..=8 => request = request.with_operand("order", "1"),
+            9 => request = request.with_operand("order", "2"),
+            10 => {
+                let ord = random.pick(&["3", "4", "5"]);
+                request = request.with_operand("order", ord);
+            }
+            11 => request = request.with_operand("order", "-1"),
+            12 => request = request.with_operand("order", "1/2"),
+            13 => {
+                let bad = random.pick(&["x", "pi", "sin(1)", "piecewise(x > 0, 1, 2)"]);
+                request = request.with_operand("order", bad);
+            }
+            14 => request = request.with_operand("order", "2^100"),
+            15 => request = request.with_operand("order", "x > 0"),
+            16 => {
+                request = request
+                    .with_operand("order", "1")
+                    .with_operand("order", "2");
+            }
+            _ => request = request.with_operand("unknown_role", "1"),
+        }
+    } else if random.below(12) == 0 {
+        let extra = random.pick(&["scope", "order", "extra"]);
+        request = request.with_operand(extra, "1");
+    }
+
+    let limits = match random.below(12) {
+        0 => Limits::new().with_max_work(1 + random.below(150)),
+        1 => Limits::new().with_max_nodes(1 + random.below(40)),
+        2 => Limits::new().with_max_storage_bytes(1 + random.below(300)),
+        3 => Limits::new().with_max_output_bytes(1 + random.below(50)),
+        4 => Limits::new().with_max_depth(1 + random.below(10)),
+        5 => Limits::new().with_max_exponent(1 + random.below(3)),
+        _ => Limits::new().with_max_work(50_000),
+    };
+    let cancel_before = random.below(25) == 0;
+    (request, limits, cancel_before)
+}
+
+fn is_listed_diff(kind: ErrorKind) -> bool {
+    matches!(
+        kind,
+        ErrorKind::ResourceLimit
+            | ErrorKind::Cancelled
+            | ErrorKind::Fault(
+                FaultKind::Syntax
+                    | FaultKind::UnknownSymbol
+                    | FaultKind::DivisionByZero
+                    | FaultKind::NonIntegerExponent
+                    | FaultKind::NotPolynomial
+                    | FaultKind::Unsupported
+                    | FaultKind::OutsideDomain
+                    | FaultKind::ContradictoryAssumptions
+            )
+    )
+}
+
+fn check_diff_random_request(
+    request: &Request,
+    limits: Limits,
+    cancel_before: bool,
+    nested: usize,
+    max_fallback_bytes: usize,
+) -> Result<(usize, String), String> {
+    let op_idx = DIFF_OPERATIONS
+        .iter()
+        .position(|&op| op == request.operation)
+        .ok_or_else(|| format!("unexpected operation {}", request.operation))?;
+
+    let flag = CancelFlag::new();
+    if cancel_before {
+        flag.cancel();
+    }
+    let mut ctx = Context::new(limits, flag);
+    let outcome = execute(request, &mut ctx);
+    if ctx.retained() != Storage::ZERO || ctx.open_frames() != 0 {
+        return Err(format!(
+            "leaked retained/frames after execute: frames={}",
+            ctx.open_frames()
+        ));
+    }
+
+    let tag = match outcome.result() {
+        Ok(Settled::Value(Answer::FunctionValue(_))) if op_idx == 0 => "value".to_owned(),
+        Ok(Settled::Value(Answer::RationalFunction(_))) if op_idx == 1 => "value".to_owned(),
+        Ok(_) => return Err(format!("unexpected answer variant for op_idx={op_idx}")),
+        Err(error) if !is_listed_diff(error.kind()) => {
+            return Err(format!("unlisted error kind: {:?}", error.kind()));
+        }
+        Err(error) => {
+            if error.frames().len().saturating_sub(1) > nested {
+                return Err(format!(
+                    "nested frames {} exceeds {nested}",
+                    error.frames().len().saturating_sub(1)
+                ));
+            }
+            let fb_ctx = &mut Context::new(Limits::new(), CancelFlag::new());
+            match serialize(&outcome, fb_ctx) {
+                Ok(fb) => {
+                    let kind = verify_line_format_safe(&fb)?;
+                    if kind != "error" && kind != "error-at" {
+                        return Err(format!("expected error fallback line, got {kind}"));
+                    }
+                    if fb.len() > max_fallback_bytes {
+                        return Err(format!(
+                            "fallback line {} bytes > {max_fallback_bytes}",
+                            fb.len()
+                        ));
+                    }
+                }
+                Err(err) => return Err(format!("fallback serialize failed: {:?}", err.kind())),
+            }
+            match error.exceeded().map(|e| e.id()) {
+                Some(LimitId::Field(field)) => format!("ResourceLimit {}", field.name()),
+                Some(_) => "ResourceLimit parameter".to_owned(),
+                None => format!("{:?}", error.kind()),
+            }
+        }
+    };
+
+    let ser = serialize(&outcome, &mut ctx);
+    if ctx.retained() != Storage::ZERO || ctx.open_frames() != 0 {
+        return Err(format!(
+            "leaked retained/frames after serialize: frames={}",
+            ctx.open_frames()
+        ));
+    }
+    match &ser {
+        Ok(bytes) => {
+            let line_kind = verify_line_format_safe(bytes)?;
+            if outcome.result().is_ok() && line_kind != "answer" {
+                return Err(format!("expected answer line, got {line_kind}"));
+            }
+        }
+        Err(err)
+            if err.kind() == ErrorKind::ResourceLimit
+                || (cancel_before && err.kind() == ErrorKind::Cancelled) => {}
+        Err(err) => return Err(format!("unexpected serialize error: {:?}", err.kind())),
+    }
+
+    Ok((op_idx, tag))
+}
+
+#[test]
+fn function_diff_and_rat_diff_1000_seeded_random_requests_never_panic() {
+    let handle = std::thread::Builder::new()
+        .name("diff-random-2mib-stack".to_owned())
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let nested = nested_frames();
+            let max_fallback_bytes = fallback_bound();
+            assert_eq!(max_fallback_bytes, 592);
+
+            let mut successes = [0_u64; 2];
+            let mut errors = [0_u64; 2];
+            let mut seen_kinds: BTreeMap<String, u64> = BTreeMap::new();
+
+            for index in 0..DIFF_RANDOM_CASES {
+                let (request, limits, cancel_before) = diff_random_request(index);
+                let found = catch_unwind(AssertUnwindSafe(|| {
+                    check_diff_random_request(
+                        &request,
+                        limits,
+                        cancel_before,
+                        nested,
+                        max_fallback_bytes,
+                    )
+                }));
+                let (op_idx, tag) = match found {
+                    Ok(Ok(pair)) => pair,
+                    Ok(Err(message)) => panic!(
+                        "diff random request {index} (seed {DIFF_RANDOM_SEED:#x}): {message}"
+                    ),
+                    Err(_) => {
+                        panic!("diff random request {index} (seed {DIFF_RANDOM_SEED:#x}) panicked")
+                    }
+                };
+                if tag == "value" {
+                    successes[op_idx] += 1;
+                } else {
+                    errors[op_idx] += 1;
+                    *seen_kinds.entry(tag).or_default() += 1;
+                }
+            }
+
+            for (op_idx, op_name) in DIFF_OPERATIONS.iter().enumerate() {
+                assert!(
+                    successes[op_idx] > 0,
+                    "{op_name} had no successes across {DIFF_RANDOM_CASES} cases"
+                );
+                assert!(
+                    errors[op_idx] > 0,
+                    "{op_name} had no errors across {DIFF_RANDOM_CASES} cases"
+                );
+            }
+            for required_err in [
+                "Fault(Syntax)",
+                "Fault(Unsupported)",
+                "Fault(OutsideDomain)",
+                "Fault(DivisionByZero)",
+                "Fault(NotPolynomial)",
+            ] {
+                assert!(
+                    seen_kinds.get(required_err).copied().unwrap_or(0) > 0,
+                    "missing required error kind {required_err} in {seen_kinds:?}"
+                );
+            }
+            assert!(
+                seen_kinds.keys().any(|k| k.starts_with("ResourceLimit ")),
+                "missing ResourceLimit in {seen_kinds:?}"
+            );
+            let total: u64 = successes.iter().sum::<u64>() + errors.iter().sum::<u64>();
+            assert_eq!(total, DIFF_RANDOM_CASES);
+        })
+        .expect("spawn 2 MiB stack thread");
+
+    handle
+        .join()
+        .expect("diff random 2 MiB stack thread panicked");
+}

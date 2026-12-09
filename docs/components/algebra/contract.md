@@ -1120,6 +1120,34 @@ eight multivariate commands (`poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`,
   `Work`/`Nodes`/`StorageBytes`/`OutputBytes` boundaries, and cancellation at
   every charge point with `Storage::ZERO` retained).
 
+For command-entry dispatch, slice replay, resource boundaries, cancellation,
+2 MiB stack depth, and random testing of `rat-diff`:
+
+- `tests/command.rs::command_entry_positive_and_negative_examples_for_f_diff_and_rat_diff`:
+  positive `execute` and `serialize` coverage for `rat-diff` (polynomials with
+  named variables, removable-hole retention, self-quotients, proper rational
+  functions, version echoing, `rational-function` eight-field lines) and
+  negative coverage (zero divisors, non-polynomials, foreign symbols, extra
+  operand roles, malformed and reserved variables), plus confirmation that
+  release 0.1 `diff` semantics remain unchanged.
+- `tests/command.rs::representative_f_diff_and_rat_diff_inputs_obey_exact_limits_and_cancellation`:
+  exact `Work`, `Nodes`, `StorageBytes`, and `OutputBytes` boundaries (pass at
+  exact limit, `ResourceLimit` at one below with caller-held storage preserved
+  and zero partial output) and cancellation at every charge point `1..=K`
+  across both `execute` and `serialize`.
+- `tests/command.rs::deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack`:
+  deep nested rational continued fraction (`depth > 400`) through
+  `execute("rat-diff")` and `serialize` on a 2 MiB test thread stack (both
+  default `max_depth` failure and raised-limit success) with zero retained
+  storage and zero open frames.
+- `tests/slices.rs::function_derivatives_slice_replays_3144_rows_without_pending`:
+  replays all `rat-diff` command-line cases alongside the `f-diff` library and
+  root-call vectors in the `function_derivatives` slice.
+- `tests/random_requests.rs::function_diff_and_rat_diff_1000_seeded_random_requests_never_panic`:
+  1,000 fixed-seed random `f-diff` and `rat-diff` requests on a 2 MiB test
+  thread stack with zero panics, bounded fallback lines ($\le 592$ bytes),
+  bounded nested frames, and zero retained storage.
+
 ## Current deviations
 
 None: the code and the tests follow every rule above.

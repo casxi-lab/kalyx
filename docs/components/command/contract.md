@@ -1251,15 +1251,21 @@ with `Unsupported` before any work.
 
 - **Implemented here.** `src/command/dispatch.rs`.
 - **Evidence.** Positive: `eval_gives_the_exact_number_of_the_input`,
-  `expand_gives_the_polynomial_of_the_input_as_a_term` and
-  `diff_gives_the_derivative_by_the_variable`. Negative:
-  `an_unknown_operation_is_unsupported_before_any_work`. Also
+  `expand_gives_the_polynomial_of_the_input_as_a_term`,
+  `diff_gives_the_derivative_by_the_variable`, and
+  `command_entry_positive_and_negative_examples_for_f_diff_and_rat_diff`.
+  Negative: `an_unknown_operation_is_unsupported_before_any_work`. Also
   `one_context_accumulates_the_work_of_every_step`, which checks that the
-  steps of an operation and its line charge one context, and
-  `the_dispatch_table_holds_all_thirty_operations` in `src/command/tests.rs`,
-  which checks the table and that the names of the operation index of this
-  contract and of the message of an unknown operation are those of the
-  table.
+  steps of an operation and its line charge one context,
+  `representative_f_diff_and_rat_diff_inputs_obey_exact_limits_and_cancellation`
+  and `deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack` in
+  `tests/command.rs`, `function_derivatives_slice_replays_3144_rows_without_pending`
+  in `tests/slices.rs`,
+  `the_dispatch_table_holds_all_thirty_operations` in `src/command/tests.rs`
+  (which checks the table, the operation index, and the message of an unknown
+  operation), and `f_diff_command_entry_exercises_registry_derivative_slots` in
+  `src/command/tests.rs` (which checks registry derivative-slot dispatch and
+  `f-diff`/`rat-diff` request validation).
 
 ### CMD-R05
 
@@ -1507,13 +1513,15 @@ $d$ nested frames.
 
 - **Implemented here.** `execute` and `serialize`, with the components below
   them.
-- **Evidence.** `ten_thousand_random_requests_never_panic` in
+- **Evidence.** `ten_thousand_random_requests_never_panic` and
+  `function_diff_and_rat_diff_1000_seeded_random_requests_never_panic` in
   `tests/random_requests.rs`: 10,000 requests from a fixed seed, of which
   4,000 general, some with an operand table, 2,000 with exponents near
   $2^{32}$, $2^{63}$ and the `u64` bound, 2,000 under limits with fields at
-  `u64::MAX` and 2,000 with inputs nested up to 20,000 levels; each error is
-  also written under `Context::new(Limits::new(), CancelFlag::new())`, and a
-  failing request is reported with its index and the seed.
+  `u64::MAX` and 2,000 with inputs nested up to 20,000 levels, plus 1,000
+  seeded random `f-diff` and `rat-diff` requests on a 2 MiB stack; each error
+  is also written under `Context::new(Limits::new(), CancelFlag::new())`, and
+  a failing request is reported with its index and the seed.
 
 ### CMD-R17
 

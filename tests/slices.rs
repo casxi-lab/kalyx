@@ -42,7 +42,7 @@ use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use full_vectors::{CLI_CASES, File, LIBRARY, ROOT_CALLS};
-use kalyx::algebra::yun_squarefree;
+use kalyx::algebra::{RationalFunction, yun_squarefree};
 use kalyx::assumptions::Assumptions;
 use kalyx::coefficient::Rationals;
 use kalyx::command::{Answer, serialize};
@@ -611,9 +611,17 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
             variable = *var;
             (*input, Vec::new())
         }
+        ("f-diff", [input, var, order]) => {
+            variable = *var;
+            (*input, vec![("order", *order)])
+        }
+        ("f-diff", [input, var]) => {
+            variable = *var;
+            (*input, Vec::new())
+        }
         (
             "divrem" | "gcd" | "gcdex" | "resultant" | "compose" | "refine" | "count-roots" | "ask"
-            | "f-ask" | "poly-ring" | "mdiv" | "mgcd" | "mp-at" | "msubs" | "mdiff",
+            | "f-ask" | "poly-ring" | "mdiv" | "mgcd" | "mp-at" | "msubs" | "mdiff" | "f-diff",
             _,
         ) => {
             return Err(Disposition::Compared(Err(format!(
@@ -790,8 +798,9 @@ fn observation(operation: &Operation, row: &Row) -> Disposition {
 
 /// Replays a root call: `parse` maps to `fexpr`, `refine positive` maps to
 /// `f-refine` with `x: positive` (intersected with `x: real` for scope `real`),
-/// and `ask real` maps to `f-ask` with `property = real`; other root-call
-/// requests belong to pending slices.
+/// `ask real` maps to `f-ask` with `property = real`, and `differentiate` maps
+/// to `f-diff` with `order = 1`; other root-call requests belong to pending
+/// slices.
 fn root_call(row: &Row) -> Disposition {
     match row.text("request") {
         "parse" => {
@@ -830,6 +839,22 @@ fn root_call(row: &Row) -> Disposition {
         "ask real" => {
             let mut request =
                 Request::new("f-ask", "x", row.text("source")).with_operand("property", "real");
+            if let Some(scope) = scope_entry(row.text("scope")) {
+                request = request.with_operand("scope", scope);
+            }
+            let outcome = run(&request, Limits::new(), false);
+            Disposition::Compared(compare_outcome(
+                row.text("result"),
+                row.get("answer"),
+                None,
+                None,
+                None,
+                &outcome,
+            ))
+        }
+        "differentiate" => {
+            let mut request =
+                Request::new("f-diff", "x", row.text("source")).with_operand("order", "1");
             if let Some(scope) = scope_entry(row.text("scope")) {
                 request = request.with_operand("scope", scope);
             }
@@ -972,12 +997,23 @@ fn observed(outcome: &Outcome) -> String {
             pf.terms().len(),
             pf.conditions().len()
         ),
-        Ok(Settled::Value(Answer::RationalFunction(rf))) => {
-            format!(
-                "ok (rational-function, {} conditions)",
-                rf.conditions().len()
-            )
-        }
+        Ok(Settled::Value(Answer::RationalFunction(_))) => match serialize(outcome, &mut wide()) {
+            Ok(bytes) => {
+                let line = String::from_utf8(bytes).expect("a line is UTF-8");
+                let cols: Vec<&str> = line
+                    .strip_suffix('\n')
+                    .expect("a line ends with a line feed")
+                    .split('\t')
+                    .collect();
+                let (text, cond) = (cols[5], cols[6]);
+                if cond == "true" || cond == "-" {
+                    format!("ok {text}; domain: all")
+                } else {
+                    format!("ok {text}; domain: {cond}")
+                }
+            }
+            Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
+        },
         Ok(Settled::Value(Answer::Query(q))) => format!("ok {}", truth_name(q.truth())),
         Ok(Settled::Value(Answer::MultivariateRing(ring))) => {
             format!(
@@ -1270,6 +1306,31 @@ fn compare_outcome(
                 }
             }
             for (exp_cond, found_cond) in exp_conds.iter().zip(pf.conditions()) {
+                if exp_cond.degrees() != found_cond.degrees()
+                    || exp_cond.coefficients() != found_cond.coefficients()
+                {
+                    return Err(differ(""));
+                }
+            }
+            Ok(())
+        }
+        (Named::Answer, Ok(Settled::Value(Answer::RationalFunction(rf)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let c = &mut wide();
+            let (exp_rf, exp_conds) =
+                parse_rational_function_expected(split_answer(answer).text, rf.variable(), c)
+                    .map_err(|msg| differ(&format!(", and {msg}")))?;
+            if exp_rf.numerator().degrees() != rf.numerator().degrees()
+                || exp_rf.numerator().coefficients() != rf.numerator().coefficients()
+                || exp_rf.denominator().degrees() != rf.denominator().degrees()
+                || exp_rf.denominator().coefficients() != rf.denominator().coefficients()
+                || exp_conds.len() != rf.conditions().len()
+            {
+                return Err(differ(""));
+            }
+            for (exp_cond, found_cond) in exp_conds.iter().zip(rf.conditions()) {
                 if exp_cond.degrees() != found_cond.degrees()
                     || exp_cond.coefficients() != found_cond.coefficients()
                 {
@@ -1690,6 +1751,56 @@ fn parse_partial_fractions_expected(
     }
 
     Ok((poly, terms, conditions))
+}
+
+/// Parses `"<expr>; domain: all"` or
+/// `"<expr>; domain: (<p1>) != 0 and (<p2>) != 0"` into a canonical
+/// [`RationalFunction`] and its canonical list of monic domain polynomials.
+fn parse_rational_function_expected(
+    text: &str,
+    variable: &str,
+    c: &mut Context,
+) -> Result<(RationalFunction, Vec<Polynomial<Rationals>>), String> {
+    let (expr_str, domain_str) = text
+        .split_once("; domain: ")
+        .ok_or_else(|| format!("expected rational function lacks `; domain: `: {text:?}"))?;
+    let ring = PolynomialRing::new(Rationals, variable, c)
+        .map_err(|e| format!("variable fails: {:?}", e.kind()))?;
+    let expr_term = parse(expr_str, c).map_err(|e| {
+        format!(
+            "expected rational expression fails to parse: {:?}",
+            e.kind()
+        )
+    })?;
+    let exp_rf = RationalFunction::from_term(&ring, &expr_term, c).map_err(|e| {
+        format!(
+            "expected rational expression fails to build: {:?}",
+            e.kind()
+        )
+    })?;
+    let mut raw_conds = Vec::new();
+    if domain_str != "all" {
+        for part in domain_str.split(" and ") {
+            let lhs = part
+                .strip_suffix(" != 0")
+                .ok_or_else(|| format!("expected domain clause lacks ` != 0`: {part:?}"))?;
+            let term = parse(lhs, c)
+                .map_err(|e| format!("expected domain poly fails to parse: {:?}", e.kind()))?;
+            let poly = ring
+                .expand(&term, c)
+                .map_err(|e| format!("expected domain poly not polynomial: {:?}", e.kind()))?;
+            raw_conds.push(poly);
+        }
+    }
+    let zero = ring
+        .zero(c)
+        .map_err(|e| format!("zero polynomial failed: {:?}", e.kind()))?;
+    let one = ring
+        .one(c)
+        .map_err(|e| format!("one polynomial failed: {:?}", e.kind()))?;
+    let canonical_conds = RationalFunction::from_polynomials(&ring, &zero, &one, &raw_conds, c)
+        .map_err(|e| format!("expected domain normalization failed: {:?}", e.kind()))?;
+    Ok((exp_rf, canonical_conds.conditions().to_vec()))
 }
 
 /// Parses a canonical non-negative decimal `usize` without signs or leading zeros.
@@ -2276,6 +2387,8 @@ fn a_command_is_registered_when_the_command_entry_runs_it() {
         "mp-at",
         "msubs",
         "mdiff",
+        "f-diff",
+        "rat-diff",
     ] {
         assert!(registered(command), "{command}");
     }
@@ -2693,17 +2806,235 @@ fn assert_known_multivariate_polynomials_differences(replay: &Replay) {
     );
 }
 
+/// The sorted `(file, id)` manifest of the 162 specification differences in
+/// the `function_derivatives` slice against the earlier implementation:
+/// - deferred non-integer and symbolic exponents (`NonIntegerExponent`),
+/// - error-kind alignment (`DivisionByZero` for `1/0` and `0^(-1)`),
+/// - unified grammar accepting symbolic degrees in `rootn` and reporting
+///   syntax errors before building,
+/// - removal of `offcut(...)` and `stable(...)` from the condition grammar,
+///   yielding formal `derivative(...)` fallbacks off real interiors and
+///   `Syntax` on inputs that write those predicates,
+/// - `u != 0` / `cos(u) != 0` and simplified open-interval interior syntax,
+/// - omission of redundant nonzero conditions on uncancelled negative powers,
+/// - `f-diff` preserving the no-auto-rewrite boundary without automatic
+///   scoped or algebraic-transcendental rewriting before differentiation, and
+/// - unconditional term-core canonicalization (`abs(-x) = abs(x)` and
+///   `rootn(x, 3)^6 = x^2`).
+const KNOWN_FUNCTION_DERIVATIVES_DIFFERENCES: &[(&str, &str)] = &[
+    ("library.tsv", "i02_neg_diff_w1000000"),
+    ("library.tsv", "i02_none_diff_w1000000"),
+    ("library.tsv", "i02_pos_diff_w1000000"),
+    ("library.tsv", "i02_real_diff_w1000000"),
+    ("library.tsv", "i03_neg_diff_w1000000"),
+    ("library.tsv", "i03_none_diff_w1000000"),
+    ("library.tsv", "i03_pos_diff_w1000000"),
+    ("library.tsv", "i03_real_diff_w1000000"),
+    ("library.tsv", "i05_neg_diff_w1000000"),
+    ("library.tsv", "i05_none_diff_w1000000"),
+    ("library.tsv", "i05_pos_diff_w1000000"),
+    ("library.tsv", "i05_real_diff_w1000000"),
+    ("library.tsv", "i06_neg_diff_w1000000"),
+    ("library.tsv", "i06_none_diff_w1000000"),
+    ("library.tsv", "i06_pos_diff_w1000000"),
+    ("library.tsv", "i06_real_diff_w1000000"),
+    ("library.tsv", "i07_neg_diff_w1000000"),
+    ("library.tsv", "i07_none_diff_w1000000"),
+    ("library.tsv", "i07_pos_diff_w1000000"),
+    ("library.tsv", "i07_real_diff_w1000000"),
+    ("library.tsv", "i12_neg_diff_w1000000"),
+    ("library.tsv", "i12_none_diff_w1000000"),
+    ("library.tsv", "i12_pos_diff_w1000000"),
+    ("library.tsv", "i12_real_diff_w1000000"),
+    ("library.tsv", "i14_none_diff_w1000000"),
+    ("library.tsv", "i14_pos_diff_w1000000"),
+    ("library.tsv", "i14_real_diff_w1000000"),
+    ("library.tsv", "i15_neg_diff_w1000000"),
+    ("library.tsv", "i15_none_diff_w1000000"),
+    ("library.tsv", "i15_pos_diff_w1000000"),
+    ("library.tsv", "i15_real_diff_w1000000"),
+    ("library.tsv", "i16_real_diff_w1000000"),
+    ("library.tsv", "i18_neg_diff_w1000000"),
+    ("library.tsv", "i18_none_diff_w1000000"),
+    ("library.tsv", "i18_pos_diff_w1000000"),
+    ("library.tsv", "i18_real_diff_w1000000"),
+    ("library.tsv", "i19_neg_diff_w1000000"),
+    ("library.tsv", "i19_none_diff_w1000000"),
+    ("library.tsv", "i19_pos_diff_w1000000"),
+    ("library.tsv", "i19_real_diff_w1000000"),
+    ("library.tsv", "i20_neg_diff_w1000000"),
+    ("library.tsv", "i20_none_diff_w1000000"),
+    ("library.tsv", "i20_pos_diff_w1000000"),
+    ("library.tsv", "i20_real_diff_w1000000"),
+    ("library.tsv", "i49_neg_diff_w1000000"),
+    ("library.tsv", "i49_none_diff_w1000000"),
+    ("library.tsv", "i49_pos_diff_w1000000"),
+    ("library.tsv", "i49_real_diff_w1000000"),
+    ("library.tsv", "i61_none_diff_w1000000"),
+    ("library.tsv", "i62_none_diff_w1000000"),
+    ("library.tsv", "i63_none_diff_w1000000"),
+    ("library.tsv", "i64_none_diff_w1000000"),
+    ("library.tsv", "i67_none_diff_w1000000"),
+    ("library.tsv", "i67_real_diff_w1000000"),
+    ("library.tsv", "i68_none_diff_w1000000"),
+    ("library.tsv", "i68_real_diff_w1000000"),
+    ("library.tsv", "i69_none_diff_w1000000"),
+    ("library.tsv", "i69_pos_diff_w1000000"),
+    ("library.tsv", "i69_real_diff_w1000000"),
+    ("library.tsv", "i83_none_diff_w1000000"),
+    ("library.tsv", "i83_real_diff_w1000000"),
+    ("library.tsv", "i84_none_diff_w1000000"),
+    ("library.tsv", "i85_none_diff_w1000000"),
+    ("library.tsv", "i86_none_diff_w1000000"),
+    ("library.tsv", "i87_neg_diff_w1000000"),
+    ("library.tsv", "i87_none_diff_w1000000"),
+    ("library.tsv", "i87_pos_diff_w1000000"),
+    ("library.tsv", "i87_real_diff_w1000000"),
+    ("library.tsv", "i88_neg_diff_w1000000"),
+    ("library.tsv", "i88_none_diff_w1000000"),
+    ("library.tsv", "i88_pos_diff_w1000000"),
+    ("library.tsv", "i88_real_diff_w1000000"),
+    ("library.tsv", "i89_neg_diff_w1000000"),
+    ("library.tsv", "i89_none_diff_w1000000"),
+    ("library.tsv", "i89_pos_diff_w1000000"),
+    ("library.tsv", "i89_real_diff_w1000000"),
+    ("library.tsv", "i93_neg_diff_w1000000"),
+    ("library.tsv", "i93_none_diff_w1000000"),
+    ("library.tsv", "i93_pos_diff_w1000000"),
+    ("library.tsv", "i93_real_diff_w1000000"),
+    ("root_calls.tsv", "none_differentiate_03"),
+    ("root_calls.tsv", "none_differentiate_04"),
+    ("root_calls.tsv", "none_differentiate_05"),
+    ("root_calls.tsv", "none_differentiate_06"),
+    ("root_calls.tsv", "none_differentiate_07"),
+    ("root_calls.tsv", "none_differentiate_20"),
+    ("root_calls.tsv", "none_differentiate_21"),
+    ("root_calls.tsv", "none_differentiate_22"),
+    ("root_calls.tsv", "none_differentiate_25"),
+    ("root_calls.tsv", "none_differentiate_26"),
+    ("root_calls.tsv", "none_differentiate_30"),
+    ("root_calls.tsv", "none_differentiate_32"),
+    ("root_calls.tsv", "none_differentiate_33"),
+    ("root_calls.tsv", "none_differentiate_35"),
+    ("root_calls.tsv", "none_differentiate_36"),
+    ("root_calls.tsv", "none_differentiate_37"),
+    ("root_calls.tsv", "none_differentiate_38"),
+    ("root_calls.tsv", "none_differentiate_39"),
+    ("root_calls.tsv", "none_differentiate_41"),
+    ("root_calls.tsv", "none_differentiate_42"),
+    ("root_calls.tsv", "none_differentiate_43"),
+    ("root_calls.tsv", "none_differentiate_44"),
+    ("root_calls.tsv", "none_differentiate_45"),
+    ("root_calls.tsv", "none_differentiate_46"),
+    ("root_calls.tsv", "none_differentiate_47"),
+    ("root_calls.tsv", "none_differentiate_48"),
+    ("root_calls.tsv", "none_differentiate_51"),
+    ("root_calls.tsv", "none_differentiate_52"),
+    ("root_calls.tsv", "none_differentiate_55"),
+    ("root_calls.tsv", "none_differentiate_57"),
+    ("root_calls.tsv", "none_differentiate_58"),
+    ("root_calls.tsv", "none_differentiate_64"),
+    ("root_calls.tsv", "none_differentiate_68"),
+    ("root_calls.tsv", "none_differentiate_69"),
+    ("root_calls.tsv", "none_differentiate_70"),
+    ("root_calls.tsv", "none_differentiate_72"),
+    ("root_calls.tsv", "none_differentiate_74"),
+    ("root_calls.tsv", "none_differentiate_76"),
+    ("root_calls.tsv", "none_differentiate_77"),
+    ("root_calls.tsv", "none_differentiate_79"),
+    ("root_calls.tsv", "none_differentiate_80"),
+    ("root_calls.tsv", "none_differentiate_81"),
+    ("root_calls.tsv", "real_differentiate_03"),
+    ("root_calls.tsv", "real_differentiate_04"),
+    ("root_calls.tsv", "real_differentiate_05"),
+    ("root_calls.tsv", "real_differentiate_06"),
+    ("root_calls.tsv", "real_differentiate_07"),
+    ("root_calls.tsv", "real_differentiate_20"),
+    ("root_calls.tsv", "real_differentiate_21"),
+    ("root_calls.tsv", "real_differentiate_22"),
+    ("root_calls.tsv", "real_differentiate_25"),
+    ("root_calls.tsv", "real_differentiate_26"),
+    ("root_calls.tsv", "real_differentiate_30"),
+    ("root_calls.tsv", "real_differentiate_32"),
+    ("root_calls.tsv", "real_differentiate_33"),
+    ("root_calls.tsv", "real_differentiate_35"),
+    ("root_calls.tsv", "real_differentiate_36"),
+    ("root_calls.tsv", "real_differentiate_37"),
+    ("root_calls.tsv", "real_differentiate_38"),
+    ("root_calls.tsv", "real_differentiate_39"),
+    ("root_calls.tsv", "real_differentiate_41"),
+    ("root_calls.tsv", "real_differentiate_42"),
+    ("root_calls.tsv", "real_differentiate_43"),
+    ("root_calls.tsv", "real_differentiate_44"),
+    ("root_calls.tsv", "real_differentiate_45"),
+    ("root_calls.tsv", "real_differentiate_46"),
+    ("root_calls.tsv", "real_differentiate_47"),
+    ("root_calls.tsv", "real_differentiate_48"),
+    ("root_calls.tsv", "real_differentiate_51"),
+    ("root_calls.tsv", "real_differentiate_52"),
+    ("root_calls.tsv", "real_differentiate_55"),
+    ("root_calls.tsv", "real_differentiate_57"),
+    ("root_calls.tsv", "real_differentiate_58"),
+    ("root_calls.tsv", "real_differentiate_64"),
+    ("root_calls.tsv", "real_differentiate_68"),
+    ("root_calls.tsv", "real_differentiate_69"),
+    ("root_calls.tsv", "real_differentiate_70"),
+    ("root_calls.tsv", "real_differentiate_74"),
+    ("root_calls.tsv", "real_differentiate_77"),
+    ("root_calls.tsv", "real_differentiate_79"),
+    ("root_calls.tsv", "real_differentiate_80"),
+    ("root_calls.tsv", "real_differentiate_81"),
+];
+
+/// Verifies exact 1-for-1 set equality between `replay.differing_ids` and
+/// `KNOWN_FUNCTION_DERIVATIVES_DIFFERENCES`, catching both unexpected new
+/// differences and stale expected entries.
+fn assert_known_function_derivatives_differences(replay: &Replay) {
+    assert!(
+        KNOWN_FUNCTION_DERIVATIVES_DIFFERENCES
+            .windows(2)
+            .all(|pair| pair[0] < pair[1]),
+        "KNOWN_FUNCTION_DERIVATIVES_DIFFERENCES must be strictly sorted and deduplicated"
+    );
+    let expected: BTreeSet<(&str, &str)> = KNOWN_FUNCTION_DERIVATIVES_DIFFERENCES
+        .iter()
+        .copied()
+        .collect();
+    let observed: BTreeSet<(&str, &str)> = replay
+        .differing_ids
+        .iter()
+        .map(|(file, id)| (*file, id.as_str()))
+        .collect();
+    let unexpected: Vec<_> = replay
+        .differing_ids
+        .iter()
+        .zip(&replay.differences)
+        .filter(|((file, id), _)| !expected.contains(&(*file, id.as_str())))
+        .map(|(_, line)| line.as_str())
+        .collect();
+    let stale: Vec<_> = expected.difference(&observed).copied().collect();
+    assert!(
+        unexpected.is_empty() && stale.is_empty(),
+        "unexpected differences ({}):\n{}\nstale expected differences ({}): {stale:?}",
+        unexpected.len(),
+        unexpected.join("\n"),
+        stale.len()
+    );
+}
+
 // Every row of an enabled slice that the replay compares has the outcome
 // that it records, except the accounted specification differences of
-// `function_expressions`, `questions_and_refinement` and
-// `multivariate_polynomials`. Of the 9 cases of `eval`, 2 are usage errors;
-// of the 256 polynomial expansions of the library, 96 have the full budget,
-// the budget 0 or a cancelled flag, and 160 depend on how work is counted; of
-// the 3,814 rows of `function_expressions`, 1,563 are compared, 1 is a usage
-// error, and 2,250 are intermediate budgets; of the 3,303 rows of
-// `questions_and_refinement`, 1,443 are compared, 0 are usage errors, and
-// 1,860 are intermediate budgets; of the 16 cases of `univariate_polynomials`,
-// 3 are usage errors; of the 7 cases of `univariate_factorization`, 1 is a
+// `function_expressions`, `questions_and_refinement`, `function_derivatives`
+// and `multivariate_polynomials`. Of the 9 cases of `eval`, 2 are usage
+// errors; of the 256 polynomial expansions of the library, 96 have the full
+// budget, the budget 0 or a cancelled flag, and 160 depend on how work is
+// counted; of the 3,814 rows of `function_expressions`, 1,563 are compared,
+// 1 is a usage error, and 2,250 are intermediate budgets; of the 3,303 rows
+// of `questions_and_refinement`, 1,443 are compared, 0 are usage errors, and
+// 1,860 are intermediate budgets; of the 3,144 rows of
+// `function_derivatives`, 1,283 are compared, 1 is a usage error, and 1,860
+// are intermediate budgets; of the 16 cases of `univariate_polynomials`, 3
+// are usage errors; of the 7 cases of `univariate_factorization`, 1 is a
 // usage error; of the 17 cases of `multivariate_polynomials`, 14 are compared
 // (13 exact matches and 1 accounted error-kind difference) and 3 carry an
 // explicit non-zero `--work` budget; of the 12 cases of `real_roots`, 1 is a
@@ -2720,6 +3051,8 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
             assert_known_function_expression_differences(&replay);
         } else if slice.name == "questions_and_refinement" {
             assert_known_questions_and_refinement_differences(&replay);
+        } else if slice.name == "function_derivatives" {
+            assert_known_function_derivatives_differences(&replay);
         } else if slice.name == "multivariate_polynomials" {
             assert_known_multivariate_polynomials_differences(&replay);
         } else {
@@ -2739,6 +3072,7 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
             ("polynomials", 5 + 96, 0, 160),
             ("function_expressions", 1_563, 1, 2_250),
             ("questions_and_refinement", 1_443, 0, 1_860),
+            ("function_derivatives", 1_283, 1, 1_860),
             ("univariate_polynomials", 13, 3, 0),
             ("univariate_factorization", 6, 1, 0),
             ("multivariate_polynomials", 14, 0, 3),
@@ -2850,6 +3184,27 @@ fn real_roots_slice_replays_12_cli_cases_without_pending() {
     assert_eq!((replay.compared, replay.usage, replay.budget), (11, 1, 0));
 }
 
+#[test]
+fn function_derivatives_slice_replays_3144_rows_without_pending() {
+    let diff_slice = slice("function_derivatives");
+    assert!(enabled(diff_slice));
+    assert!(
+        SLICES
+            .iter()
+            .filter(|s| !enabled(s))
+            .all(|s| s.name != "function_derivatives")
+    );
+    let selection = select(diff_slice, vectors());
+    assert_eq!(selection.rows(), [6, 2_976, 162]);
+    assert_eq!(selection.rows().iter().sum::<usize>(), 3_144);
+    let replay = replay(&selection);
+    assert_eq!(
+        (replay.compared, replay.usage, replay.budget),
+        (1_283, 1, 1_860)
+    );
+    assert_known_function_derivatives_differences(&replay);
+}
+
 // The slices whose commands the dispatch table does not register yet are
 // pending; their rows are counted and printed, not replayed.
 #[test]
@@ -2879,7 +3234,6 @@ fn the_pending_slices_are_counted() {
         pending,
         [
             "substitution",
-            "function_derivatives",
             "series",
             "real_algebraic_numbers",
             "complex_algebraic_numbers",
@@ -2887,14 +3241,12 @@ fn the_pending_slices_are_counted() {
             "real_sets_and_inequalities",
         ]
     );
-    assert_eq!(rows, [84, 2_976, 486]);
+    assert_eq!(rows, [78, 0, 324]);
 }
 
-// A library observation of a still-pending slice that needs an operand
-// becomes a request with entries of the operand table: the order of `f-diff`
-// is an entry of its role. Run now, it is a difference of its row, since the
-// dispatch table does not hold its command, which fails before its table is
-// read.
+// An observation targeting an unregistered command or a still-pending root
+// call becomes a difference of its row, since the dispatch table does not
+// hold its command or no request form exists yet.
 #[test]
 fn an_observation_that_a_request_cannot_express_is_a_difference() {
     let vectors = vectors();
@@ -2905,24 +3257,40 @@ fn an_observation_that_a_request_cannot_express_is_a_difference() {
             .find(|operation| operation.name == name)
             .unwrap()
     };
-    let cases = [(
-        operation("function_derivatives", "diff"),
-        "i90_none_diff_w1000000",
-        Request::new("f-diff", "x", "x").with_operand("order", "1"),
-        "expected ok 1, observed Unsupported",
-    )];
-    for (operation, id, request, difference) in cases {
-        let row = vectors
-            .library
-            .iter()
-            .find(|row| row.text("id") == id)
-            .unwrap();
-        assert_eq!(observation_request(operation, row), request, "{id}");
-        let Disposition::Compared(Err(found)) = observation(operation, row) else {
-            panic!("{id} is not a difference");
-        };
-        assert_eq!(found, difference, "{id}");
-    }
+    let pending_op = Operation {
+        name: "diff",
+        command: "f-series",
+        operands: &[("order", "1")],
+        inputs: &[],
+        scope_free: false,
+    };
+    let diff_row = vectors
+        .library
+        .iter()
+        .find(|row| row.text("id") == "i90_none_diff_w1000000")
+        .unwrap();
+    assert_eq!(
+        observation_request(&pending_op, diff_row),
+        Request::new("f-series", "x", "x").with_operand("order", "1")
+    );
+    let Disposition::Compared(Err(found)) = observation(&pending_op, diff_row) else {
+        panic!("pending command observation is not a difference");
+    };
+    assert_eq!(found, "expected ok 1, observed Unsupported");
+
+    let pending_root = vectors
+        .root_calls
+        .iter()
+        .find(|row| row.text("request") == "series")
+        .unwrap();
+    let Disposition::Compared(Err(root_diff)) = root_call(pending_root) else {
+        panic!("pending root call is not a difference");
+    };
+    assert_eq!(
+        root_diff,
+        "the root call request `series` has no request form yet"
+    );
+
     // The polynomial expansion reads no scope: its row in the scope `pos`
     // is the request of the scope `none`.
     let expand = operation("polynomials", "expand");

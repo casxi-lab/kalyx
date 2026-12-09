@@ -8016,3 +8016,835 @@ fn representative_multivariate_command_inputs_obey_exact_limits_and_cancellation
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Function and rational differentiation (`f-diff` and `rat-diff`)
+
+fn rational_function_value(outcome: &Outcome) -> &RationalFunction {
+    match outcome.result() {
+        Ok(Settled::Value(Answer::RationalFunction(answer))) => answer,
+        other => panic!("expected Answer::RationalFunction, got {other:?}"),
+    }
+}
+
+fn assert_cond_is(cond: &Term, expected: &str, label: &str) {
+    let c = &mut context(wide());
+    let exp = parse_condition(expected, c).unwrap_or_else(|e| panic!("{label}: {e}"));
+    assert!(
+        cond.equals(&exp, c).unwrap(),
+        "{label}: expected condition `{expected}`, got `{}`",
+        cond.display(c).unwrap()
+    );
+}
+
+#[test]
+fn command_entry_positive_and_negative_examples_for_f_diff_and_rat_diff() {
+    let check_ctx = &mut context(wide());
+
+    // 1. Positive `f-diff` cases: default order 1, order 0, order 4, partial,
+    //    scopes, piecewise, formal fallback, zero-product condition retention,
+    //    no auto-refinement, answer line shape, and version echoing.
+    let (out, ctx) = run(
+        &Request::new("f-diff", "x", "sin(x^2 + 1)").with_operand("scope", "x: real"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(ctx.open_frames(), 0);
+    let fv = function_value_ref(&out);
+    assert!(is(fv.term(), "2*x*cos(1 + x^2)"));
+    assert_cond_is(fv.condition(), "true", "f-diff default order");
+    assert_eq!(
+        fv.assumptions(),
+        &parse_scope("x: real", check_ctx).unwrap()
+    );
+    let serialized = line(&out);
+    assert_shape(&serialized, &out);
+    let cols = fields(&serialized);
+    assert_eq!(cols.len(), 8);
+    assert_eq!(cols[0], "answer");
+    assert_eq!(cols[4], "function-value");
+    assert_eq!(cols[6], "true");
+    assert_eq!(cols[7], "x: real");
+
+    // `order = 0` preserves expression and domain without auto-refinement.
+    let (out, _) = run(
+        &Request::new("f-diff", "x", "sqrt(x^2) + log(x)")
+            .with_operand("scope", "x: positive")
+            .with_operand("order", "0"),
+        Limits::new(),
+    );
+    let fv = function_value_ref(&out);
+    assert!(is(fv.term(), "log(x) + sqrt(x^2)"));
+    assert_cond_is(fv.condition(), "x != 0", "f-diff order 0");
+    assert_eq!(
+        fv.assumptions(),
+        &parse_scope("x: positive", check_ctx).unwrap()
+    );
+
+    // `f-diff` order 1 also does not auto-refine `sqrt(x^2)` under `x: positive`.
+    let (out, _) = run(
+        &Request::new("f-diff", "x", "sqrt(x^2)").with_operand("scope", "x: positive"),
+        Limits::new(),
+    );
+    let fv = function_value_ref(&out);
+    assert!(is(fv.term(), "x*sqrt(x^2)^(-1)"));
+    assert_cond_is(fv.condition(), "true", "f-diff no auto-refine");
+
+    // Higher-order `order = 4`: `x^4 -> 24`.
+    let mut ver_req = Request::new("f-diff", "x", "x^4")
+        .with_operand("scope", "x: real")
+        .with_operand("order", "4");
+    ver_req.input_version = 7;
+    ver_req.context_version = 11;
+    ver_req.settings_version = 13;
+    let (out, _) = run(&ver_req, Limits::new());
+    let fv = function_value_ref(&out);
+    assert!(is(fv.term(), "24"));
+    assert_cond_is(fv.condition(), "true", "f-diff order 4");
+    let serialized = line(&out);
+    assert_shape(&serialized, &out);
+    assert_eq!(
+        serialized,
+        "answer\t7\t11\t13\tfunction-value\t24\ttrue\tx: real\n"
+    );
+
+    // Partial derivative w.r.t. `x` holding `y` constant.
+    let (out, _) = run(
+        &Request::new("f-diff", "x", "exp(x*y) + cos(y)")
+            .with_operand("scope", "x: real, y: real")
+            .with_operand("order", "1"),
+        Limits::new(),
+    );
+    let fv = function_value_ref(&out);
+    assert!(is(fv.term(), "y*exp(x*y)"));
+    assert_cond_is(fv.condition(), "true", "f-diff partial");
+
+    // Piecewise differentiation under `x: real`.
+    let (out, _) = run(
+        &Request::new("f-diff", "x", "piecewise(x > 0, x^2, -x^2)")
+            .with_operand("scope", "x: real"),
+        Limits::new(),
+    );
+    let fv = function_value_ref(&out);
+    assert!(is(
+        fv.term(),
+        "piecewise(x != 0, piecewise(x > 0, 2*x, -2*x), derivative(piecewise(x > 0, x^2, -x^2), x, 1))"
+    ));
+    assert_cond_is(
+        fv.condition(),
+        "or(x != 0, and(not(x != 0), defined(derivative(piecewise(x > 0, x^2, -x^2), x, 1))))",
+        "f-diff piecewise",
+    );
+
+    // Formal `derivative` fallback without real assumption.
+    let (out, _) = run(
+        &Request::new("f-diff", "x", "log(x) + sqrt(x)"),
+        Limits::new(),
+    );
+    let fv = function_value_ref(&out);
+    assert!(is(
+        fv.term(),
+        "derivative(log(x), x, 1) + derivative(sqrt(x), x, 1)"
+    ));
+    assert_cond_is(
+        fv.condition(),
+        "and(x != 0, defined(derivative(log(x), x, 1)), defined(derivative(sqrt(x), x, 1)))",
+        "f-diff formal fallback",
+    );
+
+    // Zero-product existence condition retention (`y*log(x)` w.r.t. `z`).
+    let (out, _) = run(&Request::new("f-diff", "z", "y*log(x)"), Limits::new());
+    let fv = function_value_ref(&out);
+    assert!(is(fv.term(), "0"));
+    assert_cond_is(fv.condition(), "x != 0", "f-diff zero-product condition");
+    let serialized = line(&out);
+    assert_eq!(
+        serialized,
+        "answer\t0\t0\t0\tfunction-value\t0\tx != 0\t-\n"
+    );
+
+    // 2. Negative `f-diff` cases.
+    // Empty/whitespace input -> Syntax at end..end with frame ("f-diff", 0).
+    for empty in ["", "  "] {
+        let (out, ctx) = run(&Request::new("f-diff", "x", empty), Limits::new());
+        assert_eq!(ctx.retained(), Storage::ZERO);
+        assert_eq!(ctx.open_frames(), 0);
+        let err = error(&out);
+        assert_fault(err, FaultKind::Syntax, Span::new(empty.len(), empty.len()));
+        assert_eq!(frames(err), [("f-diff", 0)]);
+    }
+
+    // Malformed/empty variable -> Syntax, no span, no frame.
+    for bad_var in ["", "1x", "x y"] {
+        let (out, ctx) = run(&Request::new("f-diff", bad_var, "x"), Limits::new());
+        assert_eq!(ctx.retained(), Storage::ZERO);
+        assert_eq!(ctx.open_frames(), 0);
+        let err = error(&out);
+        assert_fault(err, FaultKind::Syntax, None);
+        assert!(err.frames().is_empty(), "bad_var={bad_var:?}");
+    }
+
+    // Reserved variable -> Unsupported, no span, no frame.
+    for reserved in ["pi", "i", "undefined"] {
+        let (out, ctx) = run(&Request::new("f-diff", reserved, "x"), Limits::new());
+        assert_eq!(ctx.retained(), Storage::ZERO);
+        assert_eq!(ctx.open_frames(), 0);
+        let err = error(&out);
+        assert_fault(err, FaultKind::Unsupported, None);
+        assert!(err.frames().is_empty(), "reserved={reserved:?}");
+    }
+
+    // Unknown role -> Unsupported at entry index, `error-at`.
+    let (out, _) = run(
+        &Request::new("f-diff", "x", "x")
+            .with_operand("scope", "x: real")
+            .with_operand("extra", "1"),
+        Limits::new(),
+    );
+    let err = error(&out);
+    assert_fault(err, FaultKind::Unsupported, None);
+    assert_eq!(frames(err), [("f-diff", 2)]);
+    let serialized = line(&out);
+    assert!(serialized.starts_with("error-at\t"), "{serialized}");
+    assert!(serialized.ends_with("\t2\n"), "{serialized}");
+
+    // Duplicate `scope` -> Syntax at 2nd index, `error-at`.
+    let (out, _) = run(
+        &Request::new("f-diff", "x", "x")
+            .with_operand("scope", "x: real")
+            .with_operand("scope", "y: real"),
+        Limits::new(),
+    );
+    let err = error(&out);
+    assert_fault(err, FaultKind::Syntax, None);
+    assert_eq!(frames(err), [("f-diff", 2)]);
+    assert!(line(&out).starts_with("error-at\t"));
+
+    // Duplicate `order` -> Syntax at 2nd index, `error-at`.
+    let (out, _) = run(
+        &Request::new("f-diff", "x", "x")
+            .with_operand("order", "1")
+            .with_operand("order", "2"),
+        Limits::new(),
+    );
+    let err = error(&out);
+    assert_fault(err, FaultKind::Syntax, None);
+    assert_eq!(frames(err), [("f-diff", 2)]);
+    assert!(line(&out).starts_with("error-at\t"));
+
+    // Contradictory `scope` -> ContradictoryAssumptions at scope index, `error-at`.
+    let (out, _) = run(
+        &Request::new("f-diff", "x", "x").with_operand("scope", "x: positive, x: negative"),
+        Limits::new(),
+    );
+    let err = error(&out);
+    assert_fault(err, FaultKind::ContradictoryAssumptions, Span::new(13, 24));
+    assert_eq!(frames(err), [("f-diff", 1)]);
+    let serialized = line(&out);
+    assert!(serialized.starts_with("error-at\t"), "{serialized}");
+    assert!(serialized.ends_with("\t1\n"), "{serialized}");
+
+    // Condition text in `order` -> Syntax at order index, `error-at`.
+    let (out, _) = run(
+        &Request::new("f-diff", "x", "x")
+            .with_operand("scope", "x: real")
+            .with_operand("order", "x > 0"),
+        Limits::new(),
+    );
+    let err = error(&out);
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Syntax));
+    assert_eq!(frames(err), [("f-diff", 2)]);
+    let serialized = line(&out);
+    assert!(serialized.starts_with("error-at\t"), "{serialized}");
+    assert!(serialized.ends_with("\t2\n"), "{serialized}");
+
+    // Non-number, negative, non-integer, symbolic, and piecewise `order` -> OutsideDomain.
+    for bad_order in ["-1", "1/2", "x", "pi", "sin(1)", "piecewise(x > 0, 1, 2)"] {
+        let (out, ctx) = run(
+            &Request::new("f-diff", "x", "x^2")
+                .with_operand("scope", "x: real")
+                .with_operand("order", bad_order),
+            Limits::new(),
+        );
+        assert_eq!(ctx.retained(), Storage::ZERO);
+        assert_eq!(ctx.open_frames(), 0);
+        let err = error(&out);
+        assert_fault(err, FaultKind::OutsideDomain, None);
+        assert_eq!(frames(err), [("f-diff", 2)], "bad_order={bad_order:?}");
+        let serialized = line(&out);
+        assert!(serialized.starts_with("error-at\t"), "{serialized}");
+        assert!(serialized.ends_with("\t2\n"), "{serialized}");
+    }
+
+    // `order > max_exponent` -> ResourceLimit(Exponent) with Required(k) at order index.
+    let (out, ctx) = run(
+        &Request::new("f-diff", "x", "x^2").with_operand("order", "10"),
+        Limits::new().with_max_exponent(5),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(ctx.open_frames(), 0);
+    let err = error(&out);
+    assert_limit(err, LimitField::Exponent);
+    assert_eq!(err.exceeded().unwrap().allowed(), 5);
+    assert_eq!(err.exceeded().unwrap().amount(), LimitAmount::Required(10));
+    assert_eq!(frames(err), [("f-diff", 1)]);
+    let serialized = line(&out);
+    assert!(serialized.starts_with("error-at\t"), "{serialized}");
+    assert!(serialized.ends_with("\t1\n"), "{serialized}");
+
+    // `order = 2^100` -> ResourceLimit(Exponent) with Bound(u64::MAX) even when max_exponent == u64::MAX.
+    for huge_order in ["2^100", "1267650600228229401496703205376"] {
+        let (out, ctx) = run(
+            &Request::new("f-diff", "x", "x^2").with_operand("order", huge_order),
+            Limits::new().with_max_exponent(u64::MAX),
+        );
+        assert_eq!(ctx.retained(), Storage::ZERO);
+        assert_eq!(ctx.open_frames(), 0);
+        let err = error(&out);
+        assert_limit(err, LimitField::Exponent);
+        assert_eq!(err.exceeded().unwrap().allowed(), u64::MAX);
+        assert_eq!(
+            err.exceeded().unwrap().amount(),
+            LimitAmount::Bound(u64::MAX)
+        );
+        assert_eq!(frames(err), [("f-diff", 1)], "huge_order={huge_order}");
+        let serialized = line(&out);
+        assert!(serialized.starts_with("error-at\t"), "{serialized}");
+        assert!(serialized.ends_with("\t1\n"), "{serialized}");
+    }
+
+    // 3. Positive `rat-diff` cases.
+    let mut rat_ver = Request::new("rat-diff", "t", "t^2");
+    rat_ver.input_version = 7;
+    rat_ver.context_version = 11;
+    rat_ver.settings_version = 13;
+    let (out, ctx) = run(&rat_ver, Limits::new());
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(ctx.open_frames(), 0);
+    let rf = rational_function_value(&out);
+    assert_eq!(rf.variable(), "t");
+    assert!(rf.conditions().is_empty());
+    let serialized = line(&out);
+    assert_shape(&serialized, &out);
+    let cols = fields(&serialized);
+    assert_eq!(cols.len(), 8);
+    assert_eq!(
+        serialized,
+        "answer\t7\t11\t13\trational-function\t2*t\ttrue\t-\n"
+    );
+
+    // Removable hole preserved: `(x^2 - 1)/(x - 1) -> 1` with `x - 1 != 0`.
+    let (out, _) = run(
+        &Request::new("rat-diff", "x", "(x^2 - 1)/(x - 1)"),
+        Limits::new(),
+    );
+    let rf = rational_function_value(&out);
+    assert_eq!(rf.conditions().len(), 1);
+    let ring_x = PolynomialRing::new(Rationals, "x", check_ctx).unwrap();
+    let expected_hole = ring_x
+        .expand(&parse("x - 1", check_ctx).unwrap(), check_ctx)
+        .unwrap();
+    assert_poly_same(&rf.conditions()[0], &expected_hole, "rat-diff hole");
+    let serialized = line(&out);
+    assert_shape(&serialized, &out);
+    assert_eq!(
+        serialized,
+        "answer\t0\t0\t0\trational-function\t1\t-1 + x != 0\t-\n"
+    );
+
+    // Self-quotient: `x/x -> 0` with `x != 0`.
+    let (out, _) = run(&Request::new("rat-diff", "x", "x/x"), Limits::new());
+    let rf = rational_function_value(&out);
+    assert!(rf.numerator().is_zero());
+    assert_eq!(rf.conditions().len(), 1);
+    let serialized = line(&out);
+    assert_shape(&serialized, &out);
+    assert_eq!(
+        serialized,
+        "answer\t0\t0\t0\trational-function\t0\tx != 0\t-\n"
+    );
+
+    // Proper rational: `1/(x^2 + 1) -> -2*x/(1 + 2*x^2 + x^4)` with `1 + x^2 != 0`.
+    let (out, _) = run(&Request::new("rat-diff", "x", "1/(x^2 + 1)"), Limits::new());
+    let rf = rational_function_value(&out);
+    let exp_num = ring_x
+        .expand(&parse("-2*x", check_ctx).unwrap(), check_ctx)
+        .unwrap();
+    let exp_den = ring_x
+        .expand(&parse("(x^2 + 1)^2", check_ctx).unwrap(), check_ctx)
+        .unwrap();
+    let exp_cond = ring_x
+        .expand(&parse("x^2 + 1", check_ctx).unwrap(), check_ctx)
+        .unwrap();
+    assert_poly_same(rf.numerator(), &exp_num, "rat-diff proper num");
+    assert_poly_same(rf.denominator(), &exp_den, "rat-diff proper den");
+    assert_eq!(rf.conditions().len(), 1);
+    assert_poly_same(&rf.conditions()[0], &exp_cond, "rat-diff proper cond");
+    let serialized = line(&out);
+    assert_shape(&serialized, &out);
+    assert_eq!(fields(&serialized)[4], "rational-function");
+
+    // 4. Negative `rat-diff` cases.
+    for (bad_input, expected_fault) in [
+        ("1/0", FaultKind::DivisionByZero),
+        ("sin(x)", FaultKind::NotPolynomial),
+        ("x + y", FaultKind::UnknownSymbol),
+    ] {
+        let (out, ctx) = run(&Request::new("rat-diff", "x", bad_input), Limits::new());
+        assert_eq!(ctx.retained(), Storage::ZERO);
+        assert_eq!(ctx.open_frames(), 0);
+        let err = error(&out);
+        assert_eq!(
+            err.kind(),
+            ErrorKind::Fault(expected_fault),
+            "rat-diff bad_input={bad_input}"
+        );
+        assert_eq!(frames(err), [("rat-diff", 0)]);
+    }
+
+    for extra_role in ["scope", "order"] {
+        let (out, _) = run(
+            &Request::new("rat-diff", "x", "x").with_operand(extra_role, "1"),
+            Limits::new(),
+        );
+        let err = error(&out);
+        assert_fault(err, FaultKind::Unsupported, None);
+        assert_eq!(frames(err), [("rat-diff", 1)]);
+        let serialized = line(&out);
+        assert!(serialized.starts_with("error-at\t"), "{serialized}");
+        assert!(serialized.ends_with("\t1\n"), "{serialized}");
+    }
+
+    for bad_var in ["", "1x", "x y"] {
+        let (out, _) = run(&Request::new("rat-diff", bad_var, "x"), Limits::new());
+        let err = error(&out);
+        assert_fault(err, FaultKind::Syntax, None);
+        assert!(err.frames().is_empty(), "rat-diff bad_var={bad_var:?}");
+    }
+    for reserved in ["pi", "i", "undefined"] {
+        let (out, _) = run(&Request::new("rat-diff", reserved, "x"), Limits::new());
+        let err = error(&out);
+        assert_fault(err, FaultKind::Unsupported, None);
+        assert!(err.frames().is_empty(), "rat-diff reserved={reserved:?}");
+    }
+
+    // 5. Release 0.1 `diff` semantics remain unchanged.
+    let (out, _) = run(&Request::new("diff", "x", "x^3 - 2*x + 7"), Limits::new());
+    assert!(is(value(&out), "-2 + 3*x^2"));
+    assert_eq!(line(&out), "value\t0\t0\t0\t-2 + 3*x^2\n");
+
+    let (out, _) = run(&Request::new("diff", "x", "1/x"), Limits::new());
+    let err = error(&out);
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::NotPolynomial));
+    assert!(line(&out).starts_with("error\t"));
+}
+
+#[test]
+fn representative_f_diff_and_rat_diff_inputs_obey_exact_limits_and_cancellation() {
+    let find_min_limit = |req: &Request, mut hi: u64, make_limits: &dyn Fn(u64) -> Limits| -> u64 {
+        let mut c0 = context(make_limits(0));
+        if execute(req, &mut c0).result().is_ok() {
+            return 0;
+        }
+        let mut lo = 0_u64;
+        while lo + 1 < hi {
+            let mid = lo + (hi - lo) / 2;
+            let mut c = context(make_limits(mid));
+            if execute(req, &mut c).result().is_ok() {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        hi
+    };
+
+    let cases: [Request; 7] = [
+        Request::new("f-diff", "x", "sin(x^2 + 1)")
+            .with_operand("scope", "x: real")
+            .with_operand("order", "1"),
+        Request::new("f-diff", "x", "x^4")
+            .with_operand("scope", "x: real")
+            .with_operand("order", "4"),
+        Request::new("f-diff", "x", "exp(x*y) + cos(y)")
+            .with_operand("scope", "x: real, y: real")
+            .with_operand("order", "1"),
+        Request::new("f-diff", "x", "log(x) + sqrt(x)").with_operand("order", "1"),
+        Request::new("f-diff", "x", "abs(x^2 - 1)")
+            .with_operand("scope", "x: real")
+            .with_operand("order", "1"),
+        Request::new("f-diff", "z", "y*log(x)").with_operand("order", "1"),
+        Request::new("rat-diff", "x", "(x^2 - 1)/(x - 1) + 1/(x + 2)"),
+    ];
+
+    let check_ctx = &mut context(wide());
+    let ring_x = PolynomialRing::new(Rationals, "x", check_ctx).unwrap();
+    let held = Storage::new(2, 16);
+
+    for (idx, req) in cases.iter().enumerate() {
+        let op = req.operation.as_str();
+        let req_snapshot = req.clone();
+
+        // 1. Baseline execution, structural verification, and serialized line.
+        let exec_probe = CountingProbe::never();
+        let mut exec_ctx = observed(Limits::new(), FakeClock::at(0), &exec_probe);
+        let outcome = execute(req, &mut exec_ctx);
+        assert!(
+            outcome.result().is_ok(),
+            "case={idx} ({op}) baseline failed: {:?}",
+            outcome.result()
+        );
+        assert_eq!(exec_ctx.retained(), Storage::ZERO, "case={idx} retained");
+        assert_eq!(exec_ctx.open_frames(), 0, "case={idx} open_frames");
+        let work = exec_ctx.work_used();
+        let points = exec_probe.polls();
+        assert!(work > 0, "case={idx} positive work");
+        assert!(points > 0, "case={idx} positive charge points");
+
+        let baseline_line = line(&outcome);
+        assert_shape(&baseline_line, &outcome);
+
+        match idx {
+            0 => {
+                let fv = function_value_ref(&outcome);
+                assert!(is(fv.term(), "2*x*cos(x^2 + 1)"));
+                assert_cond_is(fv.condition(), "true", "case 0 cond");
+                assert_eq!(
+                    fv.assumptions(),
+                    &parse_scope("x: real", check_ctx).unwrap()
+                );
+            }
+            1 => {
+                let fv = function_value_ref(&outcome);
+                assert!(is(fv.term(), "24"));
+                assert_cond_is(fv.condition(), "true", "case 1 cond");
+                assert_eq!(
+                    fv.assumptions(),
+                    &parse_scope("x: real", check_ctx).unwrap()
+                );
+            }
+            2 => {
+                let fv = function_value_ref(&outcome);
+                assert!(is(fv.term(), "y*exp(x*y)"));
+                assert_cond_is(fv.condition(), "true", "case 2 cond");
+                assert_eq!(
+                    fv.assumptions(),
+                    &parse_scope("x: real, y: real", check_ctx).unwrap()
+                );
+            }
+            3 => {
+                let fv = function_value_ref(&outcome);
+                assert!(is(
+                    fv.term(),
+                    "derivative(log(x), x, 1) + derivative(sqrt(x), x, 1)"
+                ));
+                assert_cond_is(
+                    fv.condition(),
+                    "and(x != 0, defined(derivative(log(x), x, 1)), defined(derivative(sqrt(x), x, 1)))",
+                    "case 3 cond",
+                );
+                assert!(fv.assumptions().is_empty());
+            }
+            4 => {
+                let fv = function_value_ref(&outcome);
+                assert!(is(
+                    fv.term(),
+                    "piecewise(-1 + x^2 > 0, 2*x, piecewise(-1 + x^2 < 0, -2*x, derivative(abs(-1 + x^2), x, 1)))"
+                ));
+                assert_cond_is(
+                    fv.condition(),
+                    "or(-1 + x^2 > 0, and(not(-1 + x^2 > 0), or(-1 + x^2 < 0, and(not(-1 + x^2 < 0), defined(derivative(abs(-1 + x^2), x, 1))))))",
+                    "case 4 cond",
+                );
+                assert_eq!(
+                    fv.assumptions(),
+                    &parse_scope("x: real", check_ctx).unwrap()
+                );
+            }
+            5 => {
+                let fv = function_value_ref(&outcome);
+                assert!(is(fv.term(), "0"));
+                assert_cond_is(fv.condition(), "x != 0", "case 5 cond");
+                assert!(fv.assumptions().is_empty());
+            }
+            6 => {
+                let rf = rational_function_value(&outcome);
+                let exp_num = ring_x
+                    .expand(&parse("x^2 + 4*x + 3", check_ctx).unwrap(), check_ctx)
+                    .unwrap();
+                let exp_den = ring_x
+                    .expand(&parse("x^2 + 4*x + 4", check_ctx).unwrap(), check_ctx)
+                    .unwrap();
+                let exp_c0 = ring_x
+                    .expand(&parse("x - 1", check_ctx).unwrap(), check_ctx)
+                    .unwrap();
+                let exp_c1 = ring_x
+                    .expand(&parse("x + 2", check_ctx).unwrap(), check_ctx)
+                    .unwrap();
+                assert_poly_same(rf.numerator(), &exp_num, "case 6 num");
+                assert_poly_same(rf.denominator(), &exp_den, "case 6 den");
+                assert_eq!(rf.conditions().len(), 2);
+                assert_poly_same(&rf.conditions()[0], &exp_c0, "case 6 cond 0");
+                assert_poly_same(&rf.conditions()[1], &exp_c1, "case 6 cond 1");
+            }
+            other => panic!("unexpected representative index {other}"),
+        }
+
+        // Measure tight `max_nodes` and `max_storage_bytes` bounds.
+        let peak_nodes = find_min_limit(req, Limits::new().max_nodes, &|n| {
+            Limits::new().with_max_nodes(n)
+        });
+        let peak_bytes = find_min_limit(req, Limits::new().max_storage_bytes, &|b| {
+            Limits::new().with_max_storage_bytes(b)
+        });
+        let line_len = baseline_line.len() as u64;
+
+        println!(
+            "diff-case={idx} op={op} work={work} peak_nodes={peak_nodes} peak_bytes={peak_bytes} line_len={line_len} points={points}"
+        );
+
+        // 2. Exact `max_work` passes; `work - 1` fails with `ResourceLimit(Work)`.
+        let mut ok_work = context(Limits::new().with_max_work(work));
+        let ok_work_guard = ok_work.reserve(held).unwrap();
+        let ok_out = execute(req, &mut ok_work);
+        assert!(ok_out.result().is_ok(), "case={idx} exact work failed");
+        assert_eq!(line(&ok_out), baseline_line, "case={idx} exact work answer");
+        assert_eq!(ok_work.retained(), held);
+        assert_eq!(ok_work.open_frames(), 0);
+        ok_work.release(ok_work_guard);
+        assert_eq!(ok_work.retained(), Storage::ZERO);
+
+        let mut fail_work = context(Limits::new().with_max_work(work - 1));
+        let fail_work_guard = fail_work.reserve(held).unwrap();
+        let fail_out = execute(req, &mut fail_work);
+        assert_limit_safe(error(&fail_out), LimitField::Work, idx);
+        assert_eq!(fail_work.retained(), held);
+        assert_eq!(fail_work.open_frames(), 0);
+        assert_eq!(req, &req_snapshot);
+        fail_work.release(fail_work_guard);
+        assert_eq!(fail_work.retained(), Storage::ZERO);
+
+        // 3. Exact `max_nodes` passes; `peak_nodes - 1` fails with `ResourceLimit(Nodes)`.
+        let mut ok_nodes = context(Limits::new().with_max_nodes(peak_nodes + held.nodes));
+        let ok_nodes_guard = ok_nodes.reserve(held).unwrap();
+        let ok_nodes_out = execute(req, &mut ok_nodes);
+        assert!(
+            ok_nodes_out.result().is_ok(),
+            "case={idx} exact peak_nodes failed"
+        );
+        assert_eq!(ok_nodes.retained(), held);
+        assert_eq!(ok_nodes.open_frames(), 0);
+        ok_nodes.release(ok_nodes_guard);
+        assert_eq!(ok_nodes.retained(), Storage::ZERO);
+        assert!(peak_nodes > 0, "case={idx} expected positive peak_nodes");
+        {
+            let mut fail_nodes = context(Limits::new().with_max_nodes(peak_nodes + held.nodes - 1));
+            let fail_nodes_guard = fail_nodes.reserve(held).unwrap();
+            let fail_nodes_out = execute(req, &mut fail_nodes);
+            assert_limit_safe(error(&fail_nodes_out), LimitField::Nodes, 10 + idx);
+            assert_eq!(fail_nodes.retained(), held);
+            assert_eq!(fail_nodes.open_frames(), 0);
+            assert_eq!(req, &req_snapshot);
+            fail_nodes.release(fail_nodes_guard);
+            assert_eq!(fail_nodes.retained(), Storage::ZERO);
+        }
+
+        // 4. Exact `max_storage_bytes` passes; `peak_bytes - 1` fails with `ResourceLimit(StorageBytes)`.
+        let mut ok_bytes = context(Limits::new().with_max_storage_bytes(peak_bytes + held.bytes));
+        let ok_bytes_guard = ok_bytes.reserve(held).unwrap();
+        let ok_bytes_out = execute(req, &mut ok_bytes);
+        assert!(
+            ok_bytes_out.result().is_ok(),
+            "case={idx} exact peak_bytes failed"
+        );
+        assert_eq!(ok_bytes.retained(), held);
+        assert_eq!(ok_bytes.open_frames(), 0);
+        ok_bytes.release(ok_bytes_guard);
+        assert_eq!(ok_bytes.retained(), Storage::ZERO);
+        assert!(peak_bytes > 0, "case={idx} expected positive peak_bytes");
+        {
+            let mut fail_bytes =
+                context(Limits::new().with_max_storage_bytes(peak_bytes + held.bytes - 1));
+            let fail_bytes_guard = fail_bytes.reserve(held).unwrap();
+            let fail_bytes_out = execute(req, &mut fail_bytes);
+            assert_limit_safe(error(&fail_bytes_out), LimitField::StorageBytes, 20 + idx);
+            assert_eq!(fail_bytes.retained(), held);
+            assert_eq!(fail_bytes.open_frames(), 0);
+            assert_eq!(req, &req_snapshot);
+            fail_bytes.release(fail_bytes_guard);
+            assert_eq!(fail_bytes.retained(), Storage::ZERO);
+        }
+
+        // 5. Exact `max_output_bytes` passes; `line_len - 1` fails with `OutputBytes` and zero partial line.
+        let mut ok_out_ctx = context(Limits::new().with_max_output_bytes(line_len));
+        let ok_out_guard = ok_out_ctx.reserve(held).unwrap();
+        let ok_bytes_line = serialize(&outcome, &mut ok_out_ctx).unwrap();
+        assert_eq!(ok_bytes_line, baseline_line.as_bytes());
+        assert_eq!(ok_out_ctx.output_used(), line_len);
+        assert_eq!(ok_out_ctx.retained(), held);
+        assert_eq!(ok_out_ctx.open_frames(), 0);
+        ok_out_ctx.release(ok_out_guard);
+        assert_eq!(ok_out_ctx.retained(), Storage::ZERO);
+
+        let mut fail_out_ctx = context(Limits::new().with_max_output_bytes(line_len - 1));
+        let fail_out_guard = fail_out_ctx.reserve(held).unwrap();
+        let err_out = serialize(&outcome, &mut fail_out_ctx).unwrap_err();
+        assert_limit_safe(&err_out, LimitField::OutputBytes, 30 + idx);
+        assert!(fail_out_ctx.output_used() < line_len);
+        assert_eq!(fail_out_ctx.retained(), held);
+        assert_eq!(fail_out_ctx.open_frames(), 0);
+        fail_out_ctx.release(fail_out_guard);
+        assert_eq!(fail_out_ctx.retained(), Storage::ZERO);
+
+        // 6. Cancellation at every charge point `1..=points` during `execute`.
+        for k in 1..=points {
+            let probe = CountingProbe::after(k - 1);
+            let mut cancel_ctx = observed(Limits::new(), FakeClock::at(0), &probe);
+            let cancel_guard = cancel_ctx.reserve(held).unwrap();
+            let cancel_out = execute(req, &mut cancel_ctx);
+            assert_eq!(
+                error(&cancel_out).kind(),
+                ErrorKind::Cancelled,
+                "case={idx} cancel execute poll={k}/{points}"
+            );
+            assert_eq!(probe.polls(), k, "case={idx} cancel poll count k={k}");
+            assert_eq!(cancel_ctx.retained(), held, "case={idx} cancel retained");
+            assert_eq!(cancel_ctx.open_frames(), 0, "case={idx} cancel open_frames");
+            assert_eq!(req, &req_snapshot, "case={idx} request mutated");
+
+            let ser_err = serialize(&cancel_out, &mut cancel_ctx).unwrap_err();
+            assert_eq!(
+                ser_err.kind(),
+                ErrorKind::Cancelled,
+                "case={idx} cancel serialize poll={k}"
+            );
+            assert_eq!(cancel_ctx.output_used(), 0);
+            assert_eq!(cancel_ctx.retained(), held);
+            assert_eq!(cancel_ctx.open_frames(), 0);
+            cancel_ctx.release(cancel_guard);
+            assert_eq!(cancel_ctx.retained(), Storage::ZERO);
+        }
+
+        // 7. Cancellation at every charge point `1..=ser_points` during `serialize`.
+        let ser_probe = CountingProbe::never();
+        let mut ser_count_ctx = observed(Limits::new(), FakeClock::at(0), &ser_probe);
+        let _ = serialize(&outcome, &mut ser_count_ctx).unwrap();
+        let ser_points = ser_probe.polls();
+        assert!(
+            ser_points > 0,
+            "case={idx} expected positive serialize polls"
+        );
+        for k in 1..=ser_points {
+            let probe = CountingProbe::after(k - 1);
+            let mut cancel_ser = observed(Limits::new(), FakeClock::at(0), &probe);
+            let cancel_guard = cancel_ser.reserve(held).unwrap();
+            let ser_err = serialize(&outcome, &mut cancel_ser).unwrap_err();
+            assert_eq!(
+                ser_err.kind(),
+                ErrorKind::Cancelled,
+                "case={idx} serialize cancel poll={k}/{ser_points}"
+            );
+            assert_eq!(cancel_ser.retained(), held);
+            assert_eq!(cancel_ser.open_frames(), 0);
+            cancel_ser.release(cancel_guard);
+            assert_eq!(cancel_ser.retained(), Storage::ZERO);
+        }
+    }
+}
+
+#[test]
+fn deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack() {
+    let handle = std::thread::Builder::new()
+        .name("diff-2mib-stack".to_owned())
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            // 1. 500-layer nested `sin(sin(...sin(x)...))` through `execute("f-diff")`.
+            let mut deep_sin = String::with_capacity(500 * 5 + 1);
+            for _ in 0..500 {
+                deep_sin.push_str("sin(");
+            }
+            deep_sin.push('x');
+            for _ in 0..500 {
+                deep_sin.push(')');
+            }
+            let sin_req = Request::new("f-diff", "x", &deep_sin)
+                .with_operand("scope", "x: real")
+                .with_operand("order", "1");
+
+            // Default `max_depth` fails cleanly with `ResourceLimit(Depth)`.
+            let mut default_ctx = context(Limits::new());
+            let bounded_out = execute(&sin_req, &mut default_ctx);
+            assert_limit(error(&bounded_out), LimitField::Depth);
+            assert_eq!(default_ctx.retained(), Storage::ZERO);
+            assert_eq!(default_ctx.open_frames(), 0);
+
+            // Raised limits succeed and serialize cleanly without stack overflow.
+            let raised = Limits::new()
+                .with_max_depth(2_048)
+                .with_max_work(u64::MAX)
+                .with_max_nodes(5_000_000)
+                .with_max_storage_bytes(512 << 20)
+                .with_max_input_bytes(1 << 20)
+                .with_max_output_bytes(16 << 20);
+            let mut sin_ctx = context(raised);
+            let sin_out = execute(&sin_req, &mut sin_ctx);
+            assert!(
+                sin_out.result().is_ok(),
+                "500-layer f-diff failed: {:?}",
+                sin_out.result()
+            );
+            assert_eq!(sin_ctx.retained(), Storage::ZERO);
+            assert_eq!(sin_ctx.open_frames(), 0);
+            let sin_bytes = serialize(&sin_out, &mut sin_ctx).unwrap();
+            assert_eq!(sin_ctx.retained(), Storage::ZERO);
+            assert_eq!(sin_ctx.open_frames(), 0);
+            let sin_line = String::from_utf8(sin_bytes).unwrap();
+            assert_shape(&sin_line, &sin_out);
+            assert_eq!(fields(&sin_line)[4], "function-value");
+
+            // 2. Deep nested rational continued fraction (>400 nesting levels) through `execute("rat-diff")`.
+            let layers = 210_usize;
+            let mut deep_rat = String::with_capacity(layers * 8 + 1);
+            for _ in 0..layers {
+                deep_rat.push_str("1 + 1/(");
+            }
+            deep_rat.push('x');
+            for _ in 0..layers {
+                deep_rat.push(')');
+            }
+            let rat_req = Request::new("rat-diff", "x", &deep_rat);
+
+            // Default `max_depth` fails cleanly with `ResourceLimit(Depth)`.
+            let mut default_rat_ctx = context(Limits::new());
+            let bounded_rat = execute(&rat_req, &mut default_rat_ctx);
+            assert_limit(error(&bounded_rat), LimitField::Depth);
+            assert_eq!(default_rat_ctx.retained(), Storage::ZERO);
+            assert_eq!(default_rat_ctx.open_frames(), 0);
+
+            // Raised limits succeed and serialize cleanly without stack overflow.
+            let rat_limits = raised.with_max_work(50_000_000);
+            let mut rat_ctx = context(rat_limits);
+            let rat_out = execute(&rat_req, &mut rat_ctx);
+            assert!(
+                rat_out.result().is_ok(),
+                "deep rat-diff failed: {:?}",
+                rat_out.result()
+            );
+            assert_eq!(rat_ctx.retained(), Storage::ZERO);
+            assert_eq!(rat_ctx.open_frames(), 0);
+            let rf = rational_function_value(&rat_out);
+            assert!(!rf.numerator().is_zero());
+            assert_eq!(rf.denominator().degree(), Some(2));
+            let rat_bytes = serialize(&rat_out, &mut rat_ctx).unwrap();
+            assert_eq!(rat_ctx.retained(), Storage::ZERO);
+            assert_eq!(rat_ctx.open_frames(), 0);
+            let rat_line = String::from_utf8(rat_bytes).unwrap();
+            assert_shape(&rat_line, &rat_out);
+            assert_eq!(fields(&rat_line)[4], "rational-function");
+        })
+        .expect("spawn 2 MiB stack thread");
+
+    handle
+        .join()
+        .expect("deep f-diff and rat-diff 2 MiB stack thread panicked");
+}
