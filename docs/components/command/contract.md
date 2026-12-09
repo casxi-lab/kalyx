@@ -245,7 +245,7 @@ re-exports.
   | Field | Type | Meaning |
   | --- | --- | --- |
   | `operation` | `String` | the name of the operation, looked up in the dispatch table |
-  | `variable` | `String` | the variable of the univariate polynomial operations and `mdiff`; `eval`, `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at` and `msubs` do not read it |
+  | `variable` | `String` | the variable of the univariate polynomial and rational-function operations, `mdiff`, and `f-diff`; `eval`, `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at` and `msubs` do not read it |
   | `input` | `String` | the input text, the operand of index 0, in the [input syntax](../../semantics.md) |
   | `operands` | `Vec<Operand>` | the operand table: the entry `operands[k-1]` is the operand of index $k \ge 1$ |
   | `input_version` | `u64` | the version of the input, such as the revision of a cell; echoed |
@@ -429,7 +429,7 @@ component, its signature, which gives its roles and so its number of
 operands, the variant of `Answer` that it returns and the version in which
 it first appears. What the operation reads, its steps, its result and the
 order of its errors are stated in the contract that the row links, and the
-test `the_dispatch_table_holds_all_twenty_eight_operations` in
+test `the_dispatch_table_holds_all_thirty_operations` in
 `src/command/tests.rs` checks that the names of the index and of the
 message of an unknown operation are those of the table.
 
@@ -463,6 +463,8 @@ message of an unknown operation are those of the table.
 | `mp-at` | [rational polynomial algebra](../algebra/contract.md#command-entry-operations) | roles `variables` and `monomial_order`, required; role `value`, repeatable, read with `input`; `input`, required, read with `input` | `Answer::Term` | `v0.2.0` |
 | `msubs` | [rational polynomial algebra](../algebra/contract.md#command-entry-operations) | roles `variables` and `monomial_order`, required; role `binding`, repeatable (`name = expr`); `input`, required, read with `input` | `Answer::MultivariatePolynomial` | `v0.2.0` |
 | `mdiff` | [rational polynomial algebra](../algebra/contract.md#command-entry-operations) | roles `variables` and `monomial_order`, required; `input`, required, read with `input`; the typed field `variable` | `Answer::MultivariatePolynomial` | `v0.2.0` |
+| `f-diff` | [function values](../functions/contract.md#command-interface) | role `scope`, optional (defaulting to the empty scope), read with `scope_input`; role `order`, optional (defaulting to `1`), read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::FunctionValue` | `v0.2.0` |
+| `rat-diff` | [rational polynomial algebra](../algebra/contract.md#command-entry-operations) | roles of the table: none; `input`, required, read with `input`; the typed field `variable` | `Answer::RationalFunction` | `v0.2.0` |
 
 Operations of this release return `Settled::Value` of an `Answer::Term`,
 `Answer::Divrem`, `Answer::Gcdex`, `Answer::Squarefree`, `Answer::Roots`,
@@ -748,9 +750,9 @@ sets:
    library added, $K$, $Q$ and $M$ are constants of the library. Their
    current values are $K = 24$, `ContradictoryAssumptions`; $Q = 24$,
    `Field(max_storage_bytes)`, since the list of parameter names is empty;
-   $M = 283$, the message of an unknown operation; $d = 1$;
+   $M = 301$, the message of an unknown operation; $d = 1$;
    and $N = 20$, `algebraic-evaluation`, the longest frame name. So
-   $B = 574$, and $B \le$ 65,536, the default `max_output_bytes`. An error
+   $B = 592$, and $B \le$ 65,536, the default `max_output_bytes`. An error
    line holds no display text and the fallback line charges one work unit
    per byte, so a line of at most $B \le$ 65,536 bytes also fits the default
    `max_work` of 100,000 units, and under a fresh flag without a deadline
@@ -1249,15 +1251,21 @@ with `Unsupported` before any work.
 
 - **Implemented here.** `src/command/dispatch.rs`.
 - **Evidence.** Positive: `eval_gives_the_exact_number_of_the_input`,
-  `expand_gives_the_polynomial_of_the_input_as_a_term` and
-  `diff_gives_the_derivative_by_the_variable`. Negative:
-  `an_unknown_operation_is_unsupported_before_any_work`. Also
+  `expand_gives_the_polynomial_of_the_input_as_a_term`,
+  `diff_gives_the_derivative_by_the_variable`, and
+  `command_entry_positive_and_negative_examples_for_f_diff_and_rat_diff`.
+  Negative: `an_unknown_operation_is_unsupported_before_any_work`. Also
   `one_context_accumulates_the_work_of_every_step`, which checks that the
-  steps of an operation and its line charge one context, and
-  `the_dispatch_table_holds_all_twenty_eight_operations` in `src/command/tests.rs`,
-  which checks the table and that the names of the operation index of this
-  contract and of the message of an unknown operation are those of the
-  table.
+  steps of an operation and its line charge one context,
+  `representative_f_diff_and_rat_diff_inputs_obey_exact_limits_and_cancellation`
+  and `deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack` in
+  `tests/command.rs`, `function_derivatives_slice_replays_3144_rows_without_pending`
+  in `tests/slices.rs`,
+  `the_dispatch_table_holds_all_thirty_operations` in `src/command/tests.rs`
+  (which checks the table, the operation index, and the message of an unknown
+  operation), and `f_diff_command_entry_exercises_registry_derivative_slots` in
+  `src/command/tests.rs` (which checks registry derivative-slot dispatch and
+  `f-diff`/`rat-diff` request validation).
 
 ### CMD-R05
 
@@ -1505,13 +1513,15 @@ $d$ nested frames.
 
 - **Implemented here.** `execute` and `serialize`, with the components below
   them.
-- **Evidence.** `ten_thousand_random_requests_never_panic` in
+- **Evidence.** `ten_thousand_random_requests_never_panic` and
+  `function_diff_and_rat_diff_1000_seeded_random_requests_never_panic` in
   `tests/random_requests.rs`: 10,000 requests from a fixed seed, of which
   4,000 general, some with an operand table, 2,000 with exponents near
   $2^{32}$, $2^{63}$ and the `u64` bound, 2,000 under limits with fields at
-  `u64::MAX` and 2,000 with inputs nested up to 20,000 levels; each error is
-  also written under `Context::new(Limits::new(), CancelFlag::new())`, and a
-  failing request is reported with its index and the seed.
+  `u64::MAX` and 2,000 with inputs nested up to 20,000 levels, plus 1,000
+  seeded random `f-diff` and `rat-diff` requests on a 2 MiB stack; each error
+  is also written under `Context::new(Limits::new(), CancelFlag::new())`, and
+  a failing request is reported with its index and the seed.
 
 ### CMD-R17
 

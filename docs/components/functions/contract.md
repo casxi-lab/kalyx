@@ -39,18 +39,17 @@ to [the term core](../terms/contract.md), the input grammar to
     condition scoping, iterative registry-driven scoped refinement
     (`FEX-R09`, `FEX-R10`), and iterative registry-driven symbolic
     differentiation (`FEX-R11`).
-  - Command entries `fexpr`, `simplify`, `f-refine`, `ask`, and `f-ask` in the
-    command dispatch table (`src/command/dispatch.rs`), `Answer::FunctionValue`,
-    `Answer::Query` with `QueryAnswer` (`src/command.rs`), and single-line
-    `answer` serialization (`src/command/line.rs`, `Assumptions::format_scope`
-    in `src/assumptions.rs`).
+  - Command entries `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, and
+    `f-diff` in the command dispatch table (`src/command/dispatch.rs`),
+    `Answer::FunctionValue`, `Answer::Query` with `QueryAnswer`
+    (`src/command.rs`), and single-line `answer` serialization
+    (`src/command/line.rs`, `Assumptions::format_scope` in
+    `src/assumptions.rs`).
 - **Excluded, with their owners.**
   - Session-scoped `assume`, `assumptions`, and stored-name scope forms:
     the session environment component of release 0.3.
   - Simultaneous substitution and evaluation (`at`): the substitution and
     evaluation component of release 0.2.
-  - Command-level symbolic differentiation (`f-diff`): added separately in the
-    command entry while library `FunctionValue::differentiate` is included here.
   - Truncated power series and Laurent expansions: the Taylor series component
     of release 0.2.
 
@@ -519,21 +518,23 @@ differentiates `self` with respect to `variable` `order` times under
   `simplify_condition_only` (rejecting `false` with `Fault(OutsideDomain)`),
   and the final result is validated through `FunctionValue::new`.
 
-`FunctionValue::differentiate` does not follow
+`FunctionValue::differentiate` and `execute("f-diff")` do not follow
 [convention 17](../../conventions/public-api.md#17-no-implicit-conventions) for
-its principal branch cut $(-\infty, 0]$ (used for `log`, `sqrt`, and `rootn`)
-or its canonical branch-guard forms (`piecewise` guards for `asin`, `acos`,
+their principal branch cut $(-\infty, 0]$ (used for `log`, `sqrt`, and `rootn`)
+or their canonical branch-guard forms (`piecewise` guards for `asin`, `acos`,
 `sqrt`, `rootn`, `abs`, and domain/assumption interiors): these choices are
 fixed in this contract rather than chosen by an explicit parameter or named in
 the result.
 
 ## Command interface
 
-Five operations of the [command entry](../command/contract.md#the-dispatch-table)
-belong to this component. None reads `Request::variable`, and a missing or
-whitespace-only `input` fails with `Fault(Syntax)` at the end of `input` with
-no fallback. Scope operands take literal `scope_input` syntax only; session
-scope names are not supported in this release.
+Six operations of the [command entry](../command/contract.md#the-dispatch-table)
+belong to this component. `fexpr`, `simplify`, `f-refine`, `ask`, and `f-ask` do
+not read `Request::variable`, whereas `f-diff` reads `Request::variable` as its
+differentiation variable; for all six, a missing or whitespace-only `input`
+fails with `Fault(Syntax)` at the end of `input` with no fallback. Scope
+operands take literal `scope_input` syntax only; session scope names are not
+supported in this release.
 
 ### `fexpr`
 
@@ -645,6 +646,48 @@ scope names are not supported in this release.
   `OutsideDomain`, `ContradictoryAssumptions`, `ResourceLimit`, `Cancelled`,
   `DeadlineExceeded`, and `Internal`.
 
+### `f-diff`
+
+- **Signature.** `input` (required, read with `input`); optional non-repeatable
+  table role `scope` (read with `scope_input`, defaulting to the empty
+  `Assumptions` scope); optional non-repeatable table role `order` (read with
+  `input`, defaulting to `1`); typed field `variable`.
+- **Steps.** After command-entry steps 1–4:
+  1. Step 5 validates `Request::variable` as a non-reserved symbol identifier
+     (`Fault(Syntax)` for invalid names, `Fault(Unsupported)` for `pi`, `i`, or
+     `undefined`, without a span or cause frame) and charges
+     `variable.len() + 1` work units (unframed on resource or interrupt
+     failure).
+  2. When the operand table is non-empty, step 6 checks the total bytes of
+     `input` and all table operands against `max_input_bytes` (no span, no
+     frame).
+  3. Step 7 reads operands in signature order: `input` (operand 0) into a
+     syntax tree with `read_tree`, optional literal `scope` (operand
+     `entry.index`) with `parse_scope`, and optional `order` (operand
+     `entry.index`) with `parse` (zero charge when omitted). When `order` is
+     present, the canonical `Term` must be a nonnegative exact integer: any
+     non-number, negative number, or non-integer rational fails with
+     `Fault(OutsideDomain)` without a span and with frame
+     `("f-diff", entry.index)`; an integer exceeding `max_exponent` fails with
+     `ResourceLimit(Exponent)` (`Required(k)` when `k <= u64::MAX`, or
+     `Bound(u64::MAX)` when exceeding `u64::MAX`) with frame
+     `("f-diff", entry.index)`.
+  4. Step 8 builds `FunctionValue` from the parsed syntax tree and `scope`
+     (operand 0), then runs `FunctionValue::differentiate(&request.variable, order, context)`
+     (operand 0) without invoking `FunctionValue::refine` auto-refinement.
+- **Result.** `Settled::Value(Answer::FunctionValue(FunctionValue))`, written
+  as an eight-field `answer` line with `KIND = function-value`.
+- **Errors.** `Syntax`, `DivisionByZero`, `NonIntegerExponent`, `Unsupported`,
+  `OutsideDomain`, `ContradictoryAssumptions`, `ResourceLimit`, `Cancelled`,
+  `DeadlineExceeded`, and `Internal`. Errors in `input`, building, or
+  differentiation carry `("f-diff", 0)`; errors in `scope` or `order` carry
+  `("f-diff", entry.index)`.
+- **Conventions.** As stated in `FEX-R11`, `execute("f-diff")` does not follow
+  [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
+  for its default derivative order (`1` when omitted), principal branch cut
+  $(-\infty, 0]$, or canonical branch-guard forms: all three are fixed by this
+  contract and are not named in the result.
+
 ## Display
 
 `FunctionValue::display(&self, context: &mut Context) -> Result<String>`
@@ -713,13 +756,13 @@ answer	INPUT_VERSION	CONTEXT_VERSION	SETTINGS_VERSION	query	TEXT	CONDITION	ASSUM
 | `FEX-R03` | `strict_neg_base_conds_respects_connective_boundaries` | `strict_evaluation_and_lazy_piecewise_branches`, `function_value_representative_compound_expressions`, `deep_1000_level_condition_has_at_most_d_nested_frames` |
 | `FEX-R04` | — | `function_value_accumulates_call_and_formal_domain_conditions`, `function_value_representative_compound_expressions`, `eval_handles_constants_calls_and_closed_formal_nodes` |
 | `FEX-R05` | `witness_helpers_handle_strict_positions_content_and_roots` | `explicit_negative_exponent_removal_preserves_term_constructor_canonical_form`, `simplify_normalizes_only_and_matches_release_0_1_canonical_form` |
-| `FEX-R06` | `witness_helpers_handle_strict_positions_content_and_roots` | `deep_function_values_and_witness_removal_on_a_2_mib_stack`, `refinement_deep_nesting_on_a_2_mib_stack`, `deep_refinement_and_query_pass_on_a_2_mib_stack`, `deep_function_differentiation_passes_on_a_2_mib_stack`, `deep_1000_level_condition_has_at_most_d_nested_frames`, `deep_2mib_stack_and_seeded_10000_random_requests_never_panic` |
+| `FEX-R06` | `witness_helpers_handle_strict_positions_content_and_roots` | `deep_function_values_and_witness_removal_on_a_2_mib_stack`, `refinement_deep_nesting_on_a_2_mib_stack`, `deep_refinement_and_query_pass_on_a_2_mib_stack`, `deep_function_differentiation_passes_on_a_2_mib_stack`, `deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack`, `deep_1000_level_condition_has_at_most_d_nested_frames`, `deep_2mib_stack_and_seeded_10000_random_requests_never_panic` |
 | `FEX-R07` / Display | `query_answer_line_serializes_with_exact_limits_and_cancellation`, `value_kinds_public_enums_and_dispatch_index_checks_pass` | `function_value_constructor_from_term_equals_display_and_storage`, `new_function_expression_value_kinds_display_and_roundtrip`, `query_truth_and_evidence_value_kinds_display_and_parse_back`, `the_crate_root_has_exactly_the_listed_public_names`, `every_public_enum_is_listed_and_non_exhaustive_but_the_exceptions` (plus `compile_fail` doctests in `src/functions.rs` and `src/command.rs`) |
-| `FEX-R08` | — | `function_value_limits_cancellation_and_rollback`, `refinement_limits_cancellation_and_rollback`, `representative_fexpr_and_simplify_inputs_limits_and_cancellation`, `representative_f_refine_ask_and_f_ask_inputs_obey_limits_and_cancellation`, `deep_refinement_and_query_pass_on_a_2_mib_stack`, `seeded_random_function_values_and_witness_removal_never_panic`, `deep_2mib_stack_and_seeded_10000_random_requests_never_panic`, `seeded_1000_random_f_refine_ask_and_f_ask_requests_never_panic` |
+| `FEX-R08` | — | `function_value_limits_cancellation_and_rollback`, `refinement_limits_cancellation_and_rollback`, `representative_fexpr_and_simplify_inputs_limits_and_cancellation`, `representative_f_refine_ask_and_f_ask_inputs_obey_limits_and_cancellation`, `representative_f_diff_and_rat_diff_inputs_obey_exact_limits_and_cancellation`, `deep_refinement_and_query_pass_on_a_2_mib_stack`, `deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack`, `seeded_random_function_values_and_witness_removal_never_panic`, `deep_2mib_stack_and_seeded_10000_random_requests_never_panic`, `seeded_1000_random_f_refine_ask_and_f_ask_requests_never_panic`, `function_diff_and_rat_diff_1000_seeded_random_requests_never_panic` |
 | `FEX-R09` | `refine_smoke_covers_termination_checklist_and_counters`, `refinement_reads_only_registry_slots_for_all_eleven_functions`, `ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence` | `scoped_refinement_rules_positive_and_negative_examples`, `term_call_and_fexpr_never_apply_scoped_or_domain_changing_rules`, `principal_strip_log_exp_handles_branch_cut_and_rejects_unproved`, `keeps_left_domain_preserves_and_discharges_conditions_under_scope`, `refinement_preserves_domains_when_bypassing_parse_and_merging_scopes` (plus doctest in `src/functions.rs`) |
 | `FEX-R10` | `refine_smoke_covers_termination_checklist_and_counters` | `frozen_40_termination_inputs_terminate_with_expected_results`, `refinement_is_deterministic_and_idempotent_across_double_runs`, `refinement_deep_nesting_on_a_2_mib_stack`, `refinement_limits_cancellation_and_rollback` |
-| `FEX-R11` | `differentiation_reads_only_registry_derivative_and_region_slots`, `simplify_condition_only_skips_refine_value_rewrites_and_counters`, `formal_derivative_increments_order_and_enforces_max_exponent`, `assumption_interior_domain_interior_and_piecewise_stability_rules` | `all_eleven_registered_functions_first_order_derivatives`, `higher_order_partial_and_chain_rule_derivatives`, `branch_cut_and_branch_point_preserve_formal_derivative_and_defined`, `zero_product_retains_existence_conditions`, `differentiation_rejects_bad_order_scope_variable_and_keeps_fex_r09`, `functions_tsv_96_rows_and_bare_fractional_power_negative`, `deep_function_differentiation_passes_on_a_2_mib_stack`, `function_differentiation_obeys_exact_limits_and_cancellation`, `porting_and_fixtures_readme_match_copied_fixture_sha256` (plus doctest in `src/functions.rs`) |
-| Command interface & slice replay | `call_registry_counters_track_fexpr_calls_constants_and_registry_records`, `fexpr_calls_pass_through_term_call_constructor_and_registry`, `ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence`, `value_kinds_public_enums_and_dispatch_index_checks_pass` | `eleven_functions_construct_via_library_and_fexpr`, `six_restricted_domain_functions_and_rootn_degree_negatives`, `five_total_domain_functions_have_negative_examples`, `simplify_normalizes_only_and_matches_release_0_1_canonical_form`, `eval_handles_constants_calls_and_closed_formal_nodes`, `new_commands_missing_or_bad_operands_do_not_fall_back`, `command_entry_positive_examples_for_f_refine_ask_and_f_ask`, `command_entry_negative_examples_for_f_refine_ask_and_f_ask`, `ask_and_f_ask_never_upgrade_numeric_evidence_or_unknown`, `ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence`, `function_expressions_slice_replays_3814_rows_without_pending`, `questions_and_refinement_slice_replays_3303_rows_without_pending` |
+| `FEX-R11` | `differentiation_reads_only_registry_derivative_and_region_slots`, `f_diff_command_entry_exercises_registry_derivative_slots`, `simplify_condition_only_skips_refine_value_rewrites_and_counters`, `formal_derivative_increments_order_and_enforces_max_exponent`, `assumption_interior_domain_interior_and_piecewise_stability_rules` | `all_eleven_registered_functions_first_order_derivatives`, `higher_order_partial_and_chain_rule_derivatives`, `branch_cut_and_branch_point_preserve_formal_derivative_and_defined`, `zero_product_retains_existence_conditions`, `differentiation_rejects_bad_order_scope_variable_and_keeps_fex_r09`, `functions_tsv_96_rows_and_bare_fractional_power_negative`, `deep_function_differentiation_passes_on_a_2_mib_stack`, `function_differentiation_obeys_exact_limits_and_cancellation`, `command_entry_positive_and_negative_examples_for_f_diff_and_rat_diff`, `representative_f_diff_and_rat_diff_inputs_obey_exact_limits_and_cancellation`, `deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack`, `function_derivatives_slice_replays_3144_rows_without_pending`, `function_diff_and_rat_diff_1000_seeded_random_requests_never_panic`, `porting_and_fixtures_readme_match_copied_fixture_sha256` (plus doctest in `src/functions.rs`) |
+| Command interface & slice replay | `call_registry_counters_track_fexpr_calls_constants_and_registry_records`, `fexpr_calls_pass_through_term_call_constructor_and_registry`, `ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence`, `f_diff_command_entry_exercises_registry_derivative_slots`, `value_kinds_public_enums_and_dispatch_index_checks_pass` | `eleven_functions_construct_via_library_and_fexpr`, `six_restricted_domain_functions_and_rootn_degree_negatives`, `five_total_domain_functions_have_negative_examples`, `simplify_normalizes_only_and_matches_release_0_1_canonical_form`, `eval_handles_constants_calls_and_closed_formal_nodes`, `new_commands_missing_or_bad_operands_do_not_fall_back`, `command_entry_positive_examples_for_f_refine_ask_and_f_ask`, `command_entry_negative_examples_for_f_refine_ask_and_f_ask`, `ask_and_f_ask_never_upgrade_numeric_evidence_or_unknown`, `ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence`, `command_entry_positive_and_negative_examples_for_f_diff_and_rat_diff`, `representative_f_diff_and_rat_diff_inputs_obey_exact_limits_and_cancellation`, `deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack`, `function_expressions_slice_replays_3814_rows_without_pending`, `questions_and_refinement_slice_replays_3303_rows_without_pending`, `function_derivatives_slice_replays_3144_rows_without_pending`, `function_diff_and_rat_diff_1000_seeded_random_requests_never_panic` |
 
 ## Current deviations
 

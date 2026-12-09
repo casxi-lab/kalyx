@@ -71,7 +71,13 @@
 //!   [`Answer::MultivariatePolynomial`];
 //! - `mdiff` computes the partial derivative of the input polynomial with
 //!   respect to the request's `variable` and returns
-//!   [`Answer::MultivariatePolynomial`].
+//!   [`Answer::MultivariatePolynomial`];
+//! - `f-diff` differentiates a [`FunctionValue`] built from the input and
+//!   optional literal `scope` operand with respect to the request's `variable`
+//!   at optional `order` (default `1`), returning [`Answer::FunctionValue`];
+//! - `rat-diff` computes the exact derivative of a univariate rational
+//!   function over $\mathbb{Q}$ with respect to the request's `variable`,
+//!   returning [`Answer::RationalFunction`].
 //!
 //! An unknown operation, settings other than the default and an entry
 //! of the table with a role that the operation does not read fail with
@@ -168,7 +174,8 @@ impl Settings {
 /// to the operand table, for an operation whose signature reads roles of the
 /// table (such as `divrem`, `gcd`, `gcdex`, `resultant`, `compose`,
 /// `count-roots`, `refine`, `fexpr`, `f-refine`, `ask`, `f-ask`, `poly-ring`,
-/// `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`, and `mdiff`).
+/// `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`, `mdiff`, and
+/// `f-diff`).
 ///
 /// ```
 /// use kalyx::Request;
@@ -205,12 +212,12 @@ pub struct Request {
     /// `gcd`, `gcdex`, `resultant`, `discriminant`, `compose`, `squarefree`,
     /// `roots`, `count-roots`, `refine`, `fexpr`, `simplify`, `factor`, `apart`,
     /// `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`, `mdiv`, `mgcd`,
-    /// `mfactor`, `mp-at`, `msubs` or `mdiff`.
+    /// `mfactor`, `mp-at`, `msubs`, `mdiff`, `f-diff` or `rat-diff`.
     pub operation: String,
-    /// The variable of the univariate polynomial operations and `mdiff`, a
-    /// symbol name; `eval`, `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`,
-    /// `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at` and `msubs`
-    /// do not read it.
+    /// The variable of the univariate polynomial and rational-function
+    /// operations, `mdiff` and `f-diff`, a symbol name; `eval`, `fexpr`,
+    /// `simplify`, `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`, `mdiv`,
+    /// `mgcd`, `mfactor`, `mp-at` and `msubs` do not read it.
     pub variable: String,
     /// The input text, in the input syntax of `docs/semantics.md`: the
     /// operand of index 0.
@@ -302,8 +309,8 @@ impl Request {
 /// names the roles that it reads, whether each is required, optional or
 /// repeatable, and the start symbol of the input syntax that reads each.
 /// Operations whose signatures read no table roles (`eval`, `expand`, `diff`,
-/// `discriminant`, `squarefree`, `roots`, `simplify`, `factor`, and `apart`)
-/// reject every entry as an unknown role.
+/// `discriminant`, `squarefree`, `roots`, `simplify`, `factor`, `apart`, and
+/// `rat-diff`) reject every entry as an unknown role.
 ///
 /// ```
 /// use kalyx::command::Operand;
@@ -745,7 +752,7 @@ pub enum Answer {
     /// Distinct and multiplicity-weighted real root counts (`count-roots`).
     RootCount(RootCount),
     /// A function value pairing a canonical term, domain condition, and
-    /// explicit assumption scope (`fexpr`, `f-refine`).
+    /// explicit assumption scope (`fexpr`, `f-refine`, `f-diff`).
     FunctionValue(FunctionValue),
     /// Complete factorization of a univariate polynomial over $\mathbb{Q}$ (`factor`).
     Factorization(Factorization),
@@ -753,7 +760,7 @@ pub enum Answer {
     /// $\mathbb{Q}$ (`apart`).
     PartialFractions(PartialFractions),
     /// A reduced univariate rational function over $\mathbb{Q}$ with preserved
-    /// denominator conditions.
+    /// denominator conditions (`rat-diff`).
     RationalFunction(RationalFunction),
     /// An assumption query result pairing a [`Truth`] and [`Evidence`] with an
     /// optional domain condition and explicit assumption scope (`ask`, `f-ask`).
@@ -971,8 +978,8 @@ impl Outcome {
 ///   whose role the operation does not read, with the frame of the operation
 ///   at the index of the entry;
 /// - `Fault(Syntax)` or `Fault(Unsupported)`, without a span and without a
-///   frame, for a variable of univariate polynomial operations or `mdiff`
-///   that is not a symbol name or is reserved;
+///   frame, for a variable of univariate polynomial or rational-function
+///   operations, `mdiff`, or `f-diff` that is not a symbol name or is reserved;
 /// - for an operation whose signature reads roles of the operand table:
 ///   `Fault(Syntax)`, without a span, for the second entry of a role that is
 ///   not repeatable, with the frame of the operation at the index of that

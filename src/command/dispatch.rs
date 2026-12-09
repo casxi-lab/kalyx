@@ -15,7 +15,7 @@ use crate::number::Rational;
 use crate::polynomial::{Polynomial, PolynomialRing};
 use crate::real_roots::{self, RealRoots};
 use crate::term::Term;
-use crate::{Context, Error, ErrorKind, FaultKind, Result, Settled, Span};
+use crate::{Context, Error, ErrorKind, FaultKind, LimitField, Result, Settled, Span};
 
 use super::operands::{self, Entry, Presence, Role, Signature, Table};
 use super::{Answer, DivremAnswer, GcdexAnswer, QueryAnswer, Request};
@@ -79,10 +79,14 @@ pub(super) enum CommandOperation {
     Msubs,
     /// `mdiff`: partial derivative of a multivariate polynomial by `variable`.
     Mdiff,
+    /// `f-diff`: symbolic differentiation of a function value $(t, C, S)$ by `variable`.
+    FDiff,
+    /// `rat-diff`: exact derivative of a univariate rational function over $\mathbb{Q}$ by `variable`.
+    RatDiff,
 }
 
 /// The dispatch table: each operation and its name.
-pub(super) const OPERATIONS: [(&str, CommandOperation); 28] = [
+pub(super) const OPERATIONS: [(&str, CommandOperation); 30] = [
     ("eval", CommandOperation::Eval),
     ("expand", CommandOperation::Expand),
     ("diff", CommandOperation::Diff),
@@ -111,6 +115,8 @@ pub(super) const OPERATIONS: [(&str, CommandOperation); 28] = [
     ("mp-at", CommandOperation::MpAt),
     ("msubs", CommandOperation::Msubs),
     ("mdiff", CommandOperation::Mdiff),
+    ("f-diff", CommandOperation::FDiff),
+    ("rat-diff", CommandOperation::RatDiff),
 ];
 
 /// The signature with one required role `"divisor"`.
@@ -271,6 +277,20 @@ const MSUBS_SIGNATURE: Signature = Signature {
     ],
 };
 
+/// The signature of `f-diff`: optional `"scope"` and optional `"order"`.
+const F_DIFF_SIGNATURE: Signature = Signature {
+    roles: &[
+        Role {
+            name: "scope",
+            presence: Presence::Optional,
+        },
+        Role {
+            name: "order",
+            presence: Presence::Optional,
+        },
+    ],
+};
+
 /// The names of the nested categories: the fixed steps of the library that
 /// an operation enters and that are not operations of the dispatch table. A
 /// nested frame of an error takes the name of the operation that its step
@@ -315,7 +335,7 @@ pub(super) fn lookup(name: &str) -> Result<(&'static str, CommandOperation)> {
     Err(Error::new(
         FaultKind::Unsupported,
         None,
-        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs and mdiff",
+        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff and rat-diff",
     ))
 }
 
@@ -330,7 +350,8 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         | CommandOperation::Roots
         | CommandOperation::Simplify
         | CommandOperation::Factor
-        | CommandOperation::Apart => Signature::INPUT_ONLY,
+        | CommandOperation::Apart
+        | CommandOperation::RatDiff => Signature::INPUT_ONLY,
         CommandOperation::Divrem => DIVREM_SIGNATURE,
         CommandOperation::Gcd | CommandOperation::Gcdex | CommandOperation::Resultant => {
             BINARY_RIGHT_SIGNATURE
@@ -339,6 +360,7 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         CommandOperation::CountRoots => COUNT_ROOTS_SIGNATURE,
         CommandOperation::Refine => REFINE_SIGNATURE,
         CommandOperation::Fexpr | CommandOperation::FRefine => SCOPE_SIGNATURE,
+        CommandOperation::FDiff => F_DIFF_SIGNATURE,
         CommandOperation::Ask | CommandOperation::FAsk => PROPERTY_AND_SCOPE_SIGNATURE,
         CommandOperation::PolyRing
         | CommandOperation::Mpoly
@@ -391,6 +413,8 @@ pub(super) fn run(
         CommandOperation::MpAt => super::multivariate::mp_at(name, &table, request, context),
         CommandOperation::Msubs => super::multivariate::msubs(name, &table, request, context),
         CommandOperation::Mdiff => super::multivariate::mdiff(name, &table, request, context),
+        CommandOperation::FDiff => f_diff(name, &table, request, context),
+        CommandOperation::RatDiff => rat_diff(name, &table, request, context),
     }
 }
 
@@ -769,6 +793,121 @@ fn f_ask(
         0,
     )?;
     Ok(Settled::Value(Answer::Query(answer)))
+}
+
+/// `f-diff`: builds a [`FunctionValue`] from the input and optional literal
+/// `scope` operand, then differentiates it with respect to `request.variable`
+/// `order` times (defaulting to `1`) via [`FunctionValue::differentiate`].
+fn f_diff(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    // Step 5: validate and charge `request.variable` without building a ring.
+    if let Err(error) = crate::term::check_name(&request.variable) {
+        return Err(variable_error(error));
+    }
+    context.charge((request.variable.len() as u64).saturating_add(1))?;
+    // Step 6: check total operand bytes when the operand table is non-empty.
+    operands::check_input_bytes(request, context)?;
+    // Step 7: read operands in signature order: input, optional scope, optional order.
+    let tree = operands::in_operand(crate::syntax::read_tree(&request.input, context), name, 0)?;
+    let scope = read_optional_scope(name, table, 0, context)?;
+    let order = read_optional_order(name, table, 1, context)?;
+    // Step 8: build FunctionValue and differentiate without auto-refinement.
+    let value = operands::in_operand(
+        FunctionValue::build_from_syntax_tree(&request.input, tree, scope, context),
+        name,
+        0,
+    )?;
+    let result = operands::in_operand(
+        value.differentiate(&request.variable, order, context),
+        name,
+        0,
+    )?;
+    Ok(Settled::Value(Answer::FunctionValue(result)))
+}
+
+/// `rat-diff`: exact derivative of a univariate rational function over
+/// $\mathbb{Q}$ with respect to `request.variable`.
+fn rat_diff(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let ring = ring(&request.variable, context)?;
+    let term = operands::read(name, table, request, context)?.input;
+    let rational = operands::in_operand(
+        algebra::RationalFunction::from_term(&ring, &term, context),
+        name,
+        0,
+    )?;
+    let derivative = operands::in_operand(rational.derivative(context), name, 0)?;
+    Ok(Settled::Value(Answer::RationalFunction(derivative)))
+}
+
+/// Reads an optional `order` role operand at `role_index`, defaulting to `1`
+/// when omitted. When present, parses the operand as a canonical [`Term`] and
+/// requires a nonnegative exact integer within `LimitField::Exponent`.
+fn read_optional_order(
+    name: &'static str,
+    table: &Table<'_>,
+    role_index: usize,
+    context: &mut Context,
+) -> Result<u64> {
+    let Some(entries) = table.roles.get(role_index) else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing role table entry for optional order",
+        ));
+    };
+    let Some(entry) = entries.first() else {
+        return Ok(1);
+    };
+    let term = operands::in_operand(crate::syntax::parse(entry.text, context), name, entry.index)?;
+    let Some(rat) = term.as_number() else {
+        return Err(operands::at_operand(
+            Error::new(
+                FaultKind::OutsideDomain,
+                None,
+                "f-diff order must be a nonnegative integer",
+            ),
+            name,
+            entry.index,
+        ));
+    };
+    if !rat.is_integer() || rat.is_negative() {
+        return Err(operands::at_operand(
+            Error::new(
+                FaultKind::OutsideDomain,
+                None,
+                "f-diff order must be a nonnegative integer",
+            ),
+            name,
+            entry.index,
+        ));
+    }
+    let order_opt = rat.numerator().magnitude_u64();
+    operands::in_operand(
+        context.check_bound_at(LimitField::Exponent, order_opt, None),
+        name,
+        entry.index,
+    )?;
+    match order_opt {
+        Some(order) => Ok(order),
+        None => Err(operands::at_operand(
+            Error::new(
+                FaultKind::Internal,
+                None,
+                "admitted f-diff order did not fit in u64",
+            ),
+            name,
+            entry.index,
+        )),
+    }
 }
 
 /// Reads an optional literal `scope` role operand at `role_index`, defaulting

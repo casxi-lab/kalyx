@@ -9,11 +9,11 @@ factorization over $\mathbb{Q}$ with checked irreducibility certificates,
 univariate rational function values and partial fraction decomposition, ordered
 multivariate polynomial division with remainder, multimodular multivariate
 greatest common divisor, complete multivariate factorization over $\mathbb{Q}$,
-their display grammars and value kinds, the nine univariate command-entry
+their display grammars and value kinds, the ten univariate command-entry
 operations `divrem`, `gcd`, `gcdex`, `resultant`, `discriminant`, `compose`,
-`squarefree`, `factor` and `apart`, and the eight multivariate command-entry
-operations `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`,
-and `mdiff`. It applies to the module `src/algebra.rs` with its submodules in
+`squarefree`, `factor`, `apart` and `rat-diff`, and the eight multivariate
+command-entry operations `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`,
+`mp-at`, `msubs`, and `mdiff`. It applies to the module `src/algebra.rs` with its submodules in
 `src/algebra/`, to the answer types and formatting in `src/command.rs` and
 `src/command/line.rs`, and to the operation handlers in
 `src/command/dispatch.rs` and `src/command/multivariate.rs`.
@@ -65,8 +65,8 @@ kalyx after the design rules of the architecture.
     `kalyx::command::serialize`.
   - Command-entry dispatch in `execute` for `divrem`, `gcd`, `gcdex`,
     `resultant`, `discriminant`, `compose`, `squarefree`, `factor`, `apart`,
-    `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`, and
-    `mdiff`.
+    `rat-diff`, `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`,
+    `msubs`, and `mdiff`.
   - The display grammars of `divrem`, `gcdex`, `squarefree`, `factorization`,
     `rational-function`, `partial-fractions`, `multivariate-ring`,
     `multivariate-polynomial`, `multivariate-division`, and
@@ -494,9 +494,9 @@ ordered, deduplicated list of monic positive-degree denominator conditions.
   adding composite $q^2$ conditions), checks aggregate storage at
   `LimitScope::Value`, and guards execution with `Context::mark` /
   `Context::restore` so zero temporary storage leaks on success or error.
-  `RationalFunction::derivative` does not follow
+  `RationalFunction::derivative` and `execute("rat-diff")` do not follow
   [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
-  for its monic denominator reduction and inherited canonical condition list:
+  for their monic denominator reduction and inherited canonical condition list:
   both are stated only in documentation and are not named in the result.
 - **Exact rational evaluation (`RationalFunction::evaluate`).** Charges one work
   unit, checks the numerator and denominator bit lengths of `point` against
@@ -797,6 +797,7 @@ Each operation is registered in the single dispatch table of
 | `squarefree` | `input`; no table roles; `variable` | `Answer::Squarefree` (`answer` line, kind `squarefree`) |
 | `factor` | `input`; no table roles; `variable` | `Answer::Factorization` (`answer` line, kind `factorization`) or `Settled::State(MathState::NotApplicable)` |
 | `apart` | `input`; no table roles; `variable` | `Answer::PartialFractions` (`answer` line, kind `partial-fractions`) or `Settled::State(MathState::NotApplicable)` |
+| `rat-diff` | `input`; no table roles; `variable` | `Answer::RationalFunction` (`answer` line, kind `rational-function`) |
 | `poly-ring` | required roles `variables` and `monomial_order`; `input` and `variable` ignored | `Answer::MultivariateRing` (`answer` line, kind `multivariate-ring`) |
 | `mpoly` | `input`; required roles `variables` and `monomial_order` | `Answer::MultivariatePolynomial` (`answer` line, kind `multivariate-polynomial`) |
 | `mdiv` | `input`; required roles `variables` and `monomial_order`; repeatable role `divisor` (start symbol `input`) | `Answer::MultivariateDivision` (`answer` line, kind `multivariate-division`) |
@@ -808,9 +809,9 @@ Each operation is registered in the single dispatch table of
 
 - **Step order and errors.** After checking settings, operation name, operand
   table entries, and required roles:
-  - For univariate polynomial operations (`divrem`, `gcd`, `gcdex`, `resultant`,
-    `discriminant`, `compose`, `squarefree`, `factor`, and `apart`), `execute`
-    validates `variable` via
+  - For univariate polynomial and rational-function operations (`divrem`,
+    `gcd`, `gcdex`, `resultant`, `discriminant`, `compose`, `squarefree`,
+    `factor`, `apart`, and `rat-diff`), `execute` validates `variable` via
     `PolynomialRing::new(Rationals, &request.variable, context)` (reporting
     `Syntax`, `Unsupported`, or variable-charge resource/interrupt failures such
     as `ResourceLimit(Work)`, `Cancelled`, or `DeadlineExceeded`, each without a
@@ -834,6 +835,13 @@ Each operation is registered in the single dispatch table of
       `NotPolynomial`, or resource/interrupt failures), and runs
       `partial_fractions(&rational, context)` (attaching
       `CauseFrame::new("apart", 0)` on failure).
+    - For `rat-diff`, `execute` uses `Signature::INPUT_ONLY`, validates
+      `variable` via `PolynomialRing::new(Rationals, &request.variable, context)`,
+      parses `input` (operand `0`) with `input`, builds
+      `RationalFunction::from_term(&ring, &term, context)` (attaching
+      `CauseFrame::new("rat-diff", 0)` on failure), calls
+      `rational.derivative(context)` (attaching `CauseFrame::new("rat-diff", 0)`
+      on failure), and returns `Settled::Value(Answer::RationalFunction(derivative))`.
   - For multivariate operations (`poly-ring`, `mpoly`, `mdiv`, `mgcd`,
     `mfactor`, `mp-at`, `msubs`, and `mdiff`):
     - `mdiff` is the only multivariate operation that reads `Request.variable`.
@@ -898,7 +906,8 @@ Each operation is registered in the single dispatch table of
 - **Zero divisor in `divrem`.** `divrem` rejects a zero `divisor` with
   `Fault(DivisionByZero)` without a span and with `CauseFrame::new("divrem", 0)`.
 - **Normalization and ordering conventions.** As stated in `ALG-R02`–`ALG-R10`,
-  `execute("factor")` and `execute("apart")` do not follow
+  `execute("factor")`, `execute("apart")`, and `execute("rat-diff")` do not
+  follow
   [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
   for their monic normalization, canonical factor ordering, canonical condition
   ordering, and canonical partial-fraction term ordering: all are fixed by this
@@ -1095,10 +1104,10 @@ eight multivariate commands (`poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`,
   that `mfactor` delegates to `factor_univariate`, and that `mgcd` never
   invokes univariate or multivariate factorization.
 - `src/command/tests.rs::value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass`:
-  verifies the 28-operation dispatch table, operation index, 15 `Answer`
+  verifies the 30-operation dispatch table, operation index, 15 `Answer`
   variants in the value-kinds table, `api/root-names.txt` (35 entries),
   `api/public-enums.txt`, `FaultKind::InvalidBinding`, and the updated fallback
-  line bounds ($M = 283$, $B = 574$).
+  line bounds ($M = 301$, $B = 592$).
 - `tests/command.rs::multivariate_value_kinds_display_and_parse_back`:
   determinism across runs, exact per-byte `Context::output_used()` accounting,
   tight `max_output_bytes` rejection with no partial output, and display-grammar
@@ -1110,6 +1119,34 @@ eight multivariate commands (`poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`,
   `InvalidBinding` and RHS span shifting, `mdiff` variable validation, exact
   `Work`/`Nodes`/`StorageBytes`/`OutputBytes` boundaries, and cancellation at
   every charge point with `Storage::ZERO` retained).
+
+For command-entry dispatch, slice replay, resource boundaries, cancellation,
+2 MiB stack depth, and random testing of `rat-diff`:
+
+- `tests/command.rs::command_entry_positive_and_negative_examples_for_f_diff_and_rat_diff`:
+  positive `execute` and `serialize` coverage for `rat-diff` (polynomials with
+  named variables, removable-hole retention, self-quotients, proper rational
+  functions, version echoing, `rational-function` eight-field lines) and
+  negative coverage (zero divisors, non-polynomials, foreign symbols, extra
+  operand roles, malformed and reserved variables), plus confirmation that
+  release 0.1 `diff` semantics remain unchanged.
+- `tests/command.rs::representative_f_diff_and_rat_diff_inputs_obey_exact_limits_and_cancellation`:
+  exact `Work`, `Nodes`, `StorageBytes`, and `OutputBytes` boundaries (pass at
+  exact limit, `ResourceLimit` at one below with caller-held storage preserved
+  and zero partial output) and cancellation at every charge point `1..=K`
+  across both `execute` and `serialize`.
+- `tests/command.rs::deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack`:
+  deep nested rational continued fraction (`depth > 400`) through
+  `execute("rat-diff")` and `serialize` on a 2 MiB test thread stack (both
+  default `max_depth` failure and raised-limit success) with zero retained
+  storage and zero open frames.
+- `tests/slices.rs::function_derivatives_slice_replays_3144_rows_without_pending`:
+  replays all `rat-diff` command-line cases alongside the `f-diff` library and
+  root-call vectors in the `function_derivatives` slice.
+- `tests/random_requests.rs::function_diff_and_rat_diff_1000_seeded_random_requests_never_panic`:
+  1,000 fixed-seed random `f-diff` and `rat-diff` requests on a 2 MiB test
+  thread stack with zero panics, bounded fallback lines ($\le 592$ bytes),
+  bounded nested frames, and zero retained storage.
 
 ## Current deviations
 
