@@ -752,3 +752,272 @@ fn ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence() {
     assert!(fv.term().equals(&expected_term, &mut context).unwrap());
     assert!(is_truth(fv.condition()) == Some(true));
 }
+
+#[test]
+fn differentiation_reads_only_registry_derivative_and_region_slots() {
+    use crate::assumptions::Property;
+
+    let mut context = ctx();
+    let empty = Assumptions::new();
+    let x_real = empty.with("x", Property::Real, true, &mut context).unwrap();
+    let x_pos = empty
+        .with("x", Property::Positive, true, &mut context)
+        .unwrap();
+
+    let cases: [(&Assumptions, &str, &str); 11] = [
+        (&empty, "sin(x)", "cos(x)"),
+        (&empty, "cos(x)", "-sin(x)"),
+        (&empty, "tan(x)", "cos(x)^(-2)"),
+        (
+            &x_real,
+            "asin(x)",
+            "piecewise(and(x < 1, x > -1), sqrt(1 - x^2)^(-1), derivative(asin(x), x, 1))",
+        ),
+        (
+            &x_real,
+            "acos(x)",
+            "piecewise(and(x < 1, x > -1), -sqrt(1 - x^2)^(-1), derivative(acos(x), x, 1))",
+        ),
+        (&x_real, "atan(x)", "(1 + x^2)^(-1)"),
+        (&empty, "exp(x)", "exp(x)"),
+        (&x_pos, "log(x)", "x^(-1)"),
+        (&x_pos, "sqrt(x)", "1/2*sqrt(x)^(-1)"),
+        (&x_pos, "rootn(x, 3)", "1/3*rootn(x, 3)^(-2)"),
+        (&x_pos, "abs(x)", "1"),
+    ];
+
+    super::reset_differentiate_counters();
+    super::reset_refine_counters();
+    for (idx, (scope, src, want_term)) in cases.iter().enumerate() {
+        let fv = FunctionValue::parse(src, (*scope).clone(), &mut context).unwrap();
+        let diff = fv.differentiate("x", 1, &mut context).unwrap();
+        let expected = parse(want_term, &mut context).unwrap();
+        assert!(
+            diff.term().equals(&expected, &mut context).unwrap(),
+            "term mismatch at idx={idx}: got {}",
+            diff.display(&mut context).unwrap()
+        );
+    }
+
+    let counts = super::differentiate_registry_slot_counts();
+    for (slot, &hits) in counts.iter().enumerate() {
+        assert!(
+            hits >= 1,
+            "expected at least one derivative/region slot read for slot={slot}, counts={counts:?}"
+        );
+    }
+    // Condition-only simplification inside differentiate never touches refine counters.
+    assert_eq!(super::refine_registry_items_count(), 0);
+    assert_eq!(super::refine_registry_identity_count(), 0);
+    assert_eq!(super::refine_assumptions_query_count(), 0);
+}
+
+#[test]
+fn simplify_condition_only_skips_refine_value_rewrites_and_counters() {
+    use crate::assumptions::Property;
+
+    let mut context = ctx();
+    let empty = Assumptions::new();
+    let x_real = empty.with("x", Property::Real, true, &mut context).unwrap();
+    let x_pos = empty
+        .with("x", Property::Positive, true, &mut context)
+        .unwrap();
+
+    super::reset_refine_counters();
+
+    // Value operands inside comparisons are never rewritten by `refine` rules.
+    let c_sqrt = parse_condition("sqrt(x^2) > 0", &mut context).unwrap();
+    let s_sqrt = super::refine::simplify_condition_only(&c_sqrt, &x_real, &mut context).unwrap();
+    assert_eq!(s_sqrt.display(&mut context).unwrap(), "sqrt(x^2) > 0");
+
+    let c_per = parse_condition("sin(x + 2*pi) != 0", &mut context).unwrap();
+    let s_per = super::refine::simplify_condition_only(&c_per, &empty, &mut context).unwrap();
+    assert_eq!(s_per.display(&mut context).unwrap(), "sin(2*pi + x) != 0");
+
+    // Scope-decided predicates and comparisons still fold cleanly.
+    let c_pos = parse_condition("and(x > 0, is_real(x))", &mut context).unwrap();
+    let s_pos = super::refine::simplify_condition_only(&c_pos, &x_pos, &mut context).unwrap();
+    assert_eq!(is_truth(&s_pos), Some(true));
+
+    // Folding an atom preserves erased value operand domain obligations.
+    let c_erased = parse_condition("is_complex(log(x))", &mut context).unwrap();
+    let s_erased = super::refine::simplify_condition_only(&c_erased, &empty, &mut context).unwrap();
+    assert_eq!(s_erased.display(&mut context).unwrap(), "x != 0");
+
+    // Strictly zero mutations on refine counters.
+    assert_eq!(super::refine_registry_items_count(), 0);
+    assert_eq!(super::refine_registry_identity_count(), 0);
+    assert_eq!(super::refine_assumptions_query_count(), 0);
+
+    // End-to-end FEX-R09 separation: differentiate never rewrites `sqrt(x^2)` or `sin(x + 2*pi)`.
+    let fv_per = FunctionValue::parse("sin(x + 2*pi)", empty.clone(), &mut context).unwrap();
+    let d_per = fv_per.differentiate("x", 1, &mut context).unwrap();
+    assert_eq!(d_per.display(&mut context).unwrap(), "cos(2*pi + x)");
+
+    let fv_sq = FunctionValue::parse("sqrt(x^2)", x_real, &mut context).unwrap();
+    let d_sq = fv_sq.differentiate("x", 1, &mut context).unwrap();
+    assert_eq!(
+        d_sq.display(&mut context).unwrap(),
+        "piecewise(x^2 != 0, x*sqrt(x^2)^(-1), derivative(sqrt(x^2), x, 1))"
+    );
+}
+
+#[test]
+fn formal_derivative_increments_order_and_enforces_max_exponent() {
+    use crate::{LimitField, LimitId};
+
+    let mut context = ctx();
+    let abs_x = parse("abs(x)", &mut context).unwrap();
+
+    let d1 = super::differentiate::formal_derivative(&abs_x, "x", &mut context).unwrap();
+    assert_eq!(
+        d1.display(&mut context).unwrap(),
+        "derivative(abs(x), x, 1)"
+    );
+
+    let d2 = super::differentiate::formal_derivative(&d1, "x", &mut context).unwrap();
+    assert_eq!(
+        d2.display(&mut context).unwrap(),
+        "derivative(abs(x), x, 2)"
+    );
+
+    // Differentiating with respect to a different variable wraps rather than incrementing.
+    let dy = super::differentiate::formal_derivative(&d2, "y", &mut context).unwrap();
+    assert_eq!(
+        dy.display(&mut context).unwrap(),
+        "derivative(derivative(abs(x), x, 2), y, 1)"
+    );
+
+    // Order increment beyond max_exponent fails with ResourceLimit(Exponent).
+    let mut tight = Context::new(Limits::new().with_max_exponent(2), CancelFlag::new());
+    let err = super::differentiate::formal_derivative(&d2, "x", &mut tight).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::Exponent)
+    );
+}
+
+#[test]
+fn assumption_interior_domain_interior_and_piecewise_stability_rules() {
+    use crate::assumptions::Property;
+
+    let mut context = ctx();
+    let empty = Assumptions::new();
+    let x = Term::symbol("x", &mut context).unwrap();
+    let x_real = empty.with("x", Property::Real, true, &mut context).unwrap();
+    let x_int = empty
+        .with("x", Property::Integer, true, &mut context)
+        .unwrap();
+    let x_zero = empty.with("x", Property::Zero, true, &mut context).unwrap();
+    let x_nonneg = empty
+        .with("x", Property::Nonnegative, true, &mut context)
+        .unwrap();
+    let x_nonpos = empty
+        .with("x", Property::Nonpositive, true, &mut context)
+        .unwrap();
+    let x_pos = empty
+        .with("x", Property::Positive, true, &mut context)
+        .unwrap();
+    let x_neg = empty
+        .with("x", Property::Negative, true, &mut context)
+        .unwrap();
+
+    // assumption_interior cases
+    assert_eq!(
+        is_truth(&super::differentiate::assumption_interior(&x_int, &x, &mut context).unwrap()),
+        Some(false)
+    );
+    assert_eq!(
+        is_truth(&super::differentiate::assumption_interior(&x_zero, &x, &mut context).unwrap()),
+        Some(false)
+    );
+    assert_eq!(
+        super::differentiate::assumption_interior(&x_nonneg, &x, &mut context)
+            .unwrap()
+            .display(&mut context)
+            .unwrap(),
+        "x > 0"
+    );
+    assert_eq!(
+        super::differentiate::assumption_interior(&x_nonpos, &x, &mut context)
+            .unwrap()
+            .display(&mut context)
+            .unwrap(),
+        "x < 0"
+    );
+    for scope in [&x_pos, &x_neg, &x_real, &empty] {
+        assert_eq!(
+            is_truth(&super::differentiate::assumption_interior(scope, &x, &mut context).unwrap()),
+            Some(true)
+        );
+    }
+
+    // domain_interior cases
+    let c_ge = parse_condition("x >= 0", &mut context).unwrap();
+    assert_eq!(
+        super::differentiate::domain_interior(&c_ge, "x", &x, &x_real, &mut context)
+            .unwrap()
+            .display(&mut context)
+            .unwrap(),
+        "x > 0"
+    );
+    let c_eq = parse_condition("x == 0", &mut context).unwrap();
+    assert_eq!(
+        is_truth(
+            &super::differentiate::domain_interior(&c_eq, "x", &x, &x_real, &mut context).unwrap()
+        ),
+        Some(false)
+    );
+    let c_ne = parse_condition("x != 0", &mut context).unwrap();
+    assert_eq!(
+        is_truth(
+            &super::differentiate::domain_interior(&c_ne, "x", &x, &empty, &mut context).unwrap()
+        ),
+        Some(true)
+    );
+    let c_real = parse_condition("is_real(x)", &mut context).unwrap();
+    assert_eq!(
+        is_truth(
+            &super::differentiate::domain_interior(&c_real, "x", &x, &empty, &mut context).unwrap()
+        ),
+        Some(false)
+    );
+    assert_eq!(
+        is_truth(
+            &super::differentiate::domain_interior(&c_real, "x", &x, &x_real, &mut context)
+                .unwrap()
+        ),
+        Some(true)
+    );
+
+    // piecewise stability cases
+    let g_gt = parse_condition("x > 0", &mut context).unwrap();
+    assert_eq!(
+        super::differentiate::stability(&g_gt, "x", &x, &x_real, &mut context)
+            .unwrap()
+            .display(&mut context)
+            .unwrap(),
+        "x != 0"
+    );
+    let g_le = parse_condition("x <= 1", &mut context).unwrap();
+    assert_eq!(
+        super::differentiate::stability(&g_le, "x", &x, &x_real, &mut context)
+            .unwrap()
+            .display(&mut context)
+            .unwrap(),
+        "-1 + x != 0"
+    );
+    let g_int = parse_condition("is_integer(x)", &mut context).unwrap();
+    assert_eq!(
+        is_truth(&super::differentiate::stability(&g_int, "x", &x, &x_real, &mut context).unwrap()),
+        Some(false)
+    );
+    let g_indep = parse_condition("y > 0", &mut context).unwrap();
+    assert_eq!(
+        is_truth(
+            &super::differentiate::stability(&g_indep, "x", &x, &x_real, &mut context).unwrap()
+        ),
+        Some(true)
+    );
+}

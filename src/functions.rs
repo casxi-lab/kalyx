@@ -49,12 +49,15 @@
 //! `docs/components/functions/contract.md`.
 
 mod build;
+mod differentiate;
 mod domain;
 mod refine;
 #[cfg(test)]
 mod tests;
 mod witness;
 
+#[cfg(test)]
+pub(crate) use differentiate::{differentiate_registry_slot_counts, reset_differentiate_counters};
 #[cfg(test)]
 pub(crate) use refine::{
     refine_assumptions_query_count, refine_registry_identity_count, refine_registry_items_count,
@@ -305,6 +308,58 @@ impl FunctionValue {
     ///   `Fault(Internal)`.
     pub fn refine(&self, extra: &Assumptions, context: &mut Context) -> Result<Self> {
         refine::refine(self, extra, context)
+    }
+
+    /// Differentiates `self` with respect to `variable` `order` times under
+    /// `self.assumptions()`.
+    ///
+    /// Every registered function's derivative formula and differentiability
+    /// region are read strictly from the function registry slots, without
+    /// applying [`FunctionValue::refine`]'s value-rewriting rules. Traversal
+    /// runs iteratively over explicit heap stacks with zero native recursion,
+    /// retains domain and existence conditions across sums, products (including
+    /// zero coefficients and zero derivatives), `piecewise` local constancy,
+    /// domain/assumption interiors, and negative-exponent witness removal after
+    /// each differentiation step, and falls back to formal `derivative(...)`
+    /// with `defined(...)` wherever differentiability cannot be established.
+    ///
+    /// When `order == 0`, validates `variable` and returns a validated copy of
+    /// `self`.
+    ///
+    /// ```
+    /// use kalyx::assumptions::{Assumptions, Property};
+    /// use kalyx::context::CancelFlag;
+    /// use kalyx::functions::FunctionValue;
+    /// use kalyx::{Context, Limits};
+    ///
+    /// let mut context = Context::new(Limits::new(), CancelFlag::new());
+    /// let pos = Assumptions::new().with("x", Property::Positive, true, &mut context)?;
+    ///
+    /// let fv = FunctionValue::parse("x * log(x)", pos, &mut context)?;
+    /// let d1 = fv.differentiate("x", 1, &mut context)?;
+    /// assert_eq!(d1.display(&mut context)?, "1 + log(x)");
+    /// assert_eq!(d1.condition().display(&mut context)?, "true");
+    ///
+    /// let d2 = fv.differentiate("x", 2, &mut context)?;
+    /// assert_eq!(d2.display(&mut context)?, "x^(-1)");
+    /// assert_eq!(d2.condition().display(&mut context)?, "true");
+    /// # Ok::<(), kalyx::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// - `Fault(Syntax)` when `variable` is not a valid symbol identifier;
+    /// - `Fault(Unsupported)` when `variable` is a reserved name (`pi`, `i`, or
+    ///   `undefined`);
+    /// - `Fault(OutsideDomain)` when the domain condition simplifies to `false`
+    ///   before or after a differentiation step;
+    /// - `Fault(DivisionByZero)` if a strict term construction divides by zero;
+    /// - `ResourceLimit` when `order` or an intermediate exponent exceeds
+    ///   `max_exponent`, or when work, node, storage, depth, or bit limits are
+    ///   exceeded;
+    /// - `Cancelled`, `DeadlineExceeded`, and `Fault(Internal)`.
+    pub fn differentiate(&self, variable: &str, order: u64, context: &mut Context) -> Result<Self> {
+        differentiate::differentiate(self, variable, order, context)
     }
 
     /// Structural equality of `self` and `other` across `term`, `condition`,

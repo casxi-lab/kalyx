@@ -470,8 +470,13 @@ does not name it, and the contract of its component says so at its rule:
 - in the [rational polynomial algebra](../components/algebra/contract.md#rules),
   `multimodular_gcd`, `subresultant_resultant`, `discriminant`,
   `yun_squarefree`, `factor_univariate`, `RationalFunction::from_polynomials`,
-  `RationalFunction::from_term`, `partial_fractions`, `multivariate_divide`,
-  `multivariate_gcd`, and `factor_multivariate`;
+  `RationalFunction::from_term`, `RationalFunction::derivative`,
+  `partial_fractions`, `multivariate_divide`, `multivariate_gcd`, and
+  `factor_multivariate`;
+- in the [function values](../components/functions/contract.md#requirements),
+  `remove_negative_exponents`, `FunctionValue::parse`,
+  `FunctionValue::from_term`, `FunctionValue::equals`, `FunctionValue::refine`,
+  and `FunctionValue::differentiate`;
 - in the [parser](../components/syntax/contract.md), `parse`, for its
   grammar, for powers with the exponent 0 and for its measures of depth and
   nodes;
