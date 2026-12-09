@@ -30,7 +30,16 @@
 //!   retention at $x = 11$;
 //! - `apart_command_preserves_limits_and_holes_without_leak`: command-entry
 //!   `apart` resource boundaries (`Work`, `Nodes`, `StorageBytes`, `OutputBytes`),
-//!   cancellation cleanup, and removable-hole condition serialization.
+//!   cancellation cleanup, and removable-hole condition serialization;
+//! - `rational_function_derivative_and_evaluate_preserve_domain_and_holes`:
+//!   positive, negative, bit-limit, exact `max_work`, and `1..=K` cancellation
+//!   tests for `RationalFunction::derivative` and `RationalFunction::evaluate`;
+//! - `calculus_rational_tsv_320_rows_match_derivative_and_evaluate`: SHA-256
+//!   verification, strict parsing, and exact verification of all 320 rows of
+//!   `tests/fixtures/calculus_rational.tsv` (176 `outside` faults and 144 exact
+//!   rational values);
+//! - `deep_rational_differentiation_passes_on_a_2_mib_stack`: deep continued
+//!   fraction rational differentiation and evaluation on a 2 MiB thread stack.
 
 #![allow(
     clippy::panic,
@@ -40,11 +49,13 @@
 )]
 
 use std::cmp::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 use kalyx::algebra::{PartialFractions, RationalFunction, partial_fractions};
 use kalyx::coefficient::Rationals;
 use kalyx::command::{Answer, serialize};
-use kalyx::context::{CancelFlag, Storage};
+use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage};
 use kalyx::number::{Integer, Rational};
 use kalyx::polynomial::{Polynomial, PolynomialRing};
 use kalyx::syntax::parse_condition;
@@ -1478,4 +1489,594 @@ fn apart_command_preserves_limits_and_holes_without_leak() {
         assert_eq!(cancel_ctx.output_used(), 0);
         assert_eq!(cancel_ctx.retained(), Storage::ZERO);
     }
+}
+
+const CALCULUS_RATIONAL_SHA256: &str =
+    "7355e65c305289f9d7710c0d01f62b6c36aab8e9fbcabd06fed15b9d5efed6ed";
+const CALCULUS_RATIONAL_COMMENT: &str = "# Exact calculus oracle; seed=212145152; cases=320";
+
+#[derive(Clone, Copy)]
+struct FixedClock(u64);
+
+impl Clock for FixedClock {
+    fn now(&mut self) -> u64 {
+        self.0
+    }
+
+    fn fork(&self) -> Box<dyn Clock> {
+        Box::new(FixedClock(self.0))
+    }
+}
+
+#[derive(Clone)]
+struct CountingProbe {
+    polls: Arc<AtomicU64>,
+    cancel_after: u64,
+}
+
+impl CountingProbe {
+    fn after(cancel_after: u64) -> Self {
+        Self {
+            polls: Arc::new(AtomicU64::new(0)),
+            cancel_after,
+        }
+    }
+
+    fn never() -> Self {
+        Self::after(u64::MAX)
+    }
+
+    fn polls(&self) -> u64 {
+        self.polls.load(AtomicOrdering::SeqCst)
+    }
+}
+
+impl CancelProbe for CountingProbe {
+    fn is_cancelled(&mut self) -> bool {
+        let poll = self.polls.fetch_add(1, AtomicOrdering::SeqCst) + 1;
+        poll > self.cancel_after
+    }
+
+    fn fork(&self) -> Box<dyn CancelProbe> {
+        Box::new(self.clone())
+    }
+}
+
+fn observed_context(limits: Limits, probe: &CountingProbe) -> Context {
+    Context::with_observers(limits, Box::new(FixedClock(0)), Box::new(probe.clone()))
+}
+
+/// Pure-Rust FIPS 180-4 SHA-256 hex digest helper for fixture verification.
+fn sha256_hex(data: &[u8]) -> String {
+    const K: [u32; 64] = [
+        0x428a_2f98,
+        0x7137_4491,
+        0xb5c0_fbcf,
+        0xe9b5_dba5,
+        0x3956_c25b,
+        0x59f1_11f1,
+        0x923f_82a4,
+        0xab1c_5ed5,
+        0xd807_aa98,
+        0x1283_5b01,
+        0x2431_85be,
+        0x550c_7dc3,
+        0x72be_5d74,
+        0x80de_b1fe,
+        0x9bdc_06a7,
+        0xc19b_f174,
+        0xe49b_69c1,
+        0xefbe_4786,
+        0x0fc1_9dc6,
+        0x240c_a1cc,
+        0x2de9_2c6f,
+        0x4a74_84aa,
+        0x5cb0_a9dc,
+        0x76f9_88da,
+        0x983e_5152,
+        0xa831_c66d,
+        0xb003_27c8,
+        0xbf59_7fc7,
+        0xc6e0_0bf3,
+        0xd5a7_9147,
+        0x06ca_6351,
+        0x1429_2967,
+        0x27b7_0a85,
+        0x2e1b_2138,
+        0x4d2c_6dfc,
+        0x5338_0d13,
+        0x650a_7354,
+        0x766a_0abb,
+        0x81c2_c92e,
+        0x9272_2c85,
+        0xa2bf_e8a1,
+        0xa81a_664b,
+        0xc24b_8b70,
+        0xc76c_51a3,
+        0xd192_e819,
+        0xd699_0624,
+        0xf40e_3585,
+        0x106a_a070,
+        0x19a4_c116,
+        0x1e37_6c08,
+        0x2748_774c,
+        0x34b0_bcb5,
+        0x391c_0cb3,
+        0x4ed8_aa4a,
+        0x5b9c_ca4f,
+        0x682e_6ff3,
+        0x748f_82ee,
+        0x78a5_636f,
+        0x84c8_7814,
+        0x8cc7_0208,
+        0x90be_fffa,
+        0xa450_6ceb,
+        0xbef9_a3f7,
+        0xc671_78f2,
+    ];
+
+    let mut h: [u32; 8] = [
+        0x6a09_e667,
+        0xbb67_ae85,
+        0x3c6e_f372,
+        0xa54f_f53a,
+        0x510e_527f,
+        0x9b05_688c,
+        0x1f83_d9ab,
+        0x5be0_cd19,
+    ];
+
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut padded = Vec::with_capacity(data.len() + 72);
+    padded.extend_from_slice(data);
+    padded.push(0x80);
+    while padded.len() % 64 != 56 {
+        padded.push(0);
+    }
+    padded.extend_from_slice(&bit_len.to_be_bytes());
+
+    for chunk in padded.as_chunks::<64>().0 {
+        let mut w = [0_u32; 64];
+        for (idx, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
+            w[idx] = u32::from_be_bytes(*word);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+
+    let mut out = String::with_capacity(64);
+    for word in h {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{word:08x}");
+    }
+    out
+}
+
+fn parse_signed_decimal(text: &str, ctx: &mut Context) -> Rational {
+    if let Some(rest) = text.strip_prefix('-') {
+        let pos = Rational::parse_decimal(rest, ctx).unwrap();
+        pos.negate(ctx).unwrap()
+    } else {
+        Rational::parse_decimal(text, ctx).unwrap()
+    }
+}
+
+fn parse_rational_str(text: &str, ctx: &mut Context) -> Rational {
+    if let Some((num_s, den_s)) = text.split_once('/') {
+        let num = parse_signed_decimal(num_s, ctx);
+        let den = parse_signed_decimal(den_s, ctx);
+        num.divide(&den, ctx).unwrap()
+    } else {
+        parse_signed_decimal(text, ctx)
+    }
+}
+
+fn parse_calculus_rational_rows(text: &str) -> Result<Vec<[&str; 4]>, String> {
+    let mut lines = text.lines().enumerate();
+    let Some((_, first)) = lines.next() else {
+        return Err("line 1: expected the leading comment line".to_owned());
+    };
+    if first != CALCULUS_RATIONAL_COMMENT {
+        return Err("line 1: expected the leading comment line".to_owned());
+    }
+    let mut rows = Vec::new();
+    for (idx, line) in lines {
+        let line_no = idx + 1;
+        if line.is_empty() || line.starts_with('#') {
+            return Err(format!("line {line_no}: empty or comment line"));
+        }
+        let fields: Vec<&str> = line.split('\t').collect();
+        let row = <[&str; 4]>::try_from(fields.as_slice())
+            .map_err(|_| format!("line {line_no}: {} columns instead of 4", fields.len()))?;
+        rows.push(row);
+    }
+    Ok(rows)
+}
+
+#[test]
+fn rational_function_derivative_and_evaluate_preserve_domain_and_holes() {
+    let mut ctx = roomy_context();
+    let ring = PolynomialRing::new(Rationals, "x", &mut ctx).unwrap();
+
+    // 1. Positive derivative cases: zero, constants, polynomials, rational
+    //    quotients with GCD cancellation.
+    let deriv_cases: &[(&str, &str, &str, &str)] = &[
+        ("zero", "0", "0", "1"),
+        ("const-pos", "5", "0", "1"),
+        ("const-neg-rat", "-7/3", "0", "1"),
+        ("poly", "x^3 - 2*x + 1/2", "3*x^2 - 2", "1"),
+        (
+            "quotient-gcd",
+            "(x^2 + 1)/(x - 1)",
+            "x^2 - 2*x - 1",
+            "(x - 1)^2",
+        ),
+        ("partial-cancel", "((x + 1)^2)/(x^2 - 1)", "-2", "(x - 1)^2"),
+    ];
+    for &(label, src, exp_num_s, exp_den_s) in deriv_cases {
+        let rf = parse_rational(&ring, src, &mut ctx);
+        let deriv = rf.derivative(&mut ctx).unwrap();
+        let exp_num = parse_poly(&ring, exp_num_s, &mut ctx);
+        let exp_den = parse_poly(&ring, exp_den_s, &mut ctx);
+        assert_poly_eq(deriv.numerator(), &exp_num, &format!("{label}: num"));
+        assert_poly_eq(deriv.denominator(), &exp_den, &format!("{label}: den"));
+        assert_conditions_eq(
+            deriv.conditions(),
+            rf.conditions(),
+            &format!("{label}: inherited conditions"),
+        );
+        assert_eq!(ctx.retained(), Storage::ZERO, "{label}: retained");
+    }
+
+    // 2. Removable hole preservation: `(x^2 - 1)/(x - 1)` -> derivative `1`
+    //    with condition `x - 1 != 0`; `evaluate(1)` -> `OutsideDomain`,
+    //    `evaluate(2)` -> `1`.
+    let hole_rf = parse_rational(&ring, "(x^2 - 1)/(x - 1)", &mut ctx);
+    let hole_deriv = hole_rf.derivative(&mut ctx).unwrap();
+    let one_poly = parse_poly(&ring, "1", &mut ctx);
+    let x_minus_1 = parse_poly(&ring, "x - 1", &mut ctx);
+    assert_poly_eq(hole_deriv.numerator(), &one_poly, "hole deriv num");
+    assert_poly_eq(hole_deriv.denominator(), &one_poly, "hole deriv den");
+    assert_conditions_eq(
+        hole_deriv.conditions(),
+        std::slice::from_ref(&x_minus_1),
+        "hole deriv cond",
+    );
+
+    let err_hole = hole_deriv
+        .evaluate(&Rational::from(1_i64), &mut ctx)
+        .unwrap_err();
+    assert_eq!(err_hole.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+    assert_eq!(ctx.retained(), Storage::ZERO);
+
+    let val_hole_2 = hole_deriv
+        .evaluate(&Rational::from(2_i64), &mut ctx)
+        .unwrap();
+    assert_eq!(val_hole_2, Rational::from(1_i64));
+    assert_eq!(ctx.retained(), Storage::ZERO);
+
+    // 3. Pole preservation: `1/(x - 2)` -> derivative `-1/(x - 2)^2` with
+    //    condition `x - 2 != 0`; `evaluate(2)` -> `OutsideDomain`,
+    //    `evaluate(0)` -> `-1/4`.
+    let pole_rf = parse_rational(&ring, "1/(x - 2)", &mut ctx);
+    let pole_deriv = pole_rf.derivative(&mut ctx).unwrap();
+    let neg_one_poly = parse_poly(&ring, "-1", &mut ctx);
+    let x_minus_2_sq = parse_poly(&ring, "(x - 2)^2", &mut ctx);
+    let x_minus_2 = parse_poly(&ring, "x - 2", &mut ctx);
+    assert_poly_eq(pole_deriv.numerator(), &neg_one_poly, "pole deriv num");
+    assert_poly_eq(pole_deriv.denominator(), &x_minus_2_sq, "pole deriv den");
+    assert_conditions_eq(
+        pole_deriv.conditions(),
+        std::slice::from_ref(&x_minus_2),
+        "pole deriv cond",
+    );
+
+    let err_pole = pole_deriv
+        .evaluate(&Rational::from(2_i64), &mut ctx)
+        .unwrap_err();
+    assert_eq!(err_pole.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+    assert_eq!(ctx.retained(), Storage::ZERO);
+
+    let val_pole_0 = pole_deriv
+        .evaluate(&Rational::from(0_i64), &mut ctx)
+        .unwrap();
+    assert_eq!(val_pole_0, rat(-1, 4, &mut ctx));
+    assert_eq!(ctx.retained(), Storage::ZERO);
+
+    // 4. `point` exceeding `max_integer_bits` fails with
+    //    `ResourceLimit(IntegerBits)` and `Storage::ZERO` retained.
+    let big_point = Rational::from(2_i64).power(200, &mut ctx).unwrap();
+    let mut bit_ctx = Context::new(Limits::new().with_max_integer_bits(64), CancelFlag::new());
+    let err_bits = pole_deriv.evaluate(&big_point, &mut bit_ctx).unwrap_err();
+    assert_eq!(err_bits.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err_bits.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::IntegerBits)
+    );
+    assert_eq!(bit_ctx.retained(), Storage::ZERO);
+
+    // 5. Exact `max_work` / `max_work - 1` and `1..=K` cancellation rollback
+    //    for both `derivative` and `evaluate`.
+    let target_rf = parse_rational(&ring, "((x^2 + 3)/(x - 2))*(x - 5)/(x - 5)", &mut ctx);
+    let eval_pt = rat(7, 3, &mut ctx);
+
+    // `derivative` limits and cancellation
+    {
+        let baseline_probe = CountingProbe::never();
+        let mut baseline_ctx = observed_context(Limits::new(), &baseline_probe);
+        let baseline = target_rf.derivative(&mut baseline_ctx).unwrap();
+        let exact_work = baseline_ctx.work_used();
+        let total_polls = baseline_probe.polls();
+        assert!(exact_work > 0);
+        assert!(total_polls > 0);
+        assert_eq!(baseline_ctx.retained(), Storage::ZERO);
+
+        let mut ok_ctx = Context::new(Limits::new().with_max_work(exact_work), CancelFlag::new());
+        let ok_res = target_rf.derivative(&mut ok_ctx).unwrap();
+        assert_rational_eq(&ok_res, &baseline, "derivative exact work");
+        assert_eq!(ok_ctx.retained(), Storage::ZERO);
+
+        let mut short_ctx = Context::new(
+            Limits::new().with_max_work(exact_work - 1),
+            CancelFlag::new(),
+        );
+        let err = target_rf.derivative(&mut short_ctx).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Work)
+        );
+        assert_eq!(short_ctx.retained(), Storage::ZERO);
+
+        for k in 1..=total_polls {
+            let probe = CountingProbe::after(k - 1);
+            let mut cancel_ctx = observed_context(Limits::new(), &probe);
+            let err = target_rf.derivative(&mut cancel_ctx).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::Cancelled,
+                "derivative expected Cancelled at poll={k}"
+            );
+            assert_eq!(probe.polls(), k);
+            assert_eq!(cancel_ctx.retained(), Storage::ZERO);
+        }
+
+        let pass_probe = CountingProbe::after(total_polls);
+        let mut pass_ctx = observed_context(Limits::new(), &pass_probe);
+        let pass_res = target_rf.derivative(&mut pass_ctx).unwrap();
+        assert_rational_eq(&pass_res, &baseline, "derivative exact polls");
+        assert_eq!(pass_probe.polls(), total_polls);
+        assert_eq!(pass_ctx.retained(), Storage::ZERO);
+    }
+
+    // `evaluate` limits and cancellation
+    {
+        let deriv = target_rf.derivative(&mut ctx).unwrap();
+        let baseline_probe = CountingProbe::never();
+        let mut baseline_ctx = observed_context(Limits::new(), &baseline_probe);
+        let baseline = deriv.evaluate(&eval_pt, &mut baseline_ctx).unwrap();
+        let exact_work = baseline_ctx.work_used();
+        let total_polls = baseline_probe.polls();
+        assert!(exact_work > 0);
+        assert!(total_polls > 0);
+        assert_eq!(baseline_ctx.retained(), Storage::ZERO);
+
+        let mut ok_ctx = Context::new(Limits::new().with_max_work(exact_work), CancelFlag::new());
+        let ok_res = deriv.evaluate(&eval_pt, &mut ok_ctx).unwrap();
+        assert_eq!(ok_res, baseline);
+        assert_eq!(ok_ctx.retained(), Storage::ZERO);
+
+        let mut short_ctx = Context::new(
+            Limits::new().with_max_work(exact_work - 1),
+            CancelFlag::new(),
+        );
+        let err = deriv.evaluate(&eval_pt, &mut short_ctx).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Work)
+        );
+        assert_eq!(short_ctx.retained(), Storage::ZERO);
+
+        for k in 1..=total_polls {
+            let probe = CountingProbe::after(k - 1);
+            let mut cancel_ctx = observed_context(Limits::new(), &probe);
+            let err = deriv.evaluate(&eval_pt, &mut cancel_ctx).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::Cancelled,
+                "evaluate expected Cancelled at poll={k}"
+            );
+            assert_eq!(probe.polls(), k);
+            assert_eq!(cancel_ctx.retained(), Storage::ZERO);
+        }
+
+        let pass_probe = CountingProbe::after(total_polls);
+        let mut pass_ctx = observed_context(Limits::new(), &pass_probe);
+        let pass_res = deriv.evaluate(&eval_pt, &mut pass_ctx).unwrap();
+        assert_eq!(pass_res, baseline);
+        assert_eq!(pass_probe.polls(), total_polls);
+        assert_eq!(pass_ctx.retained(), Storage::ZERO);
+    }
+}
+
+#[test]
+fn calculus_rational_tsv_320_rows_match_derivative_and_evaluate() {
+    // 1. Strict parser negative checks.
+    let sample_row = "((0)*(x-(3/2)))/(x-(3/2))\t0\t3/2\toutside";
+    for (bad, expected_err) in [
+        (
+            format!("{sample_row}\n"),
+            "line 1: expected the leading comment line",
+        ),
+        (
+            format!("{CALCULUS_RATIONAL_COMMENT}\n# second comment\n{sample_row}\n"),
+            "line 2: empty or comment line",
+        ),
+        (
+            format!("{CALCULUS_RATIONAL_COMMENT}\n{sample_row}\n\n"),
+            "line 3: empty or comment line",
+        ),
+        (
+            format!("{CALCULUS_RATIONAL_COMMENT}\n0\t0\t0\n"),
+            "line 2: 3 columns instead of 4",
+        ),
+    ] {
+        assert_eq!(
+            parse_calculus_rational_rows(&bad),
+            Err(expected_err.to_owned())
+        );
+    }
+
+    // 2. Verify exact SHA-256 and replay all 320 rows.
+    let raw_bytes = include_bytes!("fixtures/calculus_rational.tsv");
+    assert_eq!(
+        sha256_hex(raw_bytes),
+        CALCULUS_RATIONAL_SHA256,
+        "tests/fixtures/calculus_rational.tsv SHA-256 mismatch"
+    );
+    let text = std::str::from_utf8(raw_bytes).expect("calculus_rational.tsv must be UTF-8");
+    let rows = parse_calculus_rational_rows(text).unwrap();
+    assert_eq!(rows.len(), 320, "expected exactly 320 data rows");
+
+    let mut ctx = roomy_context();
+    let ring = PolynomialRing::new(Rationals, "x", &mut ctx).unwrap();
+
+    let mut outside_count = 0_usize;
+    let mut value_count = 0_usize;
+
+    for (idx, [source_src, expected_deriv_src, point_src, expected_val_src]) in
+        rows.into_iter().enumerate()
+    {
+        let label = format!("calculus_rational row {}", idx + 1);
+        let rf = parse_rational(&ring, source_src, &mut ctx);
+        let deriv = rf
+            .derivative(&mut ctx)
+            .unwrap_or_else(|err| panic!("{label}: derivative failed: {err}"));
+
+        let expected_rf = parse_rational(&ring, expected_deriv_src, &mut ctx);
+        assert_poly_eq(
+            deriv.numerator(),
+            expected_rf.numerator(),
+            &format!("{label}: deriv num"),
+        );
+        assert_poly_eq(
+            deriv.denominator(),
+            expected_rf.denominator(),
+            &format!("{label}: deriv den"),
+        );
+        assert_conditions_eq(
+            deriv.conditions(),
+            rf.conditions(),
+            &format!("{label}: deriv conditions"),
+        );
+
+        let point = parse_rational_str(point_src, &mut ctx);
+        if expected_val_src == "outside" {
+            let err = deriv.evaluate(&point, &mut ctx).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::Fault(FaultKind::OutsideDomain),
+                "{label}: expected OutsideDomain at `{point_src}`"
+            );
+            outside_count += 1;
+        } else {
+            let expected_val = parse_rational_str(expected_val_src, &mut ctx);
+            let actual_val = deriv
+                .evaluate(&point, &mut ctx)
+                .unwrap_or_else(|err| panic!("{label}: evaluate failed at `{point_src}`: {err}"));
+            assert_eq!(
+                actual_val, expected_val,
+                "{label}: evaluate mismatch at `{point_src}`"
+            );
+            value_count += 1;
+        }
+        assert_eq!(ctx.retained(), Storage::ZERO, "{label}: retained");
+    }
+
+    assert_eq!(outside_count, 176, "expected 176 outside rows");
+    assert_eq!(value_count, 144, "expected 144 exact value rows");
+    assert_eq!(outside_count + value_count, 320);
+}
+
+#[test]
+fn deep_rational_differentiation_passes_on_a_2_mib_stack() {
+    let handle = std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let layers = 210_u64;
+            let mut ctx = Context::new(
+                Limits::new()
+                    .with_max_depth(2 * layers + 32)
+                    .with_max_work(50_000_000)
+                    .with_max_nodes(1_000_000)
+                    .with_max_storage_bytes(64 * 1024 * 1024),
+                CancelFlag::new(),
+            );
+            let ring = PolynomialRing::new(Rationals, "x", &mut ctx).unwrap();
+            let x = Term::symbol("x", &mut ctx).unwrap();
+            let one = Term::number(Rational::from(1_i64), &mut ctx).unwrap();
+            let mut nested = x;
+            for _ in 0..layers {
+                let inv = nested.power(-1, &mut ctx).unwrap();
+                nested = Term::sum(&[one.clone(), inv], &mut ctx).unwrap();
+            }
+            assert!(
+                nested.depth() > 400,
+                "deep rational term must exceed 400 levels (depth={})",
+                nested.depth()
+            );
+
+            let rf = RationalFunction::from_term(&ring, &nested, &mut ctx).unwrap();
+            let deriv = rf.derivative(&mut ctx).unwrap();
+            assert!(!deriv.numerator().is_zero());
+            assert_eq!(deriv.denominator().degree(), Some(2));
+
+            let pt = Rational::from(2_i64);
+            let val = deriv.evaluate(&pt, &mut ctx).unwrap();
+            assert!(!val.is_zero());
+            assert_eq!(ctx.retained(), Storage::ZERO);
+        })
+        .expect("spawn 2 MiB stack thread");
+    handle
+        .join()
+        .expect("deep rational differentiation thread panicked");
 }

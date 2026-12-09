@@ -2,8 +2,9 @@
 
 This contract states the function-value representation, registry-driven domain
 accumulation, `piecewise` and formal-call domain scoping, negative-exponent
-witness removal under conditions, and scoped local normalization via
-`FunctionValue::refine` in kalyx. It applies to `src/functions.rs` and
+witness removal under conditions, scoped local normalization via
+`FunctionValue::refine`, and symbolic differentiation via
+`FunctionValue::differentiate` in kalyx. It applies to `src/functions.rs` and
 its submodules under `src/functions/`.
 
 The [architecture](../../architecture.md#function-values) defines the
@@ -27,15 +28,17 @@ to [the term core](../terms/contract.md), the input grammar to
   - `FunctionValue` in `kalyx::functions` with constructors
     `FunctionValue::new`, `FunctionValue::parse`, and
     `FunctionValue::from_term`, scoped refinement `FunctionValue::refine`,
-    zero-charge accessors `term`, `condition`, and `assumptions`, charged
-    bounded `display`, charged structural `equals`, and `StorageCost`.
+    symbolic differentiation `FunctionValue::differentiate`, zero-charge
+    accessors `term`, `condition`, and `assumptions`, charged bounded
+    `display`, charged structural `equals`, and `StorageCost`.
   - `remove_negative_exponents` in `kalyx::functions`.
   - Registry-driven call-domain accumulation across all eleven registered
     functions, bottom-up domain preservation across annihilated subexpressions,
     lazy/strict/`undefined`/equal-branch handling for `piecewise`, strong
     Kleene definedness for `and`/`or`, formal `derivative`/`substitute`
-    condition scoping, and iterative registry-driven scoped refinement
-    (`FEX-R09`, `FEX-R10`).
+    condition scoping, iterative registry-driven scoped refinement
+    (`FEX-R09`, `FEX-R10`), and iterative registry-driven symbolic
+    differentiation (`FEX-R11`).
   - Command entries `fexpr`, `simplify`, `f-refine`, `ask`, and `f-ask` in the
     command dispatch table (`src/command/dispatch.rs`), `Answer::FunctionValue`,
     `Answer::Query` with `QueryAnswer` (`src/command.rs`), and single-line
@@ -46,8 +49,8 @@ to [the term core](../terms/contract.md), the input grammar to
     the session environment component of release 0.3.
   - Simultaneous substitution and evaluation (`at`): the substitution and
     evaluation component of release 0.2.
-  - Symbolic differentiation rules: the symbolic differentiation component of
-    release 0.2.
+  - Command-level symbolic differentiation (`f-diff`): added separately in the
+    command entry while library `FunctionValue::differentiate` is included here.
   - Truncated power series and Laurent expansions: the Taylor series component
     of release 0.2.
 
@@ -70,6 +73,7 @@ The module `kalyx::functions` exports:
   - `display(&self, context: &mut Context) -> Result<String>`
     ([convention 10](../../conventions/public-api.md#10-bounded-output))
   - `refine(&self, extra: &Assumptions, context: &mut Context) -> Result<Self>`
+  - `differentiate(&self, variable: &str, order: u64, context: &mut Context) -> Result<Self>`
   - `equals(&self, other: &Self, context: &mut Context) -> Result<bool>`
   - `impl StorageCost for FunctionValue`
 - `remove_negative_exponents(term: &Term, context: &mut Context) -> Result<(Term, Term)>`
@@ -238,9 +242,9 @@ by an explicit parameter.
 
 **Iterative traversal and charged collection operations.**
 Every traversal in `build_from_syntax`, `build_from_term`,
-`strict_negative_bases`, `remove_negative_exponents`, and
-`FunctionValue::refine` runs iteratively over an explicit heap stack with zero
-native recursion
+`strict_negative_bases`, `remove_negative_exponents`, `FunctionValue::refine`,
+and `FunctionValue::differentiate` runs iteratively over an explicit heap stack
+with zero native recursion
 ([convention 15](../../conventions/public-api.md#15-depth)). Sorting,
 deduplication, and set difference over `Term` lists use iterative bottom-up
 merge sort and two-pointer scans charging `context` at every step and comparing
@@ -444,6 +448,85 @@ an explicit parameter or named in the result.
 | 39 | `x: positive, y: positive` | `derivative(sin(x + 2*pi), x, 1) + substitute(sqrt(x^2), x = y)` | `derivative(sin(2*pi + x), x, 1) + substitute(sqrt(x^2), x = y)` | `and(defined(derivative(sin(2*pi + x), x, 1)), defined(substitute(sqrt(x^2), x = y)))` | opaque formal nodes |
 | 40 | `x: zero` | `log(x)` | `Fault(OutsideDomain)` | — | `condition_simplify` (refuted) |
 
+### FEX-R11
+
+**Registry-driven symbolic differentiation (`FunctionValue::differentiate`).**
+`FunctionValue::differentiate(&self, variable: &str, order: u64, context: &mut Context) -> Result<Self>`
+differentiates `self` with respect to `variable` `order` times under
+`self.assumptions()`:
+
+- **Validation and `order == 0`.** Validates `variable` as a non-reserved
+  symbol identifier (`Fault(Syntax)` for invalid identifiers;
+  `Fault(Unsupported)` for `pi`, `i`, and `undefined`), checks `order` against
+  `LimitField::Exponent` (`ResourceLimit(Exponent)` when
+  `order > max_exponent`), and charges one work unit. When `order == 0`, returns
+  a validated copy of `self` via `FunctionValue::new`.
+- **Strict `FEX-R09` separation.** Differentiation simplifies conditions using
+  condition-only simplification (`simplify_condition_only`) without descending
+  into value operands and never invokes `FunctionValue::refine`'s
+  value-rewriting rules (so expressions such as `sqrt(x^2)` and
+  `sin(x + 2*pi)` are not rewritten during differentiation).
+- **Registry-driven dispatch.** Every registered function's derivative formula
+  and differentiability region are read exclusively through
+  `registry::record(id)` and `registry::items(id).{derivative, region}`, with
+  no separate per-function derivative table. An `Empty` derivative or region
+  slot fails with `FaultKind::Internal`.
+
+| Function | `FunctionDerivative` | Formula ($\times u'$) | `FunctionRegion` | Release-0.2 region rule |
+| --- | --- | --- | --- | --- |
+| `sin` | `Cosine` | $\cos(u)$ | `Domain` | Entire domain on every path. |
+| `cos` | `NegativeSine` | $-\sin(u)$ | `Domain` | Entire domain on every path. |
+| `tan` | `InverseCosineSquared` | $\cos(u)^{-2}$ | `Domain` | Entire domain ($\cos(u) \ne 0$) on every path. |
+| `asin` | `Arcsine` | $\sqrt{1 - u^2}^{-1}$ | `RealOpenUnitInterval` | Real path ($x, u$ proved `Real`) on $-1 \lt u \lt 1$; `piecewise` guard when undecided; formal otherwise. |
+| `acos` | `Arccosine` | $-\sqrt{1 - u^2}^{-1}$ | `RealOpenUnitInterval` | Real path ($x, u$ proved `Real`) on $-1 \lt u \lt 1$; `piecewise` guard when undecided; formal otherwise. |
+| `atan` | `Arctangent` | $(1 + u^2)^{-1}$ | `RealLine` | Real path ($x, u$ proved `Real`); formal otherwise. |
+| `exp` | `Itself` | $\exp(u)$ | `Domain` | Entire domain on every path. |
+| `log` | `Reciprocal` | $u^{-1}$ | `OffCutOrRealDomain` | Real path or $u$ proved `Positive` (off principal cut $(-\infty, 0]$); formal otherwise. |
+| `sqrt` | `RootPower` | $\tfrac{1}{2}\sqrt{u}^{-1}$ | `OffCutOrRealNonzero` | Real path with $u \ne 0$ (`piecewise(u != 0, ...)` when undecided, formal at $u = 0$), or non-real path with $u$ proved `Positive`; formal otherwise. |
+| `rootn` | `RootPower` | $\tfrac{1}{n}\mathrm{rootn}(u, n)^{-(n-1)}$ (literal $n \ge 2$; $u'$ for $n = 1$) | `OffCutOrRealNonzero` | Same as `sqrt` for literal integer $n \ge 2$ independent of `variable`; formal for non-literal or variable-dependent $n$. |
+| `abs` | `Sign` | $+u'$ for $u \gt 0$, $-u'$ for $u \lt 0$, formal at $u = 0$ | `RealNonzero` | Real path ($x, u$ proved `Real`) with `piecewise` half-line case split when sign is undecided; formal otherwise. |
+
+- **Iterative explicit heap stacks and condition retention.** All traversals
+  (free-variable dependence respecting `substitute` bindings and `derivative`
+  variable slots, local continuity, domain interior, `piecewise` stability, and
+  term differentiation) run iteratively over explicit heap stacks with zero
+  native recursion ([convention 15](../../conventions/public-api.md#15-depth)),
+  charging every visited node and loop step. Sums and products retain every
+  child derivative condition even when a coefficient, factor, or derivative is
+  zero (zero-product existence condition retention).
+- **Assumption interior, domain interior, and `piecewise` stability.** Each
+  differentiation step simplifies the active condition via
+  `simplify_condition_only` (rejecting `false` with `Fault(OutsideDomain)`),
+  computes the assumption interior (`false` for proved `Integer` including
+  `Zero`, `var > 0` for `Nonnegative`, `var < 0` for `Nonpositive`, `true`
+  otherwise) and the iterative domain interior of the condition (pushing `not`
+  through comparisons and De Morgan connectives and checking local continuity),
+  and guards the step by their simplified conjunction `interior_guard`. When
+  `interior_guard` is `false`, the step emits a formal derivative; when
+  undecided, the step wraps the result in `piecewise(interior_guard, dt, formal)`
+  (reusing `dt` directly when `dt` already has the identical outer guard and
+  formal fallback). For `piecewise(g, a, b)` with a variable-dependent
+  undecided guard `g`, a legal release-0.2 local-constancy condition
+  `stability(g)` guards the differentiated branches and falls back to formal
+  `derivative(...)` where `g` may switch.
+- **Formal order accumulation and post-step witness removal.** Any formal
+  fallback increments the order $k \to k + 1$ (checked against
+  `LimitField::Exponent`) when differentiating an existing
+  `derivative(u, v, k)` with $v = \text{variable}$, emitting `defined(...)` as
+  its condition. After each step, `remove_negative_exponents` strips newly
+  exposed cancelled negative-exponent witnesses and conjoins their nonzero
+  conditions before simplifying the combined condition via
+  `simplify_condition_only` (rejecting `false` with `Fault(OutsideDomain)`),
+  and the final result is validated through `FunctionValue::new`.
+
+`FunctionValue::differentiate` does not follow
+[convention 17](../../conventions/public-api.md#17-no-implicit-conventions) for
+its principal branch cut $(-\infty, 0]$ (used for `log`, `sqrt`, and `rootn`)
+or its canonical branch-guard forms (`piecewise` guards for `asin`, `acos`,
+`sqrt`, `rootn`, `abs`, and domain/assumption interiors): these choices are
+fixed in this contract rather than chosen by an explicit parameter or named in
+the result.
+
 ## Command interface
 
 Five operations of the [command entry](../command/contract.md#the-dispatch-table)
@@ -630,11 +713,12 @@ answer	INPUT_VERSION	CONTEXT_VERSION	SETTINGS_VERSION	query	TEXT	CONDITION	ASSUM
 | `FEX-R03` | `strict_neg_base_conds_respects_connective_boundaries` | `strict_evaluation_and_lazy_piecewise_branches`, `function_value_representative_compound_expressions`, `deep_1000_level_condition_has_at_most_d_nested_frames` |
 | `FEX-R04` | — | `function_value_accumulates_call_and_formal_domain_conditions`, `function_value_representative_compound_expressions`, `eval_handles_constants_calls_and_closed_formal_nodes` |
 | `FEX-R05` | `witness_helpers_handle_strict_positions_content_and_roots` | `explicit_negative_exponent_removal_preserves_term_constructor_canonical_form`, `simplify_normalizes_only_and_matches_release_0_1_canonical_form` |
-| `FEX-R06` | `witness_helpers_handle_strict_positions_content_and_roots` | `deep_function_values_and_witness_removal_on_a_2_mib_stack`, `refinement_deep_nesting_on_a_2_mib_stack`, `deep_refinement_and_query_pass_on_a_2_mib_stack`, `deep_1000_level_condition_has_at_most_d_nested_frames`, `deep_2mib_stack_and_seeded_10000_random_requests_never_panic` |
+| `FEX-R06` | `witness_helpers_handle_strict_positions_content_and_roots` | `deep_function_values_and_witness_removal_on_a_2_mib_stack`, `refinement_deep_nesting_on_a_2_mib_stack`, `deep_refinement_and_query_pass_on_a_2_mib_stack`, `deep_function_differentiation_passes_on_a_2_mib_stack`, `deep_1000_level_condition_has_at_most_d_nested_frames`, `deep_2mib_stack_and_seeded_10000_random_requests_never_panic` |
 | `FEX-R07` / Display | `query_answer_line_serializes_with_exact_limits_and_cancellation`, `value_kinds_public_enums_and_dispatch_index_checks_pass` | `function_value_constructor_from_term_equals_display_and_storage`, `new_function_expression_value_kinds_display_and_roundtrip`, `query_truth_and_evidence_value_kinds_display_and_parse_back`, `the_crate_root_has_exactly_the_listed_public_names`, `every_public_enum_is_listed_and_non_exhaustive_but_the_exceptions` (plus `compile_fail` doctests in `src/functions.rs` and `src/command.rs`) |
 | `FEX-R08` | — | `function_value_limits_cancellation_and_rollback`, `refinement_limits_cancellation_and_rollback`, `representative_fexpr_and_simplify_inputs_limits_and_cancellation`, `representative_f_refine_ask_and_f_ask_inputs_obey_limits_and_cancellation`, `deep_refinement_and_query_pass_on_a_2_mib_stack`, `seeded_random_function_values_and_witness_removal_never_panic`, `deep_2mib_stack_and_seeded_10000_random_requests_never_panic`, `seeded_1000_random_f_refine_ask_and_f_ask_requests_never_panic` |
 | `FEX-R09` | `refine_smoke_covers_termination_checklist_and_counters`, `refinement_reads_only_registry_slots_for_all_eleven_functions`, `ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence` | `scoped_refinement_rules_positive_and_negative_examples`, `term_call_and_fexpr_never_apply_scoped_or_domain_changing_rules`, `principal_strip_log_exp_handles_branch_cut_and_rejects_unproved`, `keeps_left_domain_preserves_and_discharges_conditions_under_scope`, `refinement_preserves_domains_when_bypassing_parse_and_merging_scopes` (plus doctest in `src/functions.rs`) |
 | `FEX-R10` | `refine_smoke_covers_termination_checklist_and_counters` | `frozen_40_termination_inputs_terminate_with_expected_results`, `refinement_is_deterministic_and_idempotent_across_double_runs`, `refinement_deep_nesting_on_a_2_mib_stack`, `refinement_limits_cancellation_and_rollback` |
+| `FEX-R11` | `differentiation_reads_only_registry_derivative_and_region_slots`, `simplify_condition_only_skips_refine_value_rewrites_and_counters`, `formal_derivative_increments_order_and_enforces_max_exponent`, `assumption_interior_domain_interior_and_piecewise_stability_rules` | `all_eleven_registered_functions_first_order_derivatives`, `higher_order_partial_and_chain_rule_derivatives`, `branch_cut_and_branch_point_preserve_formal_derivative_and_defined`, `zero_product_retains_existence_conditions`, `differentiation_rejects_bad_order_scope_variable_and_keeps_fex_r09`, `functions_tsv_96_rows_and_bare_fractional_power_negative`, `deep_function_differentiation_passes_on_a_2_mib_stack`, `function_differentiation_obeys_exact_limits_and_cancellation`, `porting_and_fixtures_readme_match_copied_fixture_sha256` (plus doctest in `src/functions.rs`) |
 | Command interface & slice replay | `call_registry_counters_track_fexpr_calls_constants_and_registry_records`, `fexpr_calls_pass_through_term_call_constructor_and_registry`, `ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence`, `value_kinds_public_enums_and_dispatch_index_checks_pass` | `eleven_functions_construct_via_library_and_fexpr`, `six_restricted_domain_functions_and_rootn_degree_negatives`, `five_total_domain_functions_have_negative_examples`, `simplify_normalizes_only_and_matches_release_0_1_canonical_form`, `eval_handles_constants_calls_and_closed_formal_nodes`, `new_commands_missing_or_bad_operands_do_not_fall_back`, `command_entry_positive_examples_for_f_refine_ask_and_f_ask`, `command_entry_negative_examples_for_f_refine_ask_and_f_ask`, `ask_and_f_ask_never_upgrade_numeric_evidence_or_unknown`, `ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence`, `function_expressions_slice_replays_3814_rows_without_pending`, `questions_and_refinement_slice_replays_3303_rows_without_pending` |
 
 ## Current deviations

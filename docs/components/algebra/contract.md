@@ -124,8 +124,10 @@ The module `kalyx::algebra` exports:
   `numerator() -> &Polynomial<Rationals>`,
   `denominator() -> &Polynomial<Rationals>`,
   `conditions() -> &[Polynomial<Rationals>]`,
-  `format_display(&self, context) -> Result<String>`, and
-  `format_conditions(&self, context) -> Result<String>`, deriving `Clone` and
+  `format_display(&self, context) -> Result<String>`,
+  `format_conditions(&self, context) -> Result<String>`,
+  `derivative(&self, context) -> Result<RationalFunction>`, and
+  `evaluate(&self, point, context) -> Result<Rational>`, deriving `Clone` and
   `Debug`.
 - `PartialFractionTerm`, with `numerator() -> &Polynomial<Rationals>`,
   `denominator_base() -> &Polynomial<Rationals>`, and `power() -> u64`,
@@ -482,6 +484,29 @@ ordered, deduplicated list of monic positive-degree denominator conditions.
   `RationalFunction` (failing with `Fault(Internal)` on mismatch), and checks
   aggregate storage across `polynomial`, all `terms`, and all `conditions` at
   `LimitScope::Value` using checked `u64` arithmetic.
+- **Exact derivative (`RationalFunction::derivative`).** Computes
+  $(p' q - p q') / q^2$ in `PolynomialRing::<Rationals>` via
+  `PolynomialRing::derivative`, `multiply`, and `subtract` after validating
+  `numerator`, `denominator` (rejecting zero with `Fault(DivisionByZero)`), and
+  every preserved condition. Reduces the result via `multimodular_gcd` to a
+  monic denominator (or $(0, 1)$ when the derivative numerator is zero),
+  inherits `self.conditions()` identically (preserving removable holes without
+  adding composite $q^2$ conditions), checks aggregate storage at
+  `LimitScope::Value`, and guards execution with `Context::mark` /
+  `Context::restore` so zero temporary storage leaks on success or error.
+  `RationalFunction::derivative` does not follow
+  [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
+  for its monic denominator reduction and inherited canonical condition list:
+  both are stated only in documentation and are not named in the result.
+- **Exact rational evaluation (`RationalFunction::evaluate`).** Charges one work
+  unit, checks the numerator and denominator bit lengths of `point` against
+  `max_integer_bits`, validates `numerator`, `denominator`, and every preserved
+  condition, evaluates each condition at `point` via `PolynomialRing::evaluate`
+  (failing with `Fault(OutsideDomain)` at any condition root, including both
+  poles and removable holes), and otherwise evaluates `numerator` and
+  `denominator` at `point` and returns their exact quotient via
+  `Rational::divide`. Execution is guarded by `Context::mark` /
+  `Context::restore` so zero temporary storage leaks on success or error.
 
 ### ALG-R11
 
@@ -996,10 +1021,30 @@ integration and property tests in `tests/partial_fractions.rs` exercise:
   `tests/fixtures/partial_fractions.tsv`, including polynomial part, proper
   partial fraction terms, exact recomposition, and removable-hole condition
   retention at $x = 11$.
+- `rational_function_derivative_and_evaluate_preserve_domain_and_holes`:
+  positive and negative `RationalFunction::derivative` and
+  `RationalFunction::evaluate` coverage across zero, constants, polynomials,
+  GCD-cancelled quotients, removable-hole and pole preservation
+  (`FaultKind::OutsideDomain`), `max_integer_bits` pre-check on `point`, exact
+  `max_work` boundaries, and cancellation at every charge point `1..=K` with
+  `Storage::ZERO` retained.
+- `calculus_rational_tsv_320_rows_match_derivative_and_evaluate`: exact SHA-256
+  and strict leading-comment validation of `tests/fixtures/calculus_rational.tsv`
+  followed by exact derivative and point-evaluation verification across all 320
+  rows (176 `FaultKind::OutsideDomain` faults and 144 exact rational values).
+- `deep_rational_differentiation_passes_on_a_2_mib_stack`: deep continued
+  fraction construction (`depth > 400`), `RationalFunction::derivative`, and
+  `RationalFunction::evaluate` on a 2 MiB thread stack with `Storage::ZERO`
+  retained.
 
 Crate-internal unit tests in `src/algebra/rational.rs` additionally cover
-`i64::MIN` negative-exponent handling and `Settled::State(MathState::NotApplicable)`
-propagation from bounded denominator factorization.
+`i64::MIN` negative-exponent handling, `Settled::State(MathState::NotApplicable)`
+propagation from bounded denominator factorization,
+`RationalFunction::derivative`
+(`rational_function_derivative_handles_zero_const_poly_quotient_holes_and_rollback`),
+and `RationalFunction::evaluate`
+(`rational_function_evaluate_checks_holes_poles_bits_and_rollback`), alongside
+their doctests.
 
 For command-entry dispatch, foundation call verification, slice replay, display
 value kinds, resource boundaries, cancellation, and random testing of `factor`

@@ -38,11 +38,20 @@ const SCOPED_IDENTITIES: [FunctionIdentityId; 6] = [
     FunctionIdentityId::TanAtan,
 ];
 
+/// Reads `registry::items(id)` while optionally recording test instrumentation.
+fn read_items_tracked(id: FunctionId, track: bool) -> FunctionItems {
+    #[cfg(test)]
+    if track {
+        refine_counters::record_registry_items();
+    }
+    #[cfg(not(test))]
+    let _ = track;
+    registry::items(id)
+}
+
 /// Reads `registry::items(id)` while recording test instrumentation.
 fn read_items(id: FunctionId) -> FunctionItems {
-    #[cfg(test)]
-    refine_counters::record_registry_items();
-    registry::items(id)
+    read_items_tracked(id, true)
 }
 
 /// Reads `registry::identity(id)` while recording test instrumentation.
@@ -50,6 +59,24 @@ fn read_identity(id: FunctionIdentityId) -> FunctionIdentity {
     #[cfg(test)]
     refine_counters::record_registry_identity();
     registry::identity(id)
+}
+
+/// Queries `scope.query(term, property, context)` while optionally recording
+/// test instrumentation.
+fn query_property_tracked(
+    scope: &Assumptions,
+    term: &Term,
+    property: Property,
+    track: bool,
+    context: &mut Context,
+) -> Result<(Truth, Evidence)> {
+    #[cfg(test)]
+    if track {
+        refine_counters::record_assumptions_query();
+    }
+    #[cfg(not(test))]
+    let _ = track;
+    scope.query(term, property, context)
 }
 
 /// Queries `scope.query(term, property, context)` while recording test
@@ -60,9 +87,7 @@ fn query_property(
     property: Property,
     context: &mut Context,
 ) -> Result<(Truth, Evidence)> {
-    #[cfg(test)]
-    refine_counters::record_assumptions_query();
-    scope.query(term, property, context)
+    query_property_tracked(scope, term, property, true, context)
 }
 
 /// Extracts the UTF-8 name slice of a registry record.
@@ -177,6 +202,182 @@ pub(super) fn refine(
     // `FunctionValue::new` rejects literal `false` with `Fault(OutsideDomain)`
     // and checks combined `LimitScope::Value` storage.
     FunctionValue::new(current_term, current_cond, scope, context)
+}
+
+/// One step on the explicit heap stack of [`simplify_condition_tree_only`].
+enum CondOnlyStep {
+    Visit(Term),
+    FinishNot,
+    FinishConnective { is_and: bool, count: usize },
+}
+
+/// Simplifies a condition `cond` under `scope` without applying any of
+/// `refine`'s value-rewriting rules and without mutating `refine_counters`.
+///
+/// Atomic comparisons and property predicates are decided directly against
+/// `scope` without descending into value operands; whenever an atomic
+/// condition folds to a truth literal, the full domain obligations of its
+/// erased value operands are preserved and conjoined to fixed point.
+pub(super) fn simplify_condition_only(
+    cond: &Term,
+    scope: &Assumptions,
+    context: &mut Context,
+) -> Result<Term> {
+    if !cond.is_condition() {
+        return Err(domain::internal(
+            "simplify_condition_only requires a condition",
+        ));
+    }
+    let mut current_cond = cond.clone();
+    loop {
+        context.charge(REFINE_CHARGE)?;
+        let simplified = simplify_condition_tree_only(&current_cond, scope, context)?;
+        if simplified.extra_conds.is_empty() {
+            current_cond = simplified.term;
+            break;
+        }
+        let mut next_parts = Vec::with_capacity(simplified.extra_conds.len().saturating_add(1));
+        next_parts.push(simplified.term);
+        next_parts.extend(simplified.extra_conds);
+        let next_cond = absorb_and_or(domain::conjoin(&next_parts, context)?, context)?;
+        if next_cond.equals(&current_cond, context)? {
+            current_cond = next_cond;
+            break;
+        }
+        current_cond = next_cond;
+    }
+    Ok(current_cond)
+}
+
+/// Runs one iterative explicit-stack condition-only simplification pass over
+/// condition tree `root`.
+fn simplify_condition_tree_only(
+    root: &Term,
+    scope: &Assumptions,
+    context: &mut Context,
+) -> Result<RefinedNode> {
+    let mut steps = vec![CondOnlyStep::Visit(root.clone())];
+    let mut results: Vec<RefinedNode> = Vec::new();
+
+    while let Some(step) = steps.pop() {
+        match step {
+            CondOnlyStep::Visit(node) => {
+                context.charge(REFINE_CHARGE)?;
+                let Some((shape, children)) = node.as_condition() else {
+                    return Err(domain::internal(
+                        "non-condition term reached simplify_condition_only",
+                    ));
+                };
+                match shape {
+                    CondShape::Truth(_) | CondShape::Defined => {
+                        results.push(RefinedNode {
+                            term: node,
+                            extra_conds: Vec::new(),
+                        });
+                    }
+                    CondShape::Comparison(relation) => {
+                        if children.len() != 2 {
+                            return Err(domain::internal(
+                                "comparison condition does not have 2 operands",
+                            ));
+                        }
+                        let lhs = &children[0];
+                        let rhs = &children[1];
+                        if let Some(decided) =
+                            decide_comparison_tracked(scope, *relation, lhs, rhs, false, context)?
+                        {
+                            let preserved =
+                                erased_term_domain(&[lhs.clone(), rhs.clone()], context)?;
+                            let term = Term::truth(decided, context)?;
+                            results.push(RefinedNode {
+                                term,
+                                extra_conds: preserved,
+                            });
+                        } else {
+                            results.push(RefinedNode {
+                                term: node,
+                                extra_conds: Vec::new(),
+                            });
+                        }
+                    }
+                    CondShape::Predicate(property) => {
+                        if children.len() != 1 {
+                            return Err(domain::internal(
+                                "predicate condition does not have 1 operand",
+                            ));
+                        }
+                        let operand = &children[0];
+                        let prop = property.parse::<Property>().map_err(|_| {
+                            domain::internal("predicate condition has unknown property")
+                        })?;
+                        let (truth, _) =
+                            query_property_tracked(scope, operand, prop, false, context)?;
+                        if let Some(decided) = truth_to_bool(truth) {
+                            let preserved =
+                                erased_term_domain(std::slice::from_ref(operand), context)?;
+                            let term = Term::truth(decided, context)?;
+                            results.push(RefinedNode {
+                                term,
+                                extra_conds: preserved,
+                            });
+                        } else {
+                            results.push(RefinedNode {
+                                term: node,
+                                extra_conds: Vec::new(),
+                            });
+                        }
+                    }
+                    CondShape::Not => {
+                        if children.len() != 1 {
+                            return Err(domain::internal("not condition does not have 1 operand"));
+                        }
+                        steps.push(CondOnlyStep::FinishNot);
+                        steps.push(CondOnlyStep::Visit(children[0].clone()));
+                    }
+                    CondShape::And => {
+                        steps.push(CondOnlyStep::FinishConnective {
+                            is_and: true,
+                            count: children.len(),
+                        });
+                        for child in children.iter().rev() {
+                            steps.push(CondOnlyStep::Visit(child.clone()));
+                        }
+                    }
+                    CondShape::Or => {
+                        steps.push(CondOnlyStep::FinishConnective {
+                            is_and: false,
+                            count: children.len(),
+                        });
+                        for child in children.iter().rev() {
+                            steps.push(CondOnlyStep::Visit(child.clone()));
+                        }
+                    }
+                }
+            }
+            CondOnlyStep::FinishNot => {
+                let operand = pop_one(&mut results)?;
+                let term = Term::not(&operand.term, context)?;
+                results.push(RefinedNode {
+                    term,
+                    extra_conds: operand.extra_conds,
+                });
+            }
+            CondOnlyStep::FinishConnective { is_and, count } => {
+                let items = pop_n(&mut results, count)?;
+                let finished = finish_connective_tracked(is_and, items, scope, false, context)?;
+                results.push(finished);
+            }
+        }
+    }
+
+    if results.len() != 1 {
+        return Err(domain::internal(
+            "condition-only simplification stack did not produce a single root result",
+        ));
+    }
+    results
+        .pop()
+        .ok_or_else(|| domain::internal("missing root result on condition-only stack"))
 }
 
 /// Runs the unified iterative explicit-stack refinement pass over a value or
@@ -1293,6 +1494,17 @@ fn finish_connective(
     scope: &Assumptions,
     context: &mut Context,
 ) -> Result<RefinedNode> {
+    finish_connective_tracked(is_and, items, scope, true, context)
+}
+
+/// Combines refined connective children with optional `refine_counters` tracking.
+fn finish_connective_tracked(
+    is_and: bool,
+    items: Vec<RefinedNode>,
+    scope: &Assumptions,
+    track: bool,
+    context: &mut Context,
+) -> Result<RefinedNode> {
     let mut terms = Vec::with_capacity(items.len());
     let mut all_extra_empty = true;
     let absorbing = !is_and;
@@ -1314,7 +1526,7 @@ fn finish_connective(
         Term::or(&terms, context)?
     };
     if !is_and {
-        combined = fold_bivalent_or(scope, combined, context)?;
+        combined = fold_bivalent_or(scope, combined, track, context)?;
     }
 
     if all_extra_empty || unconditionally_absorbed {
@@ -1406,7 +1618,12 @@ fn or_contains_conjunct(disjuncts: &[Term], other: &Term, context: &mut Context)
 
 /// Folds `or(..., c, ..., not(c), ...)` to `true` when `c` is a bivalent,
 /// domain-total atomic comparison or property predicate.
-fn fold_bivalent_or(scope: &Assumptions, cond: Term, context: &mut Context) -> Result<Term> {
+fn fold_bivalent_or(
+    scope: &Assumptions,
+    cond: Term,
+    track: bool,
+    context: &mut Context,
+) -> Result<Term> {
     let Some((CondShape::Or, ops)) = cond.as_condition() else {
         return Ok(cond);
     };
@@ -1416,7 +1633,7 @@ fn fold_bivalent_or(scope: &Assumptions, cond: Term, context: &mut Context) -> R
             && let Some(inner) = children.first()
             && is_candidate_bivalent_atom(inner)
             && contains_sorted_term(ops, inner, context)?
-            && is_bivalent_defined_atom(scope, inner, context)?
+            && is_bivalent_defined_atom(scope, inner, track, context)?
         {
             return Term::truth(true, context);
         }
@@ -1458,6 +1675,7 @@ fn contains_sorted_term(ops: &[Term], target: &Term, context: &mut Context) -> R
 fn is_bivalent_defined_atom(
     scope: &Assumptions,
     atom: &Term,
+    track: bool,
     context: &mut Context,
 ) -> Result<bool> {
     let Some((shape, children)) = atom.as_condition() else {
@@ -1470,19 +1688,19 @@ fn is_bivalent_defined_atom(
             }
             let lhs = &children[0];
             let rhs = &children[1];
-            if !is_domain_total(lhs, context)? || !is_domain_total(rhs, context)? {
+            if !is_domain_total(lhs, track, context)? || !is_domain_total(rhs, track, context)? {
                 return Ok(false);
             }
             if matches!(
                 relation,
                 Relation::Lt | Relation::Le | Relation::Gt | Relation::Ge
             ) {
-                let lhs_real = query_property(scope, lhs, Property::Real, context)?
+                let lhs_real = query_property_tracked(scope, lhs, Property::Real, track, context)?
                     == (Truth::True, Evidence::Proved);
                 if !lhs_real {
                     return Ok(false);
                 }
-                let rhs_real = query_property(scope, rhs, Property::Real, context)?
+                let rhs_real = query_property_tracked(scope, rhs, Property::Real, track, context)?
                     == (Truth::True, Evidence::Proved);
                 return Ok(rhs_real);
             }
@@ -1492,16 +1710,22 @@ fn is_bivalent_defined_atom(
             let Some(operand) = children.first() else {
                 return Ok(false);
             };
-            is_domain_total(operand, context)
+            is_domain_total(operand, track, context)
         }
         _ => Ok(false),
     }
 }
 
+/// Untracked wrapper around [`is_domain_total`] for callers outside
+/// `FunctionValue::refine`.
+pub(super) fn is_domain_total_untracked(root: &Term, context: &mut Context) -> Result<bool> {
+    is_domain_total(root, false, context)
+}
+
 /// Iteratively checks whether every node of `root` has a trivial (`Total`)
 /// domain obligation: no negative-exponent power, no registered call with
 /// `registry::items(id).domain != FunctionDomain::Total`, and no formal call.
-fn is_domain_total(root: &Term, context: &mut Context) -> Result<bool> {
+fn is_domain_total(root: &Term, track: bool, context: &mut Context) -> Result<bool> {
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {
         context.charge(REFINE_CHARGE)?;
@@ -1542,7 +1766,7 @@ fn is_domain_total(root: &Term, context: &mut Context) -> Result<bool> {
                 let Some(id) = registry::lookup(head.as_bytes()) else {
                     return Ok(false);
                 };
-                if read_items(id).domain != FunctionDomain::Total {
+                if read_items_tracked(id, track).domain != FunctionDomain::Total {
                     return Ok(false);
                 }
                 for arg in node.children().iter().rev() {
@@ -1567,15 +1791,27 @@ fn decide_comparison(
     rhs: &Term,
     context: &mut Context,
 ) -> Result<Option<bool>> {
+    decide_comparison_tracked(scope, relation, lhs, rhs, true, context)
+}
+
+/// Decides `lhs relation rhs` under `scope` with optional counter tracking.
+fn decide_comparison_tracked(
+    scope: &Assumptions,
+    relation: Relation,
+    lhs: &Term,
+    rhs: &Term,
+    track: bool,
+    context: &mut Context,
+) -> Result<Option<bool>> {
     if let (Some(a), Some(b)) = (lhs.as_number(), rhs.as_number()) {
         let ord = a.compare(b, context)?;
         return Ok(Some(eval_relation(relation, ord)));
     }
     if let Some(c) = rhs.as_number() {
-        return decide_term_vs_rational(scope, relation, lhs, c, context);
+        return decide_term_vs_rational(scope, relation, lhs, c, track, context);
     }
     if let Some(c) = lhs.as_number() {
-        return decide_term_vs_rational(scope, flip_relation(relation), rhs, c, context);
+        return decide_term_vs_rational(scope, flip_relation(relation), rhs, c, track, context);
     }
     Ok(None)
 }
@@ -1587,6 +1823,7 @@ fn decide_term_vs_rational(
     relation: Relation,
     u: &Term,
     c: &Rational,
+    track: bool,
     context: &mut Context,
 ) -> Result<Option<bool>> {
     match relation {
@@ -1594,31 +1831,31 @@ fn decide_term_vs_rational(
             let is_eq = matches!(relation, Relation::Eq);
             if c.is_zero() {
                 let (truth, _) = if is_eq {
-                    query_property(scope, u, Property::Zero, context)?
+                    query_property_tracked(scope, u, Property::Zero, track, context)?
                 } else {
-                    query_property(scope, u, Property::Nonzero, context)?
+                    query_property_tracked(scope, u, Property::Nonzero, track, context)?
                 };
                 if let Some(decided) = truth_to_bool(truth) {
                     return Ok(Some(decided));
                 }
-                if is_registry_range_nonzero(u) {
+                if is_registry_range_nonzero(u, track) {
                     return Ok(Some(!is_eq));
                 }
                 return Ok(None);
             }
             if c.is_positive() {
-                if query_property(scope, u, Property::Positive, context)?
+                if query_property_tracked(scope, u, Property::Positive, track, context)?
                     == (Truth::False, Evidence::Refuted)
                 {
                     return Ok(Some(!is_eq));
                 }
-            } else if query_property(scope, u, Property::Negative, context)?
+            } else if query_property_tracked(scope, u, Property::Negative, track, context)?
                 == (Truth::False, Evidence::Refuted)
             {
                 return Ok(Some(!is_eq));
             }
             if !c.is_integer()
-                && query_property(scope, u, Property::Integer, context)?
+                && query_property_tracked(scope, u, Property::Integer, track, context)?
                     == (Truth::True, Evidence::Proved)
             {
                 return Ok(Some(!is_eq));
@@ -1627,31 +1864,33 @@ fn decide_term_vs_rational(
         }
         Relation::Lt | Relation::Le | Relation::Gt | Relation::Ge => {
             // Order comparisons are defined only when `u` is proved Real.
-            if query_property(scope, u, Property::Real, context)? != (Truth::True, Evidence::Proved)
+            if query_property_tracked(scope, u, Property::Real, track, context)?
+                != (Truth::True, Evidence::Proved)
             {
                 return Ok(None);
             }
-            if query_property(scope, u, Property::Zero, context)? == (Truth::True, Evidence::Proved)
+            if query_property_tracked(scope, u, Property::Zero, track, context)?
+                == (Truth::True, Evidence::Proved)
             {
                 let ord = Rational::from(0_i64).compare(c, context)?;
                 return Ok(Some(eval_relation(relation, ord)));
             }
-            if query_property(scope, u, Property::Positive, context)?
+            if query_property_tracked(scope, u, Property::Positive, track, context)?
                 == (Truth::True, Evidence::Proved)
             {
-                return decide_positive_vs_rational(scope, relation, u, c, context);
+                return decide_positive_vs_rational(scope, relation, u, c, track, context);
             }
-            if query_property(scope, u, Property::Nonnegative, context)?
+            if query_property_tracked(scope, u, Property::Nonnegative, track, context)?
                 == (Truth::True, Evidence::Proved)
             {
                 return Ok(decide_nonnegative_vs_rational(relation, c));
             }
-            if query_property(scope, u, Property::Negative, context)?
+            if query_property_tracked(scope, u, Property::Negative, track, context)?
                 == (Truth::True, Evidence::Proved)
             {
-                return decide_negative_vs_rational(scope, relation, u, c, context);
+                return decide_negative_vs_rational(scope, relation, u, c, track, context);
             }
-            if query_property(scope, u, Property::Nonpositive, context)?
+            if query_property_tracked(scope, u, Property::Nonpositive, track, context)?
                 == (Truth::True, Evidence::Proved)
             {
                 return Ok(decide_nonpositive_vs_rational(relation, c));
@@ -1668,7 +1907,7 @@ fn decide_term_vs_rational(
 ///
 /// The caller preserves all domain obligations of `u` (including `g(v)` and
 /// any nested subterms of `v`) via [`erased_term_domain`].
-fn is_registry_range_nonzero(u: &Term) -> bool {
+fn is_registry_range_nonzero(u: &Term, track: bool) -> bool {
     if u.kind() != TermKind::Call || u.call_class() != Some(CallClass::Registered) {
         return false;
     }
@@ -1678,7 +1917,7 @@ fn is_registry_range_nonzero(u: &Term) -> bool {
     let Some(outer_id) = registry::lookup(outer_head.as_bytes()) else {
         return false;
     };
-    let outer_items = read_items(outer_id);
+    let outer_items = read_items_tracked(outer_id, track);
     if outer_items.zeros_and_poles != FunctionZerosAndPoles::OddHalfPiMultiples {
         return false;
     }
@@ -1694,7 +1933,7 @@ fn is_registry_range_nonzero(u: &Term) -> bool {
     let Some(inner_id) = registry::lookup(inner_head.as_bytes()) else {
         return false;
     };
-    let inner_items = read_items(inner_id);
+    let inner_items = read_items_tracked(inner_id, track);
     inner_items.principal_range == FunctionRange::OpenHalfPi
 }
 
@@ -1704,12 +1943,15 @@ fn decide_positive_vs_rational(
     relation: Relation,
     u: &Term,
     c: &Rational,
+    track: bool,
     context: &mut Context,
 ) -> Result<Option<bool>> {
     if !c.is_positive() {
         return Ok(Some(eval_relation(relation, Ordering::Greater)));
     }
-    if query_property(scope, u, Property::Integer, context)? == (Truth::True, Evidence::Proved) {
+    if query_property_tracked(scope, u, Property::Integer, track, context)?
+        == (Truth::True, Evidence::Proved)
+    {
         let ord = c.compare(&Rational::from(1_i64), context)?;
         return Ok(match ord {
             Ordering::Less => Some(eval_relation(relation, Ordering::Greater)),
@@ -1745,12 +1987,15 @@ fn decide_negative_vs_rational(
     relation: Relation,
     u: &Term,
     c: &Rational,
+    track: bool,
     context: &mut Context,
 ) -> Result<Option<bool>> {
     if !c.is_negative() {
         return Ok(Some(eval_relation(relation, Ordering::Less)));
     }
-    if query_property(scope, u, Property::Integer, context)? == (Truth::True, Evidence::Proved) {
+    if query_property_tracked(scope, u, Property::Integer, track, context)?
+        == (Truth::True, Evidence::Proved)
+    {
         let ord = c.compare(&Rational::from(-1_i64), context)?;
         return Ok(match ord {
             Ordering::Greater => Some(eval_relation(relation, Ordering::Less)),

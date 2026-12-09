@@ -27,8 +27,8 @@ use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result, Settled};
 
 use super::factorization::{
     FACTOR_MAX_PRIME_MODULUS, FACTOR_MAX_PRIMES, bit_length, check_poly_coeff_bits,
-    compare_canonical_polynomial, decimal_digits, factor_univariate_with_limits,
-    rational_polys_equal,
+    check_rational_bits, compare_canonical_polynomial, decimal_digits,
+    factor_univariate_with_limits, rational_polys_equal,
 };
 use super::gcd::multimodular_gcd;
 use super::primitive::{check_polynomial, internal};
@@ -255,6 +255,166 @@ impl RationalFunction {
     /// and `Cancelled` or `DeadlineExceeded` on request interruption.
     pub fn format_conditions(&self, context: &mut Context) -> Result<String> {
         format_condition_list(&self.variable, &self.conditions, context)
+    }
+
+    /// Computes the exact symbolic derivative $(p' q - p q') / q^2$ with
+    /// respect to [`variable`](RationalFunction::variable), reduced via
+    /// [`multimodular_gcd`] to a monic denominator (or $(0, 1)$ when the
+    /// derivative is identically zero) while inheriting
+    /// [`conditions`](RationalFunction::conditions) identically without adding
+    /// composite $q^2$ conditions.
+    ///
+    /// Temporary storage is guarded by [`Context::mark`] and
+    /// [`Context::restore`] so zero temporary [`Storage`] leaks on success or
+    /// error.
+    ///
+    /// ```
+    /// use kalyx::algebra::RationalFunction;
+    /// use kalyx::coefficient::Rationals;
+    /// use kalyx::context::CancelFlag;
+    /// use kalyx::polynomial::PolynomialRing;
+    /// use kalyx::{Context, Limits, parse};
+    ///
+    /// let mut context = Context::new(Limits::new(), CancelFlag::new());
+    /// let ring = PolynomialRing::new(Rationals, "x", &mut context)?;
+    /// let term = parse("1/(x - 1)^2", &mut context)?;
+    /// let rf = RationalFunction::from_term(&ring, &term, &mut context)?;
+    /// let drf = rf.derivative(&mut context)?;
+    /// assert_eq!(drf.format_display(&mut context)?, "(-2)/(-1 + 3*x - 3*x^2 + x^3)");
+    /// assert_eq!(drf.format_conditions(&mut context)?, rf.format_conditions(&mut context)?);
+    /// # Ok::<(), kalyx::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `Fault(DivisionByZero)` if the stored denominator or any
+    /// condition is zero; `ResourceLimit` when `max_work`, `max_integer_bits`,
+    /// `max_exponent`, `max_nodes`, or `max_storage_bytes` is exceeded;
+    /// `Cancelled` or `DeadlineExceeded` on request interruption; and
+    /// `Fault(Internal)` on a broken internal invariant.
+    pub fn derivative(&self, context: &mut Context) -> Result<Self> {
+        let mark = context.mark();
+        let result = self.derivative_inner(context);
+        context.restore(mark);
+        result
+    }
+
+    /// Inner worker for [`RationalFunction::derivative`].
+    fn derivative_inner(&self, context: &mut Context) -> Result<Self> {
+        let ring = PolynomialRing::new(Rationals, &self.variable, context)?;
+        if self.denominator.is_zero() {
+            return Err(division_by_zero("rational function denominator is zero"));
+        }
+        check_polynomial(&ring, &self.numerator, context)?;
+        check_poly_coeff_bits(&self.numerator, context)?;
+        check_polynomial(&ring, &self.denominator, context)?;
+        check_poly_coeff_bits(&self.denominator, context)?;
+        for condition in &self.conditions {
+            if condition.is_zero() {
+                return Err(division_by_zero("rational function condition is zero"));
+            }
+            check_polynomial(&ring, condition, context)?;
+            check_poly_coeff_bits(condition, context)?;
+        }
+
+        let p_prime = ring.derivative(&self.numerator, context)?;
+        let q_prime = ring.derivative(&self.denominator, context)?;
+        let lhs = ring.multiply(&p_prime, &self.denominator, context)?;
+        let rhs = ring.multiply(&self.numerator, &q_prime, context)?;
+        let raw_num = ring.subtract(&lhs, &rhs, context)?;
+        let raw_den = ring.multiply(&self.denominator, &self.denominator, context)?;
+
+        let (num, den) = if raw_num.is_zero() {
+            (ring.zero(context)?, ring.one(context)?)
+        } else {
+            normalize_monic_fraction(&ring, &raw_num, &raw_den, context)?
+        };
+
+        let conditions = self.conditions.clone();
+        check_rational_function_storage(&ring, &num, &den, &conditions, context)?;
+        Ok(Self {
+            variable: self.variable.clone(),
+            numerator: num,
+            denominator: den,
+            conditions,
+        })
+    }
+
+    /// Evaluates this rational function at the exact rational `point`.
+    ///
+    /// Checks every preserved condition in
+    /// [`conditions`](RationalFunction::conditions) first and rejects any root
+    /// (both poles and removable holes) with `Fault(OutsideDomain)`. Temporary
+    /// storage is guarded by [`Context::mark`] and [`Context::restore`] so zero
+    /// temporary [`Storage`] leaks on success or error.
+    ///
+    /// ```
+    /// use kalyx::algebra::RationalFunction;
+    /// use kalyx::coefficient::Rationals;
+    /// use kalyx::context::CancelFlag;
+    /// use kalyx::number::Rational;
+    /// use kalyx::polynomial::PolynomialRing;
+    /// use kalyx::{Context, ErrorKind, FaultKind, Limits, parse};
+    ///
+    /// let mut context = Context::new(Limits::new(), CancelFlag::new());
+    /// let ring = PolynomialRing::new(Rationals, "x", &mut context)?;
+    /// let term = parse("(x^2 - 1)/(x - 1)", &mut context)?;
+    /// let rf = RationalFunction::from_term(&ring, &term, &mut context)?;
+    /// assert_eq!(rf.evaluate(&Rational::from(2_i64), &mut context)?, Rational::from(3_i64));
+    /// let err = rf.evaluate(&Rational::from(1_i64), &mut context).unwrap_err();
+    /// assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+    /// # Ok::<(), kalyx::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `Fault(OutsideDomain)` when `point` is a root of any preserved
+    /// condition; `Fault(DivisionByZero)` if the stored denominator or any
+    /// condition is zero; `ResourceLimit` when `max_work`, `max_integer_bits`,
+    /// `max_exponent`, `max_nodes`, or `max_storage_bytes` is exceeded;
+    /// `Cancelled` or `DeadlineExceeded` on request interruption; and
+    /// `Fault(Internal)` on a broken internal invariant.
+    pub fn evaluate(&self, point: &Rational, context: &mut Context) -> Result<Rational> {
+        let mark = context.mark();
+        let result = self.evaluate_inner(point, context);
+        context.restore(mark);
+        result
+    }
+
+    /// Inner worker for [`RationalFunction::evaluate`].
+    fn evaluate_inner(&self, point: &Rational, context: &mut Context) -> Result<Rational> {
+        context.charge(1)?;
+        check_rational_bits(point, context)?;
+
+        let ring = PolynomialRing::new(Rationals, &self.variable, context)?;
+        if self.denominator.is_zero() {
+            return Err(division_by_zero("rational function denominator is zero"));
+        }
+        check_polynomial(&ring, &self.numerator, context)?;
+        check_poly_coeff_bits(&self.numerator, context)?;
+        check_polynomial(&ring, &self.denominator, context)?;
+        check_poly_coeff_bits(&self.denominator, context)?;
+        for condition in &self.conditions {
+            if condition.is_zero() {
+                return Err(division_by_zero("rational function condition is zero"));
+            }
+            check_polynomial(&ring, condition, context)?;
+            check_poly_coeff_bits(condition, context)?;
+        }
+
+        for condition in &self.conditions {
+            if ring.evaluate(condition, point, context)?.is_zero() {
+                return Err(Error::new(
+                    FaultKind::OutsideDomain,
+                    None,
+                    "rational function is undefined at a domain condition root",
+                ));
+            }
+        }
+
+        let num_val = ring.evaluate(&self.numerator, point, context)?;
+        let den_val = ring.evaluate(&self.denominator, point, context)?;
+        num_val.divide(&den_val, context)
     }
 }
 
@@ -1963,5 +2123,127 @@ mod tests {
         assert_eq!(c_truth.retained(), crate::context::Storage::ZERO);
         let mut parse_ctx = default_ctx();
         assert!(crate::syntax::parse_condition(&text_truth, &mut parse_ctx).is_ok());
+    }
+
+    #[test]
+    fn rational_function_derivative_handles_zero_const_poly_quotient_holes_and_rollback() {
+        let mut ctx = default_ctx();
+        let ring = PolynomialRing::new(Rationals, "x", &mut ctx).unwrap();
+
+        // Zero and constant -> 0/1 with no conditions.
+        for src in ["0", "7/3"] {
+            let t = parse(src, &mut ctx).unwrap();
+            let rf = RationalFunction::from_term(&ring, &t, &mut ctx).unwrap();
+            let mut dctx = default_ctx();
+            let drf = rf.derivative(&mut dctx).unwrap();
+            assert!(drf.numerator().is_zero());
+            assert!(super::is_constant_one(drf.denominator()));
+            assert!(drf.conditions().is_empty());
+            assert_eq!(dctx.retained(), crate::context::Storage::ZERO);
+        }
+
+        // Polynomial: d/dx(3*x^3 - 2*x + 5) = 9*x^2 - 2.
+        let t_poly = parse("3*x^3 - 2*x + 5", &mut ctx).unwrap();
+        let rf_poly = RationalFunction::from_term(&ring, &t_poly, &mut ctx).unwrap();
+        let drf_poly = rf_poly.derivative(&mut ctx).unwrap();
+        let want_poly = expand_poly(&ring, "9*x^2 - 2", &mut ctx);
+        assert!(rational_polys_equal(drf_poly.numerator(), &want_poly));
+        assert!(super::is_constant_one(drf_poly.denominator()));
+        assert!(drf_poly.conditions().is_empty());
+
+        // Quotient with GCD cancellation: d/dx(1/(x - 1)^2) = -2/(x - 1)^3,
+        // preserving exact conditions without introducing composite (x - 1)^4.
+        let t_quot = parse("1/(x - 1)^2", &mut ctx).unwrap();
+        let rf_quot = RationalFunction::from_term(&ring, &t_quot, &mut ctx).unwrap();
+        let mut dctx = default_ctx();
+        let drf_quot = rf_quot.derivative(&mut dctx).unwrap();
+        let want_num = expand_poly(&ring, "-2", &mut ctx);
+        let want_den = expand_poly(&ring, "(x - 1)^3", &mut ctx);
+        assert!(rational_polys_equal(drf_quot.numerator(), &want_num));
+        assert!(rational_polys_equal(drf_quot.denominator(), &want_den));
+        assert!(super::conditions_equal(
+            drf_quot.conditions(),
+            rf_quot.conditions()
+        ));
+        assert_eq!(dctx.retained(), crate::context::Storage::ZERO);
+
+        // Removable hole retention: d/dx((x^2 - 1)/(x - 1)) = 1 with condition x - 1.
+        let t_hole = parse("(x^2 - 1)/(x - 1)", &mut ctx).unwrap();
+        let rf_hole = RationalFunction::from_term(&ring, &t_hole, &mut ctx).unwrap();
+        let drf_hole = rf_hole.derivative(&mut ctx).unwrap();
+        let want_one = expand_poly(&ring, "1", &mut ctx);
+        assert!(rational_polys_equal(drf_hole.numerator(), &want_one));
+        assert!(super::is_constant_one(drf_hole.denominator()));
+        assert!(super::conditions_equal(
+            drf_hole.conditions(),
+            rf_hole.conditions()
+        ));
+
+        // Rollback on tight resource limit leaves retained storage at zero.
+        let mut tight = Context::new(Limits::new().with_max_work(3), CancelFlag::new());
+        let err = rf_quot.derivative(&mut tight).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+        assert_eq!(tight.retained(), crate::context::Storage::ZERO);
+    }
+
+    #[test]
+    fn rational_function_evaluate_checks_holes_poles_bits_and_rollback() {
+        let mut ctx = default_ctx();
+        let ring = PolynomialRing::new(Rationals, "x", &mut ctx).unwrap();
+
+        // Removable hole at x = 1 and pole at x = -2.
+        let t = parse("((x - 1)/(x - 1)) * (2*x + 1)/(x + 2)", &mut ctx).unwrap();
+        let rf = RationalFunction::from_term(&ring, &t, &mut ctx).unwrap();
+
+        // Valid rational point: x = 1/2 -> (2*(1/2) + 1)/(1/2 + 2) = 2 / (5/2) = 4/5.
+        let mut ectx = default_ctx();
+        let half = Rational::new(
+            crate::number::Integer::from(1_i64),
+            crate::number::Integer::from(2_i64),
+            &mut ctx,
+        )
+        .unwrap();
+        let val = rf.evaluate(&half, &mut ectx).unwrap();
+        let want = Rational::new(
+            crate::number::Integer::from(4_i64),
+            crate::number::Integer::from(5_i64),
+            &mut ctx,
+        )
+        .unwrap();
+        assert_eq!(val, want);
+        assert_eq!(ectx.retained(), crate::context::Storage::ZERO);
+
+        // Removable hole x = 1 -> OutsideDomain.
+        let mut hole_ctx = default_ctx();
+        let err_hole = rf
+            .evaluate(&Rational::from(1_i64), &mut hole_ctx)
+            .unwrap_err();
+        assert_eq!(err_hole.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+        assert_eq!(hole_ctx.retained(), crate::context::Storage::ZERO);
+
+        // Pole x = -2 -> OutsideDomain.
+        let mut pole_ctx = default_ctx();
+        let err_pole = rf
+            .evaluate(&Rational::from(-2_i64), &mut pole_ctx)
+            .unwrap_err();
+        assert_eq!(err_pole.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+        assert_eq!(pole_ctx.retained(), crate::context::Storage::ZERO);
+
+        // Point exceeding max_integer_bits fails with ResourceLimit(IntegerBits) and zero leak.
+        let big_point = Rational::from(2_i64).power(64, &mut ctx).unwrap();
+        let mut bit_ctx = Context::new(Limits::new().with_max_integer_bits(32), CancelFlag::new());
+        let err_bits = rf.evaluate(&big_point, &mut bit_ctx).unwrap_err();
+        assert_eq!(err_bits.kind(), ErrorKind::ResourceLimit);
+        assert_eq!(
+            err_bits.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::IntegerBits)
+        );
+        assert_eq!(bit_ctx.retained(), crate::context::Storage::ZERO);
+
+        // Work-limit rollback leaves retained storage at zero.
+        let mut tight = Context::new(Limits::new().with_max_work(2), CancelFlag::new());
+        let err_work = rf.evaluate(&half, &mut tight).unwrap_err();
+        assert_eq!(err_work.kind(), ErrorKind::ResourceLimit);
+        assert_eq!(tight.retained(), crate::context::Storage::ZERO);
     }
 }

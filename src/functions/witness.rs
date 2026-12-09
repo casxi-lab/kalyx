@@ -956,7 +956,7 @@ pub(super) fn sort_and_dedup_terms(items: &[Term], context: &mut Context) -> Res
 
 /// Computes `candidates \ remaining` for two sorted, deduplicated term lists,
 /// charging every step.
-fn subtract_sorted_terms(
+pub(super) fn subtract_sorted_terms(
     candidates: &[Term],
     remaining: &[Term],
     context: &mut Context,
