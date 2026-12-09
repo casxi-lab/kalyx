@@ -64,14 +64,32 @@ code (see [Sources](#sources)):
   `kalyx::algebra::factor_multivariate` across `Lex`, `GradedLex`, and
   `GradedReverseLex` under default limits and verifies the leading coefficient,
   irreducible factors, multiplicities, canonical ordering, and recomposition.
+- `functions.tsv` holds 96 elementary function expressions in $x$ with
+  differentiation orders $1$ to $4$ and exact rational derivative values at
+  $x = 0$. The test `functions_tsv_96_rows_and_bare_fractional_power_negative`
+  in `tests/functions.rs` differentiates every row via
+  `FunctionValue::differentiate` under `{x: real}`, translates the 12
+  `(<inner>)^(1/3)` rows to `rootn(<inner>, 3)` while separately verifying that
+  bare fractional-power syntax fails with `FaultKind::NonIntegerExponent`, and
+  checks exact evaluation at $x = 0$ against both the fixture and an independent
+  truncated Taylor-series oracle.
+- `calculus_rational.tsv` holds 320 univariate rational function derivative and
+  point-evaluation cases (each carrying a removable hole at $x - 3/2$), with 176
+  `outside` domain faults and 144 exact rational values. The test
+  `calculus_rational_tsv_320_rows_match_derivative_and_evaluate` in
+  `tests/partial_fractions.rs` verifies every row through
+  `RationalFunction::from_term`, `RationalFunction::derivative`, and
+  `RationalFunction::evaluate`.
 
 ## Format
 
-Every file is plain TSV: UTF-8 text with tab-separated columns, no comment
-lines and no empty lines, so that any TSV reader, including the file view on
-GitHub, takes the first line as the header. The first line is the header
-row, which names the columns in order, and every following line is one row
-with these columns.
+Most files are plain TSV: UTF-8 text with tab-separated columns, a header row on
+line 1, no comment lines, and no empty lines, so that any TSV reader, including
+the file view on GitHub, takes the first line as the header. The exception is
+`calculus_rational.tsv`, which is copied byte for byte from the source and
+retains its single neutral leading `# Exact calculus oracle; seed=212145152; cases=320`
+comment line verbatim before its 320 tab-separated data rows, with no other
+comment or empty lines.
 
 ### `integer_paths.tsv`
 
@@ -265,6 +283,50 @@ polynomial	coefficient	factors
 header row, any comment or empty line after it, or a row without exactly three
 columns, and checks that the file has 24 rows.
 
+### `functions.tsv`
+
+```text
+source	order	derivative_at_zero
+```
+
+| Column | Meaning |
+| --- | --- |
+| `source` | An elementary function expression in $x$ built from `exp`, `sin`, `cos`, `log`, `sqrt`, `(1 + a*x^2)^(1/3)`, products, and compositions. |
+| `order` | The differentiation order ($1$ through $4$). |
+| `derivative_at_zero` | The exact rational value of $f^{(\mathrm{order})}(0)$ written as an integer or reduced fraction `n/d`. |
+
+In the 12 rows whose `source` uses cube-root fractional-power notation
+`(<inner>)^(1/3)`, `tests/functions.rs` translates `(<inner>)^(1/3)` in the test
+harness to `rootn(<inner>, 3)` so the fixture remains a byte-for-byte copy of
+the source, while separately testing that bare fractional-power syntax fails
+with `FaultKind::NonIntegerExponent`. `tests/functions.rs` checks the exact
+SHA-256 of the file, requires line 1 to be the header row, rejects any empty or
+comment line after it or any row without three columns, and verifies all 96 rows
+against both `derivative_at_zero` and an independent truncated Taylor-series
+oracle.
+
+### `calculus_rational.tsv`
+
+Line 1 retains the source's single neutral leading comment line verbatim:
+
+```text
+# Exact calculus oracle; seed=212145152; cases=320
+```
+
+Each of the 320 following lines has four tab-separated columns:
+
+| Column | Meaning |
+| --- | --- |
+| 1 (`source`) | A univariate rational expression in $x$ over $\mathbb{Q}$ in the syntax of the parser, carrying a removable hole at $x - 3/2$. |
+| 2 (`expected_derivative`) | The exact symbolic derivative $f'(x)$ as a rational expression in $x$. |
+| 3 (`point`) | The exact rational evaluation point $p \in \mathbb{Q}$. |
+| 4 (`expected_value`) | Either `outside` when $p$ lies at a pole or removable hole of $f$ (176 rows), or the exact rational value $f'(p)$ written as an integer or reduced fraction `n/d` (144 rows). |
+
+`tests/partial_fractions.rs` checks the exact SHA-256 of the file, requires
+line 1 to match the leading comment line verbatim, rejects any other comment or
+empty line or any row without four columns, and verifies all 320 rows (176
+`outside` faults and 144 exact rational values).
+
 ## Sources
 
 The 518 rows of `integer_paths.tsv` come from
@@ -333,3 +395,18 @@ that of `fixtures/partial_fractions.tsv` is
 `b891a7fd1d8c964de8fa7c4c09c1ac6c1a03e11a03af8d473e9aaff5593ba5df`, and
 that of `fixtures/multivariate_factors.tsv` is
 `ea27fdcbf294ee324a802936d8845d9975567a0539922fbedd707c4f3d2dd995`.
+
+Two further fixtures are copied byte for byte without modification (zero frozen
+Rust source files were ported for symbolic or rational differentiation):
+
+- `functions.tsv` (96 data rows below its `source\torder\tderivative_at_zero`
+  header row) is a byte-for-byte copy of
+  `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/functions.tsv`
+  with exact file SHA-256
+  `9ad46d7f527259e6d23b71135f358e8d07c7167263d8ba6b3cefcad3c81ec50e`.
+- `calculus_rational.tsv` (320 data rows below its single neutral leading
+  comment line `# Exact calculus oracle; seed=212145152; cases=320`, kept
+  verbatim) is a byte-for-byte copy of
+  `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/calculus_rational.tsv`
+  with exact file SHA-256
+  `7355e65c305289f9d7710c0d01f62b6c36aab8e9fbcabd06fed15b9d5efed6ed`.

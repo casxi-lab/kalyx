@@ -28,6 +28,7 @@ use kalyx::assumptions::{Assumptions, Property};
 use kalyx::command::{Answer, serialize};
 use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
 use kalyx::functions::{FunctionValue, remove_negative_exponents};
+use kalyx::number::{Integer, Rational};
 use kalyx::syntax::{parse, parse_condition, parse_scope};
 use kalyx::term::{CallClass, CondShape, Term, TermKind};
 use kalyx::{
@@ -3285,4 +3286,1488 @@ fn deep_refinement_and_query_pass_on_a_2_mib_stack() {
             tight_work.release(g);
         }
     });
+}
+
+// ---------------------------------------------------------------------------
+// 7. Symbolic differentiation (`FunctionValue::differentiate`)
+
+const FUNCTIONS_FIXTURE_SHA256: &str =
+    "9ad46d7f527259e6d23b71135f358e8d07c7167263d8ba6b3cefcad3c81ec50e";
+const CALCULUS_RATIONAL_FIXTURE_SHA256: &str =
+    "7355e65c305289f9d7710c0d01f62b6c36aab8e9fbcabd06fed15b9d5efed6ed";
+const FUNCTIONS_FIXTURE_HEADER: &str = "source\torder\tderivative_at_zero";
+
+/// Pure-Rust FIPS 180-4 SHA-256 hex digest helper for fixture verification.
+fn sha256_hex(data: &[u8]) -> String {
+    const K: [u32; 64] = [
+        0x428a_2f98,
+        0x7137_4491,
+        0xb5c0_fbcf,
+        0xe9b5_dba5,
+        0x3956_c25b,
+        0x59f1_11f1,
+        0x923f_82a4,
+        0xab1c_5ed5,
+        0xd807_aa98,
+        0x1283_5b01,
+        0x2431_85be,
+        0x550c_7dc3,
+        0x72be_5d74,
+        0x80de_b1fe,
+        0x9bdc_06a7,
+        0xc19b_f174,
+        0xe49b_69c1,
+        0xefbe_4786,
+        0x0fc1_9dc6,
+        0x240c_a1cc,
+        0x2de9_2c6f,
+        0x4a74_84aa,
+        0x5cb0_a9dc,
+        0x76f9_88da,
+        0x983e_5152,
+        0xa831_c66d,
+        0xb003_27c8,
+        0xbf59_7fc7,
+        0xc6e0_0bf3,
+        0xd5a7_9147,
+        0x06ca_6351,
+        0x1429_2967,
+        0x27b7_0a85,
+        0x2e1b_2138,
+        0x4d2c_6dfc,
+        0x5338_0d13,
+        0x650a_7354,
+        0x766a_0abb,
+        0x81c2_c92e,
+        0x9272_2c85,
+        0xa2bf_e8a1,
+        0xa81a_664b,
+        0xc24b_8b70,
+        0xc76c_51a3,
+        0xd192_e819,
+        0xd699_0624,
+        0xf40e_3585,
+        0x106a_a070,
+        0x19a4_c116,
+        0x1e37_6c08,
+        0x2748_774c,
+        0x34b0_bcb5,
+        0x391c_0cb3,
+        0x4ed8_aa4a,
+        0x5b9c_ca4f,
+        0x682e_6ff3,
+        0x748f_82ee,
+        0x78a5_636f,
+        0x84c8_7814,
+        0x8cc7_0208,
+        0x90be_fffa,
+        0xa450_6ceb,
+        0xbef9_a3f7,
+        0xc671_78f2,
+    ];
+
+    let mut h: [u32; 8] = [
+        0x6a09_e667,
+        0xbb67_ae85,
+        0x3c6e_f372,
+        0xa54f_f53a,
+        0x510e_527f,
+        0x9b05_688c,
+        0x1f83_d9ab,
+        0x5be0_cd19,
+    ];
+
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut padded = Vec::with_capacity(data.len() + 72);
+    padded.extend_from_slice(data);
+    padded.push(0x80);
+    while padded.len() % 64 != 56 {
+        padded.push(0);
+    }
+    padded.extend_from_slice(&bit_len.to_be_bytes());
+
+    for chunk in padded.as_chunks::<64>().0 {
+        let mut w = [0_u32; 64];
+        for (idx, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
+            w[idx] = u32::from_be_bytes(*word);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+
+    let mut out = String::with_capacity(64);
+    for word in h {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{word:08x}");
+    }
+    out
+}
+
+fn parse_exact_rational(text: &str, ctx: &mut Context) -> Rational {
+    if let Some((num_s, den_s)) = text.split_once('/') {
+        let num = parse_signed_decimal(num_s, ctx);
+        let den = parse_signed_decimal(den_s, ctx);
+        num.divide(&den, ctx).unwrap()
+    } else {
+        parse_signed_decimal(text, ctx)
+    }
+}
+
+fn parse_signed_decimal(text: &str, ctx: &mut Context) -> Rational {
+    if let Some(rest) = text.strip_prefix('-') {
+        let pos = Rational::parse_decimal(rest, ctx).unwrap();
+        pos.negate(ctx).unwrap()
+    } else {
+        Rational::parse_decimal(text, ctx).unwrap()
+    }
+}
+
+fn contains_formal_derivative_or_piecewise(root: &Term) -> bool {
+    let mut stack = vec![root.clone()];
+    while let Some(node) = stack.pop() {
+        if node.call_class() == Some(CallClass::Formal)
+            && matches!(node.as_call(), Some("derivative" | "piecewise"))
+        {
+            return true;
+        }
+        for child in node.children() {
+            stack.push(child.clone());
+        }
+    }
+    false
+}
+
+/// Evaluates an elementary `Term` in `x` at `x = 0` using exact `Rational`
+/// arithmetic (for all canonical derivative terms generated from
+/// `tests/fixtures/functions.tsv`).
+fn eval_term_at_zero(root: &Term, ctx: &mut Context) -> Rational {
+    enum Step {
+        Visit(Term),
+        Sum {
+            constant: Rational,
+            coeffs: Vec<Rational>,
+        },
+        Product {
+            coeff: Rational,
+            count: usize,
+        },
+        Power(i64),
+        Call {
+            head: String,
+            arity: usize,
+        },
+    }
+
+    let mut steps = vec![Step::Visit(root.clone())];
+    let mut values: Vec<Rational> = Vec::new();
+    let zero = Rational::from(0_i64);
+    let one = Rational::from(1_i64);
+
+    while let Some(step) = steps.pop() {
+        match step {
+            Step::Visit(node) => match node.kind() {
+                TermKind::Number => values.push(node.as_number().unwrap().clone()),
+                TermKind::Symbol => {
+                    assert_eq!(node.as_symbol(), Some("x"), "unexpected symbol in fixture");
+                    values.push(zero.clone());
+                }
+                TermKind::Sum => {
+                    let (constant, coeffs, cores) = node.as_sum().unwrap();
+                    steps.push(Step::Sum {
+                        constant: constant.clone(),
+                        coeffs: coeffs.to_vec(),
+                    });
+                    for core in cores.iter().rev() {
+                        steps.push(Step::Visit(core.clone()));
+                    }
+                }
+                TermKind::Product => {
+                    let (coeff, factors) = node.as_product().unwrap();
+                    steps.push(Step::Product {
+                        coeff: coeff.clone(),
+                        count: factors.len(),
+                    });
+                    for factor in factors.iter().rev() {
+                        steps.push(Step::Visit(factor.clone()));
+                    }
+                }
+                TermKind::Power => {
+                    let (base, exp) = node.as_power().unwrap();
+                    steps.push(Step::Power(exp));
+                    steps.push(Step::Visit(base.clone()));
+                }
+                TermKind::Call => {
+                    assert_eq!(
+                        node.call_class(),
+                        Some(CallClass::Registered),
+                        "unexpected non-registered call in fixture derivative"
+                    );
+                    let head = node.as_call().unwrap().to_owned();
+                    let children = node.children();
+                    steps.push(Step::Call {
+                        head,
+                        arity: children.len(),
+                    });
+                    for child in children.iter().rev() {
+                        steps.push(Step::Visit(child.clone()));
+                    }
+                }
+                other => {
+                    panic!("unexpected term kind {other:?} in fixture derivative");
+                }
+            },
+            Step::Sum { constant, coeffs } => {
+                let start = values.len() - coeffs.len();
+                let evals: Vec<Rational> = values.drain(start..).collect();
+                let mut acc = constant;
+                for (coeff, val) in coeffs.iter().zip(evals.iter()) {
+                    let prod = coeff.multiply(val, ctx).unwrap();
+                    acc = acc.add(&prod, ctx).unwrap();
+                }
+                values.push(acc);
+            }
+            Step::Product { coeff, count } => {
+                let start = values.len() - count;
+                let evals: Vec<Rational> = values.drain(start..).collect();
+                let mut acc = coeff;
+                for val in evals {
+                    acc = acc.multiply(&val, ctx).unwrap();
+                }
+                values.push(acc);
+            }
+            Step::Power(exp) => {
+                let base = values.pop().unwrap();
+                values.push(base.power(exp, ctx).unwrap());
+            }
+            Step::Call { head, arity } => {
+                let start = values.len() - arity;
+                let args: Vec<Rational> = values.drain(start..).collect();
+                let val = match head.as_str() {
+                    "exp" => {
+                        assert_eq!(args.len(), 1);
+                        assert_eq!(args[0], zero, "exp expects argument 0 at x=0");
+                        one.clone()
+                    }
+                    "sin" => {
+                        assert_eq!(args.len(), 1);
+                        assert_eq!(args[0], zero, "sin expects argument 0 at x=0");
+                        zero.clone()
+                    }
+                    "cos" => {
+                        assert_eq!(args.len(), 1);
+                        assert_eq!(args[0], zero, "cos expects argument 0 at x=0");
+                        one.clone()
+                    }
+                    "log" => {
+                        assert_eq!(args.len(), 1);
+                        assert_eq!(args[0], one, "log expects argument 1 at x=0");
+                        zero.clone()
+                    }
+                    "sqrt" => {
+                        assert_eq!(args.len(), 1);
+                        assert_eq!(args[0], one, "sqrt expects argument 1 at x=0");
+                        one.clone()
+                    }
+                    "rootn" => {
+                        assert_eq!(args.len(), 2);
+                        assert_eq!(args[0], one, "rootn expects operand 1 at x=0");
+                        assert!(
+                            args[1].is_integer() && args[1].is_positive(),
+                            "rootn expects positive integer degree"
+                        );
+                        one.clone()
+                    }
+                    other => panic!("unexpected call head `{other}` in fixture derivative"),
+                };
+                values.push(val);
+            }
+        }
+    }
+    assert_eq!(values.len(), 1);
+    values.pop().unwrap()
+}
+
+/// Exact truncated Taylor polynomial of degree `<= 4` around `x = 0` over Q.
+type Taylor4 = [Rational; 5];
+
+fn taylor_zero() -> Taylor4 {
+    [
+        Rational::from(0_i64),
+        Rational::from(0_i64),
+        Rational::from(0_i64),
+        Rational::from(0_i64),
+        Rational::from(0_i64),
+    ]
+}
+
+fn taylor_const(c: Rational) -> Taylor4 {
+    [
+        c,
+        Rational::from(0_i64),
+        Rational::from(0_i64),
+        Rational::from(0_i64),
+        Rational::from(0_i64),
+    ]
+}
+
+fn taylor_x() -> Taylor4 {
+    [
+        Rational::from(0_i64),
+        Rational::from(1_i64),
+        Rational::from(0_i64),
+        Rational::from(0_i64),
+        Rational::from(0_i64),
+    ]
+}
+
+fn taylor_add(a: &Taylor4, b: &Taylor4, ctx: &mut Context) -> Taylor4 {
+    std::array::from_fn(|i| a[i].add(&b[i], ctx).unwrap())
+}
+
+fn taylor_neg(a: &Taylor4, ctx: &mut Context) -> Taylor4 {
+    std::array::from_fn(|i| a[i].negate(ctx).unwrap())
+}
+
+fn taylor_mul(a: &Taylor4, b: &Taylor4, ctx: &mut Context) -> Taylor4 {
+    let mut out = taylor_zero();
+    for i in 0..5 {
+        for j in 0..(5 - i) {
+            let prod = a[i].multiply(&b[j], ctx).unwrap();
+            out[i + j] = out[i + j].add(&prod, ctx).unwrap();
+        }
+    }
+    out
+}
+
+fn taylor_compose_at_zero(outer_coeffs: &Taylor4, u: &Taylor4, ctx: &mut Context) -> Taylor4 {
+    assert!(
+        u[0].is_zero(),
+        "Taylor composition requires inner series with u(0) = 0"
+    );
+    let mut acc = taylor_const(outer_coeffs[0].clone());
+    let mut u_pow = taylor_const(Rational::from(1_i64));
+    for coeff in outer_coeffs.iter().skip(1) {
+        u_pow = taylor_mul(&u_pow, u, ctx);
+        if !coeff.is_zero() {
+            let scaled: Taylor4 = std::array::from_fn(|i| u_pow[i].multiply(coeff, ctx).unwrap());
+            acc = taylor_add(&acc, &scaled, ctx);
+        }
+    }
+    acc
+}
+
+fn rat_frac(n: i64, d: i64, ctx: &mut Context) -> Rational {
+    Rational::new(Integer::from(n), Integer::from(d), ctx).unwrap()
+}
+
+fn taylor_exp(u: &Taylor4, ctx: &mut Context) -> Taylor4 {
+    let coeffs = [
+        Rational::from(1_i64),
+        Rational::from(1_i64),
+        rat_frac(1, 2, ctx),
+        rat_frac(1, 6, ctx),
+        rat_frac(1, 24, ctx),
+    ];
+    taylor_compose_at_zero(&coeffs, u, ctx)
+}
+
+fn taylor_sin(u: &Taylor4, ctx: &mut Context) -> Taylor4 {
+    let coeffs = [
+        Rational::from(0_i64),
+        Rational::from(1_i64),
+        Rational::from(0_i64),
+        rat_frac(-1, 6, ctx),
+        Rational::from(0_i64),
+    ];
+    taylor_compose_at_zero(&coeffs, u, ctx)
+}
+
+fn taylor_cos(u: &Taylor4, ctx: &mut Context) -> Taylor4 {
+    let coeffs = [
+        Rational::from(1_i64),
+        Rational::from(0_i64),
+        rat_frac(-1, 2, ctx),
+        Rational::from(0_i64),
+        rat_frac(1, 24, ctx),
+    ];
+    taylor_compose_at_zero(&coeffs, u, ctx)
+}
+
+fn taylor_log_one_plus(f: &Taylor4, ctx: &mut Context) -> Taylor4 {
+    assert_eq!(f[0], Rational::from(1_i64), "log oracle requires f(0) = 1");
+    let mut u = f.clone();
+    u[0] = Rational::from(0_i64);
+    let coeffs = [
+        Rational::from(0_i64),
+        Rational::from(1_i64),
+        rat_frac(-1, 2, ctx),
+        rat_frac(1, 3, ctx),
+        rat_frac(-1, 4, ctx),
+    ];
+    taylor_compose_at_zero(&coeffs, &u, ctx)
+}
+
+fn taylor_one_plus_pow(f: &Taylor4, alpha: &Rational, ctx: &mut Context) -> Taylor4 {
+    assert_eq!(
+        f[0],
+        Rational::from(1_i64),
+        "binomial oracle requires f(0) = 1"
+    );
+    let mut u = f.clone();
+    u[0] = Rational::from(0_i64);
+    let one = Rational::from(1_i64);
+    let mut coeffs = taylor_zero();
+    coeffs[0] = one.clone();
+    let mut binom = one.clone();
+    for (k, slot) in coeffs.iter_mut().enumerate().skip(1) {
+        let k_minus_1 = Rational::from(i64::try_from(k - 1).unwrap());
+        let k_rat = Rational::from(i64::try_from(k).unwrap());
+        let factor = alpha.subtract(&k_minus_1, ctx).unwrap();
+        binom = binom
+            .multiply(&factor, ctx)
+            .unwrap()
+            .divide(&k_rat, ctx)
+            .unwrap();
+        *slot = binom.clone();
+    }
+    taylor_compose_at_zero(&coeffs, &u, ctx)
+}
+
+/// Independent parser and truncated degree-4 Taylor oracle for raw
+/// `tests/fixtures/functions.tsv` expressions (including `(inner)^(1/3)`).
+struct TaylorParser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> TaylorParser<'a> {
+    fn new(src: &'a str) -> Self {
+        Self {
+            bytes: src.as_bytes(),
+            pos: 0,
+        }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn eat(&mut self, expected: u8) -> bool {
+        if self.peek() == Some(expected) {
+            self.pos += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn parse_expr(&mut self, ctx: &mut Context) -> Taylor4 {
+        let mut lhs = self.parse_term(ctx);
+        while let Some(op) = self.peek() {
+            if op == b'+' {
+                self.pos += 1;
+                let rhs = self.parse_term(ctx);
+                lhs = taylor_add(&lhs, &rhs, ctx);
+            } else if op == b'-' {
+                self.pos += 1;
+                let rhs = self.parse_term(ctx);
+                let neg = taylor_neg(&rhs, ctx);
+                lhs = taylor_add(&lhs, &neg, ctx);
+            } else {
+                break;
+            }
+        }
+        lhs
+    }
+
+    fn parse_term(&mut self, ctx: &mut Context) -> Taylor4 {
+        let mut lhs = self.parse_unary(ctx);
+        while self.eat(b'*') {
+            let rhs = self.parse_unary(ctx);
+            lhs = taylor_mul(&lhs, &rhs, ctx);
+        }
+        lhs
+    }
+
+    fn parse_unary(&mut self, ctx: &mut Context) -> Taylor4 {
+        if self.eat(b'-') {
+            let inner = self.parse_unary(ctx);
+            taylor_neg(&inner, ctx)
+        } else {
+            self.parse_power(ctx)
+        }
+    }
+
+    fn parse_power(&mut self, ctx: &mut Context) -> Taylor4 {
+        let base = self.parse_primary(ctx);
+        if !self.eat(b'^') {
+            return base;
+        }
+        if self.bytes[self.pos..].starts_with(b"(1/3)") {
+            self.pos += 5;
+            let third = rat_frac(1, 3, ctx);
+            return taylor_one_plus_pow(&base, &third, ctx);
+        }
+        let exp = self.parse_uint();
+        let mut acc = taylor_const(Rational::from(1_i64));
+        for _ in 0..exp {
+            acc = taylor_mul(&acc, &base, ctx);
+        }
+        acc
+    }
+
+    fn parse_uint(&mut self) -> u64 {
+        let start = self.pos;
+        while matches!(self.peek(), Some(b'0'..=b'9')) {
+            self.pos += 1;
+        }
+        assert!(self.pos > start, "expected integer in Taylor oracle");
+        std::str::from_utf8(&self.bytes[start..self.pos])
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+    }
+
+    fn parse_primary(&mut self, ctx: &mut Context) -> Taylor4 {
+        if self.eat(b'(') {
+            let inner = self.parse_expr(ctx);
+            assert!(self.eat(b')'), "unclosed parenthesis in Taylor oracle");
+            return inner;
+        }
+        if matches!(self.peek(), Some(b'0'..=b'9')) {
+            let n = self.parse_uint();
+            return taylor_const(Rational::from(i64::try_from(n).unwrap()));
+        }
+        let start = self.pos;
+        while matches!(self.peek(), Some(b'a'..=b'z')) {
+            self.pos += 1;
+        }
+        let ident = std::str::from_utf8(&self.bytes[start..self.pos]).unwrap();
+        if ident == "x" {
+            return taylor_x();
+        }
+        assert!(
+            self.eat(b'('),
+            "expected `(` after `{ident}` in Taylor oracle"
+        );
+        let arg = self.parse_expr(ctx);
+        assert!(self.eat(b')'), "expected `)` after `{ident}` argument");
+        match ident {
+            "exp" => taylor_exp(&arg, ctx),
+            "sin" => taylor_sin(&arg, ctx),
+            "cos" => taylor_cos(&arg, ctx),
+            "log" => taylor_log_one_plus(&arg, ctx),
+            "sqrt" => {
+                let half = rat_frac(1, 2, ctx);
+                taylor_one_plus_pow(&arg, &half, ctx)
+            }
+            other => panic!("unexpected identifier `{other}` in Taylor oracle"),
+        }
+    }
+}
+
+fn taylor_oracle_derivative_at_zero(source: &str, order: usize, ctx: &mut Context) -> Rational {
+    let mut parser = TaylorParser::new(source);
+    let series = parser.parse_expr(ctx);
+    assert_eq!(
+        parser.pos,
+        source.len(),
+        "Taylor oracle did not consume full source `{source}`"
+    );
+    let fact: i64 = match order {
+        0 => 1,
+        1 => 1,
+        2 => 2,
+        3 => 6,
+        4 => 24,
+        _ => panic!("unsupported order {order} in Taylor oracle"),
+    };
+    series[order].multiply(&Rational::from(fact), ctx).unwrap()
+}
+
+/// Translates `(<inner>)^(1/3)` fixture rows to `rootn(<inner>, 3)` without
+/// altering the fixture file on disk.
+fn translate_cube_root_syntax(source: &str) -> (String, bool) {
+    if let Some(inner) = source
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(")^(1/3)"))
+    {
+        (format!("rootn({inner}, 3)"), true)
+    } else {
+        (source.to_owned(), false)
+    }
+}
+
+#[test]
+fn all_eleven_registered_functions_first_order_derivatives() {
+    let c = &mut default_context();
+    let empty = Assumptions::new();
+    let x_real = parse_scope("x: real", c).unwrap();
+    let x_pos = parse_scope("x: positive", c).unwrap();
+    let x_neg = parse_scope("x: negative", c).unwrap();
+
+    // Direct closed-form first-order derivatives and exact preserved conditions.
+    let direct_cases: &[(&Assumptions, &str, &str, &str)] = &[
+        (&empty, "sin(x)", "cos(x)", "true"),
+        (&empty, "cos(x)", "-sin(x)", "true"),
+        (&empty, "tan(x)", "cos(x)^(-2)", "cos(x) != 0"),
+        (&empty, "exp(x)", "exp(x)", "true"),
+        (&x_pos, "log(x)", "x^(-1)", "true"),
+        (&x_real, "log(x)", "x^(-1)", "x != 0"),
+        (&x_pos, "sqrt(x)", "1/2*sqrt(x)^(-1)", "true"),
+        (&x_pos, "rootn(x, 3)", "1/3*rootn(x, 3)^(-2)", "true"),
+        (&x_pos, "rootn(x, 2)", "1/2*sqrt(x)^(-1)", "true"),
+        (&empty, "rootn(x, 1)", "1", "true"),
+        (&x_real, "atan(x)", "(1 + x^2)^(-1)", "true"),
+        (&x_pos, "abs(x)", "1", "true"),
+        (&x_neg, "abs(x)", "-1", "true"),
+    ];
+
+    for &(scope, src, want_term, want_cond) in direct_cases {
+        let fv = parse_fv(src, scope.clone(), c);
+        let diff = fv.differentiate("x", 1, c).unwrap();
+        assert_fv_parts(&diff, want_term, want_cond, c);
+        assert_eq!(diff.assumptions(), scope);
+    }
+
+    // Real-path branch-point cases for `asin`, `acos`, and `abs`.
+    let d_asin = parse_fv("asin(x)", x_real.clone(), c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_term_eq(
+        d_asin.term(),
+        "piecewise(and(x < 1, x > -1), sqrt(1 - x^2)^(-1), derivative(asin(x), x, 1))",
+        c,
+    );
+    assert!(has_top_level_conjunct(d_asin.condition(), "x <= 1", c));
+    assert!(has_top_level_conjunct(d_asin.condition(), "x >= -1", c));
+    assert!(
+        d_asin
+            .condition()
+            .display(c)
+            .unwrap()
+            .contains("defined(derivative(asin(x), x, 1))")
+    );
+    assert_eq!(d_asin.assumptions(), &x_real);
+
+    let d_acos = parse_fv("acos(x)", x_real.clone(), c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_term_eq(
+        d_acos.term(),
+        "piecewise(and(x < 1, x > -1), -sqrt(1 - x^2)^(-1), derivative(acos(x), x, 1))",
+        c,
+    );
+    assert!(has_top_level_conjunct(d_acos.condition(), "x <= 1", c));
+    assert!(has_top_level_conjunct(d_acos.condition(), "x >= -1", c));
+    assert!(
+        d_acos
+            .condition()
+            .display(c)
+            .unwrap()
+            .contains("defined(derivative(acos(x), x, 1))")
+    );
+    assert_eq!(d_acos.assumptions(), &x_real);
+
+    let d_abs = parse_fv("abs(x)", x_real.clone(), c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_term_eq(
+        d_abs.term(),
+        "piecewise(x > 0, 1, piecewise(x < 0, -1, derivative(abs(x), x, 1)))",
+        c,
+    );
+    assert!(
+        d_abs
+            .condition()
+            .display(c)
+            .unwrap()
+            .contains("defined(derivative(abs(x), x, 1))")
+    );
+    assert_eq!(d_abs.assumptions(), &x_real);
+}
+
+#[test]
+fn higher_order_partial_and_chain_rule_derivatives() {
+    let c = &mut default_context();
+    let empty = Assumptions::new();
+    let x_real = parse_scope("x: real", c).unwrap();
+    let x_pos = parse_scope("x: positive", c).unwrap();
+    let x_neg = parse_scope("x: negative", c).unwrap();
+    let x_nonneg = parse_scope("x: nonnegative", c).unwrap();
+    let x_nonpos = parse_scope("x: nonpositive", c).unwrap();
+    let x_int = parse_scope("x: integer", c).unwrap();
+
+    // 1. `order == 0` returns `self` unchanged (preserving condition and scope)
+    //    while still validating `variable`.
+    let log_real = parse_fv("log(x)", x_real.clone(), c);
+    let d0 = log_real.differentiate("x", 0, c).unwrap();
+    assert!(d0.equals(&log_real, c).unwrap());
+    assert_fault(
+        &log_real.differentiate("1x", 0, c).unwrap_err(),
+        FaultKind::Syntax,
+    );
+    assert_fault(
+        &log_real.differentiate("pi", 0, c).unwrap_err(),
+        FaultKind::Unsupported,
+    );
+
+    // 2. Higher-order (`order = 2, 3, 4`) on `sin`, `cos`, `exp`, `log`, `sqrt`,
+    //    and polynomials.
+    let higher_cases: &[(&Assumptions, &str, u64, &str)] = &[
+        (&empty, "sin(x)", 2, "-sin(x)"),
+        (&empty, "sin(x)", 3, "-cos(x)"),
+        (&empty, "sin(x)", 4, "sin(x)"),
+        (&empty, "cos(x)", 2, "-cos(x)"),
+        (&empty, "cos(x)", 3, "sin(x)"),
+        (&empty, "cos(x)", 4, "cos(x)"),
+        (&empty, "exp(2*x)", 2, "4*exp(2*x)"),
+        (&empty, "exp(2*x)", 3, "8*exp(2*x)"),
+        (&empty, "exp(2*x)", 4, "16*exp(2*x)"),
+        (&x_pos, "log(x)", 2, "-x^(-2)"),
+        (&x_pos, "log(x)", 3, "2*x^(-3)"),
+        (&x_pos, "log(x)", 4, "-6*x^(-4)"),
+        (&x_pos, "sqrt(x)", 2, "-1/4*sqrt(x)^(-3)"),
+        (&x_pos, "sqrt(x)", 3, "3/8*sqrt(x)^(-5)"),
+        (&x_pos, "sqrt(x)", 4, "-15/16*sqrt(x)^(-7)"),
+        (&empty, "x^4 - 3*x^2 + 5*x - 7", 2, "12*x^2 - 6"),
+        (&empty, "x^4 - 3*x^2 + 5*x - 7", 3, "24*x"),
+        (&empty, "x^4 - 3*x^2 + 5*x - 7", 4, "24"),
+        (&empty, "x^4 - 3*x^2 + 5*x - 7", 5, "0"),
+    ];
+    for &(scope, src, order, want_term) in higher_cases {
+        let fv = parse_fv(src, scope.clone(), c);
+        let diff = fv.differentiate("x", order, c).unwrap();
+        assert_fv_parts(&diff, want_term, "true", c);
+    }
+
+    // 3. Partial derivatives wrt `x` and `y` and equality of mixed partials.
+    let mv = parse_fv("x^2 * sin(y) + y * exp(x)", empty.clone(), c);
+    let mv_dx = mv.differentiate("x", 1, c).unwrap();
+    let mv_dy = mv.differentiate("y", 1, c).unwrap();
+    assert_fv_parts(&mv_dx, "2*x*sin(y) + y*exp(x)", "true", c);
+    assert_fv_parts(&mv_dy, "x^2*cos(y) + exp(x)", "true", c);
+    let mv_dxy = mv_dx.differentiate("y", 1, c).unwrap();
+    let mv_dyx = mv_dy.differentiate("x", 1, c).unwrap();
+    assert_fv_parts(&mv_dxy, "2*x*cos(y) + exp(x)", "true", c);
+    assert!(mv_dxy.equals(&mv_dyx, c).unwrap());
+
+    // 4. Chain rule on nested compositions.
+    let comp_exp = parse_fv("exp(sin(2*x))", empty.clone(), c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_fv_parts(&comp_exp, "2*cos(2*x)*exp(sin(2*x))", "true", c);
+
+    let comp_log = parse_fv("log(1 + x^2)", x_real.clone(), c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_fv_parts(&comp_log, "2*x*(1 + x^2)^(-1)", "true", c);
+
+    // 5. `piecewise`: variable-independent guard, variable-dependent locally
+    //    constant guard, and non-locally-constant guard.
+    let pw_indep = parse_fv("piecewise(y > 0, x^2, 3*x)", empty.clone(), c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_term_eq(pw_indep.term(), "piecewise(y > 0, 2*x, 3)", c);
+
+    let pw_dep_real = parse_fv("piecewise(x > 0, x^2, -x^2)", x_real.clone(), c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_term_eq(
+        pw_dep_real.term(),
+        "piecewise(x != 0, piecewise(x > 0, 2*x, -2*x), derivative(piecewise(x > 0, x^2, -x^2), x, 1))",
+        c,
+    );
+    assert!(
+        pw_dep_real
+            .condition()
+            .display(c)
+            .unwrap()
+            .contains("defined(derivative(piecewise(x > 0, x^2, -x^2), x, 1))")
+    );
+
+    let pw_dep_pos = parse_fv("piecewise(x > 0, x^2, -x^2)", x_pos.clone(), c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_fv_parts(&pw_dep_pos, "2*x", "true", c);
+
+    let pw_dep_neg = parse_fv("piecewise(x > 0, x^2, -x^2)", x_neg, c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_fv_parts(&pw_dep_neg, "-2*x", "true", c);
+
+    let pw_int_guard = parse_fv("piecewise(is_integer(x), 1, 0)", x_real.clone(), c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_term_eq(
+        pw_int_guard.term(),
+        "derivative(piecewise(is_integer(x), 1, 0), x, 1)",
+        c,
+    );
+    assert!(has_top_level_conjunct(
+        pw_int_guard.condition(),
+        "defined(derivative(piecewise(is_integer(x), 1, 0), x, 1))",
+        c,
+    ));
+
+    // 6. `assumption_interior` (`nonnegative`, `nonpositive`, `integer`).
+    let d_nonneg = parse_fv("x^2", x_nonneg, c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_term_eq(
+        d_nonneg.term(),
+        "piecewise(x > 0, 2*x, derivative(x^2, x, 1))",
+        c,
+    );
+    assert!(
+        d_nonneg
+            .condition()
+            .display(c)
+            .unwrap()
+            .contains("defined(derivative(x^2, x, 1))")
+    );
+
+    let d_nonpos = parse_fv("x^2", x_nonpos, c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_term_eq(
+        d_nonpos.term(),
+        "piecewise(x < 0, 2*x, derivative(x^2, x, 1))",
+        c,
+    );
+    assert!(
+        d_nonpos
+            .condition()
+            .display(c)
+            .unwrap()
+            .contains("defined(derivative(x^2, x, 1))")
+    );
+
+    let d_int = parse_fv("x^2", x_int, c).differentiate("x", 1, c).unwrap();
+    assert_fv_parts(
+        &d_int,
+        "derivative(x^2, x, 1)",
+        "defined(derivative(x^2, x, 1))",
+        c,
+    );
+
+    // 7. `domain_interior` via custom `FunctionValue::new` with `x >= 0`,
+    //    `x == 0`, and `x != 0`.
+    let x_sq = parse("x^2", c).unwrap();
+
+    let fv_ge = FunctionValue::new(
+        x_sq.clone(),
+        parse_condition("x >= 0", c).unwrap(),
+        x_real.clone(),
+        c,
+    )
+    .unwrap();
+    let d_ge = fv_ge.differentiate("x", 1, c).unwrap();
+    assert_term_eq(
+        d_ge.term(),
+        "piecewise(x > 0, 2*x, derivative(x^2, x, 1))",
+        c,
+    );
+    assert!(has_top_level_conjunct(d_ge.condition(), "x >= 0", c));
+    assert!(
+        d_ge.condition()
+            .display(c)
+            .unwrap()
+            .contains("defined(derivative(x^2, x, 1))")
+    );
+
+    let fv_eq = FunctionValue::new(
+        x_sq.clone(),
+        parse_condition("x == 0", c).unwrap(),
+        x_real.clone(),
+        c,
+    )
+    .unwrap();
+    let d_eq = fv_eq.differentiate("x", 1, c).unwrap();
+    assert_term_eq(d_eq.term(), "derivative(x^2, x, 1)", c);
+    assert!(has_top_level_conjunct(d_eq.condition(), "x == 0", c));
+    assert!(has_top_level_conjunct(
+        d_eq.condition(),
+        "defined(derivative(x^2, x, 1))",
+        c,
+    ));
+
+    let fv_ne = FunctionValue::new(x_sq, parse_condition("x != 0", c).unwrap(), x_real, c).unwrap();
+    let d_ne = fv_ne.differentiate("x", 1, c).unwrap();
+    assert_fv_parts(&d_ne, "2*x", "x != 0", c);
+}
+
+#[test]
+fn branch_cut_and_branch_point_preserve_formal_derivative_and_defined() {
+    let c = &mut default_context();
+    let empty = Assumptions::new();
+    let x_real = parse_scope("x: real", c).unwrap();
+    let x_int = parse_scope("x: integer", c).unwrap();
+
+    // 1. Non-real path `{}` keeps formal derivatives + `defined(...)` + call domain.
+    let non_real_cases: &[(&str, &str, &[&str])] = &[
+        ("log(x)", "derivative(log(x), x, 1)", &["x != 0"]),
+        ("sqrt(x)", "derivative(sqrt(x), x, 1)", &[]),
+        ("rootn(x, 3)", "derivative(rootn(x, 3), x, 1)", &[]),
+        ("atan(x)", "derivative(atan(x), x, 1)", &["is_real(x)"]),
+        (
+            "asin(x)",
+            "derivative(asin(x), x, 1)",
+            &["is_real(x)", "x >= -1", "x <= 1"],
+        ),
+        (
+            "acos(x)",
+            "derivative(acos(x), x, 1)",
+            &["is_real(x)", "x >= -1", "x <= 1"],
+        ),
+        ("abs(x)", "derivative(abs(x), x, 1)", &[]),
+    ];
+    for &(src, want_formal, extra_conjuncts) in non_real_cases {
+        let diff = parse_fv(src, empty.clone(), c)
+            .differentiate("x", 1, c)
+            .unwrap();
+        assert_term_eq(diff.term(), want_formal, c);
+        let want_def = format!("defined({want_formal})");
+        assert!(
+            has_top_level_conjunct(diff.condition(), &want_def, c),
+            "missing `{want_def}` in `{}`",
+            diff.condition().display(c).unwrap()
+        );
+        for &conj in extra_conjuncts {
+            assert!(
+                has_top_level_conjunct(diff.condition(), conj, c),
+                "missing `{conj}` for `{src}` in `{}`",
+                diff.condition().display(c).unwrap()
+            );
+        }
+    }
+
+    // 2. Non-literal `rootn(x, n)` under `{x: real}` stays formal and retains
+    //    `and(is_integer(n), n >= 1)`.
+    let d_rootn_n = parse_fv("rootn(x, n)", x_real.clone(), c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_term_eq(d_rootn_n.term(), "derivative(rootn(x, n), x, 1)", c);
+    assert!(has_top_level_conjunct(
+        d_rootn_n.condition(),
+        "defined(derivative(rootn(x, n), x, 1))",
+        c,
+    ));
+    assert!(has_top_level_conjunct(
+        d_rootn_n.condition(),
+        "is_integer(n)",
+        c,
+    ));
+    assert!(has_top_level_conjunct(d_rootn_n.condition(), "n >= 1", c));
+
+    // 3. Real-path branch points `{x: real}` emit `piecewise` with formal
+    //    derivative and `defined(...)` on the boundary branch.
+    let real_branch_cases: &[(&str, &str, &str)] = &[
+        (
+            "sqrt(x)",
+            "piecewise(x != 0, 1/2*sqrt(x)^(-1), derivative(sqrt(x), x, 1))",
+            "defined(derivative(sqrt(x), x, 1))",
+        ),
+        (
+            "rootn(x, 3)",
+            "piecewise(x != 0, 1/3*rootn(x, 3)^(-2), derivative(rootn(x, 3), x, 1))",
+            "defined(derivative(rootn(x, 3), x, 1))",
+        ),
+        (
+            "asin(x)",
+            "piecewise(and(x < 1, x > -1), sqrt(1 - x^2)^(-1), derivative(asin(x), x, 1))",
+            "defined(derivative(asin(x), x, 1))",
+        ),
+        (
+            "acos(x)",
+            "piecewise(and(x < 1, x > -1), -sqrt(1 - x^2)^(-1), derivative(acos(x), x, 1))",
+            "defined(derivative(acos(x), x, 1))",
+        ),
+        (
+            "abs(x)",
+            "piecewise(x > 0, 1, piecewise(x < 0, -1, derivative(abs(x), x, 1)))",
+            "defined(derivative(abs(x), x, 1))",
+        ),
+    ];
+    for &(src, want_term, want_defined_sub) in real_branch_cases {
+        let diff = parse_fv(src, x_real.clone(), c)
+            .differentiate("x", 1, c)
+            .unwrap();
+        assert_term_eq(diff.term(), want_term, c);
+        let cond_text = diff.condition().display(c).unwrap();
+        assert!(
+            cond_text.contains(want_defined_sub),
+            "expected `{want_defined_sub}` in `{cond_text}` for `{src}`"
+        );
+    }
+
+    // 4. Higher-order on formal derivative increments order `1 -> 2` and keeps
+    //    `defined(derivative(log(x), x, 2))`.
+    let d2_log = parse_fv("log(x)", empty, c)
+        .differentiate("x", 2, c)
+        .unwrap();
+    assert_term_eq(d2_log.term(), "derivative(log(x), x, 2)", c);
+    assert!(has_top_level_conjunct(d2_log.condition(), "x != 0", c));
+    assert!(has_top_level_conjunct(
+        d2_log.condition(),
+        "defined(derivative(log(x), x, 2))",
+        c,
+    ));
+
+    // 5. Discrete `{x: integer}` keeps `sin(x)` formal with `defined(...)`.
+    let d_sin_int = parse_fv("sin(x)", x_int, c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_fv_parts(
+        &d_sin_int,
+        "derivative(sin(x), x, 1)",
+        "defined(derivative(sin(x), x, 1))",
+        c,
+    );
+}
+
+#[test]
+fn zero_product_retains_existence_conditions() {
+    let c = &mut default_context();
+    let empty = Assumptions::new();
+
+    let cases: &[(&str, &str, &str)] = &[
+        ("0 * log(x)", "x", "x != 0"),
+        ("y * log(x)", "z", "x != 0"),
+        ("log(x) - log(x)", "x", "x != 0"),
+        ("0 * (1/x)", "x", "x != 0"),
+        ("y * tan(x)", "z", "cos(x) != 0"),
+    ];
+    for &(src, var, want_cond) in cases {
+        let fv = parse_fv(src, empty.clone(), c);
+        let diff = fv.differentiate(var, 1, c).unwrap();
+        assert_fv_parts(&diff, "0", want_cond, c);
+    }
+
+    // Unstripped `FunctionValue::new` holding a raw `0 * x^(-1)` witness product.
+    let raw_zero_prod = parse("0 * x^(-1)", c).unwrap();
+    assert!(raw_zero_prod.has_negative_power());
+    let true_cond = parse_condition("true", c).unwrap();
+    let fv_unstripped = FunctionValue::new(raw_zero_prod, true_cond, empty, c).unwrap();
+    let diff_unstripped = fv_unstripped.differentiate("x", 1, c).unwrap();
+    assert_fv_parts(&diff_unstripped, "0", "x != 0", c);
+}
+
+#[test]
+fn differentiation_rejects_bad_order_scope_variable_and_keeps_fex_r09() {
+    let c = &mut default_context();
+    let empty = Assumptions::new();
+    let x_real = parse_scope("x: real", c).unwrap();
+    let x_pos = parse_scope("x: positive", c).unwrap();
+    let x_zero = parse_scope("x: zero", c).unwrap();
+
+    let sin_x = parse_fv("sin(x)", empty.clone(), c);
+
+    // 1. `order > max_exponent` -> `ResourceLimit(Exponent)`.
+    let mut small_exp = context(Limits::new().with_max_exponent(3));
+    let err = sin_x.differentiate("x", 4, &mut small_exp).unwrap_err();
+    assert_limit(&err, LimitField::Exponent);
+    assert_eq!(small_exp.retained(), Storage::ZERO);
+
+    // 2. Invalid variable names -> `FaultKind::Syntax`.
+    for bad in ["", "1x", "x-1"] {
+        let err = sin_x.differentiate(bad, 1, c).unwrap_err();
+        assert_fault(&err, FaultKind::Syntax);
+    }
+
+    // 3. Reserved variable names -> `FaultKind::Unsupported`.
+    for reserved in ["pi", "i", "undefined"] {
+        let err = sin_x.differentiate(reserved, 1, c).unwrap_err();
+        assert_fault(&err, FaultKind::Unsupported);
+    }
+
+    // 4. Scope refuting domain condition fails with `FaultKind::OutsideDomain`.
+    let log_zero_scope = parse_fv("log(x)", x_zero, c);
+    let err = log_zero_scope.differentiate("x", 1, c).unwrap_err();
+    assert_fault(&err, FaultKind::OutsideDomain);
+
+    // 5. Strict FEX-R09 separation: differentiate never invokes `refine`
+    //    value-rewriting rules.
+    let d_per = parse_fv("sin(x + 2*pi)", empty, c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_fv_parts(&d_per, "cos(2*pi + x)", "true", c);
+    let cos_x = parse("cos(x)", c).unwrap();
+    assert!(!d_per.term().equals(&cos_x, c).unwrap());
+
+    let d_exp_log = parse_fv("exp(log(x))", x_pos.clone(), c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_fv_parts(&d_exp_log, "exp(log(x))*x^(-1)", "true", c);
+    let one = parse("1", c).unwrap();
+    assert!(!d_exp_log.term().equals(&one, c).unwrap());
+
+    let d_sqrt_sq = parse_fv("sqrt(x^2)", x_real.clone(), c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_term_eq(
+        d_sqrt_sq.term(),
+        "piecewise(x^2 != 0, x*sqrt(x^2)^(-1), derivative(sqrt(x^2), x, 1))",
+        c,
+    );
+    assert!(
+        !d_sqrt_sq.display(c).unwrap().contains("abs("),
+        "differentiate must not rewrite sqrt(x^2) to abs(x)"
+    );
+
+    // `log(exp(x))` yields `1` via witness cancellation of `exp(x)^(-1) * exp(x)`,
+    // while `sin(exp(log(x)))` keeps `exp(log(x))` untouched inside `cos(...)`.
+    let d_log_exp = parse_fv("log(exp(x))", x_real, c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_fv_parts(&d_log_exp, "1", "true", c);
+
+    let d_sin_exp_log = parse_fv("sin(exp(log(x)))", x_pos, c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_fv_parts(
+        &d_sin_exp_log,
+        "x^(-1)*exp(log(x))*cos(exp(log(x)))",
+        "true",
+        c,
+    );
+    assert!(
+        d_sin_exp_log
+            .display(c)
+            .unwrap()
+            .contains("cos(exp(log(x)))"),
+        "expected unrefined `exp(log(x))` inside `cos(...)`"
+    );
+}
+
+#[test]
+fn functions_tsv_96_rows_and_bare_fractional_power_negative() {
+    let raw_bytes = include_bytes!("fixtures/functions.tsv");
+    assert_eq!(
+        sha256_hex(raw_bytes),
+        FUNCTIONS_FIXTURE_SHA256,
+        "tests/fixtures/functions.tsv SHA-256 mismatch"
+    );
+
+    let text = std::str::from_utf8(raw_bytes).expect("functions.tsv must be UTF-8");
+    let mut lines = text.lines();
+    assert_eq!(
+        lines.next(),
+        Some(FUNCTIONS_FIXTURE_HEADER),
+        "line 1 of functions.tsv must be the header row"
+    );
+
+    let wide = Limits::new()
+        .with_max_work(50_000_000)
+        .with_max_nodes(500_000)
+        .with_max_storage_bytes(64 << 20);
+    let mut c = context(wide);
+    let x_real = parse_scope("x: real", &mut c).unwrap();
+
+    let mut row_count = 0_usize;
+    let mut translated_count = 0_usize;
+
+    for (idx, line) in lines.enumerate() {
+        let line_no = idx + 2;
+        assert!(
+            !line.is_empty() && !line.starts_with('#'),
+            "line {line_no}: unexpected empty or comment line in functions.tsv"
+        );
+        let cols: Vec<&str> = line.split('\t').collect();
+        assert_eq!(
+            cols.len(),
+            3,
+            "line {line_no}: expected 3 columns, got {}",
+            cols.len()
+        );
+        let source = cols[0];
+        let order: u64 = cols[1]
+            .parse()
+            .unwrap_or_else(|err| panic!("line {line_no}: bad order `{}`: {err}", cols[1]));
+        let expected = parse_exact_rational(cols[2], &mut c);
+
+        let (translated, was_translated) = translate_cube_root_syntax(source);
+        if was_translated {
+            translated_count += 1;
+        }
+
+        let fv = FunctionValue::parse(&translated, x_real.clone(), &mut c)
+            .unwrap_or_else(|err| panic!("line {line_no}: parse `{translated}` failed: {err}"));
+        let diff = fv.differentiate("x", order, &mut c).unwrap_or_else(|err| {
+            panic!("line {line_no}: differentiate `{translated}` order {order} failed: {err}")
+        });
+
+        assert!(
+            !contains_formal_derivative_or_piecewise(diff.term()),
+            "line {line_no}: unexpected formal derivative or piecewise in `{}`",
+            diff.display(&mut c).unwrap()
+        );
+
+        let actual = eval_term_at_zero(diff.term(), &mut c);
+        let oracle =
+            taylor_oracle_derivative_at_zero(source, usize::try_from(order).unwrap(), &mut c);
+        assert_eq!(
+            oracle, expected,
+            "line {line_no}: Taylor oracle disagreed with fixture for `{source}` order {order}"
+        );
+        assert_eq!(
+            actual, expected,
+            "line {line_no}: differentiate disagreed with fixture for `{source}` order {order}"
+        );
+        assert_eq!(c.retained(), Storage::ZERO, "line {line_no}: retained");
+
+        row_count += 1;
+    }
+
+    assert_eq!(
+        row_count, 96,
+        "expected exactly 96 data rows in functions.tsv"
+    );
+    assert_eq!(
+        translated_count, 12,
+        "expected exactly 12 translated cube-root rows in functions.tsv"
+    );
+
+    // Bare fractional-power syntax must fail with `FaultKind::NonIntegerExponent`.
+    let err = FunctionValue::parse("(1+1*x^2)^(1/3)", x_real, &mut c).unwrap_err();
+    assert_fault(&err, FaultKind::NonIntegerExponent);
+}
+
+#[test]
+fn deep_function_differentiation_passes_on_a_2_mib_stack() {
+    on_small_stack(|| {
+        let limits = Limits::new()
+            .with_max_depth(2_048)
+            .with_max_work(u64::MAX)
+            .with_max_nodes(5_000_000)
+            .with_max_storage_bytes(512 << 20)
+            .with_max_input_bytes(1 << 20)
+            .with_max_output_bytes(1 << 20);
+        let mut c = context(limits);
+        let empty = Assumptions::new();
+
+        let mut src = String::from("x");
+        for _ in 0..500_usize {
+            src = format!("sin({src})");
+        }
+        let fv = FunctionValue::parse(&src, empty, &mut c).unwrap();
+        assert!(fv.term().depth() > 500);
+
+        let diff = fv.differentiate("x", 1, &mut c).unwrap();
+        assert!(diff.term().depth() > 500);
+        assert_eq!(is_truth(diff.condition()), Some(true));
+        assert_eq!(c.retained(), Storage::ZERO);
+    });
+}
+
+#[test]
+fn function_differentiation_obeys_exact_limits_and_cancellation() {
+    let mut setup = default_context();
+
+    let cases: &[(&str, &str)] = &[
+        ("", "sin(2*x)"),
+        ("x: real", "log(1 + x^2)"),
+        ("x: real", "asin(x)"),
+        ("x: real", "abs(x)"),
+    ];
+
+    for (idx, &(scope_src, input)) in cases.iter().enumerate() {
+        let scope = scope_or_empty(scope_src, &mut setup);
+        let fv = FunctionValue::parse(input, scope, &mut setup).unwrap();
+        let fv_snapshot = fv.clone();
+
+        // Baseline run: exact work and cancel-poll count.
+        let baseline_probe = CountingProbe::never();
+        let mut baseline_ctx = observed_context(Limits::new(), &baseline_probe);
+        let baseline = fv.differentiate("x", 1, &mut baseline_ctx).unwrap();
+        let exact_work = baseline_ctx.work_used();
+        let total_polls = baseline_probe.polls();
+        assert!(exact_work > 0, "expected positive work at case={idx}");
+        assert!(total_polls > 0, "expected positive polls at case={idx}");
+        assert_eq!(baseline_ctx.retained(), Storage::ZERO);
+
+        // Exact `max_work` succeeds; `max_work - 1` fails with `ResourceLimit(Work)`.
+        let mut ok_work_ctx = context(Limits::new().with_max_work(exact_work));
+        let ok_work = fv.differentiate("x", 1, &mut ok_work_ctx).unwrap();
+        assert!(ok_work.equals(&baseline, &mut setup).unwrap());
+        assert_eq!(ok_work_ctx.retained(), Storage::ZERO);
+
+        let mut fail_work_ctx = context(Limits::new().with_max_work(exact_work - 1));
+        let err = fv.differentiate("x", 1, &mut fail_work_ctx).unwrap_err();
+        assert_limit_field(&err, LimitField::Work, idx);
+        assert_eq!(fail_work_ctx.retained(), Storage::ZERO);
+        assert!(fv.equals(&fv_snapshot, &mut setup).unwrap());
+
+        // Exact `max_nodes` boundary (binary search minimum admitting value) and `-1`.
+        let mut lo_nodes = 1_u64;
+        let mut hi_nodes = baseline.storage().nodes.max(1);
+        while fv
+            .differentiate("x", 1, &mut context(Limits::new().with_max_nodes(hi_nodes)))
+            .is_err()
+        {
+            hi_nodes *= 2;
+        }
+        while lo_nodes < hi_nodes {
+            let mid = lo_nodes + (hi_nodes - lo_nodes) / 2;
+            if fv
+                .differentiate("x", 1, &mut context(Limits::new().with_max_nodes(mid)))
+                .is_ok()
+            {
+                hi_nodes = mid;
+            } else {
+                lo_nodes = mid + 1;
+            }
+        }
+        let exact_nodes = lo_nodes;
+        assert!(exact_nodes > 1, "expected exact_nodes > 1 at case={idx}");
+        let mut ok_nodes_ctx = context(Limits::new().with_max_nodes(exact_nodes));
+        let ok_nodes = fv.differentiate("x", 1, &mut ok_nodes_ctx).unwrap();
+        assert!(ok_nodes.equals(&baseline, &mut setup).unwrap());
+        assert_eq!(ok_nodes_ctx.retained(), Storage::ZERO);
+
+        let mut fail_nodes_ctx = context(Limits::new().with_max_nodes(exact_nodes - 1));
+        let err = fv.differentiate("x", 1, &mut fail_nodes_ctx).unwrap_err();
+        assert_limit_field(&err, LimitField::Nodes, 10 + idx);
+        assert_eq!(fail_nodes_ctx.retained(), Storage::ZERO);
+        assert!(fv.equals(&fv_snapshot, &mut setup).unwrap());
+
+        // Exact `max_storage_bytes` boundary and `-1`.
+        let mut lo_bytes = 1_u64;
+        let mut hi_bytes = baseline.storage().bytes.max(1);
+        while fv
+            .differentiate(
+                "x",
+                1,
+                &mut context(Limits::new().with_max_storage_bytes(hi_bytes)),
+            )
+            .is_err()
+        {
+            hi_bytes *= 2;
+        }
+        while lo_bytes < hi_bytes {
+            let mid = lo_bytes + (hi_bytes - lo_bytes) / 2;
+            if fv
+                .differentiate(
+                    "x",
+                    1,
+                    &mut context(Limits::new().with_max_storage_bytes(mid)),
+                )
+                .is_ok()
+            {
+                hi_bytes = mid;
+            } else {
+                lo_bytes = mid + 1;
+            }
+        }
+        let exact_bytes = lo_bytes;
+        assert!(exact_bytes > 1, "expected exact_bytes > 1 at case={idx}");
+        let mut ok_bytes_ctx = context(Limits::new().with_max_storage_bytes(exact_bytes));
+        let ok_bytes = fv.differentiate("x", 1, &mut ok_bytes_ctx).unwrap();
+        assert!(ok_bytes.equals(&baseline, &mut setup).unwrap());
+        assert_eq!(ok_bytes_ctx.retained(), Storage::ZERO);
+
+        let mut fail_bytes_ctx = context(Limits::new().with_max_storage_bytes(exact_bytes - 1));
+        let err = fv.differentiate("x", 1, &mut fail_bytes_ctx).unwrap_err();
+        assert_limit_field(&err, LimitField::StorageBytes, 20 + idx);
+        assert_eq!(fail_bytes_ctx.retained(), Storage::ZERO);
+        assert!(fv.equals(&fv_snapshot, &mut setup).unwrap());
+
+        // Cancellation at every single charge point `1..=total_polls`.
+        for k in 1..=total_polls {
+            let probe = CountingProbe::after(k - 1);
+            let mut cancel_ctx = observed_context(Limits::new(), &probe);
+            let err = fv.differentiate("x", 1, &mut cancel_ctx).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::Cancelled,
+                "expected Cancelled at case={idx} poll={k}"
+            );
+            assert_eq!(probe.polls(), k);
+            assert_eq!(cancel_ctx.retained(), Storage::ZERO);
+            assert!(fv.equals(&fv_snapshot, &mut setup).unwrap());
+        }
+
+        // Exact poll budget succeeds identically.
+        let pass_probe = CountingProbe::after(total_polls);
+        let mut pass_ctx = observed_context(Limits::new(), &pass_probe);
+        let pass_res = fv.differentiate("x", 1, &mut pass_ctx).unwrap();
+        assert_eq!(pass_probe.polls(), total_polls);
+        assert_eq!(pass_ctx.work_used(), exact_work);
+        assert_eq!(pass_ctx.retained(), Storage::ZERO);
+        assert!(pass_res.equals(&baseline, &mut setup).unwrap());
+    }
+}
+
+#[test]
+fn porting_and_fixtures_readme_match_copied_fixture_sha256() {
+    let functions_bytes = include_bytes!("fixtures/functions.tsv");
+    let calculus_bytes = include_bytes!("fixtures/calculus_rational.tsv");
+    assert_eq!(sha256_hex(functions_bytes), FUNCTIONS_FIXTURE_SHA256);
+    assert_eq!(sha256_hex(calculus_bytes), CALCULUS_RATIONAL_FIXTURE_SHA256);
+
+    let porting = include_str!("../PORTING.md");
+    let fixtures_readme = include_str!("fixtures/README.md");
+
+    for (doc_name, doc) in [
+        ("PORTING.md", porting),
+        ("tests/fixtures/README.md", fixtures_readme),
+    ] {
+        for needle in [
+            "functions.tsv",
+            FUNCTIONS_FIXTURE_SHA256,
+            "calculus_rational.tsv",
+            CALCULUS_RATIONAL_FIXTURE_SHA256,
+        ] {
+            assert!(doc.contains(needle), "{doc_name} must record `{needle}`");
+        }
+    }
+
+    // Zero frozen Rust source files were ported for symbolic or rational
+    // differentiation.
+    assert!(
+        !porting.contains("| `src/functions/differentiate.rs`"),
+        "PORTING.md must not list a ported Rust source row for src/functions/differentiate.rs"
+    );
+    assert!(
+        !porting.contains("| `src/algebra/rational.rs`"),
+        "PORTING.md must not list a ported Rust source row for src/algebra/rational.rs"
+    );
 }

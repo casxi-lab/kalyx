@@ -1021,6 +1021,21 @@ integration and property tests in `tests/partial_fractions.rs` exercise:
   `tests/fixtures/partial_fractions.tsv`, including polynomial part, proper
   partial fraction terms, exact recomposition, and removable-hole condition
   retention at $x = 11$.
+- `rational_function_derivative_and_evaluate_preserve_domain_and_holes`:
+  positive and negative `RationalFunction::derivative` and
+  `RationalFunction::evaluate` coverage across zero, constants, polynomials,
+  GCD-cancelled quotients, removable-hole and pole preservation
+  (`FaultKind::OutsideDomain`), `max_integer_bits` pre-check on `point`, exact
+  `max_work` boundaries, and cancellation at every charge point `1..=K` with
+  `Storage::ZERO` retained.
+- `calculus_rational_tsv_320_rows_match_derivative_and_evaluate`: exact SHA-256
+  and strict leading-comment validation of `tests/fixtures/calculus_rational.tsv`
+  followed by exact derivative and point-evaluation verification across all 320
+  rows (176 `FaultKind::OutsideDomain` faults and 144 exact rational values).
+- `deep_rational_differentiation_passes_on_a_2_mib_stack`: deep continued
+  fraction construction (`depth > 400`), `RationalFunction::derivative`, and
+  `RationalFunction::evaluate` on a 2 MiB thread stack with `Storage::ZERO`
+  retained.
 
 Crate-internal unit tests in `src/algebra/rational.rs` additionally cover
 `i64::MIN` negative-exponent handling, `Settled::State(MathState::NotApplicable)`
