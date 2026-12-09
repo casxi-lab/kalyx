@@ -4341,7 +4341,7 @@ fn branch_cut_and_branch_point_preserve_formal_derivative_and_defined() {
 
     // 4. Higher-order on formal derivative increments order `1 -> 2` and keeps
     //    `defined(derivative(log(x), x, 2))`.
-    let d2_log = parse_fv("log(x)", empty, c)
+    let d2_log = parse_fv("log(x)", empty.clone(), c)
         .differentiate("x", 2, c)
         .unwrap();
     assert_term_eq(d2_log.term(), "derivative(log(x), x, 2)", c);
@@ -4362,6 +4362,77 @@ fn branch_cut_and_branch_point_preserve_formal_derivative_and_defined() {
         "defined(derivative(sin(x), x, 1))",
         c,
     );
+
+    // 6. Order comparisons and sign predicates off the real path or on
+    //    non-real operands have empty interior / unproved stability and stay formal.
+    let order_complex = parse_fv("piecewise(x > 0, x^2, undefined)", empty.clone(), c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_term_eq(order_complex.term(), "derivative(x^2, x, 1)", c);
+    assert!(has_top_level_conjunct(
+        order_complex.condition(),
+        "defined(derivative(x^2, x, 1))",
+        c,
+    ));
+
+    let pw_order_complex = parse_fv("piecewise(x > 0, x^2, -x^2)", empty.clone(), c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_term_eq(
+        pw_order_complex.term(),
+        "derivative(piecewise(x > 0, x^2, -x^2), x, 1)",
+        c,
+    );
+
+    let pw_refl_complex = parse_fv("piecewise(x <= x, x^2, 0)", empty.clone(), c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_term_eq(
+        pw_refl_complex.term(),
+        "derivative(piecewise(x <= x, x^2, 0), x, 1)",
+        c,
+    );
+
+    let complex_op_order = parse_fv("piecewise(1 + i*x > 0, x^2, undefined)", x_real.clone(), c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_term_eq(complex_op_order.term(), "derivative(x^2, x, 1)", c);
+
+    let complex_op_pred = FunctionValue::new(
+        parse("x^2", c).unwrap(),
+        parse_condition("is_positive(1 + i*x)", c).unwrap(),
+        x_real.clone(),
+        c,
+    )
+    .unwrap()
+    .differentiate("x", 1, c)
+    .unwrap();
+    assert_term_eq(complex_op_pred.term(), "derivative(x^2, x, 1)", c);
+
+    // 7. Identical non-total equality / negated inequality domains stay formal;
+    //    identical domain-total `not(x != x)` matches `x == x`.
+    for cond_src in ["asin(x) == asin(x)", "not(asin(x) != asin(x))"] {
+        let non_total_eq = FunctionValue::new(
+            parse("x^2", c).unwrap(),
+            parse_condition(cond_src, c).unwrap(),
+            x_real.clone(),
+            c,
+        )
+        .unwrap()
+        .differentiate("x", 1, c)
+        .unwrap();
+        assert_term_eq(non_total_eq.term(), "derivative(x^2, x, 1)", c);
+    }
+    let total_not_ne = FunctionValue::new(
+        parse("x^2", c).unwrap(),
+        parse_condition("not(x != x)", c).unwrap(),
+        x_real,
+        c,
+    )
+    .unwrap()
+    .differentiate("x", 1, c)
+    .unwrap();
+    assert_term_eq(total_not_ne.term(), "2*x", c);
 }
 
 #[test]
@@ -4375,6 +4446,8 @@ fn zero_product_retains_existence_conditions() {
         ("log(x) - log(x)", "x", "x != 0"),
         ("0 * (1/x)", "x", "x != 0"),
         ("y * tan(x)", "z", "cos(x) != 0"),
+        ("1/y", "x", "y != 0"),
+        ("y * (1/x)", "z", "x != 0"),
     ];
     for &(src, var, want_cond) in cases {
         let fv = parse_fv(src, empty.clone(), c);
@@ -4382,13 +4455,91 @@ fn zero_product_retains_existence_conditions() {
         assert_fv_parts(&diff, "0", want_cond, c);
     }
 
-    // Unstripped `FunctionValue::new` holding a raw `0 * x^(-1)` witness product.
+    // Variable-independent negative power inside a sum, second-order product,
+    // selected piecewise branch, and branch-scoped piecewise annihilation.
+    let d_sum_inv = parse_fv("x + 1/y", empty.clone(), c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_fv_parts(&d_sum_inv, "1", "y != 0", c);
+
+    let d1_quot = parse_fv("x / y", empty.clone(), c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_fv_parts(&d1_quot, "y^(-1)", "true", c);
+    let d2_quot = parse_fv("x / y", empty.clone(), c)
+        .differentiate("x", 2, c)
+        .unwrap();
+    assert_fv_parts(&d2_quot, "0", "y != 0", c);
+
+    let x_pos = parse_scope("x: positive", c).unwrap();
+    let d_pw_div = parse_fv("piecewise(x > 0, 1, 2) / y", x_pos.clone(), c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_fv_parts(&d_pw_div, "0", "y != 0", c);
+
+    let d_pw_sel = parse_fv("piecewise(x > 0, 1/y, 1/z)", x_pos, c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_fv_parts(&d_pw_sel, "0", "y != 0", c);
+
+    let y_real = parse_scope("y: real", c).unwrap();
+    let d_pw_indep = parse_fv("piecewise(y > 0, 1/y, 1/z)", y_real.clone(), c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_fv_parts(
+        &d_pw_indep,
+        "0",
+        "or(and(y > 0, y != 0), and(not(y > 0), z != 0))",
+        c,
+    );
+
+    let d_pw_indep_empty = parse_fv("piecewise(y > 0, 1/y, 1/z)", empty.clone(), c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_term_eq(d_pw_indep_empty.term(), "0", c);
+    assert!(has_top_level_conjunct(
+        d_pw_indep_empty.condition(),
+        "or(and(y > 0, y != 0), and(not(y > 0), z != 0))",
+        c,
+    ));
+
+    let d_log_pw_indep = parse_fv("log(piecewise(y > 0, 1/y, 1/z))", empty.clone(), c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_term_eq(d_log_pw_indep.term(), "0", c);
+    assert!(has_top_level_conjunct(
+        d_log_pw_indep.condition(),
+        "or(and(y > 0, y != 0), and(not(y > 0), z != 0))",
+        c,
+    ));
+
+    let d_pw_partial = parse_fv("piecewise(y > 0, 1/x, 1/z)", y_real, c)
+        .differentiate("x", 1, c)
+        .unwrap();
+    assert_term_eq(d_pw_partial.term(), "piecewise(y > 0, -x^(-2), 0)", c);
+    assert_cond_eq(
+        d_pw_partial.condition(),
+        "or(y > 0, and(not(y > 0), z != 0))",
+        c,
+    );
+
+    // Unstripped `FunctionValue::new` holding raw witness terms (`0 * x^(-1)`
+    // and `(x^(-1))^0`) preserves `x != 0` under differentiation wrt `x` and `y`.
     let raw_zero_prod = parse("0 * x^(-1)", c).unwrap();
     assert!(raw_zero_prod.has_negative_power());
     let true_cond = parse_condition("true", c).unwrap();
-    let fv_unstripped = FunctionValue::new(raw_zero_prod, true_cond, empty, c).unwrap();
-    let diff_unstripped = fv_unstripped.differentiate("x", 1, c).unwrap();
-    assert_fv_parts(&diff_unstripped, "0", "x != 0", c);
+    let fv_unstripped =
+        FunctionValue::new(raw_zero_prod, true_cond.clone(), empty.clone(), c).unwrap();
+    let diff_unstripped_x = fv_unstripped.differentiate("x", 1, c).unwrap();
+    assert_fv_parts(&diff_unstripped_x, "0", "x != 0", c);
+    let diff_unstripped_y = fv_unstripped.differentiate("y", 1, c).unwrap();
+    assert_fv_parts(&diff_unstripped_y, "0", "x != 0", c);
+
+    let raw_pow_zero = parse("(x^(-1))^0", c).unwrap();
+    assert!(raw_pow_zero.has_negative_power());
+    let fv_pow_zero = FunctionValue::new(raw_pow_zero, true_cond, empty, c).unwrap();
+    let diff_pow_zero = fv_pow_zero.differentiate("x", 1, c).unwrap();
+    assert_fv_parts(&diff_pow_zero, "0", "x != 0", c);
 }
 
 #[test]

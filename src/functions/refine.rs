@@ -1716,6 +1716,12 @@ fn is_bivalent_defined_atom(
     }
 }
 
+/// Untracked wrapper around [`is_domain_total`] for callers outside
+/// `FunctionValue::refine`.
+pub(super) fn is_domain_total_untracked(root: &Term, context: &mut Context) -> Result<bool> {
+    is_domain_total(root, false, context)
+}
+
 /// Iteratively checks whether every node of `root` has a trivial (`Total`)
 /// domain obligation: no negative-exponent power, no registered call with
 /// `registry::items(id).domain != FunctionDomain::Total`, and no formal call.

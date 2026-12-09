@@ -81,14 +81,262 @@ fn optional_role_arg<'a>(
     Ok(None)
 }
 
-/// Extracts a literal positive integer degree `>= 1` fitting in `u64`, if `term`
-/// is an exact positive integer number.
-fn literal_positive_u64(term: &Term) -> Option<u64> {
+/// Classification of a `rootn` degree argument.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LiteralPositiveDegree {
+    /// Exact literal `1`.
+    One,
+    /// Exact literal integer `n >= 2` fitting in `u64`.
+    Small(u64),
+    /// Exact literal positive integer exceeding `u64::MAX`.
+    ExceedsU64,
+}
+
+/// Classifies `term` if it is an exact literal positive integer `>= 1`.
+fn classify_literal_positive_degree(term: &Term) -> Option<LiteralPositiveDegree> {
     let q = term.as_number()?;
     if !q.is_integer() || !q.is_positive() {
         return None;
     }
-    q.numerator().magnitude_u64()
+    match q.numerator().magnitude_u64() {
+        Some(1) => Some(LiteralPositiveDegree::One),
+        Some(n) => Some(LiteralPositiveDegree::Small(n)),
+        None => Some(LiteralPositiveDegree::ExceedsU64),
+    }
+}
+
+/// Returns `true` if `root` contains any formal `piecewise` call anywhere in
+/// its value tree, using an explicit heap stack.
+fn contains_piecewise(root: &Term, context: &mut Context) -> Result<bool> {
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        context.charge(DIFF_CHARGE)?;
+        if !node.has_negative_power() {
+            continue;
+        }
+        match node.kind() {
+            TermKind::Number | TermKind::Constant | TermKind::Symbol | TermKind::Condition => {}
+            TermKind::Power => {
+                let Some((base, _)) = node.as_power() else {
+                    return Err(domain::internal("power term without base"));
+                };
+                stack.push(base);
+            }
+            TermKind::Product => {
+                let Some((_, factors)) = node.as_product() else {
+                    return Err(domain::internal("product term without factors"));
+                };
+                for factor in factors.iter().rev() {
+                    stack.push(factor);
+                }
+            }
+            TermKind::Sum => {
+                let Some((_, _, cores)) = node.as_sum() else {
+                    return Err(domain::internal("sum term without cores"));
+                };
+                for core in cores.iter().rev() {
+                    stack.push(core);
+                }
+            }
+            TermKind::Call => match node.call_class() {
+                Some(CallClass::Registered) => {
+                    for arg in node.children().iter().rev() {
+                        stack.push(arg);
+                    }
+                }
+                Some(CallClass::Formal) => {
+                    if node.as_call() == Some("piecewise") && node.children().len() == 3 {
+                        return Ok(true);
+                    }
+                }
+                None => return Err(domain::internal("call term without call class")),
+            },
+        }
+    }
+    Ok(false)
+}
+
+/// One step on the explicit heap stack of [`erased_negative_base_domain`].
+enum NegDomainStep<'a> {
+    Visit(&'a Term),
+    FinishConjoin { extra: Option<Term>, count: usize },
+    FinishPiecewise { guard: &'a Term, guard_cond: Term },
+}
+
+/// Iteratively extracts the negative-exponent domain obligations (including
+/// branch-scoped `piecewise` negative bases) of an annihilated value term.
+fn erased_negative_base_domain(root: &Term, context: &mut Context) -> Result<Term> {
+    let mut steps = vec![NegDomainStep::Visit(root)];
+    let mut vals: Vec<Term> = Vec::new();
+
+    while let Some(step) = steps.pop() {
+        context.charge(DIFF_CHARGE)?;
+        match step {
+            NegDomainStep::Visit(node) => {
+                if !node.has_negative_power() {
+                    vals.push(Term::truth(true, context)?);
+                    continue;
+                }
+                match node.kind() {
+                    TermKind::Number
+                    | TermKind::Constant
+                    | TermKind::Symbol
+                    | TermKind::Condition => {
+                        vals.push(Term::truth(true, context)?);
+                    }
+                    TermKind::Power => {
+                        let Some((base, exp)) = node.as_power() else {
+                            return Err(domain::internal("power term without parts"));
+                        };
+                        let extra = if exp < 0 && base.kind() != TermKind::Constant {
+                            let zero = Term::number(Rational::from(0_i64), context)?;
+                            Some(Term::comparison(Relation::Ne, base, &zero, context)?)
+                        } else {
+                            None
+                        };
+                        steps.push(NegDomainStep::FinishConjoin { extra, count: 1 });
+                        steps.push(NegDomainStep::Visit(base));
+                    }
+                    TermKind::Product => {
+                        let Some((_, factors)) = node.as_product() else {
+                            return Err(domain::internal("product term without factors"));
+                        };
+                        steps.push(NegDomainStep::FinishConjoin {
+                            extra: None,
+                            count: factors.len(),
+                        });
+                        for factor in factors.iter().rev() {
+                            steps.push(NegDomainStep::Visit(factor));
+                        }
+                    }
+                    TermKind::Sum => {
+                        let Some((_, _, cores)) = node.as_sum() else {
+                            return Err(domain::internal("sum term without cores"));
+                        };
+                        steps.push(NegDomainStep::FinishConjoin {
+                            extra: None,
+                            count: cores.len(),
+                        });
+                        for core in cores.iter().rev() {
+                            steps.push(NegDomainStep::Visit(core));
+                        }
+                    }
+                    TermKind::Call => match node.call_class() {
+                        Some(CallClass::Registered) => {
+                            let args = node.children();
+                            steps.push(NegDomainStep::FinishConjoin {
+                                extra: None,
+                                count: args.len(),
+                            });
+                            for arg in args.iter().rev() {
+                                steps.push(NegDomainStep::Visit(arg));
+                            }
+                        }
+                        Some(CallClass::Formal) => {
+                            if node.as_call() == Some("piecewise") && node.children().len() == 3 {
+                                let guard = &node.children()[0];
+                                let then_b = &node.children()[1];
+                                let else_b = &node.children()[2];
+                                let guard_conds = domain::strict_neg_base_conds(guard, context)?;
+                                let guard_cond = domain::conjoin(&guard_conds, context)?;
+                                steps.push(NegDomainStep::FinishPiecewise { guard, guard_cond });
+                                steps.push(NegDomainStep::Visit(else_b));
+                                steps.push(NegDomainStep::Visit(then_b));
+                            } else {
+                                vals.push(Term::truth(true, context)?);
+                            }
+                        }
+                        None => return Err(domain::internal("call term without call class")),
+                    },
+                }
+            }
+            NegDomainStep::FinishConjoin { extra, count } => {
+                if vals.len() < count {
+                    return Err(domain::internal("underflow in erased_negative_base_domain"));
+                }
+                let start = vals.len() - count;
+                let mut parts = Vec::with_capacity(count.saturating_add(1));
+                for item in vals.drain(start..) {
+                    if domain::is_truth(&item) != Some(true) {
+                        parts.push(item);
+                    }
+                }
+                if let Some(cond) = extra
+                    && domain::is_truth(&cond) != Some(true)
+                {
+                    parts.push(cond);
+                }
+                vals.push(domain::conjoin(&parts, context)?);
+            }
+            NegDomainStep::FinishPiecewise { guard, guard_cond } => {
+                let Some(else_dom) = vals.pop() else {
+                    return Err(domain::internal(
+                        "missing else domain in erased_negative_base_domain",
+                    ));
+                };
+                let Some(then_dom) = vals.pop() else {
+                    return Err(domain::internal(
+                        "missing then domain in erased_negative_base_domain",
+                    ));
+                };
+                let combined = domain::combine_piecewise_condition(
+                    &guard_cond,
+                    guard,
+                    &then_dom,
+                    &else_dom,
+                    context,
+                )?;
+                vals.push(combined);
+            }
+        }
+    }
+
+    if vals.len() != 1 {
+        return Err(domain::internal(
+            "erased_negative_base_domain did not produce a single condition",
+        ));
+    }
+    vals.pop()
+        .ok_or_else(|| domain::internal("missing root in erased_negative_base_domain"))
+}
+
+/// Computes `b != 0` conditions for strict negative-exponent bases present in
+/// `before` that no longer appear in `after`.
+fn dropped_negative_base_conds(
+    before: &Term,
+    after: &Term,
+    context: &mut Context,
+) -> Result<Vec<Term>> {
+    if !before.has_negative_power() {
+        return Ok(Vec::new());
+    }
+    let pre_bases = witness::strict_negative_bases(std::slice::from_ref(before), context)?;
+    if pre_bases.is_empty() {
+        return Ok(Vec::new());
+    }
+    let post_bases = witness::strict_negative_bases(std::slice::from_ref(after), context)?;
+    let dropped = witness::subtract_sorted_terms(&pre_bases, &post_bases, context)?;
+    domain::nonzero_conditions(&dropped, context)
+}
+
+/// Conjoins any dropped strict negative-exponent base conditions from `before`
+/// into `diff.cond`.
+fn preserve_dropped_bases(
+    before: &Term,
+    diff: &mut DiffResult,
+    context: &mut Context,
+) -> Result<()> {
+    let dropped = dropped_negative_base_conds(before, &diff.term, context)?;
+    if dropped.is_empty() {
+        return Ok(());
+    }
+    let mut parts = Vec::with_capacity(dropped.len().saturating_add(1));
+    if domain::is_truth(&diff.cond) != Some(true) {
+        parts.push(diff.cond.clone());
+    }
+    parts.extend(dropped);
+    diff.cond = domain::conjoin(&parts, context)?;
+    Ok(())
 }
 
 /// Differentiates `value` with respect to `variable` `order` times.
@@ -168,7 +416,8 @@ pub(super) fn differentiate(
         };
 
         let (clean_term, witness_cond) = witness::remove_negative_exponents(&step_term, context)?;
-        let mut cond_parts = Vec::with_capacity(3);
+        let dropped_conds = dropped_negative_base_conds(&current_term, &clean_term, context)?;
+        let mut cond_parts = Vec::with_capacity(dropped_conds.len().saturating_add(3));
         cond_parts.push(current_cond);
         if domain::is_truth(&step_cond) != Some(true) {
             cond_parts.push(step_cond);
@@ -176,6 +425,7 @@ pub(super) fn differentiate(
         if domain::is_truth(&witness_cond) != Some(true) {
             cond_parts.push(witness_cond);
         }
+        cond_parts.extend(dropped_conds);
         let joined = domain::conjoin(&cond_parts, context)?;
         let simplified_cond = refine::simplify_condition_only(&joined, scope, context)?;
         if domain::is_truth(&simplified_cond) == Some(false) {
@@ -419,7 +669,7 @@ fn is_locally_continuous(
                             if term_depends(deg_term, variable, context)? {
                                 return Ok(false);
                             }
-                            let Some(deg_val) = literal_positive_u64(deg_term) else {
+                            let Some(deg_val) = classify_literal_positive_degree(deg_term) else {
                                 return Ok(false);
                             };
                             Some(deg_val)
@@ -459,8 +709,9 @@ fn is_locally_continuous(
                                     }
                                 }
                                 FunctionCut::RootFromDegreeTwo => {
-                                    let deg_val = degree.unwrap_or(2);
-                                    if deg_val >= 2
+                                    let has_cut =
+                                        !matches!(degree, Some(LiteralPositiveDegree::One));
+                                    if has_cut
                                         && !real_path
                                         && scope.query(u, Property::Positive, context)?
                                             != (Truth::True, Evidence::Proved)
@@ -654,27 +905,55 @@ fn comparison_interior(
     scope: &Assumptions,
     context: &mut Context,
 ) -> Result<Term> {
+    let order_real_ready = |context: &mut Context| -> Result<bool> {
+        let var_real =
+            scope.query(var_term, Property::Real, context)? == (Truth::True, Evidence::Proved);
+        if !var_real {
+            return Ok(false);
+        }
+        let lhs_real =
+            scope.query(lhs, Property::Real, context)? == (Truth::True, Evidence::Proved);
+        if !lhs_real {
+            return Ok(false);
+        }
+        let rhs_real =
+            scope.query(rhs, Property::Real, context)? == (Truth::True, Evidence::Proved);
+        Ok(rhs_real)
+    };
+
     if !negated {
         match relation {
-            Relation::Eq => Term::truth(lhs.equals(rhs, context)?, context),
-            Relation::Ne | Relation::Lt | Relation::Gt => {
+            Relation::Eq => {
+                let identical_total =
+                    lhs.equals(rhs, context)? && refine::is_domain_total_untracked(lhs, context)?;
+                Term::truth(identical_total, context)
+            }
+            Relation::Ne => {
                 let cont = is_locally_continuous(lhs, variable, var_term, scope, context)?
                     && is_locally_continuous(rhs, variable, var_term, scope, context)?;
                 Term::truth(cont, context)
             }
-            Relation::Le => {
-                let cont = is_locally_continuous(lhs, variable, var_term, scope, context)?
+            Relation::Lt | Relation::Gt => {
+                let open = order_real_ready(context)?
+                    && is_locally_continuous(lhs, variable, var_term, scope, context)?
                     && is_locally_continuous(rhs, variable, var_term, scope, context)?;
-                if cont {
+                Term::truth(open, context)
+            }
+            Relation::Le => {
+                let open = order_real_ready(context)?
+                    && is_locally_continuous(lhs, variable, var_term, scope, context)?
+                    && is_locally_continuous(rhs, variable, var_term, scope, context)?;
+                if open {
                     Term::comparison(Relation::Lt, lhs, rhs, context)
                 } else {
                     Term::truth(false, context)
                 }
             }
             Relation::Ge => {
-                let cont = is_locally_continuous(lhs, variable, var_term, scope, context)?
+                let open = order_real_ready(context)?
+                    && is_locally_continuous(lhs, variable, var_term, scope, context)?
                     && is_locally_continuous(rhs, variable, var_term, scope, context)?;
-                if cont {
+                if open {
                     Term::comparison(Relation::Gt, lhs, rhs, context)
                 } else {
                     Term::truth(false, context)
@@ -683,17 +962,25 @@ fn comparison_interior(
         }
     } else {
         match relation {
-            // not(a == b) -> a != b; not(a <= b) -> a > b; not(a >= b) -> a < b
-            Relation::Eq | Relation::Le | Relation::Ge => {
+            // not(a == b) -> a != b (open on C wherever continuous)
+            Relation::Eq => {
                 let cont = is_locally_continuous(lhs, variable, var_term, scope, context)?
                     && is_locally_continuous(rhs, variable, var_term, scope, context)?;
                 Term::truth(cont, context)
             }
+            // not(a <= b) -> a > b; not(a >= b) -> a < b (order relations require real path)
+            Relation::Le | Relation::Ge => {
+                let open = order_real_ready(context)?
+                    && is_locally_continuous(lhs, variable, var_term, scope, context)?
+                    && is_locally_continuous(rhs, variable, var_term, scope, context)?;
+                Term::truth(open, context)
+            }
             // not(a < b) -> a >= b, interior a > b
             Relation::Lt => {
-                let cont = is_locally_continuous(lhs, variable, var_term, scope, context)?
+                let open = order_real_ready(context)?
+                    && is_locally_continuous(lhs, variable, var_term, scope, context)?
                     && is_locally_continuous(rhs, variable, var_term, scope, context)?;
-                if cont {
+                if open {
                     Term::comparison(Relation::Gt, lhs, rhs, context)
                 } else {
                     Term::truth(false, context)
@@ -701,16 +988,21 @@ fn comparison_interior(
             }
             // not(a > b) -> a <= b, interior a < b
             Relation::Gt => {
-                let cont = is_locally_continuous(lhs, variable, var_term, scope, context)?
+                let open = order_real_ready(context)?
+                    && is_locally_continuous(lhs, variable, var_term, scope, context)?
                     && is_locally_continuous(rhs, variable, var_term, scope, context)?;
-                if cont {
+                if open {
                     Term::comparison(Relation::Lt, lhs, rhs, context)
                 } else {
                     Term::truth(false, context)
                 }
             }
-            // not(a != b) -> a == b
-            Relation::Ne => Term::truth(false, context),
+            // not(a != b) -> a == b (symmetric with !negated Relation::Eq)
+            Relation::Ne => {
+                let identical_total =
+                    lhs.equals(rhs, context)? && refine::is_domain_total_untracked(lhs, context)?;
+                Term::truth(identical_total, context)
+            }
         }
     }
 }
@@ -735,15 +1027,17 @@ fn predicate_interior(
             Term::truth(cont, context)
         }
         "positive" | "negative" => {
-            let var_real =
-                scope.query(var_term, Property::Real, context)? == (Truth::True, Evidence::Proved);
-            let cont = var_real && is_locally_continuous(u, variable, var_term, scope, context)?;
+            let real_path = scope.query(var_term, Property::Real, context)?
+                == (Truth::True, Evidence::Proved)
+                && scope.query(u, Property::Real, context)? == (Truth::True, Evidence::Proved);
+            let cont = real_path && is_locally_continuous(u, variable, var_term, scope, context)?;
             Term::truth(cont, context)
         }
         "nonnegative" => {
-            let var_real =
-                scope.query(var_term, Property::Real, context)? == (Truth::True, Evidence::Proved);
-            if var_real && is_locally_continuous(u, variable, var_term, scope, context)? {
+            let real_path = scope.query(var_term, Property::Real, context)?
+                == (Truth::True, Evidence::Proved)
+                && scope.query(u, Property::Real, context)? == (Truth::True, Evidence::Proved);
+            if real_path && is_locally_continuous(u, variable, var_term, scope, context)? {
                 let zero = Term::number(Rational::from(0_i64), context)?;
                 Term::comparison(Relation::Gt, u, &zero, context)
             } else {
@@ -751,9 +1045,10 @@ fn predicate_interior(
             }
         }
         "nonpositive" => {
-            let var_real =
-                scope.query(var_term, Property::Real, context)? == (Truth::True, Evidence::Proved);
-            if var_real && is_locally_continuous(u, variable, var_term, scope, context)? {
+            let real_path = scope.query(var_term, Property::Real, context)?
+                == (Truth::True, Evidence::Proved)
+                && scope.query(u, Property::Real, context)? == (Truth::True, Evidence::Proved);
+            if real_path && is_locally_continuous(u, variable, var_term, scope, context)? {
                 let zero = Term::number(Rational::from(0_i64), context)?;
                 Term::comparison(Relation::Lt, u, &zero, context)
             } else {
@@ -823,7 +1118,7 @@ pub(super) fn stability(
                             steps.push(StabilityStep::Visit(child.clone()));
                         }
                     }
-                    CondShape::Comparison(_) => {
+                    CondShape::Comparison(relation) => {
                         if children.len() != 2 {
                             return Err(domain::internal(
                                 "comparison condition does not have 2 operands",
@@ -831,7 +1126,24 @@ pub(super) fn stability(
                         }
                         let lhs = &children[0];
                         let rhs = &children[1];
-                        if lhs.equals(rhs, context)? {
+                        if matches!(
+                            relation,
+                            Relation::Lt | Relation::Le | Relation::Gt | Relation::Ge
+                        ) {
+                            let real_path = scope.query(var_term, Property::Real, context)?
+                                == (Truth::True, Evidence::Proved)
+                                && scope.query(lhs, Property::Real, context)?
+                                    == (Truth::True, Evidence::Proved)
+                                && scope.query(rhs, Property::Real, context)?
+                                    == (Truth::True, Evidence::Proved);
+                            if !real_path {
+                                vals.push(Term::truth(false, context)?);
+                                continue;
+                            }
+                        }
+                        if lhs.equals(rhs, context)?
+                            && refine::is_domain_total_untracked(lhs, context)?
+                        {
                             vals.push(Term::truth(true, context)?);
                         } else if is_locally_continuous(lhs, variable, var_term, scope, context)?
                             && is_locally_continuous(rhs, variable, var_term, scope, context)?
@@ -937,13 +1249,20 @@ enum DiffStep {
         real_path: bool,
         unit_interval_guard: Option<Term>,
     },
+    FinishSelectedBranch {
+        orig_branch: Term,
+    },
     FinishPiecewiseIndependent {
         guard: Term,
+        orig_then: Term,
+        orig_else: Term,
     },
     FinishPiecewiseDependent {
         orig_node: Term,
         guard: Term,
         stab: Term,
+        orig_then: Term,
+        orig_else: Term,
     },
 }
 
@@ -1013,9 +1332,20 @@ fn diff_term(
                 )?;
                 results.push(res);
             }
-            DiffStep::FinishPiecewiseIndependent { guard } => {
-                let db = pop_diff_one(&mut results)?;
-                let da = pop_diff_one(&mut results)?;
+            DiffStep::FinishSelectedBranch { orig_branch } => {
+                let mut res = pop_diff_one(&mut results)?;
+                preserve_dropped_bases(&orig_branch, &mut res, context)?;
+                results.push(res);
+            }
+            DiffStep::FinishPiecewiseIndependent {
+                guard,
+                orig_then,
+                orig_else,
+            } => {
+                let mut db = pop_diff_one(&mut results)?;
+                let mut da = pop_diff_one(&mut results)?;
+                preserve_dropped_bases(&orig_then, &mut da, context)?;
+                preserve_dropped_bases(&orig_else, &mut db, context)?;
                 let true_c = Term::truth(true, context)?;
                 let cond = domain::combine_piecewise_condition(
                     &true_c, &guard, &da.cond, &db.cond, context,
@@ -1031,9 +1361,13 @@ fn diff_term(
                 orig_node,
                 guard,
                 stab,
+                orig_then,
+                orig_else,
             } => {
-                let db = pop_diff_one(&mut results)?;
-                let da = pop_diff_one(&mut results)?;
+                let mut db = pop_diff_one(&mut results)?;
+                let mut da = pop_diff_one(&mut results)?;
+                preserve_dropped_bases(&orig_then, &mut da, context)?;
+                preserve_dropped_bases(&orig_else, &mut db, context)?;
                 let true_c = Term::truth(true, context)?;
                 let inner_term = Term::piecewise(&guard, &da.term, &db.term, context)?;
                 let inner_cond = domain::combine_piecewise_condition(
@@ -1107,9 +1441,14 @@ fn visit_diff_node(
     }
 
     if !term_depends(&node, variable, context)? {
+        let cond = if node.has_negative_power() && contains_piecewise(&node, context)? {
+            erased_negative_base_domain(&node, context)?
+        } else {
+            Term::truth(true, context)?
+        };
         results.push(DiffResult {
             term: Term::number(Rational::from(0_i64), context)?,
-            cond: Term::truth(true, context)?,
+            cond,
         });
         return Ok(());
     }
@@ -1151,9 +1490,12 @@ fn visit_diff_node(
                 return Err(domain::internal("power term without parts"));
             };
             if exp == 0 {
+                let bases = witness::strict_negative_bases(std::slice::from_ref(base), context)?;
+                let conds = domain::nonzero_conditions(&bases, context)?;
+                let cond = domain::conjoin(&conds, context)?;
                 results.push(DiffResult {
                     term: Term::number(Rational::from(0_i64), context)?,
-                    cond: Term::truth(true, context)?,
+                    cond,
                 });
                 return Ok(());
             }
@@ -1214,17 +1556,30 @@ fn visit_diff_call(
                         results.push(DiffResult { term: formal, cond });
                         return Ok(());
                     }
-                    let Some(deg_u64) = literal_positive_u64(deg_term) else {
+                    let Some(deg_kind) = classify_literal_positive_degree(deg_term) else {
                         let formal = formal_derivative(&node, variable, context)?;
                         let cond = Term::defined(&formal, context)?;
                         results.push(DiffResult { term: formal, cond });
                         return Ok(());
                     };
-                    if deg_u64 == 1 {
-                        steps.push(DiffStep::Visit(operand));
-                        return Ok(());
+                    match deg_kind {
+                        LiteralPositiveDegree::One => {
+                            steps.push(DiffStep::Visit(operand));
+                            return Ok(());
+                        }
+                        LiteralPositiveDegree::Small(deg_u64) => Some(deg_u64),
+                        LiteralPositiveDegree::ExceedsU64 => {
+                            context.check_width_at(
+                                LimitField::Exponent,
+                                i64::MAX as u64,
+                                None,
+                                None,
+                            )?;
+                            return Err(domain::internal(
+                                "degree exceeding u64::MAX bypassed exponent width check",
+                            ));
+                        }
                     }
-                    Some(deg_u64)
                 } else {
                     None
                 };
@@ -1323,16 +1678,26 @@ fn visit_diff_call(
                 let g_simp = refine::simplify_condition_only(g, scope, context)?;
                 match domain::is_truth(&g_simp) {
                     Some(true) => {
+                        steps.push(DiffStep::FinishSelectedBranch {
+                            orig_branch: a.clone(),
+                        });
                         steps.push(DiffStep::Visit(a.clone()));
                         Ok(())
                     }
                     Some(false) => {
+                        steps.push(DiffStep::FinishSelectedBranch {
+                            orig_branch: b.clone(),
+                        });
                         steps.push(DiffStep::Visit(b.clone()));
                         Ok(())
                     }
                     None => {
                         if !cond_depends(&g_simp, variable, context)? {
-                            steps.push(DiffStep::FinishPiecewiseIndependent { guard: g_simp });
+                            steps.push(DiffStep::FinishPiecewiseIndependent {
+                                guard: g_simp,
+                                orig_then: a.clone(),
+                                orig_else: b.clone(),
+                            });
                             steps.push(DiffStep::Visit(b.clone()));
                             steps.push(DiffStep::Visit(a.clone()));
                             Ok(())
@@ -1349,6 +1714,8 @@ fn visit_diff_call(
                                     orig_node: node.clone(),
                                     guard: g_simp,
                                     stab,
+                                    orig_then: a.clone(),
+                                    orig_else: b.clone(),
                                 });
                                 steps.push(DiffStep::Visit(b.clone()));
                                 steps.push(DiffStep::Visit(a.clone()));
