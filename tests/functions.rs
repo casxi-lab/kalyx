@@ -5363,6 +5363,13 @@ fn seeded_series_product_and_exp_log_roundtrip_properties() {
             );
         }
         assert_eq!(s_fg.order(), order);
+        let fv_fg = parse_fv(&prod_src, empty.clone(), c);
+        assert!(
+            s_fg.condition().equals(fv_fg.condition(), c).unwrap(),
+            "case {case_idx} (`{prod_src}` at {center_src}, order {order}): condition mismatch: got `{}` != `{}`",
+            s_fg.condition().display(c).unwrap(),
+            fv_fg.condition().display(c).unwrap()
+        );
     }
 
     // Part B: 28 seeded `exp(log(f))` roundtrip cases on proved-positive / off-cut regular inputs.
@@ -6110,6 +6117,25 @@ fn log_and_sqrt_at_zero_and_branch_cuts_stay_unevaluated_not_laurent() {
     for &(scope, expr_src, center_src) in unevaluated_cases {
         let s = expand_series(expr_src, scope.clone(), "x", center_src, 4, c);
         assert_series_unevaluated(&s, "x", center_src, 4, c);
+    }
+
+    // Branch points at 0 must also stay unevaluated at order == 0 (never empty Taylor O(x^0)).
+    for expr_src in ["log(x)", "sqrt(x)", "rootn(x, 3)"] {
+        let s0 = expand_series(expr_src, empty.clone(), "x", "0", 0, c);
+        assert_series_unevaluated(&s0, "x", "0", 0, c);
+    }
+
+    // Raw negative-exponent witnesses constructed via `FunctionValue::new` must retain their
+    // nonzero base conditions in `SeriesExpansion::condition()`.
+    let zero_center = parse("0", c).unwrap();
+    let truth_true = Term::truth(true, c).unwrap();
+    for (raw_src, expected_cond) in [("0 * x^(-1)", "x != 0"), ("0 * y^(-1)", "y != 0")] {
+        let raw_term = parse(raw_src, c).unwrap();
+        let raw_fv = FunctionValue::new(raw_term, truth_true.clone(), empty.clone(), c).unwrap();
+        let s = raw_fv.series("x", &zero_center, 3, c).unwrap();
+        assert!(s.is_evaluated());
+        assert!(s.coefficients().unwrap().is_empty());
+        assert_eq!(s.condition().display(c).unwrap(), expected_cond);
     }
 
     assert_eq!(c.retained(), Storage::ZERO);

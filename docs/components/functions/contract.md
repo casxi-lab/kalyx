@@ -601,9 +601,11 @@ whenever analyticity or a nonzero leading coefficient cannot be proved:
   with no separate per-function tables:
   - Negative operand valuation (essential singularity) or any formal call
     (`piecewise`, `derivative`, `substitute`) yields an unevaluated expansion.
-  - Real-support functions (`asin`, `acos`, `atan`, `abs`) require `variable`,
-    `center`, the operand term, and every operand series coefficient to be
-    proved `Real` under `self.assumptions()`, else unevaluated.
+  - Real-path-only functions (`FunctionSupport::Real` for `asin`, `acos`,
+    `atan`, and `FunctionAnalyticity::NotAnalytic` for `abs`) require
+    `variable`, `center`, the operand term, and every operand series
+    coefficient to be proved `Real` under `self.assumptions()`, else
+    unevaluated.
   - Branch-cut functions (`log`, `sqrt`, and `rootn` for literal integer degree
     $n \ge 2$) require $u_0$ to be proved off $(-\infty, 0]$ (either proved
     `Positive` or refuted `Real`), keeping branch points and branch-cut points

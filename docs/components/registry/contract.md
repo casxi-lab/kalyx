@@ -201,9 +201,8 @@ empty, is an ordinary value of its slot.
 | 38 | Other fields | Analyticity | `analyticity` | 11 |
 | 39 | Other fields | Property inference | `inference` | 11 |
 
-So 24 slots are filled, 23 for the eleven records and the regular-point
-method for eight of them, and 15 are exempt. The sources that a record
-relies on are not a slot: they are the DLMF sections of the
+So 24 slots are filled for all eleven records, and 15 are exempt. The sources
+that a record relies on are not a slot: they are the DLMF sections of the
 [normative source](#normative-source).
 
 ### Node, domain and branch cuts
@@ -784,7 +783,9 @@ The remaining deviation is corrected as part of later work, which is planned:
 5. **Negative examples of the corrected deviations.**
    `log_value_on_the_cut_is_not_from_below`,
    `exp_log_keeps_the_domain_of_its_left_side`, `abs_is_not_analytic`,
-   `unregistered_names_are_not_resolved`, and, in `tests/terms.rs`,
+   `unregistered_names_are_not_resolved`,
+   `registry_fills_asin_acos_atan_expansion_slots_with_zero_non_exempt_empty`,
+   and, in `tests/terms.rs`,
    `rootn_degrees_outside_the_positive_integers_fail` and
    `rootn_degree_beyond_max_exponent_is_a_resource_limit`.
 6. **No context.** `lookup_and_record_access_take_no_context` binds lookup,

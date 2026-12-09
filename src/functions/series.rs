@@ -207,7 +207,9 @@ impl SeriesExpansion {
     /// As [`Term::equals`] and [`FunctionValue::equals`], plus the request
     /// failures of the charges.
     pub fn equals(&self, other: &Self, context: &mut Context) -> Result<bool> {
-        context.charge(SERIES_CHARGE)?;
+        let name_work =
+            (self.variable.len().min(other.variable.len()) as u64).saturating_add(SERIES_CHARGE);
+        context.charge(name_work)?;
         if self.variable != other.variable || self.order != other.order {
             return Ok(false);
         }
@@ -1771,7 +1773,18 @@ pub(super) fn series(
     context.check_width_at(LimitField::Exponent, MAX_SERIES_POWER, Some(order), None)?;
 
     let scope = value.assumptions();
-    let simplified_cond = refine::simplify_condition_only(value.condition(), scope, context)?;
+    let (expanded_term, base_cond) = if value.term().has_negative_power() {
+        let (clean, witness_cond) = witness::remove_negative_exponents(value.term(), context)?;
+        let merged = if domain::is_truth(&witness_cond) == Some(true) {
+            value.condition().clone()
+        } else {
+            domain::conjoin(&[value.condition().clone(), witness_cond], context)?
+        };
+        (clean, merged)
+    } else {
+        (value.term().clone(), value.condition().clone())
+    };
+    let simplified_cond = refine::simplify_condition_only(&base_cond, scope, context)?;
     if domain::is_truth(&simplified_cond) == Some(false) {
         return Err(Error::new(
             FaultKind::OutsideDomain,
@@ -1795,7 +1808,7 @@ pub(super) fn series(
         context.charge(SERIES_CHARGE)?;
         env.extra_conds.clear();
         let outcome = expand_term(
-            value.term(),
+            &expanded_term,
             variable,
             &var_term,
             center,
