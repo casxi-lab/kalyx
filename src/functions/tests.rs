@@ -1021,3 +1021,438 @@ fn assumption_interior_domain_interior_and_piecewise_stability_rules() {
         Some(true)
     );
 }
+
+#[test]
+fn jet_order_propagation_for_inverse_multiply_and_composition() {
+    use std::collections::BTreeMap;
+
+    use super::series::{EXACT, Jet, JetEnv, JetOutcome, exp_jet, sin_cos_jets};
+
+    let mut context = ctx();
+    let empty = Assumptions::new();
+    let mut env = JetEnv::new(&empty);
+    let one = Term::number(Rational::from(1_i64), &mut context).unwrap();
+    let a_sym = Term::symbol("a", &mut context).unwrap();
+
+    // 1. `Jet::inverse` order propagation: M - 2*v.
+    // g = t^2 + O(t^6) => 1/g = t^(-2) + O(t^2) (order = 6 - 2*2 = 2).
+    let g = Jet {
+        terms: BTreeMap::from([(2, one.clone())]),
+        order: 6,
+    };
+    let JetOutcome::Ready(inv_g) = g.inverse(10, &mut env, &mut context).unwrap() else {
+        panic!("expected Ready for inverse of t^2 + O(t^6)");
+    };
+    assert_eq!(inv_g.order, 2);
+    assert_eq!(inv_g.terms.len(), 1);
+    assert!(
+        inv_g
+            .terms
+            .get(&-2)
+            .unwrap()
+            .equals(&one, &mut context)
+            .unwrap()
+    );
+
+    // 0 + O(t^4) => NeedMoreOrder; exact 0 => Unevaluated; hidden-zero a + t => Unevaluated.
+    let zero_trunc = Jet {
+        terms: BTreeMap::new(),
+        order: 4,
+    };
+    assert!(matches!(
+        zero_trunc.inverse(10, &mut env, &mut context).unwrap(),
+        JetOutcome::NeedMoreOrder
+    ));
+    let zero_exact = Jet {
+        terms: BTreeMap::new(),
+        order: EXACT,
+    };
+    assert!(matches!(
+        zero_exact.inverse(10, &mut env, &mut context).unwrap(),
+        JetOutcome::Unevaluated
+    ));
+    let hidden_zero = Jet {
+        terms: BTreeMap::from([(0, a_sym), (1, one.clone())]),
+        order: 4,
+    };
+    assert!(matches!(
+        hidden_zero.inverse(10, &mut env, &mut context).unwrap(),
+        JetOutcome::Unevaluated
+    ));
+
+    // 2. `Jet::multiply` order propagation: min(a.order + vb, b.order + va).
+    // a = t^(-1) + O(t^3), b = t^2 + O(t^5) => order = min(3 + 2, 5 + (-1)) = 4.
+    let a = Jet {
+        terms: BTreeMap::from([(-1, one.clone())]),
+        order: 3,
+    };
+    let b = Jet {
+        terms: BTreeMap::from([(2, one.clone())]),
+        order: 5,
+    };
+    let prod = a.multiply(&b, 10, &mut env, &mut context).unwrap();
+    assert_eq!(prod.order, 4);
+    assert_eq!(prod.terms.len(), 1);
+    assert!(
+        prod.terms
+            .get(&1)
+            .unwrap()
+            .equals(&one, &mut context)
+            .unwrap()
+    );
+
+    // 3. Composition on truncated `u = t^2 + O(t^4)` must stop at order 4
+    // without fabricating a `t^4` term.
+    let u = Jet {
+        terms: BTreeMap::from([(2, one.clone())]),
+        order: 4,
+    };
+    let exp_u = exp_jet(&u, 10, &mut env, &mut context).unwrap();
+    assert_eq!(exp_u.order, 4);
+    assert!(
+        exp_u
+            .terms
+            .get(&0)
+            .unwrap()
+            .equals(&one, &mut context)
+            .unwrap()
+    );
+    assert!(
+        exp_u
+            .terms
+            .get(&2)
+            .unwrap()
+            .equals(&one, &mut context)
+            .unwrap()
+    );
+    assert!(!exp_u.terms.contains_key(&4));
+
+    let (sin_u, cos_u) = sin_cos_jets(&u, 10, &mut env, &mut context).unwrap();
+    assert_eq!(sin_u.order, 4);
+    assert_eq!(cos_u.order, 4);
+    assert!(
+        sin_u
+            .terms
+            .get(&2)
+            .unwrap()
+            .equals(&one, &mut context)
+            .unwrap()
+    );
+    assert!(!sin_u.terms.contains_key(&4));
+    assert!(
+        cos_u
+            .terms
+            .get(&0)
+            .unwrap()
+            .equals(&one, &mut context)
+            .unwrap()
+    );
+    assert!(!cos_u.terms.contains_key(&4));
+}
+
+#[test]
+fn series_reads_all_eleven_expansion_slots_and_tangent_pole_slot() {
+    use crate::assumptions::Property;
+
+    let mut context = ctx();
+    let empty = Assumptions::new();
+    let x_real = empty.with("x", Property::Real, true, &mut context).unwrap();
+
+    type SeriesCase<'a> = (&'a Assumptions, &'a str, &'a str, u64, &'a [(i64, &'a str)]);
+    let cases: [SeriesCase<'_>; 13] = [
+        (&empty, "sin(x)", "0", 4, &[(1, "1"), (3, "-1/6")]),
+        (&empty, "cos(x)", "0", 4, &[(0, "1"), (2, "-1/2")]),
+        (&empty, "tan(x)", "0", 4, &[(1, "1"), (3, "1/3")]),
+        (
+            &empty,
+            "tan(x)",
+            "pi/2",
+            4,
+            &[(-1, "-1"), (1, "1/3"), (3, "1/45")],
+        ),
+        (
+            &x_real,
+            "asin(x)",
+            "0",
+            6,
+            &[(1, "1"), (3, "1/6"), (5, "3/40")],
+        ),
+        (
+            &x_real,
+            "acos(x)",
+            "0",
+            6,
+            &[(0, "1/2*pi"), (1, "-1"), (3, "-1/6"), (5, "-3/40")],
+        ),
+        (
+            &x_real,
+            "atan(x)",
+            "0",
+            6,
+            &[(1, "1"), (3, "-1/3"), (5, "1/5")],
+        ),
+        (
+            &empty,
+            "exp(x)",
+            "0",
+            4,
+            &[(0, "1"), (1, "1"), (2, "1/2"), (3, "1/6")],
+        ),
+        (
+            &empty,
+            "log(x)",
+            "1",
+            4,
+            &[(1, "1"), (2, "-1/2"), (3, "1/3")],
+        ),
+        (
+            &empty,
+            "sqrt(x)",
+            "4",
+            3,
+            &[(0, "2"), (1, "1/4"), (2, "-1/64")],
+        ),
+        (
+            &empty,
+            "rootn(x, 3)",
+            "8",
+            3,
+            &[(0, "2"), (1, "1/12"), (2, "-1/288")],
+        ),
+        (&x_real, "abs(x)", "1", 3, &[(0, "1"), (1, "1")]),
+        (&x_real, "abs(x)", "-2", 3, &[(0, "2"), (1, "-1")]),
+    ];
+
+    super::reset_series_counters();
+    super::reset_refine_counters();
+    for (idx, (scope, expr_src, center_src, order, want)) in cases.iter().enumerate() {
+        let fv = FunctionValue::parse(expr_src, (*scope).clone(), &mut context).unwrap();
+        let center = parse(center_src, &mut context).unwrap();
+        let s = fv.series("x", &center, *order, &mut context).unwrap();
+        assert!(s.is_evaluated(), "expected evaluated at idx={idx}");
+        let coeffs = s.coefficients().unwrap();
+        assert_eq!(
+            coeffs.len(),
+            want.len(),
+            "coeff count mismatch at idx={idx}: got {}",
+            s.display(&mut context).unwrap()
+        );
+        for ((got_k, got_t), (want_k, want_src)) in coeffs.iter().zip(want.iter()) {
+            assert_eq!(got_k, want_k, "exponent mismatch at idx={idx}");
+            let want_t = parse(want_src, &mut context).unwrap();
+            assert!(
+                got_t.equals(&want_t, &mut context).unwrap(),
+                "coeff mismatch at idx={idx} k={got_k}: got {}",
+                got_t.display(&mut context).unwrap()
+            );
+        }
+    }
+
+    let exp_counts = super::series_registry_expansion_counts();
+    for (slot, &hits) in exp_counts.iter().enumerate() {
+        assert!(
+            hits >= 1,
+            "expected at least one expansion slot read for slot={slot}, counts={exp_counts:?}"
+        );
+    }
+    let pole_counts = super::series_registry_pole_counts();
+    assert!(
+        pole_counts[2] >= 1,
+        "expected tan pole_expansion hit, counts={pole_counts:?}"
+    );
+    for (slot, &hits) in pole_counts.iter().enumerate() {
+        if slot != 2 {
+            assert_eq!(
+                hits, 0,
+                "unexpected pole_expansion hit for slot={slot}, counts={pole_counts:?}"
+            );
+        }
+    }
+    // Series expansion must never invoke `FunctionValue::refine`.
+    assert_eq!(super::refine_registry_items_count(), 0);
+    assert_eq!(super::refine_registry_identity_count(), 0);
+    assert_eq!(super::refine_assumptions_query_count(), 0);
+}
+
+#[test]
+fn series_handles_nonzero_centers_cuts_hidden_zeros_and_display() {
+    use crate::assumptions::Property;
+    use crate::context::StorageCost;
+    use crate::{LimitField, LimitId};
+
+    let mut context = ctx();
+    let empty = Assumptions::new();
+    let x_real = empty.with("x", Property::Real, true, &mut context).unwrap();
+    let x_zero = empty.with("x", Property::Zero, true, &mut context).unwrap();
+    let a_pos = empty
+        .with("a", Property::Positive, true, &mut context)
+        .unwrap();
+
+    // Non-zero center for asin(x) at 1/2: clean cancellation of sqrt(3) witnesses.
+    let fv_asin = FunctionValue::parse("asin(x)", x_real.clone(), &mut context).unwrap();
+    let half = parse("1/2", &mut context).unwrap();
+    let s_asin = fv_asin.series("x", &half, 3, &mut context).unwrap();
+    assert!(s_asin.is_evaluated());
+    let coeffs = s_asin.coefficients().unwrap();
+    assert_eq!(coeffs.len(), 3);
+    assert_eq!(coeffs[0].0, 0);
+    assert!(
+        coeffs[0]
+            .1
+            .equals(&parse("asin(1/2)", &mut context).unwrap(), &mut context)
+            .unwrap()
+    );
+    assert_eq!(coeffs[1].0, 1);
+    assert!(
+        coeffs[1]
+            .1
+            .equals(
+                &parse("sqrt(3/4)^(-1)", &mut context).unwrap(),
+                &mut context
+            )
+            .unwrap()
+    );
+    assert_eq!(coeffs[2].0, 2);
+    assert!(
+        coeffs[2]
+            .1
+            .equals(
+                &parse("1/3*sqrt(3/4)^(-1)", &mut context).unwrap(),
+                &mut context
+            )
+            .unwrap()
+    );
+
+    // Off-cut complex center `i` succeeds for both `log(x)` and `sqrt(x)`.
+    let imag = parse("i", &mut context).unwrap();
+    let fv_log = FunctionValue::parse("log(x)", empty.clone(), &mut context).unwrap();
+    let s_log_i = fv_log.series("x", &imag, 3, &mut context).unwrap();
+    assert!(s_log_i.is_evaluated());
+    assert_eq!(
+        s_log_i.display(&mut context).unwrap(),
+        "series(x, center: i, order: 3; coefficients: [0: log(i), 1: -i, 2: 1/2]; O((x-(i))^3))"
+    );
+    let fv_sqrt = FunctionValue::parse("sqrt(x)", empty.clone(), &mut context).unwrap();
+    let s_sqrt_i = fv_sqrt.series("x", &imag, 2, &mut context).unwrap();
+    assert!(s_sqrt_i.is_evaluated());
+    assert_eq!(s_sqrt_i.coefficients().unwrap()[0].0, 0);
+
+    // Branch cuts, branch points, cusps, missing real-path, hidden zeros,
+    // essential singularities, and formal calls return unevaluated expansions.
+    let uneval_cases: [(&Assumptions, &str, &str); 11] = [
+        (&empty, "log(x)", "0"),
+        (&empty, "log(x)", "-1"),
+        (&empty, "sqrt(x)", "0"),
+        (&empty, "rootn(x, 3)", "-1"),
+        (&x_real, "abs(x)", "0"),
+        (&empty, "abs(x)", "1"),
+        (&x_real, "asin(x)", "1"),
+        (&empty, "asin(x)", "0"),
+        (&empty, "tan(x)", "1"),
+        (&empty, "exp(1/x)", "0"),
+        (&x_real, "piecewise(x > 0, x, -x)", "0"),
+    ];
+    for (idx, (scope, expr_src, center_src)) in uneval_cases.iter().enumerate() {
+        let fv = FunctionValue::parse(expr_src, (*scope).clone(), &mut context).unwrap();
+        let center = parse(center_src, &mut context).unwrap();
+        let s = fv.series("x", &center, 3, &mut context).unwrap();
+        assert!(
+            !s.is_evaluated(),
+            "expected unevaluated at idx={idx}, got {}",
+            s.display(&mut context).unwrap()
+        );
+        assert!(s.coefficients().is_none());
+        let expected_text = format!("series(x, center: {center_src}, order: 3; unevaluated)");
+        assert_eq!(s.display(&mut context).unwrap(), expected_text);
+    }
+
+    // Order 0 at pole vs regular point, and precision lifting across a triple pole.
+    let zero = parse("0", &mut context).unwrap();
+    let fv_inv = FunctionValue::parse("1/x", empty.clone(), &mut context).unwrap();
+    let s_inv0 = fv_inv.series("x", &zero, 0, &mut context).unwrap();
+    assert_eq!(
+        s_inv0.display(&mut context).unwrap(),
+        "series(x, center: 0, order: 0; coefficients: [-1: 1]; O((x-(0))^0))"
+    );
+    let fv_sin = FunctionValue::parse("sin(x)", empty.clone(), &mut context).unwrap();
+    let s_sin0 = fv_sin.series("x", &zero, 0, &mut context).unwrap();
+    assert_eq!(
+        s_sin0.display(&mut context).unwrap(),
+        "series(x, center: 0, order: 0; coefficients: []; O((x-(0))^0))"
+    );
+    let fv_triple = FunctionValue::parse("1/(x^2 * sin(x))", empty.clone(), &mut context).unwrap();
+    let s_triple = fv_triple.series("x", &zero, 2, &mut context).unwrap();
+    assert!(s_triple.is_evaluated());
+    assert_eq!(
+        s_triple.display(&mut context).unwrap(),
+        "series(x, center: 0, order: 2; coefficients: [-3: 1, -1: 1/6, 1: 7/360]; O((x-(0))^2))"
+    );
+
+    // FEX-R09 separation: constant `sqrt(a^2)` under `a: positive` is NOT refined to `a`.
+    let fv_const = FunctionValue::parse("sqrt(a^2)", a_pos, &mut context).unwrap();
+    let s_const = fv_const.series("x", &zero, 2, &mut context).unwrap();
+    assert!(s_const.is_evaluated());
+    assert_eq!(
+        s_const.coefficients().unwrap()[0]
+            .1
+            .display(&mut context)
+            .unwrap(),
+        "sqrt(a^2)"
+    );
+
+    // Accessors, `equals`, `StorageCost`, and exact `output_used` byte accounting.
+    let s_dup = fv_sin.series("x", &zero, 4, &mut context).unwrap();
+    let s_dup2 = fv_sin.series("x", &zero, 4, &mut context).unwrap();
+    assert_eq!(s_dup.variable(), "x");
+    assert_eq!(s_dup.order(), 4);
+    assert!(s_dup.center().equals(&zero, &mut context).unwrap());
+    assert!(s_dup.source().equals(&fv_sin, &mut context).unwrap());
+    assert!(s_dup.equals(&s_dup2, &mut context).unwrap());
+    assert!(!s_dup.equals(&s_sin0, &mut context).unwrap());
+    assert!(s_dup.storage().nodes > 0 && s_dup.storage().bytes > 0);
+
+    let out_before = context.output_used();
+    let text = s_dup.display(&mut context).unwrap();
+    assert_eq!(
+        context.output_used() - out_before,
+        text.len() as u64,
+        "display output accounting must match exact string length"
+    );
+    let mut tight_out = Context::new(
+        Limits::new().with_max_output_bytes((text.len() - 1) as u64),
+        CancelFlag::new(),
+    );
+    let err_out = s_dup.display(&mut tight_out).unwrap_err();
+    assert_eq!(err_out.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err_out.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::OutputBytes)
+    );
+
+    // Input validation errors.
+    let err_bad_var = fv_sin.series("1x", &zero, 2, &mut context).unwrap_err();
+    assert_eq!(err_bad_var.kind(), ErrorKind::Fault(FaultKind::Syntax));
+    let err_res_var = fv_sin.series("pi", &zero, 2, &mut context).unwrap_err();
+    assert_eq!(err_res_var.kind(), ErrorKind::Fault(FaultKind::Unsupported));
+    let cond = parse_condition("x > 0", &mut context).unwrap();
+    let err_cond_center = fv_sin.series("x", &cond, 2, &mut context).unwrap_err();
+    assert_eq!(err_cond_center.kind(), ErrorKind::Fault(FaultKind::Syntax));
+    let sym_c = parse("y + 1", &mut context).unwrap();
+    let err_sym_center = fv_sin.series("x", &sym_c, 2, &mut context).unwrap_err();
+    assert_eq!(
+        err_sym_center.kind(),
+        ErrorKind::Fault(FaultKind::UnknownSymbol)
+    );
+    let fv_false_dom = FunctionValue::parse("log(x)", x_zero, &mut context).unwrap();
+    let err_dom = fv_false_dom
+        .series("x", &zero, 2, &mut context)
+        .unwrap_err();
+    assert_eq!(err_dom.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+    let mut tight_exp = Context::new(Limits::new().with_max_exponent(3), CancelFlag::new());
+    let err_ord = fv_sin.series("x", &zero, 4, &mut tight_exp).unwrap_err();
+    assert_eq!(err_ord.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err_ord.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::Exponent)
+    );
+}

@@ -815,15 +815,14 @@ const DERIVATIVES: [(FunctionDerivative, FunctionRegion); 11] = [
     (FunctionDerivative::Sign, FunctionRegion::RealNonzero),
 ];
 
-/// The regular-point methods of the contract; `asin`, `acos` and `atan`
-/// have none yet.
+/// The regular-point methods of the contract.
 const EXPANSIONS: [FunctionExpansion; 11] = [
     FunctionExpansion::SineRecurrence,
     FunctionExpansion::CosineRecurrence,
     FunctionExpansion::TangentQuotient,
-    FunctionExpansion::Empty,
-    FunctionExpansion::Empty,
-    FunctionExpansion::Empty,
+    FunctionExpansion::ArcsineIntegral,
+    FunctionExpansion::ArccosineIntegral,
+    FunctionExpansion::ArctangentIntegral,
     FunctionExpansion::ExponentialRecurrence,
     FunctionExpansion::LogarithmIntegral,
     FunctionExpansion::RootComposition,
@@ -922,8 +921,7 @@ fn items_are_those_of_the_contract() {
         assert_eq!(items.output_name, FunctionOutputName::Empty);
         assert_eq!(items.dimensions, FunctionDimensions::Empty);
     }
-    // The 24 filled slots: 23 hold a value for each of the 11 records, and
-    // the regular-point method for 8, without `asin`, `acos` and `atan`.
+    // All 24 non-exempt slots hold a value for each of the 11 records.
     let counts = [
         filled(|i| i.domain == FunctionDomain::Empty),
         filled(|i| i.support == FunctionSupport::Empty),
@@ -945,14 +943,62 @@ fn items_are_those_of_the_contract() {
         filled(|i| i.zeros_and_poles == FunctionZerosAndPoles::Empty),
         filled(|i| i.derivative == FunctionDerivative::Empty),
         filled(|i| i.region == FunctionRegion::Empty),
+        filled(|i| i.expansion == FunctionExpansion::Empty),
         filled(|i| i.pole_expansion == FunctionPoleExpansion::Empty),
         filled(|i| i.analyticity == FunctionAnalyticity::Empty),
         filled(|i| i.inference == FunctionInference::Empty),
     ];
-    assert_eq!(counts, [11; 23]);
-    assert_eq!(filled(|i| i.expansion == FunctionExpansion::Empty), 8);
-    for id in [FunctionId::Asin, FunctionId::Acos, FunctionId::Atan] {
-        assert_eq!(items(id).expansion, FunctionExpansion::Empty, "{id:?}");
+    assert_eq!(counts, [11; 24]);
+}
+
+#[test]
+fn registry_fills_asin_acos_atan_expansion_slots_with_zero_non_exempt_empty() {
+    assert_eq!(
+        items(FunctionId::Asin).expansion,
+        FunctionExpansion::ArcsineIntegral
+    );
+    assert_eq!(
+        items(FunctionId::Acos).expansion,
+        FunctionExpansion::ArccosineIntegral
+    );
+    assert_eq!(
+        items(FunctionId::Atan).expansion,
+        FunctionExpansion::ArctangentIntegral
+    );
+
+    for (id, key, _) in KEYS {
+        let entry = items(id);
+        assert_ne!(entry.expansion, FunctionExpansion::Empty, "{key}");
+        assert_ne!(entry.domain, FunctionDomain::Empty, "{key}");
+        assert_ne!(entry.support, FunctionSupport::Empty, "{key}");
+        assert_ne!(entry.cut, FunctionCut::Empty, "{key}");
+        assert_ne!(entry.closed_side, FunctionClosedSide::Empty, "{key}");
+        assert_ne!(entry.cut_value, FunctionCutValue::Empty, "{key}");
+        assert_ne!(entry.principal_range, FunctionRange::Empty, "{key}");
+        assert_ne!(entry.at_zero, FunctionPointValue::Empty, "{key}");
+        assert_ne!(entry.at_one, FunctionPointValue::Empty, "{key}");
+        assert_ne!(entry.at_minus_one, FunctionPointValue::Empty, "{key}");
+        assert_ne!(entry.at_unit, FunctionPointValue::Empty, "{key}");
+        assert_ne!(entry.family, FunctionFamily::Empty, "{key}");
+        assert!(
+            !entry.quarter_turns.contains(&FunctionQuarterValue::Empty),
+            "{key}"
+        );
+        assert_ne!(
+            entry.undefined_points,
+            FunctionUndefinedPoints::Empty,
+            "{key}"
+        );
+        assert_ne!(entry.period, FunctionPeriod::Empty, "{key}");
+        assert_ne!(entry.parity, FunctionParity::Empty, "{key}");
+        assert_ne!(entry.sign_rule, FunctionSignRule::Empty, "{key}");
+        assert_ne!(entry.conjugation, FunctionConjugation::Empty, "{key}");
+        assert_ne!(entry.zeros_and_poles, FunctionZerosAndPoles::Empty, "{key}");
+        assert_ne!(entry.derivative, FunctionDerivative::Empty, "{key}");
+        assert_ne!(entry.region, FunctionRegion::Empty, "{key}");
+        assert_ne!(entry.pole_expansion, FunctionPoleExpansion::Empty, "{key}");
+        assert_ne!(entry.analyticity, FunctionAnalyticity::Empty, "{key}");
+        assert_ne!(entry.inference, FunctionInference::Empty, "{key}");
     }
 }
 

@@ -11,10 +11,10 @@
 //! evaluation; the connection rules; and the other fields. Every slot is a
 //! fieldless enumeration or an array of them, a template that its reader
 //! interprets with an exhaustive `match`. Every slot enumeration has the
-//! variant `Empty`, which only the slots of the exemption list and the
-//! regular-point method of `asin`, `acos` and `atan` hold; a value such as
-//! `NoValue` or `NoCut` is an ordinary value of its slot. `IDENTITIES`
-//! holds the ten entries of the identity list.
+//! variant `Empty`, which only the 15 slots of the exemption list hold; every
+//! other slot is filled for all eleven records, and a value such as `NoValue`
+//! or `NoCut` is an ordinary value of its slot. `IDENTITIES` holds the ten
+//! entries of the identity list.
 //!
 //! The module is written to be proved, in the shapes of the qualification
 //! cases `registry-records` and `registry-items`: the records are plain
@@ -560,6 +560,12 @@ pub(crate) enum FunctionExpansion {
     TangentQuotient,
     /// $\exp(\log(u)/n)$ for the degree $n$ of the call.
     RootComposition,
+    /// The value at $u_0$ plus the formal integral of $u' / \sqrt{1 - u^2}$.
+    ArcsineIntegral,
+    /// The value at $u_0$ plus the formal integral of $-u' / \sqrt{1 - u^2}$.
+    ArccosineIntegral,
+    /// The value at $u_0$ plus the formal integral of $u' / (1 + u^2)$.
+    ArctangentIntegral,
     /// The series of $u$ for a constant term proved positive, and of $-u$
     /// for one proved negative.
     ModulusSign,
@@ -985,7 +991,7 @@ static ITEMS: [FunctionItems; 11] = [
         zeros_and_poles: FunctionZerosAndPoles::ZeroAtOrigin,
         derivative: FunctionDerivative::Arcsine,
         region: FunctionRegion::RealOpenUnitInterval,
-        expansion: FunctionExpansion::Empty,
+        expansion: FunctionExpansion::ArcsineIntegral,
         pole_expansion: FunctionPoleExpansion::NoPoles,
         branch_expansion: FunctionBranchExpansion::Empty,
         at_plus_infinity: FunctionAtInfinity::Empty,
@@ -1032,7 +1038,7 @@ static ITEMS: [FunctionItems; 11] = [
         zeros_and_poles: FunctionZerosAndPoles::ZeroAtOne,
         derivative: FunctionDerivative::Arccosine,
         region: FunctionRegion::RealOpenUnitInterval,
-        expansion: FunctionExpansion::Empty,
+        expansion: FunctionExpansion::ArccosineIntegral,
         pole_expansion: FunctionPoleExpansion::NoPoles,
         branch_expansion: FunctionBranchExpansion::Empty,
         at_plus_infinity: FunctionAtInfinity::Empty,
@@ -1079,7 +1085,7 @@ static ITEMS: [FunctionItems; 11] = [
         zeros_and_poles: FunctionZerosAndPoles::ZeroAtOrigin,
         derivative: FunctionDerivative::Arctangent,
         region: FunctionRegion::RealLine,
-        expansion: FunctionExpansion::Empty,
+        expansion: FunctionExpansion::ArctangentIntegral,
         pole_expansion: FunctionPoleExpansion::NoPoles,
         branch_expansion: FunctionBranchExpansion::Empty,
         at_plus_infinity: FunctionAtInfinity::Empty,

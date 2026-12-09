@@ -52,9 +52,12 @@ mod build;
 mod differentiate;
 mod domain;
 mod refine;
+mod series;
 #[cfg(test)]
 mod tests;
 mod witness;
+
+pub use series::SeriesExpansion;
 
 #[cfg(test)]
 pub(crate) use differentiate::{differentiate_registry_slot_counts, reset_differentiate_counters};
@@ -62,6 +65,10 @@ pub(crate) use differentiate::{differentiate_registry_slot_counts, reset_differe
 pub(crate) use refine::{
     refine_assumptions_query_count, refine_registry_identity_count, refine_registry_items_count,
     reset_refine_counters,
+};
+#[cfg(test)]
+pub(crate) use series::{
+    reset_series_counters, series_registry_expansion_counts, series_registry_pole_counts,
 };
 
 use crate::assumptions::Assumptions;
@@ -362,6 +369,63 @@ impl FunctionValue {
         differentiate::differentiate(self, variable, order, context)
     }
 
+    /// Expands `self` as a truncated Taylor or Laurent series in `variable`
+    /// about the closed [`Term`] `center` up to remainder order
+    /// $O((\mathrm{variable} - \mathrm{center})^{\mathrm{order}})$.
+    ///
+    /// Every registered function's regular-point and pole expansion rules are
+    /// read strictly from the function registry slots, without invoking
+    /// [`FunctionValue::refine`]'s value-rewriting rules. Traversal runs
+    /// iteratively over an explicit heap stack with zero native recursion,
+    /// tracks exact remainder orders through arithmetic, inversion, and
+    /// composition, and returns an unevaluated [`SeriesExpansion`] whenever
+    /// analyticity (branch cuts, branch points, essential singularities, real
+    /// support) or a nonzero leading coefficient cannot be proved under
+    /// `self.assumptions()`.
+    ///
+    /// ```
+    /// use kalyx::assumptions::Assumptions;
+    /// use kalyx::context::CancelFlag;
+    /// use kalyx::functions::FunctionValue;
+    /// use kalyx::number::Rational;
+    /// use kalyx::term::Term;
+    /// use kalyx::{Context, Limits};
+    ///
+    /// let mut context = Context::new(Limits::new(), CancelFlag::new());
+    /// let fv = FunctionValue::parse("sin(x)", Assumptions::new(), &mut context)?;
+    /// let zero = Term::number(Rational::from(0_i64), &mut context)?;
+    /// let s = fv.series("x", &zero, 4, &mut context)?;
+    /// assert!(s.is_evaluated());
+    /// assert_eq!(
+    ///     s.display(&mut context)?,
+    ///     "series(x, center: 0, order: 4; coefficients: [1: 1, 3: -1/6]; O((x-(0))^4))"
+    /// );
+    /// # Ok::<(), kalyx::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// - `Fault(Syntax)` when `variable` is not a valid symbol identifier or
+    ///   `center` is a condition term;
+    /// - `Fault(Unsupported)` when `variable` is a reserved name (`pi`, `i`, or
+    ///   `undefined`);
+    /// - `Fault(UnknownSymbol)` when `center` contains any free symbol;
+    /// - `Fault(OutsideDomain)` when the domain condition simplifies to
+    ///   `false`;
+    /// - `ResourceLimit` when `order` or an intermediate exponent exceeds
+    ///   `max_exponent`, or when work, node, storage, depth, or bit limits are
+    ///   exceeded;
+    /// - `Cancelled`, `DeadlineExceeded`, and `Fault(Internal)`.
+    pub fn series(
+        &self,
+        variable: &str,
+        center: &Term,
+        order: u64,
+        context: &mut Context,
+    ) -> Result<SeriesExpansion> {
+        series::series(self, variable, center, order, context)
+    }
+
     /// Structural equality of `self` and `other` across `term`, `condition`,
     /// and `assumptions`, charged to `context`.
     ///
@@ -437,3 +501,4 @@ mod send_guard {
     pub(super) const fn not_send<T: ?Sized + AmbiguousIfSend<A>, A>() {}
 }
 const _: () = send_guard::not_send::<FunctionValue, _>();
+const _: () = send_guard::not_send::<SeriesExpansion, _>();

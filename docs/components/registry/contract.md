@@ -36,16 +36,8 @@ that the [architecture](../../architecture.md#components) lists.
   entries; the exemption list of 15 slots; lookup by name and the entry
   that reports a name that the registry does not hold; the representation
   of the records for proof.
-- **Planned.** The readers of the records and of the identity list besides
-  the call constructor of the term core and the assumption system, which read
-  them: the call table of
-  the parser, the builder of function values, the scoped rewriting `f-refine`,
-  differentiation, and the Taylor and Laurent series of function
-  expressions; the regular-point method of `asin`, `acos` and
-  `atan`, which the Taylor series of function expressions are to fill in
-  release 0.2; the completeness and consistency tests of the records; and
-  the slots of the [exemption list](#exemption-list), each with its
-  release.
+- **Planned.** The completeness and consistency tests of the records and the
+  slots of the [exemption list](#exemption-list), each with its release.
 - **Excluded.** Declared functions: names resolve only against the
   registry. Aliases: every record has one name.
 
@@ -161,14 +153,11 @@ The schema has 39 slots in seven groups. Each slot is one field of
 array of four of them; the four values at points share one enumeration,
 `FunctionPointValue`, and the two behaviours at infinity share
 `FunctionAtInfinity`, and every other slot has its own. Every slot
-enumeration has the variant `Empty`, which the
-[exemption list](#exemption-list) uses: the 15 slots of the list hold
-`Empty` for every record. The regular-point method of `asin`, `acos` and
-`atan` holds `Empty` too; it is not in the list, and the Taylor series of
-function expressions are planned to fill it in release 0.2. No other slot
-of any record holds `Empty`. A value that states that nothing applies, such
-as `NoValue`, `NoCut`, `SingleValued` or `NoPoles`, or a region whose
-holomorphic part is empty, is an ordinary value of its slot.
+enumeration has the variant `Empty`, which only the 15 slots of the
+[exemption list](#exemption-list) hold; every other slot is filled for all
+eleven records. A value that states that nothing applies, such as `NoValue`,
+`NoCut`, `SingleValued` or `NoPoles`, or a region whose holomorphic part is
+empty, is an ordinary value of its slot.
 
 | # | Group | Slot | Field | Records filled |
 | --- | --- | --- | --- | --- |
@@ -192,7 +181,7 @@ holomorphic part is empty, is an ordinary value of its slot.
 | 18 | Special values and symmetries | Zeros and poles | `zeros_and_poles` | 11 |
 | 19 | Derivatives | Derivative formula | `derivative` | 11 |
 | 20 | Derivatives | Regions | `region` | 11 |
-| 21 | Series | Regular-point method, with its validity condition | `expansion` | 8 |
+| 21 | Series | Regular-point method, with its validity condition | `expansion` | 11 |
 | 22 | Series | Expansion at a pole | `pole_expansion` | 11 |
 | 23 | Series | Expansion at a branch point | `branch_expansion` | exempt |
 | 24 | Series | Behaviour as the operand tends to $+\infty$ | `at_plus_infinity` | exempt |
@@ -424,9 +413,9 @@ The other slots of the group:
 | `sin` | `SineRecurrence` | `NoPoles` |
 | `cos` | `CosineRecurrence` | `NoPoles` |
 | `tan` | `TangentQuotient` | `TangentQuotient` |
-| `asin` | `Empty` | `NoPoles` |
-| `acos` | `Empty` | `NoPoles` |
-| `atan` | `Empty` | `NoPoles` |
+| `asin` | `ArcsineIntegral` | `NoPoles` |
+| `acos` | `ArccosineIntegral` | `NoPoles` |
+| `atan` | `ArctangentIntegral` | `NoPoles` |
 | `exp` | `ExponentialRecurrence` | `NoPoles` |
 | `log` | `LogarithmIntegral` | `NoPoles` |
 | `sqrt` | `RootComposition` | `NoPoles` |
@@ -443,10 +432,14 @@ The other slots of the group:
   $c' = -u' s$, giving $s$ or $c$. `LogarithmIntegral`: the value at $u_0$
   plus the integral of $u'/u$. `TangentQuotient`: the quotient of the sine
   and the cosine series. `RootComposition`: $\exp(\log(u)/n)$ for the degree
-  $n$ of the call. `ModulusSign`: the series of $u$ for a constant term
-  proved positive, and of $-u$ for one proved negative. The slot of `asin`,
-  `acos` and `atan` is `Empty`, and the Taylor series of function
-  expressions are planned to fill it in release 0.2.
+  $n$ of the call. `ArcsineIntegral`: the value at $u_0$ plus the formal
+  termwise integral of $u' / \sqrt{1 - u^2}$, along real paths with
+  $u_0 \in (-1, 1)$. `ArccosineIntegral`: the value at $u_0$ plus the formal
+  termwise integral of $-u' / \sqrt{1 - u^2}$, along real paths with
+  $u_0 \in (-1, 1)$. `ArctangentIntegral`: the value at $u_0$ plus the formal
+  termwise integral of $u' / (1 + u^2)$, along real paths with real $u_0$.
+  `ModulusSign`: the series of $u$ for a constant term proved positive, and of
+  $-u$ for one proved negative, along real paths.
 - **Expansion at a pole.** `TangentQuotient`: the Laurent series of `tan` at
   a constant term where the cosine vanishes, the quotient of the sine and
   the cosine series. `NoPoles`: the record has no pole.
@@ -558,9 +551,8 @@ like a change of the meaning of the records.
 | Output names, dimensions and angles | Output names | 0.7 | structured output |
 | Output names, dimensions and angles | Dimensions and angles | 0.7 | quantity arithmetic and the settings context |
 
-The list has these four groups only. Every other slot is filled for the
-eleven records, but the regular-point method of `asin`, `acos` and `atan`,
-which the [series](#series) state.
+The list has these four groups only. Every other slot is filled for all eleven
+records.
 
 ### Lookup and the entry
 
@@ -716,7 +708,7 @@ fact of the registry is verified yet.
 ## Deviations of the earlier implementation
 
 The contract of the registry of the earlier implementation listed seven
-deviations of its code from its rules. Five are corrected here, each with a
+deviations of its code from its rules. Six are corrected here, each with a
 test that rejects it:
 
 - **The cut, its side and its value.** The value on the cut and the
@@ -753,13 +745,14 @@ test that rejects it:
   `ResourceLimit` naming `max_exponent`, as an exponent does
   (`rootn_degree_beyond_max_exponent_is_a_resource_limit`).
 
-The other two are corrected as part of later work, which is planned:
-
 - **Slots with markers.** Slots carried the markers *not implemented* and
-  *not applicable*. Every slot is now filled or in the exemption list, the
-  parity of `asin`, `acos`, `atan` and `abs` included, but the regular-point
-  method of `asin`, `acos` and `atan`, which the Taylor series of function
-  expressions are planned to fill.
+  *not applicable*. Every slot is now filled for all eleven records or listed
+  in the exemption list, including the parity and regular-point expansion
+  methods of `asin`, `acos`, and `atan`, with zero non-exempt `Empty` entries
+  (`registry_fills_asin_acos_atan_expansion_slots_with_zero_non_exempt_empty`).
+
+The remaining deviation is corrected as part of later work, which is planned:
+
 - **No exemption list and no tests of completeness.** The exemption list is
   above; the completeness and consistency tests of the records are planned
   with function expressions.
@@ -777,9 +770,10 @@ The other two are corrected as part of later work, which is planned:
    `unregistered_names_are_not_resolved`.
 3. **Slots.** Every slot of every record is compared with the tables of this
    contract, written out in the tests, and the number of records that fill
-   each slot is counted: `items_are_those_of_the_contract`. The tests of the
-   module `items` check the records against each other and against the
-   documented meaning of their variants:
+   each slot is counted: `items_are_those_of_the_contract` and
+   `registry_fills_asin_acos_atan_expansion_slots_with_zero_non_exempt_empty`.
+   The tests of the module `items` check the records against each other and
+   against the documented meaning of their variants:
    `items::items_follow_the_records`,
    `items::values_are_built_in_the_form_of_their_record`,
    `items::sqrt_has_the_items_of_rootn_of_degree_two` and

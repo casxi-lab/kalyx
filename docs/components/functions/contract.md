@@ -3,9 +3,10 @@
 This contract states the function-value representation, registry-driven domain
 accumulation, `piecewise` and formal-call domain scoping, negative-exponent
 witness removal under conditions, scoped local normalization via
-`FunctionValue::refine`, and symbolic differentiation via
-`FunctionValue::differentiate` in kalyx. It applies to `src/functions.rs` and
-its submodules under `src/functions/`.
+`FunctionValue::refine`, symbolic differentiation via
+`FunctionValue::differentiate`, and Taylor and Laurent series expansion via
+`FunctionValue::series` and `SeriesExpansion` in kalyx. It applies to
+`src/functions.rs` and its submodules under `src/functions/`.
 
 The [architecture](../../architecture.md#function-values) defines the
 mathematical meaning of a function value $(t, C, S)$, and the
@@ -28,17 +29,23 @@ to [the term core](../terms/contract.md), the input grammar to
   - `FunctionValue` in `kalyx::functions` with constructors
     `FunctionValue::new`, `FunctionValue::parse`, and
     `FunctionValue::from_term`, scoped refinement `FunctionValue::refine`,
-    symbolic differentiation `FunctionValue::differentiate`, zero-charge
-    accessors `term`, `condition`, and `assumptions`, charged bounded
-    `display`, charged structural `equals`, and `StorageCost`.
+    symbolic differentiation `FunctionValue::differentiate`, Taylor and Laurent
+    series expansion `FunctionValue::series`, zero-charge accessors `term`,
+    `condition`, and `assumptions`, charged bounded `display`, charged
+    structural `equals`, and `StorageCost`.
+  - `SeriesExpansion` in `kalyx::functions` with zero-charge accessors
+    `variable`, `center`, `order`, `coefficients`, `condition`, `assumptions`,
+    `source`, and `is_evaluated`, charged bounded `display`, charged structural
+    `equals`, and `StorageCost`.
   - `remove_negative_exponents` in `kalyx::functions`.
   - Registry-driven call-domain accumulation across all eleven registered
     functions, bottom-up domain preservation across annihilated subexpressions,
     lazy/strict/`undefined`/equal-branch handling for `piecewise`, strong
     Kleene definedness for `and`/`or`, formal `derivative`/`substitute`
     condition scoping, iterative registry-driven scoped refinement
-    (`FEX-R09`, `FEX-R10`), and iterative registry-driven symbolic
-    differentiation (`FEX-R11`).
+    (`FEX-R09`, `FEX-R10`), iterative registry-driven symbolic differentiation
+    (`FEX-R11`), and iterative registry-driven Taylor and Laurent series
+    expansion (`FEX-R12`).
   - Command entries `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, and
     `f-diff` in the command dispatch table (`src/command/dispatch.rs`),
     `Answer::FunctionValue`, `Answer::Query` with `QueryAnswer`
@@ -50,8 +57,8 @@ to [the term core](../terms/contract.md), the input grammar to
     the session environment component of release 0.3.
   - Simultaneous substitution and evaluation (`at`): the substitution and
     evaluation component of release 0.2.
-  - Truncated power series and Laurent expansions: the Taylor series component
-    of release 0.2.
+  - Series beyond Taylor and Laurent (branch-point Puiseux/logarithmic
+    expansions and expansions at $\pm \infty$): planned for release 0.5.
 
 ## Interface
 
@@ -73,8 +80,26 @@ The module `kalyx::functions` exports:
     ([convention 10](../../conventions/public-api.md#10-bounded-output))
   - `refine(&self, extra: &Assumptions, context: &mut Context) -> Result<Self>`
   - `differentiate(&self, variable: &str, order: u64, context: &mut Context) -> Result<Self>`
+  - `series(&self, variable: &str, center: &Term, order: u64, context: &mut Context) -> Result<SeriesExpansion>`
   - `equals(&self, other: &Self, context: &mut Context) -> Result<bool>`
   - `impl StorageCost for FunctionValue`
+- `SeriesExpansion`, deriving `Clone` and `Debug` with private fields
+  ([convention 11](../../conventions/public-api.md#11-no-unchecked-constructors)),
+  not `Send`, and implementing neither `PartialEq`, `Eq`, `PartialOrd`, `Ord`,
+  nor `Hash`
+  ([convention 14](../../conventions/public-api.md#14-canonical-representation-and-equality)):
+  - `variable(&self) -> &str` (zero charge)
+  - `center(&self) -> &Term` (zero charge)
+  - `order(&self) -> u64` (zero charge)
+  - `coefficients(&self) -> Option<&[(i64, Term)]>` (zero charge)
+  - `condition(&self) -> &Term` (zero charge)
+  - `assumptions(&self) -> &Assumptions` (zero charge)
+  - `source(&self) -> &FunctionValue` (zero charge)
+  - `is_evaluated(&self) -> bool` (zero charge)
+  - `display(&self, context: &mut Context) -> Result<String>`
+    ([convention 10](../../conventions/public-api.md#10-bounded-output))
+  - `equals(&self, other: &Self, context: &mut Context) -> Result<bool>`
+  - `impl StorageCost for SeriesExpansion`
 - `remove_negative_exponents(term: &Term, context: &mut Context) -> Result<(Term, Term)>`
 
 Every fallible entry takes `context: &mut Context` last
@@ -526,6 +551,100 @@ or their canonical branch-guard forms (`piecewise` guards for `asin`, `acos`,
 fixed in this contract rather than chosen by an explicit parameter or named in
 the result.
 
+### FEX-R12
+
+**Iterative, registry-driven Taylor and Laurent series expansion.**
+`FunctionValue::series(&self, variable: &str, center: &Term, order: u64, context: &mut Context) -> Result<SeriesExpansion>`
+computes the truncated Taylor or Laurent series of `self` in `variable` about
+the closed value term `center` up to remainder order $O((\text{variable} - \text{center})^{\text{order}})$
+under `self.assumptions()`, returning an explicit unevaluated `SeriesExpansion`
+whenever analyticity or a nonzero leading coefficient cannot be proved:
+
+- **Entry validation and `FEX-R09` separation.** Validates `variable` as a
+  non-reserved symbol identifier (`Fault(Syntax)` for malformed names,
+  `Fault(Unsupported)` for `pi`, `i`, or `undefined`); rejects a condition
+  `center` with `Fault(Syntax)` and any free symbol in `center` (respecting
+  `substitute` bindings and `derivative`'s variable slot via iterative
+  traversal) with `Fault(UnknownSymbol)`; checks `order` against
+  $\min(\text{max\_exponent}, \lfloor (2^{63} - 1) / 8 \rfloor)$
+  (`ResourceLimit(Exponent)` on excess); and simplifies `self.condition`
+  strictly through `simplify_condition_only` (never invoking
+  `FunctionValue::refine`), rejecting literal `false` with
+  `Fault(OutsideDomain)`.
+- **Representation, invariants, and storage cost.** `SeriesExpansion` holds
+  private `source`, `variable`, `center`, `order`, `coefficients`, `condition`,
+  and `assumptions`. When evaluated (`is_evaluated() == true`),
+  `coefficients()` lists `(k, c_k)` in strictly ascending exponent order with
+  every `c_k` nonzero and every `k < order` (and is empty for `0` or for a
+  regular point with `order == 0`). Its `StorageCost` is the saturating sum of
+  `source.storage()`, `variable.len()` bytes, `center.storage()`,
+  `condition.storage()`, `assumptions.storage()`, and
+  `c_k.storage() + (1 node, 16 bytes)` per stored coefficient entry, validated
+  against `LimitScope::Value` before returning.
+- **Zero native recursion and exact order propagation.** Expression traversal
+  runs over an explicit heap stack with zero native recursion. Truncated
+  Laurent jets track proved remainder order exactly: sum takes
+  $\min(M_a, M_b)$, product takes $\min(M_a + v_b, M_b + v_a, \text{cap})$,
+  inversion takes $\min(M - 2 v, \text{cap})$ (requiring the leading
+  coefficient to be proved nonzero under `self.assumptions()`, returning
+  unevaluated on a hidden zero or exact zero, and requesting precision lifting
+  on $0 + O(t^M)$), formal derivative shifts $k \mapsto k - 1$ and $M \mapsto M - 1$,
+  formal integration shifts $k \mapsto k + 1$ and $M \mapsto \min(M + 1, \text{target})$,
+  and composition never fabricates coefficients beyond the operand's proved
+  remainder order. An outer precision-lifting loop doubles the working cap
+  whenever cancellation or a pole reduces proved order below `order`, failing
+  with `ResourceLimit(Exponent)` if the cap reaches
+  $\min(\text{max\_exponent}, \lfloor (2^{63} - 1) / 8 \rfloor)$.
+- **Registry-driven function expansion and pole rules.** Every registered call
+  dispatches strictly through `registry::items(id)` (`expansion`, `support`,
+  `cut`, `analyticity`, and `pole_expansion` when `tan` hits a zero of `cos`),
+  with no separate per-function tables:
+  - Negative operand valuation (essential singularity) or any formal call
+    (`piecewise`, `derivative`, `substitute`) yields an unevaluated expansion.
+  - Real-support functions (`asin`, `acos`, `atan`, `abs`) require `variable`,
+    `center`, the operand term, and every operand series coefficient to be
+    proved `Real` under `self.assumptions()`, else unevaluated.
+  - Branch-cut functions (`log`, `sqrt`, and `rootn` for literal integer degree
+    $n \ge 2$) require $u_0$ to be proved off $(-\infty, 0]$ (either proved
+    `Positive` or refuted `Real`), keeping branch points and branch-cut points
+    unevaluated.
+  - `ExponentialRecurrence` (`exp`), `SineRecurrence` (`sin`), and
+    `CosineRecurrence` (`cos`) run exact Cauchy-product recurrences anchored at
+    $u_0$.
+  - `TangentQuotient` (`tan`) checks $\cos(u_0)$: an exact zero dispatches
+    `FunctionPoleExpansion::TangentQuotient` to form the Laurent quotient
+    $\sin(u) / \cos(u)$; a proved nonzero $\cos(u_0)$ forms the regular
+    quotient; an undecided $\cos(u_0)$ stays unevaluated.
+  - `LogarithmIntegral` (`log`) integrates $u' / u$ anchored at $\log(u_0)$.
+  - `RootComposition` (`sqrt`, `rootn`) returns $u$ directly for literal degree
+    $1$, stays unevaluated for non-literal degrees, and for literal degree
+    $n \ge 2$ anchors at $f_0 = \sqrt[n]{u_0}$ and multiplies by
+    $\exp(\log(u / u_0) / n)$ so the constant term stays exact without invoking
+    `refine`.
+  - `ArcsineIntegral` (`asin`) and `ArccosineIntegral` (`acos`) require $u_0$
+    proved strictly in $(-1, 1)$ via `simplify_condition_only` and integrate
+    $\pm u' / \sqrt{1 - u^2}$ anchored at $\arcsin(u_0)$ or $\arccos(u_0)$.
+  - `ArctangentIntegral` (`atan`) integrates $u' / (1 + u^2)$ anchored at
+    $\arctan(u_0)$.
+  - `ModulusSign` (`abs`) returns $u$ when $u_0$ is proved `Positive`, $-u$
+    when $u_0$ is proved `Negative`, and unevaluated otherwise (including at
+    the cusp $u_0 = 0$).
+- **Display grammar.** `SeriesExpansion::display(&self, context)` emits a
+  deterministic single-line visible ASCII string with exact per-byte
+  `Context::charge_output` accounting and zero partial output on limit failure:
+  - Evaluated:
+    `series(<var>, center: <C>, order: <N>; coefficients: [<k1>: <t1>, <k2>: <t2>]; O((<var>-(<C>))^<N>))`
+    (with `[]` when no nonzero coefficient has $k < N$).
+  - Unevaluated:
+    `series(<var>, center: <C>, order: <N>; unevaluated)`.
+
+`FunctionValue::series` does not follow
+[convention 17](../../conventions/public-api.md#17-no-implicit-conventions) for
+its principal branch cut $(-\infty, 0]$ (for `log`, `sqrt`, and `rootn`) or for
+its truncated remainder convention $O((\text{variable} - \text{center})^{\text{order}})$:
+these choices are fixed in this contract rather than chosen by an explicit
+parameter.
+
 ## Command interface
 
 Six operations of the [command entry](../command/contract.md#the-dispatch-table)
@@ -762,6 +881,7 @@ answer	INPUT_VERSION	CONTEXT_VERSION	SETTINGS_VERSION	query	TEXT	CONDITION	ASSUM
 | `FEX-R09` | `refine_smoke_covers_termination_checklist_and_counters`, `refinement_reads_only_registry_slots_for_all_eleven_functions`, `ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence` | `scoped_refinement_rules_positive_and_negative_examples`, `term_call_and_fexpr_never_apply_scoped_or_domain_changing_rules`, `principal_strip_log_exp_handles_branch_cut_and_rejects_unproved`, `keeps_left_domain_preserves_and_discharges_conditions_under_scope`, `refinement_preserves_domains_when_bypassing_parse_and_merging_scopes` (plus doctest in `src/functions.rs`) |
 | `FEX-R10` | `refine_smoke_covers_termination_checklist_and_counters` | `frozen_40_termination_inputs_terminate_with_expected_results`, `refinement_is_deterministic_and_idempotent_across_double_runs`, `refinement_deep_nesting_on_a_2_mib_stack`, `refinement_limits_cancellation_and_rollback` |
 | `FEX-R11` | `differentiation_reads_only_registry_derivative_and_region_slots`, `f_diff_command_entry_exercises_registry_derivative_slots`, `simplify_condition_only_skips_refine_value_rewrites_and_counters`, `formal_derivative_increments_order_and_enforces_max_exponent`, `assumption_interior_domain_interior_and_piecewise_stability_rules` | `all_eleven_registered_functions_first_order_derivatives`, `higher_order_partial_and_chain_rule_derivatives`, `branch_cut_and_branch_point_preserve_formal_derivative_and_defined`, `zero_product_retains_existence_conditions`, `differentiation_rejects_bad_order_scope_variable_and_keeps_fex_r09`, `functions_tsv_96_rows_and_bare_fractional_power_negative`, `deep_function_differentiation_passes_on_a_2_mib_stack`, `function_differentiation_obeys_exact_limits_and_cancellation`, `command_entry_positive_and_negative_examples_for_f_diff_and_rat_diff`, `representative_f_diff_and_rat_diff_inputs_obey_exact_limits_and_cancellation`, `deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack`, `function_derivatives_slice_replays_3144_rows_without_pending`, `function_diff_and_rat_diff_1000_seeded_random_requests_never_panic`, `porting_and_fixtures_readme_match_copied_fixture_sha256` (plus doctest in `src/functions.rs`) |
+| `FEX-R12` | `jet_order_propagation_for_inverse_multiply_and_composition`, `series_reads_all_eleven_expansion_slots_and_tangent_pole_slot`, `series_handles_nonzero_centers_cuts_hidden_zeros_and_display` | (plus doctests in `src/functions.rs` and `src/functions/series.rs`) |
 | Command interface & slice replay | `call_registry_counters_track_fexpr_calls_constants_and_registry_records`, `fexpr_calls_pass_through_term_call_constructor_and_registry`, `ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence`, `f_diff_command_entry_exercises_registry_derivative_slots`, `value_kinds_public_enums_and_dispatch_index_checks_pass` | `eleven_functions_construct_via_library_and_fexpr`, `six_restricted_domain_functions_and_rootn_degree_negatives`, `five_total_domain_functions_have_negative_examples`, `simplify_normalizes_only_and_matches_release_0_1_canonical_form`, `eval_handles_constants_calls_and_closed_formal_nodes`, `new_commands_missing_or_bad_operands_do_not_fall_back`, `command_entry_positive_examples_for_f_refine_ask_and_f_ask`, `command_entry_negative_examples_for_f_refine_ask_and_f_ask`, `ask_and_f_ask_never_upgrade_numeric_evidence_or_unknown`, `ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence`, `command_entry_positive_and_negative_examples_for_f_diff_and_rat_diff`, `representative_f_diff_and_rat_diff_inputs_obey_exact_limits_and_cancellation`, `deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack`, `function_expressions_slice_replays_3814_rows_without_pending`, `questions_and_refinement_slice_replays_3303_rows_without_pending`, `function_derivatives_slice_replays_3144_rows_without_pending`, `function_diff_and_rat_diff_1000_seeded_random_requests_never_panic` |
 
 ## Current deviations
