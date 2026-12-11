@@ -212,7 +212,7 @@ fn eval_poly_interval(
 }
 
 /// Exact interval power $[a, b]^n$ for $n \ge 1$.
-fn interval_power(
+pub(in crate::real_roots) fn interval_power(
     lo: &Rational,
     hi: &Rational,
     exp: u64,
@@ -239,7 +239,7 @@ fn interval_power(
 }
 
 /// Exact interval product $[a, b] \cdot [c, d]$.
-fn interval_mul(
+pub(in crate::real_roots) fn interval_mul(
     a: &Rational,
     b: &Rational,
     c: &Rational,

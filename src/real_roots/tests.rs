@@ -358,3 +358,104 @@ fn non_dyadic_rational_inside_higher_degree_factor_compares_equal() {
     assert_eq!(point_count.distinct(), 1);
     assert_eq!(point_count.with_multiplicity(), 1);
 }
+
+#[test]
+fn complex_algebraic_representation_is_not_a_pair_of_reals() {
+    use super::complex::test_support::{is_nonreal_single_minpoly_repr, is_real_repr};
+    use super::{ComplexAlgebraic, isolate_complex_roots};
+
+    let mut c = ctx(Limits::new());
+    let ring = PolynomialRing::new(Rationals, "x", &mut c).unwrap();
+
+    // Real rational and real irrational fold into the single Real variant.
+    let rational = ComplexAlgebraic::from_rational(&q(3, 5), &mut c).unwrap();
+    assert!(is_real_repr(&rational));
+    assert_eq!(rational.as_rational(), Some(&q(3, 5)));
+    assert_eq!(rational.degree(), 1);
+
+    let p_cubic = poly(&ring, "x^3 - 2", &mut c);
+    let cubic_roots = isolate_complex_roots(&ring, &p_cubic, &mut c).unwrap();
+    assert_eq!(cubic_roots.roots().len(), 3);
+
+    // Roots 0 and 1 are the non-real conjugate pair: stored as a single monic
+    // irreducible degree-3 minpoly + index + dyadic rectangle, never as a pair
+    // of RealAlgebraic values.
+    let z0 = cubic_roots.roots()[0].value();
+    let z1 = cubic_roots.roots()[1].value();
+    let z2 = cubic_roots.roots()[2].value();
+    assert!(is_nonreal_single_minpoly_repr(z0));
+    assert!(is_nonreal_single_minpoly_repr(z1));
+    assert!(is_real_repr(z2));
+    assert_eq!(z0.degree(), 3);
+    assert_eq!(z1.degree(), 3);
+    assert_eq!(z0.root_index(), 0);
+    assert_eq!(z1.root_index(), 1);
+    assert!(z0.as_real().is_none());
+    assert!(z1.as_real().is_none());
+    assert!(z2.as_real().is_some());
+
+    // Lower half-plane rectangle is the exact conjugate mirror of upper half-plane.
+    let (re_lo0, re_hi0, im_lo0, im_hi0) = z0.isolating_rectangle();
+    let (re_lo1, re_hi1, im_lo1, im_hi1) = z1.isolating_rectangle();
+    assert_eq!(re_lo0, re_lo1);
+    assert_eq!(re_hi0, re_hi1);
+    assert_eq!(im_lo0, &im_hi1.negate(&mut c).unwrap());
+    assert_eq!(im_hi0, &im_lo1.negate(&mut c).unwrap());
+    assert!(im_hi0.is_negative());
+    assert!(im_lo1.is_positive());
+}
+
+#[test]
+fn representation_isolation_equality_and_order_never_call_projection() {
+    use super::complex::test_support::{projection_call_count, reset_projection_call_count};
+    use super::{ComplexAlgebraic, isolate_complex_roots};
+    use crate::Evidence;
+
+    let mut c = ctx(Limits::new());
+    let ring = PolynomialRing::new(Rationals, "x", &mut c).unwrap();
+
+    reset_projection_call_count();
+    assert_eq!(projection_call_count(), 0);
+
+    // Isolation, from_root, equals, conjugate, and ordering across irreducible
+    // and reducible polynomials (including equal real parts) must NEVER call
+    // any d^2-degree projection.
+    for expr in [
+        "x^3 - 2",
+        "x^4 + 1",
+        "x^4 + 4*x^2 + 2",
+        "(x^2 + 1) * (x^2 + 4)",
+        "(x^3 - 2) * (x^2 + 1)",
+    ] {
+        let mut local_c = ctx(Limits::new().with_max_work(1_000_000));
+        let local_ring = PolynomialRing::new(Rationals, "x", &mut local_c).unwrap();
+        let p = poly(&local_ring, expr, &mut local_c);
+        let isolated = isolate_complex_roots(&local_ring, &p, &mut local_c).unwrap();
+        for (idx, root) in isolated.roots().iter().enumerate() {
+            let rebuilt = ComplexAlgebraic::from_root(&p, idx as u64, &mut local_c).unwrap();
+            assert_eq!(
+                root.value().equals(&rebuilt, &mut local_c).unwrap(),
+                Evidence::Proved
+            );
+            let _conj = root.value().conjugate(&mut local_c).unwrap();
+            let _disp = root.value().format_display(&mut local_c).unwrap();
+        }
+    }
+    assert_eq!(
+        projection_call_count(),
+        0,
+        "representation, isolation, equality, and ordering must never invoke d^2 projection"
+    );
+
+    // Dedicated projections on degree >= 3 non-real values ARE allowed to invoke projection.
+    let p_cubic = poly(&ring, "x^3 - 2", &mut c);
+    let z = ComplexAlgebraic::from_root(&p_cubic, 1, &mut c).unwrap();
+    assert_eq!(projection_call_count(), 0);
+
+    let _re = z.real_part(&mut c).unwrap();
+    assert_eq!(projection_call_count(), 1);
+    let _im = z.imag_part(&mut c).unwrap();
+    assert_eq!(projection_call_count(), 2);
+    let _n2 = z.norm2(&mut c).unwrap();
+    assert_eq!(projection_call_count(), 3);
+}

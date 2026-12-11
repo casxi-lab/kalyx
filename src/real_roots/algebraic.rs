@@ -15,7 +15,7 @@
 //! and storage deterministically, and preserve receiver values and retained
 //! context storage on failure or cancellation.
 
-mod arithmetic;
+pub(in crate::real_roots) mod arithmetic;
 mod display;
 pub(super) mod eval;
 
@@ -523,7 +523,7 @@ impl StorageCost for RealAlgebraic {
 }
 
 /// Rebuilds a polynomial from its sparse `(degree, coefficient)` pairs inside `ring`.
-pub(super) fn rebuild_in_ring(
+pub(in crate::real_roots) fn rebuild_in_ring(
     ring: &PolynomialRing<Rationals>,
     poly: &Polynomial<Rationals>,
     context: &mut Context,
@@ -558,7 +558,7 @@ pub(super) fn rebuild_in_ring(
 /// of an irreducible polynomial `minpoly` of degree $\ge 2$, reusing `known_left`
 /// when available. Because `minpoly` is irreducible of degree $\ge 2$, no
 /// rational midpoint can ever be a root.
-pub(super) fn bisect_irreducible(
+pub(in crate::real_roots) fn bisect_irreducible(
     minpoly: &Polynomial<Rationals>,
     lower: &mut Rational,
     upper: &mut Rational,
@@ -668,7 +668,7 @@ fn compare_distinct_irrationals(
 /// `(lower, upper)` (`lower < upper`, neither endpoint a root of `poly`)
 /// containing a unique real root of `poly`, factors `poly` over $\mathbb{Q}$
 /// via [`factor_univariate`] and returns the canonical [`RealAlgebraic`] number.
-pub(super) fn canonicalize_from_poly_and_interval(
+pub(in crate::real_roots) fn canonicalize_from_poly_and_interval(
     ring: &PolynomialRing<Rationals>,
     poly: &Polynomial<Rationals>,
     lower: &Rational,

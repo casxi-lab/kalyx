@@ -19,21 +19,21 @@ pub(super) struct IntegerPoly {
 }
 
 impl IntegerPoly {
-    fn degree(&self) -> Result<u64> {
+    pub(super) fn degree(&self) -> Result<u64> {
         self.terms
             .last()
             .map(|(deg, _)| *deg)
             .ok_or_else(|| internal("empty polynomial in Sturm sequence"))
     }
 
-    fn leading_coeff(&self) -> Result<&Integer> {
+    pub(super) fn leading_coeff(&self) -> Result<&Integer> {
         self.terms
             .last()
             .map(|(_, coeff)| coeff)
             .ok_or_else(|| internal("empty polynomial in Sturm sequence"))
     }
 
-    fn storage(&self) -> Storage {
+    pub(super) fn storage(&self) -> Storage {
         let mut storage = Storage::ZERO;
         for (deg, coeff) in &self.terms {
             let term_bytes = coeff
@@ -377,7 +377,7 @@ fn next_remainder(
 /// Computes `left_scale * left - right_scale * x^shift * right` for sparse
 /// integer polynomials in strictly increasing degree, pre-checking
 /// `max_integer_bits` inside `Integer` operations.
-fn subtract_shifted_scaled(
+pub(super) fn subtract_shifted_scaled(
     left: &[(u64, Integer)],
     left_scale: &Integer,
     right: &[(u64, Integer)],
@@ -450,7 +450,7 @@ fn subtract_shifted_scaled(
 }
 
 /// Strictly positive GCD of the coefficients of nonempty `terms`.
-fn positive_content(terms: &[(u64, Integer)], context: &mut Context) -> Result<Integer> {
+pub(super) fn positive_content(terms: &[(u64, Integer)], context: &mut Context) -> Result<Integer> {
     let Some((_, first)) = terms.first() else {
         return Err(internal("content requested for empty polynomial"));
     };
@@ -469,7 +469,7 @@ fn positive_content(terms: &[(u64, Integer)], context: &mut Context) -> Result<I
 
 /// Divides every term coefficient by strictly positive `content`, optionally
 /// negating each quotient.
-fn divide_by_positive_content(
+pub(super) fn divide_by_positive_content(
     terms: Vec<(u64, Integer)>,
     content: &Integer,
     negate: bool,
@@ -496,7 +496,10 @@ fn divide_by_positive_content(
 
 /// Computes a strict power-of-two Cauchy bound $B = 2^k \ge 2$ such that every
 /// root $\alpha$ satisfies $|\alpha| < B$.
-fn cauchy_power_of_two_bound(poly: &IntegerPoly, context: &mut Context) -> Result<Rational> {
+pub(super) fn cauchy_power_of_two_bound(
+    poly: &IntegerPoly,
+    context: &mut Context,
+) -> Result<Rational> {
     let lc_bits = poly.leading_coeff()?.bits();
     let mut max_other_bits = 0_u64;
     let last_idx = poly.terms.len() - 1;

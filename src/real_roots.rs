@@ -20,6 +20,7 @@
 
 mod algebraic;
 mod comparison;
+mod complex;
 mod sign;
 mod sturm;
 #[cfg(test)]
@@ -29,6 +30,10 @@ pub use algebraic::RealAlgebraic;
 pub use algebraic::eval::{
     evaluate_algebraic_term, evaluate_polynomial, evaluate_rational_function,
 };
+pub use complex::eval::{
+    evaluate_complex_polynomial, evaluate_complex_rational_function, evaluate_complex_term,
+};
+pub use complex::{ComplexAlgebraic, ComplexRoot, ComplexRoots, isolate_complex_roots};
 
 use std::boxed::Box;
 use std::cmp::Ordering;

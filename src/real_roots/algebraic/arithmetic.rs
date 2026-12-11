@@ -475,7 +475,7 @@ impl RealAlgebraic {
 }
 
 /// Computes the monic polynomial $(-1)^d m(-x)$ for monic $m$ of degree $d$.
-fn negate_polynomial(
+pub(in crate::real_roots) fn negate_polynomial(
     ring: &PolynomialRing<Rationals>,
     poly: &Polynomial<Rationals>,
     context: &mut Context,
@@ -512,7 +512,7 @@ fn negate_polynomial(
 
 /// Computes the monic reciprocal polynomial $c_0^{-1} x^d m(1/x)$ for an
 /// irreducible polynomial $m$ of degree $d \ge 2$ (so $c_0 = m(0) \neq 0$).
-fn reciprocal_polynomial(
+pub(in crate::real_roots) fn reciprocal_polynomial(
     ring: &PolynomialRing<Rationals>,
     poly: &Polynomial<Rationals>,
     context: &mut Context,
@@ -836,7 +836,7 @@ fn multiply_irrationals(
 }
 
 /// Builds $Q_{x_0}(y) = y^e q(x_0 / y) = \sum_{j=0}^e (q_j x_0^j) y^{e - j}$.
-fn product_slice_poly(
+pub(in crate::real_roots) fn product_slice_poly(
     ring: &PolynomialRing<Rationals>,
     q: &Polynomial<Rationals>,
     e: u64,
@@ -871,7 +871,7 @@ fn product_slice_poly(
 }
 
 /// Evaluates `poly(inner)` in `ring` iteratively by sparse Horner evaluation.
-pub(super) fn horner_compose(
+pub(in crate::real_roots) fn horner_compose(
     ring: &PolynomialRing<Rationals>,
     poly: &Polynomial<Rationals>,
     inner: &Polynomial<Rationals>,
@@ -904,7 +904,7 @@ pub(super) fn horner_compose(
 }
 
 /// Builds $m(x^n) = \sum c_j x^{j \cdot n}$ in `ring`.
-fn substitute_monomial_power(
+pub(in crate::real_roots) fn substitute_monomial_power(
     ring: &PolynomialRing<Rationals>,
     poly: &Polynomial<Rationals>,
     n: u64,
@@ -935,7 +935,7 @@ fn substitute_monomial_power(
 
 /// Computes the monic square-free part $\mathrm{sqf}(f) = \prod f_i$ via
 /// [`yun_squarefree`].
-pub(super) fn squarefree_part(
+pub(in crate::real_roots) fn squarefree_part(
     ring: &PolynomialRing<Rationals>,
     poly: &Polynomial<Rationals>,
     context: &mut Context,
@@ -951,7 +951,7 @@ pub(super) fn squarefree_part(
 
 /// Small centered integer sample sequence `0, 1, -1, 2, -2, ...` to keep
 /// interpolation bit lengths minimal.
-pub(super) fn sample_point(k: usize) -> Rational {
+pub(in crate::real_roots) fn sample_point(k: usize) -> Rational {
     if k == 0 {
         return Rational::from(0_i64);
     }
@@ -965,7 +965,7 @@ pub(super) fn sample_point(k: usize) -> Rational {
 
 /// Exact Newton divided-difference interpolation over $\mathbb{Q}$ recovering
 /// the unique polynomial of degree $\le n$ passing through `(xs[k], ys[k])`.
-pub(super) fn newton_interpolate(
+pub(in crate::real_roots) fn newton_interpolate(
     ring: &PolynomialRing<Rationals>,
     xs: &[Rational],
     ys: &[Rational],
@@ -1014,7 +1014,7 @@ pub(super) fn newton_interpolate(
 
 /// Narrows an isolating interval `(lower, upper)` of an irrational root of
 /// `minpoly` until $0 \notin [\text{lower}, \text{upper}]$.
-pub(super) fn narrow_away_from_zero(
+pub(in crate::real_roots) fn narrow_away_from_zero(
     minpoly: &Polynomial<Rationals>,
     lower: &Rational,
     upper: &Rational,
