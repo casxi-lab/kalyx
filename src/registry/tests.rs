@@ -1309,3 +1309,1275 @@ mod items {
         }
     }
 }
+
+/// Completeness, negative-generator, entry slot-reading, and consistency tests
+/// of the function registry across all eleven records and all 39 schema slots.
+mod completeness_and_consistency {
+    use std::cmp::Ordering;
+
+    use crate::assumptions::Assumptions;
+    use crate::command::{Answer, Request, execute};
+    use crate::context::CancelFlag;
+    use crate::functions::FunctionValue;
+    use crate::number::{Integer, Rational};
+    use crate::syntax::{parse, parse_scope};
+    use crate::term::{CallClass, CondShape, Relation, Term, TermKind};
+    use crate::{Context, Limits, Settled};
+
+    use super::{
+        FunctionAnalyticity, FunctionAntiderivative, FunctionAtInfinity, FunctionBinary64,
+        FunctionBranchExpansion, FunctionClosedSide, FunctionConjugation, FunctionCut,
+        FunctionCutValue, FunctionDerivative, FunctionDerivativeFamily, FunctionDimensions,
+        FunctionDomain, FunctionExpansion, FunctionFamily, FunctionId, FunctionIdentityId,
+        FunctionInference, FunctionIntegrationResult, FunctionInversion, FunctionItems,
+        FunctionKernel, FunctionLimitRule, FunctionOutputName, FunctionParity, FunctionPeriod,
+        FunctionPointValue, FunctionPoleExpansion, FunctionQuarterValue, FunctionRange,
+        FunctionRegion, FunctionRequirement, FunctionSignRule, FunctionSummation, FunctionSupport,
+        FunctionTaylorModel, FunctionUndefinedPoints, FunctionZerosAndPoles, KEYS, identity, items,
+        record,
+    };
+
+    /// Every slot of `FunctionItems`, in the order of the registry schema.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum SlotId {
+        Domain,
+        Support,
+        Cut,
+        ClosedSide,
+        CutValue,
+        PrincipalRange,
+        AtZero,
+        AtOne,
+        AtMinusOne,
+        AtUnit,
+        Family,
+        QuarterTurns,
+        UndefinedPoints,
+        Period,
+        Parity,
+        SignRule,
+        Conjugation,
+        ZerosAndPoles,
+        Derivative,
+        Region,
+        Expansion,
+        PoleExpansion,
+        BranchExpansion,
+        AtPlusInfinity,
+        AtMinusInfinity,
+        Kernel,
+        Requirement,
+        TaylorModel,
+        Binary64,
+        Antiderivative,
+        IntegrationResult,
+        DerivativeFamily,
+        Summation,
+        Inversion,
+        LimitRule,
+        OutputName,
+        Dimensions,
+        Analyticity,
+        Inference,
+    }
+
+    /// All 39 slots of the record schema.
+    const ALL_SLOTS: [SlotId; 39] = [
+        SlotId::Domain,
+        SlotId::Support,
+        SlotId::Cut,
+        SlotId::ClosedSide,
+        SlotId::CutValue,
+        SlotId::PrincipalRange,
+        SlotId::AtZero,
+        SlotId::AtOne,
+        SlotId::AtMinusOne,
+        SlotId::AtUnit,
+        SlotId::Family,
+        SlotId::QuarterTurns,
+        SlotId::UndefinedPoints,
+        SlotId::Period,
+        SlotId::Parity,
+        SlotId::SignRule,
+        SlotId::Conjugation,
+        SlotId::ZerosAndPoles,
+        SlotId::Derivative,
+        SlotId::Region,
+        SlotId::Expansion,
+        SlotId::PoleExpansion,
+        SlotId::BranchExpansion,
+        SlotId::AtPlusInfinity,
+        SlotId::AtMinusInfinity,
+        SlotId::Kernel,
+        SlotId::Requirement,
+        SlotId::TaylorModel,
+        SlotId::Binary64,
+        SlotId::Antiderivative,
+        SlotId::IntegrationResult,
+        SlotId::DerivativeFamily,
+        SlotId::Summation,
+        SlotId::Inversion,
+        SlotId::LimitRule,
+        SlotId::OutputName,
+        SlotId::Dimensions,
+        SlotId::Analyticity,
+        SlotId::Inference,
+    ];
+
+    /// The 15 slots of the contract exemption list (numerical evaluation,
+    /// connection rules, branch-point and infinity series, output names, and
+    /// dimensions and angles).
+    const EXEMPT_SLOTS: [SlotId; 15] = [
+        SlotId::Kernel,
+        SlotId::Requirement,
+        SlotId::TaylorModel,
+        SlotId::Binary64,
+        SlotId::Antiderivative,
+        SlotId::IntegrationResult,
+        SlotId::DerivativeFamily,
+        SlotId::Summation,
+        SlotId::Inversion,
+        SlotId::LimitRule,
+        SlotId::BranchExpansion,
+        SlotId::AtPlusInfinity,
+        SlotId::AtMinusInfinity,
+        SlotId::OutputName,
+        SlotId::Dimensions,
+    ];
+
+    /// A completeness failure reported by [`check_registry_completeness`].
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum CompletenessViolation {
+        /// A slot outside the supplied exemption list held `Empty`.
+        NonExemptSlotEmpty { id: FunctionId, slot: SlotId },
+    }
+
+    fn is_slot_empty(entry: &FunctionItems, slot: SlotId) -> bool {
+        match slot {
+            SlotId::Domain => entry.domain == FunctionDomain::Empty,
+            SlotId::Support => entry.support == FunctionSupport::Empty,
+            SlotId::Cut => entry.cut == FunctionCut::Empty,
+            SlotId::ClosedSide => entry.closed_side == FunctionClosedSide::Empty,
+            SlotId::CutValue => entry.cut_value == FunctionCutValue::Empty,
+            SlotId::PrincipalRange => entry.principal_range == FunctionRange::Empty,
+            SlotId::AtZero => entry.at_zero == FunctionPointValue::Empty,
+            SlotId::AtOne => entry.at_one == FunctionPointValue::Empty,
+            SlotId::AtMinusOne => entry.at_minus_one == FunctionPointValue::Empty,
+            SlotId::AtUnit => entry.at_unit == FunctionPointValue::Empty,
+            SlotId::Family => entry.family == FunctionFamily::Empty,
+            SlotId::QuarterTurns => entry.quarter_turns.contains(&FunctionQuarterValue::Empty),
+            SlotId::UndefinedPoints => entry.undefined_points == FunctionUndefinedPoints::Empty,
+            SlotId::Period => entry.period == FunctionPeriod::Empty,
+            SlotId::Parity => entry.parity == FunctionParity::Empty,
+            SlotId::SignRule => entry.sign_rule == FunctionSignRule::Empty,
+            SlotId::Conjugation => entry.conjugation == FunctionConjugation::Empty,
+            SlotId::ZerosAndPoles => entry.zeros_and_poles == FunctionZerosAndPoles::Empty,
+            SlotId::Derivative => entry.derivative == FunctionDerivative::Empty,
+            SlotId::Region => entry.region == FunctionRegion::Empty,
+            SlotId::Expansion => entry.expansion == FunctionExpansion::Empty,
+            SlotId::PoleExpansion => entry.pole_expansion == FunctionPoleExpansion::Empty,
+            SlotId::BranchExpansion => entry.branch_expansion == FunctionBranchExpansion::Empty,
+            SlotId::AtPlusInfinity => entry.at_plus_infinity == FunctionAtInfinity::Empty,
+            SlotId::AtMinusInfinity => entry.at_minus_infinity == FunctionAtInfinity::Empty,
+            SlotId::Kernel => entry.kernel == FunctionKernel::Empty,
+            SlotId::Requirement => entry.requirement == FunctionRequirement::Empty,
+            SlotId::TaylorModel => entry.taylor_model == FunctionTaylorModel::Empty,
+            SlotId::Binary64 => entry.binary64 == FunctionBinary64::Empty,
+            SlotId::Antiderivative => entry.antiderivative == FunctionAntiderivative::Empty,
+            SlotId::IntegrationResult => {
+                entry.integration_result == FunctionIntegrationResult::Empty
+            }
+            SlotId::DerivativeFamily => entry.derivative_family == FunctionDerivativeFamily::Empty,
+            SlotId::Summation => entry.summation == FunctionSummation::Empty,
+            SlotId::Inversion => entry.inversion == FunctionInversion::Empty,
+            SlotId::LimitRule => entry.limit_rule == FunctionLimitRule::Empty,
+            SlotId::OutputName => entry.output_name == FunctionOutputName::Empty,
+            SlotId::Dimensions => entry.dimensions == FunctionDimensions::Empty,
+            SlotId::Analyticity => entry.analyticity == FunctionAnalyticity::Empty,
+            SlotId::Inference => entry.inference == FunctionInference::Empty,
+        }
+    }
+
+    fn clear_slot(entry: &mut FunctionItems, slot: SlotId) {
+        match slot {
+            SlotId::Domain => entry.domain = FunctionDomain::Empty,
+            SlotId::Support => entry.support = FunctionSupport::Empty,
+            SlotId::Cut => entry.cut = FunctionCut::Empty,
+            SlotId::ClosedSide => entry.closed_side = FunctionClosedSide::Empty,
+            SlotId::CutValue => entry.cut_value = FunctionCutValue::Empty,
+            SlotId::PrincipalRange => entry.principal_range = FunctionRange::Empty,
+            SlotId::AtZero => entry.at_zero = FunctionPointValue::Empty,
+            SlotId::AtOne => entry.at_one = FunctionPointValue::Empty,
+            SlotId::AtMinusOne => entry.at_minus_one = FunctionPointValue::Empty,
+            SlotId::AtUnit => entry.at_unit = FunctionPointValue::Empty,
+            SlotId::Family => entry.family = FunctionFamily::Empty,
+            SlotId::QuarterTurns => entry.quarter_turns = [FunctionQuarterValue::Empty; 4],
+            SlotId::UndefinedPoints => entry.undefined_points = FunctionUndefinedPoints::Empty,
+            SlotId::Period => entry.period = FunctionPeriod::Empty,
+            SlotId::Parity => entry.parity = FunctionParity::Empty,
+            SlotId::SignRule => entry.sign_rule = FunctionSignRule::Empty,
+            SlotId::Conjugation => entry.conjugation = FunctionConjugation::Empty,
+            SlotId::ZerosAndPoles => entry.zeros_and_poles = FunctionZerosAndPoles::Empty,
+            SlotId::Derivative => entry.derivative = FunctionDerivative::Empty,
+            SlotId::Region => entry.region = FunctionRegion::Empty,
+            SlotId::Expansion => entry.expansion = FunctionExpansion::Empty,
+            SlotId::PoleExpansion => entry.pole_expansion = FunctionPoleExpansion::Empty,
+            SlotId::BranchExpansion => entry.branch_expansion = FunctionBranchExpansion::Empty,
+            SlotId::AtPlusInfinity => entry.at_plus_infinity = FunctionAtInfinity::Empty,
+            SlotId::AtMinusInfinity => entry.at_minus_infinity = FunctionAtInfinity::Empty,
+            SlotId::Kernel => entry.kernel = FunctionKernel::Empty,
+            SlotId::Requirement => entry.requirement = FunctionRequirement::Empty,
+            SlotId::TaylorModel => entry.taylor_model = FunctionTaylorModel::Empty,
+            SlotId::Binary64 => entry.binary64 = FunctionBinary64::Empty,
+            SlotId::Antiderivative => entry.antiderivative = FunctionAntiderivative::Empty,
+            SlotId::IntegrationResult => {
+                entry.integration_result = FunctionIntegrationResult::Empty;
+            }
+            SlotId::DerivativeFamily => entry.derivative_family = FunctionDerivativeFamily::Empty,
+            SlotId::Summation => entry.summation = FunctionSummation::Empty,
+            SlotId::Inversion => entry.inversion = FunctionInversion::Empty,
+            SlotId::LimitRule => entry.limit_rule = FunctionLimitRule::Empty,
+            SlotId::OutputName => entry.output_name = FunctionOutputName::Empty,
+            SlotId::Dimensions => entry.dimensions = FunctionDimensions::Empty,
+            SlotId::Analyticity => entry.analyticity = FunctionAnalyticity::Empty,
+            SlotId::Inference => entry.inference = FunctionInference::Empty,
+        }
+    }
+
+    /// Snapshot copy of all eleven live registry records for completeness checks.
+    fn live_items_table() -> [(FunctionId, FunctionItems); 11] {
+        KEYS.map(|(id, _, _)| (id, items(id)))
+    }
+
+    /// Compile-time witness that every variant of `FunctionId` and every field
+    /// of `FunctionItems` is represented in `KEYS` and `ALL_SLOTS`. Adding a
+    /// new function or schema slot causes a compile error until the
+    /// completeness suite is updated to cover it.
+    fn assert_schema_exhaustive(id: FunctionId, entry: &FunctionItems) {
+        match id {
+            FunctionId::Sin
+            | FunctionId::Cos
+            | FunctionId::Tan
+            | FunctionId::Asin
+            | FunctionId::Acos
+            | FunctionId::Atan
+            | FunctionId::Exp
+            | FunctionId::Log
+            | FunctionId::Sqrt
+            | FunctionId::Rootn
+            | FunctionId::Abs => {}
+        }
+        let FunctionItems {
+            domain: _,
+            support: _,
+            cut: _,
+            closed_side: _,
+            cut_value: _,
+            principal_range: _,
+            at_zero: _,
+            at_one: _,
+            at_minus_one: _,
+            at_unit: _,
+            family: _,
+            quarter_turns: _,
+            undefined_points: _,
+            period: _,
+            parity: _,
+            sign_rule: _,
+            conjugation: _,
+            zeros_and_poles: _,
+            derivative: _,
+            region: _,
+            expansion: _,
+            pole_expansion: _,
+            branch_expansion: _,
+            at_plus_infinity: _,
+            at_minus_infinity: _,
+            kernel: _,
+            requirement: _,
+            taylor_model: _,
+            binary64: _,
+            antiderivative: _,
+            integration_result: _,
+            derivative_family: _,
+            summation: _,
+            inversion: _,
+            limit_rule: _,
+            output_name: _,
+            dimensions: _,
+            analyticity: _,
+            inference: _,
+        } = entry;
+    }
+
+    /// Checks that across all eleven records and all 39 schema slots, `Empty`
+    /// appears only in slots listed in `exempt`.
+    fn check_registry_completeness(
+        table: &[(FunctionId, FunctionItems); 11],
+        exempt: &[SlotId],
+    ) -> std::result::Result<(), CompletenessViolation> {
+        for (id, entry) in table {
+            assert_schema_exhaustive(*id, entry);
+            for slot in ALL_SLOTS {
+                if is_slot_empty(entry, slot) && !exempt.contains(&slot) {
+                    return Err(CompletenessViolation::NonExemptSlotEmpty { id: *id, slot });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn test_context() -> Context {
+        Context::new(Limits::new(), CancelFlag::new())
+    }
+
+    fn parse_scope_opt(scope_src: &str, ctx: &mut Context) -> Assumptions {
+        if scope_src.is_empty() {
+            Assumptions::new()
+        } else {
+            parse_scope(scope_src, ctx).unwrap()
+        }
+    }
+
+    /// Shared iterative walker that resolves every `piecewise` node to its
+    /// locally active branch on an open neighborhood of `var = center`,
+    /// optionally substituting `var -> center`.
+    ///
+    /// Rejects non-open guards (`=`, `<=`, `>=`) and rejects any active branch
+    /// that still contains a formal `derivative` call. Uses only exact rational
+    /// and canonical `Term` constructors (no binary64 arithmetic or platform
+    /// math library).
+    fn walk_term_at_point(
+        root: &Term,
+        var: &str,
+        center: &Term,
+        substitute: bool,
+        ctx: &mut Context,
+    ) -> Term {
+        enum Step {
+            Visit(Term),
+            Sum {
+                constant: Rational,
+                coeffs: Vec<Rational>,
+            },
+            Product {
+                coeff: Rational,
+                count: usize,
+            },
+            Power(i64),
+            Call {
+                head: String,
+                arity: usize,
+            },
+        }
+
+        let mut steps = vec![Step::Visit(root.clone())];
+        let mut values: Vec<Term> = Vec::new();
+
+        while let Some(step) = steps.pop() {
+            match step {
+                Step::Visit(node) => match node.kind() {
+                    TermKind::Number | TermKind::Constant => values.push(node),
+                    TermKind::Symbol => {
+                        if substitute {
+                            let name = node.as_symbol().expect("symbol node has a name");
+                            assert_eq!(name, var, "unexpected free symbol `{name}`");
+                            values.push(center.clone());
+                        } else {
+                            values.push(node);
+                        }
+                    }
+                    TermKind::Sum => {
+                        let (constant, coeffs, cores) = node.as_sum().expect("sum shape");
+                        steps.push(Step::Sum {
+                            constant: constant.clone(),
+                            coeffs: coeffs.to_vec(),
+                        });
+                        for core in cores.iter().rev() {
+                            steps.push(Step::Visit(core.clone()));
+                        }
+                    }
+                    TermKind::Product => {
+                        let (coeff, factors) = node.as_product().expect("product shape");
+                        steps.push(Step::Product {
+                            coeff: coeff.clone(),
+                            count: factors.len(),
+                        });
+                        for factor in factors.iter().rev() {
+                            steps.push(Step::Visit(factor.clone()));
+                        }
+                    }
+                    TermKind::Power => {
+                        let (base, exp) = node.as_power().expect("power shape");
+                        steps.push(Step::Power(exp));
+                        steps.push(Step::Visit(base.clone()));
+                    }
+                    TermKind::Call => {
+                        let head = node.as_call().expect("call head");
+                        let children = node.children();
+                        match node.call_class() {
+                            Some(CallClass::Registered) => {
+                                steps.push(Step::Call {
+                                    head: head.to_owned(),
+                                    arity: children.len(),
+                                });
+                                for child in children.iter().rev() {
+                                    steps.push(Step::Visit(child.clone()));
+                                }
+                            }
+                            Some(CallClass::Formal) if head == "piecewise" => {
+                                assert_eq!(children.len(), 3, "piecewise expects 3 arguments");
+                                let branch =
+                                    if eval_open_guard_at_point(&children[0], var, center, ctx) {
+                                        children[1].clone()
+                                    } else {
+                                        children[2].clone()
+                                    };
+                                steps.push(Step::Visit(branch));
+                            }
+                            other => {
+                                panic!(
+                                    "unexpected call `{head}` ({other:?}) in exact evaluation of `{}`",
+                                    root.display(ctx).unwrap()
+                                );
+                            }
+                        }
+                    }
+                    other => panic!("unexpected term kind {other:?} in exact evaluation"),
+                },
+                Step::Sum { constant, coeffs } => {
+                    let count = coeffs.len();
+                    let start = values
+                        .len()
+                        .checked_sub(count)
+                        .expect("sum stack underflow");
+                    let eval_cores: Vec<Term> = values.drain(start..).collect();
+                    let mut terms = Vec::with_capacity(count + 1);
+                    terms.push(Term::number(constant, ctx).unwrap());
+                    for (c, core) in coeffs.into_iter().zip(eval_cores) {
+                        let c_term = Term::number(c, ctx).unwrap();
+                        terms.push(Term::product(&[c_term, core], ctx).unwrap());
+                    }
+                    values.push(Term::sum(&terms, ctx).unwrap());
+                }
+                Step::Product { coeff, count } => {
+                    let start = values
+                        .len()
+                        .checked_sub(count)
+                        .expect("product stack underflow");
+                    let mut factors = Vec::with_capacity(count + 1);
+                    factors.push(Term::number(coeff, ctx).unwrap());
+                    factors.extend(values.drain(start..));
+                    values.push(Term::product(&factors, ctx).unwrap());
+                }
+                Step::Power(exp) => {
+                    let base = values.pop().expect("power stack underflow");
+                    values.push(base.power(exp, ctx).unwrap());
+                }
+                Step::Call { head, arity } => {
+                    let start = values
+                        .len()
+                        .checked_sub(arity)
+                        .expect("call stack underflow");
+                    let args: Vec<Term> = values.drain(start..).collect();
+                    values.push(Term::call(&head, &args, ctx).unwrap());
+                }
+            }
+        }
+
+        assert_eq!(values.len(), 1, "expected single walked term");
+        values.pop().expect("single walked term")
+    }
+
+    /// Resolves `piecewise` nodes to their locally active analytic branch on an
+    /// open neighborhood of `var = center`, keeping `var` symbolic.
+    fn select_open_branch_at_point(
+        root: &Term,
+        var: &str,
+        center: &Term,
+        ctx: &mut Context,
+    ) -> Term {
+        walk_term_at_point(root, var, center, false, ctx)
+    }
+
+    /// Exact iterative evaluator of a canonical `Term` at `var = center`,
+    /// simplifying constant registered calls through exact registry refinement.
+    fn eval_term_at_point(root: &Term, var: &str, center: &Term, ctx: &mut Context) -> Term {
+        let raw = walk_term_at_point(root, var, center, true, ctx);
+        let empty = Assumptions::new();
+        FunctionValue::from_term(&raw, empty.clone(), ctx)
+            .unwrap()
+            .refine(&empty, ctx)
+            .unwrap()
+            .term()
+            .clone()
+    }
+
+    /// Exact iterative evaluator of an open-neighborhood guard at `var = center`.
+    fn eval_open_guard_at_point(cond: &Term, var: &str, center: &Term, ctx: &mut Context) -> bool {
+        enum CondStep {
+            Visit(Term),
+            Not,
+            And(usize),
+            Or(usize),
+        }
+
+        let mut steps = vec![CondStep::Visit(cond.clone())];
+        let mut results: Vec<bool> = Vec::new();
+
+        while let Some(step) = steps.pop() {
+            match step {
+                CondStep::Visit(node) => {
+                    let (shape, children) = node
+                        .as_condition()
+                        .expect("piecewise guard must be a condition term");
+                    match shape {
+                        CondShape::Truth(b) => results.push(*b),
+                        CondShape::Comparison(rel) => {
+                            assert_eq!(children.len(), 2, "comparison expects 2 operands");
+                            let lhs = eval_term_at_point(&children[0], var, center, ctx);
+                            let rhs = eval_term_at_point(&children[1], var, center, ctx);
+                            let holds = match (lhs.as_number(), rhs.as_number()) {
+                                (Some(a), Some(b)) => {
+                                    let ord = a.compare(b, ctx).unwrap();
+                                    match rel {
+                                        Relation::Ne => ord != Ordering::Equal,
+                                        Relation::Lt => ord == Ordering::Less,
+                                        Relation::Gt => ord == Ordering::Greater,
+                                        Relation::Eq | Relation::Le | Relation::Ge => {
+                                            panic!(
+                                                "non-open guard relation {rel:?} at regular point"
+                                            )
+                                        }
+                                    }
+                                }
+                                _ => match rel {
+                                    Relation::Ne => !lhs.equals(&rhs, ctx).unwrap(),
+                                    other => {
+                                        panic!("non-open or non-rational guard relation {other:?}")
+                                    }
+                                },
+                            };
+                            results.push(holds);
+                        }
+                        CondShape::Predicate(name) => {
+                            assert_eq!(children.len(), 1, "predicate expects 1 operand");
+                            let val = eval_term_at_point(&children[0], var, center, ctx);
+                            let holds = match name.as_str() {
+                                "real" => {
+                                    val.as_number().is_some()
+                                        || val.as_constant() == Some("pi")
+                                        || matches!(val.kind(), TermKind::Product | TermKind::Sum)
+                                }
+                                "positive" => {
+                                    let n = val
+                                        .as_number()
+                                        .expect("positive predicate expects rational value");
+                                    n.compare(&Rational::from(0_i64), ctx).unwrap()
+                                        == Ordering::Greater
+                                }
+                                "negative" => {
+                                    let n = val
+                                        .as_number()
+                                        .expect("negative predicate expects rational value");
+                                    n.compare(&Rational::from(0_i64), ctx).unwrap()
+                                        == Ordering::Less
+                                }
+                                "nonzero" => {
+                                    let zero = Term::number(Rational::from(0_i64), ctx).unwrap();
+                                    !val.equals(&zero, ctx).unwrap()
+                                }
+                                other => panic!("unsupported condition predicate `{other}`"),
+                            };
+                            results.push(holds);
+                        }
+                        CondShape::Defined => {
+                            assert_eq!(children.len(), 1, "defined expects 1 operand");
+                            let target = &children[0];
+                            if target.call_class() == Some(CallClass::Formal)
+                                && target.as_call() == Some("derivative")
+                            {
+                                // Never treat a formal derivative fallback as an
+                                // analytic witness at a regular point.
+                                results.push(false);
+                            } else {
+                                let _ = eval_term_at_point(target, var, center, ctx);
+                                results.push(true);
+                            }
+                        }
+                        CondShape::Not => {
+                            assert_eq!(children.len(), 1, "not expects 1 operand");
+                            steps.push(CondStep::Not);
+                            steps.push(CondStep::Visit(children[0].clone()));
+                        }
+                        CondShape::And => {
+                            steps.push(CondStep::And(children.len()));
+                            for child in children.iter().rev() {
+                                steps.push(CondStep::Visit(child.clone()));
+                            }
+                        }
+                        CondShape::Or => {
+                            steps.push(CondStep::Or(children.len()));
+                            for child in children.iter().rev() {
+                                steps.push(CondStep::Visit(child.clone()));
+                            }
+                        }
+                    }
+                }
+                CondStep::Not => {
+                    let b = results.pop().expect("not stack underflow");
+                    results.push(!b);
+                }
+                CondStep::And(count) => {
+                    let start = results
+                        .len()
+                        .checked_sub(count)
+                        .expect("and stack underflow");
+                    let all_true = results.drain(start..).all(|b| b);
+                    results.push(all_true);
+                }
+                CondStep::Or(count) => {
+                    let start = results
+                        .len()
+                        .checked_sub(count)
+                        .expect("or stack underflow");
+                    let any_true = results.drain(start..).any(|b| b);
+                    results.push(any_true);
+                }
+            }
+        }
+
+        assert_eq!(results.len(), 1, "expected single condition result");
+        results.pop().expect("single condition result")
+    }
+
+    #[test]
+    fn completeness_traverses_all_eleven_records_and_thirty_nine_slots() {
+        // Verify that the 39-slot catalog and 15-slot exemption list contain
+        // distinct entries and partition all 429 cells into 264 filled
+        // non-exempt cells and 165 empty exempt cells.
+        for (i, slot) in ALL_SLOTS.iter().enumerate() {
+            assert!(
+                !ALL_SLOTS[i + 1..].contains(slot),
+                "duplicate slot in ALL_SLOTS: {slot:?}"
+            );
+        }
+        for (i, slot) in EXEMPT_SLOTS.iter().enumerate() {
+            assert!(
+                ALL_SLOTS.contains(slot),
+                "exempt slot not in ALL_SLOTS: {slot:?}"
+            );
+            assert!(
+                !EXEMPT_SLOTS[i + 1..].contains(slot),
+                "duplicate slot in EXEMPT_SLOTS: {slot:?}"
+            );
+        }
+
+        let live = live_items_table();
+        assert_eq!(check_registry_completeness(&live, &EXEMPT_SLOTS), Ok(()));
+
+        let mut filled_non_exempt = 0usize;
+        let mut empty_exempt = 0usize;
+        for (id, entry) in &live {
+            for slot in ALL_SLOTS {
+                let empty = is_slot_empty(entry, slot);
+                if EXEMPT_SLOTS.contains(&slot) {
+                    assert!(
+                        empty,
+                        "expected exempt slot {slot:?} of {id:?} to hold Empty"
+                    );
+                    empty_exempt += 1;
+                } else {
+                    assert!(
+                        !empty,
+                        "expected non-exempt slot {slot:?} of {id:?} to be filled"
+                    );
+                    filled_non_exempt += 1;
+                }
+            }
+        }
+        assert_eq!(filled_non_exempt, 11 * 24);
+        assert_eq!(empty_exempt, 11 * 15);
+        assert_eq!(filled_non_exempt + empty_exempt, 11 * 39);
+    }
+
+    #[test]
+    fn completeness_exercises_refine_differentiate_and_series_entries_for_all_eleven_functions() {
+        let live = live_items_table();
+        assert_eq!(check_registry_completeness(&live, &EXEMPT_SLOTS), Ok(()));
+
+        let mut ctx = test_context();
+
+        // 1. Local normalization (`FunctionValue::refine` and `f-refine`).
+        let refine_cases: [(&str, &str); 11] = [
+            ("", "sin(x + 2*pi)"),
+            ("", "cos(x + 2*pi)"),
+            ("", "tan(x + 2*pi)"),
+            ("x: positive", "asin(x)"),
+            ("x: positive", "acos(x)"),
+            ("x: real", "atan(x)"),
+            ("", "exp(x + 2*pi*i)"),
+            ("x: real", "log(exp(x))"),
+            ("x: real", "sqrt(x^2)"),
+            ("n: positive, n: integer", "rootn(x, n)"),
+            ("x: nonnegative", "abs(x)"),
+        ];
+        for (idx, (scope_src, expr_src)) in refine_cases.iter().enumerate() {
+            let scope = parse_scope_opt(scope_src, &mut ctx);
+            crate::functions::reset_refine_counters();
+            let fv = FunctionValue::parse(expr_src, Assumptions::new(), &mut ctx).unwrap();
+            let _ = fv.refine(&scope, &mut ctx).unwrap();
+            assert!(
+                crate::functions::refine_registry_items_count() >= 1,
+                "library refine did not read registry items at idx={idx} ({expr_src})"
+            );
+
+            crate::functions::reset_refine_counters();
+            let mut req = Request::new("f-refine", "", expr_src);
+            if !scope_src.is_empty() {
+                req = req.with_operand("scope", scope_src);
+            }
+            let out = execute(&req, &mut ctx);
+            assert!(
+                matches!(out.result(), Ok(Settled::Value(Answer::FunctionValue(_)))),
+                "f-refine failed at idx={idx} ({expr_src}): {:?}",
+                out.result()
+            );
+            assert!(
+                crate::functions::refine_registry_items_count() >= 1,
+                "f-refine did not read registry items at idx={idx} ({expr_src})"
+            );
+        }
+        // Also verify scoped identity-list access through `f-refine`.
+        crate::functions::reset_refine_counters();
+        let inv_req = Request::new("f-refine", "", "exp(log(x))");
+        let inv_out = execute(&inv_req, &mut ctx);
+        assert!(matches!(
+            inv_out.result(),
+            Ok(Settled::Value(Answer::FunctionValue(_)))
+        ));
+        assert!(crate::functions::refine_registry_identity_count() >= 1);
+
+        // 2. Differentiation (`FunctionValue::differentiate` and `f-diff`).
+        let diff_cases: [(&str, &str); 11] = [
+            ("", "sin(x)"),
+            ("", "cos(x)"),
+            ("", "tan(x)"),
+            ("x: real", "asin(x)"),
+            ("x: real", "acos(x)"),
+            ("x: real", "atan(x)"),
+            ("", "exp(x)"),
+            ("x: positive", "log(x)"),
+            ("x: positive", "sqrt(x)"),
+            ("x: positive", "rootn(x, 3)"),
+            ("x: positive", "abs(x)"),
+        ];
+        crate::functions::reset_differentiate_counters();
+        for (scope_src, expr_src) in diff_cases {
+            let scope = parse_scope_opt(scope_src, &mut ctx);
+            let fv = FunctionValue::parse(expr_src, scope, &mut ctx).unwrap();
+            let _ = fv.differentiate("x", 1, &mut ctx).unwrap();
+        }
+        let lib_diff_counts = crate::functions::differentiate_registry_slot_counts();
+        for (slot, &hits) in lib_diff_counts.iter().enumerate() {
+            assert!(
+                hits >= 1,
+                "library differentiate missed registry slot={slot}: {lib_diff_counts:?}"
+            );
+        }
+
+        crate::functions::reset_differentiate_counters();
+        for (scope_src, expr_src) in diff_cases {
+            let mut req = Request::new("f-diff", "x", expr_src);
+            if !scope_src.is_empty() {
+                req = req.with_operand("scope", scope_src);
+            }
+            let out = execute(&req, &mut ctx);
+            assert!(
+                matches!(out.result(), Ok(Settled::Value(Answer::FunctionValue(_)))),
+                "f-diff failed for {expr_src}: {:?}",
+                out.result()
+            );
+        }
+        let cmd_diff_counts = crate::functions::differentiate_registry_slot_counts();
+        for (slot, &hits) in cmd_diff_counts.iter().enumerate() {
+            assert!(
+                hits >= 1,
+                "f-diff missed registry slot={slot}: {cmd_diff_counts:?}"
+            );
+        }
+
+        // 3. Series expansion (`FunctionValue::series` and `f-series`).
+        let series_cases: [(&str, &str, &str, u64); 12] = [
+            ("", "sin(x)", "0", 3),
+            ("", "cos(x)", "0", 3),
+            ("", "tan(x)", "0", 3),
+            ("", "tan(x)", "pi/2", 3),
+            ("x: real", "asin(x)", "0", 3),
+            ("x: real", "acos(x)", "0", 3),
+            ("x: real", "atan(x)", "0", 3),
+            ("", "exp(x)", "0", 3),
+            ("x: positive", "log(x)", "1", 3),
+            ("x: positive", "sqrt(x)", "4", 3),
+            ("x: positive", "rootn(x, 3)", "8", 3),
+            ("x: positive", "abs(x)", "1", 3),
+        ];
+        crate::functions::reset_series_counters();
+        for (scope_src, expr_src, center_src, order) in series_cases {
+            let scope = parse_scope_opt(scope_src, &mut ctx);
+            let fv = FunctionValue::parse(expr_src, scope, &mut ctx).unwrap();
+            let center = parse(center_src, &mut ctx).unwrap();
+            let expansion = fv.series("x", &center, order, &mut ctx).unwrap();
+            assert!(
+                expansion.is_evaluated(),
+                "library series unevaluated for {expr_src}"
+            );
+        }
+        let lib_exp = crate::functions::series_registry_expansion_counts();
+        for (slot, &hits) in lib_exp.iter().enumerate() {
+            assert!(
+                hits >= 1,
+                "library series missed expansion slot={slot}: {lib_exp:?}"
+            );
+        }
+        let lib_pole = crate::functions::series_registry_pole_counts();
+        assert!(
+            lib_pole[2] >= 1,
+            "library series missed tan pole slot: {lib_pole:?}"
+        );
+
+        crate::functions::reset_series_counters();
+        for (scope_src, expr_src, center_src, order) in series_cases {
+            let order_text = order.to_string();
+            let mut req = Request::new("f-series", "x", expr_src)
+                .with_operand("center", center_src)
+                .with_operand("order", &order_text);
+            if !scope_src.is_empty() {
+                req = req.with_operand("scope", scope_src);
+            }
+            let out = execute(&req, &mut ctx);
+            match out.result() {
+                Ok(Settled::Value(Answer::Series(expansion))) => {
+                    assert!(
+                        expansion.is_evaluated(),
+                        "f-series unevaluated for {expr_src} at {center_src}"
+                    );
+                }
+                other => panic!("f-series failed for {expr_src} at {center_src}: {other:?}"),
+            }
+        }
+        let cmd_exp = crate::functions::series_registry_expansion_counts();
+        for (slot, &hits) in cmd_exp.iter().enumerate() {
+            assert!(
+                hits >= 1,
+                "f-series missed expansion slot={slot}: {cmd_exp:?}"
+            );
+        }
+        let cmd_pole = crate::functions::series_registry_pole_counts();
+        assert!(
+            cmd_pole[2] >= 1,
+            "f-series missed tan pole slot: {cmd_pole:?}"
+        );
+    }
+
+    #[test]
+    fn clearing_any_non_exempt_slot_on_any_record_fails_completeness() {
+        let live = live_items_table();
+        let non_exempt: Vec<SlotId> = ALL_SLOTS
+            .into_iter()
+            .filter(|slot| !EXEMPT_SLOTS.contains(slot))
+            .collect();
+        assert_eq!(non_exempt.len(), 24);
+
+        let mut cleared_cells = 0usize;
+        for record_index in 0..live.len() {
+            let expected_id = live[record_index].0;
+            for &slot in &non_exempt {
+                let mut mutated = live;
+                clear_slot(&mut mutated[record_index].1, slot);
+                assert_eq!(
+                    check_registry_completeness(&mutated, &EXEMPT_SLOTS),
+                    Err(CompletenessViolation::NonExemptSlotEmpty {
+                        id: expected_id,
+                        slot,
+                    }),
+                    "clearing {slot:?} on {expected_id:?} must fail completeness"
+                );
+                cleared_cells += 1;
+            }
+        }
+        assert_eq!(cleared_cells, 11 * 24);
+
+        // Clearing any single position of the 4-element quarter-turn table
+        // must also fail completeness on every record.
+        let mut quarter_turn_checks = 0usize;
+        for record_index in 0..live.len() {
+            let expected_id = live[record_index].0;
+            for pos in 0..4 {
+                let mut mutated = live;
+                mutated[record_index].1.quarter_turns[pos] = FunctionQuarterValue::Empty;
+                assert_eq!(
+                    check_registry_completeness(&mutated, &EXEMPT_SLOTS),
+                    Err(CompletenessViolation::NonExemptSlotEmpty {
+                        id: expected_id,
+                        slot: SlotId::QuarterTurns,
+                    }),
+                    "clearing quarter_turns[{pos}] on {expected_id:?} must fail completeness"
+                );
+                quarter_turn_checks += 1;
+            }
+        }
+        assert_eq!(quarter_turn_checks, 11 * 4);
+    }
+
+    #[test]
+    fn removing_any_exemption_while_slot_stays_empty_fails_completeness() {
+        let live = live_items_table();
+        let mut removed_count = 0usize;
+
+        for (drop_index, &dropped) in EXEMPT_SLOTS.iter().enumerate() {
+            let reduced: Vec<SlotId> = EXEMPT_SLOTS
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &slot)| (i != drop_index).then_some(slot))
+                .collect();
+            assert_eq!(reduced.len(), EXEMPT_SLOTS.len() - 1);
+            assert_eq!(
+                check_registry_completeness(&live, &reduced),
+                Err(CompletenessViolation::NonExemptSlotEmpty {
+                    id: FunctionId::Sin,
+                    slot: dropped,
+                }),
+                "removing {dropped:?} from the exemption list while empty must fail"
+            );
+            removed_count += 1;
+        }
+        assert_eq!(removed_count, 15);
+    }
+
+    #[test]
+    fn derivative_and_series_slots_agree_at_regular_points_for_all_eleven_functions() {
+        type RegularPointCase<'a> = (&'a str, &'a str, &'a str, u64, [&'a str; 6]);
+
+        let cases: [RegularPointCase<'_>; 18] = [
+            // Twelve primary regular points covering all eleven functions and
+            // both branches of `abs`.
+            ("sin(x)", "", "0", 6, ["0", "1", "0", "-1/6", "0", "1/120"]),
+            ("cos(x)", "", "0", 6, ["1", "0", "-1/2", "0", "1/24", "0"]),
+            ("tan(x)", "", "0", 6, ["0", "1", "0", "1/3", "0", "2/15"]),
+            (
+                "asin(x)",
+                "x: real",
+                "0",
+                6,
+                ["0", "1", "0", "1/6", "0", "3/40"],
+            ),
+            (
+                "acos(x)",
+                "x: real",
+                "0",
+                6,
+                ["1/2*pi", "-1", "0", "-1/6", "0", "-3/40"],
+            ),
+            (
+                "atan(x)",
+                "x: real",
+                "0",
+                6,
+                ["0", "1", "0", "-1/3", "0", "1/5"],
+            ),
+            (
+                "exp(x)",
+                "",
+                "0",
+                6,
+                ["1", "1", "1/2", "1/6", "1/24", "1/120"],
+            ),
+            (
+                "log(x)",
+                "x: positive",
+                "1",
+                6,
+                ["0", "1", "-1/2", "1/3", "-1/4", "1/5"],
+            ),
+            (
+                "sqrt(x)",
+                "x: positive",
+                "4",
+                6,
+                ["2", "1/4", "-1/64", "1/512", "-5/16384", "7/131072"],
+            ),
+            (
+                "rootn(x, 3)",
+                "x: positive",
+                "8",
+                6,
+                ["2", "1/12", "-1/288", "5/20736", "-5/248832", "11/5971968"],
+            ),
+            (
+                "abs(x)",
+                "x: positive",
+                "1",
+                6,
+                ["1", "1", "0", "0", "0", "0"],
+            ),
+            (
+                "abs(x)",
+                "x: negative",
+                "-2",
+                6,
+                ["2", "-1", "0", "0", "0", "0"],
+            ),
+            // Six secondary regular points (quarter-turn, transcendental, and
+            // unit centers).
+            (
+                "sin(x)",
+                "",
+                "pi/2",
+                6,
+                ["1", "0", "-1/2", "0", "1/24", "0"],
+            ),
+            (
+                "cos(x)",
+                "",
+                "pi/2",
+                6,
+                ["0", "-1", "0", "1/6", "0", "-1/120"],
+            ),
+            (
+                "atan(x)",
+                "x: real",
+                "1",
+                6,
+                ["1/4*pi", "1/2", "-1/4", "1/12", "0", "-1/40"],
+            ),
+            (
+                "log(x)",
+                "x: positive",
+                "2",
+                6,
+                ["log(2)", "1/2", "-1/8", "1/24", "-1/64", "1/160"],
+            ),
+            (
+                "sqrt(x)",
+                "x: positive",
+                "1",
+                6,
+                ["1", "1/2", "-1/8", "1/16", "-5/128", "7/256"],
+            ),
+            (
+                "rootn(x, 3)",
+                "x: positive",
+                "1",
+                6,
+                ["1", "1/3", "-1/9", "5/81", "-10/243", "22/729"],
+            ),
+        ];
+
+        crate::functions::reset_differentiate_counters();
+        crate::functions::reset_series_counters();
+
+        for (idx, (expr_src, scope_src, center_src, order, expected_coeffs)) in
+            cases.iter().enumerate()
+        {
+            let mut ctx = test_context();
+            let zero = Term::number(Rational::from(0_i64), &mut ctx).unwrap();
+            let scope = parse_scope_opt(scope_src, &mut ctx);
+            let fv = FunctionValue::parse(expr_src, scope.clone(), &mut ctx).unwrap();
+            let center = parse(center_src, &mut ctx).unwrap();
+            let expansion = fv.series("x", &center, *order, &mut ctx).unwrap();
+            assert!(
+                expansion.is_evaluated(),
+                "expected evaluated series at case {idx} ({expr_src} at {center_src})"
+            );
+            let coeffs = expansion.coefficients().expect("evaluated coefficients");
+
+            let mut cur_fv = fv;
+            let mut factorial: i64 = 1;
+            for (k_usize, expected_src) in expected_coeffs.iter().enumerate() {
+                let k = u64::try_from(k_usize).unwrap();
+                let k_i64 = i64::try_from(k_usize).unwrap();
+                if k_i64 > 1 {
+                    factorial = factorial.checked_mul(k_i64).unwrap();
+                }
+
+                if k > 0 {
+                    let step = cur_fv.differentiate("x", 1, &mut ctx).unwrap();
+                    let active_branch =
+                        select_open_branch_at_point(step.term(), "x", &center, &mut ctx);
+                    cur_fv =
+                        FunctionValue::from_term(&active_branch, scope.clone(), &mut ctx).unwrap();
+                }
+                let value_at_c = eval_term_at_point(cur_fv.term(), "x", &center, &mut ctx);
+                let inv_fact =
+                    Rational::new(Integer::from(1_i64), Integer::from(factorial), &mut ctx)
+                        .unwrap();
+                let inv_fact_term = Term::number(inv_fact, &mut ctx).unwrap();
+                let deriv_coeff = Term::product(&[inv_fact_term, value_at_c], &mut ctx).unwrap();
+
+                let series_coeff = coeffs
+                    .iter()
+                    .find_map(|(exp, term)| (*exp == k_i64).then(|| term.clone()))
+                    .unwrap_or_else(|| zero.clone());
+
+                assert!(
+                    deriv_coeff.equals(&series_coeff, &mut ctx).unwrap(),
+                    "derivative/series mismatch at case {idx} ({expr_src} at {center_src}), k={k}: deriv={} vs series={}",
+                    deriv_coeff.display(&mut ctx).unwrap(),
+                    series_coeff.display(&mut ctx).unwrap()
+                );
+
+                let expected_term = parse(expected_src, &mut ctx).unwrap();
+                assert!(
+                    series_coeff.equals(&expected_term, &mut ctx).unwrap(),
+                    "oracle mismatch at case {idx} ({expr_src} at {center_src}), k={k}: got={} vs want={expected_src}",
+                    series_coeff.display(&mut ctx).unwrap()
+                );
+            }
+        }
+
+        // Confirm both derivative and series registry slots were read for all
+        // eleven registered functions during the consistency run.
+        let diff_counts = crate::functions::differentiate_registry_slot_counts();
+        let series_counts = crate::functions::series_registry_expansion_counts();
+        for slot in 0..11 {
+            assert!(
+                diff_counts[slot] >= 1,
+                "consistency check did not exercise derivative slot {slot}"
+            );
+            assert!(
+                series_counts[slot] >= 1,
+                "consistency check did not exercise series slot {slot}"
+            );
+        }
+    }
+
+    #[test]
+    fn registered_names_parse_and_display_canonically_for_all_eleven_functions() {
+        let mut ctx = test_context();
+
+        for (id, expected_name, expected_arity) in KEYS {
+            let rec = record(id);
+            let canonical = std::str::from_utf8(&rec.name[..rec.length])
+                .expect("registered name bytes must be UTF-8");
+            assert_eq!(canonical, expected_name);
+            assert_eq!(rec.arity, expected_arity);
+
+            let call_src = match rec.arity {
+                1 => format!("{canonical}(x)"),
+                2 => format!("{canonical}(x, 3)"),
+                other => panic!("unexpected registered arity {other} for {canonical}"),
+            };
+
+            // 1. Parser entry (`syntax::parse`) + `Term::display` + re-parse.
+            let parsed = parse(&call_src, &mut ctx).unwrap();
+            assert_eq!(parsed.kind(), TermKind::Call);
+            assert_eq!(parsed.call_class(), Some(CallClass::Registered));
+            assert_eq!(parsed.as_call(), Some(canonical));
+            let displayed = parsed.display(&mut ctx).unwrap();
+            assert_eq!(displayed, call_src);
+            let reparsed = parse(&displayed, &mut ctx).unwrap();
+            assert!(reparsed.equals(&parsed, &mut ctx).unwrap());
+
+            // 2. Function-value parser entry (`FunctionValue::parse`).
+            let fv = FunctionValue::parse(&call_src, Assumptions::new(), &mut ctx).unwrap();
+            assert_eq!(fv.term().call_class(), Some(CallClass::Registered));
+            assert_eq!(fv.term().as_call(), Some(canonical));
+            assert_eq!(fv.term().display(&mut ctx).unwrap(), call_src);
+
+            // 3. Public command entry (`execute("fexpr")`).
+            let req = Request::new("fexpr", "", &call_src);
+            let out = execute(&req, &mut ctx);
+            match out.result() {
+                Ok(Settled::Value(Answer::FunctionValue(cmd_fv))) => {
+                    assert_eq!(cmd_fv.term().call_class(), Some(CallClass::Registered));
+                    assert_eq!(cmd_fv.term().as_call(), Some(canonical));
+                    assert_eq!(cmd_fv.term().display(&mut ctx).unwrap(), call_src);
+                    assert!(cmd_fv.term().equals(&parsed, &mut ctx).unwrap());
+                }
+                other => panic!("fexpr failed for {call_src}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn all_required_slot_categories_and_identities_are_filled_for_all_eleven_functions() {
+        const NODE_DOMAIN_CUT_SLOTS: [SlotId; 6] = [
+            SlotId::Domain,
+            SlotId::Support,
+            SlotId::Cut,
+            SlotId::ClosedSide,
+            SlotId::CutValue,
+            SlotId::PrincipalRange,
+        ];
+        const SPECIAL_AND_SYMMETRY_SLOTS: [SlotId; 12] = [
+            SlotId::AtZero,
+            SlotId::AtOne,
+            SlotId::AtMinusOne,
+            SlotId::AtUnit,
+            SlotId::Family,
+            SlotId::QuarterTurns,
+            SlotId::UndefinedPoints,
+            SlotId::Period,
+            SlotId::Parity,
+            SlotId::SignRule,
+            SlotId::Conjugation,
+            SlotId::ZerosAndPoles,
+        ];
+        const DERIVATIVE_SLOTS: [SlotId; 2] = [SlotId::Derivative, SlotId::Region];
+        const SERIES_SLOTS: [SlotId; 2] = [SlotId::Expansion, SlotId::PoleExpansion];
+        const OTHER_FILLED_SLOTS: [SlotId; 2] = [SlotId::Analyticity, SlotId::Inference];
+
+        for (id, key, _) in KEYS {
+            let entry = items(id);
+            for slot in NODE_DOMAIN_CUT_SLOTS
+                .into_iter()
+                .chain(SPECIAL_AND_SYMMETRY_SLOTS)
+                .chain(DERIVATIVE_SLOTS)
+                .chain(SERIES_SLOTS)
+                .chain(OTHER_FILLED_SLOTS)
+            {
+                assert!(
+                    !is_slot_empty(&entry, slot),
+                    "required slot {slot:?} is empty on `{key}`"
+                );
+            }
+        }
+
+        // All ten identity entries are well-formed and cover every registered
+        // function at least once.
+        const ALL_IDENTITIES: [FunctionIdentityId; 10] = [
+            FunctionIdentityId::SqrtEqRootn,
+            FunctionIdentityId::RootnOne,
+            FunctionIdentityId::AbsAbs,
+            FunctionIdentityId::RootPow,
+            FunctionIdentityId::SqrtSq,
+            FunctionIdentityId::LogExp,
+            FunctionIdentityId::ExpLog,
+            FunctionIdentityId::SinAsin,
+            FunctionIdentityId::CosAcos,
+            FunctionIdentityId::TanAtan,
+        ];
+        let mut seen = [false; 11];
+        for id in ALL_IDENTITIES {
+            let entry = identity(id);
+            assert_eq!(entry.id, id);
+            assert!(
+                (1..=2).contains(&entry.count),
+                "identity {id:?} has invalid record count {}",
+                entry.count
+            );
+            for &fn_id in &entry.records[..entry.count] {
+                let pos = KEYS
+                    .iter()
+                    .position(|(k, _, _)| *k == fn_id)
+                    .expect("identity names a registered function");
+                seen[pos] = true;
+            }
+        }
+        assert_eq!(
+            seen, [true; 11],
+            "every registered function must appear in an identity"
+        );
+    }
+}
