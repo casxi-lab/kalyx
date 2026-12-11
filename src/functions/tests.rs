@@ -1456,3 +1456,133 @@ fn series_handles_nonzero_centers_cuts_hidden_zeros_and_display() {
         &LimitId::Field(LimitField::Exponent)
     );
 }
+
+#[test]
+fn function_substitute_converts_all_26_constructible_masks_and_skips_refine() {
+    use crate::assumptions::Property;
+    use std::collections::BTreeSet;
+
+    let mut context = ctx();
+    // Collect all 26 constructible non-trivial assumption masks via `with`.
+    let mut masks: BTreeSet<u8> = BTreeSet::new();
+    let mut frontier: Vec<Assumptions> = vec![Assumptions::new()];
+    while let Some(scope) = frontier.pop() {
+        for prop in Property::ALL {
+            for holds in [true, false] {
+                if let Ok(next) = scope.with("x", prop, holds, &mut context) {
+                    let m = next.symbol_mask("x");
+                    if m != 63 && masks.insert(m) {
+                        frontier.push(next);
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(masks.len(), 26);
+
+    let repl = FunctionValue::parse("y + 1", Assumptions::new(), &mut context).unwrap();
+    for mask in masks {
+        let basis = Assumptions::mask_basis(mask).unwrap();
+        let mut scope = Assumptions::new();
+        for &(prop, holds) in basis {
+            scope = scope.with("x", prop, holds, &mut context).unwrap();
+        }
+        let fv = FunctionValue::parse("sqrt(x^2)", scope, &mut context).unwrap();
+        super::reset_refine_counters();
+        let out = fv
+            .substitute(&[(String::from("x"), repl.clone())], &mut context)
+            .unwrap();
+        // `FEX-R09`: substitution must never invoke `FunctionValue::refine`.
+        assert_eq!(super::refine_registry_items_count(), 0);
+        assert_eq!(super::refine_registry_identity_count(), 0);
+        assert_eq!(super::refine_assumptions_query_count(), 0);
+        assert_eq!(out.display(&mut context).unwrap(), "sqrt((1 + y)^2)");
+        assert!(out.assumptions().is_empty());
+
+        // Every basis literal must appear in the resulting condition.
+        let cond_text = out.condition().display(&mut context).unwrap();
+        for &(prop, holds) in basis {
+            let expected_atom = if holds {
+                format!("is_{}(1 + y)", prop)
+            } else {
+                format!("not(is_{}(1 + y))", prop)
+            };
+            assert!(
+                cond_text.contains(&expected_atom),
+                "mask={mask} missing {expected_atom} in {cond_text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn substitution_preserves_nonzero_sentinel_retained_storage_on_error_and_cancel() {
+    use crate::assumptions::Property;
+    use crate::context::{CancelProbe, MonotonicClock, Storage};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[derive(Clone)]
+    struct CancelAt {
+        target: u64,
+        count: Arc<AtomicU64>,
+    }
+    impl CancelProbe for CancelAt {
+        fn is_cancelled(&mut self) -> bool {
+            let next = self.count.fetch_add(1, Ordering::SeqCst) + 1;
+            next >= self.target
+        }
+
+        fn fork(&self) -> Box<dyn CancelProbe> {
+            Box::new(self.clone())
+        }
+    }
+
+    let mut base_ctx = ctx();
+    let sentinel_storage = Storage::new(7, 123);
+    let pos_x = Assumptions::new()
+        .with("x", Property::Positive, true, &mut base_ctx)
+        .unwrap();
+    let fv = FunctionValue::parse("sqrt(x^2) + log(y)", pos_x, &mut base_ctx).unwrap();
+    let repl_x = FunctionValue::parse("a + 1", Assumptions::new(), &mut base_ctx).unwrap();
+    let repl_bad = FunctionValue::parse("-3", Assumptions::new(), &mut base_ctx).unwrap();
+
+    // Error rollback (`OutsideDomain`) leaves sentinel retained storage untouched.
+    let mut err_ctx = ctx();
+    let token = err_ctx.reserve(sentinel_storage).unwrap();
+    let before = err_ctx.retained();
+    assert_eq!(before, sentinel_storage);
+    let err = fv
+        .substitute(&[(String::from("x"), repl_bad)], &mut err_ctx)
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+    assert_eq!(err_ctx.retained(), before);
+    err_ctx.release(token);
+    assert_eq!(err_ctx.retained(), Storage::ZERO);
+
+    // Cancellation rollback at multiple probe points preserves sentinel retained storage.
+    let mut probe_ctx = ctx();
+    let _ = fv
+        .substitute(&[(String::from("x"), repl_x.clone())], &mut probe_ctx)
+        .unwrap();
+    let work_needed = probe_ctx.work_used();
+    assert!(work_needed > 2);
+    for step in [1_u64, work_needed / 2, work_needed] {
+        let mut cancel_ctx = Context::with_observers(
+            Limits::new(),
+            Box::new(MonotonicClock::new()),
+            Box::new(CancelAt {
+                target: step,
+                count: Arc::new(AtomicU64::new(0)),
+            }),
+        );
+        let tok = cancel_ctx.reserve(sentinel_storage).unwrap();
+        let before_ret = cancel_ctx.retained();
+        let res = fv.substitute(&[(String::from("x"), repl_x.clone())], &mut cancel_ctx);
+        if let Err(e) = res {
+            assert_eq!(e.kind(), ErrorKind::Cancelled);
+        }
+        assert_eq!(cancel_ctx.retained(), before_ret);
+        cancel_ctx.release(tok);
+    }
+}

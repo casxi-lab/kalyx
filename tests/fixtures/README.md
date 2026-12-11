@@ -86,6 +86,20 @@ code (see [Sources](#sources)):
   `tests/real_algebraic.rs` verifies every row through `RealAlgebraic`
   resultant arithmetic, canonical equality, comparison, minimal polynomial, and
   root index.
+- `symbolic.tsv` holds 320 exact trivariate simultaneous substitution cases in
+  $x, y, z$ over $\mathbb{Q}$. The test
+  `symbolic_tsv_320_rows_match_simultaneous_substitution` in
+  `tests/functions.rs` evaluates every row through
+  `kalyx::functions::substitute_term` and compares the substituted term against
+  `exact result`.
+- `rational_functions.tsv` holds 576 univariate rational function evaluation
+  cases in $x$ over $\mathbb{Q}$ across 96 expressions (336 exact rational
+  values and 240 `OutsideDomain` faults at poles and removable holes). The test
+  `rational_functions_tsv_576_rows_match_at_evaluation_columns` in
+  `tests/partial_fractions.rs` verifies the evaluation columns (`source`,
+  `point`, `exact result or OutsideDomain`) through `RationalFunction::from_term`
+  and `RationalFunction::evaluate`, leaving the `numerator` and
+  `monic denominator` cancellation columns to release 0.4.
 
 ## Format
 
@@ -356,6 +370,42 @@ Each of the 128 following lines has eight tab-separated columns:
 checks every row's resultant arithmetic value, comparison, canonical minimal
 polynomial, and root index.
 
+### `symbolic.tsv`
+
+```text
+source	x	y	z	exact result
+```
+
+| Column | Meaning |
+| --- | --- |
+| `source` | A rational-arithmetic expression in $x, y, z$ in the syntax of the parser. |
+| `x`, `y`, `z` | Exact rational replacement values for `x`, `y`, and `z`. |
+| `exact result` | The exact rational value after simultaneous substitution of `(x, y, z)` into `source`. |
+
+`tests/functions.rs` rejects a file whose first line is not the header row, any
+comment or empty line after it, or any row without five columns, verifies the
+exact SHA-256 of the 320 data rows, and checks all 320 rows via
+`kalyx::functions::substitute_term`.
+
+### `rational_functions.tsv`
+
+```text
+source	numerator	monic denominator	point	exact result or OutsideDomain
+```
+
+| Column | Meaning |
+| --- | --- |
+| `source` | A univariate rational expression in $x$ over $\mathbb{Q}$ in the syntax of the parser. |
+| `numerator` | Reduced numerator polynomial (cancellation column; deferred to release 0.4). |
+| `monic denominator` | Reduced monic denominator polynomial (cancellation column; deferred to release 0.4). |
+| `point` | Exact rational evaluation point $p \in \mathbb{Q}$. |
+| `exact result or OutsideDomain` | Exact rational value at $p$ (336 rows) or `OutsideDomain` when $p$ hits a pole or removable hole (240 rows). |
+
+`tests/partial_fractions.rs` rejects a file whose first line is not the header
+row, any comment or empty line after it, or any row without five columns,
+verifies the exact SHA-256 of the 576 data rows, and checks all 576 evaluation
+rows via `RationalFunction::from_term` and `RationalFunction::evaluate`.
+
 ## Sources
 
 The 518 rows of `integer_paths.tsv` come from
@@ -447,3 +497,21 @@ algebraic numbers):
   with exact file SHA-256
   `e42d395eb058123cb934a3e2989475ab4aff3e41dea91e3da889cc2d1a4e9ab3` (128 data
   rows SHA-256 `7080321936d1c8fc95c216a507eb55f2bc94b30e0566383525fe29cf28cfd1fa`).
+
+Two further fixtures are ported with neutral plain TSV headers replacing their
+generator comment lines while keeping every data row byte for byte identical:
+
+- `symbolic.tsv` (320 data rows below `source\tx\ty\tz\texact result`) comes
+  from `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/symbolic.tsv`
+  (source file SHA-256
+  `c0e16efce5c8a8447c3d0c22d7cf1e95fc633c197c0ff1aa0232c134e4d3d0e5`; 320 data
+  rows SHA-256
+  `93c55bb1c8b0007bfe26d2e771cc32d584d8e8853600556f18b936b579d8f405`).
+- `rational_functions.tsv` (576 data rows below
+  `source\tnumerator\tmonic denominator\tpoint\texact result or OutsideDomain`)
+  comes from
+  `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/rational_functions.tsv`
+  (source file SHA-256
+  `9e343fc1ed59348bd7d0ec764c9803fd8c259d042bedae992d6beadbacf60cbb`; 576 data
+  rows SHA-256
+  `6fd16068a1cef49619334362c1aaf6a4035d4e02aae9a255abf6126de963440f`).

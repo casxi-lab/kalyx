@@ -17,7 +17,7 @@ mod infer;
 mod tests;
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 
@@ -134,6 +134,22 @@ impl Property {
         Self::Nonzero,
     ];
 
+    /// The lowercase ASCII keyword name of this property.
+    #[must_use]
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Complex => "complex",
+            Self::Real => "real",
+            Self::Integer => "integer",
+            Self::Positive => "positive",
+            Self::Negative => "negative",
+            Self::Nonnegative => "nonnegative",
+            Self::Nonpositive => "nonpositive",
+            Self::Zero => "zero",
+            Self::Nonzero => "nonzero",
+        }
+    }
+
     /// The six-class bitmask of this property.
     #[must_use]
     pub(crate) const fn mask(self) -> u8 {
@@ -153,17 +169,7 @@ impl Property {
 
 impl fmt::Display for Property {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Complex => "complex",
-            Self::Real => "real",
-            Self::Integer => "integer",
-            Self::Positive => "positive",
-            Self::Negative => "negative",
-            Self::Nonnegative => "nonnegative",
-            Self::Nonpositive => "nonpositive",
-            Self::Zero => "zero",
-            Self::Nonzero => "nonzero",
-        })
+        f.write_str(self.as_str())
     }
 }
 
@@ -249,6 +255,83 @@ impl Assumptions {
     /// The six-class possibility mask for `name`, defaulting to `ALL_CLASSES` (`63`).
     fn mask(&self, name: &str) -> u8 {
         self.masks.get(name).copied().unwrap_or(ALL_CLASSES)
+    }
+
+    /// Crate-internal accessor for the six-class possibility mask of `name`
+    /// (`1..=63`, where `63` denotes an unconstrained symbol).
+    #[must_use]
+    pub(crate) fn symbol_mask(&self, name: &str) -> u8 {
+        self.mask(name)
+    }
+
+    /// Returns a new scope equal to `self` with every symbol in `removed` dropped.
+    ///
+    /// Charges one header unit plus one unit per symbol entry in `self`, and
+    /// checks the resulting storage against `LimitScope::Value`. On error or
+    /// cancellation, `self` and `context.retained()` remain unchanged.
+    pub(crate) fn without(
+        &self,
+        removed: &BTreeSet<String>,
+        context: &mut Context,
+    ) -> Result<Self> {
+        context.charge(1)?;
+        let mut kept = BTreeMap::new();
+        let mut nodes: u64 = 1;
+        let mut bytes: u64 = 8;
+        for (key, &mask) in &self.masks {
+            context.charge(1)?;
+            if removed.contains(key) {
+                continue;
+            }
+            nodes = nodes.saturating_add(1);
+            bytes = bytes.saturating_add((key.len() as u64).saturating_add(1));
+            context.check_storage(Storage::new(nodes, bytes), LimitScope::Value)?;
+            kept.insert(key.clone(), mask);
+        }
+        context.check_storage(Storage::new(nodes, bytes), LimitScope::Value)?;
+        Ok(Self { masks: kept })
+    }
+
+    /// Decomposes any constructible non-trivial six-class mask (`1..=62`) into
+    /// its canonical shortest conjunction of `(Property, holds)` literals,
+    /// ordered positive-before-negative and then by [`Property::ALL`].
+    ///
+    /// Every mask reachable by `Assumptions::with` and `Assumptions::merge`
+    /// (all 26 non-trivial masks: the 14 positive-intersection masks of
+    /// `format_scope` plus the 12 negated-literal masks) has a unique exact
+    /// 1- or 2-literal basis returned here. Returns `None` for `0`, `63`, or
+    /// masks that cannot be expressed as a conjunction of property literals.
+    #[must_use]
+    pub(crate) const fn mask_basis(mask: u8) -> Option<&'static [(Property, bool)]> {
+        match mask {
+            1 => Some(&[(Property::Zero, true)]),
+            2 => Some(&[(Property::Integer, true), (Property::Positive, true)]),
+            3 => Some(&[(Property::Integer, true), (Property::Nonnegative, true)]),
+            4 => Some(&[(Property::Integer, true), (Property::Negative, true)]),
+            5 => Some(&[(Property::Integer, true), (Property::Nonpositive, true)]),
+            6 => Some(&[(Property::Integer, true), (Property::Nonzero, true)]),
+            7 => Some(&[(Property::Integer, true)]),
+            8 => Some(&[(Property::Positive, true), (Property::Integer, false)]),
+            10 => Some(&[(Property::Positive, true)]),
+            11 => Some(&[(Property::Nonnegative, true)]),
+            16 => Some(&[(Property::Negative, true), (Property::Integer, false)]),
+            20 => Some(&[(Property::Negative, true)]),
+            21 => Some(&[(Property::Nonpositive, true)]),
+            24 => Some(&[(Property::Real, true), (Property::Integer, false)]),
+            30 => Some(&[(Property::Real, true), (Property::Nonzero, true)]),
+            31 => Some(&[(Property::Real, true)]),
+            32 => Some(&[(Property::Real, false)]),
+            33 => Some(&[(Property::Positive, false), (Property::Negative, false)]),
+            40 => Some(&[(Property::Integer, false), (Property::Negative, false)]),
+            42 => Some(&[(Property::Nonpositive, false)]),
+            43 => Some(&[(Property::Negative, false)]),
+            48 => Some(&[(Property::Integer, false), (Property::Positive, false)]),
+            52 => Some(&[(Property::Nonnegative, false)]),
+            53 => Some(&[(Property::Positive, false)]),
+            56 => Some(&[(Property::Integer, false)]),
+            62 => Some(&[(Property::Nonzero, true)]),
+            _ => None,
+        }
     }
 
     /// Returns a new scope extending `self` with `property` asserted (`holds == true`)
