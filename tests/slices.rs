@@ -619,9 +619,14 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
             variable = *var;
             (*input, Vec::new())
         }
+        ("f-series", [input, var, center, order]) => {
+            variable = *var;
+            (*input, vec![("center", *center), ("order", *order)])
+        }
         (
             "divrem" | "gcd" | "gcdex" | "resultant" | "compose" | "refine" | "count-roots" | "ask"
-            | "f-ask" | "poly-ring" | "mdiv" | "mgcd" | "mp-at" | "msubs" | "mdiff" | "f-diff",
+            | "f-ask" | "poly-ring" | "mdiv" | "mgcd" | "mp-at" | "msubs" | "mdiff" | "f-diff"
+            | "f-series",
             _,
         ) => {
             return Err(Disposition::Compared(Err(format!(
@@ -798,8 +803,9 @@ fn observation(operation: &Operation, row: &Row) -> Disposition {
 
 /// Replays a root call: `parse` maps to `fexpr`, `refine positive` maps to
 /// `f-refine` with `x: positive` (intersected with `x: real` for scope `real`),
-/// `ask real` maps to `f-ask` with `property = real`, and `differentiate` maps
-/// to `f-diff` with `order = 1`; other root-call requests belong to pending
+/// `ask real` maps to `f-ask` with `property = real`, `differentiate` maps to
+/// `f-diff` with `order = 1`, and `series` maps to `f-series` with
+/// `center = 1` and `order = 3`; other root-call requests belong to pending
 /// slices.
 fn root_call(row: &Row) -> Disposition {
     match row.text("request") {
@@ -855,6 +861,23 @@ fn root_call(row: &Row) -> Disposition {
         "differentiate" => {
             let mut request =
                 Request::new("f-diff", "x", row.text("source")).with_operand("order", "1");
+            if let Some(scope) = scope_entry(row.text("scope")) {
+                request = request.with_operand("scope", scope);
+            }
+            let outcome = run(&request, Limits::new(), false);
+            Disposition::Compared(compare_outcome(
+                row.text("result"),
+                row.get("answer"),
+                None,
+                None,
+                None,
+                &outcome,
+            ))
+        }
+        "series" => {
+            let mut request = Request::new("f-series", "x", row.text("source"))
+                .with_operand("center", "1")
+                .with_operand("order", "3");
             if let Some(scope) = scope_entry(row.text("scope")) {
                 request = request.with_operand("scope", scope);
             }
@@ -966,29 +989,31 @@ fn observed(outcome: &Outcome) -> String {
             Ok(text) => format!("ok {text}"),
             Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
         },
-        Ok(Settled::Value(Answer::FunctionValue(_))) => match serialize(outcome, &mut wide()) {
-            Ok(bytes) => {
-                let line = String::from_utf8(bytes).expect("a line is UTF-8");
-                let cols: Vec<&str> = line
-                    .strip_suffix('\n')
-                    .expect("a line ends with a line feed")
-                    .split('\t')
-                    .collect();
-                let (text, cond, scope) = (cols[5], cols[6], cols[7]);
-                let mut out = format!("ok {text}");
-                if cond != "true" {
-                    out.push_str(" where ");
-                    out.push_str(cond);
+        Ok(Settled::Value(Answer::FunctionValue(_))) | Ok(Settled::Value(Answer::Series(_))) => {
+            match serialize(outcome, &mut wide()) {
+                Ok(bytes) => {
+                    let line = String::from_utf8(bytes).expect("a line is UTF-8");
+                    let cols: Vec<&str> = line
+                        .strip_suffix('\n')
+                        .expect("a line ends with a line feed")
+                        .split('\t')
+                        .collect();
+                    let (text, cond, scope) = (cols[5], cols[6], cols[7]);
+                    let mut out = format!("ok {text}");
+                    if cond != "true" {
+                        out.push_str(" where ");
+                        out.push_str(cond);
+                    }
+                    if scope != "-" {
+                        out.push_str(" assuming {");
+                        out.push_str(scope);
+                        out.push('}');
+                    }
+                    out
                 }
-                if scope != "-" {
-                    out.push_str(" assuming {");
-                    out.push_str(scope);
-                    out.push('}');
-                }
-                out
+                Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
             }
-            Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
-        },
+        }
         Ok(Settled::Value(Answer::Factorization(fac))) => {
             format!("ok (factorization, {} factors)", fac.factors().len())
         }
@@ -1436,6 +1461,59 @@ fn compare_outcome(
             }
             Ok(())
         }
+        (Named::Answer, Ok(Settled::Value(Answer::Series(se)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let c = &mut wide();
+            let parsed =
+                parse_series_expected(answer, c).map_err(|msg| differ(&format!(", and {msg}")))?;
+            if se.variable() != parsed.variable || se.order() != parsed.order {
+                return Err(differ(""));
+            }
+            let center_eq = se.center().equals(&parsed.center, c).map_err(|error| {
+                differ(&format!(
+                    ", and the center comparison failed with {:?}",
+                    error.kind()
+                ))
+            })?;
+            if !center_eq {
+                return Err(differ(""));
+            }
+            match (se.coefficients(), &parsed.coefficients) {
+                (None, None) => {}
+                (Some(got), Some(exp)) => {
+                    if got.len() != exp.len() {
+                        return Err(differ(""));
+                    }
+                    for ((k, coeff), (exp_k, exp_coeff)) in got.iter().zip(exp.iter()) {
+                        if k != exp_k {
+                            return Err(differ(""));
+                        }
+                        let coeff_eq = coeff.equals(exp_coeff, c).map_err(|error| {
+                            differ(&format!(
+                                ", and the coefficient comparison failed with {:?}",
+                                error.kind()
+                            ))
+                        })?;
+                        if !coeff_eq {
+                            return Err(differ(""));
+                        }
+                    }
+                }
+                _ => return Err(differ("")),
+            }
+            let cond_eq = se
+                .condition()
+                .equals(&parsed.condition, c)
+                .map_err(|error| {
+                    differ(&format!(
+                        ", and the condition comparison failed with {:?}",
+                        error.kind()
+                    ))
+                })?;
+            if cond_eq { Ok(()) } else { Err(differ("")) }
+        }
         (Named::Answer, Ok(Settled::Value(_))) => Err(differ(
             ", and no comparison exists yet for this kind of value",
         )),
@@ -1454,6 +1532,168 @@ fn compare_outcome(
         },
         _ => Err(differ("")),
     }
+}
+
+/// Parsed fields of a frozen `series(...)` expectation from the earlier
+/// implementation.
+struct ParsedSeriesExpected {
+    variable: String,
+    center: Term,
+    order: u64,
+    coefficients: Option<Vec<(i64, Term)>>,
+    condition: Term,
+}
+
+/// Finds the byte offset of `needle` in `haystack` at parenthesis depth 0.
+fn find_top_level(haystack: &str, needle: &str) -> Option<usize> {
+    let mut depth = 0_usize;
+    let bytes = haystack.as_bytes();
+    let needle_bytes = needle.as_bytes();
+    if needle_bytes.is_empty() || needle_bytes.len() > bytes.len() {
+        return None;
+    }
+    let mut i = 0_usize;
+    while i + needle_bytes.len() <= bytes.len() {
+        if depth == 0 && &bytes[i..i + needle_bytes.len()] == needle_bytes {
+            return Some(i);
+        }
+        match bytes[i] {
+            b'(' => depth += 1,
+            b')' => depth = depth.checked_sub(1)?,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Splits `s` on `", "` strictly at parenthesis depth 0 so commas inside calls
+/// such as `rootn(2, 256)` are not split.
+fn split_top_level_commas(s: &str) -> Result<Vec<&str>, String> {
+    let mut parts = Vec::new();
+    let mut depth = 0_usize;
+    let mut start = 0_usize;
+    let bytes = s.as_bytes();
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' => depth += 1,
+            b')' => {
+                depth = depth.checked_sub(1).ok_or_else(|| {
+                    "unbalanced close parenthesis in series coefficients".to_owned()
+                })?;
+            }
+            b',' if depth == 0 => {
+                if bytes.get(i + 1) != Some(&b' ') {
+                    return Err("expected space after comma in series coefficients".to_owned());
+                }
+                parts.push(&s[start..i]);
+                i += 2;
+                start = i;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if depth != 0 {
+        return Err("unclosed parenthesis in series coefficients".to_owned());
+    }
+    parts.push(&s[start..]);
+    Ok(parts)
+}
+
+/// Parses a frozen `series(...)` expectation string into its variable, center,
+/// order, optional coefficient list, and source condition (ignoring the source
+/// term text and any unconditional `assuming {…}` suffix on the source).
+fn parse_series_expected(text: &str, c: &mut Context) -> Result<ParsedSeriesExpected, String> {
+    let inner = text
+        .strip_prefix("series(")
+        .and_then(|s| s.strip_suffix(')'))
+        .ok_or_else(|| "the expected series lacks `series(...)`".to_owned())?;
+    let (var_str, rest) = inner
+        .split_once(", center: ")
+        .ok_or_else(|| "the expected series lacks `, center: `".to_owned())?;
+    if var_str.is_empty() {
+        return Err("the expected series has an empty variable".to_owned());
+    }
+    let order_sep = find_top_level(rest, ", order: ")
+        .ok_or_else(|| "the expected series lacks `, order: `".to_owned())?;
+    let center_str = &rest[..order_sep];
+    let after_center = &rest[order_sep + ", order: ".len()..];
+    let semi_pos = find_top_level(after_center, "; ")
+        .ok_or_else(|| "the expected series lacks `; `".to_owned())?;
+    let order_str = &after_center[..semi_pos];
+    let body = &after_center[semi_pos + "; ".len()..];
+
+    let order: u64 = order_str
+        .parse()
+        .map_err(|_| format!("the expected series order `{order_str}` is not a u64"))?;
+    let center = parse(center_str, c).map_err(|error| {
+        format!(
+            "the expected series center `{center_str}` fails to parse with {:?}",
+            error.kind()
+        )
+    })?;
+
+    let (coefficients, source_str) = if let Some(src) = body.strip_prefix("unevaluated; source: ") {
+        (None, src)
+    } else if let Some(after_coeffs) = body.strip_prefix("coefficients: [") {
+        let rem_sep = find_top_level(after_coeffs, "]; ")
+            .ok_or_else(|| "the expected series lacks `]; ` after coefficients".to_owned())?;
+        let coeffs_str = &after_coeffs[..rem_sep];
+        let after_coeffs_end = &after_coeffs[rem_sep + "]; ".len()..];
+        let src_sep = find_top_level(after_coeffs_end, "; source: ")
+            .ok_or_else(|| "the expected series lacks `; source: `".to_owned())?;
+        let rem_str = &after_coeffs_end[..src_sep];
+        let expected_rem = format!("O(({var_str}-({center_str}))^{order_str})");
+        if rem_str != expected_rem {
+            return Err(format!(
+                "the expected series remainder `{rem_str}` does not match `{expected_rem}`"
+            ));
+        }
+        let src = &after_coeffs_end[src_sep + "; source: ".len()..];
+        let mut parsed = Vec::new();
+        if !coeffs_str.is_empty() {
+            for entry in split_top_level_commas(coeffs_str)? {
+                let (k_str, t_str) = entry
+                    .split_once(": ")
+                    .ok_or_else(|| format!("the expected series entry `{entry}` lacks `: `"))?;
+                let k: i64 = k_str
+                    .parse()
+                    .map_err(|_| format!("the expected series power `{k_str}` is not an i64"))?;
+                let term = parse(t_str, c).map_err(|error| {
+                    format!(
+                        "the expected series coefficient `{t_str}` fails to parse with {:?}",
+                        error.kind()
+                    )
+                })?;
+                parsed.push((k, term));
+            }
+        }
+        (Some(parsed), src)
+    } else {
+        return Err(
+            "the expected series body is neither `coefficients: [...]` nor `unevaluated`"
+                .to_owned(),
+        );
+    };
+
+    let cond_str = split_answer(source_str).condition.unwrap_or("true");
+    let condition = parse_condition(cond_str, c).map_err(|error| {
+        format!(
+            "the expected series condition `{cond_str}` fails to parse with {:?}",
+            error.kind()
+        )
+    })?;
+
+    Ok(ParsedSeriesExpected {
+        variable: var_str.to_owned(),
+        center,
+        order,
+        coefficients,
+        condition,
+    })
 }
 
 /// Parses `"quotient: <q>\nremainder: <r>"` from a CLI case expectation.
@@ -2389,6 +2629,7 @@ fn a_command_is_registered_when_the_command_entry_runs_it() {
         "mdiff",
         "f-diff",
         "rat-diff",
+        "f-series",
     ] {
         assert!(registered(command), "{command}");
     }
@@ -3022,23 +3263,120 @@ fn assert_known_function_derivatives_differences(replay: &Replay) {
     );
 }
 
+/// The sorted `(file, id)` manifest of the 42 specification differences in the
+/// `series` slice against the earlier implementation:
+/// - condition grammar and domain rules (`u != 0` vs `is_nonzero(u)`, omission
+///   of redundant nonzero conditions on uncancelled negative powers, strong
+///   Kleene `or(c, not(c))` branch definedness under empty scope, explicit
+///   `is_real(x)` on real-support calls under empty scope, and symbolic
+///   `rootn(x, y)` degree acceptance),
+/// - grammar alignment (rejection of `stable(...)`, syntax error before domain
+///   error on unknown call heads, and `NonIntegerExponent` on bare fractional
+///   or symbolic powers),
+/// - strict separation of `f-series` from scoped automatic refinement
+///   (`cos(x + 2*pi)`, `log(exp(x))`, `sin(asin(x))`),
+/// - real-path gate for `abs` requiring the variable and operand term to be
+///   proved `Real` under the active scope,
+/// - exact `rootn(2, 3)^2` anchoring instead of lowering to `exp(1/3*log(2))^2`,
+/// - newly evaluated `atan(x)` Taylor expansion at `center = 1` under `x: real`.
+const KNOWN_SERIES_DIFFERENCES: &[(&str, &str)] = &[
+    (
+        "cli_cases.tsv",
+        "symbolic/f-series-laurent-expansion-succeeds",
+    ),
+    ("root_calls.tsv", "none_series_33"),
+    ("root_calls.tsv", "none_series_38"),
+    ("root_calls.tsv", "none_series_39"),
+    ("root_calls.tsv", "none_series_40"),
+    ("root_calls.tsv", "none_series_41"),
+    ("root_calls.tsv", "none_series_43"),
+    ("root_calls.tsv", "none_series_46"),
+    ("root_calls.tsv", "none_series_47"),
+    ("root_calls.tsv", "none_series_48"),
+    ("root_calls.tsv", "none_series_55"),
+    ("root_calls.tsv", "none_series_64"),
+    ("root_calls.tsv", "none_series_68"),
+    ("root_calls.tsv", "none_series_69"),
+    ("root_calls.tsv", "none_series_70"),
+    ("root_calls.tsv", "none_series_72"),
+    ("root_calls.tsv", "none_series_74"),
+    ("root_calls.tsv", "none_series_75"),
+    ("root_calls.tsv", "none_series_76"),
+    ("root_calls.tsv", "none_series_77"),
+    ("root_calls.tsv", "none_series_78"),
+    ("root_calls.tsv", "none_series_79"),
+    ("root_calls.tsv", "none_series_80"),
+    ("root_calls.tsv", "none_series_81"),
+    ("root_calls.tsv", "real_series_33"),
+    ("root_calls.tsv", "real_series_38"),
+    ("root_calls.tsv", "real_series_39"),
+    ("root_calls.tsv", "real_series_40"),
+    ("root_calls.tsv", "real_series_43"),
+    ("root_calls.tsv", "real_series_47"),
+    ("root_calls.tsv", "real_series_48"),
+    ("root_calls.tsv", "real_series_55"),
+    ("root_calls.tsv", "real_series_64"),
+    ("root_calls.tsv", "real_series_68"),
+    ("root_calls.tsv", "real_series_69"),
+    ("root_calls.tsv", "real_series_72"),
+    ("root_calls.tsv", "real_series_74"),
+    ("root_calls.tsv", "real_series_76"),
+    ("root_calls.tsv", "real_series_77"),
+    ("root_calls.tsv", "real_series_79"),
+    ("root_calls.tsv", "real_series_80"),
+    ("root_calls.tsv", "real_series_81"),
+];
+
+/// Verifies exact 1-for-1 set equality between `replay.differing_ids` and
+/// `KNOWN_SERIES_DIFFERENCES`, catching both unexpected new differences and
+/// stale expected entries.
+fn assert_known_series_differences(replay: &Replay) {
+    assert!(
+        KNOWN_SERIES_DIFFERENCES
+            .windows(2)
+            .all(|pair| pair[0] < pair[1]),
+        "KNOWN_SERIES_DIFFERENCES must be strictly sorted and deduplicated"
+    );
+    let expected: BTreeSet<(&str, &str)> = KNOWN_SERIES_DIFFERENCES.iter().copied().collect();
+    let observed: BTreeSet<(&str, &str)> = replay
+        .differing_ids
+        .iter()
+        .map(|(file, id)| (*file, id.as_str()))
+        .collect();
+    let unexpected: Vec<_> = replay
+        .differing_ids
+        .iter()
+        .zip(&replay.differences)
+        .filter(|((file, id), _)| !expected.contains(&(*file, id.as_str())))
+        .map(|(_, line)| line.as_str())
+        .collect();
+    let stale: Vec<_> = expected.difference(&observed).copied().collect();
+    assert!(
+        unexpected.is_empty() && stale.is_empty(),
+        "unexpected differences ({}):\n{}\nstale expected differences ({}): {stale:?}",
+        unexpected.len(),
+        unexpected.join("\n"),
+        stale.len()
+    );
+}
+
 // Every row of an enabled slice that the replay compares has the outcome
 // that it records, except the accounted specification differences of
-// `function_expressions`, `questions_and_refinement`, `function_derivatives`
-// and `multivariate_polynomials`. Of the 9 cases of `eval`, 2 are usage
-// errors; of the 256 polynomial expansions of the library, 96 have the full
-// budget, the budget 0 or a cancelled flag, and 160 depend on how work is
+// `function_expressions`, `questions_and_refinement`, `function_derivatives`,
+// `series` and `multivariate_polynomials`. Of the 9 cases of `eval`, 2 are
+// usage errors; of the 256 polynomial expansions of the library, 96 have the
+// full budget, the budget 0 or a cancelled flag, and 160 depend on how work is
 // counted; of the 3,814 rows of `function_expressions`, 1,563 are compared,
 // 1 is a usage error, and 2,250 are intermediate budgets; of the 3,303 rows
 // of `questions_and_refinement`, 1,443 are compared, 0 are usage errors, and
 // 1,860 are intermediate budgets; of the 3,144 rows of
 // `function_derivatives`, 1,283 are compared, 1 is a usage error, and 1,860
-// are intermediate budgets; of the 16 cases of `univariate_polynomials`, 3
-// are usage errors; of the 7 cases of `univariate_factorization`, 1 is a
-// usage error; of the 17 cases of `multivariate_polynomials`, 14 are compared
-// (13 exact matches and 1 accounted error-kind difference) and 3 carry an
-// explicit non-zero `--work` budget; of the 12 cases of `real_roots`, 1 is a
-// usage error.
+// are intermediate budgets; of the 164 rows of `series`, all 164 are compared;
+// of the 16 cases of `univariate_polynomials`, 3 are usage errors; of the 7
+// cases of `univariate_factorization`, 1 is a usage error; of the 17 cases of
+// `multivariate_polynomials`, 14 are compared (13 exact matches and 1 accounted
+// error-kind difference) and 3 carry an explicit non-zero `--work` budget; of
+// the 12 cases of `real_roots`, 1 is a usage error.
 #[test]
 fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
     let vectors = vectors();
@@ -3053,6 +3391,8 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
             assert_known_questions_and_refinement_differences(&replay);
         } else if slice.name == "function_derivatives" {
             assert_known_function_derivatives_differences(&replay);
+        } else if slice.name == "series" {
+            assert_known_series_differences(&replay);
         } else if slice.name == "multivariate_polynomials" {
             assert_known_multivariate_polynomials_differences(&replay);
         } else {
@@ -3073,6 +3413,7 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
             ("function_expressions", 1_563, 1, 2_250),
             ("questions_and_refinement", 1_443, 0, 1_860),
             ("function_derivatives", 1_283, 1, 1_860),
+            ("series", 164, 0, 0),
             ("univariate_polynomials", 13, 3, 0),
             ("univariate_factorization", 6, 1, 0),
             ("multivariate_polynomials", 14, 0, 3),
@@ -3205,6 +3546,24 @@ fn function_derivatives_slice_replays_3144_rows_without_pending() {
     assert_known_function_derivatives_differences(&replay);
 }
 
+#[test]
+fn series_slice_replays_164_rows_without_pending() {
+    let series_slice = slice("series");
+    assert!(enabled(series_slice));
+    assert!(
+        SLICES
+            .iter()
+            .filter(|s| !enabled(s))
+            .all(|s| s.name != "series")
+    );
+    let selection = select(series_slice, vectors());
+    assert_eq!(selection.rows(), [2, 0, 162]);
+    assert_eq!(selection.rows().iter().sum::<usize>(), 164);
+    let replay = replay(&selection);
+    assert_eq!((replay.compared, replay.usage, replay.budget), (164, 0, 0));
+    assert_known_series_differences(&replay);
+}
+
 // The slices whose commands the dispatch table does not register yet are
 // pending; their rows are counted and printed, not replayed.
 #[test]
@@ -3234,14 +3593,13 @@ fn the_pending_slices_are_counted() {
         pending,
         [
             "substitution",
-            "series",
             "real_algebraic_numbers",
             "complex_algebraic_numbers",
             "number_fields",
             "real_sets_and_inequalities",
         ]
     );
-    assert_eq!(rows, [78, 0, 324]);
+    assert_eq!(rows, [76, 0, 162]);
 }
 
 // An observation targeting an unregistered command or a still-pending root
@@ -3259,8 +3617,8 @@ fn an_observation_that_a_request_cannot_express_is_a_difference() {
     };
     let pending_op = Operation {
         name: "diff",
-        command: "f-series",
-        operands: &[("order", "1")],
+        command: "f-subs",
+        operands: &[("binding", "x = 1")],
         inputs: &[],
         scope_free: false,
     };
@@ -3271,7 +3629,7 @@ fn an_observation_that_a_request_cannot_express_is_a_difference() {
         .unwrap();
     assert_eq!(
         observation_request(&pending_op, diff_row),
-        Request::new("f-series", "x", "x").with_operand("order", "1")
+        Request::new("f-subs", "x", "x").with_operand("binding", "x = 1")
     );
     let Disposition::Compared(Err(found)) = observation(&pending_op, diff_row) else {
         panic!("pending command observation is not a difference");
@@ -3281,14 +3639,14 @@ fn an_observation_that_a_request_cannot_express_is_a_difference() {
     let pending_root = vectors
         .root_calls
         .iter()
-        .find(|row| row.text("request") == "series")
+        .find(|row| row.text("request") == "substitute -8")
         .unwrap();
     let Disposition::Compared(Err(root_diff)) = root_call(pending_root) else {
         panic!("pending root call is not a difference");
     };
     assert_eq!(
         root_diff,
-        "the root call request `series` has no request form yet"
+        "the root call request `substitute -8` has no request form yet"
     );
 
     // The polynomial expansion reads no scope: its row in the scope `pos`
@@ -3348,6 +3706,31 @@ fn frozen_conditions_scopes_and_rings_become_fields_and_roles() {
         Request::new("mdiff", "x", "x^2*y")
             .with_operand("variables", "x, y")
             .with_operand("monomial_order", "lex")
+    );
+    let Ok((request, limits, field)) =
+        cli_request(case("symbolic/f-series-laurent-expansion-succeeds"))
+    else {
+        panic!("the f-series Laurent case is a request");
+    };
+    assert_eq!(
+        request,
+        Request::new("f-series", "x", "1/sin(x)")
+            .with_operand("center", "0")
+            .with_operand("order", "4")
+    );
+    assert_eq!((limits, field), (Limits::new(), None));
+    let Ok((request, limits, field)) = cli_request(case("symbolic/f-series-work-limit")) else {
+        panic!("the f-series work-limit case is a request");
+    };
+    assert_eq!(
+        request,
+        Request::new("f-series", "x", "1/sin(x)")
+            .with_operand("center", "0")
+            .with_operand("order", "4")
+    );
+    assert_eq!(
+        (limits, field),
+        (Limits::new().with_max_work(0), Some(LimitField::Work))
     );
     let Err(Disposition::Compared(Err(difference))) =
         cli_request(case("algebra/mint-partial-antiderivative"))

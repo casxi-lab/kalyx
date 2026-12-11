@@ -2947,3 +2947,396 @@ fn function_diff_and_rat_diff_1000_seeded_random_requests_never_panic() {
         .join()
         .expect("diff random 2 MiB stack thread panicked");
 }
+
+// ---------------------------------------------------------------------------
+// Seeded 1,000 random requests for `f-series`
+
+const SERIES_RANDOM_SEED: u64 = 0x5EED_0000_0000_0A00;
+const SERIES_RANDOM_CASES: u64 = 1_000;
+const SERIES_ELEVEN_FUNCTIONS: [&str; 11] = [
+    "sin", "cos", "tan", "asin", "acos", "atan", "exp", "log", "sqrt", "rootn", "abs",
+];
+
+fn series_random_var(random: &mut SplitMix64) -> &'static str {
+    match random.below(24) {
+        0 => "",
+        1 => "1x",
+        2 => "x y",
+        3 => "pi",
+        4 => "i",
+        5 => "undefined",
+        6..=8 => "t",
+        9..=11 => "y",
+        _ => "x",
+    }
+}
+
+fn series_random_expr(random: &mut SplitMix64, var: &str, depth: u8) -> String {
+    let v = if matches!(var, "x" | "t" | "y") {
+        var
+    } else {
+        "x"
+    };
+    if depth == 0 {
+        return match random.below(12) {
+            0 => v.to_owned(),
+            1 => format!("{v} + 1"),
+            2 => format!("{v}^2 + 1"),
+            3 => format!("{v}/2"),
+            4 => format!("1/{v}"),
+            5 => "1/0".to_owned(),
+            6 => format!("1/({v} - {v})"),
+            7 => format!("{v}^(1/3)"),
+            8 => format!("2*{v} + 1"),
+            9 => "0".to_owned(),
+            10 => format!("1 - {v}^2"),
+            _ => format!("1 + {v}"),
+        };
+    }
+    match random.below(16) {
+        0..=5 => {
+            let f = random.pick(&SERIES_ELEVEN_FUNCTIONS);
+            let arg = series_random_expr(random, v, depth - 1);
+            if f == "rootn" {
+                let deg = random.pick(&["0", "1", "2", "3", "4", "y"]);
+                format!("rootn({arg}, {deg})")
+            } else {
+                format!("{f}({arg})")
+            }
+        }
+        6 => {
+            let a = series_random_expr(random, v, depth - 1);
+            let b = series_random_expr(random, v, depth - 1);
+            let op = random.pick(&[" + ", " - ", " * "]);
+            format!("({a}){op}({b})")
+        }
+        7 => {
+            let a = series_random_expr(random, v, depth - 1);
+            let b = series_random_expr(random, v, depth - 1);
+            format!("({a})/({b})")
+        }
+        8 => format!("1/sin({v})"),
+        9 => format!("log({v}) + sqrt({v})"),
+        10 => {
+            let a = series_random_expr(random, v, depth - 1);
+            let b = series_random_expr(random, v, depth - 1);
+            format!("piecewise({v} > 0, {a}, {b})")
+        }
+        11 => format!("derivative(sin({v}), {v}, 1)"),
+        12 => format!("substitute(sin({v}), {v} = 1)"),
+        13 => {
+            let a = series_random_expr(random, v, depth - 1);
+            let p = random.pick(&["0", "1", "2", "3", "(-1)"]);
+            format!("({a})^{p}")
+        }
+        14 => random
+            .pick(&["", "1 +", "sin()", "foo(x)", "1/0"])
+            .to_owned(),
+        _ => format!("exp({v}) * sin({v})"),
+    }
+}
+
+fn series_random_request(index: u64) -> (Request, Limits, bool) {
+    let mut random = SplitMix64(SERIES_RANDOM_SEED.wrapping_add(index));
+
+    // Direct hits for all 11 registered functions at regular points so every
+    // function slot is exercised on valid inputs first.
+    if index < 11 {
+        let (input, center, order, scope) = match index {
+            0 => ("sin(x)", "0", "4", None),
+            1 => ("cos(x)", "0", "4", None),
+            2 => ("tan(x)", "pi/2", "3", None),
+            3 => ("asin(x)", "0", "4", Some("x: real")),
+            4 => ("acos(x/2)", "0", "4", Some("x: real")),
+            5 => ("atan(x)", "0", "4", Some("x: real")),
+            6 => ("exp(x)", "0", "4", None),
+            7 => ("log(x)", "1", "4", None),
+            8 => ("sqrt(x)", "1", "4", None),
+            9 => ("rootn(x, 3)", "1", "4", None),
+            _ => ("abs(x)", "1", "3", Some("x: real")),
+        };
+        let mut req = Request::new("f-series", "x", input);
+        if let Some(s) = scope {
+            req = req.with_operand("scope", s);
+        }
+        req = req
+            .with_operand("center", center)
+            .with_operand("order", order);
+        return (req, Limits::new().with_max_work(50_000), false);
+    }
+
+    let var = series_random_var(&mut random);
+    let input = series_random_expr(&mut random, var, 2);
+    let mut request = Request::new("f-series", var, &input);
+
+    // Optional `scope` role: omitted, valid, empty, contradictory, malformed, duplicate.
+    match random.below(12) {
+        0..=2 => {}
+        3 => request = request.with_operand("scope", ""),
+        4 => request = request.with_operand("scope", "x: positive, x: negative"),
+        5 => request = request.with_operand("scope", "x: bogus"),
+        6 => {
+            request = request
+                .with_operand("scope", "x: real")
+                .with_operand("scope", "y: real");
+        }
+        7 => request = request.with_operand("scope", "x: positive"),
+        8 => request = request.with_operand("scope", "t: real"),
+        9 => request = request.with_operand("scope", "x: real, y: real"),
+        _ => request = request.with_operand("scope", "x: real"),
+    }
+
+    // Required `center` role: valid closed, free-symbol, condition, malformed, missing, duplicate.
+    match random.below(18) {
+        0..=4 => request = request.with_operand("center", "0"),
+        5..=7 => request = request.with_operand("center", "1"),
+        8 => request = request.with_operand("center", "pi/2"),
+        9 => request = request.with_operand("center", "-2"),
+        10 => request = request.with_operand("center", "1/2"),
+        11 => {
+            let free = random.pick(&["x", "y + 1", "substitute(x, x = y)"]);
+            request = request.with_operand("center", free);
+        }
+        12 => request = request.with_operand("center", "x > 0"),
+        13 => request = request.with_operand("center", "1 +"),
+        14 => {} // missing center
+        15 => {
+            request = request
+                .with_operand("center", "0")
+                .with_operand("center", "1");
+        }
+        16 => request = request.with_operand("center", "substitute(x, x = 1)"),
+        _ => request = request.with_operand("center", "i"),
+    }
+
+    // Required `order` role: valid 0..5, negative, fractional, symbolic, huge, condition, missing, duplicate.
+    match random.below(20) {
+        0 => request = request.with_operand("order", "0"),
+        1..=4 => request = request.with_operand("order", "3"),
+        5..=7 => request = request.with_operand("order", "4"),
+        8..=9 => {
+            let ord = random.pick(&["1", "2", "5"]);
+            request = request.with_operand("order", ord);
+        }
+        10 => request = request.with_operand("order", "-1"),
+        11 => request = request.with_operand("order", "1/2"),
+        12 => {
+            let bad = random.pick(&["x", "pi", "i", "sin(1)", "piecewise(x > 0, 1, 2)"]);
+            request = request.with_operand("order", bad);
+        }
+        13 => request = request.with_operand("order", "2^100"),
+        14 => request = request.with_operand("order", "x > 0"),
+        15 => {} // missing order
+        16 => {
+            request = request
+                .with_operand("order", "3")
+                .with_operand("order", "4");
+        }
+        17 => request = request.with_operand("order", "1 +"),
+        18 => {
+            request = request
+                .with_operand("order", "3")
+                .with_operand("unknown_role", "1");
+        }
+        _ => request = request.with_operand("order", "2"),
+    }
+
+    let limits = match random.below(12) {
+        0 => Limits::new().with_max_work(1 + random.below(150)),
+        1 => Limits::new().with_max_nodes(1 + random.below(40)),
+        2 => Limits::new().with_max_storage_bytes(1 + random.below(400)),
+        3 => Limits::new().with_max_output_bytes(1 + random.below(60)),
+        4 => Limits::new().with_max_depth(1 + random.below(10)),
+        5 => Limits::new().with_max_exponent(1 + random.below(3)),
+        _ => Limits::new().with_max_work(50_000),
+    };
+    let cancel_before = random.below(25) == 0;
+    (request, limits, cancel_before)
+}
+
+fn is_listed_series(kind: ErrorKind) -> bool {
+    matches!(
+        kind,
+        ErrorKind::ResourceLimit
+            | ErrorKind::Cancelled
+            | ErrorKind::Fault(
+                FaultKind::Syntax
+                    | FaultKind::UnknownSymbol
+                    | FaultKind::DivisionByZero
+                    | FaultKind::NonIntegerExponent
+                    | FaultKind::Unsupported
+                    | FaultKind::OutsideDomain
+                    | FaultKind::ContradictoryAssumptions
+            )
+    )
+}
+
+fn check_series_random_request(
+    request: &Request,
+    limits: Limits,
+    cancel_before: bool,
+    nested: usize,
+    max_fallback_bytes: usize,
+) -> Result<String, String> {
+    let flag = CancelFlag::new();
+    if cancel_before {
+        flag.cancel();
+    }
+    let mut ctx = Context::new(limits, flag);
+    let outcome = execute(request, &mut ctx);
+    if ctx.retained() != Storage::ZERO || ctx.open_frames() != 0 {
+        return Err(format!(
+            "leaked retained/frames after execute: frames={}",
+            ctx.open_frames()
+        ));
+    }
+
+    let tag = match outcome.result() {
+        Ok(Settled::Value(Answer::Series(se))) => {
+            if se.is_evaluated() {
+                "evaluated".to_owned()
+            } else {
+                "unevaluated".to_owned()
+            }
+        }
+        Ok(_) => return Err("unexpected answer variant for f-series".to_owned()),
+        Err(error) if !is_listed_series(error.kind()) => {
+            return Err(format!("unlisted error kind: {:?}", error.kind()));
+        }
+        Err(error) => {
+            if error.frames().len().saturating_sub(1) > nested {
+                return Err(format!(
+                    "nested frames {} exceeds {nested}",
+                    error.frames().len().saturating_sub(1)
+                ));
+            }
+            let fb_ctx = &mut Context::new(Limits::new(), CancelFlag::new());
+            match serialize(&outcome, fb_ctx) {
+                Ok(fb) => {
+                    let kind = verify_line_format_safe(&fb)?;
+                    if kind != "error" && kind != "error-at" {
+                        return Err(format!("expected error fallback line, got {kind}"));
+                    }
+                    if fb.len() > max_fallback_bytes {
+                        return Err(format!(
+                            "fallback line {} bytes > {max_fallback_bytes}",
+                            fb.len()
+                        ));
+                    }
+                }
+                Err(err) => return Err(format!("fallback serialize failed: {:?}", err.kind())),
+            }
+            match error.exceeded().map(|e| e.id()) {
+                Some(LimitId::Field(field)) => format!("ResourceLimit {}", field.name()),
+                Some(_) => "ResourceLimit parameter".to_owned(),
+                None => format!("{:?}", error.kind()),
+            }
+        }
+    };
+
+    let ser = serialize(&outcome, &mut ctx);
+    if ctx.retained() != Storage::ZERO || ctx.open_frames() != 0 {
+        return Err(format!(
+            "leaked retained/frames after serialize: frames={}",
+            ctx.open_frames()
+        ));
+    }
+    match &ser {
+        Ok(bytes) => {
+            let line_kind = verify_line_format_safe(bytes)?;
+            if outcome.result().is_ok() && line_kind != "answer" {
+                return Err(format!("expected answer line, got {line_kind}"));
+            }
+        }
+        Err(err)
+            if err.kind() == ErrorKind::ResourceLimit
+                || (cancel_before && err.kind() == ErrorKind::Cancelled) => {}
+        Err(err) => return Err(format!("unexpected serialize error: {:?}", err.kind())),
+    }
+
+    Ok(tag)
+}
+
+#[test]
+fn f_series_1000_seeded_random_requests_never_panic() {
+    let handle = std::thread::Builder::new()
+        .name("series-random-2mib-stack".to_owned())
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let nested = nested_frames();
+            let max_fallback_bytes = fallback_bound();
+            assert_eq!(max_fallback_bytes, 602);
+
+            let mut evaluated = 0_u64;
+            let mut unevaluated = 0_u64;
+            let mut errors = 0_u64;
+            let mut seen_kinds: BTreeMap<String, u64> = BTreeMap::new();
+
+            for index in 0..SERIES_RANDOM_CASES {
+                let (request, limits, cancel_before) = series_random_request(index);
+                let found = catch_unwind(AssertUnwindSafe(|| {
+                    check_series_random_request(
+                        &request,
+                        limits,
+                        cancel_before,
+                        nested,
+                        max_fallback_bytes,
+                    )
+                }));
+                let tag = match found {
+                    Ok(Ok(tag)) => tag,
+                    Ok(Err(message)) => panic!(
+                        "series random request {index} (seed {SERIES_RANDOM_SEED:#x}): {message}"
+                    ),
+                    Err(_) => {
+                        panic!(
+                            "series random request {index} (seed {SERIES_RANDOM_SEED:#x}) panicked"
+                        )
+                    }
+                };
+                match tag.as_str() {
+                    "evaluated" => evaluated += 1,
+                    "unevaluated" => unevaluated += 1,
+                    _ => {
+                        errors += 1;
+                        *seen_kinds.entry(tag).or_default() += 1;
+                    }
+                }
+            }
+
+            assert!(
+                evaluated > 0,
+                "f-series had no evaluated values across {SERIES_RANDOM_CASES} cases"
+            );
+            assert!(
+                unevaluated > 0,
+                "f-series had no unevaluated values across {SERIES_RANDOM_CASES} cases"
+            );
+            assert!(
+                errors > 0,
+                "f-series had no errors across {SERIES_RANDOM_CASES} cases"
+            );
+            for required_err in [
+                "Fault(Syntax)",
+                "Fault(Unsupported)",
+                "Fault(UnknownSymbol)",
+                "Fault(OutsideDomain)",
+                "Fault(DivisionByZero)",
+            ] {
+                assert!(
+                    seen_kinds.get(required_err).copied().unwrap_or(0) > 0,
+                    "missing required error kind {required_err} in {seen_kinds:?}"
+                );
+            }
+            assert!(
+                seen_kinds.keys().any(|k| k.starts_with("ResourceLimit ")),
+                "missing ResourceLimit in {seen_kinds:?}"
+            );
+            assert_eq!(evaluated + unevaluated + errors, SERIES_RANDOM_CASES);
+        })
+        .expect("spawn 2 MiB stack thread");
+
+    handle
+        .join()
+        .expect("series random 2 MiB stack thread panicked");
+}
