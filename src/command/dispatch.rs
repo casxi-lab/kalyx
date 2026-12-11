@@ -8,17 +8,19 @@
 //! reads.
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 
 use crate::algebra;
 use crate::assumptions::{Assumptions, Property};
 use crate::coefficient::Rationals;
-use crate::functions::FunctionValue;
+use crate::functions::{FunctionValue, substitute_term};
 use crate::number::Rational;
 use crate::polynomial::{Polynomial, PolynomialRing};
 use crate::real_roots::{self, RealAlgebraic, RealRoots};
 use crate::term::Term;
 use crate::{CauseFrame, Context, Error, ErrorKind, FaultKind, LimitField, Result, Settled, Span};
 
+use super::bindings::{parse_function_binding, parse_term_binding};
 use super::operands::{self, Entry, Presence, Role, Signature, Table};
 use super::{Answer, DivremAnswer, GcdexAnswer, QueryAnswer, Request};
 
@@ -99,10 +101,16 @@ pub(super) enum CommandOperation {
     Minpoly,
     /// `alg-at`: exact evaluation of a univariate rational function in `variable` at a real algebraic `point`.
     AlgAt,
+    /// `f-subs`: simultaneous substitution into a function value $(t, C, S)$ with assumption-to-condition conversion.
+    FSubs,
+    /// `subs`: simultaneous single-pass substitution into a canonical term.
+    Subs,
+    /// `at`: domain-first rational-function evaluation in `variable` at a rational `point`.
+    At,
 }
 
 /// The dispatch table: each operation and its name.
-pub(super) const OPERATIONS: [(&str, CommandOperation); 37] = [
+pub(super) const OPERATIONS: [(&str, CommandOperation); 40] = [
     ("eval", CommandOperation::Eval),
     ("expand", CommandOperation::Expand),
     ("diff", CommandOperation::Diff),
@@ -140,6 +148,9 @@ pub(super) const OPERATIONS: [(&str, CommandOperation); 37] = [
     ("alg-compare", CommandOperation::AlgCompare),
     ("minpoly", CommandOperation::Minpoly),
     ("alg-at", CommandOperation::AlgAt),
+    ("f-subs", CommandOperation::FSubs),
+    ("subs", CommandOperation::Subs),
+    ("at", CommandOperation::At),
 ];
 
 /// The signature with one required role `"divisor"`.
@@ -357,6 +368,37 @@ const ALG_AT_SIGNATURE: Signature = Signature {
     }],
 };
 
+/// The signature of `f-subs`: optional `"scope"` and zero or more `"binding"`
+/// operands.
+const F_SUBS_SIGNATURE: Signature = Signature {
+    roles: &[
+        Role {
+            name: "scope",
+            presence: Presence::Optional,
+        },
+        Role {
+            name: "binding",
+            presence: Presence::Repeatable,
+        },
+    ],
+};
+
+/// The signature of `subs`: one or more required `"binding"` operands.
+const SUBS_SIGNATURE: Signature = Signature {
+    roles: &[Role {
+        name: "binding",
+        presence: Presence::RequiredRepeatable,
+    }],
+};
+
+/// The signature of `at`: one required `"point"` operand.
+const AT_SIGNATURE: Signature = Signature {
+    roles: &[Role {
+        name: "point",
+        presence: Presence::Required,
+    }],
+};
+
 /// The names of the nested categories: the fixed steps of the library that
 /// an operation enters and that are not operations of the dispatch table. A
 /// nested frame of an error takes the name of the operation that its step
@@ -394,7 +436,7 @@ pub(super) fn lookup(name: &str) -> Result<(&'static str, CommandOperation)> {
     Err(Error::new(
         FaultKind::Unsupported,
         None,
-        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly and alg-at",
+        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs and at",
     ))
 }
 
@@ -436,6 +478,9 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         CommandOperation::AlgRoot => ALG_ROOT_SIGNATURE,
         CommandOperation::Radical => RADICAL_SIGNATURE,
         CommandOperation::AlgAt => ALG_AT_SIGNATURE,
+        CommandOperation::FSubs => F_SUBS_SIGNATURE,
+        CommandOperation::Subs => SUBS_SIGNATURE,
+        CommandOperation::At => AT_SIGNATURE,
     }
 }
 
@@ -488,6 +533,9 @@ pub(super) fn run(
         CommandOperation::AlgCompare => alg_compare(name, &table, request, context),
         CommandOperation::Minpoly => minpoly(name, &table, request, context),
         CommandOperation::AlgAt => alg_at(name, &table, request, context),
+        CommandOperation::FSubs => f_subs(name, &table, request, context),
+        CommandOperation::Subs => subs(name, &table, request, context),
+        CommandOperation::At => at(name, &table, request, context),
     }
 }
 
@@ -1113,6 +1161,144 @@ fn alg_at(
             let nested = error.with_outer_frame(CauseFrame::new(CATEGORY_NAMES[0], 0));
             Err(operands::at_operand(nested, name, 0))
         }
+    }
+}
+
+/// `f-subs`: builds a [`FunctionValue`] from the input and optional literal
+/// `scope` operand, parses zero or more `binding` (`name = expr`) operands via
+/// the shared binding parser, and applies [`FunctionValue::substitute`];
+/// `variable` is ignored.
+fn f_subs(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    operands::check_input_bytes(request, context)?;
+    let tree = operands::in_operand(crate::syntax::read_tree(&request.input, context), name, 0)?;
+    let scope = read_optional_scope(name, table, 0, context)?;
+    let Some(binding_entries) = table.roles.get(1) else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing role table entry for binding",
+        ));
+    };
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut bindings = Vec::with_capacity(binding_entries.len());
+    for &entry in binding_entries {
+        bindings.push(parse_function_binding(name, entry, &mut seen, context)?);
+    }
+    let value = operands::in_operand(
+        FunctionValue::build_from_syntax_tree(&request.input, tree, scope, context),
+        name,
+        0,
+    )?;
+    if bindings.is_empty() {
+        return Ok(Settled::Value(Answer::FunctionValue(value)));
+    }
+    let substituted = operands::in_operand(value.substitute(&bindings, context), name, 0)?;
+    Ok(Settled::Value(Answer::FunctionValue(substituted)))
+}
+
+/// `subs`: simultaneously substitutes one or more `binding` (`name = expr`)
+/// operands into the canonical [`Term`] of the input via [`substitute_term`];
+/// `variable` is ignored.
+fn subs(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    operands::check_input_bytes(request, context)?;
+    let term = operands::in_operand(crate::syntax::parse(&request.input, context), name, 0)?;
+    let Some(binding_entries) = table.roles.first() else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing role table entry for binding",
+        ));
+    };
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut bindings = Vec::with_capacity(binding_entries.len());
+    for &entry in binding_entries {
+        bindings.push(parse_term_binding(name, entry, &mut seen, context)?);
+    }
+    let substituted = operands::in_operand(substitute_term(&term, &bindings, context), name, 0)?;
+    Ok(Settled::Value(Answer::Term(substituted)))
+}
+
+/// `at`: constructs a univariate [`algebra::RationalFunction`] in
+/// `request.variable` from the input, checks its preserved domain conditions
+/// before evaluating at the required rational `point` operand, and returns the
+/// exact rational value as [`Answer::Term`].
+fn at(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let ring = ring(&request.variable, context)?;
+    let operands = operands::read(name, table, request, context)?;
+    let (Some(point_entries), Some(point_terms)) = (table.roles.first(), operands.roles.first())
+    else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing role table for point",
+        ));
+    };
+    let (Some(point_entry), Some(point_term)) = (point_entries.first(), point_terms.first()) else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing required point operand",
+        ));
+    };
+    let rational = operands::in_operand(
+        algebra::RationalFunction::from_term(&ring, &operands.input, context),
+        name,
+        0,
+    )?;
+    let point = extract_rational_point(name, point_entry.index, point_term, context)?;
+    let value = operands::in_operand(rational.evaluate(&point, context), name, 0)?;
+    let term = operands::in_operand(Term::number(value, context), name, 0)?;
+    Ok(Settled::Value(Answer::Term(term)))
+}
+
+/// Extracts an exact rational point from a parsed [`Term`]: free symbols fail
+/// with `Fault(UnknownSymbol)` and closed non-rational terms (such as `pi` or
+/// `sqrt(2)`) fail with `Fault(NotPolynomial)`, carrying the operand's cause
+/// frame.
+fn extract_rational_point(
+    name: &'static str,
+    index: u64,
+    term: &Term,
+    context: &mut Context,
+) -> Result<Rational> {
+    if let Some(number) = term.as_number() {
+        return Ok(number.clone());
+    }
+    if operands::in_operand(term.has_free_symbol(context), name, index)? {
+        Err(operands::at_operand(
+            Error::new(
+                FaultKind::UnknownSymbol,
+                None,
+                "evaluation point must be a rational number, and it holds a free symbol",
+            ),
+            name,
+            index,
+        ))
+    } else {
+        Err(operands::at_operand(
+            Error::new(
+                FaultKind::NotPolynomial,
+                None,
+                "evaluation point must be an exact rational number",
+            ),
+            name,
+            index,
+        ))
     }
 }
 

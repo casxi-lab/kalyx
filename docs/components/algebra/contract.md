@@ -1104,10 +1104,10 @@ eight multivariate commands (`poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`,
   that `mfactor` delegates to `factor_univariate`, and that `mgcd` never
   invokes univariate or multivariate factorization.
 - `src/command/tests.rs::value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass`:
-  verifies the 37-operation dispatch table, operation index, 17 `Answer`
+  verifies the 40-operation dispatch table, operation index, 17 `Answer`
   variants in the value-kinds table, `api/root-names.txt` (35 entries),
   `api/public-enums.txt`, `FaultKind::InvalidBinding`, and the updated fallback
-  line bounds ($M = 365$, $B = 656$).
+  line bounds ($M = 383$, $B = 674$).
 - `tests/command.rs::multivariate_value_kinds_display_and_parse_back`:
   determinism across runs, exact per-byte `Context::output_used()` accounting,
   tight `max_output_bytes` rejection with no partial output, and display-grammar
@@ -1145,7 +1145,7 @@ For command-entry dispatch, slice replay, resource boundaries, cancellation,
   root-call vectors in the `function_derivatives` slice.
 - `tests/random_requests.rs::function_diff_and_rat_diff_1000_seeded_random_requests_never_panic`:
   1,000 fixed-seed random `f-diff` and `rat-diff` requests on a 2 MiB test
-  thread stack with zero panics, bounded fallback lines ($\le 656$ bytes),
+  thread stack with zero panics, bounded fallback lines ($\le 674$ bytes),
   bounded nested frames, and zero retained storage.
 
 ## Current deviations

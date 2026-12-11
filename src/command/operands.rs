@@ -32,8 +32,10 @@ pub(super) enum Presence {
     /// At most once; the operation applies the default that its signature
     /// states when the table does not hold the role.
     Optional,
-    /// Any number of times, in the order of the table.
+    /// Any number of times (zero or more), in the order of the table.
     Repeatable,
+    /// One or more times, in the order of the table.
+    RequiredRepeatable,
 }
 
 /// A role of the operand table that a signature reads.
@@ -156,7 +158,11 @@ pub(super) fn check_table<'a>(
             ));
         };
         let taken = &mut roles[role];
-        if signature.roles[role].presence != Presence::Repeatable && !taken.is_empty() {
+        if !matches!(
+            signature.roles[role].presence,
+            Presence::Repeatable | Presence::RequiredRepeatable
+        ) && !taken.is_empty()
+        {
             return Err(at_operand(
                 Error::new(
                     FaultKind::Syntax,
@@ -176,7 +182,10 @@ pub(super) fn check_table<'a>(
     let mut required = 0;
     while required < signature.roles.len() {
         let role = signature.roles[required];
-        if role.presence == Presence::Required {
+        if matches!(
+            role.presence,
+            Presence::Required | Presence::RequiredRepeatable
+        ) {
             context.charge(1)?;
             if roles[required].is_empty() {
                 let mut message = String::from("missing operand: the operation requires the role ");

@@ -10,6 +10,7 @@ use crate::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRin
 use crate::term::Term;
 use crate::{Context, Error, FaultKind, Result, Settled, Span};
 
+use super::bindings::{ascii_trim_bounds, parse_term_binding};
 use super::dispatch::{extract_number, variable_error};
 use super::operands::{self, Entry, Table};
 use super::{Answer, MultivariatePolynomialAnswer, Request};
@@ -228,9 +229,18 @@ pub(super) fn msubs(
     let poly = read_and_expand_input(name, &ring, &request.input, context)?;
     let binding_entries = role_entries(table, 2, "missing binding role table")?;
     let ring_vars: BTreeSet<&str> = ring.variables().iter().map(String::as_str).collect();
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
     let mut bindings = BTreeMap::new();
     for &entry in binding_entries {
-        parse_and_insert_binding(name, &ring, &ring_vars, entry, &mut bindings, context)?;
+        parse_and_insert_binding(
+            name,
+            &ring,
+            &ring_vars,
+            entry,
+            &mut seen,
+            &mut bindings,
+            context,
+        )?;
     }
     let substituted = operands::in_operand(ring.substitute(&poly, &bindings, context), name, 0)?;
     Ok(Settled::Value(Answer::MultivariatePolynomial(
@@ -322,141 +332,19 @@ fn read_and_expand_input(
     operands::in_operand(ring.expand(&term, context), name, 0)
 }
 
-/// Parses one `binding` operand (`name = expr`), checking form, identifier
-/// validity, reserved names, non-empty RHS, duplicates, RHS parsing with
-/// shifted spans, ring membership, and expansion into `ring`.
-fn parse_and_insert_binding(
+/// Parses one `binding` operand (`name = expr`) via the shared binding parser,
+/// then checks ring membership and expands the right-hand term into `ring`.
+fn parse_and_insert_binding<'a>(
     name: &'static str,
     ring: &MultivariateRing<Rationals>,
     ring_vars: &BTreeSet<&str>,
-    entry: Entry<'_>,
+    entry: Entry<'a>,
+    seen: &mut BTreeSet<&'a str>,
     bindings: &mut BTreeMap<String, MultivariatePolynomial<Rationals>>,
     context: &mut Context,
 ) -> Result<()> {
-    operands::in_operand(
-        context.charge((entry.text.len() as u64).saturating_add(1)),
-        name,
-        entry.index,
-    )?;
-    let bytes = entry.text.as_bytes();
-    let Some(eq_pos) = bytes.iter().position(|&b| b == b'=') else {
-        let (start, end) = ascii_trim_bounds(entry.text, 0, bytes.len());
-        return Err(operands::at_operand(
-            Error::new(
-                FaultKind::InvalidBinding,
-                Span::new(start, end),
-                "binding must have the form `name = expression`",
-            ),
-            name,
-            entry.index,
-        ));
-    };
-    if eq_pos > 0 && matches!(bytes[eq_pos - 1], b'!' | b'<' | b'>') {
-        return Err(operands::at_operand(
-            Error::new(
-                FaultKind::InvalidBinding,
-                Span::new(eq_pos - 1, eq_pos + 1),
-                "binding must use `=`, not a comparison operator",
-            ),
-            name,
-            entry.index,
-        ));
-    }
-    if eq_pos + 1 < bytes.len() && bytes[eq_pos + 1] == b'=' {
-        return Err(operands::at_operand(
-            Error::new(
-                FaultKind::InvalidBinding,
-                Span::new(eq_pos, eq_pos + 2),
-                "binding must use `=`, not `==`",
-            ),
-            name,
-            entry.index,
-        ));
-    }
-    let (lhs_start, lhs_end) = ascii_trim_bounds(entry.text, 0, eq_pos);
-    if lhs_start == lhs_end {
-        return Err(operands::at_operand(
-            Error::new(
-                FaultKind::InvalidBinding,
-                Span::new(lhs_start, lhs_end),
-                "binding is missing a variable name before `=`",
-            ),
-            name,
-            entry.index,
-        ));
-    }
-    let Some(lhs) = entry.text.get(lhs_start..lhs_end) else {
-        return Err(operands::at_operand(
-            Error::new(
-                FaultKind::Internal,
-                None,
-                "invalid UTF-8 boundary while parsing binding variable",
-            ),
-            name,
-            entry.index,
-        ));
-    };
-    if crate::term::check_name(lhs).is_err() {
-        let message = if crate::term::is_reserved(lhs.as_bytes()) {
-            "reserved name cannot be bound in a substitution"
-        } else {
-            "binding name must be a valid identifier"
-        };
-        return Err(operands::at_operand(
-            Error::new(
-                FaultKind::InvalidBinding,
-                Span::new(lhs_start, lhs_end),
-                message,
-            ),
-            name,
-            entry.index,
-        ));
-    }
-    let (rhs_start, rhs_end) = ascii_trim_bounds(entry.text, eq_pos + 1, bytes.len());
-    if rhs_start == rhs_end {
-        return Err(operands::at_operand(
-            Error::new(
-                FaultKind::InvalidBinding,
-                Span::new(rhs_start, rhs_end),
-                "binding is missing a right-hand expression after `=`",
-            ),
-            name,
-            entry.index,
-        ));
-    }
-    let Some(rhs_text) = entry.text.get(rhs_start..rhs_end) else {
-        return Err(operands::at_operand(
-            Error::new(
-                FaultKind::Internal,
-                None,
-                "invalid UTF-8 boundary while parsing binding expression",
-            ),
-            name,
-            entry.index,
-        ));
-    };
-    if bindings.contains_key(lhs) {
-        return Err(operands::at_operand(
-            Error::new(
-                FaultKind::InvalidBinding,
-                Span::new(lhs_start, lhs_end),
-                "duplicate binding for the same variable",
-            ),
-            name,
-            entry.index,
-        ));
-    }
-    let rhs_term = match crate::syntax::parse(rhs_text, context) {
-        Ok(term) => term,
-        Err(error) => {
-            return Err(operands::at_operand(
-                error.with_span_offset(rhs_start),
-                name,
-                entry.index,
-            ));
-        }
-    };
-    if !ring_vars.contains(lhs) {
+    let (lhs, rhs_term) = parse_term_binding(name, entry, seen, context)?;
+    if !ring_vars.contains(lhs.as_str()) {
         return Err(operands::at_operand(
             Error::new(
                 FaultKind::UnknownSymbol,
@@ -468,7 +356,7 @@ fn parse_and_insert_binding(
         ));
     }
     let rhs_poly = operands::in_operand(ring.expand(&rhs_term, context), name, entry.index)?;
-    bindings.insert(String::from(lhs), rhs_poly);
+    bindings.insert(lhs, rhs_poly);
     Ok(())
 }
 
@@ -495,23 +383,4 @@ fn role_entries<'t, 'a>(
         Some(entries) => Ok(entries.as_slice()),
         None => Err(Error::new(FaultKind::Internal, None, missing_message)),
     }
-}
-
-/// Trims leading and trailing ASCII whitespace within `range_start..range_end`
-/// of `text`, returning `(range_end, range_end)` when the slice holds only
-/// ASCII whitespace.
-fn ascii_trim_bounds(text: &str, range_start: usize, range_end: usize) -> (usize, usize) {
-    let bytes = text.as_bytes();
-    let mut start = range_start;
-    while start < range_end && bytes[start].is_ascii_whitespace() {
-        start += 1;
-    }
-    if start == range_end {
-        return (range_end, range_end);
-    }
-    let mut end = range_end;
-    while end > start && bytes[end - 1].is_ascii_whitespace() {
-        end -= 1;
-    }
-    (start, end)
 }
