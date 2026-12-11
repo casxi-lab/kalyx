@@ -50,7 +50,9 @@ use kalyx::context::CancelFlag;
 use kalyx::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRing};
 use kalyx::number::Rational;
 use kalyx::polynomial::{Polynomial, PolynomialRing};
-use kalyx::real_roots::{RealRoot, RealRoots, count_real_roots, isolate_real_roots};
+use kalyx::real_roots::{
+    RealRoot, RealRoots, count_real_roots, evaluate_algebraic_term, isolate_real_roots,
+};
 use kalyx::syntax::{parse_condition, parse_scope};
 use kalyx::term::Term;
 use kalyx::{
@@ -623,10 +625,15 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
             variable = *var;
             (*input, vec![("center", *center), ("order", *order)])
         }
+        ("alg-root", [input, index]) => (*input, vec![("index", *index)]),
+        ("radical", [input, degree]) => (*input, vec![("degree", *degree)]),
+        ("alg-compare", [input, right]) => (*input, vec![("right", *right)]),
+        ("alg-at", [input, point]) => (*input, vec![("point", *point)]),
+        ("minpoly", []) => ("", Vec::new()),
         (
             "divrem" | "gcd" | "gcdex" | "resultant" | "compose" | "refine" | "count-roots" | "ask"
             | "f-ask" | "poly-ring" | "mdiv" | "mgcd" | "mp-at" | "msubs" | "mdiff" | "f-diff"
-            | "f-series",
+            | "f-series" | "alg-root" | "radical" | "alg-compare" | "alg-at",
             _,
         ) => {
             return Err(Disposition::Compared(Err(format!(
@@ -1065,6 +1072,10 @@ fn observed(outcome: &Outcome) -> String {
                 Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
             }
         }
+        Ok(Settled::Value(Answer::RealAlgebraic(alg))) => match alg.format_display(&mut wide()) {
+            Ok(text) => format!("ok {text}"),
+            Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
+        },
         Ok(Settled::State(state)) => format!("{state:?}"),
         Ok(_) => "ok (unhandled settled variant)".to_owned(),
         Err(error) => match (error.kind(), error.exceeded()) {
@@ -1513,6 +1524,32 @@ fn compare_outcome(
                     ))
                 })?;
             if cond_eq { Ok(()) } else { Err(differ("")) }
+        }
+        (Named::Answer, Ok(Settled::Value(Answer::RealAlgebraic(alg)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let c = &mut wide();
+            let term = parse(split_answer(answer).text, c).map_err(|error| {
+                differ(&format!(
+                    ", and the expected algebraic answer fails to parse with {:?}",
+                    error.kind()
+                ))
+            })?;
+            let expected_alg = evaluate_algebraic_term(&term, c).map_err(|error| {
+                differ(&format!(
+                    ", and the expected algebraic answer fails to evaluate with {:?}",
+                    error.kind()
+                ))
+            })?;
+            match alg.equals(&expected_alg, c) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(differ("")),
+                Err(error) => Err(differ(&format!(
+                    ", and the comparison failed with {:?}",
+                    error.kind()
+                ))),
+            }
         }
         (Named::Answer, Ok(Settled::Value(_))) => Err(differ(
             ", and no comparison exists yet for this kind of value",
@@ -3360,23 +3397,72 @@ fn assert_known_series_differences(replay: &Replay) {
     );
 }
 
+/// Accounted 0.2 specification differences in the `real_algebraic_numbers`
+/// slice:
+/// - `algebra/alg-root-rejects-missing-real-root`: earlier `InvalidBinding`
+///   vs. kalyx `OutsideDomain` for out-of-range distinct real-root index;
+/// - `algebra/alg-root-rejects-negative-index`: earlier `Syntax` vs. kalyx
+///   `OutsideDomain` for negative index operand.
+const KNOWN_REAL_ALGEBRAIC_DIFFERENCES: [(&str, &str); 2] = [
+    (
+        "cli_cases.tsv",
+        "algebra/alg-root-rejects-missing-real-root",
+    ),
+    ("cli_cases.tsv", "algebra/alg-root-rejects-negative-index"),
+];
+
+/// Verifies exact 1-for-1 set equality between `replay.differing_ids` and
+/// `KNOWN_REAL_ALGEBRAIC_DIFFERENCES`.
+fn assert_known_real_algebraic_differences(replay: &Replay) {
+    assert!(
+        KNOWN_REAL_ALGEBRAIC_DIFFERENCES
+            .windows(2)
+            .all(|pair| pair[0] < pair[1]),
+        "KNOWN_REAL_ALGEBRAIC_DIFFERENCES must be strictly sorted and deduplicated"
+    );
+    let expected: BTreeSet<(&str, &str)> =
+        KNOWN_REAL_ALGEBRAIC_DIFFERENCES.iter().copied().collect();
+    let observed: BTreeSet<(&str, &str)> = replay
+        .differing_ids
+        .iter()
+        .map(|(file, id)| (*file, id.as_str()))
+        .collect();
+    let unexpected: Vec<_> = replay
+        .differing_ids
+        .iter()
+        .zip(&replay.differences)
+        .filter(|((file, id), _)| !expected.contains(&(*file, id.as_str())))
+        .map(|(_, line)| line.as_str())
+        .collect();
+    let stale: Vec<_> = expected.difference(&observed).copied().collect();
+    assert!(
+        unexpected.is_empty() && stale.is_empty(),
+        "unexpected differences ({}):\n{}\nstale expected differences ({}): {stale:?}",
+        unexpected.len(),
+        unexpected.join("\n"),
+        stale.len()
+    );
+}
+
 // Every row of an enabled slice that the replay compares has the outcome
 // that it records, except the accounted specification differences of
 // `function_expressions`, `questions_and_refinement`, `function_derivatives`,
-// `series` and `multivariate_polynomials`. Of the 9 cases of `eval`, 2 are
-// usage errors; of the 256 polynomial expansions of the library, 96 have the
-// full budget, the budget 0 or a cancelled flag, and 160 depend on how work is
-// counted; of the 3,814 rows of `function_expressions`, 1,563 are compared,
-// 1 is a usage error, and 2,250 are intermediate budgets; of the 3,303 rows
-// of `questions_and_refinement`, 1,443 are compared, 0 are usage errors, and
-// 1,860 are intermediate budgets; of the 3,144 rows of
+// `series`, `multivariate_polynomials` and `real_algebraic_numbers`. Of the 9
+// cases of `eval`, 2 are usage errors; of the 256 polynomial expansions of the
+// library, 96 have the full budget, the budget 0 or a cancelled flag, and 160
+// depend on how work is counted; of the 3,814 rows of `function_expressions`,
+// 1,563 are compared, 1 is a usage error, and 2,250 are intermediate budgets;
+// of the 3,303 rows of `questions_and_refinement`, 1,443 are compared, 0 are
+// usage errors, and 1,860 are intermediate budgets; of the 3,144 rows of
 // `function_derivatives`, 1,283 are compared, 1 is a usage error, and 1,860
 // are intermediate budgets; of the 164 rows of `series`, all 164 are compared;
 // of the 16 cases of `univariate_polynomials`, 3 are usage errors; of the 7
 // cases of `univariate_factorization`, 1 is a usage error; of the 17 cases of
 // `multivariate_polynomials`, 14 are compared (13 exact matches and 1 accounted
 // error-kind difference) and 3 carry an explicit non-zero `--work` budget; of
-// the 12 cases of `real_roots`, 1 is a usage error.
+// the 12 cases of `real_roots`, 1 is a usage error; of the 12 cases of
+// `real_algebraic_numbers`, all 12 are compared (10 exact matches and 2
+// accounted `alg-root` error-kind differences).
 #[test]
 fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
     let vectors = vectors();
@@ -3395,6 +3481,8 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
             assert_known_series_differences(&replay);
         } else if slice.name == "multivariate_polynomials" {
             assert_known_multivariate_polynomials_differences(&replay);
+        } else if slice.name == "real_algebraic_numbers" {
+            assert_known_real_algebraic_differences(&replay);
         } else {
             differences.extend(replay.differences);
         }
@@ -3418,6 +3506,7 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
             ("univariate_factorization", 6, 1, 0),
             ("multivariate_polynomials", 14, 0, 3),
             ("real_roots", 11, 1, 0),
+            ("real_algebraic_numbers", 12, 0, 0),
         ]
     );
 }
@@ -3564,6 +3653,23 @@ fn series_slice_replays_164_rows_without_pending() {
     assert_known_series_differences(&replay);
 }
 
+#[test]
+fn real_algebraic_numbers_slice_replays_12_cli_cases_without_pending() {
+    let alg_slice = slice("real_algebraic_numbers");
+    assert!(enabled(alg_slice));
+    assert!(
+        SLICES
+            .iter()
+            .filter(|s| !enabled(s))
+            .all(|s| s.name != "real_algebraic_numbers")
+    );
+    let selection = select(alg_slice, vectors());
+    assert_eq!(selection.rows(), [12, 0, 0]);
+    let replay = replay(&selection);
+    assert_eq!((replay.compared, replay.usage, replay.budget), (12, 0, 0));
+    assert_known_real_algebraic_differences(&replay);
+}
+
 // The slices whose commands the dispatch table does not register yet are
 // pending; their rows are counted and printed, not replayed.
 #[test]
@@ -3593,13 +3699,12 @@ fn the_pending_slices_are_counted() {
         pending,
         [
             "substitution",
-            "real_algebraic_numbers",
             "complex_algebraic_numbers",
             "number_fields",
             "real_sets_and_inequalities",
         ]
     );
-    assert_eq!(rows, [76, 0, 162]);
+    assert_eq!(rows, [64, 0, 162]);
 }
 
 // An observation targeting an unregistered command or a still-pending root

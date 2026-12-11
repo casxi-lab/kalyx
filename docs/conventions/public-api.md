@@ -479,8 +479,9 @@ does not name it, and the contract of its component says so at its rule:
   `isolate_real_roots`, `count_real_roots`, `RealRoot::refine`,
   `RealRoots::refine`, `RealAlgebraic` (canonical `(minpoly, index)` identity
   and `"x"` display variable convention), `RealAlgebraic::power` ($0^0 = 1$),
-  and `RealAlgebraic::nth_root` (real-branch sign-preserving odd roots and
-  nonnegative even roots);
+  `RealAlgebraic::nth_root` (real-branch sign-preserving odd roots and
+  nonnegative even roots), and `execute("alg-compare")` (`-1`, `0`, `1` order
+  encoding as `Answer::Term`);
 - in the [function values](../components/functions/contract.md#requirements),
   `remove_negative_exponents`, `FunctionValue::parse`,
   `FunctionValue::from_term`, `FunctionValue::equals`, `FunctionValue::refine`,

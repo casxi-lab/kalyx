@@ -17,14 +17,17 @@ use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 use kalyx::algebra::{RationalFunction, factor_univariate};
 use kalyx::coefficient::Rationals;
+use kalyx::command::{Answer, serialize};
 use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
 use kalyx::number::{Integer, Rational};
 use kalyx::polynomial::{Polynomial, PolynomialRing};
 use kalyx::real_roots::{
     RealAlgebraic, evaluate_algebraic_term, evaluate_polynomial, evaluate_rational_function,
 };
+use kalyx::term::{Term, TermKind};
 use kalyx::{
-    Context, ErrorKind, Evidence, FaultKind, LimitField, LimitId, Limits, Settled, Truth, parse,
+    Context, ErrorKind, Evidence, FaultKind, LimitField, LimitId, Limits, Request, Settled, Truth,
+    execute, parse,
 };
 
 const REAL_ALGEBRAIC_FIXTURE: &str = include_str!("fixtures/real_algebraic.tsv");
@@ -1025,4 +1028,136 @@ fn real_algebraic_deep_expression_passes_on_2mib_stack() {
         })
         .expect("spawning 2 MiB test thread must succeed");
     handle.join().expect("2 MiB stack test thread panicked");
+}
+
+#[test]
+fn zero_test_uses_evidence_and_constants_use_term_core_constant_node() {
+    let mut ctx = roomy_context();
+    let ring = PolynomialRing::new(Rationals, "x", &mut ctx).unwrap();
+
+    // 1. Exact zero testing returns `Evidence::Proved` / `Evidence::Refuted` with zero work.
+    let zero = RealAlgebraic::from_rational(&Rational::from(0_i64), &mut ctx).unwrap();
+    let three_sevenths =
+        Rational::new(Integer::from(3_i64), Integer::from(7_i64), &mut ctx).unwrap();
+    let nonzero_q = RealAlgebraic::from_rational(&three_sevenths, &mut ctx).unwrap();
+    let sqrt2 =
+        RealAlgebraic::from_root(&parse_poly(&ring, "x^2 - 2", &mut ctx), 1, &mut ctx).unwrap();
+    let diff_zero = sqrt2.subtract(&sqrt2, &mut ctx).unwrap();
+    let cubic =
+        RealAlgebraic::from_root(&parse_poly(&ring, "x^3 - 3*x + 1", &mut ctx), 1, &mut ctx)
+            .unwrap();
+
+    let work_before = ctx.work_used();
+    assert_eq!(zero.is_zero(), Evidence::Proved);
+    assert_eq!(diff_zero.is_zero(), Evidence::Proved);
+    assert_eq!(nonzero_q.is_zero(), Evidence::Refuted);
+    assert_eq!(sqrt2.is_zero(), Evidence::Refuted);
+    assert_eq!(cubic.is_zero(), Evidence::Refuted);
+    assert_eq!(
+        ctx.work_used(),
+        work_before,
+        "RealAlgebraic::is_zero charges zero work"
+    );
+
+    // 2. Non-binomial degree >= 3 real algebraic constants embed as `TermKind::Constant`.
+    let cubic_term = Term::from_real_algebraic(&cubic, &mut ctx).unwrap();
+    assert_eq!(cubic_term.kind(), TermKind::Constant);
+    assert!(cubic_term.as_real_algebraic().is_some());
+    assert_eq!(
+        cubic_term.display(&mut ctx).unwrap(),
+        "root(1 - 3*x + x^3, 1)"
+    );
+
+    // Degree 1 and quadratic embed via closed forms, not level-1 real algebraic constants.
+    let zero_term = Term::from_real_algebraic(&zero, &mut ctx).unwrap();
+    assert_eq!(zero_term.kind(), TermKind::Number);
+    let sqrt2_term = Term::from_real_algebraic(&sqrt2, &mut ctx).unwrap();
+    assert_eq!(sqrt2_term.kind(), TermKind::Call);
+    assert!(sqrt2_term.as_real_algebraic().is_none());
+
+    // 3. `docs/architecture.md` Shared result types row names algebraic zero tests under `Evidence`.
+    let arch = include_str!("../docs/architecture.md");
+    let shared_row = arch
+        .lines()
+        .find(|line| line.starts_with("| Shared result types:"))
+        .expect("Shared result types row in docs/architecture.md");
+    assert!(
+        shared_row.contains("zero tests of algebraic numbers (`Evidence`)"),
+        "Shared result types row must list algebraic zero tests: {shared_row}"
+    );
+}
+
+#[test]
+fn deep_nested_root_and_algebraic_expr_passes_on_2mib_stack() {
+    let handle = std::thread::Builder::new()
+        .name(String::from("real-algebraic-nested-root-2mib"))
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            // 1. Deeply nested parentheses inside `root(p, k)` polynomial argument (parser + build).
+            let mut inner = String::from("x^2 - 2");
+            for _ in 0..200 {
+                inner = format!("({inner})");
+            }
+            let nested_root_src = format!("root({inner}, 1)");
+
+            // Default max_depth = 128 rejects the 200-level nested `root(...)` cleanly.
+            let mut default_ctx = Context::new(Limits::new(), CancelFlag::new());
+            let err = parse(&nested_root_src, &mut default_ctx).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+            assert_eq!(
+                err.exceeded().unwrap().id(),
+                &LimitId::Field(LimitField::Depth)
+            );
+            assert_eq!(default_ctx.retained(), Storage::ZERO);
+
+            // Raised depth succeeds through `execute("alg", ...)` and `serialize`.
+            let raised = roomy_limits().with_max_depth(1_024);
+            let mut root_ctx = Context::new(raised, CancelFlag::new());
+            let out = execute(&Request::new("alg", "", &nested_root_src), &mut root_ctx);
+            let Settled::Value(Answer::RealAlgebraic(val)) = out.result().as_ref().unwrap() else {
+                panic!("expected Answer::RealAlgebraic");
+            };
+            assert_eq!(
+                val.format_display(&mut roomy_context()).unwrap(),
+                "root(-2 + x^2, 1)"
+            );
+            let line = serialize(&out, &mut root_ctx).unwrap();
+            assert_eq!(
+                line,
+                b"answer\t0\t0\t0\treal-algebraic\troot(-2 + x^2, 1)\t-\t-\n"
+            );
+            assert_eq!(root_ctx.retained(), Storage::ZERO);
+
+            // 2. Deep non-folding arithmetic with a non-binomial cubic `root(x^3 - 3*x + 1, 1)`
+            //    through `execute("alg", ...)` on the 2 MiB stack.
+            let mut deep_alg = String::from("root(x^3 - 3*x + 1, 1)");
+            for _ in 0..64 {
+                deep_alg = format!("1/(2 + {deep_alg})");
+            }
+            let mut default_alg_ctx = Context::new(Limits::new(), CancelFlag::new());
+            let bounded = execute(&Request::new("alg", "", &deep_alg), &mut default_alg_ctx);
+            let bounded_err = bounded.result().as_ref().unwrap_err();
+            assert_eq!(bounded_err.kind(), ErrorKind::ResourceLimit);
+            assert_eq!(
+                bounded_err.exceeded().unwrap().id(),
+                &LimitId::Field(LimitField::Depth)
+            );
+            assert_eq!(default_alg_ctx.retained(), Storage::ZERO);
+
+            let mut alg_ctx = Context::new(raised, CancelFlag::new());
+            let alg_out = execute(&Request::new("alg", "", &deep_alg), &mut alg_ctx);
+            let Settled::Value(Answer::RealAlgebraic(cf_val)) = alg_out.result().as_ref().unwrap()
+            else {
+                panic!("expected Answer::RealAlgebraic for deep cubic continued fraction");
+            };
+            assert_eq!(cf_val.degree(), 3);
+            let cf_line = serialize(&alg_out, &mut alg_ctx).unwrap();
+            assert!(cf_line.starts_with(b"answer\t0\t0\t0\treal-algebraic\troot("));
+            assert!(cf_line.ends_with(b"\t-\t-\n"));
+            assert_eq!(alg_ctx.retained(), Storage::ZERO);
+        })
+        .expect("spawning 2 MiB test thread must succeed");
+    handle
+        .join()
+        .expect("nested root 2 MiB stack test thread panicked");
 }

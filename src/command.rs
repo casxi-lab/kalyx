@@ -81,7 +81,20 @@
 //! - `f-series` expands a [`FunctionValue`] built from the input and optional
 //!   literal `scope` operand as a truncated Taylor or Laurent series in the
 //!   request's `variable` about the closed `center` operand up to remainder
-//!   order `order`, returning [`Answer::Series`].
+//!   order `order`, returning [`Answer::Series`];
+//! - `alg` evaluates a closed real algebraic expression to its canonical
+//!   [`RealAlgebraic`] value, returning [`Answer::RealAlgebraic`];
+//! - `alg-root` selects the 0-based ascending distinct real root `index` of
+//!   the input polynomial in `variable`, returning [`Answer::RealAlgebraic`];
+//! - `radical` computes the real-branch `degree`-th root of a closed real
+//!   algebraic expression, returning [`Answer::RealAlgebraic`];
+//! - `alg-compare` compares two closed real algebraic expressions (`input` and
+//!   `right`) and returns `-1`, `0`, or `1` as [`Answer::Term`];
+//! - `minpoly` returns the monic irreducible minimal polynomial of a closed
+//!   real algebraic expression in `variable` as [`Answer::Term`];
+//! - `alg-at` evaluates a univariate rational function in `variable` at a
+//!   closed real algebraic `point` (preserving denominator and removable-hole
+//!   domain conditions), returning [`Answer::RealAlgebraic`].
 //!
 //! An unknown operation, settings other than the default and an entry
 //! of the table with a role that the operation does not read fail with
@@ -130,7 +143,7 @@ use crate::assumptions::Assumptions;
 use crate::coefficient::Rationals;
 use crate::functions::{FunctionValue, SeriesExpansion};
 use crate::multivariate::{MultivariatePolynomial, MultivariateRing};
-use crate::real_roots::{RealRoots, RootCount};
+use crate::real_roots::{RealAlgebraic, RealRoots, RootCount};
 use crate::term::Term;
 use crate::{Context, Error, Evidence, FaultKind, Result, Settled, Truth};
 
@@ -313,8 +326,8 @@ impl Request {
 /// names the roles that it reads, whether each is required, optional or
 /// repeatable, and the start symbol of the input syntax that reads each.
 /// Operations whose signatures read no table roles (`eval`, `expand`, `diff`,
-/// `discriminant`, `squarefree`, `roots`, `simplify`, `factor`, `apart`, and
-/// `rat-diff`) reject every entry as an unknown role.
+/// `discriminant`, `squarefree`, `roots`, `simplify`, `factor`, `apart`,
+/// `rat-diff`, `alg`, and `minpoly`) reject every entry as an unknown role.
 ///
 /// ```
 /// use kalyx::command::Operand;
@@ -780,6 +793,8 @@ pub enum Answer {
     MultivariateFactorization(MultivariateFactorization),
     /// A truncated Taylor or Laurent series expansion (`f-series`).
     Series(SeriesExpansion),
+    /// A canonical real algebraic number (`alg`, `alg-root`, `radical`, `alg-at`).
+    RealAlgebraic(RealAlgebraic),
 }
 
 /// The outcome of a request: the versions of the request and its result.

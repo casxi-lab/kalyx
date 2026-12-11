@@ -7,15 +7,17 @@
 //! Each operation has a signature, the roles of the operand table that it
 //! reads.
 
+use std::cmp::Ordering;
+
 use crate::algebra;
 use crate::assumptions::{Assumptions, Property};
 use crate::coefficient::Rationals;
 use crate::functions::FunctionValue;
 use crate::number::Rational;
 use crate::polynomial::{Polynomial, PolynomialRing};
-use crate::real_roots::{self, RealRoots};
+use crate::real_roots::{self, RealAlgebraic, RealRoots};
 use crate::term::Term;
-use crate::{Context, Error, ErrorKind, FaultKind, LimitField, Result, Settled, Span};
+use crate::{CauseFrame, Context, Error, ErrorKind, FaultKind, LimitField, Result, Settled, Span};
 
 use super::operands::{self, Entry, Presence, Role, Signature, Table};
 use super::{Answer, DivremAnswer, GcdexAnswer, QueryAnswer, Request};
@@ -85,10 +87,22 @@ pub(super) enum CommandOperation {
     RatDiff,
     /// `f-series`: truncated Taylor or Laurent series expansion of a function value $(t, C, S)$ in `variable`.
     FSeries,
+    /// `alg`: exact evaluation of a closed real algebraic expression.
+    Alg,
+    /// `alg-root`: select the 0-based ascending distinct real root `index` of a polynomial in `variable`.
+    AlgRoot,
+    /// `radical`: real-branch `degree`-th root of a closed real algebraic expression.
+    Radical,
+    /// `alg-compare`: exact comparison of two closed real algebraic expressions (`-1`, `0`, `1`).
+    AlgCompare,
+    /// `minpoly`: monic irreducible minimal polynomial of a closed real algebraic expression in `variable`.
+    Minpoly,
+    /// `alg-at`: exact evaluation of a univariate rational function in `variable` at a real algebraic `point`.
+    AlgAt,
 }
 
 /// The dispatch table: each operation and its name.
-pub(super) const OPERATIONS: [(&str, CommandOperation); 31] = [
+pub(super) const OPERATIONS: [(&str, CommandOperation); 37] = [
     ("eval", CommandOperation::Eval),
     ("expand", CommandOperation::Expand),
     ("diff", CommandOperation::Diff),
@@ -120,6 +134,12 @@ pub(super) const OPERATIONS: [(&str, CommandOperation); 31] = [
     ("f-diff", CommandOperation::FDiff),
     ("rat-diff", CommandOperation::RatDiff),
     ("f-series", CommandOperation::FSeries),
+    ("alg", CommandOperation::Alg),
+    ("alg-root", CommandOperation::AlgRoot),
+    ("radical", CommandOperation::Radical),
+    ("alg-compare", CommandOperation::AlgCompare),
+    ("minpoly", CommandOperation::Minpoly),
+    ("alg-at", CommandOperation::AlgAt),
 ];
 
 /// The signature with one required role `"divisor"`.
@@ -313,17 +333,34 @@ const F_SERIES_SIGNATURE: Signature = Signature {
     ],
 };
 
+/// The signature of `alg-root`: required `"index"`.
+const ALG_ROOT_SIGNATURE: Signature = Signature {
+    roles: &[Role {
+        name: "index",
+        presence: Presence::Required,
+    }],
+};
+
+/// The signature of `radical`: required `"degree"`.
+const RADICAL_SIGNATURE: Signature = Signature {
+    roles: &[Role {
+        name: "degree",
+        presence: Presence::Required,
+    }],
+};
+
+/// The signature of `alg-at`: required `"point"`.
+const ALG_AT_SIGNATURE: Signature = Signature {
+    roles: &[Role {
+        name: "point",
+        presence: Presence::Required,
+    }],
+};
+
 /// The names of the nested categories: the fixed steps of the library that
 /// an operation enters and that are not operations of the dispatch table. A
 /// nested frame of an error takes the name of the operation that its step
 /// is, or one of these names; no category name is the name of an operation.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "no operation of this release enters a nested category; the unit tests reach it"
-    )
-)]
 pub(super) const CATEGORY_NAMES: [&str; 3] =
     ["algebraic-evaluation", "complex-embedding", "membership"];
 
@@ -333,7 +370,7 @@ pub(super) const CATEGORY_NAMES: [&str; 3] =
     not(test),
     expect(
         dead_code,
-        reason = "no operation of this release enters a nested category; the unit tests reach it"
+        reason = "only the unit tests read the nested-frame bound constant"
     )
 )]
 pub(super) const NESTED_FRAMES: usize = 1;
@@ -357,7 +394,7 @@ pub(super) fn lookup(name: &str) -> Result<(&'static str, CommandOperation)> {
     Err(Error::new(
         FaultKind::Unsupported,
         None,
-        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff and f-series",
+        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly and alg-at",
     ))
 }
 
@@ -373,11 +410,14 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         | CommandOperation::Simplify
         | CommandOperation::Factor
         | CommandOperation::Apart
-        | CommandOperation::RatDiff => Signature::INPUT_ONLY,
+        | CommandOperation::RatDiff
+        | CommandOperation::Alg
+        | CommandOperation::Minpoly => Signature::INPUT_ONLY,
         CommandOperation::Divrem => DIVREM_SIGNATURE,
-        CommandOperation::Gcd | CommandOperation::Gcdex | CommandOperation::Resultant => {
-            BINARY_RIGHT_SIGNATURE
-        }
+        CommandOperation::Gcd
+        | CommandOperation::Gcdex
+        | CommandOperation::Resultant
+        | CommandOperation::AlgCompare => BINARY_RIGHT_SIGNATURE,
         CommandOperation::Compose => COMPOSE_SIGNATURE,
         CommandOperation::CountRoots => COUNT_ROOTS_SIGNATURE,
         CommandOperation::Refine => REFINE_SIGNATURE,
@@ -393,6 +433,9 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         CommandOperation::Mgcd => MGCD_SIGNATURE,
         CommandOperation::MpAt => MP_AT_SIGNATURE,
         CommandOperation::Msubs => MSUBS_SIGNATURE,
+        CommandOperation::AlgRoot => ALG_ROOT_SIGNATURE,
+        CommandOperation::Radical => RADICAL_SIGNATURE,
+        CommandOperation::AlgAt => ALG_AT_SIGNATURE,
     }
 }
 
@@ -439,6 +482,12 @@ pub(super) fn run(
         CommandOperation::FDiff => f_diff(name, &table, request, context),
         CommandOperation::RatDiff => rat_diff(name, &table, request, context),
         CommandOperation::FSeries => f_series(name, &table, request, context),
+        CommandOperation::Alg => alg(name, &table, request, context),
+        CommandOperation::AlgRoot => alg_root(name, &table, request, context),
+        CommandOperation::Radical => radical(name, &table, request, context),
+        CommandOperation::AlgCompare => alg_compare(name, &table, request, context),
+        CommandOperation::Minpoly => minpoly(name, &table, request, context),
+        CommandOperation::AlgAt => alg_at(name, &table, request, context),
     }
 }
 
@@ -907,6 +956,235 @@ fn f_series(
         0,
     )?;
     Ok(Settled::Value(Answer::Series(expansion)))
+}
+
+/// `alg`: evaluates a closed real algebraic expression to its canonical
+/// [`RealAlgebraic`] value; the variable of the request is not read.
+fn alg(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let term = operands::read(name, table, request, context)?.input;
+    let value = operands::in_operand(real_roots::evaluate_algebraic_term(&term, context), name, 0)?;
+    Ok(Settled::Value(Answer::RealAlgebraic(value)))
+}
+
+/// `alg-root`: selects the 0-based ascending distinct real root `index` of the
+/// input polynomial in `request.variable`.
+fn alg_root(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let ring = ring(&request.variable, context)?;
+    let operands = operands::read(name, table, request, context)?;
+    let polynomial = operands::in_operand(ring.expand(&operands.input, context), name, 0)?;
+    let index = read_required_algebraic_integer(name, table, &operands, 0, false, context)?;
+    let value = operands::in_operand(
+        RealAlgebraic::from_root(&polynomial, index, context),
+        name,
+        0,
+    )?;
+    Ok(Settled::Value(Answer::RealAlgebraic(value)))
+}
+
+/// `radical`: computes the real-branch `degree`-th root of a closed real
+/// algebraic expression; the variable of the request is not read.
+fn radical(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let operands = operands::read(name, table, request, context)?;
+    let value = operands::in_operand(
+        real_roots::evaluate_algebraic_term(&operands.input, context),
+        name,
+        0,
+    )?;
+    let degree = read_required_algebraic_integer(name, table, &operands, 0, true, context)?;
+    let root = operands::in_operand(value.nth_root(degree, context), name, 0)?;
+    Ok(Settled::Value(Answer::RealAlgebraic(root)))
+}
+
+/// `alg-compare`: compares two closed real algebraic expressions (`input` and
+/// `right`) and returns `-1`, `0`, or `1` as a canonical [`Term`]; the
+/// variable of the request is not read.
+fn alg_compare(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let operands = operands::read(name, table, request, context)?;
+    let (Some(role_entries), Some(role_terms)) = (table.roles.first(), operands.roles.first())
+    else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing role table for alg-compare",
+        ));
+    };
+    let (Some(entry), Some(right_term)) = (role_entries.first(), role_terms.first()) else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing required right operand for alg-compare",
+        ));
+    };
+    let left = operands::in_operand(
+        real_roots::evaluate_algebraic_term(&operands.input, context),
+        name,
+        0,
+    )?;
+    let right = operands::in_operand(
+        real_roots::evaluate_algebraic_term(right_term, context),
+        name,
+        entry.index,
+    )?;
+    let ordering = operands::in_operand(left.compare(&right, context), name, 0)?;
+    let code = match ordering {
+        Ordering::Less => -1_i64,
+        Ordering::Equal => 0_i64,
+        Ordering::Greater => 1_i64,
+    };
+    let term = operands::in_operand(Term::number(Rational::from(code), context), name, 0)?;
+    Ok(Settled::Value(Answer::Term(term)))
+}
+
+/// `minpoly`: returns the monic irreducible minimal polynomial of a closed
+/// real algebraic expression in `request.variable` as a canonical [`Term`].
+fn minpoly(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let ring = ring(&request.variable, context)?;
+    let term = operands::read(name, table, request, context)?.input;
+    let value = operands::in_operand(real_roots::evaluate_algebraic_term(&term, context), name, 0)?;
+    let poly = operands::in_operand(value.minimal_polynomial(&ring, context), name, 0)?;
+    let result = operands::in_operand(ring.to_term(&poly, context), name, 0)?;
+    Ok(Settled::Value(Answer::Term(result)))
+}
+
+/// `alg-at`: evaluates a univariate rational function in `request.variable` at
+/// a closed real algebraic `point`, attaching the nested
+/// `algebraic-evaluation` cause frame on evaluation errors.
+fn alg_at(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let ring = ring(&request.variable, context)?;
+    let operands = operands::read(name, table, request, context)?;
+    let (Some(role_entries), Some(role_terms)) = (table.roles.first(), operands.roles.first())
+    else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing role table for alg-at",
+        ));
+    };
+    let (Some(point_entry), Some(point_term)) = (role_entries.first(), role_terms.first()) else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing required point operand for alg-at",
+        ));
+    };
+    let function = operands::in_operand(
+        algebra::RationalFunction::from_term(&ring, &operands.input, context),
+        name,
+        0,
+    )?;
+    let point = operands::in_operand(
+        real_roots::evaluate_algebraic_term(point_term, context),
+        name,
+        point_entry.index,
+    )?;
+    match real_roots::evaluate_rational_function(&function, &point, context) {
+        Ok(value) => Ok(Settled::Value(Answer::RealAlgebraic(value))),
+        Err(error) => {
+            let nested = error.with_outer_frame(CauseFrame::new(CATEGORY_NAMES[0], 0));
+            Err(operands::at_operand(nested, name, 0))
+        }
+    }
+}
+
+/// Reads a required nonnegative (or strictly positive when `require_positive`
+/// is true) exact integer role operand at `role_index`, bounded against
+/// `LimitField::Exponent`.
+fn read_required_algebraic_integer(
+    name: &'static str,
+    table: &Table<'_>,
+    operands: &operands::Operands,
+    role_index: usize,
+    require_positive: bool,
+    context: &mut Context,
+) -> Result<u64> {
+    let (Some(entries), Some(terms)) =
+        (table.roles.get(role_index), operands.roles.get(role_index))
+    else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing role table entry for algebraic integer operand",
+        ));
+    };
+    let (Some(entry), Some(term)) = (entries.first(), terms.first()) else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing required algebraic integer operand",
+        ));
+    };
+    let message = if require_positive {
+        "radical degree must be a positive integer"
+    } else {
+        "alg-root index must be a nonnegative integer"
+    };
+    let Some(rat) = term.as_number() else {
+        return Err(operands::at_operand(
+            Error::new(FaultKind::OutsideDomain, None, message),
+            name,
+            entry.index,
+        ));
+    };
+    let valid_sign = if require_positive {
+        rat.is_positive()
+    } else {
+        !rat.is_negative()
+    };
+    if !rat.is_integer() || !valid_sign {
+        return Err(operands::at_operand(
+            Error::new(FaultKind::OutsideDomain, None, message),
+            name,
+            entry.index,
+        ));
+    }
+    let value_opt = rat.numerator().magnitude_u64();
+    operands::in_operand(
+        context.check_width_at(LimitField::Exponent, i64::MAX as u64, value_opt, None),
+        name,
+        entry.index,
+    )?;
+    match value_opt {
+        Some(value) => Ok(value),
+        None => Err(operands::at_operand(
+            Error::new(
+                FaultKind::Internal,
+                None,
+                "admitted algebraic integer operand did not fit in u64",
+            ),
+            name,
+            entry.index,
+        )),
+    }
 }
 
 /// Reads a required `center` role operand at `role_index`, parsing it with the
