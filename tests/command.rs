@@ -30,7 +30,7 @@ use kalyx::command::{
     serialize,
 };
 use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage};
-use kalyx::functions::FunctionValue;
+use kalyx::functions::{FunctionValue, SeriesExpansion};
 use kalyx::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRing};
 use kalyx::number::Rational;
 use kalyx::polynomial::{Polynomial, PolynomialRing};
@@ -1189,6 +1189,25 @@ fn assert_shape(text: &str, outcome: &Outcome) {
                 assert!(
                     field.bytes().all(|byte| (0x20..0x7f).contains(&byte)),
                     "non-printable byte in query field {}",
+                    idx + 4
+                );
+            }
+        }
+        Ok(Settled::Value(Answer::Series(se))) => {
+            assert!(
+                found[0] == "answer" && found.len() == 8,
+                "expected 8-field series answer line, got {} fields",
+                found.len()
+            );
+            assert!(found[4] == "series", "unexpected answer kind");
+            assert!(
+                (found[7] == "-") == se.assumptions().is_empty(),
+                "scope column presence mismatch"
+            );
+            for (idx, field) in found[4..8].iter().enumerate() {
+                assert!(
+                    field.bytes().all(|byte| (0x20..0x7f).contains(&byte)),
+                    "non-printable byte in series field {}",
                     idx + 4
                 );
             }
@@ -8847,4 +8866,1478 @@ fn deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack() {
     handle
         .join()
         .expect("deep f-diff and rat-diff 2 MiB stack thread panicked");
+}
+
+// ---------------------------------------------------------------------------
+// Series value kind display and display-grammar round-trip test
+
+fn series_value(outcome: &Outcome) -> &SeriesExpansion {
+    match outcome.result() {
+        Ok(Settled::Value(Answer::Series(answer))) => answer,
+        _ => panic!("expected Answer::Series"),
+    }
+}
+
+/// Finds the byte offset of `needle` inside `haystack` at parenthesis depth 0.
+fn find_top_level(haystack: &str, needle: &str) -> Option<usize> {
+    let mut depth = 0_usize;
+    let bytes = haystack.as_bytes();
+    let needle_bytes = needle.as_bytes();
+    if needle_bytes.is_empty() || needle_bytes.len() > bytes.len() {
+        return None;
+    }
+    let mut i = 0_usize;
+    while i + needle_bytes.len() <= bytes.len() {
+        if depth == 0 && &bytes[i..i + needle_bytes.len()] == needle_bytes {
+            return Some(i);
+        }
+        match bytes[i] {
+            b'(' => depth += 1,
+            b')' => depth = depth.checked_sub(1)?,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Splits `s` on `", "` strictly at parenthesis depth 0 so nested calls like
+/// `rootn(2, 3)` stay intact.
+fn split_top_level_commas(s: &str) -> Result<Vec<&str>, &'static str> {
+    let mut parts = Vec::new();
+    let mut depth = 0_usize;
+    let mut start = 0_usize;
+    let bytes = s.as_bytes();
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' => depth += 1,
+            b')' => {
+                depth = depth.checked_sub(1).ok_or("unbalanced close paren")?;
+            }
+            b',' if depth == 0 => {
+                if bytes.get(i + 1) != Some(&b' ') {
+                    return Err("expected space after comma");
+                }
+                parts.push(&s[start..i]);
+                i += 2;
+                start = i;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if depth != 0 {
+        return Err("unclosed paren in coefficient list");
+    }
+    parts.push(&s[start..]);
+    Ok(parts)
+}
+
+/// Parsed fields of the `series` display grammar.
+struct ParsedSeriesDisplay {
+    variable: String,
+    center: Term,
+    order: u64,
+    coefficients: Option<Vec<(i64, Term)>>,
+}
+
+/// Parses the `series` single-line ASCII display grammar:
+/// - Evaluated:
+///   `series(<var>, center: <C>, order: <N>; coefficients: [<k1>: <t1>, ...]; O((<var>-(<C>))^<N>))`
+/// - Unevaluated:
+///   `series(<var>, center: <C>, order: <N>; unevaluated)`
+fn parse_series_display(text: &str, c: &mut Context) -> Result<ParsedSeriesDisplay, &'static str> {
+    let inner = text
+        .strip_prefix("series(")
+        .and_then(|s| s.strip_suffix(')'))
+        .ok_or("missing series(...) wrapper")?;
+    let (var_str, rest) = inner
+        .split_once(", center: ")
+        .ok_or("missing center section")?;
+    if var_str.is_empty() {
+        return Err("empty variable");
+    }
+    let order_sep = find_top_level(rest, ", order: ").ok_or("missing order section")?;
+    let center_str = &rest[..order_sep];
+    let after_center = &rest[order_sep + ", order: ".len()..];
+    let semi_pos = find_top_level(after_center, "; ").ok_or("missing body separator")?;
+    let order_str = &after_center[..semi_pos];
+    let tail = &after_center[semi_pos + "; ".len()..];
+
+    let order: u64 = order_str.parse().map_err(|_| "invalid order integer")?;
+    let center = parse(center_str, c).map_err(|_| "invalid center term")?;
+
+    let coefficients = if tail == "unevaluated" {
+        None
+    } else {
+        let after_coeffs_open = tail
+            .strip_prefix("coefficients: [")
+            .ok_or("missing coefficients prefix")?;
+        let rem_sep =
+            find_top_level(after_coeffs_open, "]; O((").ok_or("missing remainder section")?;
+        let coeffs_str = &after_coeffs_open[..rem_sep];
+        let rem_str = &after_coeffs_open[rem_sep + "]; O((".len()..];
+        let expected_rem = format!("{var_str}-({center_str}))^{order_str})");
+        if rem_str != expected_rem {
+            return Err("remainder term does not match variable, center, and order");
+        }
+        let mut parsed = Vec::new();
+        if !coeffs_str.is_empty() {
+            let mut prev_k: Option<i64> = None;
+            for entry in split_top_level_commas(coeffs_str)? {
+                let (k_str, t_str) = entry.split_once(": ").ok_or("missing power-coeff colon")?;
+                let k: i64 = k_str.parse().map_err(|_| "invalid exponent integer")?;
+                if let Some(prev) = prev_k
+                    && k <= prev
+                {
+                    return Err("exponents not strictly ascending");
+                }
+                if order <= i64::MAX as u64 && k >= order as i64 {
+                    return Err("coefficient exponent not below remainder order");
+                }
+                prev_k = Some(k);
+                let term = parse(t_str, c).map_err(|_| "invalid coefficient term")?;
+                parsed.push((k, term));
+            }
+        }
+        Some(parsed)
+    };
+
+    Ok(ParsedSeriesDisplay {
+        variable: var_str.to_owned(),
+        center,
+        order,
+        coefficients,
+    })
+}
+
+#[test]
+fn series_value_kind_display_and_roundtrip_parse_test() {
+    struct SeriesDisplayCase {
+        input: &'static str,
+        center: &'static str,
+        order: &'static str,
+        scope: Option<&'static str>,
+        expect_evaluated: bool,
+        expect_empty_coeffs: bool,
+        expect_trivial_cond: bool,
+    }
+
+    let cases = [
+        // Evaluated Taylor series: exp(x)*sin(x) at 0, order 6.
+        SeriesDisplayCase {
+            input: "exp(x)*sin(x)",
+            center: "0",
+            order: "6",
+            scope: None,
+            expect_evaluated: true,
+            expect_empty_coeffs: false,
+            expect_trivial_cond: true,
+        },
+        // Evaluated Laurent series: 1/sin(x) at 0, order 4 (uncancelled negative power keeps `true` condition).
+        SeriesDisplayCase {
+            input: "1/sin(x)",
+            center: "0",
+            order: "4",
+            scope: None,
+            expect_evaluated: true,
+            expect_empty_coeffs: false,
+            expect_trivial_cond: true,
+        },
+        // Evaluated Laurent series with non-trivial condition: tan(x) at pi/2, order 4 (`cos(x) != 0`).
+        SeriesDisplayCase {
+            input: "tan(x)",
+            center: "pi/2",
+            order: "4",
+            scope: None,
+            expect_evaluated: true,
+            expect_empty_coeffs: false,
+            expect_trivial_cond: false,
+        },
+        // Evaluated with nested-parenthesis coefficients: rootn(x, 3) at 2, order 3.
+        SeriesDisplayCase {
+            input: "rootn(x, 3)",
+            center: "2",
+            order: "3",
+            scope: None,
+            expect_evaluated: true,
+            expect_empty_coeffs: false,
+            expect_trivial_cond: true,
+        },
+        // order == 0 empty coefficient list: sin(x) at 0, order 0.
+        SeriesDisplayCase {
+            input: "sin(x)",
+            center: "0",
+            order: "0",
+            scope: None,
+            expect_evaluated: true,
+            expect_empty_coeffs: true,
+            expect_trivial_cond: true,
+        },
+        // Unevaluated with non-trivial condition and non-empty scope: log(x) at 0, order 4, scope x: real.
+        SeriesDisplayCase {
+            input: "log(x)",
+            center: "0",
+            order: "4",
+            scope: Some("x: real"),
+            expect_evaluated: false,
+            expect_empty_coeffs: false,
+            expect_trivial_cond: false,
+        },
+        // Evaluated real-support function at nonzero center with scope: atan(x) at 1, order 3, scope x: real.
+        SeriesDisplayCase {
+            input: "atan(x)",
+            center: "1",
+            order: "3",
+            scope: Some("x: real"),
+            expect_evaluated: true,
+            expect_empty_coeffs: false,
+            expect_trivial_cond: true,
+        },
+        // Unevaluated real-support function when scope is omitted: atan(x) at 1, order 3 (`is_real(x)`).
+        SeriesDisplayCase {
+            input: "atan(x)",
+            center: "1",
+            order: "3",
+            scope: None,
+            expect_evaluated: false,
+            expect_empty_coeffs: false,
+            expect_trivial_cond: false,
+        },
+    ];
+
+    let c = &mut context(Limits::new());
+
+    for (idx, case) in cases.iter().enumerate() {
+        let mut req = Request::new("f-series", "x", case.input)
+            .with_operand("center", case.center)
+            .with_operand("order", case.order)
+            .with_input_version(7)
+            .with_context_version(3)
+            .with_settings_version(1);
+        if let Some(scope_text) = case.scope {
+            req = req.with_operand("scope", scope_text);
+        }
+
+        // Double-run byte identity.
+        let (out1, _) = run(&req, Limits::new());
+        let (out2, _) = run(&req, Limits::new());
+        let mut ser1 = context(Limits::new());
+        let bytes1 = serialize(&out1, &mut ser1).unwrap();
+        let mut ser2 = context(Limits::new());
+        let bytes2 = serialize(&out2, &mut ser2).unwrap();
+        assert_eq!(bytes1, bytes2, "case {idx}: double-run mismatch");
+        assert_eq!(
+            ser1.output_used(),
+            bytes1.len() as u64,
+            "case {idx}: exact output_used"
+        );
+        assert_eq!(ser1.retained(), Storage::ZERO, "case {idx}: retained");
+
+        // Single-line visible ASCII check: ends with single `\n`, every other byte is `\t` or 0x20..=0x7E.
+        assert_eq!(bytes1.last(), Some(&b'\n'), "case {idx}: trailing LF");
+        assert!(
+            bytes1[..bytes1.len() - 1]
+                .iter()
+                .all(|&b| b == b'\t' || (0x20..=0x7e).contains(&b)),
+            "case {idx}: non-visible-ASCII byte in line"
+        );
+
+        let text_line = String::from_utf8(bytes1.clone()).unwrap();
+        let cols = fields(&text_line);
+        assert_eq!(cols.len(), 8, "case {idx}: expected 8 fields");
+        assert_eq!(cols[0], "answer", "case {idx}");
+        assert_eq!(cols[1], "7", "case {idx}");
+        assert_eq!(cols[2], "3", "case {idx}");
+        assert_eq!(cols[3], "1", "case {idx}");
+        assert_eq!(cols[4], "series", "case {idx}");
+
+        // Tight max_output_bytes: exact len passes, len - 1 fails with ResourceLimit(OutputBytes),
+        // zero partial output, and caller-held storage remains intact.
+        let full = bytes1.len() as u64;
+        let mut exact_ctx = context(Limits::new().with_max_output_bytes(full));
+        let exact_bytes = serialize(&out1, &mut exact_ctx).unwrap();
+        assert_eq!(exact_bytes, bytes1, "case {idx}: exact limit bytes");
+        assert_eq!(exact_ctx.output_used(), full, "case {idx}: exact used");
+
+        let mut short_ctx = context(Limits::new().with_max_output_bytes(full - 1));
+        let held = parse("x + 1", &mut short_ctx).unwrap();
+        let before_retained = short_ctx.retained();
+        let err = serialize(&out1, &mut short_ctx).unwrap_err();
+        assert_limit(&err, LimitField::OutputBytes);
+        assert_eq!(
+            short_ctx.retained(),
+            before_retained,
+            "case {idx}: caller-held storage intact after limit failure"
+        );
+        drop(held);
+
+        // Display-grammar round-trip parse and structural comparison against `SeriesExpansion`.
+        let expansion = series_value(&out1);
+        assert_eq!(
+            expansion.is_evaluated(),
+            case.expect_evaluated,
+            "case {idx}: is_evaluated"
+        );
+        if case.expect_empty_coeffs {
+            assert_eq!(
+                expansion.coefficients().unwrap().len(),
+                0,
+                "case {idx}: expected empty coefficient list"
+            );
+        }
+
+        let parsed = parse_series_display(cols[5], c)
+            .unwrap_or_else(|reason| panic!("case {idx}: parse failed ({reason}): {}", cols[5]));
+        assert_eq!(parsed.variable, expansion.variable(), "case {idx}: var");
+        assert_eq!(parsed.order, expansion.order(), "case {idx}: order");
+        assert!(
+            parsed.center.equals(expansion.center(), c).unwrap(),
+            "case {idx}: center"
+        );
+        match (&parsed.coefficients, expansion.coefficients()) {
+            (None, None) => {}
+            (Some(got), Some(want)) => {
+                assert_eq!(got.len(), want.len(), "case {idx}: coeff len");
+                for ((gk, gt), (wk, wt)) in got.iter().zip(want.iter()) {
+                    assert_eq!(gk, wk, "case {idx}: coeff power");
+                    assert!(gt.equals(wt, c).unwrap(), "case {idx}: coeff term k={wk}");
+                }
+            }
+            _ => panic!("case {idx}: evaluated mismatch"),
+        }
+
+        let parsed_cond = parse_condition(cols[6], c).unwrap();
+        assert!(
+            parsed_cond.equals(expansion.condition(), c).unwrap(),
+            "case {idx}: condition round-trip"
+        );
+        if case.expect_trivial_cond {
+            assert_eq!(cols[6], "true", "case {idx}: trivial condition");
+        } else {
+            assert_ne!(cols[6], "true", "case {idx}: non-trivial condition");
+        }
+
+        if case.scope.is_none() {
+            assert_eq!(cols[7], "-", "case {idx}: empty scope column");
+            assert!(expansion.assumptions().is_empty(), "case {idx}");
+        } else {
+            let parsed_scope = parse_scope(cols[7], c).unwrap();
+            assert_eq!(
+                &parsed_scope,
+                expansion.assumptions(),
+                "case {idx}: scope round-trip"
+            );
+        }
+    }
+
+    // Construction-order independence across evaluated, `order == 0`, and
+    // unevaluated expansions with permuted sums and multi-symbol scopes.
+    let (ord_a, _) = run(
+        &Request::new("f-series", "x", "sin(x) + exp(x)")
+            .with_operand("scope", "y: real, x: positive")
+            .with_operand("center", "0")
+            .with_operand("order", "5"),
+        Limits::new(),
+    );
+    let (ord_b, _) = run(
+        &Request::new("f-series", "x", "exp(x) + sin(x)")
+            .with_operand("scope", "x: positive, y: real")
+            .with_operand("center", "0")
+            .with_operand("order", "5"),
+        Limits::new(),
+    );
+    assert_eq!(
+        serialize(&ord_a, &mut context(Limits::new())).unwrap(),
+        serialize(&ord_b, &mut context(Limits::new())).unwrap(),
+        "construction-order independence for evaluated f-series"
+    );
+
+    let (ord0_a, _) = run(
+        &Request::new("f-series", "x", "sin(x) + exp(x)")
+            .with_operand("scope", "y: real, x: positive")
+            .with_operand("center", "0")
+            .with_operand("order", "0"),
+        Limits::new(),
+    );
+    let (ord0_b, _) = run(
+        &Request::new("f-series", "x", "exp(x) + sin(x)")
+            .with_operand("scope", "x: positive, y: real")
+            .with_operand("center", "0")
+            .with_operand("order", "0"),
+        Limits::new(),
+    );
+    assert_eq!(
+        serialize(&ord0_a, &mut context(Limits::new())).unwrap(),
+        serialize(&ord0_b, &mut context(Limits::new())).unwrap(),
+        "construction-order independence for order-0 f-series"
+    );
+
+    let (uneval_a, _) = run(
+        &Request::new("f-series", "x", "log(x) + sqrt(x)")
+            .with_operand("scope", "y: real, x: real")
+            .with_operand("center", "0")
+            .with_operand("order", "4"),
+        Limits::new(),
+    );
+    let (uneval_b, _) = run(
+        &Request::new("f-series", "x", "sqrt(x) + log(x)")
+            .with_operand("scope", "x: real, y: real")
+            .with_operand("center", "0")
+            .with_operand("order", "4"),
+        Limits::new(),
+    );
+    assert_eq!(
+        serialize(&uneval_a, &mut context(Limits::new())).unwrap(),
+        serialize(&uneval_b, &mut context(Limits::new())).unwrap(),
+        "construction-order independence for unevaluated f-series"
+    );
+}
+
+fn assert_series_coeffs(
+    expansion: &SeriesExpansion,
+    expected: &[(i64, &str)],
+    c: &mut Context,
+    label: &str,
+) {
+    assert!(expansion.is_evaluated(), "{label}: expected evaluated");
+    let got = expansion.coefficients().unwrap();
+    assert_eq!(
+        got.len(),
+        expected.len(),
+        "{label}: expected {} coefficients, got {}",
+        expected.len(),
+        got.len()
+    );
+    for ((gk, gt), (ek, et_str)) in got.iter().zip(expected.iter()) {
+        assert_eq!(gk, ek, "{label}: exponent mismatch");
+        let exp_term = parse(et_str, c).unwrap();
+        assert!(
+            gt.equals(&exp_term, c).unwrap(),
+            "{label}: coefficient mismatch at k={ek}, got {}",
+            gt.display(c).unwrap()
+        );
+    }
+}
+
+#[test]
+fn command_entry_positive_and_negative_examples_for_f_series() {
+    let check_ctx = &mut context(wide());
+
+    // 1. Positive `f-series` cases: Taylor, Laurent, order = 0 (regular, pole,
+    //    branch point), scoped real-path calls, version echoing, 8-field answer
+    //    line with KIND = series, and strict separation from auto-refinement.
+
+    // Taylor: `exp(x) * sin(x)` at `0`, order `6`, with version echoing.
+    let taylor_req = Request::new("f-series", "x", "exp(x) * sin(x)")
+        .with_operand("center", "0")
+        .with_operand("order", "6")
+        .with_input_version(7)
+        .with_context_version(11)
+        .with_settings_version(13);
+    let (out, ctx) = run(&taylor_req, Limits::new());
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(ctx.open_frames(), 0);
+    let se = series_value(&out);
+    assert_eq!(se.variable(), "x");
+    assert!(is(se.center(), "0"));
+    assert_eq!(se.order(), 6);
+    assert_series_coeffs(
+        se,
+        &[(1, "1"), (2, "1"), (3, "1/3"), (5, "-1/30")],
+        check_ctx,
+        "f-series exp(x)*sin(x)",
+    );
+    assert_cond_is(se.condition(), "true", "f-series Taylor cond");
+    assert!(se.assumptions().is_empty());
+    let serialized = line(&out);
+    assert_shape(&serialized, &out);
+    let cols = fields(&serialized);
+    assert_eq!(cols.len(), 8);
+    assert_eq!(cols[0], "answer");
+    assert_eq!(cols[1], "7");
+    assert_eq!(cols[2], "11");
+    assert_eq!(cols[3], "13");
+    assert_eq!(cols[4], "series");
+    assert_eq!(cols[6], "true");
+    assert_eq!(cols[7], "-");
+    // Ensure request itself is untouched and reusable.
+    assert_eq!(taylor_req.input_version, 7);
+
+    // Laurent: `1/sin(x)` at `0`, order `4`.
+    let (out, ctx) = run(
+        &Request::new("f-series", "x", "1/sin(x)")
+            .with_operand("center", "0")
+            .with_operand("order", "4"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(ctx.open_frames(), 0);
+    let se = series_value(&out);
+    assert_series_coeffs(
+        se,
+        &[(-1, "1"), (1, "1/6"), (3, "7/360")],
+        check_ctx,
+        "f-series 1/sin(x)",
+    );
+    assert_cond_is(se.condition(), "true", "f-series 1/sin(x) cond");
+    assert_shape(&line(&out), &out);
+
+    // Laurent with non-trivial condition: `tan(x)` at `pi/2`, order `3`.
+    let (out, _) = run(
+        &Request::new("f-series", "x", "tan(x)")
+            .with_operand("center", "pi/2")
+            .with_operand("order", "3"),
+        Limits::new(),
+    );
+    let se = series_value(&out);
+    assert!(is(se.center(), "pi/2"));
+    assert_eq!(se.order(), 3);
+    assert_series_coeffs(se, &[(-1, "-1"), (1, "1/3")], check_ctx, "f-series tan(x)");
+    assert_cond_is(se.condition(), "cos(x) != 0", "f-series tan(x) cond");
+    let tan_line = line(&out);
+    let cols = fields(&tan_line);
+    assert_eq!(cols[4], "series");
+    assert_eq!(cols[6], "cos(x) != 0");
+
+    // `order = 0`: regular (`sin(x)` at `0` -> empty `[]`, `O((x-(0))^0)`).
+    let (out, _) = run(
+        &Request::new("f-series", "x", "sin(x)")
+            .with_operand("center", "0")
+            .with_operand("order", "0"),
+        Limits::new(),
+    );
+    let se = series_value(&out);
+    assert_series_coeffs(se, &[], check_ctx, "f-series sin(x) order 0");
+    assert_eq!(
+        fields(&line(&out))[5],
+        "series(x, center: 0, order: 0; coefficients: []; O((x-(0))^0))"
+    );
+
+    // `order = 0`: pole (`1/sin(x)` at `0` -> keeps `[-1: 1]`, `O((x-(0))^0)`).
+    let (out, _) = run(
+        &Request::new("f-series", "x", "1/sin(x)")
+            .with_operand("center", "0")
+            .with_operand("order", "0"),
+        Limits::new(),
+    );
+    let se = series_value(&out);
+    assert_series_coeffs(se, &[(-1, "1")], check_ctx, "f-series 1/sin(x) order 0");
+    assert_eq!(
+        fields(&line(&out))[5],
+        "series(x, center: 0, order: 0; coefficients: [-1: 1]; O((x-(0))^0))"
+    );
+
+    // `order = 0`: branch point (`log(x)` at `0` -> unevaluated).
+    let (out, _) = run(
+        &Request::new("f-series", "x", "log(x)")
+            .with_operand("center", "0")
+            .with_operand("order", "0"),
+        Limits::new(),
+    );
+    let se = series_value(&out);
+    assert!(!se.is_evaluated());
+    assert!(se.coefficients().is_none());
+    assert_cond_is(se.condition(), "x != 0", "f-series log(x) order 0 cond");
+    assert_eq!(
+        fields(&line(&out))[5],
+        "series(x, center: 0, order: 0; unevaluated)"
+    );
+
+    // Scoped real-path calls (`{x: real}`): `asin(x)`, `acos(x/2)`, `atan(x)`,
+    // `abs(x)` at `1`, and `abs(x)` at `-2`.
+    struct RealSeriesCase {
+        expr: &'static str,
+        center: &'static str,
+        order: &'static str,
+        want: &'static [(i64, &'static str)],
+    }
+    let real_scope = parse_scope("x: real", check_ctx).unwrap();
+    let real_cases = [
+        RealSeriesCase {
+            expr: "asin(x)",
+            center: "0",
+            order: "4",
+            want: &[(1, "1"), (3, "1/6")],
+        },
+        RealSeriesCase {
+            expr: "acos(x/2)",
+            center: "0",
+            order: "4",
+            want: &[(0, "pi/2"), (1, "-1/2"), (3, "-1/48")],
+        },
+        RealSeriesCase {
+            expr: "atan(x)",
+            center: "0",
+            order: "4",
+            want: &[(1, "1"), (3, "-1/3")],
+        },
+        RealSeriesCase {
+            expr: "abs(x)",
+            center: "1",
+            order: "3",
+            want: &[(0, "1"), (1, "1")],
+        },
+        RealSeriesCase {
+            expr: "abs(x)",
+            center: "-2",
+            order: "3",
+            want: &[(0, "2"), (1, "-1")],
+        },
+    ];
+    for case in real_cases {
+        let (out, _) = run(
+            &Request::new("f-series", "x", case.expr)
+                .with_operand("scope", "x: real")
+                .with_operand("center", case.center)
+                .with_operand("order", case.order),
+            Limits::new(),
+        );
+        let se = series_value(&out);
+        assert_series_coeffs(se, case.want, check_ctx, case.expr);
+        assert_eq!(se.assumptions(), &real_scope, "scope for {}", case.expr);
+        let serialized = line(&out);
+        assert_shape(&serialized, &out);
+        assert_eq!(fields(&serialized)[7], "x: real");
+    }
+
+    // Strict separation from scoped auto-refinement: `cos(x + 2*pi)` and
+    // `log(exp(x))` under `x: real` do not rewrite value terms before expansion.
+    let (out, _) = run(
+        &Request::new("f-series", "x", "cos(x + 2*pi)")
+            .with_operand("scope", "x: real")
+            .with_operand("center", "1")
+            .with_operand("order", "3"),
+        Limits::new(),
+    );
+    assert_series_coeffs(
+        series_value(&out),
+        &[
+            (0, "cos(1 + 2*pi)"),
+            (1, "-sin(1 + 2*pi)"),
+            (2, "-1/2*cos(1 + 2*pi)"),
+        ],
+        check_ctx,
+        "f-series cos(x + 2*pi) no auto-refine",
+    );
+
+    let (out, _) = run(
+        &Request::new("f-series", "x", "log(exp(x))")
+            .with_operand("scope", "x: real")
+            .with_operand("center", "1")
+            .with_operand("order", "3"),
+        Limits::new(),
+    );
+    assert_series_coeffs(
+        series_value(&out),
+        &[(0, "log(exp(1))"), (1, "1")],
+        check_ctx,
+        "f-series log(exp(x)) no auto-refine",
+    );
+
+    // 2. Negative `f-series` cases.
+
+    // Missing `center` -> Syntax, no span, no frame, message ends with `center`.
+    let (out, ctx) = run(
+        &Request::new("f-series", "x", "sin(x)").with_operand("order", "3"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(ctx.open_frames(), 0);
+    let err = error(&out);
+    assert_fault(err, FaultKind::Syntax, None);
+    assert!(err.frames().is_empty());
+    assert!(
+        err.message().ends_with("center"),
+        "expected message ending with `center`, got {:?}",
+        err.message()
+    );
+
+    // Missing `order` -> Syntax, no span, no frame, message ends with `order`.
+    let (out, ctx) = run(
+        &Request::new("f-series", "x", "sin(x)").with_operand("center", "0"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(ctx.open_frames(), 0);
+    let err = error(&out);
+    assert_fault(err, FaultKind::Syntax, None);
+    assert!(err.frames().is_empty());
+    assert!(
+        err.message().ends_with("order"),
+        "expected message ending with `order`, got {:?}",
+        err.message()
+    );
+
+    // Missing / whitespace `input` -> Syntax at end..end with frame ("f-series", 0).
+    for empty in ["", "   "] {
+        let (out, ctx) = run(
+            &Request::new("f-series", "x", empty)
+                .with_operand("center", "0")
+                .with_operand("order", "3"),
+            Limits::new(),
+        );
+        assert_eq!(ctx.retained(), Storage::ZERO);
+        assert_eq!(ctx.open_frames(), 0);
+        let err = error(&out);
+        assert_fault(err, FaultKind::Syntax, Span::new(empty.len(), empty.len()));
+        assert_eq!(frames(err), [("f-series", 0)]);
+    }
+
+    // Duplicate `scope`, `center`, and `order` -> Syntax at duplicate index.
+    let (out, _) = run(
+        &Request::new("f-series", "x", "sin(x)")
+            .with_operand("scope", "x: real")
+            .with_operand("scope", "y: real")
+            .with_operand("center", "0")
+            .with_operand("order", "3"),
+        Limits::new(),
+    );
+    assert_fault(error(&out), FaultKind::Syntax, None);
+    assert_eq!(frames(error(&out)), [("f-series", 2)]);
+    assert!(line(&out).starts_with("error-at\t"));
+
+    let (out, _) = run(
+        &Request::new("f-series", "x", "sin(x)")
+            .with_operand("center", "0")
+            .with_operand("center", "1")
+            .with_operand("order", "3"),
+        Limits::new(),
+    );
+    assert_fault(error(&out), FaultKind::Syntax, None);
+    assert_eq!(frames(error(&out)), [("f-series", 2)]);
+    assert!(line(&out).starts_with("error-at\t"));
+
+    let (out, _) = run(
+        &Request::new("f-series", "x", "sin(x)")
+            .with_operand("center", "0")
+            .with_operand("order", "3")
+            .with_operand("order", "4"),
+        Limits::new(),
+    );
+    assert_fault(error(&out), FaultKind::Syntax, None);
+    assert_eq!(frames(error(&out)), [("f-series", 3)]);
+    assert!(line(&out).starts_with("error-at\t"));
+
+    // Unknown role -> Unsupported at role index.
+    let (out, _) = run(
+        &Request::new("f-series", "x", "sin(x)")
+            .with_operand("center", "0")
+            .with_operand("order", "3")
+            .with_operand("extra", "1"),
+        Limits::new(),
+    );
+    assert_fault(error(&out), FaultKind::Unsupported, None);
+    assert_eq!(frames(error(&out)), [("f-series", 3)]);
+    let serialized = line(&out);
+    assert!(serialized.starts_with("error-at\t"), "{serialized}");
+    assert!(serialized.ends_with("\t3\n"), "{serialized}");
+
+    // Free-symbol `center` -> Fault(UnknownSymbol) framed at ("f-series", center_index).
+    for free_center in ["x", "y + 1", "substitute(x, x = y)"] {
+        let (out, ctx) = run(
+            &Request::new("f-series", "x", "sin(x)")
+                .with_operand("scope", "x: real")
+                .with_operand("center", free_center)
+                .with_operand("order", "3"),
+            Limits::new(),
+        );
+        assert_eq!(ctx.retained(), Storage::ZERO);
+        assert_eq!(ctx.open_frames(), 0);
+        let err = error(&out);
+        assert_fault(err, FaultKind::UnknownSymbol, None);
+        assert_eq!(frames(err), [("f-series", 2)], "center={free_center:?}");
+        let serialized = line(&out);
+        assert!(serialized.starts_with("error-at\t"), "{serialized}");
+        assert!(serialized.ends_with("\t2\n"), "{serialized}");
+    }
+
+    // Contrast closed formal `center` (`substitute(x, x = 1)`): passes free-symbol
+    // check and yields an unevaluated `SeriesExpansion` because center is formal.
+    let (out, ctx) = run(
+        &Request::new("f-series", "x", "sin(x)")
+            .with_operand("center", "substitute(x, x = 1)")
+            .with_operand("order", "3"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(ctx.open_frames(), 0);
+    let se = series_value(&out);
+    assert!(!se.is_evaluated());
+    assert!(is(se.center(), "substitute(x, x = 1)"));
+
+    // Condition `center` -> Fault(Syntax) framed at ("f-series", center_index).
+    let (out, _) = run(
+        &Request::new("f-series", "x", "sin(x)")
+            .with_operand("center", "x > 0")
+            .with_operand("order", "3"),
+        Limits::new(),
+    );
+    assert_eq!(error(&out).kind(), ErrorKind::Fault(FaultKind::Syntax));
+    assert_eq!(frames(error(&out)), [("f-series", 1)]);
+    let serialized = line(&out);
+    assert!(serialized.starts_with("error-at\t"), "{serialized}");
+    assert!(serialized.ends_with("\t1\n"), "{serialized}");
+
+    // Bad `order` values -> Fault(OutsideDomain) framed at ("f-series", order_index).
+    for bad_order in [
+        "-1",
+        "1/2",
+        "-3/2",
+        "x",
+        "pi",
+        "i",
+        "sin(1)",
+        "piecewise(x > 0, 1, 2)",
+    ] {
+        let (out, ctx) = run(
+            &Request::new("f-series", "x", "sin(x)")
+                .with_operand("center", "0")
+                .with_operand("order", bad_order),
+            Limits::new(),
+        );
+        assert_eq!(ctx.retained(), Storage::ZERO);
+        assert_eq!(ctx.open_frames(), 0);
+        let err = error(&out);
+        assert_fault(err, FaultKind::OutsideDomain, None);
+        assert_eq!(frames(err), [("f-series", 2)], "order={bad_order:?}");
+        let serialized = line(&out);
+        assert!(serialized.starts_with("error-at\t"), "{serialized}");
+        assert!(serialized.ends_with("\t2\n"), "{serialized}");
+    }
+
+    // Condition `order` -> Fault(Syntax) at order index.
+    let (out, _) = run(
+        &Request::new("f-series", "x", "sin(x)")
+            .with_operand("center", "0")
+            .with_operand("order", "x > 0"),
+        Limits::new(),
+    );
+    assert_eq!(error(&out).kind(), ErrorKind::Fault(FaultKind::Syntax));
+    assert_eq!(frames(error(&out)), [("f-series", 2)]);
+
+    // `order > max_exponent` -> ResourceLimit(Exponent) framed at ("f-series", order_index).
+    let (out, ctx) = run(
+        &Request::new("f-series", "x", "sin(x)")
+            .with_operand("center", "0")
+            .with_operand("order", "10"),
+        Limits::new().with_max_exponent(5),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(ctx.open_frames(), 0);
+    let err = error(&out);
+    assert_limit(err, LimitField::Exponent);
+    assert_eq!(err.exceeded().unwrap().allowed(), 5);
+    assert_eq!(err.exceeded().unwrap().amount(), LimitAmount::Required(10));
+    assert_eq!(frames(err), [("f-series", 2)]);
+
+    // `order > (i64::MAX / 8) as u64` under `max_exponent = u64::MAX` -> ResourceLimit(Exponent).
+    let series_cap = (i64::MAX / 8) as u64;
+    let over_cap = (series_cap + 1).to_string();
+    let (out, ctx) = run(
+        &Request::new("f-series", "x", "sin(x)")
+            .with_operand("center", "0")
+            .with_operand("order", &over_cap),
+        Limits::new().with_max_exponent(u64::MAX),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(ctx.open_frames(), 0);
+    let err = error(&out);
+    assert_limit(err, LimitField::Exponent);
+    assert_eq!(err.exceeded().unwrap().allowed(), series_cap);
+    assert_eq!(
+        err.exceeded().unwrap().amount(),
+        LimitAmount::Required(series_cap + 1)
+    );
+    assert_eq!(frames(err), [("f-series", 2)]);
+
+    // `order = 2^100` (> u64::MAX) under `max_exponent = u64::MAX` -> ResourceLimit(Exponent).
+    for huge_order in ["2^100", "1267650600228229401496703205376"] {
+        let (out, ctx) = run(
+            &Request::new("f-series", "x", "sin(x)")
+                .with_operand("center", "0")
+                .with_operand("order", huge_order),
+            Limits::new().with_max_exponent(u64::MAX),
+        );
+        assert_eq!(ctx.retained(), Storage::ZERO);
+        assert_eq!(ctx.open_frames(), 0);
+        let err = error(&out);
+        assert_limit(err, LimitField::Exponent);
+        assert_eq!(err.exceeded().unwrap().allowed(), series_cap);
+        assert_eq!(
+            err.exceeded().unwrap().amount(),
+            LimitAmount::Bound(u64::MAX)
+        );
+        assert_eq!(frames(err), [("f-series", 2)], "huge_order={huge_order}");
+    }
+
+    // Malformed `variable` -> Syntax, no span, no frame (step 5).
+    for bad_var in ["", "1x", "x y"] {
+        let (out, ctx) = run(
+            &Request::new("f-series", bad_var, "sin(x)")
+                .with_operand("center", "0")
+                .with_operand("order", "3"),
+            Limits::new(),
+        );
+        assert_eq!(ctx.retained(), Storage::ZERO);
+        assert_eq!(ctx.open_frames(), 0);
+        let err = error(&out);
+        assert_fault(err, FaultKind::Syntax, None);
+        assert!(err.frames().is_empty(), "bad_var={bad_var:?}");
+    }
+
+    // Reserved `variable` -> Unsupported, no span, no frame (step 5).
+    for reserved in ["pi", "i", "undefined"] {
+        let (out, ctx) = run(
+            &Request::new("f-series", reserved, "sin(x)")
+                .with_operand("center", "0")
+                .with_operand("order", "3"),
+            Limits::new(),
+        );
+        assert_eq!(ctx.retained(), Storage::ZERO);
+        assert_eq!(ctx.open_frames(), 0);
+        let err = error(&out);
+        assert_fault(err, FaultKind::Unsupported, None);
+        assert!(err.frames().is_empty(), "reserved={reserved:?}");
+    }
+
+    // Contradictory `scope` -> ContradictoryAssumptions at scope index.
+    let (out, ctx) = run(
+        &Request::new("f-series", "x", "sin(x)")
+            .with_operand("scope", "x: positive, x: negative")
+            .with_operand("center", "0")
+            .with_operand("order", "3"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(ctx.open_frames(), 0);
+    let err = error(&out);
+    assert_fault(err, FaultKind::ContradictoryAssumptions, Span::new(13, 24));
+    assert_eq!(frames(err), [("f-series", 1)]);
+    let serialized = line(&out);
+    assert!(serialized.starts_with("error-at\t"), "{serialized}");
+    assert!(serialized.ends_with("\t1\n"), "{serialized}");
+}
+
+#[test]
+fn representative_f_series_inputs_obey_exact_limits_and_cancellation() {
+    let find_min_limit = |req: &Request, mut hi: u64, make_limits: &dyn Fn(u64) -> Limits| -> u64 {
+        let mut c0 = context(make_limits(0));
+        if execute(req, &mut c0).result().is_ok() {
+            return 0;
+        }
+        let mut lo = 0_u64;
+        while lo + 1 < hi {
+            let mid = lo + (hi - lo) / 2;
+            let mut c = context(make_limits(mid));
+            if execute(req, &mut c).result().is_ok() {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        hi
+    };
+
+    let cases: [Request; 7] = [
+        Request::new("f-series", "x", "exp(x) * sin(x)")
+            .with_operand("center", "0")
+            .with_operand("order", "6"),
+        Request::new("f-series", "x", "1/sin(x)")
+            .with_operand("center", "0")
+            .with_operand("order", "4"),
+        Request::new("f-series", "x", "asin(x) + acos(x/2) + atan(x)")
+            .with_operand("scope", "x: real")
+            .with_operand("center", "0")
+            .with_operand("order", "5"),
+        Request::new("f-series", "x", "exp(sin(x)) / (x * cos(x))")
+            .with_operand("center", "0")
+            .with_operand("order", "5"),
+        Request::new("f-series", "x", "log(x) + sqrt(x)")
+            .with_operand("center", "0")
+            .with_operand("order", "4"),
+        Request::new("f-series", "x", "sin(x)")
+            .with_operand("center", "0")
+            .with_operand("order", "0"),
+        Request::new("f-series", "x", "x / (exp(x) - 1)")
+            .with_operand("center", "0")
+            .with_operand("order", "9"),
+    ];
+
+    let check_ctx = &mut context(wide());
+    let held = Storage::new(2, 16);
+
+    // Companion checks required alongside the pole and unevaluated representative cases:
+    // `tan(x)` at `pi/2`, order `3` -> `[-1: -1, 1: 1/3]`, and hidden-zero
+    // `1/(sin(1)^2 + cos(1)^2 - 1 + x)` at `0`, order `3` -> `unevaluated`.
+    let (tan_out, tan_ctx) = run(
+        &Request::new("f-series", "x", "tan(x)")
+            .with_operand("center", "pi/2")
+            .with_operand("order", "3"),
+        Limits::new(),
+    );
+    assert_eq!(tan_ctx.retained(), Storage::ZERO);
+    assert_eq!(tan_ctx.open_frames(), 0);
+    let tan_se = series_value(&tan_out);
+    assert_series_coeffs(tan_se, &[(-1, "-1"), (1, "1/3")], check_ctx, "tan(x) pi/2");
+    assert_cond_is(tan_se.condition(), "cos(x) != 0", "tan(x) pi/2 cond");
+
+    let (hz_out, hz_ctx) = run(
+        &Request::new("f-series", "x", "1/(sin(1)^2 + cos(1)^2 - 1 + x)")
+            .with_operand("center", "0")
+            .with_operand("order", "3"),
+        Limits::new(),
+    );
+    assert_eq!(hz_ctx.retained(), Storage::ZERO);
+    assert_eq!(hz_ctx.open_frames(), 0);
+    let hz_se = series_value(&hz_out);
+    assert!(
+        !hz_se.is_evaluated(),
+        "hidden-zero denominator must stay unevaluated"
+    );
+    assert!(hz_se.coefficients().is_none());
+
+    for (idx, req) in cases.iter().enumerate() {
+        let req_snapshot = req.clone();
+
+        // 1. Baseline execution, structural verification, and serialized line.
+        let exec_probe = CountingProbe::never();
+        let mut exec_ctx = observed(Limits::new(), FakeClock::at(0), &exec_probe);
+        let outcome = execute(req, &mut exec_ctx);
+        assert!(
+            outcome.result().is_ok(),
+            "series-case={idx} baseline failed: {:?}",
+            outcome.result()
+        );
+        assert_eq!(
+            exec_ctx.retained(),
+            Storage::ZERO,
+            "series-case={idx} retained"
+        );
+        assert_eq!(exec_ctx.open_frames(), 0, "series-case={idx} open_frames");
+        let work = exec_ctx.work_used();
+        let points = exec_probe.polls();
+        assert!(work > 0, "series-case={idx} positive work");
+        assert!(points > 0, "series-case={idx} positive charge points");
+
+        let baseline_line = line(&outcome);
+        assert_shape(&baseline_line, &outcome);
+        assert_eq!(fields(&baseline_line)[4], "series");
+
+        let se = series_value(&outcome);
+        match idx {
+            0 => {
+                assert_series_coeffs(
+                    se,
+                    &[(1, "1"), (2, "1"), (3, "1/3"), (5, "-1/30")],
+                    check_ctx,
+                    "series-case=0",
+                );
+                assert_cond_is(se.condition(), "true", "series-case=0 cond");
+            }
+            1 => {
+                assert_series_coeffs(
+                    se,
+                    &[(-1, "1"), (1, "1/6"), (3, "7/360")],
+                    check_ctx,
+                    "series-case=1",
+                );
+                assert_cond_is(se.condition(), "true", "series-case=1 cond");
+            }
+            2 => {
+                assert_series_coeffs(
+                    se,
+                    &[(0, "1/2*pi"), (1, "3/2"), (3, "-3/16")],
+                    check_ctx,
+                    "series-case=2",
+                );
+                assert_eq!(
+                    se.assumptions(),
+                    &parse_scope("x: real", check_ctx).unwrap()
+                );
+            }
+            3 => {
+                assert_series_coeffs(
+                    se,
+                    &[
+                        (-1, "1"),
+                        (0, "1"),
+                        (1, "1"),
+                        (2, "1/2"),
+                        (3, "1/3"),
+                        (4, "17/120"),
+                    ],
+                    check_ctx,
+                    "series-case=3",
+                );
+                assert_cond_is(se.condition(), "true", "series-case=3 cond");
+            }
+            4 => {
+                assert!(!se.is_evaluated(), "series-case=4 must be unevaluated");
+                assert!(se.coefficients().is_none());
+                assert_cond_is(se.condition(), "x != 0", "series-case=4 cond");
+            }
+            5 => {
+                assert_series_coeffs(se, &[], check_ctx, "series-case=5");
+                assert_eq!(
+                    fields(&baseline_line)[5],
+                    "series(x, center: 0, order: 0; coefficients: []; O((x-(0))^0))"
+                );
+            }
+            6 => {
+                assert_series_coeffs(
+                    se,
+                    &[
+                        (0, "1"),
+                        (1, "-1/2"),
+                        (2, "1/12"),
+                        (4, "-1/720"),
+                        (6, "1/30240"),
+                        (8, "-1/1209600"),
+                    ],
+                    check_ctx,
+                    "series-case=6",
+                );
+                assert_cond_is(se.condition(), "true", "series-case=6 cond");
+            }
+            other => panic!("unexpected series representative index {other}"),
+        }
+
+        // Measure tight `max_nodes`, `max_storage_bytes`, and serialize polls.
+        let peak_nodes = find_min_limit(req, Limits::new().max_nodes, &|n| {
+            Limits::new().with_max_nodes(n)
+        });
+        let peak_bytes = find_min_limit(req, Limits::new().max_storage_bytes, &|b| {
+            Limits::new().with_max_storage_bytes(b)
+        });
+        let line_len = baseline_line.len() as u64;
+
+        let ser_probe = CountingProbe::never();
+        let mut ser_count_ctx = observed(Limits::new(), FakeClock::at(0), &ser_probe);
+        let _ = serialize(&outcome, &mut ser_count_ctx).unwrap();
+        let ser_points = ser_probe.polls();
+        assert!(
+            ser_points > 0,
+            "series-case={idx} expected positive serialize polls"
+        );
+
+        println!(
+            "series-case={idx} work={work} peak_nodes={peak_nodes} peak_bytes={peak_bytes} line_len={line_len} points={points} ser_points={ser_points}"
+        );
+
+        // 2. Exact `max_work` passes; `work - 1` fails with `ResourceLimit(Work)`.
+        let mut ok_work = context(Limits::new().with_max_work(work));
+        let ok_work_guard = ok_work.reserve(held).unwrap();
+        let ok_out = execute(req, &mut ok_work);
+        assert!(
+            ok_out.result().is_ok(),
+            "series-case={idx} exact work failed"
+        );
+        assert_eq!(
+            line(&ok_out),
+            baseline_line,
+            "series-case={idx} exact work answer"
+        );
+        assert_eq!(ok_work.retained(), held);
+        assert_eq!(ok_work.open_frames(), 0);
+        ok_work.release(ok_work_guard);
+        assert_eq!(ok_work.retained(), Storage::ZERO);
+
+        let mut fail_work = context(Limits::new().with_max_work(work - 1));
+        let fail_work_guard = fail_work.reserve(held).unwrap();
+        let fail_out = execute(req, &mut fail_work);
+        assert_limit_safe(error(&fail_out), LimitField::Work, idx);
+        assert_eq!(fail_work.retained(), held);
+        assert_eq!(fail_work.open_frames(), 0);
+        assert_eq!(req, &req_snapshot);
+        fail_work.release(fail_work_guard);
+        assert_eq!(fail_work.retained(), Storage::ZERO);
+
+        // 3. Exact `max_nodes` passes; `peak_nodes - 1` fails with `ResourceLimit(Nodes)`.
+        let mut ok_nodes = context(Limits::new().with_max_nodes(peak_nodes + held.nodes));
+        let ok_nodes_guard = ok_nodes.reserve(held).unwrap();
+        let ok_nodes_out = execute(req, &mut ok_nodes);
+        assert!(
+            ok_nodes_out.result().is_ok(),
+            "series-case={idx} exact peak_nodes failed"
+        );
+        assert_eq!(ok_nodes.retained(), held);
+        assert_eq!(ok_nodes.open_frames(), 0);
+        ok_nodes.release(ok_nodes_guard);
+        assert_eq!(ok_nodes.retained(), Storage::ZERO);
+        assert!(
+            peak_nodes > 0,
+            "series-case={idx} expected positive peak_nodes"
+        );
+        {
+            let mut fail_nodes = context(Limits::new().with_max_nodes(peak_nodes + held.nodes - 1));
+            let fail_nodes_guard = fail_nodes.reserve(held).unwrap();
+            let fail_nodes_out = execute(req, &mut fail_nodes);
+            assert_limit_safe(error(&fail_nodes_out), LimitField::Nodes, 10 + idx);
+            assert_eq!(fail_nodes.retained(), held);
+            assert_eq!(fail_nodes.open_frames(), 0);
+            assert_eq!(req, &req_snapshot);
+            fail_nodes.release(fail_nodes_guard);
+            assert_eq!(fail_nodes.retained(), Storage::ZERO);
+        }
+
+        // 4. Exact `max_storage_bytes` passes; `peak_bytes - 1` fails with `ResourceLimit(StorageBytes)`.
+        let mut ok_bytes = context(Limits::new().with_max_storage_bytes(peak_bytes + held.bytes));
+        let ok_bytes_guard = ok_bytes.reserve(held).unwrap();
+        let ok_bytes_out = execute(req, &mut ok_bytes);
+        assert!(
+            ok_bytes_out.result().is_ok(),
+            "series-case={idx} exact peak_bytes failed"
+        );
+        assert_eq!(ok_bytes.retained(), held);
+        assert_eq!(ok_bytes.open_frames(), 0);
+        ok_bytes.release(ok_bytes_guard);
+        assert_eq!(ok_bytes.retained(), Storage::ZERO);
+        assert!(
+            peak_bytes > 0,
+            "series-case={idx} expected positive peak_bytes"
+        );
+        {
+            let mut fail_bytes =
+                context(Limits::new().with_max_storage_bytes(peak_bytes + held.bytes - 1));
+            let fail_bytes_guard = fail_bytes.reserve(held).unwrap();
+            let fail_bytes_out = execute(req, &mut fail_bytes);
+            assert_limit_safe(error(&fail_bytes_out), LimitField::StorageBytes, 20 + idx);
+            assert_eq!(fail_bytes.retained(), held);
+            assert_eq!(fail_bytes.open_frames(), 0);
+            assert_eq!(req, &req_snapshot);
+            fail_bytes.release(fail_bytes_guard);
+            assert_eq!(fail_bytes.retained(), Storage::ZERO);
+        }
+
+        // 5. Exact `max_output_bytes` passes; `line_len - 1` fails with `OutputBytes` and zero partial line.
+        let mut ok_out_ctx = context(Limits::new().with_max_output_bytes(line_len));
+        let ok_out_guard = ok_out_ctx.reserve(held).unwrap();
+        let ok_bytes_line = serialize(&outcome, &mut ok_out_ctx).unwrap();
+        assert_eq!(ok_bytes_line, baseline_line.as_bytes());
+        assert_eq!(ok_out_ctx.output_used(), line_len);
+        assert_eq!(ok_out_ctx.retained(), held);
+        assert_eq!(ok_out_ctx.open_frames(), 0);
+        ok_out_ctx.release(ok_out_guard);
+        assert_eq!(ok_out_ctx.retained(), Storage::ZERO);
+
+        let mut fail_out_ctx = context(Limits::new().with_max_output_bytes(line_len - 1));
+        let fail_out_guard = fail_out_ctx.reserve(held).unwrap();
+        let err_out = serialize(&outcome, &mut fail_out_ctx).unwrap_err();
+        assert_limit_safe(&err_out, LimitField::OutputBytes, 30 + idx);
+        assert!(fail_out_ctx.output_used() < line_len);
+        assert_eq!(fail_out_ctx.retained(), held);
+        assert_eq!(fail_out_ctx.open_frames(), 0);
+        fail_out_ctx.release(fail_out_guard);
+        assert_eq!(fail_out_ctx.retained(), Storage::ZERO);
+
+        // 6. Cancellation at every charge point `1..=points` during `execute`.
+        for k in 1..=points {
+            let probe = CountingProbe::after(k - 1);
+            let mut cancel_ctx = observed(Limits::new(), FakeClock::at(0), &probe);
+            let cancel_guard = cancel_ctx.reserve(held).unwrap();
+            let cancel_out = execute(req, &mut cancel_ctx);
+            assert_eq!(
+                error(&cancel_out).kind(),
+                ErrorKind::Cancelled,
+                "series-case={idx} cancel execute poll={k}/{points}"
+            );
+            assert_eq!(
+                probe.polls(),
+                k,
+                "series-case={idx} cancel poll count k={k}"
+            );
+            assert_eq!(
+                cancel_ctx.retained(),
+                held,
+                "series-case={idx} cancel retained"
+            );
+            assert_eq!(
+                cancel_ctx.open_frames(),
+                0,
+                "series-case={idx} cancel open_frames"
+            );
+            assert_eq!(req, &req_snapshot, "series-case={idx} request mutated");
+
+            let ser_err = serialize(&cancel_out, &mut cancel_ctx).unwrap_err();
+            assert_eq!(
+                ser_err.kind(),
+                ErrorKind::Cancelled,
+                "series-case={idx} cancel serialize poll={k}"
+            );
+            assert_eq!(cancel_ctx.output_used(), 0);
+            assert_eq!(cancel_ctx.retained(), held);
+            assert_eq!(cancel_ctx.open_frames(), 0);
+            cancel_ctx.release(cancel_guard);
+            assert_eq!(cancel_ctx.retained(), Storage::ZERO);
+        }
+
+        // 7. Cancellation at every charge point `1..=ser_points` during `serialize`.
+        for k in 1..=ser_points {
+            let probe = CountingProbe::after(k - 1);
+            let mut cancel_ser = observed(Limits::new(), FakeClock::at(0), &probe);
+            let cancel_guard = cancel_ser.reserve(held).unwrap();
+            let ser_err = serialize(&outcome, &mut cancel_ser).unwrap_err();
+            assert_eq!(
+                ser_err.kind(),
+                ErrorKind::Cancelled,
+                "series-case={idx} serialize cancel poll={k}/{ser_points}"
+            );
+            assert_eq!(cancel_ser.retained(), held);
+            assert_eq!(cancel_ser.open_frames(), 0);
+            cancel_ser.release(cancel_guard);
+            assert_eq!(cancel_ser.retained(), Storage::ZERO);
+        }
+    }
+}
+
+#[test]
+fn deep_f_series_commands_pass_on_a_2_mib_stack() {
+    let handle = std::thread::Builder::new()
+        .name("series-2mib-stack".to_owned())
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let check_ctx = &mut context(wide());
+            let raised = Limits::new()
+                .with_max_depth(2_048)
+                .with_max_work(u64::MAX)
+                .with_max_nodes(5_000_000)
+                .with_max_storage_bytes(512 << 20)
+                .with_max_input_bytes(1 << 20)
+                .with_max_output_bytes(16 << 20);
+
+            // 1. 200-layer nested composition `sin(sin(...sin(x)...))` at `0`, order `4`.
+            let comp_layers = 200_usize;
+            let mut deep_sin = String::with_capacity(comp_layers * 5 + 1);
+            for _ in 0..comp_layers {
+                deep_sin.push_str("sin(");
+            }
+            deep_sin.push('x');
+            for _ in 0..comp_layers {
+                deep_sin.push(')');
+            }
+            let sin_req = Request::new("f-series", "x", &deep_sin)
+                .with_operand("center", "0")
+                .with_operand("order", "4");
+
+            let mut default_ctx = context(Limits::new());
+            let bounded_out = execute(&sin_req, &mut default_ctx);
+            assert_limit(error(&bounded_out), LimitField::Depth);
+            assert_eq!(default_ctx.retained(), Storage::ZERO);
+            assert_eq!(default_ctx.open_frames(), 0);
+
+            let mut sin_ctx = context(raised);
+            let sin_out = execute(&sin_req, &mut sin_ctx);
+            assert!(
+                sin_out.result().is_ok(),
+                "200-layer sin composition f-series failed: {:?}",
+                sin_out.result()
+            );
+            assert_eq!(sin_ctx.retained(), Storage::ZERO);
+            assert_eq!(sin_ctx.open_frames(), 0);
+            assert_series_coeffs(
+                series_value(&sin_out),
+                &[(1, "1"), (3, "-100/3")],
+                check_ctx,
+                "200-layer sin f-series",
+            );
+            let sin_bytes = serialize(&sin_out, &mut sin_ctx).unwrap();
+            assert_eq!(sin_ctx.retained(), Storage::ZERO);
+            assert_eq!(sin_ctx.open_frames(), 0);
+            let sin_line = String::from_utf8(sin_bytes).unwrap();
+            assert_shape(&sin_line, &sin_out);
+            assert_eq!(fields(&sin_line)[4], "series");
+
+            // 2. 500-layer nested sum chain `x + (x + (... + x))` at `0`, order `4`.
+            let sum_layers = 500_usize;
+            let mut deep_sum = String::with_capacity(sum_layers * 6 + 1);
+            for _ in 0..sum_layers {
+                deep_sum.push_str("x + (");
+            }
+            deep_sum.push('x');
+            for _ in 0..sum_layers {
+                deep_sum.push(')');
+            }
+            let sum_req = Request::new("f-series", "x", &deep_sum)
+                .with_operand("center", "0")
+                .with_operand("order", "4");
+
+            let mut default_sum_ctx = context(Limits::new());
+            let bounded_sum = execute(&sum_req, &mut default_sum_ctx);
+            assert_limit(error(&bounded_sum), LimitField::Depth);
+            assert_eq!(default_sum_ctx.retained(), Storage::ZERO);
+            assert_eq!(default_sum_ctx.open_frames(), 0);
+
+            let mut sum_ctx = context(raised);
+            let sum_out = execute(&sum_req, &mut sum_ctx);
+            assert!(
+                sum_out.result().is_ok(),
+                "500-layer sum f-series failed: {:?}",
+                sum_out.result()
+            );
+            assert_eq!(sum_ctx.retained(), Storage::ZERO);
+            assert_eq!(sum_ctx.open_frames(), 0);
+            assert_series_coeffs(
+                series_value(&sum_out),
+                &[(1, "501")],
+                check_ctx,
+                "500-layer sum f-series",
+            );
+            let sum_bytes = serialize(&sum_out, &mut sum_ctx).unwrap();
+            assert_eq!(sum_ctx.retained(), Storage::ZERO);
+            assert_eq!(sum_ctx.open_frames(), 0);
+            let sum_line = String::from_utf8(sum_bytes).unwrap();
+            assert_shape(&sum_line, &sum_out);
+            assert_eq!(fields(&sum_line)[4], "series");
+
+            // 3. 500-layer nested product chain `(1 + x) * ((1 - x) * ...)` at `0`, order `4`
+            //    (`(1 - x^2)^250 = 1 - 250*x^2 + O(x^4)`).
+            let prod_pairs = 250_usize;
+            let mut deep_prod = String::with_capacity(prod_pairs * 24 + 4);
+            for _ in 0..prod_pairs {
+                deep_prod.push_str("(1 + x) * ((1 - x) * (");
+            }
+            deep_prod.push('1');
+            for _ in 0..prod_pairs {
+                deep_prod.push_str("))");
+            }
+            let prod_req = Request::new("f-series", "x", &deep_prod)
+                .with_operand("center", "0")
+                .with_operand("order", "4");
+
+            let mut default_prod_ctx = context(Limits::new());
+            let bounded_prod = execute(&prod_req, &mut default_prod_ctx);
+            assert_limit(error(&bounded_prod), LimitField::Depth);
+            assert_eq!(default_prod_ctx.retained(), Storage::ZERO);
+            assert_eq!(default_prod_ctx.open_frames(), 0);
+
+            let mut prod_ctx = context(raised);
+            let prod_out = execute(&prod_req, &mut prod_ctx);
+            assert!(
+                prod_out.result().is_ok(),
+                "500-layer product f-series failed: {:?}",
+                prod_out.result()
+            );
+            assert_eq!(prod_ctx.retained(), Storage::ZERO);
+            assert_eq!(prod_ctx.open_frames(), 0);
+            assert_series_coeffs(
+                series_value(&prod_out),
+                &[(0, "1"), (2, "-250")],
+                check_ctx,
+                "500-layer product f-series",
+            );
+            let prod_bytes = serialize(&prod_out, &mut prod_ctx).unwrap();
+            assert_eq!(prod_ctx.retained(), Storage::ZERO);
+            assert_eq!(prod_ctx.open_frames(), 0);
+            let prod_line = String::from_utf8(prod_bytes).unwrap();
+            assert_shape(&prod_line, &prod_out);
+            assert_eq!(fields(&prod_line)[4], "series");
+        })
+        .expect("spawn 2 MiB stack thread");
+
+    handle
+        .join()
+        .expect("deep f-series 2 MiB stack thread panicked");
 }

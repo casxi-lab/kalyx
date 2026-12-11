@@ -83,10 +83,12 @@ pub(super) enum CommandOperation {
     FDiff,
     /// `rat-diff`: exact derivative of a univariate rational function over $\mathbb{Q}$ by `variable`.
     RatDiff,
+    /// `f-series`: truncated Taylor or Laurent series expansion of a function value $(t, C, S)$ in `variable`.
+    FSeries,
 }
 
 /// The dispatch table: each operation and its name.
-pub(super) const OPERATIONS: [(&str, CommandOperation); 30] = [
+pub(super) const OPERATIONS: [(&str, CommandOperation); 31] = [
     ("eval", CommandOperation::Eval),
     ("expand", CommandOperation::Expand),
     ("diff", CommandOperation::Diff),
@@ -117,6 +119,7 @@ pub(super) const OPERATIONS: [(&str, CommandOperation); 30] = [
     ("mdiff", CommandOperation::Mdiff),
     ("f-diff", CommandOperation::FDiff),
     ("rat-diff", CommandOperation::RatDiff),
+    ("f-series", CommandOperation::FSeries),
 ];
 
 /// The signature with one required role `"divisor"`.
@@ -291,6 +294,25 @@ const F_DIFF_SIGNATURE: Signature = Signature {
     ],
 };
 
+/// The signature of `f-series`: optional `"scope"`, required `"center"`, and
+/// required `"order"`.
+const F_SERIES_SIGNATURE: Signature = Signature {
+    roles: &[
+        Role {
+            name: "scope",
+            presence: Presence::Optional,
+        },
+        Role {
+            name: "center",
+            presence: Presence::Required,
+        },
+        Role {
+            name: "order",
+            presence: Presence::Required,
+        },
+    ],
+};
+
 /// The names of the nested categories: the fixed steps of the library that
 /// an operation enters and that are not operations of the dispatch table. A
 /// nested frame of an error takes the name of the operation that its step
@@ -335,7 +357,7 @@ pub(super) fn lookup(name: &str) -> Result<(&'static str, CommandOperation)> {
     Err(Error::new(
         FaultKind::Unsupported,
         None,
-        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff and rat-diff",
+        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff and f-series",
     ))
 }
 
@@ -361,6 +383,7 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         CommandOperation::Refine => REFINE_SIGNATURE,
         CommandOperation::Fexpr | CommandOperation::FRefine => SCOPE_SIGNATURE,
         CommandOperation::FDiff => F_DIFF_SIGNATURE,
+        CommandOperation::FSeries => F_SERIES_SIGNATURE,
         CommandOperation::Ask | CommandOperation::FAsk => PROPERTY_AND_SCOPE_SIGNATURE,
         CommandOperation::PolyRing
         | CommandOperation::Mpoly
@@ -415,6 +438,7 @@ pub(super) fn run(
         CommandOperation::Mdiff => super::multivariate::mdiff(name, &table, request, context),
         CommandOperation::FDiff => f_diff(name, &table, request, context),
         CommandOperation::RatDiff => rat_diff(name, &table, request, context),
+        CommandOperation::FSeries => f_series(name, &table, request, context),
     }
 }
 
@@ -846,6 +870,152 @@ fn rat_diff(
     )?;
     let derivative = operands::in_operand(rational.derivative(context), name, 0)?;
     Ok(Settled::Value(Answer::RationalFunction(derivative)))
+}
+
+/// `f-series`: builds a [`FunctionValue`] from the input and optional literal
+/// `scope` operand, then expands it as a truncated Taylor or Laurent series in
+/// `request.variable` about the closed `center` term up to remainder order
+/// `order` via [`FunctionValue::series`].
+fn f_series(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    // Step 5: validate and charge `request.variable` without building a ring.
+    if let Err(error) = crate::term::check_name(&request.variable) {
+        return Err(variable_error(error));
+    }
+    context.charge((request.variable.len() as u64).saturating_add(1))?;
+    // Step 6: check total operand bytes when the operand table is non-empty.
+    operands::check_input_bytes(request, context)?;
+    // Step 7: read operands in signature order: input, optional scope,
+    // required center, required order.
+    let tree = operands::in_operand(crate::syntax::read_tree(&request.input, context), name, 0)?;
+    let scope = read_optional_scope(name, table, 0, context)?;
+    let center = read_required_center(name, table, 1, context)?;
+    let order = read_required_series_order(name, table, 2, context)?;
+    // Step 8: build FunctionValue and expand without auto-refinement.
+    let value = operands::in_operand(
+        FunctionValue::build_from_syntax_tree(&request.input, tree, scope, context),
+        name,
+        0,
+    )?;
+    let expansion = operands::in_operand(
+        value.series(&request.variable, &center, order, context),
+        name,
+        0,
+    )?;
+    Ok(Settled::Value(Answer::Series(expansion)))
+}
+
+/// Reads a required `center` role operand at `role_index`, parsing it with the
+/// `input` start symbol and requiring a closed term without free symbols.
+fn read_required_center(
+    name: &'static str,
+    table: &Table<'_>,
+    role_index: usize,
+    context: &mut Context,
+) -> Result<Term> {
+    let Some(entries) = table.roles.get(role_index) else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing role table entry for required center",
+        ));
+    };
+    let Some(entry) = entries.first() else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing required center operand",
+        ));
+    };
+    let center =
+        operands::in_operand(crate::syntax::parse(entry.text, context), name, entry.index)?;
+    if operands::in_operand(center.has_free_symbol(context), name, entry.index)? {
+        return Err(operands::at_operand(
+            Error::new(
+                FaultKind::UnknownSymbol,
+                None,
+                "f-series center must be a closed term without free symbols",
+            ),
+            name,
+            entry.index,
+        ));
+    }
+    Ok(center)
+}
+
+/// Reads a required `order` role operand at `role_index`, parsing it as a
+/// canonical [`Term`] and requiring a nonnegative exact integer within
+/// `LimitField::Exponent` and [`crate::functions::MAX_SERIES_POWER`].
+fn read_required_series_order(
+    name: &'static str,
+    table: &Table<'_>,
+    role_index: usize,
+    context: &mut Context,
+) -> Result<u64> {
+    let Some(entries) = table.roles.get(role_index) else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing role table entry for required order",
+        ));
+    };
+    let Some(entry) = entries.first() else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing required order operand",
+        ));
+    };
+    let term = operands::in_operand(crate::syntax::parse(entry.text, context), name, entry.index)?;
+    let Some(rat) = term.as_number() else {
+        return Err(operands::at_operand(
+            Error::new(
+                FaultKind::OutsideDomain,
+                None,
+                "f-series order must be a nonnegative integer",
+            ),
+            name,
+            entry.index,
+        ));
+    };
+    if !rat.is_integer() || rat.is_negative() {
+        return Err(operands::at_operand(
+            Error::new(
+                FaultKind::OutsideDomain,
+                None,
+                "f-series order must be a nonnegative integer",
+            ),
+            name,
+            entry.index,
+        ));
+    }
+    let order_opt = rat.numerator().magnitude_u64();
+    operands::in_operand(
+        context.check_width_at(
+            LimitField::Exponent,
+            crate::functions::MAX_SERIES_POWER,
+            order_opt,
+            None,
+        ),
+        name,
+        entry.index,
+    )?;
+    match order_opt {
+        Some(order) => Ok(order),
+        None => Err(operands::at_operand(
+            Error::new(
+                FaultKind::Internal,
+                None,
+                "admitted f-series order did not fit in u64",
+            ),
+            name,
+            entry.index,
+        )),
+    }
 }
 
 /// Reads an optional `order` role operand at `role_index`, defaulting to `1`

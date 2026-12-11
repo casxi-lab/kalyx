@@ -240,6 +240,31 @@ pub fn serialize(outcome: &Outcome, context: &mut Context) -> Result<Vec<u8>> {
                 context,
             )
         }
+        Ok(Settled::Value(Answer::Series(answer))) => {
+            let estimate = [b"series".to_vec(), Vec::new(), Vec::new(), Vec::new()];
+            let mut line = Vec::new();
+            reserve(&mut line, b"answer", outcome, &estimate, context);
+            write_head(&mut line, b"answer", outcome, context)?;
+            write_field(&mut line, b"series", context)?;
+            write(&mut line, TAB, context)?;
+            let text = answer.display(context)?;
+            // `SeriesExpansion::display` already charged every byte of `text`.
+            line.extend_from_slice(text.as_bytes());
+            write(&mut line, TAB, context)?;
+            let cond = answer.condition().display(context)?;
+            // `Term::display` already charged every byte of `cond`.
+            line.extend_from_slice(cond.as_bytes());
+            if answer.assumptions().is_empty() {
+                write_field(&mut line, NONE, context)?;
+            } else {
+                write(&mut line, TAB, context)?;
+                let scope = answer.assumptions().format_scope(context)?;
+                // `Assumptions::format_scope` already charged every byte of `scope`.
+                line.extend_from_slice(scope.as_bytes());
+            }
+            write(&mut line, LINE_FEED, context)?;
+            Ok(line)
+        }
         Ok(Settled::State(state)) => {
             write_line(b"state", outcome, &[state_name(*state).to_vec()], context)
         }

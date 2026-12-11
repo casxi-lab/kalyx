@@ -57,6 +57,7 @@ mod series;
 mod tests;
 mod witness;
 
+pub(crate) use series::MAX_SERIES_POWER;
 pub use series::SeriesExpansion;
 
 #[cfg(test)]

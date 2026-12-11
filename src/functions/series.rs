@@ -33,7 +33,7 @@ const SERIES_CHARGE: u64 = 1;
 pub(super) const EXACT: i64 = i64::MAX / 4;
 
 /// Maximum series order or exponent magnitude permitted by machine width.
-const MAX_SERIES_POWER: u64 = (i64::MAX / 8) as u64;
+pub(crate) const MAX_SERIES_POWER: u64 = (i64::MAX / 8) as u64;
 
 /// Fixed logical storage overhead per stored `(exponent, term)` coefficient
 /// entry: 1 node and 16 bytes.
