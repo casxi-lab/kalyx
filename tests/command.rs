@@ -8869,7 +8869,7 @@ fn deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack() {
 }
 
 // ---------------------------------------------------------------------------
-// Series value kind P0 display and display-grammar round-trip test
+// Series value kind display and display-grammar round-trip test
 
 fn series_value(outcome: &Outcome) -> &SeriesExpansion {
     match outcome.result() {
@@ -9014,7 +9014,7 @@ fn parse_series_display(text: &str, c: &mut Context) -> Result<ParsedSeriesDispl
 }
 
 #[test]
-fn series_value_kind_p0_display_and_roundtrip_parse_test() {
+fn series_value_kind_display_and_roundtrip_parse_test() {
     struct SeriesDisplayCase {
         input: &'static str,
         center: &'static str,
@@ -9233,8 +9233,8 @@ fn series_value_kind_p0_display_and_roundtrip_parse_test() {
         }
     }
 
-    // Construction-order independence: `sin(x) + exp(x)` vs `exp(x) + sin(x)`
-    // and multi-symbol scope ordering `y: real, x: positive` vs `x: positive, y: real`.
+    // Construction-order independence across evaluated, `order == 0`, and
+    // unevaluated expansions with permuted sums and multi-symbol scopes.
     let (ord_a, _) = run(
         &Request::new("f-series", "x", "sin(x) + exp(x)")
             .with_operand("scope", "y: real, x: positive")
@@ -9252,7 +9252,47 @@ fn series_value_kind_p0_display_and_roundtrip_parse_test() {
     assert_eq!(
         serialize(&ord_a, &mut context(Limits::new())).unwrap(),
         serialize(&ord_b, &mut context(Limits::new())).unwrap(),
-        "construction-order independence for f-series"
+        "construction-order independence for evaluated f-series"
+    );
+
+    let (ord0_a, _) = run(
+        &Request::new("f-series", "x", "sin(x) + exp(x)")
+            .with_operand("scope", "y: real, x: positive")
+            .with_operand("center", "0")
+            .with_operand("order", "0"),
+        Limits::new(),
+    );
+    let (ord0_b, _) = run(
+        &Request::new("f-series", "x", "exp(x) + sin(x)")
+            .with_operand("scope", "x: positive, y: real")
+            .with_operand("center", "0")
+            .with_operand("order", "0"),
+        Limits::new(),
+    );
+    assert_eq!(
+        serialize(&ord0_a, &mut context(Limits::new())).unwrap(),
+        serialize(&ord0_b, &mut context(Limits::new())).unwrap(),
+        "construction-order independence for order-0 f-series"
+    );
+
+    let (uneval_a, _) = run(
+        &Request::new("f-series", "x", "log(x) + sqrt(x)")
+            .with_operand("scope", "y: real, x: real")
+            .with_operand("center", "0")
+            .with_operand("order", "4"),
+        Limits::new(),
+    );
+    let (uneval_b, _) = run(
+        &Request::new("f-series", "x", "sqrt(x) + log(x)")
+            .with_operand("scope", "x: real, y: real")
+            .with_operand("center", "0")
+            .with_operand("order", "4"),
+        Limits::new(),
+    );
+    assert_eq!(
+        serialize(&uneval_a, &mut context(Limits::new())).unwrap(),
+        serialize(&uneval_b, &mut context(Limits::new())).unwrap(),
+        "construction-order independence for unevaluated f-series"
     );
 }
 
@@ -9291,7 +9331,7 @@ fn command_entry_positive_and_negative_examples_for_f_series() {
     //    line with KIND = series, and strict separation from auto-refinement.
 
     // Taylor: `exp(x) * sin(x)` at `0`, order `6`, with version echoing.
-    let mut taylor_req = Request::new("f-series", "x", "exp(x) * sin(x)")
+    let taylor_req = Request::new("f-series", "x", "exp(x) * sin(x)")
         .with_operand("center", "0")
         .with_operand("order", "6")
         .with_input_version(7)
@@ -9324,7 +9364,7 @@ fn command_entry_positive_and_negative_examples_for_f_series() {
     assert_eq!(cols[6], "true");
     assert_eq!(cols[7], "-");
     // Ensure request itself is untouched and reusable.
-    taylor_req.input_version = 7;
+    assert_eq!(taylor_req.input_version, 7);
 
     // Laurent: `1/sin(x)` at `0`, order `4`.
     let (out, ctx) = run(

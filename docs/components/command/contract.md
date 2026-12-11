@@ -245,7 +245,7 @@ re-exports.
   | Field | Type | Meaning |
   | --- | --- | --- |
   | `operation` | `String` | the name of the operation, looked up in the dispatch table |
-  | `variable` | `String` | the variable of the univariate polynomial and rational-function operations, `mdiff`, and `f-diff`; `eval`, `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at` and `msubs` do not read it |
+  | `variable` | `String` | the variable of the univariate polynomial and rational-function operations, `mdiff`, `f-diff`, and `f-series`; `eval`, `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at` and `msubs` do not read it |
   | `input` | `String` | the input text, the operand of index 0, in the [input syntax](../../semantics.md) |
   | `operands` | `Vec<Operand>` | the operand table: the entry `operands[k-1]` is the operand of index $k \ge 1$ |
   | `input_version` | `u64` | the version of the input, such as the revision of a cell; echoed |
@@ -279,9 +279,10 @@ re-exports.
   `kalyx::multivariate::MultivariateRing<Rationals>`,
   `Answer::MultivariatePolynomial` of a `MultivariatePolynomialAnswer`,
   `Answer::MultivariateDivision` of a
-  `kalyx::algebra::MultivariateDivision`, and
+  `kalyx::algebra::MultivariateDivision`,
   `Answer::MultivariateFactorization` of a
-  `kalyx::algebra::MultivariateFactorization`.
+  `kalyx::algebra::MultivariateFactorization`, and `Answer::Series` of a
+  `kalyx::functions::SeriesExpansion`.
 - `QueryAnswer`, with private fields (`compile_fail,E0451`), `Clone` and
   `Debug`, built only by `execute` (`ask` and `f-ask`), carrying the
   `Truth` and `Evidence` pair (`evidence.truth() == truth`), optional domain
@@ -1518,13 +1519,15 @@ $d$ nested frames.
 
 - **Implemented here.** `execute` and `serialize`, with the components below
   them.
-- **Evidence.** `ten_thousand_random_requests_never_panic` and
-  `function_diff_and_rat_diff_1000_seeded_random_requests_never_panic` in
+- **Evidence.** `ten_thousand_random_requests_never_panic`,
+  `function_diff_and_rat_diff_1000_seeded_random_requests_never_panic`, and
+  `f_series_1000_seeded_random_requests_never_panic` in
   `tests/random_requests.rs`: 10,000 requests from a fixed seed, of which
   4,000 general, some with an operand table, 2,000 with exponents near
   $2^{32}$, $2^{63}$ and the `u64` bound, 2,000 under limits with fields at
   `u64::MAX` and 2,000 with inputs nested up to 20,000 levels, plus 1,000
-  seeded random `f-diff` and `rat-diff` requests on a 2 MiB stack; each error
+  seeded random `f-diff` and `rat-diff` requests and 1,000 seeded random
+  `f-series` requests on a 2 MiB stack; each error
   is also written under `Context::new(Limits::new(), CancelFlag::new())`, and
   a failing request is reported with its index and the seed.
 
