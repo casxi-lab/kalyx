@@ -22,7 +22,7 @@ use std::cmp::Ordering;
 
 use crate::{Context, Result};
 
-use super::node::{TermShape, internal};
+use super::node::{ConstantShape, TermShape, internal};
 use super::{CallClass, CondShape, Relation, Term};
 
 /// A pending comparison of the total order.
@@ -47,6 +47,12 @@ enum TermOrderStep {
     Children(Term, Term, usize),
     /// The cursor of the monomials of two sums at this position.
     Monomials(Term, Term, usize),
+    /// The cursor of the ascending-degree minimal-polynomial coefficients of
+    /// two real algebraic constants at this position.
+    AlgebraicCoefficients(Term, Term, usize),
+    /// Two unsigned 64-bit indices (the root indices of two real algebraic
+    /// constants with equal minimal polynomials).
+    Unsigned(u64, u64),
 }
 
 /// The order of `left` and `right`, charging one unit per step, and for two
@@ -89,6 +95,10 @@ fn order_step(
             next_monomials(stack, left, right, index);
             Ok(Ordering::Equal)
         }
+        TermOrderStep::AlgebraicCoefficients(left, right, index) => {
+            next_algebraic_coefficient(stack, left, right, index, context)
+        }
+        TermOrderStep::Unsigned(left, right) => Ok(order_unsigned(left, right)),
     }
 }
 
@@ -109,7 +119,7 @@ fn order_terms(
     match (&left.0.shape, &right.0.shape) {
         (TermShape::Number(a), TermShape::Number(b)) => a.compare(b, context),
         (TermShape::Constant(a), TermShape::Constant(b)) => {
-            order_names(a.name(), b.name(), context)
+            order_constants(a, b, left, right, stack, context)
         }
         (TermShape::Symbol(a), TermShape::Symbol(b)) => order_names(a, b, context),
         (TermShape::Call(_), TermShape::Call(_)) => {
@@ -315,6 +325,83 @@ fn order_bytes(left: &[u8], right: &[u8]) -> Ordering {
         index += 1;
     }
     order_lengths(left.len(), right.len())
+}
+
+/// Orders two rank-1 constants: named constants precede real algebraic
+/// constants; named constants order by the bytes of their names; real
+/// algebraic constants order by degree, then lexicographically by their
+/// ascending-degree minimal-polynomial coefficients, then by their 0-based
+/// root index.
+fn order_constants(
+    left_shape: &ConstantShape,
+    right_shape: &ConstantShape,
+    left: &Term,
+    right: &Term,
+    stack: &mut Vec<TermOrderStep>,
+    context: &mut Context,
+) -> Result<Ordering> {
+    match (left_shape, right_shape) {
+        (ConstantShape::Named(a), ConstantShape::Named(b)) => {
+            order_names(a.name(), b.name(), context)
+        }
+        (ConstantShape::Named(_), ConstantShape::RealAlgebraic(_)) => Ok(Ordering::Less),
+        (ConstantShape::RealAlgebraic(_), ConstantShape::Named(_)) => Ok(Ordering::Greater),
+        (ConstantShape::RealAlgebraic(a), ConstantShape::RealAlgebraic(b)) => {
+            let by_degree = order_lengths(a.coefficients.len(), b.coefficients.len());
+            if by_degree != Ordering::Equal {
+                return Ok(by_degree);
+            }
+            stack.push(TermOrderStep::Unsigned(a.index, b.index));
+            stack.push(TermOrderStep::AlgebraicCoefficients(
+                left.clone(),
+                right.clone(),
+                0,
+            ));
+            Ok(Ordering::Equal)
+        }
+    }
+}
+
+/// Compares the minimal-polynomial coefficients at `index` of two real
+/// algebraic constants of the same degree, pushing the cursor for `index + 1`
+/// when they compare equal.
+fn next_algebraic_coefficient(
+    stack: &mut Vec<TermOrderStep>,
+    left: Term,
+    right: Term,
+    index: usize,
+    context: &mut Context,
+) -> Result<Ordering> {
+    let (a, b) = match (&left.0.shape, &right.0.shape) {
+        (
+            TermShape::Constant(ConstantShape::RealAlgebraic(a)),
+            TermShape::Constant(ConstantShape::RealAlgebraic(b)),
+        ) => (a, b),
+        _ => {
+            return Err(internal(
+                "algebraic coefficient step without algebraic constants",
+            ));
+        }
+    };
+    if index >= a.coefficients.len() || index >= b.coefficients.len() {
+        return Ok(Ordering::Equal);
+    }
+    let order = a.coefficients[index].compare(&b.coefficients[index], context)?;
+    if order == Ordering::Equal {
+        stack.push(TermOrderStep::AlgebraicCoefficients(left, right, index + 1));
+    }
+    Ok(order)
+}
+
+/// The order of two unsigned 64-bit integers.
+const fn order_unsigned(left: u64, right: u64) -> Ordering {
+    if left < right {
+        Ordering::Less
+    } else if left > right {
+        Ordering::Greater
+    } else {
+        Ordering::Equal
+    }
 }
 
 /// The order of two integers.

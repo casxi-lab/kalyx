@@ -5174,3 +5174,218 @@ fn parsed_sin_minus_i_equals_constructed_sin_neg_one_times_i() {
     assert!(fv.term().equals(&constructed, c).unwrap());
     assert!(cmd_fv.term().equals(&constructed, c).unwrap());
 }
+
+#[test]
+fn term_real_algebraic_embedding_follows_five_rules_and_rank_one() {
+    use kalyx::assumptions::{Assumptions, Property};
+    use kalyx::coefficient::Rationals;
+    use kalyx::polynomial::PolynomialRing;
+    use kalyx::real_roots::{RealAlgebraic, evaluate_algebraic_term};
+    use kalyx::{Evidence, Truth};
+
+    let c = &mut default_context();
+    let ring = PolynomialRing::new(Rationals, "x", c).unwrap();
+    let root_of = |poly_src: &str, idx: u64, c: &mut Context| -> RealAlgebraic {
+        let t = parse(poly_src, c).unwrap();
+        let p = ring.expand(&t, c).unwrap();
+        RealAlgebraic::from_root(&p, idx, c).unwrap()
+    };
+
+    // Rule 1: degree 1 folds to TermKind::Number.
+    let r_zero = RealAlgebraic::from_rational(&Rational::from(0_i64), c).unwrap();
+    let t_zero = Term::from_real_algebraic(&r_zero, c).unwrap();
+    assert_eq!(t_zero.kind(), TermKind::Number);
+    assert_eq!(t_zero.as_number(), Some(&Rational::from(0_i64)));
+    assert_eq!(t_zero.as_real_algebraic(), None);
+
+    let r_frac = RealAlgebraic::from_rational(
+        &Rational::new(Integer::from(-3_i64), Integer::from(5_i64), c).unwrap(),
+        c,
+    )
+    .unwrap();
+    let t_frac = Term::from_real_algebraic(&r_frac, c).unwrap();
+    assert_eq!(t_frac.kind(), TermKind::Number);
+    assert_eq!(t_frac.display(c).unwrap(), "-3/5");
+
+    // Rule 2: degree 2 embeds as closed-form a +/- sqrt(Delta), never as Constant.
+    let sqrt2_alg = root_of("x^2 - 2", 1, c);
+    let sqrt2_term = Term::from_real_algebraic(&sqrt2_alg, c).unwrap();
+    let direct_sqrt2 = Term::call("sqrt", &[integer(2, c)], c).unwrap();
+    assert!(sqrt2_term.equals(&direct_sqrt2, c).unwrap());
+    assert_eq!(sqrt2_term.kind(), TermKind::Call);
+    assert_eq!(sqrt2_term.display(c).unwrap(), "sqrt(2)");
+
+    let neg_sqrt2_term = Term::from_real_algebraic(&root_of("x^2 - 2", 0, c), c).unwrap();
+    assert_eq!(neg_sqrt2_term.display(c).unwrap(), "-sqrt(2)");
+    assert_ne!(neg_sqrt2_term.kind(), TermKind::Constant);
+
+    let shift_pos = Term::from_real_algebraic(&root_of("x^2 - 2*x - 1", 1, c), c).unwrap();
+    let shift_neg = Term::from_real_algebraic(&root_of("x^2 - 2*x - 1", 0, c), c).unwrap();
+    assert_eq!(shift_pos.display(c).unwrap(), "1 + sqrt(2)");
+    assert_eq!(shift_neg.display(c).unwrap(), "1 - sqrt(2)");
+
+    let golden = Term::from_real_algebraic(&root_of("x^2 - x - 1", 1, c), c).unwrap();
+    assert_eq!(golden.display(c).unwrap(), "1/2 + sqrt(5/4)");
+    let sqrt12 = Term::from_real_algebraic(&root_of("x^2 - 12", 1, c), c).unwrap();
+    assert_eq!(sqrt12.display(c).unwrap(), "sqrt(12)");
+
+    // Rule 3: degree >= 3 irreducible binomial x^n - q embeds as +/- rootn(|q|, n).
+    let cbrt2 = Term::from_real_algebraic(&root_of("x^3 - 2", 0, c), c).unwrap();
+    assert_eq!(cbrt2.kind(), TermKind::Call);
+    assert_eq!(cbrt2.display(c).unwrap(), "rootn(2, 3)");
+
+    let neg_cbrt2 = Term::from_real_algebraic(&root_of("x^3 + 2", 0, c), c).unwrap();
+    assert_eq!(neg_cbrt2.kind(), TermKind::Product);
+    assert_eq!(neg_cbrt2.display(c).unwrap(), "-rootn(2, 3)");
+
+    let fourth_neg = Term::from_real_algebraic(&root_of("x^4 - 2", 0, c), c).unwrap();
+    let fourth_pos = Term::from_real_algebraic(&root_of("x^4 - 2", 1, c), c).unwrap();
+    assert_eq!(fourth_neg.display(c).unwrap(), "-rootn(2, 4)");
+    assert_eq!(fourth_pos.display(c).unwrap(), "rootn(2, 4)");
+
+    let fifth_neg = Term::from_real_algebraic(&root_of("2*x^5 + 3", 0, c), c).unwrap();
+    assert_eq!(fifth_neg.display(c).unwrap(), "-rootn(3/2, 5)");
+
+    // Rule 4: non-binomial degree >= 3 embeds as rank-1 TermKind::Constant.
+    let cubic0_alg = root_of("x^3 - 3*x + 1", 0, c);
+    let cubic1_alg = root_of("x^3 - 3*x + 1", 1, c);
+    let cubic2_alg = root_of("x^3 - 3*x + 1", 2, c);
+    let c0 = Term::from_real_algebraic(&cubic0_alg, c).unwrap();
+    let c1 = Term::from_real_algebraic(&cubic1_alg, c).unwrap();
+    let c2 = Term::from_real_algebraic(&cubic2_alg, c).unwrap();
+
+    for (term, alg, idx) in [
+        (&c0, &cubic0_alg, 0_u64),
+        (&c1, &cubic1_alg, 1_u64),
+        (&c2, &cubic2_alg, 2_u64),
+    ] {
+        assert_eq!(term.kind(), TermKind::Constant);
+        assert_eq!(term.as_constant(), None);
+        assert_eq!(term.size(), 1);
+        assert_eq!(term.depth(), 1);
+        assert!(!term.has_negative_power());
+        assert_eq!(term.as_real_algebraic().unwrap().1, idx);
+        assert_eq!(term.display(c).unwrap(), alg.format_display(c).unwrap());
+    }
+    assert_eq!(c1.display(c).unwrap(), "root(1 - 3*x + x^3, 1)");
+
+    let quartic_alg = root_of("x^4 - 10*x^2 + 1", 3, c);
+    let quartic_term = Term::from_real_algebraic(&quartic_alg, c).unwrap();
+    assert_eq!(quartic_term.kind(), TermKind::Constant);
+    assert_eq!(
+        quartic_term.display(c).unwrap(),
+        quartic_alg.format_display(c).unwrap()
+    );
+    assert_eq!(
+        quartic_term.display(c).unwrap(),
+        "root(1 - 10*x^2 + x^4, 3)"
+    );
+
+    // Rank-1 ordering: Number < Named(i < pi) < RealAlgebraic(deg, coeffs, index) < Symbol.
+    let one = integer(1, c);
+    let imag = Term::constant("i", c).unwrap();
+    let pi = Term::constant("pi", c).unwrap();
+    let x = symbol("x", c);
+    let ordered = [&one, &imag, &pi, &c0, &c1, &c2, &quartic_term, &x];
+    for pair in ordered.windows(2) {
+        assert_eq!(pair[0].compare(pair[1], c).unwrap(), Ordering::Less);
+        assert_eq!(pair[1].compare(pair[0], c).unwrap(), Ordering::Greater);
+    }
+
+    // Constants never enter N(t), merge across exponent signs, and do not fold arithmetic/powers.
+    let inv = c1.power(-1, c).unwrap();
+    assert!(!inv.has_negative_power());
+    assert!(inv.negative_bases(c).unwrap().is_empty());
+    assert_eq!(inv.display(c).unwrap(), "root(1 - 3*x + x^3, 1)^(-1)");
+
+    let prod_cancel = Term::product(&[c1.clone(), inv.clone()], c).unwrap();
+    assert_eq!(prod_cancel.as_number(), Some(&Rational::from(1_i64)));
+    let zero_times_inv = Term::product(&[integer(0, c), inv.clone()], c).unwrap();
+    assert_eq!(zero_times_inv.as_number(), Some(&Rational::from(0_i64)));
+    let pow_zero = inv.power(0, c).unwrap();
+    assert_eq!(pow_zero.as_number(), Some(&Rational::from(1_i64)));
+
+    // Power-of-power merge rule keeps (c^(-1))^(-1) unmerged, matching pi.
+    let double_inv = inv.power(-1, c).unwrap();
+    assert!(double_inv.has_negative_power());
+    assert_eq!(
+        double_inv.display(c).unwrap(),
+        "(root(1 - 3*x + x^3, 1)^(-1))^(-1)"
+    );
+
+    // Powers and sums of algebraic constants stay unfolded.
+    let cube = c1.power(3, c).unwrap();
+    assert_eq!(cube.kind(), TermKind::Power);
+    assert_eq!(cube.display(c).unwrap(), "root(1 - 3*x + x^3, 1)^3");
+    let pair_sum = Term::sum(&[c0.clone(), c1.clone()], c).unwrap();
+    assert_eq!(pair_sum.kind(), TermKind::Sum);
+    assert_eq!(
+        pair_sum.display(c).unwrap(),
+        "root(1 - 3*x + x^3, 0) + root(1 - 3*x + x^3, 1)"
+    );
+
+    // Assumptions query treats real algebraic constants as nonzero non-integer reals.
+    let empty_scope = Assumptions::new();
+    assert_eq!(
+        empty_scope.query(&c1, Property::Real, c).unwrap(),
+        (Truth::True, Evidence::Proved)
+    );
+    assert_eq!(
+        empty_scope.query(&c1, Property::Nonzero, c).unwrap(),
+        (Truth::True, Evidence::Proved)
+    );
+    assert_eq!(
+        empty_scope.query(&c1, Property::Zero, c).unwrap(),
+        (Truth::False, Evidence::Refuted)
+    );
+    assert_eq!(
+        empty_scope.query(&c1, Property::Integer, c).unwrap(),
+        (Truth::False, Evidence::Refuted)
+    );
+
+    // Evaluating c1^3 - 3*c1 + 1 in the algebraic evaluator gives exact zero.
+    let poly_at_c1 = Term::sum(
+        &[
+            cube,
+            Term::product(&[integer(-3, c), c1.clone()], c).unwrap(),
+            integer(1, c),
+        ],
+        c,
+    )
+    .unwrap();
+    let mut eval_ctx = Context::new(Limits::new().with_max_work(10_000_000), CancelFlag::new());
+    let eval_zero = evaluate_algebraic_term(&poly_at_c1, &mut eval_ctx).unwrap();
+    assert_eq!(eval_zero.is_zero(), Evidence::Proved);
+
+    // StorageCost and output-byte limits reject one byte below exact cost with no partial output.
+    let cost = c1.storage();
+    assert_eq!(cost.nodes, 1);
+    let exact_text = c1.display(c).unwrap();
+    let exact_bytes = exact_text.len() as u64;
+    let mut exact_out = Context::new(
+        Limits::new().with_max_output_bytes(exact_bytes),
+        CancelFlag::new(),
+    );
+    assert_eq!(c1.display(&mut exact_out).unwrap(), exact_text);
+    let mut short_out = Context::new(
+        Limits::new().with_max_output_bytes(exact_bytes - 1),
+        CancelFlag::new(),
+    );
+    let err = c1.display(&mut short_out).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::OutputBytes)
+    );
+
+    let mut tight_storage = Context::new(
+        Limits::new().with_max_storage_bytes(cost.bytes - 1),
+        CancelFlag::new(),
+    );
+    let err = Term::from_real_algebraic(&cubic1_alg, &mut tight_storage).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::StorageBytes)
+    );
+}

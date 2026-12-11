@@ -14,8 +14,11 @@
 //! the span of the syntax node whose construction failed.
 
 use crate::assumptions::Assumptions;
+use crate::coefficient::Rationals;
+use crate::polynomial::PolynomialRing;
+use crate::real_roots::RealAlgebraic;
 use crate::term::{CondShape, Term, integer_exponent};
-use crate::{Context, Error, FaultKind, Result};
+use crate::{Context, Error, ErrorKind, FaultKind, LimitField, Result};
 
 use super::tree::{
     SyntaxBindingNode, SyntaxBindingTree, SyntaxFact, SyntaxNode, SyntaxOperand, SyntaxOperator,
@@ -330,6 +333,13 @@ fn push_children(node: &SyntaxNode, parent: usize, stack: &mut Vec<SyntaxBuildSt
             stack.push(SyntaxBuildStep::Eval(*expr));
             Ok(())
         }
+        SyntaxShape::RealRoot { polynomial, index } => {
+            check_child(*polynomial, parent, range)?;
+            check_child(*index, parent, range)?;
+            stack.push(SyntaxBuildStep::Eval(*index));
+            stack.push(SyntaxBuildStep::Eval(*polynomial));
+            Ok(())
+        }
         SyntaxShape::Comparison { left, right, .. } => {
             check_child(*left, parent, range)?;
             check_child(*right, parent, range)?;
@@ -527,6 +537,12 @@ fn finish_node(
             let pairs = take_bindings(source, &bindings, terms)?;
             spanned(Term::substitute(&target_term, &pairs, context), range)
         }
+        SyntaxShape::RealRoot { polynomial, index } => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let poly_term = take(terms, polynomial, range)?;
+            let index_term = take(terms, index, range)?;
+            build_real_root(&poly_term, &index_term, range, context)
+        }
         SyntaxShape::Comparison {
             relation,
             left,
@@ -572,6 +588,108 @@ fn finish_node(
         | SyntaxShape::Symbol
         | SyntaxShape::Truth(_)
         | SyntaxShape::Piecewise { .. } => Err(missing_node(range)),
+    }
+}
+
+/// Builds a real algebraic literal `root(poly_term, index_term)` and embeds
+/// it as a canonical term.
+pub(crate) fn build_real_root(
+    poly_term: &Term,
+    index_term: &Term,
+    range: SyntaxRange,
+    context: &mut Context,
+) -> Result<Term> {
+    let mark = context.mark();
+    let result = build_real_root_inner(poly_term, index_term, range, context);
+    context.restore(mark);
+    result
+}
+
+/// Validates the univariate polynomial `poly_term` and 0-based index
+/// `index_term`, isolates the real root and embeds it into a canonical term.
+fn build_real_root_inner(
+    poly_term: &Term,
+    index_term: &Term,
+    range: SyntaxRange,
+    context: &mut Context,
+) -> Result<Term> {
+    let free = spanned(poly_term.free_symbols(context), range)?;
+    if free.is_empty() {
+        return Err(Error::new(
+            FaultKind::OutsideDomain,
+            range.span(),
+            "algebraic root polynomial must contain one variable",
+        ));
+    }
+    if free.len() > 1 {
+        return Err(Error::new(
+            FaultKind::UnknownSymbol,
+            range.span(),
+            "algebraic root polynomial must contain only one variable",
+        ));
+    }
+    let ring = spanned(PolynomialRing::new(Rationals, &free[0], context), range)?;
+    let poly = match ring.expand(poly_term, context) {
+        Ok(poly) => poly,
+        Err(error) => {
+            if matches!(error.kind(), ErrorKind::Fault(FaultKind::NotPolynomial)) {
+                return Err(Error::new(
+                    FaultKind::OutsideDomain,
+                    range.span(),
+                    "algebraic root polynomial must be a univariate rational polynomial",
+                ));
+            }
+            return Err(error.with_default_span(range.span()));
+        }
+    };
+    if matches!(poly.degree(), None | Some(0)) {
+        return Err(Error::new(
+            FaultKind::OutsideDomain,
+            range.span(),
+            "algebraic root polynomial must have degree at least 1",
+        ));
+    }
+    let root_index = real_root_index(index_term, range, context)?;
+    let algebraic = spanned(RealAlgebraic::from_root(&poly, root_index, context), range)?;
+    spanned(Term::from_real_algebraic(&algebraic, context), range)
+}
+
+/// Reads the 0-based real-root index from the canonical term `index_term`,
+/// rejecting negative, non-integer or non-numeric terms with `OutsideDomain`
+/// and indices above `max_exponent` (capped at `u32::MAX`, matching
+/// [`RealAlgebraic::from_root`]) with `ResourceLimit(Exponent)`.
+fn real_root_index(index_term: &Term, range: SyntaxRange, context: &Context) -> Result<u64> {
+    match index_term.as_number() {
+        Some(value) => {
+            if value.is_integer() && !value.is_negative() {
+                let magnitude = value.numerator().magnitude_u64();
+                context.check_width_at(
+                    LimitField::Exponent,
+                    u32::MAX as u64,
+                    magnitude,
+                    range.span(),
+                )?;
+                match magnitude {
+                    Some(index) => Ok(index),
+                    None => Err(Error::new(
+                        FaultKind::Internal,
+                        range.span(),
+                        "root index beyond u64 was admitted",
+                    )),
+                }
+            } else {
+                Err(Error::new(
+                    FaultKind::OutsideDomain,
+                    range.span(),
+                    "algebraic root index must be a non-negative integer",
+                ))
+            }
+        }
+        None => Err(Error::new(
+            FaultKind::OutsideDomain,
+            range.span(),
+            "algebraic root index must be a non-negative integer",
+        )),
     }
 }
 

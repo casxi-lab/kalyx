@@ -132,6 +132,8 @@ pub(crate) enum SyntaxShape {
         target: usize,
         bindings: Vec<SyntaxBindingNode>,
     },
+    /// A real algebraic number literal `root(polynomial, index)`.
+    RealRoot { polynomial: usize, index: usize },
     /// A condition truth literal (`true` or `false`).
     Truth(bool),
     /// A comparison `left relation right` between two value expressions.

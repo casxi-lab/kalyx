@@ -58,6 +58,7 @@
 //! ```
 
 mod build;
+pub(crate) use build::build_real_root;
 mod lexer;
 mod parser;
 #[cfg(test)]

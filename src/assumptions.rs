@@ -587,10 +587,18 @@ impl Assumptions {
                 values.push(number_mask(value));
             }
             TermKind::Constant => {
-                let Some(name) = node.as_constant() else {
-                    return Err(internal("constant term without name"));
-                };
-                values.push(constant_mask(name));
+                if let Some(name) = node.as_constant() {
+                    values.push(constant_mask(name));
+                } else if node.as_real_algebraic().is_some() {
+                    // Every canonical real algebraic constant has degree >= 3,
+                    // so it is a nonzero non-integer real number (positive or
+                    // negative non-integer real).
+                    values.push(8 | 16);
+                } else {
+                    return Err(internal(
+                        "constant term without named or algebraic identity",
+                    ));
+                }
             }
             TermKind::Symbol => {
                 let Some(name) = node.as_symbol() else {

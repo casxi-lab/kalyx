@@ -28,7 +28,9 @@ use crate::{Context, LimitField, Result};
 
 use super::exponent;
 use super::formal;
-use super::node::{TermShape, internal, is_minus_one, is_one, is_sum, rational_bits};
+use super::node::{
+    ConstantShape, TermShape, internal, is_minus_one, is_one, is_sum, rational_bits,
+};
 use super::{CondShape, Relation, Term};
 
 /// A pending step of the display.
@@ -42,6 +44,11 @@ enum TermDisplayStep {
     /// The separator, the coefficient and the core of the monomial at this
     /// position of a sum.
     Monomial(Term, usize),
+    /// One coefficient position `deg` of a real algebraic constant's minimal
+    /// polynomial in `x`, with whether an earlier nonzero term was written.
+    AlgebraicTerm(Term, usize, bool),
+    /// The `, <index>)` suffix of a real algebraic constant.
+    AlgebraicSuffix(u64),
 }
 
 /// A fixed piece of text.
@@ -91,6 +98,10 @@ fn display_step(
         TermDisplayStep::Monomial(sum, index) => {
             display_monomial(&sum, index, stack, text, context)
         }
+        TermDisplayStep::AlgebraicTerm(term, degree, written) => {
+            display_algebraic_term(&term, degree, written, stack, text, context)
+        }
+        TermDisplayStep::AlgebraicSuffix(index) => display_algebraic_suffix(index, text, context),
     }
 }
 
@@ -127,7 +138,15 @@ fn display_term(
 ) -> Result<()> {
     match &term.0.shape {
         TermShape::Number(value) => write(text, &number_text(value, context)?, context),
-        TermShape::Constant(constant) => write(text, constant.name(), context),
+        TermShape::Constant(constant) => match constant {
+            ConstantShape::Named(named) => write(text, named.name(), context),
+            ConstantShape::RealAlgebraic(id) => {
+                write(text, "root(", context)?;
+                stack.push(TermDisplayStep::AlgebraicSuffix(id.index));
+                stack.push(TermDisplayStep::AlgebraicTerm(term.clone(), 0, false));
+                Ok(())
+            }
+        },
         TermShape::Symbol(name) => write(text, name, context),
         TermShape::Call(head) => {
             if formal::is_substitute_call(term) {
@@ -169,6 +188,85 @@ fn display_term(
             display_condition(condition, &term.0.children, stack, text, context)
         }
     }
+}
+
+/// Writes one term of a real algebraic constant's minimal polynomial in `x`
+/// (in canonical ascending-degree order) and pushes the next degree step.
+fn display_algebraic_term(
+    term: &Term,
+    degree: usize,
+    written: bool,
+    stack: &mut Vec<TermDisplayStep>,
+    text: &mut String,
+    context: &mut Context,
+) -> Result<()> {
+    let id = match &term.0.shape {
+        TermShape::Constant(ConstantShape::RealAlgebraic(id)) => id,
+        _ => {
+            return Err(internal(
+                "algebraic display step without algebraic constant",
+            ));
+        }
+    };
+    let coefficient = match id.coefficients.get(degree) {
+        Some(coefficient) => coefficient,
+        None => return Ok(()),
+    };
+    let next_degree = degree + 1;
+    if coefficient.is_zero() {
+        stack.push(TermDisplayStep::AlgebraicTerm(
+            term.clone(),
+            next_degree,
+            written,
+        ));
+        return Ok(());
+    }
+    if degree == 0 {
+        write(text, &number_text(coefficient, context)?, context)?;
+    } else {
+        write_algebraic_monomial(coefficient, degree, written, text, context)?;
+    }
+    stack.push(TermDisplayStep::AlgebraicTerm(
+        term.clone(),
+        next_degree,
+        true,
+    ));
+    Ok(())
+}
+
+/// Writes `coefficient * x^degree` (with canonical sum separator and minimal
+/// coefficient prefix) for `degree >= 1`.
+fn write_algebraic_monomial(
+    coefficient: &Rational,
+    degree: usize,
+    written: bool,
+    text: &mut String,
+    context: &mut Context,
+) -> Result<()> {
+    let negative = coefficient.is_negative();
+    if written {
+        write(text, if negative { " - " } else { " + " }, context)?;
+    } else if negative {
+        write(text, "-", context)?;
+    }
+    if !is_one(coefficient) && !is_minus_one(coefficient) {
+        let number = number_text(coefficient, context)?;
+        write(text, without_sign(&number), context)?;
+        write(text, "*", context)?;
+    }
+    write(text, "x", context)?;
+    if degree > 1 {
+        write(text, "^", context)?;
+        write(text, &(degree as u64).to_string(), context)?;
+    }
+    Ok(())
+}
+
+/// Writes the `, <index>)` suffix of a real algebraic constant.
+fn display_algebraic_suffix(index: u64, text: &mut String, context: &mut Context) -> Result<()> {
+    write(text, ", ", context)?;
+    write(text, &index.to_string(), context)?;
+    write(text, ")", context)
 }
 
 /// Writes a condition node and pushes the display steps of its children.

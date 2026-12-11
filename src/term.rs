@@ -77,6 +77,7 @@
 //! The rules of this module are stated in the component contract,
 //! `docs/components/terms/contract.md`.
 
+mod algebraic;
 mod call;
 mod condition;
 mod display;
@@ -101,8 +102,9 @@ use std::rc::Rc;
 
 use crate::context::{Storage, StorageCost};
 use crate::number::Rational;
+use crate::real_roots::RealAlgebraic;
 use crate::{Context, Result};
-use node::{TermNode, TermShape};
+use node::{ConstantShape, TermNode, TermShape};
 
 // The parser reads identifiers by the rule of symbol names, rejects the
 // reserved names and reads the exponent of a power through these; the
@@ -158,7 +160,8 @@ pub struct Term(Rc<TermNode>);
 pub enum TermKind {
     /// An exact rational number.
     Number,
-    /// A named constant, $\pi$ or $i$, an exact number other than 0.
+    /// A constant of rank 1: a named constant ($\pi$ or $i$) or a canonical
+    /// real algebraic constant, each an exact number other than 0.
     Constant,
     /// A symbol.
     Symbol,
@@ -391,6 +394,38 @@ impl Term {
     pub fn constant(name: &str, context: &mut Context) -> Result<Self> {
         let constant = symbol::constant(name)?;
         node::make_constant(constant, context)
+    }
+
+    /// Embeds a canonical [`RealAlgebraic`] number into a canonical [`Term`].
+    ///
+    /// Follows the closed-form embedding rules before constructing a rank-1
+    /// algebraic constant:
+    ///
+    /// - degree $1$ (rational $q$) embeds as the number term $q$;
+    /// - degree $2$ ($x^2 + p x + r$ with $a = -p/2$ and
+    ///   $\Delta = p^2/4 - r > 0$) embeds as $a - \sqrt{\Delta}$ (index $0$)
+    ///   or $a + \sqrt{\Delta}$ (index $1$);
+    /// - degree $n \ge 3$ with an irreducible binomial $x^n - q$ embeds as
+    ///   $-\mathrm{rootn}(q, n)$ (even $n$, $q > 0$, index $0$),
+    ///   $\mathrm{rootn}(q, n)$ ($q > 0$, other real root), or
+    ///   $-\mathrm{rootn}(-q, n)$ (odd $n$, $q < 0$, index $0$);
+    /// - every other real algebraic number embeds as a rank-1 real algebraic
+    ///   constant (`TermKind::Constant`) holding the dense ascending-degree
+    ///   coefficients of its monic minimal polynomial and its 0-based
+    ///   ascending real-root index, displaying as `root(m, k)`.
+    ///
+    /// A real algebraic constant is an exact nonzero number: it never enters
+    /// $N(t)$, its exponents in a product merge across signs, and its powers
+    /// and arithmetic are not folded into another constant.
+    ///
+    /// # Errors
+    ///
+    /// `ResourceLimit` when `max_integer_bits`, `max_exponent`, `max_depth`,
+    /// `max_nodes`, `max_storage_bytes` or `max_work` is exceeded; `Cancelled`
+    /// or `DeadlineExceeded` on request interruption; and `Fault(Internal)` if
+    /// an internal invariant is broken.
+    pub fn from_real_algebraic(value: &RealAlgebraic, context: &mut Context) -> Result<Self> {
+        algebraic::from_real_algebraic(value, context)
     }
 
     /// The canonical term of the call of the registered function `name`
@@ -973,12 +1008,36 @@ impl Term {
         }
     }
 
-    /// The name of a named constant: `pi` or `i`.
+    /// The name of a named constant: `pi` or `i`. Returns `None` for real
+    /// algebraic constants (see [`as_real_algebraic`](Term::as_real_algebraic)).
     #[must_use]
     pub fn as_constant(&self) -> Option<&str> {
         match &self.0.shape {
-            TermShape::Constant(constant) => Some(constant.name()),
-            TermShape::Number(_)
+            TermShape::Constant(ConstantShape::Named(constant)) => Some(constant.name()),
+            TermShape::Constant(ConstantShape::RealAlgebraic(_))
+            | TermShape::Number(_)
+            | TermShape::Symbol(_)
+            | TermShape::Call(_)
+            | TermShape::Power(_)
+            | TermShape::Product(_)
+            | TermShape::Sum(_, _)
+            | TermShape::Condition(_) => None,
+        }
+    }
+
+    /// The canonical `(coefficients, index)` identity of a rank-1 real
+    /// algebraic constant, where `coefficients` lists the dense
+    /// ascending-degree coefficients `[c_0, c_1, ..., c_{d-1}, 1]` of its
+    /// monic irreducible minimal polynomial ($d \ge 3$, non-binomial) and
+    /// `index` is its 0-based ascending real-root index.
+    #[must_use]
+    pub fn as_real_algebraic(&self) -> Option<(&[Rational], u64)> {
+        match &self.0.shape {
+            TermShape::Constant(ConstantShape::RealAlgebraic(id)) => {
+                Some((&id.coefficients, id.index))
+            }
+            TermShape::Constant(ConstantShape::Named(_))
+            | TermShape::Number(_)
             | TermShape::Symbol(_)
             | TermShape::Call(_)
             | TermShape::Power(_)
@@ -1142,9 +1201,15 @@ impl fmt::Debug for Term {
             TermShape::Number(value) => {
                 view.field("value", &format_args!("{value}"));
             }
-            TermShape::Constant(constant) => {
-                view.field("name", &constant.name());
-            }
+            TermShape::Constant(constant) => match constant {
+                ConstantShape::Named(named) => {
+                    view.field("name", &named.name());
+                }
+                ConstantShape::RealAlgebraic(id) => {
+                    view.field("degree", &id.coefficients.len().saturating_sub(1));
+                    view.field("index", &id.index);
+                }
+            },
             TermShape::Symbol(name) => {
                 view.field("name", name);
             }

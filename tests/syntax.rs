@@ -1177,7 +1177,6 @@ fn multi_argument_calls_constants_conditions_and_bindings_parse() {
         ("pi 1.", 3, 5),
         ("derivative(x, (x), 1)", 14, 15),
         ("derivative(x, x + 1, 1)", 16, 17),
-        ("root(x^2 - 2, 0)", 0, 4),
         ("croot(x^2 + 1, 0)", 0, 5),
     ] {
         assert_fault(&default_failure(source), FaultKind::Syntax, start, end);
@@ -1786,4 +1785,235 @@ fn deep_calls_conditions_and_long_and_on_a_2_mib_stack() {
         assert_eq!(term.children().len(), 1_000);
         drop(term);
     });
+}
+
+#[test]
+fn algebraic_literal_grammar_is_additive_and_accepts_root_p_k() {
+    let parsed_text = |src: &str| -> String {
+        let mut ctx = default_context();
+        parse(src, &mut ctx).unwrap().display(&mut ctx).unwrap()
+    };
+    let c = &mut default_context();
+
+    // Closed-form embeddings (rules 1, 2, 3) match canonical terms directly.
+    assert_eq!(parsed_text("root(x - 3/5, 0)"), "3/5");
+    assert_eq!(parsed_text("root(x^2 - 2, 0)"), "-sqrt(2)");
+    assert_eq!(parsed_text("root(x^2 - 2, 1)"), "sqrt(2)");
+    assert_eq!(parsed_text("root (x^2 - 2, 1)"), "sqrt(2)");
+    assert_eq!(parsed_text("root(x^2 - 2*x - 1, 1)"), "1 + sqrt(2)");
+    assert_eq!(parsed_text("root(x^3 - 2, 0)"), "rootn(2, 3)");
+    assert_eq!(parsed_text("root(x^3 + 2, 0)"), "-rootn(2, 3)");
+    assert_eq!(parsed_text("root(x^4 - 2, 0)"), "-rootn(2, 4)");
+    assert_eq!(parsed_text("root(x^4 - 2, 1)"), "rootn(2, 4)");
+
+    // Structural equality between parsed root(...) and direct sqrt/rootn.
+    let via_root = parse("root(x^2 - 2, 1)", c).unwrap();
+    let via_sqrt = parse("sqrt(2)", c).unwrap();
+    assert!(via_root.equals(&via_sqrt, c).unwrap());
+
+    // Local unique variable supports any non-reserved symbol name and normalizes display to `x`.
+    let via_t = parse("root(t^2 - 2, 1)", c).unwrap();
+    assert!(via_t.equals(&via_sqrt, c).unwrap());
+
+    let cubic_u = parse("root(u^3 - 3*u + 1, 1)", c).unwrap();
+    let cubic_x = parse("root(1 - 3*x + x^3, 1)", c).unwrap();
+    assert!(cubic_u.equals(&cubic_x, c).unwrap());
+    assert_eq!(cubic_u.kind(), TermKind::Constant);
+    assert_eq!(cubic_u.display(c).unwrap(), "root(1 - 3*x + x^3, 1)");
+
+    // Reducible, non-monic, and computed index expressions normalize cleanly.
+    assert_eq!(parsed_text("root(2*x^2 - 4, 1)"), "sqrt(2)");
+    assert_eq!(parsed_text("root((x^2 - 2)*(x^2 - 3), 2)"), "sqrt(2)");
+    assert_eq!(parsed_text("root(x^2 - 2, 2 - 1)"), "sqrt(2)");
+    assert_eq!(parsed_text("root(x^2 - 2, root(t - 1, 0))"), "sqrt(2)");
+
+    // Algebraic constants work in arithmetic and never enter N(t).
+    assert_eq!(
+        parsed_text("root(x^3 - 3*x + 1, 1) / root(x^3 - 3*x + 1, 1)"),
+        "1"
+    );
+    assert_eq!(
+        parsed_text("root(x^3 - 3*x + 1, 1)^2"),
+        "root(1 - 3*x + x^3, 1)^2"
+    );
+
+    // Condition position: comparison LHS and predicates accept `root(p, k)`.
+    let cmp = parse_condition("root(x^3 - 3*x + 1, 0) < 0", c).unwrap();
+    assert_eq!(cmp.display(c).unwrap(), "root(1 - 3*x + x^3, 0) < 0");
+    let conj = parse_condition(
+        "and(root(x^3 - 3*x + 1, 1) > 0, is_real(root(x^3 - 3*x + 1, 1)))",
+        c,
+    )
+    .unwrap();
+    assert_eq!(
+        conj.display(c).unwrap(),
+        "and(root(1 - 3*x + x^3, 1) > 0, is_real(root(1 - 3*x + x^3, 1)))"
+    );
+
+    // Additive guarantee: bare `root` stays an ordinary symbol everywhere.
+    let bare = parse("root", c).unwrap();
+    assert_eq!(bare.as_symbol(), Some("root"));
+    assert_eq!(parsed_text("root + 1"), "1 + root");
+    assert_eq!(
+        parsed_text("derivative(root^2, root, 1)"),
+        "derivative(root^2, root, 1)"
+    );
+    let (bname, bval) = parse_binding("root = 2", c).unwrap();
+    assert_eq!(bname, "root");
+    assert_eq!(bval.display(c).unwrap(), "2");
+    let scope = parse_scope("root: real", c).unwrap();
+    assert_eq!(scope.len(), 1);
+    let cmp_bare = parse_condition("root == 1", c).unwrap();
+    assert_eq!(cmp_bare.display(c).unwrap(), "root == 1");
+}
+
+#[test]
+fn algebraic_literal_grammar_rejects_bad_arity_poly_and_index() {
+    // Wrong arity fails during reading with Syntax spanning the entire call.
+    for source in ["root()", "root(x^2 - 2)", "root(x^2 - 2, 0, 1)"] {
+        assert_fault(&default_failure(source), FaultKind::Syntax, 0, source.len());
+    }
+
+    // Constant, 0-symbol, zero, or non-polynomial first argument -> OutsideDomain.
+    for source in [
+        "root(2, 0)",
+        "root(0, 0)",
+        "root(x - x, 0)",
+        "root(pi, 0)",
+        "root(sin(x), 0)",
+        "root(1/x, 0)",
+        "root(x + pi, 0)",
+        "root(sqrt(x), 0)",
+        "root(0*x^(-1), 0)",
+    ] {
+        assert_fault(
+            &default_failure(source),
+            FaultKind::OutsideDomain,
+            0,
+            source.len(),
+        );
+    }
+
+    // Multi-variable polynomial -> UnknownSymbol.
+    for source in ["root(x^2 + y^2 - 1, 0)", "root(x*y - 1, 0)"] {
+        assert_fault(
+            &default_failure(source),
+            FaultKind::UnknownSymbol,
+            0,
+            source.len(),
+        );
+    }
+
+    // Negative, non-integer, symbolic, constant, or out-of-range index -> OutsideDomain.
+    for source in [
+        "root(x^2 - 2, -1)",
+        "root(x^2 - 2, 1/2)",
+        "root(x^2 - 2, y)",
+        "root(x^2 - 2, pi)",
+        "root(x^2 - 2, 2)",
+        "root(x^2 + 1, 0)",
+    ] {
+        assert_fault(
+            &default_failure(source),
+            FaultKind::OutsideDomain,
+            0,
+            source.len(),
+        );
+    }
+
+    // Index above max_exponent -> ResourceLimit(Exponent).
+    let over = "root(x^2 - 2, 4097)";
+    assert_limit(&default_failure(over), LimitField::Exponent, 0, over.len());
+
+    // Polynomial collapsing to degree 0 after expansion fails OutsideDomain before index limit.
+    let collapsed = "root((x + 1)*(x - 1) - x^2, 4097)";
+    assert_fault(
+        &default_failure(collapsed),
+        FaultKind::OutsideDomain,
+        0,
+        collapsed.len(),
+    );
+
+    // Index width cap is uniformly u32::MAX (matching RealAlgebraic::from_root) for all large k.
+    for huge_src in [
+        "root(x^2 - 2, 4294967296)",
+        "root(x^2 - 2, 9223372036854775808)",
+    ] {
+        let mut wide = context(Limits::new().with_max_exponent(u64::MAX));
+        let err = parse(huge_src, &mut wide).unwrap_err();
+        assert_limit(&err, LimitField::Exponent, 0, huge_src.len());
+        assert_eq!(err.exceeded().unwrap().allowed(), u64::from(u32::MAX));
+    }
+
+    // FunctionValue::parse: valid root(p, k) (including domain-clean log/atan on algebraic constants)
+    // and rejection of non-polynomial piecewise or leaked local-variable domain conditions.
+    {
+        use kalyx::assumptions::Assumptions;
+        use kalyx::functions::FunctionValue;
+
+        let c = &mut default_context();
+        let fv_sqrt2 = FunctionValue::parse("root(x^2 - 2, 1)", Assumptions::new(), c).unwrap();
+        assert_eq!(fv_sqrt2.term().display(c).unwrap(), "sqrt(2)");
+        assert_eq!(fv_sqrt2.condition().display(c).unwrap(), "true");
+
+        let fv_log =
+            FunctionValue::parse("log(root(x^3 - 3*x + 1, 1))", Assumptions::new(), c).unwrap();
+        assert_eq!(
+            fv_log.term().display(c).unwrap(),
+            "log(root(1 - 3*x + x^3, 1))"
+        );
+        assert_eq!(fv_log.condition().display(c).unwrap(), "true");
+
+        let fv_atan =
+            FunctionValue::parse("atan(2*root(x^3 - 3*x + 1, 1))", Assumptions::new(), c).unwrap();
+        assert_eq!(
+            fv_atan.term().display(c).unwrap(),
+            "atan(2*root(1 - 3*x + x^3, 1))"
+        );
+        assert_eq!(fv_atan.condition().display(c).unwrap(), "true");
+
+        for bad_fv in [
+            "root(piecewise(1/t > 0, t^2 - 2, t^2 - 2), 1)",
+            "root(piecewise(t > 0, t^2 - 2, undefined), 1)",
+            "root(t^2 - 2 + 0*log(t), 1)",
+            "x + root(x^2 - 2 + 0*log(x), 1)",
+            "rootn(x, root(x^3 - 3*x + 1, 1))",
+        ] {
+            let err = FunctionValue::parse(bad_fv, Assumptions::new(), c).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::Fault(FaultKind::OutsideDomain),
+                "{bad_fv}: {err}"
+            );
+        }
+    }
+
+    // Reading order: syntax errors later in the input report before build-stage OutsideDomain.
+    assert_fault(
+        &default_failure("root(2, 0) + foo(y)"),
+        FaultKind::Syntax,
+        13,
+        16,
+    );
+
+    // Exact work limit & cancellation on `root(x^3 - 3*x + 1, 1)` preserve retained storage.
+    let src = "root(x^3 - 3*x + 1, 1)";
+    let c = &mut default_context();
+    let expected = parse(src, c).unwrap();
+    assert_eq!(expected.display(c).unwrap(), "root(1 - 3*x + x^3, 1)");
+    let exact_work = {
+        let mut measure = default_context();
+        let _ = parse(src, &mut measure).unwrap();
+        measure.work_used()
+    };
+    let mut exact = context(Limits::new().with_max_work(exact_work));
+    assert!(parse(src, &mut exact).is_ok());
+    let mut short = context(Limits::new().with_max_work(exact_work - 1));
+    let err = parse(src, &mut short).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::Work)
+    );
+    assert_eq!(short.retained(), Storage::ZERO);
 }

@@ -279,8 +279,12 @@ The parser returns a value or one of these errors, and no other kind:
 - `Fault(Unsupported)` for a reserved name (`pi`, `i`, `undefined`) in a
   symbol-name slot (`derivative` variable, binding name or scope symbol);
 - `Fault(OutsideDomain)` when `undefined` is evaluated, for an exact argument
-  outside a registered function's domain, or for a non-integer or negative
-  `derivative` order;
+  outside a registered function's domain, for a non-integer or negative
+  `derivative` order, or for a `root(p, k)` literal whose first argument has
+  no free symbol or is not a univariate rational polynomial, or whose index is
+  negative, non-integer, non-numeric or out of range for the real roots of `p`;
+- `Fault(UnknownSymbol)` for a `root(p, k)` literal whose first argument holds
+  more than one distinct free symbol;
 - `Fault(ContradictoryAssumptions)` in `parse_scope` when two facts for the
   same symbol contradict each other;
 - `Fault(NonIntegerExponent)` for a power exponent that is not an integer
@@ -289,15 +293,18 @@ The parser returns a value or one of these errors, and no other kind:
   or of a product with the coefficient 0, from the strict evaluation of the
   term core;
 - `ResourceLimit` naming `max_input_bytes`, `max_depth` or `max_nodes` from
-  the parser, `max_integer_bits` from a literal or the term core,
-  `max_exponent` from an exponent, `rootn` degree, `derivative` order or the
-  term core, `max_nodes`, `max_storage_bytes` or `max_depth` from the term
-  core or assumption system, and `max_work`;
+  the parser, `max_integer_bits` from a literal, the term core, or polynomial
+  expansion and real-root isolation in `root(p, k)`, `max_exponent` from an
+  exponent, `rootn` degree, `derivative` order, `root` index (capped at
+  `u32::MAX`, matching `RealAlgebraic::from_root`), polynomial-degree expansion
+  in `root(p, k)`, or the term core, `max_nodes`, `max_storage_bytes` or
+  `max_depth` from the term core, assumption system or real-root isolation in
+  `root(p, k)` (which may report `LimitScope::Temporary`), and `max_work`;
 - `Cancelled` and `DeadlineExceeded`, the request failures of the charges;
 - `Fault(Internal)`, only when an internal invariant is broken.
 
-It never returns `Fault(UnknownSymbol)` or `Fault(NotPolynomial)`, which
-belong to later stages of a request, and it never panics
+It never returns `Fault(NotPolynomial)`, which belongs to later stages of a
+request, and it never panics
 ([convention 12](../../conventions/public-api.md#12-no-panic)).
 
 **Order of failures.** When an input breaks more than one rule, the parser
@@ -425,22 +432,26 @@ stack that does not grow with its nesting.
 
 ### Calls, reserved names and command words
 
-Registered functions (queried from the function registry) and the special
-forms `piecewise`, `derivative` and `substitute` parse in value position;
-condition connectives and predicates parse in condition position; unknown
-call heads fail with `Syntax` at the head name alone; `pi` and `i` parse as
-named constants, `undefined` fails with `OutsideDomain` if evaluated, and
-using any of the three in a symbol-name slot fails with `Unsupported`;
-command words are ordinary symbols.
+Registered functions (queried from the function registry), the special forms
+`piecewise`, `derivative` and `substitute`, and the real algebraic literal
+`root(p, k)` parse in value position (and on the left of a comparison in
+condition position), while bare `root` remains an ordinary symbol; condition
+connectives and predicates parse in condition position; unknown call heads fail
+with `Syntax` at the head name alone; `pi` and `i` parse as named constants,
+`undefined` fails with `OutsideDomain` if evaluated, and using any of the three
+in a symbol-name slot fails with `Unsupported`; command words are ordinary
+symbols.
 
 - **Implemented here.** `identifier`, `condition_identifier`, `condition_call`,
   `value_call_kind`, `call_variable_arg`, `start_binding` and `read_one_fact`
-  in `src/syntax/parser.rs`, with `registry::lookup`/`record` and
-  `is_reserved` of the term core.
+  in `src/syntax/parser.rs`, `build_real_root` in `src/syntax/build.rs`, with
+  `registry::lookup`/`record` and `is_reserved` of the term core.
 - **Evidence.** `function_call_syntax_is_unsupported`,
   `reserved_names_are_unsupported`, `command_words_are_ordinary_names`,
-  `failures_come_in_reading_order` and
-  `multi_argument_calls_constants_conditions_and_bindings_parse`.
+  `failures_come_in_reading_order`,
+  `multi_argument_calls_constants_conditions_and_bindings_parse`,
+  `algebraic_literal_grammar_is_additive_and_accepts_root_p_k` and
+  `algebraic_literal_grammar_rejects_bad_arity_poly_and_index`.
 
 ### Terms and scopes through their core constructors
 
@@ -501,13 +512,14 @@ into the same term, and the display text of every canonical condition term
 parses back through `parse_condition` into the same condition, under limits
 that admit the text.
 
-- **Implemented here.** The extended grammar covering named constants,
-  registered calls, formal calls (`piecewise`, `derivative`, `substitute`)
-  and rank-7 conditions.
+- **Implemented here.** The extended grammar covering named constants, real
+  algebraic constants (`root(p, k)`), registered calls, formal calls
+  (`piecewise`, `derivative`, `substitute`) and rank-7 conditions.
 - **Evidence.** `the_display_of_a_term_reads_back`, and, in
   `tests/syntax_properties.rs`,
-  `display_text_reads_back_as_the_same_term` and
-  `seeded_1000_displayed_terms_and_conditions_parse_back_equal`.
+  `display_text_reads_back_as_the_same_term`,
+  `seeded_1000_displayed_terms_and_conditions_parse_back_equal` and
+  `seeded_1000_real_algebraic_and_term_constants_display_parse_roundtrip`.
 
 ### Accounting under the request context
 

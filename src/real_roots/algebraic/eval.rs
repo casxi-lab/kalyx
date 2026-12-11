@@ -358,9 +358,10 @@ enum EvalFrame<'a> {
     RootN,
 }
 
-/// Evaluates a ground canonical [`Term`] built from exact rationals, sums,
-/// products, integer powers, `sqrt`, and `rootn` into a canonical
-/// [`RealAlgebraic`] value using an explicit heap stack (no native recursion).
+/// Evaluates a ground canonical [`Term`] built from exact rationals, rank-1
+/// real algebraic constants, sums, products, integer powers, `sqrt`, and
+/// `rootn` into a canonical [`RealAlgebraic`] value using an explicit heap
+/// stack (no native recursion).
 ///
 /// Zero-coefficient product and sum witnesses (such as $0 \cdot b^{-1}$ or
 /// $b^{-1} - b^{-1}$) are evaluated strictly so hidden divisions by zero or
@@ -404,11 +405,16 @@ fn evaluate_algebraic_term_inner(term: &Term, context: &mut Context) -> Result<R
                     ));
                 }
                 TermKind::Constant => {
-                    return Err(Error::new(
-                        FaultKind::OutsideDomain,
-                        None,
-                        "constant is not a real algebraic number",
-                    ));
+                    if let Some((coeffs, index)) = node.as_real_algebraic() {
+                        let alg = real_algebraic_from_dense_id(coeffs, index, context)?;
+                        values.push(alg);
+                    } else {
+                        return Err(Error::new(
+                            FaultKind::OutsideDomain,
+                            None,
+                            "constant is not a real algebraic number",
+                        ));
+                    }
                 }
                 TermKind::Condition => {
                     return Err(Error::new(
@@ -558,4 +564,24 @@ fn evaluate_algebraic_term_inner(term: &Term, context: &mut Context) -> Result<R
     values
         .pop()
         .ok_or_else(|| internal("algebraic term evaluation produced no value"))
+}
+
+/// Reconstructs a canonical [`RealAlgebraic`] from a rank-1 real algebraic
+/// constant's dense ascending-degree minimal polynomial coefficients and
+/// 0-based ascending real-root index.
+fn real_algebraic_from_dense_id(
+    coeffs: &[Rational],
+    index: u64,
+    context: &mut Context,
+) -> Result<RealAlgebraic> {
+    let ring = PolynomialRing::new(Rationals, "x", context)?;
+    let x = ring.generator(context)?;
+    let mut poly = ring.zero(context)?;
+    for coeff in coeffs.iter().rev() {
+        context.charge(1)?;
+        let prod = ring.multiply(&poly, &x, context)?;
+        let c = ring.constant(coeff, context)?;
+        poly = ring.add(&prod, &c, context)?;
+    }
+    RealAlgebraic::from_root(&poly, index, context)
 }

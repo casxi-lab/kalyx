@@ -479,6 +479,19 @@ fn push_syntax_children(
             });
             Ok(())
         }
+        SyntaxShape::RealRoot { polynomial, index } => {
+            check_child(*polynomial, parent, range)?;
+            check_child(*index, parent, range)?;
+            stack.push(SyntaxStep::Eval {
+                index: *index,
+                opaque,
+            });
+            stack.push(SyntaxStep::Eval {
+                index: *polynomial,
+                opaque: true,
+            });
+            Ok(())
+        }
         SyntaxShape::Comparison { left, right, .. } => {
             check_child(*left, parent, range)?;
             check_child(*right, parent, range)?;
@@ -819,6 +832,26 @@ fn finish_syntax_node(
                 term,
                 condition,
                 had_undefined_branch: rhs_undef,
+            })
+        }
+        SyntaxShape::RealRoot { polynomial, index } => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let poly_val = take_val(vals, polynomial, range)?;
+            let index_val = take_val(vals, index, range)?;
+            if poly_val.had_undefined_branch || domain::is_truth(&poly_val.condition) != Some(true)
+            {
+                return Err(Error::new(
+                    FaultKind::OutsideDomain,
+                    range.span(),
+                    "algebraic root polynomial must be a total univariate rational polynomial",
+                ));
+            }
+            let term =
+                crate::syntax::build_real_root(&poly_val.term, &index_val.term, range, context)?;
+            Ok(BuiltValue {
+                term,
+                condition: index_val.condition,
+                had_undefined_branch: index_val.had_undefined_branch,
             })
         }
         SyntaxShape::Comparison {

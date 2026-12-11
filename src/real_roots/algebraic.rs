@@ -237,10 +237,6 @@ impl RealAlgebraic {
 
     /// Crate-internal reference to the irreducible minimal polynomial for
     /// irrational values (`None` for rationals).
-    #[allow(
-        dead_code,
-        reason = "consumed by term algebraic-constant embedding in later batches"
-    )]
     #[must_use]
     pub(crate) const fn irrational_minpoly(&self) -> Option<&Polynomial<Rationals>> {
         match &self.repr {
