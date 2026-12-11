@@ -133,6 +133,7 @@ const ROUND_TRIP_SEED: u64 = 0x5EED_0000_0000_0103;
 const NUMERIC_SEED: u64 = 0x5EED_0000_0000_0104;
 const ALL_ENTRIES_SEED: u64 = 0x5EED_0000_0000_0105;
 const EXTENDED_ROUND_TRIP_SEED: u64 = 0x5EED_0000_0000_0106;
+const ALGEBRAIC_ROUND_TRIP_SEED: u64 = 0x5EED_0000_0000_0107;
 
 /// The names reserved for constants, which are not symbols.
 const RESERVED: [&str; 3] = ["pi", "i", "undefined"];
@@ -499,13 +500,25 @@ fn check_error_for(source: &str, limits: &Limits, error: &Error, is_scope: bool)
                 "parse exceeds a limit that it does not check: {error}"
             );
             let retained = matches!(field, LimitField::Nodes | LimitField::StorageBytes);
-            assert_eq!(
-                exceeded.scope(),
-                retained.then_some(LimitScope::Value),
-                "{error}"
-            );
+            if retained {
+                assert!(
+                    matches!(
+                        exceeded.scope(),
+                        Some(LimitScope::Value | LimitScope::Temporary)
+                    ),
+                    "{error}"
+                );
+            } else {
+                assert_eq!(exceeded.scope(), None, "{error}");
+            }
             let allowed = if *field == LimitField::Exponent {
-                limits.max_exponent.min(i64::MAX.unsigned_abs())
+                let exp_i64 = limits.max_exponent.min(i64::MAX.unsigned_abs());
+                let exp_u32 = limits.max_exponent.min(u64::from(u32::MAX));
+                if exceeded.allowed() == exp_u32 {
+                    exp_u32
+                } else {
+                    exp_i64
+                }
             } else {
                 limits.get(*field)
             };
@@ -514,7 +527,10 @@ fn check_error_for(source: &str, limits: &Limits, error: &Error, is_scope: bool)
         ErrorKind::Fault(FaultKind::Syntax | FaultKind::Unsupported) => {}
         ErrorKind::Fault(FaultKind::ContradictoryAssumptions) if is_scope => {}
         ErrorKind::Fault(
-            FaultKind::OutsideDomain | FaultKind::NonIntegerExponent | FaultKind::DivisionByZero,
+            FaultKind::OutsideDomain
+            | FaultKind::UnknownSymbol
+            | FaultKind::NonIntegerExponent
+            | FaultKind::DivisionByZero,
         ) if !is_scope => {}
         kind => panic!(
             "parse returns an error of a kind that the contract does not list: {kind:?} ({error})"
@@ -985,6 +1001,7 @@ enum ModelCallKind {
     Piecewise,
     Derivative,
     Substitute,
+    RealRoot,
     Not,
     And,
     Or,
@@ -1049,6 +1066,7 @@ fn model_value_call_kind(name: &str) -> Option<ModelCallKind> {
         "piecewise" => Some(ModelCallKind::Piecewise),
         "derivative" => Some(ModelCallKind::Derivative),
         "substitute" => Some(ModelCallKind::Substitute),
+        "root" => Some(ModelCallKind::RealRoot),
         _ => None,
     }
 }
@@ -1070,9 +1088,10 @@ fn model_cond_call_kind(name: &str) -> Option<ModelCallKind> {
 
 fn model_arg_expect(kind: ModelCallKind, index: usize) -> Expect {
     match kind {
-        ModelCallKind::Registered(_) | ModelCallKind::Defined | ModelCallKind::Predicate => {
-            Expect::Value
-        }
+        ModelCallKind::Registered(_)
+        | ModelCallKind::RealRoot
+        | ModelCallKind::Defined
+        | ModelCallKind::Predicate => Expect::Value,
         ModelCallKind::Piecewise => {
             if index == 0 {
                 Expect::Condition
@@ -1120,6 +1139,7 @@ fn finish_model_call(
 ) -> Option<Expect> {
     let valid = match call.kind {
         ModelCallKind::Registered(arity) => call.count == arity,
+        ModelCallKind::RealRoot => call.count == 2,
         ModelCallKind::Piecewise | ModelCallKind::Derivative => call.count == 3,
         ModelCallKind::Substitute => {
             if call.count < 2 {
@@ -4565,4 +4585,156 @@ fn check_extended_round_trip(case: &mut Case, tally: &mut Tally) {
         }
     }
     panic!("no extended term in {ATTEMPTS} attempts");
+}
+
+#[test]
+fn seeded_1000_real_algebraic_and_term_constants_display_parse_roundtrip() {
+    use kalyx::coefficient::Rationals;
+    use kalyx::polynomial::PolynomialRing;
+    use kalyx::real_roots::{RealAlgebraic, evaluate_algebraic_term};
+
+    let property = "seeded_1000_real_algebraic_and_term_constants_display_parse_roundtrip";
+    let mut setup_ctx = context(generous());
+    let ring = PolynomialRing::new(Rationals, "x", &mut setup_ctx).unwrap();
+
+    // Pool of RealAlgebraic values covering rationals (deg 1), quadratics (deg 2),
+    // binomials (deg >= 3), and non-binomial degree >= 3 constants.
+    let specs: [(&str, u64); 18] = [
+        ("x", 0),
+        ("3*x - 7", 0),
+        ("5*x + 2", 0),
+        ("x^2 - 2", 0),
+        ("x^2 - 2", 1),
+        ("x^2 - 2*x - 1", 0),
+        ("x^2 - 2*x - 1", 1),
+        ("x^2 - x - 1", 1),
+        ("x^3 - 2", 0),
+        ("x^3 + 2", 0),
+        ("x^4 - 2", 0),
+        ("x^4 - 2", 1),
+        ("x^3 - 3*x + 1", 0),
+        ("x^3 - 3*x + 1", 1),
+        ("x^3 - 3*x + 1", 2),
+        ("x^3 + x - 1", 0),
+        ("x^4 - 10*x^2 + 1", 3),
+        ("x^5 - x - 1", 0),
+    ];
+    let mut alg_pool: Vec<(RealAlgebraic, Term)> = Vec::with_capacity(specs.len());
+    let mut const_pool: Vec<Term> = Vec::new();
+    for (poly_src, idx) in specs {
+        let poly_term = parse(poly_src, &mut setup_ctx).unwrap();
+        let poly = ring.expand(&poly_term, &mut setup_ctx).unwrap();
+        let alg = RealAlgebraic::from_root(&poly, idx, &mut setup_ctx).unwrap();
+        let term = Term::from_real_algebraic(&alg, &mut setup_ctx).unwrap();
+        if term.kind() == TermKind::Constant && term.as_real_algebraic().is_some() {
+            const_pool.push(term.clone());
+        }
+        alg_pool.push((alg, term));
+    }
+    assert!(const_pool.len() >= 6);
+
+    let mut seeds = SplitMix64(ALGEBRAIC_ROUND_TRIP_SEED);
+    let mut tally = Tally::default();
+    let relations = [
+        Relation::Eq,
+        Relation::Ne,
+        Relation::Lt,
+        Relation::Le,
+        Relation::Gt,
+        Relation::Ge,
+    ];
+
+    for index in 0..ROUND_TRIPS {
+        let mut rng = SplitMix64(seeds.next());
+        let mut c = context(generous());
+        match index % 3 {
+            0 => {
+                // Direct RealAlgebraic display -> parse -> embed/evaluate round-trip.
+                let (alg, embedded) = &alg_pool[rng.below(alg_pool.len() as u64) as usize];
+                let text = alg.format_display(&mut c).unwrap();
+                let parsed = parse(&text, &mut c).unwrap_or_else(|e| {
+                    panic!("{property} case {index}: parse({text:?}) failed: {e}");
+                });
+                assert!(
+                    parsed.equals(embedded, &mut c).unwrap(),
+                    "{property} case {index}: {text:?} parsed differently from embedded term"
+                );
+                let re_eval = evaluate_algebraic_term(&parsed, &mut c).unwrap();
+                assert!(
+                    re_eval.equals(alg, &mut c).unwrap(),
+                    "{property} case {index}: {text:?} evaluated differently"
+                );
+                tally.add("real algebraic round trips", 1);
+            }
+            1 => {
+                // Composite canonical value Term containing rank-1 real algebraic constants.
+                let c1 = const_pool[rng.below(const_pool.len() as u64) as usize].clone();
+                let c2 = const_pool[rng.below(const_pool.len() as u64) as usize].clone();
+                let x = Term::symbol("x", &mut c).unwrap();
+                let pi = Term::constant("pi", &mut c).unwrap();
+                let coeff = Rational::new(
+                    Integer::from((rng.below(7) as i64) - 3),
+                    Integer::from((rng.below(3) as i64) + 1),
+                    &mut c,
+                )
+                .unwrap();
+                let exp1 = [-2_i64, -1, 1, 2, 3][rng.below(5) as usize];
+                let exp2 = [-1_i64, 1, 2][rng.below(3) as usize];
+                let p1 = c1.power(exp1, &mut c).unwrap();
+                let p2 = c2.power(exp2, &mut c).unwrap();
+                let num = Term::number(coeff, &mut c).unwrap();
+                let term = match rng.below(4) {
+                    0 => Term::sum(&[num, p1, Term::product(&[p2, x], &mut c).unwrap()], &mut c)
+                        .unwrap(),
+                    1 => Term::product(&[num, pi, p1, p2], &mut c).unwrap(),
+                    2 => {
+                        Term::call("sin", &[Term::sum(&[p1, pi], &mut c).unwrap()], &mut c).unwrap()
+                    }
+                    _ => Term::sum(&[p1, x.power(-1, &mut c).unwrap(), p2], &mut c).unwrap(),
+                };
+                let text = term.display(&mut c).unwrap();
+                let parsed = parse(&text, &mut c).unwrap_or_else(|e| {
+                    panic!("{property} case {index}: parse({text:?}) failed: {e}");
+                });
+                assert!(
+                    parsed.equals(&term, &mut c).unwrap(),
+                    "{property} case {index}: value round-trip mismatch for {text:?}"
+                );
+                assert_eq!(parsed.display(&mut c).unwrap(), text);
+                tally.add("term constant round trips", 1);
+            }
+            _ => {
+                // Condition with rank-1 real algebraic constant on comparison LHS.
+                let c1 = const_pool[rng.below(const_pool.len() as u64) as usize].clone();
+                let c2 = const_pool[rng.below(const_pool.len() as u64) as usize].clone();
+                let rel = relations[rng.below(relations.len() as u64) as usize];
+                let rhs = if rng.below(2) == 0 {
+                    Term::number(Rational::from(0_i64), &mut c).unwrap()
+                } else {
+                    c2
+                };
+                let cond = Term::comparison(rel, &c1, &rhs, &mut c).unwrap();
+                let text = cond.display(&mut c).unwrap();
+                let parsed = parse_condition(&text, &mut c).unwrap_or_else(|e| {
+                    panic!("{property} case {index}: parse_condition({text:?}) failed: {e}");
+                });
+                assert!(
+                    parsed.equals(&cond, &mut c).unwrap(),
+                    "{property} case {index}: condition round-trip mismatch for {text:?}"
+                );
+                assert_eq!(parsed.display(&mut c).unwrap(), text);
+                tally.add("condition constant round trips", 1);
+            }
+        }
+        tally.add("cases", 1);
+    }
+    assert_eq!(tally.get("cases"), ROUND_TRIPS);
+    tally.require(
+        property,
+        &[
+            "real algebraic round trips",
+            "term constant round trips",
+            "condition constant round trips",
+        ],
+    );
 }

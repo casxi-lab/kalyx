@@ -5888,3 +5888,364 @@ mod condition_properties {
 fn condition_terms_normalize_under_strong_kleene_and_rank_7_order() {
     condition_properties::run();
 }
+
+mod algebraic_constant_properties {
+    use super::*;
+    use kalyx::coefficient::Rationals;
+    use kalyx::context::StorageCost;
+    use kalyx::polynomial::PolynomialRing;
+    use kalyx::real_roots::RealAlgebraic;
+    use kalyx::syntax::parse;
+
+    const ALGEBRAIC_CONSTANT_SEED: u64 = 0x5EED_0000_0000_0021;
+
+    /// Builds a diverse pool of rank-1 real algebraic constants spanning
+    /// degrees 3, 4 and 5, varying coefficients, fractions and root indices.
+    fn constant_pool(ctx: &mut Context) -> Vec<(Term, RealAlgebraic)> {
+        let ring = PolynomialRing::new(Rationals, "x", ctx).unwrap();
+        let specs: [(&str, u64); 12] = [
+            ("x^3 - 3*x + 1", 0),
+            ("x^3 - 3*x + 1", 1),
+            ("x^3 - 3*x + 1", 2),
+            ("x^3 - 2*x - 5", 0),
+            ("x^3 + x - 1", 0),
+            ("2*x^3 + 2*x - 1", 0),
+            ("x^3 - 6*x + 2", 0),
+            ("x^3 - 6*x + 2", 2),
+            ("x^4 - 10*x^2 + 1", 0),
+            ("x^4 - 10*x^2 + 1", 3),
+            ("x^4 - 4*x^2 + x + 1", 1),
+            ("x^5 - x - 1", 0),
+        ];
+        let mut pool = Vec::with_capacity(specs.len());
+        for (poly_src, idx) in specs {
+            let poly_term = parse(poly_src, ctx).unwrap();
+            let poly = ring.expand(&poly_term, ctx).unwrap();
+            let alg = RealAlgebraic::from_root(&poly, idx, ctx).unwrap();
+            let term = Term::from_real_algebraic(&alg, ctx).unwrap();
+            assert_eq!(term.kind(), TermKind::Constant, "{poly_src} root {idx}");
+            assert_eq!(term.as_constant(), None);
+            assert!(term.as_real_algebraic().is_some());
+            pool.push((term, alg));
+        }
+        pool
+    }
+
+    /// Independent reference total order matching `Order.lean:114-131`:
+    /// rank first; within rank 1, named constants by bytes before real
+    /// algebraic constants ordered by degree, ascending-degree coefficients,
+    /// then 0-based root index.
+    fn ref_order(left: &Term, right: &Term, ctx: &mut Context) -> Ordering {
+        let rank_cmp = left.kind().rank().cmp(&right.kind().rank());
+        if rank_cmp != Ordering::Equal {
+            return rank_cmp;
+        }
+        match left.kind() {
+            TermKind::Number => left
+                .as_number()
+                .unwrap()
+                .compare(right.as_number().unwrap(), ctx)
+                .unwrap(),
+            TermKind::Constant => match (left.as_constant(), right.as_constant()) {
+                (Some(a), Some(b)) => a.as_bytes().cmp(b.as_bytes()),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => {
+                    let (ca, ia) = left.as_real_algebraic().unwrap();
+                    let (cb, ib) = right.as_real_algebraic().unwrap();
+                    let by_len = ca.len().cmp(&cb.len());
+                    if by_len != Ordering::Equal {
+                        return by_len;
+                    }
+                    for (ra, rb) in ca.iter().zip(cb.iter()) {
+                        let cmp = ra.compare(rb, ctx).unwrap();
+                        if cmp != Ordering::Equal {
+                            return cmp;
+                        }
+                    }
+                    ia.cmp(&ib)
+                }
+            },
+            TermKind::Symbol => left
+                .as_symbol()
+                .unwrap()
+                .as_bytes()
+                .cmp(right.as_symbol().unwrap().as_bytes()),
+            TermKind::Call => {
+                let by_name = left
+                    .as_call()
+                    .unwrap()
+                    .as_bytes()
+                    .cmp(right.as_call().unwrap().as_bytes());
+                if by_name != Ordering::Equal {
+                    return by_name;
+                }
+                for (a, b) in left.children().iter().zip(right.children().iter()) {
+                    let cmp = ref_order(a, b, ctx);
+                    if cmp != Ordering::Equal {
+                        return cmp;
+                    }
+                }
+                left.children().len().cmp(&right.children().len())
+            }
+            TermKind::Power => {
+                let (ba, ea) = left.as_power().unwrap();
+                let (bb, eb) = right.as_power().unwrap();
+                let by_base = ref_order(ba, bb, ctx);
+                if by_base != Ordering::Equal {
+                    return by_base;
+                }
+                ea.cmp(&eb)
+            }
+            TermKind::Product => {
+                let (ca, fa) = left.as_product().unwrap();
+                let (cb, fb) = right.as_product().unwrap();
+                for (a, b) in fa.iter().zip(fb.iter()) {
+                    let cmp = ref_order(a, b, ctx);
+                    if cmp != Ordering::Equal {
+                        return cmp;
+                    }
+                }
+                let by_len = fa.len().cmp(&fb.len());
+                if by_len != Ordering::Equal {
+                    return by_len;
+                }
+                ca.compare(cb, ctx).unwrap()
+            }
+            TermKind::Sum => {
+                let (ka, ca, ma) = left.as_sum().unwrap();
+                let (kb, cb, mb) = right.as_sum().unwrap();
+                for ((a_core, a_coeff), (b_core, b_coeff)) in
+                    ma.iter().zip(ca.iter()).zip(mb.iter().zip(cb.iter()))
+                {
+                    let by_core = ref_order(a_core, b_core, ctx);
+                    if by_core != Ordering::Equal {
+                        return by_core;
+                    }
+                    let by_coeff = a_coeff.compare(b_coeff, ctx).unwrap();
+                    if by_coeff != Ordering::Equal {
+                        return by_coeff;
+                    }
+                }
+                let by_len = ma.len().cmp(&mb.len());
+                if by_len != Ordering::Equal {
+                    return by_len;
+                }
+                ka.compare(kb, ctx).unwrap()
+            }
+            _ => left.compare(right, ctx).unwrap(),
+        }
+    }
+
+    fn draw_atom(rng: &mut SplitMix64, pool: &[(Term, RealAlgebraic)], ctx: &mut Context) -> Term {
+        match rng.below(10) {
+            0..=4 => pool[rng.index(pool.len())].0.clone(),
+            5 => Term::constant("pi", ctx).unwrap(),
+            6 => Term::constant("i", ctx).unwrap(),
+            7 => Term::symbol(NAMES[rng.index(NAMES.len())], ctx).unwrap(),
+            8 => {
+                let (n, d) = NUMBERS[rng.index(NUMBERS.len())];
+                let q = Rational::new(Integer::from(n), Integer::from(d), ctx).unwrap();
+                Term::number(q, ctx).unwrap()
+            }
+            _ => {
+                let inner = pool[rng.index(pool.len())].0.clone();
+                Term::call("sin", &[inner], ctx).unwrap()
+            }
+        }
+    }
+
+    fn rebuild_term(term: &Term, ctx: &mut Context) -> Term {
+        match term.kind() {
+            TermKind::Number => Term::number(term.as_number().unwrap().clone(), ctx).unwrap(),
+            TermKind::Constant => {
+                if let Some(name) = term.as_constant() {
+                    Term::constant(name, ctx).unwrap()
+                } else {
+                    // Round-trip via display -> parse for real algebraic constants.
+                    let text = term.display(ctx).unwrap();
+                    parse(&text, ctx).unwrap()
+                }
+            }
+            TermKind::Symbol => Term::symbol(term.as_symbol().unwrap(), ctx).unwrap(),
+            TermKind::Call => {
+                let args: Vec<Term> = term
+                    .children()
+                    .iter()
+                    .map(|ch| rebuild_term(ch, ctx))
+                    .collect();
+                Term::call(term.as_call().unwrap(), &args, ctx).unwrap()
+            }
+            TermKind::Power => {
+                let (base, exp) = term.as_power().unwrap();
+                rebuild_term(base, ctx).power(exp, ctx).unwrap()
+            }
+            TermKind::Product => {
+                let (coeff, factors) = term.as_product().unwrap();
+                let mut ops = Vec::with_capacity(factors.len() + 1);
+                ops.push(Term::number(coeff.clone(), ctx).unwrap());
+                for f in factors {
+                    ops.push(rebuild_term(f, ctx));
+                }
+                Term::product(&ops, ctx).unwrap()
+            }
+            TermKind::Sum => {
+                let (constant, coeffs, cores) = term.as_sum().unwrap();
+                let mut ops = Vec::with_capacity(cores.len() + 1);
+                if !constant.is_zero() {
+                    ops.push(Term::number(constant.clone(), ctx).unwrap());
+                }
+                for (c, core) in coeffs.iter().zip(cores.iter()) {
+                    let rc = Term::number(c.clone(), ctx).unwrap();
+                    let rcore = rebuild_term(core, ctx);
+                    ops.push(Term::product(&[rc, rcore], ctx).unwrap());
+                }
+                Term::sum(&ops, ctx).unwrap()
+            }
+            _ => term.clone(),
+        }
+    }
+
+    fn check_case(
+        rng: &mut SplitMix64,
+        pool: &[(Term, RealAlgebraic)],
+        ctx: &mut Context,
+        tally: &mut Tally,
+    ) {
+        // 1. Verify total order across mixed rank-1 and other-rank terms.
+        let mut sample = Vec::with_capacity(8);
+        for _ in 0..8 {
+            let a = draw_atom(rng, pool, ctx);
+            let exp = EXPONENTS[rng.index(EXPONENTS.len())];
+            let built = match a.power(exp, ctx) {
+                Ok(t) => t,
+                Err(_) => a,
+            };
+            sample.push(built);
+        }
+        for (i, a) in sample.iter().enumerate() {
+            assert_eq!(a.compare(a, ctx).unwrap(), Ordering::Equal);
+            assert_eq!(ref_order(a, a, ctx), Ordering::Equal);
+            for b in &sample[(i + 1)..] {
+                let ab = a.compare(b, ctx).unwrap();
+                let ba = b.compare(a, ctx).unwrap();
+                assert_eq!(ab, ref_order(a, b, ctx), "order mismatch vs Order.lean");
+                assert_eq!(ab, ba.reverse(), "antisymmetry");
+            }
+        }
+        // Transitivity on sampled triples.
+        for _ in 0..6 {
+            let a = &sample[rng.index(sample.len())];
+            let b = &sample[rng.index(sample.len())];
+            let c = &sample[rng.index(sample.len())];
+            let ab = a.compare(b, ctx).unwrap();
+            let bc = b.compare(c, ctx).unwrap();
+            let ac = a.compare(c, ctx).unwrap();
+            if ab != Ordering::Greater && bc != Ordering::Greater {
+                assert_ne!(ac, Ordering::Greater, "transitivity <=");
+            }
+            if ab == Ordering::Less && bc == Ordering::Less {
+                assert_eq!(ac, Ordering::Less, "transitivity <");
+            }
+        }
+        tally.add("order checks", 1);
+
+        // 2. Uniqueness under operand shuffles & regrouping in sums and products.
+        let count = 3 + (rng.below(3) as usize);
+        let mut ops = Vec::with_capacity(count);
+        for _ in 0..count {
+            ops.push(draw_atom(rng, pool, ctx));
+        }
+        let s1 = Term::sum(&ops, ctx).unwrap();
+        let mut shuffled = ops.clone();
+        rng.shuffle(&mut shuffled);
+        let s2 = Term::sum(&shuffled, ctx).unwrap();
+        let split = shuffled.len() / 2;
+        let left_s = Term::sum(&shuffled[..split], ctx).unwrap();
+        let right_s = Term::sum(&shuffled[split..], ctx).unwrap();
+        let s3 = Term::sum(&[left_s, right_s], ctx).unwrap();
+        assert!(s1.equals(&s2, ctx).unwrap(), "sum commutativity");
+        assert!(s1.equals(&s3, ctx).unwrap(), "sum associativity");
+        assert_eq!(s1.display(ctx).unwrap(), s2.display(ctx).unwrap());
+        assert_eq!(s1.display(ctx).unwrap(), s3.display(ctx).unwrap());
+        tally.add("sum uniqueness", 1);
+
+        let p1 = Term::product(&ops, ctx).unwrap();
+        let p2 = Term::product(&shuffled, ctx).unwrap();
+        let left_p = Term::product(&shuffled[..split], ctx).unwrap();
+        let right_p = Term::product(&shuffled[split..], ctx).unwrap();
+        let p3 = Term::product(&[left_p, right_p], ctx).unwrap();
+        assert!(p1.equals(&p2, ctx).unwrap(), "product commutativity");
+        assert!(p1.equals(&p3, ctx).unwrap(), "product associativity");
+        assert_eq!(p1.display(ctx).unwrap(), p2.display(ctx).unwrap());
+        assert_eq!(p1.display(ctx).unwrap(), p3.display(ctx).unwrap());
+        tally.add("product uniqueness", 1);
+
+        // 3. Constant exponent merging across opposite signs & never entering N(t).
+        let c_alg = pool[rng.index(pool.len())].0.clone();
+        let e1 = 1 + (rng.below(4) as i64);
+        let e2 = -(1 + (rng.below(4) as i64));
+        let p_pos = c_alg.power(e1, ctx).unwrap();
+        let p_neg = c_alg.power(e2, ctx).unwrap();
+        assert!(!p_neg.has_negative_power(), "constant never enters N(t)");
+        assert!(p_neg.negative_bases(ctx).unwrap().is_empty());
+        let merged = Term::product(&[p_pos.clone(), p_neg.clone()], ctx).unwrap();
+        let direct = c_alg.power(e1 + e2, ctx).unwrap();
+        assert!(merged.equals(&direct, ctx).unwrap(), "opposite-sign merge");
+        assert_eq!(merged.display(ctx).unwrap(), direct.display(ctx).unwrap());
+        tally.add("constant merge", 1);
+
+        // 4. Negative-exponent invariant N(operands) <= N(result) when mixed with symbols.
+        let x = Term::symbol("x", ctx).unwrap();
+        let x_inv = x.power(-1, ctx).unwrap();
+        let mixed = Term::product(&[c_alg.clone(), x_inv.clone(), p_neg.clone()], ctx).unwrap();
+        let bases = mixed.negative_bases(ctx).unwrap();
+        assert_eq!(bases.len(), 1);
+        assert!(bases[0].equals(&x, ctx).unwrap());
+        assert!(mixed.has_negative_power());
+        tally.add("negative bases", 1);
+
+        // 5. Idempotent rebuild and storage consistency on sums, products and powers.
+        for item in [&s1, &p1, &merged, &mixed] {
+            let rebuilt = rebuild_term(item, ctx);
+            assert!(item.equals(&rebuilt, ctx).unwrap(), "idempotent rebuild");
+            assert_eq!(item.storage(), rebuilt.storage(), "storage consistency");
+            assert_eq!(
+                item.display(ctx).unwrap(),
+                rebuilt.display(ctx).unwrap(),
+                "display consistency"
+            );
+        }
+        tally.add("idempotence", 1);
+    }
+
+    pub(super) fn run() {
+        let mut ctx = context();
+        let pool = constant_pool(&mut ctx);
+        let mut seeds = SplitMix64(ALGEBRAIC_CONSTANT_SEED);
+        let mut tally = Tally::default();
+        for _ in 0..CASES {
+            let mut rng = SplitMix64(seeds.next());
+            let mut case_ctx = context();
+            check_case(&mut rng, &pool, &mut case_ctx, &mut tally);
+            tally.add("cases", 1);
+        }
+        assert_eq!(tally.get("cases"), CASES);
+        tally.require(
+            "algebraic constants",
+            &[
+                "order checks",
+                "sum uniqueness",
+                "product uniqueness",
+                "constant merge",
+                "negative bases",
+                "idempotence",
+            ],
+        );
+    }
+}
+
+#[test]
+fn term_algebraic_constants_preserve_canonical_order_and_properties() {
+    algebraic_constant_properties::run();
+}

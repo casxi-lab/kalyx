@@ -81,6 +81,8 @@ enum SyntaxCallKind {
     Derivative,
     /// `substitute(target, binding, ...)`.
     Substitute,
+    /// `root(polynomial, index)`.
+    RealRoot,
     /// `not(condition)`.
     Not,
     /// `and(condition, condition, ...)`.
@@ -525,6 +527,7 @@ fn value_call_kind(name: &str) -> Option<SyntaxCallKind> {
         "piecewise" => Some(SyntaxCallKind::Piecewise),
         "derivative" => Some(SyntaxCallKind::Derivative),
         "substitute" => Some(SyntaxCallKind::Substitute),
+        "root" => Some(SyntaxCallKind::RealRoot),
         _ => None,
     }
 }
@@ -591,9 +594,10 @@ fn call_arg(
 /// The expected role of argument `index` of a call of `kind`.
 const fn arg_role(kind: SyntaxCallKind, index: usize) -> SyntaxArgRole {
     match kind {
-        SyntaxCallKind::Registered(_) | SyntaxCallKind::Defined | SyntaxCallKind::Predicate(_) => {
-            SyntaxArgRole::Value
-        }
+        SyntaxCallKind::Registered(_)
+        | SyntaxCallKind::RealRoot
+        | SyntaxCallKind::Defined
+        | SyntaxCallKind::Predicate(_) => SyntaxArgRole::Value,
         SyntaxCallKind::Piecewise => {
             if index == 0 {
                 SyntaxArgRole::Condition
@@ -745,6 +749,17 @@ fn finish_call(
             let shape = SyntaxShape::Substitute {
                 target: call.args[0],
                 bindings: call.bindings,
+            };
+            let part = parser.node(shape, whole, call.level, context)?;
+            Ok(SyntaxStep::Operator(part))
+        }
+        SyntaxCallKind::RealRoot => {
+            if call.count != 2 || call.args.len() != 2 {
+                return Err(syntax(whole, "`root` requires two arguments"));
+            }
+            let shape = SyntaxShape::RealRoot {
+                polynomial: call.args[0],
+                index: call.args[1],
             };
             let part = parser.node(shape, whole, call.level, context)?;
             Ok(SyntaxStep::Operator(part))
