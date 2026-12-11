@@ -27,6 +27,12 @@ pub(super) const fn magnitude(exponent: i64) -> u64 {
     }
 }
 
+/// Checks the unsigned exponent or degree `value` against `max_exponent` and
+/// the width of `i64`; charges nothing.
+pub(super) fn check_unsigned(value: u64, context: &Context) -> Result<()> {
+    context.check_width_at(LimitField::Exponent, EXPONENT_WIDTH, Some(value), None)
+}
+
 /// Checks the exponent `exponent` against `max_exponent` and the width of
 /// `i64`; charges nothing.
 pub(super) fn check(exponent: i64, context: &Context) -> Result<()> {
@@ -126,6 +132,12 @@ fn exact(value: i128, context: &Context) -> Result<i64> {
 /// power is kept as it is.
 pub(super) const fn mergeable(inner: i64, outer: i64) -> bool {
     inner == 0 || (inner < 0 && outer > 0) || (inner > 0 && outer < 0) || (inner >= 0 && outer >= 0)
+}
+
+/// The logical bytes of an unsigned 64-bit integer `value` written as the
+/// rational `value / 1`: $\lvert \mathrm{value} \rvert + 4$.
+pub(super) const fn rendered_unsigned_bytes(value: u64) -> u64 {
+    bit_length(value) + 4
 }
 
 /// The logical bytes of the exponent `exponent` written as a number:

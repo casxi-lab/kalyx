@@ -23,8 +23,9 @@ use super::{CallClass, CondShape, Term};
 pub(super) enum TermShape {
     /// An exact rational number, without children.
     Number(Rational),
-    /// A named constant, without children.
-    Constant(NamedConstant),
+    /// A constant of rank 1 (a named constant $\pi$ or $i$, or a canonical
+    /// real algebraic constant), without children.
+    Constant(ConstantShape),
     /// A symbol, by its name, without children.
     Symbol(Box<str>),
     /// A call of a function. The children are the arguments, in their given
@@ -42,11 +43,32 @@ pub(super) enum TermShape {
     Condition(CondShape),
 }
 
+/// The canonical identity of a real algebraic constant of rank 1: the dense
+/// ascending-degree coefficients $[c_0, c_1, \dots, c_{d-1}, 1]$ of its monic
+/// irreducible minimal polynomial (of degree $d \ge 3$ and not a binomial
+/// $x^d - q$) and its 0-based ascending real-root index.
+#[derive(Clone, Debug)]
+pub(super) struct RealAlgebraicId {
+    pub(super) coefficients: Vec<Rational>,
+    pub(super) index: u64,
+}
+
+/// The shape of a rank-1 constant node: a named constant ($\pi$ or $i$) or a
+/// real algebraic constant with no closed-form radical representation.
+#[derive(Clone, Debug)]
+pub(super) enum ConstantShape {
+    /// A named constant: $\pi$ or $i$.
+    Named(NamedConstant),
+    /// A real algebraic constant identified by its minimal polynomial and
+    /// 0-based ascending real-root index.
+    RealAlgebraic(RealAlgebraicId),
+}
+
 /// A named constant of rank 1, an exact number other than 0. Constants are
 /// ordered by the bytes of their names, not by their variants, so adding a
 /// constant changes no existing order.
 #[non_exhaustive]
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum NamedConstant {
     /// The imaginary unit $i$, with $i^2 = -1$.
     ImaginaryUnit,
@@ -162,7 +184,47 @@ pub(super) fn make_constant(constant: NamedConstant, context: &mut Context) -> R
     let length = constant.name().len() as u64;
     let measure = admit(Some(length), false, &[], context)?;
     context.charge(node_charge(0))?;
-    Ok(allocate(TermShape::Constant(constant), Vec::new(), measure))
+    Ok(allocate(
+        TermShape::Constant(ConstantShape::Named(constant)),
+        Vec::new(),
+        measure,
+    ))
+}
+
+/// The node of a canonical real algebraic constant: checks the bit length of
+/// every minimal-polynomial coefficient against `max_integer_bits`, then
+/// checks depth and storage against `max_depth`, `max_nodes` and
+/// `max_storage_bytes` at scope `Value`, then charges one unit plus one per
+/// coefficient, and only then allocates the node.
+pub(super) fn make_real_algebraic_constant(
+    coefficients: Vec<Rational>,
+    index: u64,
+    context: &mut Context,
+) -> Result<Term> {
+    check_real_algebraic_bits(&coefficients, context)?;
+    let own = real_algebraic_bytes(&coefficients, index);
+    let measure = admit(own, false, &[], context)?;
+    let charge = (coefficients.len() as u64).saturating_add(1);
+    context.charge(charge)?;
+    Ok(allocate(
+        TermShape::Constant(ConstantShape::RealAlgebraic(RealAlgebraicId {
+            coefficients,
+            index,
+        })),
+        Vec::new(),
+        measure,
+    ))
+}
+
+/// Checks every coefficient of a real algebraic constant against
+/// `max_integer_bits`.
+fn check_real_algebraic_bits(coefficients: &[Rational], context: &Context) -> Result<()> {
+    let mut index = 0;
+    while index < coefficients.len() {
+        context.check(LimitField::IntegerBits, rational_bits(&coefficients[index]))?;
+        index += 1;
+    }
+    Ok(())
 }
 
 /// The number node of `value`: checks the bits of `value` against
@@ -297,11 +359,12 @@ pub(super) fn is_sum(term: &Term) -> bool {
     matches!(term.0.shape, TermShape::Sum(_, _))
 }
 
-/// The named constant that `term` is, if it is one.
+/// The named constant that `term` is, if it is a named constant ($\pi$ or $i$).
 pub(super) fn constant_of(term: &Term) -> Option<NamedConstant> {
-    match term.0.shape {
-        TermShape::Constant(constant) => Some(constant),
-        TermShape::Number(_)
+    match &term.0.shape {
+        TermShape::Constant(ConstantShape::Named(constant)) => Some(*constant),
+        TermShape::Constant(ConstantShape::RealAlgebraic(_))
+        | TermShape::Number(_)
         | TermShape::Symbol(_)
         | TermShape::Call(_)
         | TermShape::Power(_)
@@ -311,7 +374,7 @@ pub(super) fn constant_of(term: &Term) -> Option<NamedConstant> {
     }
 }
 
-/// Whether `term` is a named constant.
+/// Whether `term` is a constant of rank 1 (named or real algebraic).
 pub(super) fn is_constant(term: &Term) -> bool {
     matches!(term.0.shape, TermShape::Constant(_))
 }
@@ -320,7 +383,7 @@ pub(super) fn is_constant(term: &Term) -> bool {
 pub(super) fn is_imaginary_unit(term: &Term) -> bool {
     matches!(
         term.0.shape,
-        TermShape::Constant(NamedConstant::ImaginaryUnit)
+        TermShape::Constant(ConstantShape::Named(NamedConstant::ImaginaryUnit))
     )
 }
 
@@ -353,7 +416,7 @@ pub(super) fn is_negative_power(shape: &TermShape) -> bool {
 fn shape_bytes(shape: &TermShape, children: usize) -> Option<u64> {
     match shape {
         TermShape::Number(value) => Some(value.storage().bytes),
-        TermShape::Constant(constant) => Some(constant.name().len() as u64),
+        TermShape::Constant(constant) => constant_bytes(constant),
         TermShape::Symbol(name) => Some(name.len() as u64),
         TermShape::Call(head) => call_bytes(head, children),
         TermShape::Power(exponent) => Some(exponent::rendered_bytes(*exponent).saturating_add(4)),
@@ -361,6 +424,34 @@ fn shape_bytes(shape: &TermShape, children: usize) -> Option<u64> {
         TermShape::Sum(constant, coefficients) => sum_bytes(constant, coefficients),
         TermShape::Condition(condition) => condition_bytes(condition, children),
     }
+}
+
+/// The logical bytes of a rank-1 constant node: the byte length of the name
+/// for $\pi$ or $i$, and [`real_algebraic_bytes`] for a real algebraic
+/// constant.
+fn constant_bytes(constant: &ConstantShape) -> Option<u64> {
+    match constant {
+        ConstantShape::Named(named) => Some(named.name().len() as u64),
+        ConstantShape::RealAlgebraic(id) => real_algebraic_bytes(&id.coefficients, id.index),
+    }
+}
+
+/// The logical bytes of a real algebraic constant: 4 bytes for the `root`
+/// head, the index written as `index/1` ($\lvert \mathrm{index} \rvert + 4$),
+/// and $\mathrm{rb}(c_i) + 4$ for each dense minimal-polynomial coefficient.
+pub(super) fn real_algebraic_bytes(coefficients: &[Rational], index: u64) -> Option<u64> {
+    let base = exponent::rendered_unsigned_bytes(index).checked_add(4);
+    let mut total = base;
+    let mut i = 0;
+    while i < coefficients.len() {
+        let coeff_bytes = coefficients[i].storage().bytes.checked_add(4);
+        total = match (total, coeff_bytes) {
+            (Some(acc), Some(own)) => acc.checked_add(own),
+            _ => None,
+        };
+        i += 1;
+    }
+    total
 }
 
 /// The logical bytes of a condition node besides those of its children.

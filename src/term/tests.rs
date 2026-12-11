@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 use std::rc::Rc;
 
 use super::exponent::mergeable;
-use super::node::{TermShape, is_one};
+use super::node::{ConstantShape, TermShape, is_one};
 use super::*;
 use crate::context::CancelFlag;
 use crate::registry::{
@@ -273,12 +273,21 @@ fn recount(term: &Term) -> (u64, u64, u64, bool) {
     let children = term.children().len() as u64;
     let own = match &term.0.shape {
         TermShape::Number(value) => rational_bytes(value),
-        TermShape::Constant(constant) => constant.name().len() as u64,
+        TermShape::Constant(constant) => match constant {
+            ConstantShape::Named(named) => named.name().len() as u64,
+            ConstantShape::RealAlgebraic(id) => {
+                let mut total = 4 + bit_length(id.index) + 4;
+                for coeff in &id.coefficients {
+                    total += rational_bytes(coeff) + 4;
+                }
+                total
+            }
+        },
         TermShape::Symbol(name) => name.len() as u64,
         TermShape::Call(head) => head.name.len() as u64 + 4 * children,
         TermShape::Power(k) => {
             // A negative power of a constant adds no base to N.
-            negative |= *k < 0 && term.children()[0].as_constant().is_none();
+            negative |= *k < 0 && term.children()[0].kind() != TermKind::Constant;
             // The exponent as the rational k/1, and one binary power.
             bit_length(k.unsigned_abs()) + 1 + 3 + 4
         }
@@ -444,14 +453,14 @@ fn cached_measures_match_a_recursive_count() {
 /// otherwise.
 fn factor_key(factor: &Term) -> (Term, bool) {
     match factor.as_power() {
-        Some((base, k)) => (base.clone(), k < 0 && base.as_constant().is_none()),
+        Some((base, k)) => (base.clone(), k < 0 && base.kind() != TermKind::Constant),
         None => (factor.clone(), false),
     }
 }
 
 /// Whether `term` is the reciprocal of a constant.
 fn is_constant_reciprocal(term: &Term) -> bool {
-    matches!(term.as_power(), Some((base, -1)) if base.as_constant().is_some())
+    matches!(term.as_power(), Some((base, -1)) if base.kind() == TermKind::Constant)
 }
 
 fn is_reciprocal(term: &Term) -> bool {
@@ -1907,4 +1916,72 @@ fn condition_and_formal_charges(c: &mut Context) -> Vec<u64> {
     recorded.push(w_free_sub_multi);
 
     recorded
+}
+
+#[test]
+fn real_algebraic_constant_recount_invariants_and_debug() {
+    use crate::coefficient::Rationals;
+    use crate::polynomial::PolynomialRing;
+    use crate::real_roots::RealAlgebraic;
+    use crate::syntax::parse;
+
+    let c = &mut context();
+    let ring = PolynomialRing::new(Rationals, "x", c).unwrap();
+    let cubic_term = parse("x^3 - 3*x + 1", c).unwrap();
+    let cubic_poly = ring.expand(&cubic_term, c).unwrap();
+    let alg0 = RealAlgebraic::from_root(&cubic_poly, 0, c).unwrap();
+    let alg1 = RealAlgebraic::from_root(&cubic_poly, 1, c).unwrap();
+    let alg2 = RealAlgebraic::from_root(&cubic_poly, 2, c).unwrap();
+
+    let c0 = Term::from_real_algebraic(&alg0, c).unwrap();
+    let c1 = Term::from_real_algebraic(&alg1, c).unwrap();
+    let c2 = Term::from_real_algebraic(&alg2, c).unwrap();
+
+    // Real algebraic constants inhabit TermKind::Constant with ConstantShape::RealAlgebraic.
+    assert_eq!(c0.kind(), TermKind::Constant);
+    assert_eq!(c0.as_constant(), None);
+    let (coeffs, idx) = c0.as_real_algebraic().unwrap();
+    assert_eq!(
+        coeffs,
+        &[
+            Rational::from(1_i64),
+            Rational::from(-3_i64),
+            Rational::from(0_i64),
+            Rational::from(1_i64),
+        ]
+    );
+    assert_eq!(idx, 0);
+    assert!(matches!(
+        c0.0.shape,
+        TermShape::Constant(ConstantShape::RealAlgebraic(_))
+    ));
+
+    // Shallow Debug output includes degree and index without recursing.
+    let dbg = format!("{c1:?}");
+    assert!(dbg.contains("Constant"));
+    assert!(dbg.contains("degree: 3"));
+    assert!(dbg.contains("index: 1"));
+
+    // Cached measures match independent recount, and canonical invariants hold
+    // across powers, reciprocals, products and sums.
+    let x = symbol("x", c);
+    let pi = Term::constant("pi", c).unwrap();
+    let inv = c1.power(-1, c).unwrap();
+    let inv_inv = inv.power(-1, c).unwrap();
+    let cube = c1.power(3, c).unwrap();
+    let prod = Term::product(&[c0.clone(), pi.clone(), x.clone(), c1.clone()], c).unwrap();
+    let sum = Term::sum(&[c2.clone(), c0.clone(), pi, inv.clone()], c).unwrap();
+    let cancel = Term::product(&[c1.clone(), inv.clone()], c).unwrap();
+    assert_eq!(cancel.as_number(), Some(&Rational::from(1_i64)));
+
+    for sample in [&c0, &c1, &c2, &inv, &inv_inv, &cube, &prod, &sum, &cancel] {
+        let (size, depth, bytes, negative) = recount(sample);
+        assert_eq!(sample.size(), size);
+        assert_eq!(sample.depth(), depth);
+        assert_eq!(sample.storage().bytes, bytes);
+        assert_eq!(sample.has_negative_power(), negative);
+        check_invariants(sample, c).unwrap();
+    }
+    assert!(!inv.has_negative_power());
+    assert!(inv_inv.has_negative_power());
 }

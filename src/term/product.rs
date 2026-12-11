@@ -47,9 +47,10 @@ use crate::{Context, Result};
 use super::Term;
 use super::exponent;
 use super::node::{
-    self, NamedConstant, TermShape, constant_of, first_child, internal, is_one, is_sum,
-    multiply_rationals,
+    self, TermShape, constant_of, first_child, internal, is_constant, is_imaginary_unit, is_one,
+    is_sum, multiply_rationals,
 };
+use super::order;
 use super::root;
 use super::sort::{self, SortItem, compare_items, item_at};
 use super::sum;
@@ -89,18 +90,16 @@ impl SortItem for FactorSlot {
     }
 }
 
-/// A collected factor whose base is a named constant: the constant, its
-/// node and the exponent, which is not 0.
+/// A collected factor whose base is a rank-1 constant: its node and the
+/// exponent, which is not 0.
 struct ConstantItem {
-    constant: NamedConstant,
     base: Term,
     exponent: i64,
 }
 
-/// The merged power of a named constant: its node and the sum of the
+/// The merged power of a rank-1 constant: its node and the sum of the
 /// exponents of its factors, which may have both signs.
 struct ConstantTotal {
-    constant: NamedConstant,
     base: Term,
     total: i128,
 }
@@ -491,16 +490,13 @@ fn atom_power_parts(
     }
 }
 
-/// The item `base^exponent` among the constants when `base` is a named
+/// The item `base^exponent` among the constants when `base` is a rank-1
 /// constant, and among the other items otherwise.
 fn push_item(state: &mut ProductState, base: Term, exponent: i64) {
-    match constant_of(&base) {
-        Some(constant) => state.constants.push(ConstantItem {
-            constant,
-            base,
-            exponent,
-        }),
-        None => state.items.push(FactorItem { base, exponent }),
+    if is_constant(&base) {
+        state.constants.push(ConstantItem { base, exponent });
+    } else {
+        state.items.push(FactorItem { base, exponent });
     }
 }
 
@@ -546,22 +542,21 @@ fn take(
             }
             exponent::check(*exponent, context)?;
             let base = first_child(term)?;
-            match constant_of(&base) {
-                Some(constant) => state.constants.push(ConstantItem {
-                    constant,
+            if is_constant(&base) {
+                state.constants.push(ConstantItem {
                     base,
                     exponent: *exponent,
-                }),
-                None => state.items.push(FactorItem {
+                });
+            } else {
+                state.items.push(FactorItem {
                     base,
                     exponent: *exponent,
-                }),
+                });
             }
             Ok(())
         }
-        TermShape::Constant(constant) => {
+        TermShape::Constant(_) => {
             state.constants.push(ConstantItem {
-                constant: *constant,
                 base: term.clone(),
                 exponent: 1,
             });
@@ -687,22 +682,36 @@ fn constant_totals(
     let mut index = 0;
     while index < positions.len() {
         context.charge(1)?;
-        add_constant(&mut totals, item_at(items, positions, index)?)?;
+        add_constant(&mut totals, item_at(items, positions, index)?, context)?;
         index += 1;
     }
     Ok(totals)
 }
 
+/// Whether two rank-1 constant nodes represent the same constant. Named
+/// constants compare by discriminant without charging; real algebraic
+/// constants compare structurally via [`order::compare`].
+fn same_constant(left: &Term, right: &Term, context: &mut Context) -> Result<bool> {
+    match (constant_of(left), constant_of(right)) {
+        (Some(a), Some(b)) => Ok(a == b),
+        (Some(_), None) | (None, Some(_)) => Ok(false),
+        (None, None) => Ok(order::compare(left, right, context)? == Ordering::Equal),
+    }
+}
+
 /// Adds the exponent of `item` to the last total when it is that of the
 /// same constant, exactly in `i128`, and appends a new total otherwise.
-fn add_constant(totals: &mut Vec<ConstantTotal>, item: &ConstantItem) -> Result<()> {
+fn add_constant(
+    totals: &mut Vec<ConstantTotal>,
+    item: &ConstantItem,
+    context: &mut Context,
+) -> Result<()> {
     let same = match totals.last() {
-        Some(last) => last.constant == item.constant,
+        Some(last) => same_constant(&last.base, &item.base, context)?,
         None => false,
     };
     if !same {
         totals.push(ConstantTotal {
-            constant: item.constant,
             base: item.base.clone(),
             total: item.exponent as i128,
         });
@@ -731,13 +740,12 @@ fn reduce_constants(
     let mut index = 0;
     while index < totals.len() {
         let entry = &totals[index];
-        let (sign, exponent) = reduced(entry.constant, exponent::total(entry.total, context)?);
+        let (sign, exponent) = reduced(&entry.base, exponent::total(entry.total, context)?);
         if sign {
             negative = !negative;
         }
         if exponent != 0 {
             powers.push(ConstantItem {
-                constant: entry.constant,
                 base: entry.base.clone(),
                 exponent,
             });
@@ -747,12 +755,13 @@ fn reduce_constants(
     Ok((negative, powers))
 }
 
-/// The reduced power of `constant` with the checked total `exponent`: the
+/// The reduced power of `base` with the checked total `exponent`: the
 /// sign $-1$ and the exponent that remains, 0 when the constant drops. A
 /// power $i^k$ gives the sign for $k \bmod 4 \in \{2, 3\}$ and the exponent 1
-/// for an odd $k$, otherwise 0; any other constant keeps its exponent.
-fn reduced(constant: NamedConstant, exponent: i64) -> (bool, i64) {
-    if constant != NamedConstant::ImaginaryUnit {
+/// for an odd $k$, otherwise 0; any other constant ($\pi$ or a real algebraic
+/// constant) keeps its exponent.
+fn reduced(base: &Term, exponent: i64) -> (bool, i64) {
+    if !is_imaginary_unit(base) {
         return (false, exponent);
     }
     let rest = exponent::residue_modulo_four(exponent);

@@ -43,7 +43,9 @@ use crate::registry::{
 use crate::{Context, Error, FaultKind, Result, Span};
 
 use super::exponent;
-use super::node::{self, CallHead, NamedConstant, TermShape, internal, is_minus_one, is_one};
+use super::node::{
+    self, CallHead, ConstantShape, NamedConstant, TermShape, internal, is_minus_one, is_one,
+};
 use super::product;
 use super::root;
 use super::sum;
@@ -409,13 +411,14 @@ fn is_zero_or_witness(term: &Term) -> bool {
 /// coefficient $q$ and the single factor `constant`.
 fn multiple_of(term: &Term, constant: NamedConstant) -> Option<Rational> {
     match &term.0.shape {
-        TermShape::Constant(found) => {
+        TermShape::Constant(ConstantShape::Named(found)) => {
             if *found == constant {
                 Some(Rational::from(1))
             } else {
                 None
             }
         }
+        TermShape::Constant(ConstantShape::RealAlgebraic(_)) => None,
         TermShape::Product(coefficient) => {
             if term.0.children.len() == 1
                 && matches!(node::constant_of(&term.0.children[0]), Some(found) if found == constant)
@@ -558,13 +561,14 @@ fn point_slot(items: &FunctionItems, operand: &Term) -> Option<FunctionPointValu
                 None
             }
         }
-        TermShape::Constant(constant) => {
+        TermShape::Constant(ConstantShape::Named(constant)) => {
             if *constant == NamedConstant::ImaginaryUnit {
                 Some(items.at_unit)
             } else {
                 None
             }
         }
+        TermShape::Constant(ConstantShape::RealAlgebraic(_)) => None,
         TermShape::Symbol(_)
         | TermShape::Call(_)
         | TermShape::Power(_)

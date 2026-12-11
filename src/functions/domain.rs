@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 
 use crate::number::{Integer, Rational};
 use crate::registry::{self, FunctionDomain, FunctionId, FunctionRecord, FunctionRole};
-use crate::term::{CondShape, Relation, Term};
+use crate::term::{CondShape, Relation, Term, TermKind};
 use crate::{Context, Error, FaultKind, Result};
 
 use super::witness;
@@ -218,7 +218,7 @@ fn positive_degree_domain(n: &Term, context: &mut Context) -> Result<Term> {
     if let Some(q) = n.as_number() {
         return Term::truth(q.is_integer() && q.is_positive(), context);
     }
-    if n.as_constant().is_some() || is_exact_zero(n) {
+    if n.kind() == TermKind::Constant || is_exact_zero(n) {
         return Term::truth(false, context);
     }
     let is_int = Term::property("integer", n, context)?;
