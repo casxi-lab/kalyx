@@ -379,18 +379,19 @@ Each operation is registered in the single dispatch table of
   - `alg` evaluates `input` via `evaluate_algebraic_term` (attaching
     `CauseFrame::new("alg", 0)`).
   - `alg-root` expands `input` in `variable`, validates `index` as an exact
-    nonnegative integer bounded by `max_exponent` (reporting `OutsideDomain`
-    for negative, non-integer, or non-numeric terms and
-    `ResourceLimit(Exponent)` above `max_exponent`, framed at `index`), and
-    calls `RealAlgebraic::from_root` (framed at `0`, reporting `OutsideDomain`
-    for zero/constant polynomials or out-of-range indices).
+    nonnegative integer bounded by `max_exponent` (capped by `i64::MAX`,
+    matching `RealAlgebraic::from_root`, reporting `OutsideDomain` for
+    negative, non-integer, or non-numeric terms and `ResourceLimit(Exponent)`
+    above the bound, framed at `index`), and calls `RealAlgebraic::from_root`
+    (framed at `0`, reporting `OutsideDomain` for zero/constant polynomials or
+    out-of-range indices).
   - `radical` evaluates `input` via `evaluate_algebraic_term` (framed at `0`),
     validates `degree` as an exact positive integer bounded by `max_exponent`
-    (reporting `OutsideDomain` for zero, negative, non-integer, or non-numeric
-    terms and `ResourceLimit(Exponent)` above `max_exponent`, framed at
-    `degree`), and calls `RealAlgebraic::nth_root` (framed at `0`, using the
-    real branch: odd roots preserve sign; even roots of negative values fail
-    with `OutsideDomain`).
+    (capped by `i64::MAX`, matching `RealAlgebraic::nth_root`, reporting
+    `OutsideDomain` for zero, negative, non-integer, or non-numeric terms and
+    `ResourceLimit(Exponent)` above the bound, framed at `degree`), and calls
+    `RealAlgebraic::nth_root` (framed at `0`, using the real branch: odd roots
+    preserve sign; even roots of negative values fail with `OutsideDomain`).
   - `alg-compare` evaluates `input` (framed at `0`) and `right` (framed at
     `right`), compares them via `RealAlgebraic::compare`, and encodes
     `Ordering::Less`, `Ordering::Equal`, and `Ordering::Greater` as the

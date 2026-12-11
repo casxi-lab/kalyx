@@ -1169,7 +1169,7 @@ fn read_required_algebraic_integer(
     }
     let value_opt = rat.numerator().magnitude_u64();
     operands::in_operand(
-        context.check_bound_at(LimitField::Exponent, value_opt, None),
+        context.check_width_at(LimitField::Exponent, i64::MAX as u64, value_opt, None),
         name,
         entry.index,
     )?;

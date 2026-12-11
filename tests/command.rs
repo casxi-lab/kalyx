@@ -10609,6 +10609,19 @@ fn command_entry_negative_examples_for_all_six_real_algebraic_commands() {
     assert_limit(error(&ar_exp), LimitField::Exponent);
     assert_eq!(error(&ar_exp).frames()[0].operand_index(), 1);
 
+    let ar_width = execute(
+        &Request::new("alg-root", "x", "x - 1").with_operand("index", "9223372036854775808"),
+        &mut context(Limits::new().with_max_exponent(u64::MAX)),
+    );
+    let ar_width_err = error(&ar_width);
+    assert_limit(ar_width_err, LimitField::Exponent);
+    assert_eq!(ar_width_err.exceeded().unwrap().allowed(), i64::MAX as u64);
+    assert_eq!(
+        ar_width_err.exceeded().unwrap().amount(),
+        LimitAmount::Required(1_u64 << 63)
+    );
+    assert_eq!(ar_width_err.frames()[0].operand_index(), 1);
+
     // `radical` negative cases: degree 0, negative, fractional, symbolic, even root of negative, exponent limit.
     for (radicand, deg, expected_frame_idx) in [
         ("2", "0", 1_u64),
@@ -10637,6 +10650,19 @@ fn command_entry_negative_examples_for_all_six_real_algebraic_commands() {
     );
     assert_limit(error(&rad_exp), LimitField::Exponent);
     assert_eq!(error(&rad_exp).frames()[0].operand_index(), 1);
+
+    let rad_width = execute(
+        &Request::new("radical", "", "2").with_operand("degree", "9223372036854775808"),
+        &mut context(Limits::new().with_max_exponent(u64::MAX)),
+    );
+    let rad_width_err = error(&rad_width);
+    assert_limit(rad_width_err, LimitField::Exponent);
+    assert_eq!(rad_width_err.exceeded().unwrap().allowed(), i64::MAX as u64);
+    assert_eq!(
+        rad_width_err.exceeded().unwrap().amount(),
+        LimitAmount::Required(1_u64 << 63)
+    );
+    assert_eq!(rad_width_err.frames()[0].operand_index(), 1);
 
     // `alg-compare` negative cases: symbolic right operand attributed to index 1.
     let cmp_sym = execute(
