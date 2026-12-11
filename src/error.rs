@@ -213,8 +213,8 @@ pub struct Error {
 /// of that step, which the contract of the component that delivers the step
 /// numbers. Only the library builds frames: the command entry adds the entry
 /// frame, the operation of the request and the index of the operand in which
-/// an error arose, and no operation of this release enters a fixed step that
-/// adds a nested frame.
+/// an error arose, and `alg-at` attaches the nested `algebraic-evaluation`
+/// frame when rational-function evaluation fails at a real algebraic point.
 /// Code outside the library reads frames but cannot build them:
 ///
 /// ```compile_fail,E0624
@@ -411,8 +411,9 @@ impl Error {
     /// a missing role, of the byte sum of the operands or of the variable has
     /// no frame, and neither has a request failure of the charge of a
     /// required role or of the variable, an error of a library function that
-    /// is called directly, or one that [`Error::new`] builds. No operation of
-    /// this release adds a nested frame.
+    /// is called directly, or one that [`Error::new`] builds. Among the
+    /// operations of this release, `alg-at` attaches the nested
+    /// `algebraic-evaluation` frame when rational-function evaluation fails.
     ///
     /// ```
     /// use kalyx::context::CancelFlag;

@@ -19,11 +19,13 @@ multimodular GCD to [rational univariate algebra](../algebra/contract.md).
 **Status.** Implemented in `src/real_roots.rs` and `src/real_roots/` at tier
 A1 (tested with a written contract), covering real root isolation (with
 command-entry integration and single-line `answer` serialization in
-`kalyx::command` for `roots`, `count-roots`, and `refine`) and the
+`kalyx::command` for `roots`, `count-roots`, and `refine`), the
 `RealAlgebraic` library core, resultant arithmetic, exact `Evidence` zero test,
-display, and polynomial, rational-function, and ground algebraic term
-evaluation. Term algebraic-constant embedding, `root(p, k)` input syntax, and
-command-entry algebraic operations are planned in subsequent changes.
+display, polynomial, rational-function, and ground algebraic term evaluation,
+term-core level-1 algebraic constant embedding, `root(p, k)` input syntax, and
+command-entry integration (`Answer::RealAlgebraic` and the six operations
+`alg`, `alg-root`, `radical`, `alg-compare`, `minpoly`, and `alg-at`, with
+nested `algebraic-evaluation` cause frames on `alg-at` evaluation failures).
 
 ## Scope
 
@@ -47,9 +49,11 @@ command-entry algebraic operations are planned in subsequent changes.
     `kalyx::algebra::subresultant_resultant`, square-free reduction via
     `kalyx::algebra::yun_squarefree`, and minimal-polynomial canonicalization
     via `kalyx::algebra::factor_univariate`.
-  - Command-entry `Answer::Roots` and `Answer::RootCount` variants,
-    single-line `answer` display grammars (`roots`, `root-count`), and
-    command dispatch for `roots`, `count-roots`, and `refine` in
+  - Command-entry `Answer::Roots`, `Answer::RootCount`, and
+    `Answer::RealAlgebraic` variants, single-line `answer` display grammars
+    (`roots`, `root-count`, `real-algebraic`), and command dispatch for
+    `roots`, `count-roots`, `refine`, `alg`, `alg-root`, `radical`,
+    `alg-compare`, `minpoly`, and `alg-at` in
     [the command entry](../command/contract.md).
 - **Excluded, with their owners.**
   - Complex algebraic numbers and principal-branch complex roots: the complex
@@ -290,13 +294,10 @@ frame for rational-function algebraic evaluation, its step operand indices are:
 
 ## Display
 
-The two isolated-root answer value kinds (`roots` and `root-count`) are
-currently serialized as 8-field `answer` lines by `kalyx::command::serialize`,
-with condition `-` and assumptions `-`, as
-[the output lines](../../semantics.md#output-lines) state. The third grammar
-below (`real-algebraic`, formatted by `RealAlgebraic::format_display`) defines
-the canonical single-line library display whose command-entry `answer`
-serialization follows with command integration:
+The three answer value kinds (`roots`, `root-count`, and `real-algebraic`) are
+serialized as 8-field `answer` lines by `kalyx::command::serialize`, with
+condition `-` and assumptions `-`, as
+[the output lines](../../semantics.md#output-lines) state:
 
 - **`roots`** (`RealRoots::format_display`): single-line printable ASCII
   ```text
@@ -346,24 +347,77 @@ Each operation is registered in the single dispatch table of
 | `roots` | `input`; no table roles; `variable` | `Answer::Roots` (`answer` line, kind `roots`) |
 | `count-roots` | `input`; optional roles `lower` and `upper` (start symbol `input`, defaulting to $-\infty$ and $+\infty$); `variable` | `Answer::RootCount` (`answer` line, kind `root-count`) |
 | `refine` | `input`; required role `width` (start symbol `input`); `variable` | `Answer::Roots` (`answer` line, kind `roots`) |
+| `alg` | `input`; no table roles; `variable` ignored | `Answer::RealAlgebraic` (`answer` line, kind `real-algebraic`) |
+| `alg-root` | `input`; required role `index` (start symbol `input`); `variable` | `Answer::RealAlgebraic` (`answer` line, kind `real-algebraic`) |
+| `radical` | `input`; required role `degree` (start symbol `input`); `variable` ignored | `Answer::RealAlgebraic` (`answer` line, kind `real-algebraic`) |
+| `alg-compare` | `input`; required role `right` (start symbol `input`); `variable` ignored | `Answer::Term` (`value` line: `-1`, `0`, or `1`) |
+| `minpoly` | `input`; no table roles; `variable` | `Answer::Term` (`value` line: monic irreducible polynomial in `variable`) |
+| `alg-at` | `input`; required role `point` (start symbol `input`); `variable` | `Answer::RealAlgebraic` (`answer` line, kind `real-algebraic`) |
 
 - **Step order and errors.** After checking settings, operation name, operand
-  table entries, and required roles (`width` for `refine`), `execute` validates
-  `variable` via `PolynomialRing::new(Rationals, &request.variable, context)`
-  (reporting `Syntax`, `Unsupported`, or variable-charge resource/interrupt
-  failures without a span or cause frame), checks `max_input_bytes` across all
-  operands when the table is nonempty, parses `input` (operand `0`, attaching
+  table entries, and required roles (`width` for `refine`, `index` for
+  `alg-root`, `degree` for `radical`, `right` for `alg-compare`, `point` for
+  `alg-at`), operations that read `variable` (`roots`, `count-roots`, `refine`,
+  `alg-root`, `minpoly`, and `alg-at`) validate and charge `variable` via
+  `PolynomialRing::new(Rationals, &request.variable, context)` (reporting
+  `Syntax`, `Unsupported`, or variable-charge resource/interrupt failures
+  without a span or cause frame); `alg`, `radical`, and `alg-compare` ignore
+  `variable`. Next, `execute` checks `max_input_bytes` across all operands when
+  the table is nonempty, parses `input` (operand `0`, attaching
   `CauseFrame::new(operation, 0)`) and any present role operands in signature
-  order (`lower` then `upper` for `count-roots`; `width` for `refine`, attaching
-  `CauseFrame::new(operation, k)` on parse failure), expands `input` in the ring
-  (attaching `CauseFrame::new(operation, 0)` on `UnknownSymbol`, `NotPolynomial`,
-  or resource/interrupt failures), extracts rational values from role operands
-  (`lower`/`upper`/`width`, failing with `FaultKind::UnknownSymbol` and
-  `CauseFrame::new(operation, k)` when a role term holds a symbol), and runs
-  `isolate_real_roots`, `count_real_roots`, or `isolate_real_roots` followed by
-  `RealRoots::refine` (attaching `CauseFrame::new(operation, 0)` on failure,
-  including `OutsideDomain` for zero polynomials and `InvalidInterval` for
-  `lower > upper` or `width <= 0`).
+  order (attaching `CauseFrame::new(operation, k)` on parse failure), and runs
+  the operation:
+  - `roots`, `count-roots`, and `refine` expand `input` in the ring (attaching
+    `CauseFrame::new(operation, 0)` on `UnknownSymbol`, `NotPolynomial`, or
+    resource/interrupt failures), extract rational values from role operands
+    (`lower`/`upper`/`width`, failing with `FaultKind::UnknownSymbol` and
+    `CauseFrame::new(operation, k)` when a role term holds a symbol), and run
+    `isolate_real_roots`, `count_real_roots`, or `isolate_real_roots` followed
+    by `RealRoots::refine` (attaching `CauseFrame::new(operation, 0)` on
+    failure, including `OutsideDomain` for zero polynomials and
+    `InvalidInterval` for `lower > upper` or `width <= 0`).
+  - `alg` evaluates `input` via `evaluate_algebraic_term` (attaching
+    `CauseFrame::new("alg", 0)`).
+  - `alg-root` expands `input` in `variable`, validates `index` as an exact
+    nonnegative integer bounded by `max_exponent` (reporting `OutsideDomain`
+    for negative, non-integer, or non-numeric terms and
+    `ResourceLimit(Exponent)` above `max_exponent`, framed at `index`), and
+    calls `RealAlgebraic::from_root` (framed at `0`, reporting `OutsideDomain`
+    for zero/constant polynomials or out-of-range indices).
+  - `radical` evaluates `input` via `evaluate_algebraic_term` (framed at `0`),
+    validates `degree` as an exact positive integer bounded by `max_exponent`
+    (reporting `OutsideDomain` for zero, negative, non-integer, or non-numeric
+    terms and `ResourceLimit(Exponent)` above `max_exponent`, framed at
+    `degree`), and calls `RealAlgebraic::nth_root` (framed at `0`, using the
+    real branch: odd roots preserve sign; even roots of negative values fail
+    with `OutsideDomain`).
+  - `alg-compare` evaluates `input` (framed at `0`) and `right` (framed at
+    `right`), compares them via `RealAlgebraic::compare`, and encodes
+    `Ordering::Less`, `Ordering::Equal`, and `Ordering::Greater` as the
+    canonical `Term` numbers `-1`, `0`, and `1`. `alg-compare` does not follow
+    [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
+    for this `-1`/`0`/`1` encoding: it is stated only in documentation and is
+    not named in the result.
+  - `minpoly` evaluates `input` via `evaluate_algebraic_term` and converts
+    `RealAlgebraic::minimal_polynomial(&ring, context)` to a canonical `Term`
+    in `variable` (all framed at `0`).
+  - `alg-at` constructs `RationalFunction::from_term(&ring, &input, context)`
+    (framed at `0`), evaluates `point` via `evaluate_algebraic_term` (framed at
+    `point`), and enters the nested step `algebraic-evaluation` by calling
+    `evaluate_rational_function(&function, &point, context)`: any failure
+    during evaluation (including excluded removable holes and poles,
+    `FaultKind::OutsideDomain`, or resource/interrupt failures) attaches the
+    nested frame `CauseFrame::new("algebraic-evaluation", 0)` inside the entry
+    frame `CauseFrame::new("alg-at", 0)`, serializing as an `error-at` line
+    with location `0>algebraic-evaluation#0`.
+- **Canonical term embedding vs. exact algebraic evaluation.** Because
+  `Term::from_real_algebraic` embeds closed-form quadratics and binomial
+  radicals as `sqrt`/`rootn` calls while keeping higher-degree non-binomial
+  roots as `TermKind::Constant` values, syntactically distinct canonical `Term`s
+  such as `sqrt(2) + sqrt(3)` and `root(1 - 10*x^2 + x^4, 3)` remain distinct
+  as `Term`s under `Term::equals`. Exact mathematical evaluation and equality
+  over real algebraic numbers are performed by `alg`, `radical`, `minpoly`, and
+  `alg-compare` on `RealAlgebraic` values.
 - **Omitted bounds in `count-roots`.** Omitting `lower` defaults the lower
   endpoint to $-\infty$, and omitting `upper` defaults the upper endpoint to
   $+\infty$. Command-entry inputs accept only finite rational expressions in
@@ -501,11 +555,28 @@ tests in `tests/command.rs`, `tests/slices.rs`, `tests/random_requests.rs`,
   1,000 fixed-seed random requests across `roots`, `count-roots`, and `refine`
   verifying zero panics, listed outcomes, deterministic execution and
   serialization, nested-frame bounds, and bounded fallback lines;
-- `value_kinds_public_enums_root_names_and_completeness_checks_pass` and
-  `the_dispatch_table_holds_all_thirty_one_operations` in `src/command/tests.rs`,
-  along with `the_crate_root_has_exactly_the_listed_public_names` and
+- `value_kinds_public_enums_root_names_and_completeness_checks_pass`,
+  `value_kinds_30_operations_37_fallback_bounds_and_api_lists_pass`, and
+  `the_dispatch_table_holds_all_thirty_seven_operations` in
+  `src/command/tests.rs`, along with
+  `the_crate_root_has_exactly_the_listed_public_names` and
   `every_public_enum_is_listed_and_non_exhaustive_but_the_exceptions` in
-  `tests/root_names.rs`.
+  `tests/root_names.rs`;
+- `command_entry_positive_examples_for_all_six_real_algebraic_commands`,
+  `command_entry_negative_examples_for_all_six_real_algebraic_commands`,
+  `real_algebraic_and_algebraic_constant_display_determinism_and_output_bounds`,
+  `real_algebraic_and_algebraic_constant_roundtrip_via_input_grammar`,
+  `deepest_causal_chain_has_exactly_d_nested_frames_via_alg_at`,
+  `nested_algebraic_evaluation_writes_location_via_alg_at`,
+  `representative_real_algebraic_inputs_exact_limits_and_one_below`, and
+  `cancellation_at_every_charge_point_of_real_algebraic_inputs` in
+  `tests/command.rs`;
+- `real_algebraic_numbers_slice_replays_12_cli_cases_without_pending` in
+  `tests/slices.rs` (12 compared CLI cases: 10 exact matches and 2 accounted
+  `alg-root` 0.2 error-kind differences);
+- `random_requests_include_alg_at_with_bounded_nested_frames` and
+  `seeded_1000_random_real_algebraic_requests_never_panic` in
+  `tests/random_requests.rs`.
 
 The real algebraic number integration and fixture tests in
 `tests/real_algebraic.rs` exercise:
@@ -534,8 +605,12 @@ The real algebraic number integration and fixture tests in
   deterministic display, exact `Context::output_used` byte accounting, and
   one-below `OutputBytes` limit rejection;
 - `real_algebraic_exact_limits_and_one_below_preserve_state`,
-  `real_algebraic_cancellation_at_every_charge_point_preserves_state`, and
-  `real_algebraic_deep_expression_passes_on_2mib_stack`: exact-limit and
+  `real_algebraic_cancellation_at_every_charge_point_preserves_state`,
+  `real_algebraic_deep_expression_passes_on_2mib_stack`,
+  `zero_test_uses_evidence_and_constants_use_term_core_constant_node`, and
+  `deep_nested_root_and_algebraic_expr_passes_on_2mib_stack`: exact-limit and
   one-below `Work` / `Nodes` / `StorageBytes` rejection, exhaustive `1..=K`
-  cancellation rollback preserving caller values and `Context::retained()`, and
-  deep algebraic expression evaluation on an explicit `2 MiB` thread stack.
+  cancellation rollback preserving caller values and `Context::retained()`,
+  deep algebraic expression and nested `root(...)` evaluation on an explicit
+  `2 MiB` thread stack, and `Evidence` / `TermKind::Constant` integration
+  checks.

@@ -265,6 +265,12 @@ pub fn serialize(outcome: &Outcome, context: &mut Context) -> Result<Vec<u8>> {
             write(&mut line, LINE_FEED, context)?;
             Ok(line)
         }
+        Ok(Settled::Value(Answer::RealAlgebraic(answer))) => write_precharged_answer_line(
+            outcome,
+            b"real-algebraic",
+            |ctx| answer.format_display(ctx),
+            context,
+        ),
         Ok(Settled::State(state)) => {
             write_line(b"state", outcome, &[state_name(*state).to_vec()], context)
         }

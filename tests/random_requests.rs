@@ -114,11 +114,12 @@ impl SplitMix64 {
 // ---------------------------------------------------------------------------
 // The generators
 
-/// An operation: mostly those of the dispatch table, sometimes another.
+/// An operation: mostly those of the dispatch table, including `alg-at` which
+/// enters the nested category `algebraic-evaluation`, and sometimes another.
 fn operation(random: &mut SplitMix64) -> &'static str {
     random.pick(&[
-        "eval", "expand", "diff", "eval", "expand", "diff", "eval", "expand", "diff", "solve", "",
-        "EVAL",
+        "eval", "expand", "diff", "eval", "expand", "diff", "eval", "expand", "diff", "alg-at",
+        "solve", "", "EVAL",
     ])
 }
 
@@ -214,12 +215,45 @@ fn with_field(limits: Limits, field: u64, value: u64) -> Limits {
 
 /// A general request.
 fn general(random: &mut SplitMix64) -> (Request, Limits) {
+    let op = operation(random);
+    if op == "alg-at" {
+        let var = random.pick(&["x", "x", "x", "t", "", "pi", "1x"]);
+        let input = match random.below(8) {
+            0 => "0/(x^2 - 2)".to_owned(),
+            1 => "1/(x^2 - 2)".to_owned(),
+            2 => "(x^2 + 1)/(x - 1)".to_owned(),
+            3 => "(t^2 + 1)/(t - 1)".to_owned(),
+            4 => "x^2 + 1".to_owned(),
+            5 => "sin(x)".to_owned(),
+            6 => String::new(),
+            _ => bounded_expression(random),
+        };
+        let point = random.pick(&[
+            "root(x^2 - 2, 1)",
+            "root(t^2 - 2, 1)",
+            "root(x^3 - 3*x + 1, 1)",
+            "1/2",
+            "0",
+            "1/0",
+            "x",
+            "root(x^2 + 1, 0)",
+        ]);
+        let mut request = Request::new(op, var, &input)
+            .with_input_version(random.next())
+            .with_context_version(random.below(10))
+            .with_settings_version(random.next());
+        if random.below(10) != 0 {
+            request = request.with_operand("point", point);
+        }
+        let limits = general_limits(random);
+        return (request, limits);
+    }
     let input = match random.below(25) {
         0 => String::new(),
         1 => "   ".to_owned(),
         _ => expression(random, 5),
     };
-    let request = Request::new(operation(random), variable(random), &input)
+    let request = Request::new(op, variable(random), &input)
         .with_input_version(random.next())
         .with_context_version(random.below(10))
         .with_settings_version(random.next());
@@ -454,9 +488,8 @@ fn near_the_u64_bound(input: &str) -> bool {
 
 /// Whether `kind` may end a request that has no deadline and no
 /// cancellation: a `ResourceLimit` or a fault of the input. `Internal`, a
-/// defect of the library, may not, and neither may `OutsideDomain` or
-/// `VariableMismatch`, faults of the input that no operation of the command
-/// entry reaches.
+/// defect of the library, may not, and neither may `VariableMismatch`, a
+/// fault of the input that no operation of these categories reaches.
 fn is_listed(kind: ErrorKind) -> bool {
     matches!(
         kind,
@@ -468,6 +501,7 @@ fn is_listed(kind: ErrorKind) -> bool {
                     | FaultKind::NonIntegerExponent
                     | FaultKind::NotPolynomial
                     | FaultKind::Unsupported
+                    | FaultKind::OutsideDomain
             )
     )
 }
@@ -611,6 +645,7 @@ fn ten_thousand_random_requests_never_panic() {
         "Fault(NonIntegerExponent)",
         "Fault(UnknownSymbol)",
         "Fault(NotPolynomial)",
+        "Fault(OutsideDomain)",
         "ResourceLimit max_work",
     ] {
         assert!(
@@ -2878,7 +2913,7 @@ fn function_diff_and_rat_diff_1000_seeded_random_requests_never_panic() {
         .spawn(|| {
             let nested = nested_frames();
             let max_fallback_bytes = fallback_bound();
-            assert_eq!(max_fallback_bytes, 602);
+            assert_eq!(max_fallback_bytes, 656);
 
             let mut successes = [0_u64; 2];
             let mut errors = [0_u64; 2];
@@ -3265,7 +3300,7 @@ fn f_series_1000_seeded_random_requests_never_panic() {
         .spawn(|| {
             let nested = nested_frames();
             let max_fallback_bytes = fallback_bound();
-            assert_eq!(max_fallback_bytes, 602);
+            assert_eq!(max_fallback_bytes, 656);
 
             let mut evaluated = 0_u64;
             let mut unevaluated = 0_u64;
@@ -3339,4 +3374,350 @@ fn f_series_1000_seeded_random_requests_never_panic() {
     handle
         .join()
         .expect("series random 2 MiB stack thread panicked");
+}
+
+// ---------------------------------------------------------------------------
+// Real algebraic numbers: `alg-at` nested-frame coverage in the main random
+// generator and 1,000 fixed-seed random requests across all six commands.
+
+#[test]
+fn random_requests_include_alg_at_with_bounded_nested_frames() {
+    let nested = nested_frames();
+    assert_eq!(nested, 1);
+    let max_fallback_bytes = fallback_bound();
+    assert_eq!(max_fallback_bytes, 656);
+
+    let mut alg_at_total = 0_u64;
+    let mut alg_at_nested = 0_u64;
+    for (category, index) in schedule() {
+        if category != Category::General {
+            continue;
+        }
+        let (req, limits) = request(category, index);
+        if req.operation != "alg-at" {
+            continue;
+        }
+        alg_at_total += 1;
+        let mut own = Context::new(limits, CancelFlag::new());
+        let outcome = execute(&req, &mut own);
+        if let Err(err) = outcome.result() {
+            let depth = err.frames().len().saturating_sub(1);
+            assert!(
+                depth <= nested,
+                "alg-at request {index} exceeded nested bound {nested}: {err:?}"
+            );
+            if depth == nested {
+                assert_eq!(err.frames()[1].name(), "algebraic-evaluation");
+                alg_at_nested += 1;
+            }
+            let fb = serialize(
+                &outcome,
+                &mut Context::new(Limits::new(), CancelFlag::new()),
+            )
+            .expect("fallback line for alg-at error");
+            assert!(fb.len() <= max_fallback_bytes);
+            assert_eq!(fb.last(), Some(&b'\n'));
+        }
+    }
+    assert!(
+        alg_at_total >= 100,
+        "expected >=100 alg-at requests, got {alg_at_total}"
+    );
+    assert!(
+        alg_at_nested > 0,
+        "expected >=1 alg-at request hitting nested algebraic-evaluation frame"
+    );
+}
+
+const REAL_ALG_RANDOM_SEED: u64 = 0x5EED_0000_0000_0601;
+const REAL_ALG_RANDOM_CASES: u64 = 1_000;
+
+fn real_alg_random_atom(random: &mut SplitMix64) -> &'static str {
+    random.pick(&[
+        "0",
+        "1",
+        "-2",
+        "3/2",
+        "-8",
+        "root(x^2 - 2, 1)",
+        "root(x^2 - 2, 0)",
+        "root(x^2 - 3, 1)",
+        "root(t^2 - 2, 1)",
+        "root(x^3 - 3*x + 1, 1)",
+        "root(x^3 - 2, 0)",
+        "root(x^2 + 1, 0)",
+        "root(x^2 - 2, -1)",
+        "root(x + y, 0)",
+        "sqrt(2)",
+        "x",
+        "1/0",
+    ])
+}
+
+fn real_alg_random_expr(random: &mut SplitMix64) -> String {
+    let a = real_alg_random_atom(random);
+    match random.below(5) {
+        0 => a.to_owned(),
+        1 => format!("{a} + {}", real_alg_random_atom(random)),
+        2 => format!("{a} * {}", real_alg_random_atom(random)),
+        3 => format!("({a}) / ({})", real_alg_random_atom(random)),
+        _ => format!("({a})^{}", random.pick(&["0", "1", "2", "-1", "3"])),
+    }
+}
+
+fn real_alg_random_request(index: u64) -> (Request, Limits, bool) {
+    let random = &mut SplitMix64(REAL_ALG_RANDOM_SEED.wrapping_add(index));
+    let op = random.pick(&[
+        "alg",
+        "alg-root",
+        "radical",
+        "alg-compare",
+        "minpoly",
+        "alg-at",
+    ]);
+    let var = random.pick(&["x", "x", "t", "", "1x", "pi"]);
+    let mut request = match op {
+        "alg" | "minpoly" => {
+            let input = if random.below(15) == 0 {
+                String::new()
+            } else {
+                real_alg_random_expr(random)
+            };
+            Request::new(op, var, &input)
+        }
+        "alg-root" => {
+            let poly = random.pick(&[
+                "x^2 - 2",
+                "t^2 - 2",
+                "x^3 - 3*x + 1",
+                "(x - 1)^2*(x + 2)",
+                "x^2 + 1",
+                "0",
+                "5",
+                "1/x",
+                "x + y",
+                "",
+            ]);
+            let idx = random.pick(&["0", "1", "2", "3", "-1", "1/2", "x", "10000"]);
+            let mut r = Request::new(op, var, poly);
+            if random.below(12) != 0 {
+                r = r.with_operand("index", idx);
+            }
+            r
+        }
+        "radical" => {
+            let radicand = real_alg_random_atom(random);
+            let deg = random.pick(&["1", "2", "3", "4", "0", "-2", "1/2", "x", "10000"]);
+            let mut r = Request::new(op, var, radicand);
+            if random.below(12) != 0 {
+                r = r.with_operand("degree", deg);
+            }
+            r
+        }
+        "alg-compare" => {
+            let left = real_alg_random_atom(random);
+            let right = real_alg_random_atom(random);
+            let mut r = Request::new(op, var, left);
+            if random.below(12) != 0 {
+                r = r.with_operand("right", right);
+            }
+            r
+        }
+        _ => {
+            let func = random.pick(&[
+                "x^2 + 1",
+                "t^2 + 1",
+                "(t^2 + 1)/(t - 1)",
+                "0/(x^2 - 2)",
+                "1/(x^2 - 2)",
+                "(x^2 - 2)/(x^2 - 2)",
+                "1/0",
+                "sin(x)",
+                "",
+            ]);
+            let pt = real_alg_random_atom(random);
+            let mut r = Request::new("alg-at", var, func);
+            if random.below(12) != 0 {
+                r = r.with_operand("point", pt);
+            }
+            r
+        }
+    };
+    if random.below(20) == 0 {
+        request = request.with_operand("unknown_role", "1");
+    }
+    let limits = match random.below(6) {
+        0 => Limits::new().with_max_work(1 + random.below(500)),
+        1 => Limits::new().with_max_output_bytes(1 + random.below(64)),
+        2 => Limits::new().with_max_nodes(1 + random.below(32)),
+        3 => Limits::new().with_max_storage_bytes(1 + random.below(256)),
+        4 => Limits::new().with_max_exponent(1 + random.below(4)),
+        _ => Limits::new().with_max_work(50_000),
+    };
+    let cancel_before = random.below(25) == 0;
+    (request, limits, cancel_before)
+}
+
+fn is_listed_real_alg(kind: ErrorKind) -> bool {
+    matches!(
+        kind,
+        ErrorKind::ResourceLimit
+            | ErrorKind::Cancelled
+            | ErrorKind::Fault(
+                FaultKind::Syntax
+                    | FaultKind::UnknownSymbol
+                    | FaultKind::DivisionByZero
+                    | FaultKind::NonIntegerExponent
+                    | FaultKind::NotPolynomial
+                    | FaultKind::Unsupported
+                    | FaultKind::OutsideDomain
+            )
+    )
+}
+
+#[test]
+fn seeded_1000_random_real_algebraic_requests_never_panic() {
+    let handle = std::thread::Builder::new()
+        .name("real-alg-random-2mib-stack".to_owned())
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let nested = nested_frames();
+            let max_fallback_bytes = fallback_bound();
+            assert_eq!(max_fallback_bytes, 656);
+
+            let mut values = 0_u64;
+            let mut errors = 0_u64;
+            let mut nested_hits = 0_u64;
+            let mut seen_kinds: BTreeMap<String, u64> = BTreeMap::new();
+
+            for index in 0..REAL_ALG_RANDOM_CASES {
+                let (request, limits, cancel_before) = real_alg_random_request(index);
+                let found = catch_unwind(AssertUnwindSafe(
+                    || -> Result<(bool, bool, String), String> {
+                        let flag = CancelFlag::new();
+                        if cancel_before {
+                            flag.cancel();
+                        }
+                        let mut ctx = Context::new(limits, flag);
+                        let outcome = execute(&request, &mut ctx);
+                        if ctx.retained() != Storage::ZERO || ctx.open_frames() != 0 {
+                            return Err(format!(
+                                "leaked retained/frames after execute: {}",
+                                ctx.open_frames()
+                            ));
+                        }
+                        let (is_ok, hit_nested, tag) = match outcome.result() {
+                            Ok(Settled::Value(Answer::RealAlgebraic(_) | Answer::Term(_))) => {
+                                (true, false, "value".to_owned())
+                            }
+                            Ok(_) => return Err("unexpected answer variant".to_owned()),
+                            Err(err) if !is_listed_real_alg(err.kind()) => {
+                                return Err(format!("unlisted error kind: {:?}", err.kind()));
+                            }
+                            Err(err) => {
+                                let depth = err.frames().len().saturating_sub(1);
+                                if depth > nested {
+                                    return Err(format!("nested frames {depth} > {nested}"));
+                                }
+                                let hit = depth == nested
+                                    && err.frames()[1].name() == "algebraic-evaluation";
+                                let mut fb_ctx = Context::new(Limits::new(), CancelFlag::new());
+                                let fb = serialize(&outcome, &mut fb_ctx).map_err(|e| {
+                                    format!("fallback serialize failed: {:?}", e.kind())
+                                })?;
+                                let kind = verify_line_format_safe(&fb)?;
+                                if kind != "error" && kind != "error-at" {
+                                    return Err(format!(
+                                        "expected error fallback line, got {kind}"
+                                    ));
+                                }
+                                if fb.len() > max_fallback_bytes {
+                                    return Err(format!(
+                                        "fallback {} > {max_fallback_bytes}",
+                                        fb.len()
+                                    ));
+                                }
+                                let label = match err.exceeded().map(|e| e.id()) {
+                                    Some(LimitId::Field(field)) => {
+                                        format!("ResourceLimit {}", field.name())
+                                    }
+                                    Some(_) => "ResourceLimit parameter".to_owned(),
+                                    None => format!("{:?}", err.kind()),
+                                };
+                                (false, hit, label)
+                            }
+                        };
+                        let ser = serialize(&outcome, &mut ctx);
+                        if ctx.retained() != Storage::ZERO || ctx.open_frames() != 0 {
+                            return Err(format!(
+                                "leaked retained/frames after serialize: {}",
+                                ctx.open_frames()
+                            ));
+                        }
+                        match &ser {
+                            Ok(bytes) => {
+                                let _ = verify_line_format_safe(bytes)?;
+                            }
+                            Err(err)
+                                if err.kind() == ErrorKind::ResourceLimit
+                                    || (cancel_before && err.kind() == ErrorKind::Cancelled) => {}
+                            Err(err) => {
+                                return Err(format!(
+                                    "unexpected serialize error: {:?}",
+                                    err.kind()
+                                ));
+                            }
+                        }
+                        Ok((is_ok, hit_nested, tag))
+                    },
+                ));
+                let (is_ok, hit_nested, tag) = match found {
+                    Ok(Ok(res)) => res,
+                    Ok(Err(msg)) => panic!(
+                        "real-alg random request {index} (seed {REAL_ALG_RANDOM_SEED:#x}): {msg}"
+                    ),
+                    Err(_) => panic!(
+                        "real-alg random request {index} (seed {REAL_ALG_RANDOM_SEED:#x}) panicked"
+                    ),
+                };
+                if is_ok {
+                    values += 1;
+                } else {
+                    errors += 1;
+                    *seen_kinds.entry(tag).or_default() += 1;
+                }
+                if hit_nested {
+                    nested_hits += 1;
+                }
+            }
+
+            assert!(values > 0, "expected positive real-alg random outcomes");
+            assert!(errors > 0, "expected error real-alg random outcomes");
+            assert!(
+                nested_hits > 0,
+                "expected nested algebraic-evaluation frames"
+            );
+            for required in [
+                "Fault(Syntax)",
+                "Fault(Unsupported)",
+                "Fault(UnknownSymbol)",
+                "Fault(OutsideDomain)",
+                "Fault(DivisionByZero)",
+            ] {
+                assert!(
+                    seen_kinds.get(required).copied().unwrap_or(0) > 0,
+                    "missing {required} in {seen_kinds:?}"
+                );
+            }
+            assert!(
+                seen_kinds.keys().any(|k| k.starts_with("ResourceLimit ")),
+                "missing ResourceLimit in {seen_kinds:?}"
+            );
+            assert_eq!(values + errors, REAL_ALG_RANDOM_CASES);
+        })
+        .expect("spawn 2 MiB stack thread");
+
+    handle
+        .join()
+        .expect("real-alg random 2 MiB stack thread panicked");
 }

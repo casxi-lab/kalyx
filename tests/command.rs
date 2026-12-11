@@ -34,7 +34,7 @@ use kalyx::functions::{FunctionValue, SeriesExpansion};
 use kalyx::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRing};
 use kalyx::number::Rational;
 use kalyx::polynomial::{Polynomial, PolynomialRing};
-use kalyx::real_roots::{RealRoots, RootCount, count_real_roots};
+use kalyx::real_roots::{RealRoots, RootCount, count_real_roots, evaluate_algebraic_term};
 use kalyx::syntax::{parse, parse_condition, parse_scope};
 use kalyx::term::{CallClass, Term, TermKind};
 use kalyx::{
@@ -10340,4 +10340,751 @@ fn deep_f_series_commands_pass_on_a_2_mib_stack() {
     handle
         .join()
         .expect("deep f-series 2 MiB stack thread panicked");
+}
+
+// ---------------------------------------------------------------------------
+// Real algebraic numbers command entry, value kinds, nested algebraic-evaluation
+// category, and resource/cancellation boundaries
+
+#[test]
+fn command_entry_positive_examples_for_all_six_real_algebraic_commands() {
+    // 1. `alg`: rational folding, irrational display, and variable ignored.
+    let alg_rat = execute(
+        &Request::new("alg", "invalid var!", "root(x^2 - 2, 1)^2").with_input_version(7),
+        &mut context(Limits::new()),
+    );
+    assert_eq!(
+        serialize(&alg_rat, &mut context(Limits::new())).unwrap(),
+        b"answer\t7\t0\t0\treal-algebraic\t2\t-\t-\n"
+    );
+
+    let alg_sum = execute(
+        &Request::new("alg", "", "root(x^2 - 2, 1) + root(x^2 - 3, 1)"),
+        &mut context(Limits::new()),
+    );
+    assert_eq!(
+        serialize(&alg_sum, &mut context(Limits::new())).unwrap(),
+        b"answer\t0\t0\t0\treal-algebraic\troot(1 - 10*x^2 + x^4, 3)\t-\t-\n"
+    );
+
+    // 2. `alg-root`: rational root selection and non-binomial cubic with named variable.
+    let alg_root_rat = execute(
+        &Request::new("alg-root", "x", "(x - 1)^3 * (x + 2)").with_operand("index", "1"),
+        &mut context(Limits::new()),
+    );
+    assert_eq!(
+        serialize(&alg_root_rat, &mut context(Limits::new())).unwrap(),
+        b"answer\t0\t0\t0\treal-algebraic\t1\t-\t-\n"
+    );
+
+    let alg_root_cubic = execute(
+        &Request::new("alg-root", "t", "t^3 - 3*t + 1").with_operand("index", "1"),
+        &mut context(Limits::new()),
+    );
+    assert_eq!(
+        serialize(&alg_root_cubic, &mut context(Limits::new())).unwrap(),
+        b"answer\t0\t0\t0\treal-algebraic\troot(1 - 3*x + x^3, 1)\t-\t-\n"
+    );
+
+    // 3. `radical`: real-branch odd root of negative and even root of positive irrational.
+    let rad_odd = execute(
+        &Request::new("radical", "", "-8").with_operand("degree", "3"),
+        &mut context(Limits::new()),
+    );
+    assert_eq!(
+        serialize(&rad_odd, &mut context(Limits::new())).unwrap(),
+        b"answer\t0\t0\t0\treal-algebraic\t-2\t-\t-\n"
+    );
+
+    let rad_irr = execute(
+        &Request::new("radical", "", "root(x^2 - 2, 1)").with_operand("degree", "2"),
+        &mut context(Limits::new()),
+    );
+    assert_eq!(
+        serialize(&rad_irr, &mut context(Limits::new())).unwrap(),
+        b"answer\t0\t0\t0\treal-algebraic\troot(-2 + x^4, 1)\t-\t-\n"
+    );
+
+    // 4. `alg-compare`: `-1`, `0`, `1` encoded as `Answer::Term` (`value` line).
+    for (left, right, expected) in [
+        (
+            "root(x^2 - 2, 1)",
+            "root(x^2 - 3, 1)",
+            b"value\t0\t0\t0\t-1\n".as_slice(),
+        ),
+        (
+            "root(x^2 - 2, 1) + root(x^2 - 3, 1)",
+            "root(1 - 10*x^2 + x^4, 3)",
+            b"value\t0\t0\t0\t0\n".as_slice(),
+        ),
+        (
+            "root(x^2 - 3, 1)",
+            "root(x^2 - 2, 1)",
+            b"value\t0\t0\t0\t1\n".as_slice(),
+        ),
+    ] {
+        let out = execute(
+            &Request::new("alg-compare", "", left).with_operand("right", right),
+            &mut context(Limits::new()),
+        );
+        assert_eq!(
+            serialize(&out, &mut context(Limits::new())).unwrap(),
+            expected,
+            "alg-compare({left}, {right})"
+        );
+    }
+
+    // 5. `minpoly`: default `"x"` and named `"t"`, rational and compound irrational.
+    let mp_sum = execute(
+        &Request::new("minpoly", "x", "root(x^2 - 2, 1) + root(x^2 - 3, 1)"),
+        &mut context(Limits::new()),
+    );
+    assert_eq!(
+        serialize(&mp_sum, &mut context(Limits::new())).unwrap(),
+        b"value\t0\t0\t0\t1 - 10*x^2 + x^4\n"
+    );
+
+    let mp_t = execute(
+        &Request::new("minpoly", "t", "root(x^2 - 2, 1)"),
+        &mut context(Limits::new()),
+    );
+    assert_eq!(
+        serialize(&mp_t, &mut context(Limits::new())).unwrap(),
+        b"value\t0\t0\t0\t-2 + t^2\n"
+    );
+
+    // 6. `alg-at`: rational and irrational results with named variable `"t"`.
+    let at_rat = execute(
+        &Request::new("alg-at", "t", "t^2 + 1").with_operand("point", "root(t^2 - 2, 1)"),
+        &mut context(Limits::new()),
+    );
+    assert_eq!(
+        serialize(&at_rat, &mut context(Limits::new())).unwrap(),
+        b"answer\t0\t0\t0\treal-algebraic\t3\t-\t-\n"
+    );
+
+    let at_irr = execute(
+        &Request::new("alg-at", "t", "(t^2 + 1)/(t - 1)").with_operand("point", "root(t^2 - 2, 1)"),
+        &mut context(Limits::new()),
+    );
+    assert_eq!(
+        serialize(&at_irr, &mut context(Limits::new())).unwrap(),
+        b"answer\t0\t0\t0\treal-algebraic\troot(-9 - 6*x + x^2, 1)\t-\t-\n"
+    );
+}
+
+#[test]
+fn command_entry_negative_examples_for_all_six_real_algebraic_commands() {
+    // Missing required roles (step 4 -> Syntax, no frame).
+    for (op, var, input) in [
+        ("alg-root", "x", "x^2 - 2"),
+        ("radical", "", "2"),
+        ("alg-compare", "", "1"),
+        ("alg-at", "x", "x + 1"),
+    ] {
+        let out = execute(&Request::new(op, var, input), &mut context(Limits::new()));
+        let err = error(&out);
+        assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Syntax), "{op}");
+        assert!(err.frames().is_empty(), "{op}");
+    }
+
+    // Unknown role and duplicate role (step 3 -> Unsupported / Syntax at operand index).
+    let unknown_role = execute(
+        &Request::new("alg", "", "2").with_operand("scope", "x: real"),
+        &mut context(Limits::new()),
+    );
+    let err = error(&unknown_role);
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Unsupported));
+    assert_eq!(err.frames().len(), 1);
+    assert_eq!(
+        (err.frames()[0].name(), err.frames()[0].operand_index()),
+        ("alg", 1)
+    );
+
+    let dup_role = execute(
+        &Request::new("radical", "", "8")
+            .with_operand("degree", "3")
+            .with_operand("degree", "3"),
+        &mut context(Limits::new()),
+    );
+    let err = error(&dup_role);
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Syntax));
+    assert_eq!(err.frames().len(), 1);
+    assert_eq!(
+        (err.frames()[0].name(), err.frames()[0].operand_index()),
+        ("radical", 2)
+    );
+
+    // Step-5 variable validation for `alg-root`, `minpoly`, and `alg-at` (no span, no frame).
+    for (op, req) in [
+        (
+            "alg-root",
+            Request::new("alg-root", "1x", "x^2 - 2").with_operand("index", "0"),
+        ),
+        ("minpoly", Request::new("minpoly", "1x", "2")),
+        (
+            "alg-at",
+            Request::new("alg-at", "1x", "x").with_operand("point", "1"),
+        ),
+    ] {
+        let out = execute(&req, &mut context(Limits::new()));
+        let err = error(&out);
+        assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Syntax), "{op}");
+        assert_eq!(err.span(), None, "{op}");
+        assert!(err.frames().is_empty(), "{op}");
+    }
+
+    // `alg` negative cases: empty input, free symbol, division by zero, non-algebraic call.
+    let alg_empty = execute(&Request::new("alg", "", "   "), &mut context(Limits::new()));
+    assert_eq!(
+        error(&alg_empty).kind(),
+        ErrorKind::Fault(FaultKind::Syntax)
+    );
+    assert_eq!(error(&alg_empty).span(), Span::new(3, 3));
+
+    let alg_sym = execute(
+        &Request::new("alg", "", "x + 1"),
+        &mut context(Limits::new()),
+    );
+    assert_eq!(
+        error(&alg_sym).kind(),
+        ErrorKind::Fault(FaultKind::UnknownSymbol)
+    );
+
+    let alg_div0 = execute(
+        &Request::new("alg", "", "1/(root(x^2 - 2, 1) - root(x^2 - 2, 1))"),
+        &mut context(Limits::new()),
+    );
+    assert_eq!(
+        error(&alg_div0).kind(),
+        ErrorKind::Fault(FaultKind::DivisionByZero)
+    );
+
+    let alg_sin = execute(
+        &Request::new("alg", "", "sin(1)"),
+        &mut context(Limits::new()),
+    );
+    assert_eq!(
+        error(&alg_sin).kind(),
+        ErrorKind::Fault(FaultKind::OutsideDomain)
+    );
+
+    // `alg-root` negative cases: NotPolynomial, zero/constant poly, out-of-range/negative/non-integer/symbolic index, exponent limit.
+    let ar_notpoly = execute(
+        &Request::new("alg-root", "x", "1/x").with_operand("index", "0"),
+        &mut context(Limits::new()),
+    );
+    assert_eq!(
+        error(&ar_notpoly).kind(),
+        ErrorKind::Fault(FaultKind::NotPolynomial)
+    );
+
+    for (poly, idx, expected_frame_idx) in [
+        ("0", "0", 0_u64),
+        ("5", "0", 0_u64),
+        ("x^2 + 1", "0", 0_u64),
+        ("x^2 - 2", "-1", 1_u64),
+        ("x^2 - 2", "1/2", 1_u64),
+        ("x^2 - 2", "x", 1_u64),
+        ("x^2 - 2", "root(x^2 - 2, 1)", 1_u64),
+    ] {
+        let out = execute(
+            &Request::new("alg-root", "x", poly).with_operand("index", idx),
+            &mut context(Limits::new()),
+        );
+        let err = error(&out);
+        assert_eq!(
+            err.kind(),
+            ErrorKind::Fault(FaultKind::OutsideDomain),
+            "alg-root({poly}, {idx})"
+        );
+        assert_eq!(err.frames().len(), 1);
+        assert_eq!(err.frames()[0].operand_index(), expected_frame_idx);
+    }
+
+    let ar_exp = execute(
+        &Request::new("alg-root", "x", "x - 1").with_operand("index", "5"),
+        &mut context(Limits::new().with_max_exponent(4)),
+    );
+    assert_limit(error(&ar_exp), LimitField::Exponent);
+    assert_eq!(error(&ar_exp).frames()[0].operand_index(), 1);
+
+    // `radical` negative cases: degree 0, negative, fractional, symbolic, even root of negative, exponent limit.
+    for (radicand, deg, expected_frame_idx) in [
+        ("2", "0", 1_u64),
+        ("2", "-3", 1_u64),
+        ("2", "1/2", 1_u64),
+        ("2", "x", 1_u64),
+        ("-2", "2", 0_u64),
+    ] {
+        let out = execute(
+            &Request::new("radical", "", radicand).with_operand("degree", deg),
+            &mut context(Limits::new()),
+        );
+        let err = error(&out);
+        assert_eq!(
+            err.kind(),
+            ErrorKind::Fault(FaultKind::OutsideDomain),
+            "radical({radicand}, {deg})"
+        );
+        assert_eq!(err.frames().len(), 1);
+        assert_eq!(err.frames()[0].operand_index(), expected_frame_idx);
+    }
+
+    let rad_exp = execute(
+        &Request::new("radical", "", "2").with_operand("degree", "5"),
+        &mut context(Limits::new().with_max_exponent(4)),
+    );
+    assert_limit(error(&rad_exp), LimitField::Exponent);
+    assert_eq!(error(&rad_exp).frames()[0].operand_index(), 1);
+
+    // `alg-compare` negative cases: symbolic right operand attributed to index 1.
+    let cmp_sym = execute(
+        &Request::new("alg-compare", "", "1").with_operand("right", "y"),
+        &mut context(Limits::new()),
+    );
+    let err = error(&cmp_sym);
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::UnknownSymbol));
+    assert_eq!(err.frames().len(), 1);
+    assert_eq!(
+        (err.frames()[0].name(), err.frames()[0].operand_index()),
+        ("alg-compare", 1)
+    );
+
+    // `minpoly` negative cases: empty input -> Syntax; free symbol -> UnknownSymbol.
+    let mp_empty = execute(
+        &Request::new("minpoly", "x", ""),
+        &mut context(Limits::new()),
+    );
+    assert_eq!(error(&mp_empty).kind(), ErrorKind::Fault(FaultKind::Syntax));
+    let mp_sym = execute(
+        &Request::new("minpoly", "x", "x"),
+        &mut context(Limits::new()),
+    );
+    assert_eq!(
+        error(&mp_sym).kind(),
+        ErrorKind::Fault(FaultKind::UnknownSymbol)
+    );
+
+    // `alg-at` negative cases: non-rational input, symbolic point, excluded removable hole.
+    let at_notrat = execute(
+        &Request::new("alg-at", "x", "sin(x)").with_operand("point", "1"),
+        &mut context(Limits::new()),
+    );
+    assert_eq!(
+        error(&at_notrat).kind(),
+        ErrorKind::Fault(FaultKind::NotPolynomial)
+    );
+
+    let at_sym_pt = execute(
+        &Request::new("alg-at", "x", "x + 1").with_operand("point", "z"),
+        &mut context(Limits::new()),
+    );
+    let err = error(&at_sym_pt);
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::UnknownSymbol));
+    assert_eq!(err.frames().len(), 1);
+    assert_eq!(
+        (err.frames()[0].name(), err.frames()[0].operand_index()),
+        ("alg-at", 1)
+    );
+
+    let at_excl = execute(
+        &Request::new("alg-at", "x", "0/(x^2 - 2)").with_operand("point", "root(x^2 - 2, 1)"),
+        &mut context(Limits::new()),
+    );
+    assert_eq!(
+        error(&at_excl).kind(),
+        ErrorKind::Fault(FaultKind::OutsideDomain)
+    );
+}
+
+#[test]
+fn real_algebraic_and_algebraic_constant_display_determinism_and_output_bounds() {
+    // 1. `real-algebraic`: deterministic across runs and across distinct construction orders.
+    let req_a = Request::new("alg", "", "root(x^2 - 2, 1) + root(x^2 - 3, 1)");
+    let req_b = Request::new("alg", "", "root(x^2 - 3, 1) + root(x^2 - 2, 1)");
+    let req_c = Request::new("alg-root", "t", "t^4 - 10*t^2 + 1").with_operand("index", "3");
+    let out_a = execute(&req_a, &mut context(Limits::new()));
+    let out_b = execute(&req_b, &mut context(Limits::new()));
+    let out_c = execute(&req_c, &mut context(Limits::new()));
+
+    let mut ctx1 = context(Limits::new());
+    let bytes1 = serialize(&out_a, &mut ctx1).unwrap();
+    let mut ctx2 = context(Limits::new());
+    let bytes2 = serialize(&out_b, &mut ctx2).unwrap();
+    let mut ctx3 = context(Limits::new());
+    let bytes3 = serialize(&out_c, &mut ctx3).unwrap();
+    assert_eq!(
+        bytes1,
+        b"answer\t0\t0\t0\treal-algebraic\troot(1 - 10*x^2 + x^4, 3)\t-\t-\n"
+    );
+    assert_eq!(bytes1, bytes2);
+    assert_eq!(bytes1, bytes3);
+    assert_eq!(ctx1.output_used(), bytes1.len() as u64);
+
+    // Exact `max_output_bytes` passes; one byte less fails with `OutputBytes` and no partial output.
+    let len = bytes1.len() as u64;
+    let mut exact = context(Limits::new().with_max_output_bytes(len));
+    assert_eq!(serialize(&out_a, &mut exact).unwrap(), bytes1);
+    assert_eq!(exact.output_used(), len);
+    assert_eq!(exact.retained(), Storage::ZERO);
+
+    let mut tight = context(Limits::new().with_max_output_bytes(len - 1));
+    let err = serialize(&out_a, &mut tight).unwrap_err();
+    assert_limit(&err, LimitField::OutputBytes);
+    assert_eq!(tight.retained(), Storage::ZERO);
+
+    // 2. `algebraic-constant` (`TermKind::Constant` in `Answer::Term`): deterministic across
+    //    reducible vs. irreducible construction paths, exact output-byte charging, tight bound.
+    let term_a = execute(
+        &Request::new("simplify", "", "root(x^3 - 3*x + 1, 1)"),
+        &mut context(Limits::new()),
+    );
+    let term_b = execute(
+        &Request::new("simplify", "", "root((t - 5)*(t^3 - 3*t + 1), 1)"),
+        &mut context(Limits::new()),
+    );
+    assert_eq!(value(&term_a).kind(), TermKind::Constant);
+    assert!(value(&term_a).as_real_algebraic().is_some());
+
+    let mut tc1 = context(Limits::new());
+    let tbytes1 = serialize(&term_a, &mut tc1).unwrap();
+    let mut tc2 = context(Limits::new());
+    let tbytes2 = serialize(&term_b, &mut tc2).unwrap();
+    assert_eq!(tbytes1, b"value\t0\t0\t0\troot(1 - 3*x + x^3, 1)\n");
+    assert_eq!(tbytes1, tbytes2);
+    assert_eq!(tc1.output_used(), tbytes1.len() as u64);
+
+    let tlen = tbytes1.len() as u64;
+    let mut texact = context(Limits::new().with_max_output_bytes(tlen));
+    assert_eq!(serialize(&term_a, &mut texact).unwrap(), tbytes1);
+    let mut ttight = context(Limits::new().with_max_output_bytes(tlen - 1));
+    let terr = serialize(&term_a, &mut ttight).unwrap_err();
+    assert_limit(&terr, LimitField::OutputBytes);
+    assert_eq!(ttight.retained(), Storage::ZERO);
+}
+
+#[test]
+fn real_algebraic_and_algebraic_constant_roundtrip_via_input_grammar() {
+    let mut c = context(wide());
+
+    // 1. `real-algebraic` values displayed via `format_display` parse back via `parse`
+    //    and evaluate to the exact same `RealAlgebraic` value.
+    for req in [
+        Request::new("alg", "", "3/7"),
+        Request::new("alg", "", "root(x^2 - 2, 1)"),
+        Request::new("alg", "", "root(x^2 - 2, 1) + root(x^2 - 3, 1)"),
+        Request::new("alg-root", "t", "t^3 - 3*t + 1").with_operand("index", "0"),
+        Request::new("alg-root", "t", "t^3 - 3*t + 1").with_operand("index", "1"),
+        Request::new("alg-root", "t", "t^3 - 3*t + 1").with_operand("index", "2"),
+        Request::new("radical", "", "root(x^2 - 2, 1)").with_operand("degree", "2"),
+    ] {
+        let out = execute(&req, &mut c);
+        let Settled::Value(Answer::RealAlgebraic(val)) = out.result().as_ref().unwrap() else {
+            panic!("expected Answer::RealAlgebraic for {req:?}");
+        };
+        let displayed = val.format_display(&mut c).unwrap();
+        let reparsed_term = parse(&displayed, &mut c).unwrap();
+        let reparsed_val = evaluate_algebraic_term(&reparsed_term, &mut c).unwrap();
+        assert!(
+            val.equals(&reparsed_val, &mut c).unwrap(),
+            "real-algebraic roundtrip failed for {displayed}"
+        );
+    }
+
+    // 2. `algebraic-constant` terms displayed via `Term::display` parse back via `parse`
+    //    to structurally equal canonical `Term`s.
+    for src in [
+        "root(x^3 - 3*x + 1, 0)",
+        "root(x^3 - 3*x + 1, 1)",
+        "root(x^3 - 3*x + 1, 2)",
+        "2*root(x^3 - 3*x + 1, 1) + root(x^2 - 2, 1)",
+        "x*root(t^3 - 3*t + 1, 0)^3 + 1",
+    ] {
+        let original = parse(src, &mut c).unwrap();
+        let displayed = original.display(&mut c).unwrap();
+        let reparsed = parse(&displayed, &mut c).unwrap();
+        assert!(
+            original.equals(&reparsed, &mut c).unwrap(),
+            "algebraic-constant roundtrip failed: {src} -> {displayed}"
+        );
+    }
+}
+
+#[test]
+fn deepest_causal_chain_has_exactly_d_nested_frames_via_alg_at() {
+    let d = nested_frames();
+    assert_eq!(d, 1);
+
+    for (func, pt) in [
+        ("0/(x^2 - 2)", "root(x^2 - 2, 1)"),
+        ("1/(x^2 - 2)", "root(x^2 - 2, 0)"),
+        ("(x^2 - 2)/(x^2 - 2)", "root(x^2 - 2, 1)"),
+    ] {
+        let req = Request::new("alg-at", "x", func).with_operand("point", pt);
+        let out = execute(&req, &mut context(Limits::new()));
+        let err = error(&out);
+        assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+        assert_eq!(
+            err.frames().len(),
+            1 + d,
+            "deepest causal chain must have entry frame + d={d} nested frame(s)"
+        );
+        assert_eq!(
+            (err.frames()[0].name(), err.frames()[0].operand_index()),
+            ("alg-at", 0)
+        );
+        assert_eq!(
+            (err.frames()[1].name(), err.frames()[1].operand_index()),
+            ("algebraic-evaluation", 0)
+        );
+        let fb = serialize(&out, &mut context(Limits::new())).unwrap();
+        let text = String::from_utf8(fb).unwrap();
+        assert_shape(&text, &out);
+        let cols = fields(&text);
+        assert_eq!(cols[0], "error-at");
+        assert_eq!(cols[11], "0>algebraic-evaluation#0");
+    }
+}
+
+#[test]
+fn nested_algebraic_evaluation_writes_location_via_alg_at() {
+    // 1. Excluded removable hole triggers nested category `algebraic-evaluation` at step operand 0.
+    let req = Request::new("alg-at", "x", "0/(x^2 - 2)").with_operand("point", "root(x^2 - 2, 1)");
+    let out = execute(&req, &mut context(Limits::new()));
+    let err = error(&out);
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+    assert_eq!(err.span(), None);
+    assert_eq!(err.frames().len(), 2);
+    assert_eq!(
+        (err.frames()[0].name(), err.frames()[0].operand_index()),
+        ("alg-at", 0)
+    );
+    assert_eq!(
+        (err.frames()[1].name(), err.frames()[1].operand_index()),
+        ("algebraic-evaluation", 0)
+    );
+    let line_bytes = serialize(&out, &mut context(Limits::new())).unwrap();
+    assert!(line_bytes.len() <= 656, "fallback line fits B = 656");
+    let text = String::from_utf8(line_bytes).unwrap();
+    assert_shape(&text, &out);
+    let cols = fields(&text);
+    assert_eq!(cols.len(), 12);
+    assert_eq!(
+        (cols[0], cols[4], cols[5], cols[11]),
+        ("error-at", "OutsideDomain", "-", "0>algebraic-evaluation#0")
+    );
+
+    // 2. An error while evaluating the `point` operand itself carries only the entry frame at index 1.
+    let bad_pt = Request::new("alg-at", "x", "x + 1").with_operand("point", "1/0");
+    let pt_out = execute(&bad_pt, &mut context(Limits::new()));
+    let pt_err = error(&pt_out);
+    assert_eq!(pt_err.kind(), ErrorKind::Fault(FaultKind::DivisionByZero));
+    assert_eq!(pt_err.frames().len(), 1);
+    assert_eq!(
+        (
+            pt_err.frames()[0].name(),
+            pt_err.frames()[0].operand_index()
+        ),
+        ("alg-at", 1)
+    );
+    let pt_text =
+        String::from_utf8(serialize(&pt_out, &mut context(Limits::new())).unwrap()).unwrap();
+    assert_eq!(fields(&pt_text)[11], "1");
+}
+
+/// Representative inputs for all six real algebraic commands and `root(p, k)`
+/// parsing and embedding.
+fn real_algebraic_boundary_cases() -> Vec<(&'static str, Request, bool)> {
+    vec![
+        (
+            "alg_sum",
+            Request::new("alg", "", "root(x^2 - 2, 1) + root(x^2 - 3, 1)"),
+            true,
+        ),
+        (
+            "alg_root_cubic",
+            Request::new("alg-root", "x", "x^3 - 3*x + 1").with_operand("index", "1"),
+            true,
+        ),
+        (
+            "radical_odd",
+            Request::new("radical", "", "-8").with_operand("degree", "3"),
+            true,
+        ),
+        (
+            "radical_irr",
+            Request::new("radical", "", "root(x^2 - 2, 1)").with_operand("degree", "2"),
+            true,
+        ),
+        (
+            "alg_compare",
+            Request::new("alg-compare", "", "root(x^2 - 2, 1)")
+                .with_operand("right", "root(x^2 - 3, 1)"),
+            true,
+        ),
+        (
+            "minpoly_sum",
+            Request::new("minpoly", "x", "root(x^2 - 2, 1) + root(x^2 - 3, 1)"),
+            true,
+        ),
+        (
+            "alg_at_value",
+            Request::new("alg-at", "t", "(t^2 + 1)/(t - 1)")
+                .with_operand("point", "root(t^2 - 2, 1)"),
+            true,
+        ),
+        (
+            "alg_at_excluded",
+            Request::new("alg-at", "x", "0/(x^2 - 2)").with_operand("point", "root(x^2 - 2, 1)"),
+            false,
+        ),
+        (
+            "root_literal_simplify",
+            Request::new("simplify", "", "root(x^3 - 3*x + 1, 0) + root(x^2 - 2, 1)"),
+            true,
+        ),
+    ]
+}
+
+#[test]
+fn representative_real_algebraic_inputs_exact_limits_and_one_below() {
+    let sentinel = Storage::new(5, 32);
+
+    for (label, req, expect_ok) in real_algebraic_boundary_cases() {
+        let mut measure = context(wide());
+        let outcome = execute(&req, &mut measure);
+        assert_eq!(outcome.result().is_ok(), expect_ok, "{label}");
+        let exact_work = measure.work_used();
+        assert!(exact_work > 0, "{label} must charge work");
+        assert_eq!(measure.retained(), Storage::ZERO, "{label}");
+
+        // Exact `max_work` succeeds with non-zero caller retained sentinel unchanged.
+        let mut exact_ctx = context(wide().with_max_work(exact_work));
+        let _tok = exact_ctx.reserve(sentinel).unwrap();
+        let exact_out = execute(&req, &mut exact_ctx);
+        assert_eq!(exact_out.result().is_ok(), expect_ok, "{label} exact work");
+        assert_eq!(exact_ctx.retained(), sentinel, "{label} exact retained");
+
+        // One below `max_work` fails with `ResourceLimit(Work)` and preserves retained storage.
+        let mut tight_ctx = context(wide().with_max_work(exact_work - 1));
+        let _tok = tight_ctx.reserve(sentinel).unwrap();
+        let tight_out = execute(&req, &mut tight_ctx);
+        assert_limit(error(&tight_out), LimitField::Work);
+        assert_eq!(
+            tight_ctx.retained(),
+            sentinel,
+            "{label} tight work retained"
+        );
+
+        // Tight storage bounds fail cleanly with `Nodes` / `StorageBytes` and preserve retained storage.
+        let mut node_ctx = context(wide().with_max_nodes(sentinel.nodes + 1));
+        let _tok = node_ctx.reserve(sentinel).unwrap();
+        let node_out = execute(&req, &mut node_ctx);
+        assert_limit(error(&node_out), LimitField::Nodes);
+        assert_eq!(
+            node_ctx.retained(),
+            sentinel,
+            "{label} tight nodes retained"
+        );
+
+        let mut byte_ctx = context(wide().with_max_storage_bytes(sentinel.bytes + 1));
+        let _tok = byte_ctx.reserve(sentinel).unwrap();
+        let byte_out = execute(&req, &mut byte_ctx);
+        assert_limit(error(&byte_out), LimitField::StorageBytes);
+        assert_eq!(
+            byte_ctx.retained(),
+            sentinel,
+            "{label} tight bytes retained"
+        );
+
+        // Serialization: exact `max_output_bytes` and `max_work` succeed, one below fails with no partial output.
+        let mut ser_measure = context(wide());
+        let line_bytes = serialize(&outcome, &mut ser_measure).unwrap();
+        let ser_len = line_bytes.len() as u64;
+        let ser_work = ser_measure.work_used();
+        assert_eq!(ser_measure.output_used(), ser_len, "{label} output_used");
+        assert_eq!(
+            ser_measure.retained(),
+            Storage::ZERO,
+            "{label} ser retained"
+        );
+
+        let mut ser_exact_out = context(wide().with_max_output_bytes(ser_len));
+        assert_eq!(serialize(&outcome, &mut ser_exact_out).unwrap(), line_bytes);
+        let mut ser_tight_out = context(wide().with_max_output_bytes(ser_len - 1));
+        let _tok = ser_tight_out.reserve(sentinel).unwrap();
+        let out_err = serialize(&outcome, &mut ser_tight_out).unwrap_err();
+        assert_limit(&out_err, LimitField::OutputBytes);
+        assert_eq!(ser_tight_out.retained(), sentinel, "{label} ser tight out");
+
+        let mut ser_exact_work = context(wide().with_max_work(ser_work));
+        assert_eq!(
+            serialize(&outcome, &mut ser_exact_work).unwrap(),
+            line_bytes
+        );
+        let mut ser_tight_work = context(wide().with_max_work(ser_work - 1));
+        let _tok = ser_tight_work.reserve(sentinel).unwrap();
+        let work_err = serialize(&outcome, &mut ser_tight_work).unwrap_err();
+        assert_limit(&work_err, LimitField::Work);
+        assert_eq!(
+            ser_tight_work.retained(),
+            sentinel,
+            "{label} ser tight work"
+        );
+    }
+}
+
+#[test]
+fn cancellation_at_every_charge_point_of_real_algebraic_inputs() {
+    let sentinel = Storage::new(5, 32);
+
+    for (label, req, expect_ok) in real_algebraic_boundary_cases() {
+        let count_probe = CountingProbe::never();
+        let mut count_ctx = observed(wide(), FakeClock::at(0), &count_probe);
+        let _tok = count_ctx.reserve(sentinel).unwrap();
+        let outcome = execute(&req, &mut count_ctx);
+        assert_eq!(outcome.result().is_ok(), expect_ok, "{label}");
+        assert_eq!(count_ctx.retained(), sentinel, "{label}");
+        let exec_polls = count_probe.polls();
+        assert!(exec_polls > 0, "{label} must poll during execute");
+
+        // Exhaustive cancellation at every charge point `1..=exec_polls`.
+        for k in 1..=exec_polls {
+            let probe = CountingProbe::after(k - 1);
+            let mut ctx = observed(wide(), FakeClock::at(0), &probe);
+            let _tok = ctx.reserve(sentinel).unwrap();
+            let cancelled = execute(&req, &mut ctx);
+            assert_eq!(
+                error(&cancelled).kind(),
+                ErrorKind::Cancelled,
+                "{label}: execute cancel at poll {k}/{exec_polls}"
+            );
+            assert_eq!(probe.polls(), k, "{label}: execute polls at {k}");
+            assert_eq!(ctx.retained(), sentinel, "{label}: retained leaked at {k}");
+        }
+
+        // Exhaustive cancellation at every charge point `1..=ser_polls` of `serialize`.
+        let ser_probe = CountingProbe::never();
+        let mut ser_count_ctx = observed(wide(), FakeClock::at(0), &ser_probe);
+        let _tok = ser_count_ctx.reserve(sentinel).unwrap();
+        let _ = serialize(&outcome, &mut ser_count_ctx).unwrap();
+        assert_eq!(ser_count_ctx.retained(), sentinel, "{label} ser");
+        let ser_polls = ser_probe.polls();
+        assert!(ser_polls > 0, "{label} must poll during serialize");
+
+        for k in 1..=ser_polls {
+            let probe = CountingProbe::after(k - 1);
+            let mut ctx = observed(wide(), FakeClock::at(0), &probe);
+            let _tok = ctx.reserve(sentinel).unwrap();
+            let err = serialize(&outcome, &mut ctx).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::Cancelled,
+                "{label}: serialize cancel at poll {k}/{ser_polls}"
+            );
+            assert_eq!(probe.polls(), k, "{label}: serialize polls at {k}");
+            assert_eq!(ctx.retained(), sentinel, "{label}: ser retained at {k}");
+        }
+    }
 }
