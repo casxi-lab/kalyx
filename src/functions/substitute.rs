@@ -51,9 +51,6 @@ struct SubstEntry {
 /// Active substitution bindings keyed by symbol name.
 type BindingMap = BTreeMap<String, SubstEntry>;
 
-/// Deferred outer bindings preserved as a formal `substitute` wrapper.
-type WrappedBindings = Vec<(String, SubstEntry)>;
-
 /// Bottom-up substitution output for a single node.
 struct SubstResult {
     term: Term,
@@ -99,12 +96,10 @@ enum SubstStep<'a> {
     },
     FinishDerivative {
         variable: &'a str,
-        wrap_bindings: Vec<(String, SubstEntry)>,
         in_defined: bool,
     },
     FinishSubstitute {
         inner_names: Vec<&'a str>,
-        wrap_bindings: Vec<(String, SubstEntry)>,
         in_defined: bool,
     },
     FinishComparison(Relation),
@@ -162,13 +157,9 @@ pub fn substitute_term(
     context: &mut Context,
 ) -> Result<Term> {
     let mark = context.mark();
-    match substitute_term_inner(term, bindings, context) {
-        Ok(result) => Ok(result),
-        Err(error) => {
-            context.restore(mark);
-            Err(error)
-        }
-    }
+    let result = substitute_term_inner(term, bindings, context);
+    context.restore(mark);
+    result
 }
 
 fn substitute_term_inner(
@@ -223,13 +214,9 @@ pub(super) fn substitute_function(
     context: &mut Context,
 ) -> Result<FunctionValue> {
     let mark = context.mark();
-    match substitute_function_inner(value, bindings, context) {
-        Ok(result) => Ok(result),
-        Err(error) => {
-            context.restore(mark);
-            Err(error)
-        }
-    }
+    let result = substitute_function_inner(value, bindings, context);
+    context.restore(mark);
+    result
 }
 
 fn substitute_function_inner(
@@ -474,21 +461,12 @@ fn run_step<'a>(
         }
         SubstStep::FinishDerivative {
             variable,
-            wrap_bindings,
             in_defined,
-        } => finish_derivative(variable, wrap_bindings, in_defined, mode, results, context),
+        } => finish_derivative(variable, in_defined, mode, results, context),
         SubstStep::FinishSubstitute {
             inner_names,
-            wrap_bindings,
             in_defined,
-        } => finish_substitute(
-            inner_names,
-            wrap_bindings,
-            in_defined,
-            mode,
-            results,
-            context,
-        ),
+        } => finish_substitute(inner_names, in_defined, mode, results, context),
         SubstStep::FinishComparison(relation) => {
             let right = pop_one(results)?;
             let left = pop_one(results)?;
@@ -632,7 +610,16 @@ fn visit_node<'a>(
             }
             Ok(())
         }
-        TermKind::Call => visit_call(node, opaque, in_defined, mode, binding_stack, work, context),
+        TermKind::Call => visit_call(
+            node,
+            opaque,
+            in_defined,
+            mode,
+            binding_stack,
+            work,
+            results,
+            context,
+        ),
         TermKind::Condition => visit_condition(node, opaque, in_defined, work, results, context),
     }
 }
@@ -646,9 +633,10 @@ fn visit_call<'a>(
     node: &'a Term,
     opaque: bool,
     in_defined: bool,
-    _mode: SubstMode<'_>,
+    mode: SubstMode<'_>,
     binding_stack: &mut Vec<BTreeMap<String, SubstEntry>>,
     work: &mut Vec<SubstStep<'a>>,
+    results: &mut Vec<SubstResult>,
     context: &mut Context,
 ) -> Result<()> {
     match node.call_class() {
@@ -693,11 +681,13 @@ fn visit_call<'a>(
             }
             if let Some((expr, variable, order)) = node.as_derivative() {
                 let active = active_bindings(binding_stack)?.clone();
-                let (inner_bindings, wrap_bindings) =
-                    partition_derivative_bindings(expr, variable, &active, context)?;
+                let Some(inner_bindings) =
+                    classify_derivative_bindings(expr, variable, &active, context)?
+                else {
+                    return wrap_formal_node(node, &active, in_defined, mode, results, context);
+                };
                 work.push(SubstStep::FinishDerivative {
                     variable,
-                    wrap_bindings,
                     in_defined,
                 });
                 // Visit `order` under the outer bindings, and `expr` under the
@@ -731,11 +721,13 @@ fn visit_call<'a>(
                     rhs_terms.push(val);
                 }
                 let active = active_bindings(binding_stack)?.clone();
-                let (inner_bindings, wrap_bindings) =
-                    partition_substitute_bindings(target, &inner_bound_set, &active, context)?;
+                let Some(inner_bindings) =
+                    classify_substitute_bindings(target, &inner_bound_set, &active, context)?
+                else {
+                    return wrap_formal_node(node, &active, in_defined, mode, results, context);
+                };
                 work.push(SubstStep::FinishSubstitute {
                     inner_names,
-                    wrap_bindings,
                     in_defined,
                 });
                 // RHS values are evaluated under the outer bindings (after
@@ -762,79 +754,124 @@ fn visit_call<'a>(
     }
 }
 
-/// Partitions active bindings for a formal `derivative(expr, variable, order)`:
+/// Checks whether active bindings can be pushed inside a formal
+/// `derivative(expr, variable, order)` without an outer wrapper:
 ///
-/// - Any binding targeting `variable` (when `variable` is free in `expr`) or
-///   whose replacement contains `variable` free (when its key is free in `expr`)
-///   cannot be pushed under the derivative without altering or capturing the
-///   differentiation variable, so it is deferred to `wrap_bindings`.
-/// - All other bindings hitting `expr` are pushed safely inside `expr`.
-fn partition_derivative_bindings(
+/// - If any binding whose key is free in `expr` targets `variable` or has
+///   `variable` free in its replacement, returns `None` so the caller wraps
+///   the untouched formal node simultaneously in `Term::substitute`.
+/// - Otherwise returns `Some(inner)` containing all active bindings whose key
+///   is free in `expr`, safe to push inside with no outer wrapper.
+fn classify_derivative_bindings(
     expr: &Term,
     variable: &str,
     active: &BindingMap,
     context: &mut Context,
-) -> Result<(BindingMap, WrappedBindings)> {
+) -> Result<Option<BindingMap>> {
     if active.is_empty() {
-        return Ok((BTreeMap::new(), Vec::new()));
+        return Ok(Some(BTreeMap::new()));
     }
     let free_expr: BTreeSet<String> = expr.free_symbols(context)?.into_iter().collect();
     let mut inner = BTreeMap::new();
-    let mut wrap = Vec::new();
     for (key, entry) in active {
         context.charge(SUBS_CHARGE)?;
         if !free_expr.contains(key) {
             continue;
         }
         if key == variable {
-            wrap.push((key.clone(), entry.clone()));
-            continue;
+            return Ok(None);
         }
         let free_rhs: BTreeSet<String> = entry.term.free_symbols(context)?.into_iter().collect();
         if free_rhs.contains(variable) {
-            wrap.push((key.clone(), entry.clone()));
-        } else {
-            inner.insert(key.clone(), entry.clone());
+            return Ok(None);
         }
+        inner.insert(key.clone(), entry.clone());
     }
-    Ok((inner, wrap))
+    Ok(Some(inner))
 }
 
-/// Partitions active bindings for a formal `substitute(target, b1 = v1, ...)`:
+/// Checks whether active bindings can be pushed inside a formal
+/// `substitute(target, b1 = v1, ...)` without an outer wrapper:
 ///
 /// - Bindings whose key is in `inner_bound` are shadowed inside `target`.
-/// - Unshadowed bindings whose key occurs free in `target` and whose
-///   replacement contains any `inner_bound` symbol free are deferred to
-///   `wrap_bindings` to prevent variable capture.
-/// - All other unshadowed bindings hitting `target` are pushed inside `target`.
-fn partition_substitute_bindings(
+/// - If any unshadowed binding whose key occurs free in `target` has any
+///   `inner_bound` symbol free in its replacement, returns `None` so the
+///   caller wraps the untouched formal node simultaneously in
+///   `Term::substitute` (preventing capture and sequential re-substitution).
+/// - Otherwise returns `Some(inner)` containing all unshadowed active bindings
+///   whose key is free in `target`, safe to push inside with no outer wrapper.
+fn classify_substitute_bindings(
     target: &Term,
     inner_bound: &BTreeSet<&str>,
     active: &BindingMap,
     context: &mut Context,
-) -> Result<(BindingMap, WrappedBindings)> {
+) -> Result<Option<BindingMap>> {
     if active.is_empty() {
-        return Ok((BTreeMap::new(), Vec::new()));
+        return Ok(Some(BTreeMap::new()));
     }
     let free_target: BTreeSet<String> = target.free_symbols(context)?.into_iter().collect();
     let mut inner = BTreeMap::new();
-    let mut wrap = Vec::new();
     for (key, entry) in active {
         context.charge(SUBS_CHARGE)?;
         if inner_bound.contains(key.as_str()) || !free_target.contains(key) {
             continue;
         }
         let free_rhs = entry.term.free_symbols(context)?;
-        let captures = free_rhs
+        if free_rhs
             .iter()
-            .any(|sym| inner_bound.contains(sym.as_str()));
-        if captures {
-            wrap.push((key.clone(), entry.clone()));
-        } else {
-            inner.insert(key.clone(), entry.clone());
+            .any(|sym| inner_bound.contains(sym.as_str()))
+        {
+            return Ok(None);
         }
+        inner.insert(key.clone(), entry.clone());
     }
-    Ok((inner, wrap))
+    Ok(Some(inner))
+}
+
+/// Wraps an untouched formal `derivative` or `substitute` node in an outer
+/// simultaneous `Term::substitute(node, relevant)` containing every active
+/// binding whose key occurs free in `node`.
+fn wrap_formal_node(
+    node: &Term,
+    active: &BindingMap,
+    in_defined: bool,
+    mode: SubstMode<'_>,
+    results: &mut Vec<SubstResult>,
+    context: &mut Context,
+) -> Result<()> {
+    let free_node: BTreeSet<String> = node.free_symbols(context)?.into_iter().collect();
+    let mut pairs: Vec<(&str, Term)> = Vec::new();
+    let mut cond_parts: Vec<Term> = Vec::new();
+    let mut any_false = false;
+    for (key, entry) in active {
+        context.charge(SUBS_CHARGE)?;
+        if !free_node.contains(key) {
+            continue;
+        }
+        pairs.push((key.as_str(), entry.term.clone()));
+        if domain::is_truth(&entry.condition) == Some(false) {
+            any_false = true;
+        }
+        cond_parts.push(entry.condition.clone());
+    }
+    let term = if pairs.is_empty() {
+        node.clone()
+    } else {
+        Term::substitute(node, &pairs, context)?
+    };
+    let condition = match mode {
+        SubstMode::TermOnly => Term::truth(true, context)?,
+        SubstMode::Function { .. } => {
+            if in_defined {
+                Term::truth(!any_false, context)?
+            } else {
+                cond_parts.push(Term::defined(&term, context)?);
+                domain::conjoin(&cond_parts, context)?
+            }
+        }
+    };
+    results.push(SubstResult { term, condition });
+    Ok(())
 }
 
 /// Dispatches a canonical condition node onto `work` or `results`.
@@ -1195,7 +1232,6 @@ fn finish_piecewise_both(
 
 fn finish_derivative(
     variable: &str,
-    wrap_bindings: Vec<(String, SubstEntry)>,
     in_defined: bool,
     mode: SubstMode<'_>,
     results: &mut Vec<SubstResult>,
@@ -1203,37 +1239,23 @@ fn finish_derivative(
 ) -> Result<()> {
     let order_res = pop_one(results)?;
     let expr_res = pop_one(results)?;
-    let deriv = Term::derivative(&expr_res.term, variable, &order_res.term, context)?;
-    let term = if wrap_bindings.is_empty() {
-        deriv
-    } else {
-        let pairs: Vec<(&str, Term)> = wrap_bindings
-            .iter()
-            .map(|(k, v)| (k.as_str(), v.term.clone()))
-            .collect();
-        Term::substitute(&deriv, &pairs, context)?
-    };
+    let term = Term::derivative(&expr_res.term, variable, &order_res.term, context)?;
     let condition = match mode {
         SubstMode::TermOnly => Term::truth(true, context)?,
         SubstMode::Function { .. } => {
             if in_defined {
                 let any_false = domain::is_truth(&order_res.condition) == Some(false)
-                    || wrap_bindings
-                        .iter()
-                        .any(|(_, e)| domain::is_truth(&e.condition) == Some(false));
+                    || domain::is_truth(&expr_res.condition) == Some(false);
                 Term::truth(!any_false, context)?
             } else {
                 let is_zero_order = order_res.term.as_number().is_some_and(Rational::is_zero);
-                let mut parts = Vec::with_capacity(wrap_bindings.len().saturating_add(2));
-                if !wrap_bindings.is_empty() || !is_zero_order {
-                    parts.push(Term::defined(&term, context)?);
-                } else {
+                let mut parts = Vec::with_capacity(2);
+                if is_zero_order {
                     parts.push(expr_res.condition);
+                } else {
+                    parts.push(Term::defined(&term, context)?);
                 }
                 parts.push(order_res.condition);
-                for (_, entry) in &wrap_bindings {
-                    parts.push(entry.condition.clone());
-                }
                 domain::conjoin(&parts, context)?
             }
         }
@@ -1244,7 +1266,6 @@ fn finish_derivative(
 
 fn finish_substitute(
     inner_names: Vec<&str>,
-    wrap_bindings: Vec<(String, SubstEntry)>,
     in_defined: bool,
     mode: SubstMode<'_>,
     results: &mut Vec<SubstResult>,
@@ -1253,36 +1274,20 @@ fn finish_substitute(
     let rhs_results = pop_n(results, inner_names.len())?;
     let target_res = pop_one(results)?;
     let mut inner_pairs = Vec::with_capacity(inner_names.len());
-    let mut cond_parts = Vec::with_capacity(
-        inner_names
-            .len()
-            .saturating_add(wrap_bindings.len())
-            .saturating_add(1),
-    );
+    let mut cond_parts = Vec::with_capacity(inner_names.len().saturating_add(1));
     for (name, res) in inner_names.into_iter().zip(rhs_results) {
         inner_pairs.push((name, res.term));
         cond_parts.push(res.condition);
     }
-    let inner_sub = Term::substitute(&target_res.term, &inner_pairs, context)?;
-    let term = if wrap_bindings.is_empty() {
-        inner_sub
-    } else {
-        let wrap_pairs: Vec<(&str, Term)> = wrap_bindings
-            .iter()
-            .map(|(k, v)| (k.as_str(), v.term.clone()))
-            .collect();
-        for (_, entry) in &wrap_bindings {
-            cond_parts.push(entry.condition.clone());
-        }
-        Term::substitute(&inner_sub, &wrap_pairs, context)?
-    };
+    let term = Term::substitute(&target_res.term, &inner_pairs, context)?;
     let condition = match mode {
         SubstMode::TermOnly => Term::truth(true, context)?,
         SubstMode::Function { .. } => {
             if in_defined {
-                let any_false = cond_parts
-                    .iter()
-                    .any(|c| domain::is_truth(c) == Some(false));
+                let any_false = domain::is_truth(&target_res.condition) == Some(false)
+                    || cond_parts
+                        .iter()
+                        .any(|c| domain::is_truth(c) == Some(false));
                 Term::truth(!any_false, context)?
             } else {
                 cond_parts.push(Term::defined(&term, context)?);

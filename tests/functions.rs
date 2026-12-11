@@ -6290,6 +6290,105 @@ fn simultaneous_substitution_swaps_replaces_once_and_respects_formal_nodes() {
         out_comb.condition().display(&mut c).unwrap(),
         "and(defined(substitute(derivative(rootn(x, 3), x, 2), x = -8)), defined(substitute(rootn(x, 3), x = 8)))"
     );
+
+    // 9. Simultaneous substitution on formal `derivative` and `substitute`
+    //    never partially pushes bindings when an outer wrapper is needed,
+    //    preventing capture and sequential double substitution.
+    let deriv_sum = parse("derivative(x*y + x*z, x, 1)", &mut c).unwrap();
+    let out_d1 = substitute_term(
+        &deriv_sum,
+        &[
+            (String::from("y"), parse("z", &mut c).unwrap()),
+            (String::from("z"), parse("x", &mut c).unwrap()),
+        ],
+        &mut c,
+    )
+    .unwrap();
+    assert_eq!(
+        out_d1.display(&mut c).unwrap(),
+        "substitute(derivative(x*y + x*z, x, 1), y = z, z = x)"
+    );
+
+    let deriv_var = parse("derivative(y*rootn(x, 3), x, 1)", &mut c).unwrap();
+    let out_d2 = substitute_term(
+        &deriv_var,
+        &[
+            (String::from("x"), parse("2", &mut c).unwrap()),
+            (String::from("y"), parse("x", &mut c).unwrap()),
+        ],
+        &mut c,
+    )
+    .unwrap();
+    assert_eq!(
+        out_d2.display(&mut c).unwrap(),
+        "substitute(derivative(y*rootn(x, 3), x, 1), x = 2, y = x)"
+    );
+
+    let out_d3 = substitute_term(
+        &deriv_var,
+        &[
+            (String::from("x"), parse("2", &mut c).unwrap()),
+            (String::from("y"), parse("z", &mut c).unwrap()),
+        ],
+        &mut c,
+    )
+    .unwrap();
+    assert_eq!(
+        out_d3.display(&mut c).unwrap(),
+        "substitute(derivative(y*rootn(x, 3), x, 1), x = 2, y = z)"
+    );
+
+    let sub_sum = parse("substitute(x + y + z, x = 8)", &mut c).unwrap();
+    let out_s1 = substitute_term(
+        &sub_sum,
+        &[
+            (String::from("y"), parse("z", &mut c).unwrap()),
+            (String::from("z"), parse("x", &mut c).unwrap()),
+        ],
+        &mut c,
+    )
+    .unwrap();
+    assert_eq!(
+        out_s1.display(&mut c).unwrap(),
+        "substitute(substitute(x + y + z, x = 8), y = z, z = x)"
+    );
+
+    let sub_rhs = parse("substitute(x + y, x = z)", &mut c).unwrap();
+    let out_s2 = substitute_term(
+        &sub_rhs,
+        &[
+            (String::from("y"), parse("x", &mut c).unwrap()),
+            (String::from("z"), parse("y", &mut c).unwrap()),
+        ],
+        &mut c,
+    )
+    .unwrap();
+    assert_eq!(
+        out_s2.display(&mut c).unwrap(),
+        "substitute(substitute(x + y, x = z), y = x, z = y)"
+    );
+
+    let sub_rhs_fv = parse_fv("substitute(x + y, x = z)", Assumptions::new(), &mut c);
+    let out_s2_fv = sub_rhs_fv
+        .substitute(
+            &[
+                (String::from("y"), parse_fv("x", Assumptions::new(), &mut c)),
+                (
+                    String::from("z"),
+                    parse_fv("log(y)", Assumptions::new(), &mut c),
+                ),
+            ],
+            &mut c,
+        )
+        .unwrap();
+    assert_eq!(
+        out_s2_fv.display(&mut c).unwrap(),
+        "substitute(substitute(x + y, x = z), y = x, z = log(y))"
+    );
+    assert_eq!(
+        out_s2_fv.condition().display(&mut c).unwrap(),
+        "and(y != 0, defined(substitute(substitute(x + y, x = z), y = x, z = log(y))))"
+    );
     assert_eq!(c.retained(), Storage::ZERO);
 }
 
