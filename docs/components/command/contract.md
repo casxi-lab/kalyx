@@ -429,7 +429,7 @@ component, its signature, which gives its roles and so its number of
 operands, the variant of `Answer` that it returns and the version in which
 it first appears. What the operation reads, its steps, its result and the
 order of its errors are stated in the contract that the row links, and the
-test `the_dispatch_table_holds_all_thirty_operations` in
+test `the_dispatch_table_holds_all_thirty_one_operations` in
 `src/command/tests.rs` checks that the names of the index and of the
 message of an unknown operation are those of the table.
 
@@ -465,13 +465,15 @@ message of an unknown operation are those of the table.
 | `mdiff` | [rational polynomial algebra](../algebra/contract.md#command-entry-operations) | roles `variables` and `monomial_order`, required; `input`, required, read with `input`; the typed field `variable` | `Answer::MultivariatePolynomial` | `v0.2.0` |
 | `f-diff` | [function values](../functions/contract.md#command-interface) | role `scope`, optional (defaulting to the empty scope), read with `scope_input`; role `order`, optional (defaulting to `1`), read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::FunctionValue` | `v0.2.0` |
 | `rat-diff` | [rational polynomial algebra](../algebra/contract.md#command-entry-operations) | roles of the table: none; `input`, required, read with `input`; the typed field `variable` | `Answer::RationalFunction` | `v0.2.0` |
+| `f-series` | [function values](../functions/contract.md#command-interface) | role `scope`, optional (defaulting to the empty scope), read with `scope_input`; role `center`, required, read with `input`; role `order`, required, read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::Series` | `v0.2.0` |
 
 Operations of this release return `Settled::Value` of an `Answer::Term`,
 `Answer::Divrem`, `Answer::Gcdex`, `Answer::Squarefree`, `Answer::Roots`,
 `Answer::RootCount`, `Answer::FunctionValue`, `Answer::Factorization`,
 `Answer::PartialFractions`, `Answer::RationalFunction`, `Answer::Query`,
 `Answer::MultivariateRing`, `Answer::MultivariatePolynomial`,
-`Answer::MultivariateDivision` or `Answer::MultivariateFactorization`;
+`Answer::MultivariateDivision`, `Answer::MultivariateFactorization` or
+`Answer::Series`;
 `factor` and `apart` may also return `Settled::State(MathState::NotApplicable)`
 when complete factorization legitimately abandons a bounded verification method.
 `execute` does not follow
@@ -750,9 +752,9 @@ sets:
    library added, $K$, $Q$ and $M$ are constants of the library. Their
    current values are $K = 24$, `ContradictoryAssumptions`; $Q = 24$,
    `Field(max_storage_bytes)`, since the list of parameter names is empty;
-   $M = 301$, the message of an unknown operation; $d = 1$;
+   $M = 311$, the message of an unknown operation; $d = 1$;
    and $N = 20$, `algebraic-evaluation`, the longest frame name. So
-   $B = 592$, and $B \le$ 65,536, the default `max_output_bytes`. An error
+   $B = 602$, and $B \le$ 65,536, the default `max_output_bytes`. An error
    line holds no display text and the fallback line charges one work unit
    per byte, so a line of at most $B \le$ 65,536 bytes also fits the default
    `max_work` of 100,000 units, and under a fresh flag without a deadline
@@ -1261,11 +1263,14 @@ with `Unsupported` before any work.
   and `deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack` in
   `tests/command.rs`, `function_derivatives_slice_replays_3144_rows_without_pending`
   in `tests/slices.rs`,
-  `the_dispatch_table_holds_all_thirty_operations` in `src/command/tests.rs`
+  `the_dispatch_table_holds_all_thirty_one_operations` in `src/command/tests.rs`
   (which checks the table, the operation index, and the message of an unknown
-  operation), and `f_diff_command_entry_exercises_registry_derivative_slots` in
+  operation), `f_diff_command_entry_exercises_registry_derivative_slots` in
   `src/command/tests.rs` (which checks registry derivative-slot dispatch and
-  `f-diff`/`rat-diff` request validation).
+  `f-diff`/`rat-diff` request validation), and
+  `f_series_command_entry_exercises_registry_expansion_and_pole_slots` in
+  `src/command/tests.rs` (which checks registry expansion/pole-slot dispatch and
+  `f-series` request validation).
 
 ### CMD-R05
 

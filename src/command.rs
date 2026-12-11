@@ -77,7 +77,11 @@
 //!   at optional `order` (default `1`), returning [`Answer::FunctionValue`];
 //! - `rat-diff` computes the exact derivative of a univariate rational
 //!   function over $\mathbb{Q}$ with respect to the request's `variable`,
-//!   returning [`Answer::RationalFunction`].
+//!   returning [`Answer::RationalFunction`];
+//! - `f-series` expands a [`FunctionValue`] built from the input and optional
+//!   literal `scope` operand as a truncated Taylor or Laurent series in the
+//!   request's `variable` about the closed `center` operand up to remainder
+//!   order `order`, returning [`Answer::Series`].
 //!
 //! An unknown operation, settings other than the default and an entry
 //! of the table with a role that the operation does not read fail with
@@ -124,7 +128,7 @@ use crate::algebra::{
 };
 use crate::assumptions::Assumptions;
 use crate::coefficient::Rationals;
-use crate::functions::FunctionValue;
+use crate::functions::{FunctionValue, SeriesExpansion};
 use crate::multivariate::{MultivariatePolynomial, MultivariateRing};
 use crate::real_roots::{RealRoots, RootCount};
 use crate::term::Term;
@@ -174,8 +178,8 @@ impl Settings {
 /// to the operand table, for an operation whose signature reads roles of the
 /// table (such as `divrem`, `gcd`, `gcdex`, `resultant`, `compose`,
 /// `count-roots`, `refine`, `fexpr`, `f-refine`, `ask`, `f-ask`, `poly-ring`,
-/// `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`, `mdiff`, and
-/// `f-diff`).
+/// `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`, `mdiff`, `f-diff`,
+/// and `f-series`).
 ///
 /// ```
 /// use kalyx::Request;
@@ -212,12 +216,12 @@ pub struct Request {
     /// `gcd`, `gcdex`, `resultant`, `discriminant`, `compose`, `squarefree`,
     /// `roots`, `count-roots`, `refine`, `fexpr`, `simplify`, `factor`, `apart`,
     /// `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`, `mdiv`, `mgcd`,
-    /// `mfactor`, `mp-at`, `msubs`, `mdiff`, `f-diff` or `rat-diff`.
+    /// `mfactor`, `mp-at`, `msubs`, `mdiff`, `f-diff`, `rat-diff` or `f-series`.
     pub operation: String,
     /// The variable of the univariate polynomial and rational-function
-    /// operations, `mdiff` and `f-diff`, a symbol name; `eval`, `fexpr`,
-    /// `simplify`, `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`, `mdiv`,
-    /// `mgcd`, `mfactor`, `mp-at` and `msubs` do not read it.
+    /// operations, `mdiff`, `f-diff` and `f-series`, a symbol name; `eval`,
+    /// `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`,
+    /// `mdiv`, `mgcd`, `mfactor`, `mp-at` and `msubs` do not read it.
     pub variable: String,
     /// The input text, in the input syntax of `docs/semantics.md`: the
     /// operand of index 0.
@@ -774,6 +778,8 @@ pub enum Answer {
     MultivariateDivision(MultivariateDivision),
     /// Complete multivariate polynomial factorization over $\mathbb{Q}$ (`mfactor`).
     MultivariateFactorization(MultivariateFactorization),
+    /// A truncated Taylor or Laurent series expansion (`f-series`).
+    Series(SeriesExpansion),
 }
 
 /// The outcome of a request: the versions of the request and its result.
@@ -979,7 +985,8 @@ impl Outcome {
 ///   at the index of the entry;
 /// - `Fault(Syntax)` or `Fault(Unsupported)`, without a span and without a
 ///   frame, for a variable of univariate polynomial or rational-function
-///   operations, `mdiff`, or `f-diff` that is not a symbol name or is reserved;
+///   operations, `mdiff`, `f-diff`, or `f-series` that is not a symbol name or
+///   is reserved;
 /// - for an operation whose signature reads roles of the operand table:
 ///   `Fault(Syntax)`, without a span, for the second entry of a role that is
 ///   not repeatable, with the frame of the operation at the index of that

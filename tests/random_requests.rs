@@ -2878,7 +2878,7 @@ fn function_diff_and_rat_diff_1000_seeded_random_requests_never_panic() {
         .spawn(|| {
             let nested = nested_frames();
             let max_fallback_bytes = fallback_bound();
-            assert_eq!(max_fallback_bytes, 592);
+            assert_eq!(max_fallback_bytes, 602);
 
             let mut successes = [0_u64; 2];
             let mut errors = [0_u64; 2];

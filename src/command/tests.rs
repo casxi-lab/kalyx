@@ -83,7 +83,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
         .collect()
 }
 
-// The dispatch table holds the thirty operations of this release, each
+// The dispatch table holds the thirty-one operations of this release, each
 // once, and a lookup finds each by its name, byte for byte, and nothing else.
 // The operation index of the contract names the same operations in the same
 // order: the table is the one place that registers an operation, by name.
@@ -91,7 +91,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
 // its order, and no other name after the first of them, so it changes with
 // the table.
 #[test]
-fn the_dispatch_table_holds_all_thirty_operations() {
+fn the_dispatch_table_holds_all_thirty_one_operations() {
     assert_eq!(
         OPERATIONS,
         [
@@ -125,6 +125,7 @@ fn the_dispatch_table_holds_all_thirty_operations() {
             ("mdiff", CommandOperation::Mdiff),
             ("f-diff", CommandOperation::FDiff),
             ("rat-diff", CommandOperation::RatDiff),
+            ("f-series", CommandOperation::FSeries),
         ]
     );
     for (name, operation) in OPERATIONS {
@@ -164,6 +165,7 @@ fn the_dispatch_table_holds_all_thirty_operations() {
             "mpoly" | "mgcd" | "msubs" | "mdiff" => "`Answer::MultivariatePolynomial`",
             "mdiv" => "`Answer::MultivariateDivision`",
             "mfactor" => "`Answer::MultivariateFactorization`",
+            "f-series" => "`Answer::Series`",
             _ => "`Answer::Term`",
         };
         let expected_since = if i < 3 { "`v0.1.0`" } else { "`v0.2.0`" };
@@ -1267,7 +1269,7 @@ fn every_nested_category_writes_its_frame_in_the_location() {
 /// $B = 181 + K + Q + M + 20 + d \cdot (N + 22)$.
 const K: u64 = 24;
 const Q: u64 = 24;
-const M: u64 = 301;
+const M: u64 = 311;
 const N: u64 = 20;
 const B: u64 = 181 + K + Q + M + 20 + (NESTED_FRAMES as u64) * (N + 22);
 
@@ -1661,10 +1663,10 @@ fn longest_message() -> u64 {
 // operation; the contract states these values and $B$.
 #[test]
 fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
-    assert_eq!(B, 592);
+    assert_eq!(B, 602);
     const { assert!(B <= 65_536) };
     assert_eq!(longest_message(), M, "the longest message of the sources");
-    assert!(CONTRACT.contains("$B = 592$"), "the contract states B");
+    assert!(CONTRACT.contains("$B = 602$"), "the contract states B");
     let d = NESTED_FRAMES as u64;
     for (quantity, value) in [("K", K), ("Q", Q), ("M", M), ("d", d), ("N", N)] {
         let stated = format!("${quantity} = {value}$");
@@ -1788,6 +1790,7 @@ fn answer_variant(answer: &Answer) -> &'static str {
         Answer::MultivariatePolynomial(_) => "MultivariatePolynomial",
         Answer::MultivariateDivision(_) => "MultivariateDivision",
         Answer::MultivariateFactorization(_) => "MultivariateFactorization",
+        Answer::Series(_) => "Series",
     }
 }
 
@@ -1810,6 +1813,7 @@ fn answer_kind(answer: &Answer) -> &'static str {
         Answer::MultivariatePolynomial(_) => "multivariate-polynomial",
         Answer::MultivariateDivision(_) => "multivariate-division",
         Answer::MultivariateFactorization(_) => "multivariate-factorization",
+        Answer::Series(_) => "series",
     }
 }
 
@@ -2013,6 +2017,17 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
     else {
         panic!("expected Answer::MultivariateFactorization");
     };
+    let series_settled = execute(
+        &Request::new("f-series", "x", "sin(x)")
+            .with_operand("center", "0")
+            .with_operand("order", "4"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap();
+    let Settled::Value(series_answer @ Answer::Series(_)) = series_settled else {
+        panic!("expected Answer::Series");
+    };
     let answers = [
         Answer::Term(symbol.clone()),
         Answer::Divrem(super::DivremAnswer {
@@ -2036,6 +2051,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         mpoly_answer,
         mdiv_answer,
         mfactor_answer,
+        series_answer,
     ];
     let listed: Vec<&str> = answers.iter().map(answer_variant).collect();
     assert_eq!(
@@ -2139,6 +2155,10 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
                 "the answer `Answer::MultivariateFactorization`".to_owned(),
                 "a display grammar reads it back",
             ),
+            "`series`" => (
+                "the answer `Answer::Series`".to_owned(),
+                "a display grammar reads it back",
+            ),
             "`truth`" => (
                 "a sub-value of `Answer::Query`, `Truth`".to_owned(),
                 "a display grammar reads it back",
@@ -2180,7 +2200,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
 // command-contract completeness wording invariants together.
 #[test]
 fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
-    the_dispatch_table_holds_all_thirty_operations();
+    the_dispatch_table_holds_all_thirty_one_operations();
     the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape();
     assert!(
         CONTRACT.contains("An answer whose completeness is partial or unsolved,"),
@@ -3203,4 +3223,389 @@ fn f_diff_command_entry_exercises_registry_derivative_slots() {
         ErrorKind::Fault(FaultKind::Unsupported)
     );
     assert_eq!(rat_extra_role.frames(), &[CauseFrame::new("rat-diff", 1)]);
+}
+
+// Verifies through the public `f-series` command entry that Taylor/Laurent
+// series expansion exercises all eleven registered function expansion slots
+// and the `tan` pole-expansion slot without invoking scoped refinement, checks
+// `docs/architecture.md` Function registry row lists `f-series`, and verifies
+// `f-series` center, order, and step-5 variable validation.
+#[test]
+fn f_series_command_entry_exercises_registry_expansion_and_pole_slots() {
+    type Case<'a> = (Option<&'a str>, &'a str, &'a str, &'a str, &'a str);
+    let cases: [Case<'_>; 12] = [
+        (
+            None,
+            "sin(x)",
+            "0",
+            "4",
+            "series(x, center: 0, order: 4; coefficients: [1: 1, 3: -1/6]; O((x-(0))^4))",
+        ),
+        (
+            None,
+            "cos(x)",
+            "0",
+            "4",
+            "series(x, center: 0, order: 4; coefficients: [0: 1, 2: -1/2]; O((x-(0))^4))",
+        ),
+        (
+            None,
+            "tan(x)",
+            "0",
+            "4",
+            "series(x, center: 0, order: 4; coefficients: [1: 1, 3: 1/3]; O((x-(0))^4))",
+        ),
+        (
+            None,
+            "tan(x)",
+            "pi/2",
+            "3",
+            "series(x, center: 1/2*pi, order: 3; coefficients: [-1: -1, 1: 1/3]; O((x-(1/2*pi))^3))",
+        ),
+        (
+            Some("x: real"),
+            "asin(x)",
+            "0",
+            "4",
+            "series(x, center: 0, order: 4; coefficients: [1: 1, 3: 1/6]; O((x-(0))^4))",
+        ),
+        (
+            Some("x: real"),
+            "acos(x)",
+            "0",
+            "4",
+            "series(x, center: 0, order: 4; coefficients: [0: 1/2*pi, 1: -1, 3: -1/6]; O((x-(0))^4))",
+        ),
+        (
+            Some("x: real"),
+            "atan(x)",
+            "0",
+            "4",
+            "series(x, center: 0, order: 4; coefficients: [1: 1, 3: -1/3]; O((x-(0))^4))",
+        ),
+        (
+            None,
+            "exp(x)",
+            "0",
+            "4",
+            "series(x, center: 0, order: 4; coefficients: [0: 1, 1: 1, 2: 1/2, 3: 1/6]; O((x-(0))^4))",
+        ),
+        (
+            None,
+            "log(x)",
+            "1",
+            "4",
+            "series(x, center: 1, order: 4; coefficients: [1: 1, 2: -1/2, 3: 1/3]; O((x-(1))^4))",
+        ),
+        (
+            None,
+            "sqrt(x)",
+            "4",
+            "3",
+            "series(x, center: 4, order: 3; coefficients: [0: 2, 1: 1/4, 2: -1/64]; O((x-(4))^3))",
+        ),
+        (
+            None,
+            "rootn(x, 3)",
+            "8",
+            "3",
+            "series(x, center: 8, order: 3; coefficients: [0: 2, 1: 1/12, 2: -1/288]; O((x-(8))^3))",
+        ),
+        (
+            Some("x: real"),
+            "abs(x)",
+            "1",
+            "3",
+            "series(x, center: 1, order: 3; coefficients: [0: 1, 1: 1]; O((x-(1))^3))",
+        ),
+    ];
+
+    crate::functions::reset_series_counters();
+    crate::functions::reset_refine_counters();
+
+    for (idx, (scope, input, center_src, order_src, expected_display)) in cases.iter().enumerate() {
+        let mut req = Request::new("f-series", "x", input)
+            .with_operand("center", center_src)
+            .with_operand("order", order_src);
+        if let Some(scope_text) = scope {
+            req = req.with_operand("scope", scope_text);
+        }
+        let mut c = context(Limits::new());
+        let out = execute(&req, &mut c);
+        let expansion = match out.result() {
+            Ok(Settled::Value(Answer::Series(expansion))) => expansion,
+            other => panic!("case {idx} ({input}) expected Answer::Series, got {other:?}"),
+        };
+        assert!(expansion.is_evaluated(), "case {idx} ({input})");
+        assert_eq!(
+            expansion.display(&mut context(Limits::new())).unwrap(),
+            *expected_display,
+            "display mismatch at case {idx} ({input})"
+        );
+    }
+
+    let exp_counts = crate::functions::series_registry_expansion_counts();
+    for (slot, &hits) in exp_counts.iter().enumerate() {
+        assert!(
+            hits >= 1,
+            "expected >=1 expansion slot read for slot={slot}, counts={exp_counts:?}"
+        );
+    }
+    let pole_counts = crate::functions::series_registry_pole_counts();
+    assert!(
+        pole_counts[2] >= 1,
+        "expected >=1 tan pole slot read, counts={pole_counts:?}"
+    );
+    assert_eq!(crate::functions::refine_registry_items_count(), 0);
+    assert_eq!(crate::functions::refine_registry_identity_count(), 0);
+    assert_eq!(crate::functions::refine_assumptions_query_count(), 0);
+
+    // `docs/architecture.md` Function registry row lists `f-series`.
+    let arch = include_str!("../../docs/architecture.md");
+    let reg_row = arch
+        .lines()
+        .find(|line| line.starts_with("| Function registry:"))
+        .expect("Function registry row in docs/architecture.md");
+    assert!(
+        reg_row.contains("`f-series`"),
+        "Function registry row must list `f-series`: {reg_row}"
+    );
+
+    // `center` with free symbol -> Fault(UnknownSymbol) framed at center operand.
+    let free_center = execute(
+        &Request::new("f-series", "x", "sin(x)")
+            .with_operand("scope", "x: real")
+            .with_operand("center", "a + 1")
+            .with_operand("order", "3"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap_err();
+    assert_eq!(
+        free_center.kind(),
+        ErrorKind::Fault(FaultKind::UnknownSymbol)
+    );
+    assert_eq!(free_center.span(), None);
+    assert_eq!(free_center.frames(), &[CauseFrame::new("f-series", 2)]);
+
+    // Condition text in `center` -> Fault(Syntax) framed at center operand.
+    let cond_center = execute(
+        &Request::new("f-series", "x", "sin(x)")
+            .with_operand("center", "x > 0")
+            .with_operand("order", "3"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap_err();
+    assert_eq!(cond_center.kind(), ErrorKind::Fault(FaultKind::Syntax));
+    assert_eq!(cond_center.frames(), &[CauseFrame::new("f-series", 1)]);
+
+    // Invalid `order` values -> Fault(OutsideDomain) framed at order operand.
+    for bad_order in ["-1", "1/2", "-3/2", "x", "pi", "i", "sin(1)"] {
+        let req = Request::new("f-series", "x", "sin(x)")
+            .with_operand("center", "0")
+            .with_operand("order", bad_order);
+        let err = execute(&req, &mut context(Limits::new()))
+            .into_result()
+            .unwrap_err();
+        assert_eq!(
+            err.kind(),
+            ErrorKind::Fault(FaultKind::OutsideDomain),
+            "bad order {bad_order:?}"
+        );
+        assert_eq!(err.span(), None, "bad order {bad_order:?}");
+        assert_eq!(
+            err.frames(),
+            &[CauseFrame::new("f-series", 2)],
+            "bad order {bad_order:?}"
+        );
+    }
+
+    // Condition text in `order` -> Fault(Syntax) framed at order operand.
+    let cond_order = execute(
+        &Request::new("f-series", "x", "sin(x)")
+            .with_operand("center", "0")
+            .with_operand("order", "x > 0"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap_err();
+    assert_eq!(cond_order.kind(), ErrorKind::Fault(FaultKind::Syntax));
+    assert_eq!(cond_order.frames(), &[CauseFrame::new("f-series", 2)]);
+
+    // Order > max_exponent -> ResourceLimit(Exponent) framed at order operand.
+    let over_exp = execute(
+        &Request::new("f-series", "x", "sin(x)")
+            .with_operand("center", "0")
+            .with_operand("order", "5"),
+        &mut context(Limits::new().with_max_exponent(4)),
+    )
+    .into_result()
+    .unwrap_err();
+    assert_eq!(over_exp.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(over_exp.span(), None);
+    assert_eq!(over_exp.frames(), &[CauseFrame::new("f-series", 2)]);
+    let exceeded = over_exp.exceeded().unwrap();
+    assert_eq!(exceeded.id(), &LimitId::Field(LimitField::Exponent));
+    assert_eq!(exceeded.allowed(), 4);
+    assert_eq!(exceeded.amount(), LimitAmount::Required(5));
+
+    // Order > MAX_SERIES_POWER (even with max_exponent = u64::MAX) -> ResourceLimit(Exponent) at order operand.
+    let over_width = execute(
+        &Request::new("f-series", "x", "sin(x)")
+            .with_operand("center", "0")
+            .with_operand("order", "2^100"),
+        &mut context(Limits::new().with_max_exponent(u64::MAX)),
+    )
+    .into_result()
+    .unwrap_err();
+    assert_eq!(over_width.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(over_width.span(), None);
+    assert_eq!(over_width.frames(), &[CauseFrame::new("f-series", 2)]);
+    let exceeded = over_width.exceeded().unwrap();
+    assert_eq!(exceeded.id(), &LimitId::Field(LimitField::Exponent));
+    assert_eq!(exceeded.allowed(), crate::functions::MAX_SERIES_POWER);
+    assert_eq!(exceeded.amount(), LimitAmount::Bound(u64::MAX));
+
+    // Step-5 variable validation for `f-series` (no span, no frame).
+    let bad_var = execute(
+        &Request::new("f-series", "1x", "sin(x)")
+            .with_operand("center", "0")
+            .with_operand("order", "3"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap_err();
+    assert_eq!(bad_var.kind(), ErrorKind::Fault(FaultKind::Syntax));
+    assert_eq!(bad_var.span(), None);
+    assert!(bad_var.frames().is_empty());
+
+    let reserved_var = execute(
+        &Request::new("f-series", "pi", "sin(x)")
+            .with_operand("center", "0")
+            .with_operand("order", "3"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap_err();
+    assert_eq!(
+        reserved_var.kind(),
+        ErrorKind::Fault(FaultKind::Unsupported)
+    );
+    assert_eq!(reserved_var.span(), None);
+    assert!(reserved_var.frames().is_empty());
+}
+
+// Exercises `Answer::Series` serialization across evaluated, `order == 0`,
+// and unevaluated expansions with and without condition/scope, verifying exact
+// per-byte `output_used == line.len()`, tight `max_output_bytes` rejection at
+// `len - 1`, and cancellation rollback at every charge point `1..=K`.
+#[test]
+fn series_answer_line_serializes_with_exact_limits_and_cancellation() {
+    use crate::context::Storage;
+
+    struct Case {
+        input: &'static str,
+        center: &'static str,
+        order: &'static str,
+        scope: Option<&'static str>,
+        expected: &'static [u8],
+    }
+
+    let cases = [
+        Case {
+            input: "sin(x)",
+            center: "0",
+            order: "4",
+            scope: None,
+            expected: b"answer\t1\t2\t3\tseries\tseries(x, center: 0, order: 4; coefficients: [1: 1, 3: -1/6]; O((x-(0))^4))\ttrue\t-\n",
+        },
+        Case {
+            input: "sin(x)",
+            center: "0",
+            order: "0",
+            scope: None,
+            expected: b"answer\t1\t2\t3\tseries\tseries(x, center: 0, order: 0; coefficients: []; O((x-(0))^0))\ttrue\t-\n",
+        },
+        Case {
+            input: "log(x)",
+            center: "0",
+            order: "4",
+            scope: Some("x: real"),
+            expected: b"answer\t1\t2\t3\tseries\tseries(x, center: 0, order: 4; unevaluated)\tx != 0\tx: real\n",
+        },
+        Case {
+            input: "1/sin(x)",
+            center: "0",
+            order: "4",
+            scope: None,
+            expected: b"answer\t1\t2\t3\tseries\tseries(x, center: 0, order: 4; coefficients: [-1: 1, 1: 1/6, 3: 7/360]; O((x-(0))^4))\ttrue\t-\n",
+        },
+        Case {
+            input: "tan(x)",
+            center: "pi/2",
+            order: "4",
+            scope: Some("x: real"),
+            expected: b"answer\t1\t2\t3\tseries\tseries(x, center: 1/2*pi, order: 4; coefficients: [-1: -1, 1: 1/3, 3: 1/45]; O((x-(1/2*pi))^4))\tcos(x) != 0\tx: real\n",
+        },
+    ];
+
+    for (case_id, case) in cases.into_iter().enumerate() {
+        let mut req = Request::new("f-series", "x", case.input)
+            .with_operand("center", case.center)
+            .with_operand("order", case.order);
+        if let Some(scope_text) = case.scope {
+            req = req.with_operand("scope", scope_text);
+        }
+        let settled = execute(&req, &mut context(Limits::new()))
+            .into_result()
+            .unwrap();
+        let Settled::Value(Answer::Series(expansion)) = settled else {
+            panic!("case {case_id}: expected Answer::Series");
+        };
+        let out = outcome(Ok(Settled::Value(Answer::Series(expansion))));
+
+        let probe = CountingProbe::never();
+        let mut ctx = observed(Limits::new(), &probe);
+        let bytes = serialize(&out, &mut ctx).unwrap();
+        let len = bytes.len() as u64;
+        let total_points = probe.polls();
+        assert_eq!(ctx.output_used(), len, "case {case_id}: output_used");
+        assert_eq!(ctx.retained(), Storage::ZERO, "case {case_id}: retained");
+        assert!(total_points > 0, "case {case_id}: expected >0 polls");
+        assert_eq!(
+            bytes.as_slice(),
+            case.expected,
+            "case {case_id}: serialized line mismatch"
+        );
+
+        let mut exact_ctx = context(Limits::new().with_max_output_bytes(len));
+        let exact_bytes = serialize(&out, &mut exact_ctx).unwrap();
+        assert_eq!(exact_bytes.len() as u64, len, "case {case_id}: exact len");
+        assert_eq!(exact_ctx.output_used(), len, "case {case_id}: exact used");
+        assert_eq!(exact_ctx.retained(), Storage::ZERO);
+
+        let mut tight_ctx = context(Limits::new().with_max_output_bytes(len - 1));
+        let err = serialize(&out, &mut tight_ctx).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit, "case {case_id}");
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::OutputBytes),
+            "case {case_id}"
+        );
+        assert_eq!(tight_ctx.retained(), Storage::ZERO);
+
+        for k in 1..=total_points {
+            let cancel_probe = CountingProbe::after(k - 1);
+            let mut c_ctx = observed(Limits::new(), &cancel_probe);
+            let c_err = serialize(&out, &mut c_ctx).unwrap_err();
+            assert_eq!(
+                c_err.kind(),
+                ErrorKind::Cancelled,
+                "case {case_id}: cancel k={k}"
+            );
+            assert_eq!(cancel_probe.polls(), k, "case {case_id}: polls k={k}");
+            assert_eq!(c_ctx.retained(), Storage::ZERO);
+        }
+    }
 }

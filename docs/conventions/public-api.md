@@ -477,7 +477,7 @@ does not name it, and the contract of its component says so at its rule:
   `remove_negative_exponents`, `FunctionValue::parse`,
   `FunctionValue::from_term`, `FunctionValue::equals`, `FunctionValue::refine`,
   `FunctionValue::differentiate` (and `execute("f-diff")`), and
-  `FunctionValue::series` (`FEX-R12`);
+  `FunctionValue::series` (and `execute("f-series")`) (`FEX-R12`);
 - in the [parser](../components/syntax/contract.md), `parse`, for its
   grammar, for powers with the exponent 0 and for its measures of depth and
   nodes;

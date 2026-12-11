@@ -30,7 +30,7 @@ use kalyx::command::{
     serialize,
 };
 use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage};
-use kalyx::functions::FunctionValue;
+use kalyx::functions::{FunctionValue, SeriesExpansion};
 use kalyx::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRing};
 use kalyx::number::Rational;
 use kalyx::polynomial::{Polynomial, PolynomialRing};
@@ -8847,4 +8847,392 @@ fn deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack() {
     handle
         .join()
         .expect("deep f-diff and rat-diff 2 MiB stack thread panicked");
+}
+
+// ---------------------------------------------------------------------------
+// Series value kind P0 display and display-grammar round-trip test
+
+fn series_value(outcome: &Outcome) -> &SeriesExpansion {
+    match outcome.result() {
+        Ok(Settled::Value(Answer::Series(answer))) => answer,
+        _ => panic!("expected Answer::Series"),
+    }
+}
+
+/// Finds the byte offset of `needle` inside `haystack` at parenthesis depth 0.
+fn find_top_level(haystack: &str, needle: &str) -> Option<usize> {
+    let mut depth = 0_usize;
+    let bytes = haystack.as_bytes();
+    let needle_bytes = needle.as_bytes();
+    if needle_bytes.is_empty() || needle_bytes.len() > bytes.len() {
+        return None;
+    }
+    let mut i = 0_usize;
+    while i + needle_bytes.len() <= bytes.len() {
+        if depth == 0 && &bytes[i..i + needle_bytes.len()] == needle_bytes {
+            return Some(i);
+        }
+        match bytes[i] {
+            b'(' => depth += 1,
+            b')' => depth = depth.checked_sub(1)?,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Splits `s` on `", "` strictly at parenthesis depth 0 so nested calls like
+/// `rootn(2, 3)` stay intact.
+fn split_top_level_commas(s: &str) -> Result<Vec<&str>, &'static str> {
+    let mut parts = Vec::new();
+    let mut depth = 0_usize;
+    let mut start = 0_usize;
+    let bytes = s.as_bytes();
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' => depth += 1,
+            b')' => {
+                depth = depth.checked_sub(1).ok_or("unbalanced close paren")?;
+            }
+            b',' if depth == 0 => {
+                if bytes.get(i + 1) != Some(&b' ') {
+                    return Err("expected space after comma");
+                }
+                parts.push(&s[start..i]);
+                i += 2;
+                start = i;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if depth != 0 {
+        return Err("unclosed paren in coefficient list");
+    }
+    parts.push(&s[start..]);
+    Ok(parts)
+}
+
+/// Parsed fields of the `series` display grammar.
+struct ParsedSeriesDisplay {
+    variable: String,
+    center: Term,
+    order: u64,
+    coefficients: Option<Vec<(i64, Term)>>,
+}
+
+/// Parses the `series` single-line ASCII display grammar:
+/// - Evaluated:
+///   `series(<var>, center: <C>, order: <N>; coefficients: [<k1>: <t1>, ...]; O((<var>-(<C>))^<N>))`
+/// - Unevaluated:
+///   `series(<var>, center: <C>, order: <N>; unevaluated)`
+fn parse_series_display(text: &str, c: &mut Context) -> Result<ParsedSeriesDisplay, &'static str> {
+    let inner = text
+        .strip_prefix("series(")
+        .and_then(|s| s.strip_suffix(')'))
+        .ok_or("missing series(...) wrapper")?;
+    let (var_str, rest) = inner
+        .split_once(", center: ")
+        .ok_or("missing center section")?;
+    if var_str.is_empty() {
+        return Err("empty variable");
+    }
+    let order_sep = find_top_level(rest, ", order: ").ok_or("missing order section")?;
+    let center_str = &rest[..order_sep];
+    let after_center = &rest[order_sep + ", order: ".len()..];
+    let semi_pos = find_top_level(after_center, "; ").ok_or("missing body separator")?;
+    let order_str = &after_center[..semi_pos];
+    let tail = &after_center[semi_pos + "; ".len()..];
+
+    let order: u64 = order_str.parse().map_err(|_| "invalid order integer")?;
+    let center = parse(center_str, c).map_err(|_| "invalid center term")?;
+
+    let coefficients = if tail == "unevaluated" {
+        None
+    } else {
+        let after_coeffs_open = tail
+            .strip_prefix("coefficients: [")
+            .ok_or("missing coefficients prefix")?;
+        let rem_sep =
+            find_top_level(after_coeffs_open, "]; O((").ok_or("missing remainder section")?;
+        let coeffs_str = &after_coeffs_open[..rem_sep];
+        let rem_str = &after_coeffs_open[rem_sep + "]; O((".len()..];
+        let expected_rem = format!("{var_str}-({center_str}))^{order_str})");
+        if rem_str != expected_rem {
+            return Err("remainder term does not match variable, center, and order");
+        }
+        let mut parsed = Vec::new();
+        if !coeffs_str.is_empty() {
+            let mut prev_k: Option<i64> = None;
+            for entry in split_top_level_commas(coeffs_str)? {
+                let (k_str, t_str) = entry.split_once(": ").ok_or("missing power-coeff colon")?;
+                let k: i64 = k_str.parse().map_err(|_| "invalid exponent integer")?;
+                if let Some(prev) = prev_k
+                    && k <= prev
+                {
+                    return Err("exponents not strictly ascending");
+                }
+                if order <= i64::MAX as u64 && k >= order as i64 {
+                    return Err("coefficient exponent not below remainder order");
+                }
+                prev_k = Some(k);
+                let term = parse(t_str, c).map_err(|_| "invalid coefficient term")?;
+                parsed.push((k, term));
+            }
+        }
+        Some(parsed)
+    };
+
+    Ok(ParsedSeriesDisplay {
+        variable: var_str.to_owned(),
+        center,
+        order,
+        coefficients,
+    })
+}
+
+#[test]
+fn series_value_kind_p0_display_and_roundtrip_parse_test() {
+    struct SeriesDisplayCase {
+        input: &'static str,
+        center: &'static str,
+        order: &'static str,
+        scope: Option<&'static str>,
+        expect_evaluated: bool,
+        expect_empty_coeffs: bool,
+        expect_trivial_cond: bool,
+    }
+
+    let cases = [
+        // Evaluated Taylor series: exp(x)*sin(x) at 0, order 6.
+        SeriesDisplayCase {
+            input: "exp(x)*sin(x)",
+            center: "0",
+            order: "6",
+            scope: None,
+            expect_evaluated: true,
+            expect_empty_coeffs: false,
+            expect_trivial_cond: true,
+        },
+        // Evaluated Laurent series: 1/sin(x) at 0, order 4 (uncancelled negative power keeps `true` condition).
+        SeriesDisplayCase {
+            input: "1/sin(x)",
+            center: "0",
+            order: "4",
+            scope: None,
+            expect_evaluated: true,
+            expect_empty_coeffs: false,
+            expect_trivial_cond: true,
+        },
+        // Evaluated Laurent series with non-trivial condition: tan(x) at pi/2, order 4 (`cos(x) != 0`).
+        SeriesDisplayCase {
+            input: "tan(x)",
+            center: "pi/2",
+            order: "4",
+            scope: None,
+            expect_evaluated: true,
+            expect_empty_coeffs: false,
+            expect_trivial_cond: false,
+        },
+        // Evaluated with nested-parenthesis coefficients: rootn(x, 3) at 2, order 3.
+        SeriesDisplayCase {
+            input: "rootn(x, 3)",
+            center: "2",
+            order: "3",
+            scope: None,
+            expect_evaluated: true,
+            expect_empty_coeffs: false,
+            expect_trivial_cond: true,
+        },
+        // order == 0 empty coefficient list: sin(x) at 0, order 0.
+        SeriesDisplayCase {
+            input: "sin(x)",
+            center: "0",
+            order: "0",
+            scope: None,
+            expect_evaluated: true,
+            expect_empty_coeffs: true,
+            expect_trivial_cond: true,
+        },
+        // Unevaluated with non-trivial condition and non-empty scope: log(x) at 0, order 4, scope x: real.
+        SeriesDisplayCase {
+            input: "log(x)",
+            center: "0",
+            order: "4",
+            scope: Some("x: real"),
+            expect_evaluated: false,
+            expect_empty_coeffs: false,
+            expect_trivial_cond: false,
+        },
+        // Evaluated real-support function at nonzero center with scope: atan(x) at 1, order 3, scope x: real.
+        SeriesDisplayCase {
+            input: "atan(x)",
+            center: "1",
+            order: "3",
+            scope: Some("x: real"),
+            expect_evaluated: true,
+            expect_empty_coeffs: false,
+            expect_trivial_cond: true,
+        },
+        // Unevaluated real-support function when scope is omitted: atan(x) at 1, order 3 (`is_real(x)`).
+        SeriesDisplayCase {
+            input: "atan(x)",
+            center: "1",
+            order: "3",
+            scope: None,
+            expect_evaluated: false,
+            expect_empty_coeffs: false,
+            expect_trivial_cond: false,
+        },
+    ];
+
+    let c = &mut context(Limits::new());
+
+    for (idx, case) in cases.iter().enumerate() {
+        let mut req = Request::new("f-series", "x", case.input)
+            .with_operand("center", case.center)
+            .with_operand("order", case.order)
+            .with_input_version(7)
+            .with_context_version(3)
+            .with_settings_version(1);
+        if let Some(scope_text) = case.scope {
+            req = req.with_operand("scope", scope_text);
+        }
+
+        // Double-run byte identity.
+        let (out1, _) = run(&req, Limits::new());
+        let (out2, _) = run(&req, Limits::new());
+        let mut ser1 = context(Limits::new());
+        let bytes1 = serialize(&out1, &mut ser1).unwrap();
+        let mut ser2 = context(Limits::new());
+        let bytes2 = serialize(&out2, &mut ser2).unwrap();
+        assert_eq!(bytes1, bytes2, "case {idx}: double-run mismatch");
+        assert_eq!(
+            ser1.output_used(),
+            bytes1.len() as u64,
+            "case {idx}: exact output_used"
+        );
+        assert_eq!(ser1.retained(), Storage::ZERO, "case {idx}: retained");
+
+        // Single-line visible ASCII check: ends with single `\n`, every other byte is `\t` or 0x20..=0x7E.
+        assert_eq!(bytes1.last(), Some(&b'\n'), "case {idx}: trailing LF");
+        assert!(
+            bytes1[..bytes1.len() - 1]
+                .iter()
+                .all(|&b| b == b'\t' || (0x20..=0x7e).contains(&b)),
+            "case {idx}: non-visible-ASCII byte in line"
+        );
+
+        let text_line = String::from_utf8(bytes1.clone()).unwrap();
+        let cols = fields(&text_line);
+        assert_eq!(cols.len(), 8, "case {idx}: expected 8 fields");
+        assert_eq!(cols[0], "answer", "case {idx}");
+        assert_eq!(cols[1], "7", "case {idx}");
+        assert_eq!(cols[2], "3", "case {idx}");
+        assert_eq!(cols[3], "1", "case {idx}");
+        assert_eq!(cols[4], "series", "case {idx}");
+
+        // Tight max_output_bytes: exact len passes, len - 1 fails with ResourceLimit(OutputBytes),
+        // zero partial output, and caller-held storage remains intact.
+        let full = bytes1.len() as u64;
+        let mut exact_ctx = context(Limits::new().with_max_output_bytes(full));
+        let exact_bytes = serialize(&out1, &mut exact_ctx).unwrap();
+        assert_eq!(exact_bytes, bytes1, "case {idx}: exact limit bytes");
+        assert_eq!(exact_ctx.output_used(), full, "case {idx}: exact used");
+
+        let mut short_ctx = context(Limits::new().with_max_output_bytes(full - 1));
+        let held = parse("x + 1", &mut short_ctx).unwrap();
+        let before_retained = short_ctx.retained();
+        let err = serialize(&out1, &mut short_ctx).unwrap_err();
+        assert_limit(&err, LimitField::OutputBytes);
+        assert_eq!(
+            short_ctx.retained(),
+            before_retained,
+            "case {idx}: caller-held storage intact after limit failure"
+        );
+        drop(held);
+
+        // Display-grammar round-trip parse and structural comparison against `SeriesExpansion`.
+        let expansion = series_value(&out1);
+        assert_eq!(
+            expansion.is_evaluated(),
+            case.expect_evaluated,
+            "case {idx}: is_evaluated"
+        );
+        if case.expect_empty_coeffs {
+            assert_eq!(
+                expansion.coefficients().unwrap().len(),
+                0,
+                "case {idx}: expected empty coefficient list"
+            );
+        }
+
+        let parsed = parse_series_display(cols[5], c)
+            .unwrap_or_else(|reason| panic!("case {idx}: parse failed ({reason}): {}", cols[5]));
+        assert_eq!(parsed.variable, expansion.variable(), "case {idx}: var");
+        assert_eq!(parsed.order, expansion.order(), "case {idx}: order");
+        assert!(
+            parsed.center.equals(expansion.center(), c).unwrap(),
+            "case {idx}: center"
+        );
+        match (&parsed.coefficients, expansion.coefficients()) {
+            (None, None) => {}
+            (Some(got), Some(want)) => {
+                assert_eq!(got.len(), want.len(), "case {idx}: coeff len");
+                for ((gk, gt), (wk, wt)) in got.iter().zip(want.iter()) {
+                    assert_eq!(gk, wk, "case {idx}: coeff power");
+                    assert!(gt.equals(wt, c).unwrap(), "case {idx}: coeff term k={wk}");
+                }
+            }
+            _ => panic!("case {idx}: evaluated mismatch"),
+        }
+
+        let parsed_cond = parse_condition(cols[6], c).unwrap();
+        assert!(
+            parsed_cond.equals(expansion.condition(), c).unwrap(),
+            "case {idx}: condition round-trip"
+        );
+        if case.expect_trivial_cond {
+            assert_eq!(cols[6], "true", "case {idx}: trivial condition");
+        } else {
+            assert_ne!(cols[6], "true", "case {idx}: non-trivial condition");
+        }
+
+        if case.scope.is_none() {
+            assert_eq!(cols[7], "-", "case {idx}: empty scope column");
+            assert!(expansion.assumptions().is_empty(), "case {idx}");
+        } else {
+            let parsed_scope = parse_scope(cols[7], c).unwrap();
+            assert_eq!(
+                &parsed_scope,
+                expansion.assumptions(),
+                "case {idx}: scope round-trip"
+            );
+        }
+    }
+
+    // Construction-order independence: `sin(x) + exp(x)` vs `exp(x) + sin(x)`
+    // and multi-symbol scope ordering `y: real, x: positive` vs `x: positive, y: real`.
+    let (ord_a, _) = run(
+        &Request::new("f-series", "x", "sin(x) + exp(x)")
+            .with_operand("scope", "y: real, x: positive")
+            .with_operand("center", "0")
+            .with_operand("order", "5"),
+        Limits::new(),
+    );
+    let (ord_b, _) = run(
+        &Request::new("f-series", "x", "exp(x) + sin(x)")
+            .with_operand("scope", "x: positive, y: real")
+            .with_operand("center", "0")
+            .with_operand("order", "5"),
+        Limits::new(),
+    );
+    assert_eq!(
+        serialize(&ord_a, &mut context(Limits::new())).unwrap(),
+        serialize(&ord_b, &mut context(Limits::new())).unwrap(),
+        "construction-order independence for f-series"
+    );
 }
