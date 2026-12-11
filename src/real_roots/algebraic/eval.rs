@@ -17,8 +17,8 @@ use crate::term::{Term, TermKind};
 use crate::{Context, Error, Evidence, FaultKind, LimitField, LimitScope, Result};
 
 use super::super::DEGREE_WIDTH;
+use super::super::check_polynomial_without_ring;
 use super::super::sturm::{Sturm, internal};
-use super::super::{check_poly_coeff_bits, check_polynomial_without_ring};
 use super::arithmetic::{newton_interpolate, sample_point, squarefree_part};
 use super::{
     RealAlgebraic, RealAlgebraicRepr, bisect_irreducible, canonicalize_from_poly_and_interval,
@@ -108,8 +108,11 @@ fn evaluate_reduced_poly_at_irrational(
     let n = usize::try_from(d).map_err(|_| internal("polynomial degree exceeds usize"))?;
     let neg_rem = ring_y.negate(rem, context)?;
 
+    let sample_count = u64::try_from(n + 1).map_err(|_| internal("sample count exceeds u64"))?;
+    context.check_storage(Storage::new(sample_count, 0), LimitScope::Temporary)?;
     let mut xs = Vec::with_capacity(n + 1);
     let mut ys = Vec::with_capacity(n + 1);
+    let mut sample_storage = Storage::ZERO;
     let mut k = 0_usize;
     while k <= n {
         context.charge(1)?;
@@ -117,6 +120,10 @@ fn evaluate_reduced_poly_at_irrational(
         let x0_poly = ring_y.constant(&x0, context)?;
         let slice = ring_y.add(&x0_poly, &neg_rem, context)?;
         let val = subresultant_resultant(ring_y, minpoly_y, &slice, context)?;
+        sample_storage = sample_storage
+            .saturating_add(x0.storage())
+            .saturating_add(val.storage());
+        context.check_storage(sample_storage, LimitScope::Temporary)?;
         xs.push(x0);
         ys.push(val);
         k += 1;
@@ -300,9 +307,7 @@ fn evaluate_rational_function_inner(
         ));
     }
     check_polynomial_without_ring(function.numerator(), context)?;
-    check_poly_coeff_bits(function.numerator(), context)?;
     check_polynomial_without_ring(function.denominator(), context)?;
-    check_poly_coeff_bits(function.denominator(), context)?;
     for cond in function.conditions() {
         if cond.is_zero() {
             return Err(Error::new(
@@ -312,7 +317,6 @@ fn evaluate_rational_function_inner(
             ));
         }
         check_polynomial_without_ring(cond, context)?;
-        check_poly_coeff_bits(cond, context)?;
     }
 
     for cond in function.conditions() {

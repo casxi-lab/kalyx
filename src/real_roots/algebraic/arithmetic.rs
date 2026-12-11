@@ -681,8 +681,11 @@ fn add_irrationals(
     let ring_y = PolynomialRing::new(Rationals, "y", context)?;
     let y = ring_y.generator(context)?;
 
+    let sample_count = u64::try_from(n + 1).map_err(|_| internal("sample count exceeds u64"))?;
+    context.check_storage(Storage::new(sample_count, 0), LimitScope::Temporary)?;
     let mut xs = Vec::with_capacity(n + 1);
     let mut ys = Vec::with_capacity(n + 1);
+    let mut sample_storage = Storage::ZERO;
     let mut k = 0_usize;
     while k <= n {
         context.charge(1)?;
@@ -691,6 +694,10 @@ fn add_irrationals(
         let x0_minus_y = ring_y.subtract(&x0_poly, &y, context)?;
         let q_shifted = horner_compose(&ring_y, q, &x0_minus_y, context)?;
         let val = subresultant_resultant(&ring_y, p, &q_shifted, context)?;
+        sample_storage = sample_storage
+            .saturating_add(x0.storage())
+            .saturating_add(val.storage());
+        context.check_storage(sample_storage, LimitScope::Temporary)?;
         xs.push(x0);
         ys.push(val);
         k += 1;
@@ -765,14 +772,21 @@ fn multiply_irrationals(
 
     let ring_y = PolynomialRing::new(Rationals, "y", context)?;
 
+    let sample_count = u64::try_from(n + 1).map_err(|_| internal("sample count exceeds u64"))?;
+    context.check_storage(Storage::new(sample_count, 0), LimitScope::Temporary)?;
     let mut xs = Vec::with_capacity(n + 1);
     let mut ys = Vec::with_capacity(n + 1);
+    let mut sample_storage = Storage::ZERO;
     let mut k = 0_usize;
     while k <= n {
         context.charge(1)?;
         let x0 = sample_point(k);
         let q_scaled = product_slice_poly(&ring_y, q, e, &x0, context)?;
         let val = subresultant_resultant(&ring_y, p, &q_scaled, context)?;
+        sample_storage = sample_storage
+            .saturating_add(x0.storage())
+            .saturating_add(val.storage());
+        context.check_storage(sample_storage, LimitScope::Temporary)?;
         xs.push(x0);
         ys.push(val);
         k += 1;

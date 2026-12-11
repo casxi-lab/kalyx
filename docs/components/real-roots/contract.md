@@ -290,9 +290,13 @@ frame for rational-function algebraic evaluation, its step operand indices are:
 
 ## Display
 
-Two answer value kinds (`roots` and `root-count`) are serialized as 8-field
-`answer` lines by `kalyx::command::serialize`, with condition `-` and
-assumptions `-`, as [the output lines](../../semantics.md#output-lines) state:
+The two isolated-root answer value kinds (`roots` and `root-count`) are
+currently serialized as 8-field `answer` lines by `kalyx::command::serialize`,
+with condition `-` and assumptions `-`, as
+[the output lines](../../semantics.md#output-lines) state. The third grammar
+below (`real-algebraic`, formatted by `RealAlgebraic::format_display`) defines
+the canonical single-line library display whose command-entry `answer`
+serialization follows with command integration:
 
 - **`roots`** (`RealRoots::format_display`): single-line printable ASCII
   ```text

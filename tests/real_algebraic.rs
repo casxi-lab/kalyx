@@ -823,6 +823,7 @@ fn real_algebraic_exact_limits_and_one_below_preserve_state() {
         ),
     ];
 
+    let sentinel = Storage::new(7, 42);
     for (label, run) in &ops {
         let mut measure_ctx = roomy_context();
         let val_storage = run(&mut measure_ctx).unwrap();
@@ -830,20 +831,22 @@ fn real_algebraic_exact_limits_and_one_below_preserve_state() {
         assert!(exact_work > 0, "{label} must charge positive work");
         assert_eq!(measure_ctx.retained(), Storage::ZERO);
 
-        // Exact work succeeds.
+        // Exact work succeeds and preserves a non-zero caller retained baseline.
         let mut exact_ctx =
             Context::new(roomy_limits().with_max_work(exact_work), CancelFlag::new());
+        let _token = exact_ctx.reserve(sentinel).unwrap();
         assert!(
             run(&mut exact_ctx).is_ok(),
             "{label} should succeed at exact max_work={exact_work}"
         );
-        assert_eq!(exact_ctx.retained(), Storage::ZERO);
+        assert_eq!(exact_ctx.retained(), sentinel);
 
-        // One below work fails with ResourceLimit(Work) and preserves retained storage.
+        // One below work fails with ResourceLimit(Work) and preserves non-zero retained storage.
         let mut below_ctx = Context::new(
             roomy_limits().with_max_work(exact_work - 1),
             CancelFlag::new(),
         );
+        let _token = below_ctx.reserve(sentinel).unwrap();
         let err = run(&mut below_ctx).unwrap_err();
         assert_eq!(
             err.kind(),
@@ -855,34 +858,36 @@ fn real_algebraic_exact_limits_and_one_below_preserve_state() {
             err.exceeded().unwrap().id(),
             &LimitId::Field(LimitField::Work)
         );
-        assert_eq!(below_ctx.retained(), Storage::ZERO);
+        assert_eq!(below_ctx.retained(), sentinel);
 
         // Value storage below result's storage fails cleanly with Nodes / StorageBytes.
         if val_storage.nodes > 1 {
             let mut node_ctx = Context::new(
-                roomy_limits().with_max_nodes(val_storage.nodes - 1),
+                roomy_limits().with_max_nodes(sentinel.nodes + val_storage.nodes - 1),
                 CancelFlag::new(),
             );
+            let _token = node_ctx.reserve(sentinel).unwrap();
             let nerr = run(&mut node_ctx).unwrap_err();
             assert_eq!(nerr.kind(), ErrorKind::ResourceLimit);
             assert_eq!(
                 nerr.exceeded().unwrap().id(),
                 &LimitId::Field(LimitField::Nodes)
             );
-            assert_eq!(node_ctx.retained(), Storage::ZERO);
+            assert_eq!(node_ctx.retained(), sentinel);
         }
         if val_storage.bytes > 1 {
             let mut byte_ctx = Context::new(
-                roomy_limits().with_max_storage_bytes(val_storage.bytes - 1),
+                roomy_limits().with_max_storage_bytes(sentinel.bytes + val_storage.bytes - 1),
                 CancelFlag::new(),
             );
+            let _token = byte_ctx.reserve(sentinel).unwrap();
             let berr = run(&mut byte_ctx).unwrap_err();
             assert_eq!(berr.kind(), ErrorKind::ResourceLimit);
             assert_eq!(
                 berr.exceeded().unwrap().id(),
                 &LimitId::Field(LimitField::StorageBytes)
             );
-            assert_eq!(byte_ctx.retained(), Storage::ZERO);
+            assert_eq!(byte_ctx.retained(), sentinel);
         }
     }
 }
@@ -942,6 +947,7 @@ fn real_algebraic_cancellation_at_every_charge_point_preserves_state() {
         ),
     ];
 
+    let sentinel = Storage::new(7, 42);
     for (label, run) in &ops {
         let probe = CountdownProbe::new(0);
         let mut count_ctx = Context::with_observers(
@@ -949,7 +955,9 @@ fn real_algebraic_cancellation_at_every_charge_point_preserves_state() {
             Box::new(FixedClock),
             Box::new(probe.clone()),
         );
+        let _token = count_ctx.reserve(sentinel).unwrap();
         run(&mut count_ctx).unwrap();
+        assert_eq!(count_ctx.retained(), sentinel);
         let total_polls = probe.poll_count();
         assert!(total_polls > 0, "{label} must poll cancellation");
 
@@ -961,6 +969,7 @@ fn real_algebraic_cancellation_at_every_charge_point_preserves_state() {
                 Box::new(FixedClock),
                 Box::new(cancel_probe),
             );
+            let _token = ctx.reserve(sentinel).unwrap();
             let err = run(&mut ctx).unwrap_err();
             assert_eq!(
                 err.kind(),
@@ -969,7 +978,7 @@ fn real_algebraic_cancellation_at_every_charge_point_preserves_state() {
             );
             assert_eq!(
                 ctx.retained(),
-                Storage::ZERO,
+                sentinel,
                 "{label} leaked temporary storage on cancel at poll {k}/{total_polls}"
             );
             k += 1;
@@ -987,22 +996,31 @@ fn real_algebraic_deep_expression_passes_on_2mib_stack() {
         .stack_size(2 * 1024 * 1024)
         .spawn(|| {
             let mut ctx = roomy_context();
+            // Non-folding continued fraction 1/(1 + 1/(1 + ... + sqrt(2))) keeps
+            // algebraic degree 2 while driving both `parse` and `evaluate_algebraic_term`
+            // explicit heap stacks to depth >= 128 on a 2 MiB thread stack.
             let mut expr = String::from("sqrt(2)");
-            for _ in 0..128 {
-                expr = format!("(1 + ({expr}))");
+            for _ in 0..64 {
+                expr = format!("1/(1 + {expr})");
             }
             let term = parse(&expr, &mut ctx).unwrap();
+            assert!(
+                term.depth() >= 128,
+                "continued fraction must stay non-folding with depth >= 128, got {}",
+                term.depth()
+            );
             let val = evaluate_algebraic_term(&term, &mut ctx).unwrap();
+
             let ring = PolynomialRing::new(Rationals, "x", &mut ctx).unwrap();
-            let sqrt2 =
+            let one = RealAlgebraic::from_rational(&Rational::from(1_i64), &mut ctx).unwrap();
+            let mut expected =
                 RealAlgebraic::from_root(&parse_poly(&ring, "x^2 - 2", &mut ctx), 1, &mut ctx)
                     .unwrap();
-            let expected = sqrt2
-                .add(
-                    &RealAlgebraic::from_rational(&Rational::from(128_i64), &mut ctx).unwrap(),
-                    &mut ctx,
-                )
-                .unwrap();
+            for _ in 0..64 {
+                let denom = one.add(&expected, &mut ctx).unwrap();
+                expected = denom.reciprocal(&mut ctx).unwrap();
+            }
+            assert_eq!(val.degree(), 2);
             assert!(val.equals(&expected, &mut ctx).unwrap());
         })
         .expect("spawning 2 MiB test thread must succeed");
