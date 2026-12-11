@@ -28,6 +28,9 @@
 //! The [`real_roots`] module holds exact real root isolation, closed-interval
 //! root counting, interval refinement, and mathematical root comparison over
 //! $\mathbb{Q}[x]$.
+//! The [`real_sets`] module holds canonical real interval sets, univariate
+//! rational inequality solving, and boolean real-relation combinations over
+//! $\mathbb{R}$.
 //! The [`assumptions`] module holds explicit assumption scopes, symbol
 //! properties, and iterative property inference over terms.
 //! The [`functions`] module holds [`functions::FunctionValue`], pairing a
@@ -59,6 +62,7 @@ pub mod multivariate;
 pub mod number;
 pub mod polynomial;
 pub mod real_roots;
+pub mod real_sets;
 mod registry;
 mod shared;
 pub mod syntax;
