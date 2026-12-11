@@ -21,10 +21,11 @@ records. The call constructor of the term core reads its records and its
 identity list ([terms](../terms/contract.md#the-call-constructor)), and the
 [assumption system](../assumptions/contract.md) reads the property-inference
 slot of its records; its first
-production caller is planned to be the function-expression baseline of
-release 0.2, with the derivatives and Taylor series of function
-expressions, and the call constructor and assumption system, in the same
-release, are not counted
+production caller is the function-expression baseline of
+release 0.2, with the derivatives and Taylor/Laurent series of function
+expressions (`functions`, `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`,
+`f-diff` and `f-series`), and the call constructor and assumption system, in
+the same release, are not counted
 as the first caller. The registry fixes all its slots at once, an exception
 that the [architecture](../../architecture.md#components) lists.
 
@@ -34,10 +35,12 @@ that the [architecture](../../architecture.md#components) lists.
   schema of 39 slots and the value of every slot for every record; the
   meaning of each domain label as a condition; the identity list of ten
   entries; the exemption list of 15 slots; lookup by name and the entry
-  that reports a name that the registry does not hold; the representation
+  that reports a name that the registry does not hold; completeness and
+  consistency tests of the records across local normalization,
+  differentiation and series expansion; the representation
   of the records for proof.
-- **Planned.** The completeness and consistency tests of the records and the
-  slots of the [exemption list](#exemption-list), each with its release.
+- **Planned.** The slots of the [exemption list](#exemption-list), each with
+  its release.
 - **Excluded.** Declared functions: names resolve only against the
   registry. Aliases: every record has one name.
 
@@ -225,9 +228,9 @@ The domain labels are fieldless; each stands for a condition on the operand
 $u$ and the degree $n$ under which the record has a value, exactly: the
 record is defined if and only if the condition holds. The conditions are
 written in the notation of the [conditions](../../architecture.md#conditions)
-of function values, which are planned for release 0.2, with comparisons and
+of function values, with comparisons and
 the predicates `is_real` and `is_integer` of the properties real and integer
-of the planned assumption system:
+of the [assumption system](../assumptions/contract.md):
 
 | Label | Condition | Records |
 | --- | --- | --- |
@@ -239,7 +242,7 @@ of the planned assumption system:
 | `PositiveDegree` | `and(is_integer(n), n >= 1)` | `rootn` |
 
 When the builder of function values builds a call of `tan`, `asin`, `acos`,
-`atan`, `log` or `rootn`, it is planned to add the condition of its label to
+`atan`, `log` or `rootn`, it adds the condition of its label to
 the condition of the value
 ([domains of calls](../../architecture.md#domains-of-calls)).
 
@@ -658,8 +661,12 @@ a value.
   families with the quarter-turn tables, and the undefined points of
   [special values and symmetries](#special-values-and-symmetries).
 - **Evidence.** `items_are_those_of_the_contract`,
-  `items::values_are_built_in_the_form_of_their_record` and
-  `items::items_follow_the_records`.
+  `items::values_are_built_in_the_form_of_their_record`,
+  `items::items_follow_the_records`,
+  `completeness_and_consistency::completeness_traverses_all_eleven_records_and_thirty_nine_slots`,
+  `completeness_and_consistency::all_required_slot_categories_and_identities_are_filled_for_all_eleven_functions`
+  and
+  `completeness_and_consistency::registered_names_parse_and_display_canonically_for_all_eleven_functions`.
 
 ### FUN-R04
 
@@ -671,8 +678,11 @@ of `log`.
 
 - **Implemented here.** The formula and the regions of
   [derivatives](#derivatives).
-- **Evidence.** `items_are_those_of_the_contract` and
-  `items::only_the_sign_formula_has_the_real_nonzero_region`.
+- **Evidence.** `items_are_those_of_the_contract`,
+  `items::only_the_sign_formula_has_the_real_nonzero_region`,
+  `completeness_and_consistency::completeness_exercises_refine_differentiate_and_series_entries_for_all_eleven_functions`
+  and
+  `completeness_and_consistency::derivative_and_series_slots_agree_at_regular_points_for_all_eleven_functions`.
 
 ### FUN-R05
 
@@ -685,7 +695,9 @@ above; and each multivalued record takes its principal range.
   support, the cut, the closed side, the value on the cut and the principal
   range of [node, domain and branch cuts](#node-domain-and-branch-cuts).
 - **Evidence.** `items_are_those_of_the_contract`,
-  `items::sqrt_has_the_items_of_rootn_of_degree_two` and the negative
+  `items::sqrt_has_the_items_of_rootn_of_degree_two`,
+  `completeness_and_consistency::all_required_slot_categories_and_identities_are_filled_for_all_eleven_functions`
+  and the negative
   example `log_value_on_the_cut_is_not_from_below`.
 
 ### FUN-R06
@@ -695,7 +707,9 @@ applicability class: unconditional, under assumptions, or keeping the
 domain of its left side.
 
 - **Implemented here.** The [identity list](#identity-list).
-- **Evidence.** `identities_are_those_of_the_contract` and the negative
+- **Evidence.** `identities_are_those_of_the_contract`,
+  `completeness_and_consistency::all_required_slot_categories_and_identities_are_filled_for_all_eleven_functions`
+  and the negative
   example `exp_log_keeps_the_domain_of_its_left_side`.
 
 ### FUN-R07
@@ -707,8 +721,8 @@ fact of the registry is verified yet.
 ## Deviations of the earlier implementation
 
 The contract of the registry of the earlier implementation listed seven
-deviations of its code from its rules. Six are corrected here, each with a
-test that rejects it:
+deviations of its code from its rules. All seven are corrected here, each
+with a test that rejects it:
 
 - **The cut, its side and its value.** The value on the cut and the
   principal range were not registry data, and the modules that read the
@@ -743,34 +757,44 @@ test that rejects it:
   degree beyond the smaller of `max_exponent` and $2^{63} - 1$ fails with
   `ResourceLimit` naming `max_exponent`, as an exponent does
   (`rootn_degree_beyond_max_exponent_is_a_resource_limit`).
-
 - **Slots with markers.** Slots carried the markers *not implemented* and
   *not applicable*. Every slot is now filled for all eleven records or listed
   in the exemption list, including the parity and regular-point expansion
   methods of `asin`, `acos`, and `atan`, with zero non-exempt `Empty` entries
-  (`registry_fills_asin_acos_atan_expansion_slots_with_zero_non_exempt_empty`).
-
-The remaining deviation is corrected as part of later work, which is planned:
-
+  (`registry_fills_asin_acos_atan_expansion_slots_with_zero_non_exempt_empty`
+  and
+  `completeness_and_consistency::derivative_and_series_slots_agree_at_regular_points_for_all_eleven_functions`).
 - **No exemption list and no tests of completeness.** The exemption list is
-  above; the completeness and consistency tests of the records are planned
-  with function expressions.
+  above, and completeness and consistency tests traverse all eleven records
+  across all 39 slots through local normalization, differentiation and series
+  expansion
+  (`completeness_and_consistency::completeness_traverses_all_eleven_records_and_thirty_nine_slots`,
+  `completeness_and_consistency::completeness_exercises_refine_differentiate_and_series_entries_for_all_eleven_functions`,
+  `completeness_and_consistency::clearing_any_non_exempt_slot_on_any_record_fails_completeness`
+  and
+  `completeness_and_consistency::removing_any_exemption_while_slot_stays_empty_fails_completeness`).
 
 ## Testing obligations
 
 1. **Records and names.** The order, names, arities and roles of the records
-   are checked against the keys written out in the tests:
+   are checked against the keys written out in the tests, and every
+   registered name round-trips through parsing and canonical display:
    `records_follow_the_keys_of_the_contract`,
-   `names_are_unique_padded_identifiers` and `only_rootn_takes_a_degree`.
+   `names_are_unique_padded_identifiers`, `only_rootn_takes_a_degree` and
+   `completeness_and_consistency::registered_names_parse_and_display_canonically_for_all_eleven_functions`.
 2. **Lookup.** Positive and negative examples of lookup and of the entry,
    with the span of the caller: `lookup_finds_exactly_the_registered_names`,
    `registered_names_are_not_reserved`,
    `lookup_agrees_with_the_keys_on_a_name_corpus` and
    `unregistered_names_are_not_resolved`.
-3. **Slots.** Every slot of every record is compared with the tables of this
-   contract, written out in the tests, and the number of records that fill
-   each slot is counted: `items_are_those_of_the_contract` and
-   `registry_fills_asin_acos_atan_expansion_slots_with_zero_non_exempt_empty`.
+3. **Slots and completeness.** Every slot of every record is compared with
+   the tables of this contract, written out in the tests, and the number of
+   records that fill each slot is counted: `items_are_those_of_the_contract`,
+   `registry_fills_asin_acos_atan_expansion_slots_with_zero_non_exempt_empty`,
+   `completeness_and_consistency::completeness_traverses_all_eleven_records_and_thirty_nine_slots`,
+   `completeness_and_consistency::completeness_exercises_refine_differentiate_and_series_entries_for_all_eleven_functions`
+   and
+   `completeness_and_consistency::all_required_slot_categories_and_identities_are_filled_for_all_eleven_functions`.
    The tests of the module `items` check the records against each other and
    against the documented meaning of their variants:
    `items::items_follow_the_records`,
@@ -780,19 +804,27 @@ The remaining deviation is corrected as part of later work, which is planned:
 4. **Identity list.** `identities_are_those_of_the_contract` compares the
    entries with the table of this contract and checks that every record is
    named by an entry.
-5. **Negative examples of the corrected deviations.**
+5. **Cross-slot consistency.**
+   `completeness_and_consistency::derivative_and_series_slots_agree_at_regular_points_for_all_eleven_functions`
+   compares $f^{(k)}(c) / k!$ from the derivative slot against the series
+   slot coefficients $a_k$ through order 6 ($0 \le k \le 5$) at eighteen
+   regular points covering all eleven functions and both branches of `abs`,
+   using exact canonical term equality.
+6. **Negative examples of the corrected deviations.**
    `log_value_on_the_cut_is_not_from_below`,
    `exp_log_keeps_the_domain_of_its_left_side`, `abs_is_not_analytic`,
    `unregistered_names_are_not_resolved`,
    `registry_fills_asin_acos_atan_expansion_slots_with_zero_non_exempt_empty`,
+   `completeness_and_consistency::clearing_any_non_exempt_slot_on_any_record_fails_completeness`,
+   `completeness_and_consistency::removing_any_exemption_while_slot_stays_empty_fails_completeness`,
    and, in `tests/terms.rs`,
    `rootn_degrees_outside_the_positive_integers_fail` and
    `rootn_degree_beyond_max_exponent_is_a_resource_limit`.
-6. **No context.** `lookup_and_record_access_take_no_context` binds lookup,
+7. **No context.** `lookup_and_record_access_take_no_context` binds lookup,
    the entry and the three accessors to function types without a request
    context, and looks up one registered and one unregistered name through
    them.
-7. **Independent evidence.** No test computes a function in binary64
+8. **Independent evidence.** No test computes a function in binary64
    arithmetic or with the platform's mathematics library, and no test
    asserts the message of an error.
 
