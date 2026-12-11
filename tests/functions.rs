@@ -28,7 +28,9 @@ use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use kalyx::assumptions::{Assumptions, Property};
 use kalyx::command::{Answer, serialize};
 use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
-use kalyx::functions::{FunctionValue, SeriesExpansion, remove_negative_exponents};
+use kalyx::functions::{
+    FunctionValue, SeriesExpansion, remove_negative_exponents, substitute_term,
+};
 use kalyx::number::{Integer, Rational};
 use kalyx::syntax::{parse, parse_condition, parse_scope};
 use kalyx::term::{CallClass, CondShape, Term, TermKind};
@@ -6139,4 +6141,608 @@ fn log_and_sqrt_at_zero_and_branch_cuts_stay_unevaluated_not_laurent() {
     }
 
     assert_eq!(c.retained(), Storage::ZERO);
+}
+
+// ---------------------------------------------------------------------------
+// Simultaneous substitution (`substitute_term` and `FunctionValue::substitute`)
+
+#[test]
+fn simultaneous_substitution_swaps_replaces_once_and_respects_formal_nodes() {
+    let mut c = default_context();
+
+    // 1. Simultaneous swap: x - y with x = y, y = x -> -x + y.
+    let swap_in = parse("x - y", &mut c).unwrap();
+    let swap_out = substitute_term(
+        &swap_in,
+        &[
+            (String::from("x"), parse("y", &mut c).unwrap()),
+            (String::from("y"), parse("x", &mut c).unwrap()),
+        ],
+        &mut c,
+    )
+    .unwrap();
+    assert_eq!(swap_out.display(&mut c).unwrap(), "-x + y");
+
+    // 2. Non-recursive single-pass replacement: x with x = x + 1 -> x + 1.
+    let once_in = parse("x", &mut c).unwrap();
+    let once_out = substitute_term(
+        &once_in,
+        &[(String::from("x"), parse("x + 1", &mut c).unwrap())],
+        &mut c,
+    )
+    .unwrap();
+    assert_eq!(once_out.display(&mut c).unwrap(), "1 + x");
+
+    // 3. Multi-symbol simultaneous substitution: x^2 + y*z with x = y + 1, y = x, z = 2.
+    let multi_in = parse("x^2 + y*z", &mut c).unwrap();
+    let multi_out = substitute_term(
+        &multi_in,
+        &[
+            (String::from("x"), parse("y + 1", &mut c).unwrap()),
+            (String::from("y"), parse("x", &mut c).unwrap()),
+            (String::from("z"), parse("2", &mut c).unwrap()),
+        ],
+        &mut c,
+    )
+    .unwrap();
+    let multi_want = parse("2*x + (1 + y)^2", &mut c).unwrap();
+    assert!(multi_out.equals(&multi_want, &mut c).unwrap());
+
+    // 4. Empty bindings leave the term unchanged.
+    let noop = substitute_term(&swap_in, &[], &mut c).unwrap();
+    assert!(noop.equals(&swap_in, &mut c).unwrap());
+
+    // 5. Formal `substitute` bound-variable shadowing & outer RHS replacement.
+    let empty = Assumptions::new();
+    let neg8 = parse_fv("-8", empty.clone(), &mut c);
+    let shadowed_1 = parse_fv("substitute(rootn(x, 3), x = 8)", empty.clone(), &mut c);
+    let out_s1 = shadowed_1
+        .substitute(&[(String::from("x"), neg8.clone())], &mut c)
+        .unwrap();
+    assert_eq!(
+        out_s1.display(&mut c).unwrap(),
+        "substitute(rootn(x, 3), x = 8)"
+    );
+    assert_eq!(
+        out_s1.condition().display(&mut c).unwrap(),
+        "defined(substitute(rootn(x, 3), x = 8))"
+    );
+
+    let shadowed_2 = parse_fv("substitute(rootn(x, 2), x = y)", empty.clone(), &mut c);
+    let out_s2 = shadowed_2
+        .substitute(&[(String::from("x"), neg8.clone())], &mut c)
+        .unwrap();
+    assert_eq!(
+        out_s2.display(&mut c).unwrap(),
+        "substitute(sqrt(x), x = y)"
+    );
+    let nine = parse_fv("9", empty.clone(), &mut c);
+    let out_s2_rhs = shadowed_2
+        .substitute(&[(String::from("y"), nine)], &mut c)
+        .unwrap();
+    assert_eq!(
+        out_s2_rhs.display(&mut c).unwrap(),
+        "substitute(sqrt(x), x = 9)"
+    );
+
+    // 6. Formal `substitute` capture avoidance: substituting z = x + 1 into
+    //    `substitute(x + z, x = 8)` wraps outside rather than capturing `x`.
+    let cap_sub = parse("substitute(x + z, x = 8)", &mut c).unwrap();
+    let cap_sub_out = substitute_term(
+        &cap_sub,
+        &[(String::from("z"), parse("x + 1", &mut c).unwrap())],
+        &mut c,
+    )
+    .unwrap();
+    assert_eq!(
+        cap_sub_out.display(&mut c).unwrap(),
+        "substitute(substitute(x + z, x = 8), z = 1 + x)"
+    );
+
+    // 7. Formal `derivative` wrapping vs safe parameter push vs capture avoidance.
+    let deriv_fv = parse_fv("derivative(rootn(x, 3), x, 2)", empty.clone(), &mut c);
+    let out_deriv = deriv_fv
+        .substitute(&[(String::from("x"), neg8.clone())], &mut c)
+        .unwrap();
+    assert_eq!(
+        out_deriv.display(&mut c).unwrap(),
+        "substitute(derivative(rootn(x, 3), x, 2), x = -8)"
+    );
+    assert_eq!(
+        out_deriv.condition().display(&mut c).unwrap(),
+        "defined(substitute(derivative(rootn(x, 3), x, 2), x = -8))"
+    );
+
+    let param_deriv = parse("derivative(y * x^2, x, 1)", &mut c).unwrap();
+    let pushed = substitute_term(
+        &param_deriv,
+        &[(String::from("y"), parse("3", &mut c).unwrap())],
+        &mut c,
+    )
+    .unwrap();
+    assert_eq!(pushed.display(&mut c).unwrap(), "derivative(3*x^2, x, 1)");
+    let cap_deriv = substitute_term(
+        &param_deriv,
+        &[(String::from("y"), parse("x + 1", &mut c).unwrap())],
+        &mut c,
+    )
+    .unwrap();
+    assert_eq!(
+        cap_deriv.display(&mut c).unwrap(),
+        "substitute(derivative(x^2*y, x, 1), y = 1 + x)"
+    );
+
+    // 8. Combined formal `substitute` + `derivative` keeps canonical Sum order
+    //    and both `defined(...)` conjuncts.
+    let combined_fv = parse_fv(
+        "substitute(rootn(x, 3), x = 8) + derivative(rootn(x, 3), x, 2)",
+        empty,
+        &mut c,
+    );
+    let out_comb = combined_fv
+        .substitute(&[(String::from("x"), neg8)], &mut c)
+        .unwrap();
+    assert_eq!(
+        out_comb.display(&mut c).unwrap(),
+        "substitute(derivative(rootn(x, 3), x, 2), x = -8) + substitute(rootn(x, 3), x = 8)"
+    );
+    assert_eq!(
+        out_comb.condition().display(&mut c).unwrap(),
+        "and(defined(substitute(derivative(rootn(x, 3), x, 2), x = -8)), defined(substitute(rootn(x, 3), x = 8)))"
+    );
+
+    // 9. Simultaneous substitution on formal `derivative` and `substitute`
+    //    never partially pushes bindings when an outer wrapper is needed,
+    //    preventing capture and sequential double substitution.
+    let deriv_sum = parse("derivative(x*y + x*z, x, 1)", &mut c).unwrap();
+    let out_d1 = substitute_term(
+        &deriv_sum,
+        &[
+            (String::from("y"), parse("z", &mut c).unwrap()),
+            (String::from("z"), parse("x", &mut c).unwrap()),
+        ],
+        &mut c,
+    )
+    .unwrap();
+    assert_eq!(
+        out_d1.display(&mut c).unwrap(),
+        "substitute(derivative(x*y + x*z, x, 1), y = z, z = x)"
+    );
+
+    let deriv_var = parse("derivative(y*rootn(x, 3), x, 1)", &mut c).unwrap();
+    let out_d2 = substitute_term(
+        &deriv_var,
+        &[
+            (String::from("x"), parse("2", &mut c).unwrap()),
+            (String::from("y"), parse("x", &mut c).unwrap()),
+        ],
+        &mut c,
+    )
+    .unwrap();
+    assert_eq!(
+        out_d2.display(&mut c).unwrap(),
+        "substitute(derivative(y*rootn(x, 3), x, 1), x = 2, y = x)"
+    );
+
+    let out_d3 = substitute_term(
+        &deriv_var,
+        &[
+            (String::from("x"), parse("2", &mut c).unwrap()),
+            (String::from("y"), parse("z", &mut c).unwrap()),
+        ],
+        &mut c,
+    )
+    .unwrap();
+    assert_eq!(
+        out_d3.display(&mut c).unwrap(),
+        "substitute(derivative(y*rootn(x, 3), x, 1), x = 2, y = z)"
+    );
+
+    let sub_sum = parse("substitute(x + y + z, x = 8)", &mut c).unwrap();
+    let out_s1 = substitute_term(
+        &sub_sum,
+        &[
+            (String::from("y"), parse("z", &mut c).unwrap()),
+            (String::from("z"), parse("x", &mut c).unwrap()),
+        ],
+        &mut c,
+    )
+    .unwrap();
+    assert_eq!(
+        out_s1.display(&mut c).unwrap(),
+        "substitute(substitute(x + y + z, x = 8), y = z, z = x)"
+    );
+
+    let sub_rhs = parse("substitute(x + y, x = z)", &mut c).unwrap();
+    let out_s2 = substitute_term(
+        &sub_rhs,
+        &[
+            (String::from("y"), parse("x", &mut c).unwrap()),
+            (String::from("z"), parse("y", &mut c).unwrap()),
+        ],
+        &mut c,
+    )
+    .unwrap();
+    assert_eq!(
+        out_s2.display(&mut c).unwrap(),
+        "substitute(substitute(x + y, x = z), y = x, z = y)"
+    );
+
+    let sub_rhs_fv = parse_fv("substitute(x + y, x = z)", Assumptions::new(), &mut c);
+    let out_s2_fv = sub_rhs_fv
+        .substitute(
+            &[
+                (String::from("y"), parse_fv("x", Assumptions::new(), &mut c)),
+                (
+                    String::from("z"),
+                    parse_fv("log(y)", Assumptions::new(), &mut c),
+                ),
+            ],
+            &mut c,
+        )
+        .unwrap();
+    assert_eq!(
+        out_s2_fv.display(&mut c).unwrap(),
+        "substitute(substitute(x + y, x = z), y = x, z = log(y))"
+    );
+    assert_eq!(
+        out_s2_fv.condition().display(&mut c).unwrap(),
+        "and(y != 0, defined(substitute(substitute(x + y, x = z), y = x, z = log(y))))"
+    );
+    assert_eq!(c.retained(), Storage::ZERO);
+}
+
+#[test]
+fn replaced_symbol_facts_convert_to_conditions_and_reject_invalid_bindings_and_conflicts() {
+    let mut c = default_context();
+    let empty = Assumptions::new();
+
+    // 1. Positive fact-to-condition conversion (two symbols: x positive, y nonzero).
+    let scope_xy = empty
+        .with("x", Property::Positive, true, &mut c)
+        .unwrap()
+        .with("y", Property::Nonzero, true, &mut c)
+        .unwrap();
+    let fv_xy = parse_fv("sqrt(x^2) + log(y)", scope_xy, &mut c);
+    let repl_a1 = parse_fv("a + 1", empty.clone(), &mut c);
+    let repl_b = parse_fv("b", empty.clone(), &mut c);
+    let out_xy = fv_xy
+        .substitute(
+            &[(String::from("x"), repl_a1), (String::from("y"), repl_b)],
+            &mut c,
+        )
+        .unwrap();
+    assert_eq!(out_xy.display(&mut c).unwrap(), "log(b) + sqrt((1 + a)^2)");
+    assert_eq!(
+        out_xy.condition().display(&mut c).unwrap(),
+        "and(b != 0, is_nonzero(b), is_positive(1 + a))"
+    );
+    assert!(out_xy.assumptions().is_empty());
+
+    // 2. Partial replacement retains untouched symbol in scope and discharges
+    //    retained symbol's condition under remaining scope.
+    let scope_ry = empty
+        .with("x", Property::Real, true, &mut c)
+        .unwrap()
+        .with("y", Property::Positive, true, &mut c)
+        .unwrap();
+    let fv_ry = parse_fv("sin(x) + log(y)", scope_ry, &mut c);
+    let repl_z = parse_fv("z", empty.clone(), &mut c);
+    let out_ry = fv_ry
+        .substitute(&[(String::from("x"), repl_z)], &mut c)
+        .unwrap();
+    assert_eq!(out_ry.display(&mut c).unwrap(), "log(y) + sin(z)");
+    assert_eq!(out_ry.condition().display(&mut c).unwrap(), "is_real(z)");
+    assert!(!out_ry.assumptions().contains_symbol("x"));
+    assert!(out_ry.assumptions().contains_symbol("y"));
+
+    // 3. Numeric satisfaction & refutation of converted facts (`OutsideDomain`).
+    let pos_x = empty.with("x", Property::Positive, true, &mut c).unwrap();
+    let fv_sq = parse_fv("sqrt(x^2)", pos_x, &mut c);
+    let three = parse_fv("3", empty.clone(), &mut c);
+    let out_3 = fv_sq
+        .substitute(&[(String::from("x"), three)], &mut c)
+        .unwrap();
+    assert_eq!(out_3.display(&mut c).unwrap(), "3");
+    assert_eq!(out_3.condition().display(&mut c).unwrap(), "true");
+    let neg3 = parse_fv("-3", empty.clone(), &mut c);
+    let err_neg3 = fv_sq
+        .substitute(&[(String::from("x"), neg3)], &mut c)
+        .unwrap_err();
+    assert_eq!(err_neg3.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+
+    // 4. Negated fact-to-condition (`not(is_integer(v))`) passes on 3/2,
+    //    refutes on 3, and preserves `not(is_integer(w))` symbolically.
+    let non_int = empty.with("x", Property::Integer, false, &mut c).unwrap();
+    let fv_ni = parse_fv("x + 1", non_int, &mut c);
+    let three_halves = parse_fv("3/2", empty.clone(), &mut c);
+    let ok_ni = fv_ni
+        .substitute(&[(String::from("x"), three_halves)], &mut c)
+        .unwrap();
+    assert_eq!(ok_ni.display(&mut c).unwrap(), "5/2");
+    assert_eq!(ok_ni.condition().display(&mut c).unwrap(), "true");
+    let int_three = parse_fv("3", empty.clone(), &mut c);
+    let err_ni = fv_ni
+        .substitute(&[(String::from("x"), int_three)], &mut c)
+        .unwrap_err();
+    assert_eq!(err_ni.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+    let sym_w = parse_fv("w", empty.clone(), &mut c);
+    let sym_ni = fv_ni
+        .substitute(&[(String::from("x"), sym_w)], &mut c)
+        .unwrap();
+    assert_eq!(
+        sym_ni.condition().display(&mut c).unwrap(),
+        "not(is_integer(w))"
+    );
+
+    // 5. Replacement scope merge & `ContradictoryAssumptions` on conflict.
+    let y_pos = empty.with("y", Property::Positive, true, &mut c).unwrap();
+    let y_neg = empty.with("y", Property::Negative, true, &mut c).unwrap();
+    let fv_base = parse_fv("x + y", y_pos, &mut c);
+    let repl_conflict = parse_fv("y + 1", y_neg, &mut c);
+    let err_conflict = fv_base
+        .substitute(&[(String::from("x"), repl_conflict)], &mut c)
+        .unwrap_err();
+    assert_eq!(
+        err_conflict.kind(),
+        ErrorKind::Fault(FaultKind::ContradictoryAssumptions)
+    );
+
+    // 6. Pole in `FunctionValue::substitute` reports `OutsideDomain`, whereas
+    //    bare `substitute_term` reports strict `DivisionByZero`.
+    let recip_fv = parse_fv("1/x", empty.clone(), &mut c);
+    let zero_fv = parse_fv("0", empty.clone(), &mut c);
+    let err_pole_fv = recip_fv
+        .substitute(&[(String::from("x"), zero_fv.clone())], &mut c)
+        .unwrap_err();
+    assert_eq!(
+        err_pole_fv.kind(),
+        ErrorKind::Fault(FaultKind::OutsideDomain)
+    );
+    let recip_term = parse("1/x", &mut c).unwrap();
+    let zero_term = parse("0", &mut c).unwrap();
+    let err_pole_term = substitute_term(
+        &recip_term,
+        &[(String::from("x"), zero_term.clone())],
+        &mut c,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err_pole_term.kind(),
+        ErrorKind::Fault(FaultKind::DivisionByZero)
+    );
+
+    // 7. Lazy `piecewise` skips a dead-branch pole.
+    let pw = parse_fv("piecewise(x != 0, 1/x, 0)", empty.clone(), &mut c);
+    let pw_zero = pw
+        .substitute(&[(String::from("x"), zero_fv.clone())], &mut c)
+        .unwrap();
+    assert_eq!(pw_zero.display(&mut c).unwrap(), "0");
+    assert_eq!(pw_zero.condition().display(&mut c).unwrap(), "true");
+
+    // 8. `InvalidBinding` negatives (empty, malformed, reserved, duplicate)
+    //    and condition-class `Syntax` rejection.
+    let x_term = parse("x", &mut c).unwrap();
+    let one_term = parse("1", &mut c).unwrap();
+    let x_fv = parse_fv("x", empty.clone(), &mut c);
+    let one_fv = parse_fv("1", empty.clone(), &mut c);
+    for bad_name in ["", "2x", "x+1", "pi", "i", "undefined"] {
+        let e1 = substitute_term(
+            &x_term,
+            &[(String::from(bad_name), one_term.clone())],
+            &mut c,
+        )
+        .unwrap_err();
+        assert_eq!(
+            e1.kind(),
+            ErrorKind::Fault(FaultKind::InvalidBinding),
+            "substitute_term bad_name={bad_name}"
+        );
+        let e2 = x_fv
+            .substitute(&[(String::from(bad_name), one_fv.clone())], &mut c)
+            .unwrap_err();
+        assert_eq!(
+            e2.kind(),
+            ErrorKind::Fault(FaultKind::InvalidBinding),
+            "FunctionValue::substitute bad_name={bad_name}"
+        );
+    }
+    let dup1 = substitute_term(
+        &x_term,
+        &[
+            (String::from("x"), one_term.clone()),
+            (String::from("x"), zero_term),
+        ],
+        &mut c,
+    )
+    .unwrap_err();
+    assert_eq!(dup1.kind(), ErrorKind::Fault(FaultKind::InvalidBinding));
+    let dup2 = x_fv
+        .substitute(
+            &[(String::from("x"), one_fv), (String::from("x"), zero_fv)],
+            &mut c,
+        )
+        .unwrap_err();
+    assert_eq!(dup2.kind(), ErrorKind::Fault(FaultKind::InvalidBinding));
+
+    let cond = parse_condition("x > 0", &mut c).unwrap();
+    let err_cond_target = substitute_term(&cond, &[], &mut c).unwrap_err();
+    assert_eq!(err_cond_target.kind(), ErrorKind::Fault(FaultKind::Syntax));
+    let err_cond_val = substitute_term(&x_term, &[(String::from("x"), cond)], &mut c).unwrap_err();
+    assert_eq!(err_cond_val.kind(), ErrorKind::Fault(FaultKind::Syntax));
+    assert_eq!(c.retained(), Storage::ZERO);
+}
+
+#[test]
+fn symbolic_tsv_320_rows_match_simultaneous_substitution() {
+    const HEADER: &str = "source\tx\ty\tz\texact result";
+    const DATA_SHA256: &str = "93c55bb1c8b0007bfe26d2e771cc32d584d8e8853600556f18b936b579d8f405";
+
+    let raw = include_str!("fixtures/symbolic.tsv");
+    let first_nl = raw.find('\n').expect("symbolic.tsv header newline");
+    assert_eq!(&raw[..first_nl], HEADER, "symbolic.tsv neutral header");
+    let data_bytes = &raw.as_bytes()[first_nl + 1..];
+    assert_eq!(
+        sha256_hex(data_bytes),
+        DATA_SHA256,
+        "symbolic.tsv data rows must stay byte-identical to source"
+    );
+
+    let porting = include_str!("../PORTING.md");
+    assert!(porting.contains("tests/fixtures/symbolic.tsv"));
+    assert!(porting.contains(DATA_SHA256));
+    let readme = include_str!("fixtures/README.md");
+    assert!(readme.contains("symbolic.tsv"));
+    assert!(readme.contains(DATA_SHA256));
+
+    let mut c = default_context();
+    let mut row_count = 0_usize;
+    for (idx, line) in raw[first_nl + 1..].lines().enumerate() {
+        let line_no = idx + 2;
+        assert!(
+            !line.is_empty() && !line.starts_with('#'),
+            "symbolic.tsv line {line_no}: empty or comment line"
+        );
+        let cols: Vec<&str> = line.split('\t').collect();
+        assert_eq!(
+            cols.len(),
+            5,
+            "symbolic.tsv line {line_no}: expected 5 cols"
+        );
+        let source = parse(cols[0], &mut c)
+            .unwrap_or_else(|e| panic!("symbolic.tsv line {line_no} parse source: {e}"));
+        let bindings = vec![
+            (
+                String::from("x"),
+                parse(cols[1], &mut c)
+                    .unwrap_or_else(|e| panic!("symbolic.tsv line {line_no} parse x: {e}")),
+            ),
+            (
+                String::from("y"),
+                parse(cols[2], &mut c)
+                    .unwrap_or_else(|e| panic!("symbolic.tsv line {line_no} parse y: {e}")),
+            ),
+            (
+                String::from("z"),
+                parse(cols[3], &mut c)
+                    .unwrap_or_else(|e| panic!("symbolic.tsv line {line_no} parse z: {e}")),
+            ),
+        ];
+        let expected = parse(cols[4], &mut c)
+            .unwrap_or_else(|e| panic!("symbolic.tsv line {line_no} parse expected: {e}"));
+        let actual = substitute_term(&source, &bindings, &mut c)
+            .unwrap_or_else(|e| panic!("symbolic.tsv line {line_no} substitute_term: {e}"));
+        assert!(
+            actual.equals(&expected, &mut c).unwrap(),
+            "symbolic.tsv line {line_no}: got {}, want {}",
+            actual.display(&mut c).unwrap(),
+            expected.display(&mut c).unwrap()
+        );
+        row_count += 1;
+    }
+    assert_eq!(row_count, 320);
+    assert_eq!(c.retained(), Storage::ZERO);
+}
+
+#[test]
+fn substitution_obeys_exact_limits_cancellation_and_2_mib_stack() {
+    let mut base = default_context();
+    let empty = Assumptions::new();
+    let scope_xy = empty
+        .with("x", Property::Positive, true, &mut base)
+        .unwrap()
+        .with("y", Property::Nonzero, true, &mut base)
+        .unwrap();
+    let fv = parse_fv("sqrt(x^2) + log(y)", scope_xy, &mut base);
+    let bindings = vec![
+        (
+            String::from("x"),
+            parse_fv("a + 1", empty.clone(), &mut base),
+        ),
+        (String::from("y"), parse_fv("b", empty, &mut base)),
+    ];
+
+    // Measure exact work and verify exact pass vs one-below `ResourceLimit(Work)`.
+    let mut measure = default_context();
+    let expected = fv.substitute(&bindings, &mut measure).unwrap();
+    let exact_work = measure.work_used();
+    assert!(exact_work > 5);
+
+    let mut exact_ctx = context(Limits::new().with_max_work(exact_work));
+    let ok = fv.substitute(&bindings, &mut exact_ctx).unwrap();
+    assert!(ok.equals(&expected, &mut base).unwrap());
+    assert_eq!(exact_ctx.retained(), Storage::ZERO);
+
+    let mut short_ctx = context(Limits::new().with_max_work(exact_work - 1));
+    let err = fv.substitute(&bindings, &mut short_ctx).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::Work)
+    );
+    assert_eq!(short_ctx.retained(), Storage::ZERO);
+
+    // Exhaustive `1..=K` cancellation rollback check.
+    let mut k = 0_u64;
+    for cancel_after in 0..=exact_work.saturating_add(5) {
+        let probe = CountingProbe::after(cancel_after);
+        let mut cctx = observed_context(Limits::new(), &probe);
+        match fv.substitute(&bindings, &mut cctx) {
+            Err(e) => {
+                assert_eq!(e.kind(), ErrorKind::Cancelled);
+                assert_eq!(cctx.retained(), Storage::ZERO);
+                k = cancel_after + 1;
+            }
+            Ok(out) => {
+                assert!(out.equals(&expected, &mut base).unwrap());
+                assert_eq!(cctx.retained(), Storage::ZERO);
+                break;
+            }
+        }
+    }
+    assert!(
+        k >= 5,
+        "expected multiple cancellation charge points, got k={k}"
+    );
+
+    // Deep 500-layer nested `sin(sin(...(x)...))` on a 2 MiB thread stack.
+    let handle = std::thread::Builder::new()
+        .name("deep-substitution-2mib".to_owned())
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let layers = 500_usize;
+            let mut ctx = context(
+                Limits::new()
+                    .with_max_depth(layers as u64 + 32)
+                    .with_max_work(5_000_000)
+                    .with_max_nodes(500_000)
+                    .with_max_storage_bytes(32 * 1024 * 1024),
+            );
+            let mut deep = Term::symbol("x", &mut ctx).unwrap();
+            for _ in 0..layers {
+                deep = Term::call("sin", std::slice::from_ref(&deep), &mut ctx).unwrap();
+            }
+            assert!(deep.depth() >= 500);
+
+            let repl_t = parse("y + 1", &mut ctx).unwrap();
+            let sub_t = substitute_term(&deep, &[(String::from("x"), repl_t)], &mut ctx).unwrap();
+            assert!(sub_t.depth() >= 500);
+
+            let real_x = Assumptions::new()
+                .with("x", Property::Real, true, &mut ctx)
+                .unwrap();
+            let deep_fv = FunctionValue::from_term(&deep, real_x, &mut ctx).unwrap();
+            let repl_fv = FunctionValue::parse("y + 1", Assumptions::new(), &mut ctx).unwrap();
+            let sub_fv = deep_fv
+                .substitute(&[(String::from("x"), repl_fv)], &mut ctx)
+                .unwrap();
+            assert!(sub_fv.term().equals(&sub_t, &mut ctx).unwrap());
+            assert_eq!(
+                sub_fv.condition().display(&mut ctx).unwrap(),
+                "is_real(1 + y)"
+            );
+            assert_eq!(ctx.retained(), Storage::ZERO);
+        })
+        .expect("spawn 2 MiB stack thread");
+    handle.join().expect("deep substitution thread panicked");
 }

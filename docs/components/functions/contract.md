@@ -30,22 +30,24 @@ to [the term core](../terms/contract.md), the input grammar to
     `FunctionValue::new`, `FunctionValue::parse`, and
     `FunctionValue::from_term`, scoped refinement `FunctionValue::refine`,
     symbolic differentiation `FunctionValue::differentiate`, Taylor and Laurent
-    series expansion `FunctionValue::series`, zero-charge accessors `term`,
-    `condition`, and `assumptions`, charged bounded `display`, charged
-    structural `equals`, and `StorageCost`.
+    series expansion `FunctionValue::series`, simultaneous substitution
+    `FunctionValue::substitute`, zero-charge accessors `term`, `condition`, and
+    `assumptions`, charged bounded `display`, charged structural `equals`, and
+    `StorageCost`.
   - `SeriesExpansion` in `kalyx::functions` with zero-charge accessors
     `variable`, `center`, `order`, `coefficients`, `condition`, `assumptions`,
     `source`, and `is_evaluated`, charged bounded `display`, charged structural
     `equals`, and `StorageCost`.
-  - `remove_negative_exponents` in `kalyx::functions`.
+  - `remove_negative_exponents` and `substitute_term` in `kalyx::functions`.
   - Registry-driven call-domain accumulation across all eleven registered
     functions, bottom-up domain preservation across annihilated subexpressions,
     lazy/strict/`undefined`/equal-branch handling for `piecewise`, strong
     Kleene definedness for `and`/`or`, formal `derivative`/`substitute`
     condition scoping, iterative registry-driven scoped refinement
     (`FEX-R09`, `FEX-R10`), iterative registry-driven symbolic differentiation
-    (`FEX-R11`), and iterative registry-driven Taylor and Laurent series
-    expansion (`FEX-R12`).
+    (`FEX-R11`), iterative registry-driven Taylor and Laurent series expansion
+    (`FEX-R12`), and iterative simultaneous substitution with six-class
+    assumption fact-to-condition conversion (`FEX-R13`).
   - Command entries `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, `f-diff`,
     and `f-series` in the command dispatch table (`src/command/dispatch.rs`),
     `Answer::FunctionValue`, `Answer::Query` with `QueryAnswer`, and
@@ -55,8 +57,8 @@ to [the term core](../terms/contract.md), the input grammar to
 - **Excluded, with their owners.**
   - Session-scoped `assume`, `assumptions`, and stored-name scope forms:
     the session environment component of release 0.3.
-  - Simultaneous substitution and evaluation (`at`): the substitution and
-    evaluation component of release 0.2.
+  - Command entries `f-subs`, `subs`, and `at` in the command dispatch table:
+    planned in release 0.2 alongside command-level binding parsing.
   - Series beyond Taylor and Laurent (branch-point Puiseux/logarithmic
     expansions and expansions at $\pm \infty$): planned for release 0.5.
 
@@ -81,6 +83,7 @@ The module `kalyx::functions` exports:
   - `refine(&self, extra: &Assumptions, context: &mut Context) -> Result<Self>`
   - `differentiate(&self, variable: &str, order: u64, context: &mut Context) -> Result<Self>`
   - `series(&self, variable: &str, center: &Term, order: u64, context: &mut Context) -> Result<SeriesExpansion>`
+  - `substitute(&self, bindings: &[(String, Self)], context: &mut Context) -> Result<Self>`
   - `equals(&self, other: &Self, context: &mut Context) -> Result<bool>`
   - `impl StorageCost for FunctionValue`
 - `SeriesExpansion`, deriving `Clone` and `Debug` with private fields
@@ -101,6 +104,7 @@ The module `kalyx::functions` exports:
   - `equals(&self, other: &Self, context: &mut Context) -> Result<bool>`
   - `impl StorageCost for SeriesExpansion`
 - `remove_negative_exponents(term: &Term, context: &mut Context) -> Result<(Term, Term)>`
+- `substitute_term(term: &Term, bindings: &[(String, Term)], context: &mut Context) -> Result<Term>`
 
 Every fallible entry takes `context: &mut Context` last
 ([convention 1](../../conventions/public-api.md#1-request-context-last)). No
@@ -647,6 +651,60 @@ its truncated remainder convention $O((\text{variable} - \text{center})^{\text{o
 these choices are fixed in this contract rather than chosen by an explicit
 parameter.
 
+### FEX-R13
+
+**Simultaneous substitution and fact-to-condition conversion.**
+`substitute_term(term, bindings, context)` and
+`FunctionValue::substitute(&self, bindings, context)` replace all bound symbols
+simultaneously in a single pass without re-substituting replacement outputs,
+running iteratively over explicit heap stacks with zero native recursion and
+preserving `context.retained()` on every error or cancellation:
+
+- **Binding validation and syntax class.** Every binding name is validated by
+  `crate::term::check_name` and checked for duplicates; empty, malformed,
+  reserved (`pi`, `i`, `undefined`), or repeated binding names fail with
+  `Fault(InvalidBinding)`. Passing a condition as `term` or as a binding value
+  to `substitute_term` fails with `Fault(Syntax)`.
+- **Six-class assumption fact conversion and scope merge.** In
+  `FunctionValue::substitute`, every replaced symbol is dropped from
+  `self.assumptions()` (`Assumptions::without`) and all replacement values'
+  assumption scopes are merged in deterministic sorted key order
+  (`Fault(ContradictoryAssumptions)` on conflict). Every replaced symbol that
+  carried a non-trivial six-class mask in `self.assumptions()` is decomposed
+  via `Assumptions::mask_basis` (covering all 26 constructible masks in
+  canonical positive-before-negative `Property::ALL` order) into canonical
+  `is_<prop>(v)` and `not(is_<prop>(v))` condition predicates on its
+  replacement term $v$, and every replacement value's domain condition is
+  retained.
+- **Formal nodes, capture avoidance, and lazy `piecewise`.** Formal
+  `substitute` nodes shadow their bound variables inside their target while
+  substituting outer bindings into their right-hand sides; any unshadowed outer
+  binding whose replacement would capture an inner bound variable is deferred
+  by wrapping in an outer formal `substitute` node. Formal `derivative` nodes
+  push safe parameter bindings inside the integrand and defer bindings
+  targeting or capturing the differentiation variable by wrapping in a formal
+  `substitute` node (preserving `defined(...)` in `FunctionValue::substitute`).
+  `piecewise` simplifies its substituted condition first under the target scope
+  and substitutes only the selected branch when the condition reduces to `true`
+  or `false`.
+- **Witness removal, `FEX-R09` separation, and poles.** After substituting both
+  the term and condition of a `FunctionValue`, `remove_negative_exponents`
+  extracts any newly exposed cancelled negative-exponent bases, and
+  `simplify_condition_only` simplifies the conjoined condition under the target
+  scope without invoking `FunctionValue::refine` (`FEX-R09`). A pole
+  $0^{-k}$ ($k \gt 0$) inside `FunctionValue::substitute`, an out-of-domain
+  registered call, or a simplified condition of `false` fails with
+  `Fault(OutsideDomain)`, whereas bare `substitute_term` preserves strict
+  `Fault(DivisionByZero)` for $0^{-k}$.
+
+`substitute_term` and `FunctionValue::substitute` do not follow
+[convention 17](../../conventions/public-api.md#17-no-implicit-conventions) for
+simultaneous single-pass replacement, canonical `Property::ALL` six-class
+fact-to-condition encoding, `FEX-R09` separation from automatic refinement, or
+domain-first `OutsideDomain` pole reporting (distinguished from strict
+`DivisionByZero`): all four choices are fixed by this contract rather than
+chosen by an explicit parameter or echoed in the result.
+
 ## Command interface
 
 Seven operations of the [command entry](../command/contract.md#the-dispatch-table)
@@ -959,6 +1017,7 @@ answer	INPUT_VERSION	CONTEXT_VERSION	SETTINGS_VERSION	series	TEXT	CONDITION	ASSU
 | `FEX-R10` | `refine_smoke_covers_termination_checklist_and_counters` | `frozen_40_termination_inputs_terminate_with_expected_results`, `refinement_is_deterministic_and_idempotent_across_double_runs`, `refinement_deep_nesting_on_a_2_mib_stack`, `refinement_limits_cancellation_and_rollback` |
 | `FEX-R11` | `differentiation_reads_only_registry_derivative_and_region_slots`, `f_diff_command_entry_exercises_registry_derivative_slots`, `simplify_condition_only_skips_refine_value_rewrites_and_counters`, `formal_derivative_increments_order_and_enforces_max_exponent`, `assumption_interior_domain_interior_and_piecewise_stability_rules` | `all_eleven_registered_functions_first_order_derivatives`, `higher_order_partial_and_chain_rule_derivatives`, `branch_cut_and_branch_point_preserve_formal_derivative_and_defined`, `zero_product_retains_existence_conditions`, `differentiation_rejects_bad_order_scope_variable_and_keeps_fex_r09`, `functions_tsv_96_rows_and_bare_fractional_power_negative`, `deep_function_differentiation_passes_on_a_2_mib_stack`, `function_differentiation_obeys_exact_limits_and_cancellation`, `command_entry_positive_and_negative_examples_for_f_diff_and_rat_diff`, `representative_f_diff_and_rat_diff_inputs_obey_exact_limits_and_cancellation`, `deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack`, `function_derivatives_slice_replays_3144_rows_without_pending`, `function_diff_and_rat_diff_1000_seeded_random_requests_never_panic`, `porting_and_fixtures_readme_match_copied_fixture_sha256` (plus doctest in `src/functions.rs`) |
 | `FEX-R12` | `jet_order_propagation_for_inverse_multiply_and_composition`, `series_reads_all_eleven_expansion_slots_and_tangent_pole_slot`, `series_handles_nonzero_centers_cuts_hidden_zeros_and_display`, `f_series_command_entry_exercises_registry_expansion_and_pole_slots`, `series_answer_line_serializes_with_exact_limits_and_cancellation` | `series_expansion_reports_center_order_truncation_coefficients_and_condition`, `seeded_series_product_and_exp_log_roundtrip_properties`, `bernoulli_generating_function_coefficients_match_independent_oracle`, `hidden_zero_leading_coefficient_division_and_composition_order_negatives`, `series_rejects_bad_variable_free_symbol_center_bad_order_and_keeps_no_auto_refine`, `all_eleven_registered_functions_taylor_series_at_regular_points`, `laurent_series_at_poles_of_tan_and_reciprocals`, `log_and_sqrt_at_zero_and_branch_cuts_stay_unevaluated_not_laurent`, `series_value_kind_display_and_roundtrip_parse_test`, `command_entry_positive_and_negative_examples_for_f_series`, `representative_f_series_inputs_obey_exact_limits_and_cancellation`, `deep_f_series_commands_pass_on_a_2_mib_stack`, `series_slice_replays_164_rows_without_pending`, `f_series_1000_seeded_random_requests_never_panic` (plus doctests in `src/functions.rs` and `src/functions/series.rs`) |
+| `FEX-R13` | `without_drops_selected_symbols_and_respects_limits`, `mask_basis_covers_every_constructible_six_class_mask_exactly` (`src/assumptions/tests.rs`), `function_substitute_converts_all_26_constructible_masks_and_skips_refine`, `substitution_preserves_nonzero_sentinel_retained_storage_on_error_and_cancel` | `simultaneous_substitution_swaps_replaces_once_and_respects_formal_nodes`, `replaced_symbol_facts_convert_to_conditions_and_reject_invalid_bindings_and_conflicts`, `symbolic_tsv_320_rows_match_simultaneous_substitution`, `substitution_obeys_exact_limits_cancellation_and_2_mib_stack`, `rational_functions_tsv_576_rows_match_at_evaluation_columns` (`tests/partial_fractions.rs`) (plus doctests in `src/functions.rs` and `src/functions/substitute.rs`) |
 | Command interface & slice replay | `call_registry_counters_track_fexpr_calls_constants_and_registry_records`, `fexpr_calls_pass_through_term_call_constructor_and_registry`, `ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence`, `f_diff_command_entry_exercises_registry_derivative_slots`, `f_series_command_entry_exercises_registry_expansion_and_pole_slots`, `series_answer_line_serializes_with_exact_limits_and_cancellation`, `value_kinds_public_enums_and_dispatch_index_checks_pass` | `eleven_functions_construct_via_library_and_fexpr`, `six_restricted_domain_functions_and_rootn_degree_negatives`, `five_total_domain_functions_have_negative_examples`, `simplify_normalizes_only_and_matches_release_0_1_canonical_form`, `eval_handles_constants_calls_and_closed_formal_nodes`, `new_commands_missing_or_bad_operands_do_not_fall_back`, `command_entry_positive_examples_for_f_refine_ask_and_f_ask`, `command_entry_negative_examples_for_f_refine_ask_and_f_ask`, `ask_and_f_ask_never_upgrade_numeric_evidence_or_unknown`, `ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence`, `command_entry_positive_and_negative_examples_for_f_diff_and_rat_diff`, `representative_f_diff_and_rat_diff_inputs_obey_exact_limits_and_cancellation`, `deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack`, `series_value_kind_display_and_roundtrip_parse_test`, `command_entry_positive_and_negative_examples_for_f_series`, `representative_f_series_inputs_obey_exact_limits_and_cancellation`, `deep_f_series_commands_pass_on_a_2_mib_stack`, `function_expressions_slice_replays_3814_rows_without_pending`, `questions_and_refinement_slice_replays_3303_rows_without_pending`, `function_derivatives_slice_replays_3144_rows_without_pending`, `series_slice_replays_164_rows_without_pending`, `function_diff_and_rat_diff_1000_seeded_random_requests_never_panic`, `f_series_1000_seeded_random_requests_never_panic` |
 
 ## Current deviations

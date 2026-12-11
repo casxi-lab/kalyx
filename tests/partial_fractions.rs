@@ -2080,3 +2080,98 @@ fn deep_rational_differentiation_passes_on_a_2_mib_stack() {
         .join()
         .expect("deep rational differentiation thread panicked");
 }
+
+#[test]
+fn rational_functions_tsv_576_rows_match_at_evaluation_columns() {
+    const HEADER: &str =
+        "source\tnumerator\tmonic denominator\tpoint\texact result or OutsideDomain";
+    const DATA_SHA256: &str = "6fd16068a1cef49619334362c1aaf6a4035d4e02aae9a255abf6126de963440f";
+
+    let raw = include_str!("fixtures/rational_functions.tsv");
+    let first_nl = raw
+        .find('\n')
+        .expect("rational_functions.tsv header newline");
+    assert_eq!(
+        &raw[..first_nl],
+        HEADER,
+        "rational_functions.tsv neutral header"
+    );
+    let data_bytes = &raw.as_bytes()[first_nl + 1..];
+    assert_eq!(
+        sha256_hex(data_bytes),
+        DATA_SHA256,
+        "rational_functions.tsv data rows must stay byte-identical to source"
+    );
+
+    let porting = include_str!("../PORTING.md");
+    assert!(porting.contains("tests/fixtures/rational_functions.tsv"));
+    assert!(porting.contains(DATA_SHA256));
+    let readme = include_str!("fixtures/README.md");
+    assert!(readme.contains("rational_functions.tsv"));
+    assert!(readme.contains(DATA_SHA256));
+
+    let mut ctx = roomy_context();
+    let ring = PolynomialRing::new(Rationals, "x", &mut ctx).unwrap();
+
+    // Explicit domain-first `OutsideDomain` vs strict `DivisionByZero` check.
+    for (src, pt) in [
+        ("(x^2 - 1)/(x - 1)", "1"),
+        ("0*(1/x)", "0"),
+        ("(1/x)^0", "0"),
+    ] {
+        let rf = parse_rational(&ring, src, &mut ctx);
+        let q = parse_rational_str(pt, &mut ctx);
+        let err = rf.evaluate(&q, &mut ctx).unwrap_err();
+        assert_eq!(
+            err.kind(),
+            ErrorKind::Fault(FaultKind::OutsideDomain),
+            "expected OutsideDomain for {src} at {pt}"
+        );
+    }
+    let err_div0 = parse("1/0", &mut ctx).unwrap_err();
+    assert_eq!(err_div0.kind(), ErrorKind::Fault(FaultKind::DivisionByZero));
+
+    // Verify all 576 evaluation rows (cols 0, 3, 4); cols 1-2 cancellation are deferred to 0.4.
+    let mut row_count = 0_usize;
+    let mut numeric_count = 0_usize;
+    let mut outside_count = 0_usize;
+    for (idx, line) in raw[first_nl + 1..].lines().enumerate() {
+        let line_no = idx + 2;
+        assert!(
+            !line.is_empty() && !line.starts_with('#'),
+            "rational_functions.tsv line {line_no}: empty or comment line"
+        );
+        let cols: Vec<&str> = line.split('\t').collect();
+        assert_eq!(
+            cols.len(),
+            5,
+            "rational_functions.tsv line {line_no}: expected 5 cols"
+        );
+        let rf = parse_rational(&ring, cols[0], &mut ctx);
+        let point = parse_rational_str(cols[3], &mut ctx);
+        if cols[4] == "OutsideDomain" {
+            let err = rf.evaluate(&point, &mut ctx).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::Fault(FaultKind::OutsideDomain),
+                "rational_functions.tsv line {line_no}: expected OutsideDomain"
+            );
+            outside_count += 1;
+        } else {
+            let expected = parse_rational_str(cols[4], &mut ctx);
+            let actual = rf
+                .evaluate(&point, &mut ctx)
+                .unwrap_or_else(|e| panic!("rational_functions.tsv line {line_no}: {e}"));
+            assert_eq!(
+                actual, expected,
+                "rational_functions.tsv line {line_no}: value mismatch"
+            );
+            numeric_count += 1;
+        }
+        row_count += 1;
+    }
+    assert_eq!(row_count, 576);
+    assert_eq!(numeric_count, 336);
+    assert_eq!(outside_count, 240);
+    assert_eq!(ctx.retained(), Storage::ZERO);
+}

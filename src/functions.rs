@@ -53,12 +53,14 @@ mod differentiate;
 mod domain;
 mod refine;
 mod series;
+mod substitute;
 #[cfg(test)]
 mod tests;
 mod witness;
 
 pub(crate) use series::MAX_SERIES_POWER;
 pub use series::SeriesExpansion;
+pub use substitute::substitute_term;
 
 #[cfg(test)]
 pub(crate) use differentiate::{differentiate_registry_slot_counts, reset_differentiate_counters};
@@ -425,6 +427,55 @@ impl FunctionValue {
         context: &mut Context,
     ) -> Result<SeriesExpansion> {
         series::series(self, variable, center, order, context)
+    }
+
+    /// Substitutes `bindings` simultaneously in a single pass into `self`,
+    /// converting all six-class assumption facts on replaced symbols into
+    /// canonical condition predicates, dropping replaced symbols from the
+    /// scope, and merging all replacement values' scopes.
+    ///
+    /// Traversal runs iteratively over explicit heap stacks (zero native
+    /// recursion), respects formal `substitute` shadowing and capture-free
+    /// formal `derivative` wrapping, removes newly exposed negative-exponent
+    /// witnesses, and simplifies only conditions (never invoking
+    /// [`FunctionValue::refine`]). Passing an empty binding slice re-validates
+    /// `self` and simplifies its condition under `self.assumptions()`.
+    ///
+    /// `self` is immutable; any error or cancellation leaves `self` and
+    /// `context.retained()` unchanged.
+    ///
+    /// ```
+    /// use kalyx::assumptions::{Assumptions, Property};
+    /// use kalyx::context::CancelFlag;
+    /// use kalyx::functions::FunctionValue;
+    /// use kalyx::{Context, Limits};
+    ///
+    /// let mut context = Context::new(Limits::new(), CancelFlag::new());
+    /// let pos = Assumptions::new().with("x", Property::Positive, true, &mut context)?;
+    /// let fv = FunctionValue::parse("sqrt(x^2)", pos, &mut context)?;
+    /// let replacement = FunctionValue::parse("a + 1", Assumptions::new(), &mut context)?;
+    /// let out = fv.substitute(&[(String::from("x"), replacement)], &mut context)?;
+    /// assert_eq!(out.display(&mut context)?, "sqrt((1 + a)^2)");
+    /// assert_eq!(out.condition().display(&mut context)?, "is_positive(1 + a)");
+    /// assert!(out.assumptions().is_empty());
+    /// # Ok::<(), kalyx::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// - `Fault(InvalidBinding)` when any binding name is empty, not a valid
+    ///   identifier, reserved (`pi`, `i`, `undefined`), or repeated;
+    /// - `Fault(ContradictoryAssumptions)` when merging remaining and
+    ///   replacement assumption scopes conflicts on any symbol;
+    /// - `Fault(OutsideDomain)` when substitution evaluates a pole or
+    ///   out-of-domain call, or when the simplified domain condition is
+    ///   `false`;
+    /// - `Fault(DivisionByZero)` or `Fault(NonIntegerExponent)` from strict
+    ///   term reconstruction;
+    /// - `ResourceLimit`, `Cancelled`, `DeadlineExceeded`, and
+    ///   `Fault(Internal)`.
+    pub fn substitute(&self, bindings: &[(String, Self)], context: &mut Context) -> Result<Self> {
+        substitute::substitute_function(self, bindings, context)
     }
 
     /// Structural equality of `self` and `other` across `term`, `condition`,
