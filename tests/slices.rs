@@ -630,10 +630,15 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
         ("alg-compare", [input, right]) => (*input, vec![("right", *right)]),
         ("alg-at", [input, point]) => (*input, vec![("point", *point)]),
         ("minpoly", []) => ("", Vec::new()),
+        ("at", [input, point]) => (*input, vec![("point", *point)]),
+        ("subs" | "f-subs", [input, bindings @ ..]) => {
+            (*input, bindings.iter().map(|b| ("binding", *b)).collect())
+        }
         (
             "divrem" | "gcd" | "gcdex" | "resultant" | "compose" | "refine" | "count-roots" | "ask"
             | "f-ask" | "poly-ring" | "mdiv" | "mgcd" | "mp-at" | "msubs" | "mdiff" | "f-diff"
-            | "f-series" | "alg-root" | "radical" | "alg-compare" | "alg-at",
+            | "f-series" | "alg-root" | "radical" | "alg-compare" | "alg-at" | "at" | "subs"
+            | "f-subs",
             _,
         ) => {
             return Err(Disposition::Compared(Err(format!(
@@ -811,9 +816,9 @@ fn observation(operation: &Operation, row: &Row) -> Disposition {
 /// Replays a root call: `parse` maps to `fexpr`, `refine positive` maps to
 /// `f-refine` with `x: positive` (intersected with `x: real` for scope `real`),
 /// `ask real` maps to `f-ask` with `property = real`, `differentiate` maps to
-/// `f-diff` with `order = 1`, and `series` maps to `f-series` with
-/// `center = 1` and `order = 3`; other root-call requests belong to pending
-/// slices.
+/// `f-diff` with `order = 1`, `series` maps to `f-series` with `center = 1`
+/// and `order = 3`, and `substitute -8` maps to `f-subs` with `binding = x = -8`;
+/// other root-call requests belong to later releases.
 fn root_call(row: &Row) -> Disposition {
     match row.text("request") {
         "parse" => {
@@ -888,6 +893,22 @@ fn root_call(row: &Row) -> Disposition {
             if let Some(scope) = scope_entry(row.text("scope")) {
                 request = request.with_operand("scope", scope);
             }
+            let outcome = run(&request, Limits::new(), false);
+            Disposition::Compared(compare_outcome(
+                row.text("result"),
+                row.get("answer"),
+                None,
+                None,
+                None,
+                &outcome,
+            ))
+        }
+        "substitute -8" => {
+            let mut request = Request::new("f-subs", "x", row.text("source"));
+            if let Some(scope) = scope_entry(row.text("scope")) {
+                request = request.with_operand("scope", scope);
+            }
+            request = request.with_operand("binding", "x = -8");
             let outcome = run(&request, Limits::new(), false);
             Disposition::Compared(compare_outcome(
                 row.text("result"),
@@ -3444,16 +3465,74 @@ fn assert_known_real_algebraic_differences(replay: &Replay) {
     );
 }
 
+const KNOWN_SUBSTITUTION_DIFFERENCES: &[(&str, &str)] = &[
+    ("root_calls.tsv", "none_substitute_neg_8_38"),
+    ("root_calls.tsv", "none_substitute_neg_8_47"),
+    ("root_calls.tsv", "none_substitute_neg_8_48"),
+    ("root_calls.tsv", "none_substitute_neg_8_55"),
+    ("root_calls.tsv", "none_substitute_neg_8_64"),
+    ("root_calls.tsv", "none_substitute_neg_8_68"),
+    ("root_calls.tsv", "none_substitute_neg_8_69"),
+    ("root_calls.tsv", "none_substitute_neg_8_76"),
+    ("root_calls.tsv", "none_substitute_neg_8_77"),
+    ("root_calls.tsv", "none_substitute_neg_8_80"),
+    ("root_calls.tsv", "none_substitute_neg_8_81"),
+    ("root_calls.tsv", "real_substitute_neg_8_38"),
+    ("root_calls.tsv", "real_substitute_neg_8_47"),
+    ("root_calls.tsv", "real_substitute_neg_8_48"),
+    ("root_calls.tsv", "real_substitute_neg_8_55"),
+    ("root_calls.tsv", "real_substitute_neg_8_64"),
+    ("root_calls.tsv", "real_substitute_neg_8_68"),
+    ("root_calls.tsv", "real_substitute_neg_8_69"),
+    ("root_calls.tsv", "real_substitute_neg_8_76"),
+    ("root_calls.tsv", "real_substitute_neg_8_77"),
+    ("root_calls.tsv", "real_substitute_neg_8_80"),
+    ("root_calls.tsv", "real_substitute_neg_8_81"),
+];
+
+fn assert_known_substitution_differences(replay: &Replay) {
+    assert!(
+        KNOWN_SUBSTITUTION_DIFFERENCES
+            .windows(2)
+            .all(|w| w[0] < w[1]),
+        "KNOWN_SUBSTITUTION_DIFFERENCES must be strictly sorted and deduplicated"
+    );
+    let expected: BTreeSet<(&str, &str)> = KNOWN_SUBSTITUTION_DIFFERENCES.iter().copied().collect();
+    let observed: BTreeSet<(&str, &str)> = replay
+        .differing_ids
+        .iter()
+        .map(|(file, id)| (*file, id.as_str()))
+        .collect();
+    let unexpected: Vec<_> = replay
+        .differing_ids
+        .iter()
+        .zip(&replay.differences)
+        .filter(|((file, id), _)| !expected.contains(&(*file, id.as_str())))
+        .map(|(_, line)| line.as_str())
+        .collect();
+    let stale: Vec<_> = expected.difference(&observed).copied().collect();
+    assert!(
+        unexpected.is_empty() && stale.is_empty(),
+        "unexpected differences ({}):\n{}\nstale expected differences ({}): {stale:?}",
+        unexpected.len(),
+        unexpected.join("\n"),
+        stale.len()
+    );
+}
+
 // Every row of an enabled slice that the replay compares has the outcome
 // that it records, except the accounted specification differences of
-// `function_expressions`, `questions_and_refinement`, `function_derivatives`,
-// `series`, `multivariate_polynomials` and `real_algebraic_numbers`. Of the 9
+// `function_expressions`, `questions_and_refinement`, `substitution`,
+// `function_derivatives`, `series`, `multivariate_polynomials` and
+// `real_algebraic_numbers`. Of the 9
 // cases of `eval`, 2 are usage errors; of the 256 polynomial expansions of the
 // library, 96 have the full budget, the budget 0 or a cancelled flag, and 160
 // depend on how work is counted; of the 3,814 rows of `function_expressions`,
 // 1,563 are compared, 1 is a usage error, and 2,250 are intermediate budgets;
 // of the 3,303 rows of `questions_and_refinement`, 1,443 are compared, 0 are
-// usage errors, and 1,860 are intermediate budgets; of the 3,144 rows of
+// usage errors, and 1,860 are intermediate budgets; of the 182 rows of
+// `substitution`, 177 are compared (155 exact matches and 22 accounted
+// `root_calls.tsv` differences) and 5 are usage errors; of the 3,144 rows of
 // `function_derivatives`, 1,283 are compared, 1 is a usage error, and 1,860
 // are intermediate budgets; of the 164 rows of `series`, all 164 are compared;
 // of the 16 cases of `univariate_polynomials`, 3 are usage errors; of the 7
@@ -3475,6 +3554,8 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
             assert_known_function_expression_differences(&replay);
         } else if slice.name == "questions_and_refinement" {
             assert_known_questions_and_refinement_differences(&replay);
+        } else if slice.name == "substitution" {
+            assert_known_substitution_differences(&replay);
         } else if slice.name == "function_derivatives" {
             assert_known_function_derivatives_differences(&replay);
         } else if slice.name == "series" {
@@ -3500,6 +3581,7 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
             ("polynomials", 5 + 96, 0, 160),
             ("function_expressions", 1_563, 1, 2_250),
             ("questions_and_refinement", 1_443, 0, 1_860),
+            ("substitution", 177, 5, 0),
             ("function_derivatives", 1_283, 1, 1_860),
             ("series", 164, 0, 0),
             ("univariate_polynomials", 13, 3, 0),
@@ -3670,6 +3752,24 @@ fn real_algebraic_numbers_slice_replays_12_cli_cases_without_pending() {
     assert_known_real_algebraic_differences(&replay);
 }
 
+#[test]
+fn substitution_slice_replays_182_rows_without_pending() {
+    let sub_slice = slice("substitution");
+    assert!(enabled(sub_slice));
+    assert!(
+        SLICES
+            .iter()
+            .filter(|s| !enabled(s))
+            .all(|s| s.name != "substitution")
+    );
+    let selection = select(sub_slice, vectors());
+    assert_eq!(selection.rows(), [20, 0, 162]);
+    assert_eq!(selection.rows().iter().sum::<usize>(), 182);
+    let replay = replay(&selection);
+    assert_eq!((replay.compared, replay.usage, replay.budget), (177, 5, 0));
+    assert_known_substitution_differences(&replay);
+}
+
 // The slices whose commands the dispatch table does not register yet are
 // pending; their rows are counted and printed, not replayed.
 #[test]
@@ -3698,13 +3798,12 @@ fn the_pending_slices_are_counted() {
     assert_eq!(
         pending,
         [
-            "substitution",
             "complex_algebraic_numbers",
             "number_fields",
             "real_sets_and_inequalities",
         ]
     );
-    assert_eq!(rows, [64, 0, 162]);
+    assert_eq!(rows, [44, 0, 0]);
 }
 
 // An observation targeting an unregistered command or a still-pending root
@@ -3722,8 +3821,8 @@ fn an_observation_that_a_request_cannot_express_is_a_difference() {
     };
     let pending_op = Operation {
         name: "diff",
-        command: "f-subs",
-        operands: &[("binding", "x = 1")],
+        command: "ineq",
+        operands: &[("right", "0")],
         inputs: &[],
         scope_free: false,
     };
@@ -3734,7 +3833,7 @@ fn an_observation_that_a_request_cannot_express_is_a_difference() {
         .unwrap();
     assert_eq!(
         observation_request(&pending_op, diff_row),
-        Request::new("f-subs", "x", "x").with_operand("binding", "x = 1")
+        Request::new("ineq", "x", "x").with_operand("right", "0")
     );
     let Disposition::Compared(Err(found)) = observation(&pending_op, diff_row) else {
         panic!("pending command observation is not a difference");
@@ -3744,14 +3843,14 @@ fn an_observation_that_a_request_cannot_express_is_a_difference() {
     let pending_root = vectors
         .root_calls
         .iter()
-        .find(|row| row.text("request") == "substitute -8")
+        .find(|row| row.text("request") == "limit 0+")
         .unwrap();
     let Disposition::Compared(Err(root_diff)) = root_call(pending_root) else {
         panic!("pending root call is not a difference");
     };
     assert_eq!(
         root_diff,
-        "the root call request `substitute -8` has no request form yet"
+        "the root call request `limit 0+` has no request form yet"
     );
 
     // The polynomial expansion reads no scope: its row in the scope `pos`

@@ -94,7 +94,18 @@
 //!   real algebraic expression in `variable` as [`Answer::Term`];
 //! - `alg-at` evaluates a univariate rational function in `variable` at a
 //!   closed real algebraic `point` (preserving denominator and removable-hole
-//!   domain conditions), returning [`Answer::RealAlgebraic`].
+//!   domain conditions), returning [`Answer::RealAlgebraic`];
+//! - `f-subs` builds a [`FunctionValue`] from the input and optional literal
+//!   `scope` operand and simultaneously substitutes zero or more `binding`
+//!   (`name = expr`) operands via [`FunctionValue::substitute`], converting
+//!   replaced-symbol assumptions into conditions and returning
+//!   [`Answer::FunctionValue`];
+//! - `subs` simultaneously substitutes one or more `binding` (`name = expr`)
+//!   operands into the canonical [`Term`] of the input via
+//!   [`crate::functions::substitute_term`], returning [`Answer::Term`];
+//! - `at` builds a univariate [`RationalFunction`] in the request's `variable`
+//!   from the input, checks its preserved domain conditions before evaluating
+//!   at the required rational `point` operand, and returns [`Answer::Term`].
 //!
 //! An unknown operation, settings other than the default and an entry
 //! of the table with a role that the operation does not read fail with
@@ -126,6 +137,7 @@
 //! `docs/components/command/contract.md`, and the bytes of the lines in
 //! `docs/semantics.md`.
 
+mod bindings;
 mod dispatch;
 mod line;
 mod multivariate;
@@ -192,7 +204,7 @@ impl Settings {
 /// table (such as `divrem`, `gcd`, `gcdex`, `resultant`, `compose`,
 /// `count-roots`, `refine`, `fexpr`, `f-refine`, `ask`, `f-ask`, `poly-ring`,
 /// `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`, `mdiff`, `f-diff`,
-/// and `f-series`).
+/// `f-series`, `f-subs`, `subs`, and `at`).
 ///
 /// ```
 /// use kalyx::Request;

@@ -2175,3 +2175,41 @@ fn rational_functions_tsv_576_rows_match_at_evaluation_columns() {
     assert_eq!(outside_count, 240);
     assert_eq!(ctx.retained(), Storage::ZERO);
 }
+
+#[test]
+fn deep_rational_function_evaluate_passes_on_a_2_mib_stack() {
+    let handle = std::thread::Builder::new()
+        .name("deep-rational-eval-2mib".to_owned())
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let layers = 250_usize;
+            let mut ctx = Context::new(
+                Limits::new()
+                    .with_max_depth(1_000)
+                    .with_max_work(10_000_000)
+                    .with_max_nodes(500_000)
+                    .with_max_storage_bytes(32 * 1024 * 1024),
+                CancelFlag::new(),
+            );
+            let ring = PolynomialRing::new(Rationals, "x", &mut ctx).unwrap();
+            let mut src = String::with_capacity(layers * 8 + 16);
+            for _ in 0..layers {
+                src.push_str("(x + (");
+            }
+            src.push_str("1/(x - 1)");
+            for _ in 0..layers {
+                src.push_str("))");
+            }
+            let term = parse(&src, &mut ctx).unwrap();
+            let rf = RationalFunction::from_term(&ring, &term, &mut ctx).unwrap();
+            let at_two = rf.evaluate(&Rational::from(2_i64), &mut ctx).unwrap();
+            assert_eq!(at_two, Rational::from(501_i64));
+            let err_hole = rf.evaluate(&Rational::from(1_i64), &mut ctx).unwrap_err();
+            assert_eq!(err_hole.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+            assert_eq!(ctx.retained(), Storage::ZERO);
+        })
+        .expect("spawn 2 MiB stack thread");
+    handle
+        .join()
+        .expect("deep rational evaluate 2 MiB stack thread panicked");
+}

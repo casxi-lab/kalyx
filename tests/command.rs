@@ -11114,3 +11114,653 @@ fn cancellation_at_every_charge_point_of_real_algebraic_inputs() {
         }
     }
 }
+#[test]
+fn command_entry_positive_and_negative_examples_for_f_subs_subs_and_at() {
+    // 1. `subs` positive cases: simultaneous swap, single-pass replacement,
+    //    multi-symbol simultaneous replacement, and ignored `variable`.
+    let (out, ctx) = run(
+        &Request::new("subs", "1invalid_ignored", "x - y")
+            .with_operand("binding", "x = y")
+            .with_operand("binding", "y = x"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(ctx.open_frames(), 0);
+    assert_eq!(line(&out), "value\t0\t0\t0\t-x + y\n");
+
+    let (out, ctx) = run(
+        &Request::new("subs", "pi", "x").with_operand("binding", "x = x + 1"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(line(&out), "value\t0\t0\t0\t1 + x\n");
+
+    let (out, ctx) = run(
+        &Request::new("subs", "", "x^2 + y*z")
+            .with_operand("binding", "x = y + 1")
+            .with_operand("binding", "y = x")
+            .with_operand("binding", "z = 2"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(line(&out), "value\t0\t0\t0\t2*x + (1 + y)^2\n");
+
+    // 2. `subs` missing required `binding` -> Fault(Syntax) unframed, ends with `binding`.
+    let (out, ctx) = run(&Request::new("subs", "x", "x + 1"), Limits::new());
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    let err = error(&out);
+    assert_fault(err, FaultKind::Syntax, None);
+    assert!(err.frames().is_empty());
+    assert!(
+        err.message().ends_with("binding"),
+        "expected message ending with `binding`, got {:?}",
+        err.message()
+    );
+
+    // 3. `subs` strict pole -> Fault(DivisionByZero) at ("subs", 0).
+    let (out, ctx) = run(
+        &Request::new("subs", "x", "1/x").with_operand("binding", "x = 0"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_fault(error(&out), FaultKind::DivisionByZero, None);
+    assert_eq!(frames(error(&out)), [("subs", 0)]);
+
+    // 4. `f-subs` positive cases: 0 bindings preserves value, fact-to-condition
+    //    conversion, partial scope retention, formal nodes, and ignored `variable`.
+    let (out, ctx) = run(
+        &Request::new("f-subs", "pi", "sqrt(x^2)").with_operand("scope", "x: positive"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(
+        line(&out),
+        "answer\t0\t0\t0\tfunction-value\tsqrt(x^2)\ttrue\tx: positive\n"
+    );
+
+    let (out, ctx) = run(
+        &Request::new("f-subs", "1ignored", "sqrt(x^2) + log(y)")
+            .with_operand("scope", "x: positive, y: nonzero")
+            .with_operand("binding", "x = a + 1")
+            .with_operand("binding", "y = b"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(
+        line(&out),
+        "answer\t0\t0\t0\tfunction-value\tlog(b) + sqrt((1 + a)^2)\tand(b != 0, is_nonzero(b), is_positive(1 + a))\t-\n"
+    );
+
+    let (out, ctx) = run(
+        &Request::new("f-subs", "", "sin(x) + log(y)")
+            .with_operand("scope", "x: real, y: positive")
+            .with_operand("binding", "x = z"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(
+        line(&out),
+        "answer\t0\t0\t0\tfunction-value\tlog(y) + sin(z)\tis_real(z)\ty: positive\n"
+    );
+
+    let (out, ctx) = run(
+        &Request::new(
+            "f-subs",
+            "",
+            "substitute(rootn(x, 3), x = 8) + derivative(rootn(x, 3), x, 2)",
+        )
+        .with_operand("binding", "x = -8"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(
+        line(&out),
+        "answer\t0\t0\t0\tfunction-value\tsubstitute(derivative(rootn(x, 3), x, 2), x = -8) + substitute(rootn(x, 3), x = 8)\tand(defined(substitute(derivative(rootn(x, 3), x, 2), x = -8)), defined(substitute(rootn(x, 3), x = 8)))\t-\n"
+    );
+
+    // 5. `f-subs` negatives: pole -> OutsideDomain, refuted assumption -> OutsideDomain,
+    //    contradictory scope -> ContradictoryAssumptions.
+    let (out, ctx) = run(
+        &Request::new("f-subs", "", "1/x").with_operand("binding", "x = 0"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_fault(error(&out), FaultKind::OutsideDomain, None);
+    assert_eq!(frames(error(&out)), [("f-subs", 0)]);
+
+    let (out, ctx) = run(
+        &Request::new("f-subs", "", "sqrt(x^2)")
+            .with_operand("scope", "x: positive")
+            .with_operand("binding", "x = -3"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_fault(error(&out), FaultKind::OutsideDomain, None);
+    assert_eq!(frames(error(&out)), [("f-subs", 0)]);
+
+    let (out, ctx) = run(
+        &Request::new("f-subs", "", "x + 1")
+            .with_operand("scope", "x: positive, x: negative")
+            .with_operand("binding", "x = 2"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(
+        error(&out).kind(),
+        ErrorKind::Fault(FaultKind::ContradictoryAssumptions)
+    );
+    assert_eq!(frames(error(&out)), [("f-subs", 1)]);
+
+    // 6. Shared binding parser (`subs`, `f-subs`, and `msubs` regression):
+    //    structural / identifier / reserved / empty-RHS / duplicate errors
+    //    report `Fault(InvalidBinding)` with operand index and exact span;
+    //    non-empty RHS failures preserve their own `ErrorKind` with shifted span.
+    let bad_bindings: &[(&str, Span)] = &[
+        ("x", Span::new(0, 1).unwrap()),
+        ("x == 1", Span::new(2, 4).unwrap()),
+        ("x != 1", Span::new(2, 4).unwrap()),
+        ("x <= 1", Span::new(2, 4).unwrap()),
+        ("x >= 1", Span::new(2, 4).unwrap()),
+        ("= 1", Span::new(0, 0).unwrap()),
+        ("2x = 1", Span::new(0, 2).unwrap()),
+        ("x+1 = 2", Span::new(0, 3).unwrap()),
+        ("pi = 1", Span::new(0, 2).unwrap()),
+        ("i = 1", Span::new(0, 1).unwrap()),
+        ("undefined = 1", Span::new(0, 9).unwrap()),
+        ("x =", Span::new(3, 3).unwrap()),
+        ("x =   ", Span::new(6, 6).unwrap()),
+    ];
+    for &(bad, expected_span) in bad_bindings {
+        for op in ["subs", "f-subs"] {
+            let (out, ctx) = run(
+                &Request::new(op, "", "x").with_operand("binding", bad),
+                Limits::new(),
+            );
+            assert_eq!(ctx.retained(), Storage::ZERO);
+            assert_fault(error(&out), FaultKind::InvalidBinding, Some(expected_span));
+            assert_eq!(frames(error(&out)), [(op, 1)], "op={op} bad={bad:?}");
+        }
+        let (out, ctx) = run(
+            &Request::new("msubs", "", "x")
+                .with_operand("variables", "x")
+                .with_operand("monomial_order", "lex")
+                .with_operand("binding", bad),
+            Limits::new(),
+        );
+        assert_eq!(ctx.retained(), Storage::ZERO);
+        assert_fault(error(&out), FaultKind::InvalidBinding, Some(expected_span));
+        assert_eq!(frames(error(&out)), [("msubs", 3)], "msubs bad={bad:?}");
+    }
+
+    // Duplicate binding name across `subs`, `f-subs`, and `msubs`.
+    for op in ["subs", "f-subs"] {
+        let (out, ctx) = run(
+            &Request::new(op, "", "x")
+                .with_operand("binding", "x = 1")
+                .with_operand("binding", "  x = 2"),
+            Limits::new(),
+        );
+        assert_eq!(ctx.retained(), Storage::ZERO);
+        assert_fault(error(&out), FaultKind::InvalidBinding, Span::new(2, 3));
+        assert_eq!(frames(error(&out)), [(op, 2)]);
+    }
+    let (out, ctx) = run(
+        &Request::new("msubs", "", "x")
+            .with_operand("variables", "x")
+            .with_operand("monomial_order", "lex")
+            .with_operand("binding", "x = 1")
+            .with_operand("binding", "x = 2"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_fault(error(&out), FaultKind::InvalidBinding, Span::new(0, 1));
+    assert_eq!(frames(error(&out)), [("msubs", 4)]);
+
+    // Non-empty RHS errors preserve their own ErrorKind with shifted span.
+    let (out, ctx) = run(
+        &Request::new("subs", "", "x").with_operand("binding", "x = 1/0"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_fault(error(&out), FaultKind::DivisionByZero, Span::new(4, 7));
+    assert_eq!(frames(error(&out)), [("subs", 1)]);
+
+    let (out, ctx) = run(
+        &Request::new("subs", "", "x").with_operand("binding", "x = 1+"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(error(&out).kind(), ErrorKind::Fault(FaultKind::Syntax));
+    assert!(error(&out).span().is_some_and(|s| s.start() >= 4));
+    assert_eq!(frames(error(&out)), [("subs", 1)]);
+
+    let (out, ctx) = run(
+        &Request::new("f-subs", "", "x").with_operand("binding", "x = 1/0"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_fault(error(&out), FaultKind::DivisionByZero, Span::new(4, 7));
+    assert_eq!(frames(error(&out)), [("f-subs", 1)]);
+
+    let (out, ctx) = run(
+        &Request::new("f-subs", "", "x").with_operand("binding", "x = 1+"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(error(&out).kind(), ErrorKind::Fault(FaultKind::Syntax));
+    assert!(error(&out).span().is_some_and(|s| s.start() >= 4));
+    assert_eq!(frames(error(&out)), [("f-subs", 1)]);
+
+    let (out, ctx) = run(
+        &Request::new("msubs", "", "x")
+            .with_operand("variables", "x")
+            .with_operand("monomial_order", "lex")
+            .with_operand("binding", "x = 1/0"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_fault(error(&out), FaultKind::DivisionByZero, Span::new(4, 7));
+    assert_eq!(frames(error(&out)), [("msubs", 3)]);
+
+    // 7. `at` positive and negative cases: domain-first evaluation vs strict DivisionByZero.
+    let (out, ctx) = run(
+        &Request::new("at", "x", "(x^2 - 1)/(x - 1)").with_operand("point", "2"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(line(&out), "value\t0\t0\t0\t3\n");
+
+    let (out, ctx) = run(
+        &Request::new("at", "t", "1/t").with_operand("point", "1/2 + 1/3"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(line(&out), "value\t0\t0\t0\t6/5\n");
+
+    // Removed hole & zero-witness poles -> Fault(OutsideDomain) at ("at", 0).
+    for (expr, pt) in [
+        ("(x^2 - 1)/(x - 1)", "1"),
+        ("0*(1/x)", "0"),
+        ("(1/x)^0", "0"),
+        ("1/x - 1/x", "0"),
+    ] {
+        let (out, ctx) = run(
+            &Request::new("at", "x", expr).with_operand("point", pt),
+            Limits::new(),
+        );
+        assert_eq!(ctx.retained(), Storage::ZERO);
+        assert_fault(error(&out), FaultKind::OutsideDomain, None);
+        assert_eq!(frames(error(&out)), [("at", 0)], "expr={expr} pt={pt}");
+    }
+
+    // Strict division by zero in point -> Fault(DivisionByZero) at ("at", 1), span 0..3.
+    let (out, ctx) = run(
+        &Request::new("at", "x", "x").with_operand("point", "1/0"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_fault(error(&out), FaultKind::DivisionByZero, Span::new(0, 3));
+    assert_eq!(frames(error(&out)), [("at", 1)]);
+
+    // Symbolic point -> Fault(UnknownSymbol) at ("at", 1).
+    let (out, ctx) = run(
+        &Request::new("at", "x", "1/x").with_operand("point", "x"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_fault(error(&out), FaultKind::UnknownSymbol, None);
+    assert_eq!(frames(error(&out)), [("at", 1)]);
+
+    // Closed non-rational point -> Fault(NotPolynomial) at ("at", 1).
+    for non_rat in ["pi", "sqrt(2)", "i", "sin(1)"] {
+        let (out, ctx) = run(
+            &Request::new("at", "x", "1/x").with_operand("point", non_rat),
+            Limits::new(),
+        );
+        assert_eq!(ctx.retained(), Storage::ZERO);
+        assert_fault(error(&out), FaultKind::NotPolynomial, None);
+        assert_eq!(frames(error(&out)), [("at", 1)], "point={non_rat}");
+    }
+
+    // Non-rational input -> Fault(NotPolynomial) at ("at", 0).
+    let (out, ctx) = run(
+        &Request::new("at", "x", "sin(x)").with_operand("point", "1"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_fault(error(&out), FaultKind::NotPolynomial, None);
+    assert_eq!(frames(error(&out)), [("at", 0)]);
+
+    // Missing `point` -> Fault(Syntax) unframed ending with `point`.
+    let (out, ctx) = run(&Request::new("at", "x", "x"), Limits::new());
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    let err = error(&out);
+    assert_fault(err, FaultKind::Syntax, None);
+    assert!(err.frames().is_empty());
+    assert!(err.message().ends_with("point"));
+
+    // Invalid / reserved variable on `at` -> unframed Syntax / Unsupported.
+    let (out, ctx) = run(
+        &Request::new("at", "1x", "1").with_operand("point", "0"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_fault(error(&out), FaultKind::Syntax, None);
+    assert!(error(&out).frames().is_empty());
+
+    let (out, ctx) = run(
+        &Request::new("at", "pi", "1").with_operand("point", "0"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_fault(error(&out), FaultKind::Unsupported, None);
+    assert!(error(&out).frames().is_empty());
+}
+
+#[test]
+fn representative_substitution_and_at_inputs_obey_exact_limits_and_cancellation() {
+    let cases: [(&str, Request, &str); 7] = [
+        (
+            "subs-swap",
+            Request::new("subs", "x", "x - y")
+                .with_operand("binding", "x = y")
+                .with_operand("binding", "y = x"),
+            "value\t0\t0\t0\t-x + y\n",
+        ),
+        (
+            "subs-multi",
+            Request::new("subs", "x", "x^2 + y*z")
+                .with_operand("binding", "x = y + 1")
+                .with_operand("binding", "y = x")
+                .with_operand("binding", "z = 2"),
+            "value\t0\t0\t0\t2*x + (1 + y)^2\n",
+        ),
+        (
+            "f-subs-facts",
+            Request::new("f-subs", "x", "sqrt(x^2) + log(y)")
+                .with_operand("scope", "x: positive, y: nonzero")
+                .with_operand("binding", "x = a + 1")
+                .with_operand("binding", "y = b"),
+            "answer\t0\t0\t0\tfunction-value\tlog(b) + sqrt((1 + a)^2)\tand(b != 0, is_nonzero(b), is_positive(1 + a))\t-\n",
+        ),
+        (
+            "f-subs-partial-scope",
+            Request::new("f-subs", "x", "sin(x) + log(y)")
+                .with_operand("scope", "x: real, y: positive")
+                .with_operand("binding", "x = z"),
+            "answer\t0\t0\t0\tfunction-value\tlog(y) + sin(z)\tis_real(z)\ty: positive\n",
+        ),
+        (
+            "f-subs-formal-nodes",
+            Request::new(
+                "f-subs",
+                "x",
+                "substitute(rootn(x, 3), x = 8) + derivative(rootn(x, 3), x, 2)",
+            )
+            .with_operand("binding", "x = -8"),
+            "answer\t0\t0\t0\tfunction-value\tsubstitute(derivative(rootn(x, 3), x, 2), x = -8) + substitute(rootn(x, 3), x = 8)\tand(defined(substitute(derivative(rootn(x, 3), x, 2), x = -8)), defined(substitute(rootn(x, 3), x = 8)))\t-\n",
+        ),
+        (
+            "at-cancelled-hole",
+            Request::new("at", "x", "(x^2 - 1)/(x - 1)").with_operand("point", "2"),
+            "value\t0\t0\t0\t3\n",
+        ),
+        (
+            "at-named-var-expr",
+            Request::new("at", "t", "1/t").with_operand("point", "1/2 + 1/3"),
+            "value\t0\t0\t0\t6/5\n",
+        ),
+    ];
+
+    let held = Storage::new(5, 32);
+    let find_min_limit = |req: &Request, upper: u64, build: &dyn Fn(u64) -> Limits| -> u64 {
+        let mut lo = 0_u64;
+        let mut hi = upper;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let mut c = context(build(mid));
+            if execute(req, &mut c).result().is_ok() {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        lo
+    };
+
+    for (idx, (label, req, expected_line)) in cases.iter().enumerate() {
+        let req_snapshot = req.clone();
+        let probe = CountingProbe::never();
+        let mut base_ctx = observed(Limits::new(), FakeClock::at(0), &probe);
+        let outcome = execute(req, &mut base_ctx);
+        assert!(
+            outcome.result().is_ok(),
+            "{label} baseline failed: {:?}",
+            outcome.result()
+        );
+        assert_eq!(base_ctx.retained(), Storage::ZERO);
+        assert_eq!(base_ctx.open_frames(), 0);
+        let work = base_ctx.work_used();
+        let points = probe.polls();
+        assert!(work > 0 && points > 0, "{label} expected work & polls > 0");
+        let baseline_line = line(&outcome);
+        assert_eq!(baseline_line, *expected_line, "{label} baseline line");
+        assert_shape(&baseline_line, &outcome);
+
+        let peak_nodes = find_min_limit(req, Limits::new().max_nodes, &|n| {
+            Limits::new().with_max_nodes(n)
+        });
+        let peak_bytes = find_min_limit(req, Limits::new().max_storage_bytes, &|b| {
+            Limits::new().with_max_storage_bytes(b)
+        });
+        let line_len = baseline_line.len() as u64;
+
+        let ser_probe = CountingProbe::never();
+        let mut ser_count_ctx = observed(Limits::new(), FakeClock::at(0), &ser_probe);
+        let _ = serialize(&outcome, &mut ser_count_ctx).unwrap();
+        let ser_points = ser_probe.polls();
+        assert!(ser_points > 0, "{label} expected positive serialize polls");
+
+        // Exact `max_work` passes; `work - 1` fails with `ResourceLimit(Work)`.
+        let mut ok_work = context(Limits::new().with_max_work(work));
+        let guard = ok_work.reserve(held).unwrap();
+        let ok_out = execute(req, &mut ok_work);
+        assert!(ok_out.result().is_ok(), "{label} exact work failed");
+        assert_eq!(line(&ok_out), baseline_line);
+        assert_eq!(ok_work.retained(), held);
+        assert_eq!(ok_work.open_frames(), 0);
+        ok_work.release(guard);
+
+        let mut fail_work = context(Limits::new().with_max_work(work - 1));
+        let guard = fail_work.reserve(held).unwrap();
+        let fail_out = execute(req, &mut fail_work);
+        assert_limit_safe(error(&fail_out), LimitField::Work, idx);
+        assert_eq!(fail_work.retained(), held);
+        assert_eq!(fail_work.open_frames(), 0);
+        assert_eq!(req, &req_snapshot);
+        fail_work.release(guard);
+
+        // Exact `max_nodes` passes; `peak_nodes - 1` fails with `ResourceLimit(Nodes)`.
+        let mut ok_nodes = context(Limits::new().with_max_nodes(peak_nodes + held.nodes));
+        let guard = ok_nodes.reserve(held).unwrap();
+        assert!(execute(req, &mut ok_nodes).result().is_ok());
+        assert_eq!(ok_nodes.retained(), held);
+        ok_nodes.release(guard);
+
+        let mut fail_nodes = context(Limits::new().with_max_nodes(peak_nodes + held.nodes - 1));
+        let guard = fail_nodes.reserve(held).unwrap();
+        let fail_out = execute(req, &mut fail_nodes);
+        assert_limit_safe(error(&fail_out), LimitField::Nodes, 10 + idx);
+        assert_eq!(fail_nodes.retained(), held);
+        assert_eq!(fail_nodes.open_frames(), 0);
+        assert_eq!(req, &req_snapshot);
+        fail_nodes.release(guard);
+
+        // Exact `max_storage_bytes` passes; `peak_bytes - 1` fails with `ResourceLimit(StorageBytes)`.
+        let mut ok_bytes = context(Limits::new().with_max_storage_bytes(peak_bytes + held.bytes));
+        let guard = ok_bytes.reserve(held).unwrap();
+        assert!(execute(req, &mut ok_bytes).result().is_ok());
+        assert_eq!(ok_bytes.retained(), held);
+        ok_bytes.release(guard);
+
+        let mut fail_bytes =
+            context(Limits::new().with_max_storage_bytes(peak_bytes + held.bytes - 1));
+        let guard = fail_bytes.reserve(held).unwrap();
+        let fail_out = execute(req, &mut fail_bytes);
+        assert_limit_safe(error(&fail_out), LimitField::StorageBytes, 20 + idx);
+        assert_eq!(fail_bytes.retained(), held);
+        assert_eq!(fail_bytes.open_frames(), 0);
+        assert_eq!(req, &req_snapshot);
+        fail_bytes.release(guard);
+
+        // Exact `max_output_bytes` passes; `line_len - 1` fails with `OutputBytes` and no partial line.
+        let mut ok_out_ctx = context(Limits::new().with_max_output_bytes(line_len));
+        let guard = ok_out_ctx.reserve(held).unwrap();
+        let ok_bytes_line = serialize(&outcome, &mut ok_out_ctx).unwrap();
+        assert_eq!(ok_bytes_line, baseline_line.as_bytes());
+        assert_eq!(ok_out_ctx.output_used(), line_len);
+        assert_eq!(ok_out_ctx.retained(), held);
+        ok_out_ctx.release(guard);
+
+        let mut fail_out_ctx = context(Limits::new().with_max_output_bytes(line_len - 1));
+        let guard = fail_out_ctx.reserve(held).unwrap();
+        let err_out = serialize(&outcome, &mut fail_out_ctx).unwrap_err();
+        assert_limit_safe(&err_out, LimitField::OutputBytes, 30 + idx);
+        assert!(fail_out_ctx.output_used() < line_len);
+        assert_eq!(fail_out_ctx.retained(), held);
+        fail_out_ctx.release(guard);
+
+        // Exhaustive `1..=points` cancellation during `execute`.
+        for k in 1..=points {
+            let probe = CountingProbe::after(k - 1);
+            let mut cancel_ctx = observed(Limits::new(), FakeClock::at(0), &probe);
+            let guard = cancel_ctx.reserve(held).unwrap();
+            let cancel_out = execute(req, &mut cancel_ctx);
+            assert_eq!(
+                error(&cancel_out).kind(),
+                ErrorKind::Cancelled,
+                "{label} cancel execute poll={k}/{points}"
+            );
+            assert_eq!(probe.polls(), k);
+            assert_eq!(cancel_ctx.retained(), held);
+            assert_eq!(cancel_ctx.open_frames(), 0);
+            assert_eq!(req, &req_snapshot);
+            let ser_err = serialize(&cancel_out, &mut cancel_ctx).unwrap_err();
+            assert_eq!(ser_err.kind(), ErrorKind::Cancelled);
+            assert_eq!(cancel_ctx.output_used(), 0);
+            assert_eq!(cancel_ctx.retained(), held);
+            cancel_ctx.release(guard);
+        }
+
+        // Exhaustive `1..=ser_points` cancellation during `serialize`.
+        for k in 1..=ser_points {
+            let probe = CountingProbe::after(k - 1);
+            let mut cancel_ctx = observed(Limits::new(), FakeClock::at(0), &probe);
+            let guard = cancel_ctx.reserve(held).unwrap();
+            let ser_err = serialize(&outcome, &mut cancel_ctx).unwrap_err();
+            assert_eq!(
+                ser_err.kind(),
+                ErrorKind::Cancelled,
+                "{label} cancel serialize poll={k}/{ser_points}"
+            );
+            assert_eq!(probe.polls(), k);
+            assert_eq!(cancel_ctx.retained(), held);
+            assert_eq!(cancel_ctx.open_frames(), 0);
+            cancel_ctx.release(guard);
+        }
+    }
+}
+
+#[test]
+fn deep_substitution_and_at_commands_pass_on_a_2_mib_stack() {
+    let handle = std::thread::Builder::new()
+        .name("deep-subs-at-2mib".to_owned())
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let raised = Limits::new()
+                .with_max_depth(1_000)
+                .with_max_work(10_000_000)
+                .with_max_nodes(500_000)
+                .with_max_storage_bytes(32 * 1024 * 1024)
+                .with_max_output_bytes(1_048_576);
+
+            // 1. 500-layer nested `sin(sin(...(x)...))` via `subs` and `f-subs`.
+            let layers = 500_usize;
+            let mut deep_sin = String::with_capacity(layers * 5 + 1);
+            for _ in 0..layers {
+                deep_sin.push_str("sin(");
+            }
+            deep_sin.push('x');
+            for _ in 0..layers {
+                deep_sin.push(')');
+            }
+
+            let subs_req =
+                Request::new("subs", "x", &deep_sin).with_operand("binding", "x = y + 1");
+            let mut default_ctx = context(Limits::new());
+            let bounded = execute(&subs_req, &mut default_ctx);
+            assert_limit(error(&bounded), LimitField::Depth);
+            assert_eq!(default_ctx.retained(), Storage::ZERO);
+
+            let mut subs_ctx = context(raised);
+            let subs_out = execute(&subs_req, &mut subs_ctx);
+            assert!(
+                subs_out.result().is_ok(),
+                "deep subs failed: {:?}",
+                subs_out.result()
+            );
+            assert_eq!(subs_ctx.retained(), Storage::ZERO);
+            let subs_line =
+                String::from_utf8(serialize(&subs_out, &mut subs_ctx).unwrap()).unwrap();
+            assert_shape(&subs_line, &subs_out);
+            assert!(subs_line.contains("1 + y"));
+
+            let fsubs_req = Request::new("f-subs", "x", &deep_sin)
+                .with_operand("scope", "x: real")
+                .with_operand("binding", "x = y + 1");
+            let mut fsubs_ctx = context(raised);
+            let fsubs_out = execute(&fsubs_req, &mut fsubs_ctx);
+            assert!(
+                fsubs_out.result().is_ok(),
+                "deep f-subs failed: {:?}",
+                fsubs_out.result()
+            );
+            assert_eq!(fsubs_ctx.retained(), Storage::ZERO);
+            let fsubs_line =
+                String::from_utf8(serialize(&fsubs_out, &mut fsubs_ctx).unwrap()).unwrap();
+            assert_shape(&fsubs_line, &fsubs_out);
+            assert_eq!(fields(&fsubs_line)[6], "is_real(1 + y)");
+
+            // 2. 250-layer nested rational expression via `at` at `x = 2`.
+            let rat_layers = 250_usize;
+            let mut deep_rat = String::with_capacity(rat_layers * 8 + 16);
+            for _ in 0..rat_layers {
+                deep_rat.push_str("(x + (");
+            }
+            deep_rat.push_str("1/(x - 1)");
+            for _ in 0..rat_layers {
+                deep_rat.push_str("))");
+            }
+            let at_req = Request::new("at", "x", &deep_rat).with_operand("point", "2");
+            let mut default_at = context(Limits::new());
+            let bounded_at = execute(&at_req, &mut default_at);
+            assert_limit(error(&bounded_at), LimitField::Depth);
+            assert_eq!(default_at.retained(), Storage::ZERO);
+
+            let mut at_ctx = context(raised);
+            let at_out = execute(&at_req, &mut at_ctx);
+            assert!(
+                at_out.result().is_ok(),
+                "deep at failed: {:?}",
+                at_out.result()
+            );
+            assert_eq!(at_ctx.retained(), Storage::ZERO);
+            let at_line = String::from_utf8(serialize(&at_out, &mut at_ctx).unwrap()).unwrap();
+            assert_eq!(at_line, "value\t0\t0\t0\t501\n");
+        })
+        .expect("spawn 2 MiB stack thread");
+
+    handle
+        .join()
+        .expect("deep subs/f-subs/at 2 MiB stack thread panicked");
+}

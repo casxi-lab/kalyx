@@ -2913,7 +2913,7 @@ fn function_diff_and_rat_diff_1000_seeded_random_requests_never_panic() {
         .spawn(|| {
             let nested = nested_frames();
             let max_fallback_bytes = fallback_bound();
-            assert_eq!(max_fallback_bytes, 656);
+            assert_eq!(max_fallback_bytes, 674);
 
             let mut successes = [0_u64; 2];
             let mut errors = [0_u64; 2];
@@ -3300,7 +3300,7 @@ fn f_series_1000_seeded_random_requests_never_panic() {
         .spawn(|| {
             let nested = nested_frames();
             let max_fallback_bytes = fallback_bound();
-            assert_eq!(max_fallback_bytes, 656);
+            assert_eq!(max_fallback_bytes, 674);
 
             let mut evaluated = 0_u64;
             let mut unevaluated = 0_u64;
@@ -3385,7 +3385,7 @@ fn random_requests_include_alg_at_with_bounded_nested_frames() {
     let nested = nested_frames();
     assert_eq!(nested, 1);
     let max_fallback_bytes = fallback_bound();
-    assert_eq!(max_fallback_bytes, 656);
+    assert_eq!(max_fallback_bytes, 674);
 
     let mut alg_at_total = 0_u64;
     let mut alg_at_nested = 0_u64;
@@ -3583,7 +3583,7 @@ fn seeded_1000_random_real_algebraic_requests_never_panic() {
         .spawn(|| {
             let nested = nested_frames();
             let max_fallback_bytes = fallback_bound();
-            assert_eq!(max_fallback_bytes, 656);
+            assert_eq!(max_fallback_bytes, 674);
 
             let mut values = 0_u64;
             let mut errors = 0_u64;
@@ -3720,4 +3720,261 @@ fn seeded_1000_random_real_algebraic_requests_never_panic() {
     handle
         .join()
         .expect("real-alg random 2 MiB stack thread panicked");
+}
+
+const SUBS_AT_RANDOM_SEED: u64 = 0x50B5_A700_1234_5678;
+const SUBS_AT_RANDOM_CASES: u64 = 1_000;
+
+fn subs_at_random_request(index: u64) -> (Request, Limits, bool) {
+    let mut rng = SplitMix64(SUBS_AT_RANDOM_SEED ^ index.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let op = match index % 3 {
+        0 => "subs",
+        1 => "f-subs",
+        _ => "at",
+    };
+
+    let vars = ["x", "y", "t", "1bad", "pi", ""];
+    let var = if op == "at" && rng.below(10) == 0 {
+        rng.pick(&vars)
+    } else if op == "at" && rng.below(4) == 0 {
+        "t"
+    } else {
+        "x"
+    };
+
+    let inputs = [
+        "x - y",
+        "x^2 + y*z",
+        "1/x",
+        "sqrt(x^2) + log(y)",
+        "(x^2 - 1)/(x - 1)",
+        "0*(1/x)",
+        "(1/x)^0",
+        "1/t",
+        "sin(x) + cos(y)",
+        "piecewise(x != 0, 1/x, 0)",
+        "substitute(rootn(x, 3), x = 8) + derivative(rootn(x, 3), x, 2)",
+        "1/0",
+        "x +",
+        "",
+    ];
+    let scopes = [
+        "",
+        "x: real",
+        "x: positive, y: nonzero",
+        "x: integer",
+        "x: positive, x: negative",
+        "x: badprop",
+    ];
+    let bindings = [
+        "x = y",
+        "y = x",
+        "x = x + 1",
+        "x = 0",
+        "x = -3",
+        "x = 3/2",
+        "z = 2",
+        "x = 1/0",
+        "x = 1+",
+        "x =",
+        "2x = 1",
+        "pi = 1",
+        "x == 1",
+        "no_equals",
+    ];
+    let points = [
+        "2",
+        "1",
+        "0",
+        "1/2 + 1/3",
+        "-5/7",
+        "x",
+        "pi",
+        "sqrt(2)",
+        "1/0",
+        "1+",
+    ];
+
+    let input = rng.pick(&inputs);
+    let mut req = Request::new(op, var, input);
+
+    match op {
+        "subs" => {
+            let count = if rng.below(15) == 0 {
+                0
+            } else {
+                1 + rng.below(3)
+            };
+            for _ in 0..count {
+                req = req.with_operand("binding", rng.pick(&bindings));
+            }
+        }
+        "f-subs" => {
+            if rng.below(3) < 2 {
+                let s = rng.pick(&scopes);
+                if !s.is_empty() {
+                    req = req.with_operand("scope", s);
+                }
+            }
+            let count = rng.below(4);
+            for _ in 0..count {
+                req = req.with_operand("binding", rng.pick(&bindings));
+            }
+        }
+        _ => {
+            if rng.below(20) != 0 {
+                req = req.with_operand("point", rng.pick(&points));
+            }
+        }
+    }
+
+    let limits = if rng.below(12) == 0 {
+        Limits::new().with_max_work(rng.below(26))
+    } else if rng.below(16) == 0 {
+        Limits::new().with_max_nodes(1 + rng.below(12))
+    } else {
+        Limits::new()
+    };
+    let cancel_before = rng.below(20) == 0;
+    (req, limits, cancel_before)
+}
+
+#[test]
+fn seeded_1000_random_subs_f_subs_and_at_requests_never_panic() {
+    let handle = std::thread::Builder::new()
+        .name("subs-at-random-2mib-stack".to_owned())
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let nested = nested_frames();
+            let max_fallback_bytes = fallback_bound();
+            assert_eq!(max_fallback_bytes, 674);
+
+            let mut values = 0_u64;
+            let mut errors = 0_u64;
+            let mut seen_kinds: BTreeMap<String, u64> = BTreeMap::new();
+
+            for index in 0..SUBS_AT_RANDOM_CASES {
+                let (request, limits, cancel_before) = subs_at_random_request(index);
+                let found = catch_unwind(AssertUnwindSafe(|| -> Result<String, String> {
+                    let flag = CancelFlag::new();
+                    if cancel_before {
+                        flag.cancel();
+                    }
+                    let mut ctx = Context::new(limits, flag);
+                    let outcome = execute(&request, &mut ctx);
+                    if ctx.retained() != Storage::ZERO || ctx.open_frames() != 0 {
+                        return Err(format!(
+                            "leaked retained/frames after execute: frames={}",
+                            ctx.open_frames()
+                        ));
+                    }
+                    let tag = match outcome.result() {
+                        Ok(Settled::Value(_)) => "value".to_owned(),
+                        Ok(other) => {
+                            return Err(format!("unexpected settled outcome {other:?}"));
+                        }
+                        Err(error) => {
+                            if !matches!(
+                                error.kind(),
+                                ErrorKind::ResourceLimit
+                                    | ErrorKind::Cancelled
+                                    | ErrorKind::Fault(
+                                        FaultKind::Syntax
+                                            | FaultKind::Unsupported
+                                            | FaultKind::InvalidBinding
+                                            | FaultKind::UnknownSymbol
+                                            | FaultKind::NotPolynomial
+                                            | FaultKind::DivisionByZero
+                                            | FaultKind::OutsideDomain
+                                            | FaultKind::NonIntegerExponent
+                                            | FaultKind::ContradictoryAssumptions
+                                    )
+                            ) {
+                                return Err(format!("unlisted error kind {:?}", error.kind()));
+                            }
+                            if error.frames().len() > 1 + nested {
+                                return Err(format!(
+                                    "frame depth {} exceeds 1 + {nested}",
+                                    error.frames().len()
+                                ));
+                            }
+                            let mut fb_ctx = Context::new(Limits::new(), CancelFlag::new());
+                            let fb = serialize(&outcome, &mut fb_ctx).map_err(|e| {
+                                format!("fallback serialize failed: {:?}", e.kind())
+                            })?;
+                            if fb.len() > max_fallback_bytes {
+                                return Err(format!(
+                                    "fallback line {} bytes > {max_fallback_bytes}",
+                                    fb.len()
+                                ));
+                            }
+                            match error.exceeded().map(|e| e.id()) {
+                                Some(LimitId::Field(field)) => {
+                                    format!("ResourceLimit {}", field.name())
+                                }
+                                Some(_) => "ResourceLimit parameter".to_owned(),
+                                None => format!("{:?}", error.kind()),
+                            }
+                        }
+                    };
+                    let ser = serialize(&outcome, &mut ctx);
+                    if ctx.retained() != Storage::ZERO || ctx.open_frames() != 0 {
+                        return Err(format!(
+                            "leaked retained/frames after serialize: frames={}",
+                            ctx.open_frames()
+                        ));
+                    }
+                    match &ser {
+                        Ok(bytes) => {
+                            let _ = verify_line_format_safe(bytes)?;
+                        }
+                        Err(err)
+                            if err.kind() == ErrorKind::ResourceLimit
+                                || (cancel_before && err.kind() == ErrorKind::Cancelled) => {}
+                        Err(err) => {
+                            return Err(format!("unexpected serialize error: {:?}", err.kind()));
+                        }
+                    }
+                    Ok(tag)
+                }));
+                let tag = match found {
+                    Ok(Ok(tag)) => tag,
+                    Ok(Err(msg)) => panic!(
+                        "subs/f-subs/at random request {index} (seed {SUBS_AT_RANDOM_SEED:#x}): {msg}"
+                    ),
+                    Err(_) => panic!(
+                        "subs/f-subs/at random request {index} (seed {SUBS_AT_RANDOM_SEED:#x}) panicked"
+                    ),
+                };
+                if tag == "value" {
+                    values += 1;
+                } else {
+                    errors += 1;
+                    *seen_kinds.entry(tag).or_default() += 1;
+                }
+            }
+
+            assert!(values > 0, "expected successful subs/f-subs/at values");
+            assert!(errors > 0, "expected error outcomes");
+            for required_err in [
+                "Fault(InvalidBinding)",
+                "Fault(OutsideDomain)",
+                "Fault(DivisionByZero)",
+                "Fault(Syntax)",
+                "Fault(UnknownSymbol)",
+                "Fault(NotPolynomial)",
+                "Fault(ContradictoryAssumptions)",
+            ] {
+                assert!(
+                    seen_kinds.get(required_err).copied().unwrap_or(0) > 0,
+                    "missing required error kind {required_err} in {seen_kinds:?}"
+                );
+            }
+            assert_eq!(values + errors, SUBS_AT_RANDOM_CASES);
+        })
+        .expect("spawn 2 MiB stack thread");
+
+    handle
+        .join()
+        .expect("subs/f-subs/at random 2 MiB stack thread panicked");
 }

@@ -83,7 +83,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
         .collect()
 }
 
-// The dispatch table holds the thirty-seven operations of this release, each
+// The dispatch table holds the forty operations of this release, each
 // once, and a lookup finds each by its name, byte for byte, and nothing else.
 // The operation index of the contract names the same operations in the same
 // order: the table is the one place that registers an operation, by name.
@@ -91,7 +91,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
 // its order, and no other name after the first of them, so it changes with
 // the table.
 #[test]
-fn the_dispatch_table_holds_all_thirty_seven_operations() {
+fn the_dispatch_table_holds_all_forty_operations() {
     assert_eq!(
         OPERATIONS,
         [
@@ -132,6 +132,9 @@ fn the_dispatch_table_holds_all_thirty_seven_operations() {
             ("alg-compare", CommandOperation::AlgCompare),
             ("minpoly", CommandOperation::Minpoly),
             ("alg-at", CommandOperation::AlgAt),
+            ("f-subs", CommandOperation::FSubs),
+            ("subs", CommandOperation::Subs),
+            ("at", CommandOperation::At),
         ]
     );
     for (name, operation) in OPERATIONS {
@@ -162,7 +165,7 @@ fn the_dispatch_table_holds_all_thirty_seven_operations() {
             "squarefree" => "`Answer::Squarefree`",
             "roots" | "refine" => "`Answer::Roots`",
             "count-roots" => "`Answer::RootCount`",
-            "fexpr" | "f-refine" | "f-diff" => "`Answer::FunctionValue`",
+            "fexpr" | "f-refine" | "f-diff" | "f-subs" => "`Answer::FunctionValue`",
             "factor" => "`Answer::Factorization`",
             "apart" => "`Answer::PartialFractions`",
             "rat-diff" => "`Answer::RationalFunction`",
@@ -1276,7 +1279,7 @@ fn every_nested_category_writes_its_frame_in_the_location() {
 /// $B = 181 + K + Q + M + 20 + d \cdot (N + 22)$.
 const K: u64 = 24;
 const Q: u64 = 24;
-const M: u64 = 365;
+const M: u64 = 383;
 const N: u64 = 20;
 const B: u64 = 181 + K + Q + M + 20 + (NESTED_FRAMES as u64) * (N + 22);
 
@@ -1652,7 +1655,12 @@ fn longest_message() -> u64 {
     let role = OPERATIONS
         .iter()
         .flat_map(|(_, operation)| signature(*operation).roles)
-        .filter(|role| role.presence == Presence::Required)
+        .filter(|role| {
+            matches!(
+                role.presence,
+                Presence::Required | Presence::RequiredRepeatable
+            )
+        })
         .map(|role| role.name.len() as u64)
         .max()
         .unwrap_or(0);
@@ -1670,10 +1678,10 @@ fn longest_message() -> u64 {
 // operation; the contract states these values and $B$.
 #[test]
 fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
-    assert_eq!(B, 656);
+    assert_eq!(B, 674);
     const { assert!(B <= 65_536) };
     assert_eq!(longest_message(), M, "the longest message of the sources");
-    assert!(CONTRACT.contains("$B = 656$"), "the contract states B");
+    assert!(CONTRACT.contains("$B = 674$"), "the contract states B");
     let d = NESTED_FRAMES as u64;
     for (quantity, value) in [("K", K), ("Q", Q), ("M", M), ("d", d), ("N", N)] {
         let stated = format!("${quantity} = {value}$");
@@ -2227,7 +2235,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
 // command-contract completeness wording invariants together.
 #[test]
 fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
-    the_dispatch_table_holds_all_thirty_seven_operations();
+    the_dispatch_table_holds_all_forty_operations();
     the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape();
     assert!(
         CONTRACT.contains("An answer whose completeness is partial or unsolved,"),
@@ -2270,8 +2278,8 @@ fn value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass() {
     a_fallback_line_with_d_nested_frames_fits_its_bound();
 }
 
-// Checks the 30 value kinds, 37 registered operations, updated fallback-line
-// bounds (M = 365, B = 656 <= 65,536), and public API lists together.
+// Checks the 30 value kinds (unchanged), all 40 registered operations, updated
+// fallback-line bounds (M = 383, B = 674 <= 65,536), and public API lists.
 #[test]
 fn value_kinds_30_operations_37_fallback_bounds_and_api_lists_pass() {
     value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass();
@@ -2280,8 +2288,8 @@ fn value_kinds_30_operations_37_fallback_bounds_and_api_lists_pass() {
         "| Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |",
     );
     assert_eq!(rows.len(), 30);
-    assert_eq!(OPERATIONS.len(), 37);
-    assert_eq!((M, B), (365, 656));
+    assert_eq!(OPERATIONS.len(), 40);
+    assert_eq!((M, B), (383, 674));
 }
 
 // Verifies through the public `mgcd` and `mfactor` command entries that both
