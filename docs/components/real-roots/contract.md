@@ -557,8 +557,8 @@ tests in `tests/command.rs`, `tests/slices.rs`, `tests/random_requests.rs`,
   verifying zero panics, listed outcomes, deterministic execution and
   serialization, nested-frame bounds, and bounded fallback lines;
 - `value_kinds_public_enums_root_names_and_completeness_checks_pass`,
-  `value_kinds_30_operations_37_fallback_bounds_and_api_lists_pass`, and
-  `the_dispatch_table_holds_all_thirty_seven_operations` in
+  `value_kinds_30_operations_40_fallback_bounds_and_api_lists_pass`, and
+  `the_dispatch_table_holds_all_forty_operations` in
   `src/command/tests.rs`, along with
   `the_crate_root_has_exactly_the_listed_public_names` and
   `every_public_enum_is_listed_and_non_exhaustive_but_the_exceptions` in

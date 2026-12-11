@@ -2281,7 +2281,7 @@ fn value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass() {
 // Checks the 30 value kinds (unchanged), all 40 registered operations, updated
 // fallback-line bounds (M = 383, B = 674 <= 65,536), and public API lists.
 #[test]
-fn value_kinds_30_operations_37_fallback_bounds_and_api_lists_pass() {
+fn value_kinds_30_operations_40_fallback_bounds_and_api_lists_pass() {
     value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass();
     let rows = table_rows(
         SEMANTICS,

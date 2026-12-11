@@ -706,14 +706,15 @@ chosen by an explicit parameter or echoed in the result.
 
 ## Command interface
 
-Seven operations of the [command entry](../command/contract.md#the-dispatch-table)
-belong to this component. `fexpr`, `simplify`, `f-refine`, `ask`, and `f-ask` do
-not read `Request::variable`, whereas `f-diff` reads `Request::variable` as its
-differentiation variable and `f-series` reads `Request::variable` as its
-expansion variable; for all seven, a missing or whitespace-only `input`
-fails with `Fault(Syntax)` at the end of `input` with no fallback. Scope
-operands take literal `scope_input` syntax only; session scope names are not
-supported in this release.
+Ten operations of the [command entry](../command/contract.md#the-dispatch-table)
+belong to this component. `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`,
+`f-subs`, and `subs` do not read `Request::variable`, whereas `f-diff` reads
+`Request::variable` as its differentiation variable, `f-series` reads
+`Request::variable` as its expansion variable, and `at` reads
+`Request::variable` as its rational-function variable; for all ten, a missing
+or whitespace-only `input` fails with `Fault(Syntax)` at the end of `input`
+with no fallback. Scope operands take literal `scope_input` syntax only;
+session scope names are not supported in this release.
 
 ### `fexpr`
 
