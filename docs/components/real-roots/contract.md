@@ -502,3 +502,36 @@ tests in `tests/command.rs`, `tests/slices.rs`, `tests/random_requests.rs`,
   along with `the_crate_root_has_exactly_the_listed_public_names` and
   `every_public_enum_is_listed_and_non_exhaustive_but_the_exceptions` in
   `tests/root_names.rs`.
+
+The real algebraic number integration and fixture tests in
+`tests/real_algebraic.rs` exercise:
+
+- `real_algebraic_fixture_128_rows_match_expected`: full 128-row replay of
+  `tests/fixtures/real_algebraic.tsv` (`32` rows each of `+`, `-`, `*`, and `/`)
+  verifying resultant arithmetic, canonical equality, comparison, minimal
+  polynomials, and root indices;
+- `real_algebraic_arithmetic_comparison_and_minpoly_match_oracles`: higher-degree
+  arithmetic (`sqrt(2) + sqrt(3)` and Vieta's formulas for `x^3 - 3*x + 1`),
+  zero-charge `DivisionByZero` checks, $0^0 = 1$, negative powers, real-branch
+  odd/even `nth_root`, `from_root` domain/exponent checks, close distinct-minpoly
+  comparisons, and `evaluate_algebraic_term`;
+- `real_algebraic_zero_test_returns_proved_or_refuted_evidence`: type-level
+  `Evidence::Proved` / `Evidence::Refuted` zero-testing with zero work charged
+  and never returning `NumericEvidence` or `Unknown`;
+- `same_real_algebraic_number_has_one_canonical_identity`: canonical identity
+  `(minpoly, index)` and display invariance across reducible vs. irreducible
+  polynomials, arithmetic cancellation, radical denesting, rational folding, and
+  polynomial ring variable names;
+- `rational_function_algebraic_evaluation_preserves_excluded_points`: exact
+  evaluation of polynomials and rational functions at algebraic points while
+  rejecting poles and removable holes (`0/(x^2 - 2)`, `(x^2 - 2)/(x^2 - 2)`)
+  with `FaultKind::OutsideDomain`;
+- `real_algebraic_display_is_deterministic_and_charges_exact_output_bytes`:
+  deterministic display, exact `Context::output_used` byte accounting, and
+  one-below `OutputBytes` limit rejection;
+- `real_algebraic_exact_limits_and_one_below_preserve_state`,
+  `real_algebraic_cancellation_at_every_charge_point_preserves_state`, and
+  `real_algebraic_deep_expression_passes_on_2mib_stack`: exact-limit and
+  one-below `Work` / `Nodes` / `StorageBytes` rejection, exhaustive `1..=K`
+  cancellation rollback preserving caller values and `Context::retained()`, and
+  deep algebraic expression evaluation on an explicit `2 MiB` thread stack.
