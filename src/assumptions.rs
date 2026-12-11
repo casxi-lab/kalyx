@@ -677,6 +677,10 @@ impl Assumptions {
                     // so it is a nonzero non-integer real number (positive or
                     // negative non-integer real).
                     values.push(8 | 16);
+                } else if node.as_complex_algebraic().is_some() {
+                    // Every canonical complex algebraic constant is strictly
+                    // non-real (Im != 0), matching the non-real complex class.
+                    values.push(32);
                 } else {
                     return Err(internal(
                         "constant term without named or algebraic identity",

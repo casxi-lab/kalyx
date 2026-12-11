@@ -264,6 +264,16 @@ impl ComplexAlgebraic {
         }
     }
 
+    /// Returns the minimal polynomial directly when this complex algebraic
+    /// number is non-real (`None` for real values).
+    #[must_use]
+    pub(crate) const fn nonreal_minpoly(&self) -> Option<&Polynomial<Rationals>> {
+        match &self.repr {
+            ComplexAlgebraicRepr::Real(_) => None,
+            ComplexAlgebraicRepr::NonReal { minpoly, .. } => Some(minpoly),
+        }
+    }
+
     /// Returns the 0-based canonical root index: the ascending real-root index
     /// for real values (`RealAlgebraic::root_index`), or the ascending
     /// `(Re, Im)` all-root index among all complex roots of the minimal

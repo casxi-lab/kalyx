@@ -1228,16 +1228,16 @@ arithmetic on algebraic numbers:
 For $q \gt 0$, after step 3, $x^n - q$ is irreducible by Capelli's theorem
 (S. Lang, Algebra, chapter VI, §9): $x^n - a$ is irreducible over a field
 $K$ exactly when $a \notin K^p$ for every prime $p$ that divides $n$, and
-$a \notin -4K^4$ when $4$ divides $n$. Whether $q$ is a $d$-th power is
-tested by the integer $d$-th roots of its numerator and its denominator. The
-constructor tests every divisor $d \ge 2$ of the degree that remains, from 2
-upwards while $d$ is below the bit length of the radicand that remains, and
-tests $d$ again after each reduction by it. It tests the composite
-divisors too, although none of them applies once its prime factors have been
-taken out, so the result is that of the primes. The number of tests is
-therefore at most the number of divisors of $n$ plus the number of
-reductions, which is at most $\log_2 n$, and is not bounded by $\log_2 n$
-alone; the [terms contract](components/terms/contract.md#the-call-constructor)
+$a \notin -4K^4$ when $4$ divides $n$. Whether $q$ is a $p$-th power is
+tested by the integer $p$-th roots of its numerator and its denominator. The
+constructor factors the degree $n$ into distinct primes by trial division while
+the trial divisor is below the bit length of the radicand that remains, strips
+each prime factor from the unfactored degree, and tests only prime divisors $p$
+below the bit length of the remaining radicand (retesting $p$ after each
+reduction by it). Composite divisors are never tested with integer roots. The
+number of root tests is therefore at most the number of distinct prime factors
+of $n$ plus the number of reductions, which is at most $2 \log_2 n$; the
+[terms contract](components/terms/contract.md#the-call-constructor)
 states the search and its charges. Steps 4 and 5 cover every principal root in
 $\mathbb{Q}(i)$ that is not rational. The parsed `sqrt(2)` and the algebraic
 number $(x^2 - 2, 1)$ are therefore the same call `sqrt(2)`, and the complex

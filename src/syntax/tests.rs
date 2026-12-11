@@ -69,7 +69,8 @@ fn check_postorder(label: &str, nodes: &[super::tree::SyntaxNode]) {
                 list
             }
             SyntaxShape::Comparison { left, right, .. } => vec![*left, *right],
-            SyntaxShape::RealRoot { polynomial, index } => vec![*polynomial, *index],
+            SyntaxShape::RealRoot { polynomial, index }
+            | SyntaxShape::ComplexRoot { polynomial, index } => vec![*polynomial, *index],
         };
         for operand in operands {
             assert!(operand < index, "{label}");

@@ -418,7 +418,9 @@ fn multiple_of(term: &Term, constant: NamedConstant) -> Option<Rational> {
                 None
             }
         }
-        TermShape::Constant(ConstantShape::RealAlgebraic(_)) => None,
+        TermShape::Constant(
+            ConstantShape::RealAlgebraic(_) | ConstantShape::ComplexAlgebraic(_),
+        ) => None,
         TermShape::Product(coefficient) => {
             if term.0.children.len() == 1
                 && matches!(node::constant_of(&term.0.children[0]), Some(found) if found == constant)
@@ -568,7 +570,9 @@ fn point_slot(items: &FunctionItems, operand: &Term) -> Option<FunctionPointValu
                 None
             }
         }
-        TermShape::Constant(ConstantShape::RealAlgebraic(_)) => None,
+        TermShape::Constant(
+            ConstantShape::RealAlgebraic(_) | ConstantShape::ComplexAlgebraic(_),
+        ) => None,
         TermShape::Symbol(_)
         | TermShape::Call(_)
         | TermShape::Power(_)

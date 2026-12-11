@@ -8,11 +8,11 @@
 //!
 //! 1. $n = 1$ gives $q$;
 //! 2. $q = 0$ gives 0;
-//! 3. for $q \gt 0$, the integers $d$ from 2 upwards are tried, and each
-//!    that divides $n$ is taken as long as $q$ is the $d$-th power of a
-//!    rational, which replaces $q$ and $n$ by $q^{1/d}$ and $n / d$; a
-//!    divisor that is not prime never applies, so the end is that of the
-//!    primes;
+//! 3. for $q \gt 0$, the distinct prime factors $p$ of $n$ are found in
+//!    ascending order by trial division, and each $p$ below the bit length of
+//!    $q$ is taken as long as $q$ is the $p$-th power of a rational, replacing
+//!    $q$ and $n$ by $q^{1/p}$ and $n / p$; composite divisors are never
+//!    tested;
 //! 4. for $q \lt 0$ and $n = 2$, $\sqrt{q} = i \sqrt{-q}$, with $\sqrt{-q}$
 //!    normalized by step 3, so $\sqrt{-4} = 2i$;
 //! 5. for $q = -4t^4$ with a rational $t \gt 0$ and $n = 4$, the root is
@@ -32,12 +32,12 @@
 //! $r / d$, Newton's method descends to $r$. Both compare $x^d$ with $a$
 //! through $\lfloor a / x^{d-1} \rfloor$, computed by $d - 1$ divisions
 //! rounded down, so no number larger than $a$ is formed. A $d$-th power
-//! other than 1 has at least $d + 1$ bits, so the search stops at the
-//! degree or at the bit length of $q$, whichever comes first. Each step of
-//! the search charges one unit: each integer $d$ that it reaches, a divisor
-//! of the degree or not, and $d$ again after each reduction by it. Each bit
-//! chosen and each step of Newton's method charges one unit as well,
-//! besides the operations of the exact numbers.
+//! other than 1 has at least $d + 1$ bits, so trial division stops once no
+//! unfactored part of $n$ remains or the trial divisor reaches the bit length
+//! of $q$, whichever comes first. Each trial step charges one unit, each
+//! division that strips a prime factor from the unfactored degree charges one
+//! unit, and each prime-power test charges one unit, besides the operations of
+//! the exact numbers.
 //!
 //! A root of a literal degree $n$ is `sqrt(u)`, of the degree 2, or
 //! `rootn(u, n)` whose degree is an integer $n \ge 2$, a registered call;
@@ -153,28 +153,64 @@ fn positive_root(value: &Rational, degree: i64, context: &mut Context) -> Result
     reduce_root(value.clone(), degree, context)
 }
 
-/// The integers $d$ from 2 upwards, while $d$ is at most the degree and
-/// below the bit length of `value`, which is positive and not 1: each $d$
-/// that divides `degree` is taken as long as the value is a $d$-th power.
-/// One unit for each step, that is for each $d$ reached, a divisor of the
-/// degree or not, and for $d$ again after each reduction by it.
+/// Factors `degree` into distinct primes by trial division and reduces
+/// `(value, degree)` by each prime factor `p` below the bit length of `value`
+/// as long as `value` is a `p`-th power. Composite divisors are never tested
+/// with `rational_root`.
 fn reduce_root(value: Rational, degree: i64, context: &mut Context) -> Result<(Rational, i64)> {
     let mut value = value;
     let mut degree = degree;
+    let mut remaining = degree;
     let mut divisor: i64 = 2;
-    while divisor <= degree && exponent::magnitude(divisor) < rational_bits(&value) {
+    while remaining > 1 && exponent::magnitude(divisor) < rational_bits(&value) {
         context.charge(1)?;
-        let root = if degree % divisor == 0 {
-            rational_root(&value, divisor, context)?
+        if divisor > remaining / divisor {
+            let prime = remaining;
+            remaining = 1;
+            let (next_value, next_degree) = reduce_by_prime(value, degree, prime, context)?;
+            value = next_value;
+            degree = next_degree;
+        } else if remaining % divisor == 0 {
+            remaining = strip_factor(remaining, divisor, context)?;
+            let (next_value, next_degree) = reduce_by_prime(value, degree, divisor, context)?;
+            value = next_value;
+            degree = next_degree;
+            divisor += 1;
         } else {
-            None
-        };
-        match root {
+            divisor += 1;
+        }
+    }
+    Ok((value, degree))
+}
+
+/// Divides every factor of `divisor` out of `remaining`, charging one unit per
+/// division.
+fn strip_factor(mut remaining: i64, divisor: i64, context: &mut Context) -> Result<i64> {
+    while remaining % divisor == 0 {
+        context.charge(1)?;
+        remaining /= divisor;
+    }
+    Ok(remaining)
+}
+
+/// Repeatedly replaces `(value, degree)` by `(value^(1/prime), degree / prime)`
+/// while `prime` divides `degree`, `prime` is below the bit length of `value`,
+/// and `value` is an exact `prime`-th power of a rational.
+fn reduce_by_prime(
+    mut value: Rational,
+    mut degree: i64,
+    prime: i64,
+    context: &mut Context,
+) -> Result<(Rational, i64)> {
+    let mut more = true;
+    while more && degree % prime == 0 && exponent::magnitude(prime) < rational_bits(&value) {
+        context.charge(1)?;
+        match rational_root(&value, prime, context)? {
             Some(root) => {
                 value = root;
-                degree /= divisor;
+                degree /= prime;
             }
-            None => divisor += 1,
+            None => more = false,
         }
     }
     Ok((value, degree))

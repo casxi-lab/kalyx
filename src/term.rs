@@ -102,7 +102,7 @@ use std::rc::Rc;
 
 use crate::context::{Storage, StorageCost};
 use crate::number::Rational;
-use crate::real_roots::RealAlgebraic;
+use crate::real_roots::{ComplexAlgebraic, RealAlgebraic};
 use crate::{Context, Result};
 use node::{ConstantShape, TermNode, TermShape};
 
@@ -160,8 +160,8 @@ pub struct Term(Rc<TermNode>);
 pub enum TermKind {
     /// An exact rational number.
     Number,
-    /// A constant of rank 1: a named constant ($\pi$ or $i$) or a canonical
-    /// real algebraic constant, each an exact number other than 0.
+    /// A constant of rank 1: a named constant ($\pi$ or $i$), or a canonical
+    /// real or complex algebraic constant, each an exact number other than 0.
     Constant,
     /// A symbol.
     Symbol,
@@ -426,6 +426,30 @@ impl Term {
     /// an internal invariant is broken.
     pub fn from_real_algebraic(value: &RealAlgebraic, context: &mut Context) -> Result<Self> {
         algebraic::from_real_algebraic(value, context)
+    }
+
+    /// Embeds a canonical [`ComplexAlgebraic`] number into a canonical [`Term`].
+    ///
+    /// Follows the five-rule embedding of the term core contract:
+    ///
+    /// - real values (degree 1 rationals and real irrationals) embed via
+    ///   [`Term::from_real_algebraic`];
+    /// - non-real degree 2 values ($m = x^2 + p x + r$, $a = -p/2$,
+    ///   $\Delta = p^2/4 - r < 0$) embed as $a - i\sqrt{-\Delta}$ (index 0) or
+    ///   $a + i\sqrt{-\Delta}$ (index 1);
+    /// - non-real degree $n \ge 3$ principal roots of negative monic binomials
+    ///   $m = x^n - q$ ($q < 0$, index $n - 1$) embed as `rootn(q, n)`;
+    /// - every other non-real complex algebraic number embeds as a rank-1
+    ///   complex algebraic constant carrying the dense ascending-degree
+    ///   coefficients of $m$ and its 0-based ascending `(Re, Im)` all-root
+    ///   index, displaying as `croot(m, k)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ResourceLimit`, `Cancelled`, `DeadlineExceeded`, or
+    /// `Fault(Internal)` if an internal invariant fails.
+    pub fn from_complex_algebraic(value: &ComplexAlgebraic, context: &mut Context) -> Result<Self> {
+        algebraic::from_complex_algebraic(value, context)
     }
 
     /// The canonical term of the call of the registered function `name`
@@ -1008,13 +1032,16 @@ impl Term {
         }
     }
 
-    /// The name of a named constant: `pi` or `i`. Returns `None` for real
-    /// algebraic constants (see [`as_real_algebraic`](Term::as_real_algebraic)).
+    /// The name of a named constant: `pi` or `i`. Returns `None` for algebraic
+    /// constants (see [`as_real_algebraic`](Term::as_real_algebraic) and
+    /// [`as_complex_algebraic`](Term::as_complex_algebraic)).
     #[must_use]
     pub fn as_constant(&self) -> Option<&str> {
         match &self.0.shape {
             TermShape::Constant(ConstantShape::Named(constant)) => Some(constant.name()),
-            TermShape::Constant(ConstantShape::RealAlgebraic(_))
+            TermShape::Constant(
+                ConstantShape::RealAlgebraic(_) | ConstantShape::ComplexAlgebraic(_),
+            )
             | TermShape::Number(_)
             | TermShape::Symbol(_)
             | TermShape::Call(_)
@@ -1036,7 +1063,30 @@ impl Term {
             TermShape::Constant(ConstantShape::RealAlgebraic(id)) => {
                 Some((&id.coefficients, id.index))
             }
-            TermShape::Constant(ConstantShape::Named(_))
+            TermShape::Constant(ConstantShape::Named(_) | ConstantShape::ComplexAlgebraic(_))
+            | TermShape::Number(_)
+            | TermShape::Symbol(_)
+            | TermShape::Call(_)
+            | TermShape::Power(_)
+            | TermShape::Product(_)
+            | TermShape::Sum(_, _)
+            | TermShape::Condition(_) => None,
+        }
+    }
+
+    /// The canonical `(coefficients, index)` identity of a rank-1 non-real
+    /// complex algebraic constant, where `coefficients` lists the dense
+    /// ascending-degree coefficients `[c_0, c_1, ..., c_{d-1}, 1]` of its
+    /// monic irreducible minimal polynomial ($d \ge 3$, excluding principal
+    /// roots of negative binomials $x^d - q$ with $q < 0$ and `index == d - 1`)
+    /// and `index` is its 0-based ascending `(Re, Im)` all-root index.
+    #[must_use]
+    pub fn as_complex_algebraic(&self) -> Option<(&[Rational], u64)> {
+        match &self.0.shape {
+            TermShape::Constant(ConstantShape::ComplexAlgebraic(id)) => {
+                Some((&id.coefficients, id.index))
+            }
+            TermShape::Constant(ConstantShape::Named(_) | ConstantShape::RealAlgebraic(_))
             | TermShape::Number(_)
             | TermShape::Symbol(_)
             | TermShape::Call(_)
@@ -1206,6 +1256,11 @@ impl fmt::Debug for Term {
                     view.field("name", &named.name());
                 }
                 ConstantShape::RealAlgebraic(id) => {
+                    view.field("degree", &id.coefficients.len().saturating_sub(1));
+                    view.field("index", &id.index);
+                }
+                ConstantShape::ComplexAlgebraic(id) => {
+                    view.field("complex", &true);
                     view.field("degree", &id.coefficients.len().saturating_sub(1));
                     view.field("index", &id.index);
                 }

@@ -282,6 +282,13 @@ fn recount(term: &Term) -> (u64, u64, u64, bool) {
                 }
                 total
             }
+            ConstantShape::ComplexAlgebraic(id) => {
+                let mut total = 5 + bit_length(id.index) + 4;
+                for coeff in &id.coefficients {
+                    total += rational_bytes(coeff) + 4;
+                }
+                total
+            }
         },
         TermShape::Symbol(name) => name.len() as u64,
         TermShape::Call(head) => head.name.len() as u64 + 4 * children,
@@ -1188,27 +1195,29 @@ fn call_charges(c: &mut Context) -> Vec<u64> {
     let kept = work(c, |c| drop(registered("sqrt", &[two], c)));
     assert_eq!(kept, 2);
     charges.push(kept);
-    // rootn(8, 3) = 2: the search takes d = 2, which does not divide 3, 1,
-    // and d = 3, 1; the integer cube root of 8 has m = 1 and s = 1: its
-    // highest bit 2 by 1 doubling, 1; 1 bit chosen, 1, with the halving 1,
-    // the candidate 3, 1, and the divisions 8/3 and 2/3, 2; no bit remains;
-    // the check 8/2, 4/2 and 2/2, 3; `Rational::new` of 2, 1; and the number
-    // node, 1.
+    // rootn(8, 3) = 2: trial division tests d = 2 > 3/2, identifies prime 3
+    // (1 unit), tests prime 3 (1 unit); the integer cube root of 8 has m = 1
+    // and s = 1: its highest bit 2 by 1 doubling, 1; 1 bit chosen, 1, with the
+    // halving 1, the candidate 3, 1, and the divisions 8/3 and 2/3, 2; no bit
+    // remains; the check 8/2, 4/2 and 2/2, 3; `Rational::new` of 2, 1; and the
+    // number node, 1.
     let arguments = [integer(8, c), integer(3, c)];
     let cube = work(c, |c| drop(registered("rootn", &arguments, c)));
     assert_eq!(cube, 1 + 1 + 1 + (1 + 1 + 1 + 2) + 3 + 1 + 1);
     charges.push(cube);
-    // rootn(64, 6) = 2: the search takes d = 2, 1, and the square root of
-    // 64, with m = 3 and s = 1: its highest bit 8 by 3 doublings, 3; 1 bit
-    // chosen, 1, with the halving 1, the candidate 12, 1, and 64/12, 1; the
-    // start 11 of Newton's method, 4 - 1 and 8 + 3, 2; 2 steps, 2, with 64/11
-    // and 64/8, 2, and for the first the difference 5 - 11, its quotient by 2
-    // and the sum, 3; the check 64/8 and 8/8, 2; and `Rational::new` of 8, 1.
-    // Then it takes d = 2 again, 1, which does not divide 3, and d = 3, 1,
-    // with the cube root of 8 as above, 10; and the number node, 1.
+    // rootn(64, 6) = 2: trial step d = 2 (1 unit), strip_factor divides 6 -> 3
+    // (1 unit), reduce_by_prime tests prime 2 (1 unit) and takes the square
+    // root of 64, with m = 3 and s = 1: its highest bit 8 by 3 doublings, 3;
+    // 1 bit chosen, 1, with the halving 1, the candidate 12, 1, and 64/12, 1;
+    // the start 11 of Newton's method, 4 - 1 and 8 + 3, 2; 2 steps, 2, with
+    // 64/11 and 64/8, 2, and for the first the difference 5 - 11, its quotient
+    // by 2 and the sum, 3; the check 64/8 and 8/8, 2; and `Rational::new` of
+    // 8, 1. Then trial step d = 3 > 3/3 identifies prime 3 (1 unit),
+    // reduce_by_prime tests prime 3 (1 unit) with the cube root of 8 as above
+    // (10); and the number node, 1.
     let arguments = [integer(64, c), integer(6, c)];
     let sixth = work(c, |c| drop(registered("rootn", &arguments, c)));
-    let square = 1 + 3 + (1 + 1 + 1 + 1) + 2 + (2 + 2 + 3) + 2 + 1;
+    let square = 1 + 1 + 1 + 3 + (1 + 1 + 1 + 1) + 2 + (2 + 2 + 3) + 2 + 1;
     assert_eq!(sixth, square + 1 + 1 + 10 + 1);
     charges.push(sixth);
     // sqrt(-1) = i: `Rational::negate` and the constant node of i.
@@ -1216,7 +1225,8 @@ fn call_charges(c: &mut Context) -> Vec<u64> {
     let unit = work(c, |c| drop(registered("sqrt", &[minus_one], c)));
     assert_eq!(unit, 1 + 1);
     charges.push(unit);
-    // sqrt(-4) = 2i: `Rational::negate`; the search takes d = 2, 1, and the
+    // sqrt(-4) = 2i: `Rational::negate`; trial step d = 2 > 2/2 identifies
+    // prime 2 (1 unit), reduce_by_prime tests prime 2 (1 unit), and takes the
     // square root of 4, with m = 1 and s = 1: 1 doubling, 1 bit with the
     // halving, the candidate and 4/3, 4, and the check 4/2 and 2/2, 2;
     // `Rational::new` of 2, 1; the constant node of i; and the product of 2
@@ -1226,7 +1236,7 @@ fn call_charges(c: &mut Context) -> Vec<u64> {
     });
     let minus_four = integer(-4, c);
     let imaginary = work(c, |c| drop(registered("sqrt", &[minus_four], c)));
-    assert_eq!(imaginary, 1 + 1 + 1 + 4 + 2 + 1 + 1 + product_two_i);
+    assert_eq!(imaginary, 1 + 1 + 1 + 1 + 4 + 2 + 1 + 1 + product_two_i);
     charges.push(imaginary);
     // sqrt(x)^2 = x: the power, 1; the first round, with the merge of the one
     // item, 1, and the root reduced, 1; the second round, with the merge of
@@ -1975,6 +1985,77 @@ fn real_algebraic_constant_recount_invariants_and_debug() {
     assert_eq!(cancel.as_number(), Some(&Rational::from(1_i64)));
 
     for sample in [&c0, &c1, &c2, &inv, &inv_inv, &cube, &prod, &sum, &cancel] {
+        let (size, depth, bytes, negative) = recount(sample);
+        assert_eq!(sample.size(), size);
+        assert_eq!(sample.depth(), depth);
+        assert_eq!(sample.storage().bytes, bytes);
+        assert_eq!(sample.has_negative_power(), negative);
+        check_invariants(sample, c).unwrap();
+    }
+    assert!(!inv.has_negative_power());
+    assert!(inv_inv.has_negative_power());
+}
+
+#[test]
+fn complex_algebraic_constant_recount_invariants_and_debug() {
+    use crate::coefficient::Rationals;
+    use crate::polynomial::PolynomialRing;
+    use crate::real_roots::ComplexAlgebraic;
+    use crate::syntax::parse;
+
+    let c = &mut context();
+    let ring = PolynomialRing::new(Rationals, "x", c).unwrap();
+    let cubic_term = parse("x^3 - 2", c).unwrap();
+    let cubic_poly = ring.expand(&cubic_term, c).unwrap();
+    let alg0 = ComplexAlgebraic::from_root(&cubic_poly, 0, c).unwrap();
+    let alg1 = ComplexAlgebraic::from_root(&cubic_poly, 1, c).unwrap();
+
+    let quartic_term = parse("x^4 + 1", c).unwrap();
+    let quartic_poly = ring.expand(&quartic_term, c).unwrap();
+    let q0 = ComplexAlgebraic::from_root(&quartic_poly, 0, c).unwrap();
+
+    let c0 = Term::from_complex_algebraic(&alg0, c).unwrap();
+    let c1 = Term::from_complex_algebraic(&alg1, c).unwrap();
+    let cq0 = Term::from_complex_algebraic(&q0, c).unwrap();
+
+    assert_eq!(c0.kind(), TermKind::Constant);
+    assert_eq!(c0.as_constant(), None);
+    assert_eq!(c0.as_real_algebraic(), None);
+    let (coeffs, idx) = c0.as_complex_algebraic().unwrap();
+    assert_eq!(
+        coeffs,
+        &[
+            Rational::from(-2_i64),
+            Rational::from(0_i64),
+            Rational::from(0_i64),
+            Rational::from(1_i64),
+        ]
+    );
+    assert_eq!(idx, 0);
+    assert!(matches!(
+        c0.0.shape,
+        TermShape::Constant(ConstantShape::ComplexAlgebraic(_))
+    ));
+
+    // Shallow Debug output includes complex flag, degree, and index.
+    let dbg = format!("{c1:?}");
+    assert!(dbg.contains("Constant"));
+    assert!(dbg.contains("complex: true"));
+    assert!(dbg.contains("degree: 3"));
+    assert!(dbg.contains("index: 1"));
+
+    // Cached measures match independent recount (5 head bytes for `croot`).
+    let x = symbol("x", c);
+    let pi = Term::constant("pi", c).unwrap();
+    let inv = c1.power(-1, c).unwrap();
+    let inv_inv = inv.power(-1, c).unwrap();
+    let cube = c1.power(3, c).unwrap();
+    let prod = Term::product(&[c0.clone(), pi.clone(), x, c1.clone()], c).unwrap();
+    let sum = Term::sum(&[cq0.clone(), c0.clone(), pi, inv.clone()], c).unwrap();
+    let cancel = Term::product(&[c1.clone(), inv.clone()], c).unwrap();
+    assert_eq!(cancel.as_number(), Some(&Rational::from(1_i64)));
+
+    for sample in [&c0, &c1, &cq0, &inv, &inv_inv, &cube, &prod, &sum, &cancel] {
         let (size, depth, bytes, negative) = recount(sample);
         assert_eq!(sample.size(), size);
         assert_eq!(sample.depth(), depth);

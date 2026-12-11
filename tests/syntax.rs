@@ -1177,7 +1177,6 @@ fn multi_argument_calls_constants_conditions_and_bindings_parse() {
         ("pi 1.", 3, 5),
         ("derivative(x, (x), 1)", 14, 15),
         ("derivative(x, x + 1, 1)", 16, 17),
-        ("croot(x^2 + 1, 0)", 0, 5),
     ] {
         assert_fault(&default_failure(source), FaultKind::Syntax, start, end);
     }
@@ -2016,4 +2015,324 @@ fn algebraic_literal_grammar_rejects_bad_arity_poly_and_index() {
         &LimitId::Field(LimitField::Work)
     );
     assert_eq!(short.retained(), Storage::ZERO);
+}
+
+#[test]
+fn complex_algebraic_literal_grammar_is_additive_and_accepts_croot_p_k() {
+    let parsed_text = |src: &str| -> String {
+        let mut ctx = default_context();
+        parse(src, &mut ctx).unwrap().display(&mut ctx).unwrap()
+    };
+    let c = &mut default_context();
+
+    // Closed-form embeddings (rules 1, 2, 3) match canonical terms directly.
+    assert_eq!(parsed_text("croot(x - 3/5, 0)"), "3/5");
+    assert_eq!(parsed_text("croot(x^2 - 2, 1)"), "sqrt(2)");
+    assert_eq!(parsed_text("croot (x^2 + 1, 0)"), "-i");
+    assert_eq!(parsed_text("croot(x^2 + 1, 1)"), "i");
+    assert_eq!(parsed_text("croot(x^2 - 2*x + 4, 0)"), "1 - i*sqrt(3)");
+    assert_eq!(parsed_text("croot(x^2 - 2*x + 4, 1)"), "1 + i*sqrt(3)");
+    assert_eq!(parsed_text("croot(x^4 + 1, 3)"), "rootn(-1, 4)");
+    assert_eq!(parsed_text("croot(x^3 + 2, 0)"), "-rootn(2, 3)");
+    assert_eq!(parsed_text("croot(x^3 + 2, 2)"), "rootn(-2, 3)");
+    assert_eq!(parsed_text("croot(x^3 - 2, 2)"), "rootn(2, 3)");
+
+    // Structural equality between parsed `croot(...)` and direct canonical terms.
+    let via_croot_sqrt2 = parse("croot(x^2 - 2, 1)", c).unwrap();
+    let via_sqrt2 = parse("sqrt(2)", c).unwrap();
+    assert!(via_croot_sqrt2.equals(&via_sqrt2, c).unwrap());
+
+    let sin_via_croot = parse("sin(croot(x^2 + 1, 0))", c).unwrap();
+    let sin_direct = parse("sin(-i)", c).unwrap();
+    assert!(sin_via_croot.equals(&sin_direct, c).unwrap());
+    assert_eq!(sin_via_croot.display(c).unwrap(), "-sin(i)");
+
+    let via_croot_r4 = parse("croot(x^4 + 1, 3)", c).unwrap();
+    let via_rootn = parse("rootn(-1, 4)", c).unwrap();
+    assert!(via_croot_r4.equals(&via_rootn, c).unwrap());
+
+    // Local unique variable supports any non-reserved symbol name and normalizes display to `x`.
+    let cubic_u = parse("croot(u^3 - 2, 0)", c).unwrap();
+    let cubic_x = parse("croot(-2 + x^3, 0)", c).unwrap();
+    assert!(cubic_u.equals(&cubic_x, c).unwrap());
+    assert_eq!(cubic_u.kind(), TermKind::Constant);
+    assert_eq!(cubic_u.display(c).unwrap(), "croot(-2 + x^3, 0)");
+
+    // Reducible, non-monic, and computed index expressions normalize cleanly.
+    assert_eq!(parsed_text("croot(2*x^2 + 2, 0)"), "-i");
+    assert_eq!(parsed_text("croot((x^2 + 1)*(x - 5), 0)"), "-i");
+    assert_eq!(parsed_text("croot(x^3 - 2, 1 - 1)"), "croot(-2 + x^3, 0)");
+    assert_eq!(
+        parsed_text("croot(x^4 + 1, croot(t - 3, 0))"),
+        "rootn(-1, 4)"
+    );
+
+    // Complex algebraic constants work in arithmetic and never enter N(t).
+    assert_eq!(parsed_text("croot(x^3 - 2, 0) / croot(x^3 - 2, 0)"), "1");
+    assert_eq!(parsed_text("croot(x^3 - 2, 0)^2"), "croot(-2 + x^3, 0)^2");
+
+    // Condition position: comparison LHS and predicates accept `croot(p, k)`.
+    let cmp = parse_condition("croot(x^3 - 2, 0) == croot(x^3 - 2, 0)", c).unwrap();
+    assert_eq!(
+        cmp.display(c).unwrap(),
+        "croot(-2 + x^3, 0) == croot(-2 + x^3, 0)"
+    );
+    let pred = parse_condition("is_complex(croot(x^4 + 1, 0))", c).unwrap();
+    assert_eq!(pred.display(c).unwrap(), "is_complex(croot(1 + x^4, 0))");
+
+    // Additive guarantee: bare `croot` stays an ordinary symbol everywhere.
+    let bare = parse("croot", c).unwrap();
+    assert_eq!(bare.as_symbol(), Some("croot"));
+    assert_eq!(parsed_text("croot + 1"), "1 + croot");
+    assert_eq!(
+        parsed_text("derivative(croot^2, croot, 1)"),
+        "derivative(croot^2, croot, 1)"
+    );
+    let (bname, bval) = parse_binding("croot = 2", c).unwrap();
+    assert_eq!(bname, "croot");
+    assert_eq!(bval.display(c).unwrap(), "2");
+    let scope = parse_scope("croot: real", c).unwrap();
+    assert_eq!(scope.len(), 1);
+    let cmp_bare = parse_condition("croot == 1", c).unwrap();
+    assert_eq!(cmp_bare.display(c).unwrap(), "croot == 1");
+}
+
+#[test]
+fn complex_algebraic_literal_grammar_rejects_bad_arity_poly_and_index() {
+    // Wrong arity fails during reading with Syntax spanning the entire call.
+    for source in ["croot()", "croot(x^2 + 1)", "croot(x^2 + 1, 0, 1)"] {
+        assert_fault(&default_failure(source), FaultKind::Syntax, 0, source.len());
+    }
+
+    // Constant, 0-symbol, zero, or non-polynomial first argument -> OutsideDomain.
+    for source in [
+        "croot(2, 0)",
+        "croot(0, 0)",
+        "croot(x - x, 0)",
+        "croot(pi, 0)",
+        "croot(sin(x), 0)",
+        "croot(1/x, 0)",
+        "croot(x + i, 0)",
+        "croot(sqrt(x), 0)",
+        "croot(0*x^(-1), 0)",
+    ] {
+        assert_fault(
+            &default_failure(source),
+            FaultKind::OutsideDomain,
+            0,
+            source.len(),
+        );
+    }
+
+    // Multi-variable polynomial -> UnknownSymbol.
+    for source in ["croot(x^2 + y^2 + 1, 0)", "croot(x*y - 1, 0)"] {
+        assert_fault(
+            &default_failure(source),
+            FaultKind::UnknownSymbol,
+            0,
+            source.len(),
+        );
+    }
+
+    // Negative, non-integer, symbolic, constant, or out-of-range index -> OutsideDomain.
+    for source in [
+        "croot(x^2 + 1, -1)",
+        "croot(x^2 + 1, 1/2)",
+        "croot(x^2 + 1, y)",
+        "croot(x^2 + 1, pi)",
+        "croot(x^2 + 1, 2)",
+    ] {
+        assert_fault(
+            &default_failure(source),
+            FaultKind::OutsideDomain,
+            0,
+            source.len(),
+        );
+    }
+
+    // Index above max_exponent -> ResourceLimit(Exponent).
+    let over = "croot(x^2 + 1, 4097)";
+    assert_limit(&default_failure(over), LimitField::Exponent, 0, over.len());
+
+    // Index width cap is uniformly u32::MAX (matching ComplexAlgebraic::from_root).
+    for huge_src in [
+        "croot(x^2 + 1, 4294967296)",
+        "croot(x^2 + 1, 9223372036854775808)",
+    ] {
+        let mut wide = context(Limits::new().with_max_exponent(u64::MAX));
+        let err = parse(huge_src, &mut wide).unwrap_err();
+        assert_limit(&err, LimitField::Exponent, 0, huge_src.len());
+        assert_eq!(err.exceeded().unwrap().allowed(), u64::from(u32::MAX));
+    }
+
+    // FunctionValue::parse: domain-clean `log(croot(...))` succeeds, while real-domain
+    // functions (`atan`, `asin`, `acos`, `rootn` degree) reject non-real complex constants.
+    {
+        use kalyx::assumptions::Assumptions;
+        use kalyx::functions::FunctionValue;
+
+        let c = &mut default_context();
+        let fv_log = FunctionValue::parse("log(croot(x^3 - 2, 0))", Assumptions::new(), c).unwrap();
+        assert_eq!(fv_log.term().display(c).unwrap(), "log(croot(-2 + x^3, 0))");
+        assert_eq!(fv_log.condition().display(c).unwrap(), "true");
+
+        for bad_fv in [
+            "atan(croot(x^3 - 2, 0))",
+            "asin(croot(x^3 - 2, 0))",
+            "acos(croot(x^3 - 2, 0))",
+            "rootn(x, croot(x^3 - 2, 0))",
+            "croot(piecewise(1/t > 0, t^2 + 1, t^2 + 1), 0)",
+            "croot(t^2 + 1 + 0*log(t), 0)",
+        ] {
+            let err = FunctionValue::parse(bad_fv, Assumptions::new(), c).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::Fault(FaultKind::OutsideDomain),
+                "{bad_fv}: {err}"
+            );
+        }
+    }
+
+    // Reading order: syntax errors later in the input report before build-stage OutsideDomain.
+    assert_fault(
+        &default_failure("croot(2, 0) + foo(y)"),
+        FaultKind::Syntax,
+        14,
+        17,
+    );
+
+    // Exact/-1 resource bounds (`Work`, `Nodes`, `StorageBytes`) and exhaustive
+    // 1..=K cancellation rollback with non-zero retained sentinel.
+    let src = "croot(x^3 - 2, 0)";
+    let sentinel = Storage::new(7, 42);
+    let exact_work = {
+        let mut measure = default_context();
+        let reserved = measure.reserve(sentinel).unwrap();
+        let term = parse(src, &mut measure).unwrap();
+        let work = measure.work_used();
+        assert_eq!(term.display(&mut measure).unwrap(), "croot(-2 + x^3, 0)");
+        measure.release(reserved);
+        work
+    };
+    let find_min_limit = |mut lo: u64, mut hi: u64, mk: &dyn Fn(u64) -> Limits| -> u64 {
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let mut ctx = context(mk(mid));
+            let ok = match ctx.reserve(sentinel) {
+                Ok(r) => {
+                    let res = parse(src, &mut ctx).is_ok();
+                    ctx.release(r);
+                    res
+                }
+                Err(_) => false,
+            };
+            if ok {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        lo
+    };
+    let peak_nodes = find_min_limit(sentinel.nodes, 4096, &|n| Limits::new().with_max_nodes(n));
+    let peak_bytes = find_min_limit(sentinel.bytes, 1 << 20, &|b| {
+        Limits::new().with_max_storage_bytes(b)
+    });
+
+    let mut exact_w = context(Limits::new().with_max_work(exact_work));
+    let r = exact_w.reserve(sentinel).unwrap();
+    assert!(parse(src, &mut exact_w).is_ok());
+    assert_eq!(exact_w.retained(), sentinel);
+    exact_w.release(r);
+
+    let mut short_w = context(Limits::new().with_max_work(exact_work - 1));
+    let r = short_w.reserve(sentinel).unwrap();
+    let err = parse(src, &mut short_w).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::Work)
+    );
+    assert_eq!(short_w.retained(), sentinel);
+    short_w.release(r);
+
+    let mut exact_n = context(Limits::new().with_max_nodes(peak_nodes));
+    let r = exact_n.reserve(sentinel).unwrap();
+    assert!(parse(src, &mut exact_n).is_ok());
+    assert_eq!(exact_n.retained(), sentinel);
+    exact_n.release(r);
+
+    let mut short_n = context(Limits::new().with_max_nodes(peak_nodes - 1));
+    let r = short_n.reserve(sentinel).unwrap();
+    let err = parse(src, &mut short_n).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::Nodes)
+    );
+    assert_eq!(short_n.retained(), sentinel);
+    short_n.release(r);
+
+    let mut exact_b = context(Limits::new().with_max_storage_bytes(peak_bytes));
+    let r = exact_b.reserve(sentinel).unwrap();
+    assert!(parse(src, &mut exact_b).is_ok());
+    assert_eq!(exact_b.retained(), sentinel);
+    exact_b.release(r);
+
+    let mut short_b = context(Limits::new().with_max_storage_bytes(peak_bytes - 1));
+    let r = short_b.reserve(sentinel).unwrap();
+    let err = parse(src, &mut short_b).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::StorageBytes)
+    );
+    assert_eq!(short_b.retained(), sentinel);
+    short_b.release(r);
+
+    // Exhaustive 1..=K cancellation rollback on `croot(x^2 + 1, 0)` with non-zero sentinel.
+    let cancel_src = "croot(x^2 + 1, 0)";
+    let probe = CountingProbe::never();
+    let c = &mut observed_context(Limits::new(), &probe);
+    let _ = parse(cancel_src, c).unwrap();
+    let total_polls = probe.polls();
+    assert!(total_polls > 0);
+    for k in 1..=total_polls {
+        let probe = CountingProbe::after(k - 1);
+        let c = &mut observed_context(Limits::new(), &probe);
+        let reserved = c.reserve(sentinel).unwrap();
+        let err = parse(cancel_src, c).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Cancelled, "croot cancel at poll {k}");
+        let sp = err
+            .span()
+            .expect("cancelled parser error must carry a span");
+        assert!(
+            sp.end() <= cancel_src.len()
+                && cancel_src.is_char_boundary(sp.start())
+                && cancel_src.is_char_boundary(sp.end()),
+            "invalid span {sp:?} at poll {k}"
+        );
+        assert_eq!(probe.polls(), k);
+        assert_eq!(c.retained(), sentinel, "retained drift at poll {k}");
+        c.release(reserved);
+        assert_eq!(c.retained(), Storage::ZERO);
+    }
+
+    // 2 MiB thread stack depth test with nested parentheses wrapping `croot(x^3 - 2, 0)`.
+    on_small_stack(|| {
+        let depth = 500_usize;
+        let deep = format!(
+            "{}croot(x^3 - 2, 0){}",
+            "(".repeat(depth),
+            ")".repeat(depth)
+        );
+        let mut ctx = Context::new(
+            Limits::new()
+                .with_max_depth((depth as u64) + 32)
+                .with_max_work(10_000_000),
+            CancelFlag::new(),
+        );
+        let t = parse(&deep, &mut ctx).unwrap();
+        assert_eq!(t.display(&mut ctx).unwrap(), "croot(-2 + x^3, 0)");
+    });
 }

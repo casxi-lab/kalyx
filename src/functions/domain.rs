@@ -272,13 +272,17 @@ fn is_exact_real(u: &Term) -> bool {
     false
 }
 
-/// Whether `u` is an exact non-real literal (`i` or `q*i` with `q != 0`).
+/// Whether `u` is an exact non-real literal (`i`, a canonical complex algebraic
+/// constant `c`, or a nonzero rational multiple `q*i` / `q*c`).
 fn is_exact_nonreal(u: &Term) -> bool {
-    if u.as_constant() == Some("i") {
+    if u.as_constant() == Some("i") || u.as_complex_algebraic().is_some() {
         return true;
     }
     if let Some((coeff, factors)) = u.as_product() {
-        return !coeff.is_zero() && factors.len() == 1 && factors[0].as_constant() == Some("i");
+        return !coeff.is_zero()
+            && factors.len() == 1
+            && (factors[0].as_constant() == Some("i")
+                || factors[0].as_complex_algebraic().is_some());
     }
     false
 }

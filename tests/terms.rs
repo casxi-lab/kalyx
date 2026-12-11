@@ -5389,3 +5389,267 @@ fn term_real_algebraic_embedding_follows_five_rules_and_rank_one() {
         &LimitId::Field(LimitField::StorageBytes)
     );
 }
+
+#[test]
+fn term_complex_algebraic_embedding_follows_five_rules_and_rank_one() {
+    use kalyx::assumptions::{Assumptions, Property};
+    use kalyx::coefficient::Rationals;
+    use kalyx::polynomial::PolynomialRing;
+    use kalyx::real_roots::{ComplexAlgebraic, RealAlgebraic, evaluate_complex_term};
+    use kalyx::syntax::parse;
+    use kalyx::{Evidence, Truth};
+
+    let c = &mut Context::new(Limits::new().with_max_work(10_000_000), CancelFlag::new());
+    let ring = PolynomialRing::new(Rationals, "x", c).unwrap();
+    let croot_of = |poly_src: &str, idx: u64, ctx: &mut Context| -> ComplexAlgebraic {
+        let poly_term = parse(poly_src, ctx).unwrap();
+        let poly = ring.expand(&poly_term, ctx).unwrap();
+        ComplexAlgebraic::from_root(&poly, idx, ctx).unwrap()
+    };
+
+    // Rule 1: degree-1 rationals embed as Number terms.
+    let r_rat = croot_of("5*x - 3", 0, c);
+    let t_rat = Term::from_complex_algebraic(&r_rat, c).unwrap();
+    assert_eq!(t_rat.kind(), TermKind::Number);
+    assert_eq!(t_rat.display(c).unwrap(), "3/5");
+
+    // Rule 2 (real quadratic): sqrt(2) produces the exact same canonical Term as parsed `sqrt(2)`.
+    let r_sqrt2 = croot_of("x^2 - 2", 1, c);
+    let t_sqrt2 = Term::from_complex_algebraic(&r_sqrt2, c).unwrap();
+    let parsed_sqrt2 = parse("sqrt(2)", c).unwrap();
+    assert!(t_sqrt2.equals(&parsed_sqrt2, c).unwrap());
+    assert_eq!(t_sqrt2.display(c).unwrap(), "sqrt(2)");
+
+    // Rule 2 (complex quadratic): `(x^2 + 1, 0)` embeds ONLY as `-i`, matching parsed `-i`
+    // so `sin(-i)` produces the identical canonical Term (`-sin(i)`) as parsed `sin(-i)`.
+    let r_neg_i = croot_of("x^2 + 1", 0, c);
+    let t_neg_i = Term::from_complex_algebraic(&r_neg_i, c).unwrap();
+    let parsed_neg_i = parse("-i", c).unwrap();
+    assert!(t_neg_i.equals(&parsed_neg_i, c).unwrap());
+    assert_eq!(t_neg_i.display(c).unwrap(), "-i");
+
+    let sin_embedded = Term::call("sin", &[t_neg_i], c).unwrap();
+    let sin_parsed = parse("sin(-i)", c).unwrap();
+    assert!(sin_embedded.equals(&sin_parsed, c).unwrap());
+    assert_eq!(sin_embedded.display(c).unwrap(), "-sin(i)");
+
+    let r_pos_i = croot_of("x^2 + 1", 1, c);
+    let t_pos_i = Term::from_complex_algebraic(&r_pos_i, c).unwrap();
+    assert!(t_pos_i.equals(&Term::constant("i", c).unwrap(), c).unwrap());
+
+    // Rule 2: `x^2 - 2*x + 4` (principal cube root of -8) embeds as `1 - i*sqrt(3)` / `1 + i*sqrt(3)`.
+    let omega0 = Term::from_complex_algebraic(&croot_of("x^2 - 2*x + 4", 0, c), c).unwrap();
+    let omega1 = Term::from_complex_algebraic(&croot_of("x^2 - 2*x + 4", 1, c), c).unwrap();
+    assert_eq!(omega0.display(c).unwrap(), "1 - i*sqrt(3)");
+    assert_eq!(omega1.display(c).unwrap(), "1 + i*sqrt(3)");
+    assert!(
+        omega1
+            .equals(&parse("1 + i*sqrt(3)", c).unwrap(), c)
+            .unwrap()
+    );
+
+    // Rule 2: `x^2 + 4` -> `-2*i`, `2*i`; `x^2 + 12` -> `-i*sqrt(12)`, `i*sqrt(12)`.
+    assert_eq!(
+        Term::from_complex_algebraic(&croot_of("x^2 + 4", 0, c), c)
+            .unwrap()
+            .display(c)
+            .unwrap(),
+        "-2*i"
+    );
+    assert_eq!(
+        Term::from_complex_algebraic(&croot_of("x^2 + 12", 1, c), c)
+            .unwrap()
+            .display(c)
+            .unwrap(),
+        "i*sqrt(12)"
+    );
+
+    // Rule 3: degree >= 3 negative binomial `x^n - q` (`q < 0`) embeds principal root `n - 1`
+    // as `rootn(q, n)` and non-principal non-real roots as complex algebraic constants.
+    let q_p3 = Term::from_complex_algebraic(&croot_of("x^4 + 1", 3, c), c).unwrap();
+    assert!(q_p3.equals(&parse("rootn(-1, 4)", c).unwrap(), c).unwrap());
+    assert_eq!(q_p3.display(c).unwrap(), "rootn(-1, 4)");
+
+    let q_c0 = Term::from_complex_algebraic(&croot_of("x^4 + 1", 0, c), c).unwrap();
+    assert_eq!(q_c0.kind(), TermKind::Constant);
+    assert_eq!(q_c0.display(c).unwrap(), "croot(1 + x^4, 0)");
+
+    // `x^3 + 2`: index 0 real -> `-rootn(2, 3)`, index 1 non-real -> constant, index 2 -> `rootn(-2, 3)`.
+    assert_eq!(
+        Term::from_complex_algebraic(&croot_of("x^3 + 2", 0, c), c)
+            .unwrap()
+            .display(c)
+            .unwrap(),
+        "-rootn(2, 3)"
+    );
+    let neg_c1 = Term::from_complex_algebraic(&croot_of("x^3 + 2", 1, c), c).unwrap();
+    assert_eq!(neg_c1.kind(), TermKind::Constant);
+    assert_eq!(neg_c1.display(c).unwrap(), "croot(2 + x^3, 1)");
+    let neg_c2 = Term::from_complex_algebraic(&croot_of("x^3 + 2", 2, c), c).unwrap();
+    assert!(
+        neg_c2
+            .equals(&parse("rootn(-2, 3)", c).unwrap(), c)
+            .unwrap()
+    );
+
+    // Reducible `x^4 + 4`: principal root `1 + i` matches `rootn(-4, 4)`.
+    let q4_principal = Term::from_complex_algebraic(&croot_of("x^4 + 4", 3, c), c).unwrap();
+    assert!(
+        q4_principal
+            .equals(&parse("rootn(-4, 4)", c).unwrap(), c)
+            .unwrap()
+    );
+    assert_eq!(q4_principal.display(c).unwrap(), "1 + i");
+
+    // Rule 5: non-real roots of `x^3 - 2` (`q > 0`) embed as complex algebraic constants.
+    let alg_c0 = croot_of("x^3 - 2", 0, c);
+    let alg_c1 = croot_of("x^3 - 2", 1, c);
+    let c0 = Term::from_complex_algebraic(&alg_c0, c).unwrap();
+    let c1 = Term::from_complex_algebraic(&alg_c1, c).unwrap();
+    assert_eq!(c0.kind(), TermKind::Constant);
+    assert_eq!(c0.as_constant(), None);
+    assert_eq!(c0.as_real_algebraic(), None);
+    assert_eq!(c0.display(c).unwrap(), "croot(-2 + x^3, 0)");
+    assert_eq!(c1.display(c).unwrap(), "croot(-2 + x^3, 1)");
+    assert_eq!(
+        Term::from_complex_algebraic(&croot_of("x^3 - 2", 2, c), c)
+            .unwrap()
+            .display(c)
+            .unwrap(),
+        "rootn(2, 3)"
+    );
+
+    // Rank-1 ordering: Number < Named(i < pi) < RealAlgebraic < ComplexAlgebraic(deg, coeffs, idx) < Symbol.
+    let real_poly_term = parse("x^3 - 3*x + 1", c).unwrap();
+    let real_poly = ring.expand(&real_poly_term, c).unwrap();
+    let real_const =
+        Term::from_real_algebraic(&RealAlgebraic::from_root(&real_poly, 0, c).unwrap(), c).unwrap();
+    let one = integer(1, c);
+    let imag = Term::constant("i", c).unwrap();
+    let pi = Term::constant("pi", c).unwrap();
+    let x = symbol("x", c);
+    let ordered = [&one, &imag, &pi, &real_const, &c0, &c1, &neg_c1, &q_c0, &x];
+    for pair in ordered.windows(2) {
+        assert_eq!(pair[0].compare(pair[1], c).unwrap(), Ordering::Less);
+        assert_eq!(pair[1].compare(pair[0], c).unwrap(), Ordering::Greater);
+    }
+
+    // Complex algebraic constants never enter N(t) and merge across exponent signs.
+    let inv = c1.power(-1, c).unwrap();
+    assert!(!inv.has_negative_power());
+    assert!(inv.negative_bases(c).unwrap().is_empty());
+    let cancel = Term::product(&[c1.clone(), inv.clone()], c).unwrap();
+    assert_eq!(cancel.as_number(), Some(&Rational::from(1_i64)));
+
+    // Assumptions query treats complex algebraic constants as strictly non-real complex.
+    let empty_scope = Assumptions::new();
+    assert_eq!(
+        empty_scope.query(&c1, Property::Complex, c).unwrap(),
+        (Truth::True, Evidence::Proved)
+    );
+    assert_eq!(
+        empty_scope.query(&c1, Property::Nonzero, c).unwrap(),
+        (Truth::True, Evidence::Proved)
+    );
+    assert_eq!(
+        empty_scope.query(&c1, Property::Real, c).unwrap(),
+        (Truth::False, Evidence::Refuted)
+    );
+    assert_eq!(
+        empty_scope.query(&c1, Property::Integer, c).unwrap(),
+        (Truth::False, Evidence::Refuted)
+    );
+    assert_eq!(
+        empty_scope.query(&c1, Property::Zero, c).unwrap(),
+        (Truth::False, Evidence::Refuted)
+    );
+
+    // Evaluating c1^3 - 2 via `evaluate_complex_term` yields exact zero (`Evidence::Proved`).
+    let cube = c1.power(3, c).unwrap();
+    let poly_at_c1 = Term::sum(&[cube, integer(-2, c)], c).unwrap();
+    let eval_zero = evaluate_complex_term(&poly_at_c1, c).unwrap();
+    assert_eq!(eval_zero.is_zero(), Evidence::Proved);
+
+    // Exact/-1 StorageBytes and OutputBytes bounds on complex algebraic constants.
+    let cost = c1.storage();
+    assert_eq!(cost.nodes, 1);
+    let exact_text = c1.display(c).unwrap();
+    let exact_bytes = exact_text.len() as u64;
+    let mut exact_out = Context::new(
+        Limits::new().with_max_output_bytes(exact_bytes),
+        CancelFlag::new(),
+    );
+    assert_eq!(c1.display(&mut exact_out).unwrap(), exact_text);
+    let mut short_out = Context::new(
+        Limits::new().with_max_output_bytes(exact_bytes - 1),
+        CancelFlag::new(),
+    );
+    let err = c1.display(&mut short_out).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::OutputBytes)
+    );
+
+    let mut tight_storage = Context::new(
+        Limits::new().with_max_storage_bytes(cost.bytes - 1),
+        CancelFlag::new(),
+    );
+    let err = Term::from_complex_algebraic(&alg_c1, &mut tight_storage).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::StorageBytes)
+    );
+}
+
+#[test]
+fn rootn_prime_factor_reduction_completes_for_2_pow_4094_plus_1_deg_4096_under_default_limits() {
+    let mut setup = Context::new(
+        Limits::new()
+            .with_max_work(10_000_000)
+            .with_max_integer_bits(8192),
+        CancelFlag::new(),
+    );
+    let two = Rational::from(2_i64);
+    let two_pow_4094 = two.power(4094, &mut setup).unwrap();
+    let radicand_val = two_pow_4094
+        .add(&Rational::from(1_i64), &mut setup)
+        .unwrap();
+    assert_eq!(radicand_val.numerator().bits(), 4095);
+    let radicand = Term::number(radicand_val, &mut setup).unwrap();
+    let degree = Term::number(Rational::from(4096_i64), &mut setup).unwrap();
+
+    // Prime-factor `reduce_root` tests only prime 2 (never composite 4..2048),
+    // completing comfortably under default `Limits::new()`.
+    let mut default_ctx = Context::new(Limits::new(), CancelFlag::new());
+    let reduced = Term::call("rootn", &[radicand.clone(), degree], &mut default_ctx).unwrap();
+    assert_eq!(reduced.as_call(), Some("rootn"));
+    assert_eq!(reduced.children().len(), 2);
+    assert!(
+        reduced.children()[0]
+            .equals(&radicand, &mut default_ctx)
+            .unwrap()
+    );
+    assert_eq!(
+        reduced.children()[1].as_number(),
+        Some(&Rational::from(4096_i64))
+    );
+
+    // Composite-degree exact reductions continue to simplify completely.
+    let cases: &[(i64, i64, &str)] = &[
+        (64, 6, "2"),
+        (4, 6, "rootn(2, 3)"),
+        (4096, 12, "2"),
+        (64, 12, "sqrt(2)"),
+        (81, 12, "rootn(3, 3)"),
+        (16, 4096, "rootn(2, 1024)"),
+    ];
+    for &(q, n, expected) in cases {
+        let mut ctx = Context::new(Limits::new(), CancelFlag::new());
+        let q_term = Term::number(Rational::from(q), &mut ctx).unwrap();
+        let n_term = Term::number(Rational::from(n), &mut ctx).unwrap();
+        let res = Term::call("rootn", &[q_term, n_term], &mut ctx).unwrap();
+        assert_eq!(res.display(&mut ctx).unwrap(), expected, "rootn({q}, {n})");
+    }
+}

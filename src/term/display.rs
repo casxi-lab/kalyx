@@ -44,10 +44,10 @@ enum TermDisplayStep {
     /// The separator, the coefficient and the core of the monomial at this
     /// position of a sum.
     Monomial(Term, usize),
-    /// One coefficient position `deg` of a real algebraic constant's minimal
+    /// One coefficient position `deg` of an algebraic constant's minimal
     /// polynomial in `x`, with whether an earlier nonzero term was written.
     AlgebraicTerm(Term, usize, bool),
-    /// The `, <index>)` suffix of a real algebraic constant.
+    /// The `, <index>)` suffix of an algebraic constant.
     AlgebraicSuffix(u64),
 }
 
@@ -146,6 +146,12 @@ fn display_term(
                 stack.push(TermDisplayStep::AlgebraicTerm(term.clone(), 0, false));
                 Ok(())
             }
+            ConstantShape::ComplexAlgebraic(id) => {
+                write(text, "croot(", context)?;
+                stack.push(TermDisplayStep::AlgebraicSuffix(id.index));
+                stack.push(TermDisplayStep::AlgebraicTerm(term.clone(), 0, false));
+                Ok(())
+            }
         },
         TermShape::Symbol(name) => write(text, name, context),
         TermShape::Call(head) => {
@@ -190,7 +196,7 @@ fn display_term(
     }
 }
 
-/// Writes one term of a real algebraic constant's minimal polynomial in `x`
+/// Writes one term of an algebraic constant's minimal polynomial in `x`
 /// (in canonical ascending-degree order) and pushes the next degree step.
 fn display_algebraic_term(
     term: &Term,
@@ -201,7 +207,9 @@ fn display_algebraic_term(
     context: &mut Context,
 ) -> Result<()> {
     let id = match &term.0.shape {
-        TermShape::Constant(ConstantShape::RealAlgebraic(id)) => id,
+        TermShape::Constant(
+            ConstantShape::RealAlgebraic(id) | ConstantShape::ComplexAlgebraic(id),
+        ) => id,
         _ => {
             return Err(internal(
                 "algebraic display step without algebraic constant",
