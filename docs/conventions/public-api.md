@@ -485,6 +485,14 @@ does not name it, and the contract of its component says so at its rule:
   (canonical `(minpoly, index)` identity in `(Re, Im)` all-root order and `"x"`
   display variable convention), `ComplexAlgebraic::power` ($0^0 = 1$), and
   `ComplexAlgebraic::principal_root` (principal argument $\mathrm{Arg} \in (-\pi, \pi]$);
+- in [real sets and univariate rational inequalities](../components/real-sets/contract.md#operations),
+  `RealSet` and `RealInterval` (canonical disjoint ascending merged interval
+  representation, degenerate equal-endpoint rules, and `Icc`/`Ico`/`Ioc`/`Ioo`/
+  `Ici`/`Iic`/`Ioi`/`Iio`/`reals()`/`union(...)` display heads, `RST-R01` and
+  `RST-R02`), and `RealRelation`, `solve_inequality`, `solve_condition`, and
+  `RealRelation::{and, or, not, format_display}` (domain-intersection
+  semantics, relative-complement negation, conservative completeness
+  propagation, and single-line ASCII display format, `RST-R03` to `RST-R05`);
 - in the [function values](../components/functions/contract.md#requirements),
   `remove_negative_exponents`, `FunctionValue::parse`,
   `FunctionValue::from_term`, `FunctionValue::equals`, `FunctionValue::refine`,

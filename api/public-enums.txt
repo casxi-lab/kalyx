@@ -19,6 +19,7 @@ CallClass src/term.rs
 Completeness src/shared.rs
 CondShape src/term.rs
 CrtResult src/number/integer.rs
+Endpoint src/real_sets.rs
 ErrorClass src/error.rs
 ErrorKind src/error.rs
 Evidence src/shared.rs

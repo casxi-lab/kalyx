@@ -2252,9 +2252,10 @@ fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .collect();
     assert!(listed_roots.contains(&"real_roots"));
+    assert!(listed_roots.contains(&"real_sets"));
     assert!(listed_roots.contains(&"assumptions"));
     assert!(listed_roots.contains(&"functions"));
-    assert_eq!(listed_roots.len(), 35);
+    assert_eq!(listed_roots.len(), 36);
     let enums_list = include_str!("../../api/public-enums.txt");
     assert!(
         enums_list

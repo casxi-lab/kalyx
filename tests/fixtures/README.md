@@ -109,13 +109,21 @@ code (see [Sources](#sources)):
   `kalyx::real_roots::isolate_complex_roots`, checking exact real and imaginary
   parts, canonical `(Re, Im)` ordering, pairwise disjoint rectangles, and
   multiplicities.
+- `real_relations.tsv` holds 288 univariate rational inequality cases in $x$
+  over $\mathbb{Q}$ across 48 rational expressions and all 6 comparison
+  operators (`<`, `<=`, `>`, `>=`, `==`, `!=`), including repeated roots,
+  poles, and removable denominator holes. The test
+  `real_relations_fixture_288_rows_match_expected` in `tests/real_sets.rs`
+  verifies every row's exact solution set, domain set, and
+  `Completeness::Complete` through `kalyx::real_sets::solve_condition`.
 
 ## Format
 
 Most files are plain TSV: UTF-8 text with tab-separated columns, a header row on
 line 1, no comment lines, and no empty lines, so that any TSV reader, including
 the file view on GitHub, takes the first line as the header. The exceptions are
-`calculus_rational.tsv`, `real_algebraic.tsv`, and `complex_roots.tsv`, which
+`calculus_rational.tsv`, `real_algebraic.tsv`, `complex_roots.tsv`, and
+`real_relations.tsv`, which
 are copied byte for byte from the source and retain their single neutral
 leading `# ...` comment line verbatim before their tab-separated data rows,
 with no other comment or empty lines.
@@ -435,6 +443,28 @@ Each of the 32 following lines has two tab-separated columns:
 complex roots, canonical `(Re, Im)` ordering, pairwise disjoint rectangles,
 exact real and imaginary parts, and multiplicities.
 
+### `real_relations.tsv`
+
+Line 1 retains the source's single neutral leading comment line verbatim:
+
+```text
+# seed=212145664; id	source	operator	solutions	domain
+```
+
+Each of the 288 following lines has five tab-separated columns:
+
+| Column | Meaning |
+| --- | --- |
+| `id` | Expression identifier (`0` through `47`, six rows per expression). |
+| `source` | Univariate rational expression in $x$ over $\mathbb{Q}$ in the syntax of the parser (including repeated factors, poles, and removable holes). |
+| `operator` | Comparison operator (`<`, `<=`, `>`, `>=`, `==`, or `!=`; `48` rows each). |
+| `solutions` | Expected real solution set of `source operator 0`, in interval notation (`(-inf, inf)`, `empty set`, `[a, b]`, `(a, b)`, `... union ...`). |
+| `domain` | Expected real domain set excluding all poles and removable holes of `source`, in the same interval notation. |
+
+`tests/real_sets.rs` checks the exact SHA-256 of the file, verifies line 1
+verbatim, rejects any other comment or empty line or any row without five
+columns, and checks all `288` rows via `kalyx::real_sets::solve_condition`.
+
 ## Sources
 
 The 518 rows of `integer_paths.tsv` come from
@@ -504,9 +534,9 @@ that of `fixtures/partial_fractions.tsv` is
 that of `fixtures/multivariate_factors.tsv` is
 `ea27fdcbf294ee324a802936d8845d9975567a0539922fbedd707c4f3d2dd995`.
 
-Four further fixtures are copied byte for byte without modification (zero frozen
+Five further fixtures are copied byte for byte without modification (zero frozen
 Rust source files were ported for symbolic/rational differentiation, real
-algebraic numbers, or complex algebraic numbers):
+algebraic numbers, complex algebraic numbers, or real sets and inequalities):
 
 - `functions.tsv` (96 data rows below its `source\torder\tderivative_at_zero`
   header row) is a byte-for-byte copy of
@@ -533,6 +563,13 @@ algebraic numbers, or complex algebraic numbers):
   with exact file SHA-256
   `b96130bfeb209977dd29583bb06084edfa4456c9d13418790a2dc13439d305bf` (32 data
   rows SHA-256 `ab232aa338a2026ef7d29671f6b4f783962f85175072e83fff64944789974203`).
+- `real_relations.tsv` (288 data rows below its single neutral leading comment
+  line `# seed=212145664; id	source	operator	solutions	domain`, kept
+  verbatim) is a byte-for-byte copy of
+  `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/real_relations.tsv`
+  with exact file SHA-256
+  `7fee3267ee0923742644e53a4efa6cf2de8ef180872ef3b296c1aa732f1102ac` (288 data
+  rows SHA-256 `f3e146bede8caba7936bf36140505b3bb63bd7961891b6f60ec08ca36ab8b7c2`).
 
 Two further fixtures are ported with neutral plain TSV headers replacing their
 generator comment lines while keeping every data row byte for byte identical:
