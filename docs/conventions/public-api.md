@@ -461,8 +461,10 @@ does not name it, and the contract of its component says so at its rule:
 - in the [term core](../components/terms/contract.md), `Term::power`, `compare`
   with `TermKind::rank`, `equals`, `size`, `depth`, the content of sums,
   `has_negative_power` and `negative_bases`, for the constants that $N$ leaves
-  out, and `Term::display`, for the bits of a number that it checks against
-  `max_integer_bits`;
+  out, `Term::from_real_algebraic` and `Term::as_real_algebraic`, for the
+  ascending-degree minimal-polynomial coefficients and 0-based ascending
+  real-root index convention, and `Term::display`, for the bits of a number
+  that it checks against `max_integer_bits`;
 - in the [polynomials](../components/polynomials/contract.md#operations),
   `PolynomialRing::power`, `PolynomialRing::monic`, `PolynomialRing::gcd`,
   `PolynomialRing::extended_gcd`, `PolynomialRing::power_mod` and

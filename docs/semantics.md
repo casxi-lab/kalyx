@@ -18,9 +18,9 @@ program `kalyx`, its line format and its exit statuses.
 
 **Status.** The grammar of this release reads value expressions (numbers, the
 named constants `pi` and `i`, `undefined`, identifiers, calls of registered
-functions and of the special forms `piecewise`, `derivative` and `substitute`,
-the binary operators `+`, `-`, `*`, `/` and `^`, parentheses and unary minus),
-conditions (`true`, `false`, comparisons `==`, `!=`, `<`, `<=`, `>`, `>=`,
+functions, the special forms `piecewise`, `derivative` and `substitute`, and
+real algebraic literals `root(p, k)`, the binary operators `+`, `-`, `*`, `/`
+and `^`, parentheses and unary minus), conditions (`true`, `false`, comparisons `==`, `!=`, `<`, `<=`, `>`, `>=`,
 property predicates `is_<property>`, `defined`, and the connectives `not`,
 `and` and `or`), bindings (`identifier = expression`) and assumption scopes
 (`identifier: property, ...`), and is implemented in `src/syntax.rs` and
@@ -70,11 +70,13 @@ primary         = number
 value_call      = registered_call
                 | piecewise_call
                 | derivative_call
-                | substitute_call ;
+                | substitute_call
+                | real_root_call ;
 registered_call = ? a function name held by the function registry ? , "(" , expression , { "," , expression } , ")" ;
 piecewise_call  = "piecewise" , "(" , condition , "," , expression , "," , expression , ")" ;
 derivative_call = "derivative" , "(" , expression , "," , identifier , "," , expression , ")" ;
 substitute_call = "substitute" , "(" , expression , "," , binding , { "," , binding } , ")" ;
+real_root_call  = "root" , "(" , expression , "," , expression , ")" ;
 binding         = identifier , "=" , expression ;
 
 condition       = "true"
@@ -188,8 +190,10 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
   them, is a call. In value position, the accepted heads are the eleven
   functions of the [function registry](components/registry/contract.md)
   (`sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `exp`, `log`, `sqrt`, `rootn`
-  and `abs`, whose arities come from the registry) and the three special forms
-  `piecewise`, `derivative` and `substitute`. In condition position, the
+  and `abs`, whose arities come from the registry), the three special forms
+  `piecewise`, `derivative` and `substitute`, and the real algebraic literal
+  `root(p, k)` (arity 2; bare `root` without `(` remains an ordinary symbol).
+  In condition position, the
   accepted condition heads are `not` (arity 1), `and` and `or` (arity at least
   2), `defined` (arity 1), and `is_<property>` (arity 1, where `<property>` is
   one of the nine lowercase property names of `kalyx::assumptions::Property`),
@@ -245,6 +249,7 @@ them in canonical form, and scopes through `Assumptions::with`:
 | `piecewise(c, a, b)` | $a$ when $c$ reduces to `true` ($b$ skipped), $b$ when $c$ reduces to `false` ($a$ skipped), else `Term::piecewise(&c, &a, &b)` |
 | `derivative(u, x, n)` | `Term::derivative(&u, x, &n)` |
 | `substitute(u, x1 = v1, ...)` | `Term::substitute(&u, &[(x1, v1), ...])` |
+| `root(p, k)` | isolates the 0-based `k`-th ascending real root of the univariate rational polynomial `p` (in its unique local free symbol) via `RealAlgebraic::from_root` and embeds it via `Term::from_real_algebraic` |
 | `true`, `false` (condition position) | `Term::truth` |
 | `a rel b` | `Term::comparison(rel, &a, &b)` |
 | `is_<property>(u)` | `Term::property(property, &u)` |
@@ -298,7 +303,9 @@ of `parse_condition` that reads back as the same condition:
 
 - a number is its integer or fraction, `-3/4`, which reads as $-3$ divided
   by 4, since a unary minus binds more tightly than `/`;
-- the named constants `pi` and `i` read back as `Term::constant`;
+- the named constants `pi` and `i` read back as `Term::constant`, and real
+  algebraic constants `root(m, k)` read back via `root(p, k)` as the same
+  rank-1 constant;
 - a negative exponent is written in parentheses, `x^(-1)`, and a base that
   is not a constant, a symbol or a call is in parentheses, `(x + y)^(-2)` and
   `(x^(-1))^0`;
