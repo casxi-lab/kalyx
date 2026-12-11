@@ -1,9 +1,9 @@
-# Real root isolation
+# Real root isolation and real algebraic numbers
 
 This contract states exact real root isolation, closed-interval root counting,
-interval refinement, and mathematical root comparison for univariate polynomials
-over $\mathbb{Q}$ in kalyx. It applies to the module `src/real_roots.rs` and
-its submodules in `src/real_roots/`.
+interval refinement, mathematical root comparison, and real algebraic number
+arithmetic and evaluation over $\mathbb{Q}$ in kalyx. It applies to the module
+`src/real_roots.rs` and its submodules in `src/real_roots/`.
 
 The [architecture](../../architecture.md#later-foundations) places this
 component among the later foundations of release 0.2, and the
@@ -17,29 +17,45 @@ rationals to [exact numbers](../numbers/contract.md), univariate polynomials to
 multimodular GCD to [rational univariate algebra](../algebra/contract.md).
 
 **Status.** Implemented in `src/real_roots.rs` and `src/real_roots/` at tier
-A1 (tested with a written contract), with command-entry integration and
-single-line `answer` serialization in `kalyx::command` for `roots`,
-`count-roots`, and `refine`.
+A1 (tested with a written contract), covering real root isolation (with
+command-entry integration and single-line `answer` serialization in
+`kalyx::command` for `roots`, `count-roots`, and `refine`) and the
+`RealAlgebraic` library core, resultant arithmetic, exact `Evidence` zero test,
+display, and polynomial, rational-function, and ground algebraic term
+evaluation. Term algebraic-constant embedding, `root(p, k)` input syntax, and
+command-entry algebraic operations are planned in subsequent changes.
 
 ## Scope
 
 - **Included.**
-  - Library types `RootCount`, `RealRoot`, and `RealRoots` in `kalyx::real_roots`.
+  - Library types `RootCount`, `RealRoot`, `RealRoots`, and `RealAlgebraic` in
+    `kalyx::real_roots`.
   - Library operations `isolate_real_roots`, `count_real_roots`,
     `RealRoot::from_rational`, `RealRoot::compare`, `RealRoot::refine`,
-    `RealRoots::refine`, `RealRoots::format_display`, and
-    `RootCount::format_display`.
+    `RealRoots::refine`, `RealRoots::format_display`,
+    `RootCount::format_display`, `RealAlgebraic::from_rational`,
+    `RealAlgebraic::from_root`, `RealAlgebraic::minimal_polynomial`,
+    `RealAlgebraic::is_zero`, `RealAlgebraic::equals`, `RealAlgebraic::compare`,
+    `RealAlgebraic::negate`, `RealAlgebraic::reciprocal`, `RealAlgebraic::add`,
+    `RealAlgebraic::subtract`, `RealAlgebraic::multiply`,
+    `RealAlgebraic::divide`, `RealAlgebraic::power`, `RealAlgebraic::nth_root`,
+    `RealAlgebraic::format_display`, `evaluate_polynomial`,
+    `evaluate_rational_function`, and `evaluate_algebraic_term`.
   - Primitive integer Sturm remainder sequences, homogeneous integer Horner
     sign evaluation, iterative Cauchy-bound bisection with exact dyadic midpoint
-    deflation, and strict pairwise hull separation.
+    deflation, strict pairwise hull separation, resultant arithmetic via
+    `kalyx::algebra::subresultant_resultant`, square-free reduction via
+    `kalyx::algebra::yun_squarefree`, and minimal-polynomial canonicalization
+    via `kalyx::algebra::factor_univariate`.
   - Command-entry `Answer::Roots` and `Answer::RootCount` variants,
     single-line `answer` display grammars (`roots`, `root-count`), and
     command dispatch for `roots`, `count-roots`, and `refine` in
     [the command entry](../command/contract.md).
 - **Excluded, with their owners.**
-  - Real algebraic number field arithmetic ($\mathbb{Q}(\alpha)$) and canonical
-    radical/algebraic literal embeddings: the real algebraic numbers component
-    of release 0.2.
+  - Complex algebraic numbers and principal-branch complex roots: the complex
+    algebraic numbers component of release 0.2.
+  - Algebraic number field extensions in the command layer: the number fields
+    component of release 0.2.
   - Real sets and interval arithmetic (`RealSet`, `Icc`, `Ioo`, `ineq`): the
     real sets and inequalities component of release 0.2.
 
@@ -72,6 +88,33 @@ The module `kalyx::real_roots` exports:
   - `format_display(&self, context: &mut Context) -> Result<String>`
 - `isolate_real_roots(ring: &PolynomialRing<Rationals>, polynomial: &Polynomial<Rationals>, context: &mut Context) -> Result<RealRoots>`
 - `count_real_roots(polynomial: &Polynomial<Rationals>, lower: Option<&Rational>, upper: Option<&Rational>, context: &mut Context) -> Result<RootCount>`
+- `RealAlgebraic`, deriving `Clone` and `Debug` (without `PartialEq`, `Eq`,
+  `Ord`, or `Hash`, per
+  [convention 14](../../conventions/public-api.md#14-canonical-representation-and-equality),
+  not `Send`, implementing `StorageCost`), with:
+  - `from_rational(value: &Rational, context: &mut Context) -> Result<Self>`
+  - `from_root(polynomial: &Polynomial<Rationals>, index: u64, context: &mut Context) -> Result<Self>`
+  - `as_rational(&self) -> Option<&Rational>`
+  - `degree(&self) -> u64`
+  - `root_index(&self) -> usize`
+  - `isolating_interval(&self) -> (&Rational, &Rational)` and `interval(&self) -> (&Rational, &Rational)`
+  - `storage(&self) -> Storage`
+  - `is_zero(&self) -> Evidence`
+  - `minimal_polynomial(&self, ring: &PolynomialRing<Rationals>, context: &mut Context) -> Result<Polynomial<Rationals>>`
+  - `equals(&self, other: &Self, context: &mut Context) -> Result<bool>`
+  - `compare(&self, other: &Self, context: &mut Context) -> Result<Ordering>`
+  - `negate(&self, context: &mut Context) -> Result<Self>`
+  - `reciprocal(&self, context: &mut Context) -> Result<Self>`
+  - `add(&self, other: &Self, context: &mut Context) -> Result<Self>`
+  - `subtract(&self, other: &Self, context: &mut Context) -> Result<Self>`
+  - `multiply(&self, other: &Self, context: &mut Context) -> Result<Self>`
+  - `divide(&self, other: &Self, context: &mut Context) -> Result<Self>`
+  - `power(&self, exponent: i64, context: &mut Context) -> Result<Self>`
+  - `nth_root(&self, degree: u64, context: &mut Context) -> Result<Self>`
+  - `format_display(&self, context: &mut Context) -> Result<String>`
+- `evaluate_polynomial(polynomial: &Polynomial<Rationals>, point: &RealAlgebraic, context: &mut Context) -> Result<RealAlgebraic>`
+- `evaluate_rational_function(function: &RationalFunction, point: &RealAlgebraic, context: &mut Context) -> Result<RealAlgebraic>`
+- `evaluate_algebraic_term(term: &Term, context: &mut Context) -> Result<RealAlgebraic>`
 
 Every public function and fallible method takes `context: &mut Context` last
 ([convention 1](../../conventions/public-api.md#1-request-context-last)). All
@@ -161,11 +204,99 @@ strictly positive `content = gcd > 0`. Point signs are evaluated by homogeneous
 exact integer Horner evaluation. All algorithms are strictly iterative without
 native call-stack recursion ([convention 15](../../conventions/public-api.md#15-depth)).
 
+### RLR-R07
+
+**Canonical real algebraic identity, construction, and order (`RealAlgebraic`).**
+Every `RealAlgebraic` value is stored in canonical form: degree-$1$ values fold
+to an exact `Rational`, and every irrational real algebraic number is uniquely
+identified by `(minpoly, index)` where `minpoly` is its monic irreducible
+minimal polynomial over $\mathbb{Q}$ of degree at least `2` (certified by
+`kalyx::algebra::factor_univariate`) and `index` is its 0-based ascending index
+among the distinct real roots of `minpoly`, paired with a cached strict open
+isolating interval `(lower, upper)` (`lower < upper`, neither endpoint a root).
+`RealAlgebraic::from_root` rejects zero and constant polynomials and
+out-of-range indices with `FaultKind::OutsideDomain` and bounds `index` against
+`max_exponent`. `minimal_polynomial` returns $x - q$ for a rational $q$ and the
+rebuilt monic irreducible minimal polynomial in the requested `ring` for an
+irrational value. `equals` decides mathematically by charged structural
+comparison of `(minpoly, index)` without interval refinement. `compare` defines
+the exact real total order, deciding immediately for equal or shared minimal
+polynomials and iteratively bisecting local interval copies for distinct
+irreducible minimal polynomials without mutating either operand. `RealAlgebraic`
+does not follow
+[convention 17](../../conventions/public-api.md#17-no-implicit-conventions) for
+its canonical `(minpoly, index)` representation and fixed `"x"` display variable
+convention: both are stated only in documentation and are not named in the
+result.
+
+### RLR-R08
+
+**Resultant arithmetic, powers, and real $n$-th roots.** Rational operands use
+exact rational fast paths; irrational-with-rational sums and products shift or
+scale the minimal polynomial directly without factoring. General irrational sums
+and products build the composed resultant polynomial
+$R_+(x) = \mathrm{Res}_y(p(y), q(x - y))$ or
+$R_\times(x) = \mathrm{Res}_y(p(y), y^e q(x / y))$ via
+`kalyx::algebra::subresultant_resultant` and exact Newton interpolation over
+$\mathbb{Q}$, reduce to square-free form via `kalyx::algebra::yun_squarefree`,
+adaptively refine operand intervals until a single real root of $\mathrm{sqf}(R)$
+lies strictly inside the resulting interval, and canonicalize via
+`kalyx::algebra::factor_univariate`. `reciprocal`, `divide`, and negative
+powers of zero reject zero with `FaultKind::DivisionByZero` before charging
+work. Integer powers satisfy $0^0 = 1$ and bound $|e|$ against `max_exponent`.
+`nth_root` uses the real branch: `degree == 0` fails with
+`FaultKind::OutsideDomain`, `degree` is checked against `max_exponent`, odd
+degrees preserve the sign of the radicand, and even degrees return the unique
+nonnegative real root for $\alpha \ge 0$ and fail with
+`FaultKind::OutsideDomain` for $\alpha < 0$. `power` and `nth_root` do not
+follow
+[convention 17](../../conventions/public-api.md#17-no-implicit-conventions) for
+the $0^0 = 1$ and real-branch odd/even root conventions.
+
+### RLR-R09
+
+**Exact zero test via `Evidence` (`RealAlgebraic::is_zero`).**
+`RealAlgebraic::is_zero(&self) -> Evidence` returns `Evidence::Proved` for
+rational `0` and `Evidence::Refuted` for every nonzero rational and every
+irrational real algebraic number (since an irreducible polynomial of degree at
+least `2` over $\mathbb{Q}$ never has `0` as a root). It never returns
+`Evidence::NumericEvidence` or `Evidence::Unknown`, takes no `Context`, and
+charges nothing.
+
+### RLR-R10
+
+**Polynomial, rational-function, and ground algebraic term evaluation.**
+`evaluate_polynomial` reduces $p \bmod m$ when evaluating at an irrational point
+with minimal polynomial $m$ (so $p(\alpha) = 0 \iff m \mid p$ decides without
+resultants) and evaluates nonzero positive-degree remainders $r$ via the
+degree-$\deg m$ characteristic resultant $\mathrm{Res}_y(m(y), x - r(y))$ and
+exact rational interval Horner enclosure. `evaluate_rational_function` checks
+every preserved condition in `RationalFunction::conditions()` first, rejecting
+any pole or removable hole whose condition evaluates to `Evidence::Proved` zero
+with `FaultKind::OutsideDomain`, and rejects a zero denominator with
+`FaultKind::DivisionByZero`. `evaluate_algebraic_term` traverses ground terms
+iteratively on an explicit heap stack, evaluates zero-coefficient product and
+sum witnesses strictly, rejects unbound symbols with `FaultKind::UnknownSymbol`,
+and rejects non-algebraic constants, conditions, or unsupported calls with
+`FaultKind::OutsideDomain`.
+
+When command-entry evaluation attaches a nested `algebraic-evaluation` step
+frame for rational-function algebraic evaluation, its step operand indices are:
+
+| Index | Operand |
+| --- | --- |
+| `0` | Rational function expression |
+| `1` | Real algebraic evaluation point |
+
 ## Display
 
-Two answer value kinds (`roots` and `root-count`) are serialized as 8-field
-`answer` lines by `kalyx::command::serialize`, with condition `-` and
-assumptions `-`, as [the output lines](../../semantics.md#output-lines) state:
+The two isolated-root answer value kinds (`roots` and `root-count`) are
+currently serialized as 8-field `answer` lines by `kalyx::command::serialize`,
+with condition `-` and assumptions `-`, as
+[the output lines](../../semantics.md#output-lines) state. The third grammar
+below (`real-algebraic`, formatted by `RealAlgebraic::format_display`) defines
+the canonical single-line library display whose command-entry `answer`
+serialization follows with command integration:
 
 - **`roots`** (`RealRoots::format_display`): single-line printable ASCII
   ```text
@@ -184,9 +315,20 @@ assumptions `-`, as [the output lines](../../semantics.md#output-lines) state:
   ```text
   root-count-text = "distinct: " , count , "; with multiplicity: " , count ;
   ```
+- **`real-algebraic`** (`RealAlgebraic::format_display`): single-line printable
+  ASCII
+  ```text
+  real-algebraic-text = rational-text
+                      | "root(" , poly-text , ", " , root-index , ")" ;
+  ```
+  where a degree-$1$ value writes its canonical rational text via
+  `Term::number(..., context)?.display(context)?`, and an irrational value
+  writes `root(<poly>, <index>)` with `<poly>` formatted in canonical variable
+  `"x"` via `PolynomialRing::new(Rationals, "x", context)?.to_term(minpoly, context)?.display(context)?`
+  and `<index>` written as a 0-based unsigned decimal integer.
 
-Every delimiter, label, parenthesis, and decimal count or multiplicity is
-charged to `context` via `Context::charge_output` before being appended, and
+Every delimiter, label, parenthesis, and decimal count, index, or multiplicity
+is charged to `context` via `Context::charge_output` before being appended, and
 each polynomial or rational segment charges its own bytes through
 `Term::display`, so `Context::output_used()` equals the exact byte count
 written. Exceeding `max_output_bytes` or `max_work`, or hitting cancellation or
@@ -251,13 +393,17 @@ Each operation is registered in the single dispatch table of
 - **Degree and multiplicity bounds (`LimitField::Exponent`).** Polynomial degrees
   are checked against `max_exponent` (capped by `i64::MAX`).
 - **Storage bounds (`LimitField::Nodes`, `LimitField::StorageBytes`).**
-  Constructed values (`RealRoot`, `RealRoots`, `RootCount`) and checked inputs
-  (including interval bounds and `max_width`) are admitted at
+  Constructed values (`RealRoot`, `RealRoots`, `RootCount`, `RealAlgebraic`)
+  and checked inputs (including interval bounds and `max_width`) are admitted at
   `LimitScope::Value`: `RealRoots::storage()` is `1` node plus `variable.len()`
   bytes plus the sum of `RealRoot::storage()` (`1` header node, endpoint
   storage, multiplicity byte cost, and any defining-polynomial storage) over its
-  roots. Temporary Sturm remainder sequences and isolation worklists check
-  accumulated storage at `LimitScope::Temporary`.
+  roots. `RealAlgebraic::storage()` is `(1, 4) + q.storage()` for a rational
+  $q$, and `(1, bit_length(index) + 4) + polynomial_storage_no_var(minpoly) + lower.storage() + upper.storage()`
+  for an irrational value. Temporary Sturm remainder sequences, isolation
+  worklists, interpolation tables, bisection bounds, and iterative evaluation
+  stacks check accumulated storage at `LimitScope::Temporary` and restore
+  context marks on both success and failure.
 - **Work, cancellation, and deadlines.** Every Sturm construction, variation,
   Horner step, bisection step, and comparison step charges `context` and polls
   cancellation and deadlines deterministically
@@ -360,3 +506,36 @@ tests in `tests/command.rs`, `tests/slices.rs`, `tests/random_requests.rs`,
   along with `the_crate_root_has_exactly_the_listed_public_names` and
   `every_public_enum_is_listed_and_non_exhaustive_but_the_exceptions` in
   `tests/root_names.rs`.
+
+The real algebraic number integration and fixture tests in
+`tests/real_algebraic.rs` exercise:
+
+- `real_algebraic_fixture_128_rows_match_expected`: full 128-row replay of
+  `tests/fixtures/real_algebraic.tsv` (`32` rows each of `+`, `-`, `*`, and `/`)
+  verifying resultant arithmetic, canonical equality, comparison, minimal
+  polynomials, and root indices;
+- `real_algebraic_arithmetic_comparison_and_minpoly_match_oracles`: higher-degree
+  arithmetic (`sqrt(2) + sqrt(3)` and Vieta's formulas for `x^3 - 3*x + 1`),
+  zero-charge `DivisionByZero` checks, $0^0 = 1$, negative powers, real-branch
+  odd/even `nth_root`, `from_root` domain/exponent checks, close distinct-minpoly
+  comparisons, and `evaluate_algebraic_term`;
+- `real_algebraic_zero_test_returns_proved_or_refuted_evidence`: type-level
+  `Evidence::Proved` / `Evidence::Refuted` zero-testing with zero work charged
+  and never returning `NumericEvidence` or `Unknown`;
+- `same_real_algebraic_number_has_one_canonical_identity`: canonical identity
+  `(minpoly, index)` and display invariance across reducible vs. irreducible
+  polynomials, arithmetic cancellation, radical denesting, rational folding, and
+  polynomial ring variable names;
+- `rational_function_algebraic_evaluation_preserves_excluded_points`: exact
+  evaluation of polynomials and rational functions at algebraic points while
+  rejecting poles and removable holes (`0/(x^2 - 2)`, `(x^2 - 2)/(x^2 - 2)`)
+  with `FaultKind::OutsideDomain`;
+- `real_algebraic_display_is_deterministic_and_charges_exact_output_bytes`:
+  deterministic display, exact `Context::output_used` byte accounting, and
+  one-below `OutputBytes` limit rejection;
+- `real_algebraic_exact_limits_and_one_below_preserve_state`,
+  `real_algebraic_cancellation_at_every_charge_point_preserves_state`, and
+  `real_algebraic_deep_expression_passes_on_2mib_stack`: exact-limit and
+  one-below `Work` / `Nodes` / `StorageBytes` rejection, exhaustive `1..=K`
+  cancellation rollback preserving caller values and `Context::retained()`, and
+  deep algebraic expression evaluation on an explicit `2 MiB` thread stack.

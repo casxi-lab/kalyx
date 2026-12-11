@@ -1,5 +1,5 @@
-//! Exact real root isolation, counting, refinement, and comparison for
-//! univariate polynomials over $\mathbb{Q}$.
+//! Exact real root isolation, counting, refinement, comparison, and real
+//! algebraic number arithmetic over $\mathbb{Q}$.
 //!
 //! Real roots are isolated on the monic square-free components produced by
 //! [`yun_squarefree`](crate::algebra::yun_squarefree) using primitive integer
@@ -18,11 +18,17 @@
 //! The rules of this module are stated in the component contract,
 //! `docs/components/real-roots/contract.md`.
 
+mod algebraic;
 mod comparison;
 mod sign;
 mod sturm;
 #[cfg(test)]
 mod tests;
+
+pub use algebraic::RealAlgebraic;
+pub use algebraic::eval::{
+    evaluate_algebraic_term, evaluate_polynomial, evaluate_rational_function,
+};
 
 use std::boxed::Box;
 use std::cmp::Ordering;

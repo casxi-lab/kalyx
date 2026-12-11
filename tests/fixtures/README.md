@@ -80,16 +80,22 @@ code (see [Sources](#sources)):
   `tests/partial_fractions.rs` verifies every row through
   `RationalFunction::from_term`, `RationalFunction::derivative`, and
   `RationalFunction::evaluate`.
+- `real_algebraic.tsv` holds 128 exact real algebraic arithmetic cases in
+  quadratic fields $\mathbb{Q}(\sqrt{r})$ (`32` rows each for `+`, `-`, `*`,
+  and `/`). The test `real_algebraic_fixture_128_rows_match_expected` in
+  `tests/real_algebraic.rs` verifies every row through `RealAlgebraic`
+  resultant arithmetic, canonical equality, comparison, minimal polynomial, and
+  root index.
 
 ## Format
 
 Most files are plain TSV: UTF-8 text with tab-separated columns, a header row on
 line 1, no comment lines, and no empty lines, so that any TSV reader, including
-the file view on GitHub, takes the first line as the header. The exception is
-`calculus_rational.tsv`, which is copied byte for byte from the source and
-retains its single neutral leading `# Exact calculus oracle; seed=212145152; cases=320`
-comment line verbatim before its 320 tab-separated data rows, with no other
-comment or empty lines.
+the file view on GitHub, takes the first line as the header. The exceptions are
+`calculus_rational.tsv` and `real_algebraic.tsv`, which are copied byte for byte
+from the source and retain their single neutral leading `# ...` comment line
+verbatim before their tab-separated data rows, with no other comment or empty
+lines.
 
 ### `integer_paths.tsv`
 
@@ -327,6 +333,29 @@ line 1 to match the leading comment line verbatim, rejects any other comment or
 empty line or any row without four columns, and verifies all 320 rows (176
 `outside` faults and 144 exact rational values).
 
+### `real_algebraic.tsv`
+
+Line 1 retains the source's single neutral leading comment line verbatim:
+
+```text
+# seed=212145920; radicand	a	b	op	c	d	constant	radical_coefficient
+```
+
+Each of the 128 following lines has eight tab-separated columns:
+
+| Column | Meaning |
+| --- | --- |
+| `radicand` | Square-free positive integer radicand $r \in \{2, 3, 5, 7\}$. |
+| `a`, `b` | Exact rational coefficients of the left operand $a + b\sqrt{r}$. |
+| `op` | Arithmetic operator (`+`, `-`, `*`, or `/`; `32` rows each). |
+| `c`, `d` | Exact rational coefficients of the right operand $c + d\sqrt{r}$. |
+| `constant`, `radical_coefficient` | Exact rational coefficients of the result $\mathrm{constant} + \mathrm{radical\_coefficient}\cdot\sqrt{r}$. |
+
+`tests/real_algebraic.rs` verifies line 1 verbatim, the exact byte length
+(`3,380` bytes), all `128` eight-column data rows (`32` per operator), and
+checks every row's resultant arithmetic value, comparison, canonical minimal
+polynomial, and root index.
+
 ## Sources
 
 The 518 rows of `integer_paths.tsv` come from
@@ -396,8 +425,9 @@ that of `fixtures/partial_fractions.tsv` is
 that of `fixtures/multivariate_factors.tsv` is
 `ea27fdcbf294ee324a802936d8845d9975567a0539922fbedd707c4f3d2dd995`.
 
-Two further fixtures are copied byte for byte without modification (zero frozen
-Rust source files were ported for symbolic or rational differentiation):
+Three further fixtures are copied byte for byte without modification (zero frozen
+Rust source files were ported for symbolic/rational differentiation or real
+algebraic numbers):
 
 - `functions.tsv` (96 data rows below its `source\torder\tderivative_at_zero`
   header row) is a byte-for-byte copy of
@@ -410,3 +440,10 @@ Rust source files were ported for symbolic or rational differentiation):
   `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/calculus_rational.tsv`
   with exact file SHA-256
   `7355e65c305289f9d7710c0d01f62b6c36aab8e9fbcabd06fed15b9d5efed6ed`.
+- `real_algebraic.tsv` (128 data rows below its single neutral leading comment
+  line `# seed=212145920; radicand	a	b	op	c	d	constant	radical_coefficient`,
+  kept verbatim) is a byte-for-byte copy of
+  `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/real_algebraic.tsv`
+  with exact file SHA-256
+  `e42d395eb058123cb934a3e2989475ab4aff3e41dea91e3da889cc2d1a4e9ab3` (128 data
+  rows SHA-256 `7080321936d1c8fc95c216a507eb55f2bc94b30e0566383525fe29cf28cfd1fa`).

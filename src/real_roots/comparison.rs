@@ -176,7 +176,7 @@ fn share_root_in_overlap(
 }
 
 /// Charged structural equality of two polynomials' `(degree, coefficient)` lists.
-fn same_polynomial_terms(
+pub(super) fn same_polynomial_terms(
     left: &Polynomial<Rationals>,
     right: &Polynomial<Rationals>,
     context: &mut Context,
