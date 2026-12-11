@@ -1,9 +1,11 @@
-# Real root isolation and real algebraic numbers
+# Real root isolation and algebraic numbers
 
 This contract states exact real root isolation, closed-interval root counting,
-interval refinement, mathematical root comparison, and real algebraic number
-arithmetic and evaluation over $\mathbb{Q}$ in kalyx. It applies to the module
-`src/real_roots.rs` and its submodules in `src/real_roots/`.
+interval refinement, mathematical root comparison, real algebraic number
+arithmetic and evaluation, and complex root isolation, complex algebraic number
+arithmetic, principal roots, dedicated projections, and evaluation over
+$\mathbb{Q}$ in kalyx. It applies to the module `src/real_roots.rs` and its
+submodules in `src/real_roots/`.
 
 The [architecture](../../architecture.md#later-foundations) places this
 component among the later foundations of release 0.2, and the
@@ -22,15 +24,22 @@ command-entry integration and single-line `answer` serialization in
 `kalyx::command` for `roots`, `count-roots`, and `refine`), the
 `RealAlgebraic` library core, resultant arithmetic, exact `Evidence` zero test,
 display, polynomial, rational-function, and ground algebraic term evaluation,
-term-core level-1 algebraic constant embedding, `root(p, k)` input syntax, and
+term-core level-1 algebraic constant embedding, `root(p, k)` input syntax,
 command-entry integration (`Answer::RealAlgebraic` and the six operations
 `alg`, `alg-root`, `radical`, `alg-compare`, `minpoly`, and `alg-at`, with
-nested `algebraic-evaluation` cause frames on `alg-at` evaluation failures).
+nested `algebraic-evaluation` cause frames on `alg-at` evaluation failures),
+and the `ComplexAlgebraic` / `ComplexRoot` / `ComplexRoots` library core
+(complex root isolation via the argument principle and signed subresultant
+Sturm sequences, three-grade `(Re, Im)` ordering, resultant arithmetic,
+principal roots, dedicated projections, display, and complex evaluation;
+term-core complex constant embedding, `croot(p, k)` input syntax, and the
+eleven complex command-entry operations follow in subsequent batches).
 
 ## Scope
 
 - **Included.**
-  - Library types `RootCount`, `RealRoot`, `RealRoots`, and `RealAlgebraic` in
+  - Library types `RootCount`, `RealRoot`, `RealRoots`, `RealAlgebraic`,
+    `ComplexAlgebraic`, `ComplexRoot`, and `ComplexRoots` in
     `kalyx::real_roots`.
   - Library operations `isolate_real_roots`, `count_real_roots`,
     `RealRoot::from_rational`, `RealRoot::compare`, `RealRoot::refine`,
@@ -42,13 +51,28 @@ nested `algebraic-evaluation` cause frames on `alg-at` evaluation failures).
     `RealAlgebraic::subtract`, `RealAlgebraic::multiply`,
     `RealAlgebraic::divide`, `RealAlgebraic::power`, `RealAlgebraic::nth_root`,
     `RealAlgebraic::format_display`, `evaluate_polynomial`,
-    `evaluate_rational_function`, and `evaluate_algebraic_term`.
+    `evaluate_rational_function`, `evaluate_algebraic_term`,
+    `isolate_complex_roots`, `ComplexAlgebraic::from_rational`,
+    `ComplexAlgebraic::from_real`, `ComplexAlgebraic::from_root`,
+    `ComplexAlgebraic::minimal_polynomial`, `ComplexAlgebraic::is_zero`,
+    `ComplexAlgebraic::equals`, `ComplexAlgebraic::conjugate`,
+    `ComplexAlgebraic::negate`, `ComplexAlgebraic::reciprocal`,
+    `ComplexAlgebraic::add`, `ComplexAlgebraic::subtract`,
+    `ComplexAlgebraic::multiply`, `ComplexAlgebraic::divide`,
+    `ComplexAlgebraic::power`, `ComplexAlgebraic::principal_root`,
+    `ComplexAlgebraic::real_part`, `ComplexAlgebraic::imag_part`,
+    `ComplexAlgebraic::norm2`, `ComplexAlgebraic::format_display`,
+    `ComplexRoots::format_display`, `evaluate_complex_polynomial`,
+    `evaluate_complex_rational_function`, and `evaluate_complex_term`.
   - Primitive integer Sturm remainder sequences, homogeneous integer Horner
     sign evaluation, iterative Cauchy-bound bisection with exact dyadic midpoint
-    deflation, strict pairwise hull separation, resultant arithmetic via
-    `kalyx::algebra::subresultant_resultant`, square-free reduction via
-    `kalyx::algebra::yun_squarefree`, and minimal-polynomial canonicalization
-    via `kalyx::algebra::factor_univariate`.
+    deflation, strict pairwise hull separation, complex root isolation on
+    irreducible factors via Cauchy bounds, Mahler–Landau separation bands, and
+    signed subresultant Sturm winding counts with root-free split-line shifting,
+    three-grade `(Re, Im)` ordering without $d^2$-degree projections, resultant
+    arithmetic via `kalyx::algebra::subresultant_resultant`, square-free
+    reduction via `kalyx::algebra::yun_squarefree`, and minimal-polynomial
+    canonicalization via `kalyx::algebra::factor_univariate`.
   - Command-entry `Answer::Roots`, `Answer::RootCount`, and
     `Answer::RealAlgebraic` variants, single-line `answer` display grammars
     (`roots`, `root-count`, `real-algebraic`), and command dispatch for
@@ -56,8 +80,9 @@ nested `algebraic-evaluation` cause frames on `alg-at` evaluation failures).
     `alg-compare`, `minpoly`, and `alg-at` in
     [the command entry](../command/contract.md).
 - **Excluded, with their owners.**
-  - Complex algebraic numbers and principal-branch complex roots: the complex
-    algebraic numbers component of release 0.2.
+  - Term-core complex algebraic constant embedding, `croot(p, k)` input syntax,
+    and the eleven complex algebraic command-entry operations: follow in the
+    remaining batches of the complex algebraic numbers work.
   - Algebraic number field extensions in the command layer: the number fields
     component of release 0.2.
   - Real sets and interval arithmetic (`RealSet`, `Icc`, `Ioo`, `ineq`): the
@@ -119,6 +144,50 @@ The module `kalyx::real_roots` exports:
 - `evaluate_polynomial(polynomial: &Polynomial<Rationals>, point: &RealAlgebraic, context: &mut Context) -> Result<RealAlgebraic>`
 - `evaluate_rational_function(function: &RationalFunction, point: &RealAlgebraic, context: &mut Context) -> Result<RealAlgebraic>`
 - `evaluate_algebraic_term(term: &Term, context: &mut Context) -> Result<RealAlgebraic>`
+- `ComplexAlgebraic`, deriving `Clone` and `Debug` (without `PartialEq`, `Eq`,
+  `Ord`, or `Hash`, implementing `StorageCost`, and not `Send`), with:
+  - `from_rational(value: &Rational, context: &mut Context) -> Result<Self>`
+  - `from_real(value: &RealAlgebraic, context: &mut Context) -> Result<Self>`
+  - `from_root(polynomial: &Polynomial<Rationals>, index: u64, context: &mut Context) -> Result<Self>`
+  - `as_real(&self) -> Option<&RealAlgebraic>`
+  - `as_rational(&self) -> Option<&Rational>`
+  - `degree(&self) -> u64`
+  - `root_index(&self) -> usize`
+  - `isolating_rectangle(&self) -> (&Rational, &Rational, &Rational, &Rational)`
+  - `storage(&self) -> Storage`
+  - `is_zero(&self) -> Evidence`
+  - `minimal_polynomial(&self, ring: &PolynomialRing<Rationals>, context: &mut Context) -> Result<Polynomial<Rationals>>`
+  - `equals(&self, other: &Self, context: &mut Context) -> Result<Evidence>`
+  - `conjugate(&self, context: &mut Context) -> Result<Self>`
+  - `negate(&self, context: &mut Context) -> Result<Self>`
+  - `reciprocal(&self, context: &mut Context) -> Result<Self>`
+  - `add(&self, other: &Self, context: &mut Context) -> Result<Self>`
+  - `subtract(&self, other: &Self, context: &mut Context) -> Result<Self>`
+  - `multiply(&self, other: &Self, context: &mut Context) -> Result<Self>`
+  - `divide(&self, other: &Self, context: &mut Context) -> Result<Self>`
+  - `power(&self, exponent: i64, context: &mut Context) -> Result<Self>`
+  - `principal_root(&self, degree: u64, context: &mut Context) -> Result<Self>`
+  - `real_part(&self, context: &mut Context) -> Result<RealAlgebraic>`
+  - `imag_part(&self, context: &mut Context) -> Result<RealAlgebraic>`
+  - `norm2(&self, context: &mut Context) -> Result<RealAlgebraic>`
+  - `format_display(&self, context: &mut Context) -> Result<String>`
+- `ComplexRoot`, deriving `Clone` and `Debug` (without `PartialEq` or `Eq`),
+  with:
+  - `value(&self) -> &ComplexAlgebraic`
+  - `multiplicity(&self) -> u64`
+  - `storage(&self) -> Storage`
+- `ComplexRoots`, deriving `Clone` and `Debug` (without `PartialEq` or `Eq`),
+  with:
+  - `variable(&self) -> &str`
+  - `roots(&self) -> &[ComplexRoot]`
+  - `count(&self) -> RootCount`
+  - `completeness(&self) -> Completeness`
+  - `storage(&self) -> Storage`
+  - `format_display(&self, context: &mut Context) -> Result<String>`
+- `isolate_complex_roots(ring: &PolynomialRing<Rationals>, polynomial: &Polynomial<Rationals>, context: &mut Context) -> Result<ComplexRoots>`
+- `evaluate_complex_polynomial(polynomial: &Polynomial<Rationals>, point: &ComplexAlgebraic, context: &mut Context) -> Result<ComplexAlgebraic>`
+- `evaluate_complex_rational_function(function: &RationalFunction, point: &ComplexAlgebraic, context: &mut Context) -> Result<ComplexAlgebraic>`
+- `evaluate_complex_term(term: &Term, context: &mut Context) -> Result<ComplexAlgebraic>`
 
 Every public function and fallible method takes `context: &mut Context` last
 ([convention 1](../../conventions/public-api.md#1-request-context-last)). All
@@ -292,6 +361,119 @@ frame for rational-function algebraic evaluation, its step operand indices are:
 | `0` | Rational function expression |
 | `1` | Real algebraic evaluation point |
 
+### RLR-R11
+
+**Canonical complex algebraic identity and representation (`ComplexAlgebraic`).**
+Every `ComplexAlgebraic` value is stored in canonical minimal-polynomial form:
+real values fold into `RealAlgebraic`, and non-real values carry a single monic
+irreducible minimal polynomial $m \in \mathbb{Q}[x]$ of degree at least `2`,
+their 0-based `(Re, Im)` ascending index among all distinct complex roots of
+$m$, and a cached dyadic isolating rectangle `(re_lo, re_hi, im_lo, im_hi)`
+lying strictly in the upper half-plane (`im_lo > 0`) or as the exact conjugate
+mirror in the lower half-plane (`im_hi < 0`). A `ComplexAlgebraic` is never
+stored as a pair of `RealAlgebraic` values, keeps all fields private, omits
+`PartialEq`, `Eq`, `Ord`, and `Hash` ([convention 14](../../conventions/public-api.md#14-canonical-representation-and-equality)),
+and is not `Send`. `ComplexAlgebraic::from_root` rejects zero and constant
+polynomials and out-of-range indices with `FaultKind::OutsideDomain` and bounds
+`index` against `max_exponent`. `ComplexAlgebraic` and `isolate_complex_roots`
+do not follow
+[convention 17](../../conventions/public-api.md#17-no-implicit-conventions) for
+their canonical `(minpoly, index)` identity in `(Re, Im)` order and fixed `"x"`
+display variable convention.
+
+### RLR-R12
+
+**Complex root isolation (`isolate_complex_roots`, `ComplexRoot`, `ComplexRoots`).**
+`isolate_complex_roots` rejects the zero polynomial with
+`FaultKind::OutsideDomain`, returns an empty `Completeness::Complete` list for
+nonzero constants, and otherwise factors the polynomial into monic irreducible
+factors over $\mathbb{Q}$ via `kalyx::algebra::factor_univariate`. Real roots
+of each factor come from `isolate_real_roots`; upper-half-plane non-real roots
+are isolated inside $[-B, B] \times [c_0, B]$ (where $B = 2^m$ is a strict
+Cauchy root bound and $c_0 = 2^{-k}$ is a Mahler–Landau separation band with
+$3 \cdot 4^k \ge 4 d^{d+2} \|f\|_2^{2(d-1)}$) by iterative quadtree subdivision
+using Eisermann's algebraic winding number computed from signed subresultant
+Sturm sequences along each edge, with root-on-line detection via $\gcd(A, B)$
+and deterministic dyadic split-line shifting (`mid`, `mid +/- w/4`, ...).
+Lower-half-plane roots take the exact conjugate mirror of their
+upper-half-plane rectangles. Distinct roots across all factors are ordered
+strictly ascending by `(Re, Im)` with pairwise strictly disjoint isolating
+regions. Isolation builds no polynomial of degree above $\deg m$, uses no
+floating-point operations, and isolates all three complex roots of $x^3 - 2$
+within default limits.
+
+### RLR-R13
+
+**Three-grade `(Re, Im)` ordering and no-projection invariant.**
+Ordering two complex roots compares real parts first and imaginary parts
+second. When real-part intervals overlap, three grades decide equality of real
+parts without mutating operands and without building any polynomial of degree
+above $\max(d_1, d_2)$: (1) conjugate pair with the same minimal polynomial and
+mirrored rectangles; (2) simplest rational vertical line $a$ in the real-part
+overlap tested via $\gcd(A, B)$ on $\mathrm{Re}(z) = a$; (3) iterative local
+refinement until real-part intervals separate or the sum of their widths falls
+below the exact separation bound
+$\delta_{\mathrm{Re}} = \frac{1}{2\ell_1\ell_2}(2\ell_1\ell_2(B_1+B_2))^{-(d_1^2 d_2^2 - 1)}$,
+reporting `ResourceLimit` rather than an approximate answer when limits are too
+tight. Neither representation, isolation, equality, nor ordering calls any
+$d^2$-degree projection; a `#[cfg(test)]` thread-local call counter verifies
+that `projection_call_count()` remains `0` across those paths and increments
+only inside `real_part`, `imag_part`, and `norm2`.
+
+### RLR-R14
+
+**Exact `Evidence` zero test and equality (`is_zero`, `equals`).**
+`ComplexAlgebraic::is_zero(&self) -> Evidence` returns `Evidence::Proved` for
+rational `0` and `Evidence::Refuted` for every nonzero real and every non-real
+value without charging `Context`. `ComplexAlgebraic::equals(&self, other, context) -> Result<Evidence>`
+decides equality by charged structural comparison of canonical identities,
+returning `Evidence::Proved` or `Evidence::Refuted` without rectangle
+refinement or $d^2$-degree projections, and never returns `NumericEvidence` or
+`Unknown`.
+
+### RLR-R15
+
+**Complex resultant arithmetic, conjugation, powers, and principal roots.**
+`conjugate` preserves real values and maps non-real values to their exact
+mirrored conjugate of the same minimal polynomial. Real/real operands delegate
+to `RealAlgebraic`; non-real with rational shifts or scales the minimal
+polynomial directly. General sums and products build the composed resultant
+$R_+(x) = \mathrm{Res}_y(p(y), q(x - y))$ or
+$R_\times(x) = \mathrm{Res}_y(p(y), y^e q(x/y))$ via `subresultant_resultant`
+and exact Newton interpolation, reduce to square-free form via
+`yun_squarefree`, adaptively refine operand boxes until a single root of
+$\mathrm{sqf}(R)$ lies inside the enclosing box, fold real results into
+`RealAlgebraic`, and canonicalize non-real results via `factor_univariate`.
+`reciprocal`, `divide`, and negative powers of zero reject zero with
+`FaultKind::DivisionByZero` before charging work; integer powers satisfy
+$0^0 = 1$, bound $|e|$ against `max_exponent`, and reduce $x^{|e|} \bmod m(x)$
+for non-real bases. `principal_root` uses the principal branch
+$\mathrm{Arg} \in (-\pi, \pi]$ (so negative reals take $+\pi$ and
+`principal_root(-8, 3) = 1 + i*sqrt(3)`), rejects `degree == 0` with
+`FaultKind::OutsideDomain`, and bounds `degree` against `max_exponent`.
+`ComplexAlgebraic::power` and `ComplexAlgebraic::principal_root` do not follow
+[convention 17](../../conventions/public-api.md#17-no-implicit-conventions) for
+the $0^0 = 1$ and principal-argument branch conventions.
+
+### RLR-R16
+
+**Dedicated projections and complex evaluation (`real_part`, `imag_part`, `norm2`, `evaluate_complex_*`).**
+`real_part`, `imag_part`, and `norm2` are the only operations permitted to
+compute $d^2$-degree projections: real and degree-$2$ non-real values take
+closed-form fast paths, and higher-degree non-real values compute
+$\mathrm{Res}_y(m(y), m(2x - y))$, $\mathrm{Res}_y(m(y), m(y - t))/(-t)^d$
+evaluated at $t^2 = -4 x^2$ (purely rational coefficients), and
+$\mathrm{Res}_y(m(y), y^d m(x/y))$ respectively. `evaluate_complex_polynomial`
+reduces $p \bmod m$ and uses the degree-$d$ characteristic resultant with
+complex interval Horner enclosure; `evaluate_complex_rational_function` checks
+every preserved condition in `RationalFunction::conditions()` first (rejecting
+poles and removable holes with `FaultKind::OutsideDomain` and zero denominators
+with `FaultKind::DivisionByZero`); `evaluate_complex_term` evaluates ground
+terms iteratively on an explicit heap stack with `i`, real algebraic constants,
+principal-branch `sqrt`/`rootn`, and strict zero-coefficient witnesses,
+rejecting unbound symbols with `FaultKind::UnknownSymbol` and non-algebraic
+constants or unsupported calls with `FaultKind::OutsideDomain`.
+
 ## Display
 
 The three answer value kinds (`roots`, `root-count`, and `real-algebraic`) are
@@ -327,6 +509,23 @@ condition `-` and assumptions `-`, as
   writes `root(<poly>, <index>)` with `<poly>` formatted in canonical variable
   `"x"` via `PolynomialRing::new(Rationals, "x", context)?.to_term(minpoly, context)?.display(context)?`
   and `<index>` written as a 0-based unsigned decimal integer.
+- **`complex-algebraic`** (`ComplexAlgebraic::format_display`): single-line
+  printable ASCII
+  ```text
+  complex-algebraic-text = real-algebraic-text
+                         | "croot(" , poly-text , ", " , root-index , ")" ;
+  ```
+  where real values delegate to `RealAlgebraic::format_display` and non-real
+  values write `croot(<poly>, <index>)` with `<poly>` formatted in canonical
+  variable `"x"` and `<index>` written as the 0-based unsigned decimal all-root
+  `(Re, Im)` index.
+- **`complex-roots`** (`ComplexRoots::format_display`): single-line printable
+  ASCII
+  ```text
+  complex-roots-text = "[]"
+                     | complex-root-entry , { "; " , complex-root-entry } ;
+  complex-root-entry = complex-algebraic-text , "; multiplicity: " , multiplicity ;
+  ```
 
 Every delimiter, label, parenthesis, and decimal count, index, or multiplicity
 is charged to `context` via `Context::charge_output` before being appended, and
@@ -455,7 +654,13 @@ Each operation is registered in the single dispatch table of
   storage, multiplicity byte cost, and any defining-polynomial storage) over its
   roots. `RealAlgebraic::storage()` is `(1, 4) + q.storage()` for a rational
   $q$, and `(1, bit_length(index) + 4) + polynomial_storage_no_var(minpoly) + lower.storage() + upper.storage()`
-  for an irrational value. Temporary Sturm remainder sequences, isolation
+  for an irrational value. `ComplexAlgebraic::storage()` is `r.storage()` for a
+  real value `r`, and
+  `(1, bit_length(index) + 4) + polynomial_storage_no_var(minpoly) + re_lo.storage() + re_hi.storage() + im_lo.storage() + im_hi.storage()`
+  for a non-real value; `ComplexRoot::storage()` is
+  `(1, bit_length(multiplicity) + 4) + value.storage()`, and
+  `ComplexRoots::storage()` is `(1, variable.len())` plus the sum over its
+  roots. Temporary Sturm remainder sequences, isolation
   worklists, interpolation tables, bisection bounds, and iterative evaluation
   stacks check accumulated storage at `LimitScope::Temporary` and restore
   context marks on both success and failure.
@@ -488,6 +693,11 @@ The crate-internal unit tests in `src/real_roots/tests.rs` exercise:
   `refine_promotes_dyadic_midpoint_and_leaves_already_satisfied_unchanged`, and
   `sturm_rejects_coefficient_growth_before_panicking`: core algorithm invariants
   and resource pre-checks.
+- `complex_algebraic_representation_is_not_a_pair_of_reals` and
+  `representation_isolation_equality_and_order_never_call_projection`: single
+  minimal-polynomial representation (never a pair of `RealAlgebraic` values) and
+  zero $d^2$-projection call count on representation, isolation, equality, and
+  ordering paths.
 
 The integration and property tests in `tests/real_roots.rs` exercise:
 
@@ -615,3 +825,37 @@ The real algebraic number integration and fixture tests in
   deep algebraic expression and nested `root(...)` evaluation on an explicit
   `2 MiB` thread stack, and `Evidence` / `TermKind::Constant` integration
   checks.
+
+The complex algebraic number integration and fixture tests in
+`tests/complex_algebraic.rs` exercise:
+
+- `cubic_x3_minus_2_complex_roots_finish_under_default_limits`: all three
+  complex roots of $x^3 - 2$ isolated within default limits with pairwise
+  disjoint rectangles and zero floating-point operations;
+- `isolated_complex_rectangles_are_pairwise_disjoint_and_contain_unique_roots`:
+  pairwise disjointness, root-free boundaries, unique root per rectangle, and
+  multiplicity sums across irreducible and reducible polynomials;
+- `conjugate_pairs_equal_real_parts_and_boundary_roots_isolate_and_order_exactly`:
+  conjugate pairs (`x^2 + 1`, `x^3 - 2`), equal real parts (`x^4 + 5*x^2 + 4`,
+  `x^4 + 4*x^2 + 2`), and split-line/boundary-root shifting (`x^4 - 1`,
+  `x^2 - 2*x + 2`);
+- `grade3_equal_real_part_hits_resource_limit_cleanly_and_finishes_with_wider_bits`:
+  equal irrational real parts ($\sqrt{2} + i$ vs. $\sqrt{2} + i\sqrt{2}$)
+  reporting `ResourceLimit` under default `max_integer_bits` and succeeding
+  under widened limits;
+- `complex_roots_fixture_32_rows_match_exact_radicals`: full 32-row byte-for-byte
+  replay of `tests/fixtures/complex_roots.tsv`;
+- `complex_algebraic_arithmetic_conjugate_and_minpoly_match_oracles`,
+  `complex_algebraic_equality_and_zero_test_return_proved_or_refuted_evidence`,
+  `principal_root_divides_principal_argument_by_degree`, and
+  `complex_projections_match_exact_real_and_imaginary_oracles`: exact resultant
+  arithmetic, zero-charge `DivisionByZero`, `Evidence` zero test and equality,
+  principal roots ($\sqrt[3]{-8} = 1 + i\sqrt{3}$, $\sqrt{3 + 4i} = 2 + i$),
+  dedicated projections (`real_part`, `imag_part`, `norm2`), and excluded-point
+  rational-function evaluation;
+- `complex_algebraic_exact_limits_and_one_below_preserve_state`,
+  `complex_algebraic_cancellation_at_every_charge_point_preserves_state`, and
+  `complex_algebraic_deep_expression_passes_on_2mib_stack`: exact-limit and
+  one-below `ResourceLimit` checks, exhaustive `1..=K` cancellation rollback
+  preserving non-zero retained storage sentinels, and deep complex expression
+  evaluation on an explicit `2 MiB` thread stack.

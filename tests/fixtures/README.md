@@ -100,16 +100,25 @@ code (see [Sources](#sources)):
   `point`, `exact result or OutsideDomain`) through `RationalFunction::from_term`
   and `RationalFunction::evaluate`, leaving the `numerator` and
   `monic denominator` cancellation columns to release 0.4.
+- `complex_roots.tsv` holds 32 univariate polynomials in $x$ over $\mathbb{Q}$
+  with their exact complex roots (`re,im_sq,im_sign,mult`, representing
+  $\mathrm{re} + \mathrm{im\_sign}\cdot\sqrt{\mathrm{im\_sq}}\cdot i$ of
+  multiplicity $\mathrm{mult}$). The test
+  `complex_roots_fixture_32_rows_match_exact_radicals` in
+  `tests/complex_algebraic.rs` verifies every row through
+  `kalyx::real_roots::isolate_complex_roots`, checking exact real and imaginary
+  parts, canonical `(Re, Im)` ordering, pairwise disjoint rectangles, and
+  multiplicities.
 
 ## Format
 
 Most files are plain TSV: UTF-8 text with tab-separated columns, a header row on
 line 1, no comment lines, and no empty lines, so that any TSV reader, including
 the file view on GitHub, takes the first line as the header. The exceptions are
-`calculus_rational.tsv` and `real_algebraic.tsv`, which are copied byte for byte
-from the source and retain their single neutral leading `# ...` comment line
-verbatim before their tab-separated data rows, with no other comment or empty
-lines.
+`calculus_rational.tsv`, `real_algebraic.tsv`, and `complex_roots.tsv`, which
+are copied byte for byte from the source and retain their single neutral
+leading `# ...` comment line verbatim before their tab-separated data rows,
+with no other comment or empty lines.
 
 ### `integer_paths.tsv`
 
@@ -406,6 +415,26 @@ row, any comment or empty line after it, or any row without five columns,
 verifies the exact SHA-256 of the 576 data rows, and checks all 576 evaluation
 rows via `RationalFunction::from_term` and `RationalFunction::evaluate`.
 
+### `complex_roots.tsv`
+
+Line 1 retains the source's single neutral leading comment line verbatim:
+
+```text
+# seed=212146176; independent exact product construction
+```
+
+Each of the 32 following lines has two tab-separated columns:
+
+| Column | Meaning |
+| --- | --- |
+| 1 (`polynomial`) | An expanded univariate polynomial in $x$ over $\mathbb{Q}$ in the syntax of the parser (degrees $4$ through $8$). |
+| 2 (`roots`) | Semicolon-separated root records `re,im_sq,im_sign,mult`, representing the root $\mathrm{re} + \mathrm{im\_sign}\cdot\sqrt{\mathrm{im\_sq}}\cdot i$ of positive multiplicity `mult` (`im_sq = 0, im_sign = 0` for real roots; `im_sq > 0, im_sign in {-1, 1}` for non-real roots). |
+
+`tests/complex_algebraic.rs` verifies line 1 verbatim, the exact byte length
+(`4,318` bytes), all `32` two-column data rows, and checks every row's isolated
+complex roots, canonical `(Re, Im)` ordering, pairwise disjoint rectangles,
+exact real and imaginary parts, and multiplicities.
+
 ## Sources
 
 The 518 rows of `integer_paths.tsv` come from
@@ -475,9 +504,9 @@ that of `fixtures/partial_fractions.tsv` is
 that of `fixtures/multivariate_factors.tsv` is
 `ea27fdcbf294ee324a802936d8845d9975567a0539922fbedd707c4f3d2dd995`.
 
-Three further fixtures are copied byte for byte without modification (zero frozen
-Rust source files were ported for symbolic/rational differentiation or real
-algebraic numbers):
+Four further fixtures are copied byte for byte without modification (zero frozen
+Rust source files were ported for symbolic/rational differentiation, real
+algebraic numbers, or complex algebraic numbers):
 
 - `functions.tsv` (96 data rows below its `source\torder\tderivative_at_zero`
   header row) is a byte-for-byte copy of
@@ -497,6 +526,13 @@ algebraic numbers):
   with exact file SHA-256
   `e42d395eb058123cb934a3e2989475ab4aff3e41dea91e3da889cc2d1a4e9ab3` (128 data
   rows SHA-256 `7080321936d1c8fc95c216a507eb55f2bc94b30e0566383525fe29cf28cfd1fa`).
+- `complex_roots.tsv` (32 data rows below its single neutral leading comment
+  line `# seed=212146176; independent exact product construction`, kept
+  verbatim) is a byte-for-byte copy of
+  `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/complex_roots.tsv`
+  with exact file SHA-256
+  `b96130bfeb209977dd29583bb06084edfa4456c9d13418790a2dc13439d305bf` (32 data
+  rows SHA-256 `ab232aa338a2026ef7d29671f6b4f783962f85175072e83fff64944789974203`).
 
 Two further fixtures are ported with neutral plain TSV headers replacing their
 generator comment lines while keeping every data row byte for byte identical:

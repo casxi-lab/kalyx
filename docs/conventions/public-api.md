@@ -475,13 +475,16 @@ does not name it, and the contract of its component says so at its rule:
   `RationalFunction::from_term`, `RationalFunction::derivative` (and
   `execute("rat-diff")`), `partial_fractions` (and `execute("apart")`),
   `multivariate_divide`, `multivariate_gcd`, and `factor_multivariate`;
-- in [real root isolation and real algebraic numbers](../components/real-roots/contract.md#operations),
+- in [real root isolation and algebraic numbers](../components/real-roots/contract.md#operations),
   `isolate_real_roots`, `count_real_roots`, `RealRoot::refine`,
   `RealRoots::refine`, `RealAlgebraic` (canonical `(minpoly, index)` identity
   and `"x"` display variable convention), `RealAlgebraic::power` ($0^0 = 1$),
   `RealAlgebraic::nth_root` (real-branch sign-preserving odd roots and
-  nonnegative even roots), and `execute("alg-compare")` (`-1`, `0`, `1` order
-  encoding as `Answer::Term`);
+  nonnegative even roots), `execute("alg-compare")` (`-1`, `0`, `1` order
+  encoding as `Answer::Term`), `isolate_complex_roots`, `ComplexAlgebraic`
+  (canonical `(minpoly, index)` identity in `(Re, Im)` all-root order and `"x"`
+  display variable convention), `ComplexAlgebraic::power` ($0^0 = 1$), and
+  `ComplexAlgebraic::principal_root` (principal argument $\mathrm{Arg} \in (-\pi, \pi]$);
 - in the [function values](../components/functions/contract.md#requirements),
   `remove_negative_exponents`, `FunctionValue::parse`,
   `FunctionValue::from_term`, `FunctionValue::equals`, `FunctionValue::refine`,
