@@ -297,3 +297,110 @@ fn format_scope_covers_all_fourteen_masks_and_output_charging() {
     let err = non_real.format_scope(&mut ctx()).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Internal));
 }
+
+#[test]
+fn without_drops_selected_symbols_and_respects_limits() {
+    use std::collections::BTreeSet;
+
+    let mut c = ctx();
+    let scope = Assumptions::new()
+        .with("a", Property::Positive, true, &mut c)
+        .unwrap()
+        .with("b", Property::Integer, false, &mut c)
+        .unwrap()
+        .with("c", Property::Real, true, &mut c)
+        .unwrap();
+
+    let mut removed = BTreeSet::new();
+    removed.insert(String::from("a"));
+    removed.insert(String::from("missing"));
+    let trimmed = scope.without(&removed, &mut c).unwrap();
+    assert!(!trimmed.contains_symbol("a"));
+    assert_eq!(trimmed.symbol_mask("a"), 63);
+    assert_eq!(trimmed.symbol_mask("b"), 63 ^ Property::Integer.mask());
+    assert_eq!(trimmed.symbol_mask("c"), Property::Real.mask());
+    assert_eq!(trimmed.len(), 2);
+
+    let mut all_removed = BTreeSet::new();
+    all_removed.insert(String::from("a"));
+    all_removed.insert(String::from("b"));
+    all_removed.insert(String::from("c"));
+    let empty = scope.without(&all_removed, &mut c).unwrap();
+    assert!(empty.is_empty());
+
+    // Exact work limit and one-below failure.
+    let mut probe = ctx();
+    let _ = scope.without(&removed, &mut probe).unwrap();
+    let exact_work = probe.work_used();
+    let mut exact = Context::new(Limits::new().with_max_work(exact_work), CancelFlag::new());
+    let _ = scope.without(&removed, &mut exact).unwrap();
+    let mut short = Context::new(
+        Limits::new().with_max_work(exact_work - 1),
+        CancelFlag::new(),
+    );
+    let err = scope.without(&removed, &mut short).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+}
+
+#[test]
+fn mask_basis_covers_every_constructible_six_class_mask_exactly() {
+    use std::collections::BTreeSet;
+
+    let mut c = ctx();
+    let mut reachable: BTreeSet<u8> = BTreeSet::new();
+    reachable.insert(ALL_CLASSES);
+    loop {
+        let current: Vec<u8> = reachable.iter().copied().collect();
+        let mut added = false;
+        for mask in current {
+            for prop in Property::ALL {
+                for holds in [true, false] {
+                    let sel = if holds {
+                        prop.mask()
+                    } else {
+                        ALL_CLASSES ^ prop.mask()
+                    };
+                    let next = mask & sel;
+                    if next != 0 && reachable.insert(next) {
+                        added = true;
+                    }
+                }
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+    reachable.remove(&ALL_CLASSES);
+    assert_eq!(reachable.len(), 26);
+
+    for mask in 0_u8..=63 {
+        if reachable.contains(&mask) {
+            let basis = Assumptions::mask_basis(mask).expect("reachable mask must have a basis");
+            assert!(!basis.is_empty() && basis.len() <= 2);
+            let mut reconstructed = ALL_CLASSES;
+            let mut scope = Assumptions::new();
+            for &(prop, holds) in basis {
+                let sel = if holds {
+                    prop.mask()
+                } else {
+                    ALL_CLASSES ^ prop.mask()
+                };
+                reconstructed &= sel;
+                scope = scope.with("x", prop, holds, &mut c).unwrap();
+            }
+            assert_eq!(reconstructed, mask, "mask mismatch for {mask}");
+            assert_eq!(scope.symbol_mask("x"), mask);
+            if basis.iter().all(|&(_, holds)| holds) {
+                let formatted = scope.format_scope(&mut c).unwrap();
+                let parsed = crate::syntax::parse_scope(&formatted, &mut c).unwrap();
+                assert_eq!(parsed.symbol_mask("x"), mask);
+            }
+        } else {
+            assert!(
+                Assumptions::mask_basis(mask).is_none(),
+                "unreachable mask {mask} should not have a conjunction basis"
+            );
+        }
+    }
+}
