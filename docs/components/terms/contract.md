@@ -1021,7 +1021,7 @@ in every run.
 | Sorting items | each comparison, and 1 per item placed in each pass of a bottom-up merge sort |
 | Merging sorted items | 1 per item, the comparison with the last item kept, and for monomials with equal cores the sum of their coefficients |
 | The removal of zero monomials, the collection of the remaining cores when a cancelled monomial holds a negative power, and the split of the monomials into coefficients and cores | 1 per monomial each |
-| The items of a product whose base is a named constant | sorted as other items are, then 1 per item to add its exponent into the total of its constant, without a comparison; and when the powers of $i$ give the sign $-1$, the negation of the coefficient as `Rational::negate` |
+| The items of a product whose base is a constant | sorted as other items are, then 1 per item to add its exponent into the total of its constant (comparing named constants by discriminant without charging, and comparing two real algebraic constants structurally via `compare`); and when the powers of $i$ give the sign $-1$, the negation of the coefficient as `Rational::negate` |
 | The factors of the merged items and of the constants, and the keys of the factors when ones join them | 1 per factor each |
 | The content of a sum that is a factor or a base | 1 |
 | The primitive part of a sum whose content $c$ is not 1 | the inverse $1/c$ as `Rational::inverse`, then the scaling of the sum by $1/c$ |
@@ -1074,9 +1074,10 @@ request failure of the charge, and nothing that it built is returned.
   ([convention 15](../../conventions/public-api.md#15-depth)); a term is
   rejected by `max_depth` only when a node is built.
 - **Debug.** `Debug` for a term is shallow: it shows the kind, the value of a
-  number, the name of a constant or a symbol, the exponent of a power or the
-  shape of a condition, the number of children, the size and the depth, and
-  never the children.
+  number, the name of a named constant or a symbol, the degree and 0-based root
+  index of a real algebraic constant, the exponent of a power or the shape of a
+  condition, the number of children, the size and the depth, and never the
+  children.
 
 ### Display
 

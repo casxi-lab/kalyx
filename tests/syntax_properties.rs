@@ -4598,8 +4598,9 @@ fn seeded_1000_real_algebraic_and_term_constants_display_parse_roundtrip() {
     let ring = PolynomialRing::new(Rationals, "x", &mut setup_ctx).unwrap();
 
     // Pool of RealAlgebraic values covering rationals (deg 1), quadratics (deg 2),
-    // binomials (deg >= 3), and non-binomial degree >= 3 constants.
-    let specs: [(&str, u64); 18] = [
+    // binomials (deg >= 3), and non-binomial degree >= 3 constants (including
+    // fractional monic minimal-polynomial coefficients).
+    let specs: [(&str, u64); 20] = [
         ("x", 0),
         ("3*x - 7", 0),
         ("5*x + 2", 0),
@@ -4616,6 +4617,8 @@ fn seeded_1000_real_algebraic_and_term_constants_display_parse_roundtrip() {
         ("x^3 - 3*x + 1", 1),
         ("x^3 - 3*x + 1", 2),
         ("x^3 + x - 1", 0),
+        ("2*x^3 - 3*x - 1", 0),
+        ("2*x^3 + 2*x - 1", 0),
         ("x^4 - 10*x^2 + 1", 3),
         ("x^5 - x - 1", 0),
     ];

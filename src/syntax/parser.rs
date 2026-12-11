@@ -517,7 +517,8 @@ fn condition_call(
 }
 
 /// The call kind of `name` in value position, querying the function registry
-/// for registered functions and recognizing the three special forms.
+/// for registered functions and recognizing the three special forms and the
+/// real algebraic literal `root(p, k)`.
 fn value_call_kind(name: &str) -> Option<SyntaxCallKind> {
     if let Some(id) = registry::lookup(name.as_bytes()) {
         let arity = registry::record(id).arity;

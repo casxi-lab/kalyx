@@ -238,32 +238,36 @@ fn is_exact_zero(u: &Term) -> bool {
     false
 }
 
-/// Whether `u` is an exact nonzero literal (`q != 0`, `pi`, `i`, `q*pi`, `q*i`).
+/// Whether `u` is an exact nonzero literal (`q != 0`, any rank-1 constant
+/// `pi`, `i`, or real algebraic constant `c`, or a nonzero rational multiple
+/// `q*c`).
 fn is_exact_nonzero(u: &Term) -> bool {
     if let Some(q) = u.as_number() {
         return !q.is_zero();
     }
-    if matches!(u.as_constant(), Some("pi" | "i")) {
+    if u.kind() == TermKind::Constant {
+        return true;
+    }
+    if let Some((coeff, factors)) = u.as_product() {
+        return !coeff.is_zero() && factors.len() == 1 && factors[0].kind() == TermKind::Constant;
+    }
+    false
+}
+
+/// Whether `u` is an exact real literal (`q`, `pi`, a real algebraic constant
+/// `c`, or a nonzero rational multiple thereof).
+fn is_exact_real(u: &Term) -> bool {
+    if u.as_number().is_some() {
+        return true;
+    }
+    if u.as_constant() == Some("pi") || u.as_real_algebraic().is_some() {
         return true;
     }
     if let Some((coeff, factors)) = u.as_product() {
         return !coeff.is_zero()
             && factors.len() == 1
-            && matches!(factors[0].as_constant(), Some("pi" | "i"));
-    }
-    false
-}
-
-/// Whether `u` is an exact real literal (`q`, `pi`, or `q*pi`).
-fn is_exact_real(u: &Term) -> bool {
-    if u.as_number().is_some() {
-        return true;
-    }
-    if u.as_constant() == Some("pi") {
-        return true;
-    }
-    if let Some((coeff, factors)) = u.as_product() {
-        return !coeff.is_zero() && factors.len() == 1 && factors[0].as_constant() == Some("pi");
+            && (factors[0].as_constant() == Some("pi")
+                || factors[0].as_real_algebraic().is_some());
     }
     false
 }

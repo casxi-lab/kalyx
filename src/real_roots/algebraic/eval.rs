@@ -358,9 +358,10 @@ enum EvalFrame<'a> {
     RootN,
 }
 
-/// Evaluates a ground canonical [`Term`] built from exact rationals, sums,
-/// products, integer powers, `sqrt`, and `rootn` into a canonical
-/// [`RealAlgebraic`] value using an explicit heap stack (no native recursion).
+/// Evaluates a ground canonical [`Term`] built from exact rationals, rank-1
+/// real algebraic constants, sums, products, integer powers, `sqrt`, and
+/// `rootn` into a canonical [`RealAlgebraic`] value using an explicit heap
+/// stack (no native recursion).
 ///
 /// Zero-coefficient product and sum witnesses (such as $0 \cdot b^{-1}$ or
 /// $b^{-1} - b^{-1}$) are evaluated strictly so hidden divisions by zero or

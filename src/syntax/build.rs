@@ -18,7 +18,7 @@ use crate::coefficient::Rationals;
 use crate::polynomial::PolynomialRing;
 use crate::real_roots::RealAlgebraic;
 use crate::term::{CondShape, Term, integer_exponent};
-use crate::{Context, Error, ErrorKind, FaultKind, Result};
+use crate::{Context, Error, ErrorKind, FaultKind, LimitField, Result};
 
 use super::tree::{
     SyntaxBindingNode, SyntaxBindingTree, SyntaxFact, SyntaxNode, SyntaxOperand, SyntaxOperator,
@@ -642,6 +642,13 @@ fn build_real_root_inner(
             return Err(error.with_default_span(range.span()));
         }
     };
+    if matches!(poly.degree(), None | Some(0)) {
+        return Err(Error::new(
+            FaultKind::OutsideDomain,
+            range.span(),
+            "algebraic root polynomial must have degree at least 1",
+        ));
+    }
     let root_index = real_root_index(index_term, range, context)?;
     let algebraic = spanned(RealAlgebraic::from_root(&poly, root_index, context), range)?;
     spanned(Term::from_real_algebraic(&algebraic, context), range)
@@ -649,16 +656,27 @@ fn build_real_root_inner(
 
 /// Reads the 0-based real-root index from the canonical term `index_term`,
 /// rejecting negative, non-integer or non-numeric terms with `OutsideDomain`
-/// and indices above `max_exponent` with `ResourceLimit(Exponent)`.
+/// and indices above `max_exponent` (capped at `u32::MAX`, matching
+/// [`RealAlgebraic::from_root`]) with `ResourceLimit(Exponent)`.
 fn real_root_index(index_term: &Term, range: SyntaxRange, context: &Context) -> Result<u64> {
     match index_term.as_number() {
         Some(value) => {
             if value.is_integer() && !value.is_negative() {
-                let checked = spanned(
-                    integer_exponent(value.numerator(), range.span(), context),
-                    range,
+                let magnitude = value.numerator().magnitude_u64();
+                context.check_width_at(
+                    LimitField::Exponent,
+                    u32::MAX as u64,
+                    magnitude,
+                    range.span(),
                 )?;
-                Ok(checked as u64)
+                match magnitude {
+                    Some(index) => Ok(index),
+                    None => Err(Error::new(
+                        FaultKind::Internal,
+                        range.span(),
+                        "root index beyond u64 was admitted",
+                    )),
+                }
             } else {
                 Err(Error::new(
                     FaultKind::OutsideDomain,

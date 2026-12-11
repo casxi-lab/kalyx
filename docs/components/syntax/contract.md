@@ -293,11 +293,13 @@ The parser returns a value or one of these errors, and no other kind:
   or of a product with the coefficient 0, from the strict evaluation of the
   term core;
 - `ResourceLimit` naming `max_input_bytes`, `max_depth` or `max_nodes` from
-  the parser, `max_integer_bits` from a literal or the term core,
-  `max_exponent` from an exponent, `rootn` degree, `derivative` order, `root`
-  index or the term core, `max_nodes`, `max_storage_bytes` or `max_depth` from
-  the term core, assumption system or real-root isolation in `root(p, k)`
-  (which may report `LimitScope::Temporary`), and `max_work`;
+  the parser, `max_integer_bits` from a literal, the term core, or polynomial
+  expansion and real-root isolation in `root(p, k)`, `max_exponent` from an
+  exponent, `rootn` degree, `derivative` order, `root` index (capped at
+  `u32::MAX`, matching `RealAlgebraic::from_root`), polynomial-degree expansion
+  in `root(p, k)`, or the term core, `max_nodes`, `max_storage_bytes` or
+  `max_depth` from the term core, assumption system or real-root isolation in
+  `root(p, k)` (which may report `LimitScope::Temporary`), and `max_work`;
 - `Cancelled` and `DeadlineExceeded`, the request failures of the charges;
 - `Fault(Internal)`, only when an internal invariant is broken.
 

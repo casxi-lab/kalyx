@@ -1925,6 +1925,69 @@ fn algebraic_literal_grammar_rejects_bad_arity_poly_and_index() {
     let over = "root(x^2 - 2, 4097)";
     assert_limit(&default_failure(over), LimitField::Exponent, 0, over.len());
 
+    // Polynomial collapsing to degree 0 after expansion fails OutsideDomain before index limit.
+    let collapsed = "root((x + 1)*(x - 1) - x^2, 4097)";
+    assert_fault(
+        &default_failure(collapsed),
+        FaultKind::OutsideDomain,
+        0,
+        collapsed.len(),
+    );
+
+    // Index width cap is uniformly u32::MAX (matching RealAlgebraic::from_root) for all large k.
+    for huge_src in [
+        "root(x^2 - 2, 4294967296)",
+        "root(x^2 - 2, 9223372036854775808)",
+    ] {
+        let mut wide = context(Limits::new().with_max_exponent(u64::MAX));
+        let err = parse(huge_src, &mut wide).unwrap_err();
+        assert_limit(&err, LimitField::Exponent, 0, huge_src.len());
+        assert_eq!(err.exceeded().unwrap().allowed(), u64::from(u32::MAX));
+    }
+
+    // FunctionValue::parse: valid root(p, k) (including domain-clean log/atan on algebraic constants)
+    // and rejection of non-polynomial piecewise or leaked local-variable domain conditions.
+    {
+        use kalyx::assumptions::Assumptions;
+        use kalyx::functions::FunctionValue;
+
+        let c = &mut default_context();
+        let fv_sqrt2 = FunctionValue::parse("root(x^2 - 2, 1)", Assumptions::new(), c).unwrap();
+        assert_eq!(fv_sqrt2.term().display(c).unwrap(), "sqrt(2)");
+        assert_eq!(fv_sqrt2.condition().display(c).unwrap(), "true");
+
+        let fv_log =
+            FunctionValue::parse("log(root(x^3 - 3*x + 1, 1))", Assumptions::new(), c).unwrap();
+        assert_eq!(
+            fv_log.term().display(c).unwrap(),
+            "log(root(1 - 3*x + x^3, 1))"
+        );
+        assert_eq!(fv_log.condition().display(c).unwrap(), "true");
+
+        let fv_atan =
+            FunctionValue::parse("atan(2*root(x^3 - 3*x + 1, 1))", Assumptions::new(), c).unwrap();
+        assert_eq!(
+            fv_atan.term().display(c).unwrap(),
+            "atan(2*root(1 - 3*x + x^3, 1))"
+        );
+        assert_eq!(fv_atan.condition().display(c).unwrap(), "true");
+
+        for bad_fv in [
+            "root(piecewise(1/t > 0, t^2 - 2, t^2 - 2), 1)",
+            "root(piecewise(t > 0, t^2 - 2, undefined), 1)",
+            "root(t^2 - 2 + 0*log(t), 1)",
+            "x + root(x^2 - 2 + 0*log(x), 1)",
+            "rootn(x, root(x^3 - 3*x + 1, 1))",
+        ] {
+            let err = FunctionValue::parse(bad_fv, Assumptions::new(), c).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::Fault(FaultKind::OutsideDomain),
+                "{bad_fv}: {err}"
+            );
+        }
+    }
+
     // Reading order: syntax errors later in the input report before build-stage OutsideDomain.
     assert_fault(
         &default_failure("root(2, 0) + foo(y)"),
