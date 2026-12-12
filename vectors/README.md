@@ -589,6 +589,26 @@ rows of an enabled slice, each row that it runs as one request through
   - `radical(q, n)` $\mapsto$ `rootn(q, n)` when $q$ is a nonnegative rational
     literal, and `-rootn(-q, n)` when $q$ is a negative rational literal and
     $n$ is odd.
+- **Frozen real-set and interval literal mapping (replay harness only).**
+  Because release 0.2 uses strictly additive `set_input` constructors rather
+  than bracketed intervals, `inf`, or `empty`, `tests/slices.rs` mechanically
+  translates frozen set/interval operands and expected outputs before replay
+  (leaving the vector files untouched):
+  - `empty` and `empty set` $\mapsto$ `union()`;
+  - `(-inf, inf)` $\mapsto$ `reals()`;
+  - `[a, b]` $\mapsto$ `Icc(a, b)`, `[a, b)` $\mapsto$ `Ico(a, b)`,
+    `(a, b]` $\mapsto$ `Ioc(a, b)`, `(a, b)` $\mapsto$ `Ioo(a, b)`;
+  - `[a, inf)` $\mapsto$ `Ici(a)`, `(a, inf)` $\mapsto$ `Ioi(a)`,
+    `(-inf, b]` $\mapsto$ `Iic(b)`, `(-inf, b)` $\mapsto$ `Iio(b)`;
+  - `I1 union I2 ...` $\mapsto$ `union(I1, I2, ...)` after translating each
+    component interval;
+  - `interval lo hi flags` (with two-character bracket `flags` in `[]`, `[)`,
+    `(]`, `()`) maps by combining `flags[0]`, `lo`, `hi`, and `flags[1]` into
+    the interval form above (`interval -inf inf ()` $\mapsto$ `reals()`);
+    closed infinite endpoints such as `interval 0 inf []` have no `set_input`
+    representation and remain an accounted unmappable difference;
+  - `ineq lhs op rhs` joins its three frozen positional arguments as
+    `lhs op rhs` for `condition_input`.
 - A library observation runs the kalyx command of its operation on its
   input, with the variable `x`: the budget 1000000 under the default limits,
   the budget 0 under `max_work=0`, and the cancelled request under the

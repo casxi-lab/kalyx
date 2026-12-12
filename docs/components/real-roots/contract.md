@@ -827,7 +827,7 @@ tests in `tests/command.rs`, `tests/slices.rs`, `tests/random_requests.rs`,
   serialization, nested-frame bounds, and bounded fallback lines;
 - `value_kinds_public_enums_root_names_and_completeness_checks_pass`,
   `dispatch_table_value_kinds_and_fallback_bound_stay_consistent`, and
-  `the_dispatch_table_holds_all_fifty_one_operations` in
+  `the_dispatch_table_holds_all_sixty_two_operations` in
   `src/command/tests.rs`, along with
   `the_crate_root_has_exactly_the_listed_public_names` and
   `every_public_enum_is_listed_and_non_exhaustive_but_the_exceptions` in

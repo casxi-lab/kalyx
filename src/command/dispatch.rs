@@ -17,6 +17,7 @@ use crate::functions::{FunctionValue, substitute_term};
 use crate::number::Rational;
 use crate::polynomial::{Polynomial, PolynomialRing};
 use crate::real_roots::{self, ComplexAlgebraic, RealAlgebraic, RealRoots};
+use crate::real_sets::{self, RealRelation};
 use crate::term::Term;
 use crate::{
     CauseFrame, Context, Error, ErrorKind, Evidence, FaultKind, LimitField, Result, Settled, Span,
@@ -132,10 +133,32 @@ pub(super) enum CommandOperation {
     ComplexReal,
     /// `complex-imag`: imaginary-part projection of a closed complex algebraic expression.
     ComplexImag,
+    /// `ineq`: solve a univariate real inequality or boolean condition in `variable`.
+    Ineq,
+    /// `interval`: read a single real interval in `set_input` syntax as a canonical `RealSet`.
+    Interval,
+    /// `set`: read a real set in `set_input` syntax as a canonical `RealSet`.
+    Set,
+    /// `set-union`: canonical union of two real sets (`input` and `right`).
+    SetUnion,
+    /// `set-intersect`: canonical intersection of two real sets (`input` and `right`).
+    SetIntersect,
+    /// `set-difference`: canonical set difference of two real sets (`input` minus `right`).
+    SetDifference,
+    /// `set-complement`: canonical complement of a real set in $\mathbb{R}$.
+    SetComplement,
+    /// `contains`: exact membership test of a closed real algebraic `point` in a real set.
+    Contains,
+    /// `rel-and`: conjunction of two univariate real relations (`input` and `right`) in `variable`.
+    RelAnd,
+    /// `rel-or`: disjunction of two univariate real relations (`input` and `right`) in `variable`.
+    RelOr,
+    /// `rel-not`: domain-preserving negation of a univariate real relation in `variable`.
+    RelNot,
 }
 
 /// The dispatch table: each operation and its name.
-pub(super) const OPERATIONS: [(&str, CommandOperation); 51] = [
+pub(super) const OPERATIONS: [(&str, CommandOperation); 62] = [
     ("eval", CommandOperation::Eval),
     ("expand", CommandOperation::Expand),
     ("diff", CommandOperation::Diff),
@@ -187,6 +210,17 @@ pub(super) const OPERATIONS: [(&str, CommandOperation); 51] = [
     ("complex-equal", CommandOperation::ComplexEqual),
     ("complex-real", CommandOperation::ComplexReal),
     ("complex-imag", CommandOperation::ComplexImag),
+    ("ineq", CommandOperation::Ineq),
+    ("interval", CommandOperation::Interval),
+    ("set", CommandOperation::Set),
+    ("set-union", CommandOperation::SetUnion),
+    ("set-intersect", CommandOperation::SetIntersect),
+    ("set-difference", CommandOperation::SetDifference),
+    ("set-complement", CommandOperation::SetComplement),
+    ("contains", CommandOperation::Contains),
+    ("rel-and", CommandOperation::RelAnd),
+    ("rel-or", CommandOperation::RelOr),
+    ("rel-not", CommandOperation::RelNot),
 ];
 
 /// The signature with one required role `"divisor"`.
@@ -472,7 +506,7 @@ pub(super) fn lookup(name: &str) -> Result<(&'static str, CommandOperation)> {
     Err(Error::new(
         FaultKind::Unsupported,
         None,
-        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real and complex-imag",
+        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or and rel-not",
     ))
 }
 
@@ -497,13 +531,23 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         | CommandOperation::Norm2
         | CommandOperation::ComplexMinpoly
         | CommandOperation::ComplexReal
-        | CommandOperation::ComplexImag => Signature::INPUT_ONLY,
+        | CommandOperation::ComplexImag
+        | CommandOperation::Ineq
+        | CommandOperation::Interval
+        | CommandOperation::Set
+        | CommandOperation::SetComplement
+        | CommandOperation::RelNot => Signature::INPUT_ONLY,
         CommandOperation::Divrem => DIVREM_SIGNATURE,
         CommandOperation::Gcd
         | CommandOperation::Gcdex
         | CommandOperation::Resultant
         | CommandOperation::AlgCompare
-        | CommandOperation::ComplexEqual => BINARY_RIGHT_SIGNATURE,
+        | CommandOperation::ComplexEqual
+        | CommandOperation::SetUnion
+        | CommandOperation::SetIntersect
+        | CommandOperation::SetDifference
+        | CommandOperation::RelAnd
+        | CommandOperation::RelOr => BINARY_RIGHT_SIGNATURE,
         CommandOperation::Compose => COMPOSE_SIGNATURE,
         CommandOperation::CountRoots => COUNT_ROOTS_SIGNATURE,
         CommandOperation::Refine => REFINE_SIGNATURE,
@@ -524,7 +568,7 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         CommandOperation::AlgAt | CommandOperation::ComplexAt => ALG_AT_SIGNATURE,
         CommandOperation::FSubs => F_SUBS_SIGNATURE,
         CommandOperation::Subs => SUBS_SIGNATURE,
-        CommandOperation::At => AT_SIGNATURE,
+        CommandOperation::At | CommandOperation::Contains => AT_SIGNATURE,
     }
 }
 
@@ -591,6 +635,17 @@ pub(super) fn run(
         CommandOperation::ComplexEqual => complex_equal(name, &table, request, context),
         CommandOperation::ComplexReal => complex_real(name, &table, request, context),
         CommandOperation::ComplexImag => complex_imag(name, &table, request, context),
+        CommandOperation::Ineq => ineq(name, request, context),
+        CommandOperation::Interval => interval(name, request, context),
+        CommandOperation::Set => set(name, request, context),
+        CommandOperation::SetUnion => set_union(name, &table, request, context),
+        CommandOperation::SetIntersect => set_intersect(name, &table, request, context),
+        CommandOperation::SetDifference => set_difference(name, &table, request, context),
+        CommandOperation::SetComplement => set_complement(name, request, context),
+        CommandOperation::Contains => contains(name, &table, request, context),
+        CommandOperation::RelAnd => rel_and(name, &table, request, context),
+        CommandOperation::RelOr => rel_or(name, &table, request, context),
+        CommandOperation::RelNot => rel_not(name, request, context),
     }
 }
 
@@ -1563,6 +1618,313 @@ fn complex_imag(
     let value = operands::in_operand(real_roots::evaluate_complex_term(&term, context), name, 0)?;
     let im = operands::in_operand(value.imag_part(context), name, 0)?;
     Ok(Settled::Value(Answer::RealAlgebraic(im)))
+}
+
+/// `ineq`: solves a univariate real inequality or boolean condition in
+/// `request.variable`, returning [`Answer::RealRelation`].
+fn ineq(name: &'static str, request: &Request, context: &mut Context) -> Result<Settled<Answer>> {
+    let ring = ring(&request.variable, context)?;
+    let condition = operands::in_operand(
+        crate::syntax::parse_condition(&request.input, context),
+        name,
+        0,
+    )?;
+    let relation = operands::in_operand(
+        real_sets::solve_condition(&condition, ring.variable(), context),
+        name,
+        0,
+    )?;
+    Ok(Settled::Value(Answer::RealRelation(relation)))
+}
+
+/// `interval`: reads a single real interval in `set_input` syntax and returns
+/// its canonical [`RealSet`](crate::real_sets::RealSet); disconnected unions
+/// of two or more intervals fail with `Fault(InvalidInterval)`. The variable
+/// of the request is not read.
+fn interval(
+    name: &'static str,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let set = operands::in_operand(
+        crate::syntax::parse_real_set(&request.input, context),
+        name,
+        0,
+    )?;
+    if set.intervals().len() > 1 {
+        return Err(operands::at_operand(
+            Error::new(
+                FaultKind::InvalidInterval,
+                None,
+                "interval requires a single interval, not a disconnected union",
+            ),
+            name,
+            0,
+        ));
+    }
+    Ok(Settled::Value(Answer::RealSet(set)))
+}
+
+/// `set`: reads a real set in `set_input` syntax and returns its canonical
+/// [`RealSet`](crate::real_sets::RealSet); the variable is not read.
+fn set(name: &'static str, request: &Request, context: &mut Context) -> Result<Settled<Answer>> {
+    let set = operands::in_operand(
+        crate::syntax::parse_real_set(&request.input, context),
+        name,
+        0,
+    )?;
+    Ok(Settled::Value(Answer::RealSet(set)))
+}
+
+/// `set-union`: returns the canonical union of `input` and `right`; the
+/// variable of the request is not read.
+fn set_union(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let (left, right) = read_binary_real_sets(name, table, request, context)?;
+    let union = operands::in_operand(left.union(&right, context), name, 0)?;
+    Ok(Settled::Value(Answer::RealSet(union)))
+}
+
+/// `set-intersect`: returns the canonical intersection of `input` and `right`;
+/// the variable of the request is not read.
+fn set_intersect(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let (left, right) = read_binary_real_sets(name, table, request, context)?;
+    let intersection = operands::in_operand(left.intersection(&right, context), name, 0)?;
+    Ok(Settled::Value(Answer::RealSet(intersection)))
+}
+
+/// `set-difference`: returns the canonical set difference `input \ right`;
+/// the variable of the request is not read.
+fn set_difference(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let (left, right) = read_binary_real_sets(name, table, request, context)?;
+    let difference = operands::in_operand(left.difference(&right, context), name, 0)?;
+    Ok(Settled::Value(Answer::RealSet(difference)))
+}
+
+/// `set-complement`: returns the canonical complement of `input` in
+/// $\mathbb{R}$; the variable of the request is not read.
+fn set_complement(
+    name: &'static str,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let set = operands::in_operand(
+        crate::syntax::parse_real_set(&request.input, context),
+        name,
+        0,
+    )?;
+    let complement = operands::in_operand(set.complement(context), name, 0)?;
+    Ok(Settled::Value(Answer::RealSet(complement)))
+}
+
+/// `contains`: tests exact membership of a closed real algebraic `point` in
+/// the real set `input`, attaching the nested `membership` cause frame on
+/// membership-step errors and returning [`Answer::Query`]; the variable is
+/// not read.
+fn contains(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    operands::check_input_bytes(request, context)?;
+    let Some(role_entries) = table.roles.first() else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing role table for contains",
+        ));
+    };
+    let Some(point_entry) = role_entries.first() else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing required point operand for contains",
+        ));
+    };
+    let set = operands::in_operand(
+        crate::syntax::parse_real_set(&request.input, context),
+        name,
+        0,
+    )?;
+    let point_term = operands::in_operand(
+        crate::syntax::parse(point_entry.text, context),
+        name,
+        point_entry.index,
+    )?;
+    let point = operands::in_operand(
+        real_roots::evaluate_algebraic_term(&point_term, context),
+        name,
+        point_entry.index,
+    )?;
+    let member = match set.contains(&point, context) {
+        Ok(member) => member,
+        Err(error) => {
+            let nested = error.with_outer_frame(CauseFrame::new(CATEGORY_NAMES[2], 0));
+            return Err(operands::at_operand(nested, name, 0));
+        }
+    };
+    let (truth, evidence) = if member {
+        (Truth::True, Evidence::Proved)
+    } else {
+        (Truth::False, Evidence::Refuted)
+    };
+    let answer = operands::in_operand(
+        QueryAnswer::new(truth, evidence, None, Assumptions::new()),
+        name,
+        0,
+    )?;
+    Ok(Settled::Value(Answer::Query(answer)))
+}
+
+/// `rel-and`: solves `input` and `right` as univariate relations in
+/// `request.variable` (attaching the nested `ineq` cause frame on per-operand
+/// relation failures) and returns their conjunction as [`Answer::RealRelation`].
+fn rel_and(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let ring = ring(&request.variable, context)?;
+    operands::check_input_bytes(request, context)?;
+    let right_entry = required_right_entry(table, "rel-and")?;
+    let left = eval_nested_ineq(name, 0, &request.input, ring.variable(), context)?;
+    let right = eval_nested_ineq(
+        name,
+        right_entry.index,
+        right_entry.text,
+        ring.variable(),
+        context,
+    )?;
+    let combined = operands::in_operand(left.and(&right, context), name, 0)?;
+    Ok(Settled::Value(Answer::RealRelation(combined)))
+}
+
+/// `rel-or`: solves `input` and `right` as univariate relations in
+/// `request.variable` (attaching the nested `ineq` cause frame on per-operand
+/// relation failures) and returns their disjunction as [`Answer::RealRelation`].
+fn rel_or(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let ring = ring(&request.variable, context)?;
+    operands::check_input_bytes(request, context)?;
+    let right_entry = required_right_entry(table, "rel-or")?;
+    let left = eval_nested_ineq(name, 0, &request.input, ring.variable(), context)?;
+    let right = eval_nested_ineq(
+        name,
+        right_entry.index,
+        right_entry.text,
+        ring.variable(),
+        context,
+    )?;
+    let combined = operands::in_operand(left.or(&right, context), name, 0)?;
+    Ok(Settled::Value(Answer::RealRelation(combined)))
+}
+
+/// `rel-not`: solves `input` as a univariate relation in `request.variable`
+/// (attaching the nested `ineq` cause frame on relation failures) and returns
+/// its domain-preserving negation as [`Answer::RealRelation`].
+fn rel_not(
+    name: &'static str,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let ring = ring(&request.variable, context)?;
+    let relation = eval_nested_ineq(name, 0, &request.input, ring.variable(), context)?;
+    let negated = operands::in_operand(relation.not(context), name, 0)?;
+    Ok(Settled::Value(Answer::RealRelation(negated)))
+}
+
+/// Reads the required `right` operand entry from a binary table.
+fn required_right_entry<'a>(table: &Table<'a>, operation: &'static str) -> Result<Entry<'a>> {
+    let Some(role_entries) = table.roles.first() else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            match operation {
+                "rel-and" => "missing role table for rel-and",
+                "rel-or" => "missing role table for rel-or",
+                _ => "missing role table for binary real-set operation",
+            },
+        ));
+    };
+    let Some(entry) = role_entries.first() else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            match operation {
+                "rel-and" => "missing required right operand for rel-and",
+                "rel-or" => "missing required right operand for rel-or",
+                _ => "missing required right operand for binary real-set operation",
+            },
+        ));
+    };
+    Ok(*entry)
+}
+
+/// Reads `input` and the required `right` operand as canonical [`RealSet`]s.
+fn read_binary_real_sets(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<(crate::real_sets::RealSet, crate::real_sets::RealSet)> {
+    operands::check_input_bytes(request, context)?;
+    let right_entry = required_right_entry(table, name)?;
+    let left = operands::in_operand(
+        crate::syntax::parse_real_set(&request.input, context),
+        name,
+        0,
+    )?;
+    let right = operands::in_operand(
+        crate::syntax::parse_real_set(right_entry.text, context),
+        name,
+        right_entry.index,
+    )?;
+    Ok((left, right))
+}
+
+/// Evaluates one relation operand through the nested `ineq` sub-step, attaching
+/// `[CauseFrame::new(name, operand_index), CauseFrame::new("ineq", 0)]` on any
+/// error.
+fn eval_nested_ineq(
+    name: &'static str,
+    operand_index: u64,
+    text: &str,
+    variable: &str,
+    context: &mut Context,
+) -> Result<RealRelation> {
+    match run_ineq_step(text, variable, context) {
+        Ok(relation) => Ok(relation),
+        Err(error) => {
+            let nested = error.with_outer_frame(CauseFrame::new("ineq", 0));
+            Err(operands::at_operand(nested, name, operand_index))
+        }
+    }
+}
+
+/// Parses and solves a single univariate real condition for [`eval_nested_ineq`].
+fn run_ineq_step(text: &str, variable: &str, context: &mut Context) -> Result<RealRelation> {
+    let condition = crate::syntax::parse_condition(text, context)?;
+    real_sets::solve_condition(&condition, variable, context)
 }
 
 /// Extracts an exact rational point from a parsed [`Term`]: free symbols fail

@@ -114,12 +114,13 @@ impl SplitMix64 {
 // ---------------------------------------------------------------------------
 // The generators
 
-/// An operation: mostly those of the dispatch table, including `alg-at` which
-/// enters the nested category `algebraic-evaluation`, and sometimes another.
+/// An operation: mostly those of the dispatch table, including `alg-at`,
+/// `rel-and`, `rel-or`, `rel-not`, and `contains` which enter nested
+/// categories, and sometimes another.
 fn operation(random: &mut SplitMix64) -> &'static str {
     random.pick(&[
         "eval", "expand", "diff", "eval", "expand", "diff", "eval", "expand", "diff", "alg-at",
-        "solve", "", "EVAL",
+        "rel-and", "rel-or", "rel-not", "contains", "solve", "", "EVAL",
     ])
 }
 
@@ -246,6 +247,65 @@ fn general(random: &mut SplitMix64) -> (Request, Limits) {
             request = request.with_operand("point", point);
         }
         let limits = general_limits(random);
+        return (request, limits);
+    }
+    if matches!(op, "rel-and" | "rel-or" | "rel-not") {
+        let var = random.pick(&["x", "x", "x", "t", "", "pi", "1x"]);
+        let cond_pool = [
+            "1/x > 0",
+            "x <= 2",
+            "1/0 > 0",
+            "x < y",
+            "t^2 < 1",
+            "t >= 1",
+            "sin(x) > 0",
+            "x",
+            "",
+        ];
+        let input = random.pick(&cond_pool);
+        let mut request = Request::new(op, var, input)
+            .with_input_version(random.next())
+            .with_context_version(random.below(10))
+            .with_settings_version(random.next());
+        if op != "rel-not" && random.below(10) != 0 {
+            request = request.with_operand("right", random.pick(&cond_pool));
+        }
+        let limits = general_limits(random);
+        return (request, limits);
+    }
+    if op == "contains" {
+        let set_pool = [
+            "Icc(0, root(x^2 - 2, 1))",
+            "Ico(0, 1)",
+            "union(Iio(-1), Icc(0, 2), Ioi(3))",
+            "reals()",
+            "union()",
+            "Icc(2, 1)",
+            "[0, 1)",
+            "",
+        ];
+        let point_pool = [
+            "root(x^2 - 2, 1)",
+            "rootn(2, 2)",
+            "1/2",
+            "1",
+            "0",
+            "1/0",
+            "x",
+            "",
+        ];
+        let mut request = Request::new(op, "", random.pick(&set_pool))
+            .with_input_version(random.next())
+            .with_context_version(random.below(10))
+            .with_settings_version(random.next());
+        if random.below(10) != 0 {
+            request = request.with_operand("point", random.pick(&point_pool));
+        }
+        let limits = if random.below(3) == 0 {
+            Limits::new().with_max_work(40 + random.below(260))
+        } else {
+            general_limits(random)
+        };
         return (request, limits);
     }
     let input = match random.below(25) {
@@ -502,6 +562,7 @@ fn is_listed(kind: ErrorKind) -> bool {
                     | FaultKind::NotPolynomial
                     | FaultKind::Unsupported
                     | FaultKind::OutsideDomain
+                    | FaultKind::InvalidInterval
             )
     )
 }
@@ -2913,7 +2974,7 @@ fn function_diff_and_rat_diff_1000_seeded_random_requests_never_panic() {
         .spawn(|| {
             let nested = nested_frames();
             let max_fallback_bytes = fallback_bound();
-            assert_eq!(max_fallback_bytes, 818);
+            assert_eq!(max_fallback_bytes, 933);
 
             let mut successes = [0_u64; 2];
             let mut errors = [0_u64; 2];
@@ -3300,7 +3361,7 @@ fn f_series_1000_seeded_random_requests_never_panic() {
         .spawn(|| {
             let nested = nested_frames();
             let max_fallback_bytes = fallback_bound();
-            assert_eq!(max_fallback_bytes, 818);
+            assert_eq!(max_fallback_bytes, 933);
 
             let mut evaluated = 0_u64;
             let mut unevaluated = 0_u64;
@@ -3385,7 +3446,7 @@ fn random_requests_include_alg_at_with_bounded_nested_frames() {
     let nested = nested_frames();
     assert_eq!(nested, 1);
     let max_fallback_bytes = fallback_bound();
-    assert_eq!(max_fallback_bytes, 818);
+    assert_eq!(max_fallback_bytes, 933);
 
     let mut alg_at_total = 0_u64;
     let mut alg_at_nested = 0_u64;
@@ -3571,6 +3632,7 @@ fn is_listed_real_alg(kind: ErrorKind) -> bool {
                     | FaultKind::NotPolynomial
                     | FaultKind::Unsupported
                     | FaultKind::OutsideDomain
+                    | FaultKind::InvalidInterval
             )
     )
 }
@@ -3583,7 +3645,7 @@ fn seeded_1000_random_real_algebraic_requests_never_panic() {
         .spawn(|| {
             let nested = nested_frames();
             let max_fallback_bytes = fallback_bound();
-            assert_eq!(max_fallback_bytes, 818);
+            assert_eq!(max_fallback_bytes, 933);
 
             let mut values = 0_u64;
             let mut errors = 0_u64;
@@ -3847,7 +3909,7 @@ fn seeded_1000_random_subs_f_subs_and_at_requests_never_panic() {
         .spawn(|| {
             let nested = nested_frames();
             let max_fallback_bytes = fallback_bound();
-            assert_eq!(max_fallback_bytes, 818);
+            assert_eq!(max_fallback_bytes, 933);
 
             let mut values = 0_u64;
             let mut errors = 0_u64;
@@ -4106,7 +4168,7 @@ fn seeded_1000_random_complex_requests_never_panic() {
         .spawn(|| {
             let nested = nested_frames();
             let max_fallback_bytes = fallback_bound();
-            assert_eq!(max_fallback_bytes, 818);
+            assert_eq!(max_fallback_bytes, 933);
 
             let mut values = 0_u64;
             let mut errors = 0_u64;
@@ -4239,4 +4301,333 @@ fn seeded_1000_random_complex_requests_never_panic() {
     handle
         .join()
         .expect("complex random 2 MiB stack thread panicked");
+}
+
+// ---------------------------------------------------------------------------
+// Real sets and univariate rational inequalities: nested-frame coverage in
+// the main random generator and 1,000-request seeded suite across all 11 ops
+
+#[test]
+fn random_requests_cover_rel_ops_and_contains_nested_frames() {
+    let nested = nested_frames();
+    let max_fallback_bytes = fallback_bound();
+    assert_eq!(max_fallback_bytes, 933);
+
+    let mut counts: BTreeMap<&'static str, u64> = BTreeMap::new();
+    let mut nested_hits: BTreeMap<&'static str, u64> = BTreeMap::new();
+
+    for index in 0..4_000_u64 {
+        let (req, limits) = request(Category::General, index);
+        let op: &'static str = match req.operation.as_str() {
+            "rel-and" => "rel-and",
+            "rel-or" => "rel-or",
+            "rel-not" => "rel-not",
+            "contains" => "contains",
+            _ => continue,
+        };
+        *counts.entry(op).or_default() += 1;
+        let mut ctx = Context::new(limits, CancelFlag::new());
+        let outcome = execute(&req, &mut ctx);
+        if let Err(err) = outcome.result() {
+            let depth = err.frames().len().saturating_sub(1);
+            assert!(
+                depth <= nested,
+                "{op} request {index} exceeded nested bound {nested}: {err:?}"
+            );
+            let expected_nested = if op == "contains" {
+                "membership"
+            } else {
+                "ineq"
+            };
+            if err.frames().len() == 2 && err.frames()[1].name() == expected_nested {
+                *nested_hits.entry(op).or_default() += 1;
+            }
+            let fb = serialize(
+                &outcome,
+                &mut Context::new(Limits::new(), CancelFlag::new()),
+            )
+            .expect("fallback line for real-set/relation error");
+            assert!(fb.len() <= max_fallback_bytes);
+        }
+    }
+
+    for op in ["rel-and", "rel-or", "rel-not", "contains"] {
+        let total = counts.get(op).copied().unwrap_or(0);
+        let hits = nested_hits.get(op).copied().unwrap_or(0);
+        assert!(
+            total >= 100,
+            "expected >=100 general random requests for `{op}`, got {total}"
+        );
+        assert!(
+            hits >= 1,
+            "expected >=1 nested-frame hit for `{op}` in general random requests, got {hits}"
+        );
+    }
+}
+
+const REAL_SET_RANDOM_SEED: u64 = 0x52_45_41_4c_53_45_54_07;
+const REAL_SET_RANDOM_CASES: u64 = 1_000;
+
+fn real_set_random_request(index: u64) -> (Request, Limits, bool) {
+    let mut rng = SplitMix64(REAL_SET_RANDOM_SEED.wrapping_add(index));
+    let op = rng.pick(&[
+        "ineq",
+        "interval",
+        "set",
+        "set-union",
+        "set-intersect",
+        "set-difference",
+        "set-complement",
+        "contains",
+        "rel-and",
+        "rel-or",
+        "rel-not",
+    ]);
+    let set_inputs = [
+        "union()",
+        "reals()",
+        "Icc(-1, 1)",
+        "Ico(0, root(x^2 - 2, 1))",
+        "Ioc(-1/2, 3/2)",
+        "Ioo(1, 2)",
+        "Ici(0)",
+        "Iic(-1)",
+        "Ioi(0)",
+        "Iio(0)",
+        "union(Iic(-2), Icc(0, 1), Ioi(3))",
+        "union(Icc(-1, 1), Ioo(1, 2))",
+        "Icc(2, 1)",
+        "Ioo(1, 1)",
+        "[0, 1)",
+        "Icc(x, 1)",
+        "",
+    ];
+    let cond_inputs = [
+        "1/x > 0",
+        "x^2 - 2 <= 0",
+        "x <= 2",
+        "t^2 < 1",
+        "t >= 1",
+        "(x^2 - 1)/(x - 1) > 0",
+        "sin(x) > 0",
+        "and(x > 0, sin(x) > 0)",
+        "1/0 > 0",
+        "x < y",
+        "x",
+        "",
+    ];
+    let point_inputs = [
+        "0",
+        "1/2",
+        "1",
+        "root(x^2 - 2, 1)",
+        "rootn(2, 2)",
+        "1/0",
+        "x",
+        "sqrt(-1)",
+        "",
+    ];
+    let vars = ["x", "x", "x", "t", "", "pi", "1x"];
+
+    let mut req = match op {
+        "ineq" | "rel-not" => Request::new(op, rng.pick(&vars), rng.pick(&cond_inputs)),
+        "rel-and" | "rel-or" => {
+            let mut r = Request::new(op, rng.pick(&vars), rng.pick(&cond_inputs));
+            if rng.below(10) != 0 {
+                r = r.with_operand("right", rng.pick(&cond_inputs));
+            }
+            r
+        }
+        "interval" | "set" | "set-complement" => {
+            Request::new(op, rng.pick(&vars), rng.pick(&set_inputs))
+        }
+        "set-union" | "set-intersect" | "set-difference" => {
+            let mut r = Request::new(op, rng.pick(&vars), rng.pick(&set_inputs));
+            if rng.below(10) != 0 {
+                r = r.with_operand("right", rng.pick(&set_inputs));
+            }
+            r
+        }
+        "contains" => {
+            let mut r = Request::new(op, rng.pick(&vars), rng.pick(&set_inputs));
+            if rng.below(10) != 0 {
+                r = r.with_operand("point", rng.pick(&point_inputs));
+            }
+            r
+        }
+        other => panic!("unexpected real-set random op {other}"),
+    }
+    .with_input_version(rng.next())
+    .with_context_version(rng.below(16))
+    .with_settings_version(rng.next());
+
+    if rng.below(20) == 0 {
+        req = req.with_operand("unknown_role", "1");
+    }
+
+    let limits = match rng.below(10) {
+        0 => Limits::new().with_max_work(1 + rng.below(350)),
+        1 => Limits::new().with_max_output_bytes(1 + rng.below(64)),
+        2 => Limits::new().with_max_nodes(1 + rng.below(32)),
+        3 => Limits::new().with_max_storage_bytes(1 + rng.below(256)),
+        4 => Limits::new().with_max_depth(1 + rng.below(8)),
+        _ => Limits::new().with_max_work(50_000),
+    };
+    let cancel_before = rng.below(25) == 0;
+    (req, limits, cancel_before)
+}
+
+#[test]
+fn seeded_1000_random_real_set_requests_never_panic() {
+    let handle = std::thread::Builder::new()
+        .name("real-sets-random-2mib-stack".to_owned())
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let nested = nested_frames();
+            let max_fallback_bytes = fallback_bound();
+            assert_eq!(max_fallback_bytes, 933);
+
+            let mut values = 0_u64;
+            let mut errors = 0_u64;
+            let mut nested_hits = 0_u64;
+            let mut seen_kinds: BTreeMap<String, u64> = BTreeMap::new();
+
+            for index in 0..REAL_SET_RANDOM_CASES {
+                let (request, limits, cancel_before) = real_set_random_request(index);
+                let found = catch_unwind(AssertUnwindSafe(|| -> Result<(String, bool), String> {
+                    let flag = CancelFlag::new();
+                    if cancel_before {
+                        flag.cancel();
+                    }
+                    let mut ctx = Context::new(limits, flag);
+                    let outcome = execute(&request, &mut ctx);
+                    if ctx.retained() != Storage::ZERO || ctx.open_frames() != 0 {
+                        return Err(format!(
+                            "leaked retained/frames after execute: frames={}",
+                            ctx.open_frames()
+                        ));
+                    }
+                    let (tag, hit_nested) = match outcome.result() {
+                        Ok(Settled::Value(
+                            Answer::RealSet(_) | Answer::RealRelation(_) | Answer::Query(_),
+                        )) => ("value".to_owned(), false),
+                        Ok(other) => {
+                            return Err(format!("unexpected settled outcome {other:?}"));
+                        }
+                        Err(err) => {
+                            let listed = matches!(
+                                err.kind(),
+                                ErrorKind::ResourceLimit
+                                    | ErrorKind::Cancelled
+                                    | ErrorKind::Fault(
+                                        FaultKind::Syntax
+                                            | FaultKind::UnknownSymbol
+                                            | FaultKind::DivisionByZero
+                                            | FaultKind::NonIntegerExponent
+                                            | FaultKind::NotPolynomial
+                                            | FaultKind::Unsupported
+                                            | FaultKind::OutsideDomain
+                                            | FaultKind::InvalidInterval
+                                    )
+                            );
+                            if !listed {
+                                return Err(format!("unlisted error kind {:?}", err.kind()));
+                            }
+                            let depth = err.frames().len().saturating_sub(1);
+                            if depth > nested {
+                                return Err(format!("nested frames {depth} > {nested}"));
+                            }
+                            let mut fb_ctx = Context::new(Limits::new(), CancelFlag::new());
+                            let fb = serialize(&outcome, &mut fb_ctx).map_err(|e| {
+                                format!("fallback serialize failed: {:?}", e.kind())
+                            })?;
+                            let kind = verify_line_format_safe(&fb)?;
+                            if kind != "error" && kind != "error-at" {
+                                return Err(format!("expected error fallback line, got {kind}"));
+                            }
+                            if fb.len() > max_fallback_bytes {
+                                return Err(format!(
+                                    "fallback line {} bytes > {max_fallback_bytes}",
+                                    fb.len()
+                                ));
+                            }
+                            let tag = match err.exceeded().map(|e| e.id()) {
+                                Some(LimitId::Field(field)) => {
+                                    format!("ResourceLimit {}", field.name())
+                                }
+                                Some(_) => "ResourceLimit parameter".to_owned(),
+                                None => format!("{:?}", err.kind()),
+                            };
+                            (tag, depth == 1)
+                        }
+                    };
+                    let ser = serialize(&outcome, &mut ctx);
+                    if ctx.retained() != Storage::ZERO || ctx.open_frames() != 0 {
+                        return Err(format!(
+                            "leaked retained/frames after serialize: frames={}",
+                            ctx.open_frames()
+                        ));
+                    }
+                    match &ser {
+                        Ok(bytes) => {
+                            let _ = verify_line_format_safe(bytes)?;
+                        }
+                        Err(err)
+                            if err.kind() == ErrorKind::ResourceLimit
+                                || (cancel_before && err.kind() == ErrorKind::Cancelled) => {}
+                        Err(err) => {
+                            return Err(format!("unexpected serialize error: {:?}", err.kind()));
+                        }
+                    }
+                    Ok((tag, hit_nested))
+                }));
+                let (tag, hit_nested) = match found {
+                    Ok(Ok(pair)) => pair,
+                    Ok(Err(msg)) => panic!(
+                        "real-set random request {index} (seed {REAL_SET_RANDOM_SEED:#x}): {msg}"
+                    ),
+                    Err(_) => panic!(
+                        "real-set random request {index} (seed {REAL_SET_RANDOM_SEED:#x}) panicked"
+                    ),
+                };
+                if tag == "value" {
+                    values += 1;
+                } else {
+                    errors += 1;
+                    if hit_nested {
+                        nested_hits += 1;
+                    }
+                    *seen_kinds.entry(tag).or_default() += 1;
+                }
+            }
+
+            assert!(values > 0, "expected positive real-set random outcomes");
+            assert!(errors > 0, "expected error real-set random outcomes");
+            assert!(
+                nested_hits > 0,
+                "expected nested-frame hits in real-set random suite"
+            );
+            for required in [
+                "Fault(Syntax)",
+                "Fault(Unsupported)",
+                "Fault(InvalidInterval)",
+                "Fault(DivisionByZero)",
+                "Fault(UnknownSymbol)",
+            ] {
+                assert!(
+                    seen_kinds.get(required).copied().unwrap_or(0) > 0,
+                    "missing {required} in {seen_kinds:?}"
+                );
+            }
+            assert!(
+                seen_kinds.keys().any(|k| k.starts_with("ResourceLimit ")),
+                "missing ResourceLimit in {seen_kinds:?}"
+            );
+            assert_eq!(values + errors, REAL_SET_RANDOM_CASES);
+        })
+        .expect("spawn 2 MiB stack thread");
+
+    handle
+        .join()
+        .expect("real-sets random 2 MiB stack thread panicked");
 }
