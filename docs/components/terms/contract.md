@@ -22,13 +22,13 @@ with a written contract); its canonical forms are planned for tier A2 in
 release 0.2. Their Lean specification is in `verification/Kalyx/Spec/Terms/`,
 and `verification/statements.json` records the state of its statements, as
 [requirements and statements](#requirements-and-statements) lists. The
-named constants $\pi$ and $i$, real algebraic constants and the principal roots of rationals of
-[TRM-R13](#trm-r13), the calls of the registered functions and formal special
-forms (`piecewise`, `derivative`, `substitute`) with free-symbol scoping of
-[TRM-R14](#trm-r14), and the conditions of [TRM-R15](#trm-r15) are implemented;
-the complex algebraic constants of [TRM-R13](#trm-r13) and the planned Lean
-specification alignment of `verification/Kalyx/Spec/Terms/Eval.lean` remain
-planned for release 0.2. The term
+named constants $\pi$ and $i$, real and complex algebraic constants and the
+principal roots of rationals of [TRM-R13](#trm-r13), the calls of the
+registered functions and formal special forms (`piecewise`, `derivative`,
+`substitute`) with free-symbol scoping of [TRM-R14](#trm-r14), and the
+conditions of [TRM-R15](#trm-r15) are implemented; the planned Lean
+specification alignment of `verification/Kalyx/Spec/Terms/Eval.lean` remains
+planned for a later formal verification update. The term
 core is written anew for kalyx after the design rules of the architecture: no
 code and no test is taken over from the earlier implementation, so
 [PORTING](../../../PORTING.md) has no row for it. Its first caller in the
@@ -1450,8 +1450,8 @@ and fails with `UnknownSymbol` for a term that is not a number, as
 
 ### TRM-R13
 
-**Constants.** The named constants and real algebraic constants are implemented
-and complex algebraic constants remain planned for release 0.2: rank 1 holds
+**Constants.** The named constants and real and complex algebraic constants are
+implemented: rank 1 holds
 the named constants $\pi$ and $i$ and the algebraic constants, each of which
 holds the [identity](../../architecture.md#identity) $(m, k)$ of an algebraic
 number, and `undefined` is not a term. Every constant is an exact number other
@@ -1478,15 +1478,15 @@ holds an algebraic constant only for a number that no closed form covers.
   `src/term/display.rs`; constants as cores of monomials in
   `src/term/sum.rs`; the merging, the key without sign and the powers of $i$
   in `src/term/product.rs`, `src/term/power.rs` and `src/term/exponent.rs`.
-  The real algebraic constants: `Term::from_real_algebraic` and
-  `Term::as_real_algebraic` in `src/term.rs`; the five-rule embedding in
-  `src/term/algebraic.rs`; `ConstantShape::RealAlgebraic` and
-  `RealAlgebraicId` in `src/term/node.rs`; coefficient-cursor ordering in
-  `src/term/order.rs`; iterative `root(m, k)` display in
-  `src/term/display.rs`; and constant-product merging in `src/term/product.rs`.
-  The principal roots of rationals: `src/term/root.rs`, through the
-  [call constructor](#the-call-constructor). Complex algebraic constants remain
-  planned for release 0.2.
+  The real and complex algebraic constants: `Term::from_real_algebraic`,
+  `Term::as_real_algebraic`, `Term::from_complex_algebraic` and
+  `Term::as_complex_algebraic` in `src/term.rs`; the five-rule embedding in
+  `src/term/algebraic.rs`; `ConstantShape::RealAlgebraic`,
+  `ConstantShape::ComplexAlgebraic` and `AlgebraicId` in `src/term/node.rs`;
+  coefficient-cursor ordering in `src/term/order.rs`; iterative `root(m, k)`
+  and `croot(m, k)` display in `src/term/display.rs`; and constant-product
+  merging in `src/term/product.rs`. The principal roots of rationals:
+  `src/term/root.rs`, through the [call constructor](#the-call-constructor).
 - **Evidence.** Positive, in `tests/terms.rs`:
   `pi_and_i_are_constants_of_rank_one`, `powers_of_i_reduce_modulo_four`,
   `exponents_of_a_constant_merge_whatever_their_signs`,
@@ -1501,8 +1501,9 @@ holds an algebraic constant only for a number that no closed form covers.
   `complex_algebraic_constant_recount_invariants_and_debug`; in
   `tests/term_call_properties.rs`,
   `term_algebraic_constants_preserve_canonical_order_and_properties`; and in
-  `src/term/root.rs`, `integer_roots_are_the_largest_whose_power_fits` and
-  `integer_roots_stay_within_the_bits_of_the_radicand`. Negative:
+  `src/term/root.rs`, `integer_roots_are_the_largest_whose_power_fits`,
+  `integer_roots_stay_within_the_bits_of_the_radicand` and
+  `reduce_root_matches_divisor_search_on_small_grid`. Negative:
   `powers_of_constant_powers_follow_the_power_rule`,
   `a_negative_power_of_a_nonzero_constant_is_not_a_negative_power` and
   `the_reserved_name_undefined_is_not_a_term`. The statements of the

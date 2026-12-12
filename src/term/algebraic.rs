@@ -308,13 +308,13 @@ fn dense_coefficients(
 /// leading coefficient 1.
 fn check_dense_invariants(dense: &[Rational]) -> Result<()> {
     if dense.len() < 4 {
-        return Err(internal("real algebraic constant degree is below 3"));
+        return Err(internal("algebraic constant degree is below 3"));
     }
     if dense[0].is_zero() {
-        return Err(internal("real algebraic constant polynomial vanishes at 0"));
+        return Err(internal("algebraic constant polynomial vanishes at 0"));
     }
     if !is_one(&dense[dense.len() - 1]) {
-        return Err(internal("real algebraic constant polynomial is not monic"));
+        return Err(internal("algebraic constant polynomial is not monic"));
     }
     Ok(())
 }

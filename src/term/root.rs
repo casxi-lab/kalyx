@@ -541,4 +541,41 @@ mod tests {
         let error = integer_root(&Integer::from(7_i64), 2, c).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::ResourceLimit);
     }
+
+    // Prime-factor `reduce_root` agrees with the naive every-divisor search
+    // across a dense grid of positive rationals and degrees (including
+    // composite degrees and mixed perfect-power numerators/denominators).
+    #[test]
+    fn reduce_root_matches_divisor_search_on_small_grid() {
+        let divisor_search =
+            |mut value: Rational, mut degree: i64, c: &mut Context| -> (Rational, i64) {
+                let mut d: i64 = 2;
+                while d <= degree && exponent::magnitude(d) < rational_bits(&value) {
+                    if degree % d == 0
+                        && let Some(root) = rational_root(&value, d, c).unwrap()
+                    {
+                        value = root;
+                        degree /= d;
+                        continue;
+                    }
+                    d += 1;
+                }
+                (value, degree)
+            };
+
+        let c = &mut wide();
+        for num in 1..=64_i64 {
+            for den in 1..=16_i64 {
+                if num == den {
+                    continue;
+                }
+                let q = Rational::new(Integer::from(num), Integer::from(den), c).unwrap();
+                for n in 2..=12_i64 {
+                    let prime_res = reduce_root(q.clone(), n, c).unwrap();
+                    let ref_res = divisor_search(q.clone(), n, c);
+                    assert_eq!(prime_res, ref_res, "mismatch for q = {num}/{den}, n = {n}");
+                }
+            }
+        }
+    }
 }

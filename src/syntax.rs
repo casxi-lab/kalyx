@@ -2,9 +2,10 @@
 //! of the term core and scopes of the assumption system.
 //!
 //! [`parse`] reads a value expression of numbers, named constants (`pi`, `i`),
-//! identifiers, calls of registered functions and special forms (`piecewise`,
-//! `derivative`, `substitute`), `+`, `-`, `*`, `/`, `^`, parentheses and unary
-//! minus, and returns its canonical [`Term`]. [`parse_condition`] reads a
+//! identifiers, calls of registered functions, special forms (`piecewise`,
+//! `derivative`, `substitute`) and algebraic literals (`root(p, k)`,
+//! `croot(p, k)`), `+`, `-`, `*`, `/`, `^`, parentheses and unary minus, and
+//! returns its canonical [`Term`]. [`parse_condition`] reads a
 //! condition (`true`, `false`, comparisons, `is_<property>`, `defined`, `not`,
 //! `and`, `or`) into a canonical rank-7 condition [`Term`]. [`parse_binding`]
 //! reads a binding `identifier = expression`, and [`parse_scope`] reads a
@@ -76,8 +77,9 @@ use crate::{Context, Result};
 /// `source` is read in the `input` grammar of `docs/semantics.md`: numbers
 /// such as `12` and `1.5`, the named constants `pi` and `i`, `undefined`,
 /// identifiers, calls of registered functions (`sin`, `cos`, `tan`, `asin`,
-/// `acos`, `atan`, `exp`, `log`, `sqrt`, `rootn`, `abs`) and special forms
-/// (`piecewise`, `derivative`, `substitute`), `+`, `-`, `*`, `/`, `^`,
+/// `acos`, `atan`, `exp`, `log`, `sqrt`, `rootn`, `abs`), special forms
+/// (`piecewise`, `derivative`, `substitute`) and algebraic literals
+/// (`root(p, k)`, `croot(p, k)`), `+`, `-`, `*`, `/`, `^`,
 /// parentheses and unary minus, where `^` binds tightest and is
 /// right-associative, unary minus binds less tightly than `^`, and `*`, `/`,
 /// `+` and `-` are left-associative in the usual order. The term is built

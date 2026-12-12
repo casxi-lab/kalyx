@@ -270,7 +270,7 @@ fn write_algebraic_monomial(
     Ok(())
 }
 
-/// Writes the `, <index>)` suffix of a real algebraic constant.
+/// Writes the `, <index>)` suffix of an algebraic constant.
 fn display_algebraic_suffix(index: u64, text: &mut String, context: &mut Context) -> Result<()> {
     write(text, ", ", context)?;
     write(text, &index.to_string(), context)?;

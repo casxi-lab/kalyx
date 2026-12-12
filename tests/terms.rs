@@ -5591,6 +5591,13 @@ fn term_complex_algebraic_embedding_follows_five_rules_and_rank_one() {
         &LimitId::Field(LimitField::OutputBytes)
     );
 
+    let mut exact_storage = Context::new(
+        Limits::new().with_max_storage_bytes(cost.bytes),
+        CancelFlag::new(),
+    );
+    let rebuilt_exact = Term::from_complex_algebraic(&alg_c1, &mut exact_storage).unwrap();
+    assert_eq!(rebuilt_exact.storage(), cost);
+
     let mut tight_storage = Context::new(
         Limits::new().with_max_storage_bytes(cost.bytes - 1),
         CancelFlag::new(),

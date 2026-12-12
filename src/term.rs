@@ -474,10 +474,10 @@ impl Term {
     /// domain check of `asin` and `acos` at a negative number, which takes
     /// the magnitude of its numerator. The nodes are checked and charged as
     /// every constructor does, and a principal root charges one unit per
-    /// step of its search of the divisors of its degree, that is per
-    /// integer from 2 that the search reaches, a divisor or not, and per
-    /// integer again after each reduction by it, and, for an integer root,
-    /// per bit chosen and per step of Newton's method.
+    /// trial-division step factoring its degree into distinct primes, one unit
+    /// per division stripping a prime factor from the unfactored degree, one
+    /// unit per prime-power test, and, for an integer root, per bit chosen and
+    /// per step of Newton's method.
     ///
     /// ```
     /// use kalyx::context::CancelFlag;
