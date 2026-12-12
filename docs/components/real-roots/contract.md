@@ -929,4 +929,12 @@ The complex algebraic number integration and fixture tests in
   `complex_algebraic_deep_expression_passes_on_2mib_stack`: exact-limit and
   one-below `ResourceLimit` checks, exhaustive `1..=K` cancellation rollback
   preserving non-zero retained storage sentinels, and deep complex expression
-  evaluation on an explicit `2 MiB` thread stack.
+  evaluation on an explicit `2 MiB` thread stack;
+- Negative canonical-embedding tests
+  `parsed_sqrt_2_and_principal_root_object_share_canonical_term` (verifying that
+  parsed `sqrt(2)`, `Term::from_real_algebraic` of `nth_root(2, 2)`, and
+  `Term::from_complex_algebraic` of `principal_root(2, 2)` share one canonical
+  `Term` and identical display bytes) and
+  `sin_of_embedded_minus_i_matches_parsed_sin_minus_i` (verifying that
+  `Term::call("sin", &[Term::from_complex_algebraic(-i)])` equals parsed
+  `sin(-i)` and displays `-sin(i)`).

@@ -25,6 +25,7 @@ use kalyx::real_roots::{
     ComplexAlgebraic, RealAlgebraic, evaluate_complex_polynomial,
     evaluate_complex_rational_function, evaluate_complex_term, isolate_complex_roots,
 };
+use kalyx::term::Term;
 use kalyx::{
     Completeness, Context, ErrorKind, Evidence, FaultKind, LimitField, LimitId, Limits, parse,
 };
@@ -1166,4 +1167,46 @@ fn complex_algebraic_deep_expression_passes_on_2mib_stack() {
         })
         .unwrap();
     handle.join().unwrap();
+}
+
+#[test]
+fn parsed_sqrt_2_and_principal_root_object_share_canonical_term() {
+    let mut ctx = default_ctx();
+    let parsed = parse("sqrt(2)", &mut ctx).unwrap();
+    let real_obj = RealAlgebraic::from_rational(&q(2, 1), &mut ctx)
+        .unwrap()
+        .nth_root(2, &mut ctx)
+        .unwrap();
+    let complex_obj = ComplexAlgebraic::from_rational(&q(2, 1), &mut ctx)
+        .unwrap()
+        .principal_root(2, &mut ctx)
+        .unwrap();
+    let embedded_real = Term::from_real_algebraic(&real_obj, &mut ctx).unwrap();
+    let embedded_complex = Term::from_complex_algebraic(&complex_obj, &mut ctx).unwrap();
+
+    assert!(parsed.equals(&embedded_real, &mut ctx).unwrap());
+    assert!(parsed.equals(&embedded_complex, &mut ctx).unwrap());
+    assert!(embedded_real.equals(&embedded_complex, &mut ctx).unwrap());
+
+    let parsed_text = parsed.display(&mut ctx).unwrap();
+    let real_text = embedded_real.display(&mut ctx).unwrap();
+    let complex_text = embedded_complex.display(&mut ctx).unwrap();
+    assert_eq!(parsed_text, "sqrt(2)");
+    assert_eq!(real_text, parsed_text);
+    assert_eq!(complex_text, parsed_text);
+}
+
+#[test]
+fn sin_of_embedded_minus_i_matches_parsed_sin_minus_i() {
+    let mut ctx = default_ctx();
+    let ring = PolynomialRing::new(Rationals, "x", &mut ctx).unwrap();
+    let poly = parse_poly(&ring, "x^2 + 1", &mut ctx);
+    let minus_i = ComplexAlgebraic::from_root(&poly, 0, &mut ctx).unwrap();
+    let embedded_minus_i = Term::from_complex_algebraic(&minus_i, &mut ctx).unwrap();
+    let sin_embedded = Term::call("sin", &[embedded_minus_i], &mut ctx).unwrap();
+    let sin_parsed = parse("sin(-i)", &mut ctx).unwrap();
+
+    assert!(sin_embedded.equals(&sin_parsed, &mut ctx).unwrap());
+    assert_eq!(sin_embedded.display(&mut ctx).unwrap(), "-sin(i)");
+    assert_eq!(sin_parsed.display(&mut ctx).unwrap(), "-sin(i)");
 }
