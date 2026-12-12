@@ -122,6 +122,8 @@ struct SyntaxCall {
     level: u64,
     arg_level: u64,
     args: Vec<usize>,
+    /// Outer byte ranges of value arguments; populated only for
+    /// `SyntaxCallKind::Interval`.
     arg_ranges: Vec<SyntaxRange>,
     variable: Option<SyntaxRange>,
     bindings: Vec<SyntaxBindingNode>,
@@ -1355,14 +1357,18 @@ fn call_value_step(
         }
         SyntaxTokenKind::Comma => {
             call.args.push(part.node);
-            call.arg_ranges.push(part.outer);
+            if matches!(call.kind, SyntaxCallKind::Interval(_)) {
+                call.arg_ranges.push(part.outer);
+            }
             call.count = call.count.saturating_add(1);
             parser.frames.push(SyntaxFrame::Call(call));
             Ok(Some(SyntaxStep::CallArg(false)))
         }
         SyntaxTokenKind::Close => {
             call.args.push(part.node);
-            call.arg_ranges.push(part.outer);
+            if matches!(call.kind, SyntaxCallKind::Interval(_)) {
+                call.arg_ranges.push(part.outer);
+            }
             call.count = call.count.saturating_add(1);
             let next = finish_call(source, parser, call, token, context)?;
             Ok(Some(next))

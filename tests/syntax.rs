@@ -2625,7 +2625,8 @@ fn real_set_parser_enforces_limits_cancellation_and_2mib_stack() {
         assert_eq!(err.span(), fail_span);
     }
 
-    // 3. Stage 1 syntax max_nodes boundary (0 fails on reals(), 2 fails on Icc(0, 1), 3 fails on union(Icc(0, 1))).
+    // 3. Stage 1 syntax max_nodes boundary (0 fails on reals(), 2 fails on Icc(0, 1), 3 fails on union(Icc(0, 1))),
+    // plus Stage-1 resource limits firing BEFORE Stage-2 faults (DivisionByZero / InvalidInterval).
     for (input, fail_nodes, expected_span) in [
         ("reals()", 0_u64, Span::new(0, 7)),
         ("Icc(0, 1)", 2_u64, Span::new(0, 9)),
@@ -2642,7 +2643,30 @@ fn real_set_parser_enforces_limits_cancellation_and_2mib_stack() {
         assert_eq!(err.span(), expected_span);
     }
 
-    // 4. Exact / -1 Work + limit-independence + retained storage sentinel.
+    // Stage 1 limits win over Stage 2 DivisionByZero and InvalidInterval.
+    let mut limit_before_div0_nodes = context(Limits::new().with_max_nodes(4));
+    let err = parse_real_set("Icc(1/0, 2)", &mut limit_before_div0_nodes).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::Nodes)
+    );
+    let mut limit_before_div0_depth = context(Limits::new().with_max_depth(2));
+    let err = parse_real_set("Icc(1/0, 2)", &mut limit_before_div0_depth).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::Depth)
+    );
+    let mut limit_before_invalid_iv = context(Limits::new().with_max_nodes(2));
+    let err = parse_real_set("Icc(2, 1)", &mut limit_before_invalid_iv).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::Nodes)
+    );
+
+    // 4. Exact / -1 Work, Nodes, and StorageBytes with non-zero retained storage sentinel.
     let exact_work = {
         let mut m = default_context();
         let _ = parse_real_set(src, &mut m).unwrap();
@@ -2651,6 +2675,31 @@ fn real_set_parser_enforces_limits_cancellation_and_2mib_stack() {
     let mut big_work = context(Limits::new().with_max_work(exact_work + 10_000));
     assert!(parse_real_set(src, &mut big_work).is_ok());
     assert_eq!(big_work.work_used(), exact_work);
+
+    let find_min_limit = |mut lo: u64, mut hi: u64, mk: &dyn Fn(u64) -> Limits| -> u64 {
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let mut ctx = context(mk(mid));
+            let ok = match ctx.reserve(sentinel) {
+                Ok(r) => {
+                    let res = parse_real_set(src, &mut ctx).is_ok();
+                    ctx.release(r);
+                    res
+                }
+                Err(_) => false,
+            };
+            if ok {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        lo
+    };
+    let peak_nodes = find_min_limit(sentinel.nodes, 4096, &|n| Limits::new().with_max_nodes(n));
+    let peak_bytes = find_min_limit(sentinel.bytes, 1 << 20, &|b| {
+        Limits::new().with_max_storage_bytes(b)
+    });
 
     let mut exact_ctx = context(Limits::new().with_max_work(exact_work));
     let reserved = exact_ctx.reserve(sentinel).unwrap();
@@ -2670,22 +2719,41 @@ fn real_set_parser_enforces_limits_cancellation_and_2mib_stack() {
     assert_eq!(short_work.retained(), sentinel);
     short_work.release(reserved);
 
-    // 5. Tight max_storage_bytes with non-zero retained sentinel.
-    let mut measure = default_context();
-    let full_set = parse_real_set(src, &mut measure).unwrap();
-    let set_bytes = full_set.storage().bytes;
-    let mut tight_storage =
-        context(Limits::new().with_max_storage_bytes(sentinel.bytes + set_bytes - 1));
-    let reserved = tight_storage.reserve(sentinel).unwrap();
-    let err = parse_real_set(src, &mut tight_storage).unwrap_err();
+    let mut exact_nodes = context(Limits::new().with_max_nodes(peak_nodes));
+    let reserved = exact_nodes.reserve(sentinel).unwrap();
+    assert!(parse_real_set(src, &mut exact_nodes).is_ok());
+    assert_eq!(exact_nodes.retained(), sentinel);
+    exact_nodes.release(reserved);
+
+    let mut short_nodes = context(Limits::new().with_max_nodes(peak_nodes - 1));
+    let reserved = short_nodes.reserve(sentinel).unwrap();
+    let err = parse_real_set(src, &mut short_nodes).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::Nodes)
+    );
+    assert!(err.span().is_some());
+    assert_eq!(short_nodes.retained(), sentinel);
+    short_nodes.release(reserved);
+
+    let mut exact_storage = context(Limits::new().with_max_storage_bytes(peak_bytes));
+    let reserved = exact_storage.reserve(sentinel).unwrap();
+    assert!(parse_real_set(src, &mut exact_storage).is_ok());
+    assert_eq!(exact_storage.retained(), sentinel);
+    exact_storage.release(reserved);
+
+    let mut short_storage = context(Limits::new().with_max_storage_bytes(peak_bytes - 1));
+    let reserved = short_storage.reserve(sentinel).unwrap();
+    let err = parse_real_set(src, &mut short_storage).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::ResourceLimit);
     assert_eq!(
         err.exceeded().unwrap().id(),
         &LimitId::Field(LimitField::StorageBytes)
     );
     assert!(err.span().is_some());
-    assert_eq!(tight_storage.retained(), sentinel);
-    tight_storage.release(reserved);
+    assert_eq!(short_storage.retained(), sentinel);
+    short_storage.release(reserved);
 
     // 6. Exhaustive 1..=K cancellation rollback preserving non-zero retained sentinel.
     let cancel_src = "union(Iic(-1), Ioo(0, root(x^2 - 2, 1)))";

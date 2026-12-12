@@ -65,8 +65,8 @@ input of every request.
   - Canonical interval representation, `InvalidInterval` validation, set
     algebra and real-set display: [real sets](../real-sets/contract.md).
   - Later extensions of the grammar, which come with their first user:
-    program syntax, release 0.3; and the number literals `.5`, `1.` and
-    scientific notation, release 0.7.
+    set literals and program syntax, release 0.3; and the number literals `.5`,
+    `1.` and scientific notation, release 0.7.
 
 ## Interface
 
@@ -206,9 +206,10 @@ place.
   check; the terms and scopes that the builder makes are checked by the term
   core and assumption system, node by node.
 
-The term core and assumption system check the depth and storage cost of every
-term and scope that the builder makes against the same `max_depth`,
-`max_nodes` and `max_storage_bytes`, with their own measures. A term can be
+The term core, assumption system, `evaluate_algebraic_term` and `RealSet`
+check the depth and storage cost of every term, scope, algebraic endpoint and
+real set that the builder makes against the same `max_depth`, `max_nodes` and
+`max_storage_bytes`, with their own measures. A term can be
 deeper than its syntax: `x/y + 1` has the syntax depth 2, and its product
 $x y^{-1}$ the depth 3. Depth tests therefore set `max_depth` to at least the
 depth that they test, as
@@ -294,8 +295,9 @@ right operand, a binding from the start of its name to the end of its value,
 and a scope fact from the start of its symbol to the end of its property. An
 operand in parentheses includes them in its enclosing operation's span, so
 the division in `0*(1/0)` is at bytes 3 to 6, and the one in `(1)/0` at bytes
-0 to 5. Errors of the term core and assumption system carry no span; the
-builder gives each of them the span of its node or fact through
+0 to 5. Errors of the term core, assumption system, `evaluate_algebraic_term`
+and `RealSet` carry no span; the builder gives each of them the span of its
+node, fact, endpoint expression, interval call or set call through
 `Error::with_default_span`, which keeps any span already set.
 
 ### Errors
@@ -329,15 +331,16 @@ The parser returns a value or one of these errors, and no other kind:
   or of a product with the coefficient 0, from the strict evaluation of the
   term core;
 - `ResourceLimit` naming `max_input_bytes`, `max_depth` or `max_nodes` from
-  the parser, `max_integer_bits` from a literal, the term core, or polynomial
-  expansion and root isolation in `root(p, k)` or `croot(p, k)`,
-  `max_exponent` from an exponent, `rootn` degree, `derivative` order, `root`
-  or `croot` index (capped at `u32::MAX`, matching `RealAlgebraic::from_root`
-  and `ComplexAlgebraic::from_root`), polynomial-degree expansion in
-  `root(p, k)` or `croot(p, k)`, or the term core, `max_nodes`,
-  `max_storage_bytes` or `max_depth` from the term core, assumption system or
-  root isolation in `root(p, k)` or `croot(p, k)` (which may report
-  `LimitScope::Temporary`), and `max_work`;
+  the parser, `max_integer_bits` from a literal, the term core,
+  `evaluate_algebraic_term`, `RealSet`, or polynomial expansion and root
+  isolation in `root(p, k)` or `croot(p, k)`, `max_exponent` from an exponent,
+  `rootn` degree, `derivative` order, `root` or `croot` index (capped at
+  `u32::MAX`, matching `RealAlgebraic::from_root` and
+  `ComplexAlgebraic::from_root`), polynomial-degree expansion in `root(p, k)`
+  or `croot(p, k)`, `evaluate_algebraic_term`, or the term core, `max_nodes`,
+  `max_storage_bytes` or `max_depth` from the term core, assumption system,
+  `evaluate_algebraic_term`, `RealSet`, or root isolation in `root(p, k)` or
+  `croot(p, k)` (which may report `LimitScope::Temporary`), and `max_work`;
 - `Cancelled` and `DeadlineExceeded`, the request failures of the charges;
 - `Fault(Internal)`, only when an internal invariant is broken.
 

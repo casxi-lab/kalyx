@@ -5102,37 +5102,127 @@ fn seeded_2000_random_real_set_inputs_never_panic() {
         "root", "sqrt", "(", ")", ",", "[", "]", "+", "-", "*", "/", "^", "0", "1", "2", "x", "pi",
         " ", "\t", "\n", "λ",
     ];
+    let binary_heads = ["Icc", "Ico", "Ioc", "Ioo"];
+    let unary_heads = ["Ici", "Iic", "Ioi", "Iio"];
+    let good_endpoints = [
+        "-3",
+        "-1/2",
+        "0",
+        "1/3",
+        "1",
+        "sqrt(2)",
+        "root(x^2 - 2, 1)",
+        "2",
+        "5/2",
+    ];
+    let bad_endpoints = ["x", "pi", "1/0", "sqrt(-1)", "2^(1/2)", "sin(1)"];
+
     let mut seeds = SplitMix64(REAL_SET_RANDOM_SEED);
     let mut tally = Tally::default();
 
     for index in 0..2_000_u64 {
         let mut rng = SplitMix64(seeds.next());
-        let len = rng.below(18) as usize;
-        let mut src = String::new();
-        for _ in 0..len {
-            let piece = tokens[rng.below(tokens.len() as u64) as usize];
-            src.push_str(piece);
-        }
+        let src = if index < 1_000 {
+            // Raw token soup over valid/invalid/non-ASCII tokens.
+            let len = rng.below(18) as usize;
+            let mut s = String::new();
+            for _ in 0..len {
+                s.push_str(tokens[rng.below(tokens.len() as u64) as usize]);
+            }
+            s
+        } else {
+            // Grammar-biased set inputs exercising Stage 1, Stage 2, union loops,
+            // reversed endpoints, endpoint faults, and mutated syntax.
+            let gen_interval = |r: &mut SplitMix64, allow_bad_ep: bool| -> String {
+                let pick_ep = |r: &mut SplitMix64, bad: bool| -> &'static str {
+                    if bad && r.below(3) == 0 {
+                        bad_endpoints[r.below(bad_endpoints.len() as u64) as usize]
+                    } else {
+                        good_endpoints[r.below(good_endpoints.len() as u64) as usize]
+                    }
+                };
+                if r.below(2) == 0 {
+                    let h = binary_heads[r.below(binary_heads.len() as u64) as usize];
+                    let a = pick_ep(r, allow_bad_ep);
+                    let b = pick_ep(r, allow_bad_ep);
+                    format!("{h}({a}, {b})")
+                } else {
+                    let h = unary_heads[r.below(unary_heads.len() as u64) as usize];
+                    let a = pick_ep(r, allow_bad_ep);
+                    format!("{h}({a})")
+                }
+            };
+            match index % 5 {
+                0 => match rng.below(4) {
+                    0 => String::from("reals()"),
+                    1 => String::from("union()"),
+                    _ => gen_interval(&mut rng, false),
+                },
+                1 => {
+                    let n = 2 + (rng.below(3) as usize);
+                    let mut items = Vec::with_capacity(n);
+                    for _ in 0..n {
+                        items.push(gen_interval(&mut rng, false));
+                    }
+                    format!("union({})", items.join(", "))
+                }
+                2 => {
+                    let h = binary_heads[rng.below(binary_heads.len() as u64) as usize];
+                    let bad = bad_endpoints[rng.below(bad_endpoints.len() as u64) as usize];
+                    let good = good_endpoints[rng.below(good_endpoints.len() as u64) as usize];
+                    if rng.below(2) == 0 {
+                        format!("union({h}({good}, {bad}), Ioi(0))")
+                    } else {
+                        format!("{h}({bad}, {good})")
+                    }
+                }
+                3 => {
+                    let base = gen_interval(&mut rng, true);
+                    match rng.below(5) {
+                        0 => format!("union({base},)"),
+                        1 => format!("union({base}, reals())"),
+                        2 => format!("union({base}, union())"),
+                        3 => format!("{base} + 1"),
+                        _ => format!("Icc({base})"),
+                    }
+                }
+                _ => {
+                    let mut s = format!(
+                        "union({}, {})",
+                        gen_interval(&mut rng, false),
+                        gen_interval(&mut rng, false)
+                    );
+                    let char_count = s.chars().count();
+                    let pos = rng.below(char_count as u64) as usize;
+                    let inject = tokens[rng.below(tokens.len() as u64) as usize];
+                    let byte_idx = s.char_indices().nth(pos).map_or(s.len(), |(i, _)| i);
+                    s.insert_str(byte_idx, inject);
+                    s
+                }
+            }
+        };
+
         let mut c = context(Limits::new().with_max_work(50_000));
         match parse_real_set(&src, &mut c) {
             Ok(_) => tally.add("ok", 1),
             Err(err) => {
-                assert!(
-                    matches!(
-                        err.kind(),
-                        ErrorKind::Fault(
-                            FaultKind::Syntax
-                                | FaultKind::Unsupported
-                                | FaultKind::InvalidInterval
-                                | FaultKind::UnknownSymbol
-                                | FaultKind::OutsideDomain
-                                | FaultKind::NonIntegerExponent
-                                | FaultKind::DivisionByZero
-                        ) | ErrorKind::ResourceLimit
+                match err.kind() {
+                    ErrorKind::Fault(FaultKind::Syntax) => tally.add("syntax", 1),
+                    ErrorKind::Fault(FaultKind::InvalidInterval) => {
+                        tally.add("invalid_interval", 1)
+                    }
+                    ErrorKind::Fault(
+                        FaultKind::Unsupported
+                        | FaultKind::UnknownSymbol
+                        | FaultKind::OutsideDomain
+                        | FaultKind::NonIntegerExponent
+                        | FaultKind::DivisionByZero,
+                    ) => tally.add("endpoint_fault", 1),
+                    ErrorKind::ResourceLimit => tally.add("limit", 1),
+                    other => panic!(
+                        "{property} case {index}: unexpected error kind {other:?} for {src:?}"
                     ),
-                    "{property} case {index}: unexpected error kind {:?} for {src:?}",
-                    err.kind()
-                );
+                }
                 let sp = err.span().unwrap_or_else(|| {
                     panic!("{property} case {index}: missing span for {src:?} ({err})")
                 });
@@ -5142,11 +5232,13 @@ fn seeded_2000_random_real_set_inputs_never_panic() {
                         && src.is_char_boundary(sp.end()),
                     "{property} case {index}: invalid span {sp:?} for {src:?}"
                 );
-                tally.add("err", 1);
             }
         }
         tally.add("cases", 1);
     }
     assert_eq!(tally.get("cases"), 2_000);
-    assert!(tally.get("err") > 0);
+    tally.require(
+        property,
+        &["ok", "syntax", "invalid_interval", "endpoint_fault"],
+    );
 }

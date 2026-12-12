@@ -328,8 +328,10 @@ term core, which keep them in canonical form, scopes through
 
 The [display text](components/terms/contract.md#display) of every canonical
 value term that the term core builds is input of `parse` that reads back as
-the same term, and the display text of every canonical condition term is input
-of `parse_condition` that reads back as the same condition:
+the same term, the display text of every canonical condition term is input
+of `parse_condition` that reads back as the same condition, and the display
+text of every canonical real set is input of `parse_real_set` that reads back
+as the same `RealSet`:
 
 - a number is its integer or fraction, `-3/4`, which reads as $-3$ divided
   by 4, since a unary minus binds more tightly than `/`;

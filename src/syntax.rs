@@ -211,6 +211,14 @@ pub fn parse_scope(source: &str, context: &mut Context) -> Result<Assumptions> {
 ///   expression;
 /// - `ResourceLimit`, `Cancelled`, `DeadlineExceeded`, and `Fault(Internal)`.
 pub fn parse_real_set(source: &str, context: &mut Context) -> Result<RealSet> {
+    let mark = context.mark();
+    let result = parse_real_set_inner(source, context);
+    context.restore(mark);
+    result
+}
+
+/// Runs Stage 1 reading and Stage 2 building for [`parse_real_set`].
+fn parse_real_set_inner(source: &str, context: &mut Context) -> Result<RealSet> {
     let set_tree = parser::read_real_set(source, context)?;
     build::build_real_set(source, set_tree, context)
 }
