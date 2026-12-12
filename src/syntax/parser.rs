@@ -33,8 +33,9 @@ use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result};
 
 use super::lexer::{SyntaxToken, SyntaxTokenKind, next_token};
 use super::tree::{
-    SyntaxBindingNode, SyntaxBindingTree, SyntaxFact, SyntaxNode, SyntaxOperand, SyntaxOperator,
-    SyntaxRange, SyntaxShape, SyntaxTree, text_at,
+    SyntaxBindingNode, SyntaxBindingTree, SyntaxFact, SyntaxIntervalKind, SyntaxIntervalNode,
+    SyntaxNode, SyntaxOperand, SyntaxOperator, SyntaxRange, SyntaxSetShape, SyntaxSetTree,
+    SyntaxShape, SyntaxTree, text_at,
 };
 
 /// The work units charged for each syntax node, after its check.
@@ -95,6 +96,9 @@ enum SyntaxCallKind {
     Defined,
     /// `is_<property>(value)`, with the range of `<property>`.
     Predicate(SyntaxRange),
+    /// An interval constructor in `set_input` (`Icc`, `Ico`, `Ioc`, `Ioo`,
+    /// `Ici`, `Iic`, `Ioi`, `Iio`).
+    Interval(SyntaxIntervalKind),
 }
 
 /// The syntactic role expected at an argument position of a call.
@@ -118,6 +122,9 @@ struct SyntaxCall {
     level: u64,
     arg_level: u64,
     args: Vec<usize>,
+    /// Outer byte ranges of value arguments; populated only for
+    /// `SyntaxCallKind::Interval`.
+    arg_ranges: Vec<SyntaxRange>,
     variable: Option<SyntaxRange>,
     bindings: Vec<SyntaxBindingNode>,
     count: usize,
@@ -148,6 +155,12 @@ enum SyntaxFrame {
         relation: Relation,
         level: u64,
     },
+    /// An open `union(...)` call in `set_input`.
+    SetUnion {
+        head: SyntaxRange,
+        item_level: u64,
+        intervals: Vec<SyntaxIntervalNode>,
+    },
 }
 
 /// The next step of the parser.
@@ -169,11 +182,19 @@ enum SyntaxStep {
     CallArg(bool),
     /// Read the top-level binding of `binding_input` at this level.
     BindingStart(u64),
+    /// Read the top-level set of `set_input` at this level.
+    SetStart(u64),
+    /// Read the next interval item (or closing `)` when `first` is `true`)
+    /// inside an open `union(...)` frame.
+    SetUnionItem(bool),
+    /// Attach a completed interval node to the enclosing `union(...)` or
+    /// finish a top-level single-interval `set_input`.
+    SetIntervalDone(SyntaxIntervalNode),
 }
 
 /// The state of the parser: the position of the lexer, the nodes so far, the
 /// stack of open constructs, the count of syntax nodes and, for
-/// `binding_input`, the name and whole range of the top-level binding.
+/// `binding_input` or `set_input`, its top-level payload.
 struct SyntaxParser {
     position: usize,
     nodes: Vec<SyntaxNode>,
@@ -181,6 +202,7 @@ struct SyntaxParser {
     count: u64,
     binding_name: Option<SyntaxRange>,
     binding_range: Option<SyntaxRange>,
+    set_shape: Option<SyntaxSetShape>,
 }
 
 /// Reads `source` as a value expression (`input`) into its syntax tree.
@@ -224,6 +246,23 @@ pub(super) fn read_scope(source: &str, context: &mut Context) -> Result<Vec<Synt
     read_scope_facts(source, context)
 }
 
+/// Reads `source` as a real set (`set_input`) into its top-level set shape
+/// and shared postorder syntax tree of endpoint expressions.
+pub(super) fn read_real_set(source: &str, context: &mut Context) -> Result<SyntaxSetTree> {
+    check_entry(source, context)?;
+    let parser = read_tokens_from(source, SyntaxStep::SetStart(1), context)?;
+    let whole = SyntaxRange::new(0, source.len());
+    match parser.set_shape {
+        Some(shape) => Ok(SyntaxSetTree {
+            shape,
+            tree: SyntaxTree {
+                nodes: parser.nodes,
+            },
+        }),
+        None => Err(internal(whole)),
+    }
+}
+
 /// Checks `max_input_bytes` and level 1 against `max_depth` before reading
 /// any byte of `source`.
 fn check_entry(source: &str, context: &Context) -> Result<()> {
@@ -247,6 +286,7 @@ fn read_tokens_from(
         count: 0,
         binding_name: None,
         binding_range: None,
+        set_shape: None,
     };
     let mut step = initial;
     while let Some(next) = advance(source, &mut parser, step, context)? {
@@ -361,6 +401,222 @@ fn advance(
             let next = start_binding(source, parser, token, level, true, context)?;
             Ok(Some(next))
         }
+        SyntaxStep::SetStart(level) => {
+            let token = next_token(source, &mut parser.position, false, context)?;
+            set_start(source, parser, token, level, context)
+        }
+        SyntaxStep::SetUnionItem(first) => set_union_item(source, parser, first, context),
+        SyntaxStep::SetIntervalDone(interval) => {
+            set_interval_done(source, parser, interval, context)
+        }
+    }
+}
+
+/// The interval constructor kind of `name` in `set_input`, if any.
+fn interval_kind(name: &str) -> Option<SyntaxIntervalKind> {
+    match name {
+        "Icc" => Some(SyntaxIntervalKind::Icc),
+        "Ico" => Some(SyntaxIntervalKind::Ico),
+        "Ioc" => Some(SyntaxIntervalKind::Ioc),
+        "Ioo" => Some(SyntaxIntervalKind::Ioo),
+        "Ici" => Some(SyntaxIntervalKind::Ici),
+        "Iic" => Some(SyntaxIntervalKind::Iic),
+        "Ioi" => Some(SyntaxIntervalKind::Ioi),
+        "Iio" => Some(SyntaxIntervalKind::Iio),
+        _ => None,
+    }
+}
+
+/// Starts reading `set_input` at `level` from its first token `token`.
+fn set_start(
+    source: &str,
+    parser: &mut SyntaxParser,
+    token: SyntaxToken,
+    level: u64,
+    context: &mut Context,
+) -> Result<Option<SyntaxStep>> {
+    if !matches!(token.kind, SyntaxTokenKind::Identifier) {
+        return Err(syntax(
+            token.range,
+            "expected a set or interval constructor",
+        ));
+    }
+    let name = text_at(source, token.range)?;
+    match name {
+        "reals" => {
+            let open = next_token(source, &mut parser.position, false, context)?;
+            if !matches!(open.kind, SyntaxTokenKind::Open) {
+                return Err(syntax(open.range, "expected `(` after `reals`"));
+            }
+            let _ = deeper(level, open.range, context)?;
+            let close = next_token(source, &mut parser.position, false, context)?;
+            if !matches!(close.kind, SyntaxTokenKind::Close) {
+                if matches!(close.kind, SyntaxTokenKind::End) {
+                    return Err(syntax(close.range, "expected `)`"));
+                }
+                return Err(syntax(close.range, "`reals` takes no arguments"));
+            }
+            let whole = token.range.through(close.range);
+            parser.complete(whole, context)?;
+            parser.set_shape = Some(SyntaxSetShape::Reals { range: whole });
+            let end = next_token(source, &mut parser.position, false, context)?;
+            if !matches!(end.kind, SyntaxTokenKind::End) {
+                return Err(syntax(end.range, "expected the end of the input"));
+            }
+            Ok(None)
+        }
+        "union" => {
+            let open = next_token(source, &mut parser.position, false, context)?;
+            if !matches!(open.kind, SyntaxTokenKind::Open) {
+                return Err(syntax(open.range, "expected `(` after `union`"));
+            }
+            let item_level = deeper(level, open.range, context)?;
+            parser.frames.push(SyntaxFrame::SetUnion {
+                head: token.range,
+                item_level,
+                intervals: Vec::new(),
+            });
+            Ok(Some(SyntaxStep::SetUnionItem(true)))
+        }
+        _ => match interval_kind(name) {
+            Some(kind) => {
+                let open = next_token(source, &mut parser.position, false, context)?;
+                if !matches!(open.kind, SyntaxTokenKind::Open) {
+                    return Err(syntax(
+                        open.range,
+                        "expected `(` after interval constructor",
+                    ));
+                }
+                let next = open_call(
+                    parser,
+                    SyntaxCallKind::Interval(kind),
+                    token.range,
+                    open.range,
+                    level,
+                    context,
+                )?;
+                Ok(Some(next))
+            }
+            None => Err(syntax(token.range, "unknown set or interval constructor")),
+        },
+    }
+}
+
+/// Reads the next interval item (or empty closing `)`) inside `union(...)`.
+fn set_union_item(
+    source: &str,
+    parser: &mut SyntaxParser,
+    first: bool,
+    context: &mut Context,
+) -> Result<Option<SyntaxStep>> {
+    let token = next_token(source, &mut parser.position, false, context)?;
+    if matches!(token.kind, SyntaxTokenKind::Close) {
+        if !first {
+            return Err(syntax(token.range, "unexpected trailing comma before `)`"));
+        }
+        let (head, intervals) = match parser.frames.pop() {
+            Some(SyntaxFrame::SetUnion {
+                head, intervals, ..
+            }) => (head, intervals),
+            _ => return Err(internal(token.range)),
+        };
+        let whole = head.through(token.range);
+        parser.complete(whole, context)?;
+        parser.set_shape = Some(SyntaxSetShape::Union {
+            intervals,
+            range: whole,
+        });
+        let end = next_token(source, &mut parser.position, false, context)?;
+        if !matches!(end.kind, SyntaxTokenKind::End) {
+            return Err(syntax(end.range, "expected the end of the input"));
+        }
+        return Ok(None);
+    }
+    if !matches!(token.kind, SyntaxTokenKind::Identifier) {
+        return Err(syntax(token.range, "expected an interval constructor"));
+    }
+    let name = text_at(source, token.range)?;
+    let kind = match interval_kind(name) {
+        Some(kind) => kind,
+        None => {
+            return Err(syntax(
+                token.range,
+                "expected an interval constructor inside `union`",
+            ));
+        }
+    };
+    let open = next_token(source, &mut parser.position, false, context)?;
+    if !matches!(open.kind, SyntaxTokenKind::Open) {
+        return Err(syntax(
+            open.range,
+            "expected `(` after interval constructor",
+        ));
+    }
+    let item_level = match parser.frames.last() {
+        Some(SyntaxFrame::SetUnion { item_level, .. }) => *item_level,
+        _ => return Err(internal(token.range)),
+    };
+    let next = open_call(
+        parser,
+        SyntaxCallKind::Interval(kind),
+        token.range,
+        open.range,
+        item_level,
+        context,
+    )?;
+    Ok(Some(next))
+}
+
+/// Finishes an interval constructor call, either recording it as the whole
+/// `set_input` or appending it to an enclosing `union(...)`.
+fn set_interval_done(
+    source: &str,
+    parser: &mut SyntaxParser,
+    interval: SyntaxIntervalNode,
+    context: &mut Context,
+) -> Result<Option<SyntaxStep>> {
+    match parser.frames.pop() {
+        None => {
+            parser.set_shape = Some(SyntaxSetShape::Interval(interval));
+            let end = next_token(source, &mut parser.position, false, context)?;
+            if !matches!(end.kind, SyntaxTokenKind::End) {
+                return Err(syntax(end.range, "expected the end of the input"));
+            }
+            Ok(None)
+        }
+        Some(SyntaxFrame::SetUnion {
+            head,
+            item_level,
+            mut intervals,
+        }) => {
+            intervals.push(interval);
+            let next = next_token(source, &mut parser.position, false, context)?;
+            match next.kind {
+                SyntaxTokenKind::Comma => {
+                    parser.frames.push(SyntaxFrame::SetUnion {
+                        head,
+                        item_level,
+                        intervals,
+                    });
+                    Ok(Some(SyntaxStep::SetUnionItem(false)))
+                }
+                SyntaxTokenKind::Close => {
+                    let whole = head.through(next.range);
+                    parser.complete(whole, context)?;
+                    parser.set_shape = Some(SyntaxSetShape::Union {
+                        intervals,
+                        range: whole,
+                    });
+                    let end = next_token(source, &mut parser.position, false, context)?;
+                    if !matches!(end.kind, SyntaxTokenKind::End) {
+                        return Err(syntax(end.range, "expected the end of the input"));
+                    }
+                    Ok(None)
+                }
+                _ => Err(syntax(next.range, "expected `,` or `)`")),
+            }
+        }
+        Some(_) => Err(internal(interval.range)),
     }
 }
 
@@ -562,6 +818,7 @@ fn open_call(
         level,
         arg_level,
         args: Vec::new(),
+        arg_ranges: Vec::new(),
         variable: None,
         bindings: Vec::new(),
         count: 0,
@@ -602,7 +859,8 @@ const fn arg_role(kind: SyntaxCallKind, index: usize) -> SyntaxArgRole {
         | SyntaxCallKind::RealRoot
         | SyntaxCallKind::ComplexRoot
         | SyntaxCallKind::Defined
-        | SyntaxCallKind::Predicate(_) => SyntaxArgRole::Value,
+        | SyntaxCallKind::Predicate(_)
+        | SyntaxCallKind::Interval(_) => SyntaxArgRole::Value,
         SyntaxCallKind::Piecewise => {
             if index == 0 {
                 SyntaxArgRole::Condition
@@ -833,6 +1091,27 @@ fn finish_call(
             let part = parser.node(shape, whole, call.level, context)?;
             Ok(SyntaxStep::CondOperator(part))
         }
+        SyntaxCallKind::Interval(kind) => {
+            let arity = kind.arity();
+            if call.count != arity || call.args.len() != arity || call.arg_ranges.len() != arity {
+                return Err(syntax(whole, "wrong number of interval endpoints"));
+            }
+            parser.complete(whole, context)?;
+            let (second, second_range) = if arity == 2 {
+                (Some(call.args[1]), Some(call.arg_ranges[1]))
+            } else {
+                (None, None)
+            };
+            let interval = SyntaxIntervalNode {
+                kind,
+                first: call.args[0],
+                first_range: call.arg_ranges[0],
+                second,
+                second_range,
+                range: whole,
+            };
+            Ok(SyntaxStep::SetIntervalDone(interval))
+        }
     }
 }
 
@@ -957,6 +1236,7 @@ fn close(
             relation,
             level,
         }) => comparison_right_step(parser, left, relation, level, part, token, context),
+        Some(SyntaxFrame::SetUnion { .. }) => Err(internal(token.range)),
     }
 }
 
@@ -1077,12 +1357,18 @@ fn call_value_step(
         }
         SyntaxTokenKind::Comma => {
             call.args.push(part.node);
+            if matches!(call.kind, SyntaxCallKind::Interval(_)) {
+                call.arg_ranges.push(part.outer);
+            }
             call.count = call.count.saturating_add(1);
             parser.frames.push(SyntaxFrame::Call(call));
             Ok(Some(SyntaxStep::CallArg(false)))
         }
         SyntaxTokenKind::Close => {
             call.args.push(part.node);
+            if matches!(call.kind, SyntaxCallKind::Interval(_)) {
+                call.arg_ranges.push(part.outer);
+            }
             call.count = call.count.saturating_add(1);
             let next = finish_call(source, parser, call, token, context)?;
             Ok(Some(next))

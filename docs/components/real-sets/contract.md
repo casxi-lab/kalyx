@@ -24,9 +24,10 @@ and condition terms to [the term core](../terms/contract.md).
 `RealInterval`, `RealSet`, and `RealRelation` library types, exact set algebra,
 deterministic single-line ASCII display, univariate rational inequality solving
 with removable-hole preservation, boolean relation combinations, and
-conservative `Completeness` propagation. Additive `set_input` parsing in
-`kalyx::syntax` and command-entry dispatch in `kalyx::command` follow in their
-own changes.
+conservative `Completeness` propagation. Additive `set_input` parsing
+(`kalyx::syntax::parse_real_set`) is implemented in the
+[parser component](../syntax/contract.md); command-entry dispatch in
+`kalyx::command` follows in its own change.
 
 ## Scope
 
@@ -49,7 +50,8 @@ own changes.
     definedness) with conservative `Completeness` (`Complete`,
     `PartialWithResidual`, `Unsolved`) and residual retention.
 - **Excluded, with their owners.**
-  - Additive `set_input` grammar and `parse_real_set`: the parser component.
+  - Additive `set_input` grammar and `parse_real_set`: implemented in the
+    [parser component](../syntax/contract.md).
   - Command-entry `Answer::RealSet` / `Answer::RealRelation`, `contains`,
     `interval`, `set`, `set-*`, `ineq`, and `rel-*` dispatch: the command-entry
     component.
