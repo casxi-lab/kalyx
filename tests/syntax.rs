@@ -2336,3 +2336,414 @@ fn complex_algebraic_literal_grammar_rejects_bad_arity_poly_and_index() {
         assert_eq!(t.display(&mut ctx).unwrap(), "croot(-2 + x^3, 0)");
     });
 }
+
+#[test]
+fn real_set_grammar_is_additive_and_accepts_all_constructors() {
+    use kalyx::syntax::parse_real_set;
+
+    let display_set = |src: &str| -> String {
+        let mut c = default_context();
+        parse_real_set(src, &mut c)
+            .unwrap_or_else(|e| panic!("parse_real_set({src:?}) failed: {e}"))
+            .format_display(&mut c)
+            .unwrap()
+    };
+
+    // All 10 constructors in canonical and whitespace-padded forms.
+    assert_eq!(display_set("reals()"), "reals()");
+    assert_eq!(display_set("  reals ( \t ) \n "), "reals()");
+    assert_eq!(display_set("union()"), "union()");
+    assert_eq!(display_set("union ( )"), "union()");
+    assert_eq!(display_set("Icc(0, 1)"), "Icc(0, 1)");
+    assert_eq!(display_set("Ico(-3/2, 1.5)"), "Ico(-3/2, 3/2)");
+    assert_eq!(display_set("Ioc(-2, 5)"), "Ioc(-2, 5)");
+    assert_eq!(display_set("Ioo(0, 1)"), "Ioo(0, 1)");
+    assert_eq!(display_set("Ici(-1)"), "Ici(-1)");
+    assert_eq!(display_set("Iic(2/3)"), "Iic(2/3)");
+    assert_eq!(display_set("Ioi(0)"), "Ioi(0)");
+    assert_eq!(display_set("Iio(-5)"), "Iio(-5)");
+
+    // Exact algebraic endpoints (sqrt, rootn, root(p, k), arithmetic).
+    assert_eq!(
+        display_set("Ioo(root(x^2 - 2, 0), sqrt(2))"),
+        "Ioo(root(-2 + x^2, 0), root(-2 + x^2, 1))"
+    );
+    assert_eq!(
+        display_set("Icc(1 + rootn(2, 3), 3)"),
+        "Icc(root(-3 + 3*x - 3*x^2 + x^3, 0), 3)"
+    );
+    assert_eq!(
+        display_set("union(Iic(-1), Ioo(0, root(x^2 - 2, 1)))"),
+        "union(Iic(-1), Ioo(0, root(-2 + x^2, 1)))"
+    );
+
+    // Degenerate equal finite endpoints: [a, a] is a singleton, others normalize to union().
+    assert_eq!(display_set("Icc(2, 2)"), "Icc(2, 2)");
+    assert_eq!(
+        display_set("Icc(sqrt(2), root(x^2 - 2, 1))"),
+        "Icc(root(-2 + x^2, 1), root(-2 + x^2, 1))"
+    );
+    assert_eq!(display_set("Ico(2, 2)"), "union()");
+    assert_eq!(display_set("Ioc(2, 2)"), "union()");
+    assert_eq!(display_set("Ioo(2, 2)"), "union()");
+    assert_eq!(display_set("Ioo(sqrt(2), root(x^2 - 2, 1))"), "union()");
+
+    // Canonical union normalization: sorting, merging touching/overlapping, preserving open-open holes.
+    assert_eq!(display_set("union(Icc(2, 5), Icc(0, 3))"), "Icc(0, 5)");
+    assert_eq!(
+        display_set("union(Ioo(0, 1), Ioo(1, 2))"),
+        "union(Ioo(0, 1), Ioo(1, 2))"
+    );
+    assert_eq!(display_set("union(Ico(0, 1), Icc(1, 2))"), "Icc(0, 2)");
+    assert_eq!(display_set("union(Iic(0), Ici(0))"), "reals()");
+    assert_eq!(
+        display_set("union(Ioi(2), Icc(-3, -1), Iio(-5))"),
+        "union(Iio(-5), Icc(-3, -1), Ioi(2))"
+    );
+
+    // Strict additivity: all 10 set/interval names plus `inf` and `empty` remain
+    // ordinary symbols in value, condition, binding, and scope positions, and
+    // calling any of them in value position remains Fault(Syntax) at the head name.
+    let c = &mut default_context();
+    for name in [
+        "Icc", "Ico", "Ioc", "Ioo", "Ici", "Iic", "Ioi", "Iio", "reals", "union", "inf", "empty",
+    ] {
+        let sym = parse(name, c).unwrap();
+        assert_eq!(
+            sym.as_symbol(),
+            Some(name),
+            "bare {name} must stay a symbol"
+        );
+        let (bname, bval) = parse_binding(&format!("{name} = 1"), c).unwrap();
+        assert_eq!(bname, name);
+        assert_eq!(bval.display(c).unwrap(), "1");
+        let scope = parse_scope(&format!("{name}: real"), c).unwrap();
+        assert_eq!(scope.len(), 1);
+        let cond = parse_condition(&format!("{name} == 0"), c).unwrap();
+        assert_eq!(cond.display(c).unwrap(), format!("{name} == 0"));
+
+        let call_src = format!("{name}(0)");
+        let err = parse(&call_src, c).unwrap_err();
+        assert_fault(&err, FaultKind::Syntax, 0, name.len());
+    }
+    let sum_syms = parse("Icc + union + reals + inf + empty", c).unwrap();
+    assert_eq!(
+        sum_syms.display(c).unwrap(),
+        "Icc + empty + inf + reals + union"
+    );
+}
+
+#[test]
+fn real_set_grammar_rejects_invalid_syntax_and_endpoints() {
+    use kalyx::syntax::parse_real_set;
+
+    let fail_set = |src: &str| -> Error {
+        let mut c = default_context();
+        parse_real_set(src, &mut c).unwrap_err()
+    };
+
+    // Bracket notation, bare `inf` / `empty`, empty/non-constructor inputs -> Syntax.
+    assert_fault(&fail_set("[0, 1)"), FaultKind::Syntax, 0, 1);
+    assert_fault(&fail_set("[0, 1]"), FaultKind::Syntax, 0, 1);
+    assert_fault(&fail_set("(0, 1)"), FaultKind::Syntax, 0, 1);
+    assert_fault(&fail_set("inf"), FaultKind::Syntax, 0, 3);
+    assert_fault(&fail_set("-inf"), FaultKind::Syntax, 0, 1);
+    assert_fault(&fail_set("empty"), FaultKind::Syntax, 0, 5);
+    assert_fault(&fail_set(""), FaultKind::Syntax, 0, 0);
+    assert_fault(&fail_set("   "), FaultKind::Syntax, 3, 3);
+    assert_fault(&fail_set("1"), FaultKind::Syntax, 0, 1);
+    assert_fault(&fail_set("x"), FaultKind::Syntax, 0, 1);
+    assert_fault(&fail_set("foo(1, 2)"), FaultKind::Syntax, 0, 3);
+
+    // Missing `(`.
+    assert_fault(&fail_set("reals"), FaultKind::Syntax, 5, 5);
+    assert_fault(&fail_set("union"), FaultKind::Syntax, 5, 5);
+    assert_fault(&fail_set("Icc"), FaultKind::Syntax, 3, 3);
+    assert_fault(&fail_set("Ici"), FaultKind::Syntax, 3, 3);
+
+    // `reals` errors (including parse-before-build).
+    assert_fault(&fail_set("reals(1)"), FaultKind::Syntax, 6, 7);
+    assert_fault(&fail_set("reals(1/0)"), FaultKind::Syntax, 6, 7);
+    assert_fault(&fail_set("reals("), FaultKind::Syntax, 6, 6);
+    assert_fault(&fail_set("reals() + 1"), FaultKind::Syntax, 8, 9);
+
+    // `union` errors: unclosed, empty item, trailing comma, missing comma, nested union/reals, trailing tokens.
+    assert_fault(&fail_set("union("), FaultKind::Syntax, 6, 6);
+    assert_fault(&fail_set("union(,)"), FaultKind::Syntax, 6, 7);
+    assert_fault(&fail_set("union(Icc(0, 1),)"), FaultKind::Syntax, 16, 17);
+    assert_fault(&fail_set("union(Icc(0, 1)"), FaultKind::Syntax, 15, 15);
+    assert_fault(
+        &fail_set("union(Icc(0, 1) Ioo(2, 3))"),
+        FaultKind::Syntax,
+        16,
+        19,
+    );
+    assert_fault(&fail_set("union(union())"), FaultKind::Syntax, 6, 11);
+    assert_fault(&fail_set("union(reals())"), FaultKind::Syntax, 6, 11);
+    assert_fault(&fail_set("union(inf)"), FaultKind::Syntax, 6, 9);
+    assert_fault(&fail_set("union() extra"), FaultKind::Syntax, 8, 13);
+    assert_fault(
+        &fail_set("union(Icc(0, 1)) extra"),
+        FaultKind::Syntax,
+        17,
+        22,
+    );
+
+    // Wrong arity on interval constructors spans the whole call; trailing comma spans `)`.
+    assert_fault(&fail_set("Icc()"), FaultKind::Syntax, 0, 5);
+    assert_fault(&fail_set("Icc(1)"), FaultKind::Syntax, 0, 6);
+    assert_fault(&fail_set("Icc(1, 2, 3)"), FaultKind::Syntax, 0, 12);
+    assert_fault(&fail_set("Ico(1)"), FaultKind::Syntax, 0, 6);
+    assert_fault(&fail_set("Ioc(1)"), FaultKind::Syntax, 0, 6);
+    assert_fault(&fail_set("Ioo(1)"), FaultKind::Syntax, 0, 6);
+    assert_fault(&fail_set("Ici()"), FaultKind::Syntax, 0, 5);
+    assert_fault(&fail_set("Ici(1, 2)"), FaultKind::Syntax, 0, 9);
+    assert_fault(&fail_set("Iic(1, 2)"), FaultKind::Syntax, 0, 9);
+    assert_fault(&fail_set("Ioi(1, 2)"), FaultKind::Syntax, 0, 9);
+    assert_fault(&fail_set("Iio(1, 2)"), FaultKind::Syntax, 0, 9);
+    assert_fault(&fail_set("Icc(0, 1,)"), FaultKind::Syntax, 9, 10);
+    assert_fault(&fail_set("Ici(0,)"), FaultKind::Syntax, 6, 7);
+    assert_fault(&fail_set("Icc(Icc(0, 1), 2)"), FaultKind::Syntax, 4, 7);
+    assert_fault(&fail_set("Icc(0, 1) + 2"), FaultKind::Syntax, 10, 11);
+
+    // Parse-before-build ordering: Stage 1 syntax errors fire BEFORE Stage 2 evaluation or InvalidInterval.
+    assert_fault(&fail_set("Icc(1/0)"), FaultKind::Syntax, 0, 8);
+    assert_fault(&fail_set("Ici(1, 1/0)"), FaultKind::Syntax, 0, 11);
+    assert_fault(
+        &fail_set("union(Icc(1/0, 2), reals())"),
+        FaultKind::Syntax,
+        19,
+        24,
+    );
+    assert_fault(
+        &fail_set("union(Icc(2, 1), foo(1))"),
+        FaultKind::Syntax,
+        17,
+        20,
+    );
+
+    // Stage 2 faults with exact spans.
+    assert_fault(&fail_set("Icc(2, 1)"), FaultKind::InvalidInterval, 0, 9);
+    assert_fault(
+        &fail_set("Ioo(root(x^2 - 2, 1), 1)"),
+        FaultKind::InvalidInterval,
+        0,
+        24,
+    );
+    assert_fault(
+        &fail_set("union(Icc(0, 1), Icc(3, 2))"),
+        FaultKind::InvalidInterval,
+        17,
+        26,
+    );
+    assert_fault(
+        &fail_set("union(Icc(2, 1), Icc(0, x))"),
+        FaultKind::InvalidInterval,
+        6,
+        15,
+    );
+    assert_fault(&fail_set("Icc(0, x)"), FaultKind::UnknownSymbol, 7, 8);
+    assert_fault(&fail_set("Ici((y))"), FaultKind::UnknownSymbol, 4, 7);
+    assert_fault(&fail_set("Icc(0, pi)"), FaultKind::OutsideDomain, 7, 9);
+    assert_fault(&fail_set("Icc(0, sin(1))"), FaultKind::OutsideDomain, 7, 13);
+    assert_fault(
+        &fail_set("Icc(0, sqrt(-1))"),
+        FaultKind::OutsideDomain,
+        7,
+        15,
+    );
+    assert_fault(
+        &fail_set("Icc(0, croot(x^2 + 1, 0))"),
+        FaultKind::OutsideDomain,
+        7,
+        24,
+    );
+    assert_fault(
+        &fail_set("Icc(0, undefined)"),
+        FaultKind::OutsideDomain,
+        7,
+        16,
+    );
+    assert_fault(&fail_set("Icc(0, 1/0)"), FaultKind::DivisionByZero, 7, 10);
+    assert_fault(
+        &fail_set("Icc(0, 2^(1/2))"),
+        FaultKind::NonIntegerExponent,
+        9,
+        14,
+    );
+    assert_fault(
+        &fail_set("Icc(0, derivative(x, pi, 1))"),
+        FaultKind::Unsupported,
+        21,
+        23,
+    );
+}
+
+#[test]
+fn real_set_parser_enforces_limits_cancellation_and_2mib_stack() {
+    use kalyx::syntax::parse_real_set;
+
+    let src = "union(Iic(-1), Ioo(0, root(x^2 - 2, 1)))";
+    let sentinel = Storage::new(7, 42);
+
+    // 1. Exact / -1 InputBytes.
+    let mut exact_bytes = context(Limits::new().with_max_input_bytes(src.len() as u64));
+    assert!(parse_real_set(src, &mut exact_bytes).is_ok());
+    let mut short_bytes = context(Limits::new().with_max_input_bytes((src.len() - 1) as u64));
+    let err = parse_real_set(src, &mut short_bytes).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::InputBytes)
+    );
+    assert_eq!(err.span(), Span::new(0, src.len()));
+
+    // 2. Exact / -1 Depth across set_input shapes.
+    for (input, exact_depth, fail_span) in [
+        ("reals()", 2_u64, Span::new(5, 6)),
+        ("union()", 2_u64, Span::new(5, 6)),
+        ("Icc(0, 1)", 2_u64, Span::new(3, 4)),
+        ("union(Icc(0, 1))", 3_u64, Span::new(9, 10)),
+        ("union(Icc(0, (1)))", 4_u64, Span::new(13, 14)),
+    ] {
+        let mut ok_ctx = context(Limits::new().with_max_depth(exact_depth));
+        assert!(
+            parse_real_set(input, &mut ok_ctx).is_ok(),
+            "{input} should pass at max_depth={exact_depth}"
+        );
+        let mut fail_ctx = context(Limits::new().with_max_depth(exact_depth - 1));
+        let err = parse_real_set(input, &mut fail_ctx).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Depth)
+        );
+        assert_eq!(
+            err.exceeded().unwrap().amount(),
+            LimitAmount::Required(exact_depth)
+        );
+        assert_eq!(err.span(), fail_span);
+    }
+
+    // 3. Stage 1 syntax max_nodes boundary (0 fails on reals(), 2 fails on Icc(0, 1), 3 fails on union(Icc(0, 1))).
+    for (input, fail_nodes, expected_span) in [
+        ("reals()", 0_u64, Span::new(0, 7)),
+        ("Icc(0, 1)", 2_u64, Span::new(0, 9)),
+        ("union(Icc(0, 1))", 3_u64, Span::new(0, 16)),
+    ] {
+        let mut fail_ctx = context(Limits::new().with_max_nodes(fail_nodes));
+        let err = parse_real_set(input, &mut fail_ctx).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Nodes)
+        );
+        assert_eq!(err.exceeded().unwrap().scope(), Some(LimitScope::Value));
+        assert_eq!(err.span(), expected_span);
+    }
+
+    // 4. Exact / -1 Work + limit-independence + retained storage sentinel.
+    let exact_work = {
+        let mut m = default_context();
+        let _ = parse_real_set(src, &mut m).unwrap();
+        m.work_used()
+    };
+    let mut big_work = context(Limits::new().with_max_work(exact_work + 10_000));
+    assert!(parse_real_set(src, &mut big_work).is_ok());
+    assert_eq!(big_work.work_used(), exact_work);
+
+    let mut exact_ctx = context(Limits::new().with_max_work(exact_work));
+    let reserved = exact_ctx.reserve(sentinel).unwrap();
+    assert!(parse_real_set(src, &mut exact_ctx).is_ok());
+    assert_eq!(exact_ctx.retained(), sentinel);
+    exact_ctx.release(reserved);
+
+    let mut short_work = context(Limits::new().with_max_work(exact_work - 1));
+    let reserved = short_work.reserve(sentinel).unwrap();
+    let err = parse_real_set(src, &mut short_work).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::Work)
+    );
+    assert!(err.span().is_some());
+    assert_eq!(short_work.retained(), sentinel);
+    short_work.release(reserved);
+
+    // 5. Tight max_storage_bytes with non-zero retained sentinel.
+    let mut measure = default_context();
+    let full_set = parse_real_set(src, &mut measure).unwrap();
+    let set_bytes = full_set.storage().bytes;
+    let mut tight_storage =
+        context(Limits::new().with_max_storage_bytes(sentinel.bytes + set_bytes - 1));
+    let reserved = tight_storage.reserve(sentinel).unwrap();
+    let err = parse_real_set(src, &mut tight_storage).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::StorageBytes)
+    );
+    assert!(err.span().is_some());
+    assert_eq!(tight_storage.retained(), sentinel);
+    tight_storage.release(reserved);
+
+    // 6. Exhaustive 1..=K cancellation rollback preserving non-zero retained sentinel.
+    let cancel_src = "union(Iic(-1), Ioo(0, root(x^2 - 2, 1)))";
+    let total_polls = {
+        let probe = CountingProbe::never();
+        let c = &mut observed_context(Limits::new(), &probe);
+        let _ = parse_real_set(cancel_src, c).unwrap();
+        probe.polls()
+    };
+    assert!(total_polls > 20);
+    for k in 1..=total_polls {
+        let probe = CountingProbe::after(k - 1);
+        let c = &mut observed_context(Limits::new(), &probe);
+        let reserved = c.reserve(sentinel).unwrap();
+        let err = parse_real_set(cancel_src, c).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Cancelled, "set cancel at poll {k}");
+        let sp = err
+            .span()
+            .expect("cancelled parse_real_set error must carry a span");
+        assert!(
+            sp.end() <= cancel_src.len()
+                && cancel_src.is_char_boundary(sp.start())
+                && cancel_src.is_char_boundary(sp.end()),
+            "invalid span {sp:?} at poll {k}"
+        );
+        assert_eq!(probe.polls(), k);
+        assert_eq!(c.retained(), sentinel, "retained drift at poll {k}");
+        c.release(reserved);
+        assert_eq!(c.retained(), Storage::ZERO);
+    }
+
+    // 7. 2 MiB explicit thread stack: deep nested endpoint expression + wide multi-interval union.
+    on_small_stack(|| {
+        let depth = 500_usize;
+        let deep = format!("Icc(0, {}1{})", "(".repeat(depth), ")".repeat(depth));
+        let mut ctx = Context::new(
+            Limits::new()
+                .with_max_depth((depth as u64) + 32)
+                .with_max_work(10_000_000),
+            CancelFlag::new(),
+        );
+        let set = parse_real_set(&deep, &mut ctx).unwrap();
+        assert_eq!(set.format_display(&mut ctx).unwrap(), "Icc(0, 1)");
+
+        let mut pieces = Vec::with_capacity(200);
+        for i in 0..200_i64 {
+            pieces.push(format!("Icc({}, {})", 2 * i, 2 * i + 1));
+        }
+        let wide = format!("union({})", pieces.join(", "));
+        let mut wide_ctx = Context::new(
+            Limits::new()
+                .with_max_input_bytes((wide.len() as u64) + 64)
+                .with_max_nodes(50_000)
+                .with_max_storage_bytes(10_000_000)
+                .with_max_work(50_000_000),
+            CancelFlag::new(),
+        );
+        let wide_set = parse_real_set(&wide, &mut wide_ctx).unwrap();
+        assert_eq!(wide_set.intervals().len(), 200);
+    });
+}

@@ -135,6 +135,8 @@ const ALL_ENTRIES_SEED: u64 = 0x5EED_0000_0000_0105;
 const EXTENDED_ROUND_TRIP_SEED: u64 = 0x5EED_0000_0000_0106;
 const ALGEBRAIC_ROUND_TRIP_SEED: u64 = 0x5EED_0000_0000_0107;
 const COMPLEX_ALGEBRAIC_ROUND_TRIP_SEED: u64 = 0x5EED_0000_0000_0108;
+const REAL_SET_ROUND_TRIP_SEED: u64 = 0x5EED_0000_0000_0109;
+const REAL_SET_RANDOM_SEED: u64 = 0x5EED_0000_0000_010A;
 
 /// The names reserved for constants, which are not symbols.
 const RESERVED: [&str; 3] = ["pi", "i", "undefined"];
@@ -4914,4 +4916,237 @@ fn seeded_1000_complex_algebraic_and_term_constants_display_parse_roundtrip() {
             "complex condition constant round trips",
         ],
     );
+}
+
+#[test]
+fn seeded_1000_real_set_display_parse_roundtrip() {
+    use kalyx::coefficient::Rationals;
+    use kalyx::polynomial::PolynomialRing;
+    use kalyx::real_roots::RealAlgebraic;
+    use kalyx::real_sets::{Endpoint, RealSet};
+    use kalyx::syntax::parse_real_set;
+    use std::cmp::Ordering;
+
+    let property = "seeded_1000_real_set_display_parse_roundtrip";
+    let mut setup_ctx = context(generous());
+    let ring = PolynomialRing::new(Rationals, "x", &mut setup_ctx).unwrap();
+
+    // Pool of exact RealAlgebraic endpoints covering integers, rationals,
+    // quadratic, cubic, and quartic irrationals.
+    let specs: [(&str, u64); 18] = [
+        ("x + 5", 0),
+        ("3*x + 7", 0),
+        ("x^2 - 3", 0),
+        ("x^2 - 2", 0),
+        ("x + 1", 0),
+        ("2*x + 1", 0),
+        ("x", 0),
+        ("x^3 - 3*x + 1", 1),
+        ("5*x - 3", 0),
+        ("x - 1", 0),
+        ("x^4 - 2", 1),
+        ("x^3 - 2", 0),
+        ("x^2 - 2", 1),
+        ("x^3 - 3*x + 1", 2),
+        ("x^2 - 3", 1),
+        ("x - 2", 0),
+        ("x^2 - 2*x - 4", 1),
+        ("x - 5", 0),
+    ];
+    let mut points: Vec<RealAlgebraic> = Vec::with_capacity(specs.len());
+    for (poly_src, idx) in specs {
+        let poly_term = parse(poly_src, &mut setup_ctx).unwrap();
+        let poly = ring.expand(&poly_term, &mut setup_ctx).unwrap();
+        let alg = RealAlgebraic::from_root(&poly, idx, &mut setup_ctx).unwrap();
+        points.push(alg);
+    }
+
+    let mut seeds = SplitMix64(REAL_SET_ROUND_TRIP_SEED);
+    let mut tally = Tally::default();
+
+    for index in 0..ROUND_TRIPS {
+        let mut rng = SplitMix64(seeds.next());
+        let mut c = context(generous());
+        let (set, bucket) = match index % 6 {
+            0 => (RealSet::empty(&mut c).unwrap(), "empty"),
+            1 => (RealSet::reals(&mut c).unwrap(), "reals"),
+            2 => {
+                let p = points[rng.below(points.len() as u64) as usize].clone();
+                (RealSet::point(p, &mut c).unwrap(), "singleton")
+            }
+            3 => {
+                let p = points[rng.below(points.len() as u64) as usize].clone();
+                let closed = rng.below(2) == 0;
+                let ray = if rng.below(2) == 0 {
+                    RealSet::interval(
+                        Endpoint::Finite(p),
+                        Endpoint::PositiveInfinity,
+                        closed,
+                        false,
+                        &mut c,
+                    )
+                    .unwrap()
+                } else {
+                    RealSet::interval(
+                        Endpoint::NegativeInfinity,
+                        Endpoint::Finite(p),
+                        false,
+                        closed,
+                        &mut c,
+                    )
+                    .unwrap()
+                };
+                (ray, "ray")
+            }
+            4 => {
+                let a = points[rng.below(points.len() as u64) as usize].clone();
+                let b = points[rng.below(points.len() as u64) as usize].clone();
+                let (lo, hi) = if a.compare(&b, &mut c).unwrap() == Ordering::Greater {
+                    (b, a)
+                } else {
+                    (a, b)
+                };
+                let lc = rng.below(2) == 0;
+                let uc = rng.below(2) == 0;
+                let piece =
+                    RealSet::interval(Endpoint::Finite(lo), Endpoint::Finite(hi), lc, uc, &mut c)
+                        .unwrap();
+                (piece, "finite")
+            }
+            _ => {
+                let count = 2 + (rng.below(4) as usize);
+                let mut acc = RealSet::empty(&mut c).unwrap();
+                for _ in 0..count {
+                    let piece = match rng.below(4) {
+                        0 => {
+                            let p = points[rng.below(points.len() as u64) as usize].clone();
+                            RealSet::point(p, &mut c).unwrap()
+                        }
+                        1 => {
+                            let p = points[rng.below(points.len() as u64) as usize].clone();
+                            let closed = rng.below(2) == 0;
+                            if rng.below(2) == 0 {
+                                RealSet::interval(
+                                    Endpoint::Finite(p),
+                                    Endpoint::PositiveInfinity,
+                                    closed,
+                                    false,
+                                    &mut c,
+                                )
+                                .unwrap()
+                            } else {
+                                RealSet::interval(
+                                    Endpoint::NegativeInfinity,
+                                    Endpoint::Finite(p),
+                                    false,
+                                    closed,
+                                    &mut c,
+                                )
+                                .unwrap()
+                            }
+                        }
+                        _ => {
+                            let a = points[rng.below(points.len() as u64) as usize].clone();
+                            let b = points[rng.below(points.len() as u64) as usize].clone();
+                            let (lo, hi) = if a.compare(&b, &mut c).unwrap() == Ordering::Greater {
+                                (b, a)
+                            } else {
+                                (a, b)
+                            };
+                            let lc = rng.below(2) == 0;
+                            let uc = rng.below(2) == 0;
+                            RealSet::interval(
+                                Endpoint::Finite(lo),
+                                Endpoint::Finite(hi),
+                                lc,
+                                uc,
+                                &mut c,
+                            )
+                            .unwrap()
+                        }
+                    };
+                    acc = acc.union(&piece, &mut c).unwrap();
+                }
+                (acc, "union")
+            }
+        };
+
+        let text = set.format_display(&mut c).unwrap();
+        let parsed = parse_real_set(&text, &mut c).unwrap_or_else(|e| {
+            panic!("{property} case {index}: parse_real_set({text:?}) failed: {e}");
+        });
+        assert!(
+            parsed.equals(&set, &mut c).unwrap(),
+            "{property} case {index}: round-trip mismatch for {text:?} -> {:?}",
+            parsed.format_display(&mut c).unwrap()
+        );
+        assert_eq!(parsed.format_display(&mut c).unwrap(), text);
+        tally.add(bucket, 1);
+        tally.add("cases", 1);
+    }
+
+    assert_eq!(tally.get("cases"), ROUND_TRIPS);
+    tally.require(
+        property,
+        &["empty", "reals", "singleton", "ray", "finite", "union"],
+    );
+}
+
+#[test]
+fn seeded_2000_random_real_set_inputs_never_panic() {
+    use kalyx::syntax::parse_real_set;
+
+    let property = "seeded_2000_random_real_set_inputs_never_panic";
+    let tokens = [
+        "reals", "union", "Icc", "Ico", "Ioc", "Ioo", "Ici", "Iic", "Ioi", "Iio", "inf", "empty",
+        "root", "sqrt", "(", ")", ",", "[", "]", "+", "-", "*", "/", "^", "0", "1", "2", "x", "pi",
+        " ", "\t", "\n", "λ",
+    ];
+    let mut seeds = SplitMix64(REAL_SET_RANDOM_SEED);
+    let mut tally = Tally::default();
+
+    for index in 0..2_000_u64 {
+        let mut rng = SplitMix64(seeds.next());
+        let len = rng.below(18) as usize;
+        let mut src = String::new();
+        for _ in 0..len {
+            let piece = tokens[rng.below(tokens.len() as u64) as usize];
+            src.push_str(piece);
+        }
+        let mut c = context(Limits::new().with_max_work(50_000));
+        match parse_real_set(&src, &mut c) {
+            Ok(_) => tally.add("ok", 1),
+            Err(err) => {
+                assert!(
+                    matches!(
+                        err.kind(),
+                        ErrorKind::Fault(
+                            FaultKind::Syntax
+                                | FaultKind::Unsupported
+                                | FaultKind::InvalidInterval
+                                | FaultKind::UnknownSymbol
+                                | FaultKind::OutsideDomain
+                                | FaultKind::NonIntegerExponent
+                                | FaultKind::DivisionByZero
+                        ) | ErrorKind::ResourceLimit
+                    ),
+                    "{property} case {index}: unexpected error kind {:?} for {src:?}",
+                    err.kind()
+                );
+                let sp = err.span().unwrap_or_else(|| {
+                    panic!("{property} case {index}: missing span for {src:?} ({err})")
+                });
+                assert!(
+                    sp.end() <= src.len()
+                        && src.is_char_boundary(sp.start())
+                        && src.is_char_boundary(sp.end()),
+                    "{property} case {index}: invalid span {sp:?} for {src:?}"
+                );
+                tally.add("err", 1);
+            }
+        }
+        tally.add("cases", 1);
+    }
+    assert_eq!(tally.get("cases"), 2_000);
+    assert!(tally.get("err") > 0);
 }

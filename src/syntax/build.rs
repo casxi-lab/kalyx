@@ -16,13 +16,15 @@
 use crate::assumptions::Assumptions;
 use crate::coefficient::Rationals;
 use crate::polynomial::PolynomialRing;
-use crate::real_roots::{ComplexAlgebraic, RealAlgebraic};
+use crate::real_roots::{ComplexAlgebraic, RealAlgebraic, evaluate_algebraic_term};
+use crate::real_sets::{Endpoint, RealSet};
 use crate::term::{CondShape, Term, integer_exponent};
 use crate::{Context, Error, ErrorKind, FaultKind, LimitField, Result};
 
 use super::tree::{
-    SyntaxBindingNode, SyntaxBindingTree, SyntaxFact, SyntaxNode, SyntaxOperand, SyntaxOperator,
-    SyntaxRange, SyntaxShape, SyntaxTree, text_at,
+    SyntaxBindingNode, SyntaxBindingTree, SyntaxFact, SyntaxIntervalKind, SyntaxIntervalNode,
+    SyntaxNode, SyntaxOperand, SyntaxOperator, SyntaxRange, SyntaxSetShape, SyntaxSetTree,
+    SyntaxShape, SyntaxTree, text_at,
 };
 
 /// The work units charged for each syntax node, before its term or scope fact
@@ -111,6 +113,176 @@ pub(super) fn build_scope(
     Ok(scope)
 }
 
+/// The canonical real set of the parsed `set_tree` of `source`.
+pub(super) fn build_real_set(
+    source: &str,
+    set_tree: SyntaxSetTree,
+    context: &mut Context,
+) -> Result<RealSet> {
+    let mark = context.mark();
+    let result = build_real_set_inner(source, set_tree, context);
+    context.restore(mark);
+    result
+}
+
+/// Builds a canonical [`RealSet`] from `set_tree` without native recursion.
+fn build_real_set_inner(
+    source: &str,
+    set_tree: SyntaxSetTree,
+    context: &mut Context,
+) -> Result<RealSet> {
+    let whole = SyntaxRange::new(0, source.len());
+    match set_tree.shape {
+        SyntaxSetShape::Reals { range } => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            spanned(RealSet::reals(context), range)
+        }
+        SyntaxSetShape::Interval(interval) => {
+            let count = set_tree.tree.nodes.len();
+            let mut nodes = into_slots(set_tree.tree.nodes);
+            let mut terms = empty_terms(count);
+            build_interval(source, whole, interval, &mut nodes, &mut terms, context)
+        }
+        SyntaxSetShape::Union { intervals, range } => {
+            if intervals.is_empty() {
+                context.charge_at(BUILD_CHARGE, range.span())?;
+                return spanned(RealSet::empty(context), range);
+            }
+            let count = set_tree.tree.nodes.len();
+            let mut nodes = into_slots(set_tree.tree.nodes);
+            let mut terms = empty_terms(count);
+            build_union_intervals(
+                source, whole, range, &intervals, &mut nodes, &mut terms, context,
+            )
+        }
+    }
+}
+
+/// Builds each interval in `intervals` left to right and folds them into one
+/// canonical [`RealSet`].
+fn build_union_intervals(
+    source: &str,
+    whole: SyntaxRange,
+    range: SyntaxRange,
+    intervals: &[SyntaxIntervalNode],
+    nodes: &mut [Option<SyntaxNode>],
+    terms: &mut [Option<Term>],
+    context: &mut Context,
+) -> Result<RealSet> {
+    let mut acc = spanned(RealSet::empty(context), range)?;
+    let mut index = 0;
+    while index < intervals.len() {
+        let piece = build_interval(source, whole, intervals[index], nodes, terms, context)?;
+        acc = spanned(acc.union(&piece, context), range)?;
+        index += 1;
+    }
+    context.charge_at(BUILD_CHARGE, range.span())?;
+    Ok(acc)
+}
+
+/// Builds one interval constructor node into a canonical [`RealSet`].
+fn build_interval(
+    source: &str,
+    whole: SyntaxRange,
+    interval: SyntaxIntervalNode,
+    nodes: &mut [Option<SyntaxNode>],
+    terms: &mut [Option<Term>],
+    context: &mut Context,
+) -> Result<RealSet> {
+    let first_term = run_build_into(source, whole, interval.first, nodes, terms, context)?;
+    let first_val = spanned(
+        evaluate_algebraic_term(&first_term, context),
+        interval.first_range,
+    )?;
+    match interval.kind {
+        SyntaxIntervalKind::Icc
+        | SyntaxIntervalKind::Ico
+        | SyntaxIntervalKind::Ioc
+        | SyntaxIntervalKind::Ioo => {
+            let second_index = match interval.second {
+                Some(index) => index,
+                None => return Err(missing_node(interval.range)),
+            };
+            let second_range = match interval.second_range {
+                Some(range) => range,
+                None => return Err(missing_node(interval.range)),
+            };
+            let second_term = run_build_into(source, whole, second_index, nodes, terms, context)?;
+            let second_val = spanned(evaluate_algebraic_term(&second_term, context), second_range)?;
+            context.charge_at(BUILD_CHARGE, interval.range.span())?;
+            let (lower_closed, upper_closed) = match interval.kind {
+                SyntaxIntervalKind::Icc => (true, true),
+                SyntaxIntervalKind::Ico => (true, false),
+                SyntaxIntervalKind::Ioc => (false, true),
+                SyntaxIntervalKind::Ioo => (false, false),
+                _ => return Err(missing_node(interval.range)),
+            };
+            spanned(
+                RealSet::interval(
+                    Endpoint::Finite(first_val),
+                    Endpoint::Finite(second_val),
+                    lower_closed,
+                    upper_closed,
+                    context,
+                ),
+                interval.range,
+            )
+        }
+        SyntaxIntervalKind::Ici => {
+            context.charge_at(BUILD_CHARGE, interval.range.span())?;
+            spanned(
+                RealSet::interval(
+                    Endpoint::Finite(first_val),
+                    Endpoint::PositiveInfinity,
+                    true,
+                    false,
+                    context,
+                ),
+                interval.range,
+            )
+        }
+        SyntaxIntervalKind::Iic => {
+            context.charge_at(BUILD_CHARGE, interval.range.span())?;
+            spanned(
+                RealSet::interval(
+                    Endpoint::NegativeInfinity,
+                    Endpoint::Finite(first_val),
+                    false,
+                    true,
+                    context,
+                ),
+                interval.range,
+            )
+        }
+        SyntaxIntervalKind::Ioi => {
+            context.charge_at(BUILD_CHARGE, interval.range.span())?;
+            spanned(
+                RealSet::interval(
+                    Endpoint::Finite(first_val),
+                    Endpoint::PositiveInfinity,
+                    false,
+                    false,
+                    context,
+                ),
+                interval.range,
+            )
+        }
+        SyntaxIntervalKind::Iio => {
+            context.charge_at(BUILD_CHARGE, interval.range.span())?;
+            spanned(
+                RealSet::interval(
+                    Endpoint::NegativeInfinity,
+                    Endpoint::Finite(first_val),
+                    false,
+                    false,
+                    context,
+                ),
+                interval.range,
+            )
+        }
+    }
+}
+
 /// Wraps each node in `Some`, preserving indices.
 fn into_slots(mut nodes: Vec<SyntaxNode>) -> Vec<Option<SyntaxNode>> {
     nodes.reverse();
@@ -139,13 +311,24 @@ fn run_build(
     mut terms: Vec<Option<Term>>,
     context: &mut Context,
 ) -> Result<Term> {
+    run_build_into(source, whole, root_index, &mut nodes, &mut terms, context)
+}
+
+/// Drives the explicit heap stack of the builder over borrowed node and term
+/// slices until `root_index` is built.
+fn run_build_into(
+    source: &str,
+    whole: SyntaxRange,
+    root_index: usize,
+    nodes: &mut [Option<SyntaxNode>],
+    terms: &mut [Option<Term>],
+    context: &mut Context,
+) -> Result<Term> {
     let mut stack = vec![SyntaxBuildStep::Eval(root_index)];
     while let Some(step) = stack.pop() {
-        build_step(
-            source, whole, step, &mut nodes, &mut terms, &mut stack, context,
-        )?;
+        build_step(source, whole, step, nodes, terms, &mut stack, context)?;
     }
-    take(&mut terms, root_index, whole)
+    take(terms, root_index, whole)
 }
 
 /// Executes one step of the builder stack.

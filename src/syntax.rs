@@ -1,5 +1,5 @@
 //! The input syntax: the one grammar of the library's input, read into terms
-//! of the term core and scopes of the assumption system.
+//! of the term core, assumption scopes, and canonical real sets.
 //!
 //! [`parse`] reads a value expression of numbers, named constants (`pi`, `i`),
 //! identifiers, calls of registered functions, special forms (`piecewise`,
@@ -8,29 +8,32 @@
 //! returns its canonical [`Term`]. [`parse_condition`] reads a
 //! condition (`true`, `false`, comparisons, `is_<property>`, `defined`, `not`,
 //! `and`, `or`) into a canonical rank-7 condition [`Term`]. [`parse_binding`]
-//! reads a binding `identifier = expression`, and [`parse_scope`] reads a
+//! reads a binding `identifier = expression`, [`parse_scope`] reads a
 //! comma-separated assumption scope `identifier: property, ...` into an
-//! [`Assumptions`] value.
+//! [`Assumptions`] value, and [`parse_real_set`] reads a real interval or
+//! finite union (`reals()`, `union(...)`, `Icc`, `Ico`, `Ioc`, `Ioo`, `Ici`,
+//! `Iic`, `Ioi`, `Iio`) into a canonical [`RealSet`].
 //!
 //! Reading and building are two separate stages: the parser first reads the
-//! whole input into a private syntax tree or fact list, with an explicit stack
-//! and without evaluating anything, so every syntax error, unknown call head,
-//! arity mismatch, duplicate binding and parser limit is reported before any
-//! term or scope is built; the builder then turns the tree into a canonical
-//! term (lazily skipping the unselected branch of a `piecewise` whose
-//! condition reduces to `true` or `false`) or builds the assumption scope.
-//! Neither stage recurses natively, so native stack use does not grow with
-//! input nesting.
+//! whole input into a private syntax tree, set tree or fact list, with an
+//! explicit stack and without evaluating anything, so every syntax error,
+//! unknown call head, arity mismatch, duplicate binding and parser limit is
+//! reported before any term, scope or real set is built; the builder then
+//! turns the tree into a canonical term (lazily skipping the unselected branch
+//! of a `piecewise` whose condition reduces to `true` or `false`), builds the
+//! assumption scope, or evaluates exact real algebraic endpoints and builds
+//! the canonical real set. Neither stage recurses natively, so native stack
+//! use does not grow with input nesting.
 //!
 //! The grammar, with its precedence and associativity, the lexical rules of
 //! numbers and identifiers, the reserved names and the mapping to the term
-//! core, is stated in `docs/semantics.md`; the limits, charges, spans and
-//! errors of the parser are stated in the component contract,
+//! core and real sets, is stated in `docs/semantics.md`; the limits, charges,
+//! spans and errors of the parser are stated in the component contract,
 //! `docs/components/syntax/contract.md`.
 //!
 //! ```
 //! use kalyx::context::CancelFlag;
-//! use kalyx::syntax::{parse, parse_binding, parse_condition, parse_scope};
+//! use kalyx::syntax::{parse, parse_binding, parse_condition, parse_real_set, parse_scope};
 //! use kalyx::{Context, ErrorKind, FaultKind, Limits, Span};
 //!
 //! let mut context = Context::new(Limits::new(), CancelFlag::new());
@@ -48,6 +51,11 @@
 //! assert_eq!(value.display(&mut context)?, "2*pi");
 //! let scope = parse_scope("x: positive, y: integer", &mut context)?;
 //! assert_eq!(scope.len(), 2);
+//! let set = parse_real_set("union(Iic(-1), Ioo(0, root(x^2 - 2, 1)))", &mut context)?;
+//! assert_eq!(
+//!     set.format_display(&mut context)?,
+//!     "union(Iic(-1), Ioo(0, root(-2 + x^2, 1)))"
+//! );
 //!
 //! let error = parse("2^(1/2)", &mut context).unwrap_err();
 //! assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::NonIntegerExponent));
@@ -69,6 +77,7 @@ pub(crate) mod tree;
 pub(crate) use tree::SyntaxTree;
 
 use crate::assumptions::Assumptions;
+use crate::real_sets::RealSet;
 use crate::term::Term;
 use crate::{Context, Result};
 
@@ -167,6 +176,43 @@ pub fn parse_binding(source: &str, context: &mut Context) -> Result<(String, Ter
 pub fn parse_scope(source: &str, context: &mut Context) -> Result<Assumptions> {
     let facts = parser::read_scope(source, context)?;
     build::build_scope(source, &facts, context)
+}
+
+/// The canonical real set of `source`.
+///
+/// `source` is read in the `set_input` grammar of `docs/semantics.md`:
+/// `reals()`, `union()` or `union(I1, I2, ...)`, or a single interval
+/// constructor `Icc(a, b)`, `Ico(a, b)`, `Ioc(a, b)`, `Ioo(a, b)`, `Ici(a)`,
+/// `Iic(b)`, `Ioi(a)` or `Iio(b)`, where each endpoint is a ground real
+/// algebraic value expression (evaluated via
+/// [`crate::real_roots::evaluate_algebraic_term`]). Bracket notation such as
+/// `[0, 1)` and bare names such as `inf` and `empty` are not part of the
+/// grammar and fail with `Fault(Syntax)`.
+///
+/// Reading and building remain strictly separated: all syntax errors, unknown
+/// constructors, wrong arities, nested `union`/`reals` inside `union(...)`,
+/// trailing commas and parser limits fail during reading before any endpoint
+/// expression or interval is evaluated.
+///
+/// # Errors
+///
+/// - `Fault(Syntax)` for input outside `set_input`, including unknown set or
+///   interval constructors, arity mismatches, nested `union(...)` or `reals()`
+///   inside `union(...)`, trailing commas, bracket notation, and bare `inf` or
+///   `empty`;
+/// - `Fault(Unsupported)` for a reserved name in a symbol-name slot of an
+///   endpoint expression;
+/// - `Fault(InvalidInterval)` when a finite interval has `lower > upper`,
+///   carrying the byte span of that interval call;
+/// - `Fault(UnknownSymbol)` when an endpoint expression contains an unbound
+///   symbol;
+/// - `Fault(OutsideDomain)`, `Fault(NonIntegerExponent)`, and
+///   `Fault(DivisionByZero)` from building or evaluating an endpoint
+///   expression;
+/// - `ResourceLimit`, `Cancelled`, `DeadlineExceeded`, and `Fault(Internal)`.
+pub fn parse_real_set(source: &str, context: &mut Context) -> Result<RealSet> {
+    let set_tree = parser::read_real_set(source, context)?;
+    build::build_real_set(source, set_tree, context)
 }
 
 /// Parses `source` under `input` into a postorder syntax tree without building terms.

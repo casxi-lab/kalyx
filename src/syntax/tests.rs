@@ -245,3 +245,52 @@ fn powers_and_negations_keep_their_ranges() {
     assert_eq!(*exponent_range, SyntaxRange::new(2, 6));
     assert_eq!(nodes[3].range, SyntaxRange::new(0, 6));
 }
+
+#[test]
+fn real_set_stage_one_tree_tracks_shapes_and_ranges() {
+    use super::parser;
+    use super::tree::{SyntaxIntervalKind, SyntaxSetShape};
+
+    let c = &mut Context::new(Limits::new(), CancelFlag::new());
+    let reals_tree = parser::read_real_set("reals()", c).unwrap();
+    assert!(matches!(
+        reals_tree.shape,
+        SyntaxSetShape::Reals {
+            range: SyntaxRange { start: 0, end: 7 }
+        }
+    ));
+    assert!(reals_tree.tree.nodes.is_empty());
+
+    let empty_tree = parser::read_real_set("union()", c).unwrap();
+    let SyntaxSetShape::Union { intervals, range } = empty_tree.shape else {
+        panic!("expected Union shape");
+    };
+    assert!(intervals.is_empty());
+    assert_eq!(range, SyntaxRange::new(0, 7));
+    assert!(empty_tree.tree.nodes.is_empty());
+
+    let single_tree = parser::read_real_set("Icc((1 + 2), 4)", c).unwrap();
+    let SyntaxSetShape::Interval(interval) = single_tree.shape else {
+        panic!("expected Interval shape");
+    };
+    assert_eq!(interval.kind, SyntaxIntervalKind::Icc);
+    assert_eq!(interval.range, SyntaxRange::new(0, 15));
+    assert_eq!(interval.first_range, SyntaxRange::new(4, 11));
+    assert_eq!(interval.second_range, Some(SyntaxRange::new(13, 14)));
+    assert!(interval.second.is_some());
+    assert_eq!(single_tree.tree.nodes.len(), 4);
+
+    let union_tree = parser::read_real_set("union(Iic(0), Ioi(-3))", c).unwrap();
+    let SyntaxSetShape::Union { intervals, range } = union_tree.shape else {
+        panic!("expected Union shape");
+    };
+    assert_eq!(range, SyntaxRange::new(0, 22));
+    assert_eq!(intervals.len(), 2);
+    assert_eq!(intervals[0].kind, SyntaxIntervalKind::Iic);
+    assert_eq!(intervals[0].range, SyntaxRange::new(6, 12));
+    assert_eq!(intervals[0].second, None);
+    assert_eq!(intervals[1].kind, SyntaxIntervalKind::Ioi);
+    assert_eq!(intervals[1].range, SyntaxRange::new(14, 21));
+    assert_eq!(intervals[1].first_range, SyntaxRange::new(18, 20));
+    assert_eq!(intervals[1].second, None);
+}

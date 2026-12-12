@@ -1,12 +1,13 @@
 # Input syntax and semantics
 
 This document states the one grammar of the input of kalyx, the text of an
-expression, condition, binding or assumption scope that a request gives to the
-library, and how that text becomes a term of the
-[term core](components/terms/contract.md) or an
-[assumption scope](components/assumptions/contract.md). The parser exposes
-four entry points in `kalyx::syntax`: `parse` (also `kalyx::parse`),
-`parse_condition`, `parse_binding` and `parse_scope`. Its
+expression, condition, binding, assumption scope or real set that a request
+gives to the library, and how that text becomes a term of the
+[term core](components/terms/contract.md), an
+[assumption scope](components/assumptions/contract.md) or a
+[canonical real set](components/real-sets/contract.md). The parser exposes
+five entry points in `kalyx::syntax`: `parse` (also `kalyx::parse`),
+`parse_condition`, `parse_binding`, `parse_scope` and `parse_real_set`. Its
 [contract](components/syntax/contract.md) states the limits of the parser
 with their measures, its charges, its spans and errors, and its tests. The
 section [output lines](#output-lines) states the bytes of the one output
@@ -22,8 +23,10 @@ functions, the special forms `piecewise`, `derivative` and `substitute`, and
 real and complex algebraic literals `root(p, k)` and `croot(p, k)`, the binary
 operators `+`, `-`, `*`, `/` and `^`, parentheses and unary minus), conditions (`true`, `false`, comparisons `==`, `!=`, `<`, `<=`, `>`, `>=`,
 property predicates `is_<property>`, `defined`, and the connectives `not`,
-`and` and `or`), bindings (`identifier = expression`) and assumption scopes
-(`identifier: property, ...`), and is implemented in `src/syntax.rs` and
+`and` and `or`), bindings (`identifier = expression`), assumption scopes
+(`identifier: property, ...`) and real sets (`reals()`, `union(...)`, and the
+eight interval constructors `Icc`, `Ico`, `Ioc`, `Ioo`, `Ici`, `Iic`, `Ioi`
+and `Iio`), and is implemented in `src/syntax.rs` and
 `src/syntax/`. Later releases extend it as
 [the single-grammar rule](#the-single-grammar-rule) states. The output lines
 are implemented in `src/command/line.rs`, and the command-line program in
@@ -31,8 +34,8 @@ are implemented in `src/command/line.rs`, and the command-line program in
 
 ## The single-grammar rule
 
-kalyx has one input grammar. Every expression, condition, binding and
-assumption scope that the library reads is read by this grammar, and a feature
+kalyx has one input grammar. Every expression, condition, binding,
+assumption scope and real set that the library reads is read by this grammar, and a feature
 that needs more syntax extends this grammar; it never writes a scanner or a
 parser of its own. An extension only adds productions for input that the
 grammar rejects, and never changes the meaning or the canonical form of input
@@ -57,6 +60,7 @@ input           = expression ;
 condition_input = condition ;
 binding_input   = binding ;
 scope_input     = fact , { "," , fact } ;
+set_input       = set ;
 
 expression      = term , { ( "+" | "-" ) , term } ;
 term            = unary , { ( "*" | "/" ) , unary } ;
@@ -96,6 +100,12 @@ relation        = "==" | "!=" | "<" | "<=" | ">" | ">=" ;
 fact            = identifier , ":" , property_name ;
 property_name   = "complex" | "real" | "integer" | "positive" | "negative"
                 | "nonnegative" | "nonpositive" | "zero" | "nonzero" ;
+
+set             = "reals" , "(" , ")"
+                | "union" , "(" , [ interval , { "," , interval } ] , ")"
+                | interval ;
+interval        = ( "Icc" | "Ico" | "Ioc" | "Ioo" ) , "(" , expression , "," , expression , ")"
+                | ( "Ici" | "Iic" | "Ioi" | "Iio" ) , "(" , expression , ")" ;
 
 number          = digit , { digit } , [ "." , digit , { digit } ] ;
 identifier      = ( letter | "_" ) , { letter | digit | "_" } ;
@@ -205,6 +215,15 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
   argument lists and arity mismatches fail with `Syntax` over the whole call;
   trailing commas fail with `Syntax` at `)`. Duplicate binding variables in
   `substitute` fail during reading with `Syntax` at the duplicate name.
+- **Real sets.** In `set_input`, the accepted top-level heads are `reals`
+  (arity 0), `union` (zero or more comma-separated `interval` items; nested
+  `union(...)` and `reals()` inside `union(...)` fail with `Syntax`), and the
+  eight interval constructors `Icc`, `Ico`, `Ioc`, `Ioo` (arity 2) and `Ici`,
+  `Iic`, `Ioi`, `Iio` (arity 1), whose arguments are `expression`s evaluated
+  to exact real algebraic numbers. In value position (`input` and embedded
+  expressions), all ten names — along with `inf` and `empty` — remain
+  ordinary symbols, and calling any of them in value position fails with
+  `Syntax` at the head name alone.
 
 ### What the grammar does not contain
 
@@ -226,16 +245,19 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
   with `Syntax` at `diff`.
 - **Other notation.** Unary plus, `**`, parenthesized conditions such as
   `(x > 0)`, chained comparisons such as `0 < x < 1`, bare `!`, `:` outside
-  `scope_input`, brackets and operators outside ASCII are not part of the
-  grammar and are syntax errors.
+  `scope_input`, brackets (including bracket interval notation such as
+  `[0, 1)`), bare `inf` or `empty` in `set_input`, and operators outside ASCII
+  are not part of the grammar and are syntax errors.
 
 ## From syntax to terms
 
-The parser reads the whole input first, and only then builds the term or
-assumption scope, so every syntax error, unknown call head, arity mismatch,
-duplicate binding and parser limit is reported before any term or scope is
-built. Terms are built through the constructors of the term core, which keep
-them in canonical form, and scopes through `Assumptions::with`:
+The parser reads the whole input first, and only then builds the term,
+assumption scope or real set, so every syntax error, unknown call head, arity
+mismatch, duplicate binding and parser limit is reported before any term,
+scope or real set is built. Terms are built through the constructors of the
+term core, which keep them in canonical form, scopes through
+`Assumptions::with`, and real sets through `evaluate_algebraic_term` and
+`RealSet`:
 
 | Syntax | Result |
 | --- | --- |
@@ -261,6 +283,10 @@ them in canonical form, and scopes through `Assumptions::with`:
 | `not(c)`, `and(c1, ...)`, `or(c1, ...)` | `Term::not`, `Term::and`, `Term::or` |
 | `x = v` (`binding_input`) | `(String::from(x), v)` |
 | `x1: p1, ...` (`scope_input`) | `Assumptions::new()` extended left to right by `with(xk, pk, true)` |
+| `reals()` (`set_input`) | `RealSet::reals` |
+| `union()` / `union(I1, ...)` (`set_input`) | `RealSet::empty` folded left to right with `RealSet::union` over each interval |
+| `Icc`/`Ico`/`Ioc`/`Ioo(a, b)` (`set_input`) | evaluates `a` and `b` via `evaluate_algebraic_term` and builds `RealSet::interval` with matching closed/open finite endpoints |
+| `Ici`/`Iic`/`Ioi`/`Iio(a)` (`set_input`) | evaluates `a` via `evaluate_algebraic_term` and builds the matching closed/open ray via `RealSet::interval` |
 
 - **Order.** Operands are built before their operation, from left to right,
   and the first failure ends the request. In a chain, the operand after a
@@ -327,7 +353,11 @@ of `parse_condition` that reads back as the same condition:
   parentheses as `(true) == x` when its leftmost token is `true` or `false`),
   `is_<property>(u)`, `defined(u)`, `not(c)`, `and(c1, c2, ...)` and
   `or(c1, c2, ...)`, each of which `parse_condition` reads back as the same
-  condition.
+  condition;
+- a canonical real set writes `union()`, `reals()`, a single interval head
+  `Icc`/`Ico`/`Ioc`/`Ioo`/`Ici`/`Iic`/`Ioi`/`Iio`, or `union(I1, I2, ...)` in
+  ascending order, each of which `parse_real_set` reads back as the same
+  `RealSet`.
 
 Display text is read under the limits of the request like any other input,
 and it can need more than its term. Its syntax depth can exceed the depth of
@@ -354,10 +384,11 @@ defines the measures. In short, the whole input is at level 1, and one level
 deeper are the contents of parentheses, the operand of a unary minus, the
 exponent of a power, every operand of a chain after its first, every argument
 of a call, the right-hand side of a binding `=` and the right-hand side of a
-comparison, so `1+2+3` has the depth 2, a tower `2^3^4` the depth 3 and 127
-nested parentheses around a number the depth 128; and each primary, unary
-minus, binary operator, call, variable slot, binding name and `=`, comparison and scope
-fact counts as a syntax node, while parentheses add none.
+comparison, so `1+2+3` has the depth 2, a tower `2^3^4` the depth 3,
+`union(Icc(0, 1))` the depth 3 and 127 nested parentheses around a number the
+depth 128; and each primary, unary minus, binary operator, call, variable
+slot, binding name and `=`, comparison, scope fact and set or interval
+constructor counts as a syntax node, while parentheses add none.
 
 ## Output lines
 

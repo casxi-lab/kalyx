@@ -205,6 +205,78 @@ pub(super) struct SyntaxFact {
     pub(super) range: SyntaxRange,
 }
 
+/// The constructor head of a single interval in `set_input`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SyntaxIntervalKind {
+    /// `Icc(a, b)`: closed interval $[a, b]$.
+    Icc,
+    /// `Ico(a, b)`: half-open interval $[a, b)$.
+    Ico,
+    /// `Ioc(a, b)`: half-open interval $(a, b]$.
+    Ioc,
+    /// `Ioo(a, b)`: open interval $(a, b)$.
+    Ioo,
+    /// `Ici(a)`: closed-below ray $[a, +\infty)$.
+    Ici,
+    /// `Iic(b)`: closed-above ray $(-\infty, b]$.
+    Iic,
+    /// `Ioi(a)`: open-below ray $(a, +\infty)$.
+    Ioi,
+    /// `Iio(b)`: open-above ray $(-\infty, b)$.
+    Iio,
+}
+
+impl SyntaxIntervalKind {
+    /// The required endpoint argument count for this interval head.
+    pub(crate) const fn arity(self) -> usize {
+        match self {
+            Self::Icc | Self::Ico | Self::Ioc | Self::Ioo => 2,
+            Self::Ici | Self::Iic | Self::Ioi | Self::Iio => 1,
+        }
+    }
+}
+
+/// One parsed interval constructor call in `set_input`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SyntaxIntervalNode {
+    /// The interval constructor kind.
+    pub(crate) kind: SyntaxIntervalKind,
+    /// Index of the first endpoint expression root in [`SyntaxSetTree::tree`].
+    pub(crate) first: usize,
+    /// Byte range of the first endpoint expression, including outer parentheses.
+    pub(crate) first_range: SyntaxRange,
+    /// Optional index of the second endpoint expression root (for binary heads).
+    pub(crate) second: Option<usize>,
+    /// Optional byte range of the second endpoint expression, including outer parentheses.
+    pub(crate) second_range: Option<SyntaxRange>,
+    /// Whole byte range of the interval call from its head through its closing `)`.
+    pub(crate) range: SyntaxRange,
+}
+
+/// The top-level parsed shape of a `set_input`.
+#[derive(Debug)]
+pub(crate) enum SyntaxSetShape {
+    /// `reals()`.
+    Reals { range: SyntaxRange },
+    /// A single top-level interval constructor call.
+    Interval(SyntaxIntervalNode),
+    /// `union(I1, I2, ...)` (possibly empty `union()`).
+    Union {
+        intervals: Vec<SyntaxIntervalNode>,
+        range: SyntaxRange,
+    },
+}
+
+/// The parsed form of a `set_input`: its top-level set shape and one shared
+/// postorder syntax tree holding all endpoint value expressions.
+#[derive(Debug)]
+pub(crate) struct SyntaxSetTree {
+    /// Top-level set shape.
+    pub(crate) shape: SyntaxSetShape,
+    /// Shared postorder tree of all endpoint value expressions.
+    pub(crate) tree: SyntaxTree,
+}
+
 /// The text of `range` in `source`.
 ///
 /// # Errors
