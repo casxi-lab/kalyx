@@ -51,13 +51,14 @@ use kalyx::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRin
 use kalyx::number::Rational;
 use kalyx::polynomial::{Polynomial, PolynomialRing};
 use kalyx::real_roots::{
-    RealRoot, RealRoots, count_real_roots, evaluate_algebraic_term, isolate_real_roots,
+    ComplexAlgebraic, ComplexRoots, RealRoot, RealRoots, count_real_roots, evaluate_algebraic_term,
+    evaluate_complex_term, isolate_real_roots,
 };
 use kalyx::syntax::{parse_condition, parse_scope};
 use kalyx::term::Term;
 use kalyx::{
-    Context, ErrorKind, FaultKind, LimitExceeded, LimitField, LimitId, Limits, MathState, Outcome,
-    Request, Settled, Truth, execute, parse,
+    Context, ErrorKind, Evidence, FaultKind, LimitExceeded, LimitField, LimitId, Limits, MathState,
+    Outcome, Request, Settled, Truth, execute, parse,
 };
 
 // ---------------------------------------------------------------------------
@@ -634,11 +635,15 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
         ("subs" | "f-subs", [input, bindings @ ..]) => {
             (*input, bindings.iter().map(|b| ("binding", *b)).collect())
         }
+        ("complex-root", [input, index]) => (*input, vec![("index", *index)]),
+        ("principal-root", [input, degree]) => (*input, vec![("degree", *degree)]),
+        ("complex-equal", [input, right]) => (*input, vec![("right", *right)]),
+        ("complex-at", [input, point]) => (*input, vec![("point", *point)]),
         (
             "divrem" | "gcd" | "gcdex" | "resultant" | "compose" | "refine" | "count-roots" | "ask"
             | "f-ask" | "poly-ring" | "mdiv" | "mgcd" | "mp-at" | "msubs" | "mdiff" | "f-diff"
             | "f-series" | "alg-root" | "radical" | "alg-compare" | "alg-at" | "at" | "subs"
-            | "f-subs",
+            | "f-subs" | "complex-root" | "principal-root" | "complex-equal" | "complex-at",
             _,
         ) => {
             return Err(Disposition::Compared(Err(format!(
@@ -659,14 +664,154 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
     } else {
         (Limits::new(), None)
     };
-    let mut request = Request::new(command, variable, input);
+    let rewritten_input = rewrite_frozen_algebraic_literals(input);
+    let mut request = Request::new(command, variable, &rewritten_input);
     for (role, text) in &entries {
         request = request.with_operand(role, text);
     }
     for (role, text) in extra_operands {
-        request = request.with_operand(role, text);
+        let rewritten = match role {
+            "scope" | "variables" | "monomial_order" | "property" | "binding" => text.to_owned(),
+            _ => rewrite_frozen_algebraic_literals(text),
+        };
+        request = request.with_operand(role, &rewritten);
     }
     Ok((request, limits, field))
+}
+
+/// Rewrites frozen earlier algebraic literal heads into release 0.2 syntax
+/// without altering the frozen vector files (see `vectors/README.md`):
+/// - `principal(u, n)` -> `rootn(u, n)`;
+/// - `radical(q, n)` -> `rootn(q, n)` when `q` is a nonnegative rational
+///   literal, and `-rootn(-q, n)` when `q` is a negative rational literal and
+///   `n` is an odd positive integer.
+fn rewrite_frozen_algebraic_literals(source: &str) -> String {
+    let mut current = source.to_owned();
+    for _ in 0..16 {
+        let next = rewrite_frozen_algebraic_literals_pass(&current);
+        if next == current {
+            break;
+        }
+        current = next;
+    }
+    current
+}
+
+fn is_ident_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+fn split_two_top_level_args(inner: &str) -> Option<(&str, &str)> {
+    let bytes = inner.as_bytes();
+    let mut depth = 0_usize;
+    let mut comma = None;
+    for (idx, &b) in bytes.iter().enumerate() {
+        match b {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.checked_sub(1)?,
+            b',' if depth == 0 => {
+                if comma.is_some() {
+                    return None;
+                }
+                comma = Some(idx);
+            }
+            _ => {}
+        }
+    }
+    let idx = comma?;
+    Some((inner[..idx].trim(), inner[idx + 1..].trim()))
+}
+
+fn is_unsigned_rational_literal(text: &str) -> bool {
+    let mut parts = text.split('/');
+    let Some(num) = parts.next() else {
+        return false;
+    };
+    let is_digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !is_digits(num.trim()) {
+        return false;
+    }
+    match (parts.next(), parts.next()) {
+        (None, None) => true,
+        (Some(den), None) => is_digits(den.trim()),
+        _ => false,
+    }
+}
+
+fn rewrite_frozen_algebraic_literals_pass(source: &str) -> String {
+    let bytes = source.as_bytes();
+    let mut out = String::with_capacity(source.len());
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        let prev_ident = i > 0 && is_ident_byte(bytes[i - 1]);
+        let head = if !prev_ident && source[i..].starts_with("principal(") {
+            Some("principal")
+        } else if !prev_ident && source[i..].starts_with("radical(") {
+            Some("radical")
+        } else {
+            None
+        };
+        if let Some(name) = head {
+            let open = i + name.len();
+            let mut depth = 0_usize;
+            let mut close = None;
+            for (offset, &b) in bytes[open..].iter().enumerate() {
+                match b {
+                    b'(' => depth += 1,
+                    b')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            close = Some(open + offset);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(end) = close {
+                let inner = &source[open + 1..end];
+                if name == "principal" {
+                    if let Some((arg, deg)) = split_two_top_level_args(inner) {
+                        out.push_str("rootn(");
+                        out.push_str(arg);
+                        out.push_str(", ");
+                        out.push_str(deg);
+                        out.push(')');
+                        i = end + 1;
+                        continue;
+                    }
+                } else if let Some((arg, deg)) = split_two_top_level_args(inner)
+                    && let Ok(n) = deg.parse::<u64>()
+                    && n >= 1
+                {
+                    if is_unsigned_rational_literal(arg) {
+                        out.push_str("rootn(");
+                        out.push_str(arg);
+                        out.push_str(", ");
+                        out.push_str(deg);
+                        out.push(')');
+                        i = end + 1;
+                        continue;
+                    } else if let Some(unsigned) = arg.strip_prefix('-').map(str::trim)
+                        && is_unsigned_rational_literal(unsigned)
+                        && n % 2 == 1
+                    {
+                        out.push_str("-rootn(");
+                        out.push_str(unsigned);
+                        out.push_str(", ");
+                        out.push_str(deg);
+                        out.push(')');
+                        i = end + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = source[i..].chars().next().expect("valid utf-8 boundary");
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 /// The scope of a scope argument of the earlier command-line program, such
@@ -1097,6 +1242,16 @@ fn observed(outcome: &Outcome) -> String {
             Ok(text) => format!("ok {text}"),
             Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
         },
+        Ok(Settled::Value(Answer::ComplexAlgebraic(c))) => match c.format_display(&mut wide()) {
+            Ok(text) => format!("ok {text}"),
+            Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
+        },
+        Ok(Settled::Value(Answer::ComplexRoots(roots))) => {
+            match roots.format_display(&mut wide()) {
+                Ok(text) => format!("ok {text}"),
+                Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
+            }
+        }
         Ok(Settled::State(state)) => format!("{state:?}"),
         Ok(_) => "ok (unhandled settled variant)".to_owned(),
         Err(error) => match (error.kind(), error.exceeded()) {
@@ -1551,7 +1706,8 @@ fn compare_outcome(
                 return Err(differ(", and the row has no answer"));
             };
             let c = &mut wide();
-            let term = parse(split_answer(answer).text, c).map_err(|error| {
+            let text = rewrite_frozen_algebraic_literals(split_answer(answer).text);
+            let term = parse(&text, c).map_err(|error| {
                 differ(&format!(
                     ", and the expected algebraic answer fails to parse with {:?}",
                     error.kind()
@@ -1571,6 +1727,41 @@ fn compare_outcome(
                     error.kind()
                 ))),
             }
+        }
+        (Named::Answer, Ok(Settled::Value(Answer::ComplexAlgebraic(val)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let c = &mut wide();
+            let text = rewrite_frozen_algebraic_literals(split_answer(answer).text);
+            let term = parse(&text, c).map_err(|error| {
+                differ(&format!(
+                    ", and the expected complex algebraic answer fails to parse with {:?}",
+                    error.kind()
+                ))
+            })?;
+            let expected_val = evaluate_complex_term(&term, c).map_err(|error| {
+                differ(&format!(
+                    ", and the expected complex algebraic answer fails to evaluate with {:?}",
+                    error.kind()
+                ))
+            })?;
+            match val.equals(&expected_val, c) {
+                Ok(Evidence::Proved) => Ok(()),
+                Ok(_) => Err(differ("")),
+                Err(error) => Err(differ(&format!(
+                    ", and the comparison failed with {:?}",
+                    error.kind()
+                ))),
+            }
+        }
+        (Named::Answer, Ok(Settled::Value(Answer::ComplexRoots(roots)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let c = &mut wide();
+            verify_complex_roots_answer(roots, split_answer(answer).text, c)
+                .map_err(|msg| differ(&format!(", and {msg}")))
         }
         (Named::Answer, Ok(Settled::Value(_))) => Err(differ(
             ", and no comparison exists yet for this kind of value",
@@ -3418,6 +3609,103 @@ fn assert_known_series_differences(replay: &Replay) {
     );
 }
 
+/// Accounted 0.2 specification difference in the `complex_algebraic_numbers`
+/// slice:
+/// - `algebra/complex-root-rejects-index-past-the-roots`: earlier
+///   `InvalidBinding` vs. kalyx `OutsideDomain` for out-of-range distinct
+///   complex-root index (matching `alg-root`).
+const KNOWN_COMPLEX_ALGEBRAIC_DIFFERENCES: [(&str, &str); 1] = [(
+    "cli_cases.tsv",
+    "algebra/complex-root-rejects-index-past-the-roots",
+)];
+
+/// Verifies exact 1-for-1 set equality between `replay.differing_ids` and
+/// `KNOWN_COMPLEX_ALGEBRAIC_DIFFERENCES`.
+fn assert_known_complex_algebraic_differences(replay: &Replay) {
+    let expected: BTreeSet<(&str, &str)> = KNOWN_COMPLEX_ALGEBRAIC_DIFFERENCES
+        .iter()
+        .copied()
+        .collect();
+    let observed: BTreeSet<(&str, &str)> = replay
+        .differing_ids
+        .iter()
+        .map(|(file, id)| (*file, id.as_str()))
+        .collect();
+    let unexpected: Vec<_> = replay
+        .differing_ids
+        .iter()
+        .zip(&replay.differences)
+        .filter(|((file, id), _)| !expected.contains(&(*file, id.as_str())))
+        .map(|(_, line)| line.as_str())
+        .collect();
+    let stale: Vec<_> = expected.difference(&observed).copied().collect();
+    assert!(
+        unexpected.is_empty() && stale.is_empty(),
+        "unexpected differences ({}):\n{}\nstale expected differences ({}): {stale:?}",
+        unexpected.len(),
+        unexpected.join("\n"),
+        stale.len()
+    );
+}
+
+/// Verifies an isolated `ComplexRoots` answer against the expected frozen
+/// newline-separated `<expr>; multiplicity: <N>` lines (or `"[]"`).
+fn verify_complex_roots_answer(
+    roots: &ComplexRoots,
+    expected_text: &str,
+    context: &mut Context,
+) -> Result<(), String> {
+    let trimmed = expected_text.trim();
+    if trimmed == "[]" || trimmed.is_empty() {
+        return if roots.roots().is_empty() {
+            Ok(())
+        } else {
+            Err(format!("expected empty roots, got {}", roots.roots().len()))
+        };
+    }
+    let mut expected_entries: Vec<(ComplexAlgebraic, u64)> = Vec::new();
+    for line in trimmed.lines() {
+        let (expr_str, mult_str) = line
+            .rsplit_once("; multiplicity: ")
+            .ok_or_else(|| format!("malformed expected complex root line `{line}`"))?;
+        let mult: u64 = mult_str
+            .trim()
+            .parse()
+            .map_err(|_| format!("invalid multiplicity `{mult_str}`"))?;
+        let rewritten = rewrite_frozen_algebraic_literals(expr_str.trim());
+        let term = parse(&rewritten, context)
+            .map_err(|e| format!("failed to parse complex root `{expr_str}`: {:?}", e.kind()))?;
+        let val = evaluate_complex_term(&term, context).map_err(|e| {
+            format!(
+                "failed to evaluate complex root `{expr_str}`: {:?}",
+                e.kind()
+            )
+        })?;
+        expected_entries.push((val, mult));
+    }
+    if roots.roots().len() != expected_entries.len() {
+        return Err(format!(
+            "expected {} complex roots, got {}",
+            expected_entries.len(),
+            roots.roots().len()
+        ));
+    }
+    for (found, (exp_val, exp_mult)) in roots.roots().iter().zip(&expected_entries) {
+        if found.multiplicity() != *exp_mult {
+            return Err(format!(
+                "expected multiplicity {exp_mult}, got {}",
+                found.multiplicity()
+            ));
+        }
+        match found.value().equals(exp_val, context) {
+            Ok(Evidence::Proved) => {}
+            Ok(_) => return Err("complex root value mismatch".to_owned()),
+            Err(e) => return Err(format!("complex root comparison failed: {:?}", e.kind())),
+        }
+    }
+    Ok(())
+}
+
 /// Accounted 0.2 specification differences in the `real_algebraic_numbers`
 /// slice:
 /// - `algebra/alg-root-rejects-missing-real-root`: earlier `InvalidBinding`
@@ -3564,6 +3852,8 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
             assert_known_multivariate_polynomials_differences(&replay);
         } else if slice.name == "real_algebraic_numbers" {
             assert_known_real_algebraic_differences(&replay);
+        } else if slice.name == "complex_algebraic_numbers" {
+            assert_known_complex_algebraic_differences(&replay);
         } else {
             differences.extend(replay.differences);
         }
@@ -3589,6 +3879,7 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
             ("multivariate_polynomials", 14, 0, 3),
             ("real_roots", 11, 1, 0),
             ("real_algebraic_numbers", 12, 0, 0),
+            ("complex_algebraic_numbers", 16, 2, 1),
         ]
     );
 }
@@ -3753,6 +4044,41 @@ fn real_algebraic_numbers_slice_replays_12_cli_cases_without_pending() {
 }
 
 #[test]
+fn complex_algebraic_numbers_slice_replays_19_cli_cases_without_pending() {
+    // Verify both frozen literal rewrites documented in `vectors/README.md`.
+    assert_eq!(
+        rewrite_frozen_algebraic_literals("principal(3+4*i,2)"),
+        "rootn(3+4*i, 2)"
+    );
+    assert_eq!(
+        rewrite_frozen_algebraic_literals("radical(2,2)"),
+        "rootn(2, 2)"
+    );
+    assert_eq!(
+        rewrite_frozen_algebraic_literals("radical(-8,3)"),
+        "-rootn(8, 3)"
+    );
+    assert_eq!(
+        rewrite_frozen_algebraic_literals("radical(-2/3, 5) + principal(x + 1, 3)"),
+        "-rootn(2/3, 5) + rootn(x + 1, 3)"
+    );
+
+    let complex_slice = slice("complex_algebraic_numbers");
+    assert!(enabled(complex_slice));
+    assert!(
+        SLICES
+            .iter()
+            .filter(|s| !enabled(s))
+            .all(|s| s.name != "complex_algebraic_numbers")
+    );
+    let selection = select(complex_slice, vectors());
+    assert_eq!(selection.rows(), [19, 0, 0]);
+    let replay = replay(&selection);
+    assert_eq!((replay.compared, replay.usage, replay.budget), (16, 2, 1));
+    assert_known_complex_algebraic_differences(&replay);
+}
+
+#[test]
 fn substitution_slice_replays_182_rows_without_pending() {
     let sub_slice = slice("substitution");
     assert!(enabled(sub_slice));
@@ -3795,15 +4121,8 @@ fn the_pending_slices_are_counted() {
         rows[1],
         rows[2]
     );
-    assert_eq!(
-        pending,
-        [
-            "complex_algebraic_numbers",
-            "number_fields",
-            "real_sets_and_inequalities",
-        ]
-    );
-    assert_eq!(rows, [44, 0, 0]);
+    assert_eq!(pending, ["number_fields", "real_sets_and_inequalities"]);
+    assert_eq!(rows, [25, 0, 0]);
 }
 
 // An observation targeting an unregistered command or a still-pending root

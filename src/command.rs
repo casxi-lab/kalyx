@@ -105,7 +105,34 @@
 //!   [`crate::functions::substitute_term`], returning [`Answer::Term`];
 //! - `at` builds a univariate [`RationalFunction`] in the request's `variable`
 //!   from the input, checks its preserved domain conditions before evaluating
-//!   at the required rational `point` operand, and returns [`Answer::Term`].
+//!   at the required rational `point` operand, and returns [`Answer::Term`];
+//! - `complex` evaluates a closed complex algebraic expression to its canonical
+//!   [`ComplexAlgebraic`] value, returning [`Answer::ComplexAlgebraic`];
+//! - `complex-roots` isolates all distinct complex roots of the input
+//!   polynomial in `variable` with multiplicities, returning
+//!   [`Answer::ComplexRoots`];
+//! - `complex-root` selects the 0-based `(Re, Im)` ascending distinct complex
+//!   root `index` of the input polynomial in `variable`, returning
+//!   [`Answer::ComplexAlgebraic`];
+//! - `conjugate` returns the complex conjugate of a closed complex algebraic
+//!   expression as [`Answer::ComplexAlgebraic`];
+//! - `norm2` returns the squared modulus of a closed complex algebraic
+//!   expression as [`Answer::RealAlgebraic`];
+//! - `principal-root` computes the principal `degree`-th root (`Arg in (-pi, pi]`)
+//!   of a closed complex algebraic expression, returning
+//!   [`Answer::ComplexAlgebraic`];
+//! - `complex-minpoly` returns the monic irreducible minimal polynomial of a
+//!   closed complex algebraic expression in `variable` as [`Answer::Term`];
+//! - `complex-at` evaluates a univariate rational function in `variable` at a
+//!   closed complex algebraic `point` (preserving excluded-domain checks),
+//!   returning [`Answer::ComplexAlgebraic`];
+//! - `complex-equal` tests exact equality of two closed complex algebraic
+//!   expressions (`input` and `right`), returning [`Answer::Query`] with
+//!   `Truth` and `Evidence`;
+//! - `complex-real` projects the real part of a closed complex algebraic
+//!   expression to [`Answer::RealAlgebraic`];
+//! - `complex-imag` projects the imaginary part of a closed complex algebraic
+//!   expression to [`Answer::RealAlgebraic`].
 //!
 //! An unknown operation, settings other than the default and an entry
 //! of the table with a role that the operation does not read fail with
@@ -155,7 +182,7 @@ use crate::assumptions::Assumptions;
 use crate::coefficient::Rationals;
 use crate::functions::{FunctionValue, SeriesExpansion};
 use crate::multivariate::{MultivariatePolynomial, MultivariateRing};
-use crate::real_roots::{RealAlgebraic, RealRoots, RootCount};
+use crate::real_roots::{ComplexAlgebraic, ComplexRoots, RealAlgebraic, RealRoots, RootCount};
 use crate::term::Term;
 use crate::{Context, Error, Evidence, FaultKind, Result, Settled, Truth};
 
@@ -204,7 +231,8 @@ impl Settings {
 /// table (such as `divrem`, `gcd`, `gcdex`, `resultant`, `compose`,
 /// `count-roots`, `refine`, `fexpr`, `f-refine`, `ask`, `f-ask`, `poly-ring`,
 /// `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`, `mdiff`, `f-diff`,
-/// `f-series`, `f-subs`, `subs`, and `at`).
+/// `f-series`, `f-subs`, `subs`, `at`, `complex-root`, `principal-root`,
+/// `complex-at`, and `complex-equal`).
 ///
 /// ```
 /// use kalyx::Request;
@@ -241,12 +269,20 @@ pub struct Request {
     /// `gcd`, `gcdex`, `resultant`, `discriminant`, `compose`, `squarefree`,
     /// `roots`, `count-roots`, `refine`, `fexpr`, `simplify`, `factor`, `apart`,
     /// `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`, `mdiv`, `mgcd`,
-    /// `mfactor`, `mp-at`, `msubs`, `mdiff`, `f-diff`, `rat-diff` or `f-series`.
+    /// `f-diff`, `rat-diff`, `f-series`, `alg`, `alg-root`, `radical`,
+    /// `alg-compare`, `minpoly`, `alg-at`, `f-subs`, `subs`, `at`, `complex`,
+    /// `complex-roots`, `complex-root`, `conjugate`, `norm2`, `principal-root`,
+    /// `complex-minpoly`, `complex-at`, `complex-equal`, `complex-real`, or
+    /// `complex-imag`.
     pub operation: String,
     /// The variable of the univariate polynomial and rational-function
-    /// operations, `mdiff`, `f-diff` and `f-series`, a symbol name; `eval`,
-    /// `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`,
-    /// `mdiv`, `mgcd`, `mfactor`, `mp-at` and `msubs` do not read it.
+    /// operations, `mdiff`, `f-diff`, `f-series`, `complex-roots`,
+    /// `complex-root`, `complex-minpoly`, and `complex-at`, a symbol name;
+    /// `eval`, `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, `poly-ring`,
+    /// `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`, `alg`, `radical`,
+    /// `alg-compare`, `f-subs`, `subs`, `complex`, `conjugate`, `norm2`,
+    /// `principal-root`, `complex-equal`, `complex-real`, and `complex-imag`
+    /// do not read it.
     pub variable: String,
     /// The input text, in the input syntax of `docs/semantics.md`: the
     /// operand of index 0.
@@ -339,7 +375,9 @@ impl Request {
 /// repeatable, and the start symbol of the input syntax that reads each.
 /// Operations whose signatures read no table roles (`eval`, `expand`, `diff`,
 /// `discriminant`, `squarefree`, `roots`, `simplify`, `factor`, `apart`,
-/// `rat-diff`, `alg`, and `minpoly`) reject every entry as an unknown role.
+/// `rat-diff`, `alg`, `minpoly`, `complex`, `complex-roots`, `conjugate`,
+/// `norm2`, `complex-minpoly`, `complex-real`, and `complex-imag`) reject
+/// every entry as an unknown role.
 ///
 /// ```
 /// use kalyx::command::Operand;
@@ -791,8 +829,9 @@ pub enum Answer {
     /// A reduced univariate rational function over $\mathbb{Q}$ with preserved
     /// denominator conditions (`rat-diff`).
     RationalFunction(RationalFunction),
-    /// An assumption query result pairing a [`Truth`] and [`Evidence`] with an
-    /// optional domain condition and explicit assumption scope (`ask`, `f-ask`).
+    /// A query result pairing a [`Truth`] and [`Evidence`] with an optional
+    /// domain condition and explicit assumption scope (`ask`, `f-ask`,
+    /// `complex-equal`).
     Query(QueryAnswer),
     /// A multivariate polynomial ring $\mathbb{Q}[x_1, \dots, x_n]$ (`poly-ring`).
     MultivariateRing(MultivariateRing<Rationals>),
@@ -805,8 +844,15 @@ pub enum Answer {
     MultivariateFactorization(MultivariateFactorization),
     /// A truncated Taylor or Laurent series expansion (`f-series`).
     Series(SeriesExpansion),
-    /// A canonical real algebraic number (`alg`, `alg-root`, `radical`, `alg-at`).
+    /// A canonical real algebraic number (`alg`, `alg-root`, `radical`,
+    /// `alg-at`, `norm2`, `complex-real`, `complex-imag`).
     RealAlgebraic(RealAlgebraic),
+    /// A canonical complex algebraic number (`complex`, `complex-root`,
+    /// `conjugate`, `principal-root`, `complex-at`).
+    ComplexAlgebraic(ComplexAlgebraic),
+    /// Isolated complex roots of a univariate polynomial over $\mathbb{Q}$
+    /// (`complex-roots`).
+    ComplexRoots(ComplexRoots),
 }
 
 /// The outcome of a request: the versions of the request and its result.

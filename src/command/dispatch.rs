@@ -16,9 +16,12 @@ use crate::coefficient::Rationals;
 use crate::functions::{FunctionValue, substitute_term};
 use crate::number::Rational;
 use crate::polynomial::{Polynomial, PolynomialRing};
-use crate::real_roots::{self, RealAlgebraic, RealRoots};
+use crate::real_roots::{self, ComplexAlgebraic, RealAlgebraic, RealRoots};
 use crate::term::Term;
-use crate::{CauseFrame, Context, Error, ErrorKind, FaultKind, LimitField, Result, Settled, Span};
+use crate::{
+    CauseFrame, Context, Error, ErrorKind, Evidence, FaultKind, LimitField, Result, Settled, Span,
+    Truth,
+};
 
 use super::bindings::{parse_function_binding, parse_term_binding};
 use super::operands::{self, Entry, Presence, Role, Signature, Table};
@@ -107,10 +110,32 @@ pub(super) enum CommandOperation {
     Subs,
     /// `at`: domain-first rational-function evaluation in `variable` at a rational `point`.
     At,
+    /// `complex`: exact evaluation of a closed complex algebraic expression.
+    Complex,
+    /// `complex-roots`: exact complex root isolation over $\mathbb{Q}[x]$.
+    ComplexRoots,
+    /// `complex-root`: select the 0-based `(Re, Im)` ascending distinct complex root `index`.
+    ComplexRoot,
+    /// `conjugate`: complex conjugate of a closed complex algebraic expression.
+    Conjugate,
+    /// `norm2`: squared modulus of a closed complex algebraic expression.
+    Norm2,
+    /// `principal-root`: principal `degree`-th root (`Arg in (-pi, pi]`) of a complex algebraic expression.
+    PrincipalRoot,
+    /// `complex-minpoly`: monic irreducible minimal polynomial of a complex algebraic expression in `variable`.
+    ComplexMinpoly,
+    /// `complex-at`: exact evaluation of a univariate rational function in `variable` at a complex algebraic `point`.
+    ComplexAt,
+    /// `complex-equal`: exact structural equality of two complex algebraic expressions with `Evidence`.
+    ComplexEqual,
+    /// `complex-real`: real-part projection of a closed complex algebraic expression.
+    ComplexReal,
+    /// `complex-imag`: imaginary-part projection of a closed complex algebraic expression.
+    ComplexImag,
 }
 
 /// The dispatch table: each operation and its name.
-pub(super) const OPERATIONS: [(&str, CommandOperation); 40] = [
+pub(super) const OPERATIONS: [(&str, CommandOperation); 51] = [
     ("eval", CommandOperation::Eval),
     ("expand", CommandOperation::Expand),
     ("diff", CommandOperation::Diff),
@@ -151,6 +176,17 @@ pub(super) const OPERATIONS: [(&str, CommandOperation); 40] = [
     ("f-subs", CommandOperation::FSubs),
     ("subs", CommandOperation::Subs),
     ("at", CommandOperation::At),
+    ("complex", CommandOperation::Complex),
+    ("complex-roots", CommandOperation::ComplexRoots),
+    ("complex-root", CommandOperation::ComplexRoot),
+    ("conjugate", CommandOperation::Conjugate),
+    ("norm2", CommandOperation::Norm2),
+    ("principal-root", CommandOperation::PrincipalRoot),
+    ("complex-minpoly", CommandOperation::ComplexMinpoly),
+    ("complex-at", CommandOperation::ComplexAt),
+    ("complex-equal", CommandOperation::ComplexEqual),
+    ("complex-real", CommandOperation::ComplexReal),
+    ("complex-imag", CommandOperation::ComplexImag),
 ];
 
 /// The signature with one required role `"divisor"`.
@@ -436,7 +472,7 @@ pub(super) fn lookup(name: &str) -> Result<(&'static str, CommandOperation)> {
     Err(Error::new(
         FaultKind::Unsupported,
         None,
-        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs and at",
+        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real and complex-imag",
     ))
 }
 
@@ -454,12 +490,20 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         | CommandOperation::Apart
         | CommandOperation::RatDiff
         | CommandOperation::Alg
-        | CommandOperation::Minpoly => Signature::INPUT_ONLY,
+        | CommandOperation::Minpoly
+        | CommandOperation::Complex
+        | CommandOperation::ComplexRoots
+        | CommandOperation::Conjugate
+        | CommandOperation::Norm2
+        | CommandOperation::ComplexMinpoly
+        | CommandOperation::ComplexReal
+        | CommandOperation::ComplexImag => Signature::INPUT_ONLY,
         CommandOperation::Divrem => DIVREM_SIGNATURE,
         CommandOperation::Gcd
         | CommandOperation::Gcdex
         | CommandOperation::Resultant
-        | CommandOperation::AlgCompare => BINARY_RIGHT_SIGNATURE,
+        | CommandOperation::AlgCompare
+        | CommandOperation::ComplexEqual => BINARY_RIGHT_SIGNATURE,
         CommandOperation::Compose => COMPOSE_SIGNATURE,
         CommandOperation::CountRoots => COUNT_ROOTS_SIGNATURE,
         CommandOperation::Refine => REFINE_SIGNATURE,
@@ -475,9 +519,9 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         CommandOperation::Mgcd => MGCD_SIGNATURE,
         CommandOperation::MpAt => MP_AT_SIGNATURE,
         CommandOperation::Msubs => MSUBS_SIGNATURE,
-        CommandOperation::AlgRoot => ALG_ROOT_SIGNATURE,
-        CommandOperation::Radical => RADICAL_SIGNATURE,
-        CommandOperation::AlgAt => ALG_AT_SIGNATURE,
+        CommandOperation::AlgRoot | CommandOperation::ComplexRoot => ALG_ROOT_SIGNATURE,
+        CommandOperation::Radical | CommandOperation::PrincipalRoot => RADICAL_SIGNATURE,
+        CommandOperation::AlgAt | CommandOperation::ComplexAt => ALG_AT_SIGNATURE,
         CommandOperation::FSubs => F_SUBS_SIGNATURE,
         CommandOperation::Subs => SUBS_SIGNATURE,
         CommandOperation::At => AT_SIGNATURE,
@@ -536,6 +580,17 @@ pub(super) fn run(
         CommandOperation::FSubs => f_subs(name, &table, request, context),
         CommandOperation::Subs => subs(name, &table, request, context),
         CommandOperation::At => at(name, &table, request, context),
+        CommandOperation::Complex => complex(name, &table, request, context),
+        CommandOperation::ComplexRoots => complex_roots(name, &table, request, context),
+        CommandOperation::ComplexRoot => complex_root(name, &table, request, context),
+        CommandOperation::Conjugate => conjugate(name, &table, request, context),
+        CommandOperation::Norm2 => norm2(name, &table, request, context),
+        CommandOperation::PrincipalRoot => principal_root(name, &table, request, context),
+        CommandOperation::ComplexMinpoly => complex_minpoly(name, &table, request, context),
+        CommandOperation::ComplexAt => complex_at(name, &table, request, context),
+        CommandOperation::ComplexEqual => complex_equal(name, &table, request, context),
+        CommandOperation::ComplexReal => complex_real(name, &table, request, context),
+        CommandOperation::ComplexImag => complex_imag(name, &table, request, context),
     }
 }
 
@@ -1266,6 +1321,250 @@ fn at(
     Ok(Settled::Value(Answer::Term(term)))
 }
 
+/// `complex`: evaluates a closed complex algebraic expression to its canonical
+/// [`ComplexAlgebraic`] value; the variable of the request is not read.
+fn complex(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let term = operands::read(name, table, request, context)?.input;
+    let value = operands::in_operand(real_roots::evaluate_complex_term(&term, context), name, 0)?;
+    Ok(Settled::Value(Answer::ComplexAlgebraic(value)))
+}
+
+/// `complex-roots`: isolates all distinct complex roots of the input
+/// polynomial in `request.variable` with exact multiplicities.
+fn complex_roots(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let (ring, polynomial) = read_unary_polynomial(name, table, request, context)?;
+    let isolated = operands::in_operand(
+        real_roots::isolate_complex_roots(&ring, &polynomial, context),
+        name,
+        0,
+    )?;
+    Ok(Settled::Value(Answer::ComplexRoots(isolated)))
+}
+
+/// `complex-root`: selects the 0-based `(Re, Im)` ascending distinct complex
+/// root `index` of the input polynomial in `request.variable`.
+fn complex_root(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let ring = ring(&request.variable, context)?;
+    let operands = operands::read(name, table, request, context)?;
+    let polynomial = operands::in_operand(ring.expand(&operands.input, context), name, 0)?;
+    let index = read_required_algebraic_integer(name, table, &operands, 0, false, context)?;
+    let value = operands::in_operand(
+        ComplexAlgebraic::from_root(&polynomial, index, context),
+        name,
+        0,
+    )?;
+    Ok(Settled::Value(Answer::ComplexAlgebraic(value)))
+}
+
+/// `conjugate`: returns the complex conjugate of a closed complex algebraic
+/// expression; the variable of the request is not read.
+fn conjugate(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let term = operands::read(name, table, request, context)?.input;
+    let value = operands::in_operand(real_roots::evaluate_complex_term(&term, context), name, 0)?;
+    let conj = operands::in_operand(value.conjugate(context), name, 0)?;
+    Ok(Settled::Value(Answer::ComplexAlgebraic(conj)))
+}
+
+/// `norm2`: returns the squared modulus of a closed complex algebraic
+/// expression as a canonical [`RealAlgebraic`]; the variable is not read.
+fn norm2(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let term = operands::read(name, table, request, context)?.input;
+    let value = operands::in_operand(real_roots::evaluate_complex_term(&term, context), name, 0)?;
+    let squared_norm = operands::in_operand(value.norm2(context), name, 0)?;
+    Ok(Settled::Value(Answer::RealAlgebraic(squared_norm)))
+}
+
+/// `principal-root`: computes the principal `degree`-th root (`Arg in (-pi, pi]`)
+/// of a closed complex algebraic expression; the variable is not read.
+fn principal_root(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let operands = operands::read(name, table, request, context)?;
+    let value = operands::in_operand(
+        real_roots::evaluate_complex_term(&operands.input, context),
+        name,
+        0,
+    )?;
+    let degree = read_required_algebraic_integer(name, table, &operands, 0, true, context)?;
+    let root = operands::in_operand(value.principal_root(degree, context), name, 0)?;
+    Ok(Settled::Value(Answer::ComplexAlgebraic(root)))
+}
+
+/// `complex-minpoly`: returns the monic irreducible minimal polynomial of a
+/// closed complex algebraic expression in `request.variable` as a [`Term`].
+fn complex_minpoly(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let ring = ring(&request.variable, context)?;
+    let term = operands::read(name, table, request, context)?.input;
+    let value = operands::in_operand(real_roots::evaluate_complex_term(&term, context), name, 0)?;
+    let poly = operands::in_operand(value.minimal_polynomial(&ring, context), name, 0)?;
+    let result = operands::in_operand(ring.to_term(&poly, context), name, 0)?;
+    Ok(Settled::Value(Answer::Term(result)))
+}
+
+/// `complex-at`: evaluates a univariate rational function in `request.variable`
+/// at a closed complex algebraic `point`, preserving excluded-domain checks
+/// and carrying only the entry cause frame (no nested category).
+fn complex_at(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let ring = ring(&request.variable, context)?;
+    let operands = operands::read(name, table, request, context)?;
+    let (Some(role_entries), Some(role_terms)) = (table.roles.first(), operands.roles.first())
+    else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing role table for complex-at",
+        ));
+    };
+    let (Some(point_entry), Some(point_term)) = (role_entries.first(), role_terms.first()) else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing required point operand for complex-at",
+        ));
+    };
+    let function = operands::in_operand(
+        algebra::RationalFunction::from_term(&ring, &operands.input, context),
+        name,
+        0,
+    )?;
+    let point = operands::in_operand(
+        real_roots::evaluate_complex_term(point_term, context),
+        name,
+        point_entry.index,
+    )?;
+    let value = operands::in_operand(
+        real_roots::evaluate_complex_rational_function(&function, &point, context),
+        name,
+        0,
+    )?;
+    Ok(Settled::Value(Answer::ComplexAlgebraic(value)))
+}
+
+/// `complex-equal`: tests exact structural equality of two closed complex
+/// algebraic expressions (`input` and `right`), returning [`Answer::Query`]
+/// carrying [`Truth`] and [`Evidence`]; the variable is not read.
+fn complex_equal(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let operands = operands::read(name, table, request, context)?;
+    let (Some(role_entries), Some(role_terms)) = (table.roles.first(), operands.roles.first())
+    else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing role table for complex-equal",
+        ));
+    };
+    let (Some(entry), Some(right_term)) = (role_entries.first(), role_terms.first()) else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing required right operand for complex-equal",
+        ));
+    };
+    let left = operands::in_operand(
+        real_roots::evaluate_complex_term(&operands.input, context),
+        name,
+        0,
+    )?;
+    let right = operands::in_operand(
+        real_roots::evaluate_complex_term(right_term, context),
+        name,
+        entry.index,
+    )?;
+    let evidence = operands::in_operand(left.equals(&right, context), name, 0)?;
+    let truth = match evidence {
+        Evidence::Proved => Truth::True,
+        Evidence::Refuted => Truth::False,
+        _ => {
+            return Err(operands::at_operand(
+                Error::new(
+                    FaultKind::Internal,
+                    None,
+                    "complex-equal produced non-decisive evidence",
+                ),
+                name,
+                0,
+            ));
+        }
+    };
+    let answer = operands::in_operand(
+        QueryAnswer::new(truth, evidence, None, Assumptions::new()),
+        name,
+        0,
+    )?;
+    Ok(Settled::Value(Answer::Query(answer)))
+}
+
+/// `complex-real`: returns the real part of a closed complex algebraic
+/// expression as a canonical [`RealAlgebraic`]; the variable is not read.
+fn complex_real(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let term = operands::read(name, table, request, context)?.input;
+    let value = operands::in_operand(real_roots::evaluate_complex_term(&term, context), name, 0)?;
+    let re = operands::in_operand(value.real_part(context), name, 0)?;
+    Ok(Settled::Value(Answer::RealAlgebraic(re)))
+}
+
+/// `complex-imag`: returns the imaginary part of a closed complex algebraic
+/// expression as a canonical [`RealAlgebraic`]; the variable is not read.
+fn complex_imag(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let term = operands::read(name, table, request, context)?.input;
+    let value = operands::in_operand(real_roots::evaluate_complex_term(&term, context), name, 0)?;
+    let im = operands::in_operand(value.imag_part(context), name, 0)?;
+    Ok(Settled::Value(Answer::RealAlgebraic(im)))
+}
+
 /// Extracts an exact rational point from a parsed [`Term`]: free symbols fail
 /// with `Fault(UnknownSymbol)` and closed non-rational terms (such as `pi` or
 /// `sqrt(2)`) fail with `Fault(NotPolynomial)`, carrying the operand's cause
@@ -1329,10 +1628,11 @@ fn read_required_algebraic_integer(
             "missing required algebraic integer operand",
         ));
     };
-    let message = if require_positive {
-        "radical degree must be a positive integer"
-    } else {
-        "alg-root index must be a nonnegative integer"
+    let message = match (name, require_positive) {
+        ("principal-root", true) => "principal-root degree must be a positive integer",
+        (_, true) => "radical degree must be a positive integer",
+        ("complex-root", false) => "complex-root index must be a nonnegative integer",
+        (_, false) => "alg-root index must be a nonnegative integer",
     };
     let Some(rat) = term.as_number() else {
         return Err(operands::at_operand(

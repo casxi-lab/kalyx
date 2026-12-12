@@ -32,8 +32,12 @@ and the `ComplexAlgebraic` / `ComplexRoot` / `ComplexRoots` library core
 (complex root isolation via the argument principle and signed subresultant
 Sturm sequences, three-grade `(Re, Im)` ordering, resultant arithmetic,
 principal roots, dedicated projections, display, and complex evaluation,
-together with term-core complex constant embedding and `croot(p, k)` input
-syntax; the eleven complex command-entry operations remain follow-on).
+together with term-core complex constant embedding, `croot(p, k)` input
+syntax, and command-entry integration via `Answer::ComplexAlgebraic`,
+`Answer::ComplexRoots`, `Answer::Query`, and the eleven complex operations
+`complex`, `complex-roots`, `complex-root`, `conjugate`, `norm2`,
+`principal-root`, `complex-minpoly`, `complex-at`, `complex-equal`,
+`complex-real`, and `complex-imag`).
 
 ## Scope
 
@@ -73,18 +77,17 @@ syntax; the eleven complex command-entry operations remain follow-on).
     arithmetic via `kalyx::algebra::subresultant_resultant`, square-free
     reduction via `kalyx::algebra::yun_squarefree`, and minimal-polynomial
     canonicalization via `kalyx::algebra::factor_univariate`.
-  - Command-entry `Answer::Roots`, `Answer::RootCount`, and
-    `Answer::RealAlgebraic` variants, single-line `answer` display grammars
-    (`roots`, `root-count`, `real-algebraic`), and command dispatch for
-    `roots`, `count-roots`, `refine`, `alg`, `alg-root`, `radical`,
-    `alg-compare`, `minpoly`, and `alg-at` in
+  - Command-entry `Answer::Roots`, `Answer::RootCount`, `Answer::RealAlgebraic`,
+    `Answer::ComplexAlgebraic`, and `Answer::ComplexRoots` variants (plus
+    `Answer::Query` for `complex-equal`), single-line `answer` display grammars
+    (`roots`, `root-count`, `real-algebraic`, `complex-algebraic`,
+    `complex-roots`), and command dispatch for `roots`, `count-roots`,
+    `refine`, `alg`, `alg-root`, `radical`, `alg-compare`, `minpoly`, `alg-at`,
+    `complex`, `complex-roots`, `complex-root`, `conjugate`, `norm2`,
+    `principal-root`, `complex-minpoly`, `complex-at`, `complex-equal`,
+    `complex-real`, and `complex-imag` in
     [the command entry](../command/contract.md).
 - **Excluded, with their owners.**
-  - The eleven complex algebraic command-entry operations (`complex`,
-    `complex-roots`, `complex-root`, `conjugate`, `norm2`, `principal-root`,
-    `complex-minpoly`, `complex-at`, `complex-equal`, `complex-real`,
-    `complex-imag`) and their single-line `answer` serialization: follow in the
-    command-entry integration of complex algebraic numbers.
   - Algebraic number field extensions in the command layer: the number fields
     component of release 0.2.
   - Real sets and interval arithmetic (`RealSet`, `Icc`, `Ioo`, `ineq`): the
@@ -554,20 +557,34 @@ Each operation is registered in the single dispatch table of
 | `alg-compare` | `input`; required role `right` (start symbol `input`); `variable` ignored | `Answer::Term` (`value` line: `-1`, `0`, or `1`) |
 | `minpoly` | `input`; no table roles; `variable` | `Answer::Term` (`value` line: monic irreducible polynomial in `variable`) |
 | `alg-at` | `input`; required role `point` (start symbol `input`); `variable` | `Answer::RealAlgebraic` (`answer` line, kind `real-algebraic`) |
+| `complex` | `input`; no table roles; `variable` ignored | `Answer::ComplexAlgebraic` (`answer` line, kind `complex-algebraic`) |
+| `complex-roots` | `input`; no table roles; `variable` | `Answer::ComplexRoots` (`answer` line, kind `complex-roots`) |
+| `complex-root` | `input`; required role `index` (start symbol `input`); `variable` | `Answer::ComplexAlgebraic` (`answer` line, kind `complex-algebraic`) |
+| `conjugate` | `input`; no table roles; `variable` ignored | `Answer::ComplexAlgebraic` (`answer` line, kind `complex-algebraic`) |
+| `norm2` | `input`; no table roles; `variable` ignored | `Answer::RealAlgebraic` (`answer` line, kind `real-algebraic`) |
+| `principal-root` | `input`; required role `degree` (start symbol `input`); `variable` ignored | `Answer::ComplexAlgebraic` (`answer` line, kind `complex-algebraic`) |
+| `complex-minpoly` | `input`; no table roles; `variable` | `Answer::Term` (`value` line: monic irreducible polynomial in `variable`) |
+| `complex-at` | `input`; required role `point` (start symbol `input`); `variable` | `Answer::ComplexAlgebraic` (`answer` line, kind `complex-algebraic`) |
+| `complex-equal` | `input`; required role `right` (start symbol `input`); `variable` ignored | `Answer::Query` (`answer` line, kind `query`, condition `-`, scope `-`) |
+| `complex-real` | `input`; no table roles; `variable` ignored | `Answer::RealAlgebraic` (`answer` line, kind `real-algebraic`) |
+| `complex-imag` | `input`; no table roles; `variable` ignored | `Answer::RealAlgebraic` (`answer` line, kind `real-algebraic`) |
 
 - **Step order and errors.** After checking settings, operation name, operand
   table entries, and required roles (`width` for `refine`, `index` for
-  `alg-root`, `degree` for `radical`, `right` for `alg-compare`, `point` for
-  `alg-at`), operations that read `variable` (`roots`, `count-roots`, `refine`,
-  `alg-root`, `minpoly`, and `alg-at`) validate and charge `variable` via
+  `alg-root` and `complex-root`, `degree` for `radical` and `principal-root`,
+  `right` for `alg-compare` and `complex-equal`, `point` for `alg-at` and
+  `complex-at`), operations that read `variable` (`roots`, `count-roots`,
+  `refine`, `alg-root`, `minpoly`, `alg-at`, `complex-roots`, `complex-root`,
+  `complex-minpoly`, and `complex-at`) validate and charge `variable` via
   `PolynomialRing::new(Rationals, &request.variable, context)` (reporting
   `Syntax`, `Unsupported`, or variable-charge resource/interrupt failures
-  without a span or cause frame); `alg`, `radical`, and `alg-compare` ignore
-  `variable`. Next, `execute` checks `max_input_bytes` across all operands when
-  the table is nonempty, parses `input` (operand `0`, attaching
-  `CauseFrame::new(operation, 0)`) and any present role operands in signature
-  order (attaching `CauseFrame::new(operation, k)` on parse failure), and runs
-  the operation:
+  without a span or cause frame); `alg`, `radical`, `alg-compare`, `complex`,
+  `conjugate`, `norm2`, `principal-root`, `complex-equal`, `complex-real`, and
+  `complex-imag` ignore `variable`. Next, `execute` checks `max_input_bytes`
+  across all operands when the table is nonempty, parses `input` (operand `0`,
+  attaching `CauseFrame::new(operation, 0)`) and any present role operands in
+  signature order (attaching `CauseFrame::new(operation, k)` on parse failure),
+  and runs the operation:
   - `roots`, `count-roots`, and `refine` expand `input` in the ring (attaching
     `CauseFrame::new(operation, 0)` on `UnknownSymbol`, `NotPolynomial`, or
     resource/interrupt failures), extract rational values from role operands
@@ -612,6 +629,45 @@ Each operation is registered in the single dispatch table of
     nested frame `CauseFrame::new("algebraic-evaluation", 0)` inside the entry
     frame `CauseFrame::new("alg-at", 0)`, serializing as an `error-at` line
     with location `0>algebraic-evaluation#0`.
+  - `complex`, `conjugate`, `norm2`, `complex-real`, and `complex-imag`
+    evaluate `input` via `evaluate_complex_term` (framed at `0`) and return
+    either the `ComplexAlgebraic`, its conjugate, or the dedicated
+    `RealAlgebraic` projection (`norm2`, `real_part`, `imag_part`).
+  - `complex-roots` expands `input` in `variable` and calls
+    `isolate_complex_roots` (framed at `0`, reporting `OutsideDomain` for the
+    zero polynomial).
+  - `complex-root` expands `input` in `variable`, validates `index` as an exact
+    nonnegative integer bounded by `max_exponent` (capped by `i64::MAX`,
+    reporting `OutsideDomain` for negative, non-integer, or non-numeric terms
+    and `ResourceLimit(Exponent)` above the bound, framed at `index`), and
+    calls `ComplexAlgebraic::from_root` (framed at `0`, reporting
+    `OutsideDomain` for zero/constant polynomials or out-of-range indices).
+  - `principal-root` evaluates `input` via `evaluate_complex_term` (framed at
+    `0`), validates `degree` as an exact positive integer bounded by
+    `max_exponent` (capped by `i64::MAX`, reporting `OutsideDomain` for zero,
+    negative, non-integer, or non-numeric terms and `ResourceLimit(Exponent)`
+    above the bound, framed at `degree`), and calls
+    `ComplexAlgebraic::principal_root` (framed at `0`, using the principal
+    argument $\mathrm{Arg} \in (-\pi, \pi]$).
+  - `complex-minpoly` evaluates `input` via `evaluate_complex_term` and
+    converts `ComplexAlgebraic::minimal_polynomial(&ring, context)` to a
+    canonical `Term` in `variable` (all framed at `0`).
+  - `complex-at` constructs `RationalFunction::from_term(&ring, &input, context)`
+    (framed at `0`), evaluates `point` via `evaluate_complex_term` (framed at
+    `point`), and calls `evaluate_complex_rational_function(&function, &point, context)`
+    carrying only the entry frame `CauseFrame::new("complex-at", 0)` (no nested
+    category frame; excluded removable holes and poles fail with
+    `FaultKind::OutsideDomain`, and strict zero denominators with
+    `FaultKind::DivisionByZero`).
+  - `complex-equal` evaluates `input` (framed at `0`) and `right` (framed at
+    `right`) via `evaluate_complex_term`, compares them via
+    `ComplexAlgebraic::equals` (zero $d^2$ projections), and wraps the
+    resulting `(Truth, Evidence)` (`(True, Proved)` or `(False, Refuted)`) in
+    `Answer::Query` with no condition (`-`) and empty scope (`-`). `complex-equal`
+    does not follow
+    [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
+    for its canonical representation-equality convention, which is documented
+    here rather than selected by an explicit parameter.
 - **Canonical term embedding vs. exact algebraic evaluation.** Because
   `Term::from_real_algebraic` embeds closed-form quadratics and binomial
   radicals as `sqrt`/`rootn` calls while keeping higher-degree non-binomial
@@ -769,12 +825,24 @@ tests in `tests/command.rs`, `tests/slices.rs`, `tests/random_requests.rs`,
   verifying zero panics, listed outcomes, deterministic execution and
   serialization, nested-frame bounds, and bounded fallback lines;
 - `value_kinds_public_enums_root_names_and_completeness_checks_pass`,
-  `value_kinds_30_operations_40_fallback_bounds_and_api_lists_pass`, and
-  `the_dispatch_table_holds_all_forty_operations` in
+  `dispatch_table_value_kinds_and_fallback_bound_stay_consistent`, and
+  `the_dispatch_table_holds_all_fifty_one_operations` in
   `src/command/tests.rs`, along with
   `the_crate_root_has_exactly_the_listed_public_names` and
   `every_public_enum_is_listed_and_non_exhaustive_but_the_exceptions` in
   `tests/root_names.rs`;
+- `all_11_complex_commands_have_positive_and_negative_cases`,
+  `complex_value_kinds_display_determinism_output_bounds_and_roundtrip`,
+  `complex_at_uses_entry_frame_only_and_rejects_excluded_domain_points`,
+  `complex_rb_exact_limits_and_one_below_resource_limit`,
+  `complex_rb_cancel_at_every_charge_point_and_rollback`, and
+  `complex_rb_deep_nesting_passes_on_2_mib_stack` in `tests/command.rs`;
+- `complex_algebraic_numbers_slice_replays_19_cli_cases_without_pending` in
+  `tests/slices.rs` (19 CLI cases: 16 compared with 15 exact matches and 1
+  accounted `complex-root` 0.2 error-kind difference, 2 CLI usage errors, and
+  1 non-zero `--work` budget case);
+- `seeded_1000_random_complex_requests_never_panic` in
+  `tests/random_requests.rs`;
 - `command_entry_positive_examples_for_all_six_real_algebraic_commands`,
   `command_entry_negative_examples_for_all_six_real_algebraic_commands`,
   `real_algebraic_and_algebraic_constant_display_determinism_and_output_bounds`,

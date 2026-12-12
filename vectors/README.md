@@ -580,6 +580,15 @@ rows of an enabled slice, each row that it runs as one request through
   standard output without the final line feed. A case with the kind `usage`
   is not compared, since the library entry has no usage error, and neither
   is a case with `--work N` for an `N` other than 0.
+- **Frozen algebraic literal rewrites (replay harness only).** The earlier
+  command-line vectors are never edited; when a slice replays an expression
+  operand or expected answer written with an earlier literal head,
+  `tests/slices.rs` mechanically rewrites only those literal heads to release
+  0.2 syntax before parsing:
+  - `principal(u, n)` $\mapsto$ `rootn(u, n)` (principal $n$-th root);
+  - `radical(q, n)` $\mapsto$ `rootn(q, n)` when $q$ is a nonnegative rational
+    literal, and `-rootn(-q, n)` when $q$ is a negative rational literal and
+    $n$ is odd.
 - A library observation runs the kalyx command of its operation on its
   input, with the variable `x`: the budget 1000000 under the default limits,
   the budget 0 under `max_work=0`, and the cancelled request under the

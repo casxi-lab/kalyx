@@ -484,8 +484,12 @@ does not name it, and the contract of its component says so at its rule:
   nonnegative even roots), `execute("alg-compare")` (`-1`, `0`, `1` order
   encoding as `Answer::Term`), `isolate_complex_roots`, `ComplexAlgebraic`
   (canonical `(minpoly, index)` identity in `(Re, Im)` all-root order and `"x"`
-  display variable convention), `ComplexAlgebraic::power` ($0^0 = 1$), and
-  `ComplexAlgebraic::principal_root` (principal argument $\mathrm{Arg} \in (-\pi, \pi]$);
+  display variable convention), `ComplexRoots` (single-line `; `-separated
+  `<complex>; multiplicity: <N>` display convention),
+  `ComplexAlgebraic::power` ($0^0 = 1$), `ComplexAlgebraic::principal_root`
+  (principal argument $\mathrm{Arg} \in (-\pi, \pi]$, and
+  `execute("principal-root")`), and `execute("complex-equal")` (canonical
+  representation equality wrapped in `Answer::Query`);
 - in [real sets and univariate rational inequalities](../components/real-sets/contract.md#operations),
   `RealSet` and `RealInterval` (canonical disjoint ascending merged interval
   representation, degenerate equal-endpoint rules, and `Icc`/`Ico`/`Ioc`/`Ioo`/

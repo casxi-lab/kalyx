@@ -145,8 +145,8 @@ when each release is planned, except where the plan already fixes them.
 | Multivariate polynomials and monomial orders: multivariate rings over a coefficient ring, the monomial orders `lex`, `grlex`, `grevlex` and the block elimination orders, the ring operations, partial derivatives, evaluation, substitution, `CoefficientRing` for multivariate rings, and the expansion of terms and the conversion back to terms over $\mathbb{Q}$ (`multivariate`; implemented, [contract](components/multivariate/contract.md)) | 0.2 | A2 | for `lex`, `grlex`, `grevlex` and multivariate rings: multivariate GCD and factorization over $\mathbb{Q}$ (implemented in `algebra` and `mgcd`/`mfactor`) in 0.2 (the second [exception](#components) covers block elimination orders, whose first production caller is ideals and polynomial systems in 0.4) |
 | Elimination skeleton: Gauss–Jordan elimination over a coefficient field (`elimination`, crate-internal; implemented, [contract](components/elimination/contract.md)) | 0.2 | A1; no A3 upgrade | the null space computation of the Berlekamp factorization over $\mathbb F_p$ in univariate polynomial factorization over $\mathbb{Q}$ (implemented in `algebra` / `factor`), 0.2 |
 | Function registry: the records of the eleven functions of function expressions and the identity list (`registry`, crate-internal; implemented, [contract](components/registry/contract.md)) | 0.2 | A1; A3 upgrade in 0.3 | the function-expression baseline, derivatives and Taylor/Laurent series (implemented in `functions` and `fexpr`/`simplify`/`f-refine`/`ask`/`f-ask`/`f-diff`/`f-series`), 0.2; the call constructor of the term core reads the records in the same release and is not counted as the first caller |
-| Shared result types: `Evidence`, `Truth` and `Completeness` (implemented, [contract](components/shared-results/contract.md)); then `Guarantee` | 0.2; `Guarantee` in 0.3 | A1; no A3 upgrade; the tier of `Guarantee` is set when 0.3 is planned | the assumption queries of function expressions (`Evidence`, `Truth`, implemented in `functions` and `ask`/`f-ask`/`f-refine`; the assumption system of the same release answers them through these types and is not counted), root lists in `real_roots` (implemented) and `RealSet` (`Completeness`), zero tests of algebraic numbers (`Evidence`), 0.2; numerical evaluation (`Guarantee`), 0.3 |
-| Real root isolation (`real_roots`; implemented, [contract](components/real-roots/contract.md)) | 0.2 | A1; no A3 upgrade | real algebraic numbers, real sets and inequalities, and the command entry, 0.2 |
+| Shared result types: `Evidence`, `Truth` and `Completeness` (implemented, [contract](components/shared-results/contract.md)); then `Guarantee` | 0.2; `Guarantee` in 0.3 | A1; no A3 upgrade; the tier of `Guarantee` is set when 0.3 is planned | the assumption queries of function expressions (`Evidence`, `Truth`, implemented in `functions` and `ask`/`f-ask`/`f-refine`; the assumption system of the same release answers them through these types and is not counted), root lists in `real_roots` (implemented) and `RealSet` (`Completeness`), zero tests of algebraic numbers (`Evidence`) and complex equality (`complex-equal`, implemented in `real_roots` and `command`), 0.2; numerical evaluation (`Guarantee`), 0.3 |
+| Real root isolation and algebraic numbers (`real_roots`; implemented, [contract](components/real-roots/contract.md)) | 0.2 | A1; no A3 upgrade | real and complex algebraic numbers (implemented in `real_roots` and the command entry), real sets and inequalities, 0.2 |
 | Assumption system (`assumptions`; implemented, [contract](components/assumptions/contract.md)) | 0.2 | A1; no A3 upgrade | the local normalization and assumption queries of function expressions (implemented in `functions` and `f-refine`/`ask`/`f-ask`), 0.2 |
 | Numerical kernel and evaluation framework: rational-endpoint intervals, complex balls, summation, elementary kernels, one precision driver | 0.3 | A2 for inclusion; A1 for the framework; A3 upgrade in 0.3 for the series summer | the numerical evaluation entries `precision`, `ball`, `round` and `approx`, 0.3 |
 | Collection values and controlled iteration | 0.3 | A3 upgrade in 0.3 for the collection tree and text | user functions, programs and the session, 0.3 |
@@ -163,13 +163,12 @@ when each release is planned, except where the plan already fixes them.
 ## Term representation
 
 **Status:** implemented in `src/term.rs` and `src/term/` for numbers, the named
-constants $\pi$ and $i$, symbols, registered and formal calls, powers,
-products, sums and conditions; its
+constants $\pi$ and $i$, real and complex algebraic constants, symbols,
+registered and formal calls, powers, products, sums and conditions; its
 [contract](components/terms/contract.md) writes the rules of these kinds out as
-invariants, with the display grammar, the charges and the tests. The algebraic
-constants are planned for release 0.2 and not implemented: no constructor
-builds an algebraic constant yet. The subsection [constants](#constants) and
-the parts of the other subsections that are marked as planned state the design
+invariants, with the display grammar, the charges and the tests. The subsection
+[constants](#constants) and the parts of the other subsections that are marked
+as planned state the design
 rules that their code follows when it lands.
 
 ### One shared immutable tree
