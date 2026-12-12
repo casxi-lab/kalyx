@@ -474,17 +474,18 @@ complex interval Horner enclosure; `evaluate_complex_rational_function` checks
 every preserved condition in `RationalFunction::conditions()` first (rejecting
 poles and removable holes with `FaultKind::OutsideDomain` and zero denominators
 with `FaultKind::DivisionByZero`); `evaluate_complex_term` evaluates ground
-terms iteratively on an explicit heap stack with `i`, real algebraic constants,
-principal-branch `sqrt`/`rootn`, and strict zero-coefficient witnesses,
+terms iteratively on an explicit heap stack with `i`, real and complex
+algebraic constants, principal-branch `sqrt`/`rootn`, and strict
+zero-coefficient witnesses,
 rejecting unbound symbols with `FaultKind::UnknownSymbol` and non-algebraic
 constants or unsupported calls with `FaultKind::OutsideDomain`.
 
 ## Display
 
-The three answer value kinds (`roots`, `root-count`, and `real-algebraic`) are
-serialized as 8-field `answer` lines by `kalyx::command::serialize`, with
-condition `-` and assumptions `-`, as
-[the output lines](../../semantics.md#output-lines) state:
+The five answer value kinds (`roots`, `root-count`, `real-algebraic`,
+`complex-algebraic`, and `complex-roots`) are serialized as 8-field `answer`
+lines by `kalyx::command::serialize`, with condition `-` and assumptions `-`,
+as [the output lines](../../semantics.md#output-lines) state:
 
 - **`roots`** (`RealRoots::format_display`): single-line printable ASCII
   ```text
