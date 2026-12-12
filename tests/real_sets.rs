@@ -16,13 +16,18 @@ use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 use kalyx::algebra::RationalFunction;
 use kalyx::coefficient::Rationals;
+use kalyx::command::Answer;
 use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage};
 use kalyx::number::Rational;
 use kalyx::polynomial::PolynomialRing;
 use kalyx::real_roots::{RealAlgebraic, evaluate_rational_function};
 use kalyx::real_sets::{Endpoint, RealRelation, RealSet, solve_condition, solve_inequality};
+use kalyx::syntax::parse_condition;
 use kalyx::term::{Relation, Term};
-use kalyx::{Completeness, Context, ErrorKind, FaultKind, LimitField, LimitId, Limits, parse};
+use kalyx::{
+    Completeness, Context, ErrorKind, FaultKind, LimitField, LimitId, Limits, Request, Settled,
+    execute, parse,
+};
 
 const REAL_RELATIONS_FIXTURE: &str = include_str!("fixtures/real_relations.tsv");
 const REAL_RELATIONS_HEADER: &str = "# seed=212145664; id\tsource\toperator\tsolutions\tdomain";
@@ -1545,4 +1550,54 @@ fn real_sets_deep_input_passes_on_2mib_stack() {
         })
         .unwrap();
     handle.join().unwrap();
+}
+
+#[test]
+fn ineq_and_real_relation_witness_completeness() {
+    let mut ctx = roomy_context();
+
+    // Complete rational inequality via both `execute("ineq", ...)` and `solve_condition`.
+    let out_complete = execute(&Request::new("ineq", "x", "1/x > 0"), &mut ctx);
+    let Ok(Settled::Value(Answer::RealRelation(cmd_complete))) = out_complete.into_result() else {
+        panic!("expected Answer::RealRelation for complete inequality");
+    };
+    assert_eq!(cmd_complete.completeness(), Completeness::Complete);
+    assert!(cmd_complete.residual().is_none());
+    let cond_complete = parse_condition("1/x > 0", &mut ctx).unwrap();
+    let lib_complete = solve_condition(&cond_complete, "x", &mut ctx).unwrap();
+    assert!(cmd_complete.equals(&lib_complete, &mut ctx).unwrap());
+
+    // PartialWithResidual from mixed rational + transcendental conjunction.
+    let out_partial = execute(
+        &Request::new("ineq", "x", "and(x > 0, sin(x) > 0)"),
+        &mut ctx,
+    );
+    let Ok(Settled::Value(Answer::RealRelation(cmd_partial))) = out_partial.into_result() else {
+        panic!("expected Answer::RealRelation for partial inequality");
+    };
+    assert_eq!(
+        cmd_partial.completeness(),
+        Completeness::PartialWithResidual
+    );
+    assert!(cmd_partial.residual().is_some());
+    let cond_partial = parse_condition("and(x > 0, sin(x) > 0)", &mut ctx).unwrap();
+    let lib_partial = solve_condition(&cond_partial, "x", &mut ctx).unwrap();
+    assert!(cmd_partial.equals(&lib_partial, &mut ctx).unwrap());
+
+    // Unsolved from pure transcendental comparison.
+    let out_unsolved = execute(&Request::new("ineq", "x", "sin(x) > 0"), &mut ctx);
+    let Ok(Settled::Value(Answer::RealRelation(cmd_unsolved))) = out_unsolved.into_result() else {
+        panic!("expected Answer::RealRelation for unsolved inequality");
+    };
+    assert_eq!(cmd_unsolved.completeness(), Completeness::Unsolved);
+    assert!(cmd_unsolved.residual().is_some());
+    let cond_unsolved = parse_condition("sin(x) > 0", &mut ctx).unwrap();
+    let lib_unsolved = solve_condition(&cond_unsolved, "x", &mut ctx).unwrap();
+    assert!(cmd_unsolved.equals(&lib_unsolved, &mut ctx).unwrap());
+
+    // Architecture component table records RealSet / RealRelation as production
+    // callers of `Completeness` and links the real-sets contract.
+    let architecture = include_str!("../docs/architecture.md");
+    assert!(architecture.contains("`RealSet` / `RealRelation` (`Completeness`, implemented"));
+    assert!(architecture.contains("components/real-sets/contract.md"));
 }

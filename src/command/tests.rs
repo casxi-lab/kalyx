@@ -91,7 +91,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
 // its order, and no other name after the first of them, so it changes with
 // the table.
 #[test]
-fn the_dispatch_table_holds_all_fifty_one_operations() {
+fn the_dispatch_table_holds_all_sixty_two_operations() {
     assert_eq!(
         OPERATIONS,
         [
@@ -146,6 +146,17 @@ fn the_dispatch_table_holds_all_fifty_one_operations() {
             ("complex-equal", CommandOperation::ComplexEqual),
             ("complex-real", CommandOperation::ComplexReal),
             ("complex-imag", CommandOperation::ComplexImag),
+            ("ineq", CommandOperation::Ineq),
+            ("interval", CommandOperation::Interval),
+            ("set", CommandOperation::Set),
+            ("set-union", CommandOperation::SetUnion),
+            ("set-intersect", CommandOperation::SetIntersect),
+            ("set-difference", CommandOperation::SetDifference),
+            ("set-complement", CommandOperation::SetComplement),
+            ("contains", CommandOperation::Contains),
+            ("rel-and", CommandOperation::RelAnd),
+            ("rel-or", CommandOperation::RelOr),
+            ("rel-not", CommandOperation::RelNot),
         ]
     );
     for (name, operation) in OPERATIONS {
@@ -180,7 +191,7 @@ fn the_dispatch_table_holds_all_fifty_one_operations() {
             "factor" => "`Answer::Factorization`",
             "apart" => "`Answer::PartialFractions`",
             "rat-diff" => "`Answer::RationalFunction`",
-            "ask" | "f-ask" | "complex-equal" => "`Answer::Query`",
+            "ask" | "f-ask" | "complex-equal" | "contains" => "`Answer::Query`",
             "poly-ring" => "`Answer::MultivariateRing`",
             "mpoly" | "mgcd" | "msubs" | "mdiff" => "`Answer::MultivariatePolynomial`",
             "mdiv" => "`Answer::MultivariateDivision`",
@@ -192,6 +203,9 @@ fn the_dispatch_table_holds_all_fifty_one_operations() {
                 "`Answer::ComplexAlgebraic`"
             }
             "complex-roots" => "`Answer::ComplexRoots`",
+            "interval" | "set" | "set-union" | "set-intersect" | "set-difference"
+            | "set-complement" => "`Answer::RealSet`",
+            "ineq" | "rel-and" | "rel-or" | "rel-not" => "`Answer::RealRelation`",
             _ => "`Answer::Term`",
         };
         let expected_since = if i < 3 { "`v0.1.0`" } else { "`v0.2.0`" };
@@ -1248,11 +1262,17 @@ fn every_nested_category_writes_its_frame_in_the_location() {
             bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'),
             "{name}"
         );
+    }
+    for name in CATEGORY_NAMES {
         assert!(
-            OPERATIONS.iter().all(|(operation, _)| operation != name),
+            OPERATIONS.iter().all(|(operation, _)| *operation != name),
             "{name}"
         );
     }
+    assert!(
+        OPERATIONS.iter().any(|(operation, _)| *operation == "ineq"),
+        "ineq is registered in OPERATIONS"
+    );
     assert!(!CATEGORY_NAMES.contains(&"ineq"), "ineq is an operation");
     for (entry, nested, location) in [
         (("rel-and", 0), ("ineq", 0), "0>ineq#0"),
@@ -1295,7 +1315,7 @@ fn every_nested_category_writes_its_frame_in_the_location() {
 /// $B = 181 + K + Q + M + 20 + d \cdot (N + 22)$.
 const K: u64 = 24;
 const Q: u64 = 24;
-const M: u64 = 527;
+const M: u64 = 642;
 const N: u64 = 20;
 const B: u64 = 181 + K + Q + M + 20 + (NESTED_FRAMES as u64) * (N + 22);
 
@@ -1694,10 +1714,10 @@ fn longest_message() -> u64 {
 // operation; the contract states these values and $B$.
 #[test]
 fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
-    assert_eq!(B, 818);
+    assert_eq!(B, 933);
     const { assert!(B <= 65_536) };
     assert_eq!(longest_message(), M, "the longest message of the sources");
-    assert!(CONTRACT.contains("$B = 818$"), "the contract states B");
+    assert!(CONTRACT.contains("$B = 933$"), "the contract states B");
     let d = NESTED_FRAMES as u64;
     for (quantity, value) in [("K", K), ("Q", Q), ("M", M), ("d", d), ("N", N)] {
         let stated = format!("${quantity} = {value}$");
@@ -1825,6 +1845,8 @@ fn answer_variant(answer: &Answer) -> &'static str {
         Answer::RealAlgebraic(_) => "RealAlgebraic",
         Answer::ComplexAlgebraic(_) => "ComplexAlgebraic",
         Answer::ComplexRoots(_) => "ComplexRoots",
+        Answer::RealSet(_) => "RealSet",
+        Answer::RealRelation(_) => "RealRelation",
     }
 }
 
@@ -1851,6 +1873,8 @@ fn answer_kind(answer: &Answer) -> &'static str {
         Answer::RealAlgebraic(_) => "real-algebraic",
         Answer::ComplexAlgebraic(_) => "complex-algebraic",
         Answer::ComplexRoots(_) => "complex-roots",
+        Answer::RealSet(_) => "real-set",
+        Answer::RealRelation(_) => "relation",
     }
 }
 
@@ -2097,6 +2121,25 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
     else {
         panic!("expected Answer::ComplexRoots");
     };
+    let real_set_settled = execute(
+        &Request::new("set", "", "Ico(0, 1)"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap();
+    let Settled::Value(real_set_answer @ Answer::RealSet(_)) = real_set_settled else {
+        panic!("expected Answer::RealSet");
+    };
+    let real_relation_settled = execute(
+        &Request::new("ineq", "x", "x > 0"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap();
+    let Settled::Value(real_relation_answer @ Answer::RealRelation(_)) = real_relation_settled
+    else {
+        panic!("expected Answer::RealRelation");
+    };
     let answers = [
         Answer::Term(symbol.clone()),
         Answer::Divrem(super::DivremAnswer {
@@ -2124,6 +2167,8 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         alg_answer,
         complex_answer,
         complex_roots_answer,
+        real_set_answer,
+        real_relation_answer,
     ];
     let listed: Vec<&str> = answers.iter().map(answer_variant).collect();
     assert_eq!(
@@ -2243,6 +2288,14 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
                 "the answer `Answer::ComplexRoots`".to_owned(),
                 "a display grammar reads it back",
             ),
+            "`real-set`" => (
+                "the answer `Answer::RealSet`".to_owned(),
+                "the input grammar reads it back",
+            ),
+            "`relation`" => (
+                "the answer `Answer::RealRelation`".to_owned(),
+                "a display grammar reads it back",
+            ),
             "`algebraic-constant`" => (
                 "a shape in a term, `TermKind::Constant` (real algebraic constant)".to_owned(),
                 "the input grammar reads it back",
@@ -2292,7 +2345,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
 // command-contract completeness wording invariants together.
 #[test]
 fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
-    the_dispatch_table_holds_all_fifty_one_operations();
+    the_dispatch_table_holds_all_sixty_two_operations();
     the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape();
     assert!(
         CONTRACT.contains("An answer whose completeness is partial or unsolved,"),
@@ -2336,8 +2389,8 @@ fn value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass() {
     a_fallback_line_with_d_nested_frames_fits_its_bound();
 }
 
-// Checks the 33 value kinds, all 51 registered operations, updated
-// fallback-line bounds (M = 527, B = 818 <= 65,536), and public API lists.
+// Checks the 35 value kinds, all 62 registered operations, updated
+// fallback-line bounds (M = 642, B = 933 <= 65,536), and public API lists.
 #[test]
 fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
     value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass();
@@ -2345,9 +2398,26 @@ fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
         SEMANTICS,
         "| Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |",
     );
-    assert_eq!(rows.len(), 33);
-    assert_eq!(OPERATIONS.len(), 51);
-    assert_eq!((M, B), (527, 818));
+    assert_eq!(rows.len(), 35);
+    assert_eq!(OPERATIONS.len(), 62);
+    assert_eq!((M, B), (642, 933));
+}
+
+// Verifies the 62-operation dispatch table, 35 value kinds, fallback-line
+// bounds (M = 642, B = 933 <= 65,536), nested category invariants (`ineq` in
+// `OPERATIONS`, `CATEGORY_NAMES` disjoint), and public API lists (`real_sets`,
+// `Endpoint`).
+#[test]
+fn dispatch_table_value_kinds_fallback_and_api_lists_updated() {
+    dispatch_table_value_kinds_and_fallback_bound_stay_consistent();
+    every_nested_category_writes_its_frame_in_the_location();
+    let enums_list = include_str!("../../api/public-enums.txt");
+    assert!(
+        enums_list
+            .lines()
+            .any(|line| line.trim() == "Endpoint src/real_sets.rs"),
+        "Endpoint must be listed in api/public-enums.txt"
+    );
 }
 
 // Verifies through the public `mgcd` and `mfactor` command entries that both

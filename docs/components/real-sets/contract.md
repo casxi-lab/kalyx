@@ -23,11 +23,12 @@ and condition terms to [the term core](../terms/contract.md).
 (tested with a written contract), covering the canonical `Endpoint`,
 `RealInterval`, `RealSet`, and `RealRelation` library types, exact set algebra,
 deterministic single-line ASCII display, univariate rational inequality solving
-with removable-hole preservation, boolean relation combinations, and
-conservative `Completeness` propagation. Additive `set_input` parsing
-(`kalyx::syntax::parse_real_set`) is implemented in the
-[parser component](../syntax/contract.md); command-entry dispatch in
-`kalyx::command` follows in its own change.
+with removable-hole preservation, boolean relation combinations, conservative
+`Completeness` propagation, additive `set_input` parsing
+(`kalyx::syntax::parse_real_set`) in the [parser component](../syntax/contract.md),
+and all eleven command-entry operations (`ineq`, `interval`, `set`,
+`set-union`, `set-intersect`, `set-difference`, `set-complement`, `contains`,
+`rel-and`, `rel-or`, `rel-not`) in `kalyx::command`.
 
 ## Scope
 
@@ -49,12 +50,14 @@ conservative `Completeness` propagation. Additive `set_input` parsing
     (`true`, `false`, comparisons, `and`, `or`, `not`, predicates, and
     definedness) with conservative `Completeness` (`Complete`,
     `PartialWithResidual`, `Unsolved`) and residual retention.
+  - Command-entry operations `ineq`, `interval`, `set`, `set-union`,
+    `set-intersect`, `set-difference`, `set-complement`, `contains`,
+    `rel-and`, `rel-or`, and `rel-not`, returning `Answer::RealSet`,
+    `Answer::RealRelation`, and `Answer::Query` (for `contains`), together with
+    `real-set` and `relation` answer-line serialization in `kalyx::command`.
 - **Excluded, with their owners.**
   - Additive `set_input` grammar and `parse_real_set`: implemented in the
     [parser component](../syntax/contract.md).
-  - Command-entry `Answer::RealSet` / `Answer::RealRelation`, `contains`,
-    `interval`, `set`, `set-*`, `ineq`, and `rel-*` dispatch: the command-entry
-    component.
   - Transcendental inequality solving beyond residual retention, multivariate
     cylindrical algebraic decomposition, and quantifier elimination: later
     releases.
@@ -233,6 +236,67 @@ with no partial output. `RealRelation::format_display` does not follow
 this display format: it is stated only in documentation and is not named in the
 result.
 
+## Command interface
+
+The [command entry](../command/contract.md#the-dispatch-table) registers eleven
+operations for real sets and univariate rational inequalities:
+
+| Operation | `input` grammar | Table roles | Reads `variable` | Result variant | Nested frame |
+| --- | --- | --- | --- | --- | --- |
+| `ineq` | `condition_input` | none | yes | `Answer::RealRelation` | none |
+| `interval` | `set_input` | none | no | `Answer::RealSet` | none |
+| `set` | `set_input` | none | no | `Answer::RealSet` | none |
+| `set-union` | `set_input` | `right` (required, `set_input`) | no | `Answer::RealSet` | none |
+| `set-intersect` | `set_input` | `right` (required, `set_input`) | no | `Answer::RealSet` | none |
+| `set-difference` | `set_input` | `right` (required, `set_input`) | no | `Answer::RealSet` | none |
+| `set-complement` | `set_input` | none | no | `Answer::RealSet` | none |
+| `contains` | `set_input` | `point` (required, `input`) | no | `Answer::Query` | `membership` |
+| `rel-and` | `condition_input` | `right` (required, `condition_input`) | yes | `Answer::RealRelation` | `ineq` |
+| `rel-or` | `condition_input` | `right` (required, `condition_input`) | yes | `Answer::RealRelation` | `ineq` |
+| `rel-not` | `condition_input` | none | yes | `Answer::RealRelation` | `ineq` |
+
+- **`interval` single-interval check.** `interval` reads `input` with
+  `parse_real_set`, accepts `reals()`, any single interval (including
+  degenerate empty intervals such as `Ioo(a, a)`), and any touching union that
+  merges to one interval, and rejects disconnected unions of two or more
+  intervals with `FaultKind::InvalidInterval` (at entry frame `("interval", 0)`).
+  Reversed finite endpoints fail with `FaultKind::InvalidInterval`.
+- **`contains` membership query and nested frame.** `contains` parses `input`
+  with `parse_real_set` (entry frame `("contains", 0)`), parses and evaluates
+  `point` via `parse` and `evaluate_algebraic_term` (entry frame at `point`'s
+  operand index), and runs `RealSet::contains`. Any failure during membership
+  evaluation carries `[("contains", 0), ("membership", 0)]` (`LOCATION`
+  `0>membership#0`). On success, `contains` returns `Answer::Query` carrying
+  `(Truth::True, Evidence::Proved)` or `(Truth::False, Evidence::Refuted)` with
+  no condition and an empty scope.
+- **`rel-and`, `rel-or`, `rel-not` nested `ineq` frames.** After validating
+  `variable` and checking `max_input_bytes`, each relation operand is parsed
+  and solved as an `ineq` sub-step; any failure in operand 0 carries
+  `[(op, 0), ("ineq", 0)]` (`LOCATION` `0>ineq#0`), and any failure in `right`
+  carries `[(op, right_index), ("ineq", 0)]` (`LOCATION` `1>ineq#0`). The
+  combined `RealRelation::and` / `or` / `not` step uses the entry frame
+  `(op, 0)`.
+
+## Display
+
+- **`real-set` (`Answer::RealSet`).** Serialized as an eight-field `answer`
+  line with kind `real-set`, text from `RealSet::format_display` (`union()`,
+  `reals()`, single interval head `Icc`/`Ico`/`Ioc`/`Ioo`/`Ici`/`Iic`/`Ioi`/
+  `Iio`, or ascending `union(I1, I2, ...)`), condition `-`, and scope `-`.
+  Every displayed `real-set` value reads back structurally equal under the
+  `set_input` input grammar (`kalyx::syntax::parse_real_set`).
+- **`relation` (`Answer::RealRelation`).** Serialized as an eight-field
+  `answer` line with kind `relation`, text from `RealRelation::format_display`
+  (`completeness=<complete|partial|unsolved>; solutions=<set>; domain=<set>`
+  with `; residual=<cond>` appended when `completeness` is `partial` or
+  `unsolved`), condition `-`, and scope `-`. Each embedded `<set>` reads back
+  under `set_input` and `<cond>` reads back under `condition_input`.
+
+Both display formatters are deterministic across runs and construction orders
+and pre-charge every emitted byte to `Context::charge_output` before writing so
+any `ResourceLimit(OutputBytes)`, `ResourceLimit(Work)`, `Cancelled`, or
+`DeadlineExceeded` error yields no partial output.
+
 ## Resource bounds
 
 - **Depth bounds (`LimitField::Depth`).** `solve_condition` and
@@ -318,4 +382,34 @@ The integration, property, fixture, and resource-bound tests in
   `max_nodes`, `max_storage_bytes`, and `max_output_bytes` bounds with non-zero
   retained storage sentinels, exhaustive `1..=K` cancellation rollback, and
   deeply nested boolean conditions and multi-interval sets on an explicit 2 MiB
-  test thread stack.
+  test thread stack;
+- `ineq_and_real_relation_witness_completeness`: public `execute("ineq", ...)`
+  and `solve_condition` witness tests covering `Completeness::Complete`,
+  `Completeness::PartialWithResidual`, and `Completeness::Unsolved`.
+
+The parser, command-entry, slice-replay, and random-request tests in
+`tests/syntax.rs`, `tests/syntax_properties.rs`, `tests/command.rs`,
+`tests/slices.rs`, `tests/random_requests.rs`, and `src/command/tests.rs`
+exercise:
+
+- `real_set_grammar_is_additive_and_accepts_all_constructors`,
+  `real_set_grammar_rejects_invalid_syntax_and_endpoints`, and
+  `real_set_parser_enforces_limits_cancellation_and_2mib_stack` in
+  `tests/syntax.rs`, plus `seeded_1000_real_set_display_parse_roundtrip` and
+  `seeded_2000_random_real_set_inputs_never_panic` in
+  `tests/syntax_properties.rs`;
+- `all_eleven_real_set_commands_positive_and_negative_cases`,
+  `real_set_and_relation_value_kinds_display_and_roundtrip`,
+  `rel_and_ineq_nested_frame_location`,
+  `contains_membership_nested_frame_location`, and
+  `real_sets_commands_representative_inputs_exact_limits_and_cancellation` in
+  `tests/command.rs`;
+- `real_sets_and_inequalities_slice_replays_19_rows_without_pending` in
+  `tests/slices.rs` (19 CLI cases: 18 exact matches under the literal interval
+  mapping table and 1 accounted unmappable closed-infinite-endpoint case);
+- `random_requests_cover_rel_ops_and_contains_nested_frames` and
+  `seeded_1000_random_real_set_requests_never_panic` in
+  `tests/random_requests.rs`;
+- `dispatch_table_value_kinds_fallback_and_api_lists_updated` and
+  `the_dispatch_table_holds_all_sixty_two_operations` in
+  `src/command/tests.rs`.

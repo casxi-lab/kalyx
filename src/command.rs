@@ -132,7 +132,29 @@
 //! - `complex-real` projects the real part of a closed complex algebraic
 //!   expression to [`Answer::RealAlgebraic`];
 //! - `complex-imag` projects the imaginary part of a closed complex algebraic
-//!   expression to [`Answer::RealAlgebraic`].
+//!   expression to [`Answer::RealAlgebraic`];
+//! - `ineq` solves a univariate real inequality or boolean condition in
+//!   `variable`, returning [`Answer::RealRelation`];
+//! - `interval` reads a single real interval in `set_input` syntax and returns
+//!   its canonical [`RealSet`] as [`Answer::RealSet`];
+//! - `set` reads a real set in `set_input` syntax and returns its canonical
+//!   [`RealSet`] as [`Answer::RealSet`];
+//! - `set-union` returns the canonical union of `input` and `right` as
+//!   [`Answer::RealSet`];
+//! - `set-intersect` returns the canonical intersection of `input` and `right`
+//!   as [`Answer::RealSet`];
+//! - `set-difference` returns the canonical set difference of `input` minus
+//!   `right` as [`Answer::RealSet`];
+//! - `set-complement` returns the canonical complement of `input` in
+//!   $\mathbb{R}$ as [`Answer::RealSet`];
+//! - `contains` tests exact membership of a closed real algebraic `point` in
+//!   the real set `input`, returning [`Answer::Query`];
+//! - `rel-and` solves `input` and `right` in `variable` and returns their
+//!   conjunction as [`Answer::RealRelation`];
+//! - `rel-or` solves `input` and `right` in `variable` and returns their
+//!   disjunction as [`Answer::RealRelation`];
+//! - `rel-not` solves `input` in `variable` and returns its domain-preserving
+//!   negation as [`Answer::RealRelation`].
 //!
 //! An unknown operation, settings other than the default and an entry
 //! of the table with a role that the operation does not read fail with
@@ -183,6 +205,7 @@ use crate::coefficient::Rationals;
 use crate::functions::{FunctionValue, SeriesExpansion};
 use crate::multivariate::{MultivariatePolynomial, MultivariateRing};
 use crate::real_roots::{ComplexAlgebraic, ComplexRoots, RealAlgebraic, RealRoots, RootCount};
+use crate::real_sets::{RealRelation, RealSet};
 use crate::term::Term;
 use crate::{Context, Error, Evidence, FaultKind, Result, Settled, Truth};
 
@@ -232,7 +255,8 @@ impl Settings {
 /// `count-roots`, `refine`, `fexpr`, `f-refine`, `ask`, `f-ask`, `poly-ring`,
 /// `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`, `mdiff`, `f-diff`,
 /// `f-series`, `f-subs`, `subs`, `at`, `complex-root`, `principal-root`,
-/// `complex-at`, and `complex-equal`).
+/// `complex-at`, `complex-equal`, `set-union`, `set-intersect`,
+/// `set-difference`, `contains`, `rel-and`, and `rel-or`).
 ///
 /// ```
 /// use kalyx::Request;
@@ -272,17 +296,21 @@ pub struct Request {
     /// `f-diff`, `rat-diff`, `f-series`, `alg`, `alg-root`, `radical`,
     /// `alg-compare`, `minpoly`, `alg-at`, `f-subs`, `subs`, `at`, `complex`,
     /// `complex-roots`, `complex-root`, `conjugate`, `norm2`, `principal-root`,
-    /// `complex-minpoly`, `complex-at`, `complex-equal`, `complex-real`, or
-    /// `complex-imag`.
+    /// `complex-minpoly`, `complex-at`, `complex-equal`, `complex-real`,
+    /// `complex-imag`, `ineq`, `interval`, `set`, `set-union`,
+    /// `set-intersect`, `set-difference`, `set-complement`, `contains`,
+    /// `rel-and`, `rel-or`, or `rel-not`.
     pub operation: String,
     /// The variable of the univariate polynomial and rational-function
     /// operations, `mdiff`, `f-diff`, `f-series`, `complex-roots`,
-    /// `complex-root`, `complex-minpoly`, and `complex-at`, a symbol name;
+    /// `complex-root`, `complex-minpoly`, `complex-at`, `ineq`, `rel-and`,
+    /// `rel-or`, and `rel-not`, a symbol name;
     /// `eval`, `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, `poly-ring`,
     /// `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`, `alg`, `radical`,
     /// `alg-compare`, `f-subs`, `subs`, `complex`, `conjugate`, `norm2`,
-    /// `principal-root`, `complex-equal`, `complex-real`, and `complex-imag`
-    /// do not read it.
+    /// `principal-root`, `complex-equal`, `complex-real`, `complex-imag`,
+    /// `interval`, `set`, `set-union`, `set-intersect`, `set-difference`,
+    /// `set-complement`, and `contains` do not read it.
     pub variable: String,
     /// The input text, in the input syntax of `docs/semantics.md`: the
     /// operand of index 0.
@@ -376,7 +404,8 @@ impl Request {
 /// Operations whose signatures read no table roles (`eval`, `expand`, `diff`,
 /// `discriminant`, `squarefree`, `roots`, `simplify`, `factor`, `apart`,
 /// `rat-diff`, `alg`, `minpoly`, `complex`, `complex-roots`, `conjugate`,
-/// `norm2`, `complex-minpoly`, `complex-real`, and `complex-imag`) reject
+/// `norm2`, `complex-minpoly`, `complex-real`, `complex-imag`, `ineq`,
+/// `interval`, `set`, `set-complement`, and `rel-not`) reject
 /// every entry as an unknown role.
 ///
 /// ```
@@ -831,7 +860,7 @@ pub enum Answer {
     RationalFunction(RationalFunction),
     /// A query result pairing a [`Truth`] and [`Evidence`] with an optional
     /// domain condition and explicit assumption scope (`ask`, `f-ask`,
-    /// `complex-equal`).
+    /// `complex-equal`, `contains`).
     Query(QueryAnswer),
     /// A multivariate polynomial ring $\mathbb{Q}[x_1, \dots, x_n]$ (`poly-ring`).
     MultivariateRing(MultivariateRing<Rationals>),
@@ -853,6 +882,12 @@ pub enum Answer {
     /// Isolated complex roots of a univariate polynomial over $\mathbb{Q}$
     /// (`complex-roots`).
     ComplexRoots(ComplexRoots),
+    /// A canonical real interval set (`interval`, `set`, `set-union`,
+    /// `set-intersect`, `set-difference`, `set-complement`).
+    RealSet(RealSet),
+    /// A solved univariate real inequality or boolean relation (`ineq`,
+    /// `rel-and`, `rel-or`, `rel-not`).
+    RealRelation(RealRelation),
 }
 
 /// The outcome of a request: the versions of the request and its result.

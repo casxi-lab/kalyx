@@ -54,11 +54,11 @@ use kalyx::real_roots::{
     ComplexAlgebraic, ComplexRoots, RealRoot, RealRoots, count_real_roots, evaluate_algebraic_term,
     evaluate_complex_term, isolate_real_roots,
 };
-use kalyx::syntax::{parse_condition, parse_scope};
+use kalyx::syntax::{parse_condition, parse_real_set, parse_scope};
 use kalyx::term::Term;
 use kalyx::{
-    Context, ErrorKind, Evidence, FaultKind, LimitExceeded, LimitField, LimitId, Limits, MathState,
-    Outcome, Request, Settled, Truth, execute, parse,
+    Completeness, Context, ErrorKind, Evidence, FaultKind, LimitExceeded, LimitField, LimitId,
+    Limits, MathState, Outcome, Request, Settled, Truth, execute, parse,
 };
 
 // ---------------------------------------------------------------------------
@@ -583,100 +583,277 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
         return Err(Disposition::Budget);
     }
     let command = row.text("command");
-    let (input, extra_operands): (&str, Vec<(&str, &str)>) = match (command, operands.as_slice()) {
-        ("divrem", [input, second]) => (*input, vec![("divisor", *second)]),
-        ("gcd" | "gcdex" | "resultant", [input, second]) => (*input, vec![("right", *second)]),
-        ("compose", [input, second]) => (*input, vec![("inner", *second)]),
-        ("refine", [input, width]) => (*input, vec![("width", *width)]),
-        ("ask" | "f-ask", [input, property]) => (*input, vec![("property", *property)]),
-        ("count-roots", [input, lower, upper]) => {
-            let mut bounds = Vec::new();
-            if *lower != "-inf" {
-                bounds.push(("lower", *lower));
+    let (input, extra_operands): (String, Vec<(&str, String)>) =
+        match (command, operands.as_slice()) {
+            ("divrem", [input, second]) => {
+                ((*input).to_owned(), vec![("divisor", (*second).to_owned())])
             }
-            if *upper != "inf" {
-                bounds.push(("upper", *upper));
+            ("gcd" | "gcdex" | "resultant", [input, second]) => {
+                ((*input).to_owned(), vec![("right", (*second).to_owned())])
             }
-            (*input, bounds)
-        }
-        ("poly-ring", [vars, order]) => {
-            ("", vec![("variables", *vars), ("monomial_order", *order)])
-        }
-        ("mdiv", [input, divisors @ ..]) => {
-            (*input, divisors.iter().map(|d| ("divisor", *d)).collect())
-        }
-        ("mgcd", [input, right]) => (*input, vec![("right", *right)]),
-        ("mp-at", [input, values @ ..]) => (*input, values.iter().map(|v| ("value", *v)).collect()),
-        ("msubs", [input, bindings @ ..]) => {
-            (*input, bindings.iter().map(|b| ("binding", *b)).collect())
-        }
-        ("mdiff", [input, var]) => {
-            variable = *var;
-            (*input, Vec::new())
-        }
-        ("f-diff", [input, var, order]) => {
-            variable = *var;
-            (*input, vec![("order", *order)])
-        }
-        ("f-diff", [input, var]) => {
-            variable = *var;
-            (*input, Vec::new())
-        }
-        ("f-series", [input, var, center, order]) => {
-            variable = *var;
-            (*input, vec![("center", *center), ("order", *order)])
-        }
-        ("alg-root", [input, index]) => (*input, vec![("index", *index)]),
-        ("radical", [input, degree]) => (*input, vec![("degree", *degree)]),
-        ("alg-compare", [input, right]) => (*input, vec![("right", *right)]),
-        ("alg-at", [input, point]) => (*input, vec![("point", *point)]),
-        ("minpoly", []) => ("", Vec::new()),
-        ("at", [input, point]) => (*input, vec![("point", *point)]),
-        ("subs" | "f-subs", [input, bindings @ ..]) => {
-            (*input, bindings.iter().map(|b| ("binding", *b)).collect())
-        }
-        ("complex-root", [input, index]) => (*input, vec![("index", *index)]),
-        ("principal-root", [input, degree]) => (*input, vec![("degree", *degree)]),
-        ("complex-equal", [input, right]) => (*input, vec![("right", *right)]),
-        ("complex-at", [input, point]) => (*input, vec![("point", *point)]),
-        (
-            "divrem" | "gcd" | "gcdex" | "resultant" | "compose" | "refine" | "count-roots" | "ask"
-            | "f-ask" | "poly-ring" | "mdiv" | "mgcd" | "mp-at" | "msubs" | "mdiff" | "f-diff"
-            | "f-series" | "alg-root" | "radical" | "alg-compare" | "alg-at" | "at" | "subs"
-            | "f-subs" | "complex-root" | "principal-root" | "complex-equal" | "complex-at",
-            _,
-        ) => {
-            return Err(Disposition::Compared(Err(format!(
-                "{} operands for `{command}`",
-                operands.len()
-            ))));
-        }
-        (_, [input]) => (*input, Vec::new()),
-        _ => {
-            return Err(Disposition::Compared(Err(format!(
-                "{} operands, where a request has one input",
-                operands.len()
-            ))));
-        }
-    };
+            ("compose", [input, second]) => {
+                ((*input).to_owned(), vec![("inner", (*second).to_owned())])
+            }
+            ("refine", [input, width]) => {
+                ((*input).to_owned(), vec![("width", (*width).to_owned())])
+            }
+            ("ask" | "f-ask", [input, property]) => (
+                (*input).to_owned(),
+                vec![("property", (*property).to_owned())],
+            ),
+            ("count-roots", [input, lower, upper]) => {
+                let mut bounds = Vec::new();
+                if *lower != "-inf" {
+                    bounds.push(("lower", (*lower).to_owned()));
+                }
+                if *upper != "inf" {
+                    bounds.push(("upper", (*upper).to_owned()));
+                }
+                ((*input).to_owned(), bounds)
+            }
+            ("poly-ring", [vars, order]) => (
+                String::new(),
+                vec![
+                    ("variables", (*vars).to_owned()),
+                    ("monomial_order", (*order).to_owned()),
+                ],
+            ),
+            ("mdiv", [input, divisors @ ..]) => (
+                (*input).to_owned(),
+                divisors
+                    .iter()
+                    .map(|d| ("divisor", (*d).to_owned()))
+                    .collect(),
+            ),
+            ("mgcd", [input, right]) => ((*input).to_owned(), vec![("right", (*right).to_owned())]),
+            ("mp-at", [input, values @ ..]) => (
+                (*input).to_owned(),
+                values.iter().map(|v| ("value", (*v).to_owned())).collect(),
+            ),
+            ("msubs", [input, bindings @ ..]) => (
+                (*input).to_owned(),
+                bindings
+                    .iter()
+                    .map(|b| ("binding", (*b).to_owned()))
+                    .collect(),
+            ),
+            ("mdiff", [input, var]) => {
+                variable = *var;
+                ((*input).to_owned(), Vec::new())
+            }
+            ("f-diff", [input, var, order]) => {
+                variable = *var;
+                ((*input).to_owned(), vec![("order", (*order).to_owned())])
+            }
+            ("f-diff", [input, var]) => {
+                variable = *var;
+                ((*input).to_owned(), Vec::new())
+            }
+            ("f-series", [input, var, center, order]) => {
+                variable = *var;
+                (
+                    (*input).to_owned(),
+                    vec![
+                        ("center", (*center).to_owned()),
+                        ("order", (*order).to_owned()),
+                    ],
+                )
+            }
+            ("alg-root", [input, index]) => {
+                ((*input).to_owned(), vec![("index", (*index).to_owned())])
+            }
+            ("radical", [input, degree]) => {
+                ((*input).to_owned(), vec![("degree", (*degree).to_owned())])
+            }
+            ("alg-compare", [input, right]) => {
+                ((*input).to_owned(), vec![("right", (*right).to_owned())])
+            }
+            ("alg-at", [input, point]) => {
+                ((*input).to_owned(), vec![("point", (*point).to_owned())])
+            }
+            ("minpoly", []) => (String::new(), Vec::new()),
+            ("at", [input, point]) => ((*input).to_owned(), vec![("point", (*point).to_owned())]),
+            ("subs" | "f-subs", [input, bindings @ ..]) => (
+                (*input).to_owned(),
+                bindings
+                    .iter()
+                    .map(|b| ("binding", (*b).to_owned()))
+                    .collect(),
+            ),
+            ("complex-root", [input, index]) => {
+                ((*input).to_owned(), vec![("index", (*index).to_owned())])
+            }
+            ("principal-root", [input, degree]) => {
+                ((*input).to_owned(), vec![("degree", (*degree).to_owned())])
+            }
+            ("complex-equal", [input, right]) => {
+                ((*input).to_owned(), vec![("right", (*right).to_owned())])
+            }
+            ("complex-at", [input, point]) => {
+                ((*input).to_owned(), vec![("point", (*point).to_owned())])
+            }
+            ("ineq", [lhs, op, rhs]) => (format!("{lhs} {op} {rhs}"), Vec::new()),
+            ("ineq", [single]) => ((*single).to_owned(), Vec::new()),
+            ("interval", [lo, hi, flags]) => {
+                let bytes = flags.as_bytes();
+                if bytes.len() != 2 {
+                    return Err(Disposition::Compared(Err(format!(
+                        "unmappable frozen interval flags `{flags}`"
+                    ))));
+                }
+                let bracketed = format!("{}{lo}, {hi}{}", bytes[0] as char, bytes[1] as char);
+                let Some(translated) = translate_frozen_real_set(&bracketed) else {
+                    return Err(Disposition::Compared(Err(format!(
+                        "unmappable frozen interval `interval {lo} {hi} {flags}`"
+                    ))));
+                };
+                (translated, Vec::new())
+            }
+            ("set" | "set-complement", [arg]) => {
+                let Some(translated) = translate_frozen_real_set(arg) else {
+                    return Err(Disposition::Compared(Err(format!(
+                        "unmappable frozen real set `{arg}`"
+                    ))));
+                };
+                (translated, Vec::new())
+            }
+            ("set-union" | "set-intersect" | "set-difference", [left, right]) => {
+                let Some(left_t) = translate_frozen_real_set(left) else {
+                    return Err(Disposition::Compared(Err(format!(
+                        "unmappable frozen real set `{left}`"
+                    ))));
+                };
+                let Some(right_t) = translate_frozen_real_set(right) else {
+                    return Err(Disposition::Compared(Err(format!(
+                        "unmappable frozen real set `{right}`"
+                    ))));
+                };
+                (left_t, vec![("right", right_t)])
+            }
+            ("contains", [set_arg, point]) => {
+                let Some(set_t) = translate_frozen_real_set(set_arg) else {
+                    return Err(Disposition::Compared(Err(format!(
+                        "unmappable frozen real set `{set_arg}`"
+                    ))));
+                };
+                (set_t, vec![("point", (*point).to_owned())])
+            }
+            ("rel-and" | "rel-or", [left, right]) => {
+                ((*left).to_owned(), vec![("right", (*right).to_owned())])
+            }
+            ("rel-not", [arg]) => ((*arg).to_owned(), Vec::new()),
+            (
+                "divrem" | "gcd" | "gcdex" | "resultant" | "compose" | "refine" | "count-roots"
+                | "ask" | "f-ask" | "poly-ring" | "mdiv" | "mgcd" | "mp-at" | "msubs" | "mdiff"
+                | "f-diff" | "f-series" | "alg-root" | "radical" | "alg-compare" | "alg-at" | "at"
+                | "subs" | "f-subs" | "complex-root" | "principal-root" | "complex-equal"
+                | "complex-at" | "ineq" | "interval" | "set" | "set-union" | "set-intersect"
+                | "set-difference" | "set-complement" | "contains" | "rel-and" | "rel-or"
+                | "rel-not",
+                _,
+            ) => {
+                return Err(Disposition::Compared(Err(format!(
+                    "{} operands for `{command}`",
+                    operands.len()
+                ))));
+            }
+            (_, [input]) => ((*input).to_owned(), Vec::new()),
+            _ => {
+                return Err(Disposition::Compared(Err(format!(
+                    "{} operands, where a request has one input",
+                    operands.len()
+                ))));
+            }
+        };
     let (limits, field) = if budget == Some(0) {
         (Limits::new().with_max_work(0), Some(LimitField::Work))
     } else {
         (Limits::new(), None)
     };
-    let rewritten_input = rewrite_frozen_algebraic_literals(input);
+    let rewritten_input = rewrite_frozen_algebraic_literals(&input);
     let mut request = Request::new(command, variable, &rewritten_input);
     for (role, text) in &entries {
         request = request.with_operand(role, text);
     }
     for (role, text) in extra_operands {
         let rewritten = match role {
-            "scope" | "variables" | "monomial_order" | "property" | "binding" => text.to_owned(),
-            _ => rewrite_frozen_algebraic_literals(text),
+            "scope" | "variables" | "monomial_order" | "property" | "binding" => text,
+            _ => rewrite_frozen_algebraic_literals(&text),
         };
         request = request.with_operand(role, &rewritten);
     }
     Ok((request, limits, field))
+}
+
+/// Translates one frozen bracketed interval piece (such as `[0, 1)`,
+/// `(-inf, 0)`, `(-inf, inf)`, or `[0, root(x^2-2,1)]`) into release 0.2
+/// `set_input` syntax; returns `None` for unmappable forms such as closed
+/// infinite endpoints (`[0, inf]`).
+fn translate_frozen_interval_piece(piece: &str) -> Option<String> {
+    let trimmed = piece.trim();
+    let bytes = trimmed.as_bytes();
+    if bytes.len() < 4 {
+        return None;
+    }
+    let lower_closed = match bytes[0] {
+        b'[' => true,
+        b'(' => false,
+        _ => return None,
+    };
+    let upper_closed = match bytes[bytes.len() - 1] {
+        b']' => true,
+        b')' => false,
+        _ => return None,
+    };
+    let inner = &trimmed[1..trimmed.len() - 1];
+    let (lo, hi) = split_two_top_level_args(inner)?;
+    let lo_neg_inf = lo == "-inf";
+    let hi_pos_inf = hi == "inf" || hi == "+inf";
+    if lo == "inf" || lo == "+inf" || hi == "-inf" {
+        return None;
+    }
+    if (lo_neg_inf && lower_closed) || (hi_pos_inf && upper_closed) {
+        return None;
+    }
+    match (lo_neg_inf, hi_pos_inf) {
+        (true, true) => Some(String::from("reals()")),
+        (true, false) => {
+            let head = if upper_closed { "Iic" } else { "Iio" };
+            Some(format!("{head}({hi})"))
+        }
+        (false, true) => {
+            let head = if lower_closed { "Ici" } else { "Ioi" };
+            Some(format!("{head}({lo})"))
+        }
+        (false, false) => {
+            let head = match (lower_closed, upper_closed) {
+                (true, true) => "Icc",
+                (true, false) => "Ico",
+                (false, true) => "Ioc",
+                (false, false) => "Ioo",
+            };
+            Some(format!("{head}({lo}, {hi})"))
+        }
+    }
+}
+
+/// Translates a frozen real-set string (`empty`, `empty set`, single bracketed
+/// interval, or `I1 union I2 ...`) into release 0.2 `set_input` syntax without
+/// modifying frozen vector files (see `vectors/README.md`).
+fn translate_frozen_real_set(source: &str) -> Option<String> {
+    let trimmed = source.trim();
+    if trimmed == "empty" || trimmed == "empty set" {
+        return Some(String::from("union()"));
+    }
+    let mut pieces = Vec::new();
+    for piece in trimmed.split(" union ") {
+        pieces.push(translate_frozen_interval_piece(piece)?);
+    }
+    match pieces.len() {
+        0 => None,
+        1 => Some(pieces.swap_remove(0)),
+        _ => Some(format!("union({})", pieces.join(", "))),
+    }
 }
 
 /// Rewrites frozen earlier algebraic literal heads into release 0.2 syntax
@@ -1252,6 +1429,14 @@ fn observed(outcome: &Outcome) -> String {
                 Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
             }
         }
+        Ok(Settled::Value(Answer::RealSet(set))) => match set.format_display(&mut wide()) {
+            Ok(text) => format!("ok {text}"),
+            Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
+        },
+        Ok(Settled::Value(Answer::RealRelation(rel))) => match rel.format_display(&mut wide()) {
+            Ok(text) => format!("ok {text}"),
+            Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
+        },
         Ok(Settled::State(state)) => format!("{state:?}"),
         Ok(_) => "ok (unhandled settled variant)".to_owned(),
         Err(error) => match (error.kind(), error.exceeded()) {
@@ -1762,6 +1947,88 @@ fn compare_outcome(
             let c = &mut wide();
             verify_complex_roots_answer(roots, split_answer(answer).text, c)
                 .map_err(|msg| differ(&format!(", and {msg}")))
+        }
+        (Named::Answer, Ok(Settled::Value(Answer::RealSet(set)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let c = &mut wide();
+            let text = rewrite_frozen_algebraic_literals(split_answer(answer).text);
+            let Some(translated) = translate_frozen_real_set(&text) else {
+                return Err(differ(", and the expected real set cannot be translated"));
+            };
+            let expected_set = parse_real_set(&translated, c).map_err(|error| {
+                differ(&format!(
+                    ", and the expected real set fails to parse with {:?}",
+                    error.kind()
+                ))
+            })?;
+            match set.equals(&expected_set, c) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(differ("")),
+                Err(error) => Err(differ(&format!(
+                    ", and the real-set comparison failed with {:?}",
+                    error.kind()
+                ))),
+            }
+        }
+        (Named::Answer, Ok(Settled::Value(Answer::RealRelation(rel)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let lines: Vec<&str> = answer.lines().collect();
+            let [sol_line, dom_line] = lines.as_slice() else {
+                return Err(differ(", and the expected relation must have two lines"));
+            };
+            let Some(sol_raw) = sol_line.strip_prefix("solutions: ") else {
+                return Err(differ(", and missing `solutions: ` prefix"));
+            };
+            let Some(dom_raw) = dom_line.strip_prefix("domain: ") else {
+                return Err(differ(", and missing `domain: ` prefix"));
+            };
+            let Some(sol_tr) =
+                translate_frozen_real_set(&rewrite_frozen_algebraic_literals(sol_raw))
+            else {
+                return Err(differ(", and expected solutions cannot be translated"));
+            };
+            let Some(dom_tr) =
+                translate_frozen_real_set(&rewrite_frozen_algebraic_literals(dom_raw))
+            else {
+                return Err(differ(", and expected domain cannot be translated"));
+            };
+            let c = &mut wide();
+            let exp_sol = parse_real_set(&sol_tr, c).map_err(|error| {
+                differ(&format!(
+                    ", and expected solutions fail to parse with {:?}",
+                    error.kind()
+                ))
+            })?;
+            let exp_dom = parse_real_set(&dom_tr, c).map_err(|error| {
+                differ(&format!(
+                    ", and expected domain fails to parse with {:?}",
+                    error.kind()
+                ))
+            })?;
+            if rel.completeness() != Completeness::Complete || rel.residual().is_some() {
+                return Err(differ(", and relation is not complete"));
+            }
+            let sol_eq = rel.solutions().equals(&exp_sol, c).map_err(|error| {
+                differ(&format!(
+                    ", and solution comparison failed with {:?}",
+                    error.kind()
+                ))
+            })?;
+            let dom_eq = rel.domain().equals(&exp_dom, c).map_err(|error| {
+                differ(&format!(
+                    ", and domain comparison failed with {:?}",
+                    error.kind()
+                ))
+            })?;
+            if sol_eq && dom_eq {
+                Ok(())
+            } else {
+                Err(differ(""))
+            }
         }
         (Named::Answer, Ok(Settled::Value(_))) => Err(differ(
             ", and no comparison exists yet for this kind of value",
@@ -3808,6 +4075,39 @@ fn assert_known_substitution_differences(replay: &Replay) {
     );
 }
 
+const KNOWN_REAL_SETS_DIFFERENCES: &[(&str, &str)] = &[(
+    "cli_cases.tsv",
+    "equations/interval-rejects-closed-infinite-endpoint",
+)];
+
+fn assert_known_real_sets_differences(replay: &Replay) {
+    assert!(
+        KNOWN_REAL_SETS_DIFFERENCES.windows(2).all(|w| w[0] < w[1]),
+        "KNOWN_REAL_SETS_DIFFERENCES must be strictly sorted and deduplicated"
+    );
+    let expected: BTreeSet<(&str, &str)> = KNOWN_REAL_SETS_DIFFERENCES.iter().copied().collect();
+    let observed: BTreeSet<(&str, &str)> = replay
+        .differing_ids
+        .iter()
+        .map(|(file, id)| (*file, id.as_str()))
+        .collect();
+    let unexpected: Vec<_> = replay
+        .differing_ids
+        .iter()
+        .zip(&replay.differences)
+        .filter(|((file, id), _)| !expected.contains(&(*file, id.as_str())))
+        .map(|(_, line)| line.as_str())
+        .collect();
+    let stale: Vec<_> = expected.difference(&observed).copied().collect();
+    assert!(
+        unexpected.is_empty() && stale.is_empty(),
+        "unexpected differences ({}):\n{}\nstale expected differences ({}): {stale:?}",
+        unexpected.len(),
+        unexpected.join("\n"),
+        stale.len()
+    );
+}
+
 // Every row of an enabled slice that the replay compares has the outcome
 // that it records, except the accounted specification differences of
 // `function_expressions`, `questions_and_refinement`, `substitution`,
@@ -3854,6 +4154,8 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
             assert_known_real_algebraic_differences(&replay);
         } else if slice.name == "complex_algebraic_numbers" {
             assert_known_complex_algebraic_differences(&replay);
+        } else if slice.name == "real_sets_and_inequalities" {
+            assert_known_real_sets_differences(&replay);
         } else {
             differences.extend(replay.differences);
         }
@@ -3880,8 +4182,26 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
             ("real_roots", 11, 1, 0),
             ("real_algebraic_numbers", 12, 0, 0),
             ("complex_algebraic_numbers", 16, 2, 1),
+            ("real_sets_and_inequalities", 19, 0, 0),
         ]
     );
+}
+
+#[test]
+fn real_sets_and_inequalities_slice_replays_19_rows_without_pending() {
+    let rs_slice = slice("real_sets_and_inequalities");
+    assert!(enabled(rs_slice));
+    assert!(
+        SLICES
+            .iter()
+            .filter(|s| !enabled(s))
+            .all(|s| s.name != "real_sets_and_inequalities")
+    );
+    let selection = select(rs_slice, vectors());
+    assert_eq!(selection.rows(), [19, 0, 0]);
+    let replay = replay(&selection);
+    assert_eq!((replay.compared, replay.usage, replay.budget), (19, 0, 0));
+    assert_known_real_sets_differences(&replay);
 }
 
 #[test]
@@ -4121,8 +4441,8 @@ fn the_pending_slices_are_counted() {
         rows[1],
         rows[2]
     );
-    assert_eq!(pending, ["number_fields", "real_sets_and_inequalities"]);
-    assert_eq!(rows, [25, 0, 0]);
+    assert_eq!(pending, ["number_fields"]);
+    assert_eq!(rows, [6, 0, 0]);
 }
 
 // An observation targeting an unregistered command or a still-pending root
@@ -4140,8 +4460,8 @@ fn an_observation_that_a_request_cannot_express_is_a_difference() {
     };
     let pending_op = Operation {
         name: "diff",
-        command: "ineq",
-        operands: &[("right", "0")],
+        command: "field-value",
+        operands: &[("field", "field(x^2 + 1, 0)")],
         inputs: &[],
         scope_free: false,
     };
@@ -4152,7 +4472,7 @@ fn an_observation_that_a_request_cannot_express_is_a_difference() {
         .unwrap();
     assert_eq!(
         observation_request(&pending_op, diff_row),
-        Request::new("ineq", "x", "x").with_operand("right", "0")
+        Request::new("field-value", "x", "x").with_operand("field", "field(x^2 + 1, 0)")
     );
     let Disposition::Compared(Err(found)) = observation(&pending_op, diff_row) else {
         panic!("pending command observation is not a difference");

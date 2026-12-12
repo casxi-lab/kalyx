@@ -283,6 +283,18 @@ pub fn serialize(outcome: &Outcome, context: &mut Context) -> Result<Vec<u8>> {
             |ctx| answer.format_display(ctx),
             context,
         ),
+        Ok(Settled::Value(Answer::RealSet(answer))) => write_precharged_answer_line(
+            outcome,
+            b"real-set",
+            |ctx| answer.format_display(ctx),
+            context,
+        ),
+        Ok(Settled::Value(Answer::RealRelation(answer))) => write_precharged_answer_line(
+            outcome,
+            b"relation",
+            |ctx| answer.format_display(ctx),
+            context,
+        ),
         Ok(Settled::State(state)) => {
             write_line(b"state", outcome, &[state_name(*state).to_vec()], context)
         }

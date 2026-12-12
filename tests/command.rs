@@ -38,7 +38,8 @@ use kalyx::real_roots::{
     ComplexAlgebraic, RealRoots, RootCount, count_real_roots, evaluate_algebraic_term,
     evaluate_complex_term,
 };
-use kalyx::syntax::{parse, parse_condition, parse_scope};
+use kalyx::real_sets::RealSet;
+use kalyx::syntax::{parse, parse_condition, parse_real_set, parse_scope};
 use kalyx::term::{CallClass, Term, TermKind};
 use kalyx::{
     Completeness, Context, Error, ErrorKind, Evidence, FaultKind, LimitAmount, LimitExceeded,
@@ -12680,4 +12681,758 @@ fn complex_rb_deep_nesting_passes_on_2_mib_stack() {
     handle
         .join()
         .expect("complex deep 2 MiB stack thread panicked");
+}
+
+// ---------------------------------------------------------------------------
+// Real sets and univariate rational inequalities (11 commands)
+
+/// Parses the single-line ASCII display grammar of `RealRelation`:
+/// `completeness=<complete|partial|unsolved>; solutions=<set>; domain=<set>[; residual=<cond>]`.
+fn parse_real_relation_display(
+    text: &str,
+    ctx: &mut Context,
+) -> (Completeness, RealSet, RealSet, Option<Term>) {
+    let parts: Vec<&str> = text.split("; ").collect();
+    assert!(
+        parts.len() == 3 || parts.len() == 4,
+        "unexpected relation display parts: {parts:?}"
+    );
+    let comp_str = parts[0]
+        .strip_prefix("completeness=")
+        .expect("missing completeness= prefix");
+    let completeness = match comp_str {
+        "complete" => Completeness::Complete,
+        "partial" => Completeness::PartialWithResidual,
+        "unsolved" => Completeness::Unsolved,
+        other => panic!("unexpected completeness token {other:?}"),
+    };
+    let sol_str = parts[1]
+        .strip_prefix("solutions=")
+        .expect("missing solutions= prefix");
+    let dom_str = parts[2]
+        .strip_prefix("domain=")
+        .expect("missing domain= prefix");
+    let solutions = parse_real_set(sol_str, ctx).expect("solutions set must parse");
+    let domain = parse_real_set(dom_str, ctx).expect("domain set must parse");
+    let residual = match (completeness, parts.get(3)) {
+        (Completeness::Complete, None) => None,
+        (Completeness::PartialWithResidual | Completeness::Unsolved, Some(part)) => {
+            let cond_str = part
+                .strip_prefix("residual=")
+                .expect("missing residual= prefix");
+            Some(parse_condition(cond_str, ctx).expect("residual condition must parse"))
+        }
+        other => panic!("mismatched completeness and residual parts: {other:?}"),
+    };
+    (completeness, solutions, domain, residual)
+}
+
+fn assert_fault_kind(error: &Error, fault: FaultKind) {
+    assert_eq!(
+        error.kind(),
+        ErrorKind::Fault(fault),
+        "unexpected error: {error:?}"
+    );
+}
+
+#[test]
+fn all_eleven_real_set_commands_positive_and_negative_cases() {
+    let mut ctx = context(Limits::new());
+
+    // 1. ineq
+    let out = execute(&Request::new("ineq", "x", "1/x > 0"), &mut ctx);
+    assert_eq!(
+        String::from_utf8(serialize(&out, &mut ctx).unwrap()).unwrap(),
+        "answer\t0\t0\t0\trelation\tcompleteness=complete; solutions=Ioi(0); domain=union(Iio(0), Ioi(0))\t-\t-\n"
+    );
+    assert_fault_kind(
+        error(&execute(&Request::new("ineq", "x", "1/0 > 0"), &mut ctx)),
+        FaultKind::DivisionByZero,
+    );
+    assert_fault_kind(
+        error(&execute(&Request::new("ineq", "x", "x < y"), &mut ctx)),
+        FaultKind::UnknownSymbol,
+    );
+    assert_fault_kind(
+        error(&execute(&Request::new("ineq", "pi", "x > 0"), &mut ctx)),
+        FaultKind::Unsupported,
+    );
+    assert_fault_kind(
+        error(&execute(
+            &Request::new("ineq", "x", "x > 0").with_operand("extra", "1"),
+            &mut ctx,
+        )),
+        FaultKind::Unsupported,
+    );
+
+    // 2. interval (ignores variable; rejects reversed endpoints and disconnected unions)
+    let out = execute(
+        &Request::new("interval", "", "Ico(0, root(x^2 - 2, 1))"),
+        &mut ctx,
+    );
+    assert_eq!(
+        String::from_utf8(serialize(&out, &mut ctx).unwrap()).unwrap(),
+        "answer\t0\t0\t0\treal-set\tIco(0, root(-2 + x^2, 1))\t-\t-\n"
+    );
+    let out_reals = execute(&Request::new("interval", "1bad", "reals()"), &mut ctx);
+    assert_eq!(
+        String::from_utf8(serialize(&out_reals, &mut ctx).unwrap()).unwrap(),
+        "answer\t0\t0\t0\treal-set\treals()\t-\t-\n"
+    );
+    assert_fault_kind(
+        error(&execute(
+            &Request::new("interval", "", "Icc(2, 1)"),
+            &mut ctx,
+        )),
+        FaultKind::InvalidInterval,
+    );
+    assert_fault_kind(
+        error(&execute(
+            &Request::new("interval", "", "union(Icc(0, 1), Icc(2, 3))"),
+            &mut ctx,
+        )),
+        FaultKind::InvalidInterval,
+    );
+
+    // 3. set
+    let out = execute(
+        &Request::new("set", "", "union(Icc(-1, 1), Ioo(1, 2))"),
+        &mut ctx,
+    );
+    assert_eq!(
+        String::from_utf8(serialize(&out, &mut ctx).unwrap()).unwrap(),
+        "answer\t0\t0\t0\treal-set\tIco(-1, 2)\t-\t-\n"
+    );
+    assert_fault_kind(
+        error(&execute(&Request::new("set", "", "[0, 1)"), &mut ctx)),
+        FaultKind::Syntax,
+    );
+    assert_fault_kind(
+        error(&execute(&Request::new("set", "", "Icc(x, 1)"), &mut ctx)),
+        FaultKind::UnknownSymbol,
+    );
+
+    // 4. set-union
+    let out = execute(
+        &Request::new("set-union", "", "Icc(-1, 1)").with_operand("right", "Ioo(1, 2)"),
+        &mut ctx,
+    );
+    assert_eq!(
+        String::from_utf8(serialize(&out, &mut ctx).unwrap()).unwrap(),
+        "answer\t0\t0\t0\treal-set\tIco(-1, 2)\t-\t-\n"
+    );
+    assert_fault_kind(
+        error(&execute(
+            &Request::new("set-union", "", "Icc(-1, 1)"),
+            &mut ctx,
+        )),
+        FaultKind::Syntax,
+    );
+    assert_fault_kind(
+        error(&execute(
+            &Request::new("set-union", "", "Icc(-1, 1)").with_operand("right", "Icc(2, 1)"),
+            &mut ctx,
+        )),
+        FaultKind::InvalidInterval,
+    );
+
+    // 5. set-intersect
+    let out = execute(
+        &Request::new("set-intersect", "", "Icc(-1, 1)").with_operand("right", "Ico(1, 2)"),
+        &mut ctx,
+    );
+    assert_eq!(
+        String::from_utf8(serialize(&out, &mut ctx).unwrap()).unwrap(),
+        "answer\t0\t0\t0\treal-set\tIcc(1, 1)\t-\t-\n"
+    );
+    assert_fault_kind(
+        error(&execute(
+            &Request::new("set-intersect", "", "Icc(-1, 1)"),
+            &mut ctx,
+        )),
+        FaultKind::Syntax,
+    );
+
+    // 6. set-difference
+    let out = execute(
+        &Request::new("set-difference", "", "Icc(-1, 1)").with_operand("right", "Icc(0, 0)"),
+        &mut ctx,
+    );
+    assert_eq!(
+        String::from_utf8(serialize(&out, &mut ctx).unwrap()).unwrap(),
+        "answer\t0\t0\t0\treal-set\tunion(Ico(-1, 0), Ioc(0, 1))\t-\t-\n"
+    );
+    assert_fault_kind(
+        error(&execute(
+            &Request::new("set-difference", "", "Icc(-1, 1)").with_operand("other", "Icc(0, 0)"),
+            &mut ctx,
+        )),
+        FaultKind::Unsupported,
+    );
+
+    // 7. set-complement
+    let out = execute(&Request::new("set-complement", "", "Icc(0, 0)"), &mut ctx);
+    assert_eq!(
+        String::from_utf8(serialize(&out, &mut ctx).unwrap()).unwrap(),
+        "answer\t0\t0\t0\treal-set\tunion(Iio(0), Ioi(0))\t-\t-\n"
+    );
+    assert_fault_kind(
+        error(&execute(&Request::new("set-complement", "", ""), &mut ctx)),
+        FaultKind::Syntax,
+    );
+
+    // 8. contains
+    let out_true = execute(
+        &Request::new("contains", "", "Icc(0, root(x^2 - 2, 1))")
+            .with_operand("point", "rootn(2, 2)"),
+        &mut ctx,
+    );
+    assert_eq!(
+        String::from_utf8(serialize(&out_true, &mut ctx).unwrap()).unwrap(),
+        "answer\t0\t0\t0\tquery\ttrue; evidence: proved\t-\t-\n"
+    );
+    let out_false = execute(
+        &Request::new("contains", "", "Ico(0, root(x^2 - 2, 1))")
+            .with_operand("point", "rootn(2, 2)"),
+        &mut ctx,
+    );
+    assert_eq!(
+        String::from_utf8(serialize(&out_false, &mut ctx).unwrap()).unwrap(),
+        "answer\t0\t0\t0\tquery\tfalse; evidence: refuted\t-\t-\n"
+    );
+    assert_fault_kind(
+        error(&execute(
+            &Request::new("contains", "", "Icc(0, 1)"),
+            &mut ctx,
+        )),
+        FaultKind::Syntax,
+    );
+    assert_fault_kind(
+        error(&execute(
+            &Request::new("contains", "", "Icc(0, 1)").with_operand("point", "x"),
+            &mut ctx,
+        )),
+        FaultKind::UnknownSymbol,
+    );
+
+    // 9. rel-and
+    let out = execute(
+        &Request::new("rel-and", "x", "1/x > 0").with_operand("right", "x <= 2"),
+        &mut ctx,
+    );
+    assert_eq!(
+        String::from_utf8(serialize(&out, &mut ctx).unwrap()).unwrap(),
+        "answer\t0\t0\t0\trelation\tcompleteness=complete; solutions=Ioc(0, 2); domain=union(Iio(0), Ioi(0))\t-\t-\n"
+    );
+    assert_fault_kind(
+        error(&execute(&Request::new("rel-and", "x", "1/x > 0"), &mut ctx)),
+        FaultKind::Syntax,
+    );
+
+    // 10. rel-or
+    let out = execute(
+        &Request::new("rel-or", "t", "t^2 < 1").with_operand("right", "t >= 1"),
+        &mut ctx,
+    );
+    assert_eq!(
+        String::from_utf8(serialize(&out, &mut ctx).unwrap()).unwrap(),
+        "answer\t0\t0\t0\trelation\tcompleteness=complete; solutions=Ioi(-1); domain=reals()\t-\t-\n"
+    );
+    assert_fault_kind(
+        error(&execute(
+            &Request::new("rel-or", "x", "x > 0").with_operand("right", "x < y"),
+            &mut ctx,
+        )),
+        FaultKind::UnknownSymbol,
+    );
+
+    // 11. rel-not
+    let out = execute(&Request::new("rel-not", "x", "1/x > 0"), &mut ctx);
+    assert_eq!(
+        String::from_utf8(serialize(&out, &mut ctx).unwrap()).unwrap(),
+        "answer\t0\t0\t0\trelation\tcompleteness=complete; solutions=Iio(0); domain=union(Iio(0), Ioi(0))\t-\t-\n"
+    );
+    assert_fault_kind(
+        error(&execute(&Request::new("rel-not", "1x", "x > 0"), &mut ctx)),
+        FaultKind::Syntax,
+    );
+}
+
+#[test]
+fn real_set_and_relation_value_kinds_display_and_roundtrip() {
+    // 1. Determinism across two independent runs and across construction orders.
+    let order_a = execute(
+        &Request::new("set", "", "union(Icc(2, 3), Ico(-1, 0), Icc(0, 1))"),
+        &mut context(Limits::new()),
+    );
+    let order_b = execute(
+        &Request::new("set", "", "union(Icc(0, 1), Ico(-1, 0), Icc(2, 3))"),
+        &mut context(Limits::new()),
+    );
+    let mut c1 = context(Limits::new());
+    let mut c2 = context(Limits::new());
+    let line_a = serialize(&order_a, &mut c1).unwrap();
+    let line_b = serialize(&order_b, &mut c2).unwrap();
+    assert_eq!(line_a, line_b);
+    assert_eq!(c1.output_used(), line_a.len() as u64);
+
+    // Output byte limit: exact passes, one below fails with OutputBytes and no partial output.
+    let exact_bytes = line_a.len() as u64;
+    let mut exact_ctx = context(Limits::new().with_max_output_bytes(exact_bytes));
+    assert_eq!(serialize(&order_a, &mut exact_ctx).unwrap(), line_a);
+    let mut tight_ctx = context(Limits::new().with_max_output_bytes(exact_bytes - 1));
+    assert_limit(
+        &serialize(&order_a, &mut tight_ctx).unwrap_err(),
+        LimitField::OutputBytes,
+    );
+
+    // Roundtrip `real-set` through `set_input` (`parse_real_set`).
+    let line_text = String::from_utf8(line_a).unwrap();
+    let cols: Vec<&str> = line_text.trim_end_matches('\n').split('\t').collect();
+    assert_eq!(
+        (cols[0], cols[4], cols[6], cols[7]),
+        ("answer", "real-set", "-", "-")
+    );
+    let mut rt_ctx = context(Limits::new());
+    let parsed_set = parse_real_set(cols[5], &mut rt_ctx).unwrap();
+    let Ok(Settled::Value(Answer::RealSet(actual_set))) = order_a.result() else {
+        panic!("expected Answer::RealSet");
+    };
+    assert!(actual_set.equals(&parsed_set, &mut rt_ctx).unwrap());
+
+    // 2. `relation` determinism, output bounds, and display-grammar roundtrip across
+    //    complete, partial, and unsolved states.
+    let rel_a = execute(
+        &Request::new("rel-and", "x", "1/x > 0").with_operand("right", "x <= 2"),
+        &mut context(Limits::new()),
+    );
+    let rel_b = execute(
+        &Request::new("rel-and", "x", "x <= 2").with_operand("right", "1/x > 0"),
+        &mut context(Limits::new()),
+    );
+    let rel_line_a = serialize(&rel_a, &mut context(Limits::new())).unwrap();
+    let rel_line_b = serialize(&rel_b, &mut context(Limits::new())).unwrap();
+    assert_eq!(rel_line_a, rel_line_b);
+
+    for (label, req) in [
+        ("complete", Request::new("ineq", "x", "1/x > 0")),
+        (
+            "partial",
+            Request::new("ineq", "x", "and(x > 0, sin(x) > 0)"),
+        ),
+        ("unsolved", Request::new("ineq", "x", "sin(x) > 0")),
+    ] {
+        let out = execute(&req, &mut context(Limits::new()));
+        let mut ser_ctx = context(Limits::new());
+        let bytes = serialize(&out, &mut ser_ctx).unwrap();
+        assert_eq!(ser_ctx.output_used(), bytes.len() as u64, "{label}");
+
+        let exact = bytes.len() as u64;
+        let mut tight = context(Limits::new().with_max_output_bytes(exact - 1));
+        assert_limit(
+            &serialize(&out, &mut tight).unwrap_err(),
+            LimitField::OutputBytes,
+        );
+
+        let text = String::from_utf8(bytes).unwrap();
+        let cols: Vec<&str> = text.trim_end_matches('\n').split('\t').collect();
+        assert_eq!(
+            (cols[0], cols[4], cols[6], cols[7]),
+            ("answer", "relation", "-", "-"),
+            "{label}"
+        );
+        let mut parse_ctx = context(Limits::new());
+        let (comp, sol, dom, res) = parse_real_relation_display(cols[5], &mut parse_ctx);
+        let Ok(Settled::Value(Answer::RealRelation(actual))) = out.result() else {
+            panic!("{label}: expected Answer::RealRelation");
+        };
+        assert_eq!(actual.completeness(), comp, "{label}");
+        assert!(
+            actual.solutions().equals(&sol, &mut parse_ctx).unwrap(),
+            "{label}"
+        );
+        assert!(
+            actual.domain().equals(&dom, &mut parse_ctx).unwrap(),
+            "{label}"
+        );
+        match (actual.residual(), &res) {
+            (None, None) => {}
+            (Some(a), Some(b)) => assert!(a.equals(b, &mut parse_ctx).unwrap(), "{label}"),
+            other => panic!("{label}: residual mismatch {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn rel_and_ineq_nested_frame_location() {
+    let mut ctx = context(Limits::new());
+
+    // Left relation fails in `ineq`: frames `[("rel-and", 0), ("ineq", 0)]`, LOCATION `0>ineq#0`.
+    let left_out = execute(
+        &Request::new("rel-and", "x", "1/0 > 0").with_operand("right", "x > 0"),
+        &mut ctx,
+    );
+    let left_err = error(&left_out);
+    assert_fault(left_err, FaultKind::DivisionByZero, Span::new(0, 3));
+    assert_eq!(frames(left_err), [("rel-and", 0), ("ineq", 0)]);
+    assert!(left_err.frames().len() - 1 <= nested_frames());
+    let left_line = String::from_utf8(serialize(&left_out, &mut ctx).unwrap()).unwrap();
+    let left_cols: Vec<&str> = left_line.trim_end_matches('\n').split('\t').collect();
+    assert_eq!(
+        (left_cols[0], left_cols[4], left_cols[11]),
+        ("error-at", "DivisionByZero", "0>ineq#0")
+    );
+
+    // Right relation fails in `ineq`: frames `[("rel-and", 1), ("ineq", 0)]`, LOCATION `1>ineq#0`.
+    let right_out = execute(
+        &Request::new("rel-and", "x", "x > 0").with_operand("right", "x < y"),
+        &mut ctx,
+    );
+    let right_err = error(&right_out);
+    assert_fault(right_err, FaultKind::UnknownSymbol, None);
+    assert_eq!(frames(right_err), [("rel-and", 1), ("ineq", 0)]);
+    assert!(right_err.frames().len() - 1 <= nested_frames());
+    let right_line = String::from_utf8(serialize(&right_out, &mut ctx).unwrap()).unwrap();
+    let right_cols: Vec<&str> = right_line.trim_end_matches('\n').split('\t').collect();
+    assert_eq!(
+        (right_cols[0], right_cols[4], right_cols[11]),
+        ("error-at", "UnknownSymbol", "1>ineq#0")
+    );
+
+    // `rel-or` right failure and `rel-not` left failure carry the same nested `ineq` frame.
+    let or_out = execute(
+        &Request::new("rel-or", "x", "x > 0").with_operand("right", "x < y"),
+        &mut ctx,
+    );
+    assert_eq!(frames(error(&or_out)), [("rel-or", 1), ("ineq", 0)]);
+    let or_line = String::from_utf8(serialize(&or_out, &mut ctx).unwrap()).unwrap();
+    assert_eq!(
+        or_line.trim_end_matches('\n').split('\t').nth(11),
+        Some("1>ineq#0")
+    );
+
+    let not_out = execute(&Request::new("rel-not", "x", "1/0 > 0"), &mut ctx);
+    assert_eq!(frames(error(&not_out)), [("rel-not", 0), ("ineq", 0)]);
+    let not_line = String::from_utf8(serialize(&not_out, &mut ctx).unwrap()).unwrap();
+    assert_eq!(
+        not_line.trim_end_matches('\n').split('\t').nth(11),
+        Some("0>ineq#0")
+    );
+}
+
+#[test]
+fn contains_membership_nested_frame_location() {
+    let req = Request::new("contains", "", "Icc(0, root(x^2 - 2, 1))")
+        .with_operand("point", "root(x^2 - 2, 1)");
+    let mut base_ctx = context(Limits::new());
+    let base_out = execute(&req, &mut base_ctx);
+    assert!(base_out.result().is_ok());
+    let total_work = base_ctx.work_used();
+    assert!(total_work > 2);
+
+    // At `total_work - 1`, parsing both operands has completed and the final
+    // membership comparison inside `RealSet::contains` hits `ResourceLimit(Work)`
+    // with the nested `membership` cause frame.
+    let mut tight_ctx = context(Limits::new().with_max_work(total_work - 1));
+    let tight_out = execute(&req, &mut tight_ctx);
+    let err = error(&tight_out);
+    assert_limit(err, LimitField::Work);
+    assert_eq!(frames(err), [("contains", 0), ("membership", 0)]);
+    assert!(err.frames().len() - 1 <= nested_frames());
+
+    let mut fb_ctx = context(Limits::new());
+    let fb_line = String::from_utf8(serialize(&tight_out, &mut fb_ctx).unwrap()).unwrap();
+    let cols: Vec<&str> = fb_line.trim_end_matches('\n').split('\t').collect();
+    assert_eq!(
+        (cols[0], cols[4], cols[11]),
+        ("error-at", "ResourceLimit", "0>membership#0")
+    );
+}
+
+#[test]
+fn real_sets_commands_representative_inputs_exact_limits_and_cancellation() {
+    struct RepCase {
+        label: &'static str,
+        request: Request,
+        expected_line: &'static str,
+    }
+
+    let cases = [
+        RepCase {
+            label: "rep-ineq",
+            request: Request::new("ineq", "x", "1/x > 0"),
+            expected_line: "answer\t0\t0\t0\trelation\tcompleteness=complete; solutions=Ioi(0); domain=union(Iio(0), Ioi(0))\t-\t-\n",
+        },
+        RepCase {
+            label: "rep-interval",
+            request: Request::new("interval", "", "Ico(0, root(x^2 - 2, 1))"),
+            expected_line: "answer\t0\t0\t0\treal-set\tIco(0, root(-2 + x^2, 1))\t-\t-\n",
+        },
+        RepCase {
+            label: "rep-set",
+            request: Request::new("set", "", "union(Icc(-1, 1), Ioo(1, 2))"),
+            expected_line: "answer\t0\t0\t0\treal-set\tIco(-1, 2)\t-\t-\n",
+        },
+        RepCase {
+            label: "rep-set-union",
+            request: Request::new("set-union", "", "Icc(-1, 1)").with_operand("right", "Ioo(1, 2)"),
+            expected_line: "answer\t0\t0\t0\treal-set\tIco(-1, 2)\t-\t-\n",
+        },
+        RepCase {
+            label: "rep-set-intersect",
+            request: Request::new("set-intersect", "", "Icc(-1, 1)")
+                .with_operand("right", "Ico(1, 2)"),
+            expected_line: "answer\t0\t0\t0\treal-set\tIcc(1, 1)\t-\t-\n",
+        },
+        RepCase {
+            label: "rep-set-difference",
+            request: Request::new("set-difference", "", "Icc(-1, 1)")
+                .with_operand("right", "Icc(0, 0)"),
+            expected_line: "answer\t0\t0\t0\treal-set\tunion(Ico(-1, 0), Ioc(0, 1))\t-\t-\n",
+        },
+        RepCase {
+            label: "rep-set-complement",
+            request: Request::new("set-complement", "", "Icc(0, 0)"),
+            expected_line: "answer\t0\t0\t0\treal-set\tunion(Iio(0), Ioi(0))\t-\t-\n",
+        },
+        RepCase {
+            label: "rep-contains",
+            request: Request::new("contains", "", "Icc(0, root(x^2 - 2, 1))")
+                .with_operand("point", "rootn(2, 2)"),
+            expected_line: "answer\t0\t0\t0\tquery\ttrue; evidence: proved\t-\t-\n",
+        },
+        RepCase {
+            label: "rep-rel-and",
+            request: Request::new("rel-and", "x", "1/x > 0").with_operand("right", "x <= 2"),
+            expected_line: "answer\t0\t0\t0\trelation\tcompleteness=complete; solutions=Ioc(0, 2); domain=union(Iio(0), Ioi(0))\t-\t-\n",
+        },
+        RepCase {
+            label: "rep-rel-or",
+            request: Request::new("rel-or", "t", "t^2 < 1").with_operand("right", "t >= 1"),
+            expected_line: "answer\t0\t0\t0\trelation\tcompleteness=complete; solutions=Ioi(-1); domain=reals()\t-\t-\n",
+        },
+        RepCase {
+            label: "rep-rel-not",
+            request: Request::new("rel-not", "x", "1/x > 0"),
+            expected_line: "answer\t0\t0\t0\trelation\tcompleteness=complete; solutions=Iio(0); domain=union(Iio(0), Ioi(0))\t-\t-\n",
+        },
+    ];
+
+    let sentinel = Storage::new(7, 42);
+    let roomy = Limits::new()
+        .with_max_work(500_000)
+        .with_max_nodes(32_768)
+        .with_max_storage_bytes(4 * 1024 * 1024)
+        .with_max_output_bytes(65_536);
+
+    for case in &cases {
+        // Measure baseline work, peak nodes, peak storage bytes, and output bytes.
+        let mut base = context(roomy);
+        let _tok = base.reserve(sentinel).unwrap();
+        let outcome = execute(&case.request, &mut base);
+        assert!(
+            outcome.result().is_ok(),
+            "{}: baseline failed: {:?}",
+            case.label,
+            outcome.result()
+        );
+        assert_eq!(
+            base.retained(),
+            sentinel,
+            "{}: retained after execute",
+            case.label
+        );
+        let exec_work = base.work_used();
+        let line = serialize(&outcome, &mut base).unwrap();
+        assert_eq!(
+            String::from_utf8(line.clone()).unwrap(),
+            case.expected_line,
+            "{}",
+            case.label
+        );
+        assert_eq!(
+            base.retained(),
+            sentinel,
+            "{}: retained after serialize",
+            case.label
+        );
+        let total_work = base.work_used();
+        let out_bytes = line.len() as u64;
+
+        // Exact and one-below `max_work` on `execute`.
+        assert!(exec_work > 0, "{}: exec_work", case.label);
+        let mut w_ok = context(roomy.with_max_work(exec_work));
+        let _tok = w_ok.reserve(sentinel).unwrap();
+        assert!(
+            execute(&case.request, &mut w_ok).result().is_ok(),
+            "{}: exact work",
+            case.label
+        );
+        assert_eq!(w_ok.retained(), sentinel);
+        let mut w_fail = context(roomy.with_max_work(exec_work - 1));
+        let _tok = w_fail.reserve(sentinel).unwrap();
+        let w_out = execute(&case.request, &mut w_fail);
+        assert_limit(error(&w_out), LimitField::Work);
+        assert_eq!(w_fail.retained(), sentinel);
+
+        // Exact and one-below `max_output_bytes` on `serialize`.
+        let mut o_ok = context(roomy.with_max_output_bytes(out_bytes));
+        let _tok = o_ok.reserve(sentinel).unwrap();
+        assert_eq!(serialize(&outcome, &mut o_ok).unwrap(), line);
+        assert_eq!(o_ok.retained(), sentinel);
+        let mut o_fail = context(roomy.with_max_output_bytes(out_bytes - 1));
+        let _tok = o_fail.reserve(sentinel).unwrap();
+        assert_limit(
+            &serialize(&outcome, &mut o_fail).unwrap_err(),
+            LimitField::OutputBytes,
+        );
+        assert_eq!(o_fail.retained(), sentinel);
+
+        // Exact and one-below `max_nodes` via binary search.
+        let mut lo_n = sentinel.nodes;
+        let mut hi_n = 32_768_u64;
+        while lo_n < hi_n {
+            let mid = lo_n + (hi_n - lo_n) / 2;
+            let mut c = context(roomy.with_max_nodes(mid));
+            let _tok = c.reserve(sentinel).unwrap();
+            if execute(&case.request, &mut c).result().is_ok() {
+                hi_n = mid;
+            } else {
+                lo_n = mid + 1;
+            }
+        }
+        assert!(lo_n > sentinel.nodes, "{}: exact nodes", case.label);
+        let mut n_fail = context(roomy.with_max_nodes(lo_n - 1));
+        let _tok = n_fail.reserve(sentinel).unwrap();
+        assert_limit(
+            error(&execute(&case.request, &mut n_fail)),
+            LimitField::Nodes,
+        );
+        assert_eq!(n_fail.retained(), sentinel);
+
+        // Exact and one-below `max_storage_bytes` via binary search.
+        let mut lo_s = sentinel.bytes;
+        let mut hi_s = 4 * 1024 * 1024_u64;
+        while lo_s < hi_s {
+            let mid = lo_s + (hi_s - lo_s) / 2;
+            let mut c = context(roomy.with_max_storage_bytes(mid));
+            let _tok = c.reserve(sentinel).unwrap();
+            if execute(&case.request, &mut c).result().is_ok() {
+                hi_s = mid;
+            } else {
+                lo_s = mid + 1;
+            }
+        }
+        assert!(lo_s > sentinel.bytes, "{}: exact storage", case.label);
+        let mut s_fail = context(roomy.with_max_storage_bytes(lo_s - 1));
+        let _tok = s_fail.reserve(sentinel).unwrap();
+        assert_limit(
+            error(&execute(&case.request, &mut s_fail)),
+            LimitField::StorageBytes,
+        );
+        assert_eq!(s_fail.retained(), sentinel);
+
+        // Exhaustive 1..=K cancellation rollback on `execute` and `serialize`.
+        let exec_probe = CountingProbe::never();
+        let mut exec_count_ctx = observed(roomy, FakeClock::at(0), &exec_probe);
+        let _tok = exec_count_ctx.reserve(sentinel).unwrap();
+        let c_out = execute(&case.request, &mut exec_count_ctx);
+        assert!(c_out.result().is_ok());
+        let exec_checks = exec_probe.polls();
+        assert!(exec_checks > 0 && total_work > exec_work);
+
+        for k in 1..=exec_checks {
+            let probe = CountingProbe::after(k - 1);
+            let mut c = observed(roomy, FakeClock::at(0), &probe);
+            let _tok = c.reserve(sentinel).unwrap();
+            let out = execute(&case.request, &mut c);
+            assert_eq!(
+                error(&out).kind(),
+                ErrorKind::Cancelled,
+                "{}: execute cancel at {k}/{exec_checks}",
+                case.label
+            );
+            assert_eq!(probe.polls(), k, "{}: execute polls at {k}", case.label);
+            assert_eq!(
+                c.retained(),
+                sentinel,
+                "{}: exec retained at {k}",
+                case.label
+            );
+        }
+
+        let ser_probe = CountingProbe::never();
+        let mut ser_count_ctx = observed(roomy, FakeClock::at(0), &ser_probe);
+        let _tok = ser_count_ctx.reserve(sentinel).unwrap();
+        let _ = serialize(&outcome, &mut ser_count_ctx).unwrap();
+        let ser_checks = ser_probe.polls();
+        assert!(ser_checks > 0);
+        for k in 1..=ser_checks {
+            let probe = CountingProbe::after(k - 1);
+            let mut c = observed(roomy, FakeClock::at(0), &probe);
+            let _tok = c.reserve(sentinel).unwrap();
+            let err = serialize(&outcome, &mut c).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::Cancelled,
+                "{}: serialize cancel at {k}/{ser_checks}",
+                case.label
+            );
+            assert_eq!(probe.polls(), k, "{}: serialize polls at {k}", case.label);
+            assert_eq!(
+                c.retained(),
+                sentinel,
+                "{}: ser retained at {k}",
+                case.label
+            );
+        }
+    }
+
+    // Representative `parse_real_set` multi-interval input (exact limits + 1..=K cancel).
+    let parse_src = "union(Iio(-1), Icc(0, root(x^2 - 2, 1)), Ioi(2))";
+    let mut base = context(roomy);
+    let _tok = base.reserve(sentinel).unwrap();
+    let parsed = parse_real_set(parse_src, &mut base).unwrap();
+    assert_eq!(parsed.intervals().len(), 3);
+    let parse_work = base.work_used();
+    let displayed = parsed.format_display(&mut base).unwrap();
+    assert_eq!(
+        displayed,
+        "union(Iio(-1), Icc(0, root(-2 + x^2, 1)), Ioi(2))"
+    );
+    assert_eq!(base.retained(), sentinel);
+
+    let mut pw_fail = context(roomy.with_max_work(parse_work - 1));
+    let _tok = pw_fail.reserve(sentinel).unwrap();
+    assert_limit(
+        &parse_real_set(parse_src, &mut pw_fail).unwrap_err(),
+        LimitField::Work,
+    );
+    assert_eq!(pw_fail.retained(), sentinel);
+
+    let mut po_fail = context(roomy.with_max_output_bytes(displayed.len() as u64 - 1));
+    let _tok = po_fail.reserve(sentinel).unwrap();
+    assert_limit(
+        &parsed.format_display(&mut po_fail).unwrap_err(),
+        LimitField::OutputBytes,
+    );
+    assert_eq!(po_fail.retained(), sentinel);
+
+    let probe = CountingProbe::never();
+    let mut count_ctx = observed(roomy, FakeClock::at(0), &probe);
+    let _tok = count_ctx.reserve(sentinel).unwrap();
+    let _ = parse_real_set(parse_src, &mut count_ctx).unwrap();
+    let parse_checks = probe.polls();
+    for k in 1..=parse_checks {
+        let p = CountingProbe::after(k - 1);
+        let mut c = observed(roomy, FakeClock::at(0), &p);
+        let _tok = c.reserve(sentinel).unwrap();
+        assert_eq!(
+            parse_real_set(parse_src, &mut c).unwrap_err().kind(),
+            ErrorKind::Cancelled,
+            "parse_real_set cancel at {k}/{parse_checks}"
+        );
+        assert_eq!(p.polls(), k);
+        assert_eq!(c.retained(), sentinel);
+    }
 }

@@ -61,7 +61,8 @@ impl Signature {
     /// the signature of `eval`, `expand`, `diff`, `discriminant`, `squarefree`,
     /// `roots`, `simplify`, `factor`, `apart`, `rat-diff`, `alg`, `minpoly`,
     /// `complex`, `complex-roots`, `conjugate`, `norm2`, `complex-minpoly`,
-    /// `complex-real`, and `complex-imag`.
+    /// `complex-real`, `complex-imag`, `ineq`, `interval`, `set`,
+    /// `set-complement`, and `rel-not`.
     pub(super) const INPUT_ONLY: Self = Self { roles: &[] };
 }
 
