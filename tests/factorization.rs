@@ -1820,7 +1820,7 @@ fn seeded_random_factor_and_apart_requests_never_panic() {
     let max_nested = contract_bound("$d = ");
     let max_fallback = contract_bound("$B = ");
     assert_eq!(max_nested, 1);
-    assert_eq!(max_fallback, 674);
+    assert_eq!(max_fallback, 818);
 
     let handle = std::thread::Builder::new()
         .stack_size(2 * 1024 * 1024)

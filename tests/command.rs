@@ -34,7 +34,10 @@ use kalyx::functions::{FunctionValue, SeriesExpansion};
 use kalyx::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRing};
 use kalyx::number::Rational;
 use kalyx::polynomial::{Polynomial, PolynomialRing};
-use kalyx::real_roots::{RealRoots, RootCount, count_real_roots, evaluate_algebraic_term};
+use kalyx::real_roots::{
+    ComplexAlgebraic, RealRoots, RootCount, count_real_roots, evaluate_algebraic_term,
+    evaluate_complex_term,
+};
 use kalyx::syntax::{parse, parse_condition, parse_scope};
 use kalyx::term::{CallClass, Term, TermKind};
 use kalyx::{
@@ -11763,4 +11766,918 @@ fn deep_substitution_and_at_commands_pass_on_a_2_mib_stack() {
     handle
         .join()
         .expect("deep subs/f-subs/at 2 MiB stack thread panicked");
+}
+
+// ---------------------------------------------------------------------------
+// Complex algebraic numbers: 11 commands, 3 value kinds, and resource bounds
+
+#[test]
+fn all_11_complex_commands_have_positive_and_negative_cases() {
+    // 1. `complex`: positive (Gaussian division, ignores `variable`) & negative (div by zero, unknown symbol).
+    let (out, ctx) = run(
+        &Request::new("complex", "1invalid_ignored", "(1 + 2*i)/(3 - 4*i)"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    let Settled::Value(Answer::ComplexAlgebraic(val)) = out.result().as_ref().unwrap() else {
+        panic!("expected Answer::ComplexAlgebraic");
+    };
+    let mut check_ctx = context(wide());
+    let expected = evaluate_complex_term(
+        &parse("-1/5 + 2/5*i", &mut check_ctx).unwrap(),
+        &mut check_ctx,
+    )
+    .unwrap();
+    assert_eq!(
+        val.equals(&expected, &mut check_ctx).unwrap(),
+        Evidence::Proved
+    );
+    assert_eq!(
+        line(&out),
+        "answer\t0\t0\t0\tcomplex-algebraic\tcroot(1/5 + 2/5*x + x^2, 1)\t-\t-\n"
+    );
+
+    let (bad_div, ctx) = run(&Request::new("complex", "", "i/0"), Limits::new());
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(
+        error(&bad_div).kind(),
+        ErrorKind::Fault(FaultKind::DivisionByZero)
+    );
+    assert_eq!(frames(error(&bad_div)), [("complex", 0)]);
+
+    let (bad_sym, ctx) = run(&Request::new("complex", "", "x + i"), Limits::new());
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(
+        error(&bad_sym).kind(),
+        ErrorKind::Fault(FaultKind::UnknownSymbol)
+    );
+
+    // 2. `complex-roots`: positive (multiplicities & cubic) & negative (zero polynomial, bad variable).
+    let (out, ctx) = run(
+        &Request::new("complex-roots", "x", "(x^2 + 1)^2"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(
+        line(&out),
+        "answer\t0\t0\t0\tcomplex-roots\tcroot(1 + x^2, 0); multiplicity: 2; croot(1 + x^2, 1); multiplicity: 2\t-\t-\n"
+    );
+
+    let (empty_out, ctx) = run(&Request::new("complex-roots", "x", "5"), Limits::new());
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(
+        line(&empty_out),
+        "answer\t0\t0\t0\tcomplex-roots\t[]\t-\t-\n"
+    );
+
+    let (zero_out, ctx) = run(&Request::new("complex-roots", "x", "0"), Limits::new());
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(
+        error(&zero_out).kind(),
+        ErrorKind::Fault(FaultKind::OutsideDomain)
+    );
+    assert_eq!(frames(error(&zero_out)), [("complex-roots", 0)]);
+
+    let (bad_var, _) = run(
+        &Request::new("complex-roots", "pi", "x^2 + 1"),
+        Limits::new(),
+    );
+    assert_eq!(
+        error(&bad_var).kind(),
+        ErrorKind::Fault(FaultKind::Unsupported)
+    );
+    assert!(error(&bad_var).frames().is_empty());
+
+    // 3. `complex-root`: positive (named variable & cubic) & negative (out-of-range, negative, non-int, exponent limit).
+    let (out, ctx) = run(
+        &Request::new("complex-root", "t", "t^3 - 2").with_operand("index", "1"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(
+        line(&out),
+        "answer\t0\t0\t0\tcomplex-algebraic\tcroot(-2 + x^3, 1)\t-\t-\n"
+    );
+
+    for (idx_text, expected_kind, expected_idx) in [
+        ("2", ErrorKind::Fault(FaultKind::OutsideDomain), 0_u64),
+        ("-1", ErrorKind::Fault(FaultKind::OutsideDomain), 1_u64),
+        ("1/2", ErrorKind::Fault(FaultKind::OutsideDomain), 1_u64),
+        ("i", ErrorKind::Fault(FaultKind::OutsideDomain), 1_u64),
+    ] {
+        let (bad, ctx) = run(
+            &Request::new("complex-root", "x", "x^2 + 1").with_operand("index", idx_text),
+            Limits::new(),
+        );
+        assert_eq!(ctx.retained(), Storage::ZERO);
+        assert_eq!(error(&bad).kind(), expected_kind, "index={idx_text}");
+        assert_eq!(frames(error(&bad)), [("complex-root", expected_idx)]);
+    }
+    let (big_idx, _) = run(
+        &Request::new("complex-root", "x", "x^2 + 1").with_operand("index", "5000"),
+        Limits::new(),
+    );
+    assert_limit(error(&big_idx), LimitField::Exponent);
+    assert_eq!(frames(error(&big_idx)), [("complex-root", 1)]);
+
+    // 4. `conjugate`: positive (cubic & Gaussian, ignores variable) & negative (extra role, non-algebraic).
+    let (out, ctx) = run(
+        &Request::new("conjugate", "pi", "croot(-2 + x^3, 1)"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(
+        line(&out),
+        "answer\t0\t0\t0\tcomplex-algebraic\tcroot(-2 + x^3, 0)\t-\t-\n"
+    );
+    let (bad_conj, _) = run(&Request::new("conjugate", "", "pi"), Limits::new());
+    assert_eq!(
+        error(&bad_conj).kind(),
+        ErrorKind::Fault(FaultKind::OutsideDomain)
+    );
+
+    // 5. `norm2`: positive (Gaussian & cubic) & negative (extra role, symbolic input).
+    let (out, ctx) = run(&Request::new("norm2", "1ignored", "3 + 4*i"), Limits::new());
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(line(&out), "answer\t0\t0\t0\treal-algebraic\t25\t-\t-\n");
+
+    let (cubic_n2, ctx) = run(
+        &Request::new("norm2", "", "croot(-2 + x^3, 1)"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(
+        line(&cubic_n2),
+        "answer\t0\t0\t0\treal-algebraic\troot(-4 + x^3, 0)\t-\t-\n"
+    );
+
+    let (bad_n2, _) = run(
+        &Request::new("norm2", "", "1").with_operand("right", "2"),
+        Limits::new(),
+    );
+    assert_eq!(
+        error(&bad_n2).kind(),
+        ErrorKind::Fault(FaultKind::Unsupported)
+    );
+
+    // 6. `principal-root`: positive (`-8` deg 3 -> `1 + i*sqrt(3)`, `-1` deg 2 -> `i`) & negative (deg 0, -2, non-int, > max_exponent).
+    let (out, ctx) = run(
+        &Request::new("principal-root", "pi", "-8").with_operand("degree", "3"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(
+        line(&out),
+        "answer\t0\t0\t0\tcomplex-algebraic\tcroot(4 - 2*x + x^2, 1)\t-\t-\n"
+    );
+
+    for bad_deg in ["0", "-2", "3/2", "x"] {
+        let (bad, ctx) = run(
+            &Request::new("principal-root", "", "1").with_operand("degree", bad_deg),
+            Limits::new(),
+        );
+        assert_eq!(ctx.retained(), Storage::ZERO);
+        assert_eq!(
+            error(&bad).kind(),
+            ErrorKind::Fault(FaultKind::OutsideDomain),
+            "degree={bad_deg}"
+        );
+        assert_eq!(frames(error(&bad)), [("principal-root", 1)]);
+    }
+    let (big_deg, _) = run(
+        &Request::new("principal-root", "", "1").with_operand("degree", "5000"),
+        Limits::new(),
+    );
+    assert_limit(error(&big_deg), LimitField::Exponent);
+    assert_eq!(frames(error(&big_deg)), [("principal-root", 1)]);
+
+    // 7. `complex-minpoly`: positive (Gaussian integer in named variable `t`) & negative (invalid variable, transcendental).
+    let (out, ctx) = run(
+        &Request::new("complex-minpoly", "t", "1 + i"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(line(&out), "value\t0\t0\t0\t2 - 2*t + t^2\n");
+
+    let (bad_mp, _) = run(
+        &Request::new("complex-minpoly", "1x", "1 + i"),
+        Limits::new(),
+    );
+    assert_eq!(error(&bad_mp).kind(), ErrorKind::Fault(FaultKind::Syntax));
+    assert!(error(&bad_mp).frames().is_empty());
+
+    // 8. `complex-at`: positive (named variable) & negative (excluded hole, missing point).
+    let (out, ctx) = run(
+        &Request::new("complex-at", "t", "t^2 + 1").with_operand("point", "i"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(line(&out), "answer\t0\t0\t0\tcomplex-algebraic\t0\t-\t-\n");
+
+    let (missing_pt, _) = run(&Request::new("complex-at", "x", "x + 1"), Limits::new());
+    assert_eq!(
+        error(&missing_pt).kind(),
+        ErrorKind::Fault(FaultKind::Syntax)
+    );
+    assert!(error(&missing_pt).message().ends_with("point"));
+
+    // 9. `complex-equal`: positive (true/false with `Answer::Query` + `Truth`/`Evidence`,
+    //    including default-limits integration check for `rootn(3+4*i, 2)` vs `2 + i`) & negative.
+    let (eq_true, ctx) = run(
+        &Request::new("complex-equal", "pi", "rootn(3 + 4*i, 2)").with_operand("right", "2 + i"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    let Settled::Value(Answer::Query(q)) = eq_true.result().as_ref().unwrap() else {
+        panic!("expected Answer::Query for complex-equal");
+    };
+    assert_eq!(q.truth(), Truth::True);
+    assert_eq!(q.evidence(), Evidence::Proved);
+    assert!(q.condition().is_none());
+    assert!(q.scope().is_empty());
+    assert_eq!(
+        line(&eq_true),
+        "answer\t0\t0\t0\tquery\ttrue; evidence: proved\t-\t-\n"
+    );
+
+    let (eq_false, ctx) = run(
+        &Request::new("complex-equal", "", "i").with_operand("right", "-i"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    let Settled::Value(Answer::Query(qf)) = eq_false.result().as_ref().unwrap() else {
+        panic!("expected Answer::Query for complex-equal");
+    };
+    assert_eq!(qf.truth(), Truth::False);
+    assert_eq!(qf.evidence(), Evidence::Refuted);
+    assert_eq!(
+        line(&eq_false),
+        "answer\t0\t0\t0\tquery\tfalse; evidence: refuted\t-\t-\n"
+    );
+
+    let (bad_eq, _) = run(
+        &Request::new("complex-equal", "", "i").with_operand("right", "1/0"),
+        Limits::new(),
+    );
+    assert_eq!(
+        error(&bad_eq).kind(),
+        ErrorKind::Fault(FaultKind::DivisionByZero)
+    );
+    assert_eq!(frames(error(&bad_eq)), [("complex-equal", 1)]);
+
+    // 10. `complex-real`: positive (Gaussian & cubic) & negative (symbolic).
+    let (out, ctx) = run(
+        &Request::new("complex-real", "pi", "3 + 4*i"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(line(&out), "answer\t0\t0\t0\treal-algebraic\t3\t-\t-\n");
+
+    let (cubic_re, ctx) = run(
+        &Request::new("complex-real", "", "croot(-2 + x^3, 1)"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(
+        line(&cubic_re),
+        "answer\t0\t0\t0\treal-algebraic\troot(1/4 + x^3, 0)\t-\t-\n"
+    );
+
+    let (bad_re, _) = run(&Request::new("complex-real", "", "y"), Limits::new());
+    assert_eq!(
+        error(&bad_re).kind(),
+        ErrorKind::Fault(FaultKind::UnknownSymbol)
+    );
+
+    // 11. `complex-imag`: positive (Gaussian & cubic) & negative (transcendental).
+    let (out, ctx) = run(
+        &Request::new("complex-imag", "pi", "3 + 4*i"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(line(&out), "answer\t0\t0\t0\treal-algebraic\t4\t-\t-\n");
+
+    let (cubic_im, ctx) = run(
+        &Request::new("complex-imag", "", "croot(-2 + x^3, 1)"),
+        Limits::new(),
+    );
+    assert_eq!(ctx.retained(), Storage::ZERO);
+    assert_eq!(
+        line(&cubic_im),
+        "answer\t0\t0\t0\treal-algebraic\troot(-27/16 + x^6, 1)\t-\t-\n"
+    );
+
+    let (bad_im, _) = run(&Request::new("complex-imag", "", "sin(1)"), Limits::new());
+    assert_eq!(
+        error(&bad_im).kind(),
+        ErrorKind::Fault(FaultKind::OutsideDomain)
+    );
+}
+
+/// Display-grammar parser for the `complex-roots` value kind (`"[]"` or
+/// `; `-separated `<complex-text>; multiplicity: <N>`).
+fn parse_complex_roots_display(text: &str, context: &mut Context) -> Vec<(ComplexAlgebraic, u64)> {
+    if text == "[]" {
+        return Vec::new();
+    }
+    let parts: Vec<&str> = text.split("; ").collect();
+    assert_eq!(
+        parts.len() % 2,
+        0,
+        "complex-roots display must alternate `<complex>; multiplicity: <N>`: {text:?}"
+    );
+    let mut out = Vec::with_capacity(parts.len() / 2);
+    for [expr_text, mult_text] in parts.as_chunks::<2>().0 {
+        let term = parse(expr_text, context).unwrap();
+        let val = evaluate_complex_term(&term, context).unwrap();
+        let mult_str = mult_text
+            .strip_prefix("multiplicity: ")
+            .unwrap_or_else(|| panic!("missing multiplicity prefix in {mult_text:?}"));
+        let mult: u64 = mult_str.parse().unwrap();
+        assert!(mult >= 1);
+        out.push((val, mult));
+    }
+    out
+}
+
+#[test]
+fn complex_value_kinds_display_determinism_output_bounds_and_roundtrip() {
+    let mut wide_ctx = context(wide());
+
+    // 1. `complex-algebraic`: deterministic across runs & construction orders,
+    //    exact output-byte charging, tight `max_output_bytes`, and input-grammar roundtrip.
+    let req_a = Request::new("complex-root", "t", "t^3 - 2").with_operand("index", "1");
+    let req_b = Request::new("complex-root", "x", "(x - 7)*(x^3 - 2)").with_operand("index", "1");
+    let req_c = Request::new("complex", "", "croot(x^3 - 2, 1)");
+    let out_a = execute(&req_a, &mut context(Limits::new()));
+    let out_b = execute(&req_b, &mut context(Limits::new()));
+    let out_c = execute(&req_c, &mut context(Limits::new()));
+
+    let mut c1 = context(Limits::new());
+    let b1 = serialize(&out_a, &mut c1).unwrap();
+    let mut c2 = context(Limits::new());
+    let b2 = serialize(&out_b, &mut c2).unwrap();
+    let mut c3 = context(Limits::new());
+    let b3 = serialize(&out_c, &mut c3).unwrap();
+    assert_eq!(
+        b1,
+        b"answer\t0\t0\t0\tcomplex-algebraic\tcroot(-2 + x^3, 1)\t-\t-\n"
+    );
+    assert_eq!(b1, b2);
+    assert_eq!(b1, b3);
+    assert_eq!(c1.output_used(), b1.len() as u64);
+
+    let len = b1.len() as u64;
+    let mut exact = context(Limits::new().with_max_output_bytes(len));
+    assert_eq!(serialize(&out_a, &mut exact).unwrap(), b1);
+    assert_eq!(exact.output_used(), len);
+    let mut tight = context(Limits::new().with_max_output_bytes(len - 1));
+    assert_limit(
+        &serialize(&out_a, &mut tight).unwrap_err(),
+        LimitField::OutputBytes,
+    );
+    assert_eq!(tight.retained(), Storage::ZERO);
+
+    for req in [
+        Request::new("complex", "", "3/7"),
+        Request::new("complex", "", "1 + 2*i"),
+        Request::new("complex-root", "x", "x^3 - 2").with_operand("index", "0"),
+        Request::new("complex-root", "x", "x^3 - 2").with_operand("index", "1"),
+        Request::new("complex-root", "x", "x^3 - 2").with_operand("index", "2"),
+        Request::new("principal-root", "", "-8").with_operand("degree", "3"),
+    ] {
+        let out = execute(&req, &mut wide_ctx);
+        let Settled::Value(Answer::ComplexAlgebraic(val)) = out.result().as_ref().unwrap() else {
+            panic!("expected Answer::ComplexAlgebraic for {req:?}");
+        };
+        let displayed = val.format_display(&mut wide_ctx).unwrap();
+        let reparsed = parse(&displayed, &mut wide_ctx).unwrap();
+        let re_eval = evaluate_complex_term(&reparsed, &mut wide_ctx).unwrap();
+        assert_eq!(
+            val.equals(&re_eval, &mut wide_ctx).unwrap(),
+            Evidence::Proved,
+            "complex-algebraic roundtrip failed for {displayed}"
+        );
+    }
+
+    // 2. `complex-roots`: deterministic, exact output-byte bounds, empty `"[]"` and multi-root
+    //    display-grammar roundtrip.
+    for poly in ["5", "(x^2 + 1)^2", "x^3 - 2"] {
+        let out_1 = execute(
+            &Request::new("complex-roots", "x", poly),
+            &mut context(Limits::new()),
+        );
+        let out_2 = execute(
+            &Request::new("complex-roots", "x", poly),
+            &mut context(Limits::new()),
+        );
+        let mut r1 = context(Limits::new());
+        let rb1 = serialize(&out_1, &mut r1).unwrap();
+        let mut r2 = context(Limits::new());
+        let rb2 = serialize(&out_2, &mut r2).unwrap();
+        assert_eq!(rb1, rb2);
+        assert_eq!(r1.output_used(), rb1.len() as u64);
+
+        let rlen = rb1.len() as u64;
+        let mut rexact = context(Limits::new().with_max_output_bytes(rlen));
+        assert_eq!(serialize(&out_1, &mut rexact).unwrap(), rb1);
+        let mut rtight = context(Limits::new().with_max_output_bytes(rlen - 1));
+        assert_limit(
+            &serialize(&out_1, &mut rtight).unwrap_err(),
+            LimitField::OutputBytes,
+        );
+        assert_eq!(rtight.retained(), Storage::ZERO);
+
+        let Settled::Value(Answer::ComplexRoots(roots)) = out_1.result().as_ref().unwrap() else {
+            panic!("expected Answer::ComplexRoots");
+        };
+        let displayed = roots.format_display(&mut wide_ctx).unwrap();
+        let parsed_entries = parse_complex_roots_display(&displayed, &mut wide_ctx);
+        assert_eq!(parsed_entries.len(), roots.roots().len());
+        for (found, (exp_val, exp_mult)) in roots.roots().iter().zip(&parsed_entries) {
+            assert_eq!(found.multiplicity(), *exp_mult);
+            assert_eq!(
+                found.value().equals(exp_val, &mut wide_ctx).unwrap(),
+                Evidence::Proved
+            );
+        }
+    }
+
+    // 3. `complex-algebraic-constant` (`TermKind::Constant` in `Answer::Term`): deterministic
+    //    across reducible/irreducible paths, exact output bounds, and input-grammar roundtrip.
+    let term_a = execute(
+        &Request::new("simplify", "", "croot(x^3 - 2, 1)"),
+        &mut context(Limits::new()),
+    );
+    let term_b = execute(
+        &Request::new("simplify", "", "croot((t - 5)*(t^3 - 2), 1)"),
+        &mut context(Limits::new()),
+    );
+    assert_eq!(value(&term_a).kind(), TermKind::Constant);
+    assert!(value(&term_a).as_complex_algebraic().is_some());
+
+    let mut tc1 = context(Limits::new());
+    let tb1 = serialize(&term_a, &mut tc1).unwrap();
+    let mut tc2 = context(Limits::new());
+    let tb2 = serialize(&term_b, &mut tc2).unwrap();
+    assert_eq!(tb1, b"value\t0\t0\t0\tcroot(-2 + x^3, 1)\n");
+    assert_eq!(tb1, tb2);
+    assert_eq!(tc1.output_used(), tb1.len() as u64);
+
+    let tlen = tb1.len() as u64;
+    let mut texact = context(Limits::new().with_max_output_bytes(tlen));
+    assert_eq!(serialize(&term_a, &mut texact).unwrap(), tb1);
+    let mut ttight = context(Limits::new().with_max_output_bytes(tlen - 1));
+    assert_limit(
+        &serialize(&term_a, &mut ttight).unwrap_err(),
+        LimitField::OutputBytes,
+    );
+    assert_eq!(ttight.retained(), Storage::ZERO);
+
+    for src in [
+        "croot(x^3 - 2, 0)",
+        "croot(x^3 - 2, 1)",
+        "croot(x^4 + 1, 1)",
+        "2*croot(x^3 - 2, 1) + 1",
+    ] {
+        let orig = parse(src, &mut wide_ctx).unwrap();
+        let displayed = orig.display(&mut wide_ctx).unwrap();
+        let reparsed = parse(&displayed, &mut wide_ctx).unwrap();
+        assert!(
+            orig.equals(&reparsed, &mut wide_ctx).unwrap(),
+            "complex-algebraic-constant roundtrip failed: {src} -> {displayed}"
+        );
+    }
+}
+
+#[test]
+fn complex_at_uses_entry_frame_only_and_rejects_excluded_domain_points() {
+    // Excluded removable holes and poles report `OutsideDomain` with ONLY the entry frame
+    // `("complex-at", 0)` (no nested category frame), serializing as an `error` line.
+    for (func, pt) in [
+        ("0/(x^2 + 1)", "i"),
+        ("(x^2 + 1)/(x^2 + 1)", "i"),
+        ("1/(x^2 + 1)", "i"),
+        ("0/(x^3 - 2)", "croot(x^3 - 2, 1)"),
+    ] {
+        let req = Request::new("complex-at", "x", func).with_operand("point", pt);
+        let out = execute(&req, &mut context(Limits::new()));
+        let err = error(&out);
+        assert_eq!(
+            err.kind(),
+            ErrorKind::Fault(FaultKind::OutsideDomain),
+            "func={func} pt={pt}"
+        );
+        assert_eq!(
+            err.frames().len(),
+            1,
+            "complex-at must attach entry frame only, got {:?}",
+            err.frames()
+        );
+        assert_eq!(frames(err), [("complex-at", 0)]);
+        let text =
+            String::from_utf8(serialize(&out, &mut context(Limits::new())).unwrap()).unwrap();
+        assert_shape(&text, &out);
+        assert_eq!(fields(&text)[0], "error");
+    }
+
+    // Strict division by zero in `point` reports `DivisionByZero` at entry frame `("complex-at", 1)`.
+    let bad_pt = Request::new("complex-at", "x", "x + 1").with_operand("point", "1/0");
+    let out = execute(&bad_pt, &mut context(Limits::new()));
+    let err = error(&out);
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::DivisionByZero));
+    assert_eq!(err.frames().len(), 1);
+    assert_eq!(frames(err), [("complex-at", 1)]);
+    let text = String::from_utf8(serialize(&out, &mut context(Limits::new())).unwrap()).unwrap();
+    assert_shape(&text, &out);
+    assert_eq!(fields(&text)[0], "error-at");
+    assert_eq!(fields(&text)[11], "1");
+}
+
+/// Representative boundary inputs covering all 11 complex algebraic commands
+/// plus `croot(p, k)` parsing (`eval`).
+fn complex_boundary_cases() -> Vec<(&'static str, Request)> {
+    vec![
+        (
+            "complex_gaussian_div",
+            Request::new("complex", "", "(1 + 2*i)/(3 - 4*i)"),
+        ),
+        (
+            "complex_roots_cubic",
+            Request::new("complex-roots", "x", "x^3 - 2"),
+        ),
+        (
+            "complex_root_cubic",
+            Request::new("complex-root", "x", "x^3 - 2").with_operand("index", "1"),
+        ),
+        (
+            "conjugate_cubic",
+            Request::new("conjugate", "", "croot(-2 + x^3, 1)"),
+        ),
+        ("norm2_gaussian", Request::new("norm2", "", "3 + 4*i")),
+        (
+            "principal_root_neg8_deg3",
+            Request::new("principal-root", "", "-8").with_operand("degree", "3"),
+        ),
+        (
+            "complex_minpoly_gauss",
+            Request::new("complex-minpoly", "x", "1 + i"),
+        ),
+        (
+            "complex_at_named_var",
+            Request::new("complex-at", "t", "t^2 + 1").with_operand("point", "i"),
+        ),
+        (
+            "complex_equal_sqrt_3_plus_4i",
+            Request::new("complex-equal", "", "rootn(3 + 4*i, 2)").with_operand("right", "2 + i"),
+        ),
+        (
+            "complex_real_cubic",
+            Request::new("complex-real", "", "croot(-2 + x^3, 1)"),
+        ),
+        (
+            "complex_imag_cubic",
+            Request::new("complex-imag", "", "croot(-2 + x^3, 1)"),
+        ),
+        (
+            "eval_croot_sum",
+            Request::new("eval", "x", "croot(-2 + x^3, 1) + 1"),
+        ),
+    ]
+}
+
+fn find_min_command_limit<F>(mut try_limit: F) -> u64
+where
+    F: FnMut(u64) -> bool,
+{
+    let mut hi = 1_u64;
+    while !try_limit(hi) {
+        hi = hi.checked_mul(2).expect("limit search overflowed");
+    }
+    let mut lo = hi / 2;
+    while lo + 1 < hi {
+        let mid = lo + (hi - lo) / 2;
+        if try_limit(mid) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    hi
+}
+
+#[test]
+fn complex_rb_exact_limits_and_one_below_resource_limit() {
+    let sentinel = Storage::new(5, 32);
+
+    for (label, req) in complex_boundary_cases() {
+        let mut measure = context(wide());
+        let outcome = execute(&req, &mut measure);
+        assert!(
+            outcome.result().is_ok(),
+            "{label} failed: {:?}",
+            outcome.result()
+        );
+        let exact_work = measure.work_used();
+        assert!(exact_work > 0, "{label} must charge work");
+        assert_eq!(measure.retained(), Storage::ZERO, "{label}");
+
+        // Exact `max_work` passes; `exact_work - 1` fails with `ResourceLimit(Work)`.
+        let mut exact_ctx = context(wide().with_max_work(exact_work));
+        let _tok = exact_ctx.reserve(sentinel).unwrap();
+        let exact_out = execute(&req, &mut exact_ctx);
+        assert!(exact_out.result().is_ok(), "{label} exact work");
+        assert_eq!(
+            exact_ctx.retained(),
+            sentinel,
+            "{label} exact work retained"
+        );
+
+        let mut tight_ctx = context(wide().with_max_work(exact_work - 1));
+        let _tok = tight_ctx.reserve(sentinel).unwrap();
+        let tight_out = execute(&req, &mut tight_ctx);
+        assert_limit(error(&tight_out), LimitField::Work);
+        assert_eq!(
+            tight_ctx.retained(),
+            sentinel,
+            "{label} tight work retained"
+        );
+
+        // Exact `max_nodes` passes; one below fails with `ResourceLimit(Nodes)`.
+        let min_nodes = find_min_command_limit(|limit| {
+            let mut c = context(wide().with_max_nodes(sentinel.nodes + limit));
+            let _t = c.reserve(sentinel).unwrap();
+            let out = execute(&req, &mut c);
+            assert_eq!(c.retained(), sentinel);
+            out.result().is_ok()
+        });
+        let mut exact_nodes = context(wide().with_max_nodes(sentinel.nodes + min_nodes));
+        let _tok = exact_nodes.reserve(sentinel).unwrap();
+        assert!(
+            execute(&req, &mut exact_nodes).result().is_ok(),
+            "{label} exact nodes"
+        );
+        assert_eq!(exact_nodes.retained(), sentinel);
+
+        let mut tight_nodes = context(wide().with_max_nodes(sentinel.nodes + min_nodes - 1));
+        let _tok = tight_nodes.reserve(sentinel).unwrap();
+        assert_limit(error(&execute(&req, &mut tight_nodes)), LimitField::Nodes);
+        assert_eq!(
+            tight_nodes.retained(),
+            sentinel,
+            "{label} tight nodes retained"
+        );
+
+        // Exact `max_storage_bytes` passes; one below fails with `ResourceLimit(StorageBytes)`.
+        let min_bytes = find_min_command_limit(|limit| {
+            let mut c = context(wide().with_max_storage_bytes(sentinel.bytes + limit));
+            let _t = c.reserve(sentinel).unwrap();
+            let out = execute(&req, &mut c);
+            assert_eq!(c.retained(), sentinel);
+            out.result().is_ok()
+        });
+        let mut exact_bytes = context(wide().with_max_storage_bytes(sentinel.bytes + min_bytes));
+        let _tok = exact_bytes.reserve(sentinel).unwrap();
+        assert!(
+            execute(&req, &mut exact_bytes).result().is_ok(),
+            "{label} exact bytes"
+        );
+        assert_eq!(exact_bytes.retained(), sentinel);
+
+        let mut tight_bytes =
+            context(wide().with_max_storage_bytes(sentinel.bytes + min_bytes - 1));
+        let _tok = tight_bytes.reserve(sentinel).unwrap();
+        assert_limit(
+            error(&execute(&req, &mut tight_bytes)),
+            LimitField::StorageBytes,
+        );
+        assert_eq!(
+            tight_bytes.retained(),
+            sentinel,
+            "{label} tight bytes retained"
+        );
+
+        // Serialization: exact `max_output_bytes` and `max_work` pass; one below fails with no partial output.
+        let mut ser_measure = context(wide());
+        let line_bytes = serialize(&outcome, &mut ser_measure).unwrap();
+        let ser_len = line_bytes.len() as u64;
+        let ser_work = ser_measure.work_used();
+        assert_eq!(ser_measure.output_used(), ser_len, "{label} output_used");
+        assert_eq!(
+            ser_measure.retained(),
+            Storage::ZERO,
+            "{label} ser retained"
+        );
+
+        let mut ser_exact_out = context(wide().with_max_output_bytes(ser_len));
+        assert_eq!(serialize(&outcome, &mut ser_exact_out).unwrap(), line_bytes);
+        let mut ser_tight_out = context(wide().with_max_output_bytes(ser_len - 1));
+        let _tok = ser_tight_out.reserve(sentinel).unwrap();
+        assert_limit(
+            &serialize(&outcome, &mut ser_tight_out).unwrap_err(),
+            LimitField::OutputBytes,
+        );
+        assert_eq!(ser_tight_out.retained(), sentinel, "{label} ser tight out");
+
+        let mut ser_exact_work = context(wide().with_max_work(ser_work));
+        assert_eq!(
+            serialize(&outcome, &mut ser_exact_work).unwrap(),
+            line_bytes
+        );
+        let mut ser_tight_work = context(wide().with_max_work(ser_work - 1));
+        let _tok = ser_tight_work.reserve(sentinel).unwrap();
+        assert_limit(
+            &serialize(&outcome, &mut ser_tight_work).unwrap_err(),
+            LimitField::Work,
+        );
+        assert_eq!(
+            ser_tight_work.retained(),
+            sentinel,
+            "{label} ser tight work"
+        );
+    }
+}
+
+#[test]
+fn complex_rb_cancel_at_every_charge_point_and_rollback() {
+    let sentinel = Storage::new(5, 32);
+
+    // Exhaustive `1..=exec_polls` cancellation for every command on representative
+    // fast inputs, plus all 12 representative complex boundary inputs (exhaustive
+    // when `exec_polls <= 400`, dense head/strided-interior/tail for heavy cubic
+    // resultant projections) and exhaustive `1..=ser_polls` cancellation on every case.
+    let mut cases: Vec<(&'static str, Request)> = vec![
+        (
+            "exhaustive_complex_roots_quad",
+            Request::new("complex-roots", "x", "x^2 + 1"),
+        ),
+        (
+            "exhaustive_complex_root_quad",
+            Request::new("complex-root", "x", "x^2 + 1").with_operand("index", "1"),
+        ),
+        (
+            "exhaustive_complex_real_gauss",
+            Request::new("complex-real", "", "3 + 4*i"),
+        ),
+        (
+            "exhaustive_complex_imag_gauss",
+            Request::new("complex-imag", "", "3 + 4*i"),
+        ),
+    ];
+    cases.extend(complex_boundary_cases());
+
+    for (label, req) in cases {
+        let count_probe = CountingProbe::never();
+        let mut count_ctx = observed(wide(), FakeClock::at(0), &count_probe);
+        let _tok = count_ctx.reserve(sentinel).unwrap();
+        let outcome = execute(&req, &mut count_ctx);
+        assert!(outcome.result().is_ok(), "{label}");
+        assert_eq!(count_ctx.retained(), sentinel, "{label}");
+        let exec_polls = count_probe.polls();
+        assert!(exec_polls > 0, "{label} must poll during execute");
+
+        let exec_points: Vec<u64> = if exec_polls <= 400 {
+            (1..=exec_polls).collect()
+        } else {
+            let mut pts: Vec<u64> = (1..=64).collect();
+            let interior_start = 65_u64;
+            let interior_end = exec_polls - 64;
+            if interior_end > interior_start {
+                let span = interior_end - interior_start;
+                for s in 0..64_u64 {
+                    pts.push(interior_start + (span * s) / 64);
+                }
+            }
+            pts.extend((exec_polls - 63)..=exec_polls);
+            pts.sort_unstable();
+            pts.dedup();
+            pts
+        };
+
+        for k in exec_points {
+            let probe = CountingProbe::after(k - 1);
+            let mut ctx = observed(wide(), FakeClock::at(0), &probe);
+            let _tok = ctx.reserve(sentinel).unwrap();
+            let cancelled = execute(&req, &mut ctx);
+            assert_eq!(
+                error(&cancelled).kind(),
+                ErrorKind::Cancelled,
+                "{label}: execute cancel at poll {k}/{exec_polls}"
+            );
+            assert_eq!(probe.polls(), k, "{label}: execute polls at {k}");
+            assert_eq!(ctx.retained(), sentinel, "{label}: retained leaked at {k}");
+        }
+
+        let ser_probe = CountingProbe::never();
+        let mut ser_count_ctx = observed(wide(), FakeClock::at(0), &ser_probe);
+        let _tok = ser_count_ctx.reserve(sentinel).unwrap();
+        let _ = serialize(&outcome, &mut ser_count_ctx).unwrap();
+        assert_eq!(ser_count_ctx.retained(), sentinel, "{label} ser");
+        let ser_polls = ser_probe.polls();
+        assert!(ser_polls > 0, "{label} must poll during serialize");
+
+        for k in 1..=ser_polls {
+            let probe = CountingProbe::after(k - 1);
+            let mut ctx = observed(wide(), FakeClock::at(0), &probe);
+            let _tok = ctx.reserve(sentinel).unwrap();
+            let err = serialize(&outcome, &mut ctx).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::Cancelled,
+                "{label}: serialize cancel at poll {k}/{ser_polls}"
+            );
+            assert_eq!(probe.polls(), k, "{label}: serialize polls at {k}");
+            assert_eq!(ctx.retained(), sentinel, "{label}: ser retained at {k}");
+        }
+    }
+}
+
+#[test]
+fn complex_rb_deep_nesting_passes_on_2_mib_stack() {
+    let handle = std::thread::Builder::new()
+        .name("complex-deep-2mib-stack".to_owned())
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let layers = 260_usize;
+            let mut deep = String::with_capacity(layers * 6 + 32);
+            for _ in 0..layers {
+                deep.push_str("(i + ");
+            }
+            deep.push_str("croot(x^3 - 2, 1)");
+            for _ in 0..layers {
+                deep.push(')');
+            }
+
+            // Default `max_depth = 128` rejects cleanly without overflowing the 2 MiB stack.
+            let eval_req = Request::new("eval", "x", &deep);
+            let mut default_ctx = context(Limits::new());
+            let bounded = execute(&eval_req, &mut default_ctx);
+            assert_limit(error(&bounded), LimitField::Depth);
+            assert_eq!(default_ctx.retained(), Storage::ZERO);
+
+            // Raised `max_depth` succeeds across `eval`, `complex`, and `principal-root`.
+            let raised = Limits::new()
+                .with_max_depth(1024)
+                .with_max_nodes(32_768)
+                .with_max_storage_bytes(4 * 1024 * 1024)
+                .with_max_work(500_000);
+
+            let mut eval_ctx = context(raised);
+            let eval_out = execute(&eval_req, &mut eval_ctx);
+            assert!(
+                eval_out.result().is_ok(),
+                "deep eval failed: {:?}",
+                eval_out.result()
+            );
+            assert_eq!(eval_ctx.retained(), Storage::ZERO);
+            assert_eq!(eval_ctx.open_frames(), 0);
+            let eval_line =
+                String::from_utf8(serialize(&eval_out, &mut eval_ctx).unwrap()).unwrap();
+            assert_eq!(eval_line, "value\t0\t0\t0\t260*i + croot(-2 + x^3, 1)\n");
+
+            // Deep nested Gaussian expression (depth > 260) evaluating to `3 + 4*i`
+            // through `complex` and `principal-root` (degree 2 -> `2 + i`).
+            let mut deep_gauss = String::with_capacity(layers * 12 + 16);
+            for k in 0..layers {
+                if k % 2 == 0 {
+                    deep_gauss.push_str("(1 + ");
+                } else {
+                    deep_gauss.push_str("(-1 + ");
+                }
+            }
+            deep_gauss.push_str("3 + 4*i");
+            for _ in 0..layers {
+                deep_gauss.push(')');
+            }
+            let c_req = Request::new("complex", "", &deep_gauss);
+            let mut c_ctx = context(raised);
+            let c_out = execute(&c_req, &mut c_ctx);
+            assert!(
+                c_out.result().is_ok(),
+                "deep complex failed: {:?}",
+                c_out.result()
+            );
+            assert_eq!(c_ctx.retained(), Storage::ZERO);
+            let _ = serialize(&c_out, &mut c_ctx).unwrap();
+
+            let p_req = Request::new("principal-root", "", &deep_gauss).with_operand("degree", "2");
+            let mut p_ctx = context(raised);
+            let p_out = execute(&p_req, &mut p_ctx);
+            assert!(
+                p_out.result().is_ok(),
+                "deep principal-root failed: {:?}",
+                p_out.result()
+            );
+            assert_eq!(p_ctx.retained(), Storage::ZERO);
+            let p_line = String::from_utf8(serialize(&p_out, &mut p_ctx).unwrap()).unwrap();
+            assert_eq!(
+                p_line,
+                "answer\t0\t0\t0\tcomplex-algebraic\tcroot(5 - 4*x + x^2, 1)\t-\t-\n"
+            );
+        })
+        .expect("spawn 2 MiB stack thread");
+
+    handle
+        .join()
+        .expect("complex deep 2 MiB stack thread panicked");
 }

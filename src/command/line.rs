@@ -271,6 +271,18 @@ pub fn serialize(outcome: &Outcome, context: &mut Context) -> Result<Vec<u8>> {
             |ctx| answer.format_display(ctx),
             context,
         ),
+        Ok(Settled::Value(Answer::ComplexAlgebraic(answer))) => write_precharged_answer_line(
+            outcome,
+            b"complex-algebraic",
+            |ctx| answer.format_display(ctx),
+            context,
+        ),
+        Ok(Settled::Value(Answer::ComplexRoots(answer))) => write_precharged_answer_line(
+            outcome,
+            b"complex-roots",
+            |ctx| answer.format_display(ctx),
+            context,
+        ),
         Ok(Settled::State(state)) => {
             write_line(b"state", outcome, &[state_name(*state).to_vec()], context)
         }
