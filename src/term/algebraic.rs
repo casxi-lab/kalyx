@@ -1,20 +1,25 @@
-//! Embedding canonical real algebraic numbers into canonical terms.
+//! Embedding canonical real and complex algebraic numbers into canonical terms.
 //!
 //! Follows the five-rule embedding of the term core contract:
 //!
 //! 1. degree 1 (a rational $q$) embeds as the number term $q$;
-//! 2. degree 2 ($m = x^2 + p x + r$ with $a = -p/2$ and $\Delta = p^2/4 - r > 0$)
+//! 2. degree 2 ($m = x^2 + p x + r$ with $a = -p/2$ and $\Delta = p^2/4 - r$)
 //!    embeds as the closed form $a - \sqrt{\Delta}$ (index 0) or
-//!    $a + \sqrt{\Delta}$ (index 1);
+//!    $a + \sqrt{\Delta}$ (index 1), where $\sqrt{\Delta} = i \sqrt{-\Delta}$
+//!    for $\Delta < 0$;
 //! 3. degree $n \ge 3$ with a monic irreducible binomial $m = x^n - q$ embeds
-//!    as $-\mathrm{rootn}(q, n)$ (even $n$, $q > 0$, index 0),
+//!    for real roots as $-\mathrm{rootn}(q, n)$ (even $n$, $q > 0$, index 0),
 //!    $\mathrm{rootn}(q, n)$ ($q > 0$, other real root), or
-//!    $-\mathrm{rootn}(-q, n)$ (odd $n$, $q < 0$, index 0);
+//!    $-\mathrm{rootn}(-q, n)$ (odd $n$, $q < 0$, index 0), and for the
+//!    non-real principal root ($q < 0$, index $n - 1$) as $\mathrm{rootn}(q, n)$;
 //! 4. every other real algebraic number embeds as a rank-1 real algebraic
 //!    constant carrying the dense ascending-degree coefficients of $m$ and its
-//!    0-based ascending real-root index.
+//!    0-based ascending real-root index;
+//! 5. every other non-real complex algebraic number embeds as a rank-1 complex
+//!    algebraic constant carrying the dense ascending-degree coefficients of
+//!    $m$ and its 0-based ascending `(Re, Im)` all-root index.
 //!
-//! Therefore no canonical term ever holds an algebraic constant for a real
+//! Therefore no canonical term ever holds an algebraic constant for an
 //! algebraic number that has a closed-form representation under rules 1 to 3.
 //! Every function in this module stays inside the provable subset of Rust: no
 //! closures, at most one loop per function, and no `?` or `return` before a
@@ -22,7 +27,7 @@
 
 use crate::context::Storage;
 use crate::number::Rational;
-use crate::real_roots::RealAlgebraic;
+use crate::real_roots::{ComplexAlgebraic, RealAlgebraic};
 use crate::{Context, LimitScope, Result};
 
 use super::Term;
@@ -52,25 +57,62 @@ pub(super) fn from_real_algebraic(value: &RealAlgebraic, context: &mut Context) 
     let degrees = minpoly.degrees();
     let coeffs = minpoly.coefficients();
     if degree == 2 {
-        return embed_quadratic(degrees, coeffs, index, context);
+        return embed_quadratic(degrees, coeffs, index, false, context);
     }
     if is_monic_binomial(degree, degrees, coeffs) {
         return embed_binomial(degree, &coeffs[0], index, context);
     }
-    embed_constant(degree, degrees, coeffs, index, context)
+    embed_constant(degree, degrees, coeffs, index, false, context)
 }
 
-/// Rule 2: embeds a real root of an irreducible monic quadratic
-/// $x^2 + p x + r$ as $a \pm \sqrt{\Delta}$ where $a = -p/2$ and
-/// $\Delta = p^2/4 - r > 0$.
+/// Embeds a canonical [`ComplexAlgebraic`] number into a canonical [`Term`].
+pub(super) fn from_complex_algebraic(
+    value: &ComplexAlgebraic,
+    context: &mut Context,
+) -> Result<Term> {
+    if let Some(real) = value.as_real() {
+        return from_real_algebraic(real, context);
+    }
+    let minpoly = match value.nonreal_minpoly() {
+        Some(poly) => poly,
+        None => {
+            return Err(internal(
+                "non-real complex algebraic without minimal polynomial",
+            ));
+        }
+    };
+    let degree = match minpoly.degree() {
+        Some(d) if d >= 2 => d,
+        _ => {
+            return Err(internal("non-real complex algebraic with degree below 2"));
+        }
+    };
+    let index = value.root_index() as u64;
+    let degrees = minpoly.degrees();
+    let coeffs = minpoly.coefficients();
+    if degree == 2 {
+        return embed_quadratic(degrees, coeffs, index, true, context);
+    }
+    if is_monic_binomial(degree, degrees, coeffs) && coeffs[0].is_positive() && index == degree - 1
+    {
+        return embed_complex_binomial(degree, &coeffs[0], context);
+    }
+    embed_constant(degree, degrees, coeffs, index, true, context)
+}
+
+/// Rule 2: embeds a root of an irreducible monic quadratic $x^2 + p x + r$ as
+/// $a \pm \sqrt{\Delta}$ where $a = -p/2$ and $\Delta = p^2/4 - r$ ($\Delta > 0$
+/// when `complex` is false, $\Delta < 0$ when `complex` is true, in which case
+/// `sqrt(delta)` normalizes to $i \sqrt{-\Delta}$).
 fn embed_quadratic(
     degrees: &[u64],
     coeffs: &[Rational],
     index: u64,
+    complex: bool,
     context: &mut Context,
 ) -> Result<Term> {
     if index > 1 {
-        return Err(internal("quadratic real root index out of range"));
+        return Err(internal("quadratic algebraic root index out of range"));
     }
     let (r, p, leading_is_one) = extract_quadratic(degrees, coeffs);
     if !leading_is_one {
@@ -83,7 +125,11 @@ fn embed_quadratic(
     let p_sq = p.multiply(&p, context)?;
     let quarter_p_sq = p_sq.divide(&four, context)?;
     let delta = quarter_p_sq.subtract(&r, context)?;
-    if !delta.is_positive() {
+    if complex {
+        if !delta.is_negative() {
+            return Err(internal("non-real quadratic has non-negative discriminant"));
+        }
+    } else if !delta.is_positive() {
         return Err(internal("real quadratic has non-positive discriminant"));
     }
     let delta_term = node::number(delta, context)?;
@@ -180,30 +226,58 @@ fn embed_binomial(
     }
 }
 
-/// Rule 4: embeds a real algebraic number of degree $d \ge 3$ whose minimal
-/// polynomial is not a binomial as a rank-1 real algebraic constant node.
+/// Rule 3 (complex principal binomial): embeds the principal root
+/// (`index == n - 1`) of an irreducible monic binomial $x^n + c_0 = x^n - q$
+/// with $n \ge 3$ and $q = -c_0 < 0$ as `rootn(q, n)`.
+fn embed_complex_binomial(
+    degree: u64,
+    constant_term: &Rational,
+    context: &mut Context,
+) -> Result<Term> {
+    exponent::check_unsigned(degree, context)?;
+    let q = constant_term.negate(context)?;
+    if !q.is_negative() {
+        return Err(internal(
+            "complex binomial principal root requires negative q",
+        ));
+    }
+    let q_term = node::number(q, context)?;
+    let n_term = node::number(Rational::from(degree as i64), context)?;
+    call::call("rootn", &[q_term, n_term], context)
+}
+
+/// Rules 4 and 5: embeds an algebraic number of degree $d \ge 3$ without a
+/// closed form as a rank-1 real (`complex == false`) or complex
+/// (`complex == true`) algebraic constant node.
 fn embed_constant(
     degree: u64,
     degrees: &[u64],
     coeffs: &[Rational],
     index: u64,
+    complex: bool,
     context: &mut Context,
 ) -> Result<Term> {
     exponent::check_unsigned(degree, context)?;
     if index >= degree {
-        return Err(internal("real algebraic root index reaches degree"));
+        return Err(internal("algebraic root index reaches degree"));
     }
     let count = match degree.checked_add(1) {
         Some(count) => count,
         None => return Err(internal("minimal polynomial length overflow")),
     };
     // Lower bound on the node storage bytes before allocating the dense vector:
-    // every rational costs at least 4 bytes plus 4 bytes per coefficient entry.
-    let lower_bytes = count.saturating_mul(8).saturating_add(8);
+    // head bytes (4 for `root`, 5 for `croot`), at least 4 bytes for index, and
+    // at least 8 bytes (rb >= 4 plus 4) per coefficient entry.
+    let fixed_bytes = if complex { 9_u64 } else { 8_u64 };
+    let lower_bytes = count.saturating_mul(8).saturating_add(fixed_bytes);
     context.check_storage(Storage::new(1, lower_bytes), LimitScope::Value)?;
     let dense = dense_coefficients(count as usize, degrees, coeffs, context)?;
     check_dense_invariants(&dense)?;
-    node::make_real_algebraic_constant(dense, index, context)
+    if complex {
+        node::make_complex_algebraic_constant(dense, index, context)
+    } else {
+        node::make_real_algebraic_constant(dense, index, context)
+    }
 }
 
 /// Expands sparse `(degrees, coeffs)` into dense ascending-degree coefficients
@@ -234,13 +308,13 @@ fn dense_coefficients(
 /// leading coefficient 1.
 fn check_dense_invariants(dense: &[Rational]) -> Result<()> {
     if dense.len() < 4 {
-        return Err(internal("real algebraic constant degree is below 3"));
+        return Err(internal("algebraic constant degree is below 3"));
     }
     if dense[0].is_zero() {
-        return Err(internal("real algebraic constant polynomial vanishes at 0"));
+        return Err(internal("algebraic constant polynomial vanishes at 0"));
     }
     if !is_one(&dense[dense.len() - 1]) {
-        return Err(internal("real algebraic constant polynomial is not monic"));
+        return Err(internal("algebraic constant polynomial is not monic"));
     }
     Ok(())
 }

@@ -31,9 +31,9 @@ nested `algebraic-evaluation` cause frames on `alg-at` evaluation failures),
 and the `ComplexAlgebraic` / `ComplexRoot` / `ComplexRoots` library core
 (complex root isolation via the argument principle and signed subresultant
 Sturm sequences, three-grade `(Re, Im)` ordering, resultant arithmetic,
-principal roots, dedicated projections, display, and complex evaluation;
-term-core complex constant embedding, `croot(p, k)` input syntax, and the
-eleven complex command-entry operations follow in subsequent batches).
+principal roots, dedicated projections, display, and complex evaluation,
+together with term-core complex constant embedding and `croot(p, k)` input
+syntax; the eleven complex command-entry operations remain follow-on).
 
 ## Scope
 
@@ -80,9 +80,11 @@ eleven complex command-entry operations follow in subsequent batches).
     `alg-compare`, `minpoly`, and `alg-at` in
     [the command entry](../command/contract.md).
 - **Excluded, with their owners.**
-  - Term-core complex algebraic constant embedding, `croot(p, k)` input syntax,
-    and the eleven complex algebraic command-entry operations: follow in the
-    remaining batches of the complex algebraic numbers work.
+  - The eleven complex algebraic command-entry operations (`complex`,
+    `complex-roots`, `complex-root`, `conjugate`, `norm2`, `principal-root`,
+    `complex-minpoly`, `complex-at`, `complex-equal`, `complex-real`,
+    `complex-imag`) and their single-line `answer` serialization: follow in the
+    command-entry integration of complex algebraic numbers.
   - Algebraic number field extensions in the command layer: the number fields
     component of release 0.2.
   - Real sets and interval arithmetic (`RealSet`, `Icc`, `Ioo`, `ineq`): the

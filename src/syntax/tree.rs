@@ -134,6 +134,8 @@ pub(crate) enum SyntaxShape {
     },
     /// A real algebraic number literal `root(polynomial, index)`.
     RealRoot { polynomial: usize, index: usize },
+    /// A complex algebraic number literal `croot(polynomial, index)`.
+    ComplexRoot { polynomial: usize, index: usize },
     /// A condition truth literal (`true` or `false`).
     Truth(bool),
     /// A comparison `left relation right` between two value expressions.

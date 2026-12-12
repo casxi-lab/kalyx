@@ -16,7 +16,7 @@
 use crate::assumptions::Assumptions;
 use crate::coefficient::Rationals;
 use crate::polynomial::PolynomialRing;
-use crate::real_roots::RealAlgebraic;
+use crate::real_roots::{ComplexAlgebraic, RealAlgebraic};
 use crate::term::{CondShape, Term, integer_exponent};
 use crate::{Context, Error, ErrorKind, FaultKind, LimitField, Result};
 
@@ -333,7 +333,8 @@ fn push_children(node: &SyntaxNode, parent: usize, stack: &mut Vec<SyntaxBuildSt
             stack.push(SyntaxBuildStep::Eval(*expr));
             Ok(())
         }
-        SyntaxShape::RealRoot { polynomial, index } => {
+        SyntaxShape::RealRoot { polynomial, index }
+        | SyntaxShape::ComplexRoot { polynomial, index } => {
             check_child(*polynomial, parent, range)?;
             check_child(*index, parent, range)?;
             stack.push(SyntaxBuildStep::Eval(*index));
@@ -543,6 +544,12 @@ fn finish_node(
             let index_term = take(terms, index, range)?;
             build_real_root(&poly_term, &index_term, range, context)
         }
+        SyntaxShape::ComplexRoot { polynomial, index } => {
+            context.charge_at(BUILD_CHARGE, range.span())?;
+            let poly_term = take(terms, polynomial, range)?;
+            let index_term = take(terms, index, range)?;
+            build_complex_root(&poly_term, &index_term, range, context)
+        }
         SyntaxShape::Comparison {
             relation,
             left,
@@ -600,16 +607,32 @@ pub(crate) fn build_real_root(
     context: &mut Context,
 ) -> Result<Term> {
     let mark = context.mark();
-    let result = build_real_root_inner(poly_term, index_term, range, context);
+    let result = build_algebraic_root_inner(poly_term, index_term, false, range, context);
+    context.restore(mark);
+    result
+}
+
+/// Builds a complex algebraic literal `croot(poly_term, index_term)` and embeds
+/// it as a canonical term.
+pub(crate) fn build_complex_root(
+    poly_term: &Term,
+    index_term: &Term,
+    range: SyntaxRange,
+    context: &mut Context,
+) -> Result<Term> {
+    let mark = context.mark();
+    let result = build_algebraic_root_inner(poly_term, index_term, true, range, context);
     context.restore(mark);
     result
 }
 
 /// Validates the univariate polynomial `poly_term` and 0-based index
-/// `index_term`, isolates the real root and embeds it into a canonical term.
-fn build_real_root_inner(
+/// `index_term`, isolates the real (`complex == false`) or complex
+/// (`complex == true`) root, and embeds it into a canonical term.
+fn build_algebraic_root_inner(
     poly_term: &Term,
     index_term: &Term,
+    complex: bool,
     range: SyntaxRange,
     context: &mut Context,
 ) -> Result<Term> {
@@ -649,16 +672,25 @@ fn build_real_root_inner(
             "algebraic root polynomial must have degree at least 1",
         ));
     }
-    let root_index = real_root_index(index_term, range, context)?;
-    let algebraic = spanned(RealAlgebraic::from_root(&poly, root_index, context), range)?;
-    spanned(Term::from_real_algebraic(&algebraic, context), range)
+    let root_index = algebraic_root_index(index_term, range, context)?;
+    if complex {
+        let algebraic = spanned(
+            ComplexAlgebraic::from_root(&poly, root_index, context),
+            range,
+        )?;
+        spanned(Term::from_complex_algebraic(&algebraic, context), range)
+    } else {
+        let algebraic = spanned(RealAlgebraic::from_root(&poly, root_index, context), range)?;
+        spanned(Term::from_real_algebraic(&algebraic, context), range)
+    }
 }
 
-/// Reads the 0-based real-root index from the canonical term `index_term`,
+/// Reads the 0-based algebraic root index from the canonical term `index_term`,
 /// rejecting negative, non-integer or non-numeric terms with `OutsideDomain`
 /// and indices above `max_exponent` (capped at `u32::MAX`, matching
-/// [`RealAlgebraic::from_root`]) with `ResourceLimit(Exponent)`.
-fn real_root_index(index_term: &Term, range: SyntaxRange, context: &Context) -> Result<u64> {
+/// [`RealAlgebraic::from_root`] and [`ComplexAlgebraic::from_root`]) with
+/// `ResourceLimit(Exponent)`.
+fn algebraic_root_index(index_term: &Term, range: SyntaxRange, context: &Context) -> Result<u64> {
     match index_term.as_number() {
         Some(value) => {
             if value.is_integer() && !value.is_negative() {

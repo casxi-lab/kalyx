@@ -134,6 +134,7 @@ const NUMERIC_SEED: u64 = 0x5EED_0000_0000_0104;
 const ALL_ENTRIES_SEED: u64 = 0x5EED_0000_0000_0105;
 const EXTENDED_ROUND_TRIP_SEED: u64 = 0x5EED_0000_0000_0106;
 const ALGEBRAIC_ROUND_TRIP_SEED: u64 = 0x5EED_0000_0000_0107;
+const COMPLEX_ALGEBRAIC_ROUND_TRIP_SEED: u64 = 0x5EED_0000_0000_0108;
 
 /// The names reserved for constants, which are not symbols.
 const RESERVED: [&str; 3] = ["pi", "i", "undefined"];
@@ -4738,6 +4739,179 @@ fn seeded_1000_real_algebraic_and_term_constants_display_parse_roundtrip() {
             "real algebraic round trips",
             "term constant round trips",
             "condition constant round trips",
+        ],
+    );
+}
+
+#[test]
+fn seeded_1000_complex_algebraic_and_term_constants_display_parse_roundtrip() {
+    use kalyx::Evidence;
+    use kalyx::coefficient::Rationals;
+    use kalyx::polynomial::PolynomialRing;
+    use kalyx::real_roots::{ComplexAlgebraic, RealAlgebraic, evaluate_complex_term};
+
+    let property = "seeded_1000_complex_algebraic_and_term_constants_display_parse_roundtrip";
+    let mut setup_ctx = context(generous());
+    let ring = PolynomialRing::new(Rationals, "x", &mut setup_ctx).unwrap();
+
+    // Pool of ComplexAlgebraic values covering rationals (deg 1), real/non-real
+    // quadratics (deg 2), principal negative binomials (deg >= 3), and non-closed
+    // degree >= 3 complex algebraic constants (including fractional monic coeffs).
+    let specs: [(&str, u64); 20] = [
+        ("x", 0),
+        ("5*x - 3", 0),
+        ("x^2 - 2", 0),
+        ("x^2 - 2", 1),
+        ("x^2 + 1", 0),
+        ("x^2 + 1", 1),
+        ("x^2 - 2*x + 4", 0),
+        ("x^2 - 2*x + 4", 1),
+        ("x^2 + 4", 0),
+        ("x^2 + 12", 1),
+        ("x^4 + 1", 3),
+        ("x^4 + 1", 0),
+        ("x^4 + 1", 1),
+        ("x^4 + 1", 2),
+        ("x^3 - 2", 0),
+        ("x^3 - 2", 1),
+        ("x^3 + 2", 1),
+        ("x^3 + 2", 2),
+        ("2*x^3 + 2*x - 1", 0),
+        ("x^4 + 4*x^2 + 2", 1),
+    ];
+    let mut alg_pool: Vec<(ComplexAlgebraic, Term)> = Vec::with_capacity(specs.len());
+    let mut const_pool: Vec<Term> = Vec::new();
+    for (poly_src, idx) in specs {
+        let poly_term = parse(poly_src, &mut setup_ctx).unwrap();
+        let poly = ring.expand(&poly_term, &mut setup_ctx).unwrap();
+        let alg = ComplexAlgebraic::from_root(&poly, idx, &mut setup_ctx).unwrap();
+        let term = Term::from_complex_algebraic(&alg, &mut setup_ctx).unwrap();
+        if term.kind() == TermKind::Constant && term.as_complex_algebraic().is_some() {
+            const_pool.push(term.clone());
+        }
+        alg_pool.push((alg, term));
+    }
+    assert!(const_pool.len() >= 6);
+
+    // Also include one real algebraic constant to test mixed rank-1 constant ordering.
+    let real_poly_term = parse("x^3 - 3*x + 1", &mut setup_ctx).unwrap();
+    let real_poly = ring.expand(&real_poly_term, &mut setup_ctx).unwrap();
+    let real_const = Term::from_real_algebraic(
+        &RealAlgebraic::from_root(&real_poly, 1, &mut setup_ctx).unwrap(),
+        &mut setup_ctx,
+    )
+    .unwrap();
+
+    let mut seeds = SplitMix64(COMPLEX_ALGEBRAIC_ROUND_TRIP_SEED);
+    let mut tally = Tally::default();
+    let relations = [
+        Relation::Eq,
+        Relation::Ne,
+        Relation::Lt,
+        Relation::Le,
+        Relation::Gt,
+        Relation::Ge,
+    ];
+
+    for index in 0..ROUND_TRIPS {
+        let mut rng = SplitMix64(seeds.next());
+        let mut c = context(generous());
+        match index % 3 {
+            0 => {
+                // Direct ComplexAlgebraic display -> parse -> embed/evaluate round-trip.
+                let (alg, embedded) = &alg_pool[rng.below(alg_pool.len() as u64) as usize];
+                let text = alg.format_display(&mut c).unwrap();
+                let parsed = parse(&text, &mut c).unwrap_or_else(|e| {
+                    panic!("{property} case {index}: parse({text:?}) failed: {e}");
+                });
+                assert!(
+                    parsed.equals(embedded, &mut c).unwrap(),
+                    "{property} case {index}: {text:?} parsed differently from embedded term"
+                );
+                let re_eval = evaluate_complex_term(&parsed, &mut c).unwrap();
+                assert_eq!(
+                    re_eval.equals(alg, &mut c).unwrap(),
+                    Evidence::Proved,
+                    "{property} case {index}: {text:?} evaluated differently"
+                );
+                tally.add("complex algebraic round trips", 1);
+            }
+            1 => {
+                // Composite canonical value Term containing rank-1 complex (and real) constants.
+                let c1 = const_pool[rng.below(const_pool.len() as u64) as usize].clone();
+                let c2 = const_pool[rng.below(const_pool.len() as u64) as usize].clone();
+                let x = Term::symbol("x", &mut c).unwrap();
+                let imag = Term::constant("i", &mut c).unwrap();
+                let coeff = Rational::new(
+                    Integer::from((rng.below(7) as i64) - 3),
+                    Integer::from((rng.below(3) as i64) + 1),
+                    &mut c,
+                )
+                .unwrap();
+                let exp1 = [-2_i64, -1, 1, 2, 3][rng.below(5) as usize];
+                let exp2 = [-1_i64, 1, 2][rng.below(3) as usize];
+                let p1 = c1.power(exp1, &mut c).unwrap();
+                let p2 = c2.power(exp2, &mut c).unwrap();
+                let num = Term::number(coeff, &mut c).unwrap();
+                let term = match rng.below(4) {
+                    0 => Term::sum(
+                        &[
+                            num,
+                            p1,
+                            real_const.clone(),
+                            Term::product(&[p2, x], &mut c).unwrap(),
+                        ],
+                        &mut c,
+                    )
+                    .unwrap(),
+                    1 => Term::product(&[num, imag, p1, p2], &mut c).unwrap(),
+                    2 => Term::call("sin", &[Term::sum(&[p1, imag], &mut c).unwrap()], &mut c)
+                        .unwrap(),
+                    _ => Term::sum(&[p1, x.power(-1, &mut c).unwrap(), p2], &mut c).unwrap(),
+                };
+                let text = term.display(&mut c).unwrap();
+                let parsed = parse(&text, &mut c).unwrap_or_else(|e| {
+                    panic!("{property} case {index}: parse({text:?}) failed: {e}");
+                });
+                assert!(
+                    parsed.equals(&term, &mut c).unwrap(),
+                    "{property} case {index}: value round-trip mismatch for {text:?}"
+                );
+                assert_eq!(parsed.display(&mut c).unwrap(), text);
+                tally.add("complex term constant round trips", 1);
+            }
+            _ => {
+                // Condition with rank-1 complex algebraic constant on comparison LHS.
+                let c1 = const_pool[rng.below(const_pool.len() as u64) as usize].clone();
+                let c2 = const_pool[rng.below(const_pool.len() as u64) as usize].clone();
+                let rel = relations[rng.below(relations.len() as u64) as usize];
+                let rhs = if rng.below(2) == 0 {
+                    Term::number(Rational::from(0_i64), &mut c).unwrap()
+                } else {
+                    c2
+                };
+                let cond = Term::comparison(rel, &c1, &rhs, &mut c).unwrap();
+                let text = cond.display(&mut c).unwrap();
+                let parsed = parse_condition(&text, &mut c).unwrap_or_else(|e| {
+                    panic!("{property} case {index}: parse_condition({text:?}) failed: {e}");
+                });
+                assert!(
+                    parsed.equals(&cond, &mut c).unwrap(),
+                    "{property} case {index}: condition round-trip mismatch for {text:?}"
+                );
+                assert_eq!(parsed.display(&mut c).unwrap(), text);
+                tally.add("complex condition constant round trips", 1);
+            }
+        }
+        tally.add("cases", 1);
+    }
+    assert_eq!(tally.get("cases"), ROUND_TRIPS);
+    tally.require(
+        property,
+        &[
+            "complex algebraic round trips",
+            "complex term constant round trips",
+            "complex condition constant round trips",
         ],
     );
 }

@@ -48,10 +48,10 @@ enum TermOrderStep {
     /// The cursor of the monomials of two sums at this position.
     Monomials(Term, Term, usize),
     /// The cursor of the ascending-degree minimal-polynomial coefficients of
-    /// two real algebraic constants at this position.
+    /// two algebraic constants of the same type at this position.
     AlgebraicCoefficients(Term, Term, usize),
-    /// Two unsigned 64-bit indices (the root indices of two real algebraic
-    /// constants with equal minimal polynomials).
+    /// Two unsigned 64-bit indices (the root indices of two algebraic
+    /// constants of the same type with equal minimal polynomials).
     Unsigned(u64, u64),
 }
 
@@ -328,10 +328,10 @@ fn order_bytes(left: &[u8], right: &[u8]) -> Ordering {
 }
 
 /// Orders two rank-1 constants: named constants precede real algebraic
-/// constants; named constants order by the bytes of their names; real
-/// algebraic constants order by degree, then lexicographically by their
-/// ascending-degree minimal-polynomial coefficients, then by their 0-based
-/// root index.
+/// constants, which precede complex algebraic constants; named constants order
+/// by the bytes of their names; algebraic constants of the same type order by
+/// degree, then lexicographically by their ascending-degree minimal-polynomial
+/// coefficients, then by their 0-based root index.
 fn order_constants(
     left_shape: &ConstantShape,
     right_shape: &ConstantShape,
@@ -344,9 +344,20 @@ fn order_constants(
         (ConstantShape::Named(a), ConstantShape::Named(b)) => {
             order_names(a.name(), b.name(), context)
         }
-        (ConstantShape::Named(_), ConstantShape::RealAlgebraic(_)) => Ok(Ordering::Less),
-        (ConstantShape::RealAlgebraic(_), ConstantShape::Named(_)) => Ok(Ordering::Greater),
-        (ConstantShape::RealAlgebraic(a), ConstantShape::RealAlgebraic(b)) => {
+        (
+            ConstantShape::Named(_),
+            ConstantShape::RealAlgebraic(_) | ConstantShape::ComplexAlgebraic(_),
+        ) => Ok(Ordering::Less),
+        (
+            ConstantShape::RealAlgebraic(_) | ConstantShape::ComplexAlgebraic(_),
+            ConstantShape::Named(_),
+        ) => Ok(Ordering::Greater),
+        (ConstantShape::RealAlgebraic(_), ConstantShape::ComplexAlgebraic(_)) => Ok(Ordering::Less),
+        (ConstantShape::ComplexAlgebraic(_), ConstantShape::RealAlgebraic(_)) => {
+            Ok(Ordering::Greater)
+        }
+        (ConstantShape::RealAlgebraic(a), ConstantShape::RealAlgebraic(b))
+        | (ConstantShape::ComplexAlgebraic(a), ConstantShape::ComplexAlgebraic(b)) => {
             let by_degree = order_lengths(a.coefficients.len(), b.coefficients.len());
             if by_degree != Ordering::Equal {
                 return Ok(by_degree);
@@ -362,8 +373,8 @@ fn order_constants(
     }
 }
 
-/// Compares the minimal-polynomial coefficients at `index` of two real
-/// algebraic constants of the same degree, pushing the cursor for `index + 1`
+/// Compares the minimal-polynomial coefficients at `index` of two algebraic
+/// constants of the same type and degree, pushing the cursor for `index + 1`
 /// when they compare equal.
 fn next_algebraic_coefficient(
     stack: &mut Vec<TermOrderStep>,
@@ -376,6 +387,10 @@ fn next_algebraic_coefficient(
         (
             TermShape::Constant(ConstantShape::RealAlgebraic(a)),
             TermShape::Constant(ConstantShape::RealAlgebraic(b)),
+        )
+        | (
+            TermShape::Constant(ConstantShape::ComplexAlgebraic(a)),
+            TermShape::Constant(ConstantShape::ComplexAlgebraic(b)),
         ) => (a, b),
         _ => {
             return Err(internal(

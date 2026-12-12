@@ -152,9 +152,12 @@ Each `Property` variant denotes an exact union of these six witness classes:
   - `TermKind::Number`: singleton mask among `{1, 2, 4, 8, 16}` matching sign
     and integrality.
   - `TermKind::Constant`: `8` (`pos_nonint_real`) for `pi`, `32`
-    (`nonreal_complex`) for `i`, and `24` (`8 | 16`, `pos_nonint_real | neg_nonint_real`)
-    for any rank-1 real algebraic constant (every canonical real algebraic
-    constant has degree $\ge 3$, so it is nonzero, real and non-integer).
+    (`nonreal_complex`) for `i` and for any rank-1 complex algebraic constant
+    (every canonical complex algebraic constant is strictly non-real,
+    $\mathrm{Im} \ne 0$), and `24` (`8 | 16`,
+    `pos_nonint_real | neg_nonint_real`) for any rank-1 real algebraic constant
+    (every canonical real algebraic constant has degree $\ge 3$, so it is
+    nonzero, real and non-integer).
   - `TermKind::Symbol`: the symbol's mask in `self` (`63` if unconstrained).
   - `TermKind::Power`: exact integer-exponent rules preserving zero (for
     positive exponents), unit `1` (for exponent `0`), realness, integrality,

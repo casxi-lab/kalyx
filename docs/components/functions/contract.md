@@ -147,11 +147,11 @@ exhaustive `match`. An empty registry domain slot fails with
 | Function | Registry `FunctionDomain` | Exact in-domain (`true`) | Exact out-of-domain (`false` -> `OutsideDomain`) | Symbolic condition |
 | --- | --- | --- | --- | --- |
 | `sin`, `cos`, `exp`, `sqrt`, `abs` | `Total` | all arguments | none | `true` |
-| `log` | `Nonzero` | $q \ne 0$, $\pi$, $i$, real algebraic constant $c$, $q\pi$, $qi$, $qc$ ($q \ne 0$) | $0$, zero witness $0 \cdot \dots$ | `u != 0` |
+| `log` | `Nonzero` | $q \ne 0$, $\pi$, $i$, algebraic constant $c$, $q\pi$, $qi$, $qc$ ($q \ne 0$) | $0$, zero witness $0 \cdot \dots$ | `u != 0` |
 | `tan` | `CosineNonzero` | $\cos u$ exact nonzero (e.g. $0$, $\pi$) | $\cos u$ exact zero (e.g. odd multiples of $\pi/2$) | `cos(u) != 0` |
-| `atan` | `Real` | $q$, $\pi$, real algebraic constant $c$, $q\pi$, $qc$ ($q \ne 0$) | $i$, $qi$ ($q \ne 0$) | `is_real(u)` |
-| `asin`, `acos` | `RealUnitInterval` | rational $-1 \le q \le 1$; $q\pi$ with $\lvert q \rvert \le 1/4$ | rational $\lvert q \rvert \gt 1$; $i$, $qi$ ($q \ne 0$); $q\pi$ with $\lvert q \rvert \ge 1/3$ | `and(u <= 1, u >= -1)` for $q\pi$ with $1/4 \lt \lvert q \rvert \lt 1/3$; `and(u <= 1, u >= -1, is_real(u))` otherwise |
-| `rootn` | `PositiveDegree` | positive integer degree $n$ (e.g. `1`, `2`, `3`, `1 + 2`) | non-positive or non-integer rational, $\pi$, $i$, real algebraic constant, zero witness | `and(n >= 1, is_integer(n))` |
+| `atan` | `Real` | $q$, $\pi$, real algebraic constant $c$, $q\pi$, $qc$ ($q \ne 0$) | $i$, complex algebraic constant $z$, $qi$, $qz$ ($q \ne 0$) | `is_real(u)` |
+| `asin`, `acos` | `RealUnitInterval` | rational $-1 \le q \le 1$; $q\pi$ with $\lvert q \rvert \le 1/4$ | rational $\lvert q \rvert \gt 1$; $i$, complex algebraic constant $z$, $qi$, $qz$ ($q \ne 0$); $q\pi$ with $\lvert q \rvert \ge 1/3$ | `and(u <= 1, u >= -1)` for $q\pi$ with $1/4 \lt \lvert q \rvert \lt 1/3$; `and(u <= 1, u >= -1, is_real(u))` otherwise |
+| `rootn` | `PositiveDegree` | positive integer degree $n$ (e.g. `1`, `2`, `3`, `1 + 2`) | non-positive or non-integer rational, $\pi$, $i$, algebraic constant, zero witness | `and(n >= 1, is_integer(n))` |
 
 The `asin`/`acos` bounds on rational multiples $q\pi$ follow from the exact
 inequality $3 \lt \pi \lt 4$: $\lvert q \rvert \ge 1/3$ implies

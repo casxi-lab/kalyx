@@ -22,13 +22,13 @@ with a written contract); its canonical forms are planned for tier A2 in
 release 0.2. Their Lean specification is in `verification/Kalyx/Spec/Terms/`,
 and `verification/statements.json` records the state of its statements, as
 [requirements and statements](#requirements-and-statements) lists. The
-named constants $\pi$ and $i$, real algebraic constants and the principal roots of rationals of
-[TRM-R13](#trm-r13), the calls of the registered functions and formal special
-forms (`piecewise`, `derivative`, `substitute`) with free-symbol scoping of
-[TRM-R14](#trm-r14), and the conditions of [TRM-R15](#trm-r15) are implemented;
-the complex algebraic constants of [TRM-R13](#trm-r13) and the planned Lean
-specification alignment of `verification/Kalyx/Spec/Terms/Eval.lean` remain
-planned for release 0.2. The term
+named constants $\pi$ and $i$, real and complex algebraic constants and the
+principal roots of rationals of [TRM-R13](#trm-r13), the calls of the
+registered functions and formal special forms (`piecewise`, `derivative`,
+`substitute`) with free-symbol scoping of [TRM-R14](#trm-r14), and the
+conditions of [TRM-R15](#trm-r15) are implemented; the planned Lean
+specification alignment of `verification/Kalyx/Spec/Terms/Eval.lean` remains
+planned for a later formal verification update. The term
 core is written anew for kalyx after the design rules of the architecture: no
 code and no test is taken over from the earlier implementation, so
 [PORTING](../../../PORTING.md) has no row for it. Its first caller in the
@@ -82,7 +82,8 @@ The module `kalyx::term` holds:
   - the constructors `Term::number(value, context)`, which takes a
     `Rational`, `Term::constant(name, context)` for `pi` and `i`,
     `Term::from_real_algebraic(value, context)` for canonical real algebraic
-    numbers, `Term::symbol(name, context)`, `Term::call(name, arguments, context)`,
+    numbers, `Term::from_complex_algebraic(value, context)` for canonical
+    complex algebraic numbers, `Term::symbol(name, context)`, `Term::call(name, arguments, context)`,
     which takes the name of a registered function and a slice of terms,
     `Term::sum(terms, context)`, `Term::product(terms, context)`,
     `Term::truth(value, context)`, `Term::comparison(relation, left, right, context)`,
@@ -103,7 +104,7 @@ The module `kalyx::term` holds:
     `free_symbols(context)`, which returns `Result<Vec<String>>`;
   - the accessors `kind()`, `is_condition()`, `call_class()`, `size()`,
     `depth()`, `has_negative_power()`, `children()`, `as_number()`,
-    `as_constant()`, `as_real_algebraic()`, `as_symbol()`, `as_call()`, `as_power()`,
+    `as_constant()`, `as_real_algebraic()`, `as_complex_algebraic()`, `as_symbol()`, `as_call()`, `as_power()`,
     `as_product()`, `as_sum()`, `as_condition()`, `as_derivative()`,
     `as_substitute_target()`, `substitute_binding_count()` and
     `substitute_binding(index)`, which read the node, take no context,
@@ -136,7 +137,9 @@ The accessors give what the parser, the polynomials and the command entry
 read: `as_number()` the value of a number, `as_constant()` the name of a
 named constant, `as_real_algebraic()` the ascending-degree minimal-polynomial
 coefficients and 0-based ascending real-root index of a real algebraic
-constant, `as_symbol()` the name of a symbol, `as_call()` the head name of a call, `call_class()` its `CallClass`, whose
+constant, `as_complex_algebraic()` the ascending-degree minimal-polynomial
+coefficients and 0-based ascending `(Re, Im)` all-root index of a non-real
+complex algebraic constant, `as_symbol()` the name of a symbol, `as_call()` the head name of a call, `call_class()` its `CallClass`, whose
 arguments are its children, `as_power()` the base and the exponent,
 `as_product()` the coefficient and the factors, `as_sum()` the constant, the
 coefficients and the cores of the monomials, `as_condition()` the `CondShape`
@@ -148,11 +151,14 @@ lifetime parameter.
 
 Crate-internal: the shape `TermShape::Constant(ConstantShape)` of a rank-1
 constant (`ConstantShape::Named(NamedConstant)` with the `#[non_exhaustive]`
-enumeration `NamedConstant` holding `ImaginaryUnit` and `Pi`, and
-`ConstantShape::RealAlgebraic(RealAlgebraicId)` holding dense ascending-degree
-coefficients and 0-based real-root index), whose terms are ordered by name for
-named constants before real algebraic constants (ordered by degree,
-coefficients and index), not by the variants; the shape
+enumeration `NamedConstant` holding `ImaginaryUnit` and `Pi`,
+`ConstantShape::RealAlgebraic(AlgebraicId)` holding dense ascending-degree
+coefficients and 0-based real-root index, and
+`ConstantShape::ComplexAlgebraic(AlgebraicId)` holding dense ascending-degree
+coefficients and 0-based `(Re, Im)` all-root index), whose terms are ordered by
+name for named constants before real algebraic constants before complex
+algebraic constants (each algebraic kind ordered by degree, coefficients and
+index), not by the variants; the shape
 `TermShape::Call(CallHead { name, class })` of a
 call node (`CallClass` is public): `Term::call` builds registered calls,
 `Term::piecewise`, `Term::derivative` and `Term::substitute` build formal
@@ -202,7 +208,7 @@ The crate root re-exports nothing of the component.
 | Kind | Rank |
 | --- | --- |
 | Number | 0 |
-| Constant: the named constants $\pi$ and $i$, real algebraic constants, and complex algebraic constants (planned) | 1 |
+| Constant: the named constants $\pi$ and $i$, real algebraic constants, and complex algebraic constants | 1 |
 | Symbol | 2 |
 | Call: the calls of functions | 3 |
 | Power | 4 |
@@ -214,14 +220,16 @@ A new kind takes a new rank and never changes the relative order of the
 existing kinds. `compare` orders terms by rank first, and within a rank:
 
 - numbers by value, through the charged `Rational::compare`;
-- constants: named constants precede real algebraic constants; named constants
-  order by the bytes of their names, so $i$ before $\pi$; real algebraic
-  constants order by minimal-polynomial degree, then lexicographically by their
-  ascending-degree coefficients through the charged `Rational::compare`, then
-  by their 0-based ascending real-root index (`Term::from_real_algebraic` and
-  `Term::as_real_algebraic` fix this ascending-degree coefficient order and
-  0-based real-root index convention only in their documentation and therefore
-  do not follow [convention 17](../../conventions/public-api.md#17-no-implicit-conventions));
+- constants: named constants precede real algebraic constants, which precede
+  complex algebraic constants; named constants order by the bytes of their
+  names, so $i$ before $\pi$; algebraic constants of the same type order by
+  minimal-polynomial degree, then lexicographically by their ascending-degree
+  coefficients through the charged `Rational::compare`, then by their 0-based
+  root index (`Term::from_real_algebraic`, `Term::as_real_algebraic`,
+  `Term::from_complex_algebraic` and `Term::as_complex_algebraic` fix this
+  ascending-degree coefficient order and 0-based root-index convention only in
+  their documentation and therefore do not follow
+  [convention 17](../../conventions/public-api.md#17-no-implicit-conventions));
 - symbols by the bytes of their names, a proper prefix first;
 - calls by the bytes of the head name, then the class (`Registered` before
   `Formal`), then the arguments one by one, then the number of arguments;
@@ -799,13 +807,15 @@ $\cos(0 \cdot x^{-1})$, which would otherwise lose $x$ from $N$, and
 $\arcsin(2 + 0 \cdot x^{-1})$ stays as it is. The constructor infers no
 property of its arguments: $\lvert \sqrt{2} \rvert$, $\lvert 2 x \rvert$
 and $\arcsin \pi$ stay calls. The principal root of a rational is
-normalized by the steps of the architecture: for $q \gt 0$ the integers $d$
-from 2 upwards are tried while $d$ is at most the degree and below the bit
-length of $q$, since a $d$-th power other than 1 has more than $d$ bits, and
-each $d$ that divides the degree is taken as long as $q$ is a $d$-th power;
-a rational is a $d$-th power when its numerator and its denominator are. The
-composite divisors give the result of the primes, as the architecture states
-it, and cost the integer roots that they try. The integer $d$-th root of $a$,
+normalized by the steps of the architecture: for $q \gt 0$ the degree $n$ is
+factored into distinct primes by trial division while the trial divisor is below
+the bit length of $q$, since a $p$-th power other than 1 has more than $p$ bits;
+each prime factor $p$ is stripped completely from the unfactored degree and
+tested as long as $p$ divides the remaining degree, $p$ is below the bit length
+of $q$, and $q$ is a $p$-th power; a rational is a $p$-th power when its
+numerator and its denominator are. Composite divisors are never tested with
+integer roots, so `rootn(2^4094 + 1, 4096)` tests only $p = 2$ and completes
+under the default limits. The integer $d$-th root of $a$,
 the largest $r$ with $r^d \le a$, has exactly $m + 1$ bits, where
 $m = \lfloor (\lvert a \rvert - 1) / d \rfloor$. Its highest bit is set,
 and the next $s = \min(\lceil \log_2 d \rceil, m)$ bits are chosen from the
@@ -933,9 +943,13 @@ per byte of the name.
   $\mathrm{rb}(q) = \lvert n \rvert + \lvert d \rvert + 3$ for the bytes of a
   rational $q = n/d$, and $\ell$ for the bytes of a symbol name. A number costs
   $\mathrm{rb}$ of its value, a symbol $\ell$, a named constant the bytes
-  of its name, 2 for $\pi$ and 1 for $i$, and a real algebraic constant
+  of its name, 2 for $\pi$ and 1 for $i$, a real algebraic constant
   $4 + (\lvert k \rvert + 4) + \sum_{i=0}^{d} (\mathrm{rb}(c_i) + 4)$ bytes
   (4 for the `root` head, the 0-based index $k$ written as $k/1$, and
+  $\mathrm{rb}(c_i) + 4$ per dense minimal-polynomial coefficient), and a
+  complex algebraic constant
+  $5 + (\lvert k \rvert + 4) + \sum_{i=0}^{d} (\mathrm{rb}(c_i) + 4)$ bytes
+  (5 for the `croot` head, the 0-based index $k$ written as $k/1$, and
   $\mathrm{rb}(c_i) + 4$ per dense minimal-polynomial coefficient). A call costs the bytes of its head
   name, its arguments, and 4 for each argument. A power costs its base, its
   exponent written as the rational $k/1$, $\lvert k \rvert + 4$ bytes, and 4
@@ -1013,7 +1027,7 @@ in every run.
 | A node, after its checks | 1, and 1 per child |
 | A symbol node, after its checks | 1, and 1 per byte of the name |
 | A named constant node, after its checks | 1 |
-| A real algebraic constant node, after its checks | 1, and 1 per minimal-polynomial coefficient (plus 1 per degree position during dense expansion) |
+| An algebraic constant node (real or complex), after its checks | 1, and 1 per minimal-polynomial coefficient (plus 1 per degree position during dense expansion) |
 | A number node, after the bit check of its value | 1 |
 | An operand taken from the work list of a sum or a product | 1 |
 | A sum of two constants or coefficients | as `Rational::add`; with an operand 0, the bits of the other are checked, then 1 |
@@ -1021,7 +1035,7 @@ in every run.
 | Sorting items | each comparison, and 1 per item placed in each pass of a bottom-up merge sort |
 | Merging sorted items | 1 per item, the comparison with the last item kept, and for monomials with equal cores the sum of their coefficients |
 | The removal of zero monomials, the collection of the remaining cores when a cancelled monomial holds a negative power, and the split of the monomials into coefficients and cores | 1 per monomial each |
-| The items of a product whose base is a constant | sorted as other items are, then 1 per item to add its exponent into the total of its constant (comparing named constants by discriminant without charging, and comparing two real algebraic constants structurally via `compare`); and when the powers of $i$ give the sign $-1$, the negation of the coefficient as `Rational::negate` |
+| The items of a product whose base is a constant | sorted as other items are, then 1 per item to add its exponent into the total of its constant (comparing named constants by discriminant without charging, and comparing two algebraic constants structurally via `compare`); and when the powers of $i$ give the sign $-1$, the negation of the coefficient as `Rational::negate` |
 | The factors of the merged items and of the constants, and the keys of the factors when ones join them | 1 per factor each |
 | The content of a sum that is a factor or a base | 1 |
 | The primitive part of a sum whose content $c$ is not 1 | the inverse $1/c$ as `Rational::inverse`, then the scaling of the sum by $1/c$ |
@@ -1037,7 +1051,7 @@ in every run.
 | The checks of a call: its name, its number of arguments, its degree and the shapes of its arguments | nothing, but the domain check of `asin` and `acos` at a negative number, which takes the magnitude of its numerator as `Integer::absolute` |
 | The terms that a rule of a call builds | as their constructors: the negation of the operand and of the value of an odd function as a product with $-1$, the reflection $\pi - \arccos(-u)$ as a constant node, that negation and a sum, a value $q \pi$ as `Rational::new` of $q$, a constant node and the product of the two by the constructor of [products](#products), and the numbers and constants of the tables as their nodes |
 | A quarter turn | nothing for the index $2q \bmod 4$, which reads the low bits of the numerator of $q$ |
-| A principal root of a rational | 1 per step of the search of divisors: per integer $d$ from 2 that it reaches while $d$ is at most the degree and below the bit length of $q$, a divisor of the degree or not, and once more after each reduction by $d$; for each integer root of $a$, with $m$, $s$, $x$ and $t$ as [the call constructor](#the-call-constructor) states, its highest bit $2^m$ as $m$ doublings, each as `Integer::add`; 1 per bit chosen, with the halving of the bit as `Integer::divide_with_remainder`, the sum of the candidate as `Integer::add` and the divisions of $t$, which stop at the quotient 0, as `Integer::divide_with_remainder`; when bits remain, the start of Newton's method as `Integer::subtract` and `Integer::add`, and 1 per step, with the divisions of $t$ as `Integer::divide_with_remainder`, and for a step that continues, the difference $t - x$, its quotient by $d$ and the sum with $x$ as `Integer::subtract`, `Integer::divide_with_remainder` and `Integer::add`; then the exact divisions of the check as `Integer::exact_quotient`; `Rational::new` of a rational root; the negation of a negative rational and its quotient by $-4$ as `Rational::negate` and `Rational::divide`; and the result: the nodes of a number or a call, the constant node of $i$, which $i$, $c i$, $i \sqrt{-q}$ and $t i$ hold, the product $c i$ or $i \sqrt{-q}$ by the constructor of [products](#products), and $t + t i$ as the node of $t$, the product $t i$ and their sum by the constructors of products and [sums](#sums) |
+| A principal root of a rational | 1 per trial-division step while an unfactored part of $n$ remains and the trial divisor is below the bit length of $q$, 1 per division stripping a prime factor from the unfactored degree, and 1 per prime-power test of each prime factor $p$ dividing the remaining degree with $p$ below the bit length of $q$; for each integer root of $a$, with $m$, $s$, $x$ and $t$ as [the call constructor](#the-call-constructor) states, its highest bit $2^m$ as $m$ doublings, each as `Integer::add`; 1 per bit chosen, with the halving of the bit as `Integer::divide_with_remainder`, the sum of the candidate as `Integer::add` and the divisions of $t$, which stop at the quotient 0, as `Integer::divide_with_remainder`; when bits remain, the start of Newton's method as `Integer::subtract` and `Integer::add`, and 1 per step, with the divisions of $t$ as `Integer::divide_with_remainder`, and for a step that continues, the difference $t - x$, its quotient by $d$ and the sum with $x$ as `Integer::subtract`, `Integer::divide_with_remainder` and `Integer::add`; then the exact divisions of the check as `Integer::exact_quotient`; `Rational::new` of a rational root; the negation of a negative rational and its quotient by $-4$ as `Rational::negate` and `Rational::divide`; and the result: the nodes of a number or a call, the constant node of $i$, which $i$, $c i$, $i \sqrt{-q}$ and $t i$ hold, the product $c i$ or $i \sqrt{-q}$ by the constructor of [products](#products), and $t + t i$ as the node of $t$, the product $t i$ and their sum by the constructors of products and [sums](#sums) |
 | A merged item of a product whose base is a root of a literal degree $n$ and whose exponent is $k \ge n$ | 1, then the parts of $u^{\lfloor k/n \rfloor}$: the power of a number or of a coefficient as `Rational::power`, the content of a sum, the products of coefficients, and the product of two exponents checked as an exponent; then each further round of the merging, charged as the first |
 | `truth`, `comparison`, `property`, `defined` | as node (`1 + children`) |
 | `not` | 1, then `truth` or node |
@@ -1075,7 +1089,8 @@ request failure of the charge, and nothing that it built is returned.
   rejected by `max_depth` only when a node is built.
 - **Debug.** `Debug` for a term is shallow: it shows the kind, the value of a
   number, the name of a named constant or a symbol, the degree and 0-based root
-  index of a real algebraic constant, the exponent of a power or the shape of a
+  index of an algebraic constant (with `complex: true` for complex algebraic
+  constants), the exponent of a power or the shape of a
   condition, the number of children, the size and the depth, and never the
   children.
 
@@ -1092,6 +1107,11 @@ where the grammar needs them:
   order) and `k` is the 0-based unsigned decimal real-root index, e.g.
   `root(1 - 3*x + x^3, 1)`. It is an atom of powers, so `root(1 - 3*x + x^3, 1)^2`
   carries no extra parentheses.
+- **Complex algebraic constant.** `croot(m, k)` where `m` is the canonical
+  display of the monic irreducible minimal polynomial in variable `x` (ascending
+  degree order) and `k` is the 0-based unsigned decimal `(Re, Im)` all-root
+  index, e.g. `croot(-2 + x^3, 0)` or `croot(1 + x^4, 0)`. It is an atom of
+  powers, so `croot(-2 + x^3, 0)^2` carries no extra parentheses.
 - **Symbol.** Its name.
 - **Power.** Its base, `^` and its exponent. The base is in parentheses unless
   it is a constant, a symbol or a call: `pi^(-1)`, `(pi^(-1))^(-1)`. A
@@ -1430,8 +1450,8 @@ and fails with `UnknownSymbol` for a term that is not a number, as
 
 ### TRM-R13
 
-**Constants.** The named constants and real algebraic constants are implemented
-and complex algebraic constants remain planned for release 0.2: rank 1 holds
+**Constants.** The named constants and real and complex algebraic constants are
+implemented: rank 1 holds
 the named constants $\pi$ and $i$ and the algebraic constants, each of which
 holds the [identity](../../architecture.md#identity) $(m, k)$ of an algebraic
 number, and `undefined` is not a term. Every constant is an exact number other
@@ -1458,28 +1478,32 @@ holds an algebraic constant only for a number that no closed form covers.
   `src/term/display.rs`; constants as cores of monomials in
   `src/term/sum.rs`; the merging, the key without sign and the powers of $i$
   in `src/term/product.rs`, `src/term/power.rs` and `src/term/exponent.rs`.
-  The real algebraic constants: `Term::from_real_algebraic` and
-  `Term::as_real_algebraic` in `src/term.rs`; the five-rule embedding in
-  `src/term/algebraic.rs`; `ConstantShape::RealAlgebraic` and
-  `RealAlgebraicId` in `src/term/node.rs`; coefficient-cursor ordering in
-  `src/term/order.rs`; iterative `root(m, k)` display in
-  `src/term/display.rs`; and constant-product merging in `src/term/product.rs`.
-  The principal roots of rationals: `src/term/root.rs`, through the
-  [call constructor](#the-call-constructor). Complex algebraic constants remain
-  planned for release 0.2.
+  The real and complex algebraic constants: `Term::from_real_algebraic`,
+  `Term::as_real_algebraic`, `Term::from_complex_algebraic` and
+  `Term::as_complex_algebraic` in `src/term.rs`; the five-rule embedding in
+  `src/term/algebraic.rs`; `ConstantShape::RealAlgebraic`,
+  `ConstantShape::ComplexAlgebraic` and `AlgebraicId` in `src/term/node.rs`;
+  coefficient-cursor ordering in `src/term/order.rs`; iterative `root(m, k)`
+  and `croot(m, k)` display in `src/term/display.rs`; and constant-product
+  merging in `src/term/product.rs`. The principal roots of rationals:
+  `src/term/root.rs`, through the [call constructor](#the-call-constructor).
 - **Evidence.** Positive, in `tests/terms.rs`:
   `pi_and_i_are_constants_of_rank_one`, `powers_of_i_reduce_modulo_four`,
   `exponents_of_a_constant_merge_whatever_their_signs`,
   `a_constant_is_a_leaf_of_the_bytes_of_its_name`,
   `constants_charge_the_amounts_of_the_charge_table`,
-  `principal_roots_of_rationals_are_calls` and
-  `term_real_algebraic_embedding_follows_five_rules_and_rank_one`; in
-  `src/term/tests.rs`, `values_c_i_are_built_by_the_product_constructor` and
-  `real_algebraic_constant_recount_invariants_and_debug`; in
+  `principal_roots_of_rationals_are_calls`,
+  `term_real_algebraic_embedding_follows_five_rules_and_rank_one`,
+  `term_complex_algebraic_embedding_follows_five_rules_and_rank_one` and
+  `rootn_prime_factor_reduction_completes_for_2_pow_4094_plus_1_deg_4096_under_default_limits`;
+  in `src/term/tests.rs`, `values_c_i_are_built_by_the_product_constructor`,
+  `real_algebraic_constant_recount_invariants_and_debug` and
+  `complex_algebraic_constant_recount_invariants_and_debug`; in
   `tests/term_call_properties.rs`,
   `term_algebraic_constants_preserve_canonical_order_and_properties`; and in
-  `src/term/root.rs`, `integer_roots_are_the_largest_whose_power_fits` and
-  `integer_roots_stay_within_the_bits_of_the_radicand`. Negative:
+  `src/term/root.rs`, `integer_roots_are_the_largest_whose_power_fits`,
+  `integer_roots_stay_within_the_bits_of_the_radicand` and
+  `reduce_root_matches_divisor_search_on_small_grid`. Negative:
   `powers_of_constant_powers_follow_the_power_rule`,
   `a_negative_power_of_a_nonzero_constant_is_not_a_negative_power` and
   `the_reserved_name_undefined_is_not_a_term`. The statements of the
@@ -1957,7 +1981,6 @@ src/term
 
 ## Current deviations
 
-Complex algebraic constants remain planned for release 0.2, and planned Lean
-specification alignment of `verification/Kalyx/Spec/Terms/Eval.lean` (for
-`substitute` binding scope and `derivative` variable-slot skipping in
+Planned Lean specification alignment of `verification/Kalyx/Spec/Terms/Eval.lean`
+(for `substitute` binding scope and `derivative` variable-slot skipping in
 `Term.freeSymbols`) is deferred to a later formal verification update.

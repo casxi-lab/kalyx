@@ -353,6 +353,9 @@ fn evaluate_complex_term_inner(term: &Term, context: &mut Context) -> Result<Com
                     } else if let Some((coeffs, index)) = node.as_real_algebraic() {
                         let alg = real_algebraic_from_dense_id(coeffs, index, context)?;
                         values.push(ComplexAlgebraic::from_real_inner(&alg, context)?);
+                    } else if let Some((coeffs, index)) = node.as_complex_algebraic() {
+                        let alg = complex_algebraic_from_dense_id(coeffs, index, context)?;
+                        values.push(alg);
                     } else {
                         return Err(Error::new(
                             FaultKind::OutsideDomain,
@@ -528,6 +531,27 @@ fn real_algebraic_from_dense_id(
     index: u64,
     context: &mut Context,
 ) -> Result<RealAlgebraic> {
+    let poly = dense_id_polynomial(coeffs, context)?;
+    RealAlgebraic::from_root(&poly, index, context)
+}
+
+/// Reconstructs a canonical [`ComplexAlgebraic`] from dense ascending-degree
+/// minimal polynomial coefficients and 0-based `(Re, Im)` all-root index.
+fn complex_algebraic_from_dense_id(
+    coeffs: &[Rational],
+    index: u64,
+    context: &mut Context,
+) -> Result<ComplexAlgebraic> {
+    let poly = dense_id_polynomial(coeffs, context)?;
+    ComplexAlgebraic::from_root(&poly, index, context)
+}
+
+/// Builds a univariate rational polynomial in `x` from dense ascending-degree
+/// coefficients `[c_0, c_1, ..., c_d]`.
+fn dense_id_polynomial(
+    coeffs: &[Rational],
+    context: &mut Context,
+) -> Result<Polynomial<Rationals>> {
     let ring = PolynomialRing::new(Rationals, "x", context)?;
     let x = ring.generator(context)?;
     let mut poly = ring.zero(context)?;
@@ -537,5 +561,5 @@ fn real_algebraic_from_dense_id(
         let c = ring.constant(coeff, context)?;
         poly = ring.add(&prod, &c, context)?;
     }
-    RealAlgebraic::from_root(&poly, index, context)
+    Ok(poly)
 }
