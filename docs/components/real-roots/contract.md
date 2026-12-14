@@ -43,7 +43,7 @@ syntax, and command-entry integration via `Answer::ComplexAlgebraic`,
 
 - **Included.**
   - Library types `RootCount`, `RealRoot`, `RealRoots`, `RealAlgebraic`,
-    `ComplexAlgebraic`, `ComplexRoot`, and `ComplexRoots` in
+    `ComplexAlgebraic`, `ComplexRoot`, `ComplexRoots`, and `FieldElement` in
     `kalyx::real_roots`.
   - Library operations `isolate_real_roots`, `count_real_roots`,
     `RealRoot::from_rational`, `RealRoot::compare`, `RealRoot::refine`,
@@ -67,7 +67,12 @@ syntax, and command-entry integration via `Answer::ComplexAlgebraic`,
     `ComplexAlgebraic::real_part`, `ComplexAlgebraic::imag_part`,
     `ComplexAlgebraic::norm2`, `ComplexAlgebraic::format_display`,
     `ComplexRoots::format_display`, `evaluate_complex_polynomial`,
-    `evaluate_complex_rational_function`, and `evaluate_complex_term`.
+    `evaluate_complex_rational_function`, `evaluate_complex_term`,
+    `resolve_number_field_embedding`, `number_field_from_polynomial`,
+    `number_field_from_embedding`, `number_field_embedding`,
+    `evaluate_field_element`, `format_number_field`, and `FieldElement`
+    construction, arithmetic, inversion, power, equality, zero test, complex
+    embedding evaluation, and display.
   - Primitive integer Sturm remainder sequences, homogeneous integer Horner
     sign evaluation, iterative Cauchy-bound bisection with exact dyadic midpoint
     deflation, strict pairwise hull separation, complex root isolation on
@@ -193,6 +198,30 @@ The module `kalyx::real_roots` exports:
 - `evaluate_complex_polynomial(polynomial: &Polynomial<Rationals>, point: &ComplexAlgebraic, context: &mut Context) -> Result<ComplexAlgebraic>`
 - `evaluate_complex_rational_function(function: &RationalFunction, point: &ComplexAlgebraic, context: &mut Context) -> Result<ComplexAlgebraic>`
 - `evaluate_complex_term(term: &Term, context: &mut Context) -> Result<ComplexAlgebraic>`
+- `resolve_number_field_embedding(polynomial: &Polynomial<Rationals>, embedding: &ComplexAlgebraic, context: &mut Context) -> Result<u64>`
+- `number_field_from_polynomial(polynomial: &Polynomial<Rationals>, embedding: u64, context: &mut Context) -> Result<NumberField>`
+- `number_field_from_embedding(polynomial: &Polynomial<Rationals>, embedding: &ComplexAlgebraic, context: &mut Context) -> Result<NumberField>`
+- `number_field_embedding(field: &NumberField, context: &mut Context) -> Result<ComplexAlgebraic>`
+- `evaluate_field_element(field: &NumberField, element: &NumberFieldElement, context: &mut Context) -> Result<ComplexAlgebraic>`
+- `format_number_field(field: &NumberField, context: &mut Context) -> Result<String>`
+- `FieldElement`, deriving `Clone` and `Debug` (without `PartialEq`, `Eq`,
+  `Ord`, or `Hash`, implementing `StorageCost`), with:
+  - `new(field: NumberField, element: NumberFieldElement, context: &mut Context) -> Result<Self>`
+  - `from_term(field: NumberField, term: &Term, context: &mut Context) -> Result<Self>`
+  - `field(&self) -> &NumberField`
+  - `element(&self) -> &NumberFieldElement`
+  - `is_zero(&self) -> Evidence`
+  - `storage(&self) -> Storage`
+  - `equals(&self, other: &Self, context: &mut Context) -> Result<Evidence>`
+  - `negate(&self, context: &mut Context) -> Result<Self>`
+  - `inverse(&self, context: &mut Context) -> Result<Self>`
+  - `add(&self, other: &Self, context: &mut Context) -> Result<Self>`
+  - `subtract(&self, other: &Self, context: &mut Context) -> Result<Self>`
+  - `multiply(&self, other: &Self, context: &mut Context) -> Result<Self>`
+  - `divide(&self, other: &Self, context: &mut Context) -> Result<Self>`
+  - `power(&self, exponent: i64, context: &mut Context) -> Result<Self>`
+  - `to_complex(&self, context: &mut Context) -> Result<ComplexAlgebraic>`
+  - `format_display(&self, context: &mut Context) -> Result<String>`
 
 Every public function and fallible method takes `context: &mut Context` last
 ([convention 1](../../conventions/public-api.md#1-request-context-last)). All
@@ -480,6 +509,54 @@ zero-coefficient witnesses,
 rejecting unbound symbols with `FaultKind::UnknownSymbol` and non-algebraic
 constants or unsupported calls with `FaultKind::OutsideDomain`.
 
+### RLR-R17
+
+**Complex embeddings of algebraic number fields.**
+`resolve_number_field_embedding` validates that `polynomial` has degree at least
+`1` and that `evaluate_complex_polynomial(polynomial, embedding, context)` is
+`Evidence::Proved` zero (rejecting zero/constant polynomials and non-root
+candidates with `FaultKind::OutsideDomain`), and returns the unique 0-based
+canonical complex root index of `embedding` among all distinct complex roots of
+`polynomial` ordered strictly ascending by `(Re, Im)` (so real roots of degree
+at least `2`, such as $\sqrt[3]{2}$ of $x^3 - 2$, receive their all-complex-root
+index rather than their real-root index). `number_field_from_polynomial` and
+`number_field_from_embedding` certify irreducibility through
+`kalyx::algebra::factor_univariate` (rejecting zero, constant, reducible, and
+repeated-factor polynomials with `FaultKind::OutsideDomain`) and construct the
+parent exclusively through `NumberField::with_embedding` from the certified
+`IrreducibleCertificate`. `number_field_embedding` and `evaluate_field_element`
+require a selected embedding (`field.embedding().is_some()`, else
+`FaultKind::OutsideDomain`) and evaluate via `ComplexAlgebraic::from_root` and
+`evaluate_complex_polynomial` without $d^2$-degree projections or floating-point
+arithmetic. `resolve_number_field_embedding`, `number_field_from_polynomial`,
+`number_field_from_embedding`, `number_field_embedding`, and
+`format_number_field` do not follow
+[convention 17](../../conventions/public-api.md#17-no-implicit-conventions) for
+their 0-based `(Re, Im)` root indexing and `"x"` minimal-polynomial display
+variable convention.
+
+### RLR-R18
+
+**Paired number-field elements (`FieldElement`).** `FieldElement` pairs an owned
+`NumberField` parent with its reduced `NumberFieldElement`, keeps both fields
+private, and omits `PartialEq`, `Eq`, `Ord`, and `Hash`. Every binary operation
+(`add`, `subtract`, `multiply`, `divide`, `equals`) calls `require_same_parent`
+first, rejecting elements from fields with different minimal polynomials or
+different selected embeddings with `FaultKind::VariableMismatch` (before testing
+for a zero divisor in `divide`). `FieldElement::from_term` evaluates rational
+expressions in the fixed local generator symbol `"a"` iteratively on an explicit
+heap stack (no native recursion), rejecting any symbol other than `"a"` with
+`FaultKind::UnknownSymbol`, constants/conditions/calls with
+`FaultKind::OutsideDomain`, and zero inverses with `FaultKind::DivisionByZero`.
+`FieldElement::power` bounds $|e|$ against `max_exponent`, defines $0^0 = 1$,
+and rejects negative powers of zero with `FaultKind::DivisionByZero`.
+`FieldElement::to_complex` delegates to `evaluate_field_element`, forming an
+exact field homomorphism into `ComplexAlgebraic` (commuting with `+`, `-`, `*`,
+`/`, `inverse`, and `negate`). `FieldElement` and `evaluate_field_element` do
+not follow
+[convention 17](../../conventions/public-api.md#17-no-implicit-conventions) for
+the fixed local generator symbol `"a"` and $0^0 = 1$ power convention.
+
 ## Display
 
 The five answer value kinds (`roots`, `root-count`, `real-algebraic`,
@@ -532,6 +609,23 @@ as [the output lines](../../semantics.md#output-lines) state:
                      | complex-root-entry , { "; " , complex-root-entry } ;
   complex-root-entry = complex-algebraic-text , "; multiplicity: " , multiplicity ;
   ```
+- **`number-field`** (`format_number_field`): single-line printable ASCII
+  ```text
+  number-field-text = "field(" , poly-text , ", " , root-index , ")" ;
+  ```
+  where `<poly-text>` is the canonical term display of the monic minimal
+  polynomial in canonical variable `"x"` and `<root-index>` is the 0-based
+  unsigned decimal all-root `(Re, Im)` embedding index. Fails with
+  `FaultKind::OutsideDomain` (charging zero output bytes) when the field has no
+  selected embedding.
+- **`field-element`** (`FieldElement::format_display`): single-line printable
+  ASCII
+  ```text
+  field-element-text = "field_element(" , number-field-text , ", " , elem-text , ")" ;
+  ```
+  where `<elem-text>` is the canonical term display of the reduced element
+  polynomial in canonical generator `"a"`. Fails with `FaultKind::OutsideDomain`
+  (charging zero output bytes) when the parent field has no selected embedding.
 
 Every delimiter, label, parenthesis, and decimal count, index, or multiplicity
 is charged to `context` via `Context::charge_output` before being appended, and
@@ -938,3 +1032,31 @@ The complex algebraic number integration and fixture tests in
   `sin_of_embedded_minus_i_matches_parsed_sin_minus_i` (verifying that
   `Term::call("sin", &[Term::from_complex_algebraic(-i)])` equals parsed
   `sin(-i)` and displays `-sin(i)`).
+
+The number-field embedding and paired-element tests in `tests/number_fields.rs`
+and `src/coefficient/tests.rs` exercise:
+
+- `different_embeddings_of_same_number_field_fail_with_variable_mismatch` in
+  `src/coefficient/tests.rs`: different embeddings (and embedded vs. unembedded)
+  of the same minimal polynomial failing `same_parent` (`Ok(false)`, 1 work unit,
+  zero `Arc::ptr_eq`) and `require_same_parent` (`FaultKind::VariableMismatch`,
+  before `DivisionByZero`), cloned vs. separate equal-embedding work/probe
+  determinism, out-of-range embedding `OutsideDomain` before charges, and exact
+  `NumberField::storage` admission;
+- `number_field_embedding_selection_and_compatibility_across_degrees` and
+  `field_element_cross_embedding_operations_fail_with_variable_mismatch`:
+  degrees 1 through 6 real and non-real embeddings (including $\sqrt[3]{2}$
+  resolving to all-root index `2` in $x^3 - 2$), reducible/constant/non-root/
+  out-of-range/unembedded `OutsideDomain` rejections, and cross-embedding
+  `FieldElement` `VariableMismatch`;
+- `field_element_construction_arithmetic_inversion_and_evaluation_match_reference`
+  and `seeded_1000_field_element_evaluation_commutes_with_complex_arithmetic`:
+  reference arithmetic/inversion/evaluation in $\mathbb{Q}(i)$, $\mathbb{Q}(-i)$,
+  $\mathbb{Q}(\sqrt{2})$, $\mathbb{Q}(-\sqrt{2})$, $\mathbb{Q}(\sqrt[3]{2})$,
+  and $\mathbb{Q}(\omega\sqrt[3]{2})$, `UnknownSymbol`/`OutsideDomain`/
+  `DivisionByZero` rejections in `FieldElement::from_term`, and 1,000 fixed-seed
+  homomorphism commutation checks against `ComplexAlgebraic`;
+- `number_field_and_field_element_display_determinism_and_output_bounds` and
+  `field_element_storage_and_rollback_on_failure`: deterministic display bytes,
+  exact `charge_output` accounting, one-below `OutputBytes`/`Nodes`/
+  `StorageBytes` limits, and cancellation rollback preserving `Context::retained()`.

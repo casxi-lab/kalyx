@@ -439,13 +439,6 @@ pub trait CoefficientMap: sealed::Sealed {
 ///
 /// `Fault(VariableMismatch)` when the parents differ; the request failures
 /// of `same_parent`, for a ring whose comparison is charged.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "no layer stores a parent together with an element yet; its unit test calls it"
-    )
-)]
 pub(crate) fn require_same_parent<K: CoefficientRing>(
     left: &K,
     right: &K,
