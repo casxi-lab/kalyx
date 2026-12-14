@@ -78,8 +78,11 @@ release 0.4, and the kernel has no A3 upgrade.
   - The GCDs of the reduction of rationals: the reduction that num-rational
     does inside its own constructor is used, and is not an interface of
     kalyx; the integer kernel takes no part in it.
-  - Complex embeddings of number fields and command-entry operations for
-    algebraic numbers: planned later in release 0.2. Factorization over
+  - Complex embeddings of number fields (`resolve_number_field_embedding`,
+    `FieldElement`, and evaluation into `ComplexAlgebraic`): the
+    [real root isolation and algebraic numbers](../real-roots/contract.md)
+    component, which layers on top of `NumberField::with_embedding` without
+    adding a reverse dependency into `src/coefficient/`. Factorization over
     number fields and common extension fields: planned in release 0.4.
     Mapping polynomials coefficient by coefficient: the
     [polynomials](../polynomials/contract.md#fld-r11). The operations on
@@ -90,10 +93,13 @@ release 0.4, and the kernel has no A3 upgrade.
     factorization: the [univariate algebra](../algebra/contract.md) component.
     Prime fields of larger primes and extension fields: release 0.4.
   - The layers that store a parent together with an element and call the
-    pair check: with the first such layer; neither the
+    pair check: `FieldElement` in
+    [real root isolation and algebraic numbers](../real-roots/contract.md)
+    pairs `NumberField` with `NumberFieldElement` and calls
+    `require_same_parent` on every cross-element operation; neither the
     [polynomials](../polynomials/contract.md#the-two-types-and-the-receiver-rule)
-    nor the command entry stores such a pair in this release, as
-    [parents and elements](../polynomials/contract.md#parents-and-elements)
+    nor the command entry stores such a pair for other rings in this release,
+    as [parents and elements](../polynomials/contract.md#parents-and-elements)
     in the contract of the polynomials states.
   - `PolynomialRing` and `Polynomial`: the
     [polynomials](../polynomials/contract.md).
@@ -147,9 +153,11 @@ with the accessor `value()`, and `Clone`, `Copy` and `Debug`. It also holds
 the irreducibility certificates and simple algebraic number fields:
 `IrreducibleCertificate`, with `polynomial()` and `Clone` and `Debug` (private
 field, crate-internal checked constructor); `NumberField`, with
-`NumberField::new(certificate, context)`, `minimal_polynomial()`, `degree()`,
-`generator(context)` and `from_polynomial(polynomial, context)`, and `Clone`
-and `Debug`, implementing both coefficient traits; and its element
+`NumberField::new(certificate, context)`,
+`NumberField::with_embedding(certificate, embedding, context)`,
+`minimal_polynomial()`, `degree()`, `embedding()`,
+`generator(context)` and `from_polynomial(polynomial, context)`, and `Clone`,
+`Debug` and `StorageCost`, implementing both coefficient traits; and its element
 `NumberFieldElement`, with `as_polynomial()`, `degrees()`, `coefficients()`,
 `degree()` and `is_zero()`, and `Clone` and `Debug`. It further holds
 the rings that are not fields: `Integers`, a zero-sized parent with
@@ -987,23 +995,34 @@ elements are compared through their field or their read-only views
   [convention 17](../../conventions/public-api.md#17-no-implicit-conventions):
   this fixed generator name and ascending canonical remainder representation
   are stated only in documentation and are not named in each element.
-- **Construction.** `NumberField::new(certificate, context)` is the sole
-  public constructor and accepts only `&IrreducibleCertificate`, whose sole
+- **Construction and complex embedding index.** `NumberField::new(certificate, context)`
+  and `NumberField::with_embedding(certificate, embedding, context)` are the
+  sole public constructors and accept only `&IrreducibleCertificate`, whose sole
   public source is `IrreducibleFactor::certificate()` from checked
   `factor_univariate` in [univariate algebra](../algebra/contract.md).
   Constants (such as $5$), reducible polynomials (such as $x^2 - 1$), and
   repeated-factor polynomials (such as $(x - 1)^2$) cannot produce a
   certificate for themselves
   (`non_irreducible_polynomials_cannot_produce_a_certificate_for_number_field`
-  in `tests/coefficient.rs`). `NumberField::new` re-verifies that the
-  certified polynomial is non-zero, has degree at least $1$, and is monic
-  (else `Fault(Internal)`); checks the degree against `max_exponent` (bounded
-  by `i64::MAX`) and every coefficient's bit length
+  in `tests/coefficient.rs`). Both constructors re-verify that the certified
+  polynomial is non-zero, has degree at least $1$, and is monic (else
+  `Fault(Internal)`). `NumberField::new` sets `embedding()` to `None`;
+  `NumberField::with_embedding` additionally checks `embedding < deg(m)` before
+  any limit check or charge, rejecting out-of-range indices with
+  `Fault(OutsideDomain)`, and stores `Some(embedding)` as the 0-based canonical
+  complex root index ordered ascending by `(Re, Im)` (this convention is stated
+  only in documentation, so `with_embedding` and `embedding` do not follow
+  [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)).
+  Both constructors then check the degree against `max_exponent` (bounded by
+  `i64::MAX`) and every coefficient's bit length
   $\max(\lvert n \rvert, \lvert d \rvert, 1)$ against `max_integer_bits`;
-  builds `PolynomialRing::new(Rationals, "a", context)`; checks storage at
-  `LimitScope::Value`; and charges the term copy (`raw.degrees().len()`) and
+  build `PolynomialRing::new(Rationals, "a", context)`; check parent storage
+  (`ring.storage(m)`, plus `(1, |embedding| + 4)` when an embedding index is
+  present, exposed via `StorageCost`) at
+  `LimitScope::Value`; and charge the term copy (`raw.degrees().len()`) and
   admission (`1`) work units before cloning the minimal polynomial into its
-  shared inner state.
+  shared inner state. `src/coefficient/number_field.rs` carries zero dependency
+  on `src/real_roots/`.
 - **Element operations.** `minimal_polynomial()`, `degree()`, and every
   accessor on `NumberFieldElement` (`as_polynomial`, `degrees`,
   `coefficients`, `degree`, `is_zero`) charge nothing. `generator` builds $a$
@@ -1036,21 +1055,26 @@ elements are compared through their field or their read-only views
 - **Parent equality (`same_parent`) and determinism.** `same_parent` strictly
   forbids `Arc::ptr_eq` or any pointer-identity shortcut
   ([convention 8](../../conventions/public-api.md#8-determinism)). It charges
-  `1` work unit for comparing degrees and nonzero term counts, returning
-  `Ok(false)` when either differs; otherwise it compares every degree and
-  coefficient pair across all `count` terms, charging `1` work unit per term
-  and comparing canonical `Rational` parts structurally (`==`, never calling
-  `Rational::compare` and never failing `max_integer_bits`), so equal-degree
-  equal-length comparisons charge `1 + count` deterministically and
-  symmetrically. Cloned handles (`field.clone()`) and separately constructed
-  equal parents execute identical steps with identical `work_used` and
-  cancellation-probe polls, correcting the pointer-identity shortcut
-  deviation of the earlier implementation
+  `1` work unit for comparing the selected embedding index (`Option<u64>`),
+  degrees, and nonzero term counts, returning `Ok(false)` when any differs (so
+  two fields with the same minimal polynomial and different embeddings, or one
+  embedded and one unembedded, are incompatible); otherwise it compares every
+  degree and coefficient pair across all `count` terms, charging `1` work unit
+  per term and comparing canonical `Rational` parts structurally (`==`, never
+  calling `Rational::compare` and never failing `max_integer_bits`), so
+  equal-embedding equal-degree equal-length comparisons charge `1 + count`
+  deterministically and symmetrically. Cloned handles (`field.clone()`) and
+  separately constructed equal parents execute identical steps with identical
+  `work_used` and cancellation-probe polls, correcting the pointer-identity
+  shortcut deviation of the earlier implementation
   (`cloned_and_separate_equal_number_fields_charge_identical_same_parent_work`
+  and `different_embeddings_of_same_number_field_fail_with_variable_mismatch`
   in `src/coefficient/tests.rs`). The crate-internal pair check
   `require_same_parent` reports `Fault(VariableMismatch)` without a span when
-  two number fields differ, before any zero-divisor check
-  (`elements_of_different_number_fields_fail_with_variable_mismatch` in
+  two number fields differ in minimal polynomial or selected embedding, before
+  any zero-divisor check
+  (`elements_of_different_number_fields_fail_with_variable_mismatch` and
+  `different_embeddings_of_same_number_field_fail_with_variable_mismatch` in
   `src/coefficient/tests.rs`).
 - **Storage.** `measure` delegates in $O(1)$, with no context and no charge,
   to `PolynomialRing::storage` in generator `"a"` ($\ell = 1$), matching the
@@ -1284,19 +1308,23 @@ residue rings are exact and never undecided, which their reason type
 ### FLD-R05
 
 **Number-field compatibility.** The defining data of an algebraic number
-field parent in this release are its certified monic minimal polynomial
-(complex embeddings are planned later in release 0.2), and two number fields
-are the same parent exactly when their defining data are equal: fields that
-are isomorphic but have different minimal polynomials are different parents.
-Parent comparison through `same_parent` compares defining minimal polynomials
-term by term without pointer identity, so cloned handles and separately
-constructed equal parents incur identical work charges and probe polls. The
-sum, the difference, the product and the quotient of elements of two
-different number fields are `VariableMismatch`, and only those of such
-elements; the mismatch comes before a zero divisor. The Lean specification
-takes the embedding as data with a decidable equality; how an implementation
-compares embeddings, and what the comparison charges, are not part of this
-entry.
+field parent are its certified monic minimal polynomial and its optional
+selected complex embedding index (`Option<u64>`), and two number fields are the
+same parent exactly when both their minimal polynomials and their selected
+embedding indices are equal: fields that are isomorphic but have different
+minimal polynomials or different complex embeddings are different parents.
+Parent comparison through `same_parent` compares the selected embedding index
+and defining minimal polynomials term by term without pointer identity, so
+cloned handles and separately constructed equal parents incur identical work
+charges and probe polls. The sum, the difference, the product and the quotient
+of elements of two different number fields are `VariableMismatch`, and only
+those of such elements; the mismatch comes before a zero divisor
+(`different_embeddings_of_same_number_field_fail_with_variable_mismatch` in
+`src/coefficient/tests.rs` and
+`field_element_cross_embedding_operations_fail_with_variable_mismatch` in
+`tests/number_fields.rs`). The Lean specification takes the embedding as data
+with a decidable equality; how an implementation compares embeddings, and what
+the comparison charges, are not part of this entry.
 
 - **Implemented here.** `NumberField::same_parent` in
   `src/coefficient/number_field.rs` and `require_same_parent` in

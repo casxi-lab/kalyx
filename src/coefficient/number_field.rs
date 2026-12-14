@@ -3,19 +3,21 @@
 //!
 //! A [`NumberField`] is constructed exclusively from an
 //! [`IrreducibleCertificate`] produced by checked univariate factorization over
-//! $\mathbb{Q}$, fixing the internal polynomial generator name `"a"` and
-//! storing the canonical monic minimal polynomial $m \in \mathbb{Q}[a]$ of
-//! degree at least `1`. Every [`NumberFieldElement`] holds a private canonical
-//! sparse ascending-degree remainder in $\mathbb{Q}[a]$ of degree strictly less
-//! than $\deg(m)$.
+//! $\mathbb{Q}$ (optionally paired with a 0-based canonical complex root index
+//! `< deg(m)` selecting its complex embedding), fixing the internal polynomial
+//! generator name `"a"` and storing the canonical monic minimal polynomial
+//! $m \in \mathbb{Q}[a]$ of degree at least `1`. Every [`NumberFieldElement`]
+//! holds a private canonical sparse ascending-degree remainder in $\mathbb{Q}[a]$
+//! of degree strictly less than $\deg(m)$.
 //!
 //! Multiplication reduction and multiplicative inversion delegate directly to
 //! the shared [`PolynomialRing::remainder`] and
 //! [`PolynomialRing::extended_gcd`] algorithms over [`Rationals`]. Parent
-//! equality through [`CoefficientRing::same_parent`] compares defining minimal
-//! polynomial terms deterministically without any pointer-identity shortcut, so
-//! cloned handles and separately constructed equal parents incur identical
-//! work charges and cancellation-probe polls.
+//! equality through [`CoefficientRing::same_parent`] compares both the
+//! selected embedding index and the defining minimal polynomial terms
+//! deterministically without any pointer-identity shortcut, so cloned handles
+//! and separately constructed equal parents incur identical work charges and
+//! cancellation-probe polls.
 //!
 //! The module lies in the provable-subset directory `src/coefficient/` and
 //! uses explicit `while` index loops with at most one loop per helper, no `?`
@@ -28,7 +30,7 @@ use std::sync::Arc;
 use crate::coefficient::{
     CoefficientField, CoefficientRing, IrreducibleCertificate, Rationals, ZeroTest, sealed,
 };
-use crate::context::Storage;
+use crate::context::{Storage, StorageCost};
 use crate::number::{Integer, Rational};
 use crate::polynomial::{Polynomial, PolynomialRing};
 use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result};
@@ -56,25 +58,28 @@ struct NumberFieldInner {
     ring: PolynomialRing<Rationals>,
     minimal_polynomial: Polynomial<Rationals>,
     degree: u64,
+    embedding: Option<u64>,
 }
 
 /// A simple algebraic number field $\mathbb{Q}(a) \cong \mathbb{Q}[a]/(m(a))$
 /// defined by a certified monic irreducible minimal polynomial
-/// $m \in \mathbb{Q}[a]$ of degree at least `1`.
+/// $m \in \mathbb{Q}[a]$ of degree at least `1`, optionally paired with a
+/// 0-based canonical complex root index `< deg(m)` selecting its embedding
+/// into $\mathbb{C}$.
 ///
-/// [`NumberField::new`] is the sole constructor and accepts only a verified
-/// [`IrreducibleCertificate`]. Regardless of the variable name of the
-/// polynomial that was factored, the internal polynomial ring fixes the
-/// generator symbol `"a"`, and every [`NumberFieldElement`] is stored as its
-/// unique sparse ascending-degree remainder in $\mathbb{Q}[a]$ of degree
-/// strictly less than $\deg(m)$. This fixed generator name and canonical
-/// remainder representation are stated only in documentation and are not named
-/// in each element.
+/// [`NumberField::new`] and [`NumberField::with_embedding`] are the sole
+/// constructors and accept only a verified [`IrreducibleCertificate`].
+/// Regardless of the variable name of the polynomial that was factored, the
+/// internal polynomial ring fixes the generator symbol `"a"`, and every
+/// [`NumberFieldElement`] is stored as its unique sparse ascending-degree
+/// remainder in $\mathbb{Q}[a]$ of degree strictly less than $\deg(m)$. This
+/// fixed generator name and canonical remainder representation are stated only
+/// in documentation and are not named in each element.
 ///
 /// `NumberField` omits `PartialEq`, `Eq`, `Ord`, and `Hash`: parent equality
 /// is checked exclusively through [`CoefficientRing::same_parent`], which
-/// compares minimal-polynomial terms deterministically under the request
-/// context without using pointer identity.
+/// compares both the selected embedding index and the minimal-polynomial terms
+/// deterministically under the request context without using pointer identity.
 ///
 /// ```
 /// use kalyx::algebra::factor_univariate;
@@ -251,9 +256,95 @@ fn is_constant_one(polynomial: &Polynomial<Rationals>) -> bool {
     }
 }
 
+/// The bit length of an unsigned 64-bit integer: `0` for `0`, otherwise
+/// $\lfloor \log_2 \mathit{value} \rfloor + 1$.
+fn u64_bit_length(value: u64) -> u64 {
+    if value == 0 {
+        0
+    } else {
+        (u64::BITS - value.leading_zeros()) as u64
+    }
+}
+
+/// Logical storage cost of a [`NumberField`]: the polynomial storage of its
+/// minimal polynomial in `"a"`, plus `(1, |k| + 4)` when a complex embedding
+/// index `k` is selected.
+fn number_field_storage(
+    ring: &PolynomialRing<Rationals>,
+    minimal_polynomial: &Polynomial<Rationals>,
+    embedding: Option<u64>,
+) -> Storage {
+    let base = ring.storage(minimal_polynomial);
+    match embedding {
+        None => base,
+        Some(index) => {
+            let emb = Storage::new(1, u64_bit_length(index).saturating_add(4));
+            base.saturating_add(emb)
+        }
+    }
+}
+
+/// Builds a [`NumberField`] with an optional 0-based canonical complex root
+/// embedding index `< deg(m)`.
+fn build_number_field(
+    certificate: &IrreducibleCertificate,
+    embedding: Option<u64>,
+    context: &mut Context,
+) -> Result<NumberField> {
+    let raw = certificate.polynomial();
+    let degree = match raw.degree() {
+        Some(deg) if deg >= 1 => deg,
+        _ => {
+            return Err(invariant_fault(
+                "number field requires a minimal polynomial of degree at least 1",
+            ));
+        }
+    };
+    let leading = match raw.coefficients().last() {
+        Some(coeff) => coeff,
+        None => {
+            return Err(invariant_fault(
+                "number field minimal polynomial is missing its leading coefficient",
+            ));
+        }
+    };
+    if *leading != Rational::from(1_i64) {
+        return Err(invariant_fault(
+            "number field requires a monic minimal polynomial",
+        ));
+    }
+    match embedding {
+        Some(index) if index >= degree => {
+            return Err(Error::new(
+                FaultKind::OutsideDomain,
+                None,
+                "number field embedding index is out of range for the minimal polynomial",
+            ));
+        }
+        _ => {}
+    }
+
+    context.check_width_at(LimitField::Exponent, DEGREE_WIDTH, Some(degree), None)?;
+    check_coefficient_bits(raw.coefficients(), context)?;
+
+    let ring = PolynomialRing::new(Rationals, GENERATOR_NAME, context)?;
+    let storage = number_field_storage(&ring, raw, embedding);
+    context.check_storage(storage, LimitScope::Value)?;
+    context.charge(raw.degrees().len() as u64)?;
+    context.charge(ADMISSION_CHARGE)?;
+
+    Ok(NumberField(Arc::new(NumberFieldInner {
+        ring,
+        minimal_polynomial: raw.clone(),
+        degree,
+        embedding,
+    })))
+}
+
 impl NumberField {
     /// Constructs the number field $\mathbb{Q}(a) \cong \mathbb{Q}[a]/(m(a))$
-    /// from a verified [`IrreducibleCertificate`].
+    /// without a selected complex embedding from a verified
+    /// [`IrreducibleCertificate`].
     ///
     /// Re-verifies that the certified minimal polynomial is non-zero, has
     /// degree at least `1`, and is monic; checks its degree against
@@ -269,42 +360,33 @@ impl NumberField {
     /// `max_nodes`, `max_storage_bytes`, or `max_work` is exceeded; and
     /// `Cancelled` or `DeadlineExceeded` on request interruption.
     pub fn new(certificate: &IrreducibleCertificate, context: &mut Context) -> Result<Self> {
-        let raw = certificate.polynomial();
-        let degree = match raw.degree() {
-            Some(deg) if deg >= 1 => deg,
-            _ => {
-                return Err(invariant_fault(
-                    "number field requires a minimal polynomial of degree at least 1",
-                ));
-            }
-        };
-        let leading = match raw.coefficients().last() {
-            Some(coeff) => coeff,
-            None => {
-                return Err(invariant_fault(
-                    "number field minimal polynomial is missing its leading coefficient",
-                ));
-            }
-        };
-        if *leading != Rational::from(1_i64) {
-            return Err(invariant_fault(
-                "number field requires a monic minimal polynomial",
-            ));
-        }
+        build_number_field(certificate, None, context)
+    }
 
-        context.check_width_at(LimitField::Exponent, DEGREE_WIDTH, Some(degree), None)?;
-        check_coefficient_bits(raw.coefficients(), context)?;
-
-        let ring = PolynomialRing::new(Rationals, GENERATOR_NAME, context)?;
-        context.check_storage(ring.storage(raw), LimitScope::Value)?;
-        context.charge(raw.degrees().len() as u64)?;
-        context.charge(ADMISSION_CHARGE)?;
-
-        Ok(Self(Arc::new(NumberFieldInner {
-            ring,
-            minimal_polynomial: raw.clone(),
-            degree,
-        })))
+    /// Constructs the number field $\mathbb{Q}(a) \cong \mathbb{Q}[a]/(m(a))$
+    /// paired with the 0-based canonical complex root index `embedding`
+    /// (`embedding < deg(m)`) selecting its embedding into $\mathbb{C}$ among
+    /// all distinct complex roots of $m$ ordered by `(Re, Im)`.
+    ///
+    /// Re-verifies certificate invariants, rejects `embedding >= deg(m)` with
+    /// `Fault(OutsideDomain)` before checking limits or charging work, checks
+    /// degree, coefficient bits, and total `Value` storage (minimal polynomial
+    /// plus `(1, |embedding| + 4)`), and charges the term copy and admission
+    /// work units deterministically against `context`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Fault(Internal)` if the certificate violates its structural
+    /// invariants; `Fault(OutsideDomain)` when `embedding >= deg(m)`;
+    /// `ResourceLimit` when `max_exponent`, `max_integer_bits`, `max_nodes`,
+    /// `max_storage_bytes`, or `max_work` is exceeded; and `Cancelled` or
+    /// `DeadlineExceeded` on request interruption.
+    pub fn with_embedding(
+        certificate: &IrreducibleCertificate,
+        embedding: u64,
+        context: &mut Context,
+    ) -> Result<Self> {
+        build_number_field(certificate, Some(embedding), context)
     }
 
     /// The canonical monic minimal polynomial $m \in \mathbb{Q}[a]$ of degree
@@ -318,6 +400,14 @@ impl NumberField {
     #[must_use]
     pub fn degree(&self) -> u64 {
         self.0.degree
+    }
+
+    /// The 0-based canonical complex root index `< deg(m)` selecting this
+    /// field's complex embedding, or `None` if constructed without an
+    /// embedding via [`NumberField::new`].
+    #[must_use]
+    pub fn embedding(&self) -> Option<u64> {
+        self.0.embedding
     }
 
     /// The canonical generator $a \bmod m$ of the field.
@@ -416,23 +506,32 @@ impl NumberFieldElement {
     }
 }
 
+impl StorageCost for NumberField {
+    fn storage(&self) -> Storage {
+        number_field_storage(&self.0.ring, &self.0.minimal_polynomial, self.0.embedding)
+    }
+}
+
 impl sealed::Sealed for NumberField {}
 
 impl CoefficientRing for NumberField {
     type Element = NumberFieldElement;
     type Undecided = Infallible;
 
-    /// Whether `self` and `other` have the same minimal polynomial, compared
-    /// term by term without any pointer-identity shortcut.
+    /// Whether `self` and `other` have both the same selected embedding index
+    /// and the same minimal polynomial, compared term by term without any
+    /// pointer-identity shortcut.
     ///
-    /// Charges `1` work unit for the degree and term-count check, plus `1`
-    /// work unit per term when both minimal polynomials have the same degree
-    /// and the same number of nonzero terms.
+    /// Charges `1` work unit for comparing the embedding index, degree, and
+    /// nonzero term count, plus `1` work unit per term when all three match.
     fn same_parent(&self, other: &Self, context: &mut Context) -> Result<bool> {
         context.charge(PARENT_CHECK_CHARGE)?;
         let left = &self.0.minimal_polynomial;
         let right = &other.0.minimal_polynomial;
-        if self.0.degree != other.0.degree || left.degrees().len() != right.degrees().len() {
+        if self.0.embedding != other.0.embedding
+            || self.0.degree != other.0.degree
+            || left.degrees().len() != right.degrees().len()
+        {
             return Ok(false);
         }
         compare_minimal_polynomial_terms(left, right, context)

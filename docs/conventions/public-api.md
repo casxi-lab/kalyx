@@ -446,8 +446,9 @@ does not name it, and the contract of its component says so at its rule:
   `crt`, `Rational::power` and `PrimeResidue::value`, the least nonnegative
   residues of `ResidueRing`, `unit_inverse` of `Integers` and of
   `ResidueRing`, with the divisor of a non-unit, and `NumberField` and
-  `NumberFieldElement`, for the generator name `"a"` and the ascending-degree
-  canonical remainder convention;
+  `NumberFieldElement`, for the generator name `"a"`, the ascending-degree
+  canonical remainder convention, and the 0-based `(Re, Im)` complex embedding
+  index of `NumberField::with_embedding` and `NumberField::embedding`;
 - in the [context](../components/context/contract.md), the bits that are
   checked against `max_integer_bits`, and the deadline of `with_deadline`
   with the readings of `Clock`;
@@ -488,8 +489,14 @@ does not name it, and the contract of its component says so at its rule:
   `<complex>; multiplicity: <N>` display convention),
   `ComplexAlgebraic::power` ($0^0 = 1$), `ComplexAlgebraic::principal_root`
   (principal argument $\mathrm{Arg} \in (-\pi, \pi]$, and
-  `execute("principal-root")`), and `execute("complex-equal")` (canonical
-  representation equality wrapped in `Answer::Query`);
+  `execute("principal-root")`), `execute("complex-equal")` (canonical
+  representation equality wrapped in `Answer::Query`),
+  `resolve_number_field_embedding`, `number_field_from_polynomial`,
+  `number_field_from_embedding`, `number_field_embedding`, and
+  `format_number_field` (0-based `(Re, Im)` complex root indexing and `"x"`
+  minimal-polynomial display variable), and `FieldElement` and
+  `evaluate_field_element` (fixed local generator `"a"` and $0^0 = 1$ power
+  convention);
 - in [real sets and univariate rational inequalities](../components/real-sets/contract.md#operations),
   `RealSet`, `RealInterval`, `parse_real_set`, and command entries `interval`,
   `set`, `set-union`, `set-intersect`, `set-difference`, `set-complement`, and

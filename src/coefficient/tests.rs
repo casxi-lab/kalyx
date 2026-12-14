@@ -10,7 +10,7 @@ use super::{
     ResidueRing, RingInverse, UnitInverse, require_same_parent,
 };
 use crate::algebra::factor_univariate;
-use crate::context::{CancelFlag, CancelProbe, Clock};
+use crate::context::{CancelFlag, CancelProbe, Clock, StorageCost};
 use crate::multivariate::{MonomialOrder, MultivariateRing};
 use crate::number::Integer;
 use crate::parse;
@@ -594,4 +594,178 @@ fn elements_of_different_number_fields_fail_with_variable_mismatch() {
             .unwrap();
     assert_eq!(quotient.degrees(), a_sqrt2.degrees());
     assert_eq!(quotient.coefficients(), a_sqrt2.coefficients());
+}
+
+/// Factors an irreducible polynomial `expr` in variable `var` over $\mathbb{Q}$
+/// and builds a fresh embedded [`NumberField`] at canonical complex root index
+/// `embedding`.
+fn build_embedded_number_field(
+    var: &str,
+    expr: &str,
+    embedding: u64,
+    context: &mut Context,
+) -> NumberField {
+    let ring = PolynomialRing::new(Rationals, var, context).unwrap();
+    let term = parse(expr, context).unwrap();
+    let poly = ring.expand(&term, context).unwrap();
+    let fac = factor_univariate(&ring, &poly, context)
+        .unwrap()
+        .into_value()
+        .unwrap();
+    assert_eq!(fac.factors().len(), 1);
+    assert_eq!(fac.factors()[0].multiplicity(), 1);
+    NumberField::with_embedding(fac.factors()[0].certificate(), embedding, context).unwrap()
+}
+
+// Negative (FLD-R05): two number fields sharing the exact same minimal
+// polynomial but carrying different selected complex embeddings (or one
+// embedded and one unembedded) MUST fail `same_parent` (`Ok(false)`) and
+// `require_same_parent` (`Fault(VariableMismatch)`) deterministically without
+// pointer shortcuts, and in a paired quotient fail `VariableMismatch` before
+// `DivisionByZero`. Equal embedded parents (cloned or separately built) charge
+// identical work and probe polls, and out-of-range embedding indices fail
+// `Fault(OutsideDomain)` before charging work.
+#[test]
+fn different_embeddings_of_same_number_field_fail_with_variable_mismatch() {
+    let built = &mut Context::new(Limits::new(), CancelFlag::new());
+    let qi_none = build_number_field("x", "x^2 + 1", built);
+    let qi_0 = build_embedded_number_field("x", "x^2 + 1", 0, built);
+    let qi_1 = build_embedded_number_field("x", "x^2 + 1", 1, built);
+    let qi_1_copy = build_embedded_number_field("t", "t^2 + 1", 1, built);
+    let qi_1_clone = qi_1.clone();
+
+    let cbrt2_0 = build_embedded_number_field("x", "x^3 - 2", 0, built);
+    let cbrt2_2 = build_embedded_number_field("t", "t^3 - 2", 2, built);
+
+    assert_eq!(qi_none.embedding(), None);
+    assert_eq!(qi_0.embedding(), Some(0));
+    assert_eq!(qi_1.embedding(), Some(1));
+    assert_eq!(cbrt2_2.embedding(), Some(2));
+
+    // Different embeddings (and embedded vs unembedded) of the same minimal
+    // polynomial fail `require_same_parent` with `VariableMismatch` in both
+    // orders, charging 1 unit deterministically.
+    let c = &mut Context::new(Limits::new(), CancelFlag::new());
+    for (left, right) in [
+        (&qi_0, &qi_1),
+        (&qi_1, &qi_0),
+        (&qi_0, &qi_none),
+        (&qi_none, &qi_0),
+        (&cbrt2_0, &cbrt2_2),
+        (&cbrt2_2, &cbrt2_0),
+    ] {
+        let before = c.work_used();
+        let error = require_same_parent(left, right, c).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::VariableMismatch));
+        assert_eq!(error.kind().class(), ErrorClass::Input);
+        assert_eq!(error.span(), None);
+        assert!(error.exceeded().is_none());
+        assert_eq!(c.work_used() - before, 1);
+    }
+
+    // Equal embedded parents (cloned vs separately constructed in another
+    // variable) incur identical work and probe polls (`1 + term_count = 3`).
+    let mut observed = Vec::new();
+    for (left, right) in [
+        (&qi_1, &qi_1_clone),
+        (&qi_1, &qi_1_copy),
+        (&qi_1_copy, &qi_1),
+        (&qi_1, &qi_1),
+    ] {
+        let probe = CountingProbe::never();
+        let mut ctx =
+            Context::with_observers(Limits::new(), Box::new(FixedClock), Box::new(probe.clone()));
+        assert!(left.same_parent(right, &mut ctx).unwrap());
+        observed.push((ctx.work_used(), probe.polls()));
+    }
+    for &(work, polls) in &observed {
+        assert_eq!(work, 3);
+        assert_eq!(polls, 3);
+    }
+
+    // Tight work limit and cancellation on different-embedding `same_parent`.
+    let mut zero_work = Context::new(Limits::new().with_max_work(0), CancelFlag::new());
+    let work_err = qi_0.same_parent(&qi_1, &mut zero_work).unwrap_err();
+    assert_eq!(work_err.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        work_err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::Work)
+    );
+    let cancel_flag = CancelFlag::new();
+    cancel_flag.cancel();
+    let mut cancelled = Context::new(Limits::new(), cancel_flag);
+    assert_eq!(
+        qi_0.same_parent(&qi_1, &mut cancelled).unwrap_err().kind(),
+        ErrorKind::Cancelled
+    );
+
+    // Paired quotient: different embeddings of the same minimal polynomial
+    // fail `VariableMismatch` BEFORE `DivisionByZero`.
+    let a_0 = qi_0.generator(built).unwrap();
+    let zero_1 = qi_1.zero(built).unwrap();
+    let roomy = &mut Context::new(Limits::new(), CancelFlag::new());
+    let mismatch =
+        number_field_tagged_quotient((&qi_0, &a_0), (&qi_1, &zero_1), roomy).unwrap_err();
+    assert_eq!(
+        mismatch.kind(),
+        ErrorKind::Fault(FaultKind::VariableMismatch)
+    );
+    assert_eq!(mismatch.span(), None);
+
+    // Out-of-range embedding index fails `Fault(OutsideDomain)` before limits
+    // or charges (even under `max_work = 0` and cancelled flag).
+    let ring = PolynomialRing::new(Rationals, "x", built).unwrap();
+    let poly = ring
+        .expand(&parse("x^2 + 1", built).unwrap(), built)
+        .unwrap();
+    let fac = factor_univariate(&ring, &poly, built)
+        .unwrap()
+        .into_value()
+        .unwrap();
+    let cert = fac.factors()[0].certificate();
+    let flag = CancelFlag::new();
+    flag.cancel();
+    let mut tight = Context::new(Limits::new().with_max_work(0), flag);
+    let oob = NumberField::with_embedding(cert, 2, &mut tight).unwrap_err();
+    assert_eq!(oob.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+    assert_eq!(oob.span(), None);
+    assert_eq!(tight.work_used(), 0);
+
+    // StorageCost admission on `NumberField::with_embedding`.
+    let needed = qi_1.storage();
+    assert!(needed.nodes > qi_none.storage().nodes);
+    assert!(needed.bytes > qi_none.storage().bytes);
+    let mut c_nodes = Context::new(
+        Limits::new().with_max_nodes(needed.nodes - 1),
+        CancelFlag::new(),
+    );
+    assert_eq!(
+        NumberField::with_embedding(cert, 1, &mut c_nodes)
+            .unwrap_err()
+            .exceeded()
+            .unwrap()
+            .id(),
+        &LimitId::Field(LimitField::Nodes)
+    );
+    let mut c_bytes = Context::new(
+        Limits::new().with_max_storage_bytes(needed.bytes - 1),
+        CancelFlag::new(),
+    );
+    assert_eq!(
+        NumberField::with_embedding(cert, 1, &mut c_bytes)
+            .unwrap_err()
+            .exceeded()
+            .unwrap()
+            .id(),
+        &LimitId::Field(LimitField::StorageBytes)
+    );
+    let mut c_exact = Context::new(
+        Limits::new()
+            .with_max_nodes(needed.nodes)
+            .with_max_storage_bytes(needed.bytes),
+        CancelFlag::new(),
+    );
+    let admitted = NumberField::with_embedding(cert, 1, &mut c_exact).unwrap();
+    assert_eq!(admitted.embedding(), Some(1));
+    assert_eq!(admitted.storage(), needed);
 }
