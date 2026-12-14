@@ -559,10 +559,10 @@ the fixed local generator symbol `"a"` and $0^0 = 1$ power convention.
 
 ## Display
 
-The five answer value kinds (`roots`, `root-count`, `real-algebraic`,
-`complex-algebraic`, and `complex-roots`) are serialized as 8-field `answer`
-lines by `kalyx::command::serialize`, with condition `-` and assumptions `-`,
-as [the output lines](../../semantics.md#output-lines) state:
+The seven answer value kinds (`roots`, `root-count`, `real-algebraic`,
+`complex-algebraic`, `complex-roots`, `number-field`, and `field-element`) are
+serialized as 8-field `answer` lines by `kalyx::command::serialize`, with
+condition `-` and assumptions `-`, as [the output lines](../../semantics.md#output-lines) state:
 
 - **`roots`** (`RealRoots::format_display`): single-line printable ASCII
   ```text
@@ -663,19 +663,24 @@ Each operation is registered in the single dispatch table of
 | `complex-equal` | `input`; required role `right` (start symbol `input`); `variable` ignored | `Answer::Query` (`answer` line, kind `query`, condition `-`, scope `-`) |
 | `complex-real` | `input`; no table roles; `variable` ignored | `Answer::RealAlgebraic` (`answer` line, kind `real-algebraic`) |
 | `complex-imag` | `input`; no table roles; `variable` ignored | `Answer::RealAlgebraic` (`answer` line, kind `real-algebraic`) |
+| `number-field` | `input`; required role `embedding` (start symbol `input`); `variable` | `Answer::NumberField` (`answer` line, kind `number-field`) |
+| `field-element` | `input`; required role `field` (start symbol `field_input`); `variable` ignored | `Answer::FieldElement` (`answer` line, kind `field-element`) |
+| `field-value` | `input`; required role `field` (start symbol `field_input`); `variable` ignored | `Answer::ComplexAlgebraic` (`answer` line, kind `complex-algebraic`) |
 
 - **Step order and errors.** After checking settings, operation name, operand
   table entries, and required roles (`width` for `refine`, `index` for
   `alg-root` and `complex-root`, `degree` for `radical` and `principal-root`,
   `right` for `alg-compare` and `complex-equal`, `point` for `alg-at` and
-  `complex-at`), operations that read `variable` (`roots`, `count-roots`,
+  `complex-at`, `embedding` for `number-field`, `field` for `field-element`
+  and `field-value`), operations that read `variable` (`roots`, `count-roots`,
   `refine`, `alg-root`, `minpoly`, `alg-at`, `complex-roots`, `complex-root`,
-  `complex-minpoly`, and `complex-at`) validate and charge `variable` via
-  `PolynomialRing::new(Rationals, &request.variable, context)` (reporting
-  `Syntax`, `Unsupported`, or variable-charge resource/interrupt failures
-  without a span or cause frame); `alg`, `radical`, `alg-compare`, `complex`,
-  `conjugate`, `norm2`, `principal-root`, `complex-equal`, `complex-real`, and
-  `complex-imag` ignore `variable`. Next, `execute` checks `max_input_bytes`
+  `complex-minpoly`, `complex-at`, and `number-field`) validate and charge
+  `variable` via `PolynomialRing::new(Rationals, &request.variable, context)`
+  (reporting `Syntax`, `Unsupported`, or variable-charge resource/interrupt
+  failures without a span or cause frame); `alg`, `radical`, `alg-compare`,
+  `complex`, `conjugate`, `norm2`, `principal-root`, `complex-equal`,
+  `complex-real`, `complex-imag`, `field-element`, and `field-value` ignore
+  `variable`. Next, `execute` checks `max_input_bytes`
   across all operands when the table is nonempty, parses `input` (operand `0`,
   attaching `CauseFrame::new(operation, 0)`) and any present role operands in
   signature order (attaching `CauseFrame::new(operation, k)` on parse failure),
@@ -763,6 +768,23 @@ Each operation is registered in the single dispatch table of
     [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
     for its canonical representation-equality convention, which is documented
     here rather than selected by an explicit parameter.
+  - `number-field` validates `request.variable`, expands `input` as a univariate
+    rational polynomial in `variable` (framed at `0`), evaluates `embedding`
+    via `evaluate_complex_term` (framed at `embedding`), certifies
+    irreducibility and resolves the 0-based `(Re, Im)` canonical complex root
+    index via `number_field_from_embedding` (framed at `0`), and returns
+    `Answer::NumberField`.
+  - `field-element` ignores `request.variable`, parses `input` (`input`, framed
+    at `0`) and required `field` (`field_input` via `parse_number_field`, framed
+    at `field`), reduces `input` in local generator `"a"` via
+    `FieldElement::from_term` (framed at `0`), and returns
+    `Answer::FieldElement`.
+  - `field-value` performs the same operand reading and reduction as
+    `field-element`, then evaluates the reduced `FieldElement` via
+    `FieldElement::to_complex` inside the nested `complex-embedding` category
+    frame at the `field` operand's index (`CauseFrame::new("complex-embedding", 1)`
+    inside `CauseFrame::new("field-value", 0)`, serializing as
+    `0>complex-embedding#1`), returning `Answer::ComplexAlgebraic`.
 - **Canonical term embedding vs. exact algebraic evaluation.** Because
   `Term::from_real_algebraic` embeds closed-form quadratics and binomial
   radicals as `sqrt`/`rootn` calls while keeping higher-degree non-binomial
@@ -921,7 +943,7 @@ tests in `tests/command.rs`, `tests/slices.rs`, `tests/random_requests.rs`,
   serialization, nested-frame bounds, and bounded fallback lines;
 - `value_kinds_public_enums_root_names_and_completeness_checks_pass`,
   `dispatch_table_value_kinds_and_fallback_bound_stay_consistent`, and
-  `the_dispatch_table_holds_all_sixty_two_operations` in
+  `the_dispatch_table_holds_all_sixty_five_operations` in
   `src/command/tests.rs`, along with
   `the_crate_root_has_exactly_the_listed_public_names` and
   `every_public_enum_is_listed_and_non_exhaustive_but_the_exceptions` in
@@ -1059,4 +1081,17 @@ and `src/coefficient/tests.rs` exercise:
 - `number_field_and_field_element_display_determinism_and_output_bounds` and
   `field_element_storage_and_rollback_on_failure`: deterministic display bytes,
   exact `charge_output` accounting, one-below `OutputBytes`/`Nodes`/
-  `StorageBytes` limits, and cancellation rollback preserving `Context::retained()`.
+  `StorageBytes` limits, and cancellation rollback preserving `Context::retained()`;
+- `tests/command.rs::number_field_and_field_element_commands_witness_number_field_and_certificate`,
+  `tests/command.rs::number_field_commands_positive_and_negative_cases`,
+  `tests/command.rs::number_field_value_kinds_display_determinism_output_bounds_and_roundtrip`,
+  `tests/command.rs::field_value_complex_embedding_nested_frame_location`,
+  `tests/command.rs::number_field_commands_work_storage_cancellation_and_rollback_boundaries`,
+  `tests/command.rs::number_field_deep_input_passes_on_2_mib_stack`,
+  `tests/slices.rs::number_fields_slice_replays_all_six_cli_cases_with_zero_differences`,
+  `tests/random_requests.rs::random_requests_cover_field_value_nested_frames_and_1000_seeded_number_field_requests`,
+  and `checks/allocation/src/main.rs::checks_allocation_number_field_requests_zero_leaked_bytes`:
+  command witnesses, positive/negative command surface, `number-field` and
+  `field-element` value kinds, `0>complex-embedding#1` nested frame, `number_fields`
+  6-row slice replay with 0 differences, exact limits and `1..=K` cancellation,
+  2 MiB stack depth, 1,000 fixed-seed number-field requests, and 0 leaked bytes.

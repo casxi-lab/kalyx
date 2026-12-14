@@ -245,7 +245,7 @@ re-exports.
   | Field | Type | Meaning |
   | --- | --- | --- |
   | `operation` | `String` | the name of the operation, looked up in the dispatch table |
-  | `variable` | `String` | the variable of the univariate polynomial and rational-function operations (`at` included), `mdiff`, `f-diff`, `f-series`, `alg-root`, `minpoly`, `alg-at`, `complex-roots`, `complex-root`, `complex-minpoly`, `complex-at`, `ineq`, `rel-and`, `rel-or`, and `rel-not`; `eval`, `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`, `alg`, `radical`, `alg-compare`, `f-subs`, `subs`, `complex`, `conjugate`, `norm2`, `principal-root`, `complex-equal`, `complex-real`, `complex-imag`, `interval`, `set`, `set-union`, `set-intersect`, `set-difference`, `set-complement`, and `contains` do not read it |
+  | `variable` | `String` | the variable of the univariate polynomial and rational-function operations (`at` included), `mdiff`, `f-diff`, `f-series`, `alg-root`, `minpoly`, `alg-at`, `complex-roots`, `complex-root`, `complex-minpoly`, `complex-at`, `ineq`, `rel-and`, `rel-or`, `rel-not`, and `number-field`; `eval`, `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`, `alg`, `radical`, `alg-compare`, `f-subs`, `subs`, `complex`, `conjugate`, `norm2`, `principal-root`, `complex-equal`, `complex-real`, `complex-imag`, `interval`, `set`, `set-union`, `set-intersect`, `set-difference`, `set-complement`, `contains`, `field-element`, and `field-value` do not read it |
   | `input` | `String` | the input text, the operand of index 0, in the [input syntax](../../semantics.md) |
   | `operands` | `Vec<Operand>` | the operand table: the entry `operands[k-1]` is the operand of index $k \ge 1$ |
   | `input_version` | `u64` | the version of the input, such as the revision of a cell; echoed |
@@ -286,8 +286,10 @@ re-exports.
   `kalyx::real_roots::RealAlgebraic`, `Answer::ComplexAlgebraic` of a
   `kalyx::real_roots::ComplexAlgebraic`, `Answer::ComplexRoots` of a
   `kalyx::real_roots::ComplexRoots`, `Answer::RealSet` of a
-  `kalyx::real_sets::RealSet`, and `Answer::RealRelation` of a
-  `kalyx::real_sets::RealRelation`.
+  `kalyx::real_sets::RealSet`, `Answer::RealRelation` of a
+  `kalyx::real_sets::RealRelation`, `Answer::NumberField` of a
+  `kalyx::coefficient::NumberField`, and `Answer::FieldElement` of a
+  `kalyx::real_roots::FieldElement`.
 - `QueryAnswer`, with private fields (`compile_fail,E0451`), `Clone` and
   `Debug`, built only by `execute` (`ask`, `f-ask`, `complex-equal`, and
   `contains`),
@@ -437,7 +439,7 @@ component, its signature, which gives its roles and so its number of
 operands, the variant of `Answer` that it returns and the version in which
 it first appears. What the operation reads, its steps, its result and the
 order of its errors are stated in the contract that the row links, and the
-test `the_dispatch_table_holds_all_sixty_two_operations` in
+test `the_dispatch_table_holds_all_sixty_five_operations` in
 `src/command/tests.rs` checks that the names of the index and of the
 message of an unknown operation are those of the table.
 
@@ -505,6 +507,9 @@ message of an unknown operation are those of the table.
 | `rel-and` | [real sets and univariate rational inequalities](../real-sets/contract.md#command-interface) | role `right`, required, read with `condition_input`; `input`, required, read with `condition_input`; the typed field `variable` | `Answer::RealRelation` | `v0.2.0` |
 | `rel-or` | [real sets and univariate rational inequalities](../real-sets/contract.md#command-interface) | role `right`, required, read with `condition_input`; `input`, required, read with `condition_input`; the typed field `variable` | `Answer::RealRelation` | `v0.2.0` |
 | `rel-not` | [real sets and univariate rational inequalities](../real-sets/contract.md#command-interface) | roles of the table: none; `input`, required, read with `condition_input`; the typed field `variable` | `Answer::RealRelation` | `v0.2.0` |
+| `number-field` | [real root isolation and real algebraic numbers](../real-roots/contract.md#command-interface) | role `embedding`, required, read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::NumberField` | `v0.2.0` |
+| `field-element` | [real root isolation and real algebraic numbers](../real-roots/contract.md#command-interface) | role `field`, required, read with `field_input`; `input`, required, read with `input` | `Answer::FieldElement` | `v0.2.0` |
+| `field-value` | [real root isolation and real algebraic numbers](../real-roots/contract.md#command-interface) | role `field`, required, read with `field_input`; `input`, required, read with `input` | `Answer::ComplexAlgebraic` | `v0.2.0` |
 
 Operations of this release return `Settled::Value` of an `Answer::Term`,
 `Answer::Divrem`, `Answer::Gcdex`, `Answer::Squarefree`, `Answer::Roots`,
@@ -513,7 +518,8 @@ Operations of this release return `Settled::Value` of an `Answer::Term`,
 `Answer::MultivariateRing`, `Answer::MultivariatePolynomial`,
 `Answer::MultivariateDivision`, `Answer::MultivariateFactorization`,
 `Answer::Series`, `Answer::RealAlgebraic`, `Answer::ComplexAlgebraic`,
-`Answer::ComplexRoots`, `Answer::RealSet` or `Answer::RealRelation`;
+`Answer::ComplexRoots`, `Answer::RealSet`, `Answer::RealRelation`,
+`Answer::NumberField` or `Answer::FieldElement`;
 `factor` and `apart` may also return `Settled::State(MathState::NotApplicable)`
 when complete factorization legitimately abandons a bounded verification method.
 `execute` does not follow
@@ -771,9 +777,10 @@ sets:
    | The complex embedding of a number field | `field-value` | `complex-embedding` |
    | The test of membership in a set | `contains` | `membership` |
 
-   The operations of these categories belong to release 0.2; `alg-at`,
-   `rel-and`/`rel-or`/`rel-not`, and `contains` are in the dispatch table of
-   this release, while `field-value` comes with a later change. An error in the reading of an
+   The operations of all four categories (`alg-at`,
+   `rel-and`/`rel-or`/`rel-not`, `contains`, and `field-value`) belong to
+   release 0.2 and are registered in the dispatch table of this release. An
+   error in the reading of an
    operand and an error in the value of a binding are not categories: the
    entry frame names their operand by its index, and the span points into
    it, so a category for them would name the same operand twice. With these
@@ -794,9 +801,9 @@ sets:
    library added, $K$, $Q$ and $M$ are constants of the library. Their
    current values are $K = 24$, `ContradictoryAssumptions`; $Q = 24$,
    `Field(max_storage_bytes)`, since the list of parameter names is empty;
-   $M = 642$, the message of an unknown operation; $d = 1$;
+   $M = 684$, the message of an unknown operation; $d = 1$;
    and $N = 20$, `algebraic-evaluation`, the longest frame name. So
-   $B = 933$, and $B \le$ 65,536, the default `max_output_bytes`. An error
+   $B = 975$, and $B \le$ 65,536, the default `max_output_bytes`. An error
    line holds no display text and the fallback line charges one work unit
    per byte, so a line of at most $B \le$ 65,536 bytes also fits the default
    `max_work` of 100,000 units, and under a fresh flag without a deadline
@@ -1305,7 +1312,7 @@ with `Unsupported` before any work.
   and `deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack` in
   `tests/command.rs`, `function_derivatives_slice_replays_3144_rows_without_pending`
   in `tests/slices.rs`,
-  `the_dispatch_table_holds_all_sixty_two_operations` in `src/command/tests.rs`
+  `the_dispatch_table_holds_all_sixty_five_operations` in `src/command/tests.rs`
   (which checks the table, the operation index, and the message of an unknown
   operation), `f_diff_command_entry_exercises_registry_derivative_slots` in
   `src/command/tests.rs` (which checks registry derivative-slot dispatch and
@@ -1573,21 +1580,25 @@ $d$ nested frames.
   `f_series_1000_seeded_random_requests_never_panic`,
   `seeded_1000_random_real_algebraic_requests_never_panic`,
   `seeded_1000_random_subs_f_subs_and_at_requests_never_panic`,
-  `random_requests_cover_rel_ops_and_contains_nested_frames`, and
-  `seeded_1000_random_real_set_requests_never_panic` in
+  `random_requests_cover_rel_ops_and_contains_nested_frames`,
+  `seeded_1000_random_real_set_requests_never_panic`, and
+  `random_requests_cover_field_value_nested_frames_and_1000_seeded_number_field_requests` in
   `tests/random_requests.rs`, together with
-  `rel_and_ineq_nested_frame_location` and
-  `contains_membership_nested_frame_location` in `tests/command.rs`: 10,000 requests from a fixed seed, of which
-  4,000 general (including `alg-at`, `rel-and`, `rel-or`, `rel-not`, and
-  `contains` with nested `algebraic-evaluation`, `ineq`, and `membership`
+  `rel_and_ineq_nested_frame_location`,
+  `contains_membership_nested_frame_location`, and
+  `field_value_complex_embedding_nested_frame_location` in `tests/command.rs`: 10,000 requests from a fixed seed, of which
+  4,000 general (including `alg-at`, `rel-and`, `rel-or`, `rel-not`,
+  `contains`, and `field-value` with nested `algebraic-evaluation`, `ineq`,
+  `membership`, and `complex-embedding`
   chains and other requests with an operand table), 2,000 with exponents near
   $2^{32}$, $2^{63}$ and the `u64` bound, 2,000 under limits with fields at
   `u64::MAX` and 2,000 with inputs nested up to 20,000 levels, plus 1,000
   seeded random `f-diff` and `rat-diff` requests, 1,000 seeded random
   `f-series` requests, 1,000 seeded random real algebraic requests across all
-  six operations, 1,000 seeded random `subs`, `f-subs`, and `at` requests, and
+  six operations, 1,000 seeded random `subs`, `f-subs`, and `at` requests,
   1,000 seeded random real-set and inequality requests across all eleven
-  operations on a 2 MiB stack; each error
+  operations, and 1,000 seeded random number-field requests across
+  `number-field`, `field-element`, and `field-value` on a 2 MiB stack; each error
   is also written under `Context::new(Limits::new(), CancelFlag::new())`, and
   a failing request is reported with its index and the seed.
 
@@ -1709,15 +1720,4 @@ has been extracted.
 
 ## Current deviations
 
-The evidence of the [fallback line](#the-fallback-line) for the remaining
-nested category needs `field-value`, which a later change delivers, so these
-two parts of it are missing from the tests. The change that delivers
-`field-value` adds both parts and removes these items; the items are cleared
-before the tag `v0.3.0` is made, and those that are left then are named in the
-notice of that tag to krepi.
-
-1. **The complex embedding.** A request of `field-value` whose error has the
-   nested frame `complex-embedding` at the right index: with `field-value`.
-2. **`field-value` in the random requests.** The generator of
-   `tests/random_requests.rs` lacks `field-value`, so its check of at most $d$
-   nested frames covers none of its chains: with `field-value`.
+None: the code and the tests follow every rule above.

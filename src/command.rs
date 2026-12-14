@@ -154,7 +154,14 @@
 //! - `rel-or` solves `input` and `right` in `variable` and returns their
 //!   disjunction as [`Answer::RealRelation`];
 //! - `rel-not` solves `input` in `variable` and returns its domain-preserving
-//!   negation as [`Answer::RealRelation`].
+//!   negation as [`Answer::RealRelation`];
+//! - `number-field` constructs an embedded number field from the irreducible
+//!   univariate polynomial `input` in `variable` and complex algebraic root
+//!   `embedding`, returning [`Answer::NumberField`];
+//! - `field-element` reduces a generator-`a` expression `input` in the
+//!   `field_input` operand `field`, returning [`Answer::FieldElement`];
+//! - `field-value` reduces `input` in `field` and evaluates it under the
+//!   field's complex embedding, returning [`Answer::ComplexAlgebraic`].
 //!
 //! An unknown operation, settings other than the default and an entry
 //! of the table with a role that the operation does not read fail with
@@ -201,10 +208,12 @@ use crate::algebra::{
     RationalFunction, SquarefreeDecomposition,
 };
 use crate::assumptions::Assumptions;
-use crate::coefficient::Rationals;
+use crate::coefficient::{NumberField, Rationals};
 use crate::functions::{FunctionValue, SeriesExpansion};
 use crate::multivariate::{MultivariatePolynomial, MultivariateRing};
-use crate::real_roots::{ComplexAlgebraic, ComplexRoots, RealAlgebraic, RealRoots, RootCount};
+use crate::real_roots::{
+    ComplexAlgebraic, ComplexRoots, FieldElement, RealAlgebraic, RealRoots, RootCount,
+};
 use crate::real_sets::{RealRelation, RealSet};
 use crate::term::Term;
 use crate::{Context, Error, Evidence, FaultKind, Result, Settled, Truth};
@@ -877,7 +886,7 @@ pub enum Answer {
     /// `alg-at`, `norm2`, `complex-real`, `complex-imag`).
     RealAlgebraic(RealAlgebraic),
     /// A canonical complex algebraic number (`complex`, `complex-root`,
-    /// `conjugate`, `principal-root`, `complex-at`).
+    /// `conjugate`, `principal-root`, `complex-at`, `field-value`).
     ComplexAlgebraic(ComplexAlgebraic),
     /// Isolated complex roots of a univariate polynomial over $\mathbb{Q}$
     /// (`complex-roots`).
@@ -888,6 +897,11 @@ pub enum Answer {
     /// A solved univariate real inequality or boolean relation (`ineq`,
     /// `rel-and`, `rel-or`, `rel-not`).
     RealRelation(RealRelation),
+    /// An embedded algebraic number field (`number-field`).
+    NumberField(NumberField),
+    /// A reduced number-field element paired with its embedded parent field
+    /// (`field-element`).
+    FieldElement(FieldElement),
 }
 
 /// The outcome of a request: the versions of the request and its result.

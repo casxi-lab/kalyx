@@ -155,10 +155,16 @@ pub(super) enum CommandOperation {
     RelOr,
     /// `rel-not`: domain-preserving negation of a univariate real relation in `variable`.
     RelNot,
+    /// `number-field`: embedded number field from an irreducible polynomial in `variable` and complex algebraic `embedding`.
+    NumberField,
+    /// `field-element`: reduced number-field element in generator `a` over `field`.
+    FieldElement,
+    /// `field-value`: complex algebraic evaluation of a field element in `field`.
+    FieldValue,
 }
 
 /// The dispatch table: each operation and its name.
-pub(super) const OPERATIONS: [(&str, CommandOperation); 62] = [
+pub(super) const OPERATIONS: [(&str, CommandOperation); 65] = [
     ("eval", CommandOperation::Eval),
     ("expand", CommandOperation::Expand),
     ("diff", CommandOperation::Diff),
@@ -221,7 +227,26 @@ pub(super) const OPERATIONS: [(&str, CommandOperation); 62] = [
     ("rel-and", CommandOperation::RelAnd),
     ("rel-or", CommandOperation::RelOr),
     ("rel-not", CommandOperation::RelNot),
+    ("number-field", CommandOperation::NumberField),
+    ("field-element", CommandOperation::FieldElement),
+    ("field-value", CommandOperation::FieldValue),
 ];
+
+/// The signature with one required role `"embedding"`.
+const EMBEDDING_SIGNATURE: Signature = Signature {
+    roles: &[Role {
+        name: "embedding",
+        presence: Presence::Required,
+    }],
+};
+
+/// The signature with one required role `"field"`.
+const FIELD_SIGNATURE: Signature = Signature {
+    roles: &[Role {
+        name: "field",
+        presence: Presence::Required,
+    }],
+};
 
 /// The signature with one required role `"divisor"`.
 const DIVREM_SIGNATURE: Signature = Signature {
@@ -506,7 +531,7 @@ pub(super) fn lookup(name: &str) -> Result<(&'static str, CommandOperation)> {
     Err(Error::new(
         FaultKind::Unsupported,
         None,
-        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or and rel-not",
+        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element and field-value",
     ))
 }
 
@@ -569,6 +594,8 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         CommandOperation::FSubs => F_SUBS_SIGNATURE,
         CommandOperation::Subs => SUBS_SIGNATURE,
         CommandOperation::At | CommandOperation::Contains => AT_SIGNATURE,
+        CommandOperation::NumberField => EMBEDDING_SIGNATURE,
+        CommandOperation::FieldElement | CommandOperation::FieldValue => FIELD_SIGNATURE,
     }
 }
 
@@ -646,6 +673,9 @@ pub(super) fn run(
         CommandOperation::RelAnd => rel_and(name, &table, request, context),
         CommandOperation::RelOr => rel_or(name, &table, request, context),
         CommandOperation::RelNot => rel_not(name, request, context),
+        CommandOperation::NumberField => number_field(name, &table, request, context),
+        CommandOperation::FieldElement => field_element(name, &table, request, context),
+        CommandOperation::FieldValue => field_value(name, &table, request, context),
     }
 }
 
@@ -1851,6 +1881,122 @@ fn rel_not(
     let relation = eval_nested_ineq(name, 0, &request.input, ring.variable(), context)?;
     let negated = operands::in_operand(relation.not(context), name, 0)?;
     Ok(Settled::Value(Answer::RealRelation(negated)))
+}
+
+/// `number-field`: validates `request.variable`, expands `input` as a
+/// univariate polynomial over $\mathbb{Q}$ in that variable, evaluates the
+/// required `embedding` operand to a complex algebraic root, certifies
+/// irreducibility and resolves its canonical complex embedding index,
+/// returning [`Answer::NumberField`].
+fn number_field(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let ring = ring(&request.variable, context)?;
+    let operands = operands::read(name, table, request, context)?;
+    let (Some(role_entries), Some(role_terms)) = (table.roles.first(), operands.roles.first())
+    else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing role table for number-field",
+        ));
+    };
+    let (Some(embedding_entry), Some(embedding_term)) = (role_entries.first(), role_terms.first())
+    else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing required embedding operand for number-field",
+        ));
+    };
+    let polynomial = operands::in_operand(ring.expand(&operands.input, context), name, 0)?;
+    let embedding = operands::in_operand(
+        real_roots::evaluate_complex_term(embedding_term, context),
+        name,
+        embedding_entry.index,
+    )?;
+    let field = operands::in_operand(
+        real_roots::number_field_from_embedding(&polynomial, &embedding, context),
+        name,
+        0,
+    )?;
+    Ok(Settled::Value(Answer::NumberField(field)))
+}
+
+/// `field-element`: reads `input` (in generator `a`) and required `field`
+/// (`field_input`) and returns the canonical reduced [`Answer::FieldElement`];
+/// `request.variable` is not read.
+fn field_element(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let (element, _) = read_field_element_operands(name, table, request, context)?;
+    Ok(Settled::Value(Answer::FieldElement(element)))
+}
+
+/// `field-value`: reads `input` (in generator `a`) and required `field`
+/// (`field_input`), reduces `input` in the field, and evaluates it under the
+/// field's complex embedding inside the nested `complex-embedding` frame at
+/// the `field` operand's index, returning [`Answer::ComplexAlgebraic`];
+/// `request.variable` is not read.
+fn field_value(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let (element, field_index) = read_field_element_operands(name, table, request, context)?;
+    match element.to_complex(context) {
+        Ok(value) => Ok(Settled::Value(Answer::ComplexAlgebraic(value))),
+        Err(error) => {
+            let nested = error.with_outer_frame(CauseFrame::new(CATEGORY_NAMES[1], field_index));
+            Err(operands::at_operand(nested, name, 0))
+        }
+    }
+}
+
+/// Shared operand reading and reduction helper for `field-element` and
+/// `field-value`: checks total input bytes, parses `input` (`input`) and
+/// required `field` (`field_input`) in signature order, and reduces `input` in
+/// the field via [`real_roots::FieldElement::from_term`].
+fn read_field_element_operands(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<(real_roots::FieldElement, u64)> {
+    operands::check_input_bytes(request, context)?;
+    let Some(role_entries) = table.roles.first() else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing role table for field operation",
+        ));
+    };
+    let Some(field_entry) = role_entries.first() else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "missing required field operand",
+        ));
+    };
+    let expr_term = operands::in_operand(crate::syntax::parse(&request.input, context), name, 0)?;
+    let field = operands::in_operand(
+        crate::syntax::parse_number_field(field_entry.text, context),
+        name,
+        field_entry.index,
+    )?;
+    let element = operands::in_operand(
+        real_roots::FieldElement::from_term(field, &expr_term, context),
+        name,
+        0,
+    )?;
+    Ok((element, field_entry.index))
 }
 
 /// Reads the required `right` operand entry from a binary table.

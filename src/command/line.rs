@@ -295,6 +295,18 @@ pub fn serialize(outcome: &Outcome, context: &mut Context) -> Result<Vec<u8>> {
             |ctx| answer.format_display(ctx),
             context,
         ),
+        Ok(Settled::Value(Answer::NumberField(field))) => write_precharged_answer_line(
+            outcome,
+            b"number-field",
+            |ctx| crate::real_roots::format_number_field(field, ctx),
+            context,
+        ),
+        Ok(Settled::Value(Answer::FieldElement(element))) => write_precharged_answer_line(
+            outcome,
+            b"field-element",
+            |ctx| element.format_display(ctx),
+            context,
+        ),
         Ok(Settled::State(state)) => {
             write_line(b"state", outcome, &[state_name(*state).to_vec()], context)
         }

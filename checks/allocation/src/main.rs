@@ -71,6 +71,47 @@ fn table_case() -> Case<'static> {
     }
 }
 
+/// Number-field command cases checked for zero leaked bytes across `RUNS`
+/// repeated runs alongside `vectors/r02.tsv`.
+fn number_field_cases() -> [Case<'static>; 5] {
+    [
+        Case {
+            id: "number_field_gaussian",
+            request: Request::new("number-field", "x", "x^2 + 1").with_operand("embedding", "i"),
+            result: "ok",
+            limits: Limits::new(),
+        },
+        Case {
+            id: "number_field_cubic_real",
+            request: Request::new("number-field", "x", "x^3 - 2")
+                .with_operand("embedding", "root(x^3 - 2, 0)"),
+            result: "ok",
+            limits: Limits::new().with_max_work(1_000_000),
+        },
+        Case {
+            id: "field_element_inverse",
+            request: Request::new("field-element", "", "(a^2 + a + 1)^(-1)")
+                .with_operand("field", "field(x^3 - 2, 2)"),
+            result: "ok",
+            limits: Limits::new().with_max_work(1_000_000),
+        },
+        Case {
+            id: "field_value_quadratic",
+            request: Request::new("field-value", "", "1 + 2*a")
+                .with_operand("field", "field(x^2 - 2, 1)"),
+            result: "ok",
+            limits: Limits::new().with_max_work(1_000_000),
+        },
+        Case {
+            id: "field_element_div_zero",
+            request: Request::new("field-element", "", "1/(a^2 + 1)")
+                .with_operand("field", "field(x^2 + 1, 1)"),
+            result: "DivisionByZero",
+            limits: Limits::new(),
+        },
+    ]
+}
+
 /// The answer vectors, embedded when the program is built.
 const VECTORS: &str = include_str!("../../../vectors/r02.tsv");
 
@@ -385,6 +426,7 @@ fn check() -> ExitCode {
         }
     };
     cases.push(table_case());
+    let nf_cases = number_field_cases();
     if !self_test() {
         eprintln!("allocation: the leak self-test failed");
         return ExitCode::from(1);
@@ -392,11 +434,17 @@ fn check() -> ExitCode {
     // Every run is recorded in room allocated before the baseline, so that
     // recording it allocates nothing.
     let mut runs: Vec<Run> = Vec::with_capacity(cases.len() * RUNS);
+    let mut nf_runs: Vec<Run> = Vec::with_capacity(nf_cases.len() * RUNS);
     let baseline = LIVE.load(Ordering::SeqCst);
     let blocks = BLOCKS.load(Ordering::SeqCst);
     for case in &cases {
         for _ in 0..RUNS {
             runs.push(run(&case.request, case.limits, baseline));
+        }
+    }
+    for case in &nf_cases {
+        for _ in 0..RUNS {
+            nf_runs.push(run(&case.request, case.limits, baseline));
         }
     }
     let allocated = BLOCKS.load(Ordering::SeqCst) - blocks;
@@ -411,7 +459,11 @@ fn check() -> ExitCode {
 
     let mut failed = 0;
     let mut peak = (0, "");
-    for (case, found) in cases.iter().zip(runs.chunks(RUNS)) {
+    for (case, found) in cases
+        .iter()
+        .zip(runs.chunks(RUNS))
+        .chain(nf_cases.iter().zip(nf_runs.chunks(RUNS)))
+    {
         for index in failures(found, case.result) {
             let run = found[index];
             eprintln!(
@@ -432,10 +484,11 @@ fn check() -> ExitCode {
             }
         }
     }
-    let total = runs.len();
+    let total = runs.len() + nf_runs.len();
     println!(
-        "allocation: {} cases of vectors/r02.tsv and 1 with an operand table, {RUNS} runs each, {total} runs, {allocated} blocks",
-        total / RUNS - 1
+        "allocation: {} cases of vectors/r02.tsv, 1 with an operand table, and {} number-field cases, {RUNS} runs each, {total} runs, {allocated} blocks",
+        runs.len() / RUNS - 1,
+        nf_cases.len()
     );
     println!(
         "allocation: the largest peak {} bytes above the baseline of {baseline} bytes, in {}",
@@ -1154,6 +1207,26 @@ mod tests {
                 let deeper = run(&shape.request(levels + 1), deep_limits(max_depth), 0);
                 assert_eq!(deeper.result, "ResourceLimit", "{shape:?} {max_depth}");
             }
+        }
+    }
+
+    // Verifies the five number-field cases produce their expected results and
+    // deterministic lines (zero-leak accounting runs in the single-threaded
+    // `kalyx-allocation-check` binary).
+    #[test]
+    fn checks_allocation_number_field_requests_zero_leaked_bytes() {
+        for case in super::number_field_cases() {
+            let first = run(&case.request, case.limits, 0);
+            assert_eq!(first.result, case.result, "{}", case.id);
+            assert!(first.length.is_some(), "{}", case.id);
+            let second = run(&case.request, case.limits, 0);
+            assert_eq!(second.result, case.result, "{}", case.id);
+            assert_eq!(
+                (second.length, second.checksum),
+                (first.length, first.checksum),
+                "{} non-deterministic line",
+                case.id
+            );
         }
     }
 }

@@ -115,12 +115,28 @@ impl SplitMix64 {
 // The generators
 
 /// An operation: mostly those of the dispatch table, including `alg-at`,
-/// `rel-and`, `rel-or`, `rel-not`, and `contains` which enter nested
-/// categories, and sometimes another.
+/// `rel-and`, `rel-or`, `rel-not`, `contains`, and `field-value` which enter
+/// nested categories, and sometimes another.
 fn operation(random: &mut SplitMix64) -> &'static str {
     random.pick(&[
-        "eval", "expand", "diff", "eval", "expand", "diff", "eval", "expand", "diff", "alg-at",
-        "rel-and", "rel-or", "rel-not", "contains", "solve", "", "EVAL",
+        "eval",
+        "expand",
+        "diff",
+        "eval",
+        "expand",
+        "diff",
+        "eval",
+        "expand",
+        "diff",
+        "alg-at",
+        "rel-and",
+        "rel-or",
+        "rel-not",
+        "contains",
+        "field-value",
+        "solve",
+        "",
+        "EVAL",
     ])
 }
 
@@ -301,8 +317,44 @@ fn general(random: &mut SplitMix64) -> (Request, Limits) {
         if random.below(10) != 0 {
             request = request.with_operand("point", random.pick(&point_pool));
         }
-        let limits = if random.below(3) == 0 {
-            Limits::new().with_max_work(40 + random.below(260))
+        let limits = if random.below(2) == 0 {
+            Limits::new().with_max_work(40 + random.below(460))
+        } else {
+            general_limits(random)
+        };
+        return (request, limits);
+    }
+    if op == "field-value" {
+        let field_pool = [
+            "field(x^2 + 1, 1)",
+            "field(x^2 - 2, 1)",
+            "field(x^3 - 2, 2)",
+            "field(t^2 + 1, 0)",
+            "field(x^2 - 1, 0)",
+            "field(x^2 + 1, 5)",
+            "field(x^2 + 1)",
+            "",
+        ];
+        let elem_pool = [
+            "a",
+            "a^2",
+            "1 + 2*a",
+            "a^(-1)",
+            "(a^2 + a + 1)^(-1)",
+            "1/(a^2 + 1)",
+            "x + a",
+            "pi",
+            "",
+        ];
+        let mut request = Request::new(op, "", random.pick(&elem_pool))
+            .with_input_version(random.next())
+            .with_context_version(random.below(10))
+            .with_settings_version(random.next());
+        if random.below(10) != 0 {
+            request = request.with_operand("field", random.pick(&field_pool));
+        }
+        let limits = if random.below(2) == 0 {
+            Limits::new().with_max_work(500 + random.below(4_500))
         } else {
             general_limits(random)
         };
@@ -2974,7 +3026,7 @@ fn function_diff_and_rat_diff_1000_seeded_random_requests_never_panic() {
         .spawn(|| {
             let nested = nested_frames();
             let max_fallback_bytes = fallback_bound();
-            assert_eq!(max_fallback_bytes, 933);
+            assert_eq!(max_fallback_bytes, 975);
 
             let mut successes = [0_u64; 2];
             let mut errors = [0_u64; 2];
@@ -3361,7 +3413,7 @@ fn f_series_1000_seeded_random_requests_never_panic() {
         .spawn(|| {
             let nested = nested_frames();
             let max_fallback_bytes = fallback_bound();
-            assert_eq!(max_fallback_bytes, 933);
+            assert_eq!(max_fallback_bytes, 975);
 
             let mut evaluated = 0_u64;
             let mut unevaluated = 0_u64;
@@ -3446,7 +3498,7 @@ fn random_requests_include_alg_at_with_bounded_nested_frames() {
     let nested = nested_frames();
     assert_eq!(nested, 1);
     let max_fallback_bytes = fallback_bound();
-    assert_eq!(max_fallback_bytes, 933);
+    assert_eq!(max_fallback_bytes, 975);
 
     let mut alg_at_total = 0_u64;
     let mut alg_at_nested = 0_u64;
@@ -3645,7 +3697,7 @@ fn seeded_1000_random_real_algebraic_requests_never_panic() {
         .spawn(|| {
             let nested = nested_frames();
             let max_fallback_bytes = fallback_bound();
-            assert_eq!(max_fallback_bytes, 933);
+            assert_eq!(max_fallback_bytes, 975);
 
             let mut values = 0_u64;
             let mut errors = 0_u64;
@@ -3909,7 +3961,7 @@ fn seeded_1000_random_subs_f_subs_and_at_requests_never_panic() {
         .spawn(|| {
             let nested = nested_frames();
             let max_fallback_bytes = fallback_bound();
-            assert_eq!(max_fallback_bytes, 933);
+            assert_eq!(max_fallback_bytes, 975);
 
             let mut values = 0_u64;
             let mut errors = 0_u64;
@@ -4168,7 +4220,7 @@ fn seeded_1000_random_complex_requests_never_panic() {
         .spawn(|| {
             let nested = nested_frames();
             let max_fallback_bytes = fallback_bound();
-            assert_eq!(max_fallback_bytes, 933);
+            assert_eq!(max_fallback_bytes, 975);
 
             let mut values = 0_u64;
             let mut errors = 0_u64;
@@ -4311,7 +4363,7 @@ fn seeded_1000_random_complex_requests_never_panic() {
 fn random_requests_cover_rel_ops_and_contains_nested_frames() {
     let nested = nested_frames();
     let max_fallback_bytes = fallback_bound();
-    assert_eq!(max_fallback_bytes, 933);
+    assert_eq!(max_fallback_bytes, 975);
 
     let mut counts: BTreeMap<&'static str, u64> = BTreeMap::new();
     let mut nested_hits: BTreeMap<&'static str, u64> = BTreeMap::new();
@@ -4485,7 +4537,7 @@ fn seeded_1000_random_real_set_requests_never_panic() {
         .spawn(|| {
             let nested = nested_frames();
             let max_fallback_bytes = fallback_bound();
-            assert_eq!(max_fallback_bytes, 933);
+            assert_eq!(max_fallback_bytes, 975);
 
             let mut values = 0_u64;
             let mut errors = 0_u64;
@@ -4630,4 +4682,270 @@ fn seeded_1000_random_real_set_requests_never_panic() {
     handle
         .join()
         .expect("real-sets random 2 MiB stack thread panicked");
+}
+
+const NUMBER_FIELD_RANDOM_SEED: u64 = 0x5EED_0000_0000_0213;
+const NUMBER_FIELD_RANDOM_CASES: u64 = 1_000;
+
+fn generate_number_field_request(rng: &mut SplitMix64) -> Request {
+    let op = rng.pick(&["number-field", "field-element", "field-value"]);
+    let vars = ["x", "t", "y", "", "pi"];
+    let polys = [
+        "x - 3/2", "x^2 + 1", "x^2 - 2", "x^3 - 2", "t^2 + 1", "x^2 - 1", "5", "x + y", "sin(x)",
+        "",
+    ];
+    let embeddings = [
+        "i",
+        "-i",
+        "root(x^2 - 2, 1)",
+        "root(x^3 - 2, 0)",
+        "croot(x^3 - 2, 0)",
+        "3/2",
+        "1",
+        "x",
+        "1/0",
+        "",
+    ];
+    let fields = [
+        "field(x^2 + 1, 0)",
+        "field(x^2 + 1, 1)",
+        "field(x^2 - 2, 1)",
+        "field(x^3 - 2, 2)",
+        "field(t^2 + 1, 1)",
+        "field(x^2 - 1, 0)",
+        "field(x^2 + 1, 3)",
+        "field(sin(x), 0)",
+        "field(x^2 + 1)",
+        "",
+    ];
+    let elems = [
+        "0",
+        "-3/2",
+        "a",
+        "1 + 2*a",
+        "a^2",
+        "a^(-1)",
+        "(a^2 + a + 1)^(-1)",
+        "1/(a^2 + 1)",
+        "x + a",
+        "pi",
+        "1/0",
+        "",
+    ];
+    let mut req = match op {
+        "number-field" => {
+            let mut r = Request::new(op, rng.pick(&vars), rng.pick(&polys));
+            if rng.below(10) != 0 {
+                r = r.with_operand("embedding", rng.pick(&embeddings));
+            }
+            r
+        }
+        "field-element" | "field-value" => {
+            let mut r = Request::new(op, rng.pick(&vars), rng.pick(&elems));
+            if rng.below(10) != 0 {
+                r = r.with_operand("field", rng.pick(&fields));
+            }
+            r
+        }
+        other => panic!("unexpected number-field op {other}"),
+    };
+    if rng.below(25) == 0 {
+        req = req.with_operand("bogus", "1");
+    }
+    req.with_input_version(rng.below(1_000))
+        .with_context_version(rng.below(10))
+        .with_settings_version(rng.below(5))
+}
+
+#[test]
+fn random_requests_cover_field_value_nested_frames_and_1000_seeded_number_field_requests() {
+    let nested = nested_frames();
+    let max_fallback_bytes = 975_usize;
+
+    // 1. Verify the main 4,000-request general generator covers `field-value`
+    // and exercises its nested `complex-embedding` frame within `<= d`.
+    let mut general_fv_total = 0_u64;
+    let mut general_fv_nested = 0_u64;
+    for index in 0..4_000_u64 {
+        let (req, limits) = request(Category::General, index);
+        if req.operation != "field-value" {
+            continue;
+        }
+        general_fv_total += 1;
+        let mut ctx = Context::new(limits, CancelFlag::new());
+        let outcome = execute(&req, &mut ctx);
+        assert_eq!(ctx.retained(), Storage::ZERO);
+        if let Err(err) = outcome.result() {
+            let depth = err.frames().len().saturating_sub(1);
+            assert!(
+                depth <= nested,
+                "field-value general request {index} exceeded nested bound {nested}: {err:?}"
+            );
+            if err.frames().len() == 2
+                && err.frames()[1].name() == "complex-embedding"
+                && err.frames()[1].operand_index() == 1
+            {
+                general_fv_nested += 1;
+            }
+            let fb = serialize(
+                &outcome,
+                &mut Context::new(Limits::new(), CancelFlag::new()),
+            )
+            .expect("fallback line for field-value error");
+            assert!(fb.len() <= max_fallback_bytes);
+        }
+    }
+    assert!(
+        general_fv_total >= 100,
+        "expected >=100 general random requests for `field-value`, got {general_fv_total}"
+    );
+    assert!(
+        general_fv_nested >= 1,
+        "expected >=1 nested `complex-embedding#1` hit in general random requests, got {general_fv_nested}"
+    );
+
+    // 2. 1,000 fixed-seed number-field requests on a 2 MiB thread stack across
+    // `number-field`, `field-element`, and `field-value`.
+    let handle = std::thread::Builder::new()
+        .name("number-fields-random-2mib".to_owned())
+        .stack_size(2 * 1024 * 1024)
+        .spawn(move || {
+            let mut rng = SplitMix64(NUMBER_FIELD_RANDOM_SEED);
+            let mut values = 0_u64;
+            let mut errors = 0_u64;
+            let mut nested_hits = 0_u64;
+            let mut seen_kinds: BTreeMap<String, u64> = BTreeMap::new();
+
+            for index in 0..NUMBER_FIELD_RANDOM_CASES {
+                let req = generate_number_field_request(&mut rng);
+                let limits = match rng.below(5) {
+                    0 => Limits::new().with_max_work(500 + rng.below(4_500)),
+                    1 => Limits::new().with_max_nodes(20 + rng.below(300)),
+                    2 => Limits::new().with_max_storage_bytes(256 + rng.below(4_096)),
+                    3 => Limits::new().with_max_output_bytes(32 + rng.below(256)),
+                    _ => Limits::new().with_max_work(500_000),
+                };
+                let cancel_before = rng.below(30) == 0;
+                let flag = CancelFlag::new();
+                if cancel_before {
+                    flag.cancel();
+                }
+
+                let found = catch_unwind(AssertUnwindSafe(|| {
+                    let mut ctx = Context::new(limits, flag);
+                    let outcome = execute(&req, &mut ctx);
+                    if ctx.retained() != Storage::ZERO || ctx.open_frames() != 0 {
+                        return Err(format!(
+                            "leaked retained/frames after execute: frames={}",
+                            ctx.open_frames()
+                        ));
+                    }
+                    let (tag, hit_nested) = match outcome.result() {
+                        Ok(Settled::Value(
+                            Answer::NumberField(_)
+                            | Answer::FieldElement(_)
+                            | Answer::ComplexAlgebraic(_),
+                        )) => ("value".to_owned(), false),
+                        Ok(other) => {
+                            return Err(format!("unexpected settled variant: {other:?}"));
+                        }
+                        Err(err) => {
+                            let depth = err.frames().len().saturating_sub(1);
+                            if depth > nested {
+                                return Err(format!(
+                                    "nested depth {depth} > {nested}: {:?}",
+                                    err.frames()
+                                ));
+                            }
+                            let fb = serialize(
+                                &outcome,
+                                &mut Context::new(Limits::new(), CancelFlag::new()),
+                            )
+                            .map_err(|e| format!("fallback serialize failed: {e:?}"))?;
+                            if fb.len() > max_fallback_bytes {
+                                return Err(format!(
+                                    "fallback length {} > {max_fallback_bytes}",
+                                    fb.len()
+                                ));
+                            }
+                            let tag = match err.exceeded().map(|e| e.id()) {
+                                Some(LimitId::Field(field)) => {
+                                    format!("ResourceLimit {}", field.name())
+                                }
+                                Some(_) => "ResourceLimit parameter".to_owned(),
+                                None => format!("{:?}", err.kind()),
+                            };
+                            (tag, depth == 1)
+                        }
+                    };
+                    let ser = serialize(&outcome, &mut ctx);
+                    if ctx.retained() != Storage::ZERO || ctx.open_frames() != 0 {
+                        return Err(format!(
+                            "leaked retained/frames after serialize: frames={}",
+                            ctx.open_frames()
+                        ));
+                    }
+                    match &ser {
+                        Ok(bytes) => {
+                            let _ = verify_line_format_safe(bytes)?;
+                        }
+                        Err(err)
+                            if err.kind() == ErrorKind::ResourceLimit
+                                || (cancel_before && err.kind() == ErrorKind::Cancelled) => {}
+                        Err(err) => {
+                            return Err(format!("unexpected serialize error: {:?}", err.kind()));
+                        }
+                    }
+                    Ok((tag, hit_nested))
+                }));
+                let (tag, hit_nested) = match found {
+                    Ok(Ok(pair)) => pair,
+                    Ok(Err(msg)) => panic!(
+                        "number-field random request {index} (seed {NUMBER_FIELD_RANDOM_SEED:#x}): {msg}"
+                    ),
+                    Err(_) => panic!(
+                        "number-field random request {index} (seed {NUMBER_FIELD_RANDOM_SEED:#x}) panicked"
+                    ),
+                };
+                if tag == "value" {
+                    values += 1;
+                } else {
+                    errors += 1;
+                    if hit_nested {
+                        nested_hits += 1;
+                    }
+                    *seen_kinds.entry(tag).or_default() += 1;
+                }
+            }
+
+            assert!(values > 0, "expected positive number-field random outcomes");
+            assert!(errors > 0, "expected error number-field random outcomes");
+            assert!(
+                nested_hits > 0,
+                "expected nested `complex-embedding` hits in number-field random suite"
+            );
+            for required in [
+                "Fault(Syntax)",
+                "Fault(Unsupported)",
+                "Fault(OutsideDomain)",
+                "Fault(DivisionByZero)",
+                "Fault(UnknownSymbol)",
+                "Fault(NotPolynomial)",
+            ] {
+                assert!(
+                    seen_kinds.get(required).copied().unwrap_or(0) > 0,
+                    "missing {required} in {seen_kinds:?}"
+                );
+            }
+            assert!(
+                seen_kinds.keys().any(|k| k.starts_with("ResourceLimit ")),
+                "missing ResourceLimit in {seen_kinds:?}"
+            );
+            assert_eq!(values + errors, NUMBER_FIELD_RANDOM_CASES);
+        })
+        .expect("spawn 2 MiB stack thread");
+
+    handle
+        .join()
+        .expect("number-fields random 2 MiB stack thread panicked");
 }

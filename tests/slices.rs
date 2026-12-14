@@ -44,15 +44,16 @@ use std::sync::OnceLock;
 use full_vectors::{CLI_CASES, File, LIBRARY, ROOT_CALLS};
 use kalyx::algebra::{RationalFunction, yun_squarefree};
 use kalyx::assumptions::Assumptions;
-use kalyx::coefficient::Rationals;
+use kalyx::coefficient::{CoefficientRing, Rationals};
 use kalyx::command::{Answer, serialize};
 use kalyx::context::CancelFlag;
 use kalyx::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRing};
 use kalyx::number::Rational;
 use kalyx::polynomial::{Polynomial, PolynomialRing};
 use kalyx::real_roots::{
-    ComplexAlgebraic, ComplexRoots, RealRoot, RealRoots, count_real_roots, evaluate_algebraic_term,
-    evaluate_complex_term, isolate_real_roots,
+    ComplexAlgebraic, ComplexRoots, FieldElement, RealRoot, RealRoots, count_real_roots,
+    evaluate_algebraic_term, evaluate_complex_term, isolate_real_roots,
+    number_field_from_embedding,
 };
 use kalyx::syntax::{parse_condition, parse_real_set, parse_scope};
 use kalyx::term::Term;
@@ -742,6 +743,13 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
                 ((*left).to_owned(), vec![("right", (*right).to_owned())])
             }
             ("rel-not", [arg]) => ((*arg).to_owned(), Vec::new()),
+            ("number-field", [poly, embedding]) => (
+                (*poly).to_owned(),
+                vec![("embedding", (*embedding).to_owned())],
+            ),
+            ("field-element" | "field-value", [field_arg, expr]) => {
+                ((*expr).to_owned(), vec![("field", (*field_arg).to_owned())])
+            }
             (
                 "divrem" | "gcd" | "gcdex" | "resultant" | "compose" | "refine" | "count-roots"
                 | "ask" | "f-ask" | "poly-ring" | "mdiv" | "mgcd" | "mp-at" | "msubs" | "mdiff"
@@ -749,7 +757,7 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
                 | "subs" | "f-subs" | "complex-root" | "principal-root" | "complex-equal"
                 | "complex-at" | "ineq" | "interval" | "set" | "set-union" | "set-intersect"
                 | "set-difference" | "set-complement" | "contains" | "rel-and" | "rel-or"
-                | "rel-not",
+                | "rel-not" | "number-field" | "field-element" | "field-value",
                 _,
             ) => {
                 return Err(Disposition::Compared(Err(format!(
@@ -2028,6 +2036,93 @@ fn compare_outcome(
                 Ok(())
             } else {
                 Err(differ(""))
+            }
+        }
+        (Named::Answer, Ok(Settled::Value(Answer::NumberField(field)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let text = split_answer(answer).text;
+            let Some(rest) = text.strip_prefix("Q(a); minimal: ") else {
+                return Err(differ(", and missing `Q(a); minimal: ` prefix"));
+            };
+            let Some((min_str, emb_str)) = rest.split_once("; embedding: ") else {
+                return Err(differ(", and missing `; embedding: ` separator"));
+            };
+            let c = &mut wide();
+            let ring = PolynomialRing::new(Rationals, "a", c).map_err(|error| {
+                differ(&format!(
+                    ", and minimal polynomial ring failed with {:?}",
+                    error.kind()
+                ))
+            })?;
+            let min_term = parse(min_str, c).map_err(|error| {
+                differ(&format!(
+                    ", and expected minimal polynomial fails to parse with {:?}",
+                    error.kind()
+                ))
+            })?;
+            let min_poly = ring.expand(&min_term, c).map_err(|error| {
+                differ(&format!(
+                    ", and expected minimal polynomial fails to expand with {:?}",
+                    error.kind()
+                ))
+            })?;
+            let emb_src = rewrite_frozen_algebraic_literals(emb_str);
+            let emb_term = parse(&emb_src, c).map_err(|error| {
+                differ(&format!(
+                    ", and expected embedding fails to parse with {:?}",
+                    error.kind()
+                ))
+            })?;
+            let emb_val = evaluate_complex_term(&emb_term, c).map_err(|error| {
+                differ(&format!(
+                    ", and expected embedding fails to evaluate with {:?}",
+                    error.kind()
+                ))
+            })?;
+            let expected_field =
+                number_field_from_embedding(&min_poly, &emb_val, c).map_err(|error| {
+                    differ(&format!(
+                        ", and expected number field failed with {:?}",
+                        error.kind()
+                    ))
+                })?;
+            match field.same_parent(&expected_field, c) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(differ("")),
+                Err(error) => Err(differ(&format!(
+                    ", and number field comparison failed with {:?}",
+                    error.kind()
+                ))),
+            }
+        }
+        (Named::Answer, Ok(Settled::Value(Answer::FieldElement(element)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let c = &mut wide();
+            let text = split_answer(answer).text;
+            let expected_term = parse(text, c).map_err(|error| {
+                differ(&format!(
+                    ", and expected field element fails to parse with {:?}",
+                    error.kind()
+                ))
+            })?;
+            let expected_elem = FieldElement::from_term(element.field().clone(), &expected_term, c)
+                .map_err(|error| {
+                    differ(&format!(
+                        ", and expected field element fails to reduce with {:?}",
+                        error.kind()
+                    ))
+                })?;
+            match element.equals(&expected_elem, c) {
+                Ok(Evidence::Proved) => Ok(()),
+                Ok(_) => Err(differ("")),
+                Err(error) => Err(differ(&format!(
+                    ", and field element comparison failed with {:?}",
+                    error.kind()
+                ))),
             }
         }
         (Named::Answer, Ok(Settled::Value(_))) => Err(differ(
@@ -4182,6 +4277,7 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
             ("real_roots", 11, 1, 0),
             ("real_algebraic_numbers", 12, 0, 0),
             ("complex_algebraic_numbers", 16, 2, 1),
+            ("number_fields", 5, 0, 1),
             ("real_sets_and_inequalities", 19, 0, 0),
         ]
     );
@@ -4416,6 +4512,37 @@ fn substitution_slice_replays_182_rows_without_pending() {
     assert_known_substitution_differences(&replay);
 }
 
+#[test]
+fn number_fields_slice_replays_all_six_cli_cases_with_zero_differences() {
+    let nf_slice = slice("number_fields");
+    assert!(enabled(nf_slice));
+    assert!(
+        SLICES
+            .iter()
+            .filter(|s| !enabled(s))
+            .all(|s| s.name != "number_fields")
+    );
+    let selection = select(nf_slice, vectors());
+    assert_eq!(selection.rows(), [6, 0, 0]);
+    let replay = replay(&selection);
+    assert_eq!((replay.compared, replay.usage, replay.budget), (5, 0, 1));
+    assert!(
+        replay.differences.is_empty(),
+        "unexpected differences in number_fields slice: {:?}",
+        replay.differences
+    );
+    // Also verify the 6th row (`--work 1000000`, classified as `Budget` by
+    // `cli_request`) directly against its frozen answer `-1`.
+    let mut c = Context::new(Limits::new().with_max_work(1_000_000), CancelFlag::new());
+    let req = Request::new("field-value", "t", "a^2").with_operand("field", "field(t^2+1,1)");
+    let settled = execute(&req, &mut c).into_result().unwrap();
+    let Settled::Value(Answer::ComplexAlgebraic(val)) = settled else {
+        panic!("expected Answer::ComplexAlgebraic for field-value");
+    };
+    let minus_one = evaluate_complex_term(&parse("-1", &mut c).unwrap(), &mut c).unwrap();
+    assert_eq!(val.equals(&minus_one, &mut c).unwrap(), Evidence::Proved);
+}
+
 // The slices whose commands the dispatch table does not register yet are
 // pending; their rows are counted and printed, not replayed.
 #[test]
@@ -4441,8 +4568,8 @@ fn the_pending_slices_are_counted() {
         rows[1],
         rows[2]
     );
-    assert_eq!(pending, ["number_fields"]);
-    assert_eq!(rows, [6, 0, 0]);
+    assert!(pending.is_empty(), "unexpected pending slices: {pending:?}");
+    assert_eq!(rows, [0, 0, 0]);
 }
 
 // An observation targeting an unregistered command or a still-pending root
@@ -4460,7 +4587,7 @@ fn an_observation_that_a_request_cannot_express_is_a_difference() {
     };
     let pending_op = Operation {
         name: "diff",
-        command: "field-value",
+        command: "field-factor",
         operands: &[("field", "field(x^2 + 1, 0)")],
         inputs: &[],
         scope_free: false,
@@ -4472,7 +4599,7 @@ fn an_observation_that_a_request_cannot_express_is_a_difference() {
         .unwrap();
     assert_eq!(
         observation_request(&pending_op, diff_row),
-        Request::new("field-value", "x", "x").with_operand("field", "field(x^2 + 1, 0)")
+        Request::new("field-factor", "x", "x").with_operand("field", "field(x^2 + 1, 0)")
     );
     let Disposition::Compared(Err(found)) = observation(&pending_op, diff_row) else {
         panic!("pending command observation is not a difference");
