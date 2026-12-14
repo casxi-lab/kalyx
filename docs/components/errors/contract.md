@@ -516,6 +516,19 @@ The module list of the component, the files that the `subset` step of
 src/error.rs
 ```
 
+## Open obligations
+
+The four functions of the result-state core are planned for tier A3
+(implementation proved) and are carried open to release 0.3 while the proof
+tools needed for target refinement are not yet in place.
+
+| Obligation | Kind | Verified state | Carrier | Stage |
+| --- | --- | --- | --- | --- |
+| `src/error.rs#Cap::message` | `code` | Neither | The proof tools taken from krepi do not yet have target rounds with refinement checking, per-target budgets, a sharded proof gate, trusted-base classification, or a required proof gate. | `0.3` |
+| `src/error.rs#Halt::from` | `code` | Neither | The proof tools taken from krepi do not yet have target rounds with refinement checking, per-target budgets, a sharded proof gate, trusted-base classification, or a required proof gate. | `0.3` |
+| `src/error.rs#evaluation_stop` | `code` | Neither | The proof tools taken from krepi do not yet have target rounds with refinement checking, per-target budgets, a sharded proof gate, trusted-base classification, or a required proof gate. | `0.3` |
+| `src/error.rs#settle` | `code` | Neither | The proof tools taken from krepi do not yet have target rounds with refinement checking, per-target budgets, a sharded proof gate, trusted-base classification, or a required proof gate. | `0.3` |
+
 ## Current deviations
 
 None: the code and the tests follow every rule above.

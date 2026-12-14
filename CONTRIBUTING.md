@@ -225,7 +225,7 @@ A pull request with the label `spec` or `proof` gives the proof fields of
 [formal verification](docs/formal-verification.md#guard) states. The guard
 requires `Review`, `Approval` and `Approved-Statement-Hash` on every pull
 request with the label `spec`. For a component at tier A2, whose
-specification is checked and not proved, `Approval` gives the id of the same
+specification is checked and whose code is not proved, `Approval` gives the id of the same
 A2 review as `Review`, and the owner checks such reviews by sampling; the
 other fields are given as the template says. A pull request that removes an
 entry of the module list of a contract, or makes one narrower, gives
