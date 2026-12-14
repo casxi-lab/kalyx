@@ -2156,7 +2156,8 @@ entry adds.
 - `Error::new(kind: FaultKind, span, message)` takes only a `FaultKind`,
   and no public path builds a request failure, so
   `Error::new(ErrorKind::Cancelled, ..)` does not compile; a `compile_fail`
-  documentation test with the expected error code checks this.
+  documentation test checks that this fails to compile (stable rustdoc
+  verifies compilation failure without checking the annotated error code).
 - `Error` does not derive `PartialEq`, `Eq` or `Hash`, because it carries
   message text. Tests compare `kind()`, `span()`, `frames()` and
   `exceeded()`, never the wording of the message.
@@ -2226,8 +2227,8 @@ the terminal state of a job of several requests.
 
 A value of any variant of `Answer` has a `value` line for a term and an
 [`answer` line](#answers-and-output-lines) otherwise, and an error has an
-`error` or `error-at` line; these lines are implemented, and every answer of
-this release is a term. The classes take in what later releases add: a new
+`error` or `error-at` line; these lines are implemented across the value kinds
+of [the table of value kinds](semantics.md#value-kinds). The classes take in what later releases add: a new
 variant of `Answer` or of `MathState`, and a new `FaultKind` of the class
 `Input` or `Internal`, fall into an existing class and leave Table 1 as it is;
 Table 1 changes only for a new request failure (a new kind of the class
@@ -2243,6 +2244,6 @@ a missing operand fails with `Syntax`. The checks of the operand table are
 implemented: an unknown role fails with `Unsupported`, as an unknown
 operation and a non-default setting still do, and a second entry of a role
 that is not repeatable and a missing required role fail with `Syntax`. In
-0.2 (planned), calls and the constants have a meaning, and an unknown head
+0.2, calls and the constants have a meaning, and an unknown head
 of a call and a wrong number of arguments fail with `Syntax`, as a missing
 operand does.

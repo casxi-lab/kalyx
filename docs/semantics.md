@@ -336,7 +336,11 @@ field elements through `PolynomialRing::expand`,
   `x^(x-x)` is $x^0 = 1$. The integer becomes an `i64` under the exponent
   rules of the term core: a magnitude beyond `max_exponent` or beyond
   $2^{63} - 1$ fails with `ResourceLimit` naming `max_exponent`, also with
-  the span of the exponent.
+  the span of the exponent. Setting `max_exponent = 0` (which `--limits`
+  accepts) rejects every non-zero exponent, including the implicit exponent 1
+  of a symbol or call inside a monomial or product: for example,
+  `--limits max_exponent=0 eval '2*x'` fails with `ResourceLimit` naming
+  `max_exponent` while building `2*x`, before `eval` checks for free symbols.
 - **Strict numeric evaluation.** Outside the unselected branch of a reduced
   `piecewise`, numbers and domain checks are evaluated strictly as their terms
   are built, so an invalid subterm fails at once and cannot be absorbed by the
@@ -477,14 +481,16 @@ canonical terms, never by this text.
 `gcdex`, `squarefree`, `roots`, `root-count`, `function-value`,
 `factorization`, `partial-fractions`, `rational-function`, `query`,
 `multivariate-ring`, `multivariate-polynomial`, `multivariate-division`,
-`multivariate-factorization`, `series`, and kinds
-that later releases add) are written with an `answer` line. The fields after the versions:
+`multivariate-factorization`, `series`, `real-algebraic`, `complex-algebraic`,
+`complex-roots`, `real-set`, `relation`, `number-field`, `field-element`, and
+kinds that later releases add) are written with an `answer` line. The fields
+after the versions:
 
 | Field | Bytes |
 | --- | --- |
 | Kind | the name of the kind of the value in the [table of value kinds](#value-kinds): lowercase ASCII letters and `-`, never renamed and never reused |
 | Text | the display text of the value, which the input grammar or the display grammar that the table names for the kind reads |
-| Condition | the condition of the value, written as a condition is written, so that it reads back as a condition; `true` for a conditioned kind (`function-value`, `partial-fractions`, `rational-function`, `query` from `f-ask`, and `series`) whose condition is trivial, and `-` for a kind without a condition part (including `query` from `ask`) |
+| Condition | the condition of the value, written as a condition is written, so that it reads back as a condition; `true` for a conditioned kind (`function-value`, `partial-fractions`, `rational-function`, `query` from `f-ask`, and `series`) whose condition is trivial, and `-` for a kind without a condition part (including `query` from `ask`, `complex-equal`, and `contains`) |
 | Assumptions | the scope of assumptions of the value, written as the role `scope` of a request is written, such as `x: positive`, so that it reads back as a scope; `-` for a kind without a scope part and for a scope without facts |
 
 The three fields are printable ASCII, so none is escaped.
@@ -573,13 +579,14 @@ error⇥0⇥0⇥0⇥DivisionByZero⇥3..6⇥-⇥-⇥-⇥-⇥division by zero
 error⇥3⇥2⇥1⇥ResourceLimit⇥2..5⇥Field(max_exponent)⇥-⇥256⇥Required(257)⇥resource limit exceeded: max_exponent
 error⇥0⇥0⇥0⇥ResourceLimit⇥-⇥Field(max_nodes)⇥Value⇥12⇥Required(17)⇥resource limit exceeded: max_nodes
 error⇥0⇥0⇥0⇥UnknownSymbol⇥-⇥-⇥-⇥-⇥-⇥eval requires a closed term, and the input holds a free symbol, which has no value
-error⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff and f-series
+error⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element and field-value
 error-at⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown role: the operation reads no operand of this role⇥1
 ```
 
 They are the lines of `eval` of `1/3 + 1/6`; `expand` of `(x+1)^5` in `x`
-with the input version 7; a state, which no operation of this release
-reaches; `eval` of the empty input, whose operand is missing; `eval` of
+with the input version 7; a state (`factor` and `apart` may return
+`NotApplicable`, while `IterationLimit` is not reached in this release); `eval`
+of the empty input, whose operand is missing; `eval` of
 `0*(1/0)`; `expand` of `x^257` under `max_exponent = 256`, with the input,
 context and settings versions 3, 2 and 1; `expand` of `(x+1)^5` under
 `max_nodes = 12`, whose power $(x + 1)^3$ needs 17 nodes; `eval` of `x`;
@@ -680,7 +687,7 @@ request, and the input is read by the grammar alone.
 | Arguments | What the program does |
 | --- | --- |
 | none | Line mode: one request per line of standard input. |
-| `--version` | Writes `kalyx` and the version of the package, such as `kalyx 0.1.0`, and a line feed. |
+| `--version` | Writes `kalyx` and the version of the package, such as `kalyx 0.2.0`, and a line feed. |
 | `--help` or `-h` | Writes the usage text. |
 | `[--limits LIMITS] OPERATION INPUT` | Argument mode: the request of `OPERATION` on `INPUT`, with the empty variable, which `eval`, `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`, `alg`, `radical`, `alg-compare`, `f-subs`, `subs`, `complex`, `conjugate`, `norm2`, `principal-root`, `complex-equal`, `complex-real`, `complex-imag`, `interval`, `set`, `set-union`, `set-intersect`, `set-difference`, `set-complement`, `contains`, `field-element` and `field-value` do not read. |
 | `[--limits LIMITS] OPERATION VARIABLE INPUT` | Argument mode: the request of `OPERATION` on `INPUT` in `VARIABLE`, such as `expand x '(x+1)^2'`. |

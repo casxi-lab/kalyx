@@ -74,6 +74,9 @@ fails:
    image's repository in them is that reference;
 5. `kalyx-fmt`, `kalyx-clippy` with warnings as errors, and `kalyx-test`
    (`cargo test --locked`), on the kalyx package at the repository root.
+   On the pinned stable toolchain, `compile_fail` documentation tests verify
+   that the example fails to compile without checking annotated compiler error
+   codes; `#[non_exhaustive]` is checked mechanically by `tests/root_names.rs`.
    For every target of the package, `Cargo.toml` forbids `unsafe` code and
    denies floating-point arithmetic, `unwrap`, `expect`, `panic!`,
    `unreachable!`, `todo!`, `unimplemented!` and an `#[allow]` without a
@@ -235,7 +238,11 @@ on a line of its own at the end of the description; a new entry needs none.
 ## Commit messages
 
 Commit messages use English Conventional Commits with a header of at most 72
-characters, for example `docs(readme): describe the build`. The accepted types
+characters (counted in Unicode scalar values, not bytes), for example
+`docs(readme): describe the build`. When a message has a body, leave a blank
+line between the header and the body (ignoring `#` comment lines and any
+content below the `git commit -v` scissors line); both `.githooks/commit-msg`
+and the `commits` step of `cargo xtask check` enforce this. The accepted types
 are `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`,
 `chore` and `revert`. Headers that start with `Merge `, `Revert `, `fixup! `
 or `squash! ` are accepted as they are. Do not bypass the hook or change

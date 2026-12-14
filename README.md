@@ -14,53 +14,84 @@ comes from the Greek κάλυξ.
 
 ## What kalyx can do now
 
-kalyx is being built from its foundations. This version computes exactly
-over the rational numbers and over univariate polynomials with rational
-coefficients, through three operations:
+kalyx 0.2 delivers the first set of shared foundations and their exact symbolic
+and algebraic capabilities, exposed through the Rust library (`kalyx`), the
+library command entry (`kalyx::execute`, 65 registered operations in a single
+[dispatch table](docs/components/command/contract.md#the-dispatch-table)), and
+the command-line program `kalyx`:
 
-- `eval` evaluates an expression of numbers to its exact rational value:
-  `+`, `-`, `*`, `/`, `^` with integer exponents, parentheses and unary
-  minus; decimal literals such as `0.1` are exact;
-- `expand` expands an expression as a polynomial in one variable over
-  $\mathbb{Q}$; any other symbol is an error;
-- `diff` returns the derivative of that polynomial by the variable.
+- **Exact numbers, integer kernel and coefficient fields.** Arbitrary-precision
+  integers and rationals (`kalyx::number`) with checked arithmetic, GCD/LCM,
+  extended GCD, modular inverses and powers, and Chinese remaindering; the
+  `CoefficientRing` and `CoefficientField` traits (`kalyx::coefficient`) over
+  $\mathbb{Q}$, $\mathbb{Z}$, residue rings $\mathbb{Z}/n$, machine-word prime
+  fields $\mathbb F_p$, polynomial rings over coefficient rings, and number
+  fields $\mathbb{Q}(a)$ constructed from checked irreducible certificates.
+- **Canonical term core, assumptions and function expressions.** Canonical
+  terms (`kalyx::term`) with exact rationals, symbols, named constants $\pi$
+  and $i$, real and complex algebraic constants (`root(p, k)`, `croot(p, k)`),
+  registered calls over eleven elementary functions (`sin`, `cos`, `tan`,
+  `asin`, `acos`, `atan`, `exp`, `log`, `sqrt`, `rootn`, `abs`), formal calls
+  (`piecewise`, `derivative`, `substitute`), and conditions; an assumption
+  system (`kalyx::assumptions`); and function values (`kalyx::functions`) with
+  branch-safe local normalization (`simplify`, `fexpr`), scope-aware refinement
+  (`f-refine`), assumption queries (`ask`, `f-ask`), simultaneous substitution
+  and evaluation (`f-subs`, `subs`, `at`), symbolic differentiation (`f-diff`,
+  `rat-diff`), and Taylor/Laurent series expansion (`f-series`).
+- **Exact polynomial algebra over $\mathbb{Q}$.** Univariate expansion and
+  differentiation (`expand`, `diff`), division with remainder (`divrem`),
+  multimodular GCD and extended GCD (`gcd`, `gcdex`), resultant and
+  discriminant (`resultant`, `discriminant`), composition (`compose`),
+  square-free decomposition (`squarefree`), complete deterministic
+  factorization via Berlekamp and Hensel lifting (`factor`), and partial
+  fraction decomposition (`apart`); multivariate polynomial rings
+  (`kalyx::multivariate`) with `lex`, `grlex`, `grevlex` and block elimination
+  orders, ordered division (`mdiv`), evaluation (`mp-at`), substitution
+  (`msubs`), partial derivatives (`mdiff`), multimodular GCD (`mgcd`), and
+  complete factorization (`mfactor`).
+- **Real roots, algebraic numbers, number fields and inequalities.** Real root
+  isolation and interval refinement (`roots`, `count-roots`, `refine`) with
+  `Completeness`; exact real and complex algebraic numbers (`alg`, `alg-root`,
+  `radical`, `alg-compare`, `minpoly`, `alg-at`, `complex`, `complex-roots`,
+  `complex-root`, `conjugate`, `norm2`, `principal-root`, `complex-minpoly`,
+  `complex-at`, `complex-equal`, `complex-real`, `complex-imag`) with
+  three-valued `Evidence` zero testing; embedded number fields and field
+  elements (`number-field`, `field-element`, `field-value`); and canonical real
+  sets and univariate rational inequalities with Boolean combinations
+  (`interval`, `set`, `set-union`, `set-intersect`, `set-difference`,
+  `set-complement`, `contains`, `ineq`, `rel-and`, `rel-or`, `rel-not`).
+- **Shared result types and bounded execution.** `Evidence`, `Truth` and
+  `Completeness` are defined once at the crate root. Every request runs under
+  explicit `Limits` on work, input and output bytes, nesting depth, value node
+  count and storage bytes, integer bits, exponents and frames, with cooperative
+  deadlines and cancellation; exceeding a limit returns `ResourceLimit` naming
+  the limit. Results serialize through `kalyx::command::serialize` as one
+  tab-separated line per request (`value`, `answer`, `state`, `error` or
+  `error-at`), specified byte for byte in
+  [output lines](docs/semantics.md#output-lines).
 
-The library also holds the integer kernel of `kalyx::number`: checked
-arithmetic of integers, GCDs with Bézout coefficients, modular inverses and
-powers, and Chinese remaindering, which no operation reaches yet. The
-univariate polynomials of `kalyx::polynomial` also have parts that no
-operation reaches yet: division with remainder, monic and extended GCDs and
-powers modulo a polynomial over $\mathbb{Q}$ and the prime fields
-$\mathbb F_p$; evaluation; the map of a polynomial coefficient by
-coefficient, such as the reduction of rational coefficients into
-$\mathbb F_p$; and polynomial rings as the coefficient rings of other
-polynomial rings, such as $\mathbb{Q}[x]$ in $\mathbb{Q}[x][y]$.
+The command-line program `kalyx` constructs requests from an operation name, an
+optional variable and one input expression (without an operand-table syntax),
+so it reaches the operations of the dispatch table that require no additional
+operand-table entries; operations that take additional operands (such as
+scopes, properties, bindings, second polynomials, multivariate ring
+specifications, root indices or interval bounds) are reached through the
+library's `kalyx::execute` with `Request::with_operands`.
 
-Every request runs under explicit limits on its work, its input and output
-bytes, its nesting depth, the size of its values, the bits of its integers
-and its exponents; a caller of the library can also give it a deadline and
-cancel it. A request that exceeds a limit fails with a `ResourceLimit`
-error that names the limit. Results come out as one line of tab-separated
-fields per request, the only output format, which the
-[output lines](docs/semantics.md#output-lines) state byte for byte.
-
-The repository holds the Rust package `kalyx`, with the library and the
-command-line program `kalyx`; the repository checks, which continuous
-integration runs on every pull request to `main` and on every push to
-`main`; the [porting record](PORTING.md) of code taken over from an earlier
-implementation of the casξ computer algebra system and of the proof tooling
-taken over from krepi, the kernel of casξ; and 58
-[answer vectors](vectors/README.md), converted from that earlier
-implementation's fixtures, which are all replayed through the library and
-through the program. The earlier implementation is not public; it serves as
-a reference and as a source of test vectors. The proof tooling in
-`verification/` and `xtask/src/formal/` provides the commands of
-`cargo xtask formal` and two steps of the checks, and CI runs its proof gate;
-the Lean specifications of the coefficient fields, the term core, the
-polynomials and the multivariate polynomials state their requirements, with
-the state of their statements in
-[formal verification](docs/formal-verification.md), and no code of kalyx is
-proved yet.
+The repository holds the Rust package `kalyx` (library and `kalyx` binary);
+the repository checks run by CI on every pull request to `main` and every push
+to `main`; the [porting record](PORTING.md) of code taken over from an earlier
+implementation of the casξ computer algebra system and of proof tooling taken
+over from krepi; and the [answer vectors](vectors/README.md) (58 base cases in
+`vectors/r02.tsv` plus the full capability slices in `vectors/`), all replayed
+by `cargo test --locked`. The proof tooling in `verification/` and
+`xtask/src/formal/` provides `cargo xtask formal` and the `lean` and `subset`
+checks, and CI runs the proof gate; the four tier-A2 Lean specifications
+(coefficient fields, term core, univariate polynomials, and multivariate
+polynomials and monomial orders) register 155 proved statements (0 planned),
+five tier-A3 targets carry 9 open obligations to release 0.3, and no Rust
+implementation code of kalyx is proved yet
+([formal verification](docs/formal-verification.md)).
 
 ## Build and run
 
@@ -81,10 +112,12 @@ and the version of the package, and `kalyx --help` the usage.
 ## The command-line program
 
 The program writes the result of each request as one line on standard
-output. In the examples below, `⇥` stands for a tab. The fields of a line are its kind, `value` or `error`,
-the input, context and settings versions of the request, which the program
-always sets to 0, and then the result: the value, or the kind, span, limit,
-scope, allowed value, amount and message of the error.
+output. In the examples below, `⇥` stands for a tab. The first four fields of
+every line are its kind (`value`, `answer`, `state`, `error` or `error-at`)
+and the input, context and settings versions of the request, which the program
+always sets to 0; the remaining fields carry the result (value text; answer
+kind, text, condition and assumptions; state name; or error kind, span, limit,
+scope, allowed value, amount, message and optional location).
 
 **Argument mode.** Given an operation, the program runs that one request:
 
@@ -92,6 +125,9 @@ scope, allowed value, amount and message of the error.
 kalyx eval '1/3 + 1/6'
 kalyx expand x '(x + 1)^5'
 kalyx diff x 'x^3 - 2*x + 7'
+kalyx factor x 'x^4 - 1'
+kalyx roots x 'x^2 - 2'
+kalyx ineq x 'x^2 - 1 <= 0'
 kalyx eval '1/0'
 ```
 
@@ -99,12 +135,32 @@ kalyx eval '1/0'
 value⇥0⇥0⇥0⇥1/2
 value⇥0⇥0⇥0⇥1 + 5*x + 10*x^2 + 10*x^3 + 5*x^4 + x^5
 value⇥0⇥0⇥0⇥-2 + 3*x^2
+answer⇥0⇥0⇥0⇥factorization⇥(-1 + x)*(1 + x)*(1 + x^2)⇥-⇥-
+answer⇥0⇥0⇥0⇥roots⇥root(-2 + x^2, (-2, -1)); multiplicity: 1; root(-2 + x^2, (1, 2)); multiplicity: 1⇥-⇥-
+answer⇥0⇥0⇥0⇥relation⇥completeness=complete; solutions=Icc(-1, 1); domain=reals()⇥-⇥-
 error⇥0⇥0⇥0⇥DivisionByZero⇥0..3⇥-⇥-⇥-⇥-⇥division by zero
 ```
 
-The forms are `kalyx eval INPUT`, `kalyx expand VARIABLE INPUT` and
-`kalyx diff VARIABLE INPUT`. Quote the input for the shell. The option
-`--limits`, given before the operation, changes the limits of the request:
+The forms are `kalyx OPERATION INPUT` and `kalyx OPERATION VARIABLE INPUT`.
+Quote the input for the shell. Because argument mode and line mode populate
+only `operation`, `variable` and `input`, the command-line program reaches the
+subset of the 65 dispatch-table operations that have no required operand-table
+entries (`eval`, `expand`, `diff`, `discriminant`, `squarefree`, `factor`,
+`apart`, `rat-diff`, `roots`, `count-roots`, `fexpr`, `simplify`, `f-refine`,
+`f-diff`, `f-subs`, `alg`, `minpoly`, `complex`, `complex-roots`, `conjugate`,
+`norm2`, `complex-minpoly`, `complex-real`, `complex-imag`, `ineq`,
+`interval`, `set`, `set-complement` and `rel-not`; operations with optional
+operands run with their defaults). Multi-operand operations—such as `divrem`,
+`gcd`, `gcdex`, `resultant`, `compose`, `refine`, `ask`, `f-ask`, `f-series`,
+`subs`, `at`, `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`,
+`msubs`, `mdiff`, `alg-root`, `radical`, `alg-compare`, `alg-at`,
+`complex-root`, `principal-root`, `complex-at`, `complex-equal`, `set-union`,
+`set-intersect`, `set-difference`, `contains`, `rel-and`, `rel-or`,
+`number-field`, `field-element` and `field-value`—are invoked through
+`kalyx::execute` with `Request::with_operands`
+([dispatch table](docs/components/command/contract.md#the-dispatch-table)).
+The option `--limits`, given before the operation, changes the limits of the
+request:
 
 ```sh
 kalyx --limits max_exponent=256 expand x 'x^257'
@@ -150,21 +206,34 @@ go to standard error, prefixed with `kalyx:`.
 
 ## Limitations
 
-This version is the first slice of the library. It does not have:
+This release builds the exact symbolic and algebraic foundations; it does not
+yet include:
 
-- rational functions: `expand x '1/x'` fails with `NotPolynomial`;
-- factorization;
-- multivariate polynomials: `expand` and `diff` work in one variable, and
-  `expand x 'x*y'` fails with `UnknownSymbol`;
-- function calls such as `sin(x)` and constants such as `pi`: both fail
-  with `Unsupported`;
-- floating point: every number is an exact rational;
-- a REPL, sessions, variables and commands beyond `eval`, `expand` and
-  `diff`: line mode answers each line on its own.
-
-The program reads one line into memory at a time and does not bound the
-length of a line before it reads it; the request then checks the input
-against `max_input_bytes`.
+- **Numerical evaluation and floating point.** Every value is exact; there is
+  no `approx`, ball/interval numerical evaluator, `Guarantee` level, or
+  machine floating-point path yet (planned for release 0.3).
+- **General symbolic powers and general simplification.** Exponents in `^` must
+  be integer constants (use `sqrt(u)` or `rootn(u, n)` for rational roots;
+  `x^y` and `2^(1/2)` fail with `NonIntegerExponent`), and `simplify` performs
+  canonicalization only rather than general rewriting.
+- **Symbolic integration, limits, ODEs and polynomial systems.** Symbolic
+  calculus covers differentiation and Taylor/Laurent series only; Groebner
+  bases, polynomial system solving, rational function fields $K(t)$ and
+  arbitrary-precision finite fields are planned for later releases.
+- **Inequality scope.** `ineq` solves univariate rational inequalities;
+  transcendental atoms return `PartialWithResidual` or `Unsolved`
+  `Completeness`.
+- **Sessions, REPL and CLI operand tables.** There is no REPL, persistent
+  session, value encoding, or user-defined function mechanism; line mode
+  answers each request independently. The `kalyx` CLI passes only `operation`,
+  `variable` and `input`; multi-operand operations require calling
+  `kalyx::execute` with `Request::with_operands`.
+- **Line buffering.** The command-line program reads one line into memory at a
+  time and does not bound the length of a line before reading it; the request
+  then checks the input against `max_input_bytes`.
+- **Formal proofs of Rust code.** Four components have checked tier-A2 Lean
+  specifications (155 proved statements, 0 planned), but no Rust implementation
+  code is extracted or proved at tier A3 yet.
 
 ## Rules the library is built to
 
@@ -270,15 +339,18 @@ domains, and natural-language input.
 
 ## Documentation
 
-- [Architecture](docs/architecture.md): the planned components with their
-  verification tiers and first callers, and the design rules of the
-  foundations: term representation, coefficient fields, the context and error
-  kinds. Of the library components, only the errors and result states, the
-  shared result types `Evidence`, `Truth` and `Completeness`, the context and
-  limits, the exact numbers with the coefficient-field trait, the prime
-  fields, the integers, the residue rings and their maps, the term core, the
-  parser, the univariate polynomials, the function registry, the elimination
-  skeleton and the command entry are implemented yet.
+- [Architecture](docs/architecture.md): the components with their verification
+  tiers and first production callers, and the design rules of the foundations:
+  term representation, function values, coefficient fields, algebraic numbers,
+  requests and results, the context and error kinds. Release 0.2 implements
+  errors and result states, the shared result types `Evidence`, `Truth` and
+  `Completeness`, the context and limits, exact numbers with the integer kernel
+  and coefficient-field trait ($\mathbb{Q}$, $\mathbb{Z}$, $\mathbb{Z}/n$,
+  $\mathbb F_p$, $\mathbb{Q}(a)$), the term core and assumption system, the
+  function registry and function values, the parser, univariate and
+  multivariate polynomials, the elimination skeleton, exact polynomial algebra
+  over $\mathbb{Q}$, real root isolation and algebraic numbers, real sets and
+  univariate rational inequalities, and the command entry.
 - [Input syntax and semantics](docs/semantics.md): the one grammar of the
   library's input, its precedence and lexical rules, how an expression
   becomes a term, the output lines and the forms of the command-line

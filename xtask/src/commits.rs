@@ -10,13 +10,16 @@
 //!
 //! # Rules
 //!
-//! The rules are those of the hook. The header is the first line of the
-//! message that neither starts with `#` nor holds only white space. A header
-//! that starts with `Merge `, `Revert `, `fixup! ` or `squash! ` passes.
-//! Any other header has the form `<type>[(scope)][!]: <description>`, where
-//! the type is one of [`TYPES`], the scope is one or more of `a-z`, `0-9`,
-//! `.`, `_`, `/` and `-`, and the description starts with a character that
-//! is not white space; and it is at most [`MAX_HEADER`] characters long.
+//! The rules are those of the hook. The Git scissors line
+//! (`# ------------------------ >8 ------------------------`) and everything
+//! below it are removed, and comment lines starting with `#` are ignored.
+//! The header is the first remaining line that holds more than white space.
+//! A header that starts with `Merge `, `Revert `, `fixup! ` or `squash! `
+//! passes. Any other header has the form `<type>[(scope)][!]: <description>`,
+//! where the type is one of [`TYPES`], the scope is one or more of `a-z`,
+//! `0-9`, `.`, `_`, `/` and `-`, and the description starts with a character
+//! that is not white space; it is at most [`MAX_HEADER`] characters long; and
+//! the line immediately after the header, when there is one, must be blank.
 
 use std::path::Path;
 use std::process::Command;
@@ -40,6 +43,9 @@ pub const MAX_HEADER: usize = 72;
 
 /// Header prefixes that pass without further checks.
 const EXEMPT: [&str; 4] = ["Merge ", "Revert ", "fixup! ", "squash! "];
+
+/// The scissors line that `git commit -v` writes above the diff.
+const SCISSORS: &str = "# ------------------------ >8 ------------------------";
 
 /// The commits step, with the base taken from [`BASE_VAR`].
 pub fn run(root: &Path, facts: &mut Facts) -> Result<(), String> {
@@ -177,14 +183,30 @@ fn is_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r')
 }
 
-/// The header of a commit message as the hook reads it: the first line that
-/// neither starts with `#` nor holds only white space; empty when there is
-/// none.
-pub fn header(message: &str) -> &str {
+/// The kept lines of `message`, after stripping the Git scissors section and
+/// `#` comment lines.
+fn kept_lines(message: &str) -> impl Iterator<Item = &str> {
     message
         .split('\n')
-        .find(|line| !line.starts_with('#') && !line.chars().all(is_space))
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .take_while(|&line| line != SCISSORS)
+        .filter(|line| !line.starts_with('#'))
+}
+
+/// The header of a commit message as the hook reads it: the first line after
+/// removing the Git scissors section and `#` comments that does not hold only
+/// white space; empty when there is none.
+pub fn header(message: &str) -> &str {
+    kept_lines(message)
+        .find(|line| !line.chars().all(is_space))
         .unwrap_or_default()
+}
+
+/// The kept line that immediately follows the header, if any.
+fn line_after_header(message: &str) -> Option<&str> {
+    let mut lines = kept_lines(message);
+    lines.find(|line| !line.chars().all(is_space))?;
+    lines.next()
 }
 
 /// Why the hook would reject `message`, if it would.
@@ -204,6 +226,13 @@ pub fn header_problem(message: &str) -> Option<String> {
     if length > MAX_HEADER {
         return Some(format!(
             "the header `{header}` is {length} characters; keep it at most {MAX_HEADER}"
+        ));
+    }
+    if let Some(next) = line_after_header(message)
+        && !next.chars().all(is_space)
+    {
+        return Some(format!(
+            "the line after the header `{header}` is not blank: `{next}`"
         ));
     }
     None
@@ -344,6 +373,86 @@ mod tests {
         let wide = format!("docs: {}", "ξ".repeat(MAX_HEADER - 6));
         assert!(wide.len() > MAX_HEADER);
         assert!(accepted(&wide));
+    }
+
+    #[test]
+    fn requires_a_blank_line_between_header_and_body_and_strips_scissors() {
+        assert!(accepted("docs: subject\n\nBody paragraph.\n"));
+        assert!(accepted("docs: subject\n   \t \nBody paragraph.\n"));
+        assert!(accepted(&format!(
+            "docs: subject\n{SCISSORS}\nnot a body\n"
+        )));
+        assert!(accepted("docs: subject\n# comment\n\nBody paragraph.\n"));
+
+        let missing_blank = header_problem("docs: subject\nBody without blank line.\n")
+            .expect("missing blank line fails");
+        assert!(
+            missing_blank.contains("is not blank"),
+            "unexpected problem: {missing_blank}"
+        );
+
+        let comment_then_body =
+            header_problem("docs: subject\n# comment\nBody without blank line.\n")
+                .expect("comment does not substitute for a blank line");
+        assert!(
+            comment_then_body.contains("is not blank"),
+            "unexpected problem: {comment_then_body}"
+        );
+
+        assert!(accepted(
+            "Merge branch 'main'\nSecond line on exempt header.\n"
+        ));
+    }
+
+    #[test]
+    fn commit_msg_hook_enforces_blank_line_and_character_length() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("xtask lives below the repository root");
+        let hook = root.join(".githooks/commit-msg");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!("hook-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create hook scratch directory");
+
+        let run_hook = |name: &str, content: &str| -> (bool, String) {
+            let file = dir.join(name);
+            fs::write(&file, content).expect("write commit message");
+            let output = Command::new("/bin/sh")
+                .arg(&hook)
+                .arg(&file)
+                .env("LC_ALL", "C")
+                .output()
+                .expect("run .githooks/commit-msg");
+            (
+                output.status.success(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            )
+        };
+
+        let wide_72 = format!("docs: {}\n", "ξ".repeat(MAX_HEADER - 6));
+        assert!(wide_72.len() > MAX_HEADER);
+        let (ok, err) = run_hook("wide72", &wide_72);
+        assert!(ok, "72-char UTF-8 header must pass under LC_ALL=C: {err}");
+
+        let wide_73 = format!("docs: {}\n", "ξ".repeat(MAX_HEADER - 5));
+        let (ok, err) = run_hook("wide73", &wide_73);
+        assert!(!ok, "73-char UTF-8 header must fail");
+        assert!(err.contains("is 73 characters"), "{err}");
+
+        let (ok, err) = run_hook("no-blank", "docs: subject\nBody without blank line.\n");
+        assert!(!ok, "missing blank line must fail");
+        assert!(err.contains("not blank"), "{err}");
+
+        let (ok, err) = run_hook("with-blank", "docs: subject\n\nBody paragraph.\n");
+        assert!(ok, "blank line before body must pass: {err}");
+
+        let scissors = format!("docs: subject\n{SCISSORS}\nnot body\n");
+        let (ok, err) = run_hook("scissors", &scissors);
+        assert!(ok, "scissors diff lines must be ignored: {err}");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
