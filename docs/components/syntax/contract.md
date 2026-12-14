@@ -1,14 +1,15 @@
 # Syntax
 
 This contract states the parser of kalyx: how `parse`, `parse_condition`,
-`parse_binding`, `parse_scope` and `parse_real_set` read text in the one input
+`parse_binding`, `parse_scope`, `parse_real_set`, `parse_number_field`, and
+`parse_field_element` read text in the one input
 grammar of the library into canonical terms of the term core, assumption
-scopes or canonical real sets; the three limits of the parser with their
+scopes, canonical real sets, embedded number fields, or field elements; the three limits of the parser with their
 measures; its charges; the spans of its errors; and its tests. It applies to
 the module `src/syntax.rs` with its submodules in `src/syntax/`. The grammar
 itself, with its precedence and associativity, its lexical rules, its calls,
-conditions, bindings, assumption scopes, real sets, reserved names and the
-mapping to terms, scopes and real sets, is stated in
+conditions, bindings, assumption scopes, real sets, number fields, field elements, reserved names and the
+mapping to terms, scopes, real sets, and number fields, is stated in
 [the input syntax](../../semantics.md). The
 [architecture](../../architecture.md#release-01) places the component among
 the foundations of the library, and the
@@ -34,15 +35,17 @@ input of every request.
 ## Scope
 
 - **Included.** The lexer, the parser and the private syntax tree, and the
-  builder that turns the tree, set tree or fact list into a canonical term,
-  `Assumptions` scope or `RealSet`; all five entry points (`parse`,
-  `parse_condition`, `parse_binding`, `parse_scope`, `parse_real_set`); the
+  builder that turns the tree, set tree, field/element tree or fact list into a canonical term,
+  `Assumptions` scope, `RealSet`, embedded `NumberField`, or `FieldElement`; all seven entry points (`parse`,
+  `parse_condition`, `parse_binding`, `parse_scope`, `parse_real_set`, `parse_number_field`, `parse_field_element`); the
   three limits of the parser (input bytes, syntax depth and syntax nodes); the
   charges of reading and building; the spans of every error; the faults of
   syntax, unknown call or set heads, arity mismatches, duplicate bindings,
   reserved names in symbol slots, and evaluated `undefined`; lazy branch
   selection in `piecewise`; exact algebraic endpoint evaluation and canonical
-  interval assembly for `parse_real_set`; and the reading of exponents as
+  interval assembly for `parse_real_set`; univariate polynomial expansion,
+  irreducibility certification, and generator-`a` reduction for
+  `parse_number_field` and `parse_field_element`; and the reading of exponents as
   integers.
 - **Excluded, with their owners.**
   - The canonical forms of terms, their display text and the checks of every
@@ -70,7 +73,7 @@ input of every request.
 
 ## Interface
 
-The module `kalyx::syntax` holds five functions:
+The module `kalyx::syntax` holds seven functions:
 
 ```rust
 pub fn parse(source: &str, context: &mut Context) -> Result<Term>
@@ -78,6 +81,8 @@ pub fn parse_condition(source: &str, context: &mut Context) -> Result<Term>
 pub fn parse_binding(source: &str, context: &mut Context) -> Result<(String, Term)>
 pub fn parse_scope(source: &str, context: &mut Context) -> Result<Assumptions>
 pub fn parse_real_set(source: &str, context: &mut Context) -> Result<RealSet>
+pub fn parse_number_field(source: &str, context: &mut Context) -> Result<NumberField>
+pub fn parse_field_element(source: &str, context: &mut Context) -> Result<FieldElement>
 ```
 
 Each has the shape of
@@ -97,10 +102,11 @@ Crate-internal items of other components that the parser uses:
 of the function registry; `Error::with_default_span` of the errors; and
 `charge_at`, `check_at` and `check_storage_at` of the context, which put the
 parser's span on their errors. Public items used include the constructors and
-`CondShape`/`Relation` types of `kalyx::term`, `Assumptions`/`Property` of
-`kalyx::assumptions`, `RealAlgebraic`, `ComplexAlgebraic` and
-`evaluate_algebraic_term` of `kalyx::real_roots`, and `RealSet`/`Endpoint` of
-`kalyx::real_sets`.
+`CondShape`/`Relation` types of `kalyx::term`, `Assumptions`/`Property` of `kalyx::assumptions`, `NumberField`/`Rationals` of
+`kalyx::coefficient`, `PolynomialRing` of `kalyx::polynomial`, `RealAlgebraic`,
+`ComplexAlgebraic`, `FieldElement`, `evaluate_algebraic_term` and
+`number_field_from_polynomial` of `kalyx::real_roots`, and `RealSet`/`Endpoint`
+of `kalyx::real_sets`.
 
 ## Rules
 
@@ -111,7 +117,9 @@ Every entry point works in two stages:
 1. **Reading.** The parser checks the length of the source and depth 1, then
    reads tokens one at a time, as it needs them, into a private postorder
    syntax tree (for `parse`, `parse_condition` and `parse_binding`), a real-set
-   tree with a shared postorder endpoint syntax tree (for `parse_real_set`) or
+   tree with a shared postorder endpoint syntax tree (for `parse_real_set`), a
+   number-field or field-element tree with a shared postorder syntax tree (for
+   `parse_number_field` and `parse_field_element`), or
    a fact list (for `parse_scope`). In a syntax tree, every node comes after the
    nodes of its operands, which it names by their indices, and the root is
    the last node. Parentheses add no node and only widen the outer range of
@@ -119,19 +127,24 @@ Every entry point works in two stages:
    `SyntaxShape::Undefined`. Registered function heads and arities are
    queried from `crate::registry` rather than hardcoded. Fixed-arity calls
    continue reading comma-separated arguments (in `Condition` role for `not`,
+   `Field` role for argument 0 of `field_element`,
    and `Value` role for value calls, `defined`, `is_*`, `piecewise`,
-   `derivative` and `set_input` interval constructors) until `)` so arity
+   `derivative`, `set_input` interval constructors, `field`, and remaining
+   arguments of `field_element`) until `)` so arity
    mismatches always span the whole call. In `set_input`, `reals()` requires
    `)` immediately after `(`, `union(...)` accepts zero or more comma-separated
    interval constructors (rejecting trailing commas, nested `union(...)` and
    `reals()` inside `union(...)`), and bracket notation such as `[0, 1)` or
-   bare `inf`/`empty` fails during reading with `Syntax`.
+   bare `inf`/`empty` fails during reading with `Syntax`. In `field_input` and
+   `element_input`, `field(p, k)` requires head `field` with two `Value`
+   arguments, and `field_element(field(p, k), e)` requires head `field_element`
+   with `field(...)` as argument 0 and a `Value` expression `e` as argument 1.
    `substitute` validates unique binding variable names during reading before
    emitting its node. The lexer accepts `:` only inside `parse_scope`. The
    parser evaluates nothing during reading, so every syntax error, unknown
    call or set head, arity mismatch, duplicate binding, reserved symbol-slot
-   name and parser limit is reported before any term, scope or real set is
-   built.
+   name and parser limit is reported before any term, scope, real set, number
+   field or field element is built.
 2. **Building.** For `parse`, `parse_condition` and `parse_binding`, the
    builder walks the postorder tree from the root using an explicit heap
    stack without native recursion and builds canonical terms through the
@@ -155,7 +168,14 @@ Every entry point works in two stages:
    builder, evaluating it to a `RealAlgebraic` via `evaluate_algebraic_term`,
    charging the interval node and calling `RealSet::interval`), and folds
    `union(...)` items left to right via `RealSet::union` before charging the
-   `union` node.
+   `union` node. For `parse_number_field`, the builder guards its work with
+   `Context::mark`/`restore`, builds `p` and `k` left to right, verifies `p`
+   has exactly one free symbol and expands it over `PolynomialRing<Rationals>`
+   to degree at least 1, validates `k` as a non-negative integer within
+   `max_exponent` (capped at `u32::MAX`), charges the `field` node, and calls
+   `number_field_from_polynomial`. For `parse_field_element`, the builder
+   builds the embedded `NumberField` from `field(p, k)`, builds `e`, charges
+   the `field_element` node, and calls `FieldElement::from_term`.
 
 ### Limits and their measures
 
@@ -185,6 +205,7 @@ place.
   `2^3^4` has depth 3; `sin(cos(x))` has depth 3; `and(x > 0, y > 0, z > 0)`
   has depth 3; in `set_input`, every `(` opens one level deeper, so `reals()`,
   `union()` and `Icc(0, 1)` have depth 2 while `union(Icc(0, 1))` has depth 3;
+  similarly `field(x, 0)` has depth 2 and `field_element(field(x, 0), a)` has depth 3;
   and 127 nested parentheses around a number have depth 128,
   while 128 fail under the default `max_depth` of 128 at their 128th `(`.
 - **Syntax nodes.** The syntax nodes are: numbers, named constants (`pi`,
@@ -193,9 +214,11 @@ place.
   functions, special forms, predicates and connectives), variable slots of
   `derivative`, binding identifiers and `=` signs (in `binding_input` and
   `substitute`), comparisons, scope facts (one per `name: property` fact
-  in `scope_input`), and set and interval constructors (`reals()`, `union(...)`,
-  and each interval call in `set_input`). Parentheses add none, so `((x))` has
-  one node, `-x` two, `Icc(0, 1)` three, `union(Icc(0, 1))` four and
+  in `scope_input`), set and interval constructors (`reals()`, `union(...)`,
+  and each interval call in `set_input`), and `field(...)` and
+  `field_element(...)` constructors in `field_input` and `element_input`. Parentheses add none, so `((x))` has
+  one node, `-x` two, `Icc(0, 1)` three, `union(Icc(0, 1))` four, `field(x, 0)` three,
+  `field_element(field(x, 0), a)` five, and
   `1+1+1+1` seven. When a node is complete, the count of syntax nodes so
   far, this one included, is checked with
   `check_storage(Storage::new(count, 0), LimitScope::Value)`: a syntax node
@@ -206,9 +229,11 @@ place.
   check; the terms and scopes that the builder makes are checked by the term
   core and assumption system, node by node.
 
-The term core, assumption system, `evaluate_algebraic_term` and `RealSet`
-check the depth and storage cost of every term, scope, algebraic endpoint and
-real set that the builder makes against the same `max_depth`, `max_nodes` and
+The term core, assumption system, `evaluate_algebraic_term`, `RealSet`,
+`PolynomialRing::expand`, `number_field_from_polynomial`, and
+`FieldElement::from_term` check the depth and storage cost of every term,
+scope, algebraic endpoint, real set, number field, and field element that the
+builder makes against the same `max_depth`, `max_nodes` and
 `max_storage_bytes`, with their own measures. A term can be
 deeper than its syntax: `x/y + 1` has the syntax depth 2, and its product
 $x y^{-1}$ the depth 3. Depth tests therefore set `max_depth` to at least the
@@ -232,8 +257,8 @@ same work under every limits that admit it.
 | A number literal | as `Rational::literal_at`: the check of 4 bits per digit against `max_integer_bits`, then 1 per digit |
 | A syntax node (reading) | 1, after its node check |
 | Checking `substitute` binding uniqueness | 1 per binding when `)` closes `substitute`, at the binding variable's span |
-| Building a syntax node | 1, before the term core, assumption system or real-set constructor is called for it: a `-` or a `/` when its operand is negated or inverted, a `+` or a `*` when the chain takes its operand, a leaf or composite node when evaluated (unselected branches of a reduced `piecewise` are skipped without charge), a top-level binding after its value is built, each scope fact before `Assumptions::with`, `reals()` or empty `union()` before `RealSet::reals`/`RealSet::empty`, each interval constructor before `RealSet::interval`, and non-empty `union(...)` after folding its intervals |
-| The terms, scopes and real sets | the charges of the constructors of the term core, `Assumptions::with`, `evaluate_algebraic_term`, `RealSet::reals`, `RealSet::empty`, `RealSet::interval` and `RealSet::union` |
+| Building a syntax node | 1, before the term core, assumption system, real-set, or number-field constructor is called for it: a `-` or a `/` when its operand is negated or inverted, a `+` or a `*` when the chain takes its operand, a leaf or composite node when evaluated (unselected branches of a reduced `piecewise` are skipped without charge), a top-level binding after its value is built, each scope fact before `Assumptions::with`, `reals()` or empty `union()` before `RealSet::reals`/`RealSet::empty`, each interval constructor before `RealSet::interval`, non-empty `union(...)` after folding its intervals, `field(p, k)` before `number_field_from_polynomial`, and `field_element(field(p, k), e)` before `FieldElement::from_term` |
+| The terms, scopes, real sets, and number fields | the charges of the constructors of the term core, `Assumptions::with`, `evaluate_algebraic_term`, `RealSet::reals`, `RealSet::empty`, `RealSet::interval`, `RealSet::union`, `PolynomialRing::expand`, `number_field_from_polynomial`, and `FieldElement::from_term` |
 
 All release 0.1 expressions keep their exact release 0.1 charges: `x` charges
 6, `12` charges 8, `1.5` charges 9, and ` x + y ` charges 35 (8 for its 7
@@ -283,7 +308,11 @@ span does not name its unit.
 | A negation of the operand of a subtraction, or the power $-1$ of a divisor, that fails | the operation: from the start of the chain to the end of that operand |
 | An endpoint evaluation error from `evaluate_algebraic_term` in `parse_real_set` | the endpoint expression, with its parentheses |
 | `InvalidInterval` from `RealSet::interval` in `parse_real_set` | the interval constructor call |
-| Any other error of the term core, assumption system or real sets | the syntax node, scope fact, interval call or set call whose construction failed |
+| A polynomial-validation or expansion error in `parse_number_field` / `parse_field_element` | the polynomial expression, with its parentheses |
+| An embedding-index validation error in `parse_number_field` / `parse_field_element` | the index expression, with its parentheses |
+| An irreducibility or embedding-range error from `number_field_from_polynomial` | the `field(...)` constructor call |
+| A reduction or symbol error from `FieldElement::from_term` in `parse_field_element` | the element expression, with its parentheses |
+| Any other error of the term core, assumption system, real sets, or number fields | the syntax node, scope fact, interval call, set call, `field` call, or `field_element` call whose construction failed |
 
 The span of a node does not include the parentheses around it: a number,
 constant, `undefined`, truth literal or identifier is its token, a unary
@@ -295,10 +324,13 @@ right operand, a binding from the start of its name to the end of its value,
 and a scope fact from the start of its symbol to the end of its property. An
 operand in parentheses includes them in its enclosing operation's span, so
 the division in `0*(1/0)` is at bytes 3 to 6, and the one in `(1)/0` at bytes
-0 to 5. Errors of the term core, assumption system, `evaluate_algebraic_term`
-and `RealSet` carry no span; the builder gives each of them the span of its
-node, fact, endpoint expression, interval call or set call through
-`Error::with_default_span`, which keeps any span already set.
+0 to 5. Errors of the term core, assumption system, `evaluate_algebraic_term`,
+`RealSet`, `PolynomialRing::expand`, `number_field_from_polynomial`, and
+`FieldElement::from_term` carry no span; the builder gives each of them the
+span of its node, fact, endpoint expression, interval call, set call,
+polynomial or index expression, `field` call, element expression, or
+`field_element` call through `Error::with_default_span`, which keeps any span
+already set.
 
 ### Errors
 
@@ -315,12 +347,20 @@ The parser returns a value or one of these errors, and no other kind:
   `derivative` order, for a `root(p, k)` or `croot(p, k)` literal whose
   first argument has no free symbol or is not a univariate rational polynomial,
   or whose index is negative, non-integer, non-numeric or out of range for the
-  real or complex roots of `p`, or in `parse_real_set` when an endpoint
+  real or complex roots of `p`, in `parse_real_set` when an endpoint
   expression contains a non-algebraic constant, unsupported call or
-  out-of-domain radical;
+  out-of-domain radical, or in `parse_number_field` / `parse_field_element`
+  when `p` is constant, multivariate, reducible or has repeated factors, `k` is
+  negative, non-integer, non-numeric or `>= deg(p)`, or `e` contains a
+  constant, condition or call;
+- `Fault(NotPolynomial)` in `parse_number_field` and `parse_field_element` when
+  the defining expression `p` is not a univariate rational polynomial (the
+  other five entry points never return `Fault(NotPolynomial)`);
 - `Fault(UnknownSymbol)` for a `root(p, k)` or `croot(p, k)` literal whose
-  first argument holds more than one distinct free symbol, or in
-  `parse_real_set` when an endpoint expression contains an unbound symbol;
+  first argument holds more than one distinct free symbol, in
+  `parse_real_set` when an endpoint expression contains an unbound symbol, or
+  in `parse_field_element` when the canonical term of `e` contains any free
+  symbol other than `a`;
 - `Fault(InvalidInterval)` in `parse_real_set` when a finite interval has
   `lower > upper`;
 - `Fault(ContradictoryAssumptions)` in `parse_scope` when two facts for the
@@ -332,20 +372,23 @@ The parser returns a value or one of these errors, and no other kind:
   term core;
 - `ResourceLimit` naming `max_input_bytes`, `max_depth` or `max_nodes` from
   the parser, `max_integer_bits` from a literal, the term core,
-  `evaluate_algebraic_term`, `RealSet`, or polynomial expansion and root
-  isolation in `root(p, k)` or `croot(p, k)`, `max_exponent` from an exponent,
-  `rootn` degree, `derivative` order, `root` or `croot` index (capped at
-  `u32::MAX`, matching `RealAlgebraic::from_root` and
-  `ComplexAlgebraic::from_root`), polynomial-degree expansion in `root(p, k)`
-  or `croot(p, k)`, `evaluate_algebraic_term`, or the term core, `max_nodes`,
-  `max_storage_bytes` or `max_depth` from the term core, assumption system,
-  `evaluate_algebraic_term`, `RealSet`, or root isolation in `root(p, k)` or
-  `croot(p, k)` (which may report `LimitScope::Temporary`), and `max_work`;
+  `evaluate_algebraic_term`, `RealSet`, `PolynomialRing::expand`,
+  `number_field_from_polynomial`, `FieldElement::from_term`, or polynomial
+  expansion and root isolation in `root(p, k)` or `croot(p, k)`, `max_exponent`
+  from an exponent, `rootn` degree, `derivative` order, `root`, `croot`, or
+  `field` index (capped at `u32::MAX`, matching `RealAlgebraic::from_root`,
+  `ComplexAlgebraic::from_root`, and `number_field_from_polynomial`),
+  polynomial-degree expansion in `root(p, k)`, `croot(p, k)`, or `field(p, k)`,
+  `evaluate_algebraic_term`, or the term core, `max_nodes`, `max_storage_bytes`
+  or `max_depth` from the term core, assumption system,
+  `evaluate_algebraic_term`, `RealSet`, `PolynomialRing::expand`,
+  `number_field_from_polynomial`, `FieldElement::from_term`, or root isolation
+  in `root(p, k)` or `croot(p, k)` (which may report `LimitScope::Temporary`),
+  and `max_work`;
 - `Cancelled` and `DeadlineExceeded`, the request failures of the charges;
 - `Fault(Internal)`, only when an internal invariant is broken.
 
-It never returns `Fault(NotPolynomial)`, which belongs to later stages of a
-request, and it never panics
+The parser never panics
 ([convention 12](../../conventions/public-api.md#12-no-panic)).
 
 **Order of failures.** When an input breaks more than one rule, the parser
@@ -408,10 +451,12 @@ are in `tests/syntax.rs` unless the entry names `src/syntax/tests.rs`,
 
 ### The single grammar
 
-`parse`, `parse_condition`, `parse_binding`, `parse_scope` and `parse_real_set`
+`parse`, `parse_condition`, `parse_binding`, `parse_scope`, `parse_real_set`,
+`parse_number_field` and `parse_field_element`
 read exactly the grammar of [the input syntax](../../semantics.md): its value
 expressions, registered and special-form calls, named constants and `undefined`,
-conditions, bindings, assumption scopes, real sets, operator precedence and
+conditions, bindings, assumption scopes, real sets, embedded number fields,
+number-field elements, operator precedence and
 associativity, unary minus in front of every value operand and after `^`, and
 whitespace. The parser does not follow
 [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
@@ -425,12 +470,15 @@ and the returned term does not name the grammar.
   `precedence_and_associativity_follow_the_grammar`,
   `a_unary_minus_may_start_every_operand`, `whitespace_separates_tokens`,
   `multi_argument_calls_constants_conditions_and_bindings_parse`,
-  `real_set_grammar_is_additive_and_accepts_all_constructors`
+  `real_set_grammar_is_additive_and_accepts_all_constructors`,
+  `parse_number_field_and_parse_field_element_accept_valid_inputs`,
+  `parse_number_field_and_parse_field_element_reject_invalid_inputs`
   and, in `src/syntax/tests.rs`,
   `tokens_cover_the_input_and_charge_its_bytes`,
   `the_tree_is_in_postorder_with_the_root_last`,
-  `parenthesized_undefined_in_piecewise_keeps_undefined_shape` and
-  `real_set_stage_one_tree_tracks_shapes_and_ranges`.
+  `parenthesized_undefined_in_piecewise_keeps_undefined_shape`,
+  `real_set_stage_one_tree_tracks_shapes_and_ranges` and
+  `number_field_and_element_stage_one_trees_track_ranges`.
 
 ### Number literals
 
@@ -456,8 +504,10 @@ with `ResourceLimit`, its own field and a span.
   `syntax_nodes_are_checked_against_max_nodes`,
   `the_syntax_depth_is_checked_against_max_depth`,
   `the_depth_vectors_of_r02`,
-  `extended_entry_points_enforce_exact_resource_bounds` and
-  `real_set_parser_enforces_limits_cancellation_and_2mib_stack`.
+  `extended_entry_points_enforce_exact_resource_bounds`,
+  `real_set_parser_enforces_limits_cancellation_and_2mib_stack`,
+  `parse_number_field_and_parse_field_element_accept_valid_inputs` and
+  `parse_number_field_and_parse_field_element_reject_invalid_inputs`.
 
 ### Deep input on a small stack
 
@@ -474,7 +524,10 @@ stack that does not grow with its nesting.
   `deep_calls_conditions_and_long_and_on_a_2_mib_stack` for deeply nested
   `not`, `sin` and `piecewise` inputs and wide `and` calls on a 2 MiB stack,
   and `real_set_parser_enforces_limits_cancellation_and_2mib_stack` for deeply
-  nested endpoint expressions and wide `union(...)` inputs on a 2 MiB stack.
+  nested endpoint expressions and wide `union(...)` inputs on a 2 MiB stack,
+  and `parse_number_field_and_parse_field_element_reject_invalid_inputs` for
+  deeply nested polynomial and field-element expressions (including Stage-2
+  arithmetic depth) on a 2 MiB stack.
 
 ### Calls, reserved names and command words
 
@@ -502,8 +555,10 @@ symbols.
   `algebraic_literal_grammar_rejects_bad_arity_poly_and_index`,
   `complex_algebraic_literal_grammar_is_additive_and_accepts_croot_p_k`,
   `complex_algebraic_literal_grammar_rejects_bad_arity_poly_and_index`,
-  `real_set_grammar_is_additive_and_accepts_all_constructors` and
-  `real_set_grammar_rejects_invalid_syntax_and_endpoints`.
+  `real_set_grammar_is_additive_and_accepts_all_constructors`,
+  `real_set_grammar_rejects_invalid_syntax_and_endpoints`,
+  `parse_number_field_and_parse_field_element_accept_valid_inputs` and
+  `parse_number_field_and_parse_field_element_reject_invalid_inputs`.
 
 ### Terms and scopes through their core constructors
 
@@ -540,10 +595,13 @@ Every error carries the span that [spans](#spans) states.
   `extended_entry_points_enforce_exact_resource_bounds`,
   `cancellation_at_every_charge_point_across_entry_points`,
   `real_set_grammar_rejects_invalid_syntax_and_endpoints`,
-  `real_set_parser_enforces_limits_cancellation_and_2mib_stack`, and, in
+  `real_set_parser_enforces_limits_cancellation_and_2mib_stack`,
+  `parse_number_field_and_parse_field_element_accept_valid_inputs`,
+  `parse_number_field_and_parse_field_element_reject_invalid_inputs`, and, in
   `src/syntax/tests.rs`, `chains_keep_the_ranges_of_their_operations`,
-  `powers_and_negations_keep_their_ranges` and
-  `real_set_stage_one_tree_tracks_shapes_and_ranges`; and, in `src/error.rs`,
+  `powers_and_negations_keep_their_ranges`,
+  `real_set_stage_one_tree_tracks_shapes_and_ranges` and
+  `number_field_and_element_stage_one_trees_track_ranges`; and, in `src/error.rs`,
   `a_default_span_fills_only_a_missing_span`.
 
 ### Order of failures
@@ -556,7 +614,8 @@ reading order, as the [errors](#errors) state.
   validation of reserved names in symbol-name slots.
 - **Evidence.** `failures_come_in_reading_order`,
   `multi_argument_calls_constants_conditions_and_bindings_parse`,
-  `real_set_grammar_rejects_invalid_syntax_and_endpoints`, and, in
+  `real_set_grammar_rejects_invalid_syntax_and_endpoints`,
+  `parse_number_field_and_parse_field_element_reject_invalid_inputs`, and, in
   `tests/syntax_properties.rs`,
   `full_inputs_give_only_the_listed_errors_with_spans_in_the_input` and
   `the_model_reads_the_examples_of_the_documents`.
@@ -565,22 +624,27 @@ reading order, as the [errors](#errors) state.
 
 The display text of every canonical value term parses back through `parse`
 into the same term, the display text of every canonical condition term parses
-back through `parse_condition` into the same condition, and the display text of
+back through `parse_condition` into the same condition, the display text of
 every canonical `RealSet` parses back through `parse_real_set` into the same
-real set, under limits that admit the text.
+real set, and the display text of every embedded `NumberField` and
+`FieldElement` parses back through `parse_number_field` and
+`parse_field_element` into the same field or element, under limits that admit
+the text.
 
 - **Implemented here.** The extended grammar covering named constants, real and
   complex algebraic constants (`root(p, k)` and `croot(p, k)`), registered
   calls, formal calls (`piecewise`, `derivative`, `substitute`), rank-7
-  conditions and canonical real sets (`reals()`, `union(...)`, and the eight
-  interval constructors).
+  conditions, canonical real sets (`reals()`, `union(...)`, and the eight
+  interval constructors), embedded number fields (`field(p, k)`), and
+  self-contained field elements (`field_element(field(p, k), e)`).
 - **Evidence.** `the_display_of_a_term_reads_back`, and, in
   `tests/syntax_properties.rs`,
   `display_text_reads_back_as_the_same_term`,
   `seeded_1000_displayed_terms_and_conditions_parse_back_equal`,
   `seeded_1000_real_algebraic_and_term_constants_display_parse_roundtrip`,
-  `seeded_1000_complex_algebraic_and_term_constants_display_parse_roundtrip` and
-  `seeded_1000_real_set_display_parse_roundtrip`.
+  `seeded_1000_complex_algebraic_and_term_constants_display_parse_roundtrip`,
+  `seeded_1000_real_set_display_parse_roundtrip` and
+  `seeded_1000_number_field_and_field_element_display_parse_roundtrip`.
 
 ### Accounting under the request context
 
@@ -594,7 +658,8 @@ depend on the limits.
   node in `syntax_nodes_are_checked_against_max_nodes`,
   `extended_entry_points_enforce_exact_resource_bounds`,
   `cancellation_at_every_charge_point_across_entry_points`,
-  `real_set_parser_enforces_limits_cancellation_and_2mib_stack`, and
+  `real_set_parser_enforces_limits_cancellation_and_2mib_stack`,
+  `parse_number_field_and_parse_field_element_accept_valid_inputs`, and
   `tokens_cover_the_input_and_charge_its_bytes` in `src/syntax/tests.rs`.
 
 ### Arbitrary input
@@ -606,8 +671,9 @@ list, and never a panic.
 - **Evidence.** In `tests/syntax_properties.rs`,
   `restricted_inputs_give_a_term_a_syntax_error_or_a_resource_limit`,
   `full_inputs_give_only_the_listed_errors_with_spans_in_the_input`,
-  `seeded_10000_random_syntax_inputs_never_panic` and
-  `seeded_2000_random_real_set_inputs_never_panic`.
+  `seeded_10000_random_syntax_inputs_never_panic`,
+  `seeded_2000_random_real_set_inputs_never_panic` and
+  `seeded_2000_random_number_field_inputs_never_panic`.
 
 ## Testing obligations
 
@@ -659,7 +725,12 @@ list, and never a panic.
      (`Term::equals`), plus 1,000 fixed-seed canonical `RealSet` values
      (rationals, irrationals, singletons, rays, `reals()`, `union()` and
      multi-interval unions) displayed via `RealSet::format_display` and parsed
-     back through `parse_real_set` equal the original set (`RealSet::equals`).
+     back through `parse_real_set` equal the original set (`RealSet::equals`),
+     plus 1,000 fixed-seed embedded `NumberField` and `FieldElement` values
+     (degrees 1..=6, real and non-real embeddings, rational/negative/inverted/general
+     elements) displayed via `format_number_field` / `FieldElement::format_display`
+     and parsed back through `parse_number_field` / `parse_field_element` equal
+     the original field and element (`same_parent` / `FieldElement::equals`).
 9. **No message text.** No test asserts the message of an error; tests
    compare the kind, the span and the exceeded limit.
 
@@ -728,7 +799,9 @@ a rewrite; none of its code has been extracted.
   and the shared helpers (`integer_exponent`, `is_reserved`, `starts_name`,
   `continues_name`, `is_digit`, `character_length`), `registry::lookup` and
   `registry::record`, `Assumptions::new`, `Assumptions::with` and
-  `Property::from_str`, `evaluate_algebraic_term`, `RealSet::{reals, empty,
+  `Property::from_str`, `NumberField`, `PolynomialRing::new`,
+  `PolynomialRing::expand`, `Polynomial::degree`, `number_field_from_polynomial`,
+  `FieldElement::from_term`, `evaluate_algebraic_term`, `RealSet::{reals, empty,
   interval, union}`, `Endpoint`, `Span::new`, and `Error::new`.
 
 ## Current deviations

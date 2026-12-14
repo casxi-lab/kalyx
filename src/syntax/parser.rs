@@ -33,9 +33,10 @@ use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result};
 
 use super::lexer::{SyntaxToken, SyntaxTokenKind, next_token};
 use super::tree::{
-    SyntaxBindingNode, SyntaxBindingTree, SyntaxFact, SyntaxIntervalKind, SyntaxIntervalNode,
-    SyntaxNode, SyntaxOperand, SyntaxOperator, SyntaxRange, SyntaxSetShape, SyntaxSetTree,
-    SyntaxShape, SyntaxTree, text_at,
+    SyntaxBindingNode, SyntaxBindingTree, SyntaxFact, SyntaxFieldElementNode,
+    SyntaxFieldElementTree, SyntaxFieldNode, SyntaxFieldTree, SyntaxIntervalKind,
+    SyntaxIntervalNode, SyntaxNode, SyntaxOperand, SyntaxOperator, SyntaxRange, SyntaxSetShape,
+    SyntaxSetTree, SyntaxShape, SyntaxTree, text_at,
 };
 
 /// The work units charged for each syntax node, after its check.
@@ -99,6 +100,12 @@ enum SyntaxCallKind {
     /// An interval constructor in `set_input` (`Icc`, `Ico`, `Ioc`, `Ioo`,
     /// `Ici`, `Iic`, `Ioi`, `Iio`).
     Interval(SyntaxIntervalKind),
+    /// A number-field constructor `field(polynomial, index)` in `field_input`
+    /// or inside `field_element(...)`.
+    Field,
+    /// A self-contained field-element constructor
+    /// `field_element(field(polynomial, index), expression)` in `element_input`.
+    FieldElement,
 }
 
 /// The syntactic role expected at an argument position of a call.
@@ -112,6 +119,8 @@ enum SyntaxArgRole {
     Variable,
     /// A binding `identifier = expression` (`substitute` arguments 1..).
     Binding,
+    /// A `field(polynomial, index)` argument (`field_element` argument 0).
+    Field,
 }
 
 /// An open call whose arguments are being read.
@@ -122,11 +131,14 @@ struct SyntaxCall {
     level: u64,
     arg_level: u64,
     args: Vec<usize>,
-    /// Outer byte ranges of value arguments; populated only for
-    /// `SyntaxCallKind::Interval`.
+    /// Outer byte ranges of value arguments; populated for
+    /// `SyntaxCallKind::Interval`, `SyntaxCallKind::Field`, and
+    /// `SyntaxCallKind::FieldElement`.
     arg_ranges: Vec<SyntaxRange>,
     variable: Option<SyntaxRange>,
     bindings: Vec<SyntaxBindingNode>,
+    /// Parsed `field(p, k)` argument; populated for `SyntaxCallKind::FieldElement`.
+    field: Option<SyntaxFieldNode>,
     count: usize,
 }
 
@@ -190,11 +202,22 @@ enum SyntaxStep {
     /// Attach a completed interval node to the enclosing `union(...)` or
     /// finish a top-level single-interval `set_input`.
     SetIntervalDone(SyntaxIntervalNode),
+    /// Read the top-level `field(p, k)` of `field_input` at this level.
+    FieldStart(u64),
+    /// Attach a completed `field(p, k)` node to an enclosing `field_element(...)`
+    /// or finish a top-level `field_input`.
+    FieldDone(SyntaxFieldNode),
+    /// Read the top-level `field_element(field(p, k), e)` of `element_input` at
+    /// this level.
+    ElementStart(u64),
+    /// Finish a top-level `element_input`.
+    ElementDone(SyntaxFieldElementNode),
 }
 
 /// The state of the parser: the position of the lexer, the nodes so far, the
 /// stack of open constructs, the count of syntax nodes and, for
-/// `binding_input` or `set_input`, its top-level payload.
+/// `binding_input`, `set_input`, `field_input`, or `element_input`, its
+/// top-level payload.
 struct SyntaxParser {
     position: usize,
     nodes: Vec<SyntaxNode>,
@@ -203,6 +226,8 @@ struct SyntaxParser {
     binding_name: Option<SyntaxRange>,
     binding_range: Option<SyntaxRange>,
     set_shape: Option<SyntaxSetShape>,
+    field_node: Option<SyntaxFieldNode>,
+    element_node: Option<SyntaxFieldElementNode>,
 }
 
 /// Reads `source` as a value expression (`input`) into its syntax tree.
@@ -263,6 +288,44 @@ pub(super) fn read_real_set(source: &str, context: &mut Context) -> Result<Synta
     }
 }
 
+/// Reads `source` as an embedded number field (`field_input`) into its parsed
+/// `field(p, k)` node and shared postorder syntax tree.
+pub(super) fn read_number_field(source: &str, context: &mut Context) -> Result<SyntaxFieldTree> {
+    check_entry(source, context)?;
+    let parser = read_tokens_from(source, SyntaxStep::FieldStart(1), context)?;
+    let whole = SyntaxRange::new(0, source.len());
+    match parser.field_node {
+        Some(field) => Ok(SyntaxFieldTree {
+            field,
+            tree: SyntaxTree {
+                nodes: parser.nodes,
+            },
+        }),
+        None => Err(internal(whole)),
+    }
+}
+
+/// Reads `source` as a self-contained number-field element (`element_input`)
+/// into its parsed `field_element(field(p, k), e)` node and shared postorder
+/// syntax tree.
+pub(super) fn read_field_element(
+    source: &str,
+    context: &mut Context,
+) -> Result<SyntaxFieldElementTree> {
+    check_entry(source, context)?;
+    let parser = read_tokens_from(source, SyntaxStep::ElementStart(1), context)?;
+    let whole = SyntaxRange::new(0, source.len());
+    match parser.element_node {
+        Some(element) => Ok(SyntaxFieldElementTree {
+            element,
+            tree: SyntaxTree {
+                nodes: parser.nodes,
+            },
+        }),
+        None => Err(internal(whole)),
+    }
+}
+
 /// Checks `max_input_bytes` and level 1 against `max_depth` before reading
 /// any byte of `source`.
 fn check_entry(source: &str, context: &Context) -> Result<()> {
@@ -287,6 +350,8 @@ fn read_tokens_from(
         binding_name: None,
         binding_range: None,
         set_shape: None,
+        field_node: None,
+        element_node: None,
     };
     let mut step = initial;
     while let Some(next) = advance(source, &mut parser, step, context)? {
@@ -409,7 +474,134 @@ fn advance(
         SyntaxStep::SetIntervalDone(interval) => {
             set_interval_done(source, parser, interval, context)
         }
+        SyntaxStep::FieldStart(level) => {
+            let token = next_token(source, &mut parser.position, false, context)?;
+            let next = field_start(source, parser, token, level, context)?;
+            Ok(Some(next))
+        }
+        SyntaxStep::FieldDone(field_node) => field_done(source, parser, field_node, context),
+        SyntaxStep::ElementStart(level) => {
+            let token = next_token(source, &mut parser.position, false, context)?;
+            let next = element_start(source, parser, token, level, context)?;
+            Ok(Some(next))
+        }
+        SyntaxStep::ElementDone(element_node) => {
+            element_done(source, parser, element_node, context)
+        }
     }
+}
+
+/// Starts reading `field(polynomial, index)` at `level` from its first token `token`.
+fn field_start(
+    source: &str,
+    parser: &mut SyntaxParser,
+    token: SyntaxToken,
+    level: u64,
+    context: &mut Context,
+) -> Result<SyntaxStep> {
+    if !matches!(token.kind, SyntaxTokenKind::Identifier) {
+        return Err(syntax(token.range, "expected `field`"));
+    }
+    let name = text_at(source, token.range)?;
+    if name != "field" {
+        return Err(syntax(token.range, "expected `field`"));
+    }
+    let open = next_token(source, &mut parser.position, false, context)?;
+    if !matches!(open.kind, SyntaxTokenKind::Open) {
+        return Err(syntax(open.range, "expected `(` after `field`"));
+    }
+    open_call(
+        parser,
+        SyntaxCallKind::Field,
+        token.range,
+        open.range,
+        level,
+        context,
+    )
+}
+
+/// Finishes a `field(p, k)` call, either recording it as the top-level
+/// `field_input` or attaching it as argument 0 of an enclosing `field_element(...)`.
+fn field_done(
+    source: &str,
+    parser: &mut SyntaxParser,
+    field_node: SyntaxFieldNode,
+    context: &mut Context,
+) -> Result<Option<SyntaxStep>> {
+    match parser.frames.pop() {
+        None => {
+            parser.field_node = Some(field_node);
+            let end = next_token(source, &mut parser.position, false, context)?;
+            if !matches!(end.kind, SyntaxTokenKind::End) {
+                return Err(syntax(end.range, "expected the end of the input"));
+            }
+            Ok(None)
+        }
+        Some(SyntaxFrame::Call(mut call)) if matches!(call.kind, SyntaxCallKind::FieldElement) => {
+            call.field = Some(field_node);
+            call.count = call.count.saturating_add(1);
+            let next = next_token(source, &mut parser.position, false, context)?;
+            match next.kind {
+                SyntaxTokenKind::Comma => {
+                    parser.frames.push(SyntaxFrame::Call(call));
+                    Ok(Some(SyntaxStep::CallArg(false)))
+                }
+                SyntaxTokenKind::Close => {
+                    let step = finish_call(source, parser, call, next, context)?;
+                    Ok(Some(step))
+                }
+                _ => Err(syntax(next.range, "expected `,` or `)`")),
+            }
+        }
+        Some(_) => Err(internal(field_node.range)),
+    }
+}
+
+/// Starts reading `field_element(field(p, k), e)` at `level` from its first token `token`.
+fn element_start(
+    source: &str,
+    parser: &mut SyntaxParser,
+    token: SyntaxToken,
+    level: u64,
+    context: &mut Context,
+) -> Result<SyntaxStep> {
+    if !matches!(token.kind, SyntaxTokenKind::Identifier) {
+        return Err(syntax(token.range, "expected `field_element`"));
+    }
+    let name = text_at(source, token.range)?;
+    if name != "field_element" {
+        return Err(syntax(token.range, "expected `field_element`"));
+    }
+    let open = next_token(source, &mut parser.position, false, context)?;
+    if !matches!(open.kind, SyntaxTokenKind::Open) {
+        return Err(syntax(open.range, "expected `(` after `field_element`"));
+    }
+    open_call(
+        parser,
+        SyntaxCallKind::FieldElement,
+        token.range,
+        open.range,
+        level,
+        context,
+    )
+}
+
+/// Finishes a top-level `field_element(field(p, k), e)` input.
+fn element_done(
+    source: &str,
+    parser: &mut SyntaxParser,
+    element_node: SyntaxFieldElementNode,
+    context: &mut Context,
+) -> Result<Option<SyntaxStep>> {
+    if !parser.frames.is_empty() {
+        return Err(internal(element_node.range));
+    }
+    parser.element_node = Some(element_node);
+    let end = next_token(source, &mut parser.position, false, context)?;
+    if !matches!(end.kind, SyntaxTokenKind::End) {
+        return Err(syntax(end.range, "expected the end of the input"));
+    }
+    Ok(None)
 }
 
 /// The interval constructor kind of `name` in `set_input`, if any.
@@ -821,6 +1013,7 @@ fn open_call(
         arg_ranges: Vec::new(),
         variable: None,
         bindings: Vec::new(),
+        field: None,
         count: 0,
     }));
     Ok(SyntaxStep::CallArg(true))
@@ -849,6 +1042,7 @@ fn call_arg(
         SyntaxArgRole::Condition => condition_start(source, parser, token, arg_level, context),
         SyntaxArgRole::Variable => call_variable_arg(source, parser, token, context),
         SyntaxArgRole::Binding => start_binding(source, parser, token, arg_level, false, context),
+        SyntaxArgRole::Field => field_start(source, parser, token, arg_level, context),
     }
 }
 
@@ -860,7 +1054,15 @@ const fn arg_role(kind: SyntaxCallKind, index: usize) -> SyntaxArgRole {
         | SyntaxCallKind::ComplexRoot
         | SyntaxCallKind::Defined
         | SyntaxCallKind::Predicate(_)
-        | SyntaxCallKind::Interval(_) => SyntaxArgRole::Value,
+        | SyntaxCallKind::Interval(_)
+        | SyntaxCallKind::Field => SyntaxArgRole::Value,
+        SyntaxCallKind::FieldElement => {
+            if index == 0 {
+                SyntaxArgRole::Field
+            } else {
+                SyntaxArgRole::Value
+            }
+        }
         SyntaxCallKind::Piecewise => {
             if index == 0 {
                 SyntaxArgRole::Condition
@@ -1112,6 +1314,37 @@ fn finish_call(
             };
             Ok(SyntaxStep::SetIntervalDone(interval))
         }
+        SyntaxCallKind::Field => {
+            if call.count != 2 || call.args.len() != 2 || call.arg_ranges.len() != 2 {
+                return Err(syntax(whole, "`field` requires two arguments"));
+            }
+            parser.complete(whole, context)?;
+            let field_node = SyntaxFieldNode {
+                polynomial: call.args[0],
+                polynomial_range: call.arg_ranges[0],
+                index: call.args[1],
+                index_range: call.arg_ranges[1],
+                range: whole,
+            };
+            Ok(SyntaxStep::FieldDone(field_node))
+        }
+        SyntaxCallKind::FieldElement => {
+            if call.count != 2 || call.args.len() != 1 || call.arg_ranges.len() != 1 {
+                return Err(syntax(whole, "`field_element` requires two arguments"));
+            }
+            let field = match call.field {
+                Some(field) => field,
+                None => return Err(internal(whole)),
+            };
+            parser.complete(whole, context)?;
+            let element_node = SyntaxFieldElementNode {
+                field,
+                expr: call.args[0],
+                expr_range: call.arg_ranges[0],
+                range: whole,
+            };
+            Ok(SyntaxStep::ElementDone(element_node))
+        }
     }
 }
 
@@ -1357,7 +1590,10 @@ fn call_value_step(
         }
         SyntaxTokenKind::Comma => {
             call.args.push(part.node);
-            if matches!(call.kind, SyntaxCallKind::Interval(_)) {
+            if matches!(
+                call.kind,
+                SyntaxCallKind::Interval(_) | SyntaxCallKind::Field | SyntaxCallKind::FieldElement
+            ) {
                 call.arg_ranges.push(part.outer);
             }
             call.count = call.count.saturating_add(1);
@@ -1366,7 +1602,10 @@ fn call_value_step(
         }
         SyntaxTokenKind::Close => {
             call.args.push(part.node);
-            if matches!(call.kind, SyntaxCallKind::Interval(_)) {
+            if matches!(
+                call.kind,
+                SyntaxCallKind::Interval(_) | SyntaxCallKind::Field | SyntaxCallKind::FieldElement
+            ) {
                 call.arg_ranges.push(part.outer);
             }
             call.count = call.count.saturating_add(1);

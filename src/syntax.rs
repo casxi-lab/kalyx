@@ -1,5 +1,6 @@
 //! The input syntax: the one grammar of the library's input, read into terms
-//! of the term core, assumption scopes, and canonical real sets.
+//! of the term core, assumption scopes, canonical real sets, embedded number
+//! fields, and number-field elements.
 //!
 //! [`parse`] reads a value expression of numbers, named constants (`pi`, `i`),
 //! identifiers, calls of registered functions, special forms (`piecewise`,
@@ -10,20 +11,24 @@
 //! `and`, `or`) into a canonical rank-7 condition [`Term`]. [`parse_binding`]
 //! reads a binding `identifier = expression`, [`parse_scope`] reads a
 //! comma-separated assumption scope `identifier: property, ...` into an
-//! [`Assumptions`] value, and [`parse_real_set`] reads a real interval or
-//! finite union (`reals()`, `union(...)`, `Icc`, `Ico`, `Ioc`, `Ioo`, `Ici`,
-//! `Iic`, `Ioi`, `Iio`) into a canonical [`RealSet`].
+//! [`Assumptions`] value, [`parse_real_set`] reads a real interval or finite
+//! union (`reals()`, `union(...)`, `Icc`, `Ico`, `Ioc`, `Ioo`, `Ici`, `Iic`,
+//! `Ioi`, `Iio`) into a canonical [`RealSet`], [`parse_number_field`] reads an
+//! embedded number field `field(p, k)` into a [`NumberField`], and
+//! [`parse_field_element`] reads a self-contained number-field element
+//! `field_element(field(p, k), e)` into a [`FieldElement`].
 //!
 //! Reading and building are two separate stages: the parser first reads the
-//! whole input into a private syntax tree, set tree or fact list, with an
-//! explicit stack and without evaluating anything, so every syntax error,
-//! unknown call head, arity mismatch, duplicate binding and parser limit is
-//! reported before any term, scope or real set is built; the builder then
-//! turns the tree into a canonical term (lazily skipping the unselected branch
-//! of a `piecewise` whose condition reduces to `true` or `false`), builds the
-//! assumption scope, or evaluates exact real algebraic endpoints and builds
-//! the canonical real set. Neither stage recurses natively, so native stack
-//! use does not grow with input nesting.
+//! whole input into a private syntax tree, set tree, field/element tree, or
+//! fact list, with an explicit stack and without evaluating anything, so every
+//! syntax error, unknown call head, arity mismatch, duplicate binding and
+//! parser limit is reported before any term, scope, real set, number field, or
+//! field element is built; the builder then turns the tree into a canonical
+//! term (lazily skipping the unselected branch of a `piecewise` whose condition
+//! reduces to `true` or `false`), builds the assumption scope, evaluates exact
+//! real algebraic endpoints into a canonical real set, or expands and certifies
+//! an embedded number field and reduces its field element. Neither stage
+//! recurses natively, so native stack use does not grow with input nesting.
 //!
 //! The grammar, with its precedence and associativity, the lexical rules of
 //! numbers and identifiers, the reserved names and the mapping to the term
@@ -33,7 +38,11 @@
 //!
 //! ```
 //! use kalyx::context::CancelFlag;
-//! use kalyx::syntax::{parse, parse_binding, parse_condition, parse_real_set, parse_scope};
+//! use kalyx::real_roots::format_number_field;
+//! use kalyx::syntax::{
+//!     parse, parse_binding, parse_condition, parse_field_element, parse_number_field,
+//!     parse_real_set, parse_scope,
+//! };
 //! use kalyx::{Context, ErrorKind, FaultKind, Limits, Span};
 //!
 //! let mut context = Context::new(Limits::new(), CancelFlag::new());
@@ -56,6 +65,13 @@
 //!     set.format_display(&mut context)?,
 //!     "union(Iic(-1), Ioo(0, root(-2 + x^2, 1)))"
 //! );
+//! let field = parse_number_field("field(x^2 + 1, 1)", &mut context)?;
+//! assert_eq!(format_number_field(&field, &mut context)?, "field(1 + x^2, 1)");
+//! let elem = parse_field_element("field_element(field(x^2 + 1, 1), a^(-1))", &mut context)?;
+//! assert_eq!(
+//!     elem.format_display(&mut context)?,
+//!     "field_element(field(1 + x^2, 1), -a)"
+//! );
 //!
 //! let error = parse("2^(1/2)", &mut context).unwrap_err();
 //! assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::NonIntegerExponent));
@@ -77,6 +93,8 @@ pub(crate) mod tree;
 pub(crate) use tree::SyntaxTree;
 
 use crate::assumptions::Assumptions;
+use crate::coefficient::NumberField;
+use crate::real_roots::FieldElement;
 use crate::real_sets::RealSet;
 use crate::term::Term;
 use crate::{Context, Result};
@@ -221,6 +239,89 @@ pub fn parse_real_set(source: &str, context: &mut Context) -> Result<RealSet> {
 fn parse_real_set_inner(source: &str, context: &mut Context) -> Result<RealSet> {
     let set_tree = parser::read_real_set(source, context)?;
     build::build_real_set(source, set_tree, context)
+}
+
+/// The embedded number field of `source`.
+///
+/// `source` is read in the `field_input` grammar of `docs/semantics.md`:
+/// `field(p, k)`, where `p` is a univariate irreducible rational polynomial in
+/// one local variable and `k` is a 0-based canonical complex embedding index
+/// (`0 <= k < deg(p)`). `field` remains an ordinary symbol in `input` value
+/// position.
+///
+/// Reading and building remain strictly separated: all syntax errors, wrong
+/// arities, trailing commas, and parser limits fail during reading before any
+/// polynomial or embedding index is built or factored.
+///
+/// # Errors
+///
+/// - `Fault(Syntax)` for input outside `field_input`, including heads other
+///   than `field`, arity mismatches, trailing commas, and trailing tokens;
+/// - `Fault(Unsupported)` for a reserved name in a symbol-name slot of `p` or
+///   `k`;
+/// - `Fault(NotPolynomial)` when `p` is not a univariate rational polynomial;
+/// - `Fault(OutsideDomain)` when `p` is constant, multivariate, reducible, or
+///   has repeated factors, or when `k` is not a non-negative integer below
+///   `deg(p)`;
+/// - `Fault(NonIntegerExponent)` and `Fault(DivisionByZero)` from building `p`
+///   or `k`;
+/// - `ResourceLimit`, `Cancelled`, `DeadlineExceeded`, and `Fault(Internal)`.
+pub fn parse_number_field(source: &str, context: &mut Context) -> Result<NumberField> {
+    let mark = context.mark();
+    let result = parse_number_field_inner(source, context);
+    context.restore(mark);
+    result
+}
+
+/// Runs Stage 1 reading and Stage 2 building for [`parse_number_field`].
+fn parse_number_field_inner(source: &str, context: &mut Context) -> Result<NumberField> {
+    let field_tree = parser::read_number_field(source, context)?;
+    build::build_number_field(source, field_tree, context)
+}
+
+/// The self-contained number-field element of `source`.
+///
+/// `source` is read in the `element_input` grammar of `docs/semantics.md`:
+/// `field_element(field(p, k), e)`, where `field(p, k)` is a valid embedded
+/// number field and `e` is a rational expression in the local generator `a`.
+/// Any free symbol other than `a` in the canonical term of `e` fails with
+/// `Fault(UnknownSymbol)` (consistent with [`parse_real_set`] and
+/// [`FieldElement::from_term`], so expressions whose foreign symbols cancel
+/// during term canonicalization such as `a + b - b`, `0*b`, and `b^0` reduce
+/// to `a`, `0`, and `1`, whereas `0*b^(-1)` retains its negative-power witness
+/// and fails with `Fault(UnknownSymbol)`). Both `field` and `field_element`
+/// remain ordinary symbols in `input` value position.
+///
+/// Reading and building remain strictly separated: all syntax errors, wrong
+/// arities, missing `field(...)` head, trailing commas, and parser limits fail
+/// during reading before any field or element expression is built or reduced.
+///
+/// # Errors
+///
+/// - `Fault(Syntax)` for input outside `element_input`, including heads other
+///   than `field_element`, a first argument other than `field(...)`, arity
+///   mismatches, trailing commas, and trailing tokens;
+/// - `Fault(Unsupported)` for a reserved name in a symbol-name slot of `p`,
+///   `k`, or `e`;
+/// - `Fault(UnknownSymbol)` when the canonical term of `e` contains any free
+///   symbol other than `a`;
+/// - `Fault(NotPolynomial)` when `p` is not a univariate rational polynomial;
+/// - `Fault(OutsideDomain)` when `field(p, k)` is outside domain or `e`
+///   contains a constant (`pi`, `i`), condition, or call;
+/// - `Fault(NonIntegerExponent)` and `Fault(DivisionByZero)` from building or
+///   inverting in the field;
+/// - `ResourceLimit`, `Cancelled`, `DeadlineExceeded`, and `Fault(Internal)`.
+pub fn parse_field_element(source: &str, context: &mut Context) -> Result<FieldElement> {
+    let mark = context.mark();
+    let result = parse_field_element_inner(source, context);
+    context.restore(mark);
+    result
+}
+
+/// Runs Stage 1 reading and Stage 2 building for [`parse_field_element`].
+fn parse_field_element_inner(source: &str, context: &mut Context) -> Result<FieldElement> {
+    let element_tree = parser::read_field_element(source, context)?;
+    build::build_field_element(source, element_tree, context)
 }
 
 /// Parses `source` under `input` into a postorder syntax tree without building terms.

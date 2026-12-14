@@ -2815,3 +2815,730 @@ fn real_set_parser_enforces_limits_cancellation_and_2mib_stack() {
         assert_eq!(wide_set.intervals().len(), 200);
     });
 }
+
+#[test]
+fn parse_number_field_and_parse_field_element_accept_valid_inputs() {
+    use kalyx::coefficient::CoefficientRing;
+    use kalyx::real_roots::{format_number_field, number_field_embedding};
+    use kalyx::syntax::{parse_field_element, parse_number_field};
+
+    // 1. Additive grammar: `field` and `field_element` remain ordinary symbols
+    // in `input`, `condition_input`, `binding_input`, and `scope_input`.
+    let c = &mut default_context();
+    assert_eq!(parse("field", c).unwrap().display(c).unwrap(), "field");
+    assert_eq!(
+        parse("field_element", c).unwrap().display(c).unwrap(),
+        "field_element"
+    );
+    assert_eq!(
+        parse("field + field_element", c)
+            .unwrap()
+            .display(c)
+            .unwrap(),
+        "field + field_element"
+    );
+    assert_eq!(
+        parse_condition("field == field_element", c)
+            .unwrap()
+            .display(c)
+            .unwrap(),
+        "field == field_element"
+    );
+    let (bound_name, bound_val) = parse_binding("field = field_element + 1", c).unwrap();
+    assert_eq!(bound_name, "field");
+    assert_eq!(bound_val.display(c).unwrap(), "1 + field_element");
+    assert_eq!(
+        parse_scope("field: real, field_element: nonzero", c)
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // 2. Valid `field_input` across degrees 1..=6 (real and non-real embeddings),
+    // alternative local variable names, non-monic polynomials, whitespace, and
+    // parenthesized subexpressions.
+    let field_cases = [
+        ("field(x - 3/2, 0)", 1_u64, 0_u64, "field(-3/2 + x, 0)"),
+        ("field(x^2 + 1, 0)", 2, 0, "field(1 + x^2, 0)"),
+        ("field(x^2 + 1, 1)", 2, 1, "field(1 + x^2, 1)"),
+        ("field(2*t^2 + 2, 1)", 2, 1, "field(1 + x^2, 1)"),
+        ("field(a^2 - 2, 0)", 2, 0, "field(-2 + x^2, 0)"),
+        ("field(field^2 - 2, 1)", 2, 1, "field(-2 + x^2, 1)"),
+        (
+            "  field( (x^3 - 2) , (1 + 1) )  ",
+            3,
+            2,
+            "field(-2 + x^3, 2)",
+        ),
+        ("field(x^3 - 2, 0)", 3, 0, "field(-2 + x^3, 0)"),
+        ("field(x^4 + x + 1, 2)", 4, 2, "field(1 + x + x^4, 2)"),
+        ("field(x^5 - 2, 4)", 5, 4, "field(-2 + x^5, 4)"),
+        ("field(x^6 + x^3 + 1, 3)", 6, 3, "field(1 + x^3 + x^6, 3)"),
+    ];
+    for (src, deg, emb, expected) in field_cases {
+        let mut fc = context(Limits::new().with_max_work(1_000_000));
+        let f = parse_number_field(src, &mut fc).expect(src);
+        assert_eq!(f.degree(), deg, "{src}");
+        assert_eq!(f.embedding(), Some(emb), "{src}");
+        assert_eq!(format_number_field(&f, &mut fc).unwrap(), expected, "{src}");
+        let reparsed = parse_number_field(expected, &mut fc).unwrap();
+        assert!(f.same_parent(&reparsed, &mut fc).unwrap(), "{src}");
+    }
+
+    // Distinct embeddings of the same minimal polynomial do not share a parent.
+    let mut fc = default_context();
+    let f0 = parse_number_field("field(x^2 + 1, 0)", &mut fc).unwrap();
+    let f1 = parse_number_field("field(x^2 + 1, 1)", &mut fc).unwrap();
+    assert!(!f0.same_parent(&f1, &mut fc).unwrap());
+    assert_eq!(
+        number_field_embedding(&f0, &mut fc)
+            .unwrap()
+            .format_display(&mut fc)
+            .unwrap(),
+        "croot(1 + x^2, 0)"
+    );
+    assert_eq!(
+        number_field_embedding(&f1, &mut fc)
+            .unwrap()
+            .format_display(&mut fc)
+            .unwrap(),
+        "croot(1 + x^2, 1)"
+    );
+
+    // 3. Valid `element_input`: rationals, reductions, negatives, and inversions.
+    let element_cases = [
+        (
+            "field_element(field(x^2 + 1, 1), a^(-1))",
+            "field_element(field(1 + x^2, 1), -a)",
+        ),
+        (
+            "field_element(field(t^2 + 1, 1), a^2)",
+            "field_element(field(1 + x^2, 1), -1)",
+        ),
+        (
+            "field_element(field(x^2 - 2, 1), (1 + a)^(-1))",
+            "field_element(field(-2 + x^2, 1), -1 + a)",
+        ),
+        (
+            "  field_element( field( x^3 - 2 , 2 ) , (a^2 + a + 1)^(-1) )  ",
+            "field_element(field(-2 + x^3, 2), -1 + a)",
+        ),
+        (
+            "field_element(field(x - 5/3, 0), 3*a - 5)",
+            "field_element(field(-5/3 + x, 0), 0)",
+        ),
+        (
+            "field_element(field(x^4 + x + 1, 2), a^4 + 2*a - 1/2)",
+            "field_element(field(1 + x + x^4, 2), -3/2 + a)",
+        ),
+        // Canonical-term symbol parity: foreign symbols eliminated during
+        // `Term` canonicalization or skipped in lazy `piecewise` reduce cleanly.
+        (
+            "field_element(field(x^2 + 1, 0), a + b - b)",
+            "field_element(field(1 + x^2, 0), a)",
+        ),
+        (
+            "field_element(field(x^2 + 1, 0), 0*b)",
+            "field_element(field(1 + x^2, 0), 0)",
+        ),
+        (
+            "field_element(field(x^2 + 1, 0), b^0)",
+            "field_element(field(1 + x^2, 0), 1)",
+        ),
+        (
+            "field_element(field(x^2 + 1, 0), piecewise(true, a, b))",
+            "field_element(field(1 + x^2, 0), a)",
+        ),
+    ];
+    for (src, expected) in element_cases {
+        let mut ec = context(Limits::new().with_max_work(1_000_000));
+        let elem = parse_field_element(src, &mut ec).expect(src);
+        assert_eq!(elem.format_display(&mut ec).unwrap(), expected, "{src}");
+        let reparsed = parse_field_element(expected, &mut ec).unwrap();
+        assert_eq!(
+            elem.equals(&reparsed, &mut ec).unwrap(),
+            kalyx::Evidence::Proved
+        );
+        assert_eq!(ec.retained(), Storage::ZERO);
+    }
+
+    // 4. Input bytes, depth, Stage-1 & Stage-2 nodes, storage bytes, exponent,
+    // work, and exhaustive 1..=K cancellation boundaries.
+    let mut ib_ok = context(Limits::new().with_max_input_bytes(11));
+    assert!(parse_number_field("field(x, 0)", &mut ib_ok).is_ok());
+    let mut ib_fail = context(Limits::new().with_max_input_bytes(10));
+    assert_limit(
+        &parse_number_field("field(x, 0)", &mut ib_fail).unwrap_err(),
+        LimitField::InputBytes,
+        0,
+        11,
+    );
+    assert_eq!(ib_fail.work_used(), 0);
+
+    let mut eib_ok = context(Limits::new().with_max_input_bytes(29));
+    assert!(parse_field_element("field_element(field(x, 0), a)", &mut eib_ok).is_ok());
+    let mut eib_fail = context(Limits::new().with_max_input_bytes(28));
+    assert_limit(
+        &parse_field_element("field_element(field(x, 0), a)", &mut eib_fail).unwrap_err(),
+        LimitField::InputBytes,
+        0,
+        29,
+    );
+    assert_eq!(eib_fail.work_used(), 0);
+
+    // Stage-1 syntax node counts (`field(x, 0)` = 3, `field_element(field(x, 0), a)` = 5)
+    // and Stage-1 limits firing before Stage-2 faults.
+    assert_fault(
+        &parse_number_field(
+            "field(x, 0) 1",
+            &mut context(Limits::new().with_max_nodes(3)),
+        )
+        .unwrap_err(),
+        FaultKind::Syntax,
+        12,
+        13,
+    );
+    let err_n2 = parse_number_field(
+        "field(x, 0) 1",
+        &mut context(Limits::new().with_max_nodes(2)),
+    )
+    .unwrap_err();
+    assert_limit(&err_n2, LimitField::Nodes, 0, 11);
+    assert_eq!(err_n2.exceeded().unwrap().scope(), Some(LimitScope::Value));
+
+    assert_fault(
+        &parse_field_element(
+            "field_element(field(x, 0), a) 1",
+            &mut context(Limits::new().with_max_nodes(5)),
+        )
+        .unwrap_err(),
+        FaultKind::Syntax,
+        30,
+        31,
+    );
+    let err_n4 = parse_field_element(
+        "field_element(field(x, 0), a) 1",
+        &mut context(Limits::new().with_max_nodes(4)),
+    )
+    .unwrap_err();
+    assert_limit(&err_n4, LimitField::Nodes, 0, 29);
+    assert_eq!(err_n4.exceeded().unwrap().scope(), Some(LimitScope::Value));
+
+    assert_limit(
+        &parse_number_field(
+            "field(1/0, 0)",
+            &mut context(Limits::new().with_max_nodes(2)),
+        )
+        .unwrap_err(),
+        LimitField::Nodes,
+        6,
+        9,
+    );
+    assert_limit(
+        &parse_number_field(
+            "field(x^2 - 1, 0)",
+            &mut context(Limits::new().with_max_depth(1)),
+        )
+        .unwrap_err(),
+        LimitField::Depth,
+        5,
+        6,
+    );
+
+    // Exact `max_exponent` boundary and `u32::MAX` width cap on `k`.
+    assert_fault(
+        &parse_number_field(
+            "field(x^2 + 1, 3)",
+            &mut context(Limits::new().with_max_exponent(3)),
+        )
+        .unwrap_err(),
+        FaultKind::OutsideDomain,
+        0,
+        17,
+    );
+    assert_limit(
+        &parse_number_field(
+            "field(x^2 + 1, 3)",
+            &mut context(Limits::new().with_max_exponent(2)),
+        )
+        .unwrap_err(),
+        LimitField::Exponent,
+        15,
+        16,
+    );
+    let u32_cap_err = parse_number_field(
+        "field(x^2 + 1, 4294967296)",
+        &mut context(Limits::new().with_max_exponent(u64::MAX)),
+    )
+    .unwrap_err();
+    assert_limit(&u32_cap_err, LimitField::Exponent, 15, 25);
+    assert_eq!(u32_cap_err.exceeded().unwrap().allowed(), u32::MAX as u64);
+
+    assert!(
+        parse_number_field("field(x, 0)", &mut context(Limits::new().with_max_depth(2))).is_ok()
+    );
+    assert_limit(
+        &parse_number_field("field(x, 0)", &mut context(Limits::new().with_max_depth(1)))
+            .unwrap_err(),
+        LimitField::Depth,
+        5,
+        6,
+    );
+    assert!(
+        parse_field_element(
+            "field_element(field(x, 0), a)",
+            &mut context(Limits::new().with_max_depth(3)),
+        )
+        .is_ok()
+    );
+    assert_limit(
+        &parse_field_element(
+            "field_element(field(x, 0), a)",
+            &mut context(Limits::new().with_max_depth(2)),
+        )
+        .unwrap_err(),
+        LimitField::Depth,
+        19,
+        20,
+    );
+
+    let sentinel = Storage::new(2, 16);
+    let cancel_cases: [(&str, bool); 2] = [
+        ("field(x^2 + 1, 1)", false),
+        ("field_element(field(x^2 + 1, 1), (1 + a)^(-1))", true),
+    ];
+    for (src, is_elem) in cancel_cases {
+        let run_entry = |limits: Limits| -> Result<(), Error> {
+            let mut c = context(limits);
+            let reserved = c.reserve(sentinel).unwrap();
+            let res = if is_elem {
+                parse_field_element(src, &mut c).map(|_| ())
+            } else {
+                parse_number_field(src, &mut c).map(|_| ())
+            };
+            assert_eq!(c.retained(), sentinel, "{src}: retained drift");
+            c.release(reserved);
+            res
+        };
+        let find_min = |mut lo: u64, mut hi: u64, make: &dyn Fn(u64) -> Limits| -> u64 {
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if run_entry(make(mid)).is_ok() {
+                    hi = mid;
+                } else {
+                    lo = mid + 1;
+                }
+            }
+            lo
+        };
+
+        let peak_nodes = find_min(sentinel.nodes, 4_096, &|n| Limits::new().with_max_nodes(n));
+        assert!(run_entry(Limits::new().with_max_nodes(peak_nodes)).is_ok());
+        let err_nodes = run_entry(Limits::new().with_max_nodes(peak_nodes - 1)).unwrap_err();
+        assert_eq!(err_nodes.kind(), ErrorKind::ResourceLimit);
+        assert_eq!(
+            err_nodes.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Nodes)
+        );
+        assert!(err_nodes.span().is_some());
+
+        let peak_bytes = find_min(sentinel.bytes, 1 << 20, &|b| {
+            Limits::new().with_max_storage_bytes(b)
+        });
+        assert!(run_entry(Limits::new().with_max_storage_bytes(peak_bytes)).is_ok());
+        let err_bytes =
+            run_entry(Limits::new().with_max_storage_bytes(peak_bytes - 1)).unwrap_err();
+        assert_eq!(err_bytes.kind(), ErrorKind::ResourceLimit);
+        assert_eq!(
+            err_bytes.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::StorageBytes)
+        );
+        assert!(err_bytes.span().is_some());
+        let exact_work = {
+            let mut c = default_context();
+            if is_elem {
+                let _ = parse_field_element(src, &mut c).unwrap();
+            } else {
+                let _ = parse_number_field(src, &mut c).unwrap();
+            }
+            c.work_used()
+        };
+        assert!(exact_work > 0);
+        let mut ok_ctx = context(Limits::new().with_max_work(exact_work));
+        let reserved = ok_ctx.reserve(sentinel).unwrap();
+        if is_elem {
+            assert!(parse_field_element(src, &mut ok_ctx).is_ok());
+        } else {
+            assert!(parse_number_field(src, &mut ok_ctx).is_ok());
+        }
+        assert_eq!(ok_ctx.retained(), sentinel);
+        ok_ctx.release(reserved);
+
+        let mut short_ctx = context(Limits::new().with_max_work(exact_work - 1));
+        let reserved = short_ctx.reserve(sentinel).unwrap();
+        let err = if is_elem {
+            parse_field_element(src, &mut short_ctx).unwrap_err()
+        } else {
+            parse_number_field(src, &mut short_ctx).unwrap_err()
+        };
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Work)
+        );
+        assert!(err.span().is_some());
+        assert_eq!(short_ctx.retained(), sentinel);
+        short_ctx.release(reserved);
+
+        let total_polls = {
+            let probe = CountingProbe::never();
+            let c = &mut observed_context(Limits::new(), &probe);
+            if is_elem {
+                let _ = parse_field_element(src, c).unwrap();
+            } else {
+                let _ = parse_number_field(src, c).unwrap();
+            }
+            probe.polls()
+        };
+        assert!(total_polls > 10);
+        for k in 1..=total_polls {
+            let probe = CountingProbe::after(k - 1);
+            let c = &mut observed_context(Limits::new(), &probe);
+            let reserved = c.reserve(sentinel).unwrap();
+            let err = if is_elem {
+                parse_field_element(src, c).unwrap_err()
+            } else {
+                parse_number_field(src, c).unwrap_err()
+            };
+            assert_eq!(err.kind(), ErrorKind::Cancelled, "{src} at poll {k}");
+            let sp = err
+                .span()
+                .expect("cancelled parser error must carry a span");
+            assert!(
+                sp.end() <= src.len()
+                    && src.is_char_boundary(sp.start())
+                    && src.is_char_boundary(sp.end()),
+                "{src} at poll {k}: invalid span {sp:?}"
+            );
+            assert_eq!(probe.polls(), k);
+            assert_eq!(c.retained(), sentinel, "{src} retained drift at poll {k}");
+            c.release(reserved);
+            assert_eq!(c.retained(), Storage::ZERO);
+        }
+    }
+}
+
+#[test]
+fn parse_number_field_and_parse_field_element_reject_invalid_inputs() {
+    use kalyx::syntax::{parse_field_element, parse_number_field};
+
+    // 1. Calling `field(...)` or `field_element(...)` in `input` value position
+    // fails with `Fault(Syntax)` at the head name alone.
+    let c = &mut default_context();
+    assert_fault(
+        &parse("field(x^2 + 1, 0)", c).unwrap_err(),
+        FaultKind::Syntax,
+        0,
+        5,
+    );
+    assert_fault(
+        &parse("field_element(field(x^2 + 1, 0), a)", c).unwrap_err(),
+        FaultKind::Syntax,
+        0,
+        13,
+    );
+    assert_fault(
+        &parse_condition("field(x^2 + 1, 0) == 0", c).unwrap_err(),
+        FaultKind::Syntax,
+        0,
+        5,
+    );
+
+    // 2. Stage-1 syntax errors for `field_input` (exact spans, and Stage 1
+    // rejects malformed syntax before Stage 2 factoring or evaluation).
+    let bad_field_syntax: [(&str, FaultKind, usize, usize); 15] = [
+        ("", FaultKind::Syntax, 0, 0),
+        ("foo(x^2 + 1, 0)", FaultKind::Syntax, 0, 3),
+        ("field", FaultKind::Syntax, 5, 5),
+        ("(field(x^2 + 1, 0))", FaultKind::Syntax, 0, 1),
+        ("field()", FaultKind::Syntax, 0, 7),
+        ("field(x^2 + 1)", FaultKind::Syntax, 0, 14),
+        ("field(x^2 + 1, 0, 1)", FaultKind::Syntax, 0, 20),
+        ("field(x^2 + 1, )", FaultKind::Syntax, 15, 16),
+        ("field(x^2 + 1, 0) + 1", FaultKind::Syntax, 18, 19),
+        ("field(field(x^2 + 1, 0), 0)", FaultKind::Syntax, 6, 11),
+        ("field(x^2 - 1, )", FaultKind::Syntax, 15, 16),
+        ("field(1/0, )", FaultKind::Syntax, 11, 12),
+        ("field(x^2 + 1, 0", FaultKind::Syntax, 16, 16),
+        ("field(x^2 + 1: 0)", FaultKind::Syntax, 13, 14),
+        (
+            "field(derivative(x^2, pi, 1), 0)",
+            FaultKind::Unsupported,
+            22,
+            24,
+        ),
+    ];
+    for (src, kind, start, end) in bad_field_syntax {
+        let mut fc = default_context();
+        assert_fault(
+            &parse_number_field(src, &mut fc).unwrap_err(),
+            kind,
+            start,
+            end,
+        );
+        assert_eq!(fc.retained(), Storage::ZERO);
+    }
+
+    // 3. Stage-2 domain and polynomial errors for `field_input`.
+    let bad_field_semantic: [(&str, FaultKind, usize, usize); 14] = [
+        ("field(5, 0)", FaultKind::OutsideDomain, 6, 7),
+        ("field(x - x, 0)", FaultKind::OutsideDomain, 6, 11),
+        ("field(x + y, 0)", FaultKind::OutsideDomain, 6, 11),
+        ("field(sin(x), 0)", FaultKind::NotPolynomial, 6, 12),
+        ("field(1/x, 0)", FaultKind::NotPolynomial, 6, 9),
+        ("field(x^2 + i, 0)", FaultKind::NotPolynomial, 6, 13),
+        ("field(x^2 - 1, 0)", FaultKind::OutsideDomain, 0, 17),
+        ("field((x - 1)^2, 0)", FaultKind::OutsideDomain, 0, 19),
+        ("field(x^2 + 1, 2)", FaultKind::OutsideDomain, 0, 17),
+        ("field(x^2 + 1, -1)", FaultKind::OutsideDomain, 15, 17),
+        ("field(x^2 + 1, 1/2)", FaultKind::OutsideDomain, 15, 18),
+        ("field(x^2 + 1, k)", FaultKind::OutsideDomain, 15, 16),
+        ("field(1/0, 0)", FaultKind::DivisionByZero, 6, 9),
+        (
+            "field(x^(1/2) + 1, 0)",
+            FaultKind::NonIntegerExponent,
+            8,
+            13,
+        ),
+    ];
+    for (src, kind, start, end) in bad_field_semantic {
+        let mut fc = default_context();
+        assert_fault(
+            &parse_number_field(src, &mut fc).unwrap_err(),
+            kind,
+            start,
+            end,
+        );
+        assert_eq!(fc.retained(), Storage::ZERO);
+    }
+    assert_limit(
+        &parse_number_field("field(x^2 + 1, 9999999999)", &mut default_context()).unwrap_err(),
+        LimitField::Exponent,
+        15,
+        25,
+    );
+
+    // 4. Stage-1 syntax errors for `element_input` (including two-stage guarantee
+    // that syntax errors in `e` fail before factoring a reducible `field`).
+    let bad_elem_syntax: [(&str, FaultKind, usize, usize); 14] = [
+        ("", FaultKind::Syntax, 0, 0),
+        ("field(x^2 + 1, 0)", FaultKind::Syntax, 0, 5),
+        ("field_element", FaultKind::Syntax, 13, 13),
+        ("field_element()", FaultKind::Syntax, 0, 15),
+        ("field_element(field(x^2 + 1, 0))", FaultKind::Syntax, 0, 32),
+        (
+            "field_element(field(x^2 + 1, 0), a, b)",
+            FaultKind::Syntax,
+            0,
+            38,
+        ),
+        (
+            "field_element(field(x^2 + 1, 0), )",
+            FaultKind::Syntax,
+            33,
+            34,
+        ),
+        ("field_element(x^2 + 1, a)", FaultKind::Syntax, 14, 15),
+        (
+            "field_element((field(x^2 + 1, 0)), a)",
+            FaultKind::Syntax,
+            14,
+            15,
+        ),
+        ("field_element(field, a)", FaultKind::Syntax, 19, 20),
+        (
+            "field_element(field(x^2 + 1, 0) + 1, a)",
+            FaultKind::Syntax,
+            32,
+            33,
+        ),
+        (
+            "field_element(field(x^2 + 1, 0), a) + 1",
+            FaultKind::Syntax,
+            36,
+            37,
+        ),
+        (
+            "field_element(field(x^2 - 1, 0), 1 + )",
+            FaultKind::Syntax,
+            37,
+            38,
+        ),
+        (
+            "field_element(field(x^2 + 1, 0), field(x^2 + 1, 0))",
+            FaultKind::Syntax,
+            33,
+            38,
+        ),
+    ];
+    for (src, kind, start, end) in bad_elem_syntax {
+        let mut ec = default_context();
+        assert_fault(
+            &parse_field_element(src, &mut ec).unwrap_err(),
+            kind,
+            start,
+            end,
+        );
+        assert_eq!(ec.retained(), Storage::ZERO);
+    }
+
+    // 5. Stage-2 errors for `element_input`: non-`a` symbols -> `UnknownSymbol`
+    // (including negative-power witnesses such as `0*b^(-1)`), division by
+    // zero -> `DivisionByZero`, non-integer exponent -> `NonIntegerExponent`,
+    // constants/calls/reducible field -> `OutsideDomain`.
+    let bad_elem_semantic: [(&str, FaultKind, usize, usize); 12] = [
+        (
+            "field_element(field(x^2 + 1, 0), x)",
+            FaultKind::UnknownSymbol,
+            33,
+            34,
+        ),
+        (
+            "field_element(field(x^2 + 1, 0), a + b)",
+            FaultKind::UnknownSymbol,
+            33,
+            38,
+        ),
+        (
+            "field_element(field(x^2 + 1, 0), 0*b^(-1))",
+            FaultKind::UnknownSymbol,
+            33,
+            41,
+        ),
+        (
+            "field_element(field(x^2 + 1, 0), field)",
+            FaultKind::UnknownSymbol,
+            33,
+            38,
+        ),
+        (
+            "field_element(field(x^2 + 1, 0), 1/(a^2 + 1))",
+            FaultKind::DivisionByZero,
+            33,
+            44,
+        ),
+        (
+            "field_element(field(x^2 + 1, 0), 1/0)",
+            FaultKind::DivisionByZero,
+            33,
+            36,
+        ),
+        (
+            "field_element(field(x^2 + 1, 0), a^(1/2))",
+            FaultKind::NonIntegerExponent,
+            35,
+            40,
+        ),
+        (
+            "field_element(field(x^2 + 1, 0), pi)",
+            FaultKind::OutsideDomain,
+            33,
+            35,
+        ),
+        (
+            "field_element(field(x^2 + 1, 0), i)",
+            FaultKind::OutsideDomain,
+            33,
+            34,
+        ),
+        (
+            "field_element(field(x^2 + 1, 0), sin(a))",
+            FaultKind::OutsideDomain,
+            33,
+            39,
+        ),
+        (
+            "field_element(field(x^2 - 1, 0), a)",
+            FaultKind::OutsideDomain,
+            14,
+            31,
+        ),
+        (
+            "field_element(field(sin(x), 0), a)",
+            FaultKind::NotPolynomial,
+            20,
+            26,
+        ),
+    ];
+    for (src, kind, start, end) in bad_elem_semantic {
+        let mut ec = default_context();
+        assert_fault(
+            &parse_field_element(src, &mut ec).unwrap_err(),
+            kind,
+            start,
+            end,
+        );
+        assert_eq!(ec.retained(), Storage::ZERO);
+    }
+
+    // 6. 2 MiB thread stack: deeply nested polynomial and element expressions
+    // parse and build strictly iteratively without stack overflow.
+    on_small_stack(|| {
+        let depth = 500_usize;
+        let deep_field = format!(
+            "field({}x^2 + 1{}, 1)",
+            "(".repeat(depth),
+            ")".repeat(depth)
+        );
+        let mut fc = Context::new(
+            Limits::new()
+                .with_max_depth((depth as u64) + 32)
+                .with_max_work(10_000_000),
+            CancelFlag::new(),
+        );
+        let f = parse_number_field(&deep_field, &mut fc).unwrap();
+        assert_eq!(f.degree(), 2);
+        assert_eq!(f.embedding(), Some(1));
+
+        let deep_elem = format!(
+            "field_element(field(x^2 + 1, 1), {}a + 1{})",
+            "(".repeat(depth),
+            ")".repeat(depth)
+        );
+        let mut ec = Context::new(
+            Limits::new()
+                .with_max_depth((depth as u64) + 32)
+                .with_max_work(10_000_000),
+            CancelFlag::new(),
+        );
+        let e = parse_field_element(&deep_elem, &mut ec).unwrap();
+        assert_eq!(
+            e.format_display(&mut ec).unwrap(),
+            "field_element(field(1 + x^2, 1), 1 + a)"
+        );
+
+        // Also stress Stage-2 (`run_build_into` + `FieldElement::from_term`)
+        // with a deeply nested arithmetic chain on the same 2 MiB stack.
+        let chain_depth = 200_usize;
+        let mut chain = String::from("1");
+        for _ in 0..chain_depth {
+            chain = format!("1 + a*({chain})");
+        }
+        let deep_stage2 = format!("field_element(field(x^2 + 1, 1), {chain})");
+        let mut s2c = Context::new(
+            Limits::new()
+                .with_max_input_bytes((deep_stage2.len() as u64) + 64)
+                .with_max_depth((chain_depth as u64) * 4 + 64)
+                .with_max_nodes(50_000)
+                .with_max_storage_bytes(10_000_000)
+                .with_max_work(50_000_000),
+            CancelFlag::new(),
+        );
+        let s2e = parse_field_element(&deep_stage2, &mut s2c).unwrap();
+        // Sum_{k=0}^{200} i^k = (1 + i - 1 - i) * 50 + i^200 = 1.
+        assert_eq!(
+            s2e.format_display(&mut s2c).unwrap(),
+            "field_element(field(1 + x^2, 1), 1)"
+        );
+    });
+}

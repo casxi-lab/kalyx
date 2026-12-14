@@ -14,17 +14,20 @@
 //! the span of the syntax node whose construction failed.
 
 use crate::assumptions::Assumptions;
-use crate::coefficient::Rationals;
+use crate::coefficient::{NumberField, Rationals};
 use crate::polynomial::PolynomialRing;
-use crate::real_roots::{ComplexAlgebraic, RealAlgebraic, evaluate_algebraic_term};
+use crate::real_roots::{
+    ComplexAlgebraic, FieldElement, RealAlgebraic, evaluate_algebraic_term,
+    number_field_from_polynomial,
+};
 use crate::real_sets::{Endpoint, RealSet};
 use crate::term::{CondShape, Term, integer_exponent};
 use crate::{Context, Error, ErrorKind, FaultKind, LimitField, Result};
 
 use super::tree::{
-    SyntaxBindingNode, SyntaxBindingTree, SyntaxFact, SyntaxIntervalKind, SyntaxIntervalNode,
-    SyntaxNode, SyntaxOperand, SyntaxOperator, SyntaxRange, SyntaxSetShape, SyntaxSetTree,
-    SyntaxShape, SyntaxTree, text_at,
+    SyntaxBindingNode, SyntaxBindingTree, SyntaxFact, SyntaxFieldElementTree, SyntaxFieldNode,
+    SyntaxFieldTree, SyntaxIntervalKind, SyntaxIntervalNode, SyntaxNode, SyntaxOperand,
+    SyntaxOperator, SyntaxRange, SyntaxSetShape, SyntaxSetTree, SyntaxShape, SyntaxTree, text_at,
 };
 
 /// The work units charged for each syntax node, before its term or scope fact
@@ -123,6 +126,130 @@ pub(super) fn build_real_set(
     let result = build_real_set_inner(source, set_tree, context);
     context.restore(mark);
     result
+}
+
+/// The embedded number field of the parsed `field_tree` of `source`.
+pub(super) fn build_number_field(
+    source: &str,
+    field_tree: SyntaxFieldTree,
+    context: &mut Context,
+) -> Result<NumberField> {
+    let mark = context.mark();
+    let result = build_number_field_inner(source, field_tree, context);
+    context.restore(mark);
+    result
+}
+
+/// Builds a [`NumberField`] from `field_tree` without native recursion.
+fn build_number_field_inner(
+    source: &str,
+    field_tree: SyntaxFieldTree,
+    context: &mut Context,
+) -> Result<NumberField> {
+    let whole = SyntaxRange::new(0, source.len());
+    let count = field_tree.tree.nodes.len();
+    let mut nodes = into_slots(field_tree.tree.nodes);
+    let mut terms = empty_terms(count);
+    build_field_node(
+        source,
+        whole,
+        field_tree.field,
+        &mut nodes,
+        &mut terms,
+        context,
+    )
+}
+
+/// The self-contained number-field element of the parsed `element_tree` of
+/// `source`.
+pub(super) fn build_field_element(
+    source: &str,
+    element_tree: SyntaxFieldElementTree,
+    context: &mut Context,
+) -> Result<FieldElement> {
+    let mark = context.mark();
+    let result = build_field_element_inner(source, element_tree, context);
+    context.restore(mark);
+    result
+}
+
+/// Builds a [`FieldElement`] from `element_tree` without native recursion.
+fn build_field_element_inner(
+    source: &str,
+    element_tree: SyntaxFieldElementTree,
+    context: &mut Context,
+) -> Result<FieldElement> {
+    let whole = SyntaxRange::new(0, source.len());
+    let count = element_tree.tree.nodes.len();
+    let mut nodes = into_slots(element_tree.tree.nodes);
+    let mut terms = empty_terms(count);
+    let field = build_field_node(
+        source,
+        whole,
+        element_tree.element.field,
+        &mut nodes,
+        &mut terms,
+        context,
+    )?;
+    let expr_term = run_build_into(
+        source,
+        whole,
+        element_tree.element.expr,
+        &mut nodes,
+        &mut terms,
+        context,
+    )?;
+    context.charge_at(BUILD_CHARGE, element_tree.element.range.span())?;
+    spanned(
+        FieldElement::from_term(field, &expr_term, context),
+        element_tree.element.expr_range,
+    )
+}
+
+/// Builds one `field(p, k)` node into an embedded [`NumberField`].
+fn build_field_node(
+    source: &str,
+    whole: SyntaxRange,
+    field: SyntaxFieldNode,
+    nodes: &mut [Option<SyntaxNode>],
+    terms: &mut [Option<Term>],
+    context: &mut Context,
+) -> Result<NumberField> {
+    let poly_term = run_build_into(source, whole, field.polynomial, nodes, terms, context)?;
+    let index_term = run_build_into(source, whole, field.index, nodes, terms, context)?;
+    let free = spanned(poly_term.free_symbols(context), field.polynomial_range)?;
+    if free.is_empty() {
+        return Err(Error::new(
+            FaultKind::OutsideDomain,
+            field.polynomial_range.span(),
+            "number field polynomial must contain one variable",
+        ));
+    }
+    if free.len() > 1 {
+        return Err(Error::new(
+            FaultKind::OutsideDomain,
+            field.polynomial_range.span(),
+            "number field polynomial must contain only one variable",
+        ));
+    }
+    let ring = spanned(
+        PolynomialRing::new(Rationals, &free[0], context),
+        field.polynomial_range,
+    )?;
+    let poly = spanned(ring.expand(&poly_term, context), field.polynomial_range)?;
+    if matches!(poly.degree(), None | Some(0)) {
+        return Err(Error::new(
+            FaultKind::OutsideDomain,
+            field.polynomial_range.span(),
+            "number field polynomial must have degree at least 1",
+        ));
+    }
+    let embedding = algebraic_root_index(&index_term, field.index_range, context)?;
+    context.charge_at(BUILD_CHARGE, field.range.span())?;
+    spanned(
+        number_field_from_polynomial(&poly, embedding, context),
+        field.range,
+    )
 }
 
 /// Builds a canonical [`RealSet`] from `set_tree` without native recursion.

@@ -294,3 +294,30 @@ fn real_set_stage_one_tree_tracks_shapes_and_ranges() {
     assert_eq!(intervals[1].first_range, SyntaxRange::new(18, 20));
     assert_eq!(intervals[1].second, None);
 }
+
+#[test]
+fn number_field_and_element_stage_one_trees_track_ranges() {
+    use super::parser;
+
+    let c = &mut Context::new(Limits::new(), CancelFlag::new());
+    let field_tree = parser::read_number_field("field((x^2 + 1), 1)", c).unwrap();
+    assert_eq!(field_tree.field.range, SyntaxRange::new(0, 19));
+    assert_eq!(field_tree.field.polynomial_range, SyntaxRange::new(6, 15));
+    assert_eq!(field_tree.field.index_range, SyntaxRange::new(17, 18));
+    assert_eq!(field_tree.tree.nodes.len(), 6);
+
+    let elem_tree =
+        parser::read_field_element("field_element(field(x^2 + 1, 0), (a + 1))", c).unwrap();
+    assert_eq!(elem_tree.element.range, SyntaxRange::new(0, 41));
+    assert_eq!(elem_tree.element.field.range, SyntaxRange::new(14, 31));
+    assert_eq!(
+        elem_tree.element.field.polynomial_range,
+        SyntaxRange::new(20, 27)
+    );
+    assert_eq!(
+        elem_tree.element.field.index_range,
+        SyntaxRange::new(29, 30)
+    );
+    assert_eq!(elem_tree.element.expr_range, SyntaxRange::new(33, 40));
+    assert_eq!(elem_tree.tree.nodes.len(), 9);
+}
