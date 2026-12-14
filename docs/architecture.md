@@ -16,39 +16,49 @@ The interface conventions that all public items follow are in
 
 **Status.** kalyx ships the errors and result states, the shared result types
 `Evidence`, `Truth` and `Completeness`, the context and limits, the exact
-numbers with the coefficient-field trait over $\mathbb{Q}$, the term core, the
-parser, the univariate polynomials over $\mathbb{Q}$, the command entry with
-its output lines, the command-line program `kalyx` and the repository checks.
-The errors and result states, the shared result types `Evidence`, `Truth` and
-`Completeness`, the context and limits, the exact numbers with the integer
-kernel, the two layers of the coefficient-field trait with `Rationals`, the
-prime fields, the number fields (`NumberField`, `NumberFieldElement` and
-`RationalEmbedding`), the integers and the residue rings, with the result-state
-subtraits and the maps of the integers and the rationals, the term core with
-its canonical forms, the parser of the [input syntax](semantics.md), the
-univariate polynomials with expansion and differentiation, their shared
-algorithms, their maps coefficient by coefficient and the polynomial ring as
-a coefficient ring, the crate-internal function registry with the records of
-the eleven functions of function expressions, the crate-internal elimination
-skeleton, the assumption system, function values and the command entry with the
-[output lines](semantics.md#output-lines) are implemented, each with
-its contract ([errors](components/errors/contract.md), [shared result
+numbers with the integer kernel, the two layers of the coefficient-field trait
+with `Rationals`, the prime fields, the number fields (`NumberField`,
+`NumberFieldElement` and `RationalEmbedding`), the integers and the residue
+rings (with the result-state subtraits and the maps of the integers and the
+rationals), the term core with its canonical forms (including named constants,
+algebraic constants, registered and formal calls, and conditions), the parser
+of the [input syntax](semantics.md), the univariate polynomials with expansion,
+differentiation, shared algorithms, coefficient-by-coefficient maps and the
+polynomial ring as a coefficient ring, the multivariate polynomials and
+monomial orders, the exact polynomial algebra over $\mathbb{Q}$, the
+crate-internal function registry with the records of the eleven functions of
+function expressions, the crate-internal elimination skeleton, the assumption
+system, function values (including local normalization, substitution,
+differentiation and Taylor/Laurent series), real root isolation and algebraic
+numbers, real sets and univariate rational inequalities, the command entry
+with its [output lines](semantics.md#output-lines), the command-line program
+`kalyx`, the repository checks, and the [formal verification](formal-verification.md)
+tooling with four A2 (specification-checked) specifications (coefficient fields,
+term core, univariate polynomials, and multivariate polynomials and monomial
+orders; 155 proved statements and 0 planned statements in
+`verification/statements.json`). Each implemented component has its own
+contract ([errors](components/errors/contract.md), [shared result
 types](components/shared-results/contract.md),
 [context](components/context/contract.md),
 [numbers](components/numbers/contract.md),
 [terms](components/terms/contract.md),
 [syntax](components/syntax/contract.md),
-[polynomials](components/polynomials/contract.md), [function
+[polynomials](components/polynomials/contract.md),
+[multivariate](components/multivariate/contract.md),
+[algebra](components/algebra/contract.md), [function
 registry](components/registry/contract.md), [elimination
 skeleton](components/elimination/contract.md),
 [assumptions](components/assumptions/contract.md),
-[functions](components/functions/contract.md), [command
-entry](components/command/contract.md), co-signed with krepi); no other
-library component below is implemented yet. For the other components, the
-tables are the plan and the design rules are the rules that their code follows
-when it lands; each component also gets its own `contract.md` with its
-requirements at that time. Where a rule is already enforced by `cargo xtask
-check`, the text says so.
+[functions](components/functions/contract.md),
+[real roots and algebraic numbers](components/real-roots/contract.md),
+[real sets](components/real-sets/contract.md), [command
+entry](components/command/contract.md), co-signed with krepi). No code of
+kalyx is proved at tier A3 yet: all five A3 targets of release 0.2 are carried
+open to release 0.3 while the proof tools are not yet in place
+([formal verification](formal-verification.md#release-02-declaration)). For
+later releases, the tables below are the plan and the design rules are the
+rules that their code follows when it lands. Where a rule is already enforced
+by `cargo xtask check`, the text says so.
 
 ## Verification tiers
 
@@ -122,12 +132,12 @@ exceptions are listed here:
 | --- | --- | --- | --- |
 | Repository checks and guard (available today) | A0 | none | not applicable: they check the repository |
 | Answer vectors taken from the earlier implementation | A0 | none | not applicable: test infrastructure |
-| Errors and result states (`Error`, `Settled<T>`; implemented, [contract](components/errors/contract.md)) | A1 | 0.2, for the result-state core | the context, in 0.1 |
-| Context and limits (`Context`, `Limits`; implemented, [contract](components/context/contract.md)) | A1 | 0.2, for the charging core; the frame table first needs proof models of `Vec` and `Box` | exact numbers and the coefficient-field trait over $\mathbb{Q}$, then the term core, the parser and the command entry, in 0.1 |
-| Exact numbers and the coefficient-field trait over $\mathbb{Q}$ (`number`, `coefficient`; implemented, [contract](components/numbers/contract.md)) | A0; the coefficient-field interface is planned for A2 in 0.2 | none | the term core and the polynomials over $\mathbb{Q}$, in 0.1 |
-| Term core and canonical forms (`term`; implemented, [contract](components/terms/contract.md)) | A1; canonical forms are planned for A2 in 0.2 | none | the parser and the command entry, in 0.1 |
+| Errors and result states (`Error`, `Settled<T>`; implemented, [contract](components/errors/contract.md)) | A1 | 0.3 (OPEN: proof tools not yet in place), for the result-state core | the context, in 0.1 |
+| Context and limits (`Context`, `Limits`; implemented, [contract](components/context/contract.md)) | A1 | 0.3 (OPEN: proof tools not yet in place), for the charging core; the frame table also needs proof models of `Vec` and `Box` | exact numbers and the coefficient-field trait over $\mathbb{Q}$, then the term core, the parser and the command entry, in 0.1 |
+| Exact numbers and the coefficient-field trait over $\mathbb{Q}$ (`number`, `coefficient`; implemented, [contract](components/numbers/contract.md)) | A2 (specification checked) for the coefficient-field interface; A0 for the exact numbers | none | the term core and the polynomials over $\mathbb{Q}$, in 0.1 |
+| Term core and canonical forms (`term`; implemented, [contract](components/terms/contract.md)) | A2 (specification checked) for canonical forms; A1 for the rest | none | the parser and the command entry, in 0.1 |
 | Parser (`syntax`; implemented, [contract](components/syntax/contract.md), grammar in [the input syntax](semantics.md)) | A1 | none | the command entry, in 0.1 |
-| Univariate polynomials over $\mathbb{Q}$ with expansion and differentiation (`polynomial`; implemented, [contract](components/polynomials/contract.md)) | A0; planned for A2 in 0.2 | none | the command entry (`expand`, `diff`), in 0.1 |
+| Univariate polynomials over $\mathbb{Q}$ with expansion and differentiation (`polynomial`; implemented, [contract](components/polynomials/contract.md)) | A2 (specification checked) | none | the command entry (`expand`, `diff`), in 0.1 |
 | Command entry and output serialization (`command`; implemented, [contract](components/command/contract.md)) | A1 | none | the command-line program, in 0.1; the calculator job of krepi, built from a pinned 0.1 commit |
 | Command-line program (`src/main.rs`; implemented, forms in [the command-line program](semantics.md#the-command-line-program)) | A0 | none | none: it is the top level |
 
@@ -136,15 +146,16 @@ exceptions are listed here:
 These foundations are planned for later releases. Their tiers are filled in
 when each release is planned, except where the plan already fixes them.
 
-| Component | Release | Planned tiers | First production caller |
+| Component | Release | Tier / planned tiers | First production caller |
 | --- | --- | --- | --- |
-| Term core extension: constants (the named constants $\pi$ and $i$: implemented, [contract](components/terms/contract.md#trm-r13)), function-call nodes and the call constructor (registered and formal calls: implemented, [contract](components/terms/contract.md#trm-r14)), assumptions (implemented, [contract](components/assumptions/contract.md)) and conditions (implemented, [contract](components/terms/contract.md#trm-r15)) | 0.2 | A2 for canonical forms | the function-expression baseline (elementary functions, $\pi$, $i$, conditions and `piecewise`, implemented in `functions` and `fexpr`/`simplify`), 0.2 |
+| Formal verification tooling: `cargo xtask formal` commands, `lean` and `subset` checks, the `verification/` Lean project and the hosted formal workflow (implemented, [formal verification](formal-verification.md)) | 0.2 | A0 (tool); no A3 upgrade | the four A2 specifications (coefficient fields, term core, univariate polynomials, and multivariate polynomials and monomial orders), 0.2 |
+| Term core extension: constants (the named constants $\pi$ and $i$: implemented, [contract](components/terms/contract.md#trm-r13)), function-call nodes and the call constructor (registered and formal calls: implemented, [contract](components/terms/contract.md#trm-r14)), assumptions (implemented, [contract](components/assumptions/contract.md)) and conditions (implemented, [contract](components/terms/contract.md#trm-r15)) | 0.2 | A2 (specification checked) for canonical forms; A1 for the rest; no A3 upgrade | the function-expression baseline (elementary functions, $\pi$, $i$, conditions and `piecewise`, implemented in `functions` and `fexpr`/`simplify`), 0.2 |
 | Integer kernel: the arithmetic of `Integer`, GCD, LCM, extended GCD, modular inverse, modular power and Chinese remaindering (`number`; implemented, [contract](components/numbers/contract.md#the-integer-kernel)) | 0.2 | A1; Chinese remaindering is planned for A2 in 0.4, with the fast arithmetic; no A3 upgrade | the multimodular GCD of univariate polynomials over $\mathbb{Q}$ in `algebra` (which calls `Integers` exact division and Chinese remaindering) and the factorization of polynomials over $\mathbb{Q}$, 0.2 |
-| Coefficient-field interface and fields beyond $\mathbb{Q}[x]$: $\mathbb F_p$ (`PrimeField` in `coefficient`; implemented, [contract](components/numbers/contract.md#prime-fields)), $\mathbb{Z}$ and $\mathbb{Z}/n$ (`Integers`, `ResidueRing`; implemented, [integers](components/numbers/contract.md#integers), [residue rings](components/numbers/contract.md#residue-rings)), homomorphisms (`CoefficientMap`; the maps of the integers and the rationals implemented, [maps](components/numbers/contract.md#maps)), $\mathbb{Q}(a)$ (`NumberField` and `RationalEmbedding` in `coefficient`; implemented, [number fields](components/numbers/contract.md#number-fields), [maps](components/numbers/contract.md#maps)) | 0.2 | A2 for the interface; A1 for $\mathbb F_p$, $\mathbb{Z}$, $\mathbb{Z}/n$ and the maps; A3 upgrades in 0.2 for prime fields and monomial orders | $\mathbb F_p$: the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented) and the Berlekamp factorization of univariate polynomials over $\mathbb{Q}$ in `algebra` / `factor` (implemented), 0.2; $\mathbb{Z}$: the primitive part and trial division of the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented), 0.2; the reduction $\mathbb{Q} \to \mathbb F_p$: the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented), 0.2; $\mathbb{Z}/n$: the Hensel lifting of univariate polynomial factorization over $\mathbb{Q}$ in `algebra` / `factor` (implemented), 0.2; the interface and the maps of the integers: real root isolation and algebraic numbers, and basic polynomial algorithms over $\mathbb{Q}$, 0.2; $\mathbb{Q}(a)$: number-field elements, 0.2 |
-| Univariate polynomials over a coefficient ring: the shared algorithms, each implemented once (division with remainder, the remainder alone, the monic form, the monic GCD, the extended GCD and modular powers over a coefficient field; evaluation over a coefficient ring), the polynomial ring as a coefficient ring, and the maps of polynomials coefficient by coefficient, which restore a [mark of the context](components/context/contract.md#frames-and-temporaries) when they stop (`polynomial`; implemented, [contract](components/polynomials/contract.md)) | 0.2 | A1; A2 for the specification of the univariate polynomials, with the polynomial ring as a coefficient ring; no A3 upgrade | the multimodular GCD, the resultant, the square-free factorization, the polynomial composition and the Berlekamp factorization (`power_mod` in univariate polynomial factorization over $\mathbb{Q}$, implemented in `algebra` / `factor`), 0.2 |
-| Multivariate polynomials and monomial orders: multivariate rings over a coefficient ring, the monomial orders `lex`, `grlex`, `grevlex` and the block elimination orders, the ring operations, partial derivatives, evaluation, substitution, `CoefficientRing` for multivariate rings, and the expansion of terms and the conversion back to terms over $\mathbb{Q}$ (`multivariate`; implemented, [contract](components/multivariate/contract.md)) | 0.2 | A2 | for `lex`, `grlex`, `grevlex` and multivariate rings: multivariate GCD and factorization over $\mathbb{Q}$ (implemented in `algebra` and `mgcd`/`mfactor`) in 0.2 (the second [exception](#components) covers block elimination orders, whose first production caller is ideals and polynomial systems in 0.4) |
+| Coefficient-field interface and fields beyond $\mathbb{Q}[x]$: $\mathbb F_p$ (`PrimeField` in `coefficient`; implemented, [contract](components/numbers/contract.md#prime-fields)), $\mathbb{Z}$ and $\mathbb{Z}/n$ (`Integers`, `ResidueRing`; implemented, [integers](components/numbers/contract.md#integers), [residue rings](components/numbers/contract.md#residue-rings)), homomorphisms (`CoefficientMap`; the maps of the integers and the rationals implemented, [maps](components/numbers/contract.md#maps)), $\mathbb{Q}(a)$ (`NumberField` and `RationalEmbedding` in `coefficient`; implemented, [number fields](components/numbers/contract.md#number-fields), [maps](components/numbers/contract.md#maps)) | 0.2 | A2 (specification checked) for the interface and fields; A3 upgrade for prime fields: 0.3 (OPEN: proof tools not yet in place) | $\mathbb F_p$: the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented) and the Berlekamp factorization of univariate polynomials over $\mathbb{Q}$ in `algebra` / `factor` (implemented), 0.2; $\mathbb{Z}$: the primitive part and trial division of the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented), 0.2; the reduction $\mathbb{Q} \to \mathbb F_p$: the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented), 0.2; $\mathbb{Z}/n$: the Hensel lifting of univariate polynomial factorization over $\mathbb{Q}$ in `algebra` / `factor` (implemented), 0.2; the interface and the maps of the integers: real root isolation and algebraic numbers, and basic polynomial algorithms over $\mathbb{Q}$, 0.2; $\mathbb{Q}(a)$: number-field elements, 0.2 |
+| Univariate polynomials over a coefficient ring: the shared algorithms, each implemented once (division with remainder, the remainder alone, the monic form, the monic GCD, the extended GCD and modular powers over a coefficient field; evaluation over a coefficient ring), the polynomial ring as a coefficient ring, and the maps of polynomials coefficient by coefficient, which restore a [mark of the context](components/context/contract.md#frames-and-temporaries) when they stop (`polynomial`; implemented, [contract](components/polynomials/contract.md)) | 0.2 | A2 (specification checked) for univariate polynomials and the polynomial ring as a coefficient ring; A1 for the rest; no A3 upgrade | the multimodular GCD, the resultant, the square-free factorization, the polynomial composition and the Berlekamp factorization (`power_mod` in univariate polynomial factorization over $\mathbb{Q}$, implemented in `algebra` / `factor`), 0.2 |
+| Multivariate polynomials and monomial orders: multivariate rings over a coefficient ring, the monomial orders `lex`, `grlex`, `grevlex` and the block elimination orders, the ring operations, partial derivatives, evaluation, substitution, `CoefficientRing` for multivariate rings, and the expansion of terms and the conversion back to terms over $\mathbb{Q}$ (`multivariate`; implemented, [contract](components/multivariate/contract.md)) | 0.2 | A2 (specification checked); A3 upgrade for monomial orders: 0.3 (OPEN: proof tools not yet in place) | for `lex`, `grlex`, `grevlex` and multivariate rings: multivariate GCD and factorization over $\mathbb{Q}$ (implemented in `algebra` and `mgcd`/`mfactor`) in 0.2 (the second [exception](#components) covers block elimination orders, whose first production caller is ideals and polynomial systems in 0.4) |
 | Elimination skeleton: Gauss–Jordan elimination over a coefficient field (`elimination`, crate-internal; implemented, [contract](components/elimination/contract.md)) | 0.2 | A1; no A3 upgrade | the null space computation of the Berlekamp factorization over $\mathbb F_p$ in univariate polynomial factorization over $\mathbb{Q}$ (implemented in `algebra` / `factor`), 0.2 |
-| Function registry: the records of the eleven functions of function expressions and the identity list (`registry`, crate-internal; implemented, [contract](components/registry/contract.md)) | 0.2 | A1; A3 upgrade in 0.3 | the function-expression baseline, derivatives and Taylor/Laurent series (implemented in `functions` and `fexpr`/`simplify`/`f-refine`/`ask`/`f-ask`/`f-diff`/`f-series`), 0.2; the call constructor of the term core reads the records in the same release and is not counted as the first caller |
+| Function registry: the records of the eleven functions of function expressions and the identity list (`registry`, crate-internal; implemented, [contract](components/registry/contract.md)) | 0.2 | A1; A3 upgrade: 0.3 (OPEN: proof tools not yet in place) | the function-expression baseline, derivatives and Taylor/Laurent series (implemented in `functions` and `fexpr`/`simplify`/`f-refine`/`ask`/`f-ask`/`f-diff`/`f-series`), 0.2; the call constructor of the term core reads the records in the same release and is not counted as the first caller |
 | Shared result types: `Evidence`, `Truth` and `Completeness` (implemented, [contract](components/shared-results/contract.md)); then `Guarantee` | 0.2; `Guarantee` in 0.3 | A1; no A3 upgrade; the tier of `Guarantee` is set when 0.3 is planned | the assumption queries of function expressions (`Evidence`, `Truth`, implemented in `functions` and `ask`/`f-ask`/`f-refine`; the assumption system of the same release answers them through these types and is not counted), root lists in `real_roots` (implemented) and `RealSet` / `RealRelation` (`Completeness`, implemented in `real_sets` and `ineq`/`rel-and`/`rel-or`/`rel-not`), zero tests of algebraic numbers (`Evidence`) and complex equality (`complex-equal`, implemented in `real_roots` and `command`), 0.2; numerical evaluation (`Guarantee`), 0.3 |
 | Real root isolation and algebraic numbers (`real_roots`; implemented, [contract](components/real-roots/contract.md)) | 0.2 | A1; no A3 upgrade | real and complex algebraic numbers (implemented in `real_roots` and the command entry), real sets and inequalities (implemented in `real_sets` and the command entry, [contract](components/real-sets/contract.md)), 0.2 |
 | Assumption system (`assumptions`; implemented, [contract](components/assumptions/contract.md)) | 0.2 | A1; no A3 upgrade | the local normalization and assumption queries of function expressions (implemented in `functions` and `f-refine`/`ask`/`f-ask`), 0.2 |

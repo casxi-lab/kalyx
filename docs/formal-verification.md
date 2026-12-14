@@ -44,11 +44,70 @@ hand-written Lean: today the qualification proofs and the definitions that
 they use, and the specifications of the coefficient fields, of the term core,
 of the polynomials and of the multivariate polynomials with their statements,
 replays and the theorems of their statements, whose state
-`verification/statements.json` records. `cargo xtask formal check`
-reports every production function of the files of the module list, since no
-target is registered and no contract lists an open obligation yet; it is not
-part of `cargo xtask check` or of the gate. Proof targets and the other parts
-of the gate are planned, and this page changes with them.
+`verification/statements.json` records (155 proved statements, 0 planned).
+`verification/open.json` holds the 9 open obligations of the five A3 targets
+that the component contracts carry open to release 0.3; `cargo xtask formal
+check` checks those tables and `open.json`, and still reports production
+functions of the A2-only modules in the module list that have neither a target
+nor an open obligation (it is not part of `cargo xtask check` or of the gate).
+Proof targets and the other parts of the gate are planned, and this page
+changes with them.
+
+## Release 0.2 declaration
+
+Release 0.2 establishes the proof tooling and four tier-A2 specifications, and
+proves no Rust implementation code at tier A3. An A2 component is described as
+"specification checked", never as "verified".
+
+### Component tiers and open obligations
+
+| Component | Tier in 0.2 | A3 / open obligations |
+| --- | --- | --- |
+| Repository checks and guard, answer vectors, command-line program, exact numbers (`src/number.rs`, excluding the integer kernel), formal verification tooling (`xtask/src/formal/`, `verification/`) | A0 (tested) | None |
+| Parser (`syntax`), command entry and output serialization (`command`), integer kernel (`number`), exact polynomial algebra over $\mathbb{Q}$ (`algebra`), elimination skeleton (`elimination`), assumption system (`assumptions`), shared result types (`shared`), function values (`functions`), real root isolation and algebraic numbers (`real_roots`), real sets and inequalities (`real_sets`) | A1 (tested with a written contract) | None |
+| Errors and result states (`error`) | A1 (tested with a written contract) | 4 open entries in `verification/open.json` for the result-state core (`src/error.rs#Cap::message`, `src/error.rs#Halt::from`, `src/error.rs#evaluation_stop`, `src/error.rs#settle`), carried to release `0.3` ([errors contract](components/errors/contract.md#open-obligations)) |
+| Context and limits (`context`) | A1 (tested with a written contract) | 1 open entry in `verification/open.json` for the accounting core (`src/context.rs`), carried to release `0.3` ([context contract](components/context/contract.md#open-obligations)) |
+| Function registry (`registry`) | A1 (tested with a written contract) | 1 open entry in `verification/open.json` (`src/registry.rs`), carried to release `0.3` ([registry contract](components/registry/contract.md#open-obligations)) |
+| Coefficient-field interface and fields (`coefficient`) | A2 (specification checked) | 2 open entries in `verification/open.json` for `PrimeField` (`src/coefficient/prime.rs`, `src/coefficient/prime`), carried to release `0.3` ([numbers contract](components/numbers/contract.md#open-obligations)) |
+| Term core and canonical forms (`term`) | A2 (specification checked) for canonical forms; A1 for the rest | None (no A3 target) |
+| Univariate polynomials (`polynomial`) | A2 (specification checked) | None (no A3 target) |
+| Multivariate polynomials and monomial orders (`multivariate`) | A2 (specification checked) | 1 open entry in `verification/open.json` for monomial orders (`src/multivariate/order.rs`), carried to release `0.3` ([multivariate contract](components/multivariate/contract.md#open-obligations)) |
+| Sharded proof gate (gate capability, no component contract) | Not yet in place | OPEN, carried to release `0.3`: the proof tools taken from krepi do not yet have target sharding or receipt merging (`formal merge`), nor target rounds with refinement checking, per-target budgets, trusted-base classification, precondition checks, or a required proof gate |
+
+- **Registered statements.** `verification/statements.json` registers 155
+  proved statements and 0 planned statements (`sorry` count 0), with statement
+  hash `f2c6e95971ec7e0953f692e750861177aaa728a2`:
+  - coefficient fields (`Kalyx.Proofs.Fields`): 28 proved statements;
+  - term core (`Kalyx.Proofs.Terms.*`): 39 proved statements;
+  - univariate polynomials (`Kalyx.Proofs.Polynomials.*`): 58 proved statements;
+  - multivariate polynomials and monomial orders
+    (`Kalyx.Proofs.Multivariate.*`): 30 proved statements.
+- **Open obligations.** Five A3 targets (context accounting core, result-state
+  core, function registry, machine-word prime field, and monomial orders) map
+  to 9 entries in `verification/open.json`, all carried to release `0.3`
+  because the proof tools taken from krepi do not yet have the target-round,
+  budget, sharding, trusted-base, precondition, library-model and required-gate
+  features they need; the sharded proof gate is carried OPEN to release `0.3`
+  for the same reason.
+- **Known specification-to-code note (`Term.freeSymbols` and `substitute`).**
+  In the release 0.2 term-core specification, `Term.freeSymbols` in
+  `verification/Kalyx/Spec/Terms/Eval.lean` skips the variable and binding
+  argument positions of special forms without filtering bound symbol names out
+  of the body $u$ of `substitute(u, x_1 = v_1, ...)`, whereas the release 0.2
+  implementation and contract treat bound names in $u$ as non-free and symbols
+  in the right-hand sides $v_i$ as free. `Eval.lean` is kept unchanged in
+  release 0.2 so the registered statement hash remains invariant; aligning
+  `Term.freeSymbols` is deferred to the next version of the term-core
+  specification in release `0.3`.
+- **Tier A4.** Composition and linking theorems (tier A4) are unclosed and not
+  assigned to any component in release 0.2.
+- **Coverage ratchet scope.** The coverage ratchet (`cargo xtask formal check`)
+  and the `subset` check cover only the proof-target modules listed in the
+  `paths` blocks of the component contracts ([module list](#module-list));
+  non-target A0 and A1 feature modules are outside the ratchet.
+- **`models.json` `used_by` rule.** `verification/models.json` is empty in
+  release 0.2 and does not record `used_by` lists until the proof tooling can
+  recompute them mechanically from registered targets.
 
 ## Layout
 
@@ -62,9 +121,9 @@ of the gate are planned, and this page changes with them.
 | `verification/Kalyx/Qualification/` | The proofs about the qualification shapes, with the definitions in `Models/` that the reviewed external declarations of three qualification cases use |
 | `verification/externals/` | The reviewed external declarations of the qualification cases |
 | `verification/qualification/` | The qualification crate, a workspace of its own, and its cases, `cases.json` ([qualification](#qualification)) |
-| `verification/targets.json`, `models.json`, `axioms.json`, `tcb.json` | The registries of proof targets, models, library axioms and the trusted base; all empty |
-| `verification/statements.json` | The statement hash and the statements, those of the specifications of the coefficient fields, of the term core, of the polynomials and of the multivariate polynomials, each with its state ([statements and proofs](#statements-and-proofs)) |
-| `verification/open.json` | The open obligations that the contracts list, generated by `cargo xtask formal check --write`; empty ([module list](#module-list)) |
+| `verification/targets.json`, `models.json`, `axioms.json`, `tcb.json` | The registries of proof targets, models, library axioms and the trusted base; all empty (`models.json` records no `used_by` lists until the tooling can recompute them) |
+| `verification/statements.json` | The statement hash (`f2c6e95971ec7e0953f692e750861177aaa728a2`) and the 155 proved statements (0 planned) of the specifications of the coefficient fields, of the term core, of the polynomials and of the multivariate polynomials ([statements and proofs](#statements-and-proofs)) |
+| `verification/open.json` | The 9 open obligations that the contracts of the five A3 targets list, generated by `cargo xtask formal check --write` ([module list](#module-list)) |
 | `xtask/src/formal/` | The commands of `cargo xtask formal` |
 | `xtask/src/subset.rs` | The `subset` step of `cargo xtask check` |
 
