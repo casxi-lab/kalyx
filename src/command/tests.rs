@@ -91,7 +91,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
 // its order, and no other name after the first of them, so it changes with
 // the table.
 #[test]
-fn the_dispatch_table_holds_all_sixty_two_operations() {
+fn the_dispatch_table_holds_all_sixty_five_operations() {
     assert_eq!(
         OPERATIONS,
         [
@@ -157,6 +157,9 @@ fn the_dispatch_table_holds_all_sixty_two_operations() {
             ("rel-and", CommandOperation::RelAnd),
             ("rel-or", CommandOperation::RelOr),
             ("rel-not", CommandOperation::RelNot),
+            ("number-field", CommandOperation::NumberField),
+            ("field-element", CommandOperation::FieldElement),
+            ("field-value", CommandOperation::FieldValue),
         ]
     );
     for (name, operation) in OPERATIONS {
@@ -199,13 +202,14 @@ fn the_dispatch_table_holds_all_sixty_two_operations() {
             "f-series" => "`Answer::Series`",
             "alg" | "alg-root" | "radical" | "alg-at" | "norm2" | "complex-real"
             | "complex-imag" => "`Answer::RealAlgebraic`",
-            "complex" | "complex-root" | "conjugate" | "principal-root" | "complex-at" => {
-                "`Answer::ComplexAlgebraic`"
-            }
+            "complex" | "complex-root" | "conjugate" | "principal-root" | "complex-at"
+            | "field-value" => "`Answer::ComplexAlgebraic`",
             "complex-roots" => "`Answer::ComplexRoots`",
             "interval" | "set" | "set-union" | "set-intersect" | "set-difference"
             | "set-complement" => "`Answer::RealSet`",
             "ineq" | "rel-and" | "rel-or" | "rel-not" => "`Answer::RealRelation`",
+            "number-field" => "`Answer::NumberField`",
+            "field-element" => "`Answer::FieldElement`",
             _ => "`Answer::Term`",
         };
         let expected_since = if i < 3 { "`v0.1.0`" } else { "`v0.2.0`" };
@@ -1315,7 +1319,7 @@ fn every_nested_category_writes_its_frame_in_the_location() {
 /// $B = 181 + K + Q + M + 20 + d \cdot (N + 22)$.
 const K: u64 = 24;
 const Q: u64 = 24;
-const M: u64 = 642;
+const M: u64 = 684;
 const N: u64 = 20;
 const B: u64 = 181 + K + Q + M + 20 + (NESTED_FRAMES as u64) * (N + 22);
 
@@ -1714,10 +1718,10 @@ fn longest_message() -> u64 {
 // operation; the contract states these values and $B$.
 #[test]
 fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
-    assert_eq!(B, 933);
+    assert_eq!(B, 975);
     const { assert!(B <= 65_536) };
     assert_eq!(longest_message(), M, "the longest message of the sources");
-    assert!(CONTRACT.contains("$B = 933$"), "the contract states B");
+    assert!(CONTRACT.contains("$B = 975$"), "the contract states B");
     let d = NESTED_FRAMES as u64;
     for (quantity, value) in [("K", K), ("Q", Q), ("M", M), ("d", d), ("N", N)] {
         let stated = format!("${quantity} = {value}$");
@@ -1847,6 +1851,8 @@ fn answer_variant(answer: &Answer) -> &'static str {
         Answer::ComplexRoots(_) => "ComplexRoots",
         Answer::RealSet(_) => "RealSet",
         Answer::RealRelation(_) => "RealRelation",
+        Answer::NumberField(_) => "NumberField",
+        Answer::FieldElement(_) => "FieldElement",
     }
 }
 
@@ -1875,6 +1881,8 @@ fn answer_kind(answer: &Answer) -> &'static str {
         Answer::ComplexRoots(_) => "complex-roots",
         Answer::RealSet(_) => "real-set",
         Answer::RealRelation(_) => "relation",
+        Answer::NumberField(_) => "number-field",
+        Answer::FieldElement(_) => "field-element",
     }
 }
 
@@ -2140,6 +2148,25 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
     else {
         panic!("expected Answer::RealRelation");
     };
+    let number_field_settled = execute(
+        &Request::new("number-field", "x", "x^2 + 1").with_operand("embedding", "i"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap();
+    let Settled::Value(number_field_answer @ Answer::NumberField(_)) = number_field_settled else {
+        panic!("expected Answer::NumberField");
+    };
+    let field_element_settled = execute(
+        &Request::new("field-element", "", "a^(-1)").with_operand("field", "field(x^2 + 1, 1)"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap();
+    let Settled::Value(field_element_answer @ Answer::FieldElement(_)) = field_element_settled
+    else {
+        panic!("expected Answer::FieldElement");
+    };
     let answers = [
         Answer::Term(symbol.clone()),
         Answer::Divrem(super::DivremAnswer {
@@ -2169,6 +2196,8 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         complex_roots_answer,
         real_set_answer,
         real_relation_answer,
+        number_field_answer,
+        field_element_answer,
     ];
     let listed: Vec<&str> = answers.iter().map(answer_variant).collect();
     assert_eq!(
@@ -2296,6 +2325,14 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
                 "the answer `Answer::RealRelation`".to_owned(),
                 "a display grammar reads it back",
             ),
+            "`number-field`" => (
+                "the answer `Answer::NumberField`".to_owned(),
+                "the input grammar reads it back",
+            ),
+            "`field-element`" => (
+                "the answer `Answer::FieldElement`".to_owned(),
+                "the input grammar reads it back",
+            ),
             "`algebraic-constant`" => (
                 "a shape in a term, `TermKind::Constant` (real algebraic constant)".to_owned(),
                 "the input grammar reads it back",
@@ -2345,7 +2382,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
 // command-contract completeness wording invariants together.
 #[test]
 fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
-    the_dispatch_table_holds_all_sixty_two_operations();
+    the_dispatch_table_holds_all_sixty_five_operations();
     the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape();
     assert!(
         CONTRACT.contains("An answer whose completeness is partial or unsolved,"),
@@ -2389,8 +2426,8 @@ fn value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass() {
     a_fallback_line_with_d_nested_frames_fits_its_bound();
 }
 
-// Checks the 35 value kinds, all 62 registered operations, updated
-// fallback-line bounds (M = 642, B = 933 <= 65,536), and public API lists.
+// Checks the 37 value kinds, all 65 registered operations, updated
+// fallback-line bounds (M = 684, B = 975 <= 65,536), and public API lists.
 #[test]
 fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
     value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass();
@@ -2398,13 +2435,13 @@ fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
         SEMANTICS,
         "| Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |",
     );
-    assert_eq!(rows.len(), 35);
-    assert_eq!(OPERATIONS.len(), 62);
-    assert_eq!((M, B), (642, 933));
+    assert_eq!(rows.len(), 37);
+    assert_eq!(OPERATIONS.len(), 65);
+    assert_eq!((M, B), (684, 975));
 }
 
-// Verifies the 62-operation dispatch table, 35 value kinds, fallback-line
-// bounds (M = 642, B = 933 <= 65,536), nested category invariants (`ineq` in
+// Verifies the 65-operation dispatch table, 37 value kinds, fallback-line
+// bounds (M = 684, B = 975 <= 65,536), nested category invariants (`ineq` in
 // `OPERATIONS`, `CATEGORY_NAMES` disjoint), and public API lists (`real_sets`,
 // `Endpoint`).
 #[test]

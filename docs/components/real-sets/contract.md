@@ -411,5 +411,5 @@ exercise:
   `seeded_1000_random_real_set_requests_never_panic` in
   `tests/random_requests.rs`;
 - `dispatch_table_value_kinds_fallback_and_api_lists_updated` and
-  `the_dispatch_table_holds_all_sixty_two_operations` in
+  `the_dispatch_table_holds_all_sixty_five_operations` in
   `src/command/tests.rs`.

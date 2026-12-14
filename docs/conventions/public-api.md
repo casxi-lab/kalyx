@@ -492,11 +492,13 @@ does not name it, and the contract of its component says so at its rule:
   `execute("principal-root")`), `execute("complex-equal")` (canonical
   representation equality wrapped in `Answer::Query`),
   `resolve_number_field_embedding`, `number_field_from_polynomial`,
-  `number_field_from_embedding`, `number_field_embedding`, and
-  `format_number_field` (0-based `(Re, Im)` complex root indexing and `"x"`
-  minimal-polynomial display variable), and `FieldElement` and
-  `evaluate_field_element` (fixed local generator `"a"` and $0^0 = 1$ power
-  convention);
+  `number_field_from_embedding`, `number_field_embedding`,
+  `format_number_field`, `parse_number_field`, and `execute("number-field")`
+  (0-based `(Re, Im)` complex root indexing and `"x"` minimal-polynomial display
+  variable), and `FieldElement`, `evaluate_field_element`, `parse_field_element`,
+  `execute("field-element")`, and `execute("field-value")` (fixed local generator
+  `"a"`, $0^0 = 1$ power convention, and `complex-embedding` nested frame at
+  the `field` operand index `1`);
 - in [real sets and univariate rational inequalities](../components/real-sets/contract.md#operations),
   `RealSet`, `RealInterval`, `parse_real_set`, and command entries `interval`,
   `set`, `set-union`, `set-intersect`, `set-difference`, `set-complement`, and

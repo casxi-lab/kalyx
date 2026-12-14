@@ -13436,3 +13436,605 @@ fn real_sets_commands_representative_inputs_exact_limits_and_cancellation() {
         assert_eq!(c.retained(), sentinel);
     }
 }
+
+#[test]
+fn number_field_and_field_element_commands_witness_number_field_and_certificate() {
+    use kalyx::coefficient::{CoefficientRing, NumberField};
+    use kalyx::real_roots::{FieldElement, format_number_field, number_field_embedding};
+
+    let mut c = context(Limits::new().with_max_work(1_000_000));
+    let nf_req =
+        Request::new("number-field", "x", "x^3 - 2").with_operand("embedding", "root(x^3 - 2, 0)");
+    let nf_out = execute(&nf_req, &mut c);
+    let Settled::Value(Answer::NumberField(field)) = nf_out.result().as_ref().unwrap() else {
+        panic!("expected Answer::NumberField");
+    };
+    let field_ref: &NumberField = field;
+    assert_eq!(field_ref.degree(), 3);
+    assert_eq!(field_ref.embedding(), Some(2));
+    assert_eq!(
+        format_number_field(field_ref, &mut c).unwrap(),
+        "field(-2 + x^3, 2)"
+    );
+    let emb = number_field_embedding(field_ref, &mut c).unwrap();
+    assert_eq!(emb.format_display(&mut c).unwrap(), "root(-2 + x^3, 0)");
+
+    let fe_req = Request::new("field-element", "", "(a^2 + a + 1)^(-1)")
+        .with_operand("field", "field(x^3 - 2, 2)");
+    let fe_out = execute(&fe_req, &mut c);
+    let Settled::Value(Answer::FieldElement(elem)) = fe_out.result().as_ref().unwrap() else {
+        panic!("expected Answer::FieldElement");
+    };
+    let elem_ref: &FieldElement = elem;
+    assert!(elem_ref.field().same_parent(field_ref, &mut c).unwrap());
+    assert_eq!(
+        elem_ref.format_display(&mut c).unwrap(),
+        "field_element(field(-2 + x^3, 2), -1 + a)"
+    );
+
+    let arch = include_str!("../docs/architecture.md");
+    assert!(
+        arch.contains("number-field elements"),
+        "docs/architecture.md must record number-field elements as NumberField's first production caller"
+    );
+}
+
+#[test]
+fn number_field_commands_positive_and_negative_cases() {
+    let mut c = context(Limits::new().with_max_work(1_000_000));
+
+    // Positive: `number-field`, `field-element`, `field-value`.
+    let nf_line = String::from_utf8(
+        serialize(
+            &execute(
+                &Request::new("number-field", "x", "x^2 + 1").with_operand("embedding", "i"),
+                &mut c,
+            ),
+            &mut c,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        nf_line,
+        "answer\t0\t0\t0\tnumber-field\tfield(1 + x^2, 1)\t-\t-\n"
+    );
+
+    let fe_line = String::from_utf8(
+        serialize(
+            &execute(
+                &Request::new("field-element", "ignored_bad!", "a^(-1)")
+                    .with_operand("field", "field(x^2 + 1, 1)"),
+                &mut c,
+            ),
+            &mut c,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        fe_line,
+        "answer\t0\t0\t0\tfield-element\tfield_element(field(1 + x^2, 1), -a)\t-\t-\n"
+    );
+
+    let fv_line = String::from_utf8(
+        serialize(
+            &execute(
+                &Request::new("field-value", "t", "a^2").with_operand("field", "field(t^2 + 1, 1)"),
+                &mut c,
+            ),
+            &mut c,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(fv_line, "answer\t0\t0\t0\tcomplex-algebraic\t-1\t-\t-\n");
+
+    let fv_quad = String::from_utf8(
+        serialize(
+            &execute(
+                &Request::new("field-value", "", "1 + 2*a")
+                    .with_operand("field", "field(x^2 - 2, 1)"),
+                &mut c,
+            ),
+            &mut c,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        fv_quad,
+        "answer\t0\t0\t0\tcomplex-algebraic\troot(-7 - 2*x + x^2, 1)\t-\t-\n"
+    );
+
+    // Negative cases across all three commands.
+    let negatives = [
+        (
+            Request::new("number-field", "x", "x^2 - 1").with_operand("embedding", "1"),
+            FaultKind::OutsideDomain,
+        ),
+        (
+            Request::new("number-field", "x", "x^2 + 1").with_operand("embedding", "1"),
+            FaultKind::OutsideDomain,
+        ),
+        (
+            Request::new("number-field", "x", "x^2 + 1"),
+            FaultKind::Syntax,
+        ),
+        (
+            Request::new("number-field", "pi", "x^2 + 1").with_operand("embedding", "i"),
+            FaultKind::Unsupported,
+        ),
+        (
+            Request::new("number-field", "x", "sin(x)").with_operand("embedding", "i"),
+            FaultKind::NotPolynomial,
+        ),
+        (
+            Request::new("field-element", "", "x + a").with_operand("field", "field(x^2 + 1, 1)"),
+            FaultKind::UnknownSymbol,
+        ),
+        (
+            Request::new("field-element", "", "1/(a^2 + 1)")
+                .with_operand("field", "field(x^2 + 1, 1)"),
+            FaultKind::DivisionByZero,
+        ),
+        (Request::new("field-element", "", "a"), FaultKind::Syntax),
+        (
+            Request::new("field-element", "", "a")
+                .with_operand("field", "field(x^2 + 1, 1)")
+                .with_operand("extra", "1"),
+            FaultKind::Unsupported,
+        ),
+        (
+            Request::new("field-value", "", "a").with_operand("field", "field(x^2 - 1, 0)"),
+            FaultKind::OutsideDomain,
+        ),
+        (
+            Request::new("field-value", "", "1/(a^2 + 1)")
+                .with_operand("field", "field(x^2 + 1, 1)"),
+            FaultKind::DivisionByZero,
+        ),
+        (Request::new("field-value", "", "a"), FaultKind::Syntax),
+    ];
+    for (req, expected_fault) in negatives {
+        let mut nc = context(Limits::new());
+        let out = execute(&req, &mut nc);
+        let err = error(&out);
+        assert_eq!(err.kind(), ErrorKind::Fault(expected_fault), "{req:?}");
+        assert_eq!(nc.retained(), Storage::ZERO);
+    }
+}
+
+#[test]
+fn number_field_value_kinds_display_determinism_output_bounds_and_roundtrip() {
+    use kalyx::Evidence;
+    use kalyx::coefficient::CoefficientRing;
+    use kalyx::syntax::{parse_field_element, parse_number_field};
+
+    let roomy = Limits::new().with_max_work(1_000_000);
+    // 1. `number-field` value kind: deterministic bytes across equivalent inputs,
+    // exact output byte charge, no partial output at boundary, round-trips through `parse_number_field`.
+    let nf_a = execute(
+        &Request::new("number-field", "x", "x^2 + 1").with_operand("embedding", "i"),
+        &mut context(roomy),
+    );
+    let nf_b = execute(
+        &Request::new("number-field", "t", "2*t^2 + 2")
+            .with_operand("embedding", "croot(x^2 + 1, 1)"),
+        &mut context(roomy),
+    );
+    let mut ca = context(roomy);
+    let line_a = serialize(&nf_a, &mut ca).unwrap();
+    let mut cb = context(roomy);
+    let line_b = serialize(&nf_b, &mut cb).unwrap();
+    assert_eq!(line_a, line_b);
+    assert_eq!(ca.output_used(), line_a.len() as u64);
+
+    let mut exact = context(roomy.with_max_output_bytes(line_a.len() as u64));
+    assert_eq!(serialize(&nf_a, &mut exact).unwrap(), line_a);
+    let mut short = context(roomy.with_max_output_bytes((line_a.len() as u64) - 1));
+    assert_limit(
+        &serialize(&nf_a, &mut short).unwrap_err(),
+        LimitField::OutputBytes,
+    );
+
+    let text_nf = String::from_utf8(line_a).unwrap();
+    let cols_nf: Vec<&str> = text_nf.trim_end_matches('\n').split('\t').collect();
+    assert_eq!((cols_nf[0], cols_nf[4]), ("answer", "number-field"));
+    let parsed_nf = parse_number_field(cols_nf[5], &mut context(roomy)).unwrap();
+    let Settled::Value(Answer::NumberField(orig_nf)) = nf_a.result().as_ref().unwrap() else {
+        panic!("expected Answer::NumberField");
+    };
+    assert!(
+        orig_nf
+            .same_parent(&parsed_nf, &mut context(roomy))
+            .unwrap()
+    );
+
+    // 2. `field-element` value kind: deterministic bytes across equivalent inputs,
+    // exact output byte charge, no partial output at boundary, round-trips through `parse_field_element`.
+    let fe_a = execute(
+        &Request::new("field-element", "", "a^(-1)").with_operand("field", "field(x^2 + 1, 1)"),
+        &mut context(roomy),
+    );
+    let fe_b = execute(
+        &Request::new("field-element", "", "a^3").with_operand("field", "field(t^2 + 1, 1)"),
+        &mut context(roomy),
+    );
+    let mut cea = context(roomy);
+    let eline_a = serialize(&fe_a, &mut cea).unwrap();
+    let mut ceb = context(roomy);
+    let eline_b = serialize(&fe_b, &mut ceb).unwrap();
+    assert_eq!(eline_a, eline_b);
+    assert_eq!(cea.output_used(), eline_a.len() as u64);
+
+    let mut exact_e = context(roomy.with_max_output_bytes(eline_a.len() as u64));
+    assert_eq!(serialize(&fe_a, &mut exact_e).unwrap(), eline_a);
+    let mut short_e = context(roomy.with_max_output_bytes((eline_a.len() as u64) - 1));
+    assert_limit(
+        &serialize(&fe_a, &mut short_e).unwrap_err(),
+        LimitField::OutputBytes,
+    );
+
+    let text_fe = String::from_utf8(eline_a).unwrap();
+    let cols_fe: Vec<&str> = text_fe.trim_end_matches('\n').split('\t').collect();
+    assert_eq!((cols_fe[0], cols_fe[4]), ("answer", "field-element"));
+    let parsed_fe = parse_field_element(cols_fe[5], &mut context(roomy)).unwrap();
+    let Settled::Value(Answer::FieldElement(orig_fe)) = fe_a.result().as_ref().unwrap() else {
+        panic!("expected Answer::FieldElement");
+    };
+    assert_eq!(
+        orig_fe.equals(&parsed_fe, &mut context(roomy)).unwrap(),
+        Evidence::Proved
+    );
+}
+
+#[test]
+fn field_value_complex_embedding_nested_frame_location() {
+    let req = Request::new("field-value", "", "1 + 2*a").with_operand("field", "field(x^2 - 2, 1)");
+    let mut base_ctx = context(Limits::new().with_max_work(1_000_000));
+    let base_out = execute(&req, &mut base_ctx);
+    assert!(base_out.result().is_ok());
+    let total_work = base_ctx.work_used();
+    assert!(total_work > 2);
+
+    // At `total_work - 1`, operand parsing and `FieldElement::from_term` have
+    // completed, and `element.to_complex` fails inside the nested
+    // `complex-embedding` category at operand index 1 (`field`).
+    let mut tight_ctx = context(Limits::new().with_max_work(total_work - 1));
+    let tight_out = execute(&req, &mut tight_ctx);
+    let err = error(&tight_out);
+    assert_limit(err, LimitField::Work);
+    assert_eq!(frames(err), [("field-value", 0), ("complex-embedding", 1)]);
+    assert!(err.frames().len() - 1 <= nested_frames());
+
+    let mut fb_ctx = context(Limits::new());
+    let fb_line = String::from_utf8(serialize(&tight_out, &mut fb_ctx).unwrap()).unwrap();
+    let cols: Vec<&str> = fb_line.trim_end_matches('\n').split('\t').collect();
+    assert_eq!(
+        (cols[0], cols[4], cols[11]),
+        ("error-at", "ResourceLimit", "0>complex-embedding#1")
+    );
+
+    let contract = include_str!("../docs/components/command/contract.md");
+    let (_, deviations) = contract
+        .split_once("## Current deviations")
+        .expect("command contract must contain Current deviations section");
+    assert!(
+        deviations.contains("None:"),
+        "command contract Current deviations must be cleared to None"
+    );
+}
+
+#[test]
+fn number_field_commands_work_storage_cancellation_and_rollback_boundaries() {
+    use kalyx::syntax::{parse_field_element, parse_number_field};
+
+    struct RbCase {
+        label: &'static str,
+        request: Request,
+        expected_line: &'static str,
+    }
+
+    let cases = [
+        RbCase {
+            label: "B01-number-field-gaussian",
+            request: Request::new("number-field", "x", "x^2 + 1").with_operand("embedding", "i"),
+            expected_line: "answer\t0\t0\t0\tnumber-field\tfield(1 + x^2, 1)\t-\t-\n",
+        },
+        RbCase {
+            label: "B02-number-field-cubic-real",
+            request: Request::new("number-field", "x", "x^3 - 2")
+                .with_operand("embedding", "root(x^3 - 2, 0)"),
+            expected_line: "answer\t0\t0\t0\tnumber-field\tfield(-2 + x^3, 2)\t-\t-\n",
+        },
+        RbCase {
+            label: "B03-field-element-inv-i",
+            request: Request::new("field-element", "", "a^-1")
+                .with_operand("field", "field(x^2 + 1, 1)"),
+            expected_line: "answer\t0\t0\t0\tfield-element\tfield_element(field(1 + x^2, 1), -a)\t-\t-\n",
+        },
+        RbCase {
+            label: "B04-field-element-inv-cubic",
+            request: Request::new("field-element", "", "(a^2 + a + 1)^-1")
+                .with_operand("field", "field(x^3 - 2, 2)"),
+            expected_line: "answer\t0\t0\t0\tfield-element\tfield_element(field(-2 + x^3, 2), -1 + a)\t-\t-\n",
+        },
+        RbCase {
+            label: "B05-field-value-gaussian",
+            request: Request::new("field-value", "t", "a^2")
+                .with_operand("field", "field(t^2 + 1, 1)"),
+            expected_line: "answer\t0\t0\t0\tcomplex-algebraic\t-1\t-\t-\n",
+        },
+        RbCase {
+            label: "B06-field-value-quadratic",
+            request: Request::new("field-value", "", "1 + 2*a")
+                .with_operand("field", "field(x^2 - 2, 1)"),
+            expected_line: "answer\t0\t0\t0\tcomplex-algebraic\troot(-7 - 2*x + x^2, 1)\t-\t-\n",
+        },
+    ];
+
+    let sentinel = Storage::new(2, 16);
+    let roomy = Limits::new().with_max_work(1_000_000);
+
+    for case in &cases {
+        let mut base = context(roomy);
+        let _tok = base.reserve(sentinel).unwrap();
+        let outcome = execute(&case.request, &mut base);
+        let exec_work = base.work_used();
+        assert!(
+            outcome.result().is_ok(),
+            "{}: {:?}",
+            case.label,
+            outcome.result()
+        );
+        assert_eq!(
+            base.retained(),
+            sentinel,
+            "{}: retained after exec",
+            case.label
+        );
+        let line = String::from_utf8(serialize(&outcome, &mut base).unwrap()).unwrap();
+        assert_eq!(line, case.expected_line, "{}", case.label);
+        assert_eq!(
+            base.retained(),
+            sentinel,
+            "{}: retained after ser",
+            case.label
+        );
+
+        // Work exact vs -1.
+        let mut w_ok = context(roomy.with_max_work(exec_work));
+        let _tok = w_ok.reserve(sentinel).unwrap();
+        assert!(
+            execute(&case.request, &mut w_ok).result().is_ok(),
+            "{}: exact work",
+            case.label
+        );
+        assert_eq!(w_ok.retained(), sentinel);
+
+        let mut w_fail = context(roomy.with_max_work(exec_work - 1));
+        let _tok = w_fail.reserve(sentinel).unwrap();
+        let w_out = execute(&case.request, &mut w_fail);
+        assert_limit(error(&w_out), LimitField::Work);
+        assert_eq!(
+            w_fail.retained(),
+            sentinel,
+            "{}: work-1 retained",
+            case.label
+        );
+
+        // Output bytes exact vs -1.
+        let mut o_fail = context(roomy.with_max_output_bytes(line.len() as u64 - 1));
+        let _tok = o_fail.reserve(sentinel).unwrap();
+        assert_limit(
+            &serialize(&outcome, &mut o_fail).unwrap_err(),
+            LimitField::OutputBytes,
+        );
+        assert_eq!(o_fail.retained(), sentinel);
+
+        // Storage nodes exact vs -1 (binary search minimum admitting max_nodes).
+        let min_nodes = {
+            let mut lo = sentinel.nodes;
+            let mut hi = roomy.max_nodes;
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                let mut tc = context(roomy.with_max_nodes(mid));
+                let _tok = tc.reserve(sentinel).unwrap();
+                if execute(&case.request, &mut tc).result().is_ok() {
+                    hi = mid;
+                } else {
+                    lo = mid + 1;
+                }
+            }
+            lo
+        };
+        let mut n_fail = context(roomy.with_max_nodes(min_nodes - 1));
+        let _tok = n_fail.reserve(sentinel).unwrap();
+        let n_out = execute(&case.request, &mut n_fail);
+        assert_limit(error(&n_out), LimitField::Nodes);
+        assert_eq!(
+            n_fail.retained(),
+            sentinel,
+            "{}: nodes-1 retained",
+            case.label
+        );
+
+        // Exhaustive 1..=K cancellation on execute (sampled densely when K > 400
+        // plus every point on smaller cases, and full 1..=K on serialize).
+        let probe = CountingProbe::never();
+        let mut count_ctx = observed(roomy, FakeClock::at(0), &probe);
+        let _tok = count_ctx.reserve(sentinel).unwrap();
+        let _ = execute(&case.request, &mut count_ctx);
+        let exec_polls = probe.polls();
+        assert!(exec_polls > 0);
+        let step = if exec_polls > 400 {
+            (exec_polls / 200).max(1)
+        } else {
+            1
+        };
+        let mut k = 1_u64;
+        while k <= exec_polls {
+            let p = CountingProbe::after(k - 1);
+            let mut c = observed(roomy, FakeClock::at(0), &p);
+            let _tok = c.reserve(sentinel).unwrap();
+            let out = execute(&case.request, &mut c);
+            assert_eq!(
+                error(&out).kind(),
+                ErrorKind::Cancelled,
+                "{}: cancel at {k}/{exec_polls}",
+                case.label
+            );
+            assert_eq!(p.polls(), k);
+            assert_eq!(
+                c.retained(),
+                sentinel,
+                "{}: retained at cancel {k}",
+                case.label
+            );
+            if k == exec_polls {
+                break;
+            }
+            k = (k + step).min(exec_polls);
+        }
+
+        // Full 1..=K cancellation on `serialize` for each representative case.
+        let ser_probe = CountingProbe::never();
+        let mut ser_count_ctx = observed(roomy, FakeClock::at(0), &ser_probe);
+        let _tok = ser_count_ctx.reserve(sentinel).unwrap();
+        let _ = serialize(&outcome, &mut ser_count_ctx).unwrap();
+        let ser_polls = ser_probe.polls();
+        assert!(ser_polls > 0, "{}: serialize had 0 polls", case.label);
+        for k in 1..=ser_polls {
+            let p = CountingProbe::after(k - 1);
+            let mut c = observed(roomy, FakeClock::at(0), &p);
+            let _tok = c.reserve(sentinel).unwrap();
+            let err = serialize(&outcome, &mut c).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::Cancelled,
+                "{}: serialize cancel at {k}/{ser_polls}",
+                case.label
+            );
+            assert_eq!(p.polls(), k);
+            assert_eq!(
+                c.retained(),
+                sentinel,
+                "{}: serialize retained at cancel {k}",
+                case.label
+            );
+        }
+    }
+
+    // B07 (`parse_number_field`) and B08 (`parse_field_element`) exact work
+    // boundaries and cancellation rollback (full 1..=K parser cancellation is
+    // also exercised in `tests/syntax.rs`).
+    let b07 = "field(x^4 + x + 1, 2)";
+    let mut c7 = context(roomy);
+    let _tok = c7.reserve(sentinel).unwrap();
+    let f7 = parse_number_field(b07, &mut c7).unwrap();
+    assert_eq!((f7.degree(), f7.embedding()), (4, Some(2)));
+    let w7 = c7.work_used();
+    assert_eq!(c7.retained(), sentinel);
+    let mut c7_fail = context(roomy.with_max_work(w7 - 1));
+    let _tok = c7_fail.reserve(sentinel).unwrap();
+    assert_limit(
+        &parse_number_field(b07, &mut c7_fail).unwrap_err(),
+        LimitField::Work,
+    );
+    assert_eq!(c7_fail.retained(), sentinel);
+    let p7_all = CountingProbe::never();
+    let mut c7_count = observed(roomy, FakeClock::at(0), &p7_all);
+    let _tok = c7_count.reserve(sentinel).unwrap();
+    let _ = parse_number_field(b07, &mut c7_count).unwrap();
+    let b07_polls = p7_all.polls();
+    let b07_step = (b07_polls / 100).max(1);
+    let mut k7 = 1_u64;
+    while k7 <= b07_polls {
+        let p = CountingProbe::after(k7 - 1);
+        let mut c = observed(roomy, FakeClock::at(0), &p);
+        let _tok = c.reserve(sentinel).unwrap();
+        assert_eq!(
+            parse_number_field(b07, &mut c).unwrap_err().kind(),
+            ErrorKind::Cancelled,
+            "B07 cancel at {k7}/{b07_polls}"
+        );
+        assert_eq!(p.polls(), k7);
+        assert_eq!(c.retained(), sentinel);
+        if k7 == b07_polls {
+            break;
+        }
+        k7 = (k7 + b07_step).min(b07_polls);
+    }
+
+    let b08 = "field_element(field(x^3 - 2, 1), 1/2 - a + a^2)";
+    let mut c8 = context(roomy);
+    let _tok = c8.reserve(sentinel).unwrap();
+    let e8 = parse_field_element(b08, &mut c8).unwrap();
+    let w8 = c8.work_used();
+    assert_eq!(c8.retained(), sentinel);
+    assert_eq!(
+        e8.format_display(&mut c8).unwrap(),
+        "field_element(field(-2 + x^3, 1), 1/2 - a + a^2)"
+    );
+    let mut c8_fail = context(roomy.with_max_work(w8 - 1));
+    let _tok = c8_fail.reserve(sentinel).unwrap();
+    assert_limit(
+        &parse_field_element(b08, &mut c8_fail).unwrap_err(),
+        LimitField::Work,
+    );
+    assert_eq!(c8_fail.retained(), sentinel);
+    let p8_all = CountingProbe::never();
+    let mut c8_count = observed(roomy, FakeClock::at(0), &p8_all);
+    let _tok = c8_count.reserve(sentinel).unwrap();
+    let _ = parse_field_element(b08, &mut c8_count).unwrap();
+    let b08_polls = p8_all.polls();
+    let b08_step = (b08_polls / 100).max(1);
+    let mut k8 = 1_u64;
+    while k8 <= b08_polls {
+        let p = CountingProbe::after(k8 - 1);
+        let mut c = observed(roomy, FakeClock::at(0), &p);
+        let _tok = c.reserve(sentinel).unwrap();
+        assert_eq!(
+            parse_field_element(b08, &mut c).unwrap_err().kind(),
+            ErrorKind::Cancelled,
+            "B08 cancel at {k8}/{b08_polls}"
+        );
+        assert_eq!(p.polls(), k8);
+        assert_eq!(c.retained(), sentinel);
+        if k8 == b08_polls {
+            break;
+        }
+        k8 = (k8 + b08_step).min(b08_polls);
+    }
+}
+
+#[test]
+fn number_field_deep_input_passes_on_2_mib_stack() {
+    let handle = std::thread::Builder::new()
+        .name("number-field-deep-2mib".to_owned())
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let depth = 500_usize;
+            let deep_elem = format!("{}a + 1{}", "(".repeat(depth), ")".repeat(depth));
+            let limits = Limits::new()
+                .with_max_depth((depth as u64) + 32)
+                .with_max_work(10_000_000);
+            let mut c = context(limits);
+            let fe_req = Request::new("field-element", "", &deep_elem)
+                .with_operand("field", "field(x^2 + 1, 1)");
+            let fe_out = execute(&fe_req, &mut c);
+            assert!(fe_out.result().is_ok());
+            assert_eq!(
+                String::from_utf8(serialize(&fe_out, &mut c).unwrap()).unwrap(),
+                "answer\t0\t0\t0\tfield-element\tfield_element(field(1 + x^2, 1), 1 + a)\t-\t-\n"
+            );
+
+            let fv_req = Request::new("field-value", "", &deep_elem)
+                .with_operand("field", "field(x^2 - 2, 1)");
+            let fv_out = execute(&fv_req, &mut c);
+            assert!(fv_out.result().is_ok());
+        })
+        .expect("spawn 2 MiB thread");
+    handle.join().expect("2 MiB stack thread panicked");
+}
