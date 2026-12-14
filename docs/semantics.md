@@ -1,13 +1,15 @@
 # Input syntax and semantics
 
 This document states the one grammar of the input of kalyx, the text of an
-expression, condition, binding, assumption scope or real set that a request
-gives to the library, and how that text becomes a term of the
-[term core](components/terms/contract.md), an
-[assumption scope](components/assumptions/contract.md) or a
-[canonical real set](components/real-sets/contract.md). The parser exposes
-five entry points in `kalyx::syntax`: `parse` (also `kalyx::parse`),
-`parse_condition`, `parse_binding`, `parse_scope` and `parse_real_set`. Its
+expression, condition, binding, assumption scope, real set, embedded number
+field, or number-field element that a request gives to the library, and how
+that text becomes a term of the [term core](components/terms/contract.md), an
+[assumption scope](components/assumptions/contract.md), a
+[canonical real set](components/real-sets/contract.md), or an
+[embedded number field or field element](components/real-roots/contract.md). The
+parser exposes seven entry points in `kalyx::syntax`: `parse` (also
+`kalyx::parse`), `parse_condition`, `parse_binding`, `parse_scope`,
+`parse_real_set`, `parse_number_field`, and `parse_field_element`. Its
 [contract](components/syntax/contract.md) states the limits of the parser
 with their measures, its charges, its spans and errors, and its tests. The
 section [output lines](#output-lines) states the bytes of the one output
@@ -24,10 +26,11 @@ real and complex algebraic literals `root(p, k)` and `croot(p, k)`, the binary
 operators `+`, `-`, `*`, `/` and `^`, parentheses and unary minus), conditions (`true`, `false`, comparisons `==`, `!=`, `<`, `<=`, `>`, `>=`,
 property predicates `is_<property>`, `defined`, and the connectives `not`,
 `and` and `or`), bindings (`identifier = expression`), assumption scopes
-(`identifier: property, ...`) and real sets (`reals()`, `union(...)`, and the
+(`identifier: property, ...`), real sets (`reals()`, `union(...)`, and the
 eight interval constructors `Icc`, `Ico`, `Ioc`, `Ioo`, `Ici`, `Iic`, `Ioi`
-and `Iio`), and is implemented in `src/syntax.rs` and
-`src/syntax/`. Later releases extend it as
+and `Iio`), embedded number fields (`field(p, k)`), and self-contained
+number-field elements (`field_element(field(p, k), e)`), and is implemented in
+`src/syntax.rs` and `src/syntax/`. Later releases extend it as
 [the single-grammar rule](#the-single-grammar-rule) states. The output lines
 are implemented in `src/command/line.rs`, and the command-line program in
 `src/main.rs`.
@@ -35,7 +38,8 @@ are implemented in `src/command/line.rs`, and the command-line program in
 ## The single-grammar rule
 
 kalyx has one input grammar. Every expression, condition, binding,
-assumption scope and real set that the library reads is read by this grammar, and a feature
+assumption scope, real set, embedded number field, and field element that the
+library reads is read by this grammar, and a feature
 that needs more syntax extends this grammar; it never writes a scanner or a
 parser of its own. An extension only adds productions for input that the
 grammar rejects, and never changes the meaning or the canonical form of input
@@ -61,6 +65,8 @@ condition_input = condition ;
 binding_input   = binding ;
 scope_input     = fact , { "," , fact } ;
 set_input       = set ;
+field_input     = field ;
+element_input   = element ;
 
 expression      = term , { ( "+" | "-" ) , term } ;
 term            = unary , { ( "*" | "/" ) , unary } ;
@@ -106,6 +112,9 @@ set             = "reals" , "(" , ")"
                 | interval ;
 interval        = ( "Icc" | "Ico" | "Ioc" | "Ioo" ) , "(" , expression , "," , expression , ")"
                 | ( "Ici" | "Iic" | "Ioi" | "Iio" ) , "(" , expression , ")" ;
+
+field           = "field" , "(" , expression , "," , expression , ")" ;
+element         = "field_element" , "(" , field , "," , expression , ")" ;
 
 number          = digit , { digit } , [ "." , digit , { digit } ] ;
 identifier      = ( letter | "_" ) , { letter | digit | "_" } ;
@@ -224,6 +233,15 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
   expressions), all ten names — along with `inf` and `empty` — remain
   ordinary symbols, and calling any of them in value position fails with
   `Syntax` at the head name alone.
+- **Number fields and field elements.** In `field_input`, the sole top-level
+  head is `field` (arity 2: a univariate irreducible rational polynomial
+  expression `p` in one local variable and a 0-based canonical complex
+  embedding index `k`). In `element_input`, the sole top-level head is
+  `field_element` (arity 2: a `field(p, k)` constructor followed by an
+  `expression` in the local generator `a`; any free symbol other than `a` in
+  the canonical term of `e` fails with `UnknownSymbol`). In value position (`input` and embedded expressions), both
+  `field` and `field_element` remain ordinary symbols, and calling either of
+  them in value position fails with `Syntax` at the head name alone.
 
 ### What the grammar does not contain
 
@@ -252,12 +270,14 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
 ## From syntax to terms
 
 The parser reads the whole input first, and only then builds the term,
-assumption scope or real set, so every syntax error, unknown call head, arity
-mismatch, duplicate binding and parser limit is reported before any term,
-scope or real set is built. Terms are built through the constructors of the
-term core, which keep them in canonical form, scopes through
-`Assumptions::with`, and real sets through `evaluate_algebraic_term` and
-`RealSet`:
+assumption scope, real set, embedded number field, or field element, so every
+syntax error, unknown call head, arity mismatch, duplicate binding and parser
+limit is reported before any term, scope, real set, number field, or field
+element is built. Terms are built through the constructors of the term core,
+which keep them in canonical form, scopes through `Assumptions::with`, real
+sets through `evaluate_algebraic_term` and `RealSet`, and number fields and
+field elements through `PolynomialRing::expand`,
+`number_field_from_polynomial`, and `FieldElement::from_term`:
 
 | Syntax | Result |
 | --- | --- |
@@ -287,6 +307,8 @@ term core, which keep them in canonical form, scopes through
 | `union()` / `union(I1, ...)` (`set_input`) | `RealSet::empty` folded left to right with `RealSet::union` over each interval |
 | `Icc`/`Ico`/`Ioc`/`Ioo(a, b)` (`set_input`) | evaluates `a` and `b` via `evaluate_algebraic_term` and builds `RealSet::interval` with matching closed/open finite endpoints |
 | `Ici`/`Iic`/`Ioi`/`Iio(a)` (`set_input`) | evaluates `a` via `evaluate_algebraic_term` and builds the matching closed/open ray via `RealSet::interval` |
+| `field(p, k)` (`field_input`) | expands the univariate rational polynomial `p` in its unique local symbol, evaluates non-negative integer `k`, and builds an embedded `NumberField` via `number_field_from_polynomial` |
+| `field_element(field(p, k), e)` (`element_input`) | builds `field(p, k)` and reduces `e` in the local generator `a` via `FieldElement::from_term` |
 
 - **Order.** Operands are built before their operation, from left to right,
   and the first failure ends the request. In a chain, the operand after a
@@ -329,9 +351,11 @@ term core, which keep them in canonical form, scopes through
 The [display text](components/terms/contract.md#display) of every canonical
 value term that the term core builds is input of `parse` that reads back as
 the same term, the display text of every canonical condition term is input
-of `parse_condition` that reads back as the same condition, and the display
+of `parse_condition` that reads back as the same condition, the display
 text of every canonical real set is input of `parse_real_set` that reads back
-as the same `RealSet`:
+as the same `RealSet`, and the display text of every embedded number field or
+field element is input of `parse_number_field` or `parse_field_element` that
+reads back as the same `NumberField` or `FieldElement`:
 
 - a number is its integer or fraction, `-3/4`, which reads as $-3$ divided
   by 4, since a unary minus binds more tightly than `/`;
@@ -359,7 +383,12 @@ as the same `RealSet`:
 - a canonical real set writes `union()`, `reals()`, a single interval head
   `Icc`/`Ico`/`Ioc`/`Ioo`/`Ici`/`Iic`/`Ioi`/`Iio`, or `union(I1, I2, ...)` in
   ascending order, each of which `parse_real_set` reads back as the same
-  `RealSet`.
+  `RealSet`;
+- an embedded number field writes `field(m, k)` (with monic minimal polynomial
+  `m` in `x` and 0-based complex root index `k`), which `parse_number_field`
+  reads back as the same `NumberField`, and a field element writes
+  `field_element(field(m, k), e)` (with reduced representative `e` in `a`),
+  which `parse_field_element` reads back as the same `FieldElement`.
 
 Display text is read under the limits of the request like any other input,
 and it can need more than its term. Its syntax depth can exceed the depth of
@@ -389,8 +418,9 @@ of a call, the right-hand side of a binding `=` and the right-hand side of a
 comparison, so `1+2+3` has the depth 2, a tower `2^3^4` the depth 3,
 `union(Icc(0, 1))` the depth 3 and 127 nested parentheses around a number the
 depth 128; and each primary, unary minus, binary operator, call, variable
-slot, binding name and `=`, comparison, scope fact and set or interval
-constructor counts as a syntax node, while parentheses add none.
+slot, binding name and `=`, comparison, scope fact, set or interval
+constructor, and `field`/`field_element` constructor counts as a syntax node,
+while parentheses add none.
 
 ## Output lines
 

@@ -277,6 +277,55 @@ pub(crate) struct SyntaxSetTree {
     pub(crate) tree: SyntaxTree,
 }
 
+/// One parsed `field(polynomial, index)` construct in `field_input` or
+/// `element_input`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SyntaxFieldNode {
+    /// Index of the defining polynomial expression root in the shared syntax tree.
+    pub(crate) polynomial: usize,
+    /// Byte range of the polynomial expression, including outer parentheses.
+    pub(crate) polynomial_range: SyntaxRange,
+    /// Index of the canonical embedding index expression root in the shared syntax tree.
+    pub(crate) index: usize,
+    /// Byte range of the embedding index expression, including outer parentheses.
+    pub(crate) index_range: SyntaxRange,
+    /// Whole byte range of the `field(...)` call from its head through its closing `)`.
+    pub(crate) range: SyntaxRange,
+}
+
+/// The parsed form of a `field_input`: its `field(p, k)` node and one shared
+/// postorder syntax tree holding the polynomial and index expressions.
+#[derive(Debug)]
+pub(crate) struct SyntaxFieldTree {
+    /// Top-level `field(p, k)` node.
+    pub(crate) field: SyntaxFieldNode,
+    /// Shared postorder tree of the polynomial and index expressions.
+    pub(crate) tree: SyntaxTree,
+}
+
+/// One parsed `field_element(field(p, k), e)` construct in `element_input`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SyntaxFieldElementNode {
+    /// Parsed parent number field `field(p, k)`.
+    pub(crate) field: SyntaxFieldNode,
+    /// Index of the element expression root in the shared syntax tree.
+    pub(crate) expr: usize,
+    /// Byte range of the element expression, including outer parentheses.
+    pub(crate) expr_range: SyntaxRange,
+    /// Whole byte range of the `field_element(...)` call from its head through its closing `)`.
+    pub(crate) range: SyntaxRange,
+}
+
+/// The parsed form of an `element_input`: its `field_element(field(p, k), e)`
+/// node and one shared postorder syntax tree holding `p`, `k`, and `e`.
+#[derive(Debug)]
+pub(crate) struct SyntaxFieldElementTree {
+    /// Top-level `field_element(field(p, k), e)` node.
+    pub(crate) element: SyntaxFieldElementNode,
+    /// Shared postorder tree of `p`, `k`, and `e`.
+    pub(crate) tree: SyntaxTree,
+}
+
 /// The text of `range` in `source`.
 ///
 /// # Errors

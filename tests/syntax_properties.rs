@@ -137,6 +137,8 @@ const ALGEBRAIC_ROUND_TRIP_SEED: u64 = 0x5EED_0000_0000_0107;
 const COMPLEX_ALGEBRAIC_ROUND_TRIP_SEED: u64 = 0x5EED_0000_0000_0108;
 const REAL_SET_ROUND_TRIP_SEED: u64 = 0x5EED_0000_0000_0109;
 const REAL_SET_RANDOM_SEED: u64 = 0x5EED_0000_0000_010A;
+const NUMBER_FIELD_ROUND_TRIP_SEED: u64 = 0x5EED_0000_0000_010B;
+const NUMBER_FIELD_RANDOM_SEED: u64 = 0x5EED_0000_0000_010C;
 
 /// The names reserved for constants, which are not symbols.
 const RESERVED: [&str; 3] = ["pi", "i", "undefined"];
@@ -5240,5 +5242,383 @@ fn seeded_2000_random_real_set_inputs_never_panic() {
     tally.require(
         property,
         &["ok", "syntax", "invalid_interval", "endpoint_fault"],
+    );
+}
+
+#[test]
+fn seeded_1000_number_field_and_field_element_display_parse_roundtrip() {
+    use kalyx::Evidence;
+    use kalyx::coefficient::{CoefficientRing, NumberField, Rationals};
+    use kalyx::polynomial::PolynomialRing;
+    use kalyx::real_roots::{
+        FieldElement, format_number_field, number_field_embedding, number_field_from_polynomial,
+    };
+    use kalyx::syntax::{parse_field_element, parse_number_field};
+
+    let property = "seeded_1000_number_field_and_field_element_display_parse_roundtrip";
+    let specs: [(&str, u64, &str); 21] = [
+        ("x - 1/2", 0, "deg1"),
+        ("x + 3", 0, "deg1"),
+        ("x^2 + 1", 0, "deg2"),
+        ("x^2 + 1", 1, "deg2"),
+        ("x^2 + x + 1", 0, "deg2"),
+        ("x^2 - 2", 0, "deg2"),
+        ("x^2 - 2", 1, "deg2"),
+        ("x^2 - 3", 1, "deg2"),
+        ("x^3 - 2", 0, "deg3"),
+        ("x^3 - 2", 1, "deg3"),
+        ("x^3 - 2", 2, "deg3"),
+        ("x^3 + x + 1", 0, "deg3"),
+        ("x^3 + x + 1", 1, "deg3"),
+        ("x^4 + 1", 0, "deg4"),
+        ("x^4 - 2", 0, "deg4"),
+        ("x^4 - 2", 1, "deg4"),
+        ("x^4 + x + 1", 2, "deg4"),
+        ("x^5 - 2", 0, "deg5"),
+        ("x^5 - 2", 4, "deg5"),
+        ("x^6 + x^3 + 1", 3, "deg6"),
+        ("x^6 - 2", 0, "deg6"),
+    ];
+
+    let mut setup_ctx = context(Limits::new().with_max_work(5_000_000));
+    let ring = PolynomialRing::new(Rationals, "x", &mut setup_ctx).unwrap();
+    let mut fields: Vec<(NumberField, &'static str, &'static str)> =
+        Vec::with_capacity(specs.len());
+    for (poly_src, emb, deg_bucket) in specs {
+        let term = parse(poly_src, &mut setup_ctx).unwrap();
+        let poly = ring.expand(&term, &mut setup_ctx).unwrap();
+        let field = number_field_from_polynomial(&poly, emb, &mut setup_ctx).unwrap();
+        let root = number_field_embedding(&field, &mut setup_ctx).unwrap();
+        let emb_bucket = if root.as_real().is_some() {
+            "real"
+        } else {
+            "non_real"
+        };
+        fields.push((field, deg_bucket, emb_bucket));
+    }
+
+    let mut seeds = SplitMix64(NUMBER_FIELD_ROUND_TRIP_SEED);
+    let mut tally = Tally::default();
+
+    for index in 0..ROUND_TRIPS {
+        let mut rng = SplitMix64(seeds.next());
+        let mut c = context(Limits::new().with_max_work(2_000_000));
+        let (field, deg_bucket, emb_bucket) = &fields[rng.index(fields.len())];
+
+        // 1. Round-trip `format_number_field -> parse_number_field`.
+        let field_text = format_number_field(field, &mut c).unwrap();
+        let parsed_field = parse_number_field(&field_text, &mut c).unwrap_or_else(|e| {
+            panic!("{property} case {index}: parse_number_field({field_text:?}) failed: {e}");
+        });
+        assert!(
+            field.same_parent(&parsed_field, &mut c).unwrap(),
+            "{property} case {index}: field round-trip mismatch for {field_text:?}"
+        );
+        assert_eq!(
+            format_number_field(&parsed_field, &mut c).unwrap(),
+            field_text
+        );
+
+        // 2. Build a random `FieldElement` (rational / negative / inverted / general).
+        let rand_coeff = |r: &mut SplitMix64, ctx: &mut Context| -> Rational {
+            let num = (r.below(11) as i64) - 5;
+            let den = 1 + (r.below(4) as i64);
+            Rational::new(Integer::from(num), Integer::from(den), ctx).unwrap()
+        };
+        let build_from_coeffs =
+            |f: &NumberField, coeffs: &[(u64, Rational)], ctx: &mut Context| -> FieldElement {
+                let mut sum_terms = Vec::with_capacity(coeffs.len());
+                let generator = Term::symbol("a", ctx).unwrap();
+                for (power, q) in coeffs {
+                    let c_term = Term::number(q.clone(), ctx).unwrap();
+                    if *power == 0 {
+                        sum_terms.push(c_term);
+                    } else {
+                        let p_term = generator.power(*power as i64, ctx).unwrap();
+                        sum_terms.push(Term::product(&[c_term, p_term], ctx).unwrap());
+                    }
+                }
+                let expr = if sum_terms.is_empty() {
+                    Term::number(Rational::from(0_i64), ctx).unwrap()
+                } else {
+                    Term::sum(&sum_terms, ctx).unwrap()
+                };
+                FieldElement::from_term(f.clone(), &expr, ctx).unwrap()
+            };
+        let deg = field.degree() as usize;
+        let (elem, kind_bucket) = match index % 4 {
+            0 => {
+                // Rational (including zero and negative fractions).
+                let q = if rng.below(5) == 0 {
+                    Rational::from(0_i64)
+                } else {
+                    rand_coeff(&mut rng, &mut c)
+                };
+                let term = Term::number(q, &mut c).unwrap();
+                (
+                    FieldElement::from_term(field.clone(), &term, &mut c).unwrap(),
+                    "rational",
+                )
+            }
+            1 => {
+                // Negative element (explicit negation of random non-zero polynomial in `a`).
+                let mut terms = Vec::with_capacity(deg);
+                for power in 0..deg {
+                    let q = rand_coeff(&mut rng, &mut c);
+                    if !q.is_zero() {
+                        terms.push((power as u64, q));
+                    }
+                }
+                if terms.is_empty() {
+                    terms.push((0, Rational::from(1_i64)));
+                }
+                let el = build_from_coeffs(field, &terms, &mut c);
+                (el.negate(&mut c).unwrap(), "negative")
+            }
+            2 => {
+                // Inverted non-zero element.
+                let mut terms = Vec::with_capacity(deg);
+                for power in 0..deg {
+                    let q = rand_coeff(&mut rng, &mut c);
+                    if !q.is_zero() {
+                        terms.push((power as u64, q));
+                    }
+                }
+                if terms.is_empty() {
+                    terms.push((0, Rational::from(1_i64)));
+                    if deg > 1 {
+                        terms.push((1, Rational::from(1_i64)));
+                    }
+                }
+                let el = build_from_coeffs(field, &terms, &mut c);
+                (el.inverse(&mut c).unwrap(), "inverted")
+            }
+            _ => {
+                // General element in `a`.
+                let mut terms = Vec::with_capacity(deg);
+                for power in 0..deg {
+                    let q = rand_coeff(&mut rng, &mut c);
+                    if !q.is_zero() {
+                        terms.push((power as u64, q));
+                    }
+                }
+                (build_from_coeffs(field, &terms, &mut c), "general")
+            }
+        };
+
+        // 3. Round-trip `FieldElement::format_display -> parse_field_element`.
+        let elem_text = elem.format_display(&mut c).unwrap();
+        let parsed_elem = parse_field_element(&elem_text, &mut c).unwrap_or_else(|e| {
+            panic!("{property} case {index}: parse_field_element({elem_text:?}) failed: {e}");
+        });
+        assert!(
+            parsed_elem
+                .field()
+                .same_parent(elem.field(), &mut c)
+                .unwrap(),
+            "{property} case {index}: element field mismatch for {elem_text:?}"
+        );
+        assert_eq!(
+            parsed_elem.equals(&elem, &mut c).unwrap(),
+            Evidence::Proved,
+            "{property} case {index}: element value mismatch for {elem_text:?}"
+        );
+        assert_eq!(parsed_elem.format_display(&mut c).unwrap(), elem_text);
+
+        tally.add(*deg_bucket, 1);
+        tally.add(*emb_bucket, 1);
+        tally.add(kind_bucket, 1);
+        tally.add("cases", 1);
+    }
+
+    assert_eq!(tally.get("cases"), ROUND_TRIPS);
+    tally.require(
+        property,
+        &[
+            "deg1", "deg2", "deg3", "deg4", "deg5", "deg6", "real", "non_real", "rational",
+            "negative", "inverted", "general",
+        ],
+    );
+}
+
+#[test]
+fn seeded_2000_random_number_field_inputs_never_panic() {
+    use kalyx::context::Storage;
+    use kalyx::syntax::{parse_field_element, parse_number_field};
+
+    let property = "seeded_2000_random_number_field_inputs_never_panic";
+    let tokens = [
+        "field",
+        "field_element",
+        "x",
+        "t",
+        "a",
+        "b",
+        "pi",
+        "i",
+        "sin",
+        "(",
+        ")",
+        ",",
+        "+",
+        "-",
+        "*",
+        "/",
+        "^",
+        "0",
+        "1",
+        "2",
+        "3",
+        " ",
+        "\t",
+        ":",
+        "λ",
+    ];
+    let good_fields = [
+        "field(x - 1, 0)",
+        "field(x^2 + 1, 0)",
+        "field(x^2 + 1, 1)",
+        "field(t^2 - 2, 1)",
+        "field(x^3 - 2, 2)",
+    ];
+    let bad_fields = [
+        "field(x^2 - 1, 0)",
+        "field(5, 0)",
+        "field(x + y, 0)",
+        "field(sin(x), 0)",
+        "field(x^2 + 1, 5)",
+        "field(x^2 + 1, -1)",
+        "field(x^2 + 1)",
+    ];
+    let exprs = [
+        "0",
+        "-1/2",
+        "a",
+        "a^2 + 1",
+        "a^(-1)",
+        "(a + 1)^(-1)",
+        "1/(a^2 + 1)",
+        "x + a",
+        "pi",
+        "sin(a)",
+        "1/0",
+        "a^(1/2)",
+    ];
+
+    let mut seeds = SplitMix64(NUMBER_FIELD_RANDOM_SEED);
+    let mut tally = Tally::default();
+
+    for index in 0..2_000_u64 {
+        let mut rng = SplitMix64(seeds.next());
+        let is_elem = index >= 1_000;
+        let local = index % 1_000;
+        let src = if local < 500 {
+            let len = rng.below(18) as usize;
+            let mut s = String::new();
+            for _ in 0..len {
+                s.push_str(tokens[rng.index(tokens.len())]);
+            }
+            s
+        } else if !is_elem {
+            match local % 4 {
+                0 => String::from(good_fields[rng.index(good_fields.len())]),
+                1 => String::from(bad_fields[rng.index(bad_fields.len())]),
+                2 => format!("field({}, {})", exprs[rng.index(exprs.len())], rng.below(4)),
+                _ => {
+                    let mut s = String::from(good_fields[rng.index(good_fields.len())]);
+                    let char_count = s.chars().count();
+                    let pos = rng.below(char_count as u64) as usize;
+                    let inject = tokens[rng.index(tokens.len())];
+                    let byte_idx = s.char_indices().nth(pos).map_or(s.len(), |(i, _)| i);
+                    s.insert_str(byte_idx, inject);
+                    s
+                }
+            }
+        } else {
+            match local % 4 {
+                0 => format!(
+                    "field_element({}, {})",
+                    good_fields[rng.index(good_fields.len())],
+                    exprs[rng.index(exprs.len())]
+                ),
+                1 => format!(
+                    "field_element({}, {})",
+                    bad_fields[rng.index(bad_fields.len())],
+                    exprs[rng.index(exprs.len())]
+                ),
+                2 => format!(
+                    "field_element({}, {}, a)",
+                    good_fields[rng.index(good_fields.len())],
+                    exprs[rng.index(exprs.len())]
+                ),
+                _ => {
+                    let mut s = format!(
+                        "field_element({}, {})",
+                        good_fields[rng.index(good_fields.len())],
+                        exprs[rng.index(exprs.len())]
+                    );
+                    let char_count = s.chars().count();
+                    let pos = rng.below(char_count as u64) as usize;
+                    let inject = tokens[rng.index(tokens.len())];
+                    let byte_idx = s.char_indices().nth(pos).map_or(s.len(), |(i, _)| i);
+                    s.insert_str(byte_idx, inject);
+                    s
+                }
+            }
+        };
+
+        let mut c = context(Limits::new().with_max_work(100_000));
+        let res = if is_elem {
+            parse_field_element(&src, &mut c).map(|_| ())
+        } else {
+            parse_number_field(&src, &mut c).map(|_| ())
+        };
+        assert_eq!(
+            c.retained(),
+            Storage::ZERO,
+            "{property} case {index}: retained leak for {src:?}"
+        );
+        match res {
+            Ok(()) => tally.add("ok", 1),
+            Err(err) => {
+                match err.kind() {
+                    ErrorKind::Fault(FaultKind::Syntax) => tally.add("syntax", 1),
+                    ErrorKind::Fault(FaultKind::UnknownSymbol) => tally.add("unknown_symbol", 1),
+                    ErrorKind::Fault(FaultKind::NotPolynomial) => tally.add("not_polynomial", 1),
+                    ErrorKind::Fault(FaultKind::OutsideDomain) => tally.add("outside_domain", 1),
+                    ErrorKind::Fault(FaultKind::DivisionByZero) => tally.add("div_by_zero", 1),
+                    ErrorKind::Fault(FaultKind::Unsupported | FaultKind::NonIntegerExponent) => {
+                        tally.add("other_fault", 1)
+                    }
+                    ErrorKind::ResourceLimit => tally.add("limit", 1),
+                    other => panic!(
+                        "{property} case {index}: unexpected error kind {other:?} for {src:?}"
+                    ),
+                }
+                let sp = err.span().unwrap_or_else(|| {
+                    panic!("{property} case {index}: missing span for {src:?} ({err})")
+                });
+                assert!(
+                    sp.end() <= src.len()
+                        && src.is_char_boundary(sp.start())
+                        && src.is_char_boundary(sp.end()),
+                    "{property} case {index}: invalid span {sp:?} for {src:?}"
+                );
+            }
+        }
+        tally.add("cases", 1);
+    }
+
+    assert_eq!(tally.get("cases"), 2_000);
+    tally.require(
+        property,
+        &[
+            "ok",
+            "syntax",
+            "unknown_symbol",
+            "not_polynomial",
+            "outside_domain",
+            "div_by_zero",
+        ],
     );
 }
