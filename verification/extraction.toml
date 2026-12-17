@@ -17,8 +17,16 @@ cfg = []
 linux-aarch64 = "aarch64-unknown-linux-gnu"
 darwin-arm64 = "aarch64-apple-darwin"
 
-# The root package, the kalyx library, extracted for 64-bit Arm Linux with
-# no features and no `cfg` settings. No target is registered, so nothing is
+# The root package, the kalyx library, extracted for the extraction triple
+# (64-bit Arm Linux, the triple of the `linux-aarch64` host of the
+# proof-tool image, whose standard library the toolchain installs with
+# itself): each target is extracted from the root package, and the gate
+# passes the triple to Cargo with `--target`. The gate passes no features
+# and no `cfg` settings, so both lists stay empty. Charon builds the
+# package in the dev profile: `debug_assert!` is checked only in what the
+# gate extracts, and `cfg!(debug_assertions)` differs between the
+# extraction and the release build of the library, which review alone keeps
+# out of the code that is proved. No target is registered, so nothing is
 # extracted from it yet.
 [package]
 triple = "aarch64-unknown-linux-gnu"
