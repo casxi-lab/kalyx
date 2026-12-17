@@ -5,10 +5,10 @@
 //! and of the kalyx package, one after another. Once it has passed, the
 //! second segment starts its lanes at once, and each lane runs its steps one
 //! after another: the debug lane holds the tests of xtask and of the kalyx
-//! package, the allocation check, and the documentation, commit message,
-//! workflow, Lean source, provable-subset and guard checks; the formal lane
-//! holds the formal step ([`formal`]), which runs `cargo xtask formal check`
-//! and the fixture replay in the pinned image. `--sequential` runs every
+//! package, the symbol check, the allocation check, and the documentation,
+//! commit message, workflow, Lean source, provable-subset and guard checks;
+//! the formal lane holds the formal step ([`formal`]), which runs
+//! `cargo xtask formal check` and the fixture replay in the pinned image. `--sequential` runs every
 //! step in one lane instead, in the order of [`steps`], which is also the
 //! order of the summary and of the receipt; each step keeps its lane there.
 //! `--skip-formal` records the formal step as not run, which CI does not
@@ -47,7 +47,7 @@ use yaml_rust2::YamlLoader;
 
 use crate::formal::{Layout, lean, process, toolchain as tools};
 use crate::repo::{Entry, Tree};
-use crate::{commits, docs, guard, receipt, subset, workflows};
+use crate::{commits, docs, guard, receipt, subset, symbols, workflows};
 
 /// The manifest of the xtask workspace, which the `fmt`, `clippy` and `test`
 /// steps cover, relative to the repository root.
@@ -392,6 +392,7 @@ pub fn steps(skip_formal: bool) -> Vec<Step> {
             Lane::Debug,
             vec![cargo_on(PACKAGE_MANIFEST, &["test", "--locked"], &[])],
         ),
+        internal("kalyx-symbols", Lane::Debug, Box::new(symbols::run)),
         commands(
             "kalyx-allocation",
             Lane::Debug,
@@ -887,13 +888,14 @@ mod tests {
     use crate::scratch::Scratch;
 
     /// The steps in the order in which `--sequential` runs them.
-    pub(super) const ORDER: [&str; 14] = [
+    pub(super) const ORDER: [&str; 15] = [
         "fmt",
         "clippy",
         "kalyx-fmt",
         "kalyx-clippy",
         "test",
         "kalyx-test",
+        "kalyx-symbols",
         "kalyx-allocation",
         "docs",
         "commits",
@@ -1140,6 +1142,7 @@ mod tests {
                 vec![
                     "test",
                     "kalyx-test",
+                    "kalyx-symbols",
                     "kalyx-allocation",
                     "docs",
                     "commits",
@@ -2001,6 +2004,7 @@ pub fn through_a_function_value(value: f64) -> f64 {
     #[test]
     fn clippy_disallows_every_libm_function_of_the_floats_and_their_traits() {
         let config = fs::read_to_string(repo::root().join("clippy.toml")).unwrap();
+        let mut expected = 0usize;
         for owner in [
             "f32",
             "f64",
@@ -2008,11 +2012,88 @@ pub fn through_a_function_value(value: f64) -> f64 {
             "num_traits::real::Real",
         ] {
             for name in crate::scan::LIBM {
+                expected += 1;
                 assert!(
                     config.contains(&format!("path = \"{owner}::{name}\"")),
                     "clippy.toml does not disallow {owner}::{name}"
                 );
             }
         }
+        for name in crate::scan::DISALLOWED_F64_METHODS
+            .iter()
+            .copied()
+            .chain(["mul_add"])
+        {
+            expected += 1;
+            assert!(
+                config.contains(&format!("path = \"f64::{name}\"")),
+                "clippy.toml does not disallow f64::{name}"
+            );
+        }
+        assert_eq!(expected, 115);
+        let actual = config
+            .lines()
+            .filter(|line| line.trim_start().starts_with("{ path = \""))
+            .count();
+        assert_eq!(actual, 115);
+    }
+
+    #[test]
+    fn disallowed_f64_methods_and_mul_add_outside_primitive_fma_fail_clippy() {
+        let package = Package::new();
+        package.append(
+            "src/lib.rs",
+            r#"
+pub fn bad_methods(a: f64, b: f64, c: f64) -> (f64, f64, f64, f64) {
+    (a.floor(), a.min(b), a.powi(3), a.mul_add(b, c))
+}
+"#,
+        );
+        package.fails(
+            "kalyx-clippy",
+            &[
+                "clippy::disallowed_methods",
+                "disallowed method `f64::floor`",
+                "disallowed method `f64::min`",
+                "disallowed method `f64::powi`",
+                "disallowed method `f64::mul_add`",
+            ],
+        );
+    }
+
+    #[test]
+    fn primitive_module_shape_passes_clippy_and_guard() {
+        let package = Package::new();
+        fs::create_dir_all(package.dir.join("src/binary64")).unwrap();
+        package.append("src/lib.rs", "\npub mod binary64;\n");
+        package.write("src/binary64.rs", "pub mod primitive;\n");
+        let primitive = r#"#![allow(
+    clippy::float_arithmetic,
+    reason = "the binary64 primitive module is the only code that computes with f64"
+)]
+
+pub fn add(a: f64, b: f64) -> f64 {
+    a + b
+}
+
+pub fn sqrt(a: f64) -> f64 {
+    a.sqrt()
+}
+
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the only permitted call to f64::mul_add"
+)]
+pub fn fma(a: f64, b: f64, c: f64) -> f64 {
+    a.mul_add(b, c)
+}
+"#;
+        package.write("src/binary64/primitive.rs", primitive);
+        package.passes("kalyx-clippy");
+        let std_list = ["f64::mul_add".to_string(), "f64::sqrt".to_string()];
+        let allowed = |path: &str| crate::guard::std_allows(&std_list, path);
+        let scanned = crate::scan::scan("src/binary64/primitive.rs", primitive, &allowed)
+            .expect("primitive parses");
+        assert_eq!(scanned.findings, Vec::new());
     }
 }

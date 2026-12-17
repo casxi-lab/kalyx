@@ -1,0 +1,2 @@
+# xtask is a workspace of its own for repository checks and proof tooling; the
+# root clippy.toml applies to the kalyx library package, not to xtask.

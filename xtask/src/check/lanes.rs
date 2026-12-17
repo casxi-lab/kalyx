@@ -733,6 +733,11 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_symbols_failure_stops_the_check() {
+        assert_fails_at("kalyx-symbols");
+    }
+
+    #[test]
     fn an_allocation_failure_stops_the_check() {
         assert_fails_at("kalyx-allocation");
     }

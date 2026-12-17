@@ -27,20 +27,50 @@
 //!   `catch_unwind`), or a `static mut` item;
 //! - a method call `.name(` or a path `f32::name` or `f64::name` (also
 //!   `<f64>::name`), where `name` is one of the transcendental functions in
-//!   [`LIBM`]. The scan sees names, not types: a call through a type alias,
-//!   a generic parameter or a trait such as `Float` is left to Clippy, whose
-//!   `disallowed-methods` in `clippy.toml` resolve the type;
+//!   [`LIBM`], or `.abs_sub(` / `f32|f64|Float|FloatCore|Real::abs_sub`.
+//!   The scan sees names, not types: calls resolving to inherent `f64` methods
+//!   through a type alias or generic bound are caught by Clippy's
+//!   `disallowed-methods` in `clippy.toml`, while trait-path forms
+//!   (`Float::*`, `FloatCore::*`, `Real::*`, `MulAdd::*`, `::mul_add`) are
+//!   caught here;
 //! - outside `src/main.rs`, `src/command.rs` and `src/command/`, a path
 //!   `Context::name` or `<Context as Trait>::name` with any `name`, a struct
 //!   expression `Context { .. }`, an import that renames `Context` or a type
 //!   alias of it. A value built as `Self` inside the impl blocks of the type,
 //!   through an inferred `Default::default()` or through a conversion such
 //!   as `From` is not seen;
-//! - a path that starts with `std`, in a `use` declaration, an expression, a
-//!   type, a pattern, a macro or an attribute, that the std allow list does
-//!   not permit. A `use` tree is expanded first, so `use std::{io, fmt};`
-//!   names the paths `std::io` and `std::fmt`, and a glob `use std::fmt::*;`
-//!   names `std::fmt`. `extern crate std as name;` names the path `std`.
+//! - outside [`FLOAT_ARITHMETIC_ALLOWLIST`] (`src/binary64/primitive.rs`), an
+//!   `allow` or `expect` attribute (directly, inside a non-test `cfg_attr`, or
+//!   inside a macro) suppressing `clippy::float_arithmetic` or
+//!   `float_arithmetic`; anywhere in non-test code, an `allow` or `expect` of
+//!   a broad lint group (`clippy::restriction`, `clippy::style`, `clippy::all`,
+//!   `warnings`), macro metavariable `$` indirection inside `allow(...)` or
+//!   `expect(...)`, or forbidden lint tokens in macro streams outside
+//!   `deny`/`warn`/`forbid`;
+//! - in the frozen 0.1-0.2 exact-path modules ([`EXACT_PATH_MODULES`] and
+//!   [`EXACT_PATH_ROOTS`]), any reference to the `binary64` module or
+//!   `Binary64` type (`use` import, qualified path, type reference, macro
+//!   token, `#[path = "..."]`, `include!`, or module declaration other than a
+//!   plain non-inline `mod binary64;` without `#[path]` in `src/lib.rs`); and
+//!   inside `src/binary64.rs` / `src/binary64/`, any inherent `impl` on a type
+//!   from outside `binary64`;
+//! - outside a direct top-level `fn fma` item of `src/binary64/primitive.rs`,
+//!   a call `.mul_add(`, any path ending in `::mul_add` (including
+//!   `f32::mul_add`, `f64::mul_add`, `Float::mul_add`, `MulAdd::mul_add`,
+//!   `<T as Float>::mul_add`), or an `allow` or `expect` of
+//!   `clippy::disallowed_methods`; anywhere inside or nested under that
+//!   `fn fma`, any of the other disallowed `f64` methods in
+//!   [`DISALLOWED_F64_METHODS`] (as method calls or `<AnyType>::name` paths);
+//! - anywhere in non-test code, a path `f64::name`, `Float::name`,
+//!   `FloatCore::name`, or `Real::name` (including `<(f64)>::name` and
+//!   `<T as Float>::name`) where `name` is in [`DISALLOWED_F64_METHODS`];
+//! - a path that starts with `std`, or `f64::sqrt` / `f64::mul_add`, that the
+//!   std allow list does not permit. A `use` tree is expanded first, so
+//!   `use std::{io, fmt};` names the paths `std::io` and `std::fmt`, and a
+//!   glob `use std::fmt::*;` names `std::fmt`. `extern crate std as name;`
+//!   names the path `std`.
+
+use std::collections::BTreeSet;
 
 use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
 use syn::punctuated::Punctuated;
@@ -76,6 +106,66 @@ pub const LIBM: [&str; 25] = [
 /// as constructing it.
 pub const CONTEXT: &str = "Context";
 
+/// The sole non-test modules permitted to suppress `clippy::float_arithmetic`.
+pub const FLOAT_ARITHMETIC_ALLOWLIST: [&str; 1] = ["src/binary64/primitive.rs"];
+
+/// The primitive module whose top-level `fma` function is the sole non-test
+/// caller permitted to call `f64::mul_add` and allow `clippy::disallowed_methods`.
+pub const PRIMITIVE_FMA_MODULE: &str = "src/binary64/primitive.rs";
+
+/// The sole function in [`PRIMITIVE_FMA_MODULE`] permitted to call `f64::mul_add`.
+pub const PRIMITIVE_FMA_FN: &str = "fma";
+
+/// The `f64` methods disallowed across the reproducible path (in addition to
+/// [`LIBM`] and `mul_add`, which is allowed only in `primitive.rs::fma`).
+pub const DISALLOWED_F64_METHODS: [&str; 14] = [
+    "powi",
+    "floor",
+    "ceil",
+    "round",
+    "round_ties_even",
+    "trunc",
+    "fract",
+    "rem_euclid",
+    "div_euclid",
+    "min",
+    "max",
+    "minimum",
+    "maximum",
+    "clamp",
+];
+
+/// The isolated machine floating-point module name.
+pub const BINARY64_MODULE: &str = "binary64";
+
+/// The isolated machine floating-point scalar type name.
+pub const BINARY64_TYPE: &str = "Binary64";
+
+/// The frozen 0.1-0.2 exact-path module roots under `src/`. Each entry
+/// `<name>` matches `src/<name>.rs` and every file under `src/<name>/`.
+pub const EXACT_PATH_MODULES: [&str; 17] = [
+    "algebra",
+    "assumptions",
+    "coefficient",
+    "command",
+    "context",
+    "elimination",
+    "error",
+    "functions",
+    "multivariate",
+    "number",
+    "polynomial",
+    "real_roots",
+    "real_sets",
+    "registry",
+    "shared",
+    "syntax",
+    "term",
+];
+
+/// The frozen 0.1-0.2 baseline crate and binary root files.
+pub const EXACT_PATH_ROOTS: [&str; 2] = ["src/lib.rs", "src/main.rs"];
+
 /// A finding: the line and what was found there.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Finding {
@@ -102,6 +192,28 @@ pub fn may_construct_context(path: &str) -> bool {
     path == "src/main.rs" || path == "src/command.rs" || path.starts_with("src/command/")
 }
 
+/// Whether `path` may suppress `clippy::float_arithmetic` in non-test code.
+pub fn may_allow_float_arithmetic(path: &str) -> bool {
+    FLOAT_ARITHMETIC_ALLOWLIST.contains(&path)
+}
+
+/// Whether `path` belongs to the frozen 0.1-0.2 exact-path baseline, which
+/// must remain isolated from `binary64`.
+pub fn is_exact_path_module(path: &str) -> bool {
+    EXACT_PATH_ROOTS.contains(&path)
+        || EXACT_PATH_MODULES.iter().any(|module| {
+            path.strip_prefix("src/")
+                .and_then(|rest| rest.strip_prefix(module))
+                .is_some_and(|tail| tail == ".rs" || tail.starts_with('/'))
+        })
+}
+
+/// Whether `path` lies inside the `binary64` module tree (`src/binary64.rs` or
+/// `src/binary64/...`).
+pub fn is_binary64_path(path: &str) -> bool {
+    path == "src/binary64.rs" || path.starts_with("src/binary64/")
+}
+
 /// Scans the source file at the repository-relative `path` with content
 /// `text`. `std_allowed` tells whether the std allow list permits a path
 /// such as `std::io::stdin`. Fails when the file cannot be parsed.
@@ -117,6 +229,14 @@ pub fn scan(
     let mut scanner = Scanner {
         std_allowed,
         context_allowed: may_construct_context(path),
+        float_arithmetic_allowed: may_allow_float_arithmetic(path),
+        isolate_binary64: is_exact_path_module(path),
+        is_binary64_path: is_binary64_path(path),
+        is_primitive_module: path == PRIMITIVE_FMA_MODULE,
+        is_crate_root: path == "src/lib.rs",
+        in_primitive_fma: false,
+        under_primitive_fma: false,
+        external_imports: BTreeSet::new(),
         module_dir: module_dir(path),
         inline: Vec::new(),
         moved: 0,
@@ -297,23 +417,116 @@ fn use_paths(prefix: &mut Vec<String>, tree: &UseTree, out: &mut Vec<(Vec<String
     }
 }
 
+/// Unwraps any surrounding parentheses or invisible macro groups on a type.
+fn unwrap_type_wrappers(mut ty: &Type) -> &Type {
+    loop {
+        match ty {
+            Type::Paren(inner) => ty = &inner.elem,
+            Type::Group(inner) => ty = &inner.elem,
+            _ => return ty,
+        }
+    }
+}
+
 /// Whether the type `ty` is a path to a type named [`CONTEXT`].
 fn aliases_context(ty: &Type) -> bool {
-    match ty {
+    match unwrap_type_wrappers(ty) {
         Type::Path(ty) => ty
             .path
             .segments
             .last()
             .is_some_and(|segment| segment.ident == CONTEXT),
-        Type::Paren(inner) => aliases_context(&inner.elem),
-        Type::Group(inner) => aliases_context(&inner.elem),
         _ => false,
+    }
+}
+
+/// Whether a filesystem path string in `#[path = "..."]` contains a component
+/// referencing `binary64` or `binary64.rs`.
+fn path_mentions_binary64(value: &str) -> bool {
+    value
+        .split(['/', '\\'])
+        .any(|component| component == BINARY64_MODULE || component == "binary64.rs")
+}
+
+/// Collects local names imported from `crate::<non-binary64>::...` inside a
+/// `use` tree, so inherent `impl` blocks in `src/binary64*` cannot attach
+/// methods to exact-path types via an imported alias.
+fn collect_external_imports(prefix: &mut Vec<String>, tree: &UseTree, out: &mut BTreeSet<String>) {
+    let external_crate_prefix = |path: &[String]| {
+        path.first().is_some_and(|s| s == "crate")
+            && path.get(1).is_some_and(|s| s != BINARY64_MODULE)
+    };
+    match tree {
+        UseTree::Path(path) => {
+            prefix.push(plain(&path.ident));
+            collect_external_imports(prefix, &path.tree, out);
+            prefix.pop();
+        }
+        UseTree::Name(name) => {
+            let mut full = prefix.clone();
+            if name.ident != "self" {
+                full.push(plain(&name.ident));
+            }
+            if external_crate_prefix(&full)
+                && let Some(local) = full.last()
+            {
+                out.insert(local.clone());
+            }
+        }
+        UseTree::Rename(rename) => {
+            let mut full = prefix.clone();
+            if rename.ident != "self" {
+                full.push(plain(&rename.ident));
+            }
+            if external_crate_prefix(&full) && rename.rename != "_" {
+                out.insert(plain(&rename.rename));
+            }
+        }
+        UseTree::Group(group) => {
+            for item in &group.items {
+                collect_external_imports(prefix, item, out);
+            }
+        }
+        UseTree::Glob(_) => {}
+    }
+}
+
+fn collect_file_external_imports(items: &[Item], out: &mut BTreeSet<String>) {
+    for item in items {
+        if is_test_code(item_attrs(item)) {
+            continue;
+        }
+        match item {
+            Item::Use(item_use) => collect_external_imports(&mut Vec::new(), &item_use.tree, out),
+            Item::Mod(module) => {
+                if let Some((_, inner)) = &module.content {
+                    collect_file_external_imports(inner, out);
+                }
+            }
+            _ => {}
+        }
     }
 }
 
 struct Scanner<'a> {
     std_allowed: &'a dyn Fn(&str) -> bool,
     context_allowed: bool,
+    float_arithmetic_allowed: bool,
+    isolate_binary64: bool,
+    is_binary64_path: bool,
+    is_primitive_module: bool,
+    is_crate_root: bool,
+    /// True only directly inside top-level `fn fma` of `src/binary64/primitive.rs`
+    /// (reset inside nested `fn`/`impl`/`trait`/`mod`). Gates `mul_add` and
+    /// `allow(clippy::disallowed_methods)`.
+    in_primitive_fma: bool,
+    /// True anywhere inside or nested under top-level `fn fma` of
+    /// `src/binary64/primitive.rs` (never reset by nested items). Enforces
+    /// `DISALLOWED_F64_METHODS` and `LIBM` under the `fma` allow scope.
+    under_primitive_fma: bool,
+    /// Local type names imported from outside `crate::binary64` when scanning
+    /// files inside `src/binary64*`.
+    external_imports: BTreeSet<String>,
     /// The directory of the modules that the file declares at its top
     /// level.
     module_dir: String,
@@ -367,8 +580,188 @@ impl Scanner<'_> {
                 ),
             );
         }
+        if matches!(first, "f32" | "f64" | "Float" | "FloatCore" | "Real") && second == "abs_sub" {
+            self.find(
+                at,
+                format!("`{first}::abs_sub` calls `fdim` from the platform math library"),
+            );
+        }
+        if second == "mul_add" {
+            if first != "f64" || !self.in_primitive_fma {
+                self.find(
+                    at,
+                    format!(
+                        "`{first}::mul_add` is allowed only inside `fn {PRIMITIVE_FMA_FN}` of `{PRIMITIVE_FMA_MODULE}`"
+                    ),
+                );
+            }
+            if first == "f64" && !(self.std_allowed)("f64::mul_add") {
+                self.find(
+                    at,
+                    format!("std path `f64::mul_add` is not in {}", guard::STD_PATHS),
+                );
+            }
+        }
+        if first == "f64" && second == "sqrt" && !(self.std_allowed)("f64::sqrt") {
+            self.find(
+                at,
+                format!("std path `f64::sqrt` is not in {}", guard::STD_PATHS),
+            );
+        }
+        if matches!(first, "f64" | "Float" | "FloatCore" | "Real")
+            && DISALLOWED_F64_METHODS.contains(&second)
+        {
+            self.find(
+                at,
+                format!(
+                    "`{first}::{second}` is disallowed on the reproducible floating-point path"
+                ),
+            );
+        } else if self.under_primitive_fma && DISALLOWED_F64_METHODS.contains(&second) {
+            self.find(
+                at,
+                format!(
+                    "`{first}::{second}` is disallowed inside `fn {PRIMITIVE_FMA_FN}` of `{PRIMITIVE_FMA_MODULE}`"
+                ),
+            );
+        }
         if first == CONTEXT {
             self.context(at);
+        }
+    }
+
+    fn check_binary64_path(&mut self, segments: &[String], at: usize, from_use: bool) {
+        if !self.isolate_binary64 {
+            return;
+        }
+        let has_type = segments.iter().any(|segment| segment == BINARY64_TYPE);
+        let has_module = (from_use || segments.len() >= 2)
+            && segments.iter().any(|segment| segment == BINARY64_MODULE);
+        if has_type || has_module {
+            self.find(
+                at,
+                "`binary64` may not be referenced from exact-path modules".into(),
+            );
+        }
+    }
+
+    fn scan_include_literals(&mut self, tokens: &TokenStream) {
+        for token in tokens.clone() {
+            match token {
+                TokenTree::Group(group) => self.scan_include_literals(&group.stream()),
+                TokenTree::Literal(lit) => {
+                    if let Ok(syn::Lit::Str(s)) = syn::parse_str::<syn::Lit>(&lit.to_string())
+                        && s.value().contains(BINARY64_MODULE)
+                    {
+                        self.find(
+                            line(lit.span()),
+                            "`include!` may not reference `binary64` from exact-path modules"
+                                .into(),
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn check_suppressed_lint(&mut self, lint: &str, at: usize) {
+        match lint {
+            "clippy::float_arithmetic" | "float_arithmetic" => {
+                if !self.float_arithmetic_allowed {
+                    self.find(
+                        at,
+                        format!(
+                            "`clippy::float_arithmetic` may be allowed only in `{PRIMITIVE_FMA_MODULE}`"
+                        ),
+                    );
+                }
+            }
+            "clippy::disallowed_methods" | "disallowed_methods" => {
+                if !self.in_primitive_fma {
+                    self.find(
+                        at,
+                        format!(
+                            "`clippy::disallowed_methods` may be allowed only on `fn {PRIMITIVE_FMA_FN}` of `{PRIMITIVE_FMA_MODULE}`"
+                        ),
+                    );
+                }
+            }
+            "clippy::restriction" | "clippy::style" | "clippy::all" | "warnings" => {
+                self.find(
+                    at,
+                    format!("broad lint group `{lint}` may not be allowed in non-test code"),
+                );
+            }
+            _ => {}
+        }
+    }
+
+    fn check_lint_meta(&mut self, meta: &Meta) {
+        let Meta::List(list) = meta else {
+            return;
+        };
+        if list.path.is_ident("allow") || list.path.is_ident("expect") {
+            match list.parse_args_with(Punctuated::<Meta, syn::Token![,]>::parse_terminated) {
+                Ok(entries) => {
+                    for entry in &entries {
+                        if let Meta::Path(path) = entry {
+                            let (names, at) = segments(path);
+                            self.check_suppressed_lint(&names.join("::"), at);
+                        }
+                    }
+                }
+                Err(_) => self.scan_lint_group_tokens(&list.tokens),
+            }
+        } else if list.path.is_ident("cfg_attr")
+            && let Ok(entries) =
+                list.parse_args_with(Punctuated::<Meta, syn::Token![,]>::parse_terminated)
+            && entries.len() >= 2
+            && !implies_test(&entries[0])
+        {
+            for entry in entries.iter().skip(1) {
+                self.check_lint_meta(entry);
+            }
+        }
+    }
+
+    /// Scans the token stream inside `allow(...)` or `expect(...)` when seen
+    /// inside raw macro tokens or unparsed attribute arguments.
+    fn scan_lint_group_tokens(&mut self, tokens: &TokenStream) {
+        let tokens: Vec<TokenTree> = tokens.clone().into_iter().collect();
+        let punct = |at: usize, c: char| matches!(tokens.get(at), Some(TokenTree::Punct(p)) if p.as_char() == c);
+        let ident = |at: usize| match tokens.get(at) {
+            Some(TokenTree::Ident(word)) => Some((plain(word), line(word.span()))),
+            _ => None,
+        };
+        let colons = |at: usize| punct(at, ':') && punct(at + 1, ':');
+        for (at, token) in tokens.iter().enumerate() {
+            match token {
+                TokenTree::Punct(p) if p.as_char() == '$' => {
+                    self.find(
+                        line(p.span()),
+                        "macro metavariable `$` is not allowed inside `allow(...)` or `expect(...)` in non-test code"
+                            .into(),
+                    );
+                }
+                TokenTree::Group(group) => self.scan_lint_group_tokens(&group.stream()),
+                TokenTree::Ident(word) => {
+                    let word_text = plain(word);
+                    let at_line = line(word.span());
+                    if colons(at + 1)
+                        && let Some((second, _)) = ident(at + 3)
+                    {
+                        self.check_suppressed_lint(&format!("{word_text}::{second}"), at_line);
+                        continue;
+                    }
+                    let preceded_by_colons = at >= 2 && colons(at - 2);
+                    let followed_by_eq = punct(at + 1, '=');
+                    if !preceded_by_colons && !followed_by_eq {
+                        self.check_suppressed_lint(&word_text, at_line);
+                    }
+                }
+                _ => {}
+            }
         }
     }
 
@@ -420,10 +813,51 @@ impl Scanner<'_> {
                 format!(".{name}( calls a transcendental function of the platform math library"),
             );
         }
+        if name == "abs_sub" {
+            self.find(
+                at,
+                ".abs_sub( calls `fdim` from the platform math library".into(),
+            );
+        }
+        if name == "mul_add" {
+            if !self.in_primitive_fma {
+                self.find(
+                    at,
+                    format!(
+                        ".mul_add( is allowed only inside `fn {PRIMITIVE_FMA_FN}` of `{PRIMITIVE_FMA_MODULE}`"
+                    ),
+                );
+            }
+            if !(self.std_allowed)("f64::mul_add") {
+                self.find(
+                    at,
+                    format!("std path `f64::mul_add` is not in {}", guard::STD_PATHS),
+                );
+            }
+        }
+        if name == "sqrt" && self.is_primitive_module && !(self.std_allowed)("f64::sqrt") {
+            self.find(
+                at,
+                format!("std path `f64::sqrt` is not in {}", guard::STD_PATHS),
+            );
+        }
+        if self.under_primitive_fma && DISALLOWED_F64_METHODS.contains(&name) {
+            self.find(
+                at,
+                format!(
+                    ".{name}( is disallowed inside `fn {PRIMITIVE_FMA_FN}` of `{PRIMITIVE_FMA_MODULE}`"
+                ),
+            );
+        }
     }
 
-    /// Scans raw tokens, such as the body of a macro.
-    fn scan_tokens(&mut self, tokens: &TokenStream) {
+    /// Scans raw tokens, such as the body of a macro (`in_macro = true`) or an
+    /// attribute argument list (`in_macro = false`).
+    fn scan_tokens(&mut self, tokens: &TokenStream, in_macro: bool) {
+        self.scan_tokens_inner(tokens, in_macro, false);
+    }
+
+    fn scan_tokens_inner(&mut self, tokens: &TokenStream, in_macro: bool, skip_lint_tokens: bool) {
         let tokens: Vec<TokenTree> = tokens.clone().into_iter().collect();
         let punct = |at: usize, c: char| matches!(tokens.get(at), Some(TokenTree::Punct(punct)) if punct.as_char() == c);
         let ident = |at: usize| match tokens.get(at) {
@@ -433,7 +867,18 @@ impl Scanner<'_> {
         let colons = |at: usize| punct(at, ':') && punct(at + 1, ':');
         for (at, token) in tokens.iter().enumerate() {
             match token {
-                TokenTree::Group(group) => self.scan_tokens(&group.stream()),
+                TokenTree::Group(group) => {
+                    let is_enforcing_lint_attr = group.delimiter() == Delimiter::Parenthesis
+                        && at > 0
+                        && ident(at - 1)
+                            .as_deref()
+                            .is_some_and(|prev| matches!(prev, "deny" | "warn" | "forbid"));
+                    self.scan_tokens_inner(
+                        &group.stream(),
+                        in_macro,
+                        skip_lint_tokens || is_enforcing_lint_attr,
+                    );
+                }
                 TokenTree::Punct(punct_token) if punct_token.as_char() == '.' => {
                     let calls = matches!(
                         tokens.get(at + 2),
@@ -454,6 +899,65 @@ impl Scanner<'_> {
                             at_line,
                             "`static mut` is not allowed in non-test code".into(),
                         );
+                    }
+                    if matches!(name.as_str(), "allow" | "expect")
+                        && let Some(TokenTree::Group(group)) = tokens.get(at + 1)
+                        && group.delimiter() == Delimiter::Parenthesis
+                    {
+                        self.scan_lint_group_tokens(&group.stream());
+                    }
+                    if in_macro && !skip_lint_tokens {
+                        if name == "clippy"
+                            && colons(at + 1)
+                            && let Some(second) = ident(at + 3)
+                        {
+                            self.check_suppressed_lint(&format!("clippy::{second}"), at_line);
+                        } else if matches!(
+                            name.as_str(),
+                            "float_arithmetic" | "disallowed_methods" | "restriction"
+                        ) {
+                            let lint = if name == "restriction" {
+                                "clippy::restriction"
+                            } else {
+                                name.as_str()
+                            };
+                            self.check_suppressed_lint(lint, at_line);
+                        }
+                    }
+                    if self.isolate_binary64 {
+                        if name == BINARY64_TYPE {
+                            self.find(
+                                at_line,
+                                "`binary64` may not be referenced from exact-path modules".into(),
+                            );
+                        } else if name == BINARY64_MODULE {
+                            let is_field_colon = punct(at + 1, ':') && !punct(at + 2, ':');
+                            let is_field_access = at > 0 && punct(at - 1, '.');
+                            if !is_field_colon && !is_field_access {
+                                self.find(
+                                    at_line,
+                                    "`binary64` may not be referenced from exact-path modules"
+                                        .into(),
+                                );
+                            }
+                        } else if name == "path"
+                            && punct(at + 1, '=')
+                            && let Some(TokenTree::Literal(lit)) = tokens.get(at + 2)
+                            && let Ok(syn::Lit::Str(s)) =
+                                syn::parse_str::<syn::Lit>(&lit.to_string())
+                            && path_mentions_binary64(&s.value())
+                        {
+                            self.find(
+                                at_line,
+                                "`#[path]` may not reference `binary64` from exact-path modules"
+                                    .into(),
+                            );
+                        } else if name == "include"
+                            && punct(at + 1, '!')
+                            && let Some(TokenTree::Group(group)) = tokens.get(at + 2)
+                        {
+                            self.scan_include_literals(&group.stream());
+                        }
                     }
                     if colons(at + 1)
                         && let Some(next) = ident(at + 3)
@@ -500,6 +1004,30 @@ impl Scanner<'_> {
 }
 
 impl<'ast> Visit<'ast> for Scanner<'_> {
+    fn visit_file(&mut self, file: &'ast syn::File) {
+        if self.is_binary64_path {
+            collect_file_external_imports(&file.items, &mut self.external_imports);
+        }
+        for attr in &file.attrs {
+            self.visit_attribute(attr);
+        }
+        for item in &file.items {
+            if self.is_primitive_module
+                && let Item::Fn(func) = item
+                && !is_test_code(&func.attrs)
+                && plain(&func.sig.ident) == PRIMITIVE_FMA_FN
+            {
+                self.in_primitive_fma = true;
+                self.under_primitive_fma = true;
+                visit::visit_item_fn(self, func);
+                self.in_primitive_fma = false;
+                self.under_primitive_fma = false;
+            } else {
+                self.visit_item(item);
+            }
+        }
+    }
+
     fn visit_item(&mut self, item: &'ast Item) {
         if is_test_code(item_attrs(item)) {
             if let Item::Mod(module) = item
@@ -512,7 +1040,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
             return;
         }
         match item {
-            Item::Verbatim(tokens) => self.scan_tokens(tokens),
+            Item::Verbatim(tokens) => self.scan_tokens(tokens, true),
             Item::ExternCrate(krate) if krate.ident == "std" && krate.rename.is_some() => {
                 self.check_std(&["std".to_string()], line(krate.ident.span()));
                 visit::visit_item(self, item);
@@ -521,7 +1049,83 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         }
     }
 
+    fn visit_attribute(&mut self, attr: &'ast Attribute) {
+        if attr.path().is_ident("cfg_attr")
+            && let Meta::List(list) = &attr.meta
+            && let Ok(entries) =
+                list.parse_args_with(Punctuated::<Meta, syn::Token![,]>::parse_terminated)
+            && entries.first().is_some_and(implies_test)
+        {
+            return;
+        }
+        if self.isolate_binary64
+            && attr.path().is_ident("path")
+            && let Meta::NameValue(nv) = &attr.meta
+            && let Expr::Lit(lit) = &nv.value
+            && let syn::Lit::Str(s) = &lit.lit
+            && path_mentions_binary64(&s.value())
+        {
+            self.find(
+                line(s.span()),
+                "`#[path]` may not reference `binary64` from exact-path modules".into(),
+            );
+        }
+        self.check_lint_meta(&attr.meta);
+        visit::visit_attribute(self, attr);
+    }
+
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        let prev = self.in_primitive_fma;
+        self.in_primitive_fma = false;
+        visit::visit_item_fn(self, item);
+        self.in_primitive_fma = prev;
+    }
+
+    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        if self.is_binary64_path
+            && item.trait_.is_none()
+            && let Type::Path(tp) = unwrap_type_wrappers(&item.self_ty)
+        {
+            let (names, at) = segments(&tp.path);
+            let outside_crate_path = names.first().is_some_and(|s| s == "crate")
+                && names.get(1).is_some_and(|s| s != BINARY64_MODULE);
+            let exact_module_path = names
+                .iter()
+                .any(|s| EXACT_PATH_MODULES.contains(&s.as_str()));
+            let imported_external =
+                names.len() == 1 && self.external_imports.contains(names[0].as_str());
+            if outside_crate_path || exact_module_path || imported_external {
+                self.find(
+                    at,
+                    "inherent `impl` inside `src/binary64` may not target a type outside `binary64`"
+                        .into(),
+                );
+            }
+        }
+        let prev = self.in_primitive_fma;
+        self.in_primitive_fma = false;
+        visit::visit_item_impl(self, item);
+        self.in_primitive_fma = prev;
+    }
+
+    fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
+        let prev = self.in_primitive_fma;
+        self.in_primitive_fma = false;
+        visit::visit_item_trait(self, item);
+        self.in_primitive_fma = prev;
+    }
+
     fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
+        if plain(&module.ident) == BINARY64_MODULE && self.isolate_binary64 {
+            let allowed_root_decl =
+                self.is_crate_root && module.content.is_none() && !has_path_attr(&module.attrs);
+            if !allowed_root_decl {
+                self.find(
+                    line(module.ident.span()),
+                    "`binary64` may not be referenced from exact-path modules".into(),
+                );
+            }
+        }
         if module.content.is_none() {
             if self.usual_place(&module.attrs) {
                 let path = self.module_path(&module.ident);
@@ -530,18 +1134,21 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
             visit::visit_item_mod(self, module);
             return;
         }
+        let prev = self.in_primitive_fma;
+        self.in_primitive_fma = false;
         let moved = has_path_attr(&module.attrs);
         self.inline.push(plain(&module.ident));
         self.moved += usize::from(moved);
         visit::visit_item_mod(self, module);
         self.moved -= usize::from(moved);
         self.inline.pop();
+        self.in_primitive_fma = prev;
     }
 
     fn visit_impl_item(&mut self, item: &'ast ImplItem) {
         match item {
             _ if is_test_code(impl_item_attrs(item)) => {}
-            ImplItem::Verbatim(tokens) => self.scan_tokens(tokens),
+            ImplItem::Verbatim(tokens) => self.scan_tokens(tokens, true),
             _ => visit::visit_impl_item(self, item),
         }
     }
@@ -549,7 +1156,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     fn visit_trait_item(&mut self, item: &'ast TraitItem) {
         match item {
             _ if is_test_code(trait_item_attrs(item)) => {}
-            TraitItem::Verbatim(tokens) => self.scan_tokens(tokens),
+            TraitItem::Verbatim(tokens) => self.scan_tokens(tokens, true),
             _ => visit::visit_trait_item(self, item),
         }
     }
@@ -557,7 +1164,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     fn visit_foreign_item(&mut self, item: &'ast ForeignItem) {
         match item {
             _ if is_test_code(foreign_item_attrs(item)) => {}
-            ForeignItem::Verbatim(tokens) => self.scan_tokens(tokens),
+            ForeignItem::Verbatim(tokens) => self.scan_tokens(tokens, true),
             _ => visit::visit_foreign_item(self, item),
         }
     }
@@ -572,28 +1179,28 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
 
     fn visit_expr(&mut self, expr: &'ast Expr) {
         match expr {
-            Expr::Verbatim(tokens) => self.scan_tokens(tokens),
+            Expr::Verbatim(tokens) => self.scan_tokens(tokens, true),
             _ => visit::visit_expr(self, expr),
         }
     }
 
     fn visit_type(&mut self, ty: &'ast Type) {
         match ty {
-            Type::Verbatim(tokens) => self.scan_tokens(tokens),
+            Type::Verbatim(tokens) => self.scan_tokens(tokens, true),
             _ => visit::visit_type(self, ty),
         }
     }
 
     fn visit_pat(&mut self, pat: &'ast Pat) {
         match pat {
-            Pat::Verbatim(tokens) => self.scan_tokens(tokens),
+            Pat::Verbatim(tokens) => self.scan_tokens(tokens, true),
             _ => visit::visit_pat(self, pat),
         }
     }
 
     fn visit_type_param_bound(&mut self, bound: &'ast TypeParamBound) {
         match bound {
-            TypeParamBound::Verbatim(tokens) => self.scan_tokens(tokens),
+            TypeParamBound::Verbatim(tokens) => self.scan_tokens(tokens, true),
             _ => visit::visit_type_param_bound(self, bound),
         }
     }
@@ -630,6 +1237,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     fn visit_path(&mut self, path: &'ast Path) {
         let (names, at) = segments(path);
         self.check_std(&names, at);
+        self.check_binary64_path(&names, at, false);
         for (pair, segment) in names.windows(2).zip(path.segments.iter().skip(1)) {
             self.check_pair(&pair[0], &pair[1], line(segment.ident.span()));
         }
@@ -637,15 +1245,30 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     }
 
     fn visit_expr_path(&mut self, expr: &'ast syn::ExprPath) {
-        if let (Some(qself), Some(last)) = (&expr.qself, expr.path.segments.last())
-            && let Type::Path(ty) = qself.ty.as_ref()
-            && let Some(own) = ty.path.segments.last()
-        {
-            self.check_pair(
-                &plain(&own.ident),
-                &plain(&last.ident),
-                line(last.ident.span()),
-            );
+        if let (Some(qself), Some(last)) = (&expr.qself, expr.path.segments.last()) {
+            let last_name = plain(&last.ident);
+            let at = line(last.ident.span());
+            if let Type::Path(ty) = unwrap_type_wrappers(qself.ty.as_ref())
+                && let Some(own) = ty.path.segments.last()
+            {
+                self.check_pair(&plain(&own.ident), &last_name, at);
+            } else if last_name == "mul_add" && !self.in_primitive_fma {
+                self.find(
+                    at,
+                    format!(
+                        "`mul_add` is allowed only inside `fn {PRIMITIVE_FMA_FN}` of `{PRIMITIVE_FMA_MODULE}`"
+                    ),
+                );
+            } else if self.under_primitive_fma
+                && DISALLOWED_F64_METHODS.contains(&last_name.as_str())
+            {
+                self.find(
+                    at,
+                    format!(
+                        "`{last_name}` is disallowed inside `fn {PRIMITIVE_FMA_FN}` of `{PRIMITIVE_FMA_MODULE}`"
+                    ),
+                );
+            }
         }
         visit::visit_expr_path(self, expr);
     }
@@ -685,17 +1308,27 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         use_paths(&mut Vec::new(), &item.tree, &mut paths);
         for (path, at) in paths {
             self.check_std(&path, at);
+            self.check_binary64_path(&path, at, true);
         }
         visit::visit_item_use(self, item);
     }
 
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-        self.scan_tokens(&mac.tokens);
+        if self.isolate_binary64
+            && mac
+                .path
+                .segments
+                .last()
+                .is_some_and(|segment| plain(&segment.ident) == "include")
+        {
+            self.scan_include_literals(&mac.tokens);
+        }
+        self.scan_tokens(&mac.tokens, true);
         visit::visit_macro(self, mac);
     }
 
     fn visit_meta_list(&mut self, list: &'ast syn::MetaList) {
-        self.scan_tokens(&list.tokens);
+        self.scan_tokens(&list.tokens, false);
         visit::visit_meta_list(self, list);
     }
 }
@@ -1167,5 +1800,419 @@ pub fn f(out: &mut dyn std::io::Write) -> std::process::ExitCode {
     fn a_file_that_does_not_parse_is_a_finding() {
         let error = scan("src/lib.rs", "pub fn f( {\n", &|_| true).unwrap_err();
         assert!(error.message.starts_with("cannot parse"), "{error:?}");
+    }
+
+    #[test]
+    fn exact_path_modules_cannot_reference_binary64() {
+        for text in [
+            "use crate::binary64;\n",
+            "use crate::binary64::Binary64;\n",
+            "use crate::binary64::*;\n",
+            "use super::binary64 as b64;\n",
+            "pub fn f() {\n    let _ = crate::binary64::add();\n}\n",
+            "pub fn f(x: Binary64) -> Binary64 {\n    x\n}\n",
+            "pub fn f() {\n    let _ = vec![binary64::add()];\n}\n",
+            "pub fn f() {\n    let _ = vec![Binary64];\n}\n",
+            "mod binary64;\n",
+            "macro_rules! m { () => { use crate::{binary64 as b}; }; }\n",
+            "macro_rules! m { () => { mod binary64; }; }\n",
+        ] {
+            for path in ["src/number.rs", "src/polynomial.rs", "src/term/build.rs"] {
+                let found = findings_at(path, text);
+                assert!(
+                    found
+                        .iter()
+                        .any(|finding| finding.contains("`binary64` may not be referenced")),
+                    "{path}\n{text}\n{found:?}"
+                );
+            }
+        }
+        // #[path = "..."] and include! pointing into binary64 are rejected in exact-path modules.
+        for (text, expected) in [
+            (
+                "#[path = \"../binary64/primitive.rs\"]\nmod p;\n",
+                "`#[path]` may not reference `binary64`",
+            ),
+            (
+                "#[path = \"binary64.rs\"]\nmod p;\n",
+                "`#[path]` may not reference `binary64`",
+            ),
+            (
+                "include!(\"../binary64/primitive.rs\");\n",
+                "`include!` may not reference `binary64`",
+            ),
+            (
+                "include!(concat!(\"../\", \"binary64\", \"/primitive.rs\"));\n",
+                "`include!` may not reference `binary64`",
+            ),
+        ] {
+            let found = findings_at("src/number.rs", text);
+            assert!(
+                found.iter().any(|finding| finding.contains(expected)),
+                "{text}\n{found:?}"
+            );
+        }
+        // Crate root may declare plain non-inline `pub mod binary64;`, but not inline or #[path].
+        assert_eq!(
+            findings_at("src/lib.rs", "pub mod binary64;\n"),
+            Vec::<String>::new()
+        );
+        for bad_root in [
+            "pub mod binary64 {}\n",
+            "#[path = \"other.rs\"]\npub mod binary64;\n",
+        ] {
+            let found = findings_at("src/lib.rs", bad_root);
+            assert!(
+                found
+                    .iter()
+                    .any(|finding| finding.contains("`binary64` may not be referenced")),
+                "{bad_root}\n{found:?}"
+            );
+        }
+        // Registry struct fields and field accesses named `binary64` do not violate isolation.
+        assert_eq!(
+            findings_at(
+                "src/registry.rs",
+                "pub enum FunctionBinary64 { Empty }\npub struct Items { pub binary64: FunctionBinary64 }\npub const I: Items = Items { binary64: FunctionBinary64::Empty };\npub fn check(i: &Items) { let _ = vec![i.binary64]; }\n"
+            ),
+            Vec::<String>::new()
+        );
+        // Modules inside the binary64 path and planned 0.3 modules outside the frozen 0.1-0.2
+        // baseline (such as value and encoding) are not blocked by exact-path isolation.
+        for path in [
+            "src/binary64.rs",
+            "src/binary64/primitive.rs",
+            "src/binary64/error_free.rs",
+            "src/value.rs",
+            "src/encoding/decode.rs",
+        ] {
+            assert_eq!(
+                findings_at(
+                    path,
+                    "use crate::binary64::Binary64;\npub fn id(x: Binary64) -> Binary64 { x }\n"
+                ),
+                Vec::<String>::new(),
+                "{path}"
+            );
+        }
+        // Inherent impls inside src/binary64* may not target external exact-path types.
+        for text in [
+            "impl crate::number::Rational {\n    pub fn f(&self) {}\n}\n",
+            "use crate::number::Rational;\nimpl Rational {\n    pub fn f(&self) {}\n}\n",
+            "use crate::number::Rational as R;\nimpl R {\n    pub fn f(&self) {}\n}\n",
+        ] {
+            let found = findings_at("src/binary64/bridge.rs", text);
+            assert!(
+                found
+                    .iter()
+                    .any(|finding| finding.contains("inherent `impl` inside `src/binary64`")),
+                "{text}\n{found:?}"
+            );
+        }
+        assert_eq!(
+            findings_at(
+                "src/binary64/bridge.rs",
+                "pub struct Binary64(u64);\nimpl Binary64 {\n    pub fn bits(self) -> u64 { self.0 }\n}\n"
+            ),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn float_arithmetic_allow_and_expect_are_rejected_outside_primitive_module() {
+        for text in [
+            "#![allow(clippy::float_arithmetic, reason = \"test\")]\n",
+            "#![expect(clippy::float_arithmetic, reason = \"test\")]\n",
+            "#[allow(clippy::float_arithmetic, reason = \"test\")]\npub fn f(x: f64) -> f64 { x + 1.0 }\n",
+            "#[expect(clippy::float_arithmetic, reason = \"test\")]\npub fn f(x: f64) -> f64 { x + 1.0 }\n",
+            "#[allow(float_arithmetic, reason = \"test\")]\npub fn f() {}\n",
+            "#[cfg_attr(not(test), allow(clippy::float_arithmetic, reason = \"test\"))]\npub fn f() {}\n",
+            "macro_rules! m { () => { #[allow(clippy::float_arithmetic, reason = \"test\")] pub fn f() {} }; }\n",
+        ] {
+            for path in [
+                "src/lib.rs",
+                "src/number.rs",
+                "src/binary64.rs",
+                "src/binary64/error_free.rs",
+            ] {
+                let found = findings_at(path, text);
+                assert!(
+                    found.iter().any(|finding| finding
+                        .contains("`clippy::float_arithmetic` may be allowed only in")),
+                    "{path}\n{text}\n{found:?}"
+                );
+            }
+        }
+        // Broad lint groups are rejected everywhere, including primitive.rs.
+        for text in [
+            "#![allow(clippy::restriction, reason = \"test\")]\n",
+            "#![allow(warnings, reason = \"test\")]\n",
+            "#[allow(clippy::all, reason = \"test\")]\npub fn f() {}\n",
+            "#[expect(clippy::style, reason = \"test\")]\npub fn f() {}\n",
+        ] {
+            for path in ["src/lib.rs", "src/binary64/primitive.rs"] {
+                let found = findings_at(path, text);
+                assert!(
+                    found
+                        .iter()
+                        .any(|finding| finding.contains("broad lint group")),
+                    "{path}\n{text}\n{found:?}"
+                );
+            }
+        }
+        // Allowed in src/binary64/primitive.rs and in test code.
+        assert_eq!(
+            findings_at(
+                "src/binary64/primitive.rs",
+                "#![allow(clippy::float_arithmetic, reason = \"primitive module\")]\npub fn add(a: f64, b: f64) -> f64 { a + b }\n"
+            ),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            findings_at(
+                "src/number.rs",
+                "#[cfg_attr(test, allow(clippy::float_arithmetic, reason = \"tests\"))]\npub fn g() {}\n#[cfg(test)]\nmod tests {\n    #[allow(clippy::float_arithmetic, reason = \"tests\")]\n    #[test]\n    fn t() {}\n}\n"
+            ),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn mul_add_and_disallowed_methods_allow_are_restricted_to_primitive_fma() {
+        let primitive_valid = r#"
+#![allow(clippy::float_arithmetic, reason = "primitive module")]
+
+pub(crate) fn sqrt(x: f64) -> f64 {
+    x.sqrt()
+}
+
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the only call of mul_add"
+)]
+pub(crate) fn fma(a: f64, b: f64, c: f64) -> f64 {
+    a.mul_add(b, c)
+}
+"#;
+        assert_eq!(
+            findings_at("src/binary64/primitive.rs", primitive_valid),
+            Vec::<String>::new()
+        );
+
+        // Calling mul_add or allowing disallowed_methods outside primitive.rs::fma fails.
+        for (path, text, expected) in [
+            (
+                "src/lib.rs",
+                "pub fn f(a: f64, b: f64, c: f64) -> f64 {\n    a.mul_add(b, c)\n}\n",
+                ".mul_add( is allowed only inside `fn fma` of `src/binary64/primitive.rs`",
+            ),
+            (
+                "src/binary64.rs",
+                "pub fn fma(a: f64, b: f64, c: f64) -> f64 {\n    f64::mul_add(a, b, c)\n}\n",
+                "`f64::mul_add` is allowed only inside `fn fma` of `src/binary64/primitive.rs`",
+            ),
+            (
+                "src/binary64/primitive.rs",
+                "pub fn other(a: f64, b: f64, c: f64) -> f64 {\n    a.mul_add(b, c)\n}\n",
+                ".mul_add( is allowed only inside `fn fma` of `src/binary64/primitive.rs`",
+            ),
+            (
+                "src/binary64/primitive.rs",
+                "pub fn fma(a: f64, b: f64, c: f64) -> f64 {\n    fn inner(a: f64, b: f64, c: f64) -> f64 {\n        a.mul_add(b, c)\n    }\n    inner(a, b, c)\n}\n",
+                ".mul_add( is allowed only inside `fn fma` of `src/binary64/primitive.rs`",
+            ),
+            (
+                "src/binary64/primitive.rs",
+                "pub fn fma(a: f32, b: f32, c: f32) -> f32 {\n    f32::mul_add(a, b, c)\n}\n",
+                "`f32::mul_add` is allowed only inside `fn fma` of `src/binary64/primitive.rs`",
+            ),
+            (
+                "src/binary64/primitive.rs",
+                "#![allow(clippy::disallowed_methods, reason = \"too broad\")]\npub fn fma() {}\n",
+                "`clippy::disallowed_methods` may be allowed only on `fn fma` of `src/binary64/primitive.rs`",
+            ),
+            (
+                "src/binary64/primitive.rs",
+                "#[allow(clippy::disallowed_methods, reason = \"wrong fn\")]\npub fn other() {}\n",
+                "`clippy::disallowed_methods` may be allowed only on `fn fma` of `src/binary64/primitive.rs`",
+            ),
+            (
+                "src/binary64/primitive.rs",
+                "struct S;\nimpl S {\n    #[allow(clippy::disallowed_methods, reason = \"method\")]\n    fn fma(a: f64, b: f64, c: f64) -> f64 { a.mul_add(b, c) }\n}\n",
+                "`clippy::disallowed_methods` may be allowed only on `fn fma` of `src/binary64/primitive.rs`",
+            ),
+            (
+                "src/binary64/primitive.rs",
+                "mod sub {\n    #[allow(clippy::disallowed_methods, reason = \"submod\")]\n    fn fma(a: f64, b: f64, c: f64) -> f64 { a.mul_add(b, c) }\n}\n",
+                "`clippy::disallowed_methods` may be allowed only on `fn fma` of `src/binary64/primitive.rs`",
+            ),
+            (
+                "src/number.rs",
+                "#[expect(clippy::disallowed_methods, reason = \"outside\")]\npub fn f() {}\n",
+                "`clippy::disallowed_methods` may be allowed only on `fn fma` of `src/binary64/primitive.rs`",
+            ),
+            (
+                "src/binary64/primitive.rs",
+                "#[allow(clippy::disallowed_methods, reason = \"fma\")]\npub fn fma(a: f64) -> f64 { a.floor() }\n",
+                ".floor( is disallowed inside `fn fma` of `src/binary64/primitive.rs`",
+            ),
+        ] {
+            let found = findings_at(path, text);
+            assert!(
+                found.iter().any(|finding| finding.contains(expected)),
+                "{path}\n{text}\nexpected: {expected}\nfound: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn f64_std_primitive_methods_require_std_paths_entries() {
+        let primitive = r#"
+#![allow(clippy::float_arithmetic, reason = "primitive module")]
+pub(crate) fn sqrt(x: f64) -> f64 { x.sqrt() }
+#[allow(clippy::disallowed_methods, reason = "fma")]
+pub(crate) fn fma(a: f64, b: f64, c: f64) -> f64 { a.mul_add(b, c) }
+"#;
+        let without = scan("src/binary64/primitive.rs", primitive, &|_| false)
+            .expect("parses")
+            .findings;
+        assert!(
+            without
+                .iter()
+                .any(|f| f.message.contains("std path `f64::sqrt` is not in")),
+            "{without:?}"
+        );
+        assert!(
+            without
+                .iter()
+                .any(|f| f.message.contains("std path `f64::mul_add` is not in")),
+            "{without:?}"
+        );
+        let with = scan("src/binary64/primitive.rs", primitive, &|p| {
+            matches!(p, "f64::sqrt" | "f64::mul_add")
+        })
+        .expect("parses")
+        .findings;
+        assert_eq!(with, Vec::new());
+    }
+
+    #[test]
+    fn nested_items_under_primitive_fma_and_const_blocks_cannot_bypass_rules() {
+        for (text, expected) in [
+            (
+                "#[allow(clippy::disallowed_methods, reason = \"fma\")]\npub fn fma(a: f64, b: f64) -> f64 {\n    fn inner(x: f64, y: f64) -> f64 { x.min(y) }\n    inner(a, b)\n}\n",
+                ".min( is disallowed inside `fn fma`",
+            ),
+            (
+                "#[allow(clippy::disallowed_methods, reason = \"fma\")]\npub fn fma(a: f64) -> f64 {\n    mod nested {\n        pub fn g(x: f64) -> f64 { x.floor() }\n    }\n    nested::g(a)\n}\n",
+                ".floor( is disallowed inside `fn fma`",
+            ),
+            (
+                "#[allow(clippy::disallowed_methods, reason = \"fma\")]\npub fn fma(a: f64) -> f64 {\n    struct S;\n    impl S { fn g(x: f64) -> f64 { x.floor() } }\n    S::g(a)\n}\n",
+                ".floor( is disallowed inside `fn fma`",
+            ),
+            (
+                "#[allow(clippy::disallowed_methods, reason = \"fma\")]\npub fn fma(a: f64) -> f64 {\n    type F = f64;\n    <F>::floor(a)\n}\n",
+                "`F::floor` is disallowed inside `fn fma`",
+            ),
+            (
+                "pub fn f(a: f64) -> f64 {\n    <(f64)>::floor(a)\n}\n",
+                "`f64::floor` is disallowed on the reproducible floating-point path",
+            ),
+            (
+                "const _: () = {\n    #[allow(clippy::disallowed_methods, reason = \"const fma\")]\n    fn fma(a: f64, b: f64, c: f64) -> f64 { a.mul_add(b, c) }\n};\n",
+                "`clippy::disallowed_methods` may be allowed only on `fn fma`",
+            ),
+        ] {
+            let found = findings_at("src/binary64/primitive.rs", text);
+            assert!(
+                found.iter().any(|finding| finding.contains(expected)),
+                "{text}\nexpected: {expected}\nfound: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn macro_rules_lint_suppression_indirection_is_rejected() {
+        for (text, expected) in [
+            (
+                "macro_rules! bypass {\n    ($l:path, $i:item) => {\n        #[allow($l, reason = \"x\")]\n        $i\n    };\n}\n",
+                "macro metavariable `$` is not allowed inside `allow(...)` or `expect(...)`",
+            ),
+            (
+                "macro_rules! bypass {\n    ($lint:ident, $i:item) => {\n        #[allow(clippy::$lint, reason = \"x\")]\n        $i\n    };\n}\n",
+                "macro metavariable `$` is not allowed inside `allow(...)` or `expect(...)`",
+            ),
+            (
+                "bypass!(clippy::float_arithmetic, pub fn f(x: f64) -> f64 { x + 1.0 });\n",
+                "`clippy::float_arithmetic` may be allowed only in",
+            ),
+            (
+                "bypass!(disallowed_methods, pub fn f() {});\n",
+                "`clippy::disallowed_methods` may be allowed only on `fn fma`",
+            ),
+        ] {
+            let found = findings_at("src/number.rs", text);
+            assert!(
+                found.iter().any(|finding| finding.contains(expected)),
+                "{text}\nexpected: {expected}\nfound: {found:?}"
+            );
+        }
+        // Enforcing deny/warn/forbid inside a macro is still permitted.
+        assert_eq!(
+            findings_at(
+                "src/number.rs",
+                "macro_rules! enforce { () => { #[deny(clippy::float_arithmetic)] pub fn f() {} }; }\n"
+            ),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn trait_path_calls_for_mul_add_disallowed_f64_and_abs_sub_are_rejected() {
+        for (text, expected) in [
+            (
+                "pub fn f(a: f64, b: f64, c: f64) -> f64 {\n    num_traits::Float::mul_add(a, b, c)\n}\n",
+                "`Float::mul_add` is allowed only inside `fn fma`",
+            ),
+            (
+                "pub fn f(a: f64, b: f64, c: f64) -> f64 {\n    num_traits::MulAdd::mul_add(a, b, c)\n}\n",
+                "`MulAdd::mul_add` is allowed only inside `fn fma`",
+            ),
+            (
+                "pub fn f<T: num_traits::Float>(a: T, b: T, c: T) -> T {\n    <T as num_traits::Float>::mul_add(a, b, c)\n}\n",
+                "`Float::mul_add` is allowed only inside `fn fma`",
+            ),
+            (
+                "pub fn f<T: num_traits::Float>(a: T, b: T) -> T {\n    <T as num_traits::Float>::min(a, b)\n}\n",
+                "`Float::min` is disallowed on the reproducible floating-point path",
+            ),
+            (
+                "pub fn f(a: f64) -> f64 {\n    Float::floor(a)\n}\n",
+                "`Float::floor` is disallowed on the reproducible floating-point path",
+            ),
+            (
+                "pub fn f(a: f64) -> f64 {\n    FloatCore::round(a)\n}\n",
+                "`FloatCore::round` is disallowed on the reproducible floating-point path",
+            ),
+            (
+                "pub fn f(a: f64, b: f64) -> f64 {\n    a.abs_sub(b)\n}\n",
+                ".abs_sub( calls `fdim` from the platform math library",
+            ),
+            (
+                "pub fn f(a: f64, b: f64) -> f64 {\n    f64::abs_sub(a, b)\n}\n",
+                "`f64::abs_sub` calls `fdim` from the platform math library",
+            ),
+            (
+                "pub fn f(a: f32, b: f32) -> f32 {\n    f32::abs_sub(a, b)\n}\n",
+                "`f32::abs_sub` calls `fdim` from the platform math library",
+            ),
+        ] {
+            let found = findings_at("src/number.rs", text);
+            assert!(
+                found.iter().any(|finding| finding.contains(expected)),
+                "{text}\nexpected: {expected}\nfound: {found:?}"
+            );
+        }
     }
 }
