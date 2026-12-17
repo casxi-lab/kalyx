@@ -1,9 +1,10 @@
 # Shared result types
 
-This contract states the shared result types of kalyx that exist today:
-`Evidence`, the evidence of a decision, `Truth`, a three-valued truth value,
-and `Completeness`, the completeness of a result. It states their values,
-their operations and their tests, and applies to the types in `src/shared.rs`
+This contract states the shared result types of kalyx: `Evidence`, the
+evidence of a decision, `Truth`, a three-valued truth value, `Completeness`,
+the completeness of a result, and `Guarantee`, the guarantee level of a
+result. It states their values, their ordering, their operations, their
+display keywords and their tests, and applies to the types in `src/shared.rs`
 and to every function of the library that returns them. The
 [architecture](../../architecture.md#shared-result-types) places the component
 among the foundations, and the [public API
@@ -16,22 +17,24 @@ concern these types and are not restated here. The mathematical states of
 `MathState` belong to the [errors and result states](../errors/contract.md).
 
 **Status.** Implemented in `src/shared.rs`, at tier A1 (tested with a written
-contract). The types are written anew for kalyx; the earlier implementation
-served only as a reference, so [PORTING](../../../PORTING.md) has no row for
-them. No public entry of the library other than their own four operations
-returns any of the types yet: the first production caller of `Evidence` and
-`Truth` is to be the assumption queries of function expressions, and that of
-`Completeness` the root lists and the real sets (`RealSet`), all planned for
-release 0.2, and no entry of that release produces numerical evidence except
-by combining evidence that is already numerical. The unit tests of
-`src/shared.rs` and the tests in `tests/shared_results.rs` produce every
-variant through the operations. The other shared result type of the
-architecture, `Guarantee`, is planned for release 0.3 and not part of this
-contract yet.
+contract) and excluded from the proof targets of the
+[result-state core](../errors/contract.md#extractability). The types are
+written anew for kalyx; the earlier implementation served only as a reference,
+so [PORTING](../../../PORTING.md) has no row for them. `Evidence`, `Truth` and
+`Completeness` have production callers in release 0.2 (assumption queries,
+algebraic zero tests, complex equality, root lists, `RealSet` and
+`RealRelation`). No entry of the library produces numerical evidence except by
+combining evidence that is already numerical. `Guarantee` lands in
+`src/shared.rs` at tier A1 ahead of its first production caller (`approx`,
+planned for release 0.3; see [Components](../../architecture.md#components)):
+approximate entries return `Guarantee` rather than `Evidence`. The unit tests
+of `src/shared.rs` and `src/command/tests.rs` and the tests in
+`tests/shared_results.rs` exercise every variant, ordering, combination and
+display keyword.
 
 ## Interface
 
-The crate root re-exports the three types. They are defined once, in the
+The crate root re-exports all four types. They are defined once, in the
 private module `src/shared.rs`, so they have no other path:
 
 - `Evidence`, with the variants `Proved`, `Refuted`, `NumericEvidence` and
@@ -40,12 +43,18 @@ private module `src/shared.rs`, so they have no other path:
 - `Truth`, with the variants `True`, `False` and `Unknown`, and the method
   `and(self, other: Truth) -> Truth`;
 - `Completeness`, with the variants `Complete`, `PartialWithResidual` and
-  `Unsolved`, and the method `and(self, other: Completeness) -> Completeness`.
+  `Unsolved`, and the method `and(self, other: Completeness) -> Completeness`;
+- `Guarantee`, with the variants `Exact`, `Certified`, `Estimated` and
+  `Heuristic`, manual `PartialOrd` and `Ord` with
+  `Heuristic < Estimated < Certified < Exact`, and the method
+  `and(self, other: Guarantee) -> Guarantee`.
 
-The three types are `#[non_exhaustive]` and derive `Clone`, `Copy`, `Debug`,
-`PartialEq`, `Eq` and `Hash`, as `MathState` does. They implement no other
-trait: no `Default`, no `Display`, no order, no operator such as `!` or `&`
-and no conversion trait such as `From`. The four methods are `const fn`s
+All four types are `#[non_exhaustive]` and derive `Clone`, `Copy`, `Debug`,
+`PartialEq`, `Eq` and `Hash`, as `MathState` does. None implements `Default`,
+`std::fmt::Display`, any operator such as `!` or `&`, or any conversion trait
+such as `From`. `Evidence`, `Truth` and `Completeness` implement no order;
+only `Guarantee` implements `PartialOrd` and `Ord` (manually, by rank, so the
+order does not depend on declaration order). The five methods are `const fn`s
 that take their operands by value and return the result itself, not a
 `Result`.
 
@@ -69,21 +78,29 @@ that take their operands by value and return the result itself, not a
   "everything": a request whose answer would be every point, such as the
   roots of the zero polynomial, is a request failure of its own entry; the
   root lists, planned for release 0.2, are to fail it with `OutsideDomain`.
-- **States are values.** An `Evidence`, a `Truth` or a `Completeness` is
-  part of an answer, inside `Ok`, and never stands for a request failure: no
-  `ErrorKind` stands for one of them, none converts into an `Error`, and
-  none is a `MathState`. A question that the library cannot decide is
-  answered with `Unknown`; a request that has no answer fails with an
-  `Error`, as every request does.
-- **One definition.** No component defines a synonym of any of the three
-  types: a component that needs evidence, a three-valued truth value or the
-  completeness of a result uses these types, and a later release extends
-  them with variants or methods. Variant names are never renamed or
-  reused.
+- **Guarantee.** `Exact`: an exact mathematical value with no approximation
+  error. `Certified`: a numerical value backed by a verified error bound or
+  enclosure (such as a rigorous interval or complex ball). `Estimated`: a
+  numerical value with an estimated error bound that is not certified.
+  `Heuristic`: a numerical value produced by a heuristic without an error
+  guarantee. Approximate entries return `Guarantee` rather than `Evidence`:
+  `Evidence` describes whether a proposition is proved or refuted, whereas
+  `Guarantee` classifies the rigor of a computed value.
+- **States are values.** An `Evidence`, a `Truth`, a `Completeness` or a
+  `Guarantee` is part of an answer, inside `Ok`, and never stands for a
+  request failure: no `ErrorKind` stands for one of them, none converts into
+  an `Error`, and none is a `MathState`. A question that the library cannot
+  decide is answered with `Unknown`; a request that has no answer fails with
+  an `Error`, as every request does.
+- **One definition.** No component defines a synonym of any of the four
+  types: a component that needs evidence, a three-valued truth value, the
+  completeness of a result or the guarantee level of a result uses these
+  types, and a later release extends them with variants or methods. Variant
+  names are never renamed or reused.
 
 ### Combinations
 
-The types have these four operations:
+The types have these five operations:
 
 | Operation | Result |
 | --- | --- |
@@ -91,6 +108,7 @@ The types have these four operations:
 | `Evidence::truth` | `True` for `Proved`, `False` for `Refuted`, and `Unknown` for `NumericEvidence` and for `Unknown` |
 | `Truth::and` | the strong Kleene conjunction: `False` if either operand is `False`; otherwise `Unknown` if either is `Unknown`; otherwise `True` |
 | `Completeness::and` | the completeness of a result made of two parts: `Complete` if both operands are `Complete`; `Unsolved` if both are `Unsolved`; otherwise `PartialWithResidual` |
+| `Guarantee::and` | the lower of the two guarantee levels under the total order `Heuristic < Estimated < Certified < Exact` |
 
 - **Combining never raises the evidence.** A conjunction is never stronger
   than the weakest evidence that it needs. It is `Proved` exactly when both
@@ -130,10 +148,25 @@ The types have these four operations:
   `Completeness::and` does not follow [convention
   17](../../conventions/public-api.md#17-no-implicit-conventions): it states
   this rule only in its documentation, and its result does not name it.
-- **Not charged.** Building a value and the four operations take no
-  context, allocate nothing and charge nothing. They have no charge point,
-  so the limits, the deadline and cancellation of a request do not apply to
-  them.
+- **Guarantee order and combination never raise the guarantee.** The four
+  levels of `Guarantee` form the strict total order
+  `Heuristic < Estimated < Certified < Exact`, implemented manually via
+  `PartialOrd` and `Ord`. Combining two results with `Guarantee::and` returns
+  the lower of the two levels (their minimum under `Ord`), so combining
+  results never raises the guarantee: the combination is `Exact` only when
+  both operands are `Exact`, `Certified` only when both are at least
+  `Certified`, `Estimated` only when both are at least `Estimated`, and
+  `Heuristic` whenever either operand is `Heuristic`. `Guarantee::and` is
+  commutative, associative and idempotent, with neutral element `Exact` and
+  absorbing element `Heuristic`. `Guarantee::and` and the order of `Guarantee`
+  do not follow
+  [convention 17](../../conventions/public-api.md#17-no-implicit-conventions):
+  they state the order and the combination only in their documentation, and
+  the result does not name them.
+- **Not charged.** Building a value, comparing `Guarantee` values and the
+  five operations take no context, allocate nothing and charge nothing. They
+  have no charge point, so the limits, the deadline and cancellation of a
+  request do not apply to them.
 
 ### The reason of an undecided zero test
 
@@ -149,10 +182,11 @@ the reason `std::convert::Infallible`.
 
 ## Display
 
-`Truth` and `Evidence` do not implement `std::fmt::Display`. When formatted as
-part of `kalyx::command::QueryAnswer` through `QueryAnswer::format_display`
-and `kalyx::command::serialize`
-([function values display](../functions/contract.md#display)), each variant
+`Truth`, `Evidence`, `Completeness` and `Guarantee` do not implement
+`std::fmt::Display`. When formatted in command output lines through
+`kalyx::command` (`QueryAnswer::format_display` for `Truth` and `Evidence`,
+`RealRelation::format_display` for `Completeness`, and the crate-internal
+`guarantee_keyword` mapping in `src/command.rs` for `Guarantee`), each variant
 maps to a fixed lowercase ASCII keyword:
 
 - `Truth`: `true` (`Truth::True`), `false` (`Truth::False`), and `unknown`
@@ -160,12 +194,21 @@ maps to a fixed lowercase ASCII keyword:
 - `Evidence`: `proved` (`Evidence::Proved`), `refuted` (`Evidence::Refuted`),
   `numeric-evidence` (`Evidence::NumericEvidence`), and `unknown`
   (`Evidence::Unknown`).
+- `Completeness`: `complete` (`Completeness::Complete`), `partial`
+  (`Completeness::PartialWithResidual`), and `unsolved`
+  (`Completeness::Unsolved`), in the `completeness=` field of a real relation
+  ([real sets](../real-sets/contract.md#rst-r05)).
+- `Guarantee`: `exact` (`Guarantee::Exact`), `certified`
+  (`Guarantee::Certified`), `estimated` (`Guarantee::Estimated`), and
+  `heuristic` (`Guarantee::Heuristic`).
 
-`QueryAnswer::format_display` formats the pair as
+`QueryAnswer::format_display` formats a query pair as
 `<truth>; evidence: <evidence>` and charges every output byte through
-`Context::charge_output` before allocating. Neither sub-value has an
-independent input syntax in this release; stable value encoding is planned
-for release 0.3.
+`Context::charge_output` before allocating. Approximate entries that emit
+`Guarantee` in output lines will format the keyword through
+`guarantee_keyword` and charge every output byte before allocating. None of
+these sub-values has an independent input syntax in this release; stable
+value encoding is planned for release 0.3.
 
 ## Requirements
 
@@ -177,36 +220,43 @@ requirements of this component are named after what they state. Tests are in
 
 ### Defined once, extensible
 
-`Evidence`, `Truth` and `Completeness` are each defined once, at the crate
-root, and are `#[non_exhaustive]`.
+`Evidence`, `Truth`, `Completeness` and `Guarantee` are each defined once, at
+the crate root, and are `#[non_exhaustive]`.
 
 - **Implemented here.** The private module `src/shared.rs`, the re-export in
-  `src/lib.rs`, the three names in `api/root-names.txt` and the three enums
-  in `api/public-enums.txt`.
+  `src/lib.rs`, the four names in `api/root-names.txt` and the four enums in
+  `api/public-enums.txt`.
 - **Tests.** The `compile_fail,E0004` documentation tests of `Evidence`,
-  `Truth` and `Completeness`, in which code outside the library matches the
-  variants without a wildcard arm and fails to compile, and, in
+  `Truth`, `Completeness` and `Guarantee`, in which code outside the library
+  matches the variants without a wildcard arm and fails to compile, and, in
   `tests/root_names.rs`, `the_crate_root_has_exactly_the_listed_public_names`
   and `every_public_enum_is_listed_and_non_exhaustive_but_the_exceptions`.
 
 ### Every variant is produced
 
-Each of the ten variants has a test that produces it through an
-operation.
+Each of the fourteen variants has a test that produces it through an
+operation, and each `Guarantee` variant has a construction and display-keyword
+test.
 
-- **Implemented here.** The four operations in `src/shared.rs`.
+- **Implemented here.** The five operations in `src/shared.rs` and
+  `guarantee_keyword` in `src/command.rs`.
 - **Tests.** `each_evidence_comes_out_of_a_conjunction` gives all four kinds
   of evidence from `Evidence::and`, `each_truth_comes_out_of_evidence` all
-  three truth values from `Evidence::truth`, and
+  three truth values from `Evidence::truth`,
   `each_completeness_comes_out_of_a_combination` all three kinds of
-  completeness from `Completeness::and`, all in `src/shared.rs`. No entry
-  produces numerical evidence yet except by combining evidence that is
-  already numerical, and none produces a completeness yet, so the unit tests
-  give `NumericEvidence`, `Complete` and `Unsolved` to the combinations as
-  operands, as the unit tests of the errors produce each `MathState`. The
-  test of `Completeness` matches its variants without a wildcard arm, so it
-  checks that there are exactly these three, and no variant for
-  "everything".
+  completeness from `Completeness::and`, and
+  `each_guarantee_comes_out_of_a_combination` all four guarantee levels from
+  `Guarantee::and`, all in `src/shared.rs`. In `src/command/tests.rs`,
+  `guarantee_exact_displays_as_exact`,
+  `guarantee_certified_displays_as_certified`,
+  `guarantee_estimated_displays_as_estimated` and
+  `guarantee_heuristic_displays_as_heuristic` construct each variant and check
+  its fixed lowercase ASCII keyword. No entry produces numerical evidence yet
+  except by combining evidence that is already numerical, so the unit tests
+  give `NumericEvidence` to the combinations as an operand, as the unit tests
+  of the errors produce each `MathState`. The tests of `Completeness` and
+  `Guarantee` match their variants without a wildcard arm, fixing their exact
+  variant sets.
 
 ### Combining never raises the evidence
 
@@ -246,25 +296,54 @@ operation.
   the components `True`, `Unknown` and `True` fold into `Unknown`, and the
   conjunction of `Unknown` with `True` or with `Unknown` is `Unknown`.
 
+### Total order of guarantee levels
+
+- **Implemented here.** Manual `Ord` and `PartialOrd` on `Guarantee` in
+  `src/shared.rs`.
+- **Tests.** `guarantee_total_order_ranks_heuristic_below_exact` in
+  `src/shared.rs` and
+  `guarantee_total_order_is_heuristic_estimated_certified_exact` in
+  `tests/shared_results.rs`, checking
+  `Heuristic < Estimated < Certified < Exact`, reflexivity, antisymmetry,
+  transitivity and `PartialOrd`/`Ord` agreement across all 16 pairs.
+
+### Combining never raises the guarantee
+
+- **Implemented here.** `Guarantee::and` in `src/shared.rs`.
+- **Tests.** Negative: `combining_guarantee_never_raises_its_level` in
+  `tests/shared_results.rs`, over all 16 pairs of `Guarantee`: the result is
+  at most each operand, equals the minimum under `Ord`, agrees with an
+  independent rule function, is commutative and associative (checked across
+  all 64 triples), has `Exact` as neutral element and `Heuristic` as absorbing
+  element, and is `Exact` only when both operands are `Exact`.
+
 ## Testing obligations
 
-1. **Variants.** For each type, one test that produces each of its variants.
+1. **Variants and display keywords.** For each type, one test that produces
+   each of its variants, and for each of the four `Guarantee` values, one
+   construction and `guarantee_keyword` display test.
 2. **Extensible enums.** For each type, one `compile_fail,E0004`
    documentation test.
-3. **Combinations.** The four negative tests of the requirements above, the
-   first over all pairs of evidence and the second over all pairs of
-   completeness.
-4. **Names of the crate root and public enums.** The three names are in
-   `api/root-names.txt` and the three enums in `api/public-enums.txt`, which
+3. **Order and combinations.** The total-order test for `Guarantee`, and the
+   five negative combination tests of the requirements above: all 16 pairs of
+   `Evidence`, all 9 pairs of `Completeness`, all 16 pairs of `Guarantee`,
+   numerical evidence non-promotion, and three-valued equality `Unknown`
+   non-promotion.
+4. **Names of the crate root and public enums.** All four names are in
+   `api/root-names.txt` and all four enums in `api/public-enums.txt`, which
    `tests/root_names.rs` compares with the crate root and the sources.
 
 ## Extractability
 
-The component is at tier A1 with no upgrade to A3 planned and is not a proof
-target, so it has no entry in a module list and the provable subset of Rust
-is not required of it. Its code is written in that style nonetheless: each
-method is one `match` on operands taken by value, with no loop, closure,
-function value, borrow, allocation or `?`. None of it has been extracted.
+The component, including `Guarantee`, is at tier A1 with no upgrade to A3
+planned and is excluded from the proof targets of the
+[result-state core](../errors/contract.md#extractability). It has no entry in
+a module list and the provable subset of Rust is not required of it. Its code
+is written in that style nonetheless: the value methods take their operands by
+value and `Ord` and `PartialOrd` on `Guarantee` compare ranks of borrowed
+operands (`&self`, `&Self`), each via a `match` or rank comparison with no
+loop, closure, function value, allocation or `?`. None of it has been
+extracted.
 
 ## Current deviations
 

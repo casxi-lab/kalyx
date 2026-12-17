@@ -31,6 +31,11 @@ The assumption system (`kalyx::assumptions`) returns
 assumption scopes.
 Multivariate polynomial substitution (`msubs`) in the command entry returns
 `InvalidBinding` for a malformed or duplicate binding.
+`StaleEnvironment`, `DimensionMismatch`, `InvalidEncoding` and
+`VerificationFailure` are also defined in `FaultKind` (class `Input`) ahead
+of their first producers in release 0.3 (see
+[Components](../../architecture.md#components)); no operation of the library
+produces them yet.
 The rings that are not fields and the maps return an outcome of their own
 inside `Ok`, such as `Inexact`, `NonUnit` or `NotInDomain`: an enum of the
 answer that refines a `MathState` for one operation, not a `Settled` value.
@@ -224,8 +229,15 @@ requirement.
   refinement width, the assumption system added `ContradictoryAssumptions`,
   inconsistent facts or conflicting scopes for a symbol, and multivariate
   polynomial substitution (`msubs`) added `InvalidBinding`, a malformed or
-  duplicate binding in a substitution request. `ErrorKind` and `FaultKind` are `#[non_exhaustive]`, so
-  code outside the library matches them with a wildcard arm.
+  duplicate binding in a substitution request. In release 0.3,
+  `StaleEnvironment` (a request's context version does not match the current
+  session environment), `DimensionMismatch` (mismatched dimensions, shapes or
+  iteration positions), `InvalidEncoding` (malformed or non-canonical encoded
+  bytes) and `VerificationFailure` (a decoded value failed structural or
+  certificate verification) are appended ahead of their first producers (see
+  the [table below](#kinds-of-the-earlier-implementation)). `ErrorKind` and
+  `FaultKind` are `#[non_exhaustive]`, so code outside the library matches
+  them with a wildcard arm.
 - `class()` sorts every kind into one of three classes: `Context` for the
   request failures, which a larger limit, a later deadline or no cancellation
   may lift; `Internal` for `FaultKind::Internal`, a defect of the library; and
@@ -396,7 +408,9 @@ place, with a fixed text, in the release that brings it.
 ## Kinds of the earlier implementation
 
 The earlier implementation had one enum of 25 error kinds that mixed request
-failures with mathematical outcomes. Each kind has this place in kalyx:
+failures with mathematical outcomes. Each kind has this place in kalyx. The
+table also lists the kinds that are new in kalyx, with `—` in the first
+column, for their first producer:
 
 | Former kinds | In kalyx | First producer |
 | --- | --- | --- |
@@ -409,7 +423,10 @@ failures with mathematical outcomes. Each kind has this place in kalyx:
 | `ContradictoryAssumptions` | `FaultKind::ContradictoryAssumptions`, a feature kind appended under the same name | the assumption system (`kalyx::assumptions`), 0.2 |
 | `InvalidBinding` | `FaultKind::InvalidBinding`, a feature kind appended under the same name | multivariate polynomial substitution (`msubs`), 0.2 |
 | `InvalidInterval` | `FaultKind::InvalidInterval`, a feature kind appended under the same name | real root isolation, and real sets and inequalities, 0.2 |
-| `StaleEnvironment`, `DimensionMismatch` | feature kinds, appended under the same names | the computation environment with versioned requests, and the arrays of collection values, 0.3 |
+| `StaleEnvironment` | `FaultKind::StaleEnvironment`, appended under the same name (class `Input`; no producer implemented yet) | session environment receiver re-validation, 0.3 |
+| `DimensionMismatch` | `FaultKind::DimensionMismatch`, appended under the same name (class `Input`; no producer implemented yet) | iteration enumeration position check, 0.3 |
+| — (new in kalyx) | `FaultKind::InvalidEncoding`, appended for malformed or non-canonical encoded bytes (class `Input`; no producer implemented yet) | value encoding decoding, 0.3 |
+| — (new in kalyx) | `FaultKind::VerificationFailure`, appended for decoded values failing structural or certificate verification (class `Input`; no producer implemented yet) | value encoding decoding, 0.3 |
 | `InvalidMatrix`, `SingularMatrix` | feature kinds, appended under the same names | exact rational matrices and linear systems, 0.4 |
 | `FactorizationFailure`, `RootIsolationFailure` | `FaultKind::Internal` when a self-check fails; `MathState::NotApplicable` when the method legitimately gives up | polynomial factorization and real root isolation, 0.2 |
 | `InfiniteRoots` | `OutsideDomain`; the shared result type `Completeness` has no variant for "everything" | real root isolation, 0.2 |
@@ -457,8 +474,16 @@ single-pass implementation might report first.
    builds every fault kind.
 5. **Public interface.** `tests/errors.rs` checks the public interface as code
    outside the library sees it: errors that such code constructs, the
-   standard error trait, the `Display` form (the message, then the span),
-   spans, the names of the limit fields and `Settled`.
+   standard error trait, the `Display` form (the message, then the span,
+   including all four release-0.3 `FaultKind` variants), spans, the names of
+   the limit fields and `Settled`. `src/command/tests.rs` checks
+   `Error::Display`, `ErrorClass::Input`, `command::serialize` error-line
+   output, and that the outcome is an `Err` of a fault of class `Input`, which
+   the command-line program maps to exit status 1 and Table 1 of the command
+   entry to `failed`, for each of `StaleEnvironment`, `DimensionMismatch`,
+   `InvalidEncoding` and `VerificationFailure`.
+   `tests/host_wildcard_compile.rs` verifies that host code matching only
+   `Ok(_)`, `Err(e)` and `e.kind()` with a wildcard arm compiles unchanged.
 6. **No message text.** No test asserts the wording of a message of an
    `Error`.
 7. **Cause frames.** `causal_frames_are_records_without_charges` in

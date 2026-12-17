@@ -216,7 +216,7 @@ use crate::real_roots::{
 };
 use crate::real_sets::{RealRelation, RealSet};
 use crate::term::Term;
-use crate::{Context, Error, Evidence, FaultKind, Result, Settled, Truth};
+use crate::{Context, Error, Evidence, FaultKind, Guarantee, Result, Settled, Truth};
 
 /// The settings of a request: the choices that change the meaning of a
 /// request, such as the number domain of an evaluation. The default is the
@@ -717,6 +717,23 @@ const fn evidence_keyword(evidence: Evidence) -> &'static str {
         Evidence::Refuted => "refuted",
         Evidence::NumericEvidence => "numeric-evidence",
         Evidence::Unknown => "unknown",
+    }
+}
+
+/// The lowercase ASCII keyword of `guarantee`.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "numerical evaluation entries producing Guarantee land in later changes; unit tests cover every variant"
+    )
+)]
+pub(crate) const fn guarantee_keyword(guarantee: Guarantee) -> &'static str {
+    match guarantee {
+        Guarantee::Exact => "exact",
+        Guarantee::Certified => "certified",
+        Guarantee::Estimated => "estimated",
+        Guarantee::Heuristic => "heuristic",
     }
 }
 

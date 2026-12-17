@@ -15,16 +15,16 @@ The interface conventions that all public items follow are in
 [the public API conventions](conventions/public-api.md).
 
 **Status.** kalyx ships the errors and result states, the shared result types
-`Evidence`, `Truth` and `Completeness`, the context and limits, the exact
-numbers with the integer kernel, the two layers of the coefficient-field trait
-with `Rationals`, the prime fields, the number fields (`NumberField`,
-`NumberFieldElement` and `RationalEmbedding`), the integers and the residue
-rings (with the result-state subtraits and the maps of the integers and the
-rationals), the term core with its canonical forms (including named constants,
-algebraic constants, registered and formal calls, and conditions), the parser
-of the [input syntax](semantics.md), the univariate polynomials with expansion,
-differentiation, shared algorithms, coefficient-by-coefficient maps and the
-polynomial ring as a coefficient ring, the multivariate polynomials and
+`Evidence`, `Truth`, `Completeness` and `Guarantee`, the context and limits,
+the exact numbers with the integer kernel, the two layers of the
+coefficient-field trait with `Rationals`, the prime fields, the number fields
+(`NumberField`, `NumberFieldElement` and `RationalEmbedding`), the integers and
+the residue rings (with the result-state subtraits and the maps of the integers
+and the rationals), the term core with its canonical forms (including named
+constants, algebraic constants, registered and formal calls, and conditions),
+the parser of the [input syntax](semantics.md), the univariate polynomials with
+expansion, differentiation, shared algorithms, coefficient-by-coefficient maps
+and the polynomial ring as a coefficient ring, the multivariate polynomials and
 monomial orders, the exact polynomial algebra over $\mathbb{Q}$, the
 crate-internal function registry with the records of the eleven functions of
 function expressions, the crate-internal elimination skeleton, the assumption
@@ -125,6 +125,16 @@ exceptions are listed here:
   while its first production caller is ideals and polynomial systems in
   release 0.4; `MonomialOrder` and `Block` are `#[non_exhaustive]` so general
   within-block orders can follow there.
+- **Shared release-0.3 fault kinds and `Guarantee` land ahead of their first
+  producers.** `FaultKind::StaleEnvironment`, `FaultKind::DimensionMismatch`,
+  `FaultKind::InvalidEncoding`, `FaultKind::VerificationFailure` and
+  `Guarantee` are delivered together in `src/error.rs` and `src/shared.rs`
+  ahead of their first producers in release 0.3 (`StaleEnvironment`: session
+  environment receiver re-validation; `DimensionMismatch`: iteration
+  enumeration position check; `InvalidEncoding` and `VerificationFailure`:
+  value encoding decoding; `Guarantee`: `approx`), so downstream components
+  build against fixed shared fault and guarantee types from the start of the
+  release.
 
 ### Release 0.1
 
@@ -156,7 +166,7 @@ when each release is planned, except where the plan already fixes them.
 | Multivariate polynomials and monomial orders: multivariate rings over a coefficient ring, the monomial orders `lex`, `grlex`, `grevlex` and the block elimination orders, the ring operations, partial derivatives, evaluation, substitution, `CoefficientRing` for multivariate rings, and the expansion of terms and the conversion back to terms over $\mathbb{Q}$ (`multivariate`; implemented, [contract](components/multivariate/contract.md)) | 0.2 | A2 (specification checked); A3 upgrade for monomial orders: 0.3 (OPEN: proof tools not yet in place) | for `lex`, `grlex`, `grevlex` and multivariate rings: multivariate GCD and factorization over $\mathbb{Q}$ (implemented in `algebra` and `mgcd`/`mfactor`) in 0.2 (the second [exception](#components) covers block elimination orders, whose first production caller is ideals and polynomial systems in 0.4) |
 | Elimination skeleton: Gauss–Jordan elimination over a coefficient field (`elimination`, crate-internal; implemented, [contract](components/elimination/contract.md)) | 0.2 | A1; no A3 upgrade | the null space computation of the Berlekamp factorization over $\mathbb F_p$ in univariate polynomial factorization over $\mathbb{Q}$ (implemented in `algebra` / `factor`), 0.2 |
 | Function registry: the records of the eleven functions of function expressions and the identity list (`registry`, crate-internal; implemented, [contract](components/registry/contract.md)) | 0.2 | A1; A3 upgrade: 0.3 (OPEN: proof tools not yet in place) | the function-expression baseline, derivatives and Taylor/Laurent series (implemented in `functions` and `fexpr`/`simplify`/`f-refine`/`ask`/`f-ask`/`f-diff`/`f-series`), 0.2; the call constructor of the term core reads the records in the same release and is not counted as the first caller |
-| Shared result types: `Evidence`, `Truth` and `Completeness` (implemented, [contract](components/shared-results/contract.md)); then `Guarantee` | 0.2; `Guarantee` in 0.3 | A1; no A3 upgrade; the tier of `Guarantee` is set when 0.3 is planned | the assumption queries of function expressions (`Evidence`, `Truth`, implemented in `functions` and `ask`/`f-ask`/`f-refine`; the assumption system of the same release answers them through these types and is not counted), root lists in `real_roots` (implemented) and `RealSet` / `RealRelation` (`Completeness`, implemented in `real_sets` and `ineq`/`rel-and`/`rel-or`/`rel-not`), zero tests of algebraic numbers (`Evidence`) and complex equality (`complex-equal`, implemented in `real_roots` and `command`), 0.2; numerical evaluation (`Guarantee`), 0.3 |
+| Shared result types: `Evidence`, `Truth`, `Completeness` and `Guarantee` (implemented, [contract](components/shared-results/contract.md)) | 0.2; `Guarantee` in 0.3 | A1; no A3 upgrade (including `Guarantee`) | the assumption queries of function expressions (`Evidence`, `Truth`, implemented in `functions` and `ask`/`f-ask`/`f-refine`; the assumption system of the same release answers them through these types and is not counted), root lists in `real_roots` (implemented) and `RealSet` / `RealRelation` (`Completeness`, implemented in `real_sets` and `ineq`/`rel-and`/`rel-or`/`rel-not`), zero tests of algebraic numbers (`Evidence`) and complex equality (`complex-equal`, implemented in `real_roots` and `command`), 0.2; `approx` (`Guarantee`), 0.3 |
 | Real root isolation and algebraic numbers (`real_roots`; implemented, [contract](components/real-roots/contract.md)) | 0.2 | A1; no A3 upgrade | real and complex algebraic numbers (implemented in `real_roots` and the command entry), real sets and inequalities (implemented in `real_sets` and the command entry, [contract](components/real-sets/contract.md)), 0.2 |
 | Assumption system (`assumptions`; implemented, [contract](components/assumptions/contract.md)) | 0.2 | A1; no A3 upgrade | the local normalization and assumption queries of function expressions (implemented in `functions` and `f-refine`/`ask`/`f-ask`), 0.2 |
 | Numerical kernel and evaluation framework: rational-endpoint intervals, complex balls, summation, elementary kernels, one precision driver | 0.3 | A2 for inclusion; A1 for the framework; A3 upgrade in 0.3 for the series summer | the numerical evaluation entries `precision`, `ball`, `round` and `approx`, 0.3 |
@@ -2144,12 +2154,14 @@ entry adds.
   `DivisionByZero`, `NonIntegerExponent` (the exponent is not an integer
   constant), `NotPolynomial`, `Unsupported` and `Internal`. Features append
   their own kinds in the release that needs them. In 0.2 the integer kernel
-  of the exact numbers has appended `OutsideDomain`, the pair check of the
+  of the exact numbers appended `OutsideDomain`, the pair check of the
   coefficient fields `VariableMismatch`, real root isolation
   `InvalidInterval`, the assumption system `ContradictoryAssumptions`, and
-  multivariate polynomial substitution (`msubs`) `InvalidBinding`; the others
-  are planned: `StaleEnvironment` and `DimensionMismatch` in 0.3, and
-  `InvalidMatrix` and `SingularMatrix` in 0.4.
+  multivariate polynomial substitution (`msubs`) `InvalidBinding`. In 0.3,
+  `StaleEnvironment`, `DimensionMismatch`, `InvalidEncoding` and
+  `VerificationFailure` are appended ahead of their first producers (see
+  [Components](#components)); `InvalidMatrix` and `SingularMatrix` remain
+  planned for 0.4.
 - Both enums are `#[non_exhaustive]`, and `class()` sorts every kind into
   one of three classes: `Context` for the request failures, `Input` and
   `Internal`.
@@ -2191,9 +2203,9 @@ constructor, and derives `PartialEq` and `Eq`.
 
 The types that describe how good a result is are defined once for the whole
 crate and are only extended afterwards; no domain defines a synonym.
-`Evidence`, `Truth` and `Completeness` are implemented in
+`Evidence`, `Truth`, `Completeness` and `Guarantee` are implemented in
 `src/shared.rs`, and their [contract](components/shared-results/contract.md)
-states their combinations and tests; `Guarantee` is planned for 0.3.
+states their combinations, ordering and tests.
 
 - All four are `#[non_exhaustive]`. `Guarantee` is `Exact`, `Certified`,
   `Estimated` or `Heuristic`; `Evidence` has at least `Proved`, `Refuted`,

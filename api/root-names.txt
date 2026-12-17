@@ -15,6 +15,7 @@ ErrorClass
 ErrorKind
 Evidence
 FaultKind
+Guarantee
 LimitAmount
 LimitExceeded
 LimitField

@@ -589,6 +589,10 @@ fn fault_name(fault: FaultKind) -> &'static [u8] {
         FaultKind::InvalidInterval => b"InvalidInterval",
         FaultKind::ContradictoryAssumptions => b"ContradictoryAssumptions",
         FaultKind::InvalidBinding => b"InvalidBinding",
+        FaultKind::StaleEnvironment => b"StaleEnvironment",
+        FaultKind::DimensionMismatch => b"DimensionMismatch",
+        FaultKind::InvalidEncoding => b"InvalidEncoding",
+        FaultKind::VerificationFailure => b"VerificationFailure",
     }
 }
 

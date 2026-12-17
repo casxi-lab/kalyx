@@ -25,6 +25,7 @@ ErrorKind src/error.rs
 Evidence src/shared.rs
 ExactQuotient src/number/integer.rs
 FaultKind src/error.rs
+Guarantee src/shared.rs
 LimitAmount src/error.rs
 LimitField src/error.rs
 LimitId src/error.rs

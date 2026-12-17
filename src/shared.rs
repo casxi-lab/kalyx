@@ -1,12 +1,14 @@
 //! The shared result types: the evidence of a decision, [`Evidence`], a
-//! three-valued truth value, [`Truth`], and the completeness of a result,
-//! [`Completeness`].
+//! three-valued truth value, [`Truth`], the completeness of a result,
+//! [`Completeness`], and the guarantee level of a result, [`Guarantee`].
 //!
 //! Each type is defined once for the whole crate, here, and reaches callers
-//! only through the crate root, since this module is private. All three are
+//! only through the crate root, since this module is private. All four are
 //! values of an answer, never request failures. Building and combining them
 //! takes no context and charges nothing. The rules are stated in the
 //! component contract, `docs/components/shared-results/contract.md`.
+
+use std::cmp::Ordering;
 
 /// The evidence of a decision: whether a proposition is proved or refuted,
 /// holds numerically without a proof, or is undecided.
@@ -219,6 +221,93 @@ impl Completeness {
     }
 }
 
+/// The guarantee level of a result: whether a value is exact, backed by a
+/// certified error bound, accompanied by an estimated error bound, or produced
+/// by a heuristic.
+///
+/// The four levels are totally ordered as
+/// `Heuristic < Estimated < Certified < Exact`. Approximate entries return
+/// `Guarantee` rather than [`Evidence`]. A `Guarantee` is a value of an
+/// answer, never a request failure, and [`and`](Guarantee::and) takes the
+/// lower of two levels, so combining results never raises the guarantee.
+///
+/// ```
+/// use kalyx::Guarantee;
+///
+/// assert!(Guarantee::Heuristic < Guarantee::Estimated);
+/// assert!(Guarantee::Estimated < Guarantee::Certified);
+/// assert!(Guarantee::Certified < Guarantee::Exact);
+/// assert_eq!(Guarantee::Exact.and(Guarantee::Certified), Guarantee::Certified);
+/// ```
+///
+/// The enum is `#[non_exhaustive]`, so code outside the library matches it
+/// with a wildcard arm; a `match` that lists the four variants and nothing
+/// else does not compile:
+///
+/// ```compile_fail,E0004
+/// use kalyx::Guarantee;
+///
+/// fn is_exact(guarantee: Guarantee) -> bool {
+///     match guarantee {
+///         Guarantee::Exact => true,
+///         Guarantee::Certified | Guarantee::Estimated | Guarantee::Heuristic => false,
+///     }
+/// }
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Guarantee {
+    /// An exact mathematical value with no approximation error.
+    Exact,
+    /// A numerical value backed by a verified error bound or enclosure.
+    Certified,
+    /// A numerical value with an estimated error bound that is not certified.
+    Estimated,
+    /// A numerical value produced by a heuristic without an error guarantee.
+    Heuristic,
+}
+
+impl Guarantee {
+    /// The rank of this guarantee level in the total order
+    /// `Heuristic < Estimated < Certified < Exact`.
+    const fn rank(self) -> u8 {
+        match self {
+            Self::Heuristic => 0,
+            Self::Estimated => 1,
+            Self::Certified => 2,
+            Self::Exact => 3,
+        }
+    }
+
+    /// The guarantee level of a result combined from two parts with the
+    /// guarantee levels `self` and `other`: the lower of the two levels under
+    /// `Heuristic < Estimated < Certified < Exact`.
+    ///
+    /// Combining results never raises the guarantee level: the combination is
+    /// `Exact` only when both operands are `Exact`, and `Heuristic` whenever
+    /// either operand is `Heuristic`. Takes no context and charges nothing.
+    #[must_use]
+    pub const fn and(self, other: Self) -> Self {
+        if self.rank() <= other.rank() {
+            self
+        } else {
+            other
+        }
+    }
+}
+
+impl Ord for Guarantee {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.rank().cmp(&other.rank())
+    }
+}
+
+impl PartialOrd for Guarantee {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,5 +356,50 @@ mod tests {
             Completeness::Unsolved.and(Completeness::Unsolved),
         ];
         assert_eq!(produced.map(code), [0, 1, 2]);
+    }
+
+    // Guarantee, positive: each of the four variants comes out of a
+    // combination. The `match` of `code` lists all four variants without a
+    // wildcard arm, fixing the exact variant set.
+    #[test]
+    fn each_guarantee_comes_out_of_a_combination() {
+        fn code(guarantee: Guarantee) -> u8 {
+            match guarantee {
+                Guarantee::Exact => 0,
+                Guarantee::Certified => 1,
+                Guarantee::Estimated => 2,
+                Guarantee::Heuristic => 3,
+            }
+        }
+        let produced = [
+            Guarantee::Exact.and(Guarantee::Exact),
+            Guarantee::Exact.and(Guarantee::Certified),
+            Guarantee::Certified.and(Guarantee::Estimated),
+            Guarantee::Estimated.and(Guarantee::Heuristic),
+        ];
+        assert_eq!(produced.map(code), [0, 1, 2, 3]);
+    }
+
+    // Guarantee, total order: `Heuristic < Estimated < Certified < Exact`
+    // holds consistently under both `Ord` and `PartialOrd`.
+    #[test]
+    fn guarantee_total_order_ranks_heuristic_below_exact() {
+        let ascending = [
+            Guarantee::Heuristic,
+            Guarantee::Estimated,
+            Guarantee::Certified,
+            Guarantee::Exact,
+        ];
+        for (i, left) in ascending.iter().enumerate() {
+            for (j, right) in ascending.iter().enumerate() {
+                let expected = i.cmp(&j);
+                assert_eq!(left.cmp(right), expected, "{left:?} vs {right:?}");
+                assert_eq!(
+                    left.partial_cmp(right),
+                    Some(expected),
+                    "{left:?} vs {right:?}"
+                );
+            }
+        }
     }
 }
