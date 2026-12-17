@@ -209,15 +209,15 @@ directories, and a home and a temporary directory of the run.
 
 | Command | What it does |
 | --- | --- |
-| `cargo xtask formal run [--target NAME]... [--shard PART] [--comparator] [--keep]` | Runs the proof gate or one shard part (`qualification`, `lane/<name>`, `target/<name>`, `target/<name>/<i>`) on a snapshot of the gate inputs and writes its receipt ([gate run](#gate-run)); `--comparator` runs the comparator on a kept stage (`--keep`), and `--target` runs only named targets, of which none is registered |
+| `cargo xtask formal run [--target NAME]... [--shard PART] [--comparator] [--keep]` | Runs the proof gate or one shard part (`qualification`, `lane/<name>`, `target/<name>/<i>`) on a snapshot of the gate inputs and writes its receipt ([gate run](#gate-run)); `--comparator` runs the comparator on a kept stage (`--keep`), and `--target` runs only named targets, of which none is registered |
 | `cargo xtask formal guard --event PATH` | Checks a pull request, given by the JSON of its `pull_request` event, against the rules for changes of statements, proofs, sources, registries and the module list ([guard](#guard)) |
 | `cargo xtask formal toolchain-check --aeneas DIR --charon DIR` | Checks Aeneas and Charon checkouts and the Aeneas patch against the tool manifest ([tools](#tools)) |
 | `cargo xtask formal check [--write]` | Checks that every production function of the A3 target modules in `inventory::RATCHET` is in the `proves` or `unclosed` list of a target or in `verification/open.json` (up to stage `0.4`), that `open.json` matches the contracts, and that the target, lane, shard, waiver, axiom, derived-item and survivor registries hold no problem; `--write` first writes `open.json`. It runs no tool and proves nothing |
 | `cargo xtask formal vectors [COMPONENT]` | Replays the test vectors of a component, or of each component whose contract names a replay, through its specification with the pinned Lean and compares the results line by line with its host results ([test vectors](#test-vectors)); no contract names vectors yet |
 | `cargo xtask formal mutants TARGET [OPTIONS]` | Runs source mutants of a registered formal target against a verified qualification receipt and records any surviving mutants |
-| `cargo xtask formal impact --base REV --head REV` | Lists the paths changed between `REV` and `HEAD`, whether they affect the proof gate, and the registered targets that they affect |
-| `cargo xtask formal merge --dir PATH --output PATH` | Merges the receipts of the gate parts below `PATH` into one merge record at `PATH`, checking completeness, shard coverage and waivers |
-| `cargo xtask formal receipt --record PATH --head REV ...` | Judges a merge record against the gate's conclusion, hard gates or merged-head review rules |
+| `cargo xtask formal impact --base REV` | Lists the paths changed since the merge base of `REV` and `HEAD`, whether they affect the proof gate, and the registered targets that they affect |
+| `cargo xtask formal merge RECEIPT...` | Merges the receipts of the gate parts into `artifacts/formal/merge/record.json` and `summary.md`, checking completeness, shard coverage and waivers |
+| `cargo xtask formal receipt [RECORD] [--require-fresh]` | Judges a merge record (by default `artifacts/formal/merge/record.json`) against the current checkout and, with `--require-fresh`, requires a fresh CI record |
 
 `cargo xtask formal` alone lists these commands. `cargo xtask check` includes
 the `formal` step, which runs `cargo xtask formal check` and replays the
@@ -423,6 +423,22 @@ records without judging it.
 | `proof-of-registered-statements` | A statement is added, removed or renamed and the label `spec` is missing |
 | `module-list` | An entry of the module list at the merge base is not an entry at the head, because it, its block, its section or its contract was removed or it was made narrower, and `Module-List-Approval` is missing; a new entry needs no approval |
 
+Eighteen additional `registry-*` rules (bringing `RULES` to 25) fail without
+the label `spec` when a pull request removes a target, theorem or mutant,
+narrows `proves`, makes a formal target planned, adds an `unconstrained` item,
+cut point (`opaque`), trusted axiom or model, changes obligations,
+`start_from`, mutant edits (`file`, `find`, `replace`), mutant names, mutant
+`fails` sets or trusted reasons, or leaves `targets.json`, `models.json` or
+`tcb.json` unreadable: `registry-target-removed`, `registry-theorem-removed`,
+`registry-mutant-removed`, `registry-proves-narrowed`,
+`registry-formal-made-planned`, `registry-unconstrained-added`,
+`registry-opaque-added`, `registry-trusted-axiom-added`,
+`registry-model-added`, `registry-obligation-changed`,
+`registry-start-from-changed`, `registry-mutant-file-changed`,
+`registry-mutant-find-changed`, `registry-mutant-replace-changed`,
+`registry-mutant-renamed`, `registry-mutant-fails-grown`,
+`registry-trusted-reason-changed` and `registry-unreadable`.
+
 On a pull request, `cargo xtask formal run` runs the same check through the
 gate's Git in a first phase, `guard`, and records it in the receipt; a rule
 that fails there does not change the status of the run.
@@ -458,7 +474,7 @@ comparator but 0 and 1. Any other non-zero status of a tool is a
 sites are Charon and Aeneas, the qualification builds, the ill-typed builds
 and the case audits of the [qualification](#qualification), the base build,
 the axiom audit and `leanchecker` of the [base round](#base-round), and the
-comparator, which no phase runs yet.
+comparator.
 
 kalyx's own modules, in the rows of the base build, are every module below
 `Kalyx` but the root module, and the reviewed external declarations
@@ -491,23 +507,26 @@ written, it writes the receipt to standard error and exits with 120.
 
 ### Receipt
 
-`receipt.json`, schema 2, records the trigger of the run, the host and, on
-`linux-aarch64`, the image, the snapshot commit and tree with the objects of
-the gate inputs at the start and at the end, the budgets, the resources,
-each phase with its time, each unit with its conclusion, every command with
-its call site, class, limit and output files, the qualification, the base
-round, the guard on a pull request, and the failures. It is the pretty form
-of `serde_json`, with its fields in this order and every map sorted by its
-keys; times are seconds, rounded to milliseconds.
+`receipt.json`, schema 7 (`xtask/src/formal/receipt.rs`), records the trigger
+of the run, the shard part, the host and, on `linux-aarch64`, the image, the
+snapshot commit and tree with the objects of the gate inputs at the start and
+at the end, the budgets, the resources, each phase with its time, each unit
+with its conclusion, every command with its call site, class, limit and output
+files, the qualification, the base round and lane records, target-part,
+source-mutant and extracted proof-target records, the guard on a pull request,
+and the failures. It is the pretty form of `serde_json`, with its fields in
+this order and every map sorted by its keys; times are seconds, rounded to
+milliseconds.
 
 | Field | Content |
 | --- | --- |
-| `schema` | `2` |
+| `schema` | `7` |
 | `command` | `cargo xtask formal run` |
 | `status` | `VERIFIED`, `REJECTED`, `STALE`, `TOOL_FAILURE`, `BUDGET` or `SCOPED` |
 | `complete` | Whether the run is complete, as [results](#results) defines it |
-| `trigger` | `mode`, `MANUAL` for a run of the whole gate and `SCOPED` for a run of named targets; `event`, `ref`, `run_id` and `attempt`, from `GITHUB_EVENT_NAME`, `GITHUB_REF`, `GITHUB_RUN_ID` and `GITHUB_RUN_ATTEMPT`, or `null` |
+| `trigger` | `mode` (`REQUIRED`, `FORCED_FULL`, `WEEKLY`, `SCOPED` or `MANUAL`), and `event`, `ref`, `run_id` and `attempt` from `GITHUB_EVENT_NAME`, `GITHUB_REF`, `GITHUB_RUN_ID` and `GITHUB_RUN_ATTEMPT`, or `null` |
 | `targets` | The names given with `--target`, sorted; empty for a run of the whole gate |
+| `shard` | The shard part given with `--shard` (`qualification`, `lane/<name>` or `target/<name>/<i>`), or `null` |
 | `host` | `linux-aarch64` or `darwin-arm64`, or `null` on another host |
 | `image` | On `linux-aarch64`, the reference in `KALYX_FORMAL_IMAGE`, the user ID of the run, whether it could write the installation, and the text and SHA-256 of `versions.json` and the text of `/etc/os-release`; `null` on another host |
 | `run`, `directory` | The identifier of the run, and its directory relative to the repository root |
@@ -520,6 +539,12 @@ keys; times are seconds, rounded to milliseconds.
 | `units` | For each unit, its `phase`, its `status` and the `reason` for it, or `null` |
 | `qualification` | What the qualification found, or `null` when it did not start |
 | `base` | What the base round found, or `null` when the round stopped before it recorded it |
+| `base_record` | For a lane comparator run, the digest and timing of the base run's `base.json`, or `null` |
+| `lane` | For a lane or qualification base round, its name, components, own modules, waived modules, public constants and extracted target roles, or `null` |
+| `handwritten`, `left_out` | For the qualification job, the hand-written modules with their homes and the modules left out under active waivers, or `null` |
+| `part` | For a target shard run (`target/<name>/<i>`), the target, part index and count, budget, whether it judges the unit, and seed build metadata, or `null` |
+| `source_mutants` | What `cargo xtask formal mutants` recorded, or `null` |
+| `proof_targets` | For each extracted target, its unit, state, budget, elapsed time, extraction summary, generated file digests, declarations, proof modules, mutant timings and problems |
 | `guard` | What the [guard](#guard) found on a pull request, or `null` without a pull request event or when its phase did not finish |
 | `commands` | Every command, in the order in which they ran, with its sequence number, phase, unit, call site, arguments, working directory, class and reason, exit status or signal, whether it ran until its limit, the limit and what set it, its time, whether processes of its group survived the kill, and its output files |
 | `failures` | Every failure that is not the conclusion of a unit, with its `status` and `message` |
@@ -534,12 +559,14 @@ with read-only repository permissions and no stored credentials:
   `labeled`, `unlabeled`, `edited`), `formal fast` computes path impact
   (`cargo xtask formal impact`) and `formal guard` runs
   `cargo xtask formal guard`;
-- when the label `full-check` is present on a pull request whose change
-  affects the gate, on a manual `workflow_dispatch` run on `main` (`full` or
-  `weekly`, with an optional `mutants` input), or on the weekly schedule
-  (Tuesdays at 12:37 UTC), `formal limits` computes the lane, shard and
-  mutant matrices and per-part deadlines from `verification/lanes.json` and
-  `verification/targets.json`;
+- when the label `full-check` is added (the `labeled` event) on a pull
+  request whose change affects the gate (a later event on the pull request
+  does not re-run the gate, and the verdict checks then fail until the label
+  is removed and added again), on a manual `workflow_dispatch` run on `main`
+  (`full` or `weekly`, with an optional `mutants` input), or on the weekly
+  schedule (Tuesdays at 12:37 UTC), `formal limits` computes the lane, shard
+  and mutant matrices and per-part deadlines from `verification/lanes.json`
+  and `verification/targets.json`;
 - `formal run` runs the qualification shard (`--shard qualification`) in the
   pinned image; beside it, `formal lane <name>` runs each lane of
   `verification/lanes.json` and then its comparator (`--comparator`) on the
@@ -554,6 +581,9 @@ with read-only repository permissions and no stored credentials:
 - on a manual run on `main` whose `mutants` input names formal targets,
   `formal mutants <target> <n>` runs `cargo xtask formal mutants` after the
   qualification job.
+
+Only `cargo xtask check` is currently a required check on `main`; `formal
+step`, `check summary`, and the jobs of `formal` are not required yet.
 
 ### Vectors in CI
 

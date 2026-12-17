@@ -299,7 +299,12 @@ under `.github/scripts/deadline.sh`, requires the `formal` step in the
 receipt to have passed and uploads `check-receipt-formal-<commit>-<attempt>`;
 and `check summary` requires both jobs to succeed. The workflow `formal`
 runs the sharded proof gate as
-[formal verification](docs/formal-verification.md#ci-job) describes.
+[formal verification](docs/formal-verification.md#ci-job) describes. Only
+`cargo xtask check` is currently a required check on `main`; `formal step`,
+`check summary`, and the jobs of `formal` are not required yet. Until the
+hosted gate is registered, the four `formal` verdict checks (`formal merge`,
+`formal axioms`, `formal leanchecker`, and `formal comparator`) fail on a
+gate-affecting pull request without a `full-check` run, and that is expected.
 
 ## Proof fields
 

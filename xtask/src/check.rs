@@ -1177,6 +1177,80 @@ mod tests {
     }
 
     #[test]
+    fn the_committed_check_workflow_partitions_every_lane_and_summarizes_both_jobs() {
+        let tree = Tree::load(&crate::repo::root()).expect("the tracked files");
+        let path = ".github/workflows/check.yml";
+        let text = tree.text(path).expect("the check workflow is tracked");
+        let documents = YamlLoader::load_from_str(text).expect("valid YAML");
+        let jobs = documents
+            .first()
+            .and_then(|document| document["jobs"].as_hash())
+            .expect("the workflow defines jobs");
+        let mut seen = Vec::new();
+        let mut check_job_lanes = Vec::new();
+        for (_, job) in jobs {
+            let name = job["name"].as_str().unwrap_or_default();
+            for step in job["steps"].as_vec().into_iter().flatten() {
+                let Some(run) = step["run"].as_str() else {
+                    continue;
+                };
+                let mut tokens = run.split_whitespace();
+                while let Some(token) = tokens.next() {
+                    let list = if token == "--lanes" {
+                        tokens.next().expect("--lanes takes a lane list")
+                    } else if let Some(list) = token.strip_prefix("--lanes=") {
+                        list
+                    } else {
+                        continue;
+                    };
+                    let lanes = Lane::list(list).expect("valid --lanes list");
+                    seen.extend(lanes);
+                    if name == "cargo xtask check" {
+                        check_job_lanes.push(list.to_string());
+                    }
+                }
+            }
+        }
+        for lane in Lane::ALL {
+            let count = seen.iter().filter(|&&found| found == lane).count();
+            assert_eq!(
+                count,
+                1,
+                "lane `{}` must appear once in {path}",
+                lane.name()
+            );
+        }
+        assert_eq!(
+            seen.len(),
+            Lane::ALL.len(),
+            "unexpected lane count in {path}"
+        );
+        assert_eq!(check_job_lanes, ["lint,debug"]);
+        let summary_key = yaml_rust2::Yaml::String("summary".to_string());
+        let summary_job = jobs.get(&summary_key).expect("the summary job exists");
+        let needs: Vec<&str> = summary_job["needs"]
+            .as_vec()
+            .expect("summary has a needs list")
+            .iter()
+            .map(|entry| entry.as_str().expect("string job id in needs"))
+            .collect();
+        assert_eq!(needs, ["check", "formal"]);
+    }
+
+    #[test]
+    fn the_committed_repository_has_no_calibration_project_files() {
+        let tree = Tree::load(&crate::repo::root()).expect("the tracked files");
+        let calibration = Layout::CALIBRATION.project;
+        assert_eq!(calibration, "verification/qualification/calibration");
+        let found: Vec<&str> = tree
+            .entries()
+            .map(|(path, _)| path)
+            .filter(|path| crate::repo::is_within(path, calibration))
+            .collect();
+        assert_eq!(found, Vec::<&str>::new());
+    }
+
+    #[test]
     fn command_steps_cover_the_xtask_workspace_the_package_and_the_allocation_check() {
         let mut seen = Vec::new();
         for step in steps(false) {
