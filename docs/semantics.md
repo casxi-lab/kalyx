@@ -630,8 +630,18 @@ every `TermKind` has at least one row, and the test
 `src/command/tests.rs` checks that, and that each test that a row names is a
 function of the test file that it names. The display text of every kind is read
 back by the input grammar, with the round-trip tests that the row names, or by
-a display grammar that the row names with its parse test. The value model of
-the library and the encoding of its values are planned for release 0.3.
+a display grammar that the row names with its parse test.
+
+The planned release 0.3 [value model](components/value/contract.md) introduces
+an extensible static value-kind registry with 53 constructible value kinds (the
+37 existing kinds below plus 16 new kinds for release 0.3, unifying `Boolean`
+into `Truth`) and 4 reserved non-constructible slots (`quantity`, `date`,
+`distribution`, and `geometry`), paired with canonical wire tags in
+[stable value encoding and digests](components/encoding/contract.md). New
+constructible kinds are appended as rows to the table below in the changes that
+implement their modules, display rules, and tests; the four reserved slots are
+non-constructible in release 0.3 and receive rows only when their implementing
+releases land.
 
 | Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
