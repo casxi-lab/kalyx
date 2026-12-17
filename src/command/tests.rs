@@ -3838,8 +3838,10 @@ fn series_answer_line_serializes_with_exact_limits_and_cancellation() {
     }
 }
 
-/// Checks `Error::Display`, `ErrorClass::Input`, `command::serialize` error-line
-/// output, and exit-status / Table-1 job classification for a `FaultKind`.
+/// Checks `Error::Display`, `ErrorClass::Input`, `command::serialize`
+/// error-line output, and that the serialized outcome is an `Err` of a fault
+/// of class `Input` (which `src/main.rs` maps to exit status 1 and Table 1 of
+/// the command entry maps to `failed`).
 fn assert_input_fault_display_line_and_exit_status(fault: FaultKind, expected_name: &str) {
     let unspanned = Error::new(fault, None, "fault detail");
     assert_eq!(unspanned.kind(), ErrorKind::Fault(fault));
@@ -3870,23 +3872,10 @@ fn assert_input_fault_display_line_and_exit_status(fault: FaultKind, expected_na
     assert_eq!(fields[4], expected_name);
     assert_eq!(fields[5], "2..5");
 
-    // Per the existing CLI exit-status table (0 for Ok, 1 for Err) and
-    // command-entry Table 1 (`Fault(_)` maps to terminal state `failed`),
-    // every `Input`-class fault exits with status 1.
-    let cli_exit_status: u8 = match out.result() {
-        Ok(_) => 0,
-        Err(_) => 1,
-    };
-    assert_eq!(cli_exit_status, 1);
-    let table1_state = match out.result() {
-        Ok(_) => "completed",
-        Err(err) => match err.kind() {
-            ErrorKind::Cancelled => "cancelled",
-            ErrorKind::DeadlineExceeded => "resource_exhausted",
-            _ => "failed",
-        },
-    };
-    assert_eq!(table1_state, "failed");
+    // `src/main.rs` (`respond`/`status_of`) maps every `Err` outcome to exit
+    // status 1, and Table 1 of the command entry maps every `Fault(_)` to
+    // terminal state `failed`.
+    assert!(out.result().is_err());
 }
 
 #[test]

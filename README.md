@@ -60,14 +60,14 @@ the command-line program `kalyx`:
   sets and univariate rational inequalities with Boolean combinations
   (`interval`, `set`, `set-union`, `set-intersect`, `set-difference`,
   `set-complement`, `contains`, `ineq`, `rel-and`, `rel-or`, `rel-not`).
-- **Shared result types and bounded execution.** `Evidence`, `Truth` and
-  `Completeness` are defined once at the crate root. Every request runs under
-  explicit `Limits` on work, input and output bytes, nesting depth, value node
-  count and storage bytes, integer bits, exponents and frames, with cooperative
-  deadlines and cancellation; exceeding a limit returns `ResourceLimit` naming
-  the limit. Results serialize through `kalyx::command::serialize` as one
-  tab-separated line per request (`value`, `answer`, `state`, `error` or
-  `error-at`), specified byte for byte in
+- **Shared result types and bounded execution.** `Evidence`, `Truth`,
+  `Completeness` and `Guarantee` are defined once at the crate root. Every
+  request runs under explicit `Limits` on work, input and output bytes,
+  nesting depth, value node count and storage bytes, integer bits, exponents
+  and frames, with cooperative deadlines and cancellation; exceeding a limit
+  returns `ResourceLimit` naming the limit. Results serialize through
+  `kalyx::command::serialize` as one tab-separated line per request (`value`,
+  `answer`, `state`, `error` or `error-at`), specified byte for byte in
   [output lines](docs/semantics.md#output-lines).
 
 The command-line program `kalyx` constructs requests from an operation name, an

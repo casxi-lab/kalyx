@@ -1,6 +1,9 @@
 //! The shared result types, `Evidence`, `Truth`, `Completeness` and
 //! `Guarantee`, as code outside the library sees them: the negative cases of
-//! their combinations and the total order of `Guarantee`.
+//! their combinations and the total order of `Guarantee`. No public entry of
+//! the library produces numerical evidence yet except by combining evidence
+//! that is already numerical, so these tests build every variant themselves
+//! and give it to the combinations.
 
 use std::cmp::Ordering;
 

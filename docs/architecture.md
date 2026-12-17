@@ -15,16 +15,16 @@ The interface conventions that all public items follow are in
 [the public API conventions](conventions/public-api.md).
 
 **Status.** kalyx ships the errors and result states, the shared result types
-`Evidence`, `Truth`, `Completeness` and `Guarantee`, the context and limits, the exact
-numbers with the integer kernel, the two layers of the coefficient-field trait
-with `Rationals`, the prime fields, the number fields (`NumberField`,
-`NumberFieldElement` and `RationalEmbedding`), the integers and the residue
-rings (with the result-state subtraits and the maps of the integers and the
-rationals), the term core with its canonical forms (including named constants,
-algebraic constants, registered and formal calls, and conditions), the parser
-of the [input syntax](semantics.md), the univariate polynomials with expansion,
-differentiation, shared algorithms, coefficient-by-coefficient maps and the
-polynomial ring as a coefficient ring, the multivariate polynomials and
+`Evidence`, `Truth`, `Completeness` and `Guarantee`, the context and limits,
+the exact numbers with the integer kernel, the two layers of the
+coefficient-field trait with `Rationals`, the prime fields, the number fields
+(`NumberField`, `NumberFieldElement` and `RationalEmbedding`), the integers and
+the residue rings (with the result-state subtraits and the maps of the integers
+and the rationals), the term core with its canonical forms (including named
+constants, algebraic constants, registered and formal calls, and conditions),
+the parser of the [input syntax](semantics.md), the univariate polynomials with
+expansion, differentiation, shared algorithms, coefficient-by-coefficient maps
+and the polynomial ring as a coefficient ring, the multivariate polynomials and
 monomial orders, the exact polynomial algebra over $\mathbb{Q}$, the
 crate-internal function registry with the records of the eleven functions of
 function expressions, the crate-internal elimination skeleton, the assumption
@@ -129,10 +129,11 @@ exceptions are listed here:
   producers.** `FaultKind::StaleEnvironment`, `FaultKind::DimensionMismatch`,
   `FaultKind::InvalidEncoding`, `FaultKind::VerificationFailure` and
   `Guarantee` are delivered together in `src/error.rs` and `src/shared.rs`
-  ahead of their first producers in release 0.3 (session environment receiver
-  re-validation, iteration enumeration position check, value encoding
-  decoding, and `approx`, respectively), so downstream components build
-  against fixed shared fault and guarantee types from the start of the
+  ahead of their first producers in release 0.3 (`StaleEnvironment`: session
+  environment receiver re-validation; `DimensionMismatch`: iteration
+  enumeration position check; `InvalidEncoding` and `VerificationFailure`:
+  value encoding decoding; `Guarantee`: `approx`), so downstream components
+  build against fixed shared fault and guarantee types from the start of the
   release.
 
 ### Release 0.1

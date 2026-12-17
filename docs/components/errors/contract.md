@@ -408,7 +408,9 @@ place, with a fixed text, in the release that brings it.
 ## Kinds of the earlier implementation
 
 The earlier implementation had one enum of 25 error kinds that mixed request
-failures with mathematical outcomes. Each kind has this place in kalyx:
+failures with mathematical outcomes. Each kind has this place in kalyx. The
+table also lists the kinds that are new in kalyx, with `—` in the first
+column, for their first producer:
 
 | Former kinds | In kalyx | First producer |
 | --- | --- | --- |
@@ -422,7 +424,7 @@ failures with mathematical outcomes. Each kind has this place in kalyx:
 | `InvalidBinding` | `FaultKind::InvalidBinding`, a feature kind appended under the same name | multivariate polynomial substitution (`msubs`), 0.2 |
 | `InvalidInterval` | `FaultKind::InvalidInterval`, a feature kind appended under the same name | real root isolation, and real sets and inequalities, 0.2 |
 | `StaleEnvironment` | `FaultKind::StaleEnvironment`, appended under the same name (class `Input`; no producer implemented yet) | session environment receiver re-validation, 0.3 |
-| `DimensionMismatch` | `FaultKind::DimensionMismatch`, appended under the same name (class `Input`; no producer implemented yet) | iteration enumeration position check (and collection arrays), 0.3 |
+| `DimensionMismatch` | `FaultKind::DimensionMismatch`, appended under the same name (class `Input`; no producer implemented yet) | iteration enumeration position check, 0.3 |
 | — (new in kalyx) | `FaultKind::InvalidEncoding`, appended for malformed or non-canonical encoded bytes (class `Input`; no producer implemented yet) | value encoding decoding, 0.3 |
 | — (new in kalyx) | `FaultKind::VerificationFailure`, appended for decoded values failing structural or certificate verification (class `Input`; no producer implemented yet) | value encoding decoding, 0.3 |
 | `InvalidMatrix`, `SingularMatrix` | feature kinds, appended under the same names | exact rational matrices and linear systems, 0.4 |
@@ -476,8 +478,10 @@ single-pass implementation might report first.
    including all four release-0.3 `FaultKind` variants), spans, the names of
    the limit fields and `Settled`. `src/command/tests.rs` checks
    `Error::Display`, `ErrorClass::Input`, `command::serialize` error-line
-   output and exit-status mapping for each of `StaleEnvironment`,
-   `DimensionMismatch`, `InvalidEncoding` and `VerificationFailure`.
+   output, and that the outcome is an `Err` of a fault of class `Input`, which
+   the command-line program maps to exit status 1 and Table 1 of the command
+   entry to `failed`, for each of `StaleEnvironment`, `DimensionMismatch`,
+   `InvalidEncoding` and `VerificationFailure`.
    `tests/host_wildcard_compile.rs` verifies that host code matching only
    `Ok(_)`, `Err(e)` and `e.kind()` with a wildcard arm compiles unchanged.
 6. **No message text.** No test asserts the wording of a message of an
