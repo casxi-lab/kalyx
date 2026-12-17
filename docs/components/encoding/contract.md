@@ -1,0 +1,332 @@
+# Stable value encoding and digests
+
+This contract specifies the planned canonical binary value encoding, stored
+value classification, content digests, receiving limit checks, error mapping,
+and mutation testing obligations for release 0.3 of kalyx. It fixes the wire
+format, version byte, disjoint 1-byte tag space, shared enum code ranges,
+composite canonical forms, and digest crate requirements ahead of the formal
+specification and implementation modules.
+
+The [architecture](../../architecture.md#later-foundations) places stable value
+encoding and digests among the foundations of release 0.3 at tier A2
+(specification checked), and the
+[public API conventions](../../conventions/public-api.md) govern every public
+interface. Request accounting and limits belong to the
+[context](../context/contract.md), errors (`InvalidEncoding`,
+`VerificationFailure`, `Unsupported`, `ResourceLimit`) and `MathState` to
+[errors and result states](../errors/contract.md), shared result enums to
+[shared result types](../shared-results/contract.md), and the value-kind
+registry, `ErasedPolynomial`, `MapKey`, `binary64`, and collection/iterator
+semantics to [value model and collection values](../value/contract.md).
+
+**Status.** Planned for release 0.3; no Rust implementation module exists in
+this repository yet. The requirement IDs `ENC-R01` through `ENC-R12` are
+carried from the reference stable-encoding contract at
+`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/stable-encoding/requirements.md`
+and are never renumbered or reused.
+
+## Scope
+
+- **Included in release 0.3 (planned).**
+  - Canonical binary data-value encoding and decoding for all 53 constructible
+    value kinds registered in the
+    [value-kind registry table](../value/contract.md#value-kind-registry-table),
+    including collections, iterators, user functions, programs, `binary64`,
+    `random-stream`, `polynomial`, and `assumption-scope`.
+  - Recognition and deterministic `FaultKind::Unsupported` rejection of the 4
+    reserved non-constructible value tags (`0xC0..=0xC3`).
+  - Stored-value framing for the three stored classes (`Data`,
+    `VerifiableResult`, and `ExpensiveResult`) with receiver re-verification of
+    `VerifiableResult` payloads.
+  - Content digests over canonical data-value encodings using SHA-256
+    (FIPS 180-4) through a single internal wrapper module over pinned
+    `sha2 = "=0.11.1"`.
+  - Context-accounted encoding and decoding entry points enforcing receiving
+    `Limits` before allocation, with deterministic stable-toolchain mutation
+    and counting-allocator fuzzing.
+- **Deferred to later releases.**
+  - Exact matrices (`0x60..=0xBF` range): release 0.4.
+  - Multidimensional arrays: release 0.5.
+  - Typed columns, data tables, and constructible `distribution` (`0xC2`):
+    release 0.6.
+  - Constructible `quantity` (`0xC0`), `date` (`0xC1`), and `geometry` (`0xC3`):
+    release 0.7.
+  - Environment snapshot format (`ENC-R10`, format byte `0xE0`): release 1.0.
+
+## Wire format and primitives
+
+### Carrier primitives and version byte
+
+- **Custom canonical binary format.** The wire carrier is the custom byte
+  format of the reference encoding (not CBOR):
+  - **Unsigned integers (base-255 varint):** little-endian base-255 digits in
+    `0x00..=0xFE`, terminated by `0xFF`. Zero is encoded as the empty digit
+    sequence followed by `0xFF` (`[0xFF]`). Trailing zero digits (`0x00`
+    immediately before `0xFF`) are non-canonical and rejected with
+    `FaultKind::InvalidEncoding`.
+  - **Signed integers:** 1 sign byte (`0x00` for non-negative, `0x01` for
+    strictly negative; any byte `>= 0x02` is invalid) followed by the base-255
+    magnitude. Negative zero (`[0x01, 0xFF]`) is non-canonical and rejected
+    with `FaultKind::InvalidEncoding`.
+  - **Strings and identifiers:** base-255 UTF-8 byte length followed by raw
+    UTF-8 bytes (no Unicode normalization). Invalid UTF-8 fails with
+    `FaultKind::InvalidEncoding`; identifier positions additionally validate
+    the symbol grammar.
+- **Fixed version byte `0x01`.** Every top-level encoded byte string begins
+  with the version byte `0x01`. Any version byte `!= 0x01` (or an empty input)
+  fails with `FaultKind::InvalidEncoding` under all limits.
+
+### Tag space
+
+The byte immediately following the version byte `0x01` lies in a partitioned,
+disjoint 1-byte space so data values, reserved slots, stored-value classes,
+envelopes, and the escape sentinel never collide:
+
+| Byte range | Count | Partition | Assignments and decoding rules |
+| --- | --- | --- | --- |
+| `0x00..=0x3F` | 64 | Data values (releases 0.1 and 0.2) | `0x00..=0x24` assigned to the 37 existing value kinds ([value-kind table](../value/contract.md#existing-kinds-from-releases-01-and-02-37-kinds-tags-0x000x24)); `0x25..=0x3F` unassigned (`InvalidEncoding`). |
+| `0x40..=0x5F` | 32 | Data values (release 0.3) | `0x40..=0x4F` assigned to the 16 new release 0.3 value kinds ([value-kind table](../value/contract.md#new-constructible-kinds-in-release-03-16-kinds-tags-0x400x4f)); `0x50..=0x5F` unassigned (`InvalidEncoding`). |
+| `0x60..=0xBF` | 96 | Data values (releases 0.4 through 1.0) | Reserved for future constructible data kinds (such as matrices, arrays, and data tables); unassigned in 0.3 (`InvalidEncoding`). |
+| `0xC0..=0xCF` | 16 | Reserved non-constructible value slots | `0xC0 = quantity` (0.7), `0xC1 = date` (0.7), `0xC2 = distribution` (0.6), `0xC3 = geometry` (0.7): decode fails with `FaultKind::Unsupported`. Unassigned `0xC4..=0xCF`: decode fails with `FaultKind::InvalidEncoding`. |
+| `0xD0..=0xDF` | 16 | Stored-value class bytes | `0xD0 = Data`, `0xD1 = VerifiableResult`, `0xD2 = ExpensiveResult`; unassigned `0xD3..=0xDF` fail with `FaultKind::InvalidEncoding`. |
+| `0xE0..=0xEF` | 16 | Envelope and snapshot format bytes | `0xE0 = EnvironmentSnapshot` (deferred to release 1.0); unassigned bytes and out-of-domain envelope bytes fail with `FaultKind::InvalidEncoding`. |
+| `0xF0..=0xFE` | 15 | Unassigned | Always fail with `FaultKind::InvalidEncoding`. |
+| `0xFF` | 1 | Reserved multibyte escape sentinel | As a top-level tag in version `0x01`, always fails with `FaultKind::InvalidEncoding`. |
+
+This partitioned layout supersedes the earlier draft bytes `16..=18` (stored
+classes) and `32` (snapshot) from
+`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/stable-encoding/contract.md`,
+eliminating collisions with the 53 constructible data-value tags while keeping
+every first byte after the version disjoint.
+
+### Shared result enum code ranges
+
+Inside payloads, the five shared result enums use fixed, non-overlapping
+16-code byte ranges so variant codes from different enums can never be
+confused. Variant codes are never renumbered or reused, and any unassigned code
+in a payload fails with `FaultKind::InvalidEncoding`:
+
+| Enum | Reserved range | Assigned codes |
+| --- | --- | --- |
+| `MathState` | `0x00..=0x0F` | `0x00 NotConverged`, `0x01 Unevaluated`, `0x02 NotApplicable`, `0x03 Undecided`, `0x04 IterationLimit` |
+| `Truth` | `0x10..=0x1F` | `0x10 False`, `0x11 True`, `0x12 Unknown` |
+| `Evidence` | `0x20..=0x2F` | `0x20 Proved`, `0x21 Refuted`, `0x22 NumericEvidence`, `0x23 Unknown` |
+| `Completeness` | `0x30..=0x3F` | `0x30 Complete`, `0x31 PartialWithResidual`, `0x32 Unsolved` |
+| `Guarantee` | `0x40..=0x4F` | `0x40 Exact`, `0x41 Certified`, `0x42 Estimated`, `0x43 Heuristic` |
+
+## Payload rules for key release 0.3 value kinds
+
+### Maps (`0x48`) and typed keys
+
+- A `map` payload encodes its entry count (base-255) followed by entries of the
+  form `[key_tag: u8][key_payload][value_body]`:
+  - `0x00` (`Bool`): followed by `0x00` (`false`) or `0x01` (`true`); any other
+    payload byte fails with `FaultKind::InvalidEncoding`. `Truth::Unknown` has
+    no map key encoding and is rejected on construction with
+    `FaultKind::Unsupported`.
+  - `0x01` (`Integer`): followed by a canonical wire signed integer.
+  - `0x02` (`Text`): followed by a canonical wire UTF-8 string.
+  - Any `key_tag >= 0x03` fails with `FaultKind::InvalidEncoding`.
+- Entries MUST be in strictly ascending `MapKey` order (`0x00 < 0x01 < 0x02`,
+  then `false < true`, mathematical integer order, or UTF-8 byte order).
+  Duplicate or out-of-order entries fail with `FaultKind::InvalidEncoding`.
+
+### IEEE 754 `binary64` (`0x4C`)
+
+- **Fixed 8-byte big-endian payload.** A `binary64` body (`0x4C`) is exactly 8
+  bytes encoding the IEEE 754 binary64 `u64` bit pattern in big-endian order
+  (sign bit in the most significant bit of byte 0).
+- **Finite-only validity.** `+0.0` (`0x0000000000000000`) and `-0.0`
+  (`0x8000000000000000`) are distinct valid encodings. Any bit pattern whose
+  11-bit exponent field is `0x7FF` (NaN, `+inf`, `-inf`) fails decoding with
+  `FaultKind::InvalidEncoding`.
+- **Host-independent integer decoding.** Decoding validates the 8 bytes using
+  pure `u64` integer operations (zero floating-point instructions) and succeeds
+  identically on every host, including softfloat targets and hosts without
+  hardware FMA.
+
+### Composite iterators, user functions, and programs
+
+- **Iterator (`0x49`) -- pruned post-order stage DAG with cursor.**
+  - This clears the deviation in
+    `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/collections/contract.md`
+    that iterators have no stable encoding.
+  - An iterator is encoded as a non-empty post-order array of reachable stages
+    with the root stage last. Every child stage reference index satisfies
+    `child_idx < self_idx`, enforcing acyclicity by construction. Unreachable
+    stages are pruned before encoding. The derived `forecast` is omitted from
+    the wire payload and recomputed during decoding so a sender cannot forge an
+    inconsistent forecast.
+  - Stage tags:
+    - `0x00 CollectionCursor(canonical source collection, index)` with
+      `index <= source_len`;
+    - `0x01 Range(next, end, step)` with `step != 0`;
+    - `0x02 Count(next, step)` with `step != 0` (infinite iterator);
+    - `0x03 Zip(left_idx, right_idx, Option<pending_left>)` with
+      `left_idx < self_idx` and `right_idx < self_idx`;
+    - `0x04 Enumeration(kind, sources, k, positions, done)` with valid
+      enumeration kind, source list, `k`, and position invariants;
+    - `0x05 Map(src_idx, UserFunction)` with `src_idx < self_idx` (reserved for
+      higher-order iteration);
+    - `0x06 Filter(src_idx, UserFunction)` with `src_idx < self_idx` (reserved
+      for higher-order iteration).
+  - Any unknown stage tag, out-of-bounds or cyclic stage index, out-of-range
+    cursor, zero step, invalid enumeration state, or unpruned unreachable stage
+    fails decoding with `FaultKind::InvalidEncoding`. Decoding produces an
+    iterator whose remaining output sequence is identical to the original.
+- **User function (`0x4A`).** Encoded as `(name, mode, parameter_list,
+  canonical_body_ast, frozen_captures)` where `mode` is `Immediate` or
+  `Delayed`, `parameter_list` holds distinct valid identifiers,
+  `canonical_body_ast` is the compiled canonical AST (no raw source text,
+  spans, or whitespace), and `frozen_captures` is a sequence of `(name,
+  value_body)` pairs in strictly ascending UTF-8 key order. Duplicate
+  parameters, unsorted or duplicate capture keys, or malformed AST nodes fail
+  with `FaultKind::InvalidEncoding`.
+- **Program (`0x4B`).** Encoded as the compiled canonical statement-block AST
+  without raw source text, spans, or whitespace.
+
+### Erased polynomials (`0x4E`) and algebraic numbers (`0x10`, `0x11`)
+
+- `polynomial` (`0x4E`) encodes the parent coefficient-ring domain header (one
+  of the five base scalar rings of `ErasedPolynomial`), the variable
+  identifier, and the sparse nonzero `(degree, coefficient)` pairs in strictly
+  canonical order. Zero coefficients or duplicate/unsorted degrees fail with
+  `FaultKind::InvalidEncoding`.
+- `real-algebraic` (`0x10`) and `complex-algebraic` (`0x11`) encode only their
+  canonical identity (minimal polynomial and canonical root index), never
+  transient isolating intervals or root boxes.
+
+## Content digests
+
+- **Algorithm.** Content digests are 32-byte **SHA-256** (FIPS 180-4) digests
+  computed strictly over the canonical data-value encoding bytes (`[0x01,
+  <tag>, <body...>]`). Two values with equal canonical data encodings always
+  produce identical digests, and decoding then re-encoding preserves the
+  digest.
+- **Dependency and build constraints.** SHA-256 is isolated behind a single
+  internal wrapper module backed by the exact-pinned crate `sha2 = "=0.11.1"`
+  with `default-features = false`:
+  - Full `#![no_std]` library path; entire transitive closure licensed under
+    `MIT OR Apache-2.0`.
+  - Zero runtime CPU feature probing symbols in compiled artifacts: host builds
+    pass `--cfg sha2_backend="soft"` via `.cargo/config.toml` (compiling out
+    all hardware SHA-256 backends and runtime probes), and bare-metal
+    `aarch64-unknown-none` / `aarch64-unknown-none-softfloat` targets
+    statically disable runtime probing without host `libc`.
+  - Zero non-test `std` paths or disallowed runtime APIs (`std::thread`,
+    `HashMap`, `HashSet`, `RandomState`, `SystemTime`, `thread_local!`,
+    `catch_unwind`) in the target code closure.
+  - Adding `sha2 = "=0.11.1"` and its transitive closure to `Cargo.toml`,
+    `Cargo.lock`, and `guard/crates.txt` is a dedicated reviewed dependency
+    change; the wrapper is verified against NIST CAVP SHA-256 known-answer
+    vectors.
+
+## Receiving checks, limits, and error mapping
+
+- **Check-before-allocate and depth boundary.** Encoding and decoding enforce
+  the receiving 9-field `Limits` through `Context`:
+  - Input byte length is checked against `max_input_bytes`, encoded output
+    bytes against `max_output_bytes`, work linearly in input/output size
+    against `max_work` (independent of `max_work`), integer widths against
+    `max_integer_bits`, exponents/degrees against `max_exponent`, and retained
+    storage against `max_nodes` and `max_storage_bytes` before allocating
+    variable-length containers.
+  - Nesting depth across collection containers, iterator stage links, and
+    closure capture layers is enforced at the encode/decode boundary against
+    `max_depth` (default `128`), failing with
+    `ErrorKind::ResourceLimit` naming `LimitField::Depth`.
+  - All traversals inside encoders and decoders use explicit heap stacks
+    (constant native stack depth).
+- **Exact error mapping.** Decoder rejections map strictly to four library
+  error outcomes (never panicking and never returning `FaultKind::Internal`):
+  - `ErrorKind::ResourceLimit` (with the corresponding `LimitField`): declared
+    size, byte count, node count, storage bytes, integer bit width, exponent,
+    nesting depth, or work budget exceeded.
+  - `ErrorKind::Fault(FaultKind::InvalidEncoding)`: empty input, unknown
+    version byte (`!= 0x01`), unknown or unassigned tag/class/enum/stage/key
+    byte, truncated stream, trailing bytes, non-canonical spelling, unsorted or
+    duplicate keys, cyclic or invalid iterator graph, or non-finite `binary64`.
+  - `ErrorKind::Fault(FaultKind::VerificationFailure)`: a `VerifiableResult`
+    (`0xD1`) payload whose receiver re-verification check fails.
+  - `ErrorKind::Fault(FaultKind::Unsupported)`: decoding one of the four
+    reserved non-constructible value tags (`0xC0..=0xC3`).
+  - Context interruption (`ErrorKind::Cancelled` or
+    `ErrorKind::DeadlineExceeded`) propagates immediately when observed by a
+    charge point.
+- **Monotonicity.** Any decode outcome other than `ResourceLimit`, `Cancelled`,
+  or `DeadlineExceeded` stays unchanged under any strictly larger `Limits`:
+  accepted values stay equal, `InvalidEncoding` stays `InvalidEncoding`,
+  `VerificationFailure` stays `VerificationFailure`, and `Unsupported` stays
+  `Unsupported`.
+
+## Requirements disposition (`ENC-R01` through `ENC-R12`)
+
+Every requirement identifier from
+`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/stable-encoding/requirements.md`
+is accounted for below without renumbering or reuse.
+
+| Requirement | Summary | Release 0.3 status | Notes and disposition |
+| --- | --- | --- | --- |
+| `ENC-R01` | Classes and sameness | Active (adapted) | Covers all 53 constructible data-value kinds of releases 0.1 to 0.3 (plus 4 reserved slots) and stored classes `Data` (`0xD0`), `VerifiableResult` (`0xD1`), and `ExpensiveResult` (`0xD2`). Exact matrices deferred to 0.4, arrays to 0.5, typed tables and `distribution` to 0.6, `quantity`/`date`/`geometry` to 0.7. |
+| `ENC-R02` | Canonical encoder | Active | Total canonical encoder for all 53 constructible value kinds; equal canonical values produce byte-identical codes and equal codes imply equal values. |
+| `ENC-R03` | Three formats | Active (partial; snapshots deferred to 1.0) | Version byte fixed at `0x01`; disjoint 1-byte second-byte space (`0x00..=0xBF` data values, `0xC0..=0xCF` reserved slots, `0xD0..=0xDF` stored classes, `0xE0..=0xEF` envelopes/snapshots, `0xFF` reserved escape). Supersedes earlier draft bytes `16..=18` and `32`. |
+| `ENC-R04` | Round trip | Active | Every canonical value within receiving `Limits` decodes to an equal value; prefix-free body decoding preserves trailing bytes. |
+| `ENC-R05` | Unique spelling | Active | Every accepted byte string equals the canonical re-encoding of the decoded value byte for byte; all non-canonical spellings are rejected with `FaultKind::InvalidEncoding`. |
+| `ENC-R06` | Rejection without panics | Active | Total panic-free decoder using checked constructors, verified by deterministic mutation tests and counting-allocator bounds tests. |
+| `ENC-R07` | Receiving limits | Active (adapted) | Enforces receiving bounds strictly through kalyx's 9-field `Limits` (`max_input_bytes`, `max_output_bytes`, `max_depth`, `max_nodes`, `max_storage_bytes`, `max_integer_bits`, `max_exponent`, `max_work`) before allocation. |
+| `ENC-R08` | Re-verification of results | Active | Decoding a `VerifiableResult` (`0xD1`) runs the receiver's verifier; verification failure returns `FaultKind::VerificationFailure`, distinct from `InvalidEncoding` and `ResourceLimit`. |
+| `ENC-R09` | Content digests | Active | Fixed to SHA-256 (FIPS 180-4) over canonical data-value encoding bytes via a single internal wrapper over pinned `sha2 = "=0.11.1"` (`default-features = false`, compile-time software backend on hosts). |
+| `ENC-R10` | Snapshot format | Deferred (release 1.0) | Format byte `0xE0` is reserved in the disjoint tag space; environment snapshot encoding and decoding land in release 1.0. |
+| `ENC-R11` | Context-accounted encode and decode | Active (adapted) | Context-taking encode and decode entry points for data values and stored values with deterministic linear work charging; snapshot context entry points deferred to release 1.0 with `ENC-R10`. |
+| `ENC-R12` | Error kinds and monotonicity | Active (adapted) | Maps rejections to `ResourceLimit`, `InvalidEncoding`, `VerificationFailure`, and `Unsupported` (for reserved tags `0xC0..=0xC3`) with strict limit monotonicity and check-order determinism. |
+
+## Testing obligations (planned)
+
+When the implementation modules land, their test suites must cover:
+
+1. **Full value-kind round trip and unique spelling.** Canonical encode,
+   decode, and re-encode byte-identity round-trip tests covering all 53
+   constructible value kinds (including finite and infinite iterators, user
+   functions with sorted captures, programs, `binary64` `+0.0`/`-0.0`/normal/
+   subnormal, `ErasedPolynomial` across all five base rings, and
+   `assumption-scope`), plus `FaultKind::Unsupported` checks for `0xC0..=0xC3`.
+2. **Enum code table invariance.** Tests pinning every assigned code in the
+   five 16-code ranges (`MathState`, `Truth`, `Evidence`, `Completeness`,
+   `Guarantee`) and rejecting unassigned codes with `FaultKind::InvalidEncoding`.
+3. **SHA-256 known-answer tests.** Official NIST CAVP SHA-256 test vectors
+   (including empty, single-block, multi-block, and long messages) plus
+   digest invariance across decode/re-encode.
+4. **Deterministic stable-toolchain mutation fuzzing.** Driven by a crate-local
+   fixed-seed PRNG over a seed corpus covering all 53 valid value encodings and
+   malformed boundary inputs, applying six mutation operators:
+   1. single-bit and single-byte flips;
+   2. prefix truncation;
+   3. trailing-byte appending;
+   4. version, tag, reserved-slot, and enum-code overwrites;
+   5. base-255 varint and declared-size bombs;
+   6. cross-seed splicing and record/map/capture key-order corruption.
+   - Standard `cargo test --locked` (`tests/`): `10,000` deterministic mutations.
+   - Ignored soak test (`#[ignore]`): `100,000` deterministic mutations.
+   - Allocation check (`checks/allocation/` under the counting global
+     allocator): `2,000` deterministic mutations asserting bounded peak live
+     allocation under `Limits` and `0` leaked bytes after every run.
+   - Every mutation must return either `Ok(v)` whose re-encoding is
+     byte-for-byte identical to the mutated input, or `Err` with kind in
+     `{ResourceLimit, InvalidEncoding, VerificationFailure, Unsupported}`, with
+     `0` panics and `0` `FaultKind::Internal`.
+
+## Extractability
+
+No Rust module of this component is implemented yet, so this contract has no
+`paths` block at this stage. The component is planned for tier A2
+(specification checked), covering carrier primitives, tag dispatch, canonical
+round trip, unique spelling, receiving limit checks, and error-kind
+monotonicity. The single internal SHA-256 wrapper module isolates the external
+`sha2` dependency outside the pure specification core.
+
+## Current deviations
+
+None. The earlier storage-cost constant deviation recorded in
+`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/stable-encoding/contract.md`
+does not apply to kalyx, where every value kind defines its exact `StorageCost`
+formula in its component contract.
