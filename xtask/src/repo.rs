@@ -87,8 +87,14 @@ impl Tree {
         tree
     }
 
-    /// Adds or replaces the entry at `path`, for tests.
-    #[cfg(test)]
+    /// Adds or replaces the entry at `path`.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the base round and target phase are the first callers"
+        )
+    )]
     pub fn insert(&mut self, path: &str, entry: Entry) {
         self.entries.insert(path.to_string(), entry);
     }
@@ -203,5 +209,17 @@ mod tests {
         assert!(tree.exists(""));
         assert!(!tree.exists("doc"));
         assert!(!tree.exists("docs/a/c.md"));
+    }
+
+    #[test]
+    fn insert_adds_and_replaces_entries() {
+        let mut tree = Tree::default();
+        tree.insert("docs/a.md", Entry::File(b"first".to_vec()));
+        assert_eq!(tree.text("docs/a.md"), Some("first"));
+        tree.insert("docs/a.md", Entry::File(b"second".to_vec()));
+        assert_eq!(tree.text("docs/a.md"), Some("second"));
+        tree.insert("docs/link.md", Entry::Symlink("a.md".to_string()));
+        assert!(tree.exists("docs/link.md"));
+        assert_eq!(tree.text("docs/link.md"), None);
     }
 }
