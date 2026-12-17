@@ -88,13 +88,6 @@ impl Tree {
     }
 
     /// Adds or replaces the entry at `path`.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the base round and target phase are the first callers"
-        )
-    )]
     pub fn insert(&mut self, path: &str, entry: Entry) {
         self.entries.insert(path.to_string(), entry);
     }
@@ -164,9 +157,11 @@ pub fn join(base: &str, relative: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-/// Whether the repository-relative `path` is `dir` or lies below it.
+/// Whether the repository-relative `path` is `dir` or lies below it. The
+/// empty path is the repository root.
 pub fn is_within(path: &str, dir: &str) -> bool {
-    path == dir
+    dir.is_empty()
+        || path == dir
         || path
             .strip_prefix(dir)
             .is_some_and(|rest| rest.starts_with('/'))
@@ -192,6 +187,7 @@ mod tests {
         assert!(is_within("kernel/abi", "kernel"));
         assert!(is_within("kernel", "kernel"));
         assert!(!is_within("kernel-tools/x", "kernel"));
+        assert!(is_within("src/lib.rs", ""));
     }
 
     #[test]

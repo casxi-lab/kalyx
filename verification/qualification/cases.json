@@ -1774,6 +1774,491 @@
       "external_types": [
         "formal_qualification::r7_private_enum::Phase"
       ]
+    },
+    {
+      "name": "borrowed-view-by-value",
+      "module": "Qual.BorrowedViewByValue",
+      "start_from": [
+        "crate::borrowed_view_by_value"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": [
+        "borrowed_view_by_value.position_loop src/lib.rs",
+        "borrowed_view_by_value.sum_from_loop src/lib.rs"
+      ]
+    },
+    {
+      "name": "own-iterator-next",
+      "module": "Qual.OwnIteratorNext",
+      "start_from": [
+        "crate::own_iterator_next"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": [
+        "own_iterator_next.mark_step_loop src/lib.rs",
+        "own_iterator_next.span_step_loop src/lib.rs"
+      ]
+    },
+    {
+      "name": "slice-range-generic",
+      "module": "Qual.SliceRangeGeneric",
+      "start_from": [
+        "crate::slice_range_generic"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": [
+        "slice_range_generic.sum_loop src/lib.rs"
+      ]
+    },
+    {
+      "name": "byte-string-slice",
+      "module": "Qual.ByteStringSlice",
+      "start_from": [
+        "crate::byte_string_slice"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": [
+        "byte_string_slice.same_loop src/lib.rs"
+      ]
+    },
+    {
+      "name": "const-array-repeat",
+      "module": "Qual.ConstArrayRepeat",
+      "start_from": [
+        "crate::const_array_repeat"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": [
+        "const_array_repeat.step_loop src/lib.rs"
+      ]
+    },
+    {
+      "name": "option-slice-join",
+      "module": "Qual.OptionSliceJoin",
+      "start_from": [
+        "crate::option_slice_join"
+      ],
+      "expect": "rejected",
+      "diagnostics": [
+        "[Error] Nested borrows are not supported yet",
+        "[Warn ] Could not translate the body of function 'formal_qualification::option_slice_join::{formal_qualification::option_slice_join::Map<'a>}::new because of previous error"
+      ],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "option-slice-arms",
+      "module": "Qual.OptionSliceArms",
+      "start_from": [
+        "crate::option_slice_arms"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "byte-string-return",
+      "module": "Qual.ByteStringReturn",
+      "start_from": [
+        "crate::byte_string_return"
+      ],
+      "expect": "rejected",
+      "diagnostics": [
+        "[Error] There should be no bottoms in the value",
+        "[Warn ] Could not translate the body of function 'formal_qualification::byte_string_return::method because of previous error"
+      ],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": [
+        "byte_string_return.same_loop src/lib.rs"
+      ]
+    },
+    {
+      "name": "const-bool-parameter",
+      "module": "Qual.ConstBoolParameter",
+      "start_from": [
+        "crate::const_bool_parameter"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "nested-array-index",
+      "module": "Qual.NestedArrayIndex",
+      "start_from": [
+        "crate::nested_array_index"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": [
+        "nested_array_index.count_set_loop src/lib.rs",
+        "nested_array_index.next_set_loop src/lib.rs"
+      ]
+    },
+    {
+      "name": "plan-iterator-from-mut",
+      "module": "Qual.PlanIteratorFromMut",
+      "start_from": [
+        "crate::plan_iterator_from_mut"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "iterator-in-iterator",
+      "module": "Qual.IteratorInIterator",
+      "start_from": [
+        "crate::iterator_in_iterator"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "iterator-driven-loop",
+      "module": "Qual.IteratorDrivenLoop",
+      "start_from": [
+        "crate::iterator_driven_loop"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": [
+        "iterator_driven_loop.first_at_loop src/lib.rs",
+        "iterator_driven_loop.total_loop src/lib.rs"
+      ]
+    },
+    {
+      "name": "or-chain-let",
+      "module": "Qual.OrChainLet",
+      "start_from": [
+        "crate::or_chain_let"
+      ],
+      "expect": "ill-typed",
+      "type_errors_in": "Funs.lean",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": []
+    },
+    {
+      "name": "negation-flag",
+      "module": "Qual.NegationFlag",
+      "start_from": [
+        "crate::negation_flag"
+      ],
+      "expect": "ill-typed",
+      "type_errors_in": "Funs.lean",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": []
+    },
+    {
+      "name": "or-chain-helper",
+      "module": "Qual.OrChainHelper",
+      "start_from": [
+        "crate::or_chain_helper"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "negation-in-condition",
+      "module": "Qual.NegationInCondition",
+      "start_from": [
+        "crate::negation_in_condition"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "element-enum-match",
+      "module": "Qual.ElementEnumMatch",
+      "start_from": [
+        "crate::element_enum_match"
+      ],
+      "expect": "rejected",
+      "diagnostics": [
+        "[Error] Not allowed to expand enumerations with several variants",
+        "[Warn ] Could not translate the body of function 'formal_qualification::element_enum_match::{formal_qualification::element_enum_match::Table<E>}::owner because of previous error"
+      ],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "element-enum-by-value",
+      "module": "Qual.ElementEnumByValue",
+      "start_from": [
+        "crate::element_enum_by_value"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "repr-c-array-field",
+      "module": "Qual.ReprCArrayField",
+      "start_from": [
+        "crate::repr_c_array_field"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "capacity-at-new",
+      "module": "Qual.CapacityAtNew",
+      "start_from": [
+        "crate::capacity_at_new"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "slice-is-empty",
+      "module": "Qual.SliceIsEmpty",
+      "start_from": [
+        "crate::slice_is_empty"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "nested-index-call",
+      "module": "Qual.NestedIndexCall",
+      "start_from": [
+        "crate::nested_index_call"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "fallible-constant",
+      "module": "Qual.FallibleConstant",
+      "start_from": [
+        "crate::fallible_constant"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "negation-return",
+      "module": "Qual.NegationReturn",
+      "start_from": [
+        "crate::negation_return"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": [
+        "negation_return.double_slash_loop src/lib.rs"
+      ]
+    },
+    {
+      "name": "option-array-by-value",
+      "module": "Qual.OptionArrayByValue",
+      "start_from": [
+        "crate::option_array_by_value"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": [
+        "option_array_by_value.records_match_loop src/lib.rs"
+      ]
+    },
+    {
+      "name": "shared-table-read",
+      "module": "Qual.SharedTableRead",
+      "start_from": [
+        "crate::shared_table_read"
+      ],
+      "expect": "rejected",
+      "diagnostics": [
+        "[Error] Unreachable",
+        "[Warn ] Could not translate the body of function 'formal_qualification::shared_table_read::generation_of because of previous error",
+        "[Warn ] Could not translate the body of function 'formal_qualification::shared_table_read::{formal_qualification::shared_table_read::Table<'a>}::generation because of previous error"
+      ],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "shared-table-join",
+      "module": "Qual.SharedTableJoin",
+      "start_from": [
+        "crate::shared_table_join"
+      ],
+      "expect": "rejected",
+      "diagnostics": [
+        "[Error] Mutable borrows inside shared borrows are not supported yet",
+        "[Error] Unreachable",
+        "[Warn ] Could not translate the body of function 'formal_qualification::shared_table_join::{formal_qualification::shared_table_join::Table<'a>}::check because of previous error",
+        "[Warn ] Could not translate the body of function 'formal_qualification::shared_table_join::{formal_qualification::shared_table_join::Table<'a>}::record because of previous error"
+      ],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "shared-storage-lengths",
+      "module": "Qual.SharedStorageLengths",
+      "start_from": [
+        "crate::shared_storage_lengths"
+      ],
+      "expect": "rejected",
+      "diagnostics": [
+        "[Error] Unreachable",
+        "[Warn ] Could not translate the body of function 'formal_qualification::shared_storage_lengths::fits because of previous error"
+      ],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "table-of-mut-slices",
+      "module": "Qual.TableOfMutSlices",
+      "start_from": [
+        "crate::table_of_mut_slices"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": [
+        "table_of_mut_slices.fresh_loop src/lib.rs",
+        "table_of_mut_slices.lowest_loop src/lib.rs"
+      ]
+    },
+    {
+      "name": "repr-c-enum-buffer",
+      "module": "Qual.ReprCEnumBuffer",
+      "start_from": [
+        "crate::repr_c_enum_buffer"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": [
+        "repr_c_enum_buffer.Buffer.holds_loop src/lib.rs",
+        "repr_c_enum_buffer.Buffer.drain_loop src/lib.rs"
+      ]
+    },
+    {
+      "name": "generation-handle",
+      "module": "Qual.GenerationHandle",
+      "start_from": [
+        "crate::generation_handle"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "nested-enum-payload",
+      "module": "Qual.NestedEnumPayload",
+      "start_from": [
+        "crate::nested_enum_payload"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "loop-through-mut-table",
+      "module": "Qual.LoopThroughMutTable",
+      "start_from": [
+        "crate::loop_through_mut_table"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": [
+        "loop_through_mut_table.Buffer.write_back_loop src/lib.rs"
+      ]
+    },
+    {
+      "name": "u128-array-element",
+      "module": "Qual.U128ArrayElement",
+      "start_from": [
+        "crate::u128_array_element"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "align-attribute",
+      "module": "Qual.AlignAttribute",
+      "start_from": [
+        "crate::align_attribute"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
     }
   ]
 }

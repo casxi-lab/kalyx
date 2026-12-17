@@ -19,7 +19,10 @@ pub enum Site {
     IllTypedBuild,
     CaseAudit,
     BaseBuild,
+    TargetBuild,
     AxiomAudit,
+    DeclarationRanges,
+    CargoCheck,
     Leanchecker,
     Comparator,
     Git,
@@ -30,8 +33,10 @@ impl Site {
     pub fn cap(self) -> Option<Duration> {
         let seconds = match self {
             Site::Charon | Site::CaseAudit | Site::AxiomAudit => 1_800,
+            Site::DeclarationRanges | Site::CargoCheck => 1_800,
             Site::Aeneas => 3_600,
             Site::QualificationBuild | Site::IllTypedBuild | Site::BaseBuild => 7_200,
+            Site::TargetBuild => 7_200,
             Site::Leanchecker | Site::Comparator | Site::Git => return None,
         };
         Some(Duration::from_secs(seconds))
@@ -95,8 +100,12 @@ pub fn classify(site: Site, ran: &Ran, own: usize, unread: Option<&str>) -> Verd
         | Site::IllTypedBuild
         | Site::CaseAudit
         | Site::BaseBuild
+        | Site::TargetBuild
         | Site::AxiomAudit => killed(ran),
-        Site::Aeneas | Site::Leanchecker | Site::Comparator | Site::Git => stopped(ran),
+        Site::DeclarationRanges => killed(ran),
+        Site::Aeneas | Site::CargoCheck | Site::Leanchecker | Site::Comparator | Site::Git => {
+            stopped(ran)
+        }
     };
     let signal = ran.code().filter(|code| *code > 128).map(|code| {
         format!("{name} exited with {code}, the status of a process that a signal ended")
@@ -126,13 +135,15 @@ pub fn classify(site: Site, ran: &Ran, own: usize, unread: Option<&str>) -> Verd
             format!("{exited}: what it compares was not built"),
         ),
         Site::Comparator if code == 1 => (Class::ProofFailure, exited),
-        Site::Comparator | Site::Git => (Class::ToolFailure, exited),
+        Site::DeclarationRanges | Site::Comparator | Site::Git => (Class::ToolFailure, exited),
         Site::Charon
         | Site::Aeneas
         | Site::QualificationBuild
         | Site::IllTypedBuild
         | Site::CaseAudit
+        | Site::TargetBuild
         | Site::AxiomAudit
+        | Site::CargoCheck
         | Site::Leanchecker => (Class::ProofFailure, exited),
     };
     let reason = (class != Class::Passed).then_some(reason);
@@ -151,6 +162,7 @@ fn stopped(ran: &Ran) -> Option<String> {
                 LimitBy::Cap => "",
                 LimitBy::Phase => ", the rest of the budget of its phase,",
                 LimitBy::Gate => ", the rest of the budget of the gate,",
+                LimitBy::Target => ", the rest of the budget of its target,",
             };
             Some(format!(
                 "{name} ran longer than its limit of {} s{set} and was stopped",
@@ -307,20 +319,23 @@ pub(crate) mod conventions {
     use crate::formal::process::{Ended, Limit, LimitBy};
 
     /// Every site.
-    pub const SITES: [Site; 10] = [
+    pub const SITES: [Site; 13] = [
         Site::Charon,
         Site::Aeneas,
         Site::QualificationBuild,
         Site::IllTypedBuild,
         Site::CaseAudit,
         Site::BaseBuild,
+        Site::TargetBuild,
         Site::AxiomAudit,
+        Site::DeclarationRanges,
+        Site::CargoCheck,
         Site::Leanchecker,
         Site::Comparator,
         Site::Git,
     ];
 
-    /// The sites that run tools on the code: Charon, Aeneas, the three
+    /// The sites that run tools on the code: Charon, Aeneas, the four
     /// builds, the two audits and `leanchecker`.
     pub const TOOLS: &[Site] = &[
         Site::Charon,
@@ -329,6 +344,7 @@ pub(crate) mod conventions {
         Site::IllTypedBuild,
         Site::CaseAudit,
         Site::BaseBuild,
+        Site::TargetBuild,
         Site::AxiomAudit,
         Site::Leanchecker,
     ];
@@ -338,6 +354,7 @@ pub(crate) mod conventions {
         Site::QualificationBuild,
         Site::IllTypedBuild,
         Site::BaseBuild,
+        Site::TargetBuild,
     ];
 
     /// The limit of a fake tool that hangs. It only decides that the tool is
@@ -384,7 +401,7 @@ pub(crate) mod conventions {
         vec![
             Row {
                 name: "timeout",
-                script: Some("exec sleep 86400"),
+                script: Some("exec sleep 30"),
                 limit: limit(SHORT, LimitBy::Cap),
                 ends: |ended| *ended == Ended::TimedOut,
                 sites: TOOLS,
@@ -393,7 +410,7 @@ pub(crate) mod conventions {
             },
             Row {
                 name: "timeout-at-budget",
-                script: Some("exec sleep 86400"),
+                script: Some("exec sleep 30"),
                 limit: limit(SHORT, LimitBy::Phase),
                 ends: |ended| *ended == Ended::TimedOut,
                 sites: TOOLS,
@@ -588,6 +605,7 @@ mod tests {
                 logs: &logs,
                 sequence,
                 limit: row.limit,
+                begin: std::time::Instant::now(),
             });
             assert!((row.ends)(&ran.ended), "{}: {:?}", row.name, ran.ended);
             assert!(!row.sites.is_empty(), "{} applies nowhere", row.name);
@@ -1005,7 +1023,10 @@ mod tests {
             ("ill-typed-build", Some(7_200)),
             ("case-audit", Some(1_800)),
             ("base-build", Some(7_200)),
+            ("target-build", Some(7_200)),
             ("axiom-audit", Some(1_800)),
+            ("declaration-ranges", Some(1_800)),
+            ("cargo-check", Some(1_800)),
             ("leanchecker", None),
             ("comparator", None),
             ("git", None),
@@ -1032,6 +1053,7 @@ mod tests {
             (word(&LimitBy::Cap), "cap"),
             (word(&LimitBy::Phase), "phase"),
             (word(&LimitBy::Gate), "gate"),
+            (word(&LimitBy::Target), "target"),
         ];
         for (word, text) in words {
             assert_eq!(word, text);

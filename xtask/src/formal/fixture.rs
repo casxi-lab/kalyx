@@ -1,12 +1,14 @@
 //! A Git repository that holds the gate inputs in a minimal form, for the
 //! tests of `cargo xtask formal run`: a root package with its `Cargo.lock`
 //! and the list of its registry packages in `guard/crates.txt`, which names
-//! none, a target registry with the target `demo`, the committed
-//! tool manifest with the installation at `artifacts/formal/tools`, which
-//! holds only scripts that start the Cargo and `rustc` of the build, the
-//! fake tools that a test installs and the version manifest of the pinned
-//! image, which a run on the CI host compares with the tool manifest, and a
-//! file for each other gate input.
+//! none, a target registry without targets, an empty shard plan, empty lanes,
+//! a file for each other gate input, and the committed tool manifest with
+//! the installation at `artifacts/formal/tools`, which holds only scripts
+//! that start the Cargo and `rustc` of the build, the fake tools that a test
+//! installs, the version manifest of the pinned image, which a run on the CI
+//! host compares with the tool manifest, and the directories of the Aeneas
+//! Lean library and of Lean, which a run lists before its first phase and
+//! after its last.
 //! Commits have a fixed identity and date, and Git reads no system or global
 //! configuration.
 //!
@@ -68,7 +70,15 @@ impl Fixture {
         fixture.write("guard/crates.txt", "# Registry packages.\n");
         fixture.write(
             "verification/targets.json",
-            "{\"schema\": 1, \"specifications\": [], \"targets\": [{\"name\": \"demo\"}]}\n",
+            "{\"schema\": 3, \"specifications\": [], \"targets\": []}\n",
+        );
+        fixture.write(
+            "verification/shards.json",
+            "{\"schema\": 1, \"parts\": []}\n",
+        );
+        fixture.write(
+            "verification/lanes.json",
+            "{\"schema\": 1, \"lanes\": []}\n",
         );
         let local = MANIFEST.replace(
             "\"prefix\": \"/opt/krepi-formal\"",
@@ -91,8 +101,12 @@ impl Fixture {
             fixture.chmod(path, 0o755);
         }
         // Whatever the umask, the installation has no write bit for the
-        // group or others, which a run on the CI host refuses.
+        // group or others, which a run on the CI host refuses. A run lists
+        // the Aeneas Lean library and Lean before its first phase and after
+        // its last.
         fixture.write("artifacts/formal/tools/versions.json", VERSIONS);
+        fixture.write("artifacts/formal/tools/backend/.lake/packages/README", "");
+        fixture.write("artifacts/formal/tools/lean/bin/README", "");
         fixture.chmod("artifacts/formal/tools", 0o755);
         fixture.commit_all();
         fixture
@@ -196,7 +210,7 @@ pub const CRATE_MANIFEST: &str = "[package]\nname = \"formal-qualification\"\nve
     edition = \"2024\"\nlicense = \"MIT\"\npublish = false\n\n[workspace]\n";
 
 /// A Charon stand-in that writes the LLBC file it is asked for.
-const CHARON: &str = "while [ $# -gt 0 ]; do\n  \
+pub const CHARON: &str = "while [ $# -gt 0 ]; do\n  \
     if [ \"$1\" = --dest-file ]; then : > \"$2\"; fi\n  shift\ndone";
 
 /// The Aeneas stand-in of the fixture at `root`.
@@ -223,8 +237,9 @@ fn aeneas(root: &str) -> String {
 /// The Lake stand-in, whose `@ROOT@` is the root of the fixture. It
 /// records each call and keys it: in the stage of the base round by what it
 /// runs, `build`, `planned` (a build without `--wfail`), `audit`,
-/// `heartbeats` or `leanchecker-<prefix>`; elsewhere by the target that it
-/// builds, or `Audit`. It runs the script `<key>.sh` of `artifacts/lake` that
+/// `heartbeats` or `leanchecker-<module>`; in the stage of a proof target
+/// the audit is `audit` too; elsewhere by the target that it builds, or
+/// `Audit`. It runs the script `<key>.sh` of `artifacts/lake` that
 /// a test gives, then answers. A build completes. The case audit reports
 /// `propext` and `Quot.sound` for each theorem that `Audit.lean` names. The
 /// base audit prints, for each own module of `Audit.lean`, its marker and,
@@ -233,18 +248,27 @@ fn aeneas(root: &str) -> String {
 /// says `none`), and for every one its line; then for each proved statement
 /// the module and whether its theorem has its type: those in
 /// `artifacts/lake/statements/<statement>`, else the name without its last
-/// component when that file exists, and `true`. A
+/// component when that file exists, and `true`; and for each module whose
+/// public constants it is to name, each `public theorem` and `public def` of
+/// its file, a `theorem` or `other`, with the checksum of the rest of its line
+/// and no universe parameter for its fingerprint. A
 /// heartbeat copy is counted ten heartbeats per line at each inserted line.
-/// `leanchecker` passes.
+/// `leanchecker` passes, and so does `lake comparator`, keyed `comparator`,
+/// whose configuration is its third argument. The range printer
+/// `Ranges.lean`, keyed `ranges`, prints for each module that it names a
+/// range on the line of each theorem of its file, and their count.
 const LAKE: &str = r##"lake='@ROOT@/artifacts/lake'
 mkdir -p "$lake"
 echo "$PWD $*" >> "$lake/calls"
 file=$4
 case "$PWD $1 $2 $3" in
+  *" env lean Ranges.lean") key=ranges ;;
   */base/stage/*" build "*) key=planned; case " $* " in *" --wfail "*) key=build ;; esac ;;
   */base/stage/*" env lean --json") key=heartbeats ;;
   */base/stage/*" env lean "*) key=audit ;;
-  */base/stage/*" env leanchecker "*) key=leanchecker-$3 ;;
+  */base/stage/*" env leanchecker "*) key=leanchecker-$4 ;;
+  */targets/*" env lean "*) key=audit ;;
+  *" comparator --config "*) key=comparator ;;
   *" build "*) for argument; do key=$argument; done ;;
   *) key=Audit ;;
 esac
@@ -281,6 +305,12 @@ case $key in
       if [ ! -f "$(path "$module").lean" ]; then module='[anonymous]'; fi
       if [ -f "$lake/statements/$statement" ]; then read -r module exact < "$lake/statements/$statement"; fi
       echo "kalyx-audit statement $statement $module ${exact:-true}"
+    done
+    for module in $(names mine); do
+      grep -E '^public (theorem|def) ' "$(path "$module").lean" 2>/dev/null | while read -r _ kind name rest; do
+        [ "$kind" = theorem ] || kind=other
+        echo "kalyx-name $module.$name $kind $(echo "$rest" | cksum | cut -d ' ' -f 1)[]"
+      done
     done ;;
   heartbeats)
     grep -n '^#count_heartbeats in$' "$file" | while IFS=: read -r line rest; do
@@ -288,6 +318,17 @@ case $key in
       echo "{\"severity\":\"information\",\"data\":\"$data\",\"pos\":{\"line\":$line,\"column\":0}}"
     done ;;
   leanchecker-*) ;;
+  comparator) echo 'Your solution is okay!' ;;
+  ranges)
+    for module in $(sed -n 's/^#kalyx_declaration_ranges //p' Ranges.lean); do
+      count=0
+      file="$(path "$module").lean"
+      for entry in $(grep -n -E '^(public |private )?theorem ' "$file" | sed -E 's/^([0-9]+):(public |private )?theorem ([^ ]+).*/\1:\3/'); do
+        echo "kalyx-range $module ${entry%%:*} 0 ${entry%%:*} 80 theorem $module.${entry#*:}"
+        count=$((count + 1))
+      done
+      echo "kalyx-ranges-module $module $count"
+    done ;;
   *) echo 'Build completed successfully (2 jobs).' ;;
 esac"##;
 
@@ -380,9 +421,8 @@ pub fn failing(module: &str, lines: &[&str], status: i32) -> String {
 
 /// A fixture with the qualification `cases`, not committed: the
 /// qualification crate, the Lake project files, the extraction
-/// configuration, the proof module of `arithmetic`, the Aeneas Lean
-/// library of the installation, the stand-ins, and the shapes and Lake
-/// scripts of the cases above.
+/// configuration, the proof module of `arithmetic`, the stand-ins, and the
+/// shapes and Lake scripts of the cases above.
 pub fn qualification(label: &str, cases: &Value) -> Fixture {
     let fixture = Fixture::new(label);
     let root = fixture.root().to_str().expect("a UTF-8 path").to_string();
@@ -402,8 +442,6 @@ pub fn qualification(label: &str, cases: &Value) -> Fixture {
         "verification/Kalyx/Qualification/Arithmetic.lean",
         "module\n",
     );
-    fixture.write("artifacts/formal/tools/backend/.lake/packages/README", "");
-    fixture.write("artifacts/formal/tools/lean/bin/README", "");
     fixture.write(
         "artifacts/formal/tools/lean/bin/leanchecker",
         "leanchecker\n",
@@ -456,4 +494,14 @@ pub fn commands<'a>(done: &'a Done, unit: &str) -> Vec<&'a receipt::Command> {
     (done.receipt.commands.iter())
         .filter(|command| command.unit.as_deref() == Some(unit))
         .collect()
+}
+
+/// Waits until `holds`, failing with `why` after 60 s, which only a failing
+/// test reaches.
+pub fn wait_until(holds: impl Fn() -> bool, why: &str) {
+    let begin = std::time::Instant::now();
+    while !holds() {
+        assert!(begin.elapsed().as_secs() < 60, "{why}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }

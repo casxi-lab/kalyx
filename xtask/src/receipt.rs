@@ -1,24 +1,35 @@
 //! The receipt of `cargo xtask check --receipt <path>`: a JSON record of one
-//! run, written whether the check passes or fails.
+//! run, written whether the check passes, fails or is interrupted.
 //!
-//! The receipt holds the commit checked out when the run started, whether the
-//! working tree was clean before and after the run, the version of `rustc`,
-//! each step with its status, duration and facts (such as the commit range
-//! that the commits step read), the runner image and the GitHub Actions run.
-//! A value that cannot be read, or an environment variable that is not set,
-//! is `null`.
+//! The receipt holds the mode of the run (`parallel` or `sequential`), the
+//! commit checked out when the run started, whether the working tree was
+//! clean before and after the run, the result (`passed`, `failed` or
+//! `interrupted`) with the number of the stop signal or `null`, the version
+//! of `rustc`, the lanes with the names of their steps (a lane without steps
+//! is listed with none), the lanes that the run selected (every lane without
+//! `--lanes`), and each step with its lane, status (`passed`, `failed`,
+//! `tool failure`, `cancelled` or `not run`), the milliseconds from the
+//! start of the check to its start (`null` for a step that did not run), its
+//! duration, the detail of a failed, cancelled or tool failure step, or the
+//! option that skipped a step that is not run, and its facts (such as the
+//! commit range that the commits step read), then the runner image and the
+//! GitHub Actions run. A value that cannot be read, or an environment
+//! variable that is not set, is `null`. The text is the pretty form of
+//! `serde_json`, with two-space indentation and the fields in the order in
+//! which they are written.
 
 use std::fs;
 use std::io;
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
-use crate::check::{Outcome, Status};
+use crate::check::{Outcome, Report, Status};
 
 /// The version of the receipt format.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 3;
 
 /// The variables that name the runner image. GitHub-hosted runners set them
 /// in `/etc/environment`, which is read when the process environment lacks
@@ -151,19 +162,24 @@ fn variables(values: &[(&'static str, Option<String>)]) -> Value {
     )
 }
 
+/// Milliseconds, saturated at the largest number.
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
 fn step(outcome: &Outcome) -> Value {
-    let status = match outcome.status {
-        Status::Passed => "passed",
-        Status::Failed(_) => "failed",
-        Status::NotRun => "not run",
-    };
-    let duration_ms = u64::try_from(outcome.duration.as_millis()).unwrap_or(u64::MAX);
     let mut step = json!({
         "name": outcome.step,
-        "status": status,
-        "duration_ms": duration_ms,
+        "lane": outcome.lane.name(),
+        "status": outcome.status.name(),
+        "offset_ms": outcome.offset.map(millis),
+        "duration_ms": millis(outcome.duration),
     });
-    if let Status::Failed(detail) = &outcome.status {
+    if let Status::Failed(detail)
+    | Status::ToolFailure(detail)
+    | Status::Cancelled(detail)
+    | Status::Skipped(detail) = &outcome.status
+    {
         step["detail"] = Value::from(detail.as_str());
     }
     let facts: Map<String, Value> = outcome
@@ -175,27 +191,37 @@ fn step(outcome: &Outcome) -> Value {
     step
 }
 
-/// The receipt of a run, as JSON text ending in a newline. `rustc` is the
-/// first line of `rustc --version`.
+/// The receipt of the run `report`, as JSON text ending in a newline.
+/// `rustc` is the first line of `rustc --version`.
 pub fn render(
     before: &GitState,
     after: &GitState,
     rustc: Option<&str>,
-    outcomes: &[Outcome],
+    report: &Report,
     environment: &Environment,
 ) -> String {
-    let passed = outcomes
-        .iter()
-        .all(|outcome| outcome.status == Status::Passed);
-    let steps: Vec<Value> = outcomes.iter().map(step).collect();
+    let lanes: Vec<Value> = (report.layout.iter())
+        .map(|lane| {
+            json!({
+                "name": lane.lane.name(),
+                "segment": lane.lane.segment(),
+                "steps": lane.steps,
+            })
+        })
+        .collect();
+    let steps: Vec<Value> = report.outcomes.iter().map(step).collect();
     let receipt = json!({
         "format": FORMAT,
         "command": "cargo xtask check",
+        "mode": report.mode.name(),
         "commit": before.commit,
         "clean_before": before.clean,
         "clean_after": after.clean,
-        "result": if passed { "passed" } else { "failed" },
+        "result": report.verdict().name(),
+        "signal": report.signal,
         "tools": {"rustc": rustc},
+        "lanes": lanes,
+        "selected_lanes": Vec::from_iter(report.selected.iter().map(|lane| lane.name())),
         "steps": steps,
         "image": variables(&environment.image),
         "github": variables(&environment.github),
@@ -213,44 +239,8 @@ pub fn write(path: &Path, text: &str) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
-
-    #[test]
-    fn strings_with_json_specials_read_back_unchanged() {
-        let text = "a \"b\" \\c\none\r\ttwo \u{0}\u{8}\u{c}\u{1b}\u{7f} casξ ✓";
-        let state = GitState {
-            commit: Some(text.to_string()),
-            clean: None,
-        };
-        let outcomes = [Outcome {
-            step: "fmt",
-            status: Status::Failed(text.to_string()),
-            duration: Duration::from_millis(3),
-            facts: vec![(text.to_string(), text.to_string())],
-        }];
-        let environment = Environment::from_sources(
-            |name| (name == "GITHUB_REF").then(|| text.to_string()),
-            None,
-        );
-        // The reader rejects a control character that is not escaped inside
-        // a string, so reading the receipt back also checks the escapes.
-        let rendered = render(&state, &state, Some(text), &outcomes, &environment);
-        let receipt: Value = serde_json::from_str(&rendered).expect("the receipt is JSON");
-        assert_eq!(receipt["commit"], text);
-        assert_eq!(receipt["tools"]["rustc"], text);
-        assert_eq!(receipt["steps"][0]["detail"], text);
-        assert_eq!(receipt["steps"][0]["facts"][text], text);
-        assert_eq!(receipt["github"]["GITHUB_REF"], text);
-        // Quotes, backslashes and the control characters below U+0020 are
-        // escaped; everything else, U+007F included, is kept as UTF-8.
-        let escaped = r#""a \"b\" \\c\none\r\ttwo \u0000\b\f\u001b"#;
-        assert!(
-            rendered.contains(&format!("{escaped}\u{7f} casξ ✓\"")),
-            "{rendered}"
-        );
-    }
+    use crate::check::{Lane, LaneSteps, Mode};
 
     #[test]
     fn reads_image_variables_from_etc_environment() {
@@ -317,6 +307,36 @@ mod tests {
         assert!(version.starts_with("rustc "), "{version}");
     }
 
+    /// An outcome of the step `step` in `lane`.
+    fn outcome(step: &'static str, lane: Lane, status: Status, offset: Option<u64>) -> Outcome {
+        Outcome {
+            step,
+            lane,
+            status,
+            offset: offset.map(Duration::from_millis),
+            duration: Duration::ZERO,
+            facts: Vec::new(),
+        }
+    }
+
+    /// A report of `outcomes` in the lanes of the check, with the formal
+    /// lane empty.
+    fn report(outcomes: Vec<Outcome>) -> Report {
+        let lane = |lane, steps| LaneSteps { lane, steps };
+        Report {
+            mode: Mode::Parallel,
+            layout: vec![
+                lane(Lane::Lint, vec!["fmt", "clippy"]),
+                lane(Lane::Debug, vec!["test", "docs"]),
+                lane(Lane::Formal, vec![]),
+            ],
+            selected: Lane::ALL.to_vec(),
+            outcomes,
+            elapsed: Duration::from_secs(20),
+            signal: None,
+        }
+    }
+
     #[test]
     fn renders_every_field() {
         let before = GitState {
@@ -327,47 +347,78 @@ mod tests {
             commit: Some("0123abc".to_string()),
             clean: None,
         };
-        let outcomes = [
-            Outcome {
-                step: "commits",
-                status: Status::Passed,
-                duration: Duration::from_millis(1250),
-                facts: vec![
-                    ("base_from".to_string(), "CHECK_BASE".to_string()),
-                    ("commits".to_string(), "2".to_string()),
-                ],
-            },
-            Outcome {
-                step: "fmt",
-                status: Status::Failed("`cargo fmt` exited with \"1\"\nsee above".to_string()),
-                duration: Duration::from_micros(7999),
-                facts: Vec::new(),
-            },
-            Outcome {
-                step: "clippy",
-                status: Status::NotRun,
-                duration: Duration::ZERO,
-                facts: Vec::new(),
-            },
+        let mut commits = outcome("commits", Lane::Debug, Status::Passed, Some(0));
+        commits.duration = Duration::from_millis(1250);
+        commits.facts = vec![
+            ("base_from".to_string(), "CHECK_BASE".to_string()),
+            ("commits".to_string(), "2".to_string()),
         ];
+        let mut test = outcome(
+            "test",
+            Lane::Debug,
+            Status::Cancelled("step formal failed".to_string()),
+            Some(15_020),
+        );
+        test.duration = Duration::from_micros(3_021_999);
+        let mut formal = outcome(
+            "formal",
+            Lane::Formal,
+            Status::Failed("`cargo test` exited with \"101\"\nsee above".to_string()),
+            Some(15_020),
+        );
+        formal.duration = Duration::from_millis(3_000);
+        let docs = outcome("docs", Lane::Debug, Status::NotRun, None);
+        let report = report(vec![commits, test, formal, docs]);
         let environment = Environment::from_sources(
             |name| (name == "GITHUB_EVENT_NAME").then(|| "pull_request".to_string()),
             Some("ImageOS=ubuntu24-arm64\n"),
         );
         let expected = r#"{
-  "format": 1,
+  "format": 3,
   "command": "cargo xtask check",
+  "mode": "parallel",
   "commit": "0123abc",
   "clean_before": true,
   "clean_after": null,
   "result": "failed",
+  "signal": null,
   "tools": {
     "rustc": "rustc 1.99.0 (abc 2026-10-01)"
   },
+  "lanes": [
+    {
+      "name": "lint",
+      "segment": 1,
+      "steps": [
+        "fmt",
+        "clippy"
+      ]
+    },
+    {
+      "name": "debug",
+      "segment": 2,
+      "steps": [
+        "test",
+        "docs"
+      ]
+    },
+    {
+      "name": "formal",
+      "segment": 2,
+      "steps": []
+    }
+  ],
+  "selected_lanes": [
+    "lint",
+    "debug",
+    "formal"
+  ],
   "steps": [
     {
       "name": "commits",
+      "lane": "debug",
       "status": "passed",
+      "offset_ms": 0,
       "duration_ms": 1250,
       "facts": {
         "base_from": "CHECK_BASE",
@@ -375,15 +426,28 @@ mod tests {
       }
     },
     {
-      "name": "fmt",
-      "status": "failed",
-      "duration_ms": 7,
-      "detail": "`cargo fmt` exited with \"1\"\nsee above",
+      "name": "test",
+      "lane": "debug",
+      "status": "cancelled",
+      "offset_ms": 15020,
+      "duration_ms": 3021,
+      "detail": "step formal failed",
       "facts": {}
     },
     {
-      "name": "clippy",
+      "name": "formal",
+      "lane": "formal",
+      "status": "failed",
+      "offset_ms": 15020,
+      "duration_ms": 3000,
+      "detail": "`cargo test` exited with \"101\"\nsee above",
+      "facts": {}
+    },
+    {
+      "name": "docs",
+      "lane": "debug",
       "status": "not run",
+      "offset_ms": null,
       "duration_ms": 0,
       "facts": {}
     }
@@ -406,11 +470,16 @@ mod tests {
                 &before,
                 &after,
                 Some("rustc 1.99.0 (abc 2026-10-01)"),
-                &outcomes,
+                &report,
                 &environment
             ),
             expected
         );
+    }
+
+    /// The receipt text read back as JSON.
+    fn parsed(text: &str) -> Value {
+        serde_json::from_str(text).expect("the receipt is JSON")
     }
 
     #[test]
@@ -419,22 +488,102 @@ mod tests {
             commit: None,
             clean: Some(false),
         };
-        let outcomes = [Outcome {
-            step: "docs",
-            status: Status::Passed,
-            duration: Duration::ZERO,
-            facts: Vec::new(),
-        }];
-        let none = || Environment::from_sources(|_| None, None);
-        let text = render(&state, &state, None, &outcomes, &none());
-        assert!(text.contains("\n  \"commit\": null,\n"), "{text}");
-        assert!(text.contains("\n  \"clean_before\": false,\n"), "{text}");
-        assert!(text.contains("\n  \"result\": \"passed\",\n"), "{text}");
-        assert!(
-            text.contains("\n  \"tools\": {\n    \"rustc\": null\n  },\n"),
-            "{text}"
+        let docs = outcome("docs", Lane::Debug, Status::Passed, Some(0));
+        let mut sequential = report(vec![docs]);
+        sequential.mode = Mode::Sequential;
+        let environment = Environment::from_sources(|_| None, None);
+        let receipt = parsed(&render(&state, &state, None, &sequential, &environment));
+        assert_eq!(receipt["commit"], Value::Null);
+        assert_eq!(receipt["clean_before"], false);
+        assert_eq!(receipt["result"], "passed");
+        assert_eq!(receipt["mode"], "sequential");
+        assert_eq!(receipt["signal"], Value::Null);
+        assert_eq!(receipt["tools"]["rustc"], Value::Null);
+        let empty = parsed(&render(
+            &state,
+            &state,
+            None,
+            &report(Vec::new()),
+            &environment,
+        ));
+        assert_eq!(empty["steps"], json!([]));
+        assert_eq!(empty["result"], "passed");
+        assert_eq!(
+            empty["lanes"][2],
+            json!({"name": "formal", "segment": 2, "steps": []})
         );
-        assert!(render(&state, &state, None, &[], &none()).contains("\n  \"steps\": [],\n"));
+    }
+
+    #[test]
+    fn an_interrupted_run_records_its_signal() {
+        let state = GitState {
+            commit: None,
+            clean: None,
+        };
+        let environment = Environment::from_sources(|_| None, None);
+        // Interrupted whatever the steps did: one passed, one was cancelled.
+        let outcomes = vec![
+            outcome("fmt", Lane::Lint, Status::Passed, Some(0)),
+            outcome(
+                "test",
+                Lane::Debug,
+                Status::Cancelled("SIGTERM".to_string()),
+                Some(2),
+            ),
+        ];
+        for signal in [libc::SIGTERM, libc::SIGINT] {
+            let mut stopped = report(outcomes.clone());
+            stopped.signal = Some(signal);
+            let receipt = parsed(&render(&state, &state, None, &stopped, &environment));
+            assert_eq!(receipt["result"], "interrupted");
+            assert_eq!(receipt["signal"], signal);
+            assert_eq!(receipt["steps"][1]["status"], "cancelled");
+            assert_eq!(receipt["steps"][1]["detail"], "SIGTERM");
+            assert_eq!(receipt["steps"][0].get("detail"), None);
+        }
+        let mut passed = report(outcomes[..1].to_vec());
+        passed.signal = Some(libc::SIGHUP);
+        let receipt = parsed(&render(&state, &state, None, &passed, &environment));
+        assert_eq!(receipt["result"], "interrupted");
+        assert_eq!(receipt["signal"], 1);
+    }
+
+    #[test]
+    fn strings_with_json_specials_read_back_unchanged() {
+        let text = "a \"b\" \\c\none\r\ttwo \u{0}\u{8}\u{c}\u{1b}\u{7f} casξ ✓";
+        let state = GitState {
+            commit: Some(text.to_string()),
+            clean: None,
+        };
+        let mut failed = outcome("fmt", Lane::Lint, Status::Failed(text.to_string()), Some(1));
+        failed.duration = Duration::from_millis(3);
+        failed.facts = vec![(text.to_string(), text.to_string())];
+        let environment = Environment::from_sources(
+            |name| (name == "GITHUB_REF").then(|| text.to_string()),
+            None,
+        );
+        // The reader rejects a control character that is not escaped inside
+        // a string, so reading the receipt back also checks the escapes.
+        let rendered = render(
+            &state,
+            &state,
+            Some(text),
+            &report(vec![failed]),
+            &environment,
+        );
+        let receipt = parsed(&rendered);
+        assert_eq!(receipt["commit"], text);
+        assert_eq!(receipt["tools"]["rustc"], text);
+        assert_eq!(receipt["steps"][0]["detail"], text);
+        assert_eq!(receipt["steps"][0]["facts"][text], text);
+        assert_eq!(receipt["github"]["GITHUB_REF"], text);
+        // Quotes, backslashes and the control characters below U+0020 are
+        // escaped; everything else, U+007F included, is kept as UTF-8.
+        let escaped = r#""a \"b\" \\c\none\r\ttwo \u0000\b\f\u001b"#;
+        assert!(
+            rendered.contains(&format!("{escaped}\u{7f} casξ ✓\"")),
+            "{rendered}"
+        );
     }
 
     #[test]

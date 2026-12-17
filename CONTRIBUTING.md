@@ -25,8 +25,13 @@ The first command enables the commit message hook in `.githooks/commit-msg`.
 The second installs the Rust toolchain that `rust-toolchain.toml` pins. The
 third builds the library and the program, and `cargo xtask check` runs the
 [checks](#checks), which format-check, lint and test both the package and the
-checks, check the Lean sources and the provable subset, and run the guard. The last two report whitespace errors in unstaged
-and staged changes.
+checks, check the Lean sources and the provable subset, run the guard and run
+the formal step. The formal step runs `cargo xtask formal check` and replays
+the vector fixture inside the pinned proof-tool image, which runs host-built
+executables and therefore needs a `linux-aarch64` host with Docker and the
+pinned image; on other hosts run `cargo xtask check --skip-formal` and
+`cargo xtask formal check`. The last two commands report whitespace errors in
+unstaged and staged changes.
 
 ## Library rules
 
@@ -50,55 +55,69 @@ changed and which tests were not carried over.
 
 ## Checks
 
-`cargo xtask check` runs these steps in order and stops at the first one that
-fails:
+`cargo xtask check` runs its steps in two segments of lanes (`lint` first,
+then `debug` and `formal` in parallel), stopping all lanes on the first
+failure or a stop signal (`--sequential` runs every step in one lane in
+order; `--lanes <list>` selects a comma-separated subset of `lint`, `debug`
+and `formal`; `--skip-formal` records the `formal` step as not run, which CI
+does not accept; `--help` lists all options):
 
-1. `fmt`, `clippy` with warnings as errors, and `test`, in the `xtask`
-   workspace;
-2. `docs`: every relative link, image source and anchor in a Markdown file
-   resolves to a tracked file or directory and, in a Markdown file, to a
-   heading;
-3. `commits`: every commit from the base to `HEAD` has a header that
-   `.githooks/commit-msg` accepts. The base is the revision that the
-   environment variable `CHECK_BASE` names; when it is unset, empty or all
-   zeros, the base is the merge base of `origin/main` and `HEAD`;
-4. `workflows`: every `.yml` or `.yaml` file below `.github/workflows/` is
-   UTF-8 and one YAML document without anchors, aliases, merge keys, repeated
-   keys or characters that YAML parsers read differently, and never mentions
-   `pull_request_target` in any letter case, not even in a comment or
-   through an escape; every job sets its own `permissions`; in a workflow
-   that runs on `pull_request`, or whose `on` is missing, empty or
-   unreadable, no job requests write access or references `secrets`, one
-   of these workflows names the proof-tool image of
-   `verification/image-pin.json` by its reference, and every mention of the
-   image's repository in them is that reference;
-5. `kalyx-fmt`, `kalyx-clippy` with warnings as errors, and `kalyx-test`
-   (`cargo test --locked`), on the kalyx package at the repository root.
-   On the pinned stable toolchain, `compile_fail` documentation tests verify
-   that the example fails to compile without checking annotated compiler error
-   codes; `#[non_exhaustive]` is checked mechanically by `tests/root_names.rs`.
-   For every target of the package, `Cargo.toml` forbids `unsafe` code and
-   denies floating-point arithmetic, `unwrap`, `expect`, `panic!`,
-   `unreachable!`, `todo!`, `unimplemented!` and an `#[allow]` without a
-   `reason`; `clippy.toml` allows `unwrap`, `expect` and `panic!` in tests,
-   and disallows the transcendental functions of the platform math library
+1. `lint` lane (segment 1): `fmt` and `clippy` with warnings as errors in
+   the `xtask` workspace, followed by `kalyx-fmt` and `kalyx-clippy` with
+   warnings as errors on the kalyx package at the repository root. For every
+   target of the package, `Cargo.toml` forbids `unsafe` code and denies
+   floating-point arithmetic, `unwrap`, `expect`, `panic!`, `unreachable!`,
+   `todo!`, `unimplemented!` and an `#[allow]` without a `reason`;
+   `clippy.toml` allows `unwrap`, `expect` and `panic!` in tests, and
+   disallows the transcendental functions of the platform math library
    (listed [below](#guard)) as methods of `f32` and `f64` and of the `Float`
    and `Real` traits of num-traits. Clippy resolves the type, so a call
    through a type alias or a generic parameter is caught too; this applies
    to tests as well;
-6. `kalyx-allocation`: `cargo fmt --all --check`, `cargo clippy
-   --all-targets --locked` with warnings as errors, `cargo test --locked`,
-   which tests the verdict of the check on the runs that it rejects, and
-   `cargo run --locked` on the [allocation check](#allocation-check) in
-   `checks/allocation/`;
-7. `lean`: the source rules of the hand-written Lean in `verification/`, as
-   [formal verification](docs/formal-verification.md#source-rules) states;
-8. `subset`: the mechanical checks of the provable subset on the files of
-   the module list of the contracts, and the compile-fail cases of the
-   package, as [formal verification](docs/formal-verification.md#checks-in-cargo-xtask-check)
-   states;
-9. `guard`: the rules of the package that the compiler and Clippy do not
-   check, described [below](#guard).
+2. `debug` lane (segment 2):
+   - `test` (`cargo test --workspace --locked`) in the `xtask` workspace;
+   - `kalyx-test` (`cargo test --locked`) on the kalyx package at the
+     repository root. On the pinned stable toolchain, `compile_fail`
+     documentation tests verify that the example fails to compile without
+     checking annotated compiler error codes; `#[non_exhaustive]` is checked
+     mechanically by `tests/root_names.rs`;
+   - `kalyx-allocation`: `cargo fmt --all --check`, `cargo clippy
+     --all-targets --locked` with warnings as errors, `cargo test --locked`,
+     which tests the verdict of the check on the runs that it rejects, and
+     `cargo run --locked` on the [allocation check](#allocation-check) in
+     `checks/allocation/`;
+   - `docs`: every relative link, image source and anchor in a Markdown file
+     resolves to a tracked file or directory and, in a Markdown file, to a
+     heading;
+   - `commits`: every commit from the base to `HEAD` has a header that
+     `.githooks/commit-msg` accepts. The base is the revision that the
+     environment variable `CHECK_BASE` names; when it is unset, empty or all
+     zeros, the base is the merge base of `origin/main` and `HEAD`;
+   - `workflows`: every `.yml` or `.yaml` file below `.github/workflows/` is
+     UTF-8 and one YAML document without anchors, aliases, merge keys,
+     repeated keys or characters that YAML parsers read differently, and
+     never mentions `pull_request_target` in any letter case, not even in a
+     comment or through an escape; every job sets its own `permissions`; in
+     a workflow that runs on `pull_request`, or whose `on` is missing, empty
+     or unreadable, no job requests write access, references `secrets`,
+     saves a cache (`actions/cache` or `actions/cache/save`) or calls a
+     reusable workflow or local action, one of these workflows names the
+     proof-tool image of `verification/image-pin.json` by its reference, and
+     every mention of the image's repository in them is that reference;
+   - `lean`: the source rules of the hand-written Lean in `verification/`,
+     as [formal verification](docs/formal-verification.md#source-rules)
+     states;
+   - `subset`: the mechanical checks of the provable subset on the files of
+     the module list of the contracts, and the compile-fail cases of the
+     package, as
+     [formal verification](docs/formal-verification.md#checks-in-cargo-xtask-check)
+     states;
+   - `guard`: the rules of the package that the compiler and Clippy do not
+     check, described [below](#guard);
+3. `formal` lane (segment 2): `formal`, which runs `cargo xtask formal check`
+   on the host, probes Lake in the pinned proof-tool image, builds the xtask
+   test executable and replays the vector fixture in the image
+   ([Vectors in CI](docs/formal-verification.md#vectors-in-ci)).
 
 The `docs`, `workflows`, `lean` and `guard` steps read only files that Git
 tracks, so build output and ignored files do not change the result. The
@@ -119,9 +138,10 @@ states. A global allocator implements the unsafe trait `GlobalAlloc`, and
 the kalyx package forbids `unsafe` code in every target, so the check is the
 package `checks/allocation/`, a workspace of its own outside the package that
 depends on it by path, like `xtask/`. Its allocator wrapper and the libc
-calls of the proof tooling, in `xtask/src/formal/process.rs` and in the tests
-of `xtask/src/formal/run.rs`, are the only `unsafe` code that the checks
-build: the manifest of the check denies `unsafe`
+calls of the checks and proof tooling, in `xtask/src/formal/process.rs` and
+in the tests of `xtask/src/check.rs` and `xtask/src/formal/run.rs`, are the
+only `unsafe` code that the checks build: the manifest of the check denies
+`unsafe`
 code and undocumented unsafe blocks, and only the wrapper allows `unsafe`
 code, with its reason, and states why each unsafe block is sound. The guard
 does not scan the check, which is not code of the package, and checks its
@@ -201,23 +221,30 @@ the like) are rejected even if listed. The `license` field of the package in
 set `overflow-checks = true`. Extending either list is a reviewed change of
 its own.
 
-`cargo xtask check --receipt <path>` also writes a JSON receipt of the run to
-`<path>`, whether the check passes or fails. It records the commit, whether
-the working tree was clean before and after the run, the `rustc` version, each
-step with its status, duration and what it read (such as the base and the
-number of commits that the commits step checked, or the source files that the
-guard read and the number of entries in each allow list), the runner image
+`cargo xtask check --receipt <path>` also writes a format-3 JSON receipt of
+the run to `<path>`, whether the check passes, fails or is interrupted. It
+records the mode (`parallel` or `sequential`), the commit, whether the
+working tree was clean before and after the run, the result and stop signal,
+the `rustc` version, the lane layout and selected lanes, each step with its
+lane, status (`passed`, `failed`, `tool failure`, `cancelled` or `not run`),
+start offset, duration, detail and facts (such as the base and the number of
+commits that the commits step checked, or the source files that the guard
+read and the number of entries in each allow list), the runner image
 (`ImageOS`, `ImageVersion`) and the GitHub Actions run (`GITHUB_RUN_ID`,
 `GITHUB_RUN_ATTEMPT`, `GITHUB_EVENT_NAME`, `GITHUB_REF`, `GITHUB_SHA`); a
 value the environment does not provide is `null`.
 
-CI runs the check as the job `cargo xtask check` of
-`.github/workflows/check.yml` on a GitHub-hosted `ubuntu-24.04-arm` runner,
-for the head commit of every pull request to `main` and for every push to
-`main`. It sets `CHECK_BASE` to the base commit of the pull request or to the
-previous head of `main`, and uploads the receipt as the artifact
-`check-receipt-<commit>-<attempt>`. The workflow `formal` runs the proof gate
-in a job of its own, which is not required, as
+CI runs `.github/workflows/check.yml` on GitHub-hosted `ubuntu-24.04-arm`
+runners for the head commit of every pull request to `main` and for every
+push to `main`. The workflow splits into three jobs: `cargo xtask check`
+runs `cargo xtask check --lanes lint,debug` under `.github/scripts/deadline.sh`
+with `CHECK_BASE` set to the base commit of the pull request or the previous
+head of `main` and uploads `check-receipt-<commit>-<attempt>`; `formal step`
+pulls the pinned proof-tool image, runs `cargo xtask check --lanes formal`
+under `.github/scripts/deadline.sh`, requires the `formal` step in the
+receipt to have passed and uploads `check-receipt-formal-<commit>-<attempt>`;
+and `check summary` requires both jobs to succeed. The workflow `formal`
+runs the sharded proof gate as
 [formal verification](docs/formal-verification.md#ci-job) describes.
 
 ## Proof fields
@@ -225,7 +252,12 @@ in a job of its own, which is not required, as
 A pull request with the label `spec` or `proof` gives the proof fields of
 `.github/pull_request_template.md` at the end of its description, which
 `cargo xtask formal guard` reads as
-[formal verification](docs/formal-verification.md#guard) states. The guard
+[formal verification](docs/formal-verification.md#guard) states. When
+opening a pull request that carries `spec`, `proof` or `full-check`, open
+the pull request first and add the label afterwards: opening a pull request
+with a label triggers `opened` and `labeled` events in the same pull-request
+concurrency group of `.github/workflows/formal.yml`, and one run can cancel
+the other. The guard
 requires `Review`, `Approval` and `Approved-Statement-Hash` on every pull
 request with the label `spec`. For a component at tier A2, whose
 specification is checked and whose code is not proved, `Approval` gives the id of the same

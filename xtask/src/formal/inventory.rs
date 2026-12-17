@@ -16,7 +16,8 @@ use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
 use syn::{Attribute, Expr, Ident, Lit, Token, Type};
 
-use super::{Layout, registry};
+use super::lanes::{self, Home, Homes};
+use super::{Layout, classify, mutants, registry, storage, waiver};
 use crate::repo::{self, Tree};
 use crate::subset;
 
@@ -51,7 +52,7 @@ const RATCHET: &[&str] = &[
 ];
 
 /// The method of the derived implementation of each standard trait.
-const DERIVED: &str = "Clone:clone Debug:fmt PartialEq:eq Eq:assert_fields_are_eq PartialOrd:partial_cmp Ord:cmp Hash:hash Default:default";
+pub const DERIVED: &str = "Clone:clone Debug:fmt PartialEq:eq Eq:assert_fields_are_eq PartialOrd:partial_cmp Ord:cmp Hash:hash Default:default";
 
 /// A `mod` declaration, after its inline modules, each with its `#[path]`.
 type Chain = Vec<(String, Option<String>)>;
@@ -174,7 +175,7 @@ fn path_of(attrs: &[Attribute]) -> Option<String> {
 }
 
 /// The last path segment of the self type `ty`, under `&`, `*` and `()`.
-fn owner(ty: &Type) -> Option<String> {
+pub(super) fn owner(ty: &Type) -> Option<String> {
     match ty {
         Type::Path(ty) => Some(ty.path.segments.last()?.ident.to_string()),
         Type::Reference(ty) => owner(&ty.elem),
@@ -214,7 +215,7 @@ fn resolve(files: &BTreeMap<&str, Option<Scan>>, at: &(String, String), chain: &
         (dir.clone(), dir)
     });
     let found = |file: String| files.contains_key(file.as_str()).then_some(file);
-    let below = format!("{}/{name}", at.1);
+    let below = join(&at.1, name);
     let (flat, nested) = (format!("{below}.rs"), format!("{below}/mod.rs"));
     let file = match (path, found(flat.clone()), found(nested.clone())) {
         (Some(path), ..) => found(join(&at.0, path)).ok_or(format!("mod {name}: no {path:?}"))?,
@@ -230,12 +231,30 @@ fn resolve(files: &BTreeMap<&str, Option<Scan>>, at: &(String, String), chain: &
 type Found = Result<(String, (String, String)), String>;
 type Problems = BTreeSet<String>;
 
-/// The reached files, whether production code reaches each, and the keys.
+/// The reached files, whether production code reaches each, and the keys;
+/// and the paths of the modules of each production file below the root of
+/// its crate, such as `a::b`, empty for a root.
 #[derive(Debug, Default)]
 pub struct Inventory {
     pub reached: BTreeMap<String, bool>,
     pub functions: BTreeSet<String>,
     pub derived: BTreeSet<String>,
+    pub modules: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// The inventory of the `.rs` files that `tree` tracks below `kernel` from
+/// the `roots`, each with whether it is a production root; a file that two
+/// `mod` declarations load is walked from both.
+pub fn inventory(tree: &Tree, roots: &[(String, bool)], kernel: &str) -> (Inventory, Problems) {
+    let listed = tree
+        .entries()
+        .map(|(path, _)| path)
+        .filter(|path| {
+            path.ends_with(".rs") && (kernel.is_empty() || repo::is_within(path, kernel))
+        })
+        .map(str::to_string)
+        .collect();
+    inventory_listed(tree, roots, &listed)
 }
 
 /// The inventory of the `listed` files, the proof-target modules, from the
@@ -243,7 +262,7 @@ pub struct Inventory {
 /// `.rs` files that `tree` tracks below the directories of the roots, and
 /// only the listed files are inventoried, must be reached and give
 /// problems. A file that two `mod` declarations load is walked from both.
-pub fn inventory(
+pub fn inventory_listed(
     tree: &Tree,
     roots: &[(String, bool)],
     listed: &BTreeSet<String>,
@@ -267,10 +286,10 @@ pub fn inventory(
     for (root, production) in roots {
         let dir = repo::parent(root).to_string();
         problems.extend((!scans.contains_key(root.as_str())).then(|| format!("{root}: untracked")));
-        queue.push((root.clone(), (dir.clone(), dir), *production));
+        queue.push((root.clone(), (dir.clone(), dir), *production, String::new()));
     }
     let (mut inventory, mut seen) = (Inventory::default(), BTreeSet::new());
-    while let Some((file, at, production)) = queue.pop() {
+    while let Some((file, at, production, module)) = queue.pop() {
         if !seen.insert((file.clone(), at.clone(), production)) {
             continue;
         }
@@ -280,11 +299,20 @@ pub fn inventory(
         }
         let scan = scans.get(file.as_str()).and_then(Option::as_ref);
         for (chain, test) in scan.iter().flat_map(|scan| &scan.modules) {
+            let names = chain.iter().map(|(name, _)| name.as_str());
+            let below = (module.split("::").filter(|part| !part.is_empty()))
+                .chain(names)
+                .collect::<Vec<_>>()
+                .join("::");
             match resolve(&scans, &at, chain) {
-                Ok((file, at)) => queue.push((file, at, production && !test)),
+                Ok((file, at)) => queue.push((file, at, production && !test, below)),
                 Err(problem) if own => _ = problems.insert(format!("{file}: {problem}")),
                 Err(_) => {}
             }
+        }
+        if production && own {
+            let modules = inventory.modules.entry(file.clone()).or_default();
+            modules.insert(module.clone());
         }
         if let Some(scan) = scan.filter(|_| production && own) {
             problems.extend(scan.problems.iter().map(|p| format!("{file}: {p}")));
@@ -382,7 +410,12 @@ fn obligation(cells: &[&str], modules: &[&str], contract: &str) -> Result<Json, 
     let entry = json!({"item": item, "kind": kind, "verified_state": verified_state, "carrier": carrier, "stage": stage, "contract": contract});
     let (blank, file) = (["", "-"], item.split('#').next().unwrap_or_default());
     let column = match () {
-        _ if !modules.iter().any(|module| repo::is_within(file, module)) => "obligation",
+        _ if !modules
+            .iter()
+            .any(|module| !module.is_empty() && repo::is_within(file, module)) =>
+        {
+            "obligation"
+        }
         _ if !KINDS.contains(&kind.as_str()) => "kind",
         _ if verified_state.is_none() && !blank.contains(&state) => "verified state",
         _ if blank.contains(&carrier) => "carrier",
@@ -437,6 +470,32 @@ pub fn obligations(tree: &Tree) -> (Vec<Json>, Problems) {
 pub fn open_json(obligations: &[Json]) -> String {
     let open = json!({"schema": 1, "description": DESCRIPTION, "entries": obligations});
     serde_json::to_string_pretty(&open).expect("JSON") + "\n"
+}
+
+/// The hand-written modules of the Lake project of `layout` that `tree`
+/// tracks, the Lean files below its namespace, by name, each with its home:
+/// the qualification job below `<namespace>/Qualification/`, the component
+/// `<component>` in a directory `<namespace>/<layer>/<component>/` of a
+/// layer of [`lanes::LAYERS`], and otherwise the lane of the shared modules.
+pub fn homes(tree: &Tree, layout: &Layout) -> Homes {
+    let below = format!("{}/{}/", layout.project, layout.namespace);
+    let lean = |path: &str| {
+        Some(
+            path.strip_prefix(&below)?
+                .strip_suffix(".lean")?
+                .to_string(),
+        )
+    };
+    let files = tree.entries().filter_map(|(path, _)| lean(path));
+    let home = |file: &str| match file.split('/').collect::<Vec<_>>()[..] {
+        ["Qualification", _, ..] => Home::Qualification,
+        [layer, component, _, ..] if lanes::LAYERS.split(' ').any(|l| l == layer) => {
+            Home::Component(component.to_string())
+        }
+        _ => Home::Shared,
+    };
+    let module = |file: &str| format!("{}.{}", layout.namespace, file.replace('/', "."));
+    files.map(|file| (module(&file), home(&file))).collect()
 }
 
 /// Whether the non-empty ratchet entry `entry` covers `item`: either `entry`
@@ -508,7 +567,7 @@ fn ratchet_files<'a>(
             let matched: Vec<&str> = rust
                 .iter()
                 .copied()
-                .filter(|file| repo::is_within(file, entry))
+                .filter(|file| !entry.is_empty() && repo::is_within(file, entry))
                 .collect();
             if matched.is_empty() {
                 problems.insert(format!(
@@ -535,18 +594,24 @@ fn ratchet_files<'a>(
 
 /// Checks the tracked files of `tree` with the `roots` of the targets of the
 /// root package against `ratchet`, the A3 target modules and function keys
-/// audited by the coverage ratchet.
+/// audited by the coverage ratchet, with the shard plan, the budget of each
+/// shard and the lanes.
 fn check_with(
     tree: &Tree,
     roots: &[(String, bool)],
     layout: &Layout,
     ratchet: &[&str],
 ) -> (String, Problems) {
-    let (listed, unnamed) = subset::listed(tree);
-    let (audited_files, validated_keys, mut problems) = ratchet_files(tree, &listed, ratchet);
-    let (inventory, scan_problems) = inventory(tree, roots, &audited_files);
+    let (audited_files, validated_keys, mut problems) = if layout.open.is_empty() {
+        (BTreeSet::new(), Vec::new(), Problems::new())
+    } else {
+        let (listed, unnamed) = subset::listed(tree);
+        let (audited, keys, mut ratchet_problems) = ratchet_files(tree, &listed, ratchet);
+        ratchet_problems.extend(unnamed);
+        (audited, keys, ratchet_problems)
+    };
+    let (inventory, scan_problems) = inventory_listed(tree, roots, &audited_files);
     problems.extend(scan_problems);
-    problems.extend(unnamed);
     for entry in validated_keys {
         if !inventory.functions.contains(entry) {
             problems.insert(format!(
@@ -563,16 +628,55 @@ fn check_with(
     }
     let text = |path: &str| tree.text(path).ok_or(format!("{path} is not tracked"));
     let registries = text(layout.registry).and_then(|t| registry::check(t, text(layout.models)?));
-    let (keys, refused) = registries.unwrap_or_else(|p| (BTreeSet::new(), vec![p]));
-    for key in &keys {
-        let has_function = key
-            .split_once('#')
-            .is_some_and(|(file, name)| !file.is_empty() && !name.is_empty());
-        if !has_function || !covers_item(ratchet, key) {
-            problems.insert(format!("{key}: target key is outside the coverage ratchet"));
+    let (targets, refused) = match registries {
+        Ok((registry, refused)) => (registry.targets, refused),
+        Err(problem) => (Vec::new(), vec![problem]),
+    };
+    let (plan_problems, missing) = match text(layout.shards) {
+        Ok(plan) => storage::check(layout.shards, plan, &targets, text(layout.lanes).ok()),
+        Err(problem) => (vec![problem], Vec::new()),
+    };
+    problems.extend(plan_problems);
+    let homes = homes(tree, layout);
+    let lanes = text(layout.lanes).map(|t| lanes::check(layout.lanes, t, &homes, &targets));
+    problems.extend(lanes.unwrap_or_else(|problem| vec![problem]));
+    let axioms = text(layout.axioms).and_then(registry::axiom_rules);
+    let axioms = axioms.unwrap_or_else(|problem| vec![problem]);
+    problems.extend(
+        axioms
+            .into_iter()
+            .map(|problem| format!("{}: {problem}", layout.axioms)),
+    );
+    let waivers = waiver::parse(tree.text(layout.waivers), &targets).err();
+    problems.extend(waivers.map(|problem| format!("{}: {problem}", layout.waivers)));
+    let mut keys = BTreeSet::new();
+    for target in &targets {
+        let lists = [("proves", &target.proves), ("unclosed", &target.unclosed)];
+        for (list, entries) in lists {
+            for key in entries {
+                keys.insert(key.clone());
+                let has_function = key
+                    .split_once('#')
+                    .is_some_and(|(file, name)| !file.is_empty() && !name.is_empty());
+                if !layout.open.is_empty() && (!has_function || !covers_item(ratchet, key)) {
+                    problems.insert(format!("{key}: target key is outside the coverage ratchet"));
+                } else if !inventory.functions.contains(key) {
+                    let name = &target.name;
+                    problems.insert(format!(
+                        "target {name}: {key} of {list} is no production function"
+                    ));
+                }
+            }
         }
+        problems.extend(classify::derived_problems(target, &inventory));
     }
-    let (obligations, tables) = obligations(tree);
+    let (lists, uncovered) = mutants::list_problems(tree, layout, &targets);
+    problems.extend(lists);
+    // A layout without open obligations reads no contract.
+    let (obligations, tables) = match layout.open {
+        "" => (Vec::new(), Problems::new()),
+        _ => obligations(tree),
+    };
     problems.extend(refused.into_iter().chain(tables));
     let mut items = Vec::new();
     for entry in &obligations {
@@ -589,7 +693,7 @@ fn check_with(
         problems.extend(silent.then(|| format!("{item}: unsafe without a verified state")));
         items.push(item);
     }
-    if tree.text(layout.open) != Some(open_json(&obligations).as_str()) {
+    if !layout.open.is_empty() && tree.text(layout.open) != Some(open_json(&obligations).as_str()) {
         problems.insert(format!("{}: not what the contracts give", layout.open));
     }
     let audited: BTreeSet<&str> = inventory
@@ -600,13 +704,25 @@ fn check_with(
         .collect();
     for key in &audited {
         let file = key.split('#').next().unwrap_or_default();
-        let has = |item: &&str| *item == *key || !item.contains('#') && repo::is_within(file, item);
+        let has = |item: &&str| {
+            *item == *key || !item.is_empty() && !item.contains('#') && repo::is_within(file, item)
+        };
         let open = !keys.contains(*key) && !items.iter().any(has);
         problems.extend(open.then(|| format!("{key}: no target and no open obligation")));
     }
     let (files, functions) = (inventory.reached.len(), audited.len());
     let (derived, open) = (inventory.derived.len(), obligations.len());
-    let read = format!("{files} files, {functions} functions, {derived} derived, {open} open");
+    let mut read = format!("{files} files, {functions} functions, {derived} derived, {open} open");
+    if !uncovered.is_empty() {
+        let uncovered = Vec::from_iter(uncovered).join(", ");
+        read.push_str(&format!(
+            "; survivors that no theorem covers in {uncovered}"
+        ));
+    }
+    if !missing.is_empty() {
+        let missing = missing.join(", ");
+        read.push_str(&format!("; the shard plan has no entry for {missing}"));
+    }
     (read, problems)
 }
 
@@ -621,16 +737,21 @@ pub fn check(tree: &Tree, roots: &[(String, bool)], layout: &Layout) -> (String,
 pub fn cli(about: &'static str) -> clap::Command {
     let write = Arg::new("write").long("write").action(ArgAction::SetTrue);
     let write = write.help("First write verification/open.json, unless a table is malformed");
-    clap::Command::new("check").about(about).arg(write)
+    let calibration = clap::arg!(--calibration "Check the calibration target");
+    clap::Command::new("check")
+        .about(about)
+        .args([write, calibration])
 }
 
 /// `cargo xtask formal check` in `root`; with `write`, it first writes
-/// `open.json` unless a table is malformed. It exits with 1 on any problem.
+/// `open.json` unless a table is malformed. It exits with 1 on any problem,
+/// and lists the formal targets that the shard plan has no entry for, which
+/// are no problem.
 pub fn command(root: &Path, layout: &Layout, write: bool) -> ExitCode {
     let checked = || -> Result<_, String> {
         let (mut tree, open) = (Tree::load(root)?, root.join(layout.open));
         let (obligations, tables) = obligations(&tree);
-        if write && tables.is_empty() {
+        if write && tables.is_empty() && !layout.open.is_empty() {
             let written = fs::write(&open, open_json(&obligations));
             written.map_err(|error| format!("{}: {error}", open.display()))?;
             tree = Tree::load(root)?;
@@ -644,6 +765,34 @@ pub fn command(root: &Path, layout: &Layout, write: bool) -> ExitCode {
     }
     println!("{read}; {} problems", problems.len());
     ExitCode::from(u8::from(!problems.is_empty()))
+}
+
+/// The problems of the runs of the list of survivors `list`, which `cargo
+/// xtask formal check` reports with it: runs of other than one CI run, and
+/// an operator that is neither in one run without a part nor alone in the
+/// `k` runs of its parts `1/k` to `k/k`.
+pub fn runs_problems(list: &mutants::List) -> Vec<String> {
+    let ids = BTreeSet::from_iter(list.runs.iter().map(|run| &run.run_id));
+    let count = ids.len();
+    let mut problems =
+        Vec::from_iter((count != 1).then(|| format!("its runs are of {count} CI runs, not one")));
+    for operator in BTreeSet::from_iter(list.runs.iter().flat_map(|run| &run.operators)) {
+        let runs =
+            Vec::from_iter((list.runs.iter()).filter(|run| run.operators.contains(operator)));
+        let mut parts = Vec::from_iter(runs.iter().map(|run| run.part.clone()));
+        parts.sort();
+        let k = runs.len();
+        let split = Vec::from_iter((1..=k).map(|i| Some(format!("{i}/{k}"))));
+        let alone = runs.iter().all(|run| run.operators.len() == 1);
+        if parts != [None] && (parts != split || !alone) {
+            let parts = Vec::from_iter(parts.iter().map(|part| part.as_deref().unwrap_or("none")));
+            let (parts, whole) = (parts.join(", "), format!("1/{k} to {k}/{k}"));
+            problems.push(format!(
+                "the runs of the operator {operator} are neither one without a part nor its parts {whole} alone: {parts}"
+            ));
+        }
+    }
+    problems
 }
 
 #[cfg(test)]
@@ -664,9 +813,18 @@ mod tests {
     const MODULES: &str = "docs/components/modules/contract.md";
     const MODULE_LIST: &str = "# Modules\n\n## Extractability\n\n```paths\nkernel/demo\n```\n";
 
-    const NO_TARGETS: &str = "{\"schema\": 1, \"specifications\": [], \"targets\": []}\n";
+    const NO_TARGETS: &str = "{\"schema\": 3, \"specifications\": [], \"targets\": []}\n";
+
+    const NO_AXIOMS: &str = "{\"schema\": 1, \"axioms\": []}\n";
 
     const NO_MODELS: &str = "{\"schema\": 1, \"models\": []}\n";
+
+    const NO_PARTS: &str = "{\"schema\": 1, \"parts\": []}\n";
+
+    /// The lanes of the fixture: the lane `a` of the component `A`, the
+    /// module of its formal targets.
+    const LANES: &str =
+        "{\"schema\": 1, \"lanes\": [{\"name\": \"a\", \"components\": [\"A\"]}]}\n";
 
     /// The input of the test `functions_are_found_with_owners` of the
     /// inventory of the CAS project, unchanged.
@@ -747,16 +905,25 @@ let s = "#[derive(Clone)] struct InString;";
     /// root [`LIB`] and the further roots, and its problems.
     fn inventory_of(files: &[(&str, &str)], further: &[(&str, bool)]) -> (Inventory, Vec<String>) {
         let tree = Tree::from_files(files);
-        let (inventory, problems) = inventory(&tree, &roots(further), &all(&tree));
+        let (inventory, problems) = inventory_listed(&tree, &roots(further), &all(&tree));
         (inventory, problems.into_iter().collect())
     }
 
-    /// A tree of `files` with empty registries and, unless `files` holds
-    /// them, the module list [`MODULES`] and the `verification/open.json`
+    /// A tree of `files` with empty registries and shard plan, the lanes
+    /// [`LANES`] and, unless `files` holds them, the module list [`MODULES`]
+    /// and the `verification/open.json`
     /// that its contracts give.
     fn tree(files: &[(&str, &str)]) -> Tree {
-        let mut tree =
-            Tree::from_files(&[(LAYOUT.registry, NO_TARGETS), (LAYOUT.models, NO_MODELS)]);
+        let mut tree = Tree::from_files(&[
+            (LAYOUT.registry, NO_TARGETS),
+            (LAYOUT.models, NO_MODELS),
+            (LAYOUT.shards, NO_PARTS),
+            (LAYOUT.lanes, LANES),
+        ]);
+        tree.insert(
+            LAYOUT.axioms,
+            repo::Entry::File(NO_AXIOMS.as_bytes().to_vec()),
+        );
         for (path, text) in files {
             tree.insert(path, repo::Entry::File(text.as_bytes().to_vec()));
         }
@@ -1074,7 +1241,7 @@ fn merge(a: &Set, b: &Set) -> Set { a.union(b) }
             "kernel/demo/src/link.rs",
             repo::Entry::Symlink("lib.rs".into()),
         );
-        let (_, problems) = inventory(&tree, &roots(&[]), &all(&tree));
+        let (_, problems) = inventory_listed(&tree, &roots(&[]), &all(&tree));
         assert_eq!(
             Vec::from_iter(problems),
             [
@@ -1119,7 +1286,8 @@ fn merge(a: &Set, b: &Set) -> Set { a.union(b) }
             ]
         );
         let listed = BTreeSet::from(["kernel/demo/src/a.rs".to_string()]);
-        let (inventory, problems) = inventory(&Tree::from_files(&files), &roots(&[]), &listed);
+        let (inventory, problems) =
+            inventory_listed(&Tree::from_files(&files), &roots(&[]), &listed);
         assert_eq!(list(&inventory.functions), ["kernel/demo/src/a.rs#a"]);
         assert_eq!(
             Vec::from_iter(inventory.reached.keys()),
@@ -1351,7 +1519,7 @@ fn merge(a: &Set, b: &Set) -> Set { a.union(b) }
         );
         for list in ["proves", "unclosed"] {
             let targets = format!(
-                r#"{{"schema": 1, "targets": [{{"name": "a", "{list}": ["kernel/demo/src/lib.rs#f"]}}]}}"#
+                r#"{{"schema": 3, "targets": [{{"name": "a", "state": "planned", "{list}": ["kernel/demo/src/lib.rs#f"]}}]}}"#
             );
             assert_eq!(
                 problems(&[lib, (LAYOUT.registry, &targets)]),
@@ -1382,9 +1550,355 @@ fn merge(a: &Set, b: &Set) -> Set { a.union(b) }
     }
 
     #[test]
+    fn the_rules_and_the_stale_entries_of_the_registries_fail_the_check() {
+        let lib = (
+            LIB,
+            "#[derive(Clone)]\npub struct S;\npub fn f() {}\npub fn g() {}\n",
+        );
+        let targets = r#"{"schema": 3, "targets": [{"name": "a", "state": "planned",
+            "proves": ["kernel/demo/src/lib.rs#f", "kernel/demo/src/lib.rs#gone"],
+            "unclosed": ["kernel/demo/src/lib.rs#g", "kernel/demo/src/lib.rs#f"],
+            "derived": ["kernel/demo/src/lib.rs#S::clone", "kernel/demo/src/lib.rs#S::eq"]}]}"#;
+        let axioms = r#"{"schema": 1, "axioms": [{"name": "Aeneas.ax", "source": "Aeneas.Std"}]}"#;
+        assert_eq!(
+            problems(&[lib, (LAYOUT.registry, targets), (LAYOUT.axioms, axioms)]),
+            [
+                "target a: derived entry kernel/demo/src/lib.rs#S::eq matches no #[derive] attribute in kernel/demo/src/lib.rs",
+                "target a: kernel/demo/src/lib.rs#f is in proves and in unclosed",
+                "target a: kernel/demo/src/lib.rs#gone of proves is no production function",
+                "verification/axioms.json: axiom Aeneas.ax has no reason",
+            ]
+        );
+        // A formal target with the obligation, theorem and mutant that it
+        // needs.
+        let targets = r#"{"schema": 3, "targets": [{"name": "a", "module": "A", "start_from": ["f"],
+            "proves": ["kernel/demo/src/lib.rs#f"], "unclosed": ["kernel/demo/src/lib.rs#g"],
+            "obligations": [{"id": "o", "theorems": ["T.t"]}],
+            "mutants": [{"name": "m", "file": "kernel/demo/src/lib.rs", "find": "f", "replace": "f", "fails": ["T.t"]}]}]}"#;
+        assert_eq!(
+            problems(&[lib, (LAYOUT.registry, targets)]),
+            Vec::<String>::new()
+        );
+        let error = problems(&[lib, (LAYOUT.registry, r#"{"schema": 1, "targets": []}"#)]);
+        assert!(
+            error.contains(&"schema 1 where 3 is expected".to_string()),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_waiver_record_that_breaks_its_rules_fails_the_check_of_production_only() {
+        let lib = (LIB, "");
+        let waivers = r#"{"schema": 1, "waivers": [{"reason": "r", "scope": ["x"],
+            "expires": "2026-01-01", "author": "a"}]}"#;
+        let problem = r#"verification/waivers.json: waiver 0: "x" is no registered target"#;
+        assert_eq!(problems(&[lib, (LAYOUT.waivers, waivers)]), [problem]);
+        // No waiver applies to the calibration, whose layout has no record.
+        let layout = Layout::CALIBRATION;
+        let tree = Tree::from_files(&[
+            (layout.registry, NO_TARGETS),
+            (layout.models, NO_MODELS),
+            (layout.axioms, NO_AXIOMS),
+            (layout.shards, NO_PARTS),
+            (LAYOUT.waivers, waivers),
+        ]);
+        let found = check(&tree, &roots(&[]), &layout).1;
+        assert!(
+            !found.iter().any(|p| p.contains(LAYOUT.waivers)),
+            "{found:?}"
+        );
+    }
+
+    /// A registry with the formal target `a` of the module `A`, of `budget`,
+    /// which proves `f` of [`LIB`], and the planned target `b`, of 7,200 s.
+    fn shard_of(budget: u64) -> String {
+        format!(
+            r#"{{"schema": 3, "targets": [{{"name": "a", "module": "A", "start_from": ["f"], "budget": {budget},
+            "proves": ["kernel/demo/src/lib.rs#f"],
+            "obligations": [{{"id": "o", "theorems": ["T.t"]}}],
+            "mutants": [{{"name": "m", "file": "kernel/demo/src/lib.rs", "find": "f", "replace": "f", "fails": ["T.t"]}}]}},
+            {{"name": "b", "state": "planned", "budget": 7200}}]}}"#
+        )
+    }
+
+    /// The problem of a shard of 3,301 s.
+    const OVER: &str =
+        "part target/a/1: its registered budget of 3301 s is more than the shard limit of 3300 s";
+
+    #[test]
+    fn a_shard_whose_registered_budget_exceeds_the_shard_limit_fails_the_check() {
+        let lib = (LIB, "pub fn f() {}\n");
+        // The planned target is no shard.
+        let within = problems(&[lib, (LAYOUT.registry, &shard_of(3_300))]);
+        assert_eq!(within, Vec::<String>::new());
+        let over = problems(&[lib, (LAYOUT.registry, &shard_of(3_301))]);
+        assert_eq!(over, [OVER]);
+    }
+
+    #[test]
+    fn the_shard_limit_applies_in_the_calibration_layout() {
+        let layout = Layout::CALIBRATION;
+        let tree = Tree::from_files(&[
+            (layout.registry, &shard_of(3_301)),
+            (layout.models, NO_MODELS),
+            (layout.axioms, NO_AXIOMS),
+            (layout.shards, NO_PARTS),
+        ]);
+        // The tree has no kernel sources for the inventory.
+        let problems = check(&tree, &roots(&[]), &layout).1;
+        assert!(problems.contains(OVER), "{problems:?}");
+    }
+
+    #[test]
+    fn the_shard_plan_is_checked_and_formal_targets_without_an_entry_are_listed() {
+        let lib = (LIB, "pub fn f() {}\n");
+        let registry = shard_of(1_800);
+        let checked = |plan: &str| {
+            let tree = tree(&[lib, (LAYOUT.registry, &registry), (LAYOUT.shards, plan)]);
+            check_with(&tree, &roots(&[]), &LAYOUT, &["kernel/demo"])
+        };
+        let (read, problems) = checked(NO_PARTS);
+        assert_eq!(problems, Problems::new());
+        assert!(
+            read.ends_with("; the shard plan has no entry for target/a/1"),
+            "{read}"
+        );
+        let entry = |part: &str| {
+            let entry = json!({"part": part, "disk_peak": 1, "seconds": 1.0,
+                "cgroup_memory_peak": 1, "run_id": "1", "commit": "c"});
+            json!({"schema": 1, "parts": [entry]}).to_string()
+        };
+        let (read, problems) = checked(&entry("target/a/1"));
+        assert_eq!(problems, Problems::new());
+        assert!(!read.contains("shard plan"), "{read}");
+        let problems = Vec::from_iter(checked(&entry("target/x/1")).1);
+        assert_eq!(
+            problems,
+            [
+                "verification/shards.json: part target/x/1 is neither the qualification, a registered lane nor the part of a registered target"
+            ]
+        );
+        // A plan that is not a tracked file.
+        let mut tree = tree(&[lib, (LAYOUT.registry, &registry)]);
+        tree.insert(LAYOUT.shards, repo::Entry::Submodule);
+        let problems = Vec::from_iter(check_with(&tree, &roots(&[]), &LAYOUT, &["kernel/demo"]).1);
+        assert_eq!(problems, ["verification/shards.json is not tracked"]);
+    }
+
+    #[test]
+    fn hand_written_modules_have_the_home_of_their_directory() {
+        let tree = Tree::from_files(&[
+            ("verification/Kalyx/Proofs/Fdt/Refinement/Lemmas.lean", ""),
+            ("verification/Kalyx/SpecTests/PageTables/Vectors.lean", ""),
+            ("verification/Kalyx/Statements/Basic.lean", ""),
+            ("verification/Kalyx/Proofs/Calibration.lean", ""),
+            ("verification/Kalyx/Qualification.lean", ""),
+            ("verification/Kalyx/Qualification/Models/Arc.lean", ""),
+            ("verification/Kalyx/Spec/Fdt/notes.md", ""),
+            ("verification/externals/Qual/X/FunsExternal.lean", ""),
+            (
+                "verification/qualification/calibration/Kalyx/Calibration/Statements.lean",
+                "",
+            ),
+        ]);
+        let component = |name: &str| Home::Component(name.to_string());
+        let production = Vec::from_iter(homes(&tree, &LAYOUT));
+        let expected = [
+            ("Kalyx.Proofs.Calibration", Home::Shared),
+            ("Kalyx.Proofs.Fdt.Refinement.Lemmas", component("Fdt")),
+            ("Kalyx.Qualification", Home::Shared),
+            ("Kalyx.Qualification.Models.Arc", Home::Qualification),
+            (
+                "Kalyx.SpecTests.PageTables.Vectors",
+                component("PageTables"),
+            ),
+            ("Kalyx.Statements.Basic", Home::Shared),
+        ];
+        assert_eq!(
+            production,
+            expected.map(|(module, home)| (module.to_string(), home))
+        );
+        // The calibration layout reads the files of its own project alone.
+        let calibration = Vec::from_iter(homes(&tree, &Layout::CALIBRATION));
+        let statements = "Kalyx.Calibration.Statements".to_string();
+        assert_eq!(calibration, [(statements, Home::Shared)]);
+    }
+
+    /// The module `Kalyx.Statements.Basic`, outside the directories of the
+    /// components and the qualification.
+    const BASIC: (&str, &str) = ("verification/Kalyx/Statements/Basic.lean", "module\n");
+
+    #[test]
+    fn a_hand_written_module_in_no_component_and_no_lane_is_one_problem_of_the_check() {
+        let lib = (LIB, "");
+        let problem = "verification/lanes.json: shared module Kalyx.Statements.Basic is in no lane";
+        assert_eq!(problems(&[lib, BASIC]), [problem]);
+        // Listed by a lane, it is in that lane.
+        let lanes = r#"{"schema": 1, "lanes": [{"name": "a", "components": ["A"],
+            "modules": ["Kalyx.Statements.Basic"]}]}"#;
+        assert_eq!(
+            problems(&[lib, BASIC, (LAYOUT.lanes, lanes)]),
+            Vec::<String>::new()
+        );
+        // Lanes that are not a tracked file.
+        let mut tree = tree(&[lib]);
+        tree.insert(LAYOUT.lanes, repo::Entry::Submodule);
+        let problems = Vec::from_iter(check_with(&tree, &roots(&[]), &LAYOUT, &["kernel/demo"]).1);
+        assert_eq!(problems, ["verification/lanes.json is not tracked"]);
+    }
+
+    #[test]
+    fn shared_modules_in_two_lanes_fail_the_check() {
+        let lib = (LIB, "");
+        let common = ("verification/Kalyx/Proofs/Common.lean", "module\n");
+        let lanes = |a: &str, b: &str| {
+            format!(
+                r#"{{"schema": 1, "lanes": [{{"name": "a", "components": ["A"], "modules": [{a}]}},
+                {{"name": "b", "components": ["B"], "modules": [{b}]}}]}}"#
+            )
+        };
+        let (basic, common_name) = (r#""Kalyx.Statements.Basic""#, r#""Kalyx.Proofs.Common""#);
+        // The shared modules are one component, which is in one lane.
+        let split = lanes(basic, common_name);
+        let problem = "verification/lanes.json: the shared modules are in more than one lane: a, b";
+        let files = |lanes| [lib, BASIC, common, (LAYOUT.lanes, lanes)];
+        assert_eq!(problems(&files(&split)), [problem]);
+        let together = lanes(&format!("{basic}, {common_name}"), "");
+        assert_eq!(problems(&files(&together)), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_lane_whose_budget_and_the_extraction_margin_exceed_the_shard_limit_fails_the_check() {
+        let lib = (LIB, "");
+        let lanes = |budget: u64| {
+            format!(
+                r#"{{"schema": 1, "lanes": [{{"name": "a", "components": ["A"], "budget": {budget}}}]}}"#
+            )
+        };
+        assert_eq!(
+            problems(&[lib, (LAYOUT.lanes, &lanes(2_700))]),
+            Vec::<String>::new()
+        );
+        let over = "verification/lanes.json: lane a: its registered budget of 2701 s and the \
+                    extraction margin of 600 s are more than the shard limit of 3300 s";
+        assert_eq!(problems(&[lib, (LAYOUT.lanes, &lanes(2_701))]), [over]);
+        // The same in the layout of the calibration.
+        let layout = Layout::CALIBRATION;
+        let tree = Tree::from_files(&[
+            (layout.registry, NO_TARGETS),
+            (layout.models, NO_MODELS),
+            (layout.axioms, NO_AXIOMS),
+            (layout.shards, NO_PARTS),
+            (layout.lanes, &lanes(2_701)),
+        ]);
+        let found = check(&tree, &roots(&[]), &layout).1;
+        assert!(
+            found.contains(&over.replace(LAYOUT.lanes, layout.lanes)),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn the_lists_of_survivors_fail_the_check_and_name_what_no_theorem_covers() {
+        let lib = (LIB, "pub fn f() {}\npub fn g() {}\n");
+        let targets = r#"{"schema": 3, "targets": [{"name": "a", "state": "planned",
+            "proves": ["kernel/demo/src/lib.rs#f"], "unclosed": ["kernel/demo/src/lib.rs#g"]}]}"#;
+        let survivor = |function: &str, class: Option<mutants::Category>| mutants::Survivor {
+            point: format!("{LIB}:1:1"),
+            operator: "literal".into(),
+            find: "f()".into(),
+            replace: "f( )".into(),
+            function: format!("{LIB}#{function}"),
+            receipt_sha256: "e".repeat(64),
+            class,
+            reason: Some("No theorem is about it.".into()),
+        };
+        let path = mutants::list_path(&LAYOUT, "a");
+        let checked = |survivors: Vec<mutants::Survivor>| {
+            let run = mutants::Run {
+                run: "r".into(),
+                operators: vec!["literal".into()],
+                generated: survivors.len(),
+                receipt_sha256: "e".repeat(64),
+                ..mutants::Run::default()
+            };
+            let list = mutants::List {
+                schema: mutants::SCHEMA,
+                target: "a".into(),
+                operators: vec!["literal".into()],
+                runs: vec![run],
+                generated: survivors.len(),
+                survivors,
+                ..mutants::List::default()
+            };
+            let text = serde_json::to_string(&list).expect("JSON");
+            let files = [lib, (LAYOUT.registry, targets), (path.as_str(), &text)];
+            let (read, problems) =
+                check_with(&tree(&files), &roots(&[]), &LAYOUT, &["kernel/demo"]);
+            (read, Vec::from_iter(problems))
+        };
+        let (read, problems) = checked(vec![survivor("f", None)]);
+        let no_class = format!("{path}: the survivor at {LIB}:1:1 has no class");
+        assert_eq!(problems, [no_class]);
+        assert_eq!(read, "1 files, 2 functions, 0 derived, 0 open");
+        let no_theorem = Some(mutants::Category::NoTheorem);
+        let (read, problems) = checked(vec![survivor("f", no_theorem), survivor("g", no_theorem)]);
+        assert_eq!(problems, Vec::<String>::new());
+        assert_eq!(
+            read,
+            format!(
+                "1 files, 2 functions, 0 derived, 0 open; survivors that no theorem covers in {LIB}#f, {LIB}#g"
+            )
+        );
+    }
+
+    #[test]
+    fn the_modules_of_the_files_are_recorded() {
+        let files = [
+            (
+                LIB,
+                "mod a;\nmod inline { mod b; }\n#[path = \"other.rs\"]\nmod c;\n#[cfg(test)]\nmod tests;\n",
+            ),
+            ("kernel/demo/src/a.rs", "mod d;\n"),
+            ("kernel/demo/src/a/d.rs", ""),
+            ("kernel/demo/src/inline/b.rs", ""),
+            ("kernel/demo/src/other.rs", ""),
+            ("kernel/demo/src/tests.rs", ""),
+        ];
+        let (inventory, problems) = inventory_of(&files, &[]);
+        assert_eq!(problems, Vec::<String>::new());
+        let modules: Vec<(&str, Vec<&str>)> = (inventory.modules.iter())
+            .map(|(file, modules)| (file.as_str(), modules.iter().map(String::as_str).collect()))
+            .collect();
+        assert_eq!(
+            modules,
+            [
+                ("kernel/demo/src/a.rs", vec!["a"]),
+                ("kernel/demo/src/a/d.rs", vec!["a::d"]),
+                ("kernel/demo/src/inline/b.rs", vec!["inline::b"]),
+                ("kernel/demo/src/lib.rs", vec![""]),
+                ("kernel/demo/src/other.rs", vec!["c"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_at_the_root_declares_its_submodules_at_the_root() {
+        // The inventory reads only below the kernel directory, so the files
+        // are resolved from the repository root directly.
+        let files = BTreeMap::from_iter(["a.rs", "b/mod.rs"].map(|file| (file, None)));
+        let root = (String::new(), String::new());
+        let declared = |name: &str| resolve(&files, &root, &vec![(name.to_string(), None)]);
+        let at = |dir: &str, below: &str| (dir.to_string(), below.to_string());
+        assert_eq!(declared("a"), Ok(("a.rs".to_string(), at("", "a"))));
+        assert_eq!(declared("b"), Ok(("b/mod.rs".to_string(), at("b", "b"))));
+        let missing = "mod c: no file c.rs or c/mod.rs";
+        assert_eq!(declared("c"), Err(missing.to_string()));
+    }
+
+    #[test]
     fn the_refusals_of_the_registries_fail_the_check() {
-        let targets =
-            r#"{"schema": 1, "targets": [{"name": "a", "premises": [{}], "exclude": ["k::f"]}]}"#;
+        let targets = r#"{"schema": 3, "targets": [{"name": "a", "state": "planned", "premises": [{}], "exclude": ["k::f"]}]}"#;
         assert_eq!(
             problems(&[(LIB, ""), (LAYOUT.registry, targets)]),
             [
@@ -1618,7 +2132,7 @@ fn merge(a: &Set, b: &Set) -> Set { a.union(b) }
     #[test]
     fn a2_only_module_stays_in_subset_and_is_not_audited_by_the_ratchet() {
         let module_list = "# Modules\n\n## Extractability\n\n```paths\nkernel/demo/src/a2.rs\nkernel/demo/src/a3.rs\n```\n";
-        let targets = r#"{"schema": 1, "targets": [{"name": "a3", "proves": ["kernel/demo/src/a3.rs#proved"]}]}"#;
+        let targets = r#"{"schema": 3, "targets": [{"name": "a3", "state": "planned", "proves": ["kernel/demo/src/a3.rs#proved"]}]}"#;
         let files = [
             (LIB, "mod a2;\nmod a3;\nmod feature;\npub fn root() {}\n"),
             ("kernel/demo/src/a2.rs", "pub fn spec_only() {}\n"),
@@ -1679,7 +2193,7 @@ fn merge(a: &Set, b: &Set) -> Set { a.union(b) }
             problems_with(&with_open, &["kernel/demo/src/a3.rs"]),
             ["kernel/demo/src/a2.rs: open obligation is outside the coverage ratchet"]
         );
-        let a2_target = r#"{"schema": 1, "targets": [{"name": "a3", "proves": ["kernel/demo/src/a3.rs#proved", "kernel/demo/src/a2.rs#spec_only"]}]}"#;
+        let a2_target = r#"{"schema": 3, "targets": [{"name": "a3", "state": "planned", "proves": ["kernel/demo/src/a3.rs#proved", "kernel/demo/src/a2.rs#spec_only"]}]}"#;
         let mut with_target = files;
         with_target[5] = (LAYOUT.registry, a2_target);
         assert_eq!(
@@ -1690,9 +2204,9 @@ fn merge(a: &Set, b: &Set) -> Set { a.union(b) }
         // A bare path in a target's `proves` or `unclosed` list is rejected.
         for list in ["proves", "unclosed"] {
             let bare_target = format!(
-                r#"{{"schema": 1, "targets": [{{"name": "a3", "proves": ["kernel/demo/src/a3.rs#proved"], "{list}": ["kernel/demo/src/a3.rs"]}}]}}"#
+                r#"{{"schema": 3, "targets": [{{"name": "a3", "state": "planned", "proves": ["kernel/demo/src/a3.rs#proved"], "{list}": ["kernel/demo/src/a3.rs"]}}]}}"#
             );
-            let bare_proves = r#"{"schema": 1, "targets": [{"name": "a3", "proves": ["kernel/demo/src/a3.rs#proved", "kernel/demo/src/a3.rs"]}]}"#;
+            let bare_proves = r#"{"schema": 3, "targets": [{"name": "a3", "state": "planned", "proves": ["kernel/demo/src/a3.rs#proved", "kernel/demo/src/a3.rs"]}]}"#;
             let registry = if list == "proves" {
                 bare_proves
             } else {
@@ -1761,7 +2275,7 @@ fn merge(a: &Set, b: &Set) -> Set { a.union(b) }
         let dup = "pub struct S;\n\
                    impl From<u8> for S {\n    fn from(_: u8) -> Self { Self }\n}\n\
                    impl From<u16> for S {\n    fn from(_: u16) -> Self { Self }\n}\n";
-        let targets = r#"{"schema": 1, "targets": [{"name": "dup", "proves": ["kernel/demo/src/dup.rs#S::from"]}]}"#;
+        let targets = r#"{"schema": 3, "targets": [{"name": "dup", "state": "planned", "proves": ["kernel/demo/src/dup.rs#S::from"]}]}"#;
         let files = [
             (LIB, "mod dup;\n"),
             ("kernel/demo/src/dup.rs", dup),
@@ -1775,7 +2289,7 @@ fn merge(a: &Set, b: &Set) -> Set { a.union(b) }
             ["kernel/demo/src/dup.rs#S::from: coverage ratchet entry names more than one function"]
         );
         // An explicit disambiguator `#2` names one function unambiguously.
-        let second_target = r#"{"schema": 1, "targets": [{"name": "dup", "proves": ["kernel/demo/src/dup.rs#S::from#2"]}]}"#;
+        let second_target = r#"{"schema": 3, "targets": [{"name": "dup", "state": "planned", "proves": ["kernel/demo/src/dup.rs#S::from#2"]}]}"#;
         let mut with_second = files;
         with_second[3] = (LAYOUT.registry, second_target);
         assert_eq!(

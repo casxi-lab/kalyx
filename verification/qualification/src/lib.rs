@@ -8951,3 +8951,2591 @@ pub mod r7_private_enum {
         phase
     }
 }
+
+/// A view of borrowed bytes, a `Copy` type with a lifetime parameter, taken
+/// by value in methods without a loop, as the device-tree module takes its
+/// views. Each loop is in a helper whose parameters are a slice of bytes and
+/// scalars, never the view, and a method builds a view of the same bytes from
+/// the result of a helper with a `match`. In `view_index_loop` and
+/// `view_borrowed_helper` the function that holds the loop takes the view by
+/// reference.
+pub mod borrowed_view_by_value {
+    /// The bytes of a slice from an offset.
+    #[derive(Clone, Copy)]
+    pub struct ByteView<'a> {
+        bytes: &'a [u8],
+        at: usize,
+    }
+
+    /// The wrapping sum of the bytes of `bytes` from `at`.
+    fn sum_from(bytes: &[u8], at: usize) -> u64 {
+        let mut total = 0u64;
+        let mut index = at;
+        while index < bytes.len() {
+            total = total.wrapping_add(bytes[index] as u64);
+            index += 1;
+        }
+        total
+    }
+
+    /// The offset of the first byte `byte` of `bytes` from `at`, or none.
+    fn position(bytes: &[u8], at: usize, byte: u8) -> Option<usize> {
+        let mut index = at;
+        while index < bytes.len() {
+            if bytes[index] == byte {
+                return Some(index);
+            }
+            index += 1;
+        }
+        None
+    }
+
+    impl<'a> ByteView<'a> {
+        /// The view of every byte of `bytes`.
+        pub fn new(bytes: &'a [u8]) -> ByteView<'a> {
+            ByteView { bytes, at: 0 }
+        }
+
+        /// The wrapping sum of the bytes of the view.
+        pub fn sum(self) -> u64 {
+            sum_from(self.bytes, self.at)
+        }
+
+        /// The view from the first byte `byte` of the view, or none.
+        // A `match` rather than `Option::map`, which takes a closure.
+        #[allow(clippy::manual_map)]
+        pub fn find(self, byte: u8) -> Option<ByteView<'a>> {
+            match position(self.bytes, self.at, byte) {
+                Some(at) => Some(ByteView {
+                    bytes: self.bytes,
+                    at,
+                }),
+                None => None,
+            }
+        }
+    }
+
+    /// The wrapping sum of the bytes of `view` from its first byte `byte`,
+    /// or zero.
+    pub fn sum_after(view: ByteView<'_>, byte: u8) -> u64 {
+        match view.find(byte) {
+            Some(found) => found.sum(),
+            None => 0,
+        }
+    }
+}
+
+/// Iterators of their own over borrowed slices, as the device-tree module
+/// writes them: a type with a lifetime parameter that holds a slice or a view
+/// and a cursor, with an inherent `next(&mut self)` without a loop. `next`
+/// calls a step helper that takes the slice and the cursor by value and
+/// returns the new cursor with the item, stores the cursor once and returns
+/// the item. `Spans` gives plain values, with a cursor that is a `Copy`
+/// structure of plain data; `Marks` gives views of the bytes that it walks,
+/// built by a helper with a `match`. Neither implements `Iterator`, whose
+/// provided methods would reach library functions without a model.
+pub mod own_iterator_next {
+    /// A range of addresses.
+    #[derive(Clone, Copy)]
+    pub struct Span {
+        pub start: u64,
+        pub size: u64,
+    }
+
+    /// The position of `Spans`: the index of the next span and the end of
+    /// the span given last.
+    #[derive(Clone, Copy)]
+    struct Cursor {
+        index: usize,
+        reached: u64,
+    }
+
+    /// The spans of a slice that start at or above the end of the span
+    /// given before them, in order.
+    pub struct Spans<'a> {
+        spans: &'a [Span],
+        cursor: Cursor,
+    }
+
+    /// The first span from `cursor` that starts at or above its end, and the
+    /// cursor after it, or none after the last span.
+    fn span_step(spans: &[Span], cursor: Cursor) -> (Cursor, Option<Span>) {
+        let mut cursor = cursor;
+        while cursor.index < spans.len() {
+            let span = spans[cursor.index];
+            cursor.index += 1;
+            if span.start >= cursor.reached {
+                cursor.reached = span.start.wrapping_add(span.size);
+                return (cursor, Some(span));
+            }
+        }
+        (cursor, None)
+    }
+
+    impl<'a> Spans<'a> {
+        /// The spans of `spans`.
+        pub fn new(spans: &'a [Span]) -> Spans<'a> {
+            Spans {
+                spans,
+                cursor: Cursor {
+                    index: 0,
+                    reached: 0,
+                },
+            }
+        }
+
+        /// The next span, or none after the last.
+        // The iterator implements `next` alone.
+        #[allow(clippy::should_implement_trait)]
+        pub fn next(&mut self) -> Option<Span> {
+            let (cursor, span) = span_step(self.spans, self.cursor);
+            self.cursor = cursor;
+            span
+        }
+    }
+
+    /// Borrowed bytes.
+    #[derive(Clone, Copy)]
+    pub struct Text<'a> {
+        bytes: &'a [u8],
+    }
+
+    /// A byte of a text, the item of `Marks`.
+    #[derive(Clone, Copy)]
+    pub struct Mark<'a> {
+        text: Text<'a>,
+        at: usize,
+    }
+
+    /// The bytes of a text that equal a byte, in order.
+    pub struct Marks<'a> {
+        text: Text<'a>,
+        byte: u8,
+        cursor: usize,
+    }
+
+    /// The offset of the first byte `byte` of `bytes` from `cursor`, and the
+    /// cursor after it, or none after the last byte.
+    fn mark_step(bytes: &[u8], byte: u8, cursor: usize) -> (usize, Option<usize>) {
+        let mut index = cursor;
+        while index < bytes.len() {
+            if bytes[index] == byte {
+                return (index + 1, Some(index));
+            }
+            index += 1;
+        }
+        (index, None)
+    }
+
+    /// The mark of `text` at `found`, or none.
+    // A `match` rather than `Option::map`, which takes a closure.
+    #[allow(clippy::manual_map)]
+    fn mark_of(text: Text<'_>, found: Option<usize>) -> Option<Mark<'_>> {
+        match found {
+            Some(at) => Some(Mark { text, at }),
+            None => None,
+        }
+    }
+
+    impl<'a> Text<'a> {
+        /// The text of `bytes`.
+        pub fn new(bytes: &'a [u8]) -> Text<'a> {
+            Text { bytes }
+        }
+
+        /// The bytes of the text that equal `byte`.
+        pub fn marks(self, byte: u8) -> Marks<'a> {
+            Marks {
+                text: self,
+                byte,
+                cursor: 0,
+            }
+        }
+    }
+
+    impl Mark<'_> {
+        /// The offset of the mark in its text.
+        pub fn offset(self) -> usize {
+            self.at
+        }
+
+        /// The number of bytes of its text from the mark.
+        pub fn remaining(self) -> usize {
+            self.text.bytes.len() - self.at
+        }
+    }
+
+    impl<'a> Marks<'a> {
+        /// The next mark, or none after the last.
+        // The iterator implements `next` alone.
+        #[allow(clippy::should_implement_trait)]
+        pub fn next(&mut self) -> Option<Mark<'a>> {
+            let (cursor, found) = mark_step(self.text.bytes, self.byte, self.cursor);
+            self.cursor = cursor;
+            mark_of(self.text, found)
+        }
+    }
+}
+
+/// Subslices by range through generic helpers, as the device-tree module
+/// takes the filled part of a table and the bytes of a block: `prefix` and
+/// `part` take `&items[a..b]` of a slice of any element type, a method gives
+/// the filled part of an array field, and a loop helper walks a part of a
+/// byte slice by index. `string-bytes` takes a range of a `str`, which reaches
+/// library functions of `str`.
+pub mod slice_range_generic {
+    /// A range of addresses.
+    #[derive(Clone, Copy)]
+    pub struct Span {
+        pub start: u64,
+        pub size: u64,
+    }
+
+    /// The most spans of a table.
+    const SPANS: usize = 4;
+
+    /// The spans of a table, filled from the first.
+    pub struct Table {
+        spans: [Span; SPANS],
+        count: usize,
+    }
+
+    /// The first `count` items of `items`, which holds at least `count`.
+    fn prefix<T>(items: &[T], count: usize) -> &[T] {
+        &items[0..count]
+    }
+
+    /// The items `[start, end)` of `items`, which holds at least `end`.
+    fn part<T>(items: &[T], start: usize, end: usize) -> &[T] {
+        &items[start..end]
+    }
+
+    /// The wrapping sum of the bytes of `bytes`.
+    fn sum(bytes: &[u8]) -> u64 {
+        let mut total = 0u64;
+        let mut index = 0;
+        while index < bytes.len() {
+            total = total.wrapping_add(bytes[index] as u64);
+            index += 1;
+        }
+        total
+    }
+
+    impl Table {
+        /// The table of the first `count` of `spans`, at most `SPANS`.
+        pub fn new(spans: [Span; SPANS], count: usize) -> Table {
+            let count = if count < SPANS { count } else { SPANS };
+            Table { spans, count }
+        }
+
+        /// The filled spans, in order.
+        pub fn spans(&self) -> &[Span] {
+            prefix(&self.spans, self.count)
+        }
+    }
+
+    /// The wrapping sum of the bytes `[start, end)` of `bytes`, or zero
+    /// when they do not lie in it.
+    pub fn sum_of(bytes: &[u8], start: usize, end: usize) -> u64 {
+        if start > end || end > bytes.len() {
+            return 0;
+        }
+        sum(part(bytes, start, end))
+    }
+}
+
+/// Byte-string literals given as `&[u8]` arguments, as the device-tree
+/// module compares names and values: a loop helper compares bytes with a
+/// literal, and the arms of a `match` give each its own literal to the same
+/// helper. A literal returned as `&'static [u8]` is `byte-string-return`.
+pub mod byte_string_slice {
+    /// A way to call the firmware.
+    #[derive(Clone, Copy)]
+    pub enum Conduit {
+        Hvc,
+        Smc,
+    }
+
+    /// Whether `bytes` equals `other`.
+    fn same(bytes: &[u8], other: &[u8]) -> bool {
+        if bytes.len() != other.len() {
+            return false;
+        }
+        let mut index = 0;
+        while index < other.len() {
+            if bytes[index] != other[index] {
+                return false;
+            }
+            index += 1;
+        }
+        true
+    }
+
+    /// Whether `name` is `memory`.
+    pub fn is_memory(name: &[u8]) -> bool {
+        same(name, b"memory")
+    }
+
+    /// Whether `method` names `conduit`.
+    pub fn names(conduit: Conduit, method: &[u8]) -> bool {
+        match conduit {
+            Conduit::Hvc => same(method, b"hvc"),
+            Conduit::Smc => same(method, b"smc"),
+        }
+    }
+}
+
+/// Array repeat expressions in `const` items, and a `Copy` structure with an
+/// array field taken and returned by value, as the device-tree module writes
+/// its empty tables and its walk: a `const` structure holds `[EMPTY; SPANS]`
+/// of another `const`, and a walker with `[0; DEPTH]` goes through a loop
+/// helper that takes it by value and returns it in a tuple with the item.
+pub mod const_array_repeat {
+    /// A range of addresses.
+    #[derive(Clone, Copy)]
+    pub struct Span {
+        pub start: u64,
+        pub size: u64,
+    }
+
+    /// The most spans of a table.
+    const SPANS: usize = 4;
+
+    /// The most open levels of a walk.
+    const DEPTH: usize = 3;
+
+    /// The span with which a table is filled.
+    const EMPTY: Span = Span { start: 0, size: 0 };
+
+    /// Spans, filled from the first.
+    pub struct Table {
+        spans: [Span; SPANS],
+        count: usize,
+    }
+
+    /// The table before anything is added.
+    const NO_SPANS: Table = Table {
+        spans: [EMPTY; SPANS],
+        count: 0,
+    };
+
+    /// A walk over nesting marks: the cursor and the offsets of the open
+    /// levels.
+    #[derive(Clone, Copy)]
+    pub struct Walker {
+        cursor: usize,
+        depth: usize,
+        open: [usize; DEPTH],
+    }
+
+    /// A walk before the first byte.
+    pub const START: Walker = Walker {
+        cursor: 0,
+        depth: 0,
+        open: [0; DEPTH],
+    };
+
+    /// The offset of the next byte `1` of `bytes` after the cursor of
+    /// `walker`, recorded as an open level, and the walker after it, or none
+    /// after the last byte.
+    pub fn step(bytes: &[u8], walker: Walker) -> (Walker, Option<usize>) {
+        let mut walker = walker;
+        while walker.cursor < bytes.len() {
+            let at = walker.cursor;
+            walker.cursor += 1;
+            if bytes[at] == 1 {
+                if walker.depth < DEPTH {
+                    walker.open[walker.depth] = at;
+                }
+                walker.depth += 1;
+                return (walker, Some(at));
+            }
+        }
+        (walker, None)
+    }
+
+    /// The offset of the innermost open level of `walker`, or none.
+    pub fn innermost(walker: Walker) -> Option<usize> {
+        if walker.depth == 0 || walker.depth > DEPTH {
+            return None;
+        }
+        Some(walker.open[walker.depth - 1])
+    }
+
+    impl Table {
+        /// The table without spans.
+        pub fn empty() -> Table {
+            NO_SPANS
+        }
+
+        /// Adds `span`, unless the table is full; whether it was added.
+        pub fn add(&mut self, span: Span) -> bool {
+            if self.count >= SPANS {
+                return false;
+            }
+            self.spans[self.count] = span;
+            self.count += 1;
+            true
+        }
+
+        /// The number of spans.
+        pub fn count(&self) -> usize {
+            self.count
+        }
+    }
+}
+
+/// A `match` on an `Option` of borrowed bytes whose arms give the bytes or a
+/// `const` empty slice, as `AddressMap::new` of the device-tree module first
+/// did: the joined slice is checked with `?` and stored in the value that
+/// the function returns. Aeneas rejects it; `option-slice-arms` checks and
+/// builds the value in each arm.
+pub mod option_slice_join {
+    /// The value of an absent property.
+    const NO_VALUE: &[u8] = &[];
+
+    /// Why a value is refused.
+    #[derive(Clone, Copy, Debug)]
+    pub enum Error {
+        Bad,
+    }
+
+    /// A property value in cells, or an absent one.
+    #[derive(Clone, Copy)]
+    pub struct Map<'a> {
+        bytes: &'a [u8],
+        present: bool,
+        cells: u32,
+    }
+
+    /// A present value shorter than one cell, or more than 2 cells, `Bad`.
+    fn check(bytes: &[u8], present: bool, cells: u32) -> Result<(), Error> {
+        if present && bytes.len() < 4 {
+            return Err(Error::Bad);
+        }
+        if cells > 2 {
+            return Err(Error::Bad);
+        }
+        Ok(())
+    }
+
+    impl<'a> Map<'a> {
+        /// The map of `bytes`, none for an absent property, after the check.
+        pub fn new(bytes: Option<&'a [u8]>, cells: u32) -> Result<Map<'a>, Error> {
+            let (bytes, present) = match bytes {
+                Some(value) => (value, true),
+                None => (NO_VALUE, false),
+            };
+            check(bytes, present, cells)?;
+            Ok(Map {
+                bytes,
+                present,
+                cells,
+            })
+        }
+
+        /// The number of cells of a present value, 0 for an absent one.
+        pub fn cells(self) -> u32 {
+            if self.present { self.cells } else { 0 }
+        }
+
+        /// The number of bytes of the value.
+        pub fn size(self) -> usize {
+            self.bytes.len()
+        }
+    }
+}
+
+/// The alternative to `option-slice-join`, as `AddressMap::new` of the
+/// device-tree module is written: each arm checks its own slice and builds
+/// its own value, so that no borrow is joined with the constant.
+pub mod option_slice_arms {
+    /// The value of an absent property.
+    const NO_VALUE: &[u8] = &[];
+
+    /// Why a value is refused.
+    #[derive(Clone, Copy, Debug)]
+    pub enum Error {
+        Bad,
+    }
+
+    /// A property value in cells, or an absent one.
+    #[derive(Clone, Copy)]
+    pub struct Map<'a> {
+        bytes: &'a [u8],
+        present: bool,
+        cells: u32,
+    }
+
+    /// A present value shorter than one cell, or more than 2 cells, `Bad`.
+    fn check(bytes: &[u8], present: bool, cells: u32) -> Result<(), Error> {
+        if present && bytes.len() < 4 {
+            return Err(Error::Bad);
+        }
+        if cells > 2 {
+            return Err(Error::Bad);
+        }
+        Ok(())
+    }
+
+    impl<'a> Map<'a> {
+        /// The map of `bytes`, none for an absent property, after the check.
+        pub fn new(bytes: Option<&'a [u8]>, cells: u32) -> Result<Map<'a>, Error> {
+            match bytes {
+                Some(value) => {
+                    check(value, true, cells)?;
+                    Ok(Map {
+                        bytes: value,
+                        present: true,
+                        cells,
+                    })
+                }
+                None => {
+                    check(NO_VALUE, false, cells)?;
+                    Ok(Map {
+                        bytes: NO_VALUE,
+                        present: false,
+                        cells,
+                    })
+                }
+            }
+        }
+
+        /// The number of cells of a present value, 0 for an absent one.
+        pub fn cells(self) -> u32 {
+            if self.present { self.cells } else { 0 }
+        }
+
+        /// The number of bytes of the value.
+        pub fn size(self) -> usize {
+            self.bytes.len()
+        }
+    }
+}
+
+/// Byte-string literals returned as `&'static [u8]` by the arms of a
+/// `match`, as the device-tree module first named the PSCI conduits, and
+/// compared by a loop helper. Aeneas rejects the function that returns them;
+/// `byte-string-slice` gives each literal as an argument instead.
+pub mod byte_string_return {
+    /// A way to call the firmware.
+    #[derive(Clone, Copy)]
+    pub enum Conduit {
+        Hvc,
+        Smc,
+    }
+
+    /// The name of `conduit`.
+    fn method(conduit: Conduit) -> &'static [u8] {
+        match conduit {
+            Conduit::Hvc => b"hvc",
+            Conduit::Smc => b"smc",
+        }
+    }
+
+    /// Whether `bytes` equals `other`.
+    fn same(bytes: &[u8], other: &[u8]) -> bool {
+        if bytes.len() != other.len() {
+            return false;
+        }
+        let mut index = 0;
+        while index < other.len() {
+            if bytes[index] != other[index] {
+                return false;
+            }
+            index += 1;
+        }
+        true
+    }
+
+    /// Whether `bytes` names `conduit`.
+    pub fn names(conduit: Conduit, bytes: &[u8]) -> bool {
+        same(bytes, method(conduit))
+    }
+}
+
+/// A `bool` const parameter of a type, as the page tables give the region of
+/// a set in its type: the methods of `Set<N, UPPER>` pass `UPPER` and `N` as
+/// values to a helper that branches on them, the constructor is a `const fn`,
+/// and two entries take a set of one region each.
+pub mod const_bool_parameter {
+    /// The start of the upper region.
+    const UPPER_BASE: u64 = 0xffff_ff80_0000_0000;
+
+    /// The addresses of `N` slots of the lower region, or of the upper
+    /// region when `UPPER`, and the number in use.
+    pub struct Set<const N: usize, const UPPER: bool> {
+        slots: [u64; N],
+        used: usize,
+    }
+
+    /// Whether `va` lies in the upper region when `upper`, and in the lower
+    /// region otherwise.
+    fn in_region(upper: bool, va: u64) -> bool {
+        if upper {
+            va >= UPPER_BASE
+        } else {
+            va < 1 << 39
+        }
+    }
+
+    impl<const N: usize, const UPPER: bool> Set<N, UPPER> {
+        /// The set of the slots `slots`, none in use.
+        pub const fn new(slots: [u64; N]) -> Self {
+            Set { slots, used: 0 }
+        }
+
+        /// Records `va` in the next slot; whether it lies in the region and
+        /// a slot was free.
+        pub fn add(&mut self, va: u64) -> bool {
+            if !in_region(UPPER, va) || self.used >= N {
+                return false;
+            }
+            self.slots[self.used] = va;
+            self.used += 1;
+            true
+        }
+    }
+
+    /// Adds `va` to a lower set of 4 slots.
+    pub fn add_lower(set: &mut Set<4, false>, va: u64) -> bool {
+        set.add(va)
+    }
+
+    /// Adds `va` to an upper set of 4 slots.
+    pub fn add_upper(set: &mut Set<4, true>, va: u64) -> bool {
+        set.add(va)
+    }
+}
+
+/// A pool of tables held inline as an array of arrays, `[[u64; 512]; N]`, as
+/// a page-table set holds its pool: a loop helper over the whole pool reads
+/// `tables[table][entry]`, a loop helper takes one table `&tables[table]`,
+/// and a method writes an entry through the field.
+pub mod nested_array_index {
+    /// The entries of a table.
+    pub const ENTRIES: usize = 512;
+
+    /// `N` tables and the number in use.
+    pub struct Pool<const N: usize> {
+        tables: [[u64; ENTRIES]; N],
+        used: usize,
+    }
+
+    /// The first nonzero entry at or after `(table, entry)` of the first
+    /// `used` tables, or `(used, 0)`.
+    fn next_set<const N: usize>(
+        tables: &[[u64; ENTRIES]; N],
+        used: usize,
+        mut table: usize,
+        mut entry: usize,
+    ) -> (usize, usize) {
+        while table < used && table < N {
+            if entry < ENTRIES {
+                if tables[table][entry] != 0 {
+                    return (table, entry);
+                }
+                entry += 1;
+            } else {
+                table += 1;
+                entry = 0;
+            }
+        }
+        (used, 0)
+    }
+
+    /// The nonzero entries of one table.
+    fn count_set(table: &[u64; ENTRIES]) -> usize {
+        let mut count = 0;
+        let mut index = 0;
+        while index < ENTRIES {
+            if table[index] != 0 {
+                count += 1;
+            }
+            index += 1;
+        }
+        count
+    }
+
+    impl<const N: usize> Pool<N> {
+        /// The pool of the storage `tables`, its first table in use.
+        pub fn new(tables: [[u64; ENTRIES]; N]) -> Self {
+            Pool { tables, used: 1 }
+        }
+
+        /// Writes `d` into entry `entry` of table `table`; whether the table
+        /// is in use.
+        pub fn store(&mut self, table: usize, entry: usize, d: u64) -> bool {
+            if table >= self.used || table >= N || entry >= ENTRIES {
+                return false;
+            }
+            self.tables[table][entry] = d;
+            true
+        }
+
+        /// The first nonzero entry at or after `(table, entry)`.
+        pub fn first_set(&self, table: usize, entry: usize) -> (usize, usize) {
+            next_set(&self.tables, self.used, table, entry)
+        }
+
+        /// The nonzero entries of table `table`, 0 outside the pool.
+        pub fn set_entries(&self, table: usize) -> usize {
+            if table < N {
+                count_set(&self.tables[table])
+            } else {
+                0
+            }
+        }
+    }
+}
+
+/// Plan iterators built by entries that take their set by `&'a mut`, as the
+/// maps and the copy of the page tables are: `fill` takes entries of the set
+/// and returns a plan that holds the set as a shared reborrow, whose `next`
+/// reads it; `copy_from` takes the target by `&'a mut` and the source by
+/// `&'a`, and returns a plan that holds the source alone, the target staying
+/// borrowed through the lifetime. Neither implements `Iterator`.
+pub mod plan_iterator_from_mut {
+    /// The entries of a set.
+    const SLOTS: usize = 8;
+
+    /// Entries, the first `used` of them taken.
+    pub struct Set {
+        entries: [u64; SLOTS],
+        used: usize,
+    }
+
+    /// The plan of `fill`: the entries taken, from `next`, with their values.
+    pub struct FillPlan<'a> {
+        set: &'a Set,
+        next: usize,
+    }
+
+    /// The plan of `copy_from`: the entries of the source, from `next`.
+    pub struct CopyPlan<'a> {
+        source: &'a Set,
+        next: usize,
+    }
+
+    impl Set {
+        /// The set of `entries`, none taken.
+        pub fn new(entries: [u64; SLOTS]) -> Set {
+            Set { entries, used: 0 }
+        }
+
+        /// Takes `count` more entries and gives the plan that fills them,
+        /// or none when the set has fewer left.
+        pub fn fill<'a>(&'a mut self, count: usize) -> Option<FillPlan<'a>> {
+            if count > SLOTS || self.used > SLOTS - count {
+                return None;
+            }
+            let next = self.used;
+            self.used += count;
+            Some(FillPlan { set: &*self, next })
+        }
+
+        /// Takes as many entries as `source` and gives the plan that copies
+        /// them.
+        pub fn copy_from<'a>(&'a mut self, source: &'a Set) -> CopyPlan<'a> {
+            self.used = source.used;
+            CopyPlan { source, next: 0 }
+        }
+    }
+
+    impl FillPlan<'_> {
+        /// The next entry to fill with the value the set holds there, or
+        /// none after the last.
+        // The iterator implements `next` alone.
+        #[allow(clippy::should_implement_trait)]
+        pub fn next(&mut self) -> Option<(usize, u64)> {
+            if self.next >= self.set.used || self.next >= SLOTS {
+                return None;
+            }
+            let index = self.next;
+            self.next = index + 1;
+            Some((index, self.set.entries[index]))
+        }
+    }
+
+    impl CopyPlan<'_> {
+        /// The next entry of the source with its value, or none after the
+        /// last.
+        // The iterator implements `next` alone.
+        #[allow(clippy::should_implement_trait)]
+        pub fn next(&mut self) -> Option<(usize, u64)> {
+            if self.next >= self.source.used || self.next >= SLOTS {
+                return None;
+            }
+            let index = self.next;
+            self.next = index + 1;
+            Some((index, self.source.entries[index]))
+        }
+    }
+}
+
+/// An own iterator that holds another own iterator, a `Copy` view of a
+/// slice, as the plan of the direct map holds the iterator of the usable
+/// ranges of the boot memory map: `Pages::next` calls `next` of the inner
+/// iterator through its field, and `Pages::skip_span` copies the inner
+/// iterator out, advances the copy and stores it back.
+pub mod iterator_in_iterator {
+    /// A range of addresses.
+    #[derive(Clone, Copy)]
+    pub struct Span {
+        pub start: u64,
+        pub size: u64,
+    }
+
+    /// The spans of a slice, in order.
+    #[derive(Clone, Copy)]
+    pub struct Spans<'a> {
+        spans: &'a [Span],
+        at: usize,
+    }
+
+    impl<'a> Spans<'a> {
+        /// The spans of `spans`.
+        pub fn new(spans: &'a [Span]) -> Spans<'a> {
+            Spans { spans, at: 0 }
+        }
+
+        /// The next span, or none after the last.
+        // The iterator implements `next` alone.
+        #[allow(clippy::should_implement_trait)]
+        pub fn next(&mut self) -> Option<Span> {
+            if self.at >= self.spans.len() {
+                return None;
+            }
+            let span = self.spans[self.at];
+            self.at += 1;
+            Some(span)
+        }
+    }
+
+    /// The pages, 4 KiB each, of the spans that `spans` gives.
+    pub struct Pages<'a> {
+        spans: Spans<'a>,
+        current: Span,
+    }
+
+    impl<'a> Pages<'a> {
+        /// The pages of the spans of `spans`.
+        pub fn new(spans: Spans<'a>) -> Pages<'a> {
+            Pages {
+                spans,
+                current: Span { start: 0, size: 0 },
+            }
+        }
+
+        /// The next page, or none after the last; a span shorter than a
+        /// page ends the pages.
+        // The iterator implements `next` alone, and a `match` rather than
+        // `?` takes the next span, as the provable subset writes it.
+        #[allow(clippy::should_implement_trait, clippy::question_mark)]
+        pub fn next(&mut self) -> Option<u64> {
+            if self.current.size == 0 {
+                match self.spans.next() {
+                    Some(span) => self.current = span,
+                    None => return None,
+                }
+            }
+            if self.current.size < 0x1000 {
+                return None;
+            }
+            let page = self.current.start;
+            self.current = Span {
+                start: page + 0x1000,
+                size: self.current.size - 0x1000,
+            };
+            Some(page)
+        }
+
+        /// Leaves the rest of the current span and the next span.
+        pub fn skip_span(&mut self) {
+            let mut spans = self.spans;
+            let _ = spans.next();
+            self.spans = spans;
+            self.current = Span { start: 0, size: 0 };
+        }
+    }
+}
+
+/// Loops that drive an own iterator held by value in a local and call its
+/// `next` until it gives none, as the direct map of the page tables reaches
+/// the usable ranges of the boot memory map, whose iterator is the only way
+/// to them: `total` with `while let`, the check phase, and `first_at` with
+/// `loop` and a `match` that returns from its arms, the search of the plan,
+/// which also returns the iterator where it stopped. The iterator is a
+/// `Copy` view taken by value, never by reference.
+pub mod iterator_driven_loop {
+    /// A range of addresses.
+    #[derive(Clone, Copy)]
+    pub struct Span {
+        pub start: u64,
+        pub size: u64,
+    }
+
+    /// The spans of a slice, in order.
+    #[derive(Clone, Copy)]
+    pub struct Spans<'a> {
+        spans: &'a [Span],
+        at: usize,
+    }
+
+    impl<'a> Spans<'a> {
+        /// The spans of `spans`.
+        pub fn new(spans: &'a [Span]) -> Spans<'a> {
+            Spans { spans, at: 0 }
+        }
+
+        /// The next span, or none after the last.
+        // The iterator implements `next` alone.
+        #[allow(clippy::should_implement_trait)]
+        pub fn next(&mut self) -> Option<Span> {
+            if self.at >= self.spans.len() {
+                return None;
+            }
+            let span = self.spans[self.at];
+            self.at += 1;
+            Some(span)
+        }
+    }
+
+    /// Why a span is refused.
+    pub enum Error {
+        Unaligned,
+    }
+
+    /// The bytes of the spans of `spans`, or `Unaligned` for the first span
+    /// that starts off a page.
+    pub fn total(spans: Spans<'_>) -> Result<u64, Error> {
+        let mut spans = spans;
+        let mut total: u64 = 0;
+        while let Some(span) = spans.next() {
+            if span.start % 0x1000 != 0 {
+                return Err(Error::Unaligned);
+            }
+            total = total.saturating_add(span.size);
+        }
+        Ok(total)
+    }
+
+    /// The first span of `spans` that ends above `at`, with the spans after
+    /// it, or none with the spans used up.
+    pub fn first_at(spans: Spans<'_>, at: u64) -> (Spans<'_>, Option<Span>) {
+        let mut spans = spans;
+        loop {
+            match spans.next() {
+                Some(span) => {
+                    if span.start.saturating_add(span.size) > at {
+                        return (spans, Some(span));
+                    }
+                }
+                None => return (spans, None),
+            }
+        }
+    }
+}
+
+/// A `let` bound to a chain of `||` that ends in a comparison, then tested
+/// by an `if`, as the copy of the page tables first tested the kind of a
+/// leaf: Charon and Aeneas translate it, but Lean infers a proposition for
+/// the bound value and cannot decide the `if` (`failed to synthesize
+/// Decidable`), so the generated functions do not type-check.
+pub mod or_chain_let {
+    /// The descriptor of the kind `kind` at `address`.
+    fn word(kind: u8, address: u64) -> u64 {
+        address | kind as u64
+    }
+
+    /// Whether `d` is the descriptor of one of three kinds at an address
+    /// below `2^bits`.
+    pub fn copyable(d: u64, bits: u8) -> bool {
+        let address = d & 0x0000_ffff_ffff_f000;
+        let kind = d == word(1, address) || d == word(2, address) || d == word(3, address);
+        if !kind {
+            return false;
+        }
+        address < 1u64 << bits
+    }
+}
+
+/// A `bool` that the arms of a `match` give as a negation and a literal,
+/// bound to a local and tested by an `if`, as the checks of a leaf of the
+/// boot maps of the page tables first counted new tables: Charon and Aeneas
+/// translate it, but Lean infers a proposition for the flag and cannot
+/// decide the `if` (`failed to synthesize Decidable`), so the generated
+/// functions do not type-check.
+pub mod negation_flag {
+    /// Where the walk of a set puts a leaf.
+    pub enum Place {
+        Root,
+        Level2(usize),
+        Level3(usize, usize),
+    }
+
+    /// `next`, plus one when a leaf in `place`, a block when `block`, needs
+    /// a new level 3 table.
+    pub fn count(next: usize, place: Place, block: bool) -> usize {
+        let level3 = match place {
+            Place::Root => !block,
+            Place::Level2(_) => !block,
+            Place::Level3(_, _) => false,
+        };
+        if level3 { next + 1 } else { next }
+    }
+}
+
+/// The alternative to a `let` bound to a chain of `||` that ends in a
+/// comparison, as the copy of the page tables tests the kind of a leaf:
+/// Charon and Aeneas translate the bound chain, but Lean infers a
+/// proposition for it and cannot decide the `if` that tests it. The chain is
+/// the value of a helper function that returns `bool`, and the condition of
+/// the `if` calls the helper.
+pub mod or_chain_helper {
+    /// The descriptor of the kind `kind` at `address`.
+    fn word(kind: u8, address: u64) -> u64 {
+        address | kind as u64
+    }
+
+    /// Whether `d` is the descriptor of one of three kinds at `address`.
+    fn known_kind(d: u64, address: u64) -> bool {
+        d == word(1, address) || d == word(2, address) || d == word(3, address)
+    }
+
+    /// Whether `d` is a descriptor of a known kind whose address lies below
+    /// `2^bits`.
+    pub fn copyable(d: u64, bits: u8) -> bool {
+        let address = d & 0x0000_ffff_ffff_f000;
+        if !known_kind(d, address) {
+            return false;
+        }
+        address < 1u64 << bits
+    }
+}
+
+/// The alternative to a `bool` that the arms of a `match` give as a negation
+/// and a literal, bound to a local and tested by an `if`, as the checks of a
+/// leaf of the boot maps of the page tables count new tables: Charon and
+/// Aeneas translate the flag, but Lean infers a proposition for it and
+/// cannot decide the `if`. The `match` only updates the counts and gives no
+/// value, and the negation is the condition of the `if` itself.
+pub mod negation_in_condition {
+    /// Where the walk of a set puts a leaf.
+    pub enum Place {
+        Root,
+        Level2(usize),
+        Level3(usize, usize),
+    }
+
+    /// The new tables counted so far, with the 1 GiB slot of the latest new
+    /// level 2 table and the 2 MiB slot of the latest new level 3 table.
+    pub struct Count {
+        pub next: usize,
+        pub gib: u64,
+        pub slot: u64,
+    }
+
+    /// Counts the new tables of the leaf at `pa`, a block when `block`, in
+    /// `place`.
+    pub fn count(count: &mut Count, place: Place, pa: u64, block: bool) {
+        match place {
+            Place::Root => {
+                let gib = pa & !((1 << 30) - 1);
+                if gib != count.gib {
+                    count.gib = gib;
+                    count.next += 1;
+                }
+            }
+            Place::Level2(_) => {}
+            Place::Level3(_, _) => return,
+        }
+        if !block {
+            let slot = pa & !((1 << 21) - 1);
+            if slot != count.slot {
+                count.slot = slot;
+                count.next += 1;
+            }
+        }
+    }
+}
+
+/// A `match` that binds the fields of a variant of an enumeration field of
+/// an element of an array borrowed through `&self`, as the page ownership
+/// table first read the owner of an extent. Aeneas rejects it;
+/// `element-enum-by-value` passes the field by value to a function that
+/// matches on it.
+pub mod element_enum_match {
+    /// The state of a holding.
+    #[derive(Clone, Copy)]
+    pub enum State {
+        Reserved,
+        Published,
+    }
+
+    /// What an extent holds: nothing, or an owner identity, a generation and
+    /// a state.
+    #[derive(Clone, Copy)]
+    pub enum Holding {
+        Free,
+        Held(u64, u64, State),
+    }
+
+    /// The owner of the pages of an extent.
+    pub enum Owner {
+        Free,
+        Held(u64, u64, State),
+    }
+
+    /// An extent of pages and its holding.
+    #[derive(Clone, Copy)]
+    pub struct Extent {
+        pub len: u64,
+        pub holding: Holding,
+    }
+
+    /// `E` extents and the number in use.
+    pub struct Table<const E: usize> {
+        extents: [Extent; E],
+        count: usize,
+    }
+
+    impl<const E: usize> Table<E> {
+        /// The table of `extents`, the first `count` in use.
+        pub fn new(extents: [Extent; E], count: usize) -> Table<E> {
+            Table { extents, count }
+        }
+
+        /// The owner of the extent at `index`, or none past those in use.
+        pub fn owner(&self, index: usize) -> Option<Owner> {
+            if index >= self.count || index >= E {
+                return None;
+            }
+            match self.extents[index].holding {
+                Holding::Free => Some(Owner::Free),
+                Holding::Held(owner, generation, state) => {
+                    Some(Owner::Held(owner, generation, state))
+                }
+            }
+        }
+    }
+}
+
+/// The alternative to `element-enum-match`, as the page ownership table reads
+/// the owner of an extent: the enumeration field of the element is passed by
+/// value to a function that matches on it.
+pub mod element_enum_by_value {
+    /// The state of a holding.
+    #[derive(Clone, Copy)]
+    pub enum State {
+        Reserved,
+        Published,
+    }
+
+    /// What an extent holds: nothing, or an owner identity, a generation and
+    /// a state.
+    #[derive(Clone, Copy)]
+    pub enum Holding {
+        Free,
+        Held(u64, u64, State),
+    }
+
+    /// The owner of the pages of an extent.
+    pub enum Owner {
+        Free,
+        Held(u64, u64, State),
+    }
+
+    /// An extent of pages and its holding.
+    #[derive(Clone, Copy)]
+    pub struct Extent {
+        pub len: u64,
+        pub holding: Holding,
+    }
+
+    /// `E` extents and the number in use.
+    pub struct Table<const E: usize> {
+        extents: [Extent; E],
+        count: usize,
+    }
+
+    impl Holding {
+        /// The owner of the pages of an extent of the holding.
+        fn owner(self) -> Owner {
+            match self {
+                Holding::Free => Owner::Free,
+                Holding::Held(owner, generation, state) => Owner::Held(owner, generation, state),
+            }
+        }
+    }
+
+    impl<const E: usize> Table<E> {
+        /// The table of `extents`, the first `count` in use.
+        pub fn new(extents: [Extent; E], count: usize) -> Table<E> {
+            Table { extents, count }
+        }
+
+        /// The owner of the extent at `index`, or none past those in use.
+        pub fn owner(&self, index: usize) -> Option<Owner> {
+            if index >= self.count || index >= E {
+                return None;
+            }
+            Some(self.extents[index].holding.owner())
+        }
+    }
+}
+
+/// A structure with the layout of C whose first field is an array of
+/// arrays, as the table sets of the page-table logic fix their layout so
+/// that a board can name the address of their pool: built by a `const fn`
+/// from its storage, and read and written through its fields.
+pub mod repr_c_array_field {
+    /// The entries of a table.
+    pub const ENTRIES: usize = 512;
+
+    /// `N` tables, the first field, and the number in use.
+    #[repr(C)]
+    pub struct Pool<const N: usize> {
+        tables: [[u64; ENTRIES]; N],
+        used: usize,
+    }
+
+    impl<const N: usize> Pool<N> {
+        /// The pool of the storage `tables`, its first table in use.
+        pub const fn new(tables: [[u64; ENTRIES]; N]) -> Self {
+            Pool { tables, used: 1 }
+        }
+
+        /// The number of tables in use.
+        pub fn used(&self) -> usize {
+            self.used
+        }
+
+        /// Entry `entry` of table `table`, or 0 outside the tables in use.
+        pub fn entry(&self, table: usize, entry: usize) -> u64 {
+            if table >= self.used || table >= N || entry >= ENTRIES {
+                return 0;
+            }
+            self.tables[table][entry]
+        }
+
+        /// Writes `d` into entry `entry` of table `table`; whether the table
+        /// is in use.
+        pub fn store(&mut self, table: usize, entry: usize, d: u64) -> bool {
+            if table >= self.used || table >= N || entry >= ENTRIES {
+                return false;
+            }
+            self.tables[table][entry] = d;
+            true
+        }
+    }
+}
+
+/// A table whose capacity is fixed when the code compiles and whose storage
+/// is given at `new`, as the pool of a table set and the extents of the page
+/// ownership table are: arrays of a const length, of arrays and of
+/// records, with a count of the slots in use that only the entries change.
+pub mod capacity_at_new {
+    /// The entries of a table.
+    pub const ENTRIES: usize = 512;
+
+    /// A run of pages and whether it is held.
+    #[derive(Clone, Copy)]
+    pub struct Extent {
+        pub start: u64,
+        pub pages: u64,
+        pub held: bool,
+    }
+
+    /// `N` tables, the number in use, and `E` extents, the number in use.
+    pub struct Table<const N: usize, const E: usize> {
+        tables: [[u64; ENTRIES]; N],
+        used: usize,
+        extents: [Extent; E],
+        count: usize,
+    }
+
+    impl<const N: usize, const E: usize> Table<N, E> {
+        /// The table of the storage `tables` and `extents`: its first table
+        /// in use, and one free extent of `pages` pages from `start`.
+        pub fn new(
+            tables: [[u64; ENTRIES]; N],
+            extents: [Extent; E],
+            start: u64,
+            pages: u64,
+        ) -> Self {
+            let mut table = Table {
+                tables,
+                used: 1,
+                extents,
+                count: 0,
+            };
+            if E > 0 {
+                table.extents[0] = Extent {
+                    start,
+                    pages,
+                    held: false,
+                };
+                table.count = 1;
+            }
+            table
+        }
+
+        /// Takes the next table and gives its index, or none when all `N`
+        /// are in use.
+        pub fn take_table(&mut self) -> Option<usize> {
+            if self.used >= N {
+                return None;
+            }
+            let index = self.used;
+            self.used += 1;
+            Some(index)
+        }
+
+        /// Gives every table back but the first.
+        pub fn reset(&mut self) {
+            self.used = 1;
+        }
+
+        /// Writes `d` into entry `entry` of table `table`; whether the table
+        /// is in use.
+        pub fn store(&mut self, table: usize, entry: usize, d: u64) -> bool {
+            if table >= self.used || table >= N || entry >= ENTRIES {
+                return false;
+            }
+            self.tables[table][entry] = d;
+            true
+        }
+
+        /// Appends an extent; whether a slot was free.
+        pub fn push(&mut self, extent: Extent) -> bool {
+            if self.count >= E {
+                return false;
+            }
+            self.extents[self.count] = extent;
+            self.count += 1;
+            true
+        }
+
+        /// The number of tables in use and of extents in use.
+        pub fn counts(&self) -> (usize, usize) {
+            (self.used, self.count)
+        }
+    }
+}
+
+/// `is_empty` of a slice, of bytes and of records, as the parse of a
+/// device tree and the page ownership table call it on their inputs.
+pub mod slice_is_empty {
+    /// A range of addresses.
+    #[derive(Clone, Copy)]
+    pub struct Span {
+        pub start: u64,
+        pub size: u64,
+    }
+
+    /// The first byte of `bytes`, or none for an empty slice.
+    pub fn first(bytes: &[u8]) -> Option<u8> {
+        if bytes.is_empty() {
+            return None;
+        }
+        Some(bytes[0])
+    }
+
+    /// The start of the first of `spans`, or `none` for an empty slice.
+    pub fn lowest_start(spans: &[Span], none: u64) -> u64 {
+        if spans.is_empty() {
+            none
+        } else {
+            spans[0].start
+        }
+    }
+}
+
+/// A read of an array of arrays of a const length `N` whose inner index is
+/// the result of a function call, as the walks of the page tables read
+/// their pool: with the outer index a constant, at the start of the function,
+/// and with the outer index a variable after a `match`, and one read in the
+/// right operand of a short-circuit `||`, which the tools guard with an
+/// assertion of the outer index before the read.
+pub mod nested_index_call {
+    /// The entries of a table.
+    pub const ENTRIES: usize = 512;
+
+    /// The index of `va` in a table of the first level.
+    fn index1(va: u64) -> usize {
+        ((va >> 30) & 0x1ff) as usize
+    }
+
+    /// The index of `va` in a table of the third level.
+    fn index3(va: u64) -> usize {
+        ((va >> 12) & 0x1ff) as usize
+    }
+
+    /// Whether a descriptor is valid.
+    fn is_valid(d: u64) -> bool {
+        d & 1 != 0
+    }
+
+    /// `N` tables, the first the root.
+    pub struct Pool<const N: usize> {
+        tables: [[u64; ENTRIES]; N],
+    }
+
+    impl<const N: usize> Pool<N> {
+        /// The pool of the storage `tables`.
+        pub fn new(tables: [[u64; ENTRIES]; N]) -> Self {
+            Pool { tables }
+        }
+
+        /// The entry of `va` in the root table.
+        pub fn root_entry(&self, va: u64) -> u64 {
+            self.tables[0][index1(va)]
+        }
+
+        /// The entry of `va` in table `child`, when there is one.
+        pub fn leaf(&self, child: Option<usize>, va: u64) -> Option<u64> {
+            let table = match child {
+                Some(table) => table,
+                None => return None,
+            };
+            Some(self.tables[table][index3(va)])
+        }
+
+        /// Whether `pa` may be written: always for a block, and otherwise
+        /// when the entry of `pa` in table `child` is not valid.
+        pub fn free_for(&self, block: bool, child: usize, pa: u64) -> bool {
+            if block || is_valid(self.tables[child][index3(pa)]) {
+                return block;
+            }
+            true
+        }
+    }
+}
+
+/// Constants whose initializers can fail at run time, an `as` conversion
+/// and a shift, as the attributes of a descriptor and the limits of the
+/// parse of a device tree are: the tools make each a computation that the
+/// functions bind before they use its value.
+pub mod fallible_constant {
+    /// The most nodes on a path.
+    pub const MAX_DEPTH: u64 = 32;
+
+    /// `MAX_DEPTH` as an index.
+    const DEPTH: usize = MAX_DEPTH as usize;
+
+    /// The bit that forbids execution at EL1.
+    const PXN: u64 = 1 << 53;
+
+    /// The bit of the access flag.
+    const ACCESS: u64 = 1 << 10;
+
+    /// The attributes of a page that is not executable.
+    pub fn no_execute(d: u64) -> u64 {
+        d | PXN | ACCESS
+    }
+
+    /// Whether `depth` nodes fit on a path.
+    pub fn depth_fits(depth: usize) -> bool {
+        depth <= DEPTH
+    }
+}
+
+/// A negated Boolean that a function returns, as a value and inside `Ok`,
+/// as the path check of a device tree and the availability of a range are.
+pub mod negation_return {
+    /// Whether `bytes` holds two `/` in a row.
+    fn double_slash(bytes: &[u8]) -> bool {
+        let mut index = 1;
+        while index < bytes.len() {
+            if bytes[index] == b'/' && bytes[index - 1] == b'/' {
+                return true;
+            }
+            index += 1;
+        }
+        false
+    }
+
+    /// Whether `path` is not empty and holds no `//`.
+    pub fn path_valid(path: &[u8]) -> bool {
+        if path.is_empty() {
+            return false;
+        }
+        !double_slash(path)
+    }
+
+    /// Whether `value` is not reserved, or an error for a value above
+    /// `limit`.
+    pub fn available(value: u64, limit: u64, reserved: bool) -> Result<bool, ()> {
+        if value > limit {
+            return Err(());
+        }
+        Ok(!reserved)
+    }
+}
+
+/// A field of `Option` of a `Copy` structure of an array and a count,
+/// reached through two fields of a value taken by value, taken apart with
+/// `match` with an early return for `None`, after which the bare array goes
+/// by value to a helper with a loop that indexes it, as the check of the
+/// timer interrupts of a CPU topology does.
+pub mod option_array_by_value {
+    /// The numbers of up to five interrupts.
+    #[derive(Clone, Copy)]
+    pub struct Interrupts {
+        pub numbers: [u32; 5],
+        pub count: u8,
+    }
+
+    /// A profile that may have interrupts.
+    #[derive(Clone, Copy)]
+    pub struct Profile {
+        pub interrupts: Option<Interrupts>,
+    }
+
+    /// A topology of a profile and a count.
+    #[derive(Clone, Copy)]
+    pub struct Topology {
+        pub profile: Profile,
+        pub count: usize,
+    }
+
+    /// Whether the first `records` of `numbers` are the cells of `cells`.
+    fn records_match(cells: &[u32], numbers: [u32; 5], records: usize) -> bool {
+        if cells.len() != records {
+            return false;
+        }
+        let mut index = 0;
+        while index < records && index < 5 {
+            if cells[index] != numbers[index] {
+                return false;
+            }
+            index += 1;
+        }
+        true
+    }
+
+    impl Topology {
+        /// Whether `cells` lists the interrupts of the profile; false for a
+        /// profile without interrupts.
+        pub fn check(self, cells: &[u32]) -> bool {
+            let interrupts = match self.profile.interrupts {
+                Some(interrupts) => interrupts,
+                None => return false,
+            };
+            let records = if interrupts.count > 5 {
+                5
+            } else {
+                interrupts.count as usize
+            };
+            records_match(cells, interrupts.numbers, records)
+        }
+    }
+}
+
+/// The table of `table-of-mut-slices` with an entry that reads an element
+/// of its pool through `&self` after checks of the index, as the object
+/// table first looked up a slot, and a function that reads it after the
+/// same checks through a parameter that takes the table by `&`, as the
+/// write-set buffer first staged a slot. In a function that holds a shared
+/// reference to a structure with a mutable borrow, Aeneas rejects a branch
+/// whose arms meet again; in `table-of-mut-slices` such an entry keeps its
+/// signature and passes the slice, reborrowed shared, to a function that
+/// holds the checks.
+pub mod shared_table_read {
+    /// A slot: its generation.
+    #[derive(Clone, Copy)]
+    pub struct Slot {
+        pub generation: u64,
+    }
+
+    /// A pool of `capacity` slots on storage that the caller gives.
+    pub struct Table<'a> {
+        capacity: u32,
+        slots: &'a mut [Slot],
+    }
+
+    impl<'a> Table<'a> {
+        /// The table of the storage.
+        pub fn new(capacity: u32, slots: &'a mut [Slot]) -> Self {
+            Table { capacity, slots }
+        }
+
+        /// The generation of slot `index`, or none beyond the capacity or
+        /// the slice.
+        pub fn generation(&self, index: u32) -> Option<u64> {
+            if index >= self.capacity {
+                return None;
+            }
+            if (index as usize) < self.slots.len() {
+                Some(self.slots[index as usize].generation)
+            } else {
+                None
+            }
+        }
+    }
+
+    /// The generation of slot `index` of the table, or none beyond the
+    /// capacity or the slice, as [`Table::generation`] reads it.
+    pub fn generation_of(table: &Table<'_>, index: u32) -> Option<u64> {
+        if index >= table.capacity {
+            return None;
+        }
+        if (index as usize) < table.slots.len() {
+            Some(table.slots[index as usize].generation)
+        } else {
+            None
+        }
+    }
+}
+
+/// The table of `table-of-mut-slices` with methods that take it by `&` and
+/// branch in their own bodies, as the object table first occupied and
+/// released a slot: a value that the arms of an `if` give, one arm reading
+/// fields of a field of the table and the value then written to a buffer
+/// that the method takes by `&mut`, and checks of the fields that return an
+/// error before the end of the body. Aeneas rejects both; in
+/// `table-of-mut-slices` such a method copies the fields to a function that
+/// holds the branches.
+pub mod shared_table_join {
+    /// The limits of a pool.
+    #[derive(Clone, Copy)]
+    pub struct Limits {
+        pub capacity: u32,
+        pub reserved: u32,
+    }
+
+    /// The errors of a check of a reference.
+    pub enum CheckError {
+        WrongPool,
+        Stale,
+    }
+
+    /// A pool numbered `number` on storage that the caller gives.
+    pub struct Table<'a> {
+        limits: Limits,
+        number: u64,
+        slots: &'a mut [u64],
+    }
+
+    impl<'a> Table<'a> {
+        /// The table of the storage.
+        pub fn new(limits: Limits, number: u64, slots: &'a mut [u64]) -> Self {
+            Table {
+                limits,
+                number,
+                slots,
+            }
+        }
+
+        /// Writes into `copies[1]` the record of a new slot, that of the
+        /// limits for the first pool or else `copies[0]`, and returns it.
+        pub fn record(&self, copies: &mut [u64; 2], first: bool) -> u64 {
+            let record = if first {
+                start(self.limits.capacity, self.limits.reserved)
+            } else {
+                copies[0]
+            };
+            copies[1] = record;
+            record
+        }
+
+        /// The slot of a reference to pool `number`, or the error of the
+        /// first check that fails.
+        pub fn check(&self, number: u64, slot: u32) -> Result<u32, CheckError> {
+            if number != self.number {
+                return Err(CheckError::WrongPool);
+            }
+            if slot >= self.limits.capacity || slot as usize >= self.slots.len() {
+                return Err(CheckError::Stale);
+            }
+            Ok(slot)
+        }
+    }
+
+    /// The record of a new slot of the first pool.
+    fn start(capacity: u32, reserved: u32) -> u64 {
+        capacity as u64 + reserved as u64
+    }
+}
+
+/// The storage of `table-of-mut-slices` checked through a shared reference,
+/// as the object table first compared the lengths of its pools with its
+/// capacity: a chain of `&&` of the lengths of the mutable slices of a
+/// structure that the function takes by `&`. Aeneas rejects it; in
+/// `table-of-mut-slices` the constructor takes the storage by value, reads
+/// the lengths into an array and a function compares the array.
+pub mod shared_storage_lengths {
+    /// A slot: its generation.
+    #[derive(Clone, Copy)]
+    pub struct Slot {
+        pub generation: u64,
+    }
+
+    /// The storage of two pools, which the caller carves.
+    pub struct Storage<'a> {
+        pub first: &'a mut [Slot],
+        pub second: &'a mut [Slot],
+    }
+
+    /// Whether each slice of the storage holds `capacity` slots.
+    pub fn fits(capacity: u32, storage: &Storage<'_>) -> bool {
+        storage.first.len() as u64 == capacity as u64
+            && storage.second.len() as u64 == capacity as u64
+    }
+}
+
+/// A table whose pools are mutable slices of storage that its caller carves,
+/// as the object table of the kernel holds its pools: one `&mut` slice field
+/// for each pool, whose elements are read and written by index. It writes
+/// the alternatives of `shared-table-read`, `shared-table-join` and
+/// `shared-storage-lengths`: the entries that read an element keep `&self`
+/// and pass a view of the table, its capacity copied and its slices
+/// reborrowed shared, to a function that holds the branches, which passes
+/// the view on by value, also twice; a method of a buffer that takes the
+/// table by `&` beside itself by `&mut` passes the view to a function that
+/// holds the branches and writes the buffer; an entry that takes the table
+/// by `&mut` reads it through the view before it writes a slice; the
+/// entries that take it by `&` and read no element copy the fields that
+/// they need and pass them, with a buffer taken by `&mut`, to a function
+/// that holds the branches; and the constructor takes the storage by value
+/// and compares the lengths of its slices as values.
+pub mod table_of_mut_slices {
+    /// The state of a slot.
+    #[derive(Clone, Copy)]
+    pub enum State {
+        Free,
+        Used(u64),
+        Retired,
+    }
+
+    /// A slot: its state and its generation.
+    #[derive(Clone, Copy)]
+    pub struct Slot {
+        pub state: State,
+        pub generation: u64,
+    }
+
+    /// The storage of two pools, which the caller carves.
+    pub struct Storage<'a> {
+        pub first: &'a mut [Slot],
+        pub second: &'a mut [Slot],
+    }
+
+    /// Two pools of `capacity` slots each, on storage that the caller gives.
+    pub struct Table<'a> {
+        capacity: u32,
+        first: &'a mut [Slot],
+        second: &'a mut [Slot],
+    }
+
+    /// The table as the functions that branch read it: its capacity copied
+    /// and its slices reborrowed shared.
+    #[derive(Clone, Copy)]
+    struct View<'b> {
+        capacity: u32,
+        first: &'b [Slot],
+        second: &'b [Slot],
+    }
+
+    impl<'a> Table<'a> {
+        /// The table of the storage, when each slice holds `capacity` slots;
+        /// every slot free at generation 1.
+        pub fn new(capacity: u32, storage: Storage<'a>) -> Option<Self> {
+            let lengths = [storage.first.len(), storage.second.len()];
+            if !fits(capacity, lengths) {
+                return None;
+            }
+            fresh(storage.first);
+            fresh(storage.second);
+            Some(Table {
+                capacity,
+                first: storage.first,
+                second: storage.second,
+            })
+        }
+
+        /// The generation of slot `index` of a pool, or none beyond it.
+        pub fn generation(&self, first: bool, index: u32) -> Option<u64> {
+            generation_in(self.view(), first, index)
+        }
+
+        /// The lowest free slot of the first pool or, when it has none, of
+        /// the second, with whether it is a slot of the first pool.
+        pub fn lowest_free(&self) -> Option<(bool, u32)> {
+            lowest_in(self.view())
+        }
+
+        /// Releases slot `index` of a pool: free at the next generation, or
+        /// retired at the largest; whether the slot exists.
+        pub fn release(&mut self, first: bool, index: u32) -> bool {
+            match generation_in(self.view(), first, index) {
+                Some(_) => {
+                    if first {
+                        release_in(self.first, index as usize)
+                    } else {
+                        release_in(self.second, index as usize)
+                    }
+                }
+                None => false,
+            }
+        }
+
+        /// The view of the table.
+        fn view(&self) -> View<'_> {
+            View {
+                capacity: self.capacity,
+                first: self.first,
+                second: self.second,
+            }
+        }
+
+        /// The slots of a pool left after `taken`, from a shared table: its
+        /// capacity is copied before the function that decides.
+        pub fn left(&self, taken: u32) -> u32 {
+            left_of(self.capacity, taken)
+        }
+
+        /// Writes into `copies[1]` the record of a new slot, the capacity
+        /// for the first pool or else `copies[0]`, and returns it; none when
+        /// `copies[0]` exceeds the capacity. From a shared table, the
+        /// capacity is copied before the function that decides.
+        pub fn record(&self, copies: &mut [u64; 2], first: bool) -> Option<u64> {
+            record_in(self.capacity, copies, first)
+        }
+    }
+
+    /// Copies of generations, which a method fills from a table that it
+    /// takes by `&` beside the buffer by `&mut`, as the write-set buffer of
+    /// the object table stages a slot.
+    pub struct Copies {
+        values: [u64; 2],
+        len: usize,
+    }
+
+    impl Copies {
+        /// Copies the generation of slot `index` of the first pool; false
+        /// for a full buffer or a slot beyond the pool.
+        pub fn stage(&mut self, table: &Table<'_>, index: u32) -> bool {
+            self.stage_in(table.view(), index)
+        }
+
+        fn stage_in(&mut self, view: View<'_>, index: u32) -> bool {
+            if self.len >= 2 {
+                return false;
+            }
+            match generation_in(view, true, index) {
+                Some(generation) => {
+                    self.values[self.len] = generation;
+                    self.len += 1;
+                    true
+                }
+                None => false,
+            }
+        }
+    }
+
+    /// Whether both lengths are the capacity.
+    fn fits(capacity: u32, lengths: [usize; 2]) -> bool {
+        lengths[0] as u64 == capacity as u64 && lengths[1] as u64 == capacity as u64
+    }
+
+    /// Writes a free slot of generation 1 into every slot.
+    fn fresh(slots: &mut [Slot]) {
+        let mut index = 0;
+        while index < slots.len() {
+            slots[index] = Slot {
+                state: State::Free,
+                generation: 1,
+            };
+            index += 1;
+        }
+    }
+
+    /// The generation of slot `index` of a pool of the view, or none beyond
+    /// the capacity or the slice.
+    fn generation_in(view: View<'_>, first: bool, index: u32) -> Option<u64> {
+        if index >= view.capacity {
+            return None;
+        }
+        if first {
+            read(view.first, index as usize)
+        } else {
+            read(view.second, index as usize)
+        }
+    }
+
+    /// The lowest free slot of the first pool of the view or else of the
+    /// second, as [`Table::lowest_free`] states.
+    fn lowest_in(view: View<'_>) -> Option<(bool, u32)> {
+        match lowest_of(view, true) {
+            Some(slot) => Some((true, slot)),
+            None => match lowest_of(view, false) {
+                Some(slot) => Some((false, slot)),
+                None => None,
+            },
+        }
+    }
+
+    /// The lowest free slot of a pool of the view.
+    fn lowest_of(view: View<'_>, first: bool) -> Option<u32> {
+        if first {
+            lowest(view.first, view.capacity)
+        } else {
+            lowest(view.second, view.capacity)
+        }
+    }
+
+    /// The generation of slot `index`, or none beyond the slice.
+    fn read(slots: &[Slot], index: usize) -> Option<u64> {
+        if index < slots.len() {
+            Some(slots[index].generation)
+        } else {
+            None
+        }
+    }
+
+    /// Whether a slot of the state is free.
+    fn is_free(state: State) -> bool {
+        match state {
+            State::Free => true,
+            _ => false,
+        }
+    }
+
+    /// The lowest free slot below `hi`.
+    fn lowest(slots: &[Slot], hi: u32) -> Option<u32> {
+        let mut index = 0;
+        while index < hi as usize && index < slots.len() {
+            if is_free(slots[index].state) {
+                return Some(index as u32);
+            }
+            index += 1;
+        }
+        None
+    }
+
+    /// Writes the fields of slot `index` as a release does.
+    fn release_in(slots: &mut [Slot], index: usize) -> bool {
+        if index >= slots.len() {
+            return false;
+        }
+        match slots[index].generation.checked_add(1) {
+            Some(next) => {
+                slots[index].state = State::Free;
+                slots[index].generation = next;
+            }
+            None => slots[index].state = State::Retired,
+        }
+        true
+    }
+
+    /// `capacity` less `taken`, or 0 below it.
+    fn left_of(capacity: u32, taken: u32) -> u32 {
+        if taken <= capacity {
+            capacity - taken
+        } else {
+            0
+        }
+    }
+
+    /// The record of a new slot written into `copies[1]`, as
+    /// [`Table::record`] states.
+    fn record_in(capacity: u32, copies: &mut [u64; 2], first: bool) -> Option<u64> {
+        if copies[0] > capacity as u64 {
+            return None;
+        }
+        let record = if first { capacity as u64 } else { copies[0] };
+        copies[1] = record;
+        Some(record)
+    }
+}
+
+/// A buffer of keys and copies whose elements are enumerations with data in
+/// the C layout, as the write-set buffer of the object table: an array of
+/// each of a constant length with a count, a key compared field by field,
+/// a copy passed by value to the function that matches on it, a counter of
+/// 64 bits that wraps, and pages of items checked with `checked_mul`.
+pub mod repr_c_enum_buffer {
+    /// The items of a buffer.
+    pub const CAPACITY: usize = 4;
+
+    /// The key of an item.
+    #[derive(Clone, Copy)]
+    #[repr(C)]
+    pub enum Key {
+        Slot(u8, u32),
+        Counts(u8),
+        Other(u64),
+    }
+
+    /// The copy of an item.
+    #[derive(Clone, Copy)]
+    #[repr(C)]
+    pub enum Item {
+        Value(u64),
+        Pair(u64, u64),
+        Empty,
+    }
+
+    /// The keys, their copies, the count and the items written.
+    #[repr(C)]
+    pub struct Buffer {
+        keys: [Key; CAPACITY],
+        items: [Item; CAPACITY],
+        len: usize,
+        written: u64,
+    }
+
+    impl Buffer {
+        /// An empty buffer.
+        pub fn new() -> Self {
+            Buffer {
+                keys: [Key::Other(0); CAPACITY],
+                items: [Item::Empty; CAPACITY],
+                len: 0,
+                written: 0,
+            }
+        }
+
+        /// Adds the item of a new key; false for a key that the buffer
+        /// holds or a full buffer.
+        pub fn stage(&mut self, key: Key, item: Item) -> bool {
+            if self.holds(key) || self.len >= CAPACITY {
+                return false;
+            }
+            self.keys[self.len] = key;
+            self.items[self.len] = item;
+            self.len += 1;
+            true
+        }
+
+        /// Whether the buffer holds the key.
+        fn holds(&self, key: Key) -> bool {
+            let mut index = 0;
+            while index < self.len && index < CAPACITY {
+                if same(self.keys[index], key) {
+                    return true;
+                }
+                index += 1;
+            }
+            false
+        }
+
+        /// The sum of the values of the items, wrapping, counted in the
+        /// items written; the buffer is then empty.
+        pub fn drain(&mut self) -> u64 {
+            let mut total: u64 = 0;
+            let mut index = 0;
+            while index < self.len && index < CAPACITY {
+                total = total.wrapping_add(value(self.items[index]));
+                self.written = self.written.wrapping_add(1);
+                index += 1;
+            }
+            self.len = 0;
+            total
+        }
+    }
+
+    /// Whether two keys are the same, field by field.
+    fn same(a: Key, b: Key) -> bool {
+        match a {
+            Key::Slot(pool, slot) => match b {
+                Key::Slot(other, other_slot) => pool == other && slot == other_slot,
+                _ => false,
+            },
+            Key::Counts(pool) => match b {
+                Key::Counts(other) => pool == other,
+                _ => false,
+            },
+            Key::Other(number) => match b {
+                Key::Other(other) => number == other,
+                _ => false,
+            },
+        }
+    }
+
+    /// The value of a copy.
+    fn value(item: Item) -> u64 {
+        match item {
+            Item::Value(v) => v,
+            Item::Pair(a, b) => a.wrapping_add(b),
+            Item::Empty => 0,
+        }
+    }
+
+    /// The pages of `items` items of `bytes` bytes, rounded up, or none
+    /// beyond 64 bits; `bytes` is below `2^14`.
+    pub fn pages(items: u64, bytes: u64) -> Option<u64> {
+        let rest = (items % 4096) * bytes;
+        let rest_pages = rest / 4096 + if rest % 4096 == 0 { 0 } else { 1 };
+        match (items / 4096).checked_mul(bytes) {
+            Some(whole) => whole.checked_add(rest_pages),
+            None => None,
+        }
+    }
+}
+
+/// A reference by generation, as the object table resolves its references:
+/// a handle with `#[repr(C)]` of a pool number, a slot number and a
+/// generation, taken by value; a table of two pools that holds a mutable
+/// slice for each, read through a view that a function with the branches
+/// takes; the pool number compared exactly with the first pool number plus
+/// the place of the pool, by `checked_add`; the slot number compared with
+/// the capacity and with the length of the slice; and the slot live when
+/// it is used and its generation equals that of the handle, or else a
+/// stale error.
+pub mod generation_handle {
+    /// A reference to a slot: its pool number, its slot number and its
+    /// generation.
+    #[derive(Clone, Copy)]
+    #[repr(C)]
+    pub struct Handle {
+        pub pool: u64,
+        pub slot: u32,
+        pub generation: u64,
+    }
+
+    /// The state of a slot.
+    #[derive(Clone, Copy)]
+    pub enum State {
+        Free,
+        Used,
+        Retired,
+    }
+
+    /// A slot: its state and its generation.
+    #[derive(Clone, Copy)]
+    pub struct Slot {
+        pub state: State,
+        pub generation: u64,
+    }
+
+    /// The two pools, in the order of their pool numbers.
+    #[derive(Clone, Copy)]
+    pub enum Pool {
+        First,
+        Second,
+    }
+
+    /// The errors of a resolution, in their order.
+    #[derive(Clone, Copy)]
+    pub enum Error {
+        WrongPool,
+        Stale,
+    }
+
+    /// Two pools of `capacity` slots each, on storage that the caller
+    /// gives, whose pool numbers are `first` and the number after it.
+    pub struct Table<'a> {
+        capacity: u32,
+        first: u64,
+        first_pool: &'a mut [Slot],
+        second_pool: &'a mut [Slot],
+    }
+
+    /// The table as the function that branches reads it: its capacity and
+    /// first pool number copied and its slices reborrowed shared.
+    #[derive(Clone, Copy)]
+    struct View<'b> {
+        capacity: u32,
+        first: u64,
+        first_pool: &'b [Slot],
+        second_pool: &'b [Slot],
+    }
+
+    impl<'a> Table<'a> {
+        /// The table of the storage.
+        pub fn new(
+            capacity: u32,
+            first: u64,
+            first_pool: &'a mut [Slot],
+            second_pool: &'a mut [Slot],
+        ) -> Self {
+            Table {
+                capacity,
+                first,
+                first_pool,
+                second_pool,
+            }
+        }
+
+        /// The slot of a live handle to a slot of the pool: `WrongPool`
+        /// when the pool number of the handle is not that of the pool, and
+        /// then `Stale` when the slot number is beyond the pool or the slot
+        /// is not used at the generation of the handle.
+        pub fn resolve(&self, handle: Handle, pool: Pool) -> Result<Slot, Error> {
+            resolve_in(self.view(), handle, pool)
+        }
+
+        /// The view of the table.
+        fn view(&self) -> View<'_> {
+            View {
+                capacity: self.capacity,
+                first: self.first,
+                first_pool: self.first_pool,
+                second_pool: self.second_pool,
+            }
+        }
+    }
+
+    /// The body of [`Table::resolve`] on the view, which holds its checks.
+    fn resolve_in(view: View<'_>, handle: Handle, pool: Pool) -> Result<Slot, Error> {
+        if !numbers(view.first, pool, handle.pool) {
+            return Err(Error::WrongPool);
+        }
+        match slot_in(view, pool, handle.slot) {
+            Some(slot) => {
+                if live_at(slot, handle.generation) {
+                    Ok(slot)
+                } else {
+                    Err(Error::Stale)
+                }
+            }
+            None => Err(Error::Stale),
+        }
+    }
+
+    /// The place of a pool after the first pool number.
+    fn place(pool: Pool) -> u64 {
+        match pool {
+            Pool::First => 0,
+            Pool::Second => 1,
+        }
+    }
+
+    /// Whether `number` is the pool number of the pool, the first pool
+    /// number `first` plus its place, compared exactly.
+    fn numbers(first: u64, pool: Pool, number: u64) -> bool {
+        match first.checked_add(place(pool)) {
+            Some(own) => own == number,
+            None => false,
+        }
+    }
+
+    /// Slot `slot` of the pool of the view, or none at or beyond its
+    /// capacity or beyond its slice.
+    fn slot_in(view: View<'_>, pool: Pool, slot: u32) -> Option<Slot> {
+        if slot >= view.capacity {
+            return None;
+        }
+        let index = slot as usize;
+        match pool {
+            Pool::First => read(view.first_pool, index),
+            Pool::Second => read(view.second_pool, index),
+        }
+    }
+
+    /// Slot `index` of a pool, or none beyond its slice.
+    fn read(slots: &[Slot], index: usize) -> Option<Slot> {
+        if index < slots.len() {
+            Some(slots[index])
+        } else {
+            None
+        }
+    }
+
+    /// Whether a slot of the state is used.
+    fn is_used(state: State) -> bool {
+        match state {
+            State::Used => true,
+            _ => false,
+        }
+    }
+
+    /// Whether the slot is used at the generation.
+    fn live_at(slot: Slot, generation: u64) -> bool {
+        is_used(slot.state) && slot.generation == generation
+    }
+}
+
+/// An enumeration with data whose payload is an enumeration with data whose
+/// payload is a structure, all with `#[repr(C)]`, as the state of a slot of
+/// the object table holds its owner: the field of the elements of a mutable
+/// slice, passed by value to a function that matches on it, written with
+/// the payload of both levels built, and read back through both levels.
+pub mod nested_enum_payload {
+    /// A handle of a process: its pool number, its slot number and its
+    /// generation.
+    #[derive(Clone, Copy)]
+    #[repr(C)]
+    pub struct Handle {
+        pub pool: u64,
+        pub slot: u32,
+        pub generation: u64,
+    }
+
+    /// The owner of a used slot.
+    #[derive(Clone, Copy)]
+    #[repr(C)]
+    pub enum Owner {
+        Kernel,
+        Process(Handle),
+    }
+
+    /// The state of a slot.
+    #[derive(Clone, Copy)]
+    #[repr(C)]
+    pub enum State {
+        Free,
+        Used(Owner),
+        Retired,
+    }
+
+    /// A slot: its state and its generation.
+    #[derive(Clone, Copy)]
+    #[repr(C)]
+    pub struct Slot {
+        pub state: State,
+        pub generation: u64,
+    }
+
+    /// Whether a slot of the state is used.
+    pub fn is_used(state: State) -> bool {
+        match state {
+            State::Used(_) => true,
+            _ => false,
+        }
+    }
+
+    /// Whether a slot of the state is free.
+    fn is_free(state: State) -> bool {
+        match state {
+            State::Free => true,
+            _ => false,
+        }
+    }
+
+    /// Makes free slot `index` used by the process of the handle; false
+    /// beyond the slice or for a slot that is not free.
+    pub fn occupy(slots: &mut [Slot], index: usize, handle: Handle) -> bool {
+        if index >= slots.len() {
+            return false;
+        }
+        if !is_free(slots[index].state) {
+            return false;
+        }
+        slots[index].state = State::Used(Owner::Process(handle));
+        true
+    }
+
+    /// The handle of the process that uses slot `index`, or none for a slot
+    /// beyond the slice, one that is not used and one that the kernel uses.
+    pub fn owner(slots: &[Slot], index: usize) -> Option<Handle> {
+        if index < slots.len() {
+            handle_of(slots[index].state)
+        } else {
+            None
+        }
+    }
+
+    /// The handle of the process of the state, read through both levels.
+    fn handle_of(state: State) -> Option<Handle> {
+        match state {
+            State::Used(owner) => match owner {
+                Owner::Process(handle) => Some(handle),
+                Owner::Kernel => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+/// A commit of a buffer into a table of mutable slices, as the write-set
+/// buffer of the object table commits its copies: a method that takes the
+/// table and a record of counts by `&mut` beside the buffer by `&mut`,
+/// empties the buffer in both outcomes and, unless armed, calls a method
+/// that takes the buffer by `&` and holds a loop, which calls a method of
+/// the table with the record of counts, whose `match` on the key gives one
+/// of the two mutable slices of the table to a function that writes it, and
+/// which adds to the record with `wrapping_add`. The loop holds the table
+/// and the record, both borrowed mutably.
+pub mod loop_through_mut_table {
+    /// The items of a buffer.
+    pub const CAPACITY: usize = 4;
+
+    /// The key of an item: a slot of one of the two pools.
+    #[derive(Clone, Copy)]
+    pub enum Key {
+        First(u32),
+        Second(u32),
+    }
+
+    /// The counts of the writes.
+    #[derive(Clone, Copy)]
+    pub struct Counts {
+        pub written: u64,
+    }
+
+    /// The error of an armed commit.
+    #[derive(Clone, Copy)]
+    pub enum Error {
+        Injected,
+    }
+
+    /// Two pools of values, on storage that the caller gives.
+    pub struct Table<'a> {
+        first: &'a mut [u64],
+        second: &'a mut [u64],
+    }
+
+    impl<'a> Table<'a> {
+        /// The table of the storage.
+        pub fn new(first: &'a mut [u64], second: &'a mut [u64]) -> Self {
+            Table { first, second }
+        }
+
+        /// Writes `value` into the slot of the key, nothing beyond its pool,
+        /// and counts the write.
+        fn store(&mut self, counts: &mut Counts, key: Key, value: u64) {
+            match key {
+                Key::First(slot) => set(self.first, slot as usize, value),
+                Key::Second(slot) => set(self.second, slot as usize, value),
+            }
+            counts.written = counts.written.wrapping_add(1);
+        }
+    }
+
+    /// Writes `value` into slot `index`; nothing beyond the slice.
+    fn set(slots: &mut [u64], index: usize, value: u64) {
+        if index < slots.len() {
+            slots[index] = value;
+        }
+    }
+
+    /// The keys and the values of a buffer, with its count.
+    pub struct Buffer {
+        keys: [Key; CAPACITY],
+        values: [u64; CAPACITY],
+        len: usize,
+    }
+
+    impl Buffer {
+        /// An empty buffer.
+        pub fn new() -> Self {
+            Buffer {
+                keys: [Key::First(0); CAPACITY],
+                values: [0; CAPACITY],
+                len: 0,
+            }
+        }
+
+        /// Adds the value of a key; false for a full buffer.
+        pub fn stage(&mut self, key: Key, value: u64) -> bool {
+            if self.len >= CAPACITY {
+                return false;
+            }
+            self.keys[self.len] = key;
+            self.values[self.len] = value;
+            self.len += 1;
+            true
+        }
+
+        /// Writes every value back into the table, counted in `counts`,
+        /// unless `armed`, which writes nothing and gives `Injected`; the
+        /// buffer is empty in both outcomes.
+        pub fn commit(
+            &mut self,
+            table: &mut Table<'_>,
+            counts: &mut Counts,
+            armed: bool,
+        ) -> Result<(), Error> {
+            if armed {
+                self.len = 0;
+                return Err(Error::Injected);
+            }
+            self.write_back(table, counts);
+            self.len = 0;
+            Ok(())
+        }
+
+        /// Writes back every value of the buffer, in its order.
+        fn write_back(&self, table: &mut Table<'_>, counts: &mut Counts) {
+            let mut index = 0;
+            while index < self.len && index < CAPACITY {
+                table.store(counts, self.keys[index], self.values[index]);
+                index += 1;
+            }
+        }
+    }
+}
+
+/// Vector registers held as `u128` elements, as the saved user context of
+/// a thread holds `q0` to `q31`: a `Copy` structure whose array of 32 `u128`
+/// elements lies between `u64` fields, built with repeat expressions of
+/// `u128` and `u64` zeros; functions read and write an element by a
+/// constant index and through a field, copy the structure by assignment and
+/// write the copy, and compare an element with a `u128` literal.
+pub mod u128_array_element {
+    /// The vector registers between two words, in the order of a saved
+    /// context.
+    #[derive(Clone, Copy)]
+    pub struct Registers {
+        pub x: [u64; 4],
+        pub q: [u128; 32],
+        pub fpcr: u64,
+    }
+
+    /// The registers with every element 0 and `fpcr` as given.
+    pub fn new(fpcr: u64) -> Registers {
+        Registers {
+            x: [0; 4],
+            q: [0; 32],
+            fpcr,
+        }
+    }
+
+    /// Writes `value` into the last vector register.
+    pub fn set_last(registers: &mut Registers, value: u128) {
+        registers.q[31] = value;
+    }
+
+    /// The first vector register.
+    pub fn first(registers: &Registers) -> u128 {
+        registers.q[0]
+    }
+
+    /// Whether the last vector register holds every bit of 128.
+    pub fn last_is_all_ones(registers: &Registers) -> bool {
+        registers.q[31] == 0xffff_ffff_ffff_ffff_ffff_ffff_ffff_ffff
+    }
+
+    /// A copy of `registers` whose first vector register is `value`, with
+    /// the first vector register of the original, which the write of the
+    /// copy leaves unchanged.
+    pub fn copied(registers: &Registers, value: u128) -> (Registers, u128) {
+        let mut copy = *registers;
+        copy.q[0] = value;
+        (copy, registers.q[0])
+    }
+}
+
+/// A structure with `#[repr(C, align(16))]`, as the saved user context of a
+/// thread is aligned for the stores of 128 bits at EL1: `Copy`, built from
+/// its arguments with a repeat expression, written through its fields, and
+/// checked by a function of comparisons on its fields that returns `bool`.
+pub mod align_attribute {
+    /// Four general registers and a stack pointer, aligned to 16 bytes.
+    #[derive(Clone, Copy)]
+    #[repr(C, align(16))]
+    pub struct Aligned {
+        pub x: [u64; 4],
+        pub sp: u64,
+    }
+
+    /// The value with every register 0 and `sp` as given.
+    pub fn new(sp: u64) -> Aligned {
+        Aligned { x: [0; 4], sp }
+    }
+
+    /// Writes `first` and `second` into the first two registers.
+    pub fn set_results(aligned: &mut Aligned, first: u64, second: u64) {
+        aligned.x[0] = first;
+        aligned.x[1] = second;
+    }
+
+    /// Whether `sp` is a multiple of 16 and at most `top`.
+    pub fn sp_ok(aligned: &Aligned, top: u64) -> bool {
+        aligned.sp % 16 == 0 && aligned.sp <= top
+    }
+}

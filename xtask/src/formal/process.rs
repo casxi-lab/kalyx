@@ -2,6 +2,11 @@
 //! its output in files. [`run`] sees the end of a command without collecting
 //! it and kills its group before collecting it, so that the kill cannot reach
 //! a group that took over a freed number.
+//!
+//! `cargo xtask check` shares the module: it watches and kills the process
+//! groups of its commands in the same order, through [`leader_ended`],
+//! [`kill_group`] and [`group_ended`], and reads the stop signal that
+//! [`init`] lets in through [`stop_signal`] instead of ending by it.
 
 use std::fs::{self, File, OpenOptions};
 use std::io;
@@ -10,6 +15,7 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -21,19 +27,28 @@ use super::toolchain::sha256;
 pub const GROUP_END: Duration = Duration::from_secs(60);
 
 /// The pause between two looks at a command or a group.
-const PAUSE: Duration = Duration::from_millis(10);
+pub(crate) const PAUSE: Duration = Duration::from_millis(10);
 
-/// The stop signal that reached the gate, or 0.
+/// The stop signal that reached the gate or `cargo xtask check`, or 0.
 static STOP: AtomicUsize = AtomicUsize::new(0);
 
+/// The groups of the commands that [`run`] watches, on any thread, whose
+/// leaders it has not collected.
+static WATCHED: Mutex<Vec<libc::pid_t>> = Mutex::new(Vec::new());
+
+fn watched() -> MutexGuard<'static, Vec<libc::pid_t>> {
+    WATCHED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// What set the limit of a command: the cap of its call site, or the rest
-/// of the budget of its phase or of the gate.
+/// of the budget of its phase, of the gate or of the target of its unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LimitBy {
     Cap,
     Phase,
     Gate,
+    Target,
 }
 
 /// The time that a command may run, and what set it.
@@ -55,6 +70,9 @@ pub struct Spec<'a> {
     pub logs: &'a Path,
     pub sequence: u32,
     pub limit: Limit,
+    /// When the command counts as started, from which its limit and its
+    /// seconds count.
+    pub begin: Instant,
 }
 
 /// How a command ended.
@@ -84,7 +102,7 @@ pub struct Ran {
     pub group: Option<i32>,
     pub ended: Ended,
     pub limit: Limit,
-    /// The time from the start of the command until it was collected.
+    /// The time from [`Spec::begin`] until the command was collected.
     pub seconds: Duration,
     pub stdout: Option<Log>,
     pub stderr: Option<Log>,
@@ -107,7 +125,9 @@ impl Ran {
 
 /// Restores the default disposition of `SIGCHLD`, which [`run`] needs, and
 /// lets SIGINT and SIGTERM stop the gate, and SIGHUP unless it is ignored, as
-/// under `nohup`. Called once, before the gate starts any command.
+/// under `nohup`. Called once, before the gate starts any command, and by
+/// `cargo xtask check` before its first step: the signal then sets the flag
+/// that [`stop_signal`] reads.
 pub fn init() {
     // SAFETY: the default disposition installs no handler and touches no
     // memory of this process.
@@ -128,10 +148,25 @@ pub fn init() {
     }
 }
 
-/// Ends the gate by the stop signal that reached it, if one did.
+/// The stop signal that reached the process since [`init`], if one did.
+pub(crate) fn stop_signal() -> Option<i32> {
+    let signal = STOP.load(Ordering::SeqCst);
+    // Signal numbers are small and positive.
+    (signal != 0).then_some(signal as i32)
+}
+
+/// Ends the gate by the stop signal that reached it, if one did, after it
+/// kills the group of each command that another thread watches.
 pub fn stop_if_asked() {
+    stop_watching(&watched());
+}
+
+/// [`stop_if_asked`] with the lock of the watched groups, which it holds
+/// until the gate ends, so that no command starts after the kill.
+fn stop_watching(watched: &[libc::pid_t]) {
     let signal = STOP.load(Ordering::SeqCst);
     if signal != 0 {
+        watched.iter().for_each(|group| kill_group(*group));
         let _ = signal_hook::low_level::emulate_default_handler(signal as libc::c_int);
         std::process::abort();
     }
@@ -142,10 +177,18 @@ pub fn stop_if_asked() {
 /// to start the command, to watch it or to keep its output is an
 /// [`Ended::Failed`]; a command that did not start has no output files.
 pub(super) fn run(spec: &Spec) -> Ran {
-    stop_if_asked();
     let paths = [log_path(spec, "stdout"), log_path(spec, "stderr")];
-    let begin = Instant::now();
-    let (mut ended, group) = match start(spec, &paths) {
+    let begin = spec.begin;
+    // A stop signal ends the gate before the command starts, or finds its
+    // group watched.
+    let mut watched = watched();
+    stop_watching(&watched);
+    let started = start(spec, &paths);
+    if let Ok(child) = &started {
+        watched.push(child.id() as libc::pid_t);
+    }
+    drop(watched);
+    let (mut ended, group) = match started {
         Err(message) => (Ended::Failed(message), None),
         Ok(mut child) => {
             // Process numbers are positive and below 2^31.
@@ -228,20 +271,25 @@ fn start(spec: &Spec, paths: &[PathBuf; 2]) -> Result<Child, String> {
 
 /// Waits until the command `child`, the leader of `group`, has ended or
 /// `deadline` has passed, kills the group and collects the command. A stop
-/// signal kills the group, collects the command and ends the gate.
+/// signal kills the group, collects the command and ends the gate. The
+/// group, which [`run`] watches from its start, is watched until its
+/// leader is collected.
 fn supervise(child: &mut Child, group: libc::pid_t, deadline: Instant) -> Ended {
+    let unwatch = || watched().retain(|watched| *watched != group);
     let timed_out = loop {
         match leader_ended(group) {
             Ok(true) => break false,
             Ok(false) => {}
             Err(error) => {
                 // The number may name another process now: nothing is signalled.
+                unwatch();
                 let _ = child.try_wait();
                 return Ended::Failed(format!("cannot watch the command: {error}"));
             }
         }
         if STOP.load(Ordering::SeqCst) != 0 {
             kill_group(group);
+            unwatch();
             let _ = child.wait();
             group_ended(group);
             stop_if_asked();
@@ -253,6 +301,7 @@ fn supervise(child: &mut Child, group: libc::pid_t, deadline: Instant) -> Ended 
         std::thread::sleep(PAUSE.min(deadline - now));
     };
     kill_group(group);
+    unwatch();
     match child.wait() {
         Err(error) => Ended::Failed(format!("cannot collect the command: {error}")),
         Ok(_) if timed_out => Ended::TimedOut,
@@ -264,7 +313,7 @@ fn supervise(child: &mut Child, group: libc::pid_t, deadline: Instant) -> Ended 
 }
 
 /// Whether the command `leader` has ended, looked at without collecting it.
-fn leader_ended(leader: libc::pid_t) -> io::Result<bool> {
+pub(crate) fn leader_ended(leader: libc::pid_t) -> io::Result<bool> {
     // SAFETY: all bits zero is a valid `siginfo_t`.
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
     // SAFETY: `info` is valid and writable for the call. `leader` is an
@@ -294,7 +343,7 @@ fn leader_ended(leader: libc::pid_t) -> io::Result<bool> {
 }
 
 /// Kills every process of `group`, whose leader has not been collected.
-fn kill_group(group: libc::pid_t) {
+pub(crate) fn kill_group(group: libc::pid_t) {
     // SAFETY: killpg touches no memory of this process. The uncollected
     // leader keeps the number of `group` from naming a later group. A
     // failure leaves processes behind, which `group_ended` reports.
@@ -303,7 +352,7 @@ fn kill_group(group: libc::pid_t) {
 
 /// Whether `group`, whose leader has been collected, has no process left
 /// within [`GROUP_END`].
-fn group_ended(group: libc::pid_t) -> bool {
+pub(crate) fn group_ended(group: libc::pid_t) -> bool {
     let deadline = Instant::now() + GROUP_END;
     loop {
         // SAFETY: signal 0 sends nothing and touches no memory of this
@@ -406,6 +455,7 @@ pub(crate) mod tests {
             logs: &logs,
             sequence: 7,
             limit,
+            begin: Instant::now(),
         })
     }
 
@@ -454,7 +504,7 @@ pub(crate) mod tests {
     #[test]
     fn no_process_of_the_group_survives_a_timeout() {
         let scratch = Scratch::new("group-timeout");
-        let ran = shell(&scratch, "sleep 86400 & sleep 86400", SHORT);
+        let ran = shell(&scratch, "sleep 30 & sleep 30", SHORT);
         assert_eq!(ran.ended, Ended::TimedOut);
         assert!(!ran.survivors);
         let group = ran.group.expect("the command started");
@@ -464,7 +514,7 @@ pub(crate) mod tests {
     #[test]
     fn the_group_is_killed_when_its_leader_exits() {
         let scratch = Scratch::new("group-exit");
-        let ran = shell(&scratch, "sleep 86400 & exit 0", LONG);
+        let ran = shell(&scratch, "sleep 30 & exit 0", LONG);
         assert_eq!(ran.ended, Ended::Exited(0));
         assert!(!ran.survivors);
         let group = ran.group.expect("the command started");

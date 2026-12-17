@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "lanes": [
+    {
+      "name": "base",
+      "components": [
+        "Fields",
+        "Multivariate",
+        "Polynomials",
+        "Terms"
+      ],
+      "modules": [
+        "Kalyx.Proofs.Fields",
+        "Kalyx.SpecTests.Fields",
+        "Kalyx.SpecTests.Multivariate",
+        "Kalyx.SpecTests.Polynomials",
+        "Kalyx.SpecTests.Terms",
+        "Kalyx.Statements.Fields",
+        "Kalyx.Statements.Multivariate",
+        "Kalyx.Statements.Polynomials",
+        "Kalyx.Statements.Terms"
+      ],
+      "budget": 1538
+    }
+  ]
+}

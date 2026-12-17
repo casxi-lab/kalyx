@@ -6,9 +6,10 @@
   which CI runs as `cargo xtask check`, and the proof tooling of
   `cargo xtask formal`; one of the checks, the allocation check in
   `checks/allocation/`, is a workspace of its own. Its counting allocator and
-  the libc calls of the proof tooling, in `xtask/src/formal/process.rs` and
-  in the tests of `xtask/src/formal/run.rs`, are the only `unsafe` code that
-  the checks build.
+  the libc calls of the checks and proof tooling, in
+  `xtask/src/formal/process.rs` and in the tests of `xtask/src/check.rs` and
+  `xtask/src/formal/run.rs`, are the only `unsafe` code that the checks
+  build.
 - The library is an ordinary Rust `std` library for 64-bit targets. Keep exact
   values exact. Pass a request-local context through parsing and computation,
   and check limits, the deadline and cancellation before potentially expensive
@@ -76,9 +77,11 @@
   rustfmt and free of Clippy warnings, with unit tests in `#[cfg(test)]`
   modules next to the code. A change to a check adds tests for the cases it
   rejects.
-- Before committing, run `cargo xtask check` from the repository root; it
-  must pass. It format-checks, lints and tests both the package and the
-  checks, checks the Lean sources and the provable subset, and runs the
-  guard; [CONTRIBUTING](CONTRIBUTING.md#checks) describes its steps. Also
-  run `git diff --check` and `git diff --cached --check` and review the
-  staged diff.
+- Before committing, run `cargo xtask check` from the repository root (or
+  `cargo xtask check --skip-formal` together with `cargo xtask formal check`
+  on hosts other than `linux-aarch64` without Docker and the pinned image);
+  it must pass. It format-checks, lints and tests both the package and the
+  checks, checks the Lean sources and the provable subset, runs the guard and
+  runs the formal step; [CONTRIBUTING](CONTRIBUTING.md#checks) describes its
+  lanes and steps. Also run `git diff --check` and `git diff --cached --check`
+  and review the staged diff.

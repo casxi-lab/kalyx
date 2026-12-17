@@ -19,17 +19,21 @@ of the library has been extracted.
 What exists today:
 
 - the commands `cargo xtask formal run`, `guard`, `toolchain-check`,
-  `check` and `vectors` ([commands](#commands));
-- the `lean` and `subset` steps of `cargo xtask check` and its check of the
-  image references of the workflows
+  `check`, `vectors`, `mutants`, `impact`, `merge` and `receipt`
+  ([commands](#commands));
+- the `lean`, `subset`, `workflows` (image references and pull-request cache
+  rules) and `formal` steps of `cargo xtask check`
   ([checks](#checks-in-cargo-xtask-check));
-- the workflow `formal`, which runs the gate in CI on every pull request to
-  `main` and every push to `main`, in a job that is not required
-  ([CI job](#ci-job));
+- the sharded workflow `formal`, with fourteen job classes covering fast path
+  impact, guard checks, shard limits, qualification, base lanes, target shards,
+  scoped planned targets, receipt merging, hard-gate verdicts, merged-head
+  receipt review and source-mutant runs ([CI job](#ci-job));
 - the Lake project in `verification/` with the qualification proofs, the
   qualification crate and its cases, the reviewed external declarations,
-  the tool manifest, the Aeneas patch, the image pin and the registries, of
-  which only the statements have entries ([layout](#layout));
+  the tool manifest, the Aeneas patch, the image pin, minimal lane and shard
+  configurations (`lanes.json` and `shards.json`), an empty waiver registry
+  (`waivers.json`) and the registries, of which only the statements have
+  entries ([layout](#layout));
 - the specifications of the coefficient fields, of the term core, of the
   polynomials and of the multivariate polynomials, each with its statements,
   the replays of its vectors and the theorems of its statements, whose state
@@ -47,11 +51,14 @@ replays and the theorems of their statements, whose state
 `verification/statements.json` records (155 proved statements, 0 planned).
 `verification/open.json` holds the 9 open obligations of the five A3 targets
 that the component contracts carry open to release 0.3; `cargo xtask formal
-check` checks those tables and `open.json`, and still reports production
-functions of the A2-only modules in the module list that have neither a target
-nor an open obligation (it is not part of `cargo xtask check` or of the gate).
-Proof targets and the other parts of the gate are planned, and this page
-changes with them.
+check` checks those tables, `open.json` (up to stage `0.4`), the A3 coverage
+ratchet (`inventory::RATCHET`), and the target, lane, shard, waiver, axiom,
+derived-item and survivor registries, passing with 0 problems. A2-only
+modules stay in the contract `paths` module list and the `subset` check
+without per-function inventory coverage or `open.json` entries. The `formal`
+step of `cargo xtask check` runs `cargo xtask formal check` and replays the
+vector fixture in the pinned image; proof targets remain planned, and this
+page changes with them.
 
 ## Release 0.2 declaration
 
@@ -101,10 +108,16 @@ proves no Rust implementation code at tier A3. An A2 component is described as
   specification in release `0.3`.
 - **Tier A4.** Composition and linking theorems (tier A4) are unclosed and not
   assigned to any component in release 0.2.
-- **Coverage ratchet scope.** The coverage ratchet (`cargo xtask formal check`)
-  and the `subset` check cover only the proof-target modules listed in the
-  `paths` blocks of the component contracts ([module list](#module-list));
-  non-target A0 and A1 feature modules are outside the ratchet.
+- **Coverage ratchet scope.** The `subset` check covers every module listed
+  in the `paths` blocks of the component contracts
+  ([module list](#module-list)), both A3 proof targets and A2-only
+  specification modules. The per-function coverage ratchet
+  (`cargo xtask formal check`) inventories only the A3 proof-target modules
+  named in `inventory::RATCHET`; A2-only modules stay in the `paths` blocks
+  and `subset` check without per-function inventory coverage or `open.json`
+  entries, and non-target A0 and A1 feature modules are outside both.
+  `inventory::RATCHET` is append-only: entries are only added, and shrinking
+  or removing an entry requires review approval.
 - **`models.json` `used_by` rule.** `verification/models.json` is empty in
   release 0.2 and does not record `used_by` lists until the proof tooling can
   recompute them mechanically from registered targets.
@@ -121,7 +134,10 @@ proves no Rust implementation code at tier A3. An A2 component is described as
 | `verification/Kalyx/Qualification/` | The proofs about the qualification shapes, with the definitions in `Models/` that the reviewed external declarations of three qualification cases use |
 | `verification/externals/` | The reviewed external declarations of the qualification cases |
 | `verification/qualification/` | The qualification crate, a workspace of its own, and its cases, `cases.json` ([qualification](#qualification)) |
-| `verification/targets.json`, `models.json`, `axioms.json`, `tcb.json` | The registries of proof targets, models, library axioms and the trusted base; all empty (`models.json` records no `used_by` lists until the tooling can recompute them) |
+| `verification/targets.json`, `models.json`, `axioms.json`, `tcb.json` | The registries of proof targets (schema 3, empty), models, library axioms and the trusted base; all empty (`models.json` records no `used_by` lists until the tooling can recompute them) |
+| `verification/lanes.json` | Schema-1 lane partition of the hand-written Lean; currently a minimal single lane (`base`) covering `Fields`, `Multivariate`, `Polynomials`, `Terms` and their nine shared modules with budget 1,538 s (seeded from the release 0.2 receipt's 1,537.88 s, within the 2,700 s lane limit), to be rewritten from hosted per-part measurements |
+| `verification/shards.json` | Schema-1 shard measurement record; currently a minimal record of `qualification` and `lane/base` seeded from the release 0.2 hosted receipt (`49235525991`, commit `6678fefa631ddd3f81eff1d196231b40a12fb49c`), to be rewritten from hosted per-part measurements |
+| `verification/waivers.json` | Schema-1 registry of time-bounded target waivers; empty (0 entries) |
 | `verification/statements.json` | The statement hash (`f2c6e95971ec7e0953f692e750861177aaa728a2`) and the 155 proved statements (0 planned) of the specifications of the coefficient fields, of the term core, of the polynomials and of the multivariate polynomials ([statements and proofs](#statements-and-proofs)) |
 | `verification/open.json` | The 9 open obligations that the contracts of the five A3 targets list, generated by `cargo xtask formal check --write` ([module list](#module-list)) |
 | `xtask/src/formal/` | The commands of `cargo xtask formal` |
@@ -193,14 +209,21 @@ directories, and a home and a temporary directory of the run.
 
 | Command | What it does |
 | --- | --- |
-| `cargo xtask formal run [--target NAME]...` | Runs the proof gate on a snapshot of the gate inputs and writes its receipt ([gate run](#gate-run)); with `--target`, runs only the named targets, of which none is registered |
-| `cargo xtask formal guard --event PATH` | Checks a pull request, given by the JSON of its `pull_request` event, against the rules for changes of statements, proofs, sources and the module list ([guard](#guard)) |
+| `cargo xtask formal run [--target NAME]... [--shard PART] [--comparator] [--keep]` | Runs the proof gate or one shard part (`qualification`, `lane/<name>`, `target/<name>`, `target/<name>/<i>`) on a snapshot of the gate inputs and writes its receipt ([gate run](#gate-run)); `--comparator` runs the comparator on a kept stage (`--keep`), and `--target` runs only named targets, of which none is registered |
+| `cargo xtask formal guard --event PATH` | Checks a pull request, given by the JSON of its `pull_request` event, against the rules for changes of statements, proofs, sources, registries and the module list ([guard](#guard)) |
 | `cargo xtask formal toolchain-check --aeneas DIR --charon DIR` | Checks Aeneas and Charon checkouts and the Aeneas patch against the tool manifest ([tools](#tools)) |
-| `cargo xtask formal check [--write]` | Checks that every production function of the files of the module list is in the `proves` or `unclosed` list of a target or in `verification/open.json`, that this file is what the contracts give, and that the registries hold nothing that the gate does not support; `--write` first writes `open.json`. It runs no tool and proves nothing |
+| `cargo xtask formal check [--write]` | Checks that every production function of the A3 target modules in `inventory::RATCHET` is in the `proves` or `unclosed` list of a target or in `verification/open.json` (up to stage `0.4`), that `open.json` matches the contracts, and that the target, lane, shard, waiver, axiom, derived-item and survivor registries hold no problem; `--write` first writes `open.json`. It runs no tool and proves nothing |
 | `cargo xtask formal vectors [COMPONENT]` | Replays the test vectors of a component, or of each component whose contract names a replay, through its specification with the pinned Lean and compares the results line by line with its host results ([test vectors](#test-vectors)); no contract names vectors yet |
+| `cargo xtask formal mutants TARGET [OPTIONS]` | Runs source mutants of a registered formal target against a verified qualification receipt and records any surviving mutants |
+| `cargo xtask formal impact --base REV --head REV` | Lists the paths changed between `REV` and `HEAD`, whether they affect the proof gate, and the registered targets that they affect |
+| `cargo xtask formal merge --dir PATH --output PATH` | Merges the receipts of the gate parts below `PATH` into one merge record at `PATH`, checking completeness, shard coverage and waivers |
+| `cargo xtask formal receipt --record PATH --head REV ...` | Judges a merge record against the gate's conclusion, hard gates or merged-head review rules |
 
-`cargo xtask formal` alone lists these commands. `cargo xtask check` does
-not run the gate, which needs the pinned tools.
+`cargo xtask formal` alone lists these commands. `cargo xtask check` includes
+the `formal` step, which runs `cargo xtask formal check` and replays the
+vector fixture in the pinned image; on hosts other than `linux-aarch64`
+without Docker and the image, run `cargo xtask check --skip-formal` and
+`cargo xtask formal check`.
 
 ## Checks in cargo xtask check
 
@@ -224,8 +247,14 @@ no case yet. Files outside the module list are not checked.
 
 The `workflows` step also requires that one of the workflows that run on
 pull requests names the image of `verification/image-pin.json` by its
-reference, and that every mention of the image's repository in them is that
-reference.
+reference, that every mention of the image's repository in them is that
+reference, and that no pull-request workflow saves a cache or calls a
+reusable workflow or local action whose steps the check does not read.
+
+The `formal` step runs in its own lane beside the `debug` lane: it runs
+`cargo xtask formal check` on the host, then probes Lake in the pinned
+proof-tool image, builds the xtask test executable and replays the
+[fixture](#fixture) inside the image ([Vectors in CI](#vectors-in-ci)).
 
 ## Gate run
 
@@ -497,39 +526,47 @@ keys; times are seconds, rounded to milliseconds.
 
 ## CI job
 
-The workflow `formal`, `.github/workflows/formal.yml`, has one job,
-`formal run`. It runs on every push to `main` and on every pull request to
-`main` when it is opened, reopened or updated, when a label is added or
-removed and when its description is edited, since the guard reads the labels
-and the description; a manual run of the workflow runs no job. It is not a
-required check. It runs on a GitHub-hosted `ubuntu-24.04-arm` runner, may
-only read the repository's contents and uses no stored credentials. It
-checks out the candidate commit with its history, records the runner, pulls
-the image by the digest that the workflow names, builds xtask on the runner
-and probes a container of the image with the flags of the gate, which must
-run as a user other than root on a read-only file system, without
-capabilities, new privileges or a network, and must not be able to write the
-installation. On a pull request it then runs `cargo xtask formal guard` and
-the vectors step; finally it runs `cargo xtask formal run` in a container of
-the image with the checkout mounted. It writes a summary of the receipt and
-uploads the receipt, the logs and the outputs of the steps as the artifact
-`formal-receipt-<commit>-<attempt>`. The job may take 153 minutes: 15 for the
-steps before the vectors step, the 13 of the vectors step, and the gate's
-7,200 s with the 300 s of its receipt.
+The workflow `formal`, `.github/workflows/formal.yml`, runs the sharded proof
+gate in fourteen job classes on GitHub-hosted `ubuntu-24.04-arm` runners,
+with read-only repository permissions and no stored credentials:
+
+- on every pull request event to `main` (`opened`, `synchronize`, `reopened`,
+  `labeled`, `unlabeled`, `edited`), `formal fast` computes path impact
+  (`cargo xtask formal impact`) and `formal guard` runs
+  `cargo xtask formal guard`;
+- when the label `full-check` is present on a pull request whose change
+  affects the gate, on a manual `workflow_dispatch` run on `main` (`full` or
+  `weekly`, with an optional `mutants` input), or on the weekly schedule
+  (Tuesdays at 12:37 UTC), `formal limits` computes the lane, shard and
+  mutant matrices and per-part deadlines from `verification/lanes.json` and
+  `verification/targets.json`;
+- `formal run` runs the qualification shard (`--shard qualification`) in the
+  pinned image; beside it, `formal lane <name>` runs each lane of
+  `verification/lanes.json` and then its comparator (`--comparator`) on the
+  kept stage, `formal shard <name>/<i>` runs each part of each formal target,
+  and `formal scoped <name>` runs each affected planned target alone;
+- `formal parts` downloads the part receipts and merges them with
+  `cargo xtask formal merge`, and `formal merge`, `formal axioms`,
+  `formal leanchecker` and `formal comparator` judge the merge record with
+  `cargo xtask formal receipt`;
+- on a push to `main`, `formal receipt review` reviews the merge record of
+  the merged head;
+- on a manual run on `main` whose `mutants` input names formal targets,
+  `formal mutants <target> <n>` runs `cargo xtask formal mutants` after the
+  qualification job.
 
 ### Vectors in CI
 
-The vectors step only replays the fixture of xtask. On a pull request that
-changes `Cargo.toml`, `Cargo.lock`, `src/`, `verification/`,
-`docs/components/`, `xtask/` or `.github/workflows/formal.yml` since the
-merge base, it builds the test executable of xtask, within 5 minutes, and
-runs its ignored test
-`formal::vectors::tests::the_fixture_replays_with_the_pinned_lean` in a
-container of the image, within 6 minutes and one more for the kill of the
-container, which is removed when it ends; otherwise it prints that it
-compares 0 components. It runs no host tests and no
-`cargo xtask formal vectors`. Its failure fails the job, and the gate still
-runs.
+The `formal` step of `cargo xtask check` (run on pull requests and pushes to
+`main` by the `formal step` job of `.github/workflows/check.yml`) runs
+`cargo xtask formal check` on the host, probes Lake in the pinned proof-tool
+image, builds the test executable of xtask and replays the
+[fixture](#fixture) inside the image with `--exact --ignored --nocapture`,
+requiring its output to hold a line starting with
+`test result: ok. 1 passed; 0 failed`. Locally on a host other than
+`linux-aarch64` or without Docker and the pinned image, `--skip-formal`
+records the formal step as not run; no CI workflow passes it, and the
+`formal step` job requires the `formal` step in its receipt to have passed.
 
 ## Module list
 
@@ -555,16 +592,21 @@ components state. Files outside the list are neither checked by the
 [guard](#guard) lets an entry be removed or narrowed only with an approval;
 a new proof-target module adds its entry in the same change.
 
-`cargo xtask formal check` inventories the production functions of these
-files: from the targets of the root package, which `cargo metadata` gives,
-it follows the `mod` declarations of the source and keys each function that
+`cargo xtask formal check` inventories the production functions of the A3
+proof-target modules listed in `inventory::RATCHET` (a subset of the module
+list; A2-only modules remain in the `paths` blocks and the `subset` check
+without per-function inventory coverage or `open.json` entries).
+`inventory::RATCHET` is append-only: new A3 target modules are added as they
+are adopted, and shrinking or removing an entry requires review approval.
+From the targets of the root package, which `cargo metadata` gives, the check
+follows the `mod` declarations of the source and keys each function that
 production code reaches as `<file>#<name>`, with the owner of a method. Each
 must be in the `proves` or `unclosed` list of a target or be covered by an
 open obligation. The open obligations are the rows of the tables
 `Open obligations` of the contracts, with the columns `Obligation`, `Kind`,
 `Verified state`, `Carrier` and `Stage`; an obligation names a file, a
 function of a file or a directory within an entry of the module list, and
-its stage, the release by which it is to be closed, is 0.3 at the latest.
+its stage, the release by which it is to be closed, is 0.4 at the latest.
 `verification/open.json` holds them as `cargo xtask formal check --write`
 generates them, and a file that differs fails the check.
 
@@ -609,6 +651,8 @@ the pinned Lean, and compares its result lines in order with the host
 results in `artifacts/formal/vectors/<component>.results`. No contract has
 such a block, and no test of the library writes host results yet.
 
+### Fixture
+
 The fixture of the tests, in `xtask/src/formal/fixtures/vectors/`, is a
 replay of the sum of two natural numbers with its vectors and results. A
 local replay with the pinned Lean needs the `darwin-arm64` installation at
@@ -623,7 +667,7 @@ cargo test --manifest-path xtask/Cargo.toml --bin xtask -- --ignored --exact \
 
 Code of a proof-target module is written in the subset of Rust that Charon
 and Aeneas translate, by the constructs, loop shapes and design rules of the
-[krepi convention on the provable subset](https://github.com/casxi-lab/krepi/blob/73b8aaa97c45c5d20c490a541d302ccdb5eae311/docs/conventions/provable-subset.md)
+[provable Rust subset convention](conventions/provable-subset.md)
 that the contracts cite; the `subset` step checks the parts of it that a
 scan of the source can check, and review checks the rest. Two of its design
 rules are met as follows:

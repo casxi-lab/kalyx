@@ -1,9 +1,12 @@
 //! The base round of `cargo xtask formal run`, as "Base round" in
-//! `docs/formal-verification.md` describes it: the hand-written Lean of the
-//! snapshot, with the generated modules of the proof cases of the
-//! qualification, built in a stage of its own from a generated root module,
-//! audited, replayed by `leanchecker` and counted in heartbeats. Its units
-//! are `base` and one for each proved statement of `statements.json`.
+//! `docs/formal-verification.md` describes it: the hand-written Lean of a
+//! part of the snapshot, a lane or the qualification job with the generated
+//! modules of the proof cases of the qualification, or all of it in a run
+//! without a part, built in a stage of its own from a generated root module,
+//! audited, replayed by `leanchecker --fresh` and counted in heartbeats.
+//! Its units are `base`, or `base/lane/<name>` in a lane, and one for each
+//! proved statement of `statements.json` of the part. In the qualification
+//! job and in a lane it leaves out what the waivers that hold leave out.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -14,16 +17,38 @@ use serde::{Deserialize, Serialize};
 
 use super::Layout;
 use super::guard::{self, State, Statement, Statements};
-use super::lean::{self, Kind, Sources};
+use super::lanes::{self, Home, Homes};
+use super::lean::{self, Item, Kind, Sources};
 use super::outcome::{Class, Site, Status};
-use super::process::Ran;
+use super::paths::Files;
+use super::process::{self, Ran};
 use super::qualify::{self, conclusion, lake};
-use super::registry::declared_axioms;
-use super::run::{Gate, Phase, Request};
+use super::receipt::{Command, Role};
+use super::registry::{self, Target, declared_axioms};
+use super::run::{self, Gate, Phase, Request};
 use super::toolchain::sha256;
+use super::{inventory, merge, waiver};
+use crate::repo::{Entry, Tree};
 
 /// The name of the phase, and the first part of the name of its units.
 pub const PHASE: &str = "base";
+
+/// The program that the audit runs after its own, with names for `MODULES`:
+/// the public constants of these modules, which a merge compares, each with
+/// its kind and the hash of its type with its universe parameters.
+const NAMES: &str = "
+open Lean in
+run_cmd do
+  let env ← getEnv
+  let mine : Array Name := #[MODULES]
+  for (module, data) in env.header.moduleNames.zip env.header.moduleData do
+    unless mine.contains module do continue
+    for decl in data.constNames, info in data.constants do
+      unless isPrivateName decl || decl.isInternalDetail do
+        let kind := if info.isTheorem then \"theorem\" else \"other\"
+        let params := \",\".intercalate (info.levelParams.map toString)
+        logInfo m!\"kalyx-name {decl} {kind} {info.type.hash}[{params}]\"
+";
 
 /// The record of the base round in the receipt: the registries, the
 /// statement hash, the modules that the root imports, those whose messages
@@ -61,12 +86,18 @@ pub struct Theorem {
     pub problems: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The replay: its versions, mode, prefixes and module, seconds, and the largest
+/// resident set of a process collected by its end, its own when it grew then.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Leanchecker {
     pub version: Option<String>,
     pub sha256: String,
     pub mode: String,
     pub prefixes: Vec<String>,
+    pub module: String,
+    pub seconds: f64,
+    pub max_rss: Option<u64>,
+    pub max_rss_own: bool,
 }
 
 /// The heartbeats of each theorem, and why a file or a theorem has none.
@@ -82,24 +113,74 @@ pub fn unit(theorem: &str) -> String {
     format!("{PHASE}/{theorem}")
 }
 
-/// The base round, with the statements of `statements.json` of the checkout
-/// `root`, which is clean at the start of the run, for its units. The phase
-/// stops when that file cannot be read, or differs from the export's.
-pub fn phase<'a>(root: &Path, layout: &'a Layout) -> Phase<'a> {
+/// The unit of the base round of the part `shard`: `base/lane/<name>` in a
+/// lane, and `base` otherwise.
+pub fn unit_of(shard: Option<&str>) -> String {
+    let lane = shard.filter(|shard| merge::lane(shard).is_some());
+    lane.map_or(PHASE.to_string(), |lane| format!("{PHASE}/{lane}"))
+}
+
+/// The lanes of `layout` in `dir`, a checkout or an export.
+pub fn lanes(dir: &Path, layout: &Layout) -> Result<Vec<lanes::Lane>, String> {
+    let lanes = lanes::parse(&read(&dir.join(layout.lanes))?);
+    let at = |error| format!("{}: {error}", layout.lanes);
+    Ok(lanes.map_err(at)?.lanes)
+}
+
+/// The homes of the hand-written `modules` of `layout`, by name, as
+/// [`inventory::homes`] gives them for their files.
+pub fn homes(layout: &Layout, modules: impl IntoIterator<Item = String>) -> Homes {
+    let mut tree = Tree::default();
+    for module in modules {
+        let file = format!("{}/{}", layout.project, lean::module_file(&module));
+        tree.insert(&file, Entry::File(Vec::new()));
+    }
+    inventory::homes(&tree, layout)
+}
+
+/// The part whose base round holds the hand-written `module` of `home`
+/// among `lanes`: the qualification job, the lane of its component or the
+/// lane that lists it, or none.
+pub fn part_of(lanes: &[lanes::Lane], module: &str, home: Option<&Home>) -> Option<String> {
+    let lane = match home? {
+        Home::Qualification => return Some(qualify::PHASE.to_string()),
+        Home::Component(component) => lanes.iter().find(|l| l.components.contains(component)),
+        Home::Shared => lanes.iter().find(|l| l.modules.iter().any(|m| m == module)),
+    };
+    lane.map(|lane| format!("lane/{}", lane.name))
+}
+
+/// Whether the part `shard` holds what `part` names: every module in a run
+/// without a part, and otherwise those of the part alone, so that a module of
+/// no lane is in no part.
+fn holds(shard: Option<&str>, part: Option<String>) -> bool {
+    shard.is_none_or(|shard| part.as_deref() == Some(shard))
+}
+
+/// The base round of the part `shard`, with the statements of
+/// `statements.json` and the lanes of the checkout `root`, which is clean at
+/// the start of the run, for its units. The phase stops when a file cannot be
+/// read, or when `statements.json` differs from the export's.
+pub fn phase<'a>(root: &Path, layout: &'a Layout, shard: Option<&str>) -> Phase<'a> {
     let path = layout.statements;
     let read = read(&root.join(path))
         .and_then(|text| Ok((guard::load_statements(&text, layout)?, text)))
         .map_err(|error| format!("cannot read {path}: {error}"));
-    let proved = (read.iter().flat_map(|(file, _)| &file.statements))
-        .filter(|statement| statement.state == State::Proved);
-    let units = [PHASE.to_string()].into_iter();
+    let lanes = shard.map_or(Ok(Vec::new()), |_| lanes(root, layout));
+    let all = read.iter().flat_map(|(file, _)| &file.statements);
+    let homes = homes(layout, all.clone().map(|s| s.module.clone()));
+    let held = lanes.as_deref().unwrap_or_default();
+    let part = |s: &Statement| part_of(held, &s.module, homes.get(&s.module));
+    let mine = Vec::from_iter(all.filter(|s| holds(shard, part(s))).cloned());
+    let proved = mine.iter().filter(|s| s.state == State::Proved);
+    let (shard, units) = (shard.map(str::to_string), [unit_of(shard)].into_iter());
     Phase {
         name: PHASE.to_string(),
         budget: Duration::from_secs(3_600),
         units: units.chain(proved.map(|s| unit(&s.theorem))).collect(),
         body: Box::new(move |gate| {
-            let (statements, text) = read?;
-            round(gate, &statements, &text)
+            let ((statements, text), lanes) = (read?, lanes?);
+            round(gate, &statements, &mine, &text, (shard.as_deref(), &lanes))
         }),
     }
 }
@@ -110,26 +191,140 @@ pub fn read(path: &Path) -> Result<String, String> {
 }
 
 /// Writes `text` to `path`, with its directories.
-fn write(path: &Path, text: &str) -> Result<(), String> {
+pub(super) fn write(path: &Path, text: &str) -> Result<(), String> {
     let at = |error: std::io::Error| format!("{}: {error}", path.display());
     fs::create_dir_all(path.parent().unwrap_or(path)).map_err(at)?;
     fs::write(path, text).map_err(at)
 }
 
-/// Runs `request` as a command of `base` whose files `read` reads, unless
-/// `stop` says why it does not start; a command that did not end by itself
-/// stops the later ones.
+/// The hand-written module files of the Lake project among `tracked`, the
+/// Lean files of the snapshot, as the export `source` holds them, by their
+/// paths in the project: each one below the namespace that is no symbolic
+/// link, names a Lean module and starts with `module`, which the stages of
+/// the base round and of the targets hold. With the problems of the other
+/// Lean files and those of the source rules with the trusted base `tcb`.
+pub fn handwritten(
+    layout: &Layout,
+    source: &Path,
+    tracked: &Files,
+    tcb: &[Item],
+) -> Result<(Vec<String>, Vec<String>), String> {
+    let (mut files, mut problems) = (Vec::new(), Vec::new());
+    let mine = format!("{}/", layout.namespace);
+    for (path, entry) in tracked.iter().filter(|(path, _)| path.ends_with(".lean")) {
+        let file = &path[layout.project.len() + 1..];
+        if entry.mode == "120000" {
+            problems.push(format!("{path} is a symbolic link"));
+            continue;
+        }
+        let text = read(&source.join(path))?;
+        problems.extend(lean::source_problems(path, &text, tcb, layout));
+        let named = qualify::is_module(&file.trim_end_matches(".lean").replace('/', "."));
+        problems.extend((!named).then(|| format!("{path} does not name a Lean module")));
+        if named && guard::header_imports(&lean::tokens(&text)).0 && file.starts_with(&mine) {
+            files.push(file.to_string());
+        }
+    }
+    Ok((files, problems))
+}
+
+/// The header imports of the Lean file `path`.
+pub(super) fn header(path: &Path) -> Result<Vec<String>, String> {
+    Ok(guard::header_imports(&lean::tokens(&read(path)?)).1)
+}
+
+/// The targets of `targets` whose generated modules, `<generated>.<module>.`
+/// and a file, `imports` names, by name.
+pub(super) fn generating(
+    layout: &Layout,
+    imports: &[String],
+    targets: &[Target],
+) -> BTreeSet<String> {
+    let of = |import: &String| {
+        let (prefix, _) = import.rsplit_once('.')?;
+        let module = prefix.strip_prefix(&format!("{}.", layout.generated))?;
+        (targets.iter()).find(|target| target.module.as_deref() == Some(module))
+    };
+    let names = imports.iter().filter_map(of);
+    BTreeSet::from_iter(names.map(|target| target.name.clone()))
+}
+
+/// The planned targets of `targets` whose generated modules a Lean file below
+/// the namespace of the Lake project in `dir`, a checkout or an export,
+/// imports, by name; links are not followed.
+pub fn planned_imports(
+    dir: &Path,
+    layout: &Layout,
+    targets: &[Target],
+) -> Result<BTreeSet<String>, String> {
+    let mine = dir.join(layout.project).join(layout.namespace);
+    let mut found = BTreeSet::new();
+    let planned = (targets.iter()).filter(|t| t.state == registry::State::Planned);
+    let planned = Vec::from_iter(planned.cloned());
+    if !mine.is_dir() {
+        return Ok(found);
+    }
+    for entry in walkdir::WalkDir::new(&mine) {
+        let entry = entry.map_err(|error| format!("cannot list {}: {error}", mine.display()))?;
+        if entry.file_type().is_file() && entry.path().extension().is_some_and(|e| e == "lean") {
+            found.extend(generating(layout, &header(entry.path())?, &planned));
+        }
+    }
+    Ok(found)
+}
+
+/// The target of `targets` whose generated modules each hand-written module
+/// file of `files` in `project` reaches alone, directly or through the
+/// hand-written modules that it imports, by module.
+fn owners(
+    layout: &Layout,
+    project: &Path,
+    files: &[String],
+    targets: &[Target],
+) -> Result<BTreeMap<String, String>, String> {
+    let module = |file: &String| file.trim_end_matches(".lean").replace('/', ".");
+    let (mut imports, mut reach) = (BTreeMap::new(), BTreeMap::new());
+    for file in files {
+        let header = header(&project.join(file))?;
+        reach.insert(module(file), generating(layout, &header, targets));
+        imports.insert(module(file), header);
+    }
+    // Each pass adds the targets of the imported modules, until none is added.
+    loop {
+        let before = reach.clone();
+        for (module, header) in &imports {
+            let of = (header.iter())
+                .filter_map(|i| before.get(i))
+                .flatten()
+                .cloned();
+            reach.get_mut(module).expect("each module").extend(of);
+        }
+        if reach == before {
+            break;
+        }
+    }
+    let alone = |(module, found): (String, BTreeSet<String>)| {
+        let [target] = <[String; 1]>::try_from(Vec::from_iter(found)).ok()?;
+        Some((module, target))
+    };
+    Ok(reach.into_iter().filter_map(alone).collect())
+}
+
+/// Runs `request` as a command of the unit of the round whose files `read`
+/// reads, unless `stop` says why it does not start; a command that did not
+/// end by itself stops the later ones.
 fn step<T>(
     gate: &mut Gate,
     stop: &mut Option<String>,
     request: &Request,
     read: impl FnMut(&Ran) -> Result<T, String>,
 ) -> (Class, String, Option<T>) {
+    let unit = unit_of(gate.receipt.shard.as_deref());
     if let Some(reason) = stop {
-        gate.skip(PHASE, request, reason);
+        gate.skip(&unit, request, reason);
         return (Class::NotRun, String::new(), None);
     }
-    let (ran, verdict, value) = gate.run(PHASE, request, read);
+    let (ran, verdict, value) = gate.run(&unit, request, read);
     if [Class::ToolFailure, Class::Budget, Class::NotRun].contains(&verdict.class) {
         *stop = Some(format!("{} before it did not finish", request.program));
     }
@@ -137,10 +332,18 @@ fn step<T>(
     (verdict.class, output, value)
 }
 
-/// Runs the base round on `statements`, read from the checkout as `text`.
-/// An error is an internal error of the gate, which stops the phase.
-fn round(gate: &mut Gate, statements: &Statements, text: &str) -> Result<(), String> {
+/// Runs the base round of the part `shard` among `lanes` on `mine`, the
+/// statements of the part among `statements`, read from the checkout as
+/// `text`. An error is an internal error of the gate, which stops the phase.
+fn round(
+    gate: &mut Gate,
+    statements: &Statements,
+    mine: &[Statement],
+    text: &str,
+    (shard, lanes): (Option<&str>, &[lanes::Lane]),
+) -> Result<(), String> {
     let (layout, source, work) = (*gate.layout(), gate.source(), gate.work().join(PHASE));
+    let (round, global) = (unit_of(shard), shard.and_then(merge::lane).is_none());
     let input = |path: &str| read(&source.join(path));
     if input(layout.statements)? != text {
         let path = layout.statements;
@@ -165,54 +368,118 @@ fn round(gate: &mut Gate, statements: &Statements, text: &str) -> Result<(), Str
         ..Record::default()
     };
     // The statement hash, and the file and source rules of the Lean files,
-    // of which only module files named as modules reach the stage.
+    // of which only module files named as modules reach the stage, which a
+    // lane leaves to the qualification job.
     let commit = gate.receipt.commit.clone().unwrap_or_default();
     fs::create_dir_all(&work).map_err(|error| format!("{}: {error}", work.display()))?;
-    let (computed, tracked) = guard::statement_hash(gate, &commit, &layout, &work)?;
-    let (recorded, mut problems) = (statements.hash.clone(), Vec::new());
-    if computed != recorded {
-        let side = format!("the statement side of the snapshot is {computed}");
-        problems.push(format!("{} records {recorded}, {side}", layout.statements));
-    }
-    record.statement_hash = Hash { recorded, computed };
+    let mut problems = Vec::new();
+    let mut files = if !global {
+        // A Lean file outside the namespaces rejects every round; read as an
+        // empty module, a file is judged by its path alone.
+        let (files, tracked) = merge::handwritten(gate)?;
+        let listed = tracked.keys().filter(|path| path.ends_with(".lean"));
+        let outside = |path: &String| lean::source_problems(path, "module", &[], &layout);
+        problems.extend(listed.flat_map(outside));
+        files
+    } else {
+        let (computed, tracked) = guard::statement_hash(gate, &commit, &layout, &work)?;
+        let recorded = statements.hash.clone();
+        if computed != recorded {
+            let side = format!("the statement side of the snapshot is {computed}");
+            problems.push(format!("{} records {recorded}, {side}", layout.statements));
+        }
+        record.statement_hash = Hash { recorded, computed };
+        let (files, found) = handwritten(&layout, &source, &tracked, &sources.tcb)?;
+        problems.extend(found);
+        files
+    };
     let (stage, export) = (work.join("stage"), source.join(layout.project));
-    let project = stage.join(layout.project);
-    lean::create_stage(&export, &stage, &installation.backend())?;
-    let (mut files, mine) = (Vec::new(), format!("{}/", layout.namespace));
-    for (path, entry) in tracked.iter().filter(|(path, _)| path.ends_with(".lean")) {
-        let file = &path[layout.project.len() + 1..];
-        if entry.mode == "120000" {
-            problems.push(format!("{path} is a symbolic link"));
-            continue;
-        }
-        let text = input(path)?;
-        problems.extend(lean::source_problems(path, &text, &sources.tcb, &layout));
-        let named = qualify::is_module(&file.trim_end_matches(".lean").replace('/', "."));
-        problems.extend((!named).then(|| format!("{path} does not name a Lean module")));
-        if named && guard::header_imports(&lean::tokens(&text)).0 && file.starts_with(&mine) {
-            lean::copy_into(&export, &project, file)?;
-            files.push(file.to_string());
-        }
+    let pins = source.join(layout.root_project);
+    let project = lean::create_stage(&export, &pins, &stage, &installation.backend())?;
+    // What the waivers leave out, read here in the qualification job, and each
+    // module that imports what is left out unless a formal target lists it.
+    let text = input(layout.registry)?;
+    let at = |e| format!("{}: {e}", layout.registry);
+    let registered = registry::parse(&text).map_err(at)?.targets;
+    if shard == Some(qualify::PHASE) {
+        gate.waived = run::waive(gate, &registered)?.1;
     }
+    let mut left = gate.waived.clone();
+    let waived = BTreeSet::from_iter(left.values().cloned());
+    let formal = (registered.iter()).filter(|t| t.state == registry::State::Formal);
+    let listed = formal.filter(|t| !waived.contains(&t.name));
+    let listed = listed.flat_map(|t| t.proof_modules.clone());
+    let (listed, mut imports) = (BTreeSet::from_iter(listed), Vec::new());
+    let module = |file: &String| file.trim_end_matches(".lean").replace('/', ".");
+    for file in files.iter().filter(|file| !listed.contains(&module(file))) {
+        let header = guard::header_imports(&lean::tokens(&read(&export.join(file))?));
+        imports.push((module(file), header.1));
+    }
+    // A generated module is left out by the prefix of its target's modules.
+    let found = |left: &waiver::LeftOut, (module, imports): &(String, Vec<String>)| {
+        let of = |import: &String| {
+            let prefix = format!("{}.", import.rsplit_once('.').unwrap_or_default().0);
+            (left.get(import)).or(left.get(&prefix)).cloned()
+        };
+        let target = (imports.iter().find_map(of)).filter(|_| !left.contains_key(module));
+        target.map(|target| (module.clone(), target))
+    };
+    while let Some((module, target)) = imports.iter().find_map(|entry| found(&left, entry)) {
+        left.insert(module, target);
+    }
+    // The hand-written modules of the part, those left out included, which
+    // the root imports but those left out.
+    let homes = homes(&layout, files.iter().map(module));
+    let ours = |m: &String| holds(shard, part_of(lanes, m, homes.get(m)));
+    let mut held = gate.receipt.lane.clone().unwrap_or_default();
+    held.modules = Vec::from_iter(files.iter().map(module).filter(ours));
+    let ours = |(m, _): &(&String, &String)| held.modules.contains(m);
+    let left_out = left.iter().filter(ours);
+    held.left_out = BTreeMap::from_iter(left_out.map(|(m, t)| (m.clone(), t.clone())));
+    if shard == Some(qualify::PHASE) {
+        let home = |home: &Home| match home {
+            Home::Component(component) => component.clone(),
+            other => format!("{other:?}").to_lowercase(),
+        };
+        let listed = homes.iter().map(|(module, h)| (module.clone(), home(h)));
+        (gate.receipt.handwritten, held.name) = (Some(listed.collect()), qualify::PHASE.into());
+        gate.receipt.left_out = Some(left.clone());
+    }
+    files.retain(|file| !left.contains_key(&module(file)));
+    let rooted = files.iter().map(module);
+    let mut rooted = BTreeSet::from_iter(rooted.filter(|m| held.modules.contains(m)));
+    let (waived, kept): (Vec<Statement>, Vec<Statement>) =
+        (mine.iter().cloned()).partition(|s| left.contains_key(&s.module));
+    for file in &files {
+        lean::copy_into(&export, &project, file)?;
+    }
+    gate.handwritten.clone_from(&files);
     // The generated modules of each proof case whose generated code built,
-    // and the declarations of the case by its proof and external modules.
+    // and the declarations of the case by its proof and external modules,
+    // when its proofs are in this project.
     let (mut cases, mut missing) = (BTreeMap::new(), Vec::new());
     let qualification = gate.receipt.qualification.clone().unwrap_or_default();
-    for case in qualify::load_cases(&input(layout.cases)?, &layout)? {
+    let here = layout.project == layout.root_project && global;
+    for case in qualify::load_cases(&input(layout.cases)?, &layout)?
+        .into_iter()
+        .filter(|_| here)
+    {
         let Some(proof) = &case.proof else { continue };
         let unit = qualify::unit(&case.name);
-        let mut commands = (gate.receipt.commands.iter()).filter(|c| c.unit == Some(unit.clone()));
-        let build = commands.find(|command| command.site == Site::QualificationBuild);
-        let built = build.is_some_and(|build| build.class == Class::Passed);
+        let built = (gate.records().commands.iter())
+            .filter(|c| c.unit == Some(unit.clone()))
+            .find(|command| command.site == Site::QualificationBuild)
+            .is_some_and(|build| build.class == Class::Passed);
         let Some(case_record) = qualification.cases.get(&case.name).filter(|_| built) else {
-            missing.push(unit);
+            missing.push((unit.clone(), format!("{unit} did not build its code")));
             continue;
         };
-        let from = qualify::case_stage(gate, &case.name).join(layout.project);
+        let from = qualify::case_stage(gate, &case.name).join(layout.root_project);
         // The templates were installed under the names of their reviewed files.
         for file in (case_record.generated.keys()).map(|file| file.replace("_Template", "")) {
             lean::copy_into(&from, &project, &file)?;
             (sources.declared).extend(declared_axioms(&read(&project.join(&file))?));
+            rooted.insert(module(&file));
             files.push(file);
         }
         let external = |name| format!("{}.{}.{name}", layout.generated, case.module);
@@ -220,34 +487,84 @@ fn round(gate: &mut Gate, statements: &Statements, text: &str) -> Result<(), Str
         let modules = externals.map(external).chain([proof.module.clone()]);
         cases.extend(modules.map(|module| (module, case_record.declarations.clone())));
     }
+    // The generated modules of each target that the run extracted, whose
+    // definitions type-check, as its stage holds them, which the root imports
+    // but those of other lanes, and what the theorems of its proof modules may
+    // use beyond the registry of library axioms: the declarations of its
+    // templates and its trusted axioms.
+    let mut targets = BTreeMap::new();
+    let rooting = |name: &String| held.targets.get(name) != Some(&Role::Cone);
+    let mut planned = BTreeMap::new();
+    for (name, target) in gate.receipt.proof_targets.clone() {
+        let lacks = format!("the target {name} has no generated definitions that type-check");
+        if !target.typed {
+            missing.push((target.unit.unwrap_or(round.clone()), lacks));
+            continue;
+        }
+        let from = run::target_project(gate, &name);
+        for file in (target.generated.keys()).map(|file| file.replace("_Template", "")) {
+            lean::copy_into(&from, &project, &file)?;
+            (sources.declared).extend(declared_axioms(&read(&project.join(&file))?));
+            rooted.extend(rooting(&name).then(|| module(&file)));
+            files.push(file);
+        }
+        let own = (registered.iter()).filter(|registered| registered.name == name);
+        let trusted = own.flat_map(|registered| &registered.trusted_axioms);
+        let mut allowed = target.declarations.clone();
+        allowed.extend(trusted.map(|axiom| axiom.name.clone()));
+        if target.state == registry::State::Planned {
+            planned.insert(name, allowed.clone());
+        }
+        targets.extend((target.proof_modules.into_iter()).map(|m| (m, allowed.clone())));
+    }
+    // A module that reaches the generated modules of one planned target alone
+    // may use what a proof module of the target could.
+    for (module, owner) in owners(&layout, &project, &gate.handwritten, &registered)? {
+        if let Some(allowed) = (planned.get(&owner)).filter(|_| !targets.contains_key(&module)) {
+            targets.insert(module, allowed.clone());
+        }
+    }
     // A case whose commands force its conclusion forces the round's.
     let forced = |unit: &&String| {
-        let mut commands = (gate.receipt.commands.iter()).filter(|c| c.unit.as_ref() == Some(unit));
+        let records = gate.records();
+        let mut commands = (records.commands.iter()).filter(|c| c.unit.as_ref() == Some(unit));
         commands.any(|command| matches!(command.class, Class::ToolFailure | Class::Budget))
     };
-    let missing = missing.iter().find(forced).or(missing.first()).cloned();
-    // The modules of the stage, kalyx's own and those of planned statements.
+    let first = missing
+        .iter()
+        .find(|(unit, _)| forced(&unit))
+        .or(missing.first())
+        .cloned();
+    let missing = first.as_ref().map(|(unit, _)| unit.clone());
+    // The modules of the stage, kalyx's own, the part's, which the root
+    // imports, and those of planned statements, each of which needs a file.
     let modules = (files.iter()).map(|file| file.trim_end_matches(".lean").replace('/', "."));
     let modules = BTreeSet::from_iter(modules);
-    let mine = format!("{}.", layout.namespace);
-    let own = (modules.iter()).filter(|m| m.starts_with(&mine) || cases.contains_key(*m));
-    let own: Vec<String> = own.cloned().collect();
+    let kalyx = format!("{}.", layout.namespace);
+    let is_own = |m: &&String| m.starts_with(&kalyx) || cases.contains_key(*m);
+    let own = Vec::from_iter(modules.iter().filter(is_own).cloned());
+    let ours = Vec::from_iter(rooted.iter().filter(is_own).cloned());
     let (proved, planned): (Vec<&Statement>, Vec<&Statement>) =
-        (statements.statements.iter()).partition(|statement| statement.state == State::Proved);
+        (kept.iter()).partition(|statement| statement.state == State::Proved);
     let planned: BTreeSet<&String> = planned.into_iter().map(|planned| &planned.module).collect();
-    let absent = planned.iter().filter(|module| !modules.contains(**module));
-    problems.extend(absent.map(|module| format!("the planned module {module} has no file")));
+    let others = (statements.statements.iter()).filter(|s| global && s.state == State::Planned);
+    let others = others.map(|s| &s.module).filter(|m| !left.contains_key(*m));
+    let absent = BTreeSet::from_iter(others.filter(|module| !modules.contains(*module)));
+    problems.extend(
+        absent
+            .iter()
+            .map(|m| format!("the planned module {m} has no file")),
+    );
     let root = project.join(lean::module_file(layout.namespace));
-    write(&root, &lean::root_source(&modules))?;
+    write(&root, &lean::root_source(&rooted))?;
     // The builds: all but the planned modules with `--wfail`, then the root.
     // A build that failed, or a kernel report of `leanchecker`, stops every
     // theorem from being checked.
     gate.own = own.clone();
-    let mut inherited =
-        Vec::from_iter((missing.iter()).map(|unit| format!("{unit} did not build its code")));
+    let mut inherited = Vec::from_iter(first.map(|(_, why)| why));
     let mut stop = inherited.first().cloned();
     let root = format!("+{}", layout.namespace);
-    let unplanned = (modules.iter()).filter(|module| !planned.contains(module));
+    let unplanned = (rooted.iter()).filter(|module| !planned.contains(module));
     let unplanned = unplanned.map(|module| format!("+{module}")).collect();
     let mut builds = vec![(unplanned, true), (vec![root.clone()], false)];
     if planned.is_empty() {
@@ -270,23 +587,41 @@ fn round(gate: &mut Gate, statements: &Statements, text: &str) -> Result<(), Str
             problems.extend(other.map(|line| format!("{message}: {line}")));
         }
     }
-    // The audit, `leanchecker` with each prefix, and the version of Lean.
-    let audit = lean::audit_source(layout.namespace, &statements.statements, &own);
+    // The audit, with the public constants of the modules of the root,
+    // `leanchecker --fresh` of the root, and the version of Lean.
+    let names = Vec::from_iter(rooted.iter().map(|module| format!("`{module}")));
+    let audit = lean::audit_source(layout.namespace, &kept, &ours);
+    let audit = audit + &NAMES.replace("MODULES", &names.join(", "));
     write(&project.join(lean::AUDIT), &audit)?;
     let args = lean::check_args(lean::AUDIT);
     let request = lake(Site::AxiomAudit, &args, &project);
     let (class, output, _) = step(gate, &mut stop, &request, |_| Ok(()));
     let ended = matches!(class, Class::Passed | Class::ProofFailure);
     let audit = ended.then(|| lean::audit_output(&output));
-    let prefixes = [layout.namespace, layout.generated];
-    for prefix in prefixes {
-        let args = ["env", "leanchecker", prefix].map(str::to_string);
-        let request = lake(Site::Leanchecker, &args, &project);
-        let (class, output, _) = step(gate, &mut stop, &request, lean::leanchecker_read);
-        if class == Class::ProofFailure {
-            let lines: Vec<&str> = output.lines().map(str::trim).collect();
-            inherited.push(format!("leanchecker {prefix}: {}", lines.join(" ")));
-        }
+    let declared = output
+        .lines()
+        .filter_map(|line| line.split_once("kalyx-name "));
+    let declared = BTreeSet::from_iter(declared.map(|(_, name)| name.trim().to_string()));
+    held.constants = Vec::from_iter(declared);
+    let args = ["env", "leanchecker", "--fresh", layout.namespace].map(str::to_string);
+    let request = lake(Site::Leanchecker, &args, &project);
+    let before = process::largest_child_rss();
+    let (class, output, _) = step(gate, &mut stop, &request, lean::leanchecker_read);
+    let (checked, rss) = (&mut record.leanchecker, process::largest_child_rss());
+    (checked.max_rss, checked.max_rss_own) = (rss, rss > before);
+    let replay = |c: &&Command| c.site == Site::Leanchecker;
+    let replay = gate
+        .records()
+        .commands
+        .iter()
+        .rev()
+        .find(replay)
+        .map(|c| c.seconds);
+    (checked.seconds, checked.module) = (replay.unwrap_or_default(), layout.namespace.into());
+    if class == Class::ProofFailure {
+        let lines: Vec<&str> = output.lines().map(str::trim).collect();
+        let replay = format!("leanchecker --fresh {}", layout.namespace);
+        inherited.push(format!("{replay}: {}", lines.join(" ")));
     }
     problems.extend(inherited.iter().cloned());
     let args = ["--version".to_string()];
@@ -294,14 +629,14 @@ fn round(gate: &mut Gate, statements: &Statements, text: &str) -> Result<(), Str
     version.program = "lean";
     let checked = &mut record.leanchecker;
     checked.version = step(gate, &mut stop, &version, lean::lean_version).2;
-    (checked.sha256, checked.mode) = (sha256(&checker), "prefix".to_string());
-    checked.prefixes = prefixes.map(str::to_string).into();
+    (checked.sha256, checked.mode) = (sha256(&checker), "fresh".to_string());
+    checked.prefixes = vec![layout.namespace.to_string()];
     // The heartbeats of the theorems of each own file, which decide nothing.
     let counted = &mut record.heartbeats;
     counted.method = "count_heartbeats".to_string();
     let mut ranges: BTreeMap<&String, Vec<(String, usize)>> = BTreeMap::new();
     let audited = audit.iter().flat_map(|audit| &audit.ranges);
-    for (name, (module, line)) in audited.filter(|(_, (module, _))| own.contains(module)) {
+    for (name, (module, line)) in audited.filter(|(_, (module, _))| ours.contains(module)) {
         (ranges.entry(module).or_default()).push((name.clone(), *line));
     }
     for (module, at) in ranges {
@@ -327,7 +662,7 @@ fn round(gate: &mut Gate, statements: &Statements, text: &str) -> Result<(), Str
     let mut theorems = BTreeMap::<String, Theorem>::new();
     let proofs = format!("{}.", layout.proofs);
     if let Some(audit) = &audit {
-        let unmarked = own.iter().filter(|module| !audit.modules.contains(*module));
+        let unmarked = ours.iter().filter(|m| !audit.modules.contains(*m));
         problems.extend(unmarked.map(|module| format!("the audit has no marker of {module}")));
         let examples = lean::FIRST_EXAMPLE..lean::FIRST_EXAMPLE + proved.len();
         let other = (audit.errors.iter()).filter(|(line, _)| !examples.contains(*line));
@@ -343,12 +678,15 @@ fn round(gate: &mut Gate, statements: &Statements, text: &str) -> Result<(), Str
             };
             let mut sources = sources.clone();
             sources.case = case.cloned().unwrap_or_default();
+            sources
+                .registry
+                .extend(targets.get(module).into_iter().flatten().cloned());
             let rejected = (axioms.iter()).filter(|a| !lean::allows(theorem.kind, a, &sources));
             theorem.problems = Vec::from_iter(rejected.map(|a| format!("{name} depends on {a}")));
             (theorem.module, theorem.axioms) = (module.clone(), Some(axioms.clone()));
         }
     }
-    for statement in &statements.statements {
+    for statement in &kept {
         let (name, module) = (&statement.name, &statement.module);
         let theorem = theorems.entry(statement.theorem.clone()).or_default();
         (theorem.state, theorem.status) = (Some(statement.state), Status::NotRun);
@@ -376,8 +714,8 @@ fn round(gate: &mut Gate, statements: &Statements, text: &str) -> Result<(), Str
     // from the round, whose problems hold those of unregistered theorems.
     let unregistered = (theorems.values()).filter(|theorem| theorem.state.is_none());
     problems.extend(unregistered.flat_map(|theorem| theorem.problems.clone()));
-    let of = missing.unwrap_or(PHASE.to_string());
-    let base = gate.conclude_from(PHASE, &of, conclusion(&problems));
+    let of = missing.unwrap_or(round.clone());
+    let base = gate.conclude_from(&round, &of, conclusion(&problems));
     let checked = (theorems.iter_mut()).filter(|(_, t)| t.state != Some(State::Planned));
     let forced = matches!(base, Status::ToolFailure | Status::Budget);
     for (name, theorem) in checked {
@@ -389,15 +727,28 @@ fn round(gate: &mut Gate, statements: &Statements, text: &str) -> Result<(), Str
             None => status.0,
         };
     }
-    record.modules = modules.into_iter().collect();
+    // A statement whose module is left out is not checked: it is `SCOPED`.
+    for statement in &waived {
+        let module = &statement.module;
+        let reason = format!("its module {module} is left out of the base round by the waiver");
+        let reason = Some(format!("{reason} of {}", left[module]));
+        let theorem = theorems.entry(statement.theorem.clone()).or_default();
+        (theorem.module, theorem.state) = (module.clone(), Some(statement.state));
+        theorem.status = match statement.state {
+            State::Proved => gate.conclude(&unit(&statement.theorem), (Status::Scoped, reason)),
+            State::Planned => Status::NotRun,
+        };
+    }
+    record.modules = rooted.into_iter().collect();
     record.planned = planned.into_iter().cloned().collect();
     (record.own, record.theorems, record.problems) = (own, theorems, problems);
     gate.receipt.base = Some(record);
+    gate.receipt.lane = shard.is_some().then_some(held);
     lean::listing(&read_only, Some(&listing)).map(|_| ())
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     //! The base round runs after the qualification of the case `arithmetic`
     //! in a fixture of `fixture.rs`, whose stand-ins answer for Lake, `lean`
     //! and `leanchecker`, with a statement side, two proof files, the
@@ -419,11 +770,12 @@ mod tests {
     use crate::formal::outcome::{conventions, word};
     use crate::formal::process::LimitBy;
     use crate::formal::run::tests::{Done, gate};
+    use crate::formal::{merge, receipt};
 
     const LAYOUT: Layout = Layout::PRODUCTION;
 
-    const S: &str = "Kalyx.Statements.Counter.S";
-    const T: &str = "Kalyx.Proofs.Counter.t";
+    pub(crate) const S: &str = "Kalyx.Statements.Counter.S";
+    pub(crate) const T: &str = "Kalyx.Proofs.Counter.t";
 
     /// The proof of `S`, whose theorem starts at line 9.
     const COUNTER: &str = "module\n\npublic import Kalyx.Statements.Counter\n\n\
@@ -468,7 +820,7 @@ mod tests {
     /// The base fixture: the qualification of `arithmetic`, the captured
     /// specification and statements, [`COUNTER`], [`MAIN`], empty
     /// registries and the statement `S`.
-    fn base(label: &str) -> Fixture {
+    pub(crate) fn base(label: &str) -> Fixture {
         let fixture = fixture::qualification(label, &json!([arithmetic()]));
         for path in ["Kalyx/Spec/Counter.lean", "Kalyx/Statements/Counter.lean"] {
             fixture.write(&format!("verification/{path}"), captured(path));
@@ -483,7 +835,7 @@ mod tests {
 
     /// Writes `statements.json` with `statements`, as name, theorem and
     /// state, each in the module of its theorem; [`run`] records the hash.
-    fn register(fixture: &Fixture, statements: &[(&str, &str, &str)]) {
+    pub(crate) fn register(fixture: &Fixture, statements: &[(&str, &str, &str)]) {
         let statements: Vec<Value> = (statements.iter())
             .map(|(name, theorem, state)| {
                 let (module, _) = theorem.rsplit_once('.').expect("a theorem in a module");
@@ -507,6 +859,47 @@ mod tests {
     /// Commits what changed, with the statement hash of the commit in
     /// `statements.json`, and runs both phases.
     fn run(fixture: &mut Fixture) -> Done {
+        hashed(fixture);
+        gate(fixture, &[], phases(fixture))
+    }
+
+    /// Writes the one lane `a` of `fixture`, with each component of its
+    /// hand-written modules and of its targets and every shared module, unless
+    /// it has a lane.
+    pub(crate) fn one_lane(fixture: &Fixture) {
+        let text = fs::read_to_string(fixture.root().join(LAYOUT.lanes)).unwrap_or_default();
+        if lanes::parse(&text).is_ok_and(|lanes| !lanes.lanes.is_empty()) {
+            return;
+        }
+        let below = fixture.root().join("verification");
+        let files = walkdir::WalkDir::new(below.join("Kalyx"))
+            .into_iter()
+            .flatten();
+        let files = files.filter(|entry| entry.path().extension().is_some_and(|e| e == "lean"));
+        let module = |path: &Path| {
+            let file = path.strip_prefix(&below).expect("below the project");
+            file.with_extension("").to_string_lossy().replace('/', ".")
+        };
+        let homes = homes(&LAYOUT, files.map(|entry| module(entry.path())));
+        let shared = homes.iter().filter(|(_, home)| **home == Home::Shared);
+        let mut components = BTreeSet::from_iter(homes.values().filter_map(|home| match home {
+            Home::Component(component) => Some(component.clone()),
+            _ => None,
+        }));
+        let registry = fs::read_to_string(fixture.root().join(LAYOUT.registry));
+        let registry = registry.ok().and_then(|text| registry::parse(&text).ok());
+        let targets = registry.into_iter().flat_map(|registry| registry.targets);
+        components.extend(targets.filter_map(|target| target.module));
+        let lane = json!({"name": "a", "components": components,
+            "modules": Vec::from_iter(shared.map(|(module, _)| module))});
+        let lanes = json!({"schema": 1, "lanes": [lane]});
+        fixture.write(LAYOUT.lanes, &format!("{lanes:#}\n"));
+    }
+
+    /// Commits what changed, with [`one_lane`] and the statement hash of the
+    /// commit in `statements.json`.
+    pub(crate) fn hashed(fixture: &mut Fixture) {
+        one_lane(fixture);
         if !Fixture::git(fixture, &["status", "--porcelain"]).is_empty() {
             fixture.commit_all();
         }
@@ -520,13 +913,12 @@ mod tests {
             fixture.write(LAYOUT.statements, &format!("{text}\n"));
             fixture.commit_all();
         }
-        gate(fixture, &[], phases(fixture))
     }
 
     /// The qualification and the base round of `fixture`.
     fn phases(fixture: &Fixture) -> Vec<Phase<'_>> {
         let root = fixture.root();
-        vec![qualify::phase(root, &LAYOUT), phase(root, &LAYOUT)]
+        vec![qualify::phase(root, &LAYOUT), phase(root, &LAYOUT, None)]
     }
 
     /// A script of the Lake stand-in that prints `log` and exits with `code`.
@@ -535,7 +927,7 @@ mod tests {
     }
 
     /// Makes the audit report `axioms` for `theorem`, or no line for `none`.
-    fn axioms(fixture: &Fixture, theorem: &str, axioms: &str) {
+    pub(crate) fn axioms(fixture: &Fixture, theorem: &str, axioms: &str) {
         fixture.write(&format!("artifacts/lake/axioms/{theorem}"), axioms);
     }
 
@@ -560,7 +952,7 @@ mod tests {
     }
 
     /// The project of the stage of the base round of `done`.
-    fn stage(done: &Done) -> PathBuf {
+    pub(crate) fn stage(done: &Done) -> PathBuf {
         done.run.path.join("work/base/stage/verification")
     }
 
@@ -585,8 +977,7 @@ mod tests {
 
     const BUILD: &str = "lake build --no-cache --wfail +Kalyx";
     const AUDIT: &str = "lake env lean Audit.lean";
-    const KALYX: &str = "lake env leanchecker Kalyx";
-    const KALYX_GEN: &str = "lake env leanchecker KalyxGen";
+    const LEANCHECKER: &str = "lake env leanchecker --fresh Kalyx";
     const VERSION: &str = "lean --version";
 
     #[test]
@@ -658,8 +1049,8 @@ mod tests {
             .nth(1);
         assert_eq!(leanchecker.version.as_deref(), version);
         assert_eq!(leanchecker.sha256, sha256(b"leanchecker\n"));
-        assert_eq!(leanchecker.mode, "prefix");
-        assert_eq!(leanchecker.prefixes, ["Kalyx", "KalyxGen"]);
+        assert_eq!(leanchecker.mode, "fresh");
+        assert_eq!(leanchecker.prefixes, ["Kalyx"]);
         // The stage holds the hand-written files, the generated modules of
         // the case and the generated root.
         let stage = stage(&done);
@@ -675,7 +1066,12 @@ mod tests {
             &LAYOUT,
         );
         let statements = statements.expect("the statements").statements;
-        assert_eq!(audit, lean::audit_source("Kalyx", &statements, &record.own));
+        let audited = lean::audit_source("Kalyx", &statements, &record.own);
+        let names = Vec::from_iter(record.modules.iter().map(|module| format!("`{module}")));
+        assert_eq!(
+            audit,
+            audited + &NAMES.replace("MODULES", &names.join(", "))
+        );
     }
 
     #[test]
@@ -687,8 +1083,7 @@ mod tests {
         let passing = [
             BUILD.to_string(),
             AUDIT.to_string(),
-            KALYX.to_string(),
-            KALYX_GEN.to_string(),
+            LEANCHECKER.to_string(),
             VERSION.to_string(),
             heartbeats("Counter"),
             heartbeats("Main"),
@@ -698,7 +1093,7 @@ mod tests {
             .map(|command| command.limit)
             .collect();
         use LimitBy::{Cap, Phase};
-        assert_eq!(limits, [Phase, Cap, Phase, Phase, Phase, Cap, Cap]);
+        assert_eq!(limits, [Phase, Cap, Phase, Phase, Cap, Cap]);
         let sites: Vec<Site> = (commands(&done, PHASE).into_iter())
             .map(|command| command.site)
             .collect();
@@ -708,7 +1103,6 @@ mod tests {
             [
                 BaseBuild,
                 AxiomAudit,
-                Leanchecker,
                 Leanchecker,
                 Leanchecker,
                 AxiomAudit,
@@ -772,7 +1166,7 @@ mod tests {
             .for_each(|line| *line = format!("lake {line}"));
         assert_eq!(argv(&done)[..2], planned);
         assert_eq!(record(&done).planned, ["Kalyx.Proofs.Other"]);
-        assert_eq!(argv(&done).len(), 9);
+        assert_eq!(argv(&done).len(), 8);
     }
     #[test]
     fn every_convention_has_its_class_at_the_base_round_sites() {
@@ -785,7 +1179,7 @@ mod tests {
         let base_sites = [
             (Site::BaseBuild, BUILD),
             (Site::AxiomAudit, AUDIT),
-            (Site::Leanchecker, KALYX),
+            (Site::Leanchecker, LEANCHECKER),
         ];
         let mut fixture = base("conventions");
         assert_eq!(run(&mut fixture).receipt.status, Status::Verified);
@@ -1245,12 +1639,12 @@ mod tests {
         );
     }
 
-    /// The failure that `leanchecker` printed for a declaration that a
-    /// metaprogram added without the kernel in `module`.
+    /// The failure that `leanchecker --fresh Kalyx` printed for a
+    /// declaration that a metaprogram added without the kernel in `module`,
+    /// which the root imports.
     fn kernel_report(module: &str) -> String {
         format!(
-            "leanchecker found a problem in {module}\n\
-             uncaught exception: while replaying declaration '{module}.bad':\n\
+            "uncaught exception: while replaying declaration '{module}.bad':\n\
              (kernel) declaration type mismatch, '{module}.bad' has type\n  True\n\
              but it is expected to have type\n  False\n"
         )
@@ -1285,8 +1679,7 @@ mod tests {
         let done = run(&mut fixture);
         assert_eq!(class(&done, BUILD), Class::Passed);
         assert_eq!(class(&done, AUDIT), Class::Passed);
-        assert_eq!(class(&done, KALYX), Class::ProofFailure);
-        assert_eq!(class(&done, KALYX_GEN), Class::Passed);
+        assert_eq!(class(&done, LEANCHECKER), Class::ProofFailure);
         // No theorem is checked when the kernel rejects a declaration.
         assert_eq!(status(&done, &unit(T)).0, Status::Rejected);
         let tb = &record(&done).theorems["Kalyx.Proofs.Hack.tb"];
@@ -1297,7 +1690,7 @@ mod tests {
         let (status, reason) = status(&done, PHASE);
         assert_eq!(status, Status::Rejected);
         let reason = reason.expect("a reason");
-        assert!(reason.starts_with(&format!("leanchecker Kalyx: leanchecker found a problem in {module} uncaught exception: while replaying declaration '{module}.bad': (kernel) declaration type mismatch")), "{reason}");
+        assert!(reason.starts_with(&format!("leanchecker --fresh Kalyx: uncaught exception: while replaying declaration '{module}.bad': (kernel) declaration type mismatch")), "{reason}");
     }
 
     #[test]
@@ -1319,7 +1712,7 @@ mod tests {
             "if [ -f {file} ] && grep -qx 'public import {module}' Kalyx.lean; then\n{}fi\n",
             log(&kernel_report(module), 1)
         );
-        lake_script(&fixture, "leanchecker-KalyxGen", &check);
+        lake_script(&fixture, "leanchecker-Kalyx", &check);
         let done = run(&mut fixture);
         assert_eq!(
             status(&done, "qualification/arithmetic"),
@@ -1329,10 +1722,33 @@ mod tests {
         let installed =
             fs::read_to_string(stage(&done).join(file)).expect("the external declarations");
         assert_eq!(installed, reviewed);
-        assert_eq!(class(&done, KALYX), Class::Passed);
-        assert_eq!(class(&done, KALYX_GEN), Class::ProofFailure);
+        assert_eq!(class(&done, LEANCHECKER), Class::ProofFailure);
         assert_eq!(status(&done, PHASE).0, Status::Rejected);
         assert_eq!(status(&done, &unit(T)).0, Status::Rejected);
+    }
+
+    #[test]
+    fn a_kernel_rejection_that_leanchecker_fresh_reports_without_a_module_rejects_the_round() {
+        // One replay of the root covers kalyx's own modules and the
+        // generated ones, and its report names a declaration, not a module.
+        let mut fixture = base("fresh-report");
+        let report = kernel_report("KalyxGen.Qual.Arithmetic.Funs");
+        lake_script(&fixture, "leanchecker-Kalyx", &log(&report, 1));
+        let done = run(&mut fixture);
+        let replays = (argv(&done).into_iter()).filter(|line| line.contains("leanchecker"));
+        assert_eq!(Vec::from_iter(replays), [LEANCHECKER]);
+        assert_eq!(class(&done, LEANCHECKER), Class::ProofFailure);
+        // A proof failure stops no later command.
+        assert_eq!(class(&done, VERSION), Class::Passed);
+        let lines = Vec::from_iter(report.lines().map(str::trim));
+        let reason = format!("leanchecker --fresh Kalyx: {}", lines.join(" "));
+        let rejected = (Status::Rejected, Some(reason.as_str()));
+        assert_eq!(status(&done, PHASE), rejected);
+        assert_eq!(status(&done, &unit(T)), rejected);
+        let record = record(&done);
+        assert_eq!(record.problems, [reason.as_str()]);
+        assert_eq!(record.leanchecker.mode, "fresh");
+        assert_eq!(record.leanchecker.prefixes, ["Kalyx"]);
     }
 
     #[test]
@@ -1410,7 +1826,7 @@ mod tests {
             (Status::Rejected, Some(reason.as_str()))
         );
         // Leanchecker does not depend on the audit.
-        assert_eq!(class(&done, KALYX), Class::Passed);
+        assert_eq!(class(&done, LEANCHECKER), Class::Passed);
         // The stage `counter` had no `Kalyx.Proofs.Main`, which this one has.
         let problems = &record(&done).problems;
         assert_eq!(problems, &["the audit has no marker of Kalyx.Proofs.Main"]);
@@ -1575,13 +1991,14 @@ mod tests {
         let mut fixture = base("checker-setup");
         for output in [
             "uncaught exception: Could not find any oleans for: Kalyx\n",
-            "leanchecker found a problem in Kalyx.Proofs.Main\n(kernel) deep recursion detected\n",
+            "uncaught exception: while replaying declaration 'Kalyx.Proofs.Main.m':\n\
+             (kernel) deep recursion detected\n",
         ] {
             lake_script(&fixture, "leanchecker-Kalyx", &log(output, 1));
             let done = run(&mut fixture);
-            assert_eq!(class(&done, KALYX), Class::ToolFailure, "{output}");
+            assert_eq!(class(&done, LEANCHECKER), Class::ToolFailure, "{output}");
             assert_eq!(status(&done, PHASE).0, Status::ToolFailure, "{output}");
-            assert_eq!(class(&done, KALYX_GEN), Class::NotRun);
+            assert_eq!(class(&done, VERSION), Class::NotRun);
         }
     }
 
@@ -1631,8 +2048,8 @@ mod tests {
         lake_script(&fixture, "heartbeats", "kill -9 $$");
         let done = run(&mut fixture);
         assert_eq!(status(&done, PHASE).0, Status::ToolFailure);
-        assert_eq!(argv(&done).len(), 7);
-        assert_eq!(commands(&done, PHASE)[6].class, Class::NotRun);
+        assert_eq!(argv(&done).len(), 6);
+        assert_eq!(commands(&done, PHASE)[5].class, Class::NotRun);
     }
 
     #[test]
@@ -1651,12 +2068,18 @@ mod tests {
         assert_eq!(receipt.status, Status::ToolFailure);
         assert!(!receipt.complete);
         let changed = [fs::canonicalize(fixture.root().join(library)).expect("the library")];
+        // The run finds the change after its last phase too.
         assert_eq!(
             done.failures(),
-            [format!(
-                "the phase base stopped: \
-                 the tool installation changed during the phase; changed paths (1): {changed:?}"
-            )]
+            [
+                format!(
+                    "the phase base stopped: \
+                     the tool installation changed during the phase; changed paths (1): {changed:?}"
+                ),
+                format!(
+                    "the tool installation changed during the run; changed paths (1): {changed:?}"
+                )
+            ]
         );
         assert!(receipt.base.is_some());
     }
@@ -1681,5 +2104,823 @@ mod tests {
         );
         assert_eq!(done.failures(), [stopped]);
         assert_eq!(status(&done, PHASE).0, Status::NotRun);
+    }
+
+    /// Writes the target registry `targets`, a JSON list, and an empty
+    /// registry of models.
+    pub(crate) fn targets(fixture: &Fixture, targets: &Value) {
+        let file = json!({"schema": 3, "specifications": [], "targets": targets});
+        fixture.write(LAYOUT.registry, &format!("{file}\n"));
+        fixture.write(LAYOUT.models, "{\"schema\": 1, \"models\": []}\n");
+    }
+
+    /// The planned target `p` of the module `P`, and `r` of `R`.
+    fn planned(name: &str) -> Value {
+        let module = name.to_uppercase();
+        json!({"name": name, "state": "planned", "module": module, "start_from": ["crate::f"]})
+    }
+
+    /// Makes Aeneas write for the module `P` its definitions and a template
+    /// that keeps the declaration `KalyxGen.P.ext`.
+    fn shape_with_template(fixture: &Fixture) {
+        let shape = fixture.root().join("artifacts/shape-p");
+        for (file, text) in [
+            ("KalyxGen/P/Types.lean", "module\n"),
+            ("KalyxGen/P/Funs.lean", "module\n"),
+            (
+                "KalyxGen/P/FunsExternal_Template.lean",
+                "module\n\naxiom KalyxGen.P.ext : Nat\n",
+            ),
+            ("translation.json", "{\"functions\": [], \"types\": []}\n"),
+        ] {
+            fixture.write(&format!("artifacts/shape-p/{file}"), text);
+        }
+        let from = shape.to_str().expect("a UTF-8 path");
+        fixture.write("artifacts/shapes/KalyxGen.P.from", from);
+    }
+
+    #[test]
+    fn a_whole_run_builds_the_planned_targets_that_hand_written_modules_import() {
+        // The generated definitions of the planned target do not type-check,
+        // and its kernel workspace is still virtual.
+        let mut fixture = base("planned-target");
+        targets(&fixture, &json!([planned("p")]));
+        let error = "error: KalyxGen/P/Funs.lean:3:8: type mismatch";
+        let script = fixture::failing("KalyxGen.P.Funs", &[error], 1);
+        lake_script(&fixture, "KalyxGen.P.Funs", &script);
+        hashed(&mut fixture);
+        let whole =
+            |fixture: &Fixture| gate(fixture, &[], run::tests::every_phase(fixture.root(), &[]));
+        let done = whole(&fixture);
+        assert_eq!(
+            done.receipt.status,
+            Status::Verified,
+            "{:?}",
+            done.failures()
+        );
+        assert!(done.receipt.complete && done.receipt.proof_targets.is_empty());
+        assert_eq!(status(&done, PHASE), (Status::Verified, None));
+        let extracted = |done: &Done| {
+            (done.receipt.commands.iter())
+                .any(|c| c.site == Site::Charon && c.unit == Some(PHASE.to_string()))
+        };
+        assert!(!extracted(&done));
+        // A statement module imports them: a whole run extracts the target,
+        // from a root package, as commands of `base`, whose definitions that
+        // do not type-check reject the round.
+        let statement = "verification/Kalyx/Statements/P.lean";
+        fixture.write(statement, "module\n\npublic import KalyxGen.P.Funs\n");
+        hashed(&mut fixture);
+        let done = whole(&fixture);
+        assert_eq!(done.receipt.status, Status::Rejected);
+        let failure = done.failures().concat();
+        assert!(failure.starts_with("the run extracts targets"), "{failure}");
+        run::tests::root_package(&fixture, "kalyx-kernel", "");
+        hashed(&mut fixture);
+        let done = whole(&fixture);
+        let lacks = "the target p has no generated definitions that type-check";
+        assert_eq!(status(&done, PHASE), (Status::Rejected, Some(lacks)));
+        assert!(extracted(&done) && !done.receipt.units.contains_key("target/p"));
+        let entry = &done.receipt.proof_targets["p"];
+        assert_eq!(
+            (&entry.unit, entry.state),
+            (&None, registry::State::Planned)
+        );
+        // Once they type-check, the round builds, audits and replays the
+        // statement module with them, and the target has no unit or verdict.
+        fs::remove_file(fixture.root().join("artifacts/lake/KalyxGen.P.Funs.sh"))
+            .expect("remove the script");
+        let done = whole(&fixture);
+        assert_eq!(
+            done.receipt.status,
+            Status::Verified,
+            "{:?}",
+            done.failures()
+        );
+        let modules = &record(&done).modules;
+        for module in ["Kalyx.Statements.P", "KalyxGen.P.Funs", "KalyxGen.P.Types"] {
+            assert!(modules.iter().any(|m| m == module), "{modules:?}");
+        }
+        assert_eq!(class(&done, LEANCHECKER), Class::Passed);
+        assert!(!done.receipt.units.contains_key("target/p"));
+        // A statement that names what the generated modules lack fails the
+        // base build in its module.
+        let unknown = "error: Kalyx/Statements/P.lean:3:7: unknown identifier 'KalyxGen.P.f'";
+        let failed = fixture::failing("Kalyx.Statements.P", &[unknown], 1);
+        lake_script(&fixture, "build", &failed);
+        let done = whole(&fixture);
+        let reason = "the base build failed: Kalyx/Statements/P.lean:3:7";
+        assert_eq!(status(&done, PHASE), (Status::Rejected, Some(reason)));
+        fs::remove_file(fixture.root().join("artifacts/lake/build.sh")).expect("remove the script");
+        // The run stops when the export imports other planned targets than
+        // the checkout at its start, which Git takes for unchanged.
+        fixture.git(&["update-index", "--skip-worktree", statement]);
+        fixture.write(statement, "module\n");
+        let done = whole(&fixture);
+        let other = "the phase extraction stopped: the hand-written modules of the export \
+                     import other planned targets than at the start";
+        assert_eq!(done.failures(), [other]);
+        fixture.git(&["update-index", "--no-skip-worktree", statement]);
+        fixture.git(&["checkout", "--", statement]);
+        // A run that names it extracts it alone, in its own unit.
+        lake_script(&fixture, "KalyxGen.P.Funs", &script);
+        let done = gate(
+            &fixture,
+            &["p"],
+            run::tests::every_phase(fixture.root(), &["p"]),
+        );
+        assert_eq!(status(&done, PHASE), (Status::Rejected, Some(lacks)));
+        let reason =
+            format!("its generated definitions do not type-check: {error} | error: build failed");
+        assert_eq!(
+            status(&done, "target/p"),
+            (Status::Rejected, Some(reason.as_str()))
+        );
+    }
+
+    #[test]
+    fn a_module_that_reaches_one_planned_target_alone_may_use_what_its_templates_keep() {
+        // The proof module reaches the generated modules of `p` through the
+        // statement module, and its theorem uses a declaration of the template.
+        let mut fixture = base("planned-owner");
+        run::tests::root_package(&fixture, "kalyx-kernel", "");
+        targets(&fixture, &json!([planned("p"), planned("r")]));
+        shape_with_template(&fixture);
+        fixture.write(
+            "verification/Kalyx/Statements/P.lean",
+            "module\n\npublic import KalyxGen.P.Funs\n",
+        );
+        let proof =
+            "module\n\npublic import Kalyx.Statements.P\n\npublic theorem q : True := trivial\n";
+        fixture.write("verification/Kalyx/Proofs/P.lean", proof);
+        axioms(&fixture, "Kalyx.Proofs.P.q", "KalyxGen.P.ext");
+        hashed(&mut fixture);
+        let whole =
+            |fixture: &Fixture| gate(fixture, &[], run::tests::every_phase(fixture.root(), &[]));
+        let done = whole(&fixture);
+        assert_eq!(
+            done.receipt.status,
+            Status::Verified,
+            "{:?}",
+            done.failures()
+        );
+        // It extracts `p`, which a module imports, and not `r`.
+        assert_eq!(Vec::from_iter(done.receipt.proof_targets.keys()), ["p"]);
+        assert_eq!(
+            done.receipt.proof_targets["p"].declarations,
+            ["KalyxGen.P.ext"]
+        );
+        let audited = &record(&done).theorems["Kalyx.Proofs.P.q"];
+        assert_eq!(
+            (audited.kind, audited.status),
+            (Kind::Target, Status::Verified)
+        );
+        // A module that also imports the generated modules of `r` belongs to
+        // neither, and its theorem may not use the declaration.
+        let both = proof.replace(
+            "\n\npublic theorem",
+            "\npublic import KalyxGen.R.Funs\n\npublic theorem",
+        );
+        fixture.write("verification/Kalyx/Proofs/P.lean", &both);
+        hashed(&mut fixture);
+        let done = whole(&fixture);
+        let depends = "Kalyx.Proofs.P.q depends on KalyxGen.P.ext";
+        assert_eq!(status(&done, PHASE), (Status::Rejected, Some(depends)));
+        assert_eq!(
+            Vec::from_iter(done.receipt.proof_targets.keys()),
+            ["p", "r"]
+        );
+    }
+
+    #[test]
+    fn the_base_round_admits_the_trusted_axioms_of_a_target_for_its_theorems() {
+        // The theorem of the target depends on an axiom that only the target
+        // trusts, in the audit of the base round and in that of the target.
+        let mut fixture = base("trusted");
+        run::tests::root_package(&fixture, "kalyx-kernel", "");
+        let theorem = "Kalyx.Proofs.Main.m";
+        axioms(&fixture, theorem, "Kalyx.Extra.ax");
+        let mut target = json!({
+            "name": "t", "module": "T", "start_from": ["crate::f"],
+            "proof_modules": ["Kalyx.Proofs.Main"],
+            "obligations": [{"id": "m", "theorems": [theorem]}],
+        });
+        targets(&fixture, &json!([target]));
+        hashed(&mut fixture);
+        let done = gate(&fixture, &[], run::tests::every_phase(fixture.root(), &[]));
+        let depends = format!("{theorem} depends on Kalyx.Extra.ax");
+        assert_eq!(record(&done).theorems[theorem].problems, [depends.as_str()]);
+        assert_eq!(
+            status(&done, "target/t"),
+            (Status::Rejected, Some(depends.as_str()))
+        );
+        target["trusted_axioms"] = json!([{"name": "Kalyx.Extra.ax", "reason": "Reviewed."}]);
+        targets(&fixture, &json!([target]));
+        hashed(&mut fixture);
+        let done = gate(&fixture, &[], run::tests::every_phase(fixture.root(), &[]));
+        assert_eq!(done.receipt.status, Status::Verified, "{:?}", done.receipt);
+        let audited = &record(&done).theorems[theorem];
+        assert_eq!(
+            (audited.kind, audited.status),
+            (Kind::Target, Status::Verified)
+        );
+        assert_eq!(status(&done, "target/t"), (Status::Verified, None));
+    }
+
+    /// The files below `dir`, by their paths in it, with their contents.
+    fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+        let entries = walkdir::WalkDir::new(dir).sort_by_file_name().into_iter();
+        let entries = entries.map(|entry| entry.expect("an entry of the stage"));
+        let files = entries.filter(|entry| entry.file_type().is_file());
+        let file = |path: &Path| {
+            let bytes = fs::read(path).expect("a file of the stage");
+            (
+                path.strip_prefix(dir)
+                    .expect("below the stage")
+                    .to_path_buf(),
+                bytes,
+            )
+        };
+        files.map(|entry| file(entry.path())).collect()
+    }
+
+    /// Writes the receipt of `done` as the part `name` of a merge, with the
+    /// image of a run in CI.
+    pub(crate) fn part(fixture: &Fixture, name: &str, done: &Done) -> PathBuf {
+        let mut receipt = done.written();
+        let image = format!("ghcr.io/casxi-lab/krepi-formal@sha256:{}", "a".repeat(64));
+        receipt.image.get_or_insert_default().reference = Some(image);
+        let path = format!("artifacts/parts/{name}.json");
+        fixture.write(&path, &receipt::render(&receipt));
+        fixture.root().join(path)
+    }
+
+    #[test]
+    fn the_shards_list_the_hand_written_modules_as_the_base_round_and_merge_into_the_units_of_a_whole_run()
+     {
+        // A statement proved in the base round, and a formal target whose
+        // theorem depends on an axiom that it trusts.
+        let mut fixture = base("shards");
+        run::tests::root_package(&fixture, "kalyx-kernel", "");
+        let theorem = "Kalyx.Proofs.Main.m";
+        axioms(&fixture, theorem, "Kalyx.Extra.ax");
+        let target = json!({
+            "name": "t", "module": "T", "start_from": ["crate::f"],
+            "proof_modules": ["Kalyx.Proofs.Main"],
+            "obligations": [{"id": "m", "theorems": [theorem]}],
+            "trusted_axioms": [{"name": "Kalyx.Extra.ax", "reason": "Reviewed."}],
+        });
+        targets(&fixture, &json!([target]));
+        hashed(&mut fixture);
+        let root = fixture.root();
+        let whole = gate(&fixture, &[], run::tests::every_phase(root, &[]));
+        let job = qualification(&fixture);
+        let shard = run::tests::shard_phases(root, "target/t/1");
+        let shard = run::tests::gate_shard(&fixture, "target/t/1", shard, run::tests::plenty);
+        let compared = lane(&fixture, &self::job(&fixture));
+        for done in [&whole, &job, &shard, &compared] {
+            let receipt = done.written();
+            let conclusion = (receipt.status, receipt.complete);
+            assert_eq!(
+                conclusion,
+                (Status::Verified, true),
+                "{:?}",
+                done.failures()
+            );
+        }
+        assert!(whole.receipt.units.contains_key(&unit(T)));
+        // The stage of the target holds the same hand-written module files.
+        let stage = |done: &Done| {
+            files(
+                &done
+                    .run
+                    .path
+                    .join("work/targets/t/stage/verification/Kalyx"),
+            )
+        };
+        assert!(stage(&shard).contains_key(Path::new("Proofs/Main.lean")));
+        assert_eq!(stage(&shard), stage(&whole));
+        // The receipts of the parts merge into the units of the whole run,
+        // and the units of the lane and of its comparator, which a whole run
+        // does not have.
+        let parts = [("q", &job), ("t", &shard), ("a", &compared)];
+        let parts = parts.map(|(name, done)| part(&fixture, name, done));
+        let mut merged = merge::merge(root, &LAYOUT, &parts, Some(Duration::ZERO));
+        assert_eq!(merged.problems, Vec::<String>::new());
+        assert_eq!((merged.status, merged.complete), (Status::Verified, true));
+        for unit in [A, "comparator/lane/a"] {
+            let unit = merged.units.remove(unit).map(|unit| unit.status);
+            assert_eq!(unit, Some(Status::Verified));
+        }
+        assert_eq!(merged.units, whole.receipt.units);
+    }
+
+    /// The unit of the base round of the lane `a`.
+    pub(crate) const A: &str = "base/lane/a";
+
+    /// The receipt of the qualification job of `fixture`.
+    pub(crate) fn qualification(fixture: &Fixture) -> Done {
+        let phases = run::tests::shard_phases(fixture.root(), "qualification");
+        run::tests::gate_shard(fixture, "qualification", phases, run::tests::plenty)
+    }
+
+    /// The base record of the base run of the lane `a` of `fixture`.
+    pub(crate) fn job(fixture: &Fixture) -> Done {
+        let phases = run::tests::shard_phases(fixture.root(), "lane/a");
+        run::tests::gate_shard(fixture, "lane/a", phases, run::tests::plenty)
+    }
+
+    /// The receipt of the lane `a` of `fixture`, from its comparator run after
+    /// the base run that `done` gave.
+    pub(crate) fn lane(fixture: &Fixture, done: &Done) -> Done {
+        assert!(
+            done.run.path.join(receipt::BASE_RECORD).is_file(),
+            "a base record"
+        );
+        run::tests::comparator_run(fixture, &LAYOUT, "a", None)
+    }
+
+    #[test]
+    fn a_waived_target_leaves_its_proof_modules_and_their_statements_out_of_the_base_round() {
+        // The target proves the statement `S` in its proof module.
+        let mut fixture = base("waived");
+        run::tests::root_package(&fixture, "kalyx-kernel", "");
+        let target = json!({
+            "name": "t", "module": "T", "start_from": ["crate::f"],
+            "proof_modules": ["Kalyx.Proofs.Counter"],
+            "obligations": [{"id": "s", "theorems": [T]}],
+        });
+        targets(&fixture, &json!([target]));
+        let counter = "Kalyx/Proofs/Counter.lean";
+        // An expired waiver leaves nothing out.
+        waiver::tests::waive(&fixture, "t", "2000-01-01");
+        hashed(&mut fixture);
+        let done = job(&fixture);
+        assert_eq!(status(&done, &unit(T)), (Status::Verified, None));
+        assert!(stage(&done).join(counter).is_file());
+        // A waiver that holds leaves the target, its proof module and the
+        // statement that it proves out, and the statement is the target's.
+        waiver::tests::waive(&fixture, "t", "9999-12-31");
+        let done = job(&fixture);
+        let receipt = done.written();
+        let conclusion = (receipt.status, receipt.complete);
+        assert_eq!(
+            conclusion,
+            (Status::Verified, true),
+            "{:?}",
+            done.failures()
+        );
+        assert!(receipt.proof_targets.is_empty());
+        assert_eq!(status(&done, A), (Status::Verified, None));
+        let reason =
+            "its module Kalyx.Proofs.Counter is left out of the base round by the waiver of t";
+        assert_eq!(status(&done, &unit(T)), (Status::Scoped, Some(reason)));
+        let theorem = &record(&done).theorems[T];
+        let module = (
+            theorem.module.as_str(),
+            theorem.state,
+            theorem.axioms.as_ref(),
+        );
+        assert_eq!(module, ("Kalyx.Proofs.Counter", Some(State::Proved), None));
+        assert_eq!(theorem.status, Status::Scoped);
+        assert!(!stage(&done).join(counter).exists());
+        assert!(stage(&done).join("Kalyx/Proofs/Main.lean").is_file());
+        let audit = fs::read_to_string(stage(&done).join(lean::AUDIT)).expect("the audit");
+        assert!(!audit.contains("Kalyx.Proofs.Counter"), "{audit}");
+        // The source rules still apply to the module, in the qualification
+        // job, which checks every Lean file.
+        let axiom = format!("{COUNTER}\naxiom bad : False\n");
+        fixture.write(&format!("verification/{counter}"), &axiom);
+        hashed(&mut fixture);
+        let problem = format!("verification/{counter}:16: axiom");
+        assert_eq!(status(&job(&fixture), A), (Status::Verified, None));
+        let done = qualification(&fixture);
+        assert_eq!(
+            status(&done, PHASE),
+            (Status::Rejected, Some(problem.as_str()))
+        );
+    }
+
+    #[test]
+    fn a_module_that_imports_what_a_waiver_leaves_out_is_left_out_unless_an_extracted_target_lists_it()
+     {
+        // `t` is waived, `u` is not and lists `Main`, which imports a module
+        // that is left out, so the base round fails; a module may import the
+        // generated code of `t`.
+        let mut fixture = base("waived-importers");
+        run::tests::root_package(&fixture, "kalyx-kernel", "");
+        let target = |name: &str, module: &str, proofs: &str| json!({"name": name, "module": module, "start_from": ["crate::f"], "proof_modules": [proofs]});
+        let (t, u) = (
+            target("t", "T", "Kalyx.Proofs.Counter"),
+            target("u", "U", "Kalyx.Proofs.Main"),
+        );
+        targets(&fixture, &json!([t, u]));
+        let importing = |import: &str| format!("module\n\npublic import {import}\n");
+        for (file, import) in [
+            ("Helper", "Kalyx.Proofs.Counter"),
+            ("Uses", "KalyxGen.T.Funs"),
+            ("Deep", "Kalyx.Proofs.Helper"),
+            ("Elsewhere", "KalyxGen.T.Sub.Funs"),
+            ("Main", "Kalyx.Proofs.Helper"),
+        ] {
+            fixture.write(
+                &format!("verification/Kalyx/Proofs/{file}.lean"),
+                &importing(import),
+            );
+        }
+        let h = "Kalyx.Proofs.Helper.h";
+        register(
+            &fixture,
+            &[
+                (S, T, "proved"),
+                ("Kalyx.Statements.Counter.R", h, "proved"),
+            ],
+        );
+        // As in a real build, `Main` does not build without `Helper`.
+        let error = "error: Kalyx/Proofs/Main.lean:3:0: unknown module prefix Kalyx.Proofs.Helper";
+        let failing = fixture::failing("Kalyx.Proofs.Main", &[error], 1);
+        let missing = "[ -f Kalyx/Proofs/Main.lean ] && [ ! -f Kalyx/Proofs/Helper.lean ]";
+        let build = format!("if {missing}; then\n{failing}fi\n");
+        lake_script(&fixture, "build", &build);
+        waiver::tests::waive(&fixture, "t", "9999-12-31");
+        hashed(&mut fixture);
+        let done = job(&fixture);
+        let receipt = done.written();
+        let conclusion = (receipt.status, receipt.complete);
+        assert_eq!(conclusion, (Status::Rejected, true));
+        let reason = "the base build failed: Kalyx/Proofs/Main.lean:3:0";
+        assert_eq!(status(&done, A), (Status::Rejected, Some(reason)));
+        assert_eq!(Vec::from_iter(receipt.proof_targets.keys()), ["u"]);
+        let staged = |file: &str| {
+            stage(&done)
+                .join(format!("Kalyx/Proofs/{file}.lean"))
+                .is_file()
+        };
+        for file in ["Counter", "Helper", "Uses", "Deep"] {
+            assert!(!staged(file), "{file}");
+        }
+        assert!(staged("Main") && staged("Elsewhere"));
+        for (theorem, module) in [(T, "Counter"), (h, "Helper")] {
+            let reason = format!(
+                "its module Kalyx.Proofs.{module} is left out of the base round by the waiver of t"
+            );
+            assert_eq!(
+                status(&done, &unit(theorem)),
+                (Status::Scoped, Some(reason.as_str()))
+            );
+        }
+    }
+
+    #[test]
+    fn a_waived_target_whose_proofs_fail_passes_the_merge_and_the_hard_gates_with_its_statement_unchecked()
+     {
+        // The target proves the statement `S` in its proof module, which
+        // builds neither in its stage nor in that of the base round.
+        let mut fixture = base("waived-merge");
+        run::tests::root_package(&fixture, "kalyx-kernel", "");
+        let target = json!({
+            "name": "t", "module": "T", "start_from": ["crate::f"],
+            "proof_modules": ["Kalyx.Proofs.Counter"],
+            "obligations": [{"id": "s", "theorems": [T]}],
+        });
+        targets(&fixture, &json!([target]));
+        let error = "error: Kalyx/Proofs/Counter.lean:9:22: unsolved goals";
+        let failing = fixture::failing("Kalyx.Proofs.Counter", &[error], 1);
+        lake_script(&fixture, "+Kalyx", &failing);
+        let build = format!("if [ -f Kalyx/Proofs/Counter.lean ]; then\n{failing}fi\n");
+        lake_script(&fixture, "build", &build);
+        hashed(&mut fixture);
+        // Without a waiver, the base round fails.
+        assert_eq!(status(&job(&fixture), A).0, Status::Rejected);
+        // With one, the qualification job leaves the target out, and only
+        // its shard fails.
+        waiver::tests::waive(&fixture, "t", "9999-12-31");
+        let (job, root) = (job(&fixture), fixture.root());
+        let shard = run::tests::shard_phases(root, "target/t/1");
+        let shard = run::tests::gate_shard(&fixture, "target/t/1", shard, run::tests::plenty);
+        let (compared, q) = (lane(&fixture, &job), qualification(&fixture));
+        let written = [&q, &shard, &compared].map(|done| done.written());
+        let conclusions = written
+            .each_ref()
+            .map(|receipt| (receipt.status, receipt.complete));
+        let expected = [
+            (Status::Verified, true),
+            (Status::Rejected, true),
+            (Status::Verified, true),
+        ];
+        assert_eq!(conclusions, expected, "{:?}", compared.failures());
+        assert!(written[2].proof_targets.is_empty());
+        assert!(!stage(&job).join("Kalyx/Proofs/Counter.lean").exists());
+        // The comparator of the lane does not check the statement either.
+        let scoped = "the base round did not audit and verify Kalyx.Proofs.Counter.t: SCOPED";
+        let compared_t = fixture::status(&compared, "comparator/t");
+        assert_eq!(compared_t, (Status::Scoped, Some(scoped)));
+        assert!(commands(&compared, "comparator/t").is_empty());
+        // The merge records the units of the target and its statement, does
+        // not require them and passes, and so does each hard gate over the
+        // audit, the replay of the base round and the comparator; its
+        // conclusion stays REJECTED.
+        let parts = [("q", &q), ("t", &shard), ("a", &compared)];
+        let parts = parts.map(|(name, done)| part(&fixture, name, done));
+        let merged = merge::merge(root, &LAYOUT, &parts, Some(Duration::ZERO));
+        assert_eq!(merged.problems, Vec::<String>::new());
+        let conclusion = (merged.status, merged.complete, merged.passes);
+        assert_eq!(conclusion, (Status::Rejected, true, true));
+        let gates = merged.gates;
+        let gates = [gates.axioms, gates.leanchecker, gates.comparator];
+        assert_eq!(gates, [true, true, true]);
+        let audits = commands(&job, A)
+            .into_iter()
+            .filter(|c| c.site == Site::AxiomAudit);
+        let audit = Vec::from_iter(audits.map(|c| (c.argv.last().cloned(), c.class)));
+        assert_eq!(audit[0], (Some(lean::AUDIT.to_string()), Class::Passed));
+        let audit = commands(&shard, "target/t")
+            .into_iter()
+            .find(|c| c.site == Site::AxiomAudit);
+        assert_eq!(audit.map(|c| c.class), Some(Class::NotRun));
+        assert!(merged.waivers[0].used);
+        assert_eq!(merged.units["target/t"].status, Status::Rejected);
+        let reason =
+            "its module Kalyx.Proofs.Counter is left out of the base round by the waiver of t";
+        let statement = &merged.units[&unit(T)];
+        let statement = (statement.status, statement.reason.as_deref());
+        assert_eq!(statement, (Status::Scoped, Some(reason)));
+        assert_eq!(merged.units["comparator/t"].status, Status::Scoped);
+        let exit = merge::tests::exit(&fixture, &[&parts[0], &parts[1], &parts[2]]);
+        assert_eq!(exit, ExitCode::SUCCESS);
+    }
+
+    /// Writes the lanes `lanes` of `fixture`, each its name and modules.
+    fn lanes_of(fixture: &Fixture, lanes: &[(&str, &[&str], &[&str])]) {
+        let lane = |(name, components, modules): &(&str, &[&str], &[&str])| json!({"name": name, "components": components, "modules": modules});
+        let lanes = json!({"schema": 1, "lanes": Vec::from_iter(lanes.iter().map(lane))});
+        fixture.write(LAYOUT.lanes, &format!("{lanes:#}\n"));
+    }
+
+    /// The base run of the lane `name` of `fixture`.
+    fn lane_run(fixture: &Fixture, name: &str) -> Done {
+        let shard = format!("lane/{name}");
+        let phases = run::tests::shard_phases(fixture.root(), &shard);
+        run::tests::gate_shard(fixture, &shard, phases, run::tests::plenty)
+    }
+
+    #[test]
+    fn a_lane_builds_audits_and_replays_its_own_modules_from_its_root() {
+        // A proof file that nothing imports is built and audited in its
+        // lane, whose root imports it with the other own modules.
+        let mut fixture = base("lane-own");
+        let lone = "module\n\nnamespace Kalyx.Proofs.Lone\n\npublic theorem lone : True := trivial\n\n\
+            end Kalyx.Proofs.Lone\n";
+        fixture.write("verification/Kalyx/Proofs/Lone.lean", lone);
+        let shared = [
+            "Kalyx.Spec.Counter",
+            "Kalyx.Statements.Counter",
+            "Kalyx.Proofs.Counter",
+        ];
+        lanes_of(
+            &fixture,
+            &[
+                ("a", &[], &shared),
+                ("b", &[], &["Kalyx.Proofs.Lone", "Kalyx.Proofs.Main"]),
+            ],
+        );
+        hashed(&mut fixture);
+        let done = lane_run(&fixture, "b");
+        assert_eq!(
+            status(&done, "base/lane/b"),
+            (Status::Verified, None),
+            "{:?}",
+            done.failures()
+        );
+        let root = fs::read_to_string(stage(&done).join("Kalyx.lean")).expect("the root");
+        let imports = Vec::from_iter(
+            root.lines()
+                .filter_map(|line| line.strip_prefix("public import ")),
+        );
+        assert_eq!(imports, ["Kalyx.Proofs.Lone", "Kalyx.Proofs.Main"]);
+        let lines = Vec::from_iter(
+            commands(&done, "base/lane/b")
+                .into_iter()
+                .map(|c| c.argv.join(" ")),
+        );
+        assert!(
+            lines.contains(&BUILD.to_string()) && lines.contains(&AUDIT.to_string()),
+            "{lines:?}"
+        );
+        assert!(lines.contains(&LEANCHECKER.to_string()), "{lines:?}");
+        let audit = fs::read_to_string(stage(&done).join(lean::AUDIT)).expect("the audit file");
+        assert!(audit.contains("`Kalyx.Proofs.Lone,"), "{audit}");
+        assert!(!audit.contains("`Kalyx.Proofs.Counter"), "{audit}");
+        let record = record(&done);
+        assert_eq!(
+            record.theorems["Kalyx.Proofs.Lone.lone"].status,
+            Status::Verified
+        );
+        // The other modules of the stage are those that its own ones may
+        // import; the statement of `S`, of the other lane, is no unit here.
+        assert!(stage(&done).join("Kalyx/Proofs/Counter.lean").is_file());
+        assert!(!done.receipt.units.contains_key(&unit(T)));
+        let held = done.receipt.lane.clone().expect("the lane");
+        assert_eq!(held.modules, ["Kalyx.Proofs.Lone", "Kalyx.Proofs.Main"]);
+        // Each public constant with its kind and the fingerprint of its type
+        // and universe parameters, the same for the same type.
+        let split = |c: &String| Vec::from_iter(c.split(' ').map(String::from));
+        let constants = Vec::from_iter(held.constants.iter().map(split));
+        let named = Vec::from_iter(constants.iter().map(|c| (c[0].as_str(), c[1].as_str())));
+        let theorems = [
+            ("Kalyx.Proofs.Lone.lone", "theorem"),
+            ("Kalyx.Proofs.Main.m", "theorem"),
+        ];
+        assert_eq!(named, theorems);
+        let prints = Vec::from_iter(constants.iter().map(|c| c[2..].join(" ")));
+        assert!(
+            prints[0].ends_with("[]") && prints[0] == prints[1],
+            "{prints:?}"
+        );
+        // The replay records its module, seconds and an upper bound of its
+        // largest process.
+        let replay = &record.leanchecker;
+        assert_eq!(
+            (replay.module.as_str(), replay.mode.as_str()),
+            ("Kalyx", "fresh")
+        );
+        let command = commands(&done, "base/lane/b")
+            .into_iter()
+            .find(|c| c.site == Site::Leanchecker && c.argv.join(" ") == LEANCHECKER);
+        assert_eq!(Some(replay.seconds), command.map(|c| c.seconds));
+        assert!(replay.max_rss.is_some_and(|rss| rss > 0));
+    }
+
+    #[test]
+    fn a_lean_file_outside_the_namespaces_rejects_the_round_of_a_lane() {
+        let mut fixture = base("lane-outside");
+        fixture.write("verification/Other/Foo.lean", "module\n");
+        hashed(&mut fixture);
+        let done = job(&fixture);
+        let outside = "is a Lean file outside verification/Kalyx/ and verification/externals/";
+        let problem = format!("verification/Other/Foo.lean {outside}");
+        assert_eq!(record(&done).problems, std::slice::from_ref(&problem));
+        assert_eq!(status(&done, A), (Status::Rejected, Some(problem.as_str())));
+        assert!(!stage(&done).join("Other/Foo.lean").exists());
+    }
+
+    #[test]
+    fn a_declaration_added_without_the_kernel_fails_the_replay_of_the_lane_that_holds_it() {
+        // In a proof module of the second lane, and in the external
+        // declarations of a target of that lane.
+        let module = "Kalyx.Proofs.Hack";
+        let proof = hack(module, "public import Kalyx.Statements.Counter\n");
+        let external = hack("KalyxGen.P", "public import Aeneas\n");
+        for (label, file) in [
+            ("lane-hack-proof", "Kalyx/Proofs/Hack.lean"),
+            ("lane-hack-external", "KalyxGen/P/FunsExternal.lean"),
+        ] {
+            let mut fixture = base(label);
+            run::tests::root_package(&fixture, "kalyx-kernel", "");
+            targets(&fixture, &json!([planned("p")]));
+            shape_with_template(&fixture);
+            let template = fixture
+                .root()
+                .join("artifacts/shape-p/KalyxGen/P/FunsExternal_Template.lean");
+            if file.starts_with("KalyxGen") {
+                fs::write(&template, &external).expect("the template");
+            }
+            fixture.write(
+                "verification/Kalyx/Statements/P.lean",
+                "module\n\npublic import KalyxGen.P.Funs\n",
+            );
+            fixture.write("verification/Kalyx/Proofs/Hack.lean", &proof);
+            let lanes: [(&str, &[&str], &[&str]); 2] = [
+                (
+                    "a",
+                    &[],
+                    &[
+                        "Kalyx.Spec.Counter",
+                        "Kalyx.Statements.Counter",
+                        "Kalyx.Proofs.Counter",
+                        "Kalyx.Proofs.Main",
+                    ],
+                ),
+                ("b", &["P"], &["Kalyx.Proofs.Hack", "Kalyx.Statements.P"]),
+            ];
+            lanes_of(&fixture, &lanes);
+            let module = file.trim_end_matches(".lean").replace('/', ".");
+            let check = format!(
+                "if [ -f {file} ] && grep -qx 'public import {module}' Kalyx.lean; then\n{}fi\n",
+                log(&kernel_report(&module), 1)
+            );
+            lake_script(&fixture, "leanchecker-Kalyx", &check);
+            hashed(&mut fixture);
+            // The first lane replays its root, which does not import the
+            // file, and passes; the second fails, and so does the hard gate.
+            let first = lane_run(&fixture, "a");
+            assert_eq!(
+                status(&first, "base/lane/a"),
+                (Status::Verified, None),
+                "{label}"
+            );
+            let compared = run::tests::comparator_run(&fixture, &LAYOUT, "a", None);
+            let second = lane_run(&fixture, "b");
+            let replayed = commands(&second, "base/lane/b")
+                .into_iter()
+                .find(|c| c.argv.join(" ") == LEANCHECKER);
+            assert_eq!(
+                replayed.map(|c| c.class),
+                Some(Class::ProofFailure),
+                "{label}"
+            );
+            assert_eq!(
+                status(&second, "base/lane/b").0,
+                Status::Rejected,
+                "{label}"
+            );
+            let other = run::tests::comparator_run(&fixture, &LAYOUT, "b", None);
+            let job = qualification(&fixture);
+            let parts = [("q", &job), ("a", &compared), ("b", &other)];
+            let parts = parts.map(|(name, done)| part(&fixture, name, done));
+            let merged = merge::merge(fixture.root(), &LAYOUT, &parts, Some(Duration::ZERO));
+            assert_eq!(merged.problems, Vec::<String>::new(), "{label}");
+            assert_eq!(
+                (merged.gates.leanchecker, merged.status),
+                (false, Status::Rejected),
+                "{label}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_qualification_job_rejects_a_recorded_statement_hash_that_was_not_updated() {
+        let mut fixture = base("job-stale-hash");
+        hashed(&mut fixture);
+        assert_eq!(
+            status(&qualification(&fixture), PHASE),
+            (Status::Verified, None)
+        );
+        let recorded = hash(&mut fixture);
+        let spec = captured("Kalyx/Spec/Counter.lean").replace("n + 1", "n + 2");
+        fixture.write("verification/Kalyx/Spec/Counter.lean", &spec);
+        fixture.commit_all();
+        let computed = hash(&mut fixture);
+        let done = qualification(&fixture);
+        let problem = format!(
+            "{} records {recorded}, the statement side of the snapshot is {computed}",
+            LAYOUT.statements
+        );
+        assert_eq!(
+            status(&done, PHASE),
+            (Status::Rejected, Some(problem.as_str()))
+        );
+        // A lane does not compute it.
+        assert_eq!(
+            job(&fixture)
+                .written()
+                .base
+                .expect("a base record")
+                .statement_hash,
+            Hash::default()
+        );
+    }
+
+    #[test]
+    fn a_module_of_no_lane_is_held_by_no_part_and_the_merge_reports_it() {
+        // `Kalyx.Proofs.Main` is in no lane: neither the qualification job
+        // nor the lane holds or builds it from its root, and the merge finds
+        // it in the list of the job, held by no part.
+        let mut fixture = base("no-lane");
+        let counter = [
+            "Kalyx.Spec.Counter",
+            "Kalyx.Statements.Counter",
+            "Kalyx.Proofs.Counter",
+        ];
+        lanes_of(&fixture, &[("a", &[], &counter)]);
+        hashed(&mut fixture);
+        let main = "Kalyx.Proofs.Main".to_string();
+        let job = qualification(&fixture);
+        assert_eq!(status(&job, PHASE), (Status::Verified, None));
+        let held = job
+            .receipt
+            .lane
+            .clone()
+            .expect("the lane record of the job");
+        assert_eq!(held.modules, ["Kalyx.Qualification.Arithmetic"]);
+        let listed = job
+            .receipt
+            .handwritten
+            .clone()
+            .expect("the list of the job");
+        assert_eq!(listed.get(&main).map(String::as_str), Some("shared"));
+        let compared = lane(&fixture, &self::job(&fixture));
+        for done in [&job, &compared] {
+            assert!(!record(done).modules.contains(&main), "{:?}", record(done));
+        }
+        let parts = [("q", &job), ("a", &compared)].map(|(name, done)| part(&fixture, name, done));
+        let merged = merge::merge(fixture.root(), &LAYOUT, &parts, Some(Duration::ZERO));
+        let problem = format!("the hand-written module {main} is held by no part");
+        assert_eq!(merged.problems, [problem]);
+        assert!(!merged.checks.coverage && merged.checks.names);
+        assert_eq!(
+            (merged.status, merged.complete),
+            (Status::ToolFailure, false)
+        );
     }
 }
