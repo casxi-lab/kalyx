@@ -756,9 +756,10 @@ impl<T> Settled<T> {
 
 /// Where a cap was reached inside the library.
 ///
-/// No method of this release has a cap of its own, so there is one general
-/// variant. A method family that brings a cap adds a variant that names its
-/// place, with a fixed diagnostic text, in the release that brings it.
+/// `ElementarySeries` names an elementary series that did not reach its error
+/// target within its iteration bound. A method family that brings a cap adds a
+/// variant that names its place, with a fixed diagnostic text, in the release
+/// that brings it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(
     not(test),
@@ -768,8 +769,9 @@ impl<T> Settled<T> {
     )
 )]
 pub(crate) enum Cap {
-    /// A method reached the iteration bound that its caller gave it.
-    IterationBound,
+    /// An elementary series did not reach its error target within the
+    /// iteration bound.
+    ElementarySeries,
 }
 
 impl Cap {
@@ -784,7 +786,9 @@ impl Cap {
     )]
     pub(crate) fn message(self) -> String {
         match self {
-            Self::IterationBound => String::from("iteration bound reached"),
+            Self::ElementarySeries => String::from(
+                "elementary series did not reach its error target within the iteration bound",
+            ),
         }
     }
 }
@@ -875,6 +879,11 @@ mod tests {
         MathState::IterationLimit,
     ];
 
+    const CAPS: &[Cap] = &[Cap::ElementarySeries];
+
+    const ELEMENTARY_SERIES_MESSAGE: &str =
+        "elementary series did not reach its error target within the iteration bound";
+
     const FAULTS: [FaultKind; 16] = [
         FaultKind::Syntax,
         FaultKind::UnknownSymbol,
@@ -934,10 +943,12 @@ mod tests {
     fn settle_partitions_runs_into_values_states_and_errors() {
         assert_eq!(settle(Ok(7)).unwrap(), Settled::Value(7));
         for state in STATES {
-            assert_eq!(
-                settle::<u8>(Err(Halt::Stop(state, Cap::IterationBound))).unwrap(),
-                Settled::State(state)
-            );
+            for &cap in CAPS {
+                assert_eq!(
+                    settle::<u8>(Err(Halt::Stop(state, cap))).unwrap(),
+                    Settled::State(state)
+                );
+            }
         }
         for error in failures() {
             let settled = settle::<u8>(Err(error.clone().into())).unwrap_err();
@@ -950,10 +961,12 @@ mod tests {
     fn evaluation_stop_keeps_stops_and_errors_and_names_caps() {
         assert_eq!(evaluation_stop(Ok("decided"), "capped").unwrap(), "decided");
         for state in STATES {
-            assert_eq!(
-                evaluation_stop(Err(Halt::Stop(state, Cap::IterationBound)), "capped").unwrap(),
-                "capped"
-            );
+            for &cap in CAPS {
+                assert_eq!(
+                    evaluation_stop(Err(Halt::Stop(state, cap)), "capped").unwrap(),
+                    "capped"
+                );
+            }
         }
         for error in failures() {
             let stopped = evaluation_stop(Err(error.clone().into()), "capped").unwrap_err();
@@ -961,10 +974,39 @@ mod tests {
         }
     }
 
-    // Carried over: the diagnostic text of a cap is fixed.
+    // Carried over: the diagnostic text of each cap is fixed.
     #[test]
     fn caps_have_fixed_messages() {
-        assert_eq!(Cap::IterationBound.message(), "iteration bound reached");
+        for &cap in CAPS {
+            let expected = match cap {
+                Cap::ElementarySeries => ELEMENTARY_SERIES_MESSAGE,
+            };
+            assert_eq!(cap.message(), expected);
+        }
+    }
+
+    // An elementary-series stop settles to its state without turning into an
+    // error and preserves the cap variant and its fixed diagnostic text.
+    #[test]
+    fn an_elementary_series_stop_settles_to_its_state() {
+        let halt = Halt::Stop(MathState::IterationLimit, Cap::ElementarySeries);
+        let cloned = halt.clone();
+        match &halt {
+            Halt::Stop(state, cap) => {
+                assert_eq!(*state, MathState::IterationLimit);
+                assert_eq!(*cap, Cap::ElementarySeries);
+                assert_eq!(cap.message(), ELEMENTARY_SERIES_MESSAGE);
+            }
+            Halt::Error(error) => panic!("expected stop, got error: {error:?}"),
+        }
+        assert_eq!(
+            settle::<u8>(Err(halt)).unwrap(),
+            Settled::State(MathState::IterationLimit)
+        );
+        assert_eq!(
+            evaluation_stop::<&str>(Err(cloned), "series_capped").unwrap(),
+            "series_capped"
+        );
     }
 
     // Carried over: the accessors of the result-state carrier.
@@ -1034,8 +1076,17 @@ mod tests {
     #[test]
     fn each_math_state_settles_into_a_state() {
         for state in STATES {
-            let settled = settle::<u8>(Err(Halt::Stop(state, Cap::IterationBound))).unwrap();
-            assert_eq!(settled.state(), Some(state));
+            match state {
+                MathState::NotConverged
+                | MathState::Unevaluated
+                | MathState::NotApplicable
+                | MathState::Undecided
+                | MathState::IterationLimit => {}
+            }
+            for &cap in CAPS {
+                let settled = settle::<u8>(Err(Halt::Stop(state, cap))).unwrap();
+                assert_eq!(settled.state(), Some(state));
+            }
         }
     }
 
@@ -1044,8 +1095,10 @@ mod tests {
     #[test]
     fn a_math_state_is_never_an_error_and_a_value_never_a_state() {
         for state in STATES {
-            assert!(settle::<u8>(Err(Halt::Stop(state, Cap::IterationBound))).is_ok());
-            assert!(evaluation_stop(Err(Halt::Stop(state, Cap::IterationBound)), 0_u8).is_ok());
+            for &cap in CAPS {
+                assert!(settle::<u8>(Err(Halt::Stop(state, cap))).is_ok());
+                assert!(evaluation_stop(Err(Halt::Stop(state, cap)), 0_u8).is_ok());
+            }
         }
         assert!(!settle(Ok(0_u8)).unwrap().is_state());
     }
