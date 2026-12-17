@@ -80,25 +80,40 @@ fails:
    For every target of the package, `Cargo.toml` forbids `unsafe` code and
    denies floating-point arithmetic, `unwrap`, `expect`, `panic!`,
    `unreachable!`, `todo!`, `unimplemented!` and an `#[allow]` without a
-   `reason`; `clippy.toml` allows `unwrap`, `expect` and `panic!` in tests,
-   and disallows the transcendental functions of the platform math library
-   (listed [below](#guard)) as methods of `f32` and `f64` and of the `Float`
-   and `Real` traits of num-traits. Clippy resolves the type, so a call
-   through a type alias or a generic parameter is caught too; this applies
-   to tests as well;
-6. `kalyx-allocation`: `cargo fmt --all --check`, `cargo clippy
+   `reason` (non-test suppression of `clippy::float_arithmetic` is restricted
+   by the `guard` step solely to `src/binary64/primitive.rs`); `clippy.toml`
+   allows `unwrap`, `expect` and `panic!` in tests, and disallows 115 methods
+   across every target (including tests): the 25 transcendental functions of
+   the platform math library (listed [below](#guard)) as methods of `f32` and
+   `f64` and of the `Float` and `Real` traits of num-traits, plus 15 `f64`
+   methods forbidden on the reproducible floating-point path (`powi`, `floor`,
+   `ceil`, `round`, `round_ties_even`, `trunc`, `fract`, `rem_euclid`,
+   `div_euclid`, `min`, `max`, `minimum`, `maximum`, `clamp`, and `mul_add`,
+   where `mul_add` may only be allowed inside top-level `fn fma` of
+   `src/binary64/primitive.rs`). Clippy resolves the type, so a call through
+   a type alias or a generic parameter is caught too; this applies to tests
+   as well;
+6. `kalyx-symbols`: builds the `kalyx` library target in both `dev` and
+   `release` profiles (`cargo build --lib --locked` and `cargo build --lib
+   --release --locked`) and inspects every compiled object member inside the
+   resulting `.rlib` archives (64-bit Mach-O `LC_SYMTAB` and 64-bit ELF
+   `SHT_SYMTAB`/`SHT_DYNSYM`), failing if any object references or exports a
+   platform math library (`libm`) or library `fma`/`fmaf` symbol, as the
+   [binary64 contract](docs/components/binary64/contract.md#guardrails)
+   describes;
+7. `kalyx-allocation`: `cargo fmt --all --check`, `cargo clippy
    --all-targets --locked` with warnings as errors, `cargo test --locked`,
    which tests the verdict of the check on the runs that it rejects, and
    `cargo run --locked` on the [allocation check](#allocation-check) in
    `checks/allocation/`;
-7. `lean`: the source rules of the hand-written Lean in `verification/`, as
+8. `lean`: the source rules of the hand-written Lean in `verification/`, as
    [formal verification](docs/formal-verification.md#source-rules) states;
-8. `subset`: the mechanical checks of the provable subset on the files of
+9. `subset`: the mechanical checks of the provable subset on the files of
    the module list of the contracts, and the compile-fail cases of the
    package, as [formal verification](docs/formal-verification.md#checks-in-cargo-xtask-check)
    states;
-9. `guard`: the rules of the package that the compiler and Clippy do not
-   check, described [below](#guard).
+10. `guard`: the rules of the package that the compiler and Clippy do not
+    check, described [below](#guard).
 
 The `docs`, `workflows`, `lean` and `guard` steps read only files that Git
 tracks, so build output and ignored files do not change the result. The
@@ -170,23 +185,42 @@ holds:
   built as `Self`, through an inferred `Default::default()` or through a
   conversion such as `From`; review keeps those to the command entry and
   the program;
-- a path that starts with `std` and that
-  [guard/std-paths.txt](guard/std-paths.txt) does not permit.
+- a path that starts with `std`, or a `std`-only `f64` primitive method
+  (`f64::sqrt`, `f64::mul_add`), that
+  [guard/std-paths.txt](guard/std-paths.txt) does not permit;
+- outside `src/binary64/primitive.rs`, any non-test `allow` or `expect`
+  attribute (directly, inside a non-test `cfg_attr`, or inside a macro body)
+  suppressing `clippy::float_arithmetic` or `float_arithmetic`; anywhere in
+  non-test code, an `allow` or `expect` of the broad lint groups
+  `clippy::restriction`, `clippy::style`, `clippy::all`, or `warnings`;
+- outside `src/binary64.rs` and `src/binary64/`, any reference to the
+  `binary64` module or `Binary64` type (`use` import, qualified path, type
+  reference, macro token, or nested `mod binary64` outside `src/lib.rs`);
+- outside top-level `fn fma` of `src/binary64/primitive.rs`, any call
+  `.mul_add(`, path `f32::mul_add` or `f64::mul_add`, or `allow`/`expect` of
+  `clippy::disallowed_methods`; inside that `fn fma`, any of the other 14
+  disallowed `f64` methods (`powi`, `floor`, `ceil`, `round`,
+  `round_ties_even`, `trunc`, `fract`, `rem_euclid`, `div_euclid`, `min`,
+  `max`, `minimum`, `maximum`, `clamp`); and anywhere in non-test code, an
+  explicit path `f64::name` for any of those 14 methods.
 
-An entry of `guard/std-paths.txt` is a `std` path of at least two segments
-and permits that path and every path below it: `std::fmt` permits
-`std::fmt::Display`, and `std::io::Write` permits `std::io::Write::flush` but
-not `std::io::WriteFmt`. The guard checks the paths in `use` declarations,
-expressions, types, patterns, macros and attributes, and expands `use` trees
-first: `use std::{fmt, io::Write};` names `std::fmt` and `std::io::Write`,
-and a glob `use std::fmt::*;` names `std::fmt`. Importing a module, as in
-`use std::io;`, therefore needs the module itself in the list. The list holds
-the process interface of the program (arguments, standard streams, the exit
-code and `std::time::Instant`) and the std re-exports of basic types and
-traits of core and alloc. It never holds, and the guard rejects an entry that
-would permit, `std::thread`, `std::thread_local`, `HashMap`, `HashSet`, the
-rest of `hash_map` and `hash_set`, `RandomState`, `SystemTime`,
-`UNIX_EPOCH` or `catch_unwind`.
+An entry of `guard/std-paths.txt` is either a `std::...` path of at least two
+segments or an `f64::...` path of two segments naming a `std`-only `f64`
+primitive method. A `std::` entry permits that path and every path below it:
+`std::fmt` permits `std::fmt::Display`, and `std::io::Write` permits
+`std::io::Write::flush` but not `std::io::WriteFmt`. The guard checks the
+paths in `use` declarations, expressions, types, patterns, macros and
+attributes, and expands `use` trees first: `use std::{fmt, io::Write};` names
+`std::fmt` and `std::io::Write`, and a glob `use std::fmt::*;` names
+`std::fmt`. Importing a module, as in `use std::io;`, therefore needs the
+module itself in the list. The list holds the process interface of the program
+(arguments, standard streams, the exit code and `std::time::Instant`), the std
+re-exports of basic types and traits of core and alloc, and the two permitted
+`std`-only `f64` primitive methods (`f64::mul_add` and `f64::sqrt`). It never
+holds, and the guard rejects an entry that would permit, `std::thread`,
+`std::thread_local`, `HashMap`, `HashSet`, the rest of `hash_map` and
+`hash_set`, `RandomState`, `SystemTime`, `UNIX_EPOCH`, `catch_unwind`, or any
+`f64` transcendental function of the platform math library.
 
 `Cargo.lock` may hold only the package itself and the packages named in
 [guard/crates.txt](guard/crates.txt), one name per line: today the `num-*`

@@ -10,7 +10,12 @@
 //!   hash containers, `RandomState`, `SystemTime`, `thread_local!`,
 //!   `catch_unwind`, `static mut`, the transcendental functions of the
 //!   platform math library, constructing `Context` outside the command entry
-//!   and the program, and `std` paths that [`STD_PATHS`] does not permit.
+//!   and the program, suppressing `clippy::float_arithmetic` outside
+//!   `src/binary64/primitive.rs`, referencing `binary64` or `Binary64` outside
+//!   `src/binary64.rs` and `src/binary64/`, calling `mul_add` or suppressing
+//!   `clippy::disallowed_methods` outside `fn fma` of
+//!   `src/binary64/primitive.rs`, and `std` or `f64` primitive paths that
+//!   [`STD_PATHS`] does not permit.
 //!   The file of a module that only test code declares, as
 //!   `#[cfg(test)] mod name;`, and the files of its submodules are skipped;
 //!   a file that a scanned file declares as non-test code is scanned. Such a
@@ -29,11 +34,13 @@
 //!
 //! An allow list holds one entry per line; blank lines and lines that start
 //! with `#` are skipped. An entry of [`STD_PATHS`] is a path such as
-//! `std::io::stdin` of at least two segments. It permits a `std` path that
-//! equals it or lies below it: `std::fmt` permits `std::fmt::Display`, and
-//! `std::io::Write` permits `std::io::Write::flush` but not
-//! `std::io::WriteFmt`. An entry may not name, contain or lie below a path
-//! of [`DENIED_STD`]. An entry of [`CRATES`] is a package name.
+//! `std::io::stdin` (at least two segments) or `f64::sqrt` (two segments).
+//! A `std::` entry permits a `std` path that equals it or lies below it:
+//! `std::fmt` permits `std::fmt::Display`, and `std::io::Write` permits
+//! `std::io::Write::flush` but not `std::io::WriteFmt`. An entry may not name,
+//! contain or lie below a path of [`DENIED_STD`], and an `f64::` entry may not
+//! name a transcendental function of [`scan::LIBM`]. An entry of [`CRATES`] is
+//! a package name.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -233,13 +240,19 @@ fn std_entries(text: &str, problems: &mut Vec<String>) -> Vec<String> {
     let mut valid: Vec<String> = Vec::new();
     for (line, entry) in entries(text) {
         let segments: Vec<&str> = entry.split("::").collect();
-        let problem = if segments[0] != "std"
+        let problem = if !matches!(segments[0], "std" | "f64")
             || segments.len() < 2
+            || (segments[0] == "f64" && segments.len() != 2)
             || !segments.iter().all(|segment| is_identifier(segment))
         {
-            Some("is not a path `std::...` of at least two segments".to_string())
+            Some("is not a path `std::...` or `f64::...` of at least two segments".to_string())
         } else if valid.iter().any(|seen| seen == entry) {
             Some("is listed twice".to_string())
+        } else if segments[0] == "f64" && scan::LIBM.contains(&segments[1]) {
+            Some(
+                "would permit a transcendental function of the platform math library, which is never allowed"
+                    .to_string(),
+            )
         } else {
             DENIED_STD
                 .iter()
@@ -982,7 +995,82 @@ mod tests {
             &mut problems,
         );
         assert_eq!(problems, Vec::<String>::new());
-        assert!(!std.is_empty() && !crates.is_empty());
+        assert_eq!(std.len(), 40);
+        assert!(std.contains(&"f64::mul_add".to_string()));
+        assert!(std.contains(&"f64::sqrt".to_string()));
+        assert_eq!(
+            std.iter()
+                .filter(|entry| entry.starts_with("f64::"))
+                .count(),
+            2
+        );
+        assert!(!crates.is_empty());
         assert!(crates.iter().all(|name| !denied_crate(name)));
+    }
+
+    #[test]
+    fn validates_f64_primitive_entries_in_std_paths() {
+        let list = "std::fmt\nf64::mul_add\nf64::sqrt\nf64::sqrt\nf64\nf64::\nf64::a::b\nf32::sqrt\nf64::sin\nstd::process::ExitCode\n";
+        let found = problems(&[(STD_PATHS, list)]);
+        let expected = [
+            "guard/std-paths.txt:4: `f64::sqrt` is listed twice",
+            "guard/std-paths.txt:5: `f64` is not a path",
+            "guard/std-paths.txt:6: `f64::` is not a path",
+            "guard/std-paths.txt:7: `f64::a::b` is not a path",
+            "guard/std-paths.txt:8: `f32::sqrt` is not a path",
+            "guard/std-paths.txt:9: `f64::sin` would permit a transcendental function",
+        ];
+        assert_eq!(found.len(), expected.len(), "{found:?}");
+        for (problem, start) in found.iter().zip(expected) {
+            assert!(problem.starts_with(start), "{problem} / {start}");
+        }
+        assert_eq!(check(&tree(&[(STD_PATHS, list)])).std_paths, 4);
+    }
+
+    #[test]
+    fn float_allowlist_equals_the_single_primitive_module_and_adds_zero_baseline_entries() {
+        assert_eq!(
+            scan::FLOAT_ARITHMETIC_ALLOWLIST,
+            ["src/binary64/primitive.rs"]
+        );
+        let tree = Tree::load(&repo::root()).expect("the tracked files");
+        let report = check(&tree);
+        assert_eq!(report.problems, Vec::<String>::new());
+        for file in &report.files {
+            assert!(
+                !scan::FLOAT_ARITHMETIC_ALLOWLIST.contains(&file.as_str()),
+                "existing baseline module {file} must not be on the float allowlist"
+            );
+        }
+    }
+
+    #[test]
+    fn guard_rejects_binary64_leak_float_allow_and_mul_add_outside_primitive_fma() {
+        let found = problems(&[
+            ("src/number.rs", "use crate::binary64::Binary64;\n"),
+            (
+                "src/eval.rs",
+                "#[allow(clippy::float_arithmetic, reason = \"unapproved\")]\npub fn f(x: f64) -> f64 { x + 1.0 }\n",
+            ),
+            (
+                "src/binary64/other.rs",
+                "pub fn f(a: f64, b: f64, c: f64) -> f64 { a.mul_add(b, c) }\n",
+            ),
+        ]);
+        assert!(
+            found.iter().any(|p| p.contains("src/number.rs:1:")
+                && p.contains("`binary64` may not be referenced")),
+            "{found:?}"
+        );
+        assert!(
+            found.iter().any(|p| p.contains("src/eval.rs:1:")
+                && p.contains("`clippy::float_arithmetic` may be allowed only in")),
+            "{found:?}"
+        );
+        assert!(
+            found.iter().any(|p| p.contains("src/binary64/other.rs:1:")
+                && p.contains(".mul_add( is allowed only inside `fn fma`")),
+            "{found:?}"
+        );
     }
 }

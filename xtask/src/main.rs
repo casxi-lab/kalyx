@@ -12,6 +12,7 @@ mod scan;
 #[cfg(test)]
 mod scratch;
 mod subset;
+mod symbols;
 mod workflows;
 
 use std::path::PathBuf;
@@ -28,7 +29,7 @@ pub struct Command {
 pub const COMMANDS: &[Command] = &[
     Command {
         name: "check",
-        about: "Run the format, Clippy and test checks of xtask, the documentation, commit message and workflow checks, the format, Clippy and test checks of the kalyx package, its allocation check, the Lean source and provable-subset checks and its guard; with --receipt <path>, also write a JSON receipt of the run",
+        about: "Run the format, Clippy and test checks of xtask, the documentation, commit message and workflow checks, the format, Clippy, test, symbol and allocation checks of the kalyx package, the Lean source and provable-subset checks and its guard; with --receipt <path>, also write a JSON receipt of the run",
         subcommands: &[],
     },
     Command {
