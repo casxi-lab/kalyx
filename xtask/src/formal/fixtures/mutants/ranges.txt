@@ -1,0 +1,26 @@
+# Lean 4.35.0 on darwin-arm64 in the environment of the gate: `lake env lean Ranges.lean` in a stage with `Fixture.lean` as `Kalyx/Proofs/Fixture.lean`, for the modules `Kalyx.Proofs.Fixture Kalyx.Proofs.Missing`, exit 0
+kalyx-range Kalyx.Proofs.Fixture 27 17 27 20 definition Kalyx.Proofs.Fixture.instBEqPoint
+kalyx-range Kalyx.Proofs.Fixture 30 2 30 7 other Kalyx.Proofs.Fixture.Color.red
+kalyx-range Kalyx.Proofs.Fixture 25 2 25 3 definition Kalyx.Proofs.Fixture.Point.x
+kalyx-range Kalyx.Proofs.Fixture 35 0 35 45 definition Kalyx.Proofs.Fixture.instInhabitedPoint
+kalyx-range Kalyx.Proofs.Fixture 24 0 27 20 other Kalyx.Proofs.Fixture.Point
+kalyx-range Kalyx.Proofs.Fixture 27 17 27 20 definition Kalyx.Proofs.Fixture.instBEqPoint.beq
+kalyx-range Kalyx.Proofs.Fixture 33 18 33 21 definition Kalyx.Proofs.Fixture.instBEqColor.beq
+kalyx-range Kalyx.Proofs.Fixture 43 0 43 70 theorem Kalyx.Proofs.Fixture.uses_instance
+kalyx-range Kalyx.Proofs.Fixture 33 18 33 21 definition Kalyx.Proofs.Fixture.instBEqColor
+kalyx-range Kalyx.Proofs.Fixture 29 0 31 9 other Kalyx.Proofs.Fixture.Color
+kalyx-range Kalyx.Proofs.Fixture 14 0 15 6 theorem Kalyx.Proofs.Fixture.plain
+kalyx-range Kalyx.Proofs.Fixture 17 0 18 6 theorem Kalyx.Proofs.Fixture.hidden
+kalyx-range Kalyx.Proofs.Fixture 24 17 24 22 other Kalyx.Proofs.Fixture.Point.mk
+kalyx-range Kalyx.Proofs.Fixture 20 0 20 42 definition Kalyx.Proofs.Fixture.double
+kalyx-range Kalyx.Proofs.Fixture 37 0 39 33 definition Kalyx.Proofs.Fixture.withHelper
+kalyx-range Kalyx.Proofs.Fixture 11 0 12 52 theorem Kalyx.Proofs.Fixture.documented
+kalyx-range Kalyx.Proofs.Fixture 31 2 31 9 other Kalyx.Proofs.Fixture.Color.green
+kalyx-range Kalyx.Proofs.Fixture 27 11 27 15 definition Kalyx.Proofs.Fixture.instReprPoint
+kalyx-range Kalyx.Proofs.Fixture 26 2 26 3 definition Kalyx.Proofs.Fixture.Point.y
+kalyx-range Kalyx.Proofs.Fixture 27 11 27 15 definition Kalyx.Proofs.Fixture.instReprPoint.repr
+kalyx-range Kalyx.Proofs.Fixture 39 2 39 33 definition Kalyx.Proofs.Fixture.withHelper.helper
+kalyx-range Kalyx.Proofs.Fixture 22 0 22 31 definition Kalyx.Proofs.Fixture.Pair
+kalyx-range Kalyx.Proofs.Fixture 46 0 46 48 theorem Kalyx.Proofs.Fixture.after_omit
+kalyx-ranges-module Kalyx.Proofs.Fixture 23
+kalyx-ranges-missing Kalyx.Proofs.Missing

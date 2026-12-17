@@ -1,0 +1,23 @@
+# Lean 4.35.0 on darwin-arm64 in the environment of the gate: `lake build --no-cache --wfail +Kalyx` in a stage of the calibration target with the mutant `alloc-bound`, exit 1; <stage>, <backend> and <lean> replace absolute paths
+✔ [1803/1806] Built KalyxGen.Calibration.Types (1.8s)
+✔ [1804/1806] Built KalyxGen.Calibration.Funs (1.7s)
+✔ [1805/1806] Built Kalyx.Calibration.Statements (1.6s)
+✖ [1806/1806] Building Kalyx.Proofs.Calibration (2.7s)
+trace: .> LEAN_PATH=<backend>/.lake/packages/Cli/.lake/build/lib/lean:<backend>/.lake/packages/batteries/.lake/build/lib/lean:<backend>/.lake/packages/Qq/.lake/build/lib/lean:<backend>/.lake/packages/aesop/.lake/build/lib/lean:<backend>/.lake/packages/proofwidgets/.lake/build/lib/lean:<backend>/.lake/packages/importGraph/.lake/build/lib/lean:<backend>/.lake/packages/LeanSearchClient/.lake/build/lib/lean:<backend>/.lake/packages/plausible/.lake/build/lib/lean:<backend>/.lake/packages/mathlib/.lake/build/lib/lean:<backend>/.lake/build/lib/lean:<stage>/calibration/.lake/build/lib/lean <lean>/bin/lean <stage>/calibration/Kalyx/Proofs/Calibration.lean -o <stage>/calibration/.lake/build/lib/lean/Kalyx/Proofs/Calibration.olean -i <stage>/calibration/.lake/build/lib/lean/Kalyx/Proofs/Calibration.ilean -c <stage>/calibration/.lake/build/ir/Kalyx/Proofs/Calibration.c --setup <stage>/calibration/.lake/build/ir/Kalyx/Proofs/Calibration.setup.json --json
+error: Kalyx/Proofs/Calibration.lean:120:2: unsolved goals
+case hmax
+t : table.Table
+hused : ↑t.used ≤ ↑t.capacity
+h✝ : t.used ≤ t.capacity
+⊢ ↑t.used + ↑1#u32 ≤ U32.max
+
+t : table.Table
+hused : ↑t.used ≤ ↑t.capacity
+h✝ : t.used ≤ t.capacity
+i : U32
+_ : [> let i ← t.used + 1#u32 <]
+i_post : ↑i = ↑t.used + 1
+⊢ ↑t.used < ↑t.capacity ∧ ↑i = ↑t.used + 1
+Some required targets logged failures:
+- Kalyx.Proofs.Calibration
+error: build failed
