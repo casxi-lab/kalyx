@@ -8,15 +8,18 @@ allow-panic-in-tests = true
 # Methods disallowed across every target (including tests):
 # 1. The transcendental functions of the platform math library, which give
 #    results that differ between platforms, on `f32`, `f64` and the `Float`
-#    and `Real` traits of num-traits.
-# 2. The `f64` methods forbidden on the reproducible binary64 path: integer
-#    powers via `powi`, rounding and Euclidean remainder/division routines,
-#    min/max/clamp methods whose NaN and signed-zero rules do not match the
-#    binary64 contract, and `mul_add` (allowed only inside `fn fma` of
-#    `src/binary64/primitive.rs`).
-# Clippy resolves the type, so a call through a type alias, a generic parameter
-# or a trait is caught as well as direct method and path calls; the guard step
-# of `cargo xtask check` enforces the source rules in non-test code.
+#    and `Real` traits of num-traits (100 entries).
+# 2. The 15 inherent `f64` methods forbidden on the reproducible binary64 path:
+#    integer powers via `powi`, rounding and Euclidean remainder/division
+#    routines, min/max/clamp methods whose NaN and signed-zero rules do not
+#    match the binary64 contract, and `mul_add` (allowed only inside top-level
+#    `fn fma` of `src/binary64/primitive.rs`).
+# Clippy resolves types so calls resolving to those inherent `f64` methods
+# (including through type aliases) and to the 100 libm entries on `f32`, `f64`,
+# `Float`, and `Real` are caught across every target. The `guard` step of
+# `cargo xtask check` additionally catches trait-path forms (`Float::*`,
+# `FloatCore::*`, `Real::*`, `MulAdd::*`, `::mul_add`), `abs_sub`, and
+# non-test `allow`/`expect` suppressions.
 disallowed-methods = [
     { path = "f32::sin", reason = "a transcendental function of the platform math library" },
     { path = "f32::cos", reason = "a transcendental function of the platform math library" },

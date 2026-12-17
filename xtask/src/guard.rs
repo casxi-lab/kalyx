@@ -9,11 +9,11 @@
 //!   passes the source scan of [`scan`](crate::scan), which rejects threads,
 //!   hash containers, `RandomState`, `SystemTime`, `thread_local!`,
 //!   `catch_unwind`, `static mut`, the transcendental functions of the
-//!   platform math library, constructing `Context` outside the command entry
-//!   and the program, suppressing `clippy::float_arithmetic` outside
-//!   `src/binary64/primitive.rs`, referencing `binary64` or `Binary64` outside
-//!   `src/binary64.rs` and `src/binary64/`, calling `mul_add` or suppressing
-//!   `clippy::disallowed_methods` outside `fn fma` of
+//!   platform math library (plus `abs_sub`), constructing `Context` outside
+//!   the command entry and the program, suppressing `clippy::float_arithmetic`
+//!   outside `src/binary64/primitive.rs`, referencing `binary64` or `Binary64`
+//!   from the frozen 0.1-0.2 exact-path modules, calling `mul_add` or
+//!   suppressing `clippy::disallowed_methods` outside top-level `fn fma` of
 //!   `src/binary64/primitive.rs`, and `std` or `f64` primitive paths that
 //!   [`STD_PATHS`] does not permit.
 //!   The file of a module that only test code declares, as
@@ -245,12 +245,24 @@ fn std_entries(text: &str, problems: &mut Vec<String>) -> Vec<String> {
             || (segments[0] == "f64" && segments.len() != 2)
             || !segments.iter().all(|segment| is_identifier(segment))
         {
-            Some("is not a path `std::...` or `f64::...` of at least two segments".to_string())
+            Some(
+                "is not a path `std::...` (at least two segments) or `f64::...` (two segments)"
+                    .to_string(),
+            )
         } else if valid.iter().any(|seen| seen == entry) {
             Some("is listed twice".to_string())
         } else if segments[0] == "f64" && scan::LIBM.contains(&segments[1]) {
             Some(
                 "would permit a transcendental function of the platform math library, which is never allowed"
+                    .to_string(),
+            )
+        } else if segments[0] == "f64"
+            && (scan::DISALLOWED_F64_METHODS.contains(&segments[1]) || segments[1] == "abs_sub")
+        {
+            Some("would permit a disallowed `f64` method, which is never allowed".to_string())
+        } else if segments[0] == "f64" && !matches!(segments[1], "mul_add" | "sqrt") {
+            Some(
+                "is not a permitted std-only `f64` primitive method (only `f64::mul_add` and `f64::sqrt` are permitted)"
                     .to_string(),
             )
         } else {
@@ -1010,7 +1022,7 @@ mod tests {
 
     #[test]
     fn validates_f64_primitive_entries_in_std_paths() {
-        let list = "std::fmt\nf64::mul_add\nf64::sqrt\nf64::sqrt\nf64\nf64::\nf64::a::b\nf32::sqrt\nf64::sin\nstd::process::ExitCode\n";
+        let list = "std::fmt\nf64::mul_add\nf64::sqrt\nf64::sqrt\nf64\nf64::\nf64::a::b\nf32::sqrt\nf64::sin\nf64::floor\nf64::abs_sub\nf64::to_bits\nstd::process::ExitCode\n";
         let found = problems(&[(STD_PATHS, list)]);
         let expected = [
             "guard/std-paths.txt:4: `f64::sqrt` is listed twice",
@@ -1019,6 +1031,9 @@ mod tests {
             "guard/std-paths.txt:7: `f64::a::b` is not a path",
             "guard/std-paths.txt:8: `f32::sqrt` is not a path",
             "guard/std-paths.txt:9: `f64::sin` would permit a transcendental function",
+            "guard/std-paths.txt:10: `f64::floor` would permit a disallowed `f64` method",
+            "guard/std-paths.txt:11: `f64::abs_sub` would permit a disallowed `f64` method",
+            "guard/std-paths.txt:12: `f64::to_bits` is not a permitted std-only `f64` primitive method",
         ];
         assert_eq!(found.len(), expected.len(), "{found:?}");
         for (problem, start) in found.iter().zip(expected) {
@@ -1033,14 +1048,34 @@ mod tests {
             scan::FLOAT_ARITHMETIC_ALLOWLIST,
             ["src/binary64/primitive.rs"]
         );
-        let tree = Tree::load(&repo::root()).expect("the tracked files");
-        let report = check(&tree);
-        assert_eq!(report.problems, Vec::<String>::new());
-        for file in &report.files {
+        for root in scan::EXACT_PATH_ROOTS {
             assert!(
-                !scan::FLOAT_ARITHMETIC_ALLOWLIST.contains(&file.as_str()),
-                "existing baseline module {file} must not be on the float allowlist"
+                !scan::may_allow_float_arithmetic(root),
+                "baseline root {root} must not be on the float allowlist"
             );
+        }
+        for module in scan::EXACT_PATH_MODULES {
+            let file = format!("src/{module}.rs");
+            assert!(
+                !scan::may_allow_float_arithmetic(&file),
+                "baseline module {file} must not be on the float allowlist"
+            );
+            let prefix = format!("src/{module}/");
+            for allowed in scan::FLOAT_ARITHMETIC_ALLOWLIST {
+                assert!(
+                    !allowed.starts_with(&prefix),
+                    "allowlist entry {allowed} must not lie under baseline module {prefix}"
+                );
+            }
+        }
+        let tree = Tree::load(&repo::root()).expect("the tracked files");
+        for (path, _) in tree.entries() {
+            if path.ends_with(".rs") && scan::is_exact_path_module(path) {
+                assert!(
+                    !scan::may_allow_float_arithmetic(path),
+                    "baseline file {path} must not be on the float allowlist"
+                );
+            }
         }
     }
 

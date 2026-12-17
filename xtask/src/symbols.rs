@@ -22,11 +22,15 @@ use crate::check::{self, Facts};
 /// never reference or export as C symbols.
 pub const FORBIDDEN_FMA: &[&str] = &["fma", "fmaf", "fmal", "__fma", "__fmaf", "__fmal"];
 
-/// Platform math library (`libm`) transcendental, rounding, remainder, and
-/// library square-root symbols (double, single, long-double, macOS `sincos`
-/// helpers, and compiler-rt integer power helpers).
+/// Compiler-rt floating-point power helpers (`f64::powi` / `f32::powi`) that
+/// compiled library artifacts must not call.
+pub const FORBIDDEN_COMPILER_RT: &[&str] = &["__powidf2", "__powisf2"];
+
+/// Platform math library (`libm`) transcendental, special, rounding,
+/// remainder, min/max, scaling, and library square-root symbols (double,
+/// single, long-double, and platform `sincos`/`exp10` helpers).
 pub const FORBIDDEN_LIBM: &[&str] = &[
-    // Transcendental functions.
+    // Transcendental and special functions.
     "sin",
     "sinf",
     "sinl",
@@ -77,6 +81,12 @@ pub const FORBIDDEN_LIBM: &[&str] = &[
     "exp2",
     "exp2f",
     "exp2l",
+    "exp10",
+    "exp10f",
+    "exp10l",
+    "__exp10",
+    "__exp10f",
+    "__exp10l",
     "expm1",
     "expm1f",
     "expm1l",
@@ -95,21 +105,64 @@ pub const FORBIDDEN_LIBM: &[&str] = &[
     "pow",
     "powf",
     "powl",
-    "__powidf2",
-    "__powisf2",
     "cbrt",
     "cbrtf",
     "cbrtl",
     "hypot",
     "hypotf",
     "hypotl",
-    // Rounding, remainder, and library sqrt routines.
+    "tgamma",
+    "tgammaf",
+    "tgammal",
+    "lgamma",
+    "lgammaf",
+    "lgammal",
+    "lgamma_r",
+    "lgammaf_r",
+    "lgammal_r",
+    "erf",
+    "erff",
+    "erfl",
+    "erfc",
+    "erfcf",
+    "erfcl",
+    // Rounding, remainder, min/max, scaling, and library sqrt routines.
+    "fdim",
+    "fdimf",
+    "fdiml",
+    "fmin",
+    "fminf",
+    "fminl",
+    "fmax",
+    "fmaxf",
+    "fmaxl",
+    "fminimum",
+    "fminimumf",
+    "fminimuml",
+    "fmaximum",
+    "fmaximumf",
+    "fmaximuml",
     "fmod",
     "fmodf",
     "fmodl",
     "remainder",
     "remainderf",
     "remainderl",
+    "modf",
+    "modff",
+    "modfl",
+    "frexp",
+    "frexpf",
+    "frexpl",
+    "ldexp",
+    "ldexpf",
+    "ldexpl",
+    "scalbn",
+    "scalbnf",
+    "scalbnl",
+    "nextafter",
+    "nextafterf",
+    "nextafterl",
     "floor",
     "floorf",
     "floorl",
@@ -122,12 +175,24 @@ pub const FORBIDDEN_LIBM: &[&str] = &[
     "roundeven",
     "roundevenf",
     "roundevenl",
+    "lround",
+    "lroundf",
+    "lroundl",
+    "llround",
+    "llroundf",
+    "llroundl",
     "trunc",
     "truncf",
     "truncl",
     "rint",
     "rintf",
     "rintl",
+    "lrint",
+    "lrintf",
+    "lrintl",
+    "llrint",
+    "llrintf",
+    "llrintl",
     "nearbyint",
     "nearbyintf",
     "nearbyintl",
@@ -205,11 +270,14 @@ impl Endian {
     }
 }
 
-/// Classifies a normalized symbol name as forbidden (`library fma` or
-/// `platform math library (libm)`), or `None` when permitted.
+/// Classifies a normalized symbol name as forbidden (`library fma`,
+/// `compiler-rt floating-point helper`, or `platform math library (libm)`), or
+/// `None` when permitted.
 pub fn classify_symbol(normalized: &str) -> Option<&'static str> {
     if FORBIDDEN_FMA.contains(&normalized) || is_mangled_library_fma(normalized) {
         Some("library fma")
+    } else if FORBIDDEN_COMPILER_RT.contains(&normalized) {
+        Some("compiler-rt floating-point helper")
     } else if FORBIDDEN_LIBM.contains(&normalized) {
         Some("platform math library (libm)")
     } else {
@@ -352,7 +420,7 @@ fn parse_elf64_symbols(bytes: &[u8]) -> Result<Vec<Symbol>, String> {
     };
     let e_shoff = usize::try_from(endian.u64(bytes, 40)?).map_err(|_| "e_shoff overflow")?;
     if e_shoff == 0 {
-        return Ok(Vec::new());
+        return Err("ELF64 object has no section header table".to_string());
     }
     let e_shentsize = usize::from(endian.u16(bytes, 58)?);
     if e_shentsize < 64 {
@@ -731,14 +799,20 @@ mod tests {
     }
 
     /// Compiles `source` as an `.rlib` using the repository's pinned `rustc`
-    /// and returns the path to the resulting `.rlib`.
-    fn compile_rlib(scratch: &Scratch, name: &str, source: &str) -> PathBuf {
+    /// with optional `extra_args`, returning the path to the resulting `.rlib`.
+    fn compile_rlib_with_args(
+        scratch: &Scratch,
+        name: &str,
+        source: &str,
+        extra_args: &[&str],
+    ) -> PathBuf {
         let src_name = format!("{name}.rs");
         scratch.write(&src_name, source);
         let src_path = scratch.0.join(&src_name);
         let out_path = scratch.0.join(format!("lib{name}.rlib"));
         let output = Command::new(rustc())
             .args(["--edition", "2024", "--crate-type", "rlib"])
+            .args(extra_args)
             .arg(&src_path)
             .arg("-o")
             .arg(&out_path)
@@ -751,6 +825,10 @@ mod tests {
             String::from_utf8_lossy(&output.stderr)
         );
         out_path
+    }
+
+    fn compile_rlib(scratch: &Scratch, name: &str, source: &str) -> PathBuf {
+        compile_rlib_with_args(scratch, name, source, &[])
     }
 
     /// Builds a minimal valid 64-bit Mach-O object file with the given
@@ -970,12 +1048,34 @@ pub fn g(a: f32, b: f32, c: f32) -> f32 {
     }
 
     #[test]
+    fn negative_calling_abs_sub_emits_fdim_and_fails() {
+        let scratch = Scratch::temporary("symbols-fdim");
+        let rlib = compile_rlib(
+            &scratch,
+            "calls_fdim",
+            "#[allow(deprecated)]\npub fn f(x: f64, y: f64) -> f64 {\n    x.abs_sub(y)\n}\n",
+        );
+        let report = scan_artifact(&rlib).expect("rlib scans");
+        assert!(report.objects >= 1);
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.symbol == "fdim" && f.kind == "platform math library (libm)"),
+            "expected fdim finding, got {:?}",
+            report.findings
+        );
+    }
+
+    #[test]
     fn positive_hardware_mul_add_and_sqrt_emit_no_forbidden_symbols() {
         let scratch = Scratch::temporary("symbols-clean");
-        let source = if cfg!(any(
-            target_arch = "aarch64",
-            all(target_arch = "x86_64", target_feature = "fma")
-        )) {
+        let extra_args: &[&str] = if cfg!(target_arch = "x86_64") {
+            &["-C", "target-feature=+fma"]
+        } else {
+            &[]
+        };
+        let source = if cfg!(any(target_arch = "aarch64", target_arch = "x86_64")) {
             r#"
 pub fn fma(a: f64, b: f64, c: f64) -> f64 {
     a.mul_add(b, c)
@@ -987,10 +1087,33 @@ pub fn sqrt(x: f64) -> f64 {
         } else {
             "pub fn add_ints(a: u64, b: u64) -> u64 { a.wrapping_add(b) }\n"
         };
-        let rlib = compile_rlib(&scratch, "clean_hw", source);
+        let rlib = compile_rlib_with_args(&scratch, "clean_hw", source, extra_args);
         let report = scan_artifact(&rlib).expect("rlib scans");
         assert!(report.objects >= 1);
         assert_eq!(report.findings, Vec::<Finding>::new());
+    }
+
+    #[test]
+    fn classifies_rust_mangled_library_fma_symbols_without_flagging_kalyx_primitive() {
+        for forbidden in [
+            "_RNvNtCs0_4libm4math3fma",
+            "_RNvNtCs0_4libm4math4fmaf",
+            "_ZN17compiler_builtins4math4libm3fma17h0123456789abcdefE",
+        ] {
+            assert_eq!(
+                classify_symbol(forbidden),
+                Some("library fma"),
+                "{forbidden}"
+            );
+        }
+        assert_eq!(
+            classify_symbol("_RNvNtNtCs0_5kalyx8binary649primitive3fma"),
+            None
+        );
+        assert_eq!(
+            classify_symbol("_ZN5kalyx8binary649primitive3fma17h0123456789abcdefE"),
+            None
+        );
     }
 
     #[test]
@@ -1014,7 +1137,7 @@ pub fn sqrt(x: f64) -> f64 {
         assert_eq!(
             found,
             [
-                ("__powidf2", "platform math library (libm)"),
+                ("__powidf2", "compiler-rt floating-point helper"),
                 ("fma", "library fma"),
                 ("fmaf", "library fma"),
                 ("sin", "platform math library (libm)"),
@@ -1043,7 +1166,7 @@ pub fn sqrt(x: f64) -> f64 {
         assert_eq!(
             found,
             [
-                ("__powidf2", "platform math library (libm)"),
+                ("__powidf2", "compiler-rt floating-point helper"),
                 ("fma", "library fma"),
                 ("fmaf", "library fma"),
                 ("sin", "platform math library (libm)"),
@@ -1052,12 +1175,54 @@ pub fn sqrt(x: f64) -> f64 {
     }
 
     #[test]
-    fn fails_closed_on_empty_or_unrecognized_archive_members() {
+    fn fails_closed_on_empty_sectionless_elf_or_unrecognized_archive_members() {
         let mut empty = b"!<arch>\n".to_vec();
         empty.extend_from_slice(&ar_member("lib.rmeta", b"metadata"));
         assert!(scan_archive(&empty).is_err());
 
         let bad_obj = bsd_ar_with_long_name("bad.rcgu.o", b"BC\xc0\xdebitcode");
         assert!(scan_archive(&bad_obj).is_err());
+
+        // ELF64 header with e_shoff == 0 must fail closed rather than pass silently.
+        let mut sectionless_elf = vec![0u8; 64];
+        sectionless_elf[..4].copy_from_slice(b"\x7fELF");
+        sectionless_elf[4] = 2; // ELFCLASS64
+        sectionless_elf[5] = 1; // ELFDATA2LSB
+        let archive = gnu_ar_with_long_name("stripped.rcgu.o", &sectionless_elf);
+        let err = scan_archive(&archive).expect_err("sectionless ELF must fail closed");
+        assert!(
+            err.contains("no section header table"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn run_fails_end_to_end_when_kalyx_library_calls_libm_or_library_fma() {
+        let scratch = Scratch::temporary("symbols-run-e2e");
+        scratch.write(
+            "Cargo.toml",
+            "[package]\nname = \"kalyx\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+        );
+        scratch.write(
+            "rust-toolchain.toml",
+            &fs::read_to_string(repo::root().join("rust-toolchain.toml")).unwrap(),
+        );
+        scratch.write(
+            "src/lib.rs",
+            r#"
+unsafe extern "C" {
+    fn fma(a: f64, b: f64, c: f64) -> f64;
+}
+pub fn bad(x: f64, y: f64, z: f64) -> f64 {
+    x.sin() + unsafe { fma(x, y, z) }
+}
+"#,
+        );
+        scratch.lock();
+        let mut facts = Facts::new();
+        let err = run(&scratch.0, &mut facts).expect_err("run must reject libm and fma");
+        assert!(err.contains("`sin`"), "{err}");
+        assert!(err.contains("`fma`"), "{err}");
+        assert!(err.contains("dev (") && err.contains("release ("), "{err}");
     }
 }

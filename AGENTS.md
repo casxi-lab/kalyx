@@ -14,20 +14,23 @@
   and check limits, the deadline and cancellation before potentially expensive
   work; these checks are cooperative.
 - Library code follows these rules. `unsafe` code is forbidden, and
-  floating-point arithmetic is denied everywhere except the single registered
-  binary64 primitive module (`src/binary64/primitive.rs`); non-test code
-  outside `src/binary64.rs` and `src/binary64/` must not reference `binary64`
-  or `Binary64`, and non-test calls to `mul_add` (and `allow`/`expect` of
-  `clippy::disallowed_methods`) are restricted to top-level `fn fma` of
-  `src/binary64/primitive.rs`. Compiled library artifacts must not reference
-  platform math library (`libm`) or library `fma` symbols. The release profile
-  keeps overflow checks. Non-test code uses no threads, hash containers,
-  `RandomState`, `SystemTime`, `thread_local!`, `catch_unwind`, `static mut`
-  or the transcendental functions of the platform math library, and constructs
-  the context only in the command entry and the program. Non-test code makes
-  no explicit panic (`unwrap`, `expect`, `panic!`, `unreachable!`, `todo!`,
-  `unimplemented!`), and every `#[allow]` states its reason. Non-test code
-  uses only the `std` paths and `std`-only `f64` primitive methods listed in
+  floating-point arithmetic operators are denied everywhere except the single
+  registered binary64 primitive module (`src/binary64/primitive.rs`); non-test
+  code in the frozen 0.1-0.2 exact-path modules (all 17 baseline module roots
+  under `src/` plus `src/lib.rs` and `src/main.rs`) must not reference
+  `binary64` or `Binary64` (except a plain non-inline `mod binary64;` without
+  `#[path]` in `src/lib.rs`), and non-test calls to `mul_add` (and
+  `allow`/`expect` of `clippy::disallowed_methods`) are restricted to direct
+  top-level `fn fma` of `src/binary64/primitive.rs`. Compiled library artifacts
+  must not reference platform math library (`libm`), compiler-rt `powi`, or
+  library `fma` symbols. The release profile keeps overflow checks. Non-test
+  code uses no threads, hash containers, `RandomState`, `SystemTime`,
+  `thread_local!`, `catch_unwind`, `static mut` or the transcendental functions
+  of the platform math library, and constructs the context only in the command
+  entry and the program. Non-test code makes no explicit panic (`unwrap`,
+  `expect`, `panic!`, `unreachable!`, `todo!`, `unimplemented!`), and every
+  `#[allow]` states its reason. Non-test code uses only the `std` paths and
+  `std`-only `f64` primitive methods listed in
   [guard/std-paths.txt](guard/std-paths.txt). The library's only direct
   third-party dependencies are num-bigint, num-rational and num-traits, which
   the `number` module wraps; `Cargo.lock` may hold only the packages listed in
@@ -35,8 +38,10 @@
   change of its own. `cargo xtask check` enforces these rules, within the
   limits that [CONTRIBUTING](CONTRIBUTING.md#guard) states: the compiler and
   Clippy check the attributes and lints in `Cargo.toml`, `src/lib.rs` and
-  `clippy.toml`, the `kalyx-symbols` step checks compiled library artifacts
-  for `libm` and library `fma` symbols, and the guard step checks the rest,
+  `clippy.toml` (where the 15 `f64` entries resolve inherent `f64` methods),
+  the `kalyx-symbols` step checks compiled library artifacts for `libm`,
+  compiler-rt `powi`, and library `fma` symbols, and the guard step checks
+  trait-path forms, exact-path isolation, lint suppressions, and the rest,
   including the release profile and the license. Extending either list is a
   reviewed change of its own.
 - Public interfaces follow the
