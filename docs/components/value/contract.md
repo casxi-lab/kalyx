@@ -137,14 +137,23 @@ and are never renumbered or reused.
   shared `Truth` type ([shared result types](../shared-results/contract.md));
   `Truth::Unknown` is the third value and has display keyword `unknown` without
   an input literal.
-- **Three-valued structural equality.** Values of different kinds are never
-  equal (`Truth::False`), and no implicit conversion occurs across kinds.
-  Within `Truth`, `equal(Truth::True, Truth::True)` is `Truth::True`,
-  `equal(Truth::False, Truth::False)` is `Truth::True`,
-  `equal(Truth::True, Truth::False)` is `Truth::False`, and comparing with
-  `Truth::Unknown` follows the three-valued semantics. For collections,
-  component truth values fold with `Truth::and` starting from `Truth::True`,
-  following [three-valued equality](../shared-results/contract.md#combinations).
+- **Two equalities and three-valued `equal`.** Rust `PartialEq` and `Eq`
+  (`==`) compare stored forms as a total two-valued equality (for example,
+  `Truth::Unknown == Truth::Unknown` is `true`, matching test assertions and
+  canonical representation equality). The user-level structural equality
+  operation `equal` returns `Truth` (`True` and `False` are reliable; `Unknown`
+  carries no information):
+  - Values of different kinds are `Truth::False`, with no implicit conversion
+    across kinds.
+  - Same-kind collections with differing lengths (`list`, `tuple`, `text`) or
+    differing key sets (`record`, `map`) are `Truth::False`; otherwise
+    component comparisons fold with `Truth::and` starting from `Truth::True`,
+    following [three-valued equality](../shared-results/contract.md#combinations).
+  - Within `Truth`: `equal(Truth::True, Truth::True)` is `Truth::True`,
+    `equal(Truth::False, Truth::False)` is `Truth::True`,
+    `equal(Truth::True, Truth::False)` and `equal(Truth::False, Truth::True)`
+    are `Truth::False`, and whenever either or both operands are
+    `Truth::Unknown`, `equal` returns `Truth::Unknown`.
 - **Iterator `filter` predicate semantics.** When a `filter` predicate evaluates
   to `Truth::True`, the element is kept; `Truth::False` skips it;
   `Truth::Unknown` ends the step or materialization as
@@ -214,9 +223,10 @@ and are never renumbered or reused.
   - `Text`: UTF-8 byte order (identical to Unicode scalar value order).
 - **Strict uniqueness and canonical order.** Map entries are stored in strictly
   ascending `MapKey` order. Record keys are valid identifier strings stored in
-  strictly ascending UTF-8 byte order. Duplicate keys in construction fail with
-  `FaultKind::InvalidBinding` or `FaultKind::Unsupported` as defined by the
-  constructing entry, and in wire decoding fail with
+  strictly ascending UTF-8 byte order. Duplicate keys and non-identifier record
+  keys in construction fail with `FaultKind::InvalidBinding` (while
+  `Truth::Unknown` map keys fail with `FaultKind::Unsupported`), and duplicate
+  or out-of-order keys in wire decoding fail with
   `FaultKind::InvalidEncoding`.
 
 ### Canonical display of `binary64` values
@@ -248,10 +258,11 @@ and are never renumbered or reused.
   which stated that iterators have no stable encoding, iterators in kalyx have
   a canonical wire representation defined in
   [stable value encoding and digests](../encoding/contract.md#composite-iterators-user-functions-and-programs):
-  a pruned post-order linearized stage DAG with cursor state and without the
-  derived `forecast` (recomputed on decode), covering finite and infinite
-  iterators alike (`CollectionCursor`, `Range`, `Count`, `Zip` with optional
-  pending left item, `Enumeration`, and higher-order `Map` and `Filter`).
+  a pruned rooted stage tree linearized in deterministic left-before-right
+  depth-first post-order with cursor state and without the derived `forecast`
+  (recomputed on decode), covering finite and infinite iterators alike
+  (`CollectionCursor`, `Range`, `Count`, `Zip` with optional pending left item,
+  `Enumeration`, and higher-order `Map` and `Filter`).
 - **User functions and programs.** User functions represent `(name, mode,
   distinct parameter list, compiled canonical body AST, frozen value captures
   in strictly ascending UTF-8 key order)` without raw source text or
@@ -272,8 +283,8 @@ as their implementing modules land; the existing 37-row table in
 | No. | Kind name | Origin | Wire tag | Input syntax | Canonical display summary |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `term` | `Answer::Term` | `0x00` | Yes | Canonical term expression ([terms display](../terms/contract.md#display)) |
-| 2 | `divrem` | `Answer::Divrem` | `0x01` | No | `quotient = <term>, remainder = <term>` (display grammar) |
-| 3 | `gcdex` | `Answer::Gcdex` | `0x02` | No | `gcd = <term>, s = <term>, t = <term>` (display grammar) |
+| 2 | `divrem` | `Answer::Divrem` | `0x01` | No | `quotient: <term>; remainder: <term>` (display grammar) |
+| 3 | `gcdex` | `Answer::Gcdex` | `0x02` | No | `left: <term>; right: <term>; gcd: <term>` (display grammar) |
 | 4 | `squarefree` | `Answer::Squarefree` | `0x03` | No | Content factor and square-free factor list with multiplicities (display grammar) |
 | 5 | `roots` | `Answer::Roots` | `0x04` | No | Isolated real root list with intervals and multiplicities (display grammar) |
 | 6 | `root-count` | `Answer::RootCount` | `0x05` | No | Distinct and multiplicity-weighted real root counts (display grammar) |
@@ -287,10 +298,10 @@ as their implementing modules land; the existing 37-row table in
 | 14 | `multivariate-division` | `Answer::MultivariateDivision` | `0x0D` | No | Quotient list and remainder with parent ring (display grammar) |
 | 15 | `multivariate-factorization` | `Answer::MultivariateFactorization` | `0x0E` | No | Content factor and multivariate factor powers (display grammar) |
 | 16 | `series` | `Answer::Series` | `0x0F` | No | Truncated Taylor or Laurent series with `O(...)`, condition, and scope (display grammar) |
-| 17 | `real-algebraic` | `Answer::RealAlgebraic` | `0x10` | Yes | Canonical `root(<minpoly>, <var>, <index>)` (wire format encodes canonical identity, not isolating box) |
-| 18 | `complex-algebraic` | `Answer::ComplexAlgebraic` | `0x11` | Yes | Canonical `croot(<minpoly>, <var>, <index>)` |
+| 17 | `real-algebraic` | `Answer::RealAlgebraic` | `0x10` | Yes | Canonical rational or `root(<poly>, <index>)` in variable `"x"` (wire format encodes canonical identity, not isolating interval) |
+| 18 | `complex-algebraic` | `Answer::ComplexAlgebraic` | `0x11` | Yes | Canonical real algebraic or `croot(<poly>, <index>)` in variable `"x"` (wire format encodes canonical identity, not isolating box) |
 | 19 | `complex-roots` | `Answer::ComplexRoots` | `0x12` | No | Isolated complex root list with boxes and multiplicities (display grammar) |
-| 20 | `real-set` | `Answer::RealSet` | `0x13` | Yes | Canonical disjoint interval/point union, `empty`, or `reals()` |
+| 20 | `real-set` | `Answer::RealSet` | `0x13` | Yes | Canonical disjoint interval union (`union(I1, ...)`), single interval, `union()`, or `reals()` |
 | 21 | `relation` | `Answer::RealRelation` | `0x14` | No | Solved univariate real relation with solution set, domain, completeness, and residual (display grammar) |
 | 22 | `number-field` | `Answer::NumberField` | `0x15` | Yes | Embedded algebraic number field `Q(<gen>)` with certified minimal polynomial |
 | 23 | `field-element` | `Answer::FieldElement` | `0x16` | Yes | Reduced remainder paired with its embedded parent field |
@@ -328,7 +339,7 @@ as their implementing modules land; the existing 37-row table in
 | 50 | `binary64` | Value model / scalar float | `0x4C` | No (library API / wire decode) | `binary64(0x<16-hex>)` (fixed 28 bytes, pure integer bit shifts, distinguishes `+0.0` and `-0.0`) |
 | 51 | `random-stream` | Reproducible randomness | `0x4D` | No (random stream commands) | Deterministic descriptor `random-stream(<alg>, key=..., counter=..., path=...)` |
 | 52 | `polynomial` | Value model (`ErasedPolynomial`) | `0x4E` | No (library / erased polynomial) | Canonical `<domain_header>:<var>:<sparse_terms>` with explicit parent domain header and canonical term order |
-| 53 | `assumption-scope` | Assumptions and sessions | `0x4F` | Yes (`assumptions { ... }`) | Canonical symbol-sorted scope `{x: ..., y: ...}` matching the output `SCOPE` column |
+| 53 | `assumption-scope` | Assumptions and sessions | `0x4F` | Yes (`assumptions { ... }`) | Canonical symbol-sorted scope `{x: ..., y: ...}` matching the assumptions field of an answer line (the Scope column of `docs/semantics.md`) |
 
 ### Reserved non-constructible slots (4 slots, tags `0xC0..=0xC3`)
 
@@ -361,7 +372,7 @@ is accounted for below without renumbering or reuse.
 | `COL-R12` | Loops | Active (execution layer) | Step-by-step charging, bounded frame costs, and uncatchable request failures in user-program loop execution. |
 | `COL-R13` | Iterators and generators | Active (adapted) | Covers `CollectionCursor`, `Range`, `Count`, `Zip`, `Enumeration`, `Map`, and `Filter`. `filter` predicate returning `Truth::Unknown` settles to `Settled::State(MathState::Undecided)`; non-`Truth` fails with `FaultKind::Unsupported`. Clears the earlier deviation: iterators have a canonical wire encoding. |
 | `COL-R14` | Materialization with a prediction | Active | Checks lower-bound forecast before stepping; known-infinite iterators fail with `ResourceLimit(LimitField::Nodes)` before step 0. Forecast is derived and recomputed on wire decode. |
-| `COL-R15` | Explicit specialized conversion | Active | Explicitly converts finite indexed fields of specialized answers to `list`/`tuple` in member order; deferred answer kinds adopt this rule when introduced. |
+| `COL-R15` | Explicit specialized conversion | Active | Explicitly converts finite indexed fields of specialized answers to a `list` in member order (with two-index rows as `tuple` elements); deferred answer kinds adopt this rule when introduced. |
 | `COL-R16` | Typed column classes | Deferred (release 0.6) | Typed column values are planned for release 0.6. |
 | `COL-R17` | Independent missingness and access | Deferred (release 0.6) | Packed LSB-first missingness bitmaps and missing-aware cell access are planned for release 0.6. |
 | `COL-R18` | Ordered data tables and equality | Deferred (release 0.6) | Ordered data tables are planned for release 0.6. |

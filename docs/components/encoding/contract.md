@@ -147,33 +147,45 @@ in a payload fails with `FaultKind::InvalidEncoding`:
 
 ### Composite iterators, user functions, and programs
 
-- **Iterator (`0x49`) -- pruned post-order stage DAG with cursor.**
+- **Iterator (`0x49`) -- pruned canonical post-order stage tree with cursor.**
   - This clears the deviation in
     `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/collections/contract.md`
     that iterators have no stable encoding.
-  - An iterator is encoded as a non-empty post-order array of reachable stages
-    with the root stage last. Every child stage reference index satisfies
-    `child_idx < self_idx`, enforcing acyclicity by construction. Unreachable
-    stages are pruned before encoding. The derived `forecast` is omitted from
-    the wire payload and recomputed during decoding so a sender cannot forge an
-    inconsistent forecast.
+  - An iterator is encoded as a non-empty array of reachable stages emitted as
+    a rooted tree in deterministic left-before-right depth-first post-order
+    from the root (matching the owned tree layout of
+    `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/collection/iteration/mod.rs`),
+    with the root stage last (`stages.len() - 1`):
+    - Every non-root stage is referenced by exactly one parent (no shared or
+      aliased stage references, and no unreachable stages).
+    - Every child reference satisfies `child_idx < self_idx`, enforcing
+      acyclicity by construction.
+    - For unary stages (`0x05 Map`, `0x06 Filter`), the source subtree occupies
+      the contiguous slice ending at `src_idx == self_idx - 1`.
+    - For `0x03 Zip(left_idx, right_idx, Option<pending_left>)`, the `left`
+      subtree precedes the `right` subtree in contiguous post-order
+      (`left_idx < right_idx == self_idx - 1`).
+    - The derived `forecast` is omitted from the wire payload and recomputed
+      during decoding so a sender cannot forge an inconsistent forecast.
   - Stage tags:
     - `0x00 CollectionCursor(canonical source collection, index)` with
       `index <= source_len`;
     - `0x01 Range(next, end, step)` with `step != 0`;
     - `0x02 Count(next, step)` with `step != 0` (infinite iterator);
     - `0x03 Zip(left_idx, right_idx, Option<pending_left>)` with
-      `left_idx < self_idx` and `right_idx < self_idx`;
+      `left_idx < right_idx == self_idx - 1`;
     - `0x04 Enumeration(kind, sources, k, positions, done)` with valid
       enumeration kind, source list, `k`, and position invariants;
-    - `0x05 Map(src_idx, UserFunction)` with `src_idx < self_idx` (reserved for
-      higher-order iteration);
-    - `0x06 Filter(src_idx, UserFunction)` with `src_idx < self_idx` (reserved
-      for higher-order iteration).
-  - Any unknown stage tag, out-of-bounds or cyclic stage index, out-of-range
-    cursor, zero step, invalid enumeration state, or unpruned unreachable stage
-    fails decoding with `FaultKind::InvalidEncoding`. Decoding produces an
-    iterator whose remaining output sequence is identical to the original.
+    - `0x05 Map(src_idx, UserFunction)` with `src_idx == self_idx - 1`
+      (reserved for higher-order iteration);
+    - `0x06 Filter(src_idx, UserFunction)` with `src_idx == self_idx - 1`
+      (reserved for higher-order iteration).
+  - Any unknown stage tag, out-of-bounds or cyclic stage index, non-canonical
+    stage ordering, index permutation, shared/aliased stage reference, unpruned
+    unreachable stage, out-of-range cursor, zero step, or invalid enumeration
+    state fails decoding with `FaultKind::InvalidEncoding`, guaranteeing a
+    unique wire spelling (`ENC-R05`). Decoding produces an iterator whose
+    remaining output sequence is identical to the original.
 - **User function (`0x4A`).** Encoded as `(name, mode, parameter_list,
   canonical_body_ast, frozen_captures)` where `mode` is `Immediate` or
   `Delayed`, `parameter_list` holds distinct valid identifiers,
@@ -190,8 +202,8 @@ in a payload fails with `FaultKind::InvalidEncoding`:
 - `polynomial` (`0x4E`) encodes the parent coefficient-ring domain header (one
   of the five base scalar rings of `ErasedPolynomial`), the variable
   identifier, and the sparse nonzero `(degree, coefficient)` pairs in strictly
-  canonical order. Zero coefficients or duplicate/unsorted degrees fail with
-  `FaultKind::InvalidEncoding`.
+  ascending degree order. Zero coefficients or duplicate/unsorted degrees fail
+  with `FaultKind::InvalidEncoding`.
 - `real-algebraic` (`0x10`) and `complex-algebraic` (`0x11`) encode only their
   canonical identity (minimal polynomial and canonical root index), never
   transient isolating intervals or root boxes.
@@ -226,11 +238,12 @@ in a payload fails with `FaultKind::InvalidEncoding`:
 - **Check-before-allocate and depth boundary.** Encoding and decoding enforce
   the receiving 9-field `Limits` through `Context`:
   - Input byte length is checked against `max_input_bytes`, encoded output
-    bytes against `max_output_bytes`, work linearly in input/output size
-    against `max_work` (independent of `max_work`), integer widths against
-    `max_integer_bits`, exponents/degrees against `max_exponent`, and retained
-    storage against `max_nodes` and `max_storage_bytes` before allocating
-    variable-length containers.
+    bytes against `max_output_bytes`, work is charged linearly in input/output
+    size against `max_work` (with the charged amount independent of the
+    `max_work` limit value), integer widths against `max_integer_bits`,
+    exponents/degrees against `max_exponent`, and retained storage against
+    `max_nodes` and `max_storage_bytes` before allocating variable-length
+    containers.
   - Nesting depth across collection containers, iterator stage links, and
     closure capture layers is enforced at the encode/decode boundary against
     `max_depth` (default `128`), failing with
@@ -257,7 +270,9 @@ in a payload fails with `FaultKind::InvalidEncoding`:
   or `DeadlineExceeded` stays unchanged under any strictly larger `Limits`:
   accepted values stay equal, `InvalidEncoding` stays `InvalidEncoding`,
   `VerificationFailure` stays `VerificationFailure`, and `Unsupported` stays
-  `Unsupported`.
+  `Unsupported`. Conversely, any `ResourceLimit` outcome remains
+  `ResourceLimit` under any strictly smaller `Limits` (absent `Cancelled` or
+  `DeadlineExceeded`).
 
 ## Requirements disposition (`ENC-R01` through `ENC-R12`)
 
@@ -273,7 +288,7 @@ is accounted for below without renumbering or reuse.
 | `ENC-R04` | Round trip | Active | Every canonical value within receiving `Limits` decodes to an equal value; prefix-free body decoding preserves trailing bytes. |
 | `ENC-R05` | Unique spelling | Active | Every accepted byte string equals the canonical re-encoding of the decoded value byte for byte; all non-canonical spellings are rejected with `FaultKind::InvalidEncoding`. |
 | `ENC-R06` | Rejection without panics | Active | Total panic-free decoder using checked constructors, verified by deterministic mutation tests and counting-allocator bounds tests. |
-| `ENC-R07` | Receiving limits | Active (adapted) | Enforces receiving bounds strictly through kalyx's 9-field `Limits` (`max_input_bytes`, `max_output_bytes`, `max_depth`, `max_nodes`, `max_storage_bytes`, `max_integer_bits`, `max_exponent`, `max_work`) before allocation. |
+| `ENC-R07` | Receiving limits | Active (adapted) | Enforces receiving bounds strictly through kalyx's 9-field `Limits` (`max_input_bytes`, `max_output_bytes`, `max_depth`, `max_nodes`, `max_storage_bytes`, `max_integer_bits`, `max_exponent`, `max_work`) before allocation; `max_frames` is unused because encoders and decoders use explicit stacks. |
 | `ENC-R08` | Re-verification of results | Active | Decoding a `VerifiableResult` (`0xD1`) runs the receiver's verifier; verification failure returns `FaultKind::VerificationFailure`, distinct from `InvalidEncoding` and `ResourceLimit`. |
 | `ENC-R09` | Content digests | Active | Fixed to SHA-256 (FIPS 180-4) over canonical data-value encoding bytes via a single internal wrapper over pinned `sha2 = "=0.11.1"` (`default-features = false`, compile-time software backend on hosts). |
 | `ENC-R10` | Snapshot format | Deferred (release 1.0) | Format byte `0xE0` is reserved in the disjoint tag space; environment snapshot encoding and decoding land in release 1.0. |
