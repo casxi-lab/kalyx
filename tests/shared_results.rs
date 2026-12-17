@@ -1,11 +1,10 @@
-//! The shared result types, `Evidence`, `Truth` and `Completeness`, as code
-//! outside the library sees them: the negative cases of their combinations.
-//! No public entry of the library produces numerical evidence yet except by
-//! combining evidence that is already numerical, and none produces a
-//! completeness yet, so these tests build every variant themselves and give
-//! it to the combinations.
+//! The shared result types, `Evidence`, `Truth`, `Completeness` and
+//! `Guarantee`, as code outside the library sees them: the negative cases of
+//! their combinations and the total order of `Guarantee`.
 
-use kalyx::{Completeness, Evidence, Truth};
+use std::cmp::Ordering;
+
+use kalyx::{Completeness, Evidence, Guarantee, Truth};
 
 const EVIDENCE: [Evidence; 4] = [
     Evidence::Proved,
@@ -145,4 +144,102 @@ fn combining_completeness_never_raises_it() {
         }
     }
     assert_eq!(pairs, 9);
+}
+
+const GUARANTEES: [Guarantee; 4] = [
+    Guarantee::Heuristic,
+    Guarantee::Estimated,
+    Guarantee::Certified,
+    Guarantee::Exact,
+];
+
+// The lower of `left` and `right` by the rule of the contract, written apart
+// from `Guarantee::and`: Heuristic < Estimated < Certified < Exact.
+fn guarantee_by_the_rule(left: Guarantee, right: Guarantee) -> Guarantee {
+    let either = |level| left == level || right == level;
+    if either(Guarantee::Heuristic) {
+        Guarantee::Heuristic
+    } else if either(Guarantee::Estimated) {
+        Guarantee::Estimated
+    } else if either(Guarantee::Certified) {
+        Guarantee::Certified
+    } else {
+        Guarantee::Exact
+    }
+}
+
+// Total order: `Heuristic < Estimated < Certified < Exact` under `Ord` and
+// `PartialOrd`, reflexive, antisymmetric and transitive over all 16 pairs.
+#[test]
+fn guarantee_total_order_is_heuristic_estimated_certified_exact() {
+    assert!(Guarantee::Heuristic < Guarantee::Estimated);
+    assert!(Guarantee::Estimated < Guarantee::Certified);
+    assert!(Guarantee::Certified < Guarantee::Exact);
+
+    let mut pairs = 0;
+    for (i, left) in GUARANTEES.iter().enumerate() {
+        assert_eq!(left.cmp(left), Ordering::Equal);
+        for (j, right) in GUARANTEES.iter().enumerate() {
+            let expected = i.cmp(&j);
+            assert_eq!(left.cmp(right), expected, "{left:?} vs {right:?}");
+            assert_eq!(
+                left.partial_cmp(right),
+                Some(expected),
+                "{left:?} vs {right:?}"
+            );
+            assert_eq!(
+                right.cmp(left),
+                expected.reverse(),
+                "antisymmetry for {left:?} vs {right:?}"
+            );
+            for (k, third) in GUARANTEES.iter().enumerate() {
+                if i <= j && j <= k {
+                    assert!(left <= third, "transitivity for {left:?} <= {third:?}");
+                }
+            }
+            pairs += 1;
+        }
+    }
+    assert_eq!(pairs, 16);
+}
+
+// Negative: over all 16 pairs, combining guarantees never raises the level
+// above either operand; it equals the minimum under `Ord`, is commutative and
+// associative, has `Exact` as neutral element and `Heuristic` as absorbing
+// element, and agrees with the rule of the contract.
+#[test]
+fn combining_guarantee_never_raises_its_level() {
+    let mut pairs = 0;
+    for left in GUARANTEES {
+        assert_eq!(left.and(Guarantee::Exact), left);
+        assert_eq!(Guarantee::Exact.and(left), left);
+        assert_eq!(left.and(Guarantee::Heuristic), Guarantee::Heuristic);
+        assert_eq!(Guarantee::Heuristic.and(left), Guarantee::Heuristic);
+        for right in GUARANTEES {
+            let both = left.and(right);
+            assert!(both <= left, "{left:?} and {right:?} -> {both:?}");
+            assert!(both <= right, "{left:?} and {right:?} -> {both:?}");
+            assert_eq!(both, left.min(right), "{left:?} and {right:?}");
+            assert_eq!(
+                both,
+                guarantee_by_the_rule(left, right),
+                "{left:?} and {right:?}"
+            );
+            assert_eq!(both, right.and(left), "{left:?} and {right:?}");
+            assert_eq!(
+                both == Guarantee::Exact,
+                left == Guarantee::Exact && right == Guarantee::Exact,
+                "{left:?} and {right:?}"
+            );
+            for third in GUARANTEES {
+                assert_eq!(
+                    left.and(right).and(third),
+                    left.and(right.and(third)),
+                    "associativity for ({left:?}, {right:?}, {third:?})"
+                );
+            }
+            pairs += 1;
+        }
+    }
+    assert_eq!(pairs, 16);
 }

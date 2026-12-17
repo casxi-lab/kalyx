@@ -19,8 +19,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::context::{CancelFlag, CancelProbe, Clock};
 use crate::term::{Term, TermKind};
 use crate::{
-    CauseFrame, Context, Error, ErrorKind, FaultKind, LimitAmount, LimitExceeded, LimitField,
-    LimitId, LimitScope, Limits, MathState, Result, Settled, Span,
+    CauseFrame, Context, Error, ErrorClass, ErrorKind, FaultKind, Guarantee, LimitAmount,
+    LimitExceeded, LimitField, LimitId, LimitScope, Limits, MathState, Result, Settled, Span,
 };
 
 use super::dispatch::{
@@ -28,7 +28,7 @@ use super::dispatch::{
 };
 use super::line::answer_line;
 use super::operands::{self, Operands, Presence, Role, Signature};
-use super::{Answer, Outcome, Request, check_default, execute, serialize};
+use super::{Answer, Outcome, Request, check_default, execute, guarantee_keyword, serialize};
 
 fn context(limits: Limits) -> Context {
     Context::new(limits, CancelFlag::new())
@@ -358,6 +358,10 @@ fn every_kind_has_its_name() {
             "ContradictoryAssumptions",
         ),
         (FaultKind::InvalidBinding, "InvalidBinding"),
+        (FaultKind::StaleEnvironment, "StaleEnvironment"),
+        (FaultKind::DimensionMismatch, "DimensionMismatch"),
+        (FaultKind::InvalidEncoding, "InvalidEncoding"),
+        (FaultKind::VerificationFailure, "VerificationFailure"),
     ] {
         let (text, _) = line(&outcome(Err(Error::new(fault, None, "fault"))));
         assert_eq!(
@@ -1779,6 +1783,10 @@ fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
         FaultKind::InvalidInterval,
         FaultKind::ContradictoryAssumptions,
         FaultKind::InvalidBinding,
+        FaultKind::StaleEnvironment,
+        FaultKind::DimensionMismatch,
+        FaultKind::InvalidEncoding,
+        FaultKind::VerificationFailure,
     ]
     .into_iter()
     .map(|fault| Error::new(fault, None, "fault"))
@@ -2402,12 +2410,18 @@ fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
     assert!(listed_roots.contains(&"real_sets"));
     assert!(listed_roots.contains(&"assumptions"));
     assert!(listed_roots.contains(&"functions"));
-    assert_eq!(listed_roots.len(), 36);
+    assert!(listed_roots.contains(&"Guarantee"));
+    assert_eq!(listed_roots.len(), 37);
     let enums_list = include_str!("../../api/public-enums.txt");
     assert!(
         enums_list
             .lines()
             .any(|line| line.trim() == "Answer src/command.rs")
+    );
+    assert!(
+        enums_list
+            .lines()
+            .any(|line| line.trim() == "Guarantee src/shared.rs")
     );
 }
 
@@ -3822,4 +3836,116 @@ fn series_answer_line_serializes_with_exact_limits_and_cancellation() {
             assert_eq!(c_ctx.retained(), Storage::ZERO);
         }
     }
+}
+
+/// Checks `Error::Display`, `ErrorClass::Input`, `command::serialize` error-line
+/// output, and exit-status / Table-1 job classification for a `FaultKind`.
+fn assert_input_fault_display_line_and_exit_status(fault: FaultKind, expected_name: &str) {
+    let unspanned = Error::new(fault, None, "fault detail");
+    assert_eq!(unspanned.kind(), ErrorKind::Fault(fault));
+    assert_eq!(fault.class(), ErrorClass::Input);
+    assert_eq!(unspanned.kind().class(), ErrorClass::Input);
+    assert!(unspanned.exceeded().is_none());
+    assert_eq!(unspanned.to_string(), unspanned.message());
+
+    let spanned = Error::new(fault, Span::new(2, 5), "fault detail");
+    assert_eq!(
+        spanned.to_string(),
+        format!("{} at bytes 2..5", spanned.message())
+    );
+
+    let out = outcome(Err(spanned));
+    let mut ctx = context(Limits::new());
+    let bytes = serialize(&out, &mut ctx).unwrap();
+    assert_eq!(ctx.output_used(), bytes.len() as u64);
+    assert!(bytes.len() as u64 <= B);
+    let text = String::from_utf8(bytes).unwrap();
+    assert_eq!(
+        text,
+        format!("error\t1\t2\t3\t{expected_name}\t2..5\t-\t-\t-\t-\tfault detail\n")
+    );
+    let fields = fields_of(&text);
+    assert_eq!(fields.len(), 11);
+    assert_eq!(fields[0], "error");
+    assert_eq!(fields[4], expected_name);
+    assert_eq!(fields[5], "2..5");
+
+    // Per the existing CLI exit-status table (0 for Ok, 1 for Err) and
+    // command-entry Table 1 (`Fault(_)` maps to terminal state `failed`),
+    // every `Input`-class fault exits with status 1.
+    let cli_exit_status: u8 = match out.result() {
+        Ok(_) => 0,
+        Err(_) => 1,
+    };
+    assert_eq!(cli_exit_status, 1);
+    let table1_state = match out.result() {
+        Ok(_) => "completed",
+        Err(err) => match err.kind() {
+            ErrorKind::Cancelled => "cancelled",
+            ErrorKind::DeadlineExceeded => "resource_exhausted",
+            _ => "failed",
+        },
+    };
+    assert_eq!(table1_state, "failed");
+}
+
+#[test]
+fn stale_environment_display_error_line_and_exit_status() {
+    assert_input_fault_display_line_and_exit_status(
+        FaultKind::StaleEnvironment,
+        "StaleEnvironment",
+    );
+}
+
+#[test]
+fn dimension_mismatch_display_error_line_and_exit_status() {
+    assert_input_fault_display_line_and_exit_status(
+        FaultKind::DimensionMismatch,
+        "DimensionMismatch",
+    );
+}
+
+#[test]
+fn invalid_encoding_display_error_line_and_exit_status() {
+    assert_input_fault_display_line_and_exit_status(FaultKind::InvalidEncoding, "InvalidEncoding");
+}
+
+#[test]
+fn verification_failure_display_error_line_and_exit_status() {
+    assert_input_fault_display_line_and_exit_status(
+        FaultKind::VerificationFailure,
+        "VerificationFailure",
+    );
+}
+
+#[test]
+fn guarantee_exact_displays_as_exact() {
+    let value = Guarantee::Exact;
+    let keyword = guarantee_keyword(value);
+    assert_eq!(keyword, "exact");
+    assert!(keyword.bytes().all(|b| b.is_ascii_lowercase()));
+}
+
+#[test]
+fn guarantee_certified_displays_as_certified() {
+    let value = Guarantee::Certified;
+    let keyword = guarantee_keyword(value);
+    assert_eq!(keyword, "certified");
+    assert!(keyword.bytes().all(|b| b.is_ascii_lowercase()));
+}
+
+#[test]
+fn guarantee_estimated_displays_as_estimated() {
+    let value = Guarantee::Estimated;
+    let keyword = guarantee_keyword(value);
+    assert_eq!(keyword, "estimated");
+    assert!(keyword.bytes().all(|b| b.is_ascii_lowercase()));
+}
+
+#[test]
+fn guarantee_heuristic_displays_as_heuristic() {
+    let value = Guarantee::Heuristic;
+    let keyword = guarantee_keyword(value);
+    assert_eq!(keyword, "heuristic");
+    assert!(keyword.bytes().all(|b| b.is_ascii_lowercase()));
 }

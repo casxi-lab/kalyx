@@ -2269,6 +2269,10 @@ fn result_kind(name: &str) -> Option<ErrorKind> {
         "InvalidInterval" => ErrorKind::Fault(FaultKind::InvalidInterval),
         "ContradictoryAssumptions" => ErrorKind::Fault(FaultKind::ContradictoryAssumptions),
         "InvalidBinding" => ErrorKind::Fault(FaultKind::InvalidBinding),
+        "StaleEnvironment" => ErrorKind::Fault(FaultKind::StaleEnvironment),
+        "DimensionMismatch" => ErrorKind::Fault(FaultKind::DimensionMismatch),
+        "InvalidEncoding" => ErrorKind::Fault(FaultKind::InvalidEncoding),
+        "VerificationFailure" => ErrorKind::Fault(FaultKind::VerificationFailure),
         _ => return None,
     })
 }

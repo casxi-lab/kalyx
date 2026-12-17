@@ -20,7 +20,7 @@ from the entries that
 [convention 17](#17-no-implicit-conventions) lists. They are the rules that
 each further component follows when it lands, and review holds every change to
 them. `Error`, `CauseFrame`, `Settled<T>`, `LimitId`, `MathState`, `Evidence`,
-`Truth`, `Completeness`, `Context`, `Limits`, `Integer`, `Rational`,
+`Truth`, `Completeness`, `Guarantee`, `Context`, `Limits`, `Integer`, `Rational`,
 `ZeroTest`, `CoefficientRing`, `CoefficientField`, `Rationals`, `Term`,
 `TermKind`, `parse`, `PolynomialRing`, `Polynomial`, `Request`, `Operand`,
 `Settings`, `Outcome`, `Answer`, `execute` and `serialize` exist today; other

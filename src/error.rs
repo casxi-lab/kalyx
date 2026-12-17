@@ -141,6 +141,15 @@ pub enum FaultKind {
     ContradictoryAssumptions,
     /// An invalid or duplicate binding in a substitution request.
     InvalidBinding,
+    /// The request's context version does not match the current session
+    /// environment.
+    StaleEnvironment,
+    /// Dimensions, shapes or iteration positions do not match.
+    DimensionMismatch,
+    /// Encoded bytes are malformed or not in canonical value encoding.
+    InvalidEncoding,
+    /// A decoded value failed structural or certificate verification.
+    VerificationFailure,
 }
 
 impl FaultKind {
@@ -161,7 +170,11 @@ impl FaultKind {
             | Self::VariableMismatch
             | Self::InvalidInterval
             | Self::ContradictoryAssumptions
-            | Self::InvalidBinding => ErrorClass::Input,
+            | Self::InvalidBinding
+            | Self::StaleEnvironment
+            | Self::DimensionMismatch
+            | Self::InvalidEncoding
+            | Self::VerificationFailure => ErrorClass::Input,
         }
     }
 }
@@ -862,7 +875,7 @@ mod tests {
         MathState::IterationLimit,
     ];
 
-    const FAULTS: [FaultKind; 12] = [
+    const FAULTS: [FaultKind; 16] = [
         FaultKind::Syntax,
         FaultKind::UnknownSymbol,
         FaultKind::DivisionByZero,
@@ -875,6 +888,10 @@ mod tests {
         FaultKind::InvalidInterval,
         FaultKind::ContradictoryAssumptions,
         FaultKind::InvalidBinding,
+        FaultKind::StaleEnvironment,
+        FaultKind::DimensionMismatch,
+        FaultKind::InvalidEncoding,
+        FaultKind::VerificationFailure,
     ];
 
     fn span(start: usize, end: usize) -> Option<Span> {
@@ -998,6 +1015,14 @@ mod tests {
             assert!(evaluation_stop(Err(Halt::Error(error)), 0_u8).is_err());
         }
         assert_eq!(FaultKind::Internal.class(), ErrorClass::Internal);
+        for fault in [
+            FaultKind::StaleEnvironment,
+            FaultKind::DimensionMismatch,
+            FaultKind::InvalidEncoding,
+            FaultKind::VerificationFailure,
+        ] {
+            assert_eq!(fault.class(), ErrorClass::Input);
+        }
         for error in failures() {
             assert!(settle::<u8>(Err(Halt::Error(error.clone()))).is_err());
             assert!(evaluation_stop(Err(Halt::Error(error)), 0_u8).is_err());

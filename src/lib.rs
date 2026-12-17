@@ -5,8 +5,9 @@
 //! its [`CauseFrame`] records and the [`LimitExceeded`] record of a request
 //! limit, and [`Settled`], which carries a value or a [`MathState`]; the
 //! shared result types [`Evidence`], the evidence of a decision,
-//! [`Truth`], a three-valued truth value, and [`Completeness`], the
-//! completeness of a result; and the request [`Context`] with
+//! [`Truth`], a three-valued truth value, [`Completeness`], the
+//! completeness of a result, and [`Guarantee`], the guarantee level of a
+//! result; and the request [`Context`] with
 //! its [`Limits`], which charges work, observes the deadline and
 //! cancellation, bounds output and accounts for frames and temporaries. The
 //! rest of the context is in the [`context`] module. The [`number`] module
@@ -74,5 +75,5 @@ pub use error::{
     CauseFrame, Error, ErrorClass, ErrorKind, FaultKind, LimitAmount, LimitExceeded, LimitField,
     LimitId, LimitScope, MathState, Result, Settled, Span,
 };
-pub use shared::{Completeness, Evidence, Truth};
+pub use shared::{Completeness, Evidence, Guarantee, Truth};
 pub use syntax::parse;

@@ -1292,6 +1292,10 @@ fn named(name: &str) -> Option<Named> {
         "InvalidInterval" => fault(FaultKind::InvalidInterval),
         "ContradictoryAssumptions" => fault(FaultKind::ContradictoryAssumptions),
         "InvalidBinding" => fault(FaultKind::InvalidBinding),
+        "StaleEnvironment" => fault(FaultKind::StaleEnvironment),
+        "DimensionMismatch" => fault(FaultKind::DimensionMismatch),
+        "InvalidEncoding" => fault(FaultKind::InvalidEncoding),
+        "VerificationFailure" => fault(FaultKind::VerificationFailure),
         _ => return None,
     })
 }

@@ -6,7 +6,7 @@ use kalyx::{
     CauseFrame, Error, ErrorClass, ErrorKind, FaultKind, LimitField, MathState, Settled, Span,
 };
 
-const FAULTS: [FaultKind; 12] = [
+const FAULTS: [FaultKind; 16] = [
     FaultKind::Syntax,
     FaultKind::UnknownSymbol,
     FaultKind::DivisionByZero,
@@ -19,6 +19,10 @@ const FAULTS: [FaultKind; 12] = [
     FaultKind::InvalidInterval,
     FaultKind::ContradictoryAssumptions,
     FaultKind::InvalidBinding,
+    FaultKind::StaleEnvironment,
+    FaultKind::DimensionMismatch,
+    FaultKind::InvalidEncoding,
+    FaultKind::VerificationFailure,
 ];
 
 // Carried over: code outside the library constructs errors of its own, with
@@ -69,6 +73,23 @@ fn display_appends_the_span_to_the_message() {
     );
     let ragged = Error::new(FaultKind::Unsupported, None, "rows of unequal length");
     assert_eq!(ragged.to_string(), ragged.message());
+
+    for fault in [
+        FaultKind::StaleEnvironment,
+        FaultKind::DimensionMismatch,
+        FaultKind::InvalidEncoding,
+        FaultKind::VerificationFailure,
+    ] {
+        let with_span = Error::new(fault, Span::new(2, 7), "fault");
+        assert_eq!(with_span.kind(), ErrorKind::Fault(fault));
+        assert_eq!(with_span.kind().class(), ErrorClass::Input);
+        assert_eq!(
+            with_span.to_string(),
+            format!("{} at bytes 2..7", with_span.message())
+        );
+        let without_span = Error::new(fault, None, "fault");
+        assert_eq!(without_span.to_string(), without_span.message());
+    }
 }
 
 // `Error::new` builds every fault kind, without cause frames, and none of

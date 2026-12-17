@@ -210,8 +210,9 @@ This release builds the exact symbolic and algebraic foundations; it does not
 yet include:
 
 - **Numerical evaluation and floating point.** Every value is exact; there is
-  no `approx`, ball/interval numerical evaluator, `Guarantee` level, or
-  machine floating-point path yet (planned for release 0.3).
+  no `approx`, ball/interval numerical evaluator, or machine floating-point
+  path yet (the `Guarantee` type is defined at the crate root ahead of
+  `approx`, planned for release 0.3).
 - **General symbolic powers and general simplification.** Exponents in `^` must
   be integer constants (use `sqrt(u)` or `rootn(u, n)` for rational roots;
   `x^y` and `2^(1/2)` fail with `NonIntegerExponent`), and `simplify` performs
