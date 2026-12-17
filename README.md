@@ -239,16 +239,22 @@ yet include:
 ## Rules the library is built to
 
 `cargo xtask check`, which continuous integration runs, enforces the parts of
-these rules that can be checked mechanically: forbidden `unsafe` code and
-floating-point arithmetic, the interfaces and functions the library may not
-use, the standard library interfaces it may use, and its dependencies and
-license. It does so with the compiler, Clippy and a guard over the source,
-the lock file and the manifest; [CONTRIBUTING](CONTRIBUTING.md#checks)
-describes the checks and their limits.
+these rules that can be checked mechanically: forbidden `unsafe` code,
+floating-point arithmetic denied outside the registered binary64 primitive
+module with exact-path isolation, compiled library artifacts free of platform
+math library (`libm`) and library `fma` symbols, the interfaces and functions
+the library may not use, the standard library interfaces it may use, and its
+dependencies and license. It does so with the compiler, Clippy, a compiled
+artifact symbol check, and a guard over the source, the lock file and the
+manifest; [CONTRIBUTING](CONTRIBUTING.md#checks) describes the checks and
+their limits.
 
 - Values stay exact unless an operation explicitly computes an enclosure or an
-  approximation; the library code forbids `unsafe` code and denies
-  floating-point arithmetic until the machine floating-point path is added.
+  approximation; the library code forbids `unsafe` code, denies
+  floating-point arithmetic everywhere except the single registered binary64
+  primitive module (`src/binary64/primitive.rs`), isolates exact-path modules
+  from `binary64`, and verifies compiled library artifacts against platform
+  math library (`libm`) and library `fma` symbols.
 - Every request will run under explicit limits, a deadline and cancellation,
   checked cooperatively; the library uses no threads, hash containers,
   wall-clock time, thread-local state or unwinding recovery, and no

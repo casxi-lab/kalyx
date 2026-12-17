@@ -5,14 +5,21 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
 
-# The transcendental functions of the platform math library, which give
-# results that differ between platforms. Clippy resolves the type, so a call
-# through a type alias, a generic parameter or a trait is caught as well as
-# `x.sin()` and `f64::sin(x)`; the guard step of `cargo xtask check` matches
-# the names in non-test code. The entries apply to tests too. The `Float`
-# and `Real` traits of num-traits provide the same functions; the package
-# depends on num-traits with its default features, so those paths resolve
-# and their entries are checked like the others.
+# Methods disallowed across every target (including tests):
+# 1. The transcendental functions of the platform math library, which give
+#    results that differ between platforms, on `f32`, `f64` and the `Float`
+#    and `Real` traits of num-traits (100 entries).
+# 2. The 15 inherent `f64` methods forbidden on the reproducible binary64 path:
+#    integer powers via `powi`, rounding and Euclidean remainder/division
+#    routines, min/max/clamp methods whose NaN and signed-zero rules do not
+#    match the binary64 contract, and `mul_add` (allowed only inside top-level
+#    `fn fma` of `src/binary64/primitive.rs`).
+# Clippy resolves types so calls resolving to those inherent `f64` methods
+# (including through type aliases) and to the 100 libm entries on `f32`, `f64`,
+# `Float`, and `Real` are caught across every target. The `guard` step of
+# `cargo xtask check` additionally catches trait-path forms (`Float::*`,
+# `FloatCore::*`, `Real::*`, `MulAdd::*`, `::mul_add`), `abs_sub`, and
+# non-test `allow`/`expect` suppressions.
 disallowed-methods = [
     { path = "f32::sin", reason = "a transcendental function of the platform math library" },
     { path = "f32::cos", reason = "a transcendental function of the platform math library" },
@@ -114,4 +121,19 @@ disallowed-methods = [
     { path = "num_traits::real::Real::powf", reason = "a transcendental function of the platform math library" },
     { path = "num_traits::real::Real::cbrt", reason = "a transcendental function of the platform math library" },
     { path = "num_traits::real::Real::hypot", reason = "a transcendental function of the platform math library" },
+    { path = "f64::powi", reason = "may reach the platform math library, whose accuracy is not specified" },
+    { path = "f64::floor", reason = "may reach a rounding routine of the compiler or of the platform math library" },
+    { path = "f64::ceil", reason = "may reach a rounding routine of the compiler or of the platform math library" },
+    { path = "f64::round", reason = "may reach a rounding routine of the compiler or of the platform math library" },
+    { path = "f64::round_ties_even", reason = "may reach a rounding routine of the compiler or of the platform math library" },
+    { path = "f64::trunc", reason = "may reach a rounding routine of the compiler or of the platform math library" },
+    { path = "f64::fract", reason = "may reach a rounding routine of the compiler or of the platform math library" },
+    { path = "f64::rem_euclid", reason = "may reach fmod or a rounding routine of the platform math library" },
+    { path = "f64::div_euclid", reason = "may reach fmod or a rounding routine of the platform math library" },
+    { path = "f64::min", reason = "its treatment of NaN and signed zeros does not match the binary64 contract; compare bit patterns explicitly" },
+    { path = "f64::max", reason = "its treatment of NaN and signed zeros does not match the binary64 contract; compare bit patterns explicitly" },
+    { path = "f64::minimum", reason = "its treatment of NaN and signed zeros does not match the binary64 contract; compare bit patterns explicitly" },
+    { path = "f64::maximum", reason = "its treatment of NaN and signed zeros does not match the binary64 contract; compare bit patterns explicitly" },
+    { path = "f64::clamp", reason = "its treatment of NaN and signed zeros does not match the binary64 contract; compare bit patterns explicitly" },
+    { path = "f64::mul_add", reason = "only the fma function of src/binary64/primitive.rs may call it" },
 ]

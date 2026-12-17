@@ -1,15 +1,18 @@
-# The std paths that the non-test code in src/ may use, checked by the guard
-# step of `cargo xtask check`.
+# The std paths and std-only f64 primitive methods that the non-test code in
+# src/ may use, checked by the guard step of `cargo xtask check`.
 #
 # One entry per line; blank lines and lines that start with `#` are skipped.
-# An entry is a path of at least two segments. It permits a path that equals
-# it or lies below it: `std::fmt` permits `std::fmt::Display`, and
-# `std::io::Write` permits `std::io::Write::flush` but not other names that
-# merely start with `Write`. The guard checks every path that starts with
-# `std` in a `use` declaration, an expression, a type, a pattern, a macro or
-# an attribute; a `use` tree is expanded first, and a glob such as
-# `use std::fmt::*;` names its module, `std::fmt`. Importing a module, as in
-# `use std::io;`, therefore needs the module itself in this list.
+# An entry is a path starting with `std::` or `f64::` of at least two segments.
+# A `std::` entry permits a path that equals it or lies below it: `std::fmt`
+# permits `std::fmt::Display`, and `std::io::Write` permits
+# `std::io::Write::flush` but not other names that merely start with `Write`.
+# The guard checks every path that starts with `std` in a `use` declaration,
+# an expression, a type, a pattern, a macro or an attribute; a `use` tree is
+# expanded first, and a glob such as `use std::fmt::*;` names its module,
+# `std::fmt`. Importing a module, as in `use std::io;`, therefore needs the
+# module itself in this list. An `f64::` entry permits that std-only `f64`
+# primitive method; transcendental functions of the platform math library are
+# never allowed even if listed.
 #
 # Never listed, and rejected by the guard even if listed: std::thread,
 # std::thread_local, HashMap, HashSet and the rest of hash_map and hash_set,
@@ -58,3 +61,7 @@ std::sync::Arc
 std::sync::atomic::AtomicBool
 std::sync::atomic::Ordering
 std::vec
+
+# The std-only f64 primitive methods permitted for the binary64 primitive module.
+f64::mul_add
+f64::sqrt
