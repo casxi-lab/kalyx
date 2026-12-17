@@ -128,7 +128,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "check",
-        about: "Check that every production function of the proof-target modules is in a target's proves or unclosed list or in verification/open.json, that this file is what the contracts give, and that the registries hold nothing that the gate does not support; --write first writes the file",
+        about: "Check that every production function of the A3 proof-target modules in the coverage ratchet is in a target's proves or unclosed list or in verification/open.json, that this file is what the contracts give, and that the registries hold nothing that the gate does not support; --write first writes the file",
         subcommands: &[],
     },
     Command {
