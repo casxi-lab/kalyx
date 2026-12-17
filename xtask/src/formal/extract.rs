@@ -39,7 +39,7 @@ pub struct Crate {
     pub cfg: Vec<String>,
 }
 
-/// The root package, extracted for the triple of the layout.
+/// The root package, extracted for the extraction triple of the [`Layout`].
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Package {
@@ -50,8 +50,8 @@ pub struct Package {
 
 /// Reads the extraction configuration `text`, schema 1. The qualification
 /// crate must have a triple for every host of the tool manifest and for no
-/// other, whose value the gate does not check, and no features and no `cfg`
-/// settings; the root package's triple must be the one of `layout`.
+/// other, whose value the gate does not check; the root package's triple
+/// must be the one of `layout`; and neither has features or `cfg` settings.
 pub fn configuration(text: &str, layout: &Layout) -> Result<Configuration, String> {
     let configuration: Configuration = toml::from_str(text)
         .map_err(|error| format!("not an extraction configuration: {error}"))?;
@@ -75,6 +75,8 @@ pub fn configuration(text: &str, layout: &Layout) -> Result<Configuration, Strin
             "[package] has the triple {}, not {}",
             package.triple, layout.triple
         )
+    } else if !package.features.is_empty() || !package.cfg.is_empty() {
+        "[package] has features or cfg settings, which the gate does not pass".to_string()
     } else {
         return Ok(configuration);
     };
@@ -134,6 +136,8 @@ pub struct Request<'a> {
     pub opaque: &'a [String],
     /// A work directory that no extraction has used.
     pub work: &'a Path,
+    /// The triple for which Cargo compiles the package, or none for the host.
+    pub triple: Option<&'a str>,
 }
 
 /// The fields of `translation.json` that the gate reads; Aeneas writes all of
@@ -165,6 +169,7 @@ pub struct Function {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Type {
     pub rust_name: String,
+    pub lean_name: String,
     pub lean_file: String,
 }
 
@@ -229,10 +234,6 @@ impl Extraction {
     /// Local (crate) functions translated with a body (`opaque == false`) or
     /// left as declarations (`opaque == true`), as
     /// `(rust name, source file, lean name)`.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the target phase is the first caller")
-    )]
     pub fn local_functions(&self, opaque: bool) -> Vec<(String, String, String)> {
         (self.translation.functions.iter())
             .filter(|entry| entry.is_local && entry.is_opaque == opaque)
@@ -309,7 +310,7 @@ pub fn diagnostics(log: &str) -> Vec<String> {
 /// Aeneas in the work directory, with the Cargo target directory `target` of
 /// the work directory, removed when they have ended. An error is an internal
 /// error of the gate, which stops the phase.
-pub fn extract(gate: &mut Gate, request: &Request) -> Result<Extraction, String> {
+pub fn extract(gate: &Gate, request: &Request) -> Result<Extraction, String> {
     let generated = gate.layout().generated;
     let namespace = format!("{generated}.{}", request.module);
     if request.start_from.is_empty() {
@@ -340,6 +341,11 @@ pub fn extract(gate: &mut Gate, request: &Request) -> Result<Extraction, String>
     }
     charon_args.extend(["--dest-file".to_string(), text(&llbc)?]);
     charon_args.extend(["--", "--lib", "--locked"].map(str::to_string));
+    let triple = request
+        .triple
+        .iter()
+        .flat_map(|triple| ["--target", triple]);
+    charon_args.extend(triple.map(str::to_string));
     // Aeneas runs on one thread (`-sequential`): its pool of threads takes a
     // time that varies with the load and, after an internal exception, can
     // report errors in other functions.
@@ -571,6 +577,7 @@ mod tests {
                 start_from: &start_from,
                 opaque: &opaque,
                 work: &work,
+                triple: None,
             };
             let extracted = extract(gate, &request);
             let stopped = extracted.as_ref().err().cloned();
@@ -1244,6 +1251,7 @@ mod tests {
                     start_from: &roots,
                     opaque: &[],
                     work: &work,
+                    triple: None,
                 };
                 result = Some(extract(gate, &request).map(|_| ()));
                 Ok(())
@@ -1396,6 +1404,17 @@ mod tests {
             ),
             "[package] has the triple x86_64-unknown-linux-gnu, not aarch64-unknown-linux-gnu"
         );
+        // Nor does the gate pass them to the extraction of a root-package target.
+        let package = "\"aarch64-unknown-linux-gnu\"\nfeatures = []\ncfg = []";
+        for list in [
+            "features = [\"x\"]\ncfg = []",
+            "features = []\ncfg = [\"x\"]",
+        ] {
+            assert_eq!(
+                refused(package, &format!("\"aarch64-unknown-linux-gnu\"\n{list}")),
+                "[package] has features or cfg settings, which the gate does not pass"
+            );
+        }
         let unknown = refused("[package]\n", "[package]\ntarget = \"x\"\n");
         assert!(
             unknown.starts_with("not an extraction configuration: "),

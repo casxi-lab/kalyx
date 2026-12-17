@@ -85,8 +85,10 @@ implementation of the casξ computer algebra system and of proof tooling taken
 over from krepi; and the [answer vectors](vectors/README.md) (58 base cases in
 `vectors/r02.tsv` plus the full capability slices in `vectors/`), all replayed
 by `cargo test --locked`. The proof tooling in `verification/` and
-`xtask/src/formal/` provides `cargo xtask formal` and the `lean` and `subset`
-checks, and CI runs the proof gate; the four tier-A2 Lean specifications
+`xtask/src/formal/` provides `cargo xtask formal` (`run`, `guard`,
+`toolchain-check`, `check`, `vectors`, `mutants`, `impact`, `merge` and
+`receipt`) and the `lean`, `subset` and `formal` steps of `cargo xtask check`,
+and CI runs the sharded proof gate; the four tier-A2 Lean specifications
 (coefficient fields, term core, univariate polynomials, and multivariate
 polynomials and monomial orders) register 155 proved statements (0 planned),
 five tier-A3 targets carry 9 open obligations to release 0.3, and no Rust

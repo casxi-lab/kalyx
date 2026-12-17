@@ -16,7 +16,10 @@ use walkdir::WalkDir;
 
 use super::Layout;
 use super::guard::{self, State, Statement};
+use super::outcome::{self, Site};
 use super::process::Ran;
+use super::qualify;
+use super::run::Gate;
 
 /// The axioms that every Lean development may use. Anything else that
 /// `#print axioms` reports for a theorem must be allowed for it by name.
@@ -33,18 +36,44 @@ pub const PROJECT_FILES: [&str; 3] = ["lakefile.toml", "lean-toolchain", "lake-m
 pub const AUDIT: &str = "Audit.lean";
 
 /// Creates the stage `stage`, which must not exist, from the Lake project
-/// `project` of the export, whose directory name it keeps, with the links to
-/// `backend`, the Aeneas Lean library of the installation, and its packages.
-pub fn create_stage(project: &Path, stage: &Path, backend: &Path) -> Result<(), String> {
+/// `project` of the export, whose directory name it keeps, with the Lean
+/// toolchain and the Lake lock of the project `pins` of the export, the root
+/// package of the lock renamed to that of `project` when it is another, and
+/// with the links to `backend`, the Aeneas Lean library of the installation,
+/// and its packages. Returns the directory of the project in the stage.
+pub fn create_stage(
+    project: &Path,
+    pins: &Path,
+    stage: &Path,
+    backend: &Path,
+) -> Result<PathBuf, String> {
     let at = |path: &Path, error: std::io::Error| format!("{}: {error}", path.display());
     (fs::create_dir(stage))
         .map_err(|error| format!("cannot create the stage {}", at(stage, error)))?;
     let name = (project.file_name()).ok_or(format!("{} names no directory", project.display()))?;
     let staged = stage.join(name);
     fs::create_dir(&staged).map_err(|error| at(&staged, error))?;
-    for file in PROJECT_FILES {
-        let (from, to) = (project.join(file), staged.join(file));
+    for (index, file) in PROJECT_FILES.into_iter().enumerate() {
+        let (from, to) = (
+            [project, pins][usize::from(index > 0)].join(file),
+            staged.join(file),
+        );
         fs::copy(&from, &to).map_err(|error| format!("cannot copy {}", at(&from, error)))?;
+    }
+    if project != pins {
+        let read = |file: &str| fs::read_to_string(staged.join(file)).map_err(|e| at(&staged, e));
+        let lakefile: toml::Table =
+            (read(PROJECT_FILES[0])?.parse()).map_err(|e| format!("{e}"))?;
+        let mut lock: serde_json::Value = (serde_json::from_str(&read(PROJECT_FILES[2])?))
+            .map_err(|error| format!("the Lake lock: {error}"))?;
+        lock["name"] = lakefile
+            .get("name")
+            .and_then(toml::Value::as_str)
+            .unwrap_or("")
+            .into();
+        let path = staged.join(PROJECT_FILES[2]);
+        let text = serde_json::to_string_pretty(&lock).map_err(|error| error.to_string())?;
+        fs::write(&path, text + "\n").map_err(|error| at(&path, error))?;
     }
     let (links, packages) = (stage.join(LINKS), backend.join(".lake/packages"));
     fs::create_dir_all(&links).map_err(|error| at(&links, error))?;
@@ -52,7 +81,7 @@ pub fn create_stage(project: &Path, stage: &Path, backend: &Path) -> Result<(), 
         let link = links.join(name);
         std::os::unix::fs::symlink(target, &link).map_err(|error| at(&link, error))?;
     }
-    Ok(())
+    Ok(staged)
 }
 
 /// Copies `file`, relative to `from`, to the same path below `to`, with its
@@ -375,11 +404,31 @@ pub enum Item {
     },
     /// The axioms below `prefix` that a generated or external file declares.
     AxiomPattern { prefix: String, reason: String },
+    /// The native decisions of the lemma `declaration` of the module `source`
+    /// of the Aeneas Lean library.
+    LibraryNativeDecision {
+        source: String,
+        declaration: String,
+        reason: String,
+    },
 }
 
-/// The items of `verification/tcb.json`, `text`.
+/// The items of `verification/tcb.json`, `text`, which refuses a
+/// `library-native-decision` item whose source does not start with `Aeneas.`.
 pub fn load_tcb(text: &str) -> Result<Vec<Item>, String> {
-    registry(text, |file: &Tcb| file.schema).map(|file| file.items)
+    let items = registry(text, |file: &Tcb| file.schema)?.items;
+    let outside = items.iter().find_map(|item| match item {
+        Item::LibraryNativeDecision {
+            source,
+            declaration,
+            ..
+        } if !source.starts_with("Aeneas.") => Some(format!(
+            "library-native-decision {source} {declaration}: its source is not a module \
+             of the Aeneas Lean library"
+        )),
+        _ => None,
+    });
+    outside.map_or(Ok(items), Err)
 }
 
 /// Whether `axiom` is that of a native decision: Lean 4.35.0 adds one for
@@ -400,7 +449,8 @@ pub enum Kind {
 
 /// The allowlist, which every audit reads through [`allows`]: for each kind,
 /// in order, which of the [`Sources`] admit an axiom besides the standard
-/// ones: the case, `axioms.json`, `native-decision` and `axiom-pattern` items.
+/// ones: the case, `axioms.json`, the `native-decision` and
+/// `library-native-decision` items, and the `axiom-pattern` items.
 pub const KINDS: [(Kind, [bool; 4]); 3] = [
     (Kind::Specification, [false, false, false, false]),
     (Kind::Qualification, [true, false, false, false]),
@@ -420,7 +470,9 @@ pub struct Sources {
 
 /// Whether a theorem of `kind` may depend on `axiom` with `sources`. Only a
 /// `native-decision` item admits the axiom of a native decision, of its
-/// declaration and declared in the module of its file.
+/// declaration and declared in the module of its file, and a
+/// `library-native-decision` item one of its lemma, private to its source
+/// and declared there.
 pub fn allows(kind: Kind, axiom: &str, sources: &Sources) -> bool {
     let below = |name: &str, prefix: &str| {
         let rest = name.strip_prefix(prefix);
@@ -432,10 +484,25 @@ pub fn allows(kind: Kind, axiom: &str, sources: &Sources) -> bool {
     let native = is_native(axiom);
     let module = (sources.native.get(axiom)).map(|module| format!("/{}", module_file(module)));
     let declared_in = |file: &str| module.as_ref().is_some_and(|module| file.ends_with(module));
+    // `<tactic>.ax_<i>_<j>`, the rest of the name of a native decision.
+    let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    let decided = |rest: &str| {
+        let (tactic, rest) = rest.split_once(".ax_").unwrap_or_default();
+        let (i, j) = rest.split_once('_').unwrap_or_default();
+        ["native_decide", "decide", "bv_decide"].contains(&tactic) && number(i) && number(j)
+    };
     let item = |item: &Item| match item {
         Item::NativeDecision { file: f, .. } if !declared_in(f) => false,
         Item::NativeDecision { declaration: d, .. } => below(public, &format!("{d}._native")),
         Item::AxiomPattern { prefix: p, .. } => !native && below(axiom, p),
+        Item::LibraryNativeDecision {
+            source,
+            declaration,
+            ..
+        } => {
+            let rest = axiom.strip_prefix(&format!("_private.{source}.0.{declaration}._native."));
+            sources.native.get(axiom) == Some(source) && rest.is_some_and(decided)
+        }
     };
     let declared = sources.declared.contains(axiom);
     let admitted = [
@@ -487,8 +554,8 @@ run_cmd do
     logInfo m!\"kalyx-audit statement {statement} {moduleOf statement} {exact}\"
 ";
 
-/// The audit file, not a module: it imports `root`, checks the type of each
-/// proved statement's theorem, and audits `own` modules but planned theorems.
+/// The audit file, not a module: it imports `Lean` and `root`, checks the
+/// type of each proved theorem, and audits `own` modules but planned ones.
 pub fn audit_source(root: &str, statements: &[Statement], own: &[String]) -> String {
     let quoted = |names: &mut dyn Iterator<Item = &String>| {
         let names: Vec<String> = names.map(|name| format!("`{name}")).collect();
@@ -507,7 +574,7 @@ pub fn audit_source(root: &str, statements: &[Statement], own: &[String]) -> Str
     let program = AUDIT_PROGRAM.replace("PLANNED", &quoted(&mut planned.into_iter()));
     let program = program.replace("OWN", &quoted(&mut own.iter()));
     let program = program.replace("STATEMENTS", &proved.join(", "));
-    format!("import {root}\nset_option pp.privateNames true\n\n{examples}\n{program}")
+    format!("import Lean\nimport {root}\nset_option pp.privateNames true\n{examples}\n{program}")
 }
 
 /// What the audit printed: module markers, each theorem's module and axioms,
@@ -568,17 +635,42 @@ pub fn audit_output(output: &str) -> Audit {
     audit
 }
 
-/// Why the output of `leanchecker`, `ran`, is not what it writes: an exit other
-/// than 0 must report a module and a kernel problem not about a resource.
+/// Why the `theorems` of a target do not pass its audit `audit`: each must
+/// be reported in one of its proof `modules` and use only axioms that the
+/// allowlist admits for a target with `sources`, and the audit file has no
+/// error.
+pub fn target_problems(
+    audit: &Audit,
+    theorems: &[&String],
+    modules: &[String],
+    sources: &Sources,
+) -> Vec<String> {
+    let mut problems = Vec::from_iter(audit.errors.values().flatten().cloned());
+    for theorem in theorems {
+        match (audit.theorems.get(*theorem)).filter(|(module, _)| modules.contains(module)) {
+            None => problems.push(format!(
+                "the audit did not report {theorem} in a proof module"
+            )),
+            Some((_, axioms)) => {
+                let rejected = axioms
+                    .iter()
+                    .filter(|axiom| !allows(Kind::Target, axiom, sources));
+                problems.extend(rejected.map(|axiom| format!("{theorem} depends on {axiom}")));
+            }
+        }
+    }
+    problems
+}
+
+/// Why the output of `leanchecker --fresh`, `ran`, is not what it writes: an
+/// exit other than 0 must report a kernel problem not about a resource.
 pub fn leanchecker_read(ran: &Ran) -> Result<(), String> {
     const RESOURCES: &str = "deterministic timeout,excessive memory,deep recursion,interrupted";
-    let lines = || ran.output.lines();
-    let module = lines().any(|line| line.starts_with("leanchecker found a problem in "));
     let resource = |text: &str| RESOURCES.split(',').any(|it| text.starts_with(it));
-    let mut kernel = lines().filter_map(|line| line.split_once("(kernel) "));
-    let report = module && kernel.any(|(_, text)| !resource(text));
+    let mut kernel = (ran.output.lines()).filter_map(|line| line.split_once("(kernel) "));
+    let report = kernel.any(|(_, text)| !resource(text));
     match ran.code() {
-        Some(c) if c != 0 && !report => Err("it reported no kernel problem in a module".into()),
+        Some(c) if c != 0 && !report => Err("it reported no kernel problem".into()),
         _ => Ok(()),
     }
 }
@@ -597,18 +689,37 @@ const COUNT: &str = "#count_heartbeats in";
 /// The copy of `text` with [`COUNT`] before each line `at` which a theorem's
 /// declaration range starts with a doc comment, an attribute, a modifier or
 /// `theorem`, and the theorem of each inserted line; others are left out.
+/// A range that starts on a later line of the header of such a command, up
+/// to its keyword, starts inside it, as that of a theorem that `@[step]` adds.
 pub fn heartbeat_copy(text: &str, at: &[(String, usize)]) -> (String, BTreeMap<usize, String>) {
     const DECLARATION: &str = "theorem lemma public private protected nonrec";
-    let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let mut starts = BTreeMap::new();
-    for (theorem, line) in at {
+    let (lines, all) = (Vec::from_iter(text.split_inclusive('\n')), tokens(text));
+    // The line of the keyword of the command that starts at `line`: its first
+    // name outside the brackets of its attributes that is no modifier, which
+    // the words of `DECLARATION` after `theorem` and `lemma` are.
+    let modifier = |w: &str| DECLARATION.split(' ').skip(2).any(|m| m == w);
+    let keyword = |line: usize| {
+        let mut depth = 0_usize;
+        let mut rest = all.iter().skip_while(|(at, _)| *at < line);
+        let found = rest.find(|(_, token)| {
+            depth += usize::from(*token == Token::Symbol('['));
+            depth -= usize::from(*token == Token::Symbol(']') && depth > 0);
+            matches!(token, Token::Name(word) if depth == 0 && !modifier(word))
+        });
+        found.map_or(line, |(at, _)| *at)
+    };
+    let mut ordered = Vec::from_iter(at);
+    ordered.sort_by_key(|(_, line)| *line);
+    let (mut starts, mut header) = (BTreeMap::new(), 0);
+    for (theorem, line) in ordered {
         let text = lines.get(line.wrapping_sub(1)).copied().unwrap_or_default();
         let begins = match tokens(text).into_iter().next().map(|(_, token)| token) {
             Some(Token::Name(word)) => DECLARATION.split(' ').any(|start| start == word),
             first => matches!(first, Some(Token::Doc | Token::Symbol('@'))),
         };
-        if begins {
-            starts.entry(*line).or_insert_with(|| theorem.clone());
+        if begins && *line > header {
+            starts.insert(*line, theorem.clone());
+            header = keyword(*line);
         }
     }
     let (mut copy, mut inserted) = (String::new(), BTreeMap::new());
@@ -640,6 +751,409 @@ pub fn heartbeats(output: &str, inserted: &BTreeMap<usize, String>) -> BTreeMap<
     messages.filter_map(count).collect()
 }
 
+/// The line before the list of failed jobs at the end of a failed build.
+const FAILURE_SUMMARY: &str = "Some required targets logged failures:";
+
+/// A job line of a build log, `<mark> [<i>/<n>] <verb> <module> (<time>)`, as
+/// its mark and module.
+pub fn job_line(line: &str) -> Option<(char, &str)> {
+    let mut chars = line.chars();
+    let mark = (chars.next()).filter(|mark| ['✔', 'ℹ', '⚠', '✖'].contains(mark))?;
+    let (counter, rest) = chars.as_str().strip_prefix(" [")?.split_once("] ")?;
+    let (done, total) = counter.split_once('/')?;
+    let number = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
+    if !number(done) || !number(total) {
+        return None;
+    }
+    rest.split_whitespace().nth(1).map(|module| (mark, module))
+}
+
+/// Reads the log of a failed `lake build` and returns the errors it reports
+/// in the source files of `modules`, as module, line and column, when nothing
+/// else explains the failure. Otherwise returns what does: Lake ending with a
+/// status other than 1, a line `Lean exited with code`, which Lake prints
+/// only when Lean ended otherwise than with 1 after an error, output that
+/// Lean or another process wrote besides its messages, a message in another
+/// file, a job of another module that failed or warned (warnings fail the
+/// build), a failed module without an error in its own file after its job
+/// line, any other `error:` or `warning:` line, or a failure summary that is
+/// missing or names another module or one that neither warned nor failed
+/// with an error in its file. Each job's messages follow its job line; lines
+/// without a recognized prefix continue a message, or are `trace:` and
+/// `info:` lines, and are skipped.
+pub fn confined_errors<'a>(
+    status: i32,
+    output: &str,
+    modules: &'a [String],
+) -> Result<Vec<(&'a str, usize, usize)>, Vec<String>> {
+    let files: Vec<String> = modules.iter().map(|module| module_file(module)).collect();
+    let mut problems = Vec::new();
+    let mut note = |problem: String| {
+        if !problems.contains(&problem) {
+            problems.push(problem);
+        }
+    };
+    if status != 1 {
+        note(format!("Lake ended with status {status}"));
+    }
+    // Each job: its mark, its module and whether its messages include an
+    // error in its own file.
+    let mut jobs: Vec<(char, &str, bool)> = Vec::new();
+    let (mut current, mut errors, mut summary, mut listing) = (None, vec![], vec![], false);
+    for line in output.lines() {
+        if listing {
+            if let Some(name) = line.strip_prefix("- ") {
+                summary.push(name.trim());
+                continue;
+            }
+            listing = false;
+        }
+        let stream = (line.trim_end().strip_prefix("info: ")).and_then(|r| r.strip_suffix(':'));
+        if line == FAILURE_SUMMARY {
+            (listing, current) = (true, None);
+        } else if let Some((mark, module)) = job_line(line) {
+            jobs.push((mark, module, false));
+            current = Some(jobs.len() - 1);
+        } else if let Some(code) = line.strip_prefix("error: Lean exited with code ") {
+            note(format!("Lean exited with code {}", code.trim()));
+        } else if let Some(stream @ ("stdout" | "stderr" | "stdout/stderr")) = stream {
+            // Output besides Lean's messages, such as a panic.
+            let writer = current.and_then(|at| jobs.get(at));
+            note(format!(
+                "{} wrote to {stream}",
+                writer.map_or("a process", |job| job.1)
+            ));
+        } else if let Some((error, file, number, column)) = diagnostic(line) {
+            match files.iter().position(|own| own == file) {
+                None => note(format!("a message outside the proofs: {line}")),
+                Some(index) if error => {
+                    let module = modules[index].as_str();
+                    errors.push((module, number, column));
+                    if let Some(job) = current.and_then(|at| jobs.get_mut(at))
+                        && job.1 == module
+                    {
+                        job.2 = true;
+                    }
+                }
+                Some(_) => {}
+            }
+        } else if (line.starts_with("error:") && line.trim_end() != "error: build failed")
+            || line.starts_with("warning:")
+        {
+            note(format!("Lake reported {line}"));
+        }
+    }
+    let proof = |name: &str| modules.iter().any(|module| module == name);
+    for &(mark, module, own_error) in &jobs {
+        if !proof(module) && (mark == '⚠' || mark == '✖') {
+            note(format!("{module} did not build"));
+        } else if proof(module) && mark == '✖' && !own_error {
+            note(format!("{module} failed without an error in its file"));
+        }
+    }
+    if summary.is_empty() {
+        note("the build failed without a failure summary".to_string());
+    }
+    for name in summary {
+        let failed = |&(mark, module, own): &(char, &str, bool)| {
+            module == name && (mark == '⚠' || (mark == '✖' && own))
+        };
+        if !proof(name) {
+            note(format!("{name} did not build"));
+        } else if !jobs.iter().any(failed) {
+            note(format!(
+                "{name} is in the failure summary without a warning or an error in its file"
+            ));
+        }
+    }
+    if problems.is_empty() {
+        Ok(errors)
+    } else {
+        Err(problems)
+    }
+}
+
+/// Reads the log of a failed `lake build` as [`confined_errors`] does, for
+/// the generated modules of a target, those whose names start with `prefix`
+/// and a dot and whose files lie below its path: when the build failed in
+/// them alone, returns the reason of an untranslated mutant, `generated
+/// build: ` and the errors in their files, at most three. That holds when
+/// Lake exited with 1, no line says how Lean exited, no process wrote
+/// output, every message with a position is in their files and one is an
+/// error, only they warned or failed and one failed, each failed one has an
+/// error in its file after its job line, no other `error:` or `warning:`
+/// line appears but the last `error: build failed`, and the failure summary
+/// lists failed ones of them alone, each with an error in its file.
+pub fn generated_errors(status: i32, output: &str, prefix: &str) -> Option<String> {
+    let dir = format!("{}/", prefix.replace('.', "/"));
+    let ours = |module: &str| {
+        module
+            .strip_prefix(prefix)
+            .is_some_and(|r| r.starts_with('.'))
+    };
+    let (mut held, mut errors, mut summary, mut listing) = (status == 1, vec![], vec![], false);
+    let (mut jobs, mut current): (Vec<(char, &str, bool)>, _) = (Vec::new(), None);
+    for line in output.lines() {
+        if listing && let Some(name) = line.strip_prefix("- ") {
+            summary.push(name.trim());
+            continue;
+        }
+        listing = false;
+        let stream = (line.trim_end().strip_prefix("info: ")).and_then(|r| r.strip_suffix(':'));
+        if line == FAILURE_SUMMARY {
+            (listing, current) = (true, None);
+        } else if let Some((mark, module)) = job_line(line) {
+            held &= ours(module) || !matches!(mark, '⚠' | '✖');
+            jobs.push((mark, module, false));
+            current = Some(jobs.len() - 1);
+        } else if let Some((error, file, number, column)) = diagnostic(line) {
+            held &= file.starts_with(&dir);
+            let message = line.splitn(3, ": ").nth(2).unwrap_or_default();
+            errors.extend(error.then(|| format!("{file}:{number}:{column}: {message}")));
+            if let Some(job) = current.and_then(|at| jobs.get_mut(at)) {
+                job.2 |= error && module_file(job.1) == file;
+            }
+        } else {
+            let other = line.starts_with("warning:")
+                || (line.starts_with("error:") && line.trim_end() != "error: build failed");
+            held &= !other && !matches!(stream, Some("stdout" | "stderr" | "stdout/stderr"));
+        }
+    }
+    let failed = |name: &str| jobs.iter().any(|j| j.1 == name && j.0 == '✖' && j.2);
+    held &= !errors.is_empty() && jobs.iter().any(|j| j.0 == '✖');
+    held &= jobs.iter().all(|j| j.0 != '✖' || j.2) && !summary.is_empty();
+    held &= summary.iter().all(|name| ours(name) && failed(name));
+    let mut shown = Vec::from_iter(errors.iter().take(3).map(String::as_str));
+    shown.extend((errors.len() > 3).then_some("…"));
+    held.then(|| format!("generated build: {}", shown.join("; ")))
+}
+
+/// The file of a stage's project that prints its declaration ranges.
+pub const RANGES_FILE: &str = "Ranges.lean";
+
+/// A Lean command that prints, for each module it names, the range that Lean
+/// stored for every declaration of that module, as `kalyx-range <module>
+/// <line> <column> <end line> <end column> <kind> <name>`, with the kind
+/// `theorem`, `definition` or `other` and the name without its private
+/// prefix, and then `kalyx-ranges-module <module> <count>`. A module that the
+/// file does not import is printed as `kalyx-ranges-missing <module>`. Its
+/// identifiers avoid `name`, which the syntax of the Aeneas library makes a
+/// keyword.
+const RANGES: &str = r##"
+namespace KalyxDeclarationRanges
+
+open Lean Elab Command
+
+def declKind (env : Environment) (n : Name) : String :=
+  match env.find? n with
+  | some (.thmInfo _) => "theorem"
+  | some (.defnInfo _) => "definition"
+  | _ => "other"
+
+elab "#kalyx_declaration_ranges " modules:ident* : command => do
+  let env ← getEnv
+  for arg in modules do
+    let moduleName := arg.getId
+    match env.getModuleIdx? moduleName with
+    | none => IO.println s!"kalyx-ranges-missing {moduleName}"
+    | some moduleIdx =>
+      let mut printed := 0
+      for n in env.header.moduleData[moduleIdx.toNat]!.constNames do
+        if let some found ← findDeclarationRangesCore? n then
+          let (startPos, stopPos) := (found.range.pos, found.range.endPos)
+          IO.println s!"kalyx-range {moduleName} {startPos.line} {startPos.column} {stopPos.line} {stopPos.column} {declKind env n} {privateToUserName n}"
+          printed := printed + 1
+      IO.println s!"kalyx-ranges-module {moduleName} {printed}"
+
+end KalyxDeclarationRanges
+"##;
+
+/// The Lean file that prints the declaration ranges of `modules`. It is not
+/// a module file, so that its imports bring the private declarations of the
+/// modules, whose ranges it prints too.
+pub fn ranges_source(modules: &[String]) -> String {
+    let imports = modules.iter().map(|module| format!("import {module}\n"));
+    let mut source = String::from("import Lean\n") + &imports.collect::<String>();
+    source.push_str(RANGES);
+    source + &format!("\n#kalyx_declaration_ranges {}\n", modules.join(" "))
+}
+
+/// A top-level declaration of a proof module: the range that Lean stored for
+/// it, from its first position to its end as line and column, and the names
+/// that Lean stored this range for, each with whether it is a theorem.
+#[derive(Debug, PartialEq)]
+pub struct Declared {
+    pub start: (usize, usize),
+    pub end: (usize, usize),
+    pub names: BTreeMap<String, bool>,
+}
+
+/// The top-level declarations of each proof module, in order: those whose
+/// range no other range of the module contains.
+///
+/// Lean records the range of a declaration command, such as `theorem`, `def`
+/// or `instance`, from its documentation comment, attributes and modifiers to
+/// its last token, so it covers every message of the declaration, including
+/// those Lean places at the start of the command, such as a failed `simp`
+/// attribute. Other declarations may have narrower ranges: that of a derived
+/// instance is the name of the class it derives. A declaration nested in
+/// another one, such as a constructor, a structure field or a `where`
+/// function, counts as part of the outer one, and declarations that share a
+/// range share it here. Lean records no range for `example` or for commands
+/// that declare nothing, such as `variable`, `open`, `namespace`, `section`,
+/// `end`, module documentation and the prefix of `omit … in`.
+#[derive(Debug)]
+pub struct Ranges(BTreeMap<String, Vec<Declared>>);
+
+/// One `kalyx-range` line: module, start, end, name and whether it is a
+/// theorem.
+type Printed<'a> = (&'a str, (usize, usize), (usize, usize), String, bool);
+
+fn range_line(rest: &str) -> Option<Printed<'_>> {
+    let mut fields = rest.splitn(7, ' ');
+    let module = fields.next()?;
+    let mut number = || fields.next()?.parse::<usize>().ok();
+    let (start, end) = ((number()?, number()?), (number()?, number()?));
+    let theorem = match fields.next()? {
+        "theorem" => true,
+        "definition" | "other" => false,
+        _ => return None,
+    };
+    let name = fields.next().filter(|name| !name.is_empty())?;
+    (start <= end).then(|| (module, start, end, name.to_string(), theorem))
+}
+
+impl Ranges {
+    /// Reads the output of the file of [`ranges_source`] for `modules`. Fails
+    /// when a module is not counted exactly once, when its count differs from
+    /// the ranges read for it, when a line is malformed or names another
+    /// module, when a module is not imported, or when a range of a module
+    /// starts inside one of its top-level ranges and ends after it (see
+    /// [`top_level`]).
+    pub fn parse(output: &str, modules: &[String]) -> Result<Self, Vec<String>> {
+        let mut problems = Vec::new();
+        let mut read: BTreeMap<&str, Vec<Printed<'_>>> =
+            BTreeMap::from_iter(modules.iter().map(|module| (module.as_str(), Vec::new())));
+        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+        for line in output.lines() {
+            if let Some(rest) = line.strip_prefix("kalyx-range ") {
+                if let Some(range) = range_line(rest)
+                    && let Some(list) = read.get_mut(range.0)
+                {
+                    list.push(range);
+                } else {
+                    problems.push(format!("malformed line: {line}"));
+                }
+            } else if let Some(rest) = line.strip_prefix("kalyx-ranges-module ") {
+                let counted = (rest.split_once(' '))
+                    .and_then(|(module, count)| Some((module, count.parse::<usize>().ok()?)))
+                    .filter(|(module, _)| read.contains_key(module));
+                match counted {
+                    Some((module, count)) if counts.insert(module, count).is_some() => {
+                        problems.push(format!("{module} is counted twice"));
+                    }
+                    Some(_) => {}
+                    None => problems.push(format!("malformed line: {line}")),
+                }
+            } else if let Some(module) = line.strip_prefix("kalyx-ranges-missing ") {
+                problems.push(format!("{module} is not imported"));
+            }
+        }
+        let mut ranges = BTreeMap::new();
+        for (module, entries) in read {
+            match counts.get(module) {
+                None => problems.push(format!("{module} is not counted")),
+                Some(&count) if count != entries.len() => {
+                    let read = entries.len();
+                    problems.push(format!("{module}: {count} ranges counted, {read} read"));
+                }
+                Some(_) => {}
+            }
+            match top_level(entries) {
+                Ok(declared) => _ = ranges.insert(module.to_string(), declared),
+                Err(problem) => problems.push(format!("{module}: {problem}")),
+            }
+        }
+        problems.is_empty().then_some(Self(ranges)).ok_or(problems)
+    }
+
+    /// The top-level declaration of `module` whose range contains the
+    /// position, both ends included.
+    pub fn at(&self, module: &str, line: usize, column: usize) -> Option<&Declared> {
+        let (declared, position) = (self.0.get(module)?, (line, column));
+        let after = declared.partition_point(|item| item.start <= position);
+        let item = declared.get(after.checked_sub(1)?)?;
+        (position <= item.end).then_some(item)
+    }
+
+    /// Whether `name` is a top-level theorem of one of the modules.
+    pub fn theorem(&self, name: &str) -> bool {
+        let mut declared = self.0.values().flatten();
+        declared.any(|declared| declared.names.get(name) == Some(&true))
+    }
+}
+
+/// The ranges no other range contains, in order, with the names of identical
+/// ranges together; an error when a range starts inside a top-level range and
+/// ends after it. Ranges inside the same top-level range are not compared with
+/// each other: only the top-level ones take errors.
+fn top_level(mut entries: Vec<Printed<'_>>) -> Result<Vec<Declared>, String> {
+    entries.sort_by(|a, b| a.1.cmp(&b.1).then(b.2.cmp(&a.2)));
+    let mut kept: Vec<Declared> = Vec::new();
+    for (_, start, end, name, theorem) in entries {
+        if let Some(last) = kept.last_mut()
+            && start <= last.end
+        {
+            if (start, end) == (last.start, last.end) {
+                last.names.insert(name, theorem);
+            } else if end > last.end {
+                let outer = last.names.keys().next().map_or("", String::as_str);
+                return Err(format!("the ranges of {outer} and {name} overlap"));
+            }
+            continue;
+        }
+        let names = BTreeMap::from([(name, theorem)]);
+        kept.push(Declared { start, end, names });
+    }
+    Ok(kept)
+}
+
+/// Prints the declaration ranges of `modules` in the stage project `project`
+/// with the file of [`ranges_source`], as a command of `unit`, and reads
+/// them; the inner error says why they make no table.
+pub fn declaration_ranges(
+    gate: &mut Gate,
+    unit: &str,
+    project: &Path,
+    modules: &[String],
+) -> Result<Result<Ranges, Vec<String>>, String> {
+    let path = project.join(RANGES_FILE);
+    let written = fs::write(&path, ranges_source(modules));
+    written.map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+    let args = check_args(RANGES_FILE);
+    let request = qualify::lake(Site::DeclarationRanges, &args, project);
+    let (ran, verdict, _) = gate.run(unit, &request, |_| Ok(()));
+    let not_run = || Err(vec![verdict.reason.clone().unwrap_or_default()]);
+    Ok(ran.map_or_else(not_run, |ran| ranges_of(&ran, modules)))
+}
+
+/// The declaration ranges of `modules` that `ran`, the check of the file of
+/// [`ranges_source`], printed, or what makes them no table: Lean failed or
+/// was killed, and its output is not read, or its output is not a complete
+/// table.
+pub fn ranges_of(ran: &Ran, modules: &[String]) -> Result<Ranges, Vec<String>> {
+    if let Some(reason) = outcome::killed(ran) {
+        return Err(vec![reason]);
+    }
+    match ran.code() {
+        Some(0) => Ranges::parse(&ran.output, modules),
+        code => {
+            let ended = format!("Lean ended with status {}", code.unwrap_or_default());
+            Err([ended].into_iter().chain(errors(&ran.output)).collect())
+        }
+    }
+}
+
 /// The mode, size, modification and change times, and link target by path.
 pub type Listing = BTreeMap<PathBuf, (u32, u64, [[i64; 2]; 2], Option<PathBuf>)>;
 
@@ -647,11 +1161,20 @@ pub type Listing = BTreeMap<PathBuf, (u32, u64, [[i64; 2]; 2], Option<PathBuf>)>
 /// may write: each entry below each root, without following links below it.
 /// With the listing `before`, it fails, naming up to 20 paths, if they differ.
 pub fn listing(roots: &[PathBuf], before: Option<&Listing>) -> Result<Listing, String> {
+    listing_of("the tool installation", roots, before)
+}
+
+/// The listing of `roots`, `what`, as [`listing`] takes it.
+pub fn listing_of(
+    what: &str,
+    roots: &[PathBuf],
+    before: Option<&Listing>,
+) -> Result<Listing, String> {
     let mut listing = Listing::new();
     for root in roots {
         let at = |error: std::io::Error| format!("{}: {error}", root.display());
         for entry in WalkDir::new(fs::canonicalize(root).map_err(at)?) {
-            let entry = entry.map_err(|error| format!("cannot list the installation: {error}"))?;
+            let entry = entry.map_err(|error| format!("cannot list {what}: {error}"))?;
             let data = entry.metadata().map_err(|error| error.to_string())?;
             let link = entry.path_is_symlink().then(|| fs::read_link(entry.path()));
             let modified = [data.mtime(), data.mtime_nsec()];
@@ -664,7 +1187,7 @@ pub fn listing(roots: &[PathBuf], before: Option<&Listing>) -> Result<Listing, S
     let mut paths = Vec::from_iter(BTreeSet::from_iter(before.keys().chain(listing.keys())));
     paths.retain(|p| before.get(*p) != listing.get(*p));
     let (count, shown) = (paths.len(), &paths[..paths.len().min(20)]);
-    let error = format!("the tool installation changed during the phase; changed paths ({count})");
+    let error = format!("{what} changed during the phase; changed paths ({count})");
     let error = format!("{error}: {shown:?}");
     let listing = (count == 0).then_some(listing);
     listing.ok_or(error)
@@ -853,8 +1376,8 @@ mod tests {
         scratch.write("export/verification/Kalyx/Proof.lean", "");
         let backend = scratch.0.join("tools/backend");
         let stage = scratch.0.join("stage");
-        create_stage(&project, &stage, &backend).expect("a new stage");
-        let staged = stage.join("verification");
+        let staged = create_stage(&project, &project, &stage, &backend).expect("a new stage");
+        assert_eq!(staged, stage.join("verification"));
         for file in PROJECT_FILES {
             assert_eq!(
                 fs::read_to_string(staged.join(file)).expect("a project file"),
@@ -867,7 +1390,7 @@ mod tests {
         assert_eq!(link("aeneas"), backend);
         assert_eq!(link("packages"), backend.join(".lake/packages"));
         // A stage is new.
-        let error = create_stage(&project, &stage, &backend).expect_err("a used stage");
+        let error = create_stage(&project, &project, &stage, &backend).expect_err("a used stage");
         assert!(error.starts_with("cannot create the stage "), "{error}");
         copy_into(&project, &staged, "Kalyx/Proof.lean").expect("copy a module");
         assert!(staged.join("Kalyx/Proof.lean").is_file());
@@ -1173,6 +1696,77 @@ mod tests {
     }
 
     #[test]
+    fn a_library_native_decision_item_admits_the_native_decisions_of_its_lemma_alone() {
+        // The axioms that the Aeneas Lean library declares for the native
+        // decisions of its lemmas, as the audit places them.
+        let source = "Aeneas.Tactic.Solver.BvTac.Lemmas";
+        let axiom = |lemma: &str| {
+            format!("_private.{source}.0.Aeneas.Std.{lemma}._native.bv_decide.ax_1_5")
+        };
+        let (u8, u16) = (axiom("U8.bv_mod_size"), axiom("U16.bv_mod_size"));
+        let mut sources = Sources {
+            native: BTreeMap::from([
+                (u8.clone(), source.to_string()),
+                (u16.clone(), source.to_string()),
+            ]),
+            ..Sources::default()
+        };
+        let item = |source: &str| Item::LibraryNativeDecision {
+            source: source.to_string(),
+            declaration: "Aeneas.Std.U8.bv_mod_size".to_string(),
+            reason: "Reviewed.".to_string(),
+        };
+        // Without an item, the audit rejects it.
+        assert!(!allows(Kind::Target, &u8, &sources));
+        sources.tcb = vec![item(source)];
+        assert!(allows(Kind::Target, &u8, &sources));
+        for kind in [Kind::Specification, Kind::Qualification] {
+            assert!(!allows(kind, &u8, &sources));
+        }
+        // Another lemma of the same module is not the item's.
+        assert!(!allows(Kind::Target, &u16, &sources));
+        // Nor is an axiom of the name that another module declares, an item
+        // whose source is not the module that declares it, or another form.
+        sources
+            .native
+            .insert(u8.clone(), "Kalyx.Proofs.Forged".to_string());
+        assert!(!allows(Kind::Target, &u8, &sources));
+        sources.native.insert(u8.clone(), source.to_string());
+        sources.tcb = vec![item("Aeneas.Tactic.Solver.BvTac")];
+        assert!(!allows(Kind::Target, &u8, &sources));
+        sources.tcb = vec![item(source)];
+        for other in [
+            "Aeneas.Std.U8.bv_mod_size._native.bv_decide.ax_1_5".to_string(),
+            u8.replace("bv_decide", "omega"),
+            u8.replace("ax_1_5", "ax_1"),
+        ] {
+            sources.native.insert(other.clone(), source.to_string());
+            assert!(!allows(Kind::Target, &other, &sources), "{other}");
+        }
+        // The registry reads the kind, with its fields alone and a source
+        // that starts with `Aeneas.` alone.
+        let text = |source: &str, extra: &str| {
+            format!(
+                "{{\"schema\": 1, \"items\": [{{\"kind\": \"library-native-decision\", \"source\": \"{source}\", \"declaration\": \"Aeneas.Std.U8.bv_mod_size\", \"reason\": \"Reviewed.\"{extra}}}]}}"
+            )
+        };
+        assert_eq!(load_tcb(&text(source, "")), Ok(vec![item(source)]));
+        assert!(load_tcb(&text(source, ", \"file\": \"f\"")).is_err());
+        for outside in [
+            "Kalyx.Statements.P",
+            "KalyxGen.P.Funs",
+            "Aeneas",
+            "AeneasX.Y",
+        ] {
+            let refused = format!(
+                "library-native-decision {outside} Aeneas.Std.U8.bv_mod_size: its source is not \
+                 a module of the Aeneas Lean library"
+            );
+            assert_eq!(load_tcb(&text(outside, "")), Err(refused));
+        }
+    }
+
+    #[test]
     fn a_native_decision_axiom_cannot_be_registered_in_axioms_json() {
         let file = |name: &str| {
             format!(
@@ -1286,6 +1880,47 @@ mod tests {
     }
 
     #[test]
+    fn a_theorem_of_a_target_must_be_reported_in_a_proof_module_with_admitted_axioms() {
+        let modules = ["Kalyx.Proofs.T".to_string()];
+        let reported = |module: &str, axioms: &[&str]| {
+            let axioms = Vec::from_iter(axioms.iter().map(|axiom| axiom.to_string()));
+            (module.to_string(), axioms)
+        };
+        let audit = Audit {
+            theorems: BTreeMap::from([
+                ("T.a".to_string(), reported("Kalyx.Proofs.T", &["propext"])),
+                (
+                    "T.b".to_string(),
+                    reported("Kalyx.Proofs.T", &["Kalyx.T.ax"]),
+                ),
+                ("T.c".to_string(), reported("Kalyx.Proofs.Other", &[])),
+            ]),
+            errors: BTreeMap::from([(9, vec!["error: in the audit file".to_string()])]),
+            ..Audit::default()
+        };
+        let names = ["T.a", "T.b", "T.c", "T.d"].map(String::from);
+        let theorems = Vec::from_iter(&names);
+        let problems = target_problems(&audit, &theorems, &modules, &Sources::default());
+        assert_eq!(
+            problems,
+            [
+                "error: in the audit file",
+                "T.b depends on Kalyx.T.ax",
+                "the audit did not report T.c in a proof module",
+                "the audit did not report T.d in a proof module",
+            ]
+        );
+        // An axiom of the registry, such as a trusted axiom of the target,
+        // is admitted.
+        let sources = Sources {
+            registry: BTreeSet::from(["Kalyx.T.ax".to_string()]),
+            ..Sources::default()
+        };
+        let problems = target_problems(&audit, &theorems[1..2], &modules, &sources);
+        assert_eq!(problems, ["error: in the audit file"]);
+    }
+
+    #[test]
     fn the_root_module_imports_every_module_below_both_namespaces() {
         let modules: BTreeSet<String> = [
             "KalyxGen.Qual.SingleLoop.Types",
@@ -1327,10 +1962,10 @@ mod tests {
             "Kalyx.Qualification.Models.FromStr",
             "Kalyx.Qualification.SingleLoop",
         ];
-        // The audit files that the two stages ran.
+        // The audit files that the two stages ran, but for their header.
         assert_eq!(
             audit_source("Kalyx", &[], &modules(&qualification)),
-            include_str!("fixtures/base/audit/base.lean")
+            importing_lean(include_str!("fixtures/base/audit/base.lean"))
         );
         let statement = |name: &str, theorem: &str, state| Statement {
             name: name.to_string(),
@@ -1376,11 +2011,52 @@ mod tests {
         own.extend(modules(&qualification));
         own.extend(modules(&["Kalyx.Spec.Counter", "Kalyx.Statements.Counter"]));
         let source = audit_source("Kalyx", &statements, &own);
-        assert_eq!(source, include_str!("fixtures/base/audit/counter.lean"));
+        let captured = include_str!("fixtures/base/audit/counter.lean");
+        assert_eq!(source, importing_lean(captured));
         let line = source.lines().nth(FIRST_EXAMPLE - 1);
         assert_eq!(
             line,
             Some("example : Kalyx.Statements.Counter.S := Kalyx.Proofs.Counter.t")
+        );
+        // Each line from the first `example` on is where the capture had it,
+        // so that the lines of its errors name the same `example`.
+        let from =
+            |text: &str| Vec::from_iter(text.lines().skip(FIRST_EXAMPLE - 1).map(String::from));
+        assert_eq!(from(&source), from(captured));
+    }
+
+    /// The audit file `captured`, as the stages of the captures ran it, with
+    /// the header that [`audit_source`] writes now: `import Lean` before the
+    /// import of the root, in place of the empty line after the header.
+    fn importing_lean(captured: &str) -> String {
+        let (header, rest) = captured.split_once("\n\n").expect("a header");
+        format!("import Lean\n{header}\n{rest}")
+    }
+
+    #[test]
+    fn the_audit_file_imports_lean_before_its_root() {
+        // Its programs use `Lean.Elab.Command`, which a root that imports no
+        // module, as that of the qualification job of the calibration, does
+        // not bring; the first `example` stays on its line.
+        let statement = Statement {
+            name: "Kalyx.Statements.S".to_string(),
+            theorem: "Kalyx.Proofs.t".to_string(),
+            module: "Kalyx.Proofs".to_string(),
+            state: State::Proved,
+        };
+        let source = audit_source("Kalyx", &[statement], &[]);
+        let header = [
+            "import Lean",
+            "import Kalyx",
+            "set_option pp.privateNames true",
+            "example : Kalyx.Statements.S := Kalyx.Proofs.t",
+        ];
+        assert_eq!(Vec::from_iter(source.lines().take(FIRST_EXAMPLE)), header);
+        let empty = audit_source("Kalyx", &[], &[]);
+        assert!(empty.starts_with(&header[..3].join("\n")), "{empty}");
+        assert_eq!(
+            empty.lines().nth(FIRST_EXAMPLE),
+            Some("open Lean Elab Command in")
         );
     }
 
@@ -1618,27 +2294,102 @@ mod tests {
     }
 
     #[test]
-    fn leanchecker_and_the_version_query_are_read() {
-        // What `leanchecker` printed for a declaration added without the
-        // kernel, without the `.olean` files it was asked for, and for a
-        // resource exception of the kernel.
-        let report = "leanchecker found a problem in Kalyx.Proofs.Hack\n\
-            uncaught exception: while replaying declaration 'Kalyx.Proofs.Hack.bad':\n\
+    fn the_theorem_that_step_adds_to_a_theorem_with_a_doc_comment_has_no_heartbeat_count() {
+        // A copy that Lean parsed, and what it printed for it. `@[step]` adds
+        // the theorem `idU32_spec.mvcgen_spec`, whose range starts at the
+        // attribute, inside the command of `idU32_spec`, which starts at its
+        // doc comment: a line inserted there too ended that command after the
+        // doc comment, and the copy did not parse (see the header).
+        let copy = include_str!("fixtures/base/heartbeats/Kalyx/HB/Step.lean");
+        let output = include_str!("fixtures/base/heartbeats/Kalyx/HB/Step.json");
+        let original = copy.replace(&format!("{COUNT}\n"), "");
+        let at = [
+            ("idU32_spec", 13),
+            ("idU32_spec.mvcgen_spec", 15),
+            ("after", 19),
+        ];
+        let at = at.map(|(name, line)| (format!("Kalyx.HB.{name}"), line));
+        // The base round passes the ranges in the order of their names.
+        let mut by_name = at.clone();
+        by_name.sort();
+        let (written, inserted) = heartbeat_copy(&original, &by_name);
+        assert_eq!(written, copy);
+        let [spec, _, after] = at.map(|(name, _)| name);
+        assert_eq!(
+            inserted,
+            BTreeMap::from([(13, spec.clone()), (20, after.clone())])
+        );
+        assert_eq!(
+            heartbeats(output, &inserted),
+            BTreeMap::from([(spec, 84), (after, 32)])
+        );
+        // The same with an attribute before `@[step]`, a modifier, and
+        // `@[step]` on the line of its keyword or on its own line before it,
+        // where the range of the added theorem starts on the line of that of
+        // its theorem.
+        let text = "module\n\
+            /-- The first, with a doc comment\n\
+            of two lines. -/\n\
+            @[step] theorem a_spec : True := trivial\n\
+            /-- The second. -/\n\
+            @[simp]\n\
+            @[step]\n\
+            protected theorem b_spec : True := trivial\n\
+            @[step]\n\
+            theorem c_spec : True := trivial\n\
+            theorem d : True := trivial\n";
+        let at = [
+            ("a_spec", 2),
+            ("a_spec.mvcgen_spec", 4),
+            ("b_spec", 5),
+            ("b_spec.mvcgen_spec", 7),
+            ("c_spec", 9),
+            ("c_spec.mvcgen_spec", 9),
+            ("d", 11),
+        ];
+        let at = at.map(|(name, line)| (name.to_string(), line));
+        let (copy, inserted) = heartbeat_copy(text, &at);
+        let counted = [(2, "a_spec"), (6, "b_spec"), (11, "c_spec"), (14, "d")];
+        let counted = counted.map(|(line, name)| (line, name.to_string()));
+        assert_eq!(inserted, BTreeMap::from(counted.clone()));
+        // The copy is the text with a count before the first line of each of
+        // these commands alone.
+        let mut expected = Vec::from_iter(text.lines());
+        for (line, _) in counted {
+            expected.insert(line - 1, COUNT);
+        }
+        assert_eq!(Vec::from_iter(copy.lines()), expected);
+    }
+
+    #[test]
+    fn leanchecker_read_takes_a_kernel_report_without_the_module_line() {
+        // What `leanchecker --fresh Kalyx` printed for a declaration added
+        // without the kernel in a module that the root imports: no line names
+        // the module, which only a replay by prefix prints.
+        let fresh = "uncaught exception: while replaying declaration 'Kalyx.Proofs.Hack.bad':\n\
             (kernel) declaration type mismatch, 'Kalyx.Proofs.Hack.bad' has type\n  True\n\
             but it is expected to have type\n  False\n";
-        assert_eq!(leanchecker_read(&ran(1, report)), Ok(()));
+        assert_eq!(leanchecker_read(&ran(1, fresh)), Ok(()));
+        let prefix = format!("leanchecker found a problem in Kalyx.Proofs.Hack\n{fresh}");
+        assert_eq!(leanchecker_read(&ran(1, &prefix)), Ok(()));
         assert_eq!(leanchecker_read(&ran(0, "")), Ok(()));
+    }
+
+    #[test]
+    fn leanchecker_and_the_version_query_are_read() {
+        // What `leanchecker --fresh` printed without the `.olean` files it
+        // was asked for, and for a resource exception of the kernel, with
+        // or without the line of a module.
         for output in [
-            "uncaught exception: Could not find any oleans for: Kalyx.Proofs\n",
+            "uncaught exception: Could not find any oleans for: Kalyx\n",
+            "uncaught exception: while replaying declaration 'Kalyx.Proofs.Deep.d':\n\
+             (kernel) deep recursion detected\n",
             "leanchecker found a problem in Kalyx.Proofs.Deep\n(kernel) deep recursion detected\n",
-            "(kernel) declaration type mismatch\n",
+            "uncaught exception: (kernel) deterministic timeout\n",
         ] {
             let read = leanchecker_read(&ran(1, output));
-            assert_eq!(
-                read,
-                Err("it reported no kernel problem in a module".to_string()),
-                "{output}"
-            );
+            let no_report = Err("it reported no kernel problem".to_string());
+            assert_eq!(read, no_report, "{output}");
         }
         let version = captured(include_str!("fixtures/base/lean-version.txt"));
         assert_eq!(
@@ -1689,5 +2440,450 @@ mod tests {
             missing.starts_with(&scratch.0.join("absent").display().to_string()),
             "{missing}"
         );
+    }
+
+    /// The texts of `fixtures/mutants/`: what the pinned Lean 4.35.0 printed
+    /// on `darwin-arm64` in the environment of the gate for a stage with
+    /// `Fixture.lean`, as their first lines say.
+    mod mutants {
+        pub const FAILED: &str = include_str!("fixtures/mutants/failed.txt");
+        pub const WARNED: &str = include_str!("fixtures/mutants/warned.txt");
+        pub const MUTANT: &str = include_str!("fixtures/mutants/calibration-mutant.txt");
+        pub const RANGES: &str = include_str!("fixtures/mutants/ranges.txt");
+        pub const FAILED_RANGES: &str = include_str!("fixtures/mutants/ranges-failed.txt");
+        pub const CALIBRATION_RANGES: &str =
+            include_str!("fixtures/mutants/calibration-ranges.txt");
+    }
+
+    const FIXTURE: &str = "Kalyx.Proofs.Fixture";
+
+    const CALIBRATION: &str = "Kalyx.Proofs.Calibration";
+
+    /// The edits of `Fixture.lean` for the build of `failed.txt`, each a line
+    /// before and after, so that the lines keep their numbers.
+    const EDITS: [(&str, &str); 5] = [
+        (
+            "@[simp] public theorem documented : 1 + 1 = 2 := rfl",
+            "@[simp] public theorem documented : 1 + 1 = 3 := rfl",
+        ),
+        ("  simp\n\npublic def double", "  rfl\n\npublic def double"),
+        ("Nat := n + n", "Nat := n + true"),
+        ("m * 2", "m * \"2\""),
+        ("omit [Inhabited α] in", "omit [Inhabited Nat] in"),
+    ];
+
+    /// `text` with `edits`, each of which must occur once.
+    fn edited(text: &str, edits: &[(&str, &str)]) -> String {
+        let mut text = text.to_string();
+        for (from, to) in edits {
+            assert_eq!(text.matches(from).count(), 1, "{from}");
+            text = text.replacen(from, to, 1);
+        }
+        text
+    }
+
+    #[test]
+    fn the_edits_of_the_failed_build_keep_the_lines_of_the_fixture() {
+        let fixture = include_str!("fixtures/mutants/Fixture.lean");
+        let edited = edited(fixture, &EDITS);
+        assert_eq!(edited.lines().count(), fixture.lines().count());
+        // Each error of the log is on an edited line or in the example.
+        let lines = Vec::from_iter(edited.lines());
+        for (line, expected) in [
+            (12, "1 + 1 = 3"),
+            (18, "rfl"),
+            (20, "n + true"),
+            (39, "\"2\""),
+        ] {
+            assert!(lines[line - 1].contains(expected), "{line}");
+        }
+        assert!(lines[44].starts_with("omit [Inhabited Nat] in"));
+        assert!(lines[47].starts_with("example"));
+    }
+
+    #[test]
+    fn errors_confined_to_the_proofs_are_returned() {
+        // The real log of a build that failed in the proof module alone, with
+        // its `trace:` line and the continuations of its messages.
+        let log = captured(mutants::FAILED);
+        assert!(log.lines().any(|line| line.starts_with("trace: ")));
+        let fixture = modules(&[FIXTURE]);
+        let errors = confined_errors(1, log, &fixture).expect("confined errors");
+        let at = |line, column| (FIXTURE, line, column);
+        let expected = [
+            at(11, 0),
+            at(12, 49),
+            at(18, 2),
+            at(20, 37),
+            at(39, 28),
+            at(45, 0),
+            at(48, 26),
+        ];
+        assert_eq!(errors, expected);
+        // A build that failed on a warning in the proof module has no error.
+        assert_eq!(
+            confined_errors(1, captured(mutants::WARNED), &fixture),
+            Ok(vec![])
+        );
+        let calibration = modules(&[CALIBRATION]);
+        let found = confined_errors(1, captured(mutants::MUTANT), &calibration);
+        assert_eq!(found, Ok(vec![(CALIBRATION, 120, 2)]));
+    }
+
+    /// The problems of the real log `log` of the module `modules` with
+    /// `edits`, ended with `status`.
+    fn unconfined(log: &str, edits: &[(&str, &str)], status: i32, modules: &[&str]) -> Vec<String> {
+        let log = edited(captured(log), edits);
+        confined_errors(status, &log, &self::modules(modules)).expect_err("not confined")
+    }
+
+    /// A case of a rule of the log: the captured log, its edits, the status
+    /// of Lake, the proof modules and the problem.
+    type LogCase<'a> = (
+        &'a str,
+        &'a [(&'a str, &'a str)],
+        i32,
+        &'a [&'a str],
+        &'a str,
+    );
+
+    /// A case of a rule of the range table: the edits of the captured table,
+    /// the modules and a problem.
+    type TableCase<'a> = (Vec<(&'a str, &'a str)>, &'a [&'a str], &'a str);
+
+    #[test]
+    fn each_rule_of_the_log_of_a_rejected_mutant_is_kept() {
+        let (failed, mutant) = (mutants::FAILED, mutants::MUTANT);
+        let summary = "Some required targets logged failures:";
+        let error = "error: Kalyx/Proofs/Calibration.lean:120:2: unsolved goals";
+        let job = "\u{2716} [1806/1806] Building Kalyx.Proofs.Calibration (2.7s)";
+        let other = "\u{2714} [1804/1806] Built KalyxGen.Calibration.Funs (1.7s)";
+        let warned = "\u{26a0} [1804/1806] Built KalyxGen.Calibration.Funs (1.7s)";
+        let cases: [LogCase; 10] = [
+            // 1: Lake exits with 1.
+            (mutant, &[], 2, &[CALIBRATION], "Lake ended with status 2"),
+            // 2: no line says how Lean exited.
+            (
+                mutant,
+                &[(
+                    summary,
+                    &format!("error: Lean exited with code 1\n{summary}"),
+                )],
+                1,
+                &[CALIBRATION],
+                "Lean exited with code 1",
+            ),
+            // 3: no output besides the messages.
+            (
+                mutant,
+                &[(error, &format!("info: stdout:\n{error}"))],
+                1,
+                &[CALIBRATION],
+                "Kalyx.Proofs.Calibration wrote to stdout",
+            ),
+            // 4: every message is in a proof module.
+            (
+                failed,
+                &[(
+                    "error: Kalyx/Proofs/Fixture.lean:20:37",
+                    "error: KalyxGen/Fixture/Funs.lean:20:37",
+                )],
+                1,
+                &[FIXTURE],
+                "a message outside the proofs: error: KalyxGen/Fixture/Funs.lean:20:37: failed to synthesize instance of type class",
+            ),
+            // 5: no other module warns or fails.
+            (
+                mutant,
+                &[(other, warned)],
+                1,
+                &[CALIBRATION],
+                "KalyxGen.Calibration.Funs did not build",
+            ),
+            // 6: a failed proof module has an error of its file after its job line.
+            (
+                mutant,
+                &[(job, "@"), (error, job), ("@", error)],
+                1,
+                &[CALIBRATION],
+                "Kalyx.Proofs.Calibration failed without an error in its file",
+            ),
+            // 7: no other line of an error or a warning.
+            (
+                mutant,
+                &[(
+                    "error: build failed",
+                    "warning: a lock is held\nerror: build failed",
+                )],
+                1,
+                &[CALIBRATION],
+                "Lake reported warning: a lock is held",
+            ),
+            // 8: a failure summary.
+            (
+                mutant,
+                &[(&format!("{summary}\n- {CALIBRATION}\n"), "")],
+                1,
+                &[CALIBRATION],
+                "the build failed without a failure summary",
+            ),
+            // 9: the summary names proof modules alone.
+            (
+                mutant,
+                &[(
+                    &format!("- {CALIBRATION}"),
+                    &format!("- {CALIBRATION}\n- KalyxGen.Calibration.Funs"),
+                )],
+                1,
+                &[CALIBRATION],
+                "KalyxGen.Calibration.Funs did not build",
+            ),
+            // 10: each proof module of the summary warned or failed with an error.
+            (
+                mutant,
+                &[(
+                    &format!("- {CALIBRATION}"),
+                    &format!("- {CALIBRATION}\n- KalyxGen.Calibration.Funs"),
+                )],
+                1,
+                &[CALIBRATION, "KalyxGen.Calibration.Funs"],
+                "KalyxGen.Calibration.Funs is in the failure summary without a warning or an error in its file",
+            ),
+        ];
+        for (rule, (log, edits, status, modules, problem)) in cases.into_iter().enumerate() {
+            let problems = unconfined(log, edits, status, modules);
+            // The rule is the first problem; the summary may name the module again.
+            assert_eq!(problems[0], problem, "rule {}: {problems:?}", rule + 1);
+        }
+    }
+
+    /// The ranges of `fixtures/mutants/ranges.txt` with `edits`, read for
+    /// `modules`.
+    fn fixture_ranges(edits: &[(&str, &str)], modules: &[&str]) -> Result<Ranges, Vec<String>> {
+        let text = edited(captured(mutants::RANGES), edits);
+        Ranges::parse(&text, &self::modules(modules))
+    }
+
+    /// The names of the declaration of the fixture at the position.
+    fn names_at(ranges: &Ranges, line: usize, column: usize) -> Option<Vec<&str>> {
+        let declared = ranges.at(FIXTURE, line, column)?;
+        Some(
+            declared
+                .names
+                .keys()
+                .map(|name| name.strip_prefix("Kalyx.Proofs.Fixture.").unwrap_or(name))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn errors_count_against_the_declaration_whose_range_holds_them() {
+        let missing = "kalyx-ranges-missing Kalyx.Proofs.Missing";
+        let ranges = fixture_ranges(&[(missing, "")], &[FIXTURE]).expect("a table");
+        // 1: the range of a declaration runs from its documentation comment
+        // and its attribute, where Lean puts the failure of the attribute, to
+        // its last token, both included.
+        for (line, column) in [(11, 0), (12, 49), (12, 52)] {
+            assert_eq!(names_at(&ranges, line, column), Some(vec!["documented"]));
+        }
+        assert_eq!(names_at(&ranges, 12, 53), None);
+        // 2: a `where` function, the constructor and the fields of a
+        // structure and its derived instances count against the declaration
+        // around them.
+        assert_eq!(names_at(&ranges, 39, 28), Some(vec!["withHelper"]));
+        for (line, column) in [(24, 18), (25, 2), (27, 12), (27, 18)] {
+            assert_eq!(names_at(&ranges, line, column), Some(vec!["Point"]));
+        }
+        // 3: the names of one range count together.
+        assert_eq!(
+            names_at(&ranges, 33, 19),
+            Some(vec!["instBEqColor", "instBEqColor.beq"])
+        );
+        // 4: the prefix `omit … in`, a `variable`, an `example`, the module
+        // documentation, the namespace and its end are in no range.
+        for (line, column) in [(45, 0), (41, 0), (48, 26), (3, 0), (9, 0), (50, 0)] {
+            assert_eq!(names_at(&ranges, line, column), None, "{line}:{column}");
+        }
+        // 5: only theorems are theorems.
+        let theorem = |name: &str| ranges.theorem(&format!("{FIXTURE}.{name}"));
+        assert!(theorem("documented") && theorem("plain") && theorem("after_omit"));
+        for name in [
+            "double",
+            "Pair",
+            "Point",
+            "instInhabitedPoint",
+            "withHelper",
+            "withHelper.helper",
+        ] {
+            assert!(!theorem(name), "{name}");
+        }
+        // A range nested in another that starts where it does counts with it.
+        let nested = "kalyx-range Kalyx.Proofs.Fixture 37 0 37 20 definition Kalyx.Proofs.Fixture.withHelper.start";
+        let count = (
+            "kalyx-ranges-module Kalyx.Proofs.Fixture 23",
+            "kalyx-ranges-module Kalyx.Proofs.Fixture 24",
+        );
+        let more = format!("{nested}\n{}", count.1);
+        let ranges =
+            fixture_ranges(&[(missing, ""), (count.0, &more)], &[FIXTURE]).expect("a table");
+        assert_eq!(names_at(&ranges, 37, 5), Some(vec!["withHelper"]));
+    }
+
+    #[test]
+    fn a_private_theorem_of_a_module_file_has_its_range_without_its_prefix() {
+        // The fixture and the calibration proofs are module files, and the
+        // file of the printer is not: it reads their private theorems.
+        let ranges = fixture_ranges(&[], &[FIXTURE, "Kalyx.Proofs.Missing"]);
+        assert_eq!(
+            ranges.expect_err("one is not imported")[0],
+            "Kalyx.Proofs.Missing is not imported"
+        );
+        let ranges = fixture_ranges(
+            &[("kalyx-ranges-missing Kalyx.Proofs.Missing", "")],
+            &[FIXTURE],
+        );
+        let ranges = ranges.expect("a table");
+        assert_eq!(names_at(&ranges, 18, 2), Some(vec!["hidden"]));
+        assert!(ranges.theorem("Kalyx.Proofs.Fixture.hidden"));
+        let calibration = Ranges::parse(
+            captured(mutants::CALIBRATION_RANGES),
+            &modules(&[CALIBRATION]),
+        );
+        let calibration = calibration.expect("a table");
+        for private in ["encode_step", "slot_eq"] {
+            assert!(
+                calibration.theorem(&format!("{CALIBRATION}.{private}")),
+                "{private}"
+            );
+        }
+        assert!(!calibration.theorem(&format!("{CALIBRATION}.encode_step.mvcgen_spec")));
+        assert!(
+            calibration
+                .at(CALIBRATION, 120, 2)
+                .is_some_and(|d| d.names.contains_key(&format!("{CALIBRATION}.alloc_spec")))
+        );
+    }
+
+    #[test]
+    fn an_incomplete_or_inconsistent_range_table_is_rejected() {
+        let missing = ("kalyx-ranges-missing Kalyx.Proofs.Missing", "");
+        let count = "kalyx-ranges-module Kalyx.Proofs.Fixture 23";
+        let twice = format!("{count}\n{count}");
+        let first = "kalyx-range Kalyx.Proofs.Fixture 27 17 27 20 definition Kalyx.Proofs.Fixture.instBEqPoint\n";
+        let cases: [TableCase; 7] = [
+            // 6: each module has one count, of the ranges read.
+            (
+                vec![missing, (count, "")],
+                &[FIXTURE],
+                "Kalyx.Proofs.Fixture is not counted",
+            ),
+            (
+                vec![missing, (count, &twice)],
+                &[FIXTURE],
+                "Kalyx.Proofs.Fixture is counted twice",
+            ),
+            (
+                vec![missing, (first, "")],
+                &[FIXTURE],
+                "Kalyx.Proofs.Fixture: 23 ranges counted, 22 read",
+            ),
+            // 7: every module is imported.
+            (
+                vec![],
+                &[FIXTURE, "Kalyx.Proofs.Missing"],
+                "Kalyx.Proofs.Missing is not imported",
+            ),
+            // 8: lines that do not parse or name another module.
+            (
+                vec![
+                    missing,
+                    (
+                        first,
+                        "kalyx-range Kalyx.Proofs.Fixture 27 17 27 20 lemma Kalyx.Proofs.Fixture.instBEqPoint\n",
+                    ),
+                ],
+                &[FIXTURE],
+                "malformed line: kalyx-range Kalyx.Proofs.Fixture 27 17 27 20 lemma Kalyx.Proofs.Fixture.instBEqPoint",
+            ),
+            (
+                vec![
+                    missing,
+                    (
+                        first,
+                        "kalyx-range Kalyx.Proofs.Other 27 17 27 20 definition Kalyx.Proofs.Other.x\n",
+                    ),
+                ],
+                &[FIXTURE],
+                "malformed line: kalyx-range Kalyx.Proofs.Other 27 17 27 20 definition Kalyx.Proofs.Other.x",
+            ),
+            // 9: ranges that overlap without one holding the other.
+            (
+                vec![
+                    missing,
+                    (
+                        first,
+                        "kalyx-range Kalyx.Proofs.Fixture 26 0 28 0 definition Kalyx.Proofs.Fixture.instBEqPoint\n",
+                    ),
+                ],
+                &[FIXTURE],
+                "Kalyx.Proofs.Fixture: the ranges of Kalyx.Proofs.Fixture.Point and Kalyx.Proofs.Fixture.instBEqPoint overlap",
+            ),
+        ];
+        for (index, (edits, modules, problem)) in cases.into_iter().enumerate() {
+            let problems = fixture_ranges(&edits, modules).expect_err("no table");
+            assert!(
+                problems.iter().any(|found| found == problem),
+                "case {index}: {problems:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ranges_that_a_failed_or_killed_lean_printed_are_not_read() {
+        // 10: the real output of a printer that imports an unbuilt module,
+        // and a table that a Lean ended by a signal or its limit printed.
+        let fixture = modules(&[FIXTURE]);
+        let failed =
+            ranges_of(&ran(1, captured(mutants::FAILED_RANGES)), &fixture).expect_err("failed");
+        assert_eq!(failed[0], "Lean ended with status 1");
+        assert!(
+            failed[1].contains("Kalyx.Proofs.Absent does not exist"),
+            "{failed:?}"
+        );
+        let table = edited(
+            captured(mutants::RANGES),
+            &[("kalyx-ranges-missing Kalyx.Proofs.Missing", "")],
+        );
+        assert!(ranges_of(&ran(0, &table), &fixture).is_ok());
+        for ended in [Ended::Signaled(9), Ended::TimedOut, Ended::Exited(137)] {
+            let killed = Ran {
+                ended,
+                ..ran(0, &table)
+            };
+            let problems = ranges_of(&killed, &fixture).expect_err("killed");
+            assert_eq!(problems.len(), 1, "{problems:?}");
+        }
+    }
+
+    #[test]
+    fn the_range_printer_imports_and_names_the_modules() {
+        let source = ranges_source(&modules(&["A.B", "C"]));
+        assert!(
+            source.starts_with("import Lean\nimport A.B\nimport C\n"),
+            "{source}"
+        );
+        assert!(
+            source.ends_with("\n#kalyx_declaration_ranges A.B C\n"),
+            "{source}"
+        );
+        // The printer of the captured outputs is this one.
+        assert!(!source.contains("\nmodule\n") && source.contains("privateToUserName n"));
+        let read = range_line;
+        assert_eq!(
+            read("M 1 2 3 4 theorem M.a b"),
+            Some(("M", (1, 2), (3, 4), "M.a b".to_string(), true))
+        );
+        assert_eq!(read("M 3 4 1 2 theorem M.a"), None);
+        assert_eq!(read("M 1 2 3 4 theorem "), None);
     }
 }

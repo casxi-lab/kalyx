@@ -15,7 +15,6 @@ mod subset;
 mod symbols;
 mod workflows;
 
-use std::path::PathBuf;
 use std::process::ExitCode;
 
 /// A command of `cargo xtask`, possibly with subcommands of its own.
@@ -29,7 +28,7 @@ pub struct Command {
 pub const COMMANDS: &[Command] = &[
     Command {
         name: "check",
-        about: "Run the format, Clippy and test checks of xtask, the documentation, commit message and workflow checks, the format, Clippy, test, symbol and allocation checks of the kalyx package, the Lean source and provable-subset checks and its guard; with --receipt <path>, also write a JSON receipt of the run",
+        about: "Run the repository checks: format and Clippy of xtask and kalyx, then at once the debug lane (tests, symbol check, allocation check, documentation, commits, workflows, Lean source, provable subset and guard) and the formal step (cargo xtask formal check and the fixture replay in the pinned image, which --skip-formal records as not run); the first failure or a stop signal cancels the other steps, and a summary gives the seconds of each step; --help lists the options",
         subcommands: &[],
     },
     Command {
@@ -59,14 +58,12 @@ fn print_help() {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
-        ["check"] => check::run(repo::root(), None),
-        ["check", "--receipt", path] => check::run(repo::root(), Some(PathBuf::from(path))),
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    // The options of the check may also be written before `check`.
+    if let Some(rest) = check::arguments(&words) {
+        return check::command(repo::root(), &rest);
+    }
+    match words.as_slice() {
         ["formal", rest @ ..] => formal::run(&repo::root(), rest),
         [] | ["help"] => {
             print_help();

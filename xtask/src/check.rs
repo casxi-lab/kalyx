@@ -1,12 +1,51 @@
-//! `cargo xtask check`: the repository checks, in order, stopping at the
-//! first failure.
+//! `cargo xtask check`: the repository checks, in two segments of lanes
+//! that stop together.
+//!
+//! The first segment is the lint lane: the format and Clippy steps of xtask
+//! and of the kalyx package, one after another. Once it has passed, the
+//! second segment starts its lanes at once, and each lane runs its steps one
+//! after another: the debug lane holds the tests of xtask and of the kalyx
+//! package, the symbol check, the allocation check, and the documentation,
+//! commit message, workflow, Lean source, provable-subset and guard checks;
+//! the formal lane holds the formal step ([`formal`]), which runs
+//! `cargo xtask formal check` and the fixture replay in the pinned image. `--sequential` runs every
+//! step in one lane instead, in the order of [`steps`], which is also the
+//! order of the summary and of the receipt; each step keeps its lane there.
+//! `--skip-formal` records the formal step as not run, which CI does not
+//! accept. `--lanes` runs the steps of the lanes that it lists and records
+//! the others as not run ([`select`]).
+//!
+//! Once a step fails or ends as a tool failure, or SIGINT, SIGTERM or SIGHUP
+//! (unless it is ignored) reaches the check, no further step or command
+//! starts. A running command of a step that runs commands or supervises them,
+//! as the formal step does, is killed with its process group, and its step is
+//! recorded as cancelled. A check written in this crate runs inside the check
+//! process, and the commands it starts run in the process group of the check:
+//! one that is running is not stopped, finishes and keeps its own result. The
+//! runner is in [`lanes`].
+//!
+//! The check ends with a summary table, one row per step with its segment,
+//! lane, status, start and seconds, writes the receipt if one was asked for
+//! ([`crate::receipt`]) and exits with 0 when every step passed or was
+//! skipped, 1 when a step failed or ended as a tool failure or the receipt
+//! could not be written, and 128 plus the number of the stop signal when one
+//! reached it before the summary, which takes precedence; a stop signal that
+//! arrives later is ignored.
+
+mod formal;
+mod lanes;
 
 use std::ffi::OsString;
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
-use std::time::{Duration, Instant};
+use std::process::ExitCode;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::formal::{Layout, lean, toolchain as tools};
+use clap::{Arg, ArgAction, value_parser};
+use time::UtcDateTime;
+use yaml_rust2::YamlLoader;
+
+use crate::formal::{Layout, lean, process, toolchain as tools};
 use crate::repo::{Entry, Tree};
 use crate::{commits, docs, guard, receipt, subset, symbols, workflows};
 
@@ -22,6 +61,23 @@ pub const PACKAGE_MANIFEST: &str = "Cargo.toml";
 /// package, which the `kalyx-allocation` step covers and runs.
 pub const ALLOCATION_MANIFEST: &str = "checks/allocation/Cargo.toml";
 
+/// The directory below the repository root in which each run creates the
+/// directory of its step logs.
+pub const LOGS: &str = "artifacts/check";
+
+/// The flags of every container of the formal step and of the gate besides
+/// the user, the mount and the working directory.
+pub const GATE_FLAGS: &str = "--pull never --init --read-only --tmpfs /tmp --cap-drop ALL \
+                              --security-opt no-new-privileges --network none";
+
+/// The test that the formal step runs in the image to replay the fixture of
+/// the test vectors with the pinned Lean.
+pub const FIXTURE: &str = "formal::vectors::tests::the_fixture_replays_with_the_pinned_lean";
+
+/// The start of the line of libtest that the replay passed with: an exact
+/// filter that matches no test passes as well.
+pub const REPLAYED: &str = "test result: ok. 1 passed; 0 failed";
+
 /// A command run in the repository root.
 #[derive(Debug, Clone)]
 pub struct Cmd {
@@ -33,8 +89,14 @@ pub struct Cmd {
 /// receipt. A step adds them as it goes, so they are kept when it fails.
 pub type Facts = Vec<(String, String)>;
 
-/// A check written in this crate, run with the repository root.
-pub type Check = Box<dyn Fn(&Path, &mut Facts) -> Result<(), String>>;
+/// A check written in this crate, run with the repository root. Lanes run on
+/// threads of their own, so a check can be shared with them.
+pub type Check = Box<dyn Fn(&Path, &mut Facts) -> Result<(), String> + Send + Sync>;
+
+/// A step written in this crate that runs its commands as the runner does,
+/// with the repository root, the log of its step and how the check stops,
+/// and gives the status of its step.
+pub type Supervisor = Box<dyn Fn(&Path, &Path, &lanes::Stop, &mut Facts) -> Status + Send + Sync>;
 
 /// What a step does.
 pub enum Action {
@@ -42,11 +104,86 @@ pub enum Action {
     Commands(Vec<Cmd>),
     /// Run a check written in this crate.
     Internal(Check),
+    /// Run a step that supervises its own commands.
+    Supervised(Supervisor),
+    /// Record the step as not run because an option, which is the detail,
+    /// asked for that.
+    Skip(&'static str),
 }
 
-/// A named step of the check.
+/// A lane of the check: a sequence of steps that runs beside the other lanes
+/// of its segment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lane {
+    Lint,
+    Debug,
+    Formal,
+}
+
+impl Lane {
+    /// Every lane, in the order of the summary and the receipt.
+    pub const ALL: [Lane; 3] = [Lane::Lint, Lane::Debug, Lane::Formal];
+
+    /// The name of the lane in the output and the receipt.
+    pub fn name(self) -> &'static str {
+        match self {
+            Lane::Lint => "lint",
+            Lane::Debug => "debug",
+            Lane::Formal => "formal",
+        }
+    }
+
+    /// The lanes of `list`, names of lanes separated by commas, each at most
+    /// once, in the order of [`Lane::ALL`].
+    pub fn list(list: &str) -> Result<Vec<Lane>, String> {
+        let mut lanes = Vec::new();
+        for name in list.split(',') {
+            match Lane::ALL.into_iter().find(|lane| lane.name() == name) {
+                None => return Err(format!("{name:?} is not lint, debug or formal")),
+                Some(lane) if lanes.contains(&lane) => {
+                    return Err(format!("the lane {name} is given twice"));
+                }
+                Some(lane) => lanes.push(lane),
+            }
+        }
+        Ok(Vec::from_iter(
+            Lane::ALL.into_iter().filter(|lane| lanes.contains(lane)),
+        ))
+    }
+
+    /// The segment of the lane: the lint lane runs first, alone, and the
+    /// other lanes run after it, at once.
+    pub fn segment(self) -> u32 {
+        match self {
+            Lane::Lint => 1,
+            Lane::Debug | Lane::Formal => 2,
+        }
+    }
+}
+
+/// How the check runs its steps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// The lanes of a segment at once.
+    Parallel,
+    /// Every step in one lane, in order.
+    Sequential,
+}
+
+impl Mode {
+    /// The name of the mode in the output and the receipt.
+    pub fn name(self) -> &'static str {
+        match self {
+            Mode::Parallel => "parallel",
+            Mode::Sequential => "sequential",
+        }
+    }
+}
+
+/// A named step of the check, in its lane.
 pub struct Step {
     pub name: &'static str,
+    pub lane: Lane,
     pub action: Action,
 }
 
@@ -57,17 +194,122 @@ pub enum Status {
     Passed,
     /// The step failed, and why.
     Failed(String),
-    /// An earlier step failed, so this one did not run.
+    /// The step could not run its tools, such as Docker, the pinned image or
+    /// a tool in it, and why; it fails the check like a failed step.
+    ToolFailure(String),
+    /// The check stopped while the step ran, and why: the step that failed
+    /// or the stop signal. Its running command was killed with its group, or
+    /// its next command did not start.
+    Cancelled(String),
+    /// The check stopped before the step started.
     NotRun,
+    /// The step did not run because an option, which is the detail, asked
+    /// for that; the check does not fail for it.
+    Skipped(String),
+}
+
+impl Status {
+    /// The name of the status in the output and the receipt.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Status::Passed => "passed",
+            Status::Failed(_) => "failed",
+            Status::ToolFailure(_) => "tool failure",
+            Status::Cancelled(_) => "cancelled",
+            Status::NotRun | Status::Skipped(_) => "not run",
+        }
+    }
 }
 
 /// The result of one step.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
     pub step: &'static str,
+    pub lane: Lane,
     pub status: Status,
+    /// The time from the start of the check to the start of the step, or
+    /// `None` for a step that did not run.
+    pub offset: Option<Duration>,
     pub duration: Duration,
     pub facts: Facts,
+}
+
+/// A lane with the names of its steps, in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaneSteps {
+    pub lane: Lane,
+    pub steps: Vec<&'static str>,
+}
+
+/// Every lane of [`Lane::ALL`] with the steps of `steps` in it; a lane
+/// without steps is listed with none.
+pub fn layout(steps: &[Step]) -> Vec<LaneSteps> {
+    Lane::ALL
+        .iter()
+        .map(|&lane| LaneSteps {
+            lane,
+            steps: (steps.iter().filter(|step| step.lane == lane))
+                .map(|step| step.name)
+                .collect(),
+        })
+        .collect()
+}
+
+/// How a run ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Passed,
+    Failed,
+    /// A stop signal reached the check, with its number.
+    Interrupted(i32),
+}
+
+impl Verdict {
+    /// The name of the verdict in the receipt.
+    pub fn name(self) -> &'static str {
+        match self {
+            Verdict::Passed => "passed",
+            Verdict::Failed => "failed",
+            Verdict::Interrupted(_) => "interrupted",
+        }
+    }
+}
+
+/// A finished run, as the summary and the receipt record it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    pub mode: Mode,
+    pub layout: Vec<LaneSteps>,
+    /// The lanes whose steps the run selected, every lane without `--lanes`.
+    pub selected: Vec<Lane>,
+    /// One outcome per step, in the order of the steps.
+    pub outcomes: Vec<Outcome>,
+    /// The time from the start of the first step until the last one ended.
+    pub elapsed: Duration,
+    /// The stop signal that reached the check by the time the report was
+    /// made, once its steps had ended and before the summary.
+    pub signal: Option<i32>,
+}
+
+impl Report {
+    /// `Interrupted` whenever a stop signal reached the check, whatever the
+    /// steps did; otherwise `Passed` only if every step passed or was
+    /// skipped.
+    pub fn verdict(&self) -> Verdict {
+        let passed =
+            |outcome: &Outcome| matches!(outcome.status, Status::Passed | Status::Skipped(_));
+        match self.signal {
+            Some(signal) => Verdict::Interrupted(signal),
+            None if self.outcomes.iter().all(passed) => Verdict::Passed,
+            None => Verdict::Failed,
+        }
+    }
+}
+
+/// The name of `signal`, such as `SIGTERM`.
+pub fn signal_name(signal: i32) -> String {
+    signal_hook::low_level::signal_name(signal)
+        .map_or_else(|| format!("signal {signal}"), str::to_string)
 }
 
 /// The Cargo that the steps run: `CARGO`, which Cargo sets for the commands it
@@ -89,68 +331,72 @@ fn cargo_on(manifest: &str, args: &[&str], trailing: &[&str]) -> Cmd {
     }
 }
 
-/// The steps of `cargo xtask check`, in the order they run.
-pub fn steps() -> Vec<Step> {
+/// The steps of `cargo xtask check`, in the order in which `--sequential`
+/// runs them, each in its lane; with `skip_formal` the formal step does not
+/// run.
+pub fn steps(skip_formal: bool) -> Vec<Step> {
+    let internal = |name, lane, check: Check| Step {
+        name,
+        lane,
+        action: Action::Internal(check),
+    };
+    let commands = |name, lane, commands| Step {
+        name,
+        lane,
+        action: Action::Commands(commands),
+    };
     vec![
-        Step {
-            name: "fmt",
-            action: Action::Commands(vec![cargo_on(MANIFEST, &["fmt", "--all", "--check"], &[])]),
-        },
-        Step {
-            name: "clippy",
-            action: Action::Commands(vec![cargo_on(
+        commands(
+            "fmt",
+            Lane::Lint,
+            vec![cargo_on(MANIFEST, &["fmt", "--all", "--check"], &[])],
+        ),
+        commands(
+            "clippy",
+            Lane::Lint,
+            vec![cargo_on(
                 MANIFEST,
                 &["clippy", "--workspace", "--all-targets", "--locked"],
                 &["--", "-D", "warnings"],
-            )]),
-        },
-        Step {
-            name: "test",
-            action: Action::Commands(vec![cargo_on(
-                MANIFEST,
-                &["test", "--workspace", "--locked"],
-                &[],
-            )]),
-        },
-        Step {
-            name: "docs",
-            action: Action::Internal(Box::new(|root, _| docs::run(root))),
-        },
-        Step {
-            name: "commits",
-            action: Action::Internal(Box::new(commits::run)),
-        },
-        Step {
-            name: "workflows",
-            action: Action::Internal(Box::new(check_workflows)),
-        },
-        Step {
-            name: "kalyx-fmt",
-            action: Action::Commands(vec![cargo_on(
+            )],
+        ),
+        commands(
+            "kalyx-fmt",
+            Lane::Lint,
+            vec![cargo_on(
                 PACKAGE_MANIFEST,
                 &["fmt", "--all", "--check"],
                 &[],
-            )]),
-        },
-        Step {
-            name: "kalyx-clippy",
-            action: Action::Commands(vec![cargo_on(
+            )],
+        ),
+        commands(
+            "kalyx-clippy",
+            Lane::Lint,
+            vec![cargo_on(
                 PACKAGE_MANIFEST,
                 &["clippy", "--all-targets", "--locked"],
                 &["--", "-D", "warnings"],
-            )]),
-        },
-        Step {
-            name: "kalyx-test",
-            action: Action::Commands(vec![cargo_on(PACKAGE_MANIFEST, &["test", "--locked"], &[])]),
-        },
-        Step {
-            name: "kalyx-symbols",
-            action: Action::Internal(Box::new(symbols::run)),
-        },
-        Step {
-            name: "kalyx-allocation",
-            action: Action::Commands(vec![
+            )],
+        ),
+        commands(
+            "test",
+            Lane::Debug,
+            vec![cargo_on(
+                MANIFEST,
+                &["test", "--workspace", "--locked"],
+                &[],
+            )],
+        ),
+        commands(
+            "kalyx-test",
+            Lane::Debug,
+            vec![cargo_on(PACKAGE_MANIFEST, &["test", "--locked"], &[])],
+        ),
+        internal("kalyx-symbols", Lane::Debug, Box::new(symbols::run)),
+        commands(
+            "kalyx-allocation",
+            Lane::Debug,
+            vec![
                 cargo_on(ALLOCATION_MANIFEST, &["fmt", "--all", "--check"], &[]),
                 cargo_on(
                     ALLOCATION_MANIFEST,
@@ -159,21 +405,33 @@ pub fn steps() -> Vec<Step> {
                 ),
                 cargo_on(ALLOCATION_MANIFEST, &["test", "--locked"], &[]),
                 cargo_on(ALLOCATION_MANIFEST, &["run", "--locked"], &[]),
-            ]),
-        },
+            ],
+        ),
+        internal("docs", Lane::Debug, Box::new(|root, _| docs::run(root))),
+        internal("commits", Lane::Debug, Box::new(commits::run)),
+        internal("workflows", Lane::Debug, Box::new(check_workflows)),
+        internal("lean", Lane::Debug, Box::new(|root, _| check_lean(root))),
+        internal("subset", Lane::Debug, Box::new(subset::run)),
+        internal("guard", Lane::Debug, Box::new(guard::run)),
         Step {
-            name: "lean",
-            action: Action::Internal(Box::new(|root, _| check_lean(root))),
-        },
-        Step {
-            name: "subset",
-            action: Action::Internal(Box::new(subset::run)),
-        },
-        Step {
-            name: "guard",
-            action: Action::Internal(Box::new(guard::run)),
+            name: "formal",
+            lane: Lane::Formal,
+            action: Action::Supervised(formal::step(skip_formal)),
         },
     ]
+}
+
+/// `steps` with each step of a lane that `lanes` leaves out recorded as not
+/// run, with the option `--lanes` as the detail.
+pub fn select(steps: Vec<Step>, lanes: &[Lane]) -> Vec<Step> {
+    let skip = |step: Step| match lanes.contains(&step.lane) {
+        true => step,
+        false => Step {
+            action: Action::Skip("--lanes"),
+            ..step
+        },
+    };
+    steps.into_iter().map(skip).collect()
 }
 
 /// The workflows step on the tracked files; the files it read become facts.
@@ -197,6 +455,7 @@ fn check_workflows(root: &Path, facts: &mut Facts) -> Result<(), String> {
     facts.push(("files".to_string(), files.join(", ")));
     let mut problems = workflows::check(tracked());
     problems.extend(image_problems(&tree));
+    problems.extend(cache_problems(&tree));
     if problems.is_empty() {
         Ok(())
     } else {
@@ -215,8 +474,85 @@ pub fn image_problems(tree: &Tree) -> Vec<String> {
     tools::image_references(pin, &files.collect::<Vec<_>>())
 }
 
+/// The actions that save a cache: `actions/cache` saves one when its job
+/// ends, and `actions/cache/save` saves one in its step.
+pub const CACHE_SAVES: [&str; 2] = ["actions/cache", "actions/cache/save"];
+
+/// The problems of the caches in the workflows of `tree` that run on pull
+/// requests, or whose triggers cannot be read: no step uses an action of
+/// [`CACHE_SAVES`], at any pin. Both the `uses` of each step, as YAML
+/// decodes it, and the text of the file, comments included, are read, in
+/// any letter case, so that neither an escape nor a comment hides a use.
+/// As the steps of a reusable workflow or of a local action are not read,
+/// a job of such a file that calls a workflow, and a step that uses a local
+/// action, are problems too. Other actions that can save a cache as a side
+/// effect, such as the setup actions of language toolchains with a cache
+/// input, are not read; the workflows of pull requests do not use them.
+pub fn cache_problems(tree: &Tree) -> Vec<String> {
+    // The actions of [`CACHE_SAVES`] that `text` names with a pin, and those
+    // that it starts with.
+    let named = |text: &str| {
+        let text = text.to_ascii_lowercase();
+        (CACHE_SAVES.into_iter()).filter(move |action| text.contains(&format!("{action}@")))
+    };
+    let used = |uses: &str| {
+        let uses = uses.to_ascii_lowercase();
+        (CACHE_SAVES.into_iter()).filter(move |action| uses.starts_with(&format!("{action}@")))
+    };
+    let saves = |action: &str| {
+        format!("{action}, which saves a cache, in a workflow that runs on pull_request")
+    };
+    let unread = |what: String| {
+        format!(
+            "{what}, whose steps this check does not read, in a workflow that runs on pull_request"
+        )
+    };
+    let mut problems = Vec::new();
+    let files = (tree.texts()).filter(|(path, text)| {
+        workflows::is_workflow(path) && workflows::runs_on_pull_request(text)
+    });
+    for (path, text) in files {
+        for (at, line) in text.lines().enumerate() {
+            for action in named(line) {
+                problems.push(format!("{path}:{}: names {}", at + 1, saves(action)));
+            }
+        }
+        let documents = YamlLoader::load_from_str(text).unwrap_or_default();
+        let jobs = (documents.iter())
+            .filter_map(|document| document["jobs"].as_hash())
+            .flatten();
+        for (key, job) in jobs {
+            let key = key.as_str().unwrap_or_default();
+            if !job["uses"].is_badvalue() {
+                let called = job["uses"].as_str().unwrap_or_default();
+                problems.push(format!(
+                    "{path}: job `{key}` {}",
+                    unread(format!("calls the workflow `{called}`"))
+                ));
+            }
+            let uses: Vec<&str> = (job["steps"].as_vec().into_iter().flatten())
+                .filter_map(|step| step["uses"].as_str())
+                .collect();
+            for local in uses.iter().filter(|uses| uses.starts_with("./")) {
+                problems.push(format!(
+                    "{path}: job `{key}` {}",
+                    unread(format!("uses the local action `{local}`"))
+                ));
+            }
+            for action in uses.into_iter().flat_map(used) {
+                problems.push(format!(
+                    "{path}: job `{key}` uses {}; such a job restores a cache with \
+                     actions/cache/restore",
+                    saves(action)
+                ));
+            }
+        }
+    }
+    problems
+}
+
 /// The `lean` step on the tracked files: the source rules of the
-/// hand-written Lean.
+/// hand-written Lean of the production project.
 fn check_lean(root: &Path) -> Result<(), String> {
     let problems = lean_problems(&Tree::load(root)?, &Layout::PRODUCTION);
     if problems.is_empty() {
@@ -237,7 +573,8 @@ pub fn lean_problems(tree: &Tree, layout: &Layout) -> Vec<String> {
         Err(error) => (Vec::new(), vec![format!("{}: {error}", layout.tcb)]),
     };
     let project = format!("{}/", layout.project);
-    let file = |path: &&str| path.starts_with(&project) && path.ends_with(".lean");
+    let own = |path: &str| !crate::formal::guard::in_calibration(path, layout);
+    let file = |path: &&str| path.starts_with(&project) && path.ends_with(".lean") && own(path);
     for (path, _) in tree.entries().filter(|(path, _)| file(path)) {
         match tree.text(path) {
             Some(text) => problems.extend(lean::source_problems(path, text, &items, layout)),
@@ -247,134 +584,331 @@ pub fn lean_problems(tree: &Tree, layout: &Layout) -> Vec<String> {
     problems
 }
 
-/// Runs `steps` in order in `root` and stops at the first failure. Every
-/// step has an outcome; those after a failure did not run.
-pub fn run_steps(root: &Path, steps: &[Step]) -> Vec<Outcome> {
-    let mut outcomes = Vec::new();
-    let mut failed = false;
-    for step in steps {
-        let mut facts = Facts::new();
-        if failed {
-            outcomes.push(Outcome {
-                step: step.name,
-                status: Status::NotRun,
-                duration: Duration::ZERO,
-                facts,
-            });
-            continue;
-        }
-        println!("==> {}", step.name);
-        let started = Instant::now();
-        let result = match &step.action {
-            Action::Commands(commands) => {
-                commands.iter().try_for_each(|cmd| run_command(root, cmd))
-            }
-            Action::Internal(check) => check(root, &mut facts),
-        };
-        let status = match result {
-            Ok(()) => Status::Passed,
-            Err(detail) => {
-                failed = true;
-                Status::Failed(detail)
-            }
-        };
-        outcomes.push(Outcome {
-            step: step.name,
-            status,
-            duration: started.elapsed(),
-            facts,
-        });
-    }
-    outcomes
-}
-
-/// The failed step and why it failed, if one did.
+/// The first step in the order of the steps that failed or ended as a tool
+/// failure, and why, if one did.
 pub fn failure(outcomes: &[Outcome]) -> Option<(&'static str, &str)> {
     outcomes.iter().find_map(|outcome| match &outcome.status {
-        Status::Failed(detail) => Some((outcome.step, detail.as_str())),
+        Status::Failed(detail) | Status::ToolFailure(detail) => {
+            Some((outcome.step, detail.as_str()))
+        }
         _ => None,
     })
 }
 
-fn run_command(root: &Path, cmd: &Cmd) -> Result<(), String> {
-    let shown = format!("{} {}", cmd.program.to_string_lossy(), cmd.args.join(" "));
-    println!("$ {shown}");
-    let status = Command::new(&cmd.program)
-        .args(&cmd.args)
-        .current_dir(root)
-        .status()
-        .map_err(|error| format!("cannot run `{shown}`: {error}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("`{shown}` exited with {status}"))
+/// The summary table of a run: a line with the mode, the elapsed seconds and
+/// `logs`, which says where the step logs are, then one row per step in the
+/// order of the steps, with its segment, lane, status, start and seconds
+/// from the start of the check (`-` for a step that did not run), and a row
+/// for each lane without steps.
+pub fn summary(report: &Report, logs: &str) -> String {
+    let longest = report.outcomes.iter().map(|outcome| outcome.step.len());
+    let width = longest.max().unwrap_or(0).max("step".len()) + 2;
+    let row = |cells: [&str; 6]| {
+        let [segment, lane, step, status, start, seconds] = cells;
+        let line = format!("{segment:<9}{lane:<9}{step:<width$}{status:<13}{start:>6}{seconds:>9}");
+        format!("{}\n", line.trim_end())
+    };
+    let seconds = |duration: Duration| format!("{:.1}", duration.as_secs_f64());
+    let mut text = format!(
+        "summary: {}, {} s; {logs}\n",
+        report.mode.name(),
+        seconds(report.elapsed)
+    );
+    text.push_str(&row([
+        "segment", "lane", "step", "status", "start", "seconds",
+    ]));
+    for outcome in &report.outcomes {
+        let (start, took) = match outcome.offset {
+            Some(offset) => (seconds(offset), seconds(outcome.duration)),
+            None => ("-".to_string(), "-".to_string()),
+        };
+        let segment = outcome.lane.segment().to_string();
+        let lane = outcome.lane.name();
+        text.push_str(&row([
+            &segment,
+            lane,
+            outcome.step,
+            outcome.status.name(),
+            &start,
+            &took,
+        ]));
+    }
+    for empty in report.layout.iter().filter(|lane| lane.steps.is_empty()) {
+        let segment = empty.lane.segment().to_string();
+        text.push_str(&row([
+            &segment,
+            empty.lane.name(),
+            "(no steps)",
+            "",
+            "",
+            "",
+        ]));
+    }
+    text
+}
+
+/// The last line of a run, after the summary: on standard output (`Ok`)
+/// when the check passed or was interrupted, on standard error (`Err`) with
+/// the detail of the failed step before it when it failed.
+pub fn ending(report: &Report) -> Result<String, String> {
+    match report.verdict() {
+        Verdict::Passed => Ok("check passed\n".to_string()),
+        Verdict::Interrupted(signal) => {
+            Ok(format!("check interrupted by {}\n", signal_name(signal)))
+        }
+        Verdict::Failed => Err(match failure(&report.outcomes) {
+            Some((step, detail)) => format!("{detail}\ncheck failed at step {step}\n"),
+            None => "check failed\n".to_string(),
+        }),
     }
 }
 
-/// Entry point of `cargo xtask check`. With `receipt`, the run is recorded
-/// there whether it passes or fails.
-pub fn run(root: PathBuf, receipt: Option<PathBuf>) -> ExitCode {
-    let before = receipt.as_ref().map(|_| {
-        (
-            receipt::GitState::read(&root),
-            receipt::rustc_version(&root),
+/// The exit status of a run: 128 plus the number of the stop signal of an
+/// interrupted run, which takes precedence; otherwise 1 when a step failed
+/// or the receipt that was asked for could not be written, and 0 when the
+/// check passed.
+pub fn exit_code(verdict: Verdict, receipt_written: bool) -> u8 {
+    match verdict {
+        Verdict::Interrupted(signal) => u8::try_from(128 + signal).unwrap_or(u8::MAX),
+        Verdict::Failed => 1,
+        Verdict::Passed if receipt_written => 0,
+        Verdict::Passed => 1,
+    }
+}
+
+/// The options of `cargo xtask check`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Options {
+    pub sequential: bool,
+    pub skip_formal: bool,
+    pub receipt: Option<PathBuf>,
+    /// The lanes of `--lanes`, or every lane without it.
+    pub lanes: Vec<Lane>,
+}
+
+/// The command line of `cargo xtask check`.
+fn cli() -> clap::Command {
+    let about = (crate::COMMANDS.iter())
+        .find(|command| command.name == "check")
+        .map_or("", |command| command.about);
+    clap::Command::new("check")
+        .bin_name("cargo xtask check")
+        .about(about)
+        .arg(
+            Arg::new("sequential")
+                .long("sequential")
+                .help("Run every step in one lane, in order, and stop at the first failure")
+                .action(ArgAction::SetTrue),
         )
-    });
-    let outcomes = run_steps(&root, &steps());
-    let mut code = match failure(&outcomes) {
-        None => {
-            println!("check passed");
-            ExitCode::SUCCESS
+        .arg(
+            Arg::new("skip-formal")
+                .long("skip-formal")
+                .help("Record the formal step as not run; CI does not accept it")
+                .action(ArgAction::SetTrue),
+        )
+        .arg(
+            Arg::new("receipt")
+                .long("receipt")
+                .value_name("PATH")
+                .help(
+                    "Write a JSON receipt of the run to PATH, whether the check passes, fails or \
+                     is interrupted",
+                )
+                .value_parser(value_parser!(PathBuf)),
+        )
+        .arg(
+            Arg::new("lanes")
+                .long("lanes")
+                .value_name("LIST")
+                .help(
+                    "Run only the steps of the lanes of LIST, names of lint, debug and formal \
+                     separated by commas, and record the other steps as not run",
+                )
+                .value_parser(Lane::list),
+        )
+}
+
+/// The arguments of the check when `args`, the arguments of `cargo xtask`,
+/// name it: `check` with options of the check after it, before it or both,
+/// in any order. The options before `check` come first, and the value of an
+/// option that takes one is not read as the command, so that
+/// `cargo xtask --receipt check check` writes the receipt `check`. `None`
+/// when no `check` follows the options of the check that start `args`.
+pub fn arguments<'a>(args: &[&'a str]) -> Option<Vec<&'a str>> {
+    let cli = cli();
+    let mut at = 0;
+    loop {
+        let arg = *args.get(at)?;
+        if arg == "check" {
+            return Some([&args[..at], &args[at + 1..]].concat());
         }
-        Some((step, detail)) => {
-            eprintln!("{detail}");
-            eprintln!("check failed at step {step}");
-            ExitCode::FAILURE
+        let name = arg.strip_prefix("--")?;
+        let (long, inline) = (name.split_once('=')).map_or((name, false), |(long, _)| (long, true));
+        let option = (cli.get_arguments()).find(|option| option.get_long() == Some(long))?;
+        at += if option.get_action().takes_values() && !inline {
+            2
+        } else {
+            1
+        };
+    }
+}
+
+/// The options in `args`, the arguments of the check that [`arguments`]
+/// gives.
+fn options(args: &[&str]) -> Result<Options, clap::Error> {
+    let matches =
+        cli().try_get_matches_from(std::iter::once("check").chain(args.iter().copied()))?;
+    Ok(Options {
+        sequential: matches.get_flag("sequential"),
+        skip_formal: matches.get_flag("skip-formal"),
+        receipt: matches.get_one::<PathBuf>("receipt").cloned(),
+        lanes: (matches.get_one::<Vec<Lane>>("lanes").cloned()).unwrap_or(Lane::ALL.to_vec()),
+    })
+}
+
+/// Entry point of `cargo xtask check`, with the arguments of the check that
+/// [`arguments`] gives. `--help` prints the help and exits with 0, and a
+/// usage error exits with 2.
+pub fn command(root: PathBuf, args: &[&str]) -> ExitCode {
+    match options(args) {
+        Err(error) => {
+            let _ = error.print();
+            ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(2))
         }
+        Ok(options) => {
+            let steps = select(steps(options.skip_formal), &options.lanes);
+            ExitCode::from(run(&root, &options, &steps))
+        }
+    }
+}
+
+/// The current UTC time in the basic ISO 8601 form `%Y%m%dT%H%M%S.%fZ`, for
+/// names of run directories.
+fn utc_stamp() -> String {
+    let since = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let seconds = i64::try_from(since.as_secs()).unwrap_or(0);
+    let at = UtcDateTime::from_unix_timestamp(seconds).unwrap_or(UtcDateTime::UNIX_EPOCH);
+    format!(
+        "{:04}{:02}{:02}T{:02}{:02}{:02}.{:06}Z",
+        at.year(),
+        u8::from(at.month()),
+        at.day(),
+        at.hour(),
+        at.minute(),
+        at.second(),
+        since.subsec_micros(),
+    )
+}
+
+/// Creates the directory of the step logs of a new run below `root`.
+fn create_logs(root: &Path) -> Result<PathBuf, String> {
+    let name = format!("{}-{}", utc_stamp(), std::process::id());
+    let dir = root.join(LOGS).join(name);
+    match fs::create_dir_all(&dir) {
+        Ok(()) => Ok(dir),
+        Err(error) => Err(format!("cannot create {}: {error}", dir.display())),
+    }
+}
+
+/// Runs `steps` in `root` with `options`, prints the summary, writes the
+/// receipt if one was asked for and returns the exit status. A stop signal
+/// that arrives from before the first step until the report is made, once
+/// the steps have ended and the Git state after them has been read, stops
+/// the check instead of ending it; one that arrives later, while the summary
+/// is printed or the receipt written, is ignored.
+pub fn run(root: &Path, options: &Options, steps: &[Step]) -> u8 {
+    process::init();
+    let before = options
+        .receipt
+        .as_ref()
+        .map(|_| (receipt::GitState::read(root), receipt::rustc_version(root)));
+    let logs = create_logs(root);
+    let mode = if options.sequential {
+        Mode::Sequential
+    } else {
+        Mode::Parallel
     };
-    if let (Some(path), Some((before, rustc))) = (receipt, before) {
-        let after = receipt::GitState::read(&root);
+    let ran = lanes::run(root, steps, mode, logs.as_deref().map_err(String::as_str));
+    let after = options
+        .receipt
+        .as_ref()
+        .map(|_| receipt::GitState::read(root));
+    let report = Report {
+        mode,
+        layout: layout(steps),
+        selected: options.lanes.clone(),
+        outcomes: ran.outcomes,
+        elapsed: ran.elapsed,
+        signal: process::stop_signal(),
+    };
+    let logs = match &logs {
+        Ok(dir) => format!(
+            "step logs in {}",
+            dir.strip_prefix(root).unwrap_or(dir).display()
+        ),
+        Err(error) => format!("no step logs: {error}"),
+    };
+    print!("{}", summary(&report, &logs));
+    match ending(&report) {
+        Ok(line) => print!("{line}"),
+        Err(lines) => eprint!("{lines}"),
+    }
+    let mut written = true;
+    if let (Some(path), Some((before, rustc)), Some(after)) = (&options.receipt, before, after) {
         let text = receipt::render(
             &before,
             &after,
             rustc.as_deref(),
-            &outcomes,
+            &report,
             &receipt::Environment::read(),
         );
-        match receipt::write(&path, &text) {
+        match receipt::write(path, &text) {
             Ok(()) => println!("receipt written to {}", path.display()),
             Err(error) => {
                 eprintln!("cannot write the receipt {}: {error}", path.display());
-                code = ExitCode::FAILURE;
+                written = false;
             }
         }
     }
-    code
+    exit_code(report.verdict(), written)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use std::fs::File;
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
+
+    use serde_json::Value;
 
     use super::*;
+    use crate::formal::process::tests::{probe, with_hangup};
+    use crate::scratch::Scratch;
 
-    const ORDER: [&str; 14] = [
+    /// The steps in the order in which `--sequential` runs them.
+    pub(super) const ORDER: [&str; 15] = [
         "fmt",
         "clippy",
-        "test",
-        "docs",
-        "commits",
-        "workflows",
         "kalyx-fmt",
         "kalyx-clippy",
+        "test",
         "kalyx-test",
         "kalyx-symbols",
         "kalyx-allocation",
+        "docs",
+        "commits",
+        "workflows",
         "lean",
         "subset",
         "guard",
+        "formal",
     ];
+
+    /// The variable that makes the process of a test the check that the
+    /// test stops, in the directory that it names.
+    const STOPPED: &str = "KALYX_XTASK_CHECK_STOP";
 
     #[test]
     fn the_committed_workflows_pull_the_pinned_image() {
@@ -426,7 +960,7 @@ mod tests {
         // A repository that tracks the committed pin and the committed
         // workflow of the gate, which names the pinned image or a tag of it.
         let root = crate::repo::root();
-        let scratch = crate::scratch::Scratch::temporary("workflows");
+        let scratch = Scratch::temporary("workflows");
         let pin = Layout::PRODUCTION.image_pin;
         let text = std::fs::read_to_string(root.join(pin)).expect("the pin");
         let (repository, pinned) = tools::image_pin(&text).expect("the pin reads");
@@ -469,15 +1003,257 @@ mod tests {
     }
 
     #[test]
-    fn steps_run_in_the_documented_order() {
-        let names: Vec<&str> = steps().iter().map(|step| step.name).collect();
-        assert_eq!(names, ORDER);
+    fn cache_problems_reject_a_save_in_a_pull_request_workflow() {
+        let tree = Tree::load(&crate::repo::root()).expect("the tracked files");
+        assert_eq!(cache_problems(&tree), Vec::<String>::new());
+        let path = ".github/workflows/a.yml";
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        let workflow = |on: &str, uses: &str| {
+            format!("on: {on}\njobs:\n  j:\n    steps:\n      - uses: {uses}\n")
+        };
+        let problems =
+            |text: &str| cache_problems(&Tree::from_files(&[(path, text), ("README.md", text)]));
+        let saves = "which saves a cache, in a workflow that runs on pull_request";
+        let named = |line: usize, action: &str| format!("{path}:{line}: names {action}, {saves}");
+        let used = |action: &str| {
+            format!(
+                "{path}: job `j` uses {action}, {saves}; such a job restores a cache with \
+                 actions/cache/restore"
+            )
+        };
+        for action in CACHE_SAVES {
+            let uses = format!("{action}@{sha}");
+            let both = [named(5, action), used(action)];
+            assert_eq!(problems(&workflow("pull_request", &uses)), both);
+            assert_eq!(problems(&workflow("[push, pull_request]", &uses)), both);
+            assert_eq!(problems(&workflow("Pull_Request", &uses)), both);
+            let upper = uses.to_ascii_uppercase();
+            assert_eq!(problems(&workflow("pull_request", &upper)), both);
+            // A workflow whose triggers cannot be read counts as one that
+            // runs on pull requests.
+            assert_eq!(problems(&workflow("", &uses)), both);
+            // A workflow that does not run on pull requests may save.
+            assert_eq!(problems(&workflow("push", &uses)), Vec::<String>::new());
+            assert_eq!(
+                problems(&workflow(
+                    "{push: {branches: [main]}, schedule: [{cron: '1 2 * * *'}]}",
+                    &uses
+                )),
+                Vec::<String>::new()
+            );
+        }
+        // Restoring is what a pull request workflow does.
+        let restore = format!("actions/cache/restore@{sha}");
+        assert_eq!(
+            problems(&workflow("pull_request", &restore)),
+            Vec::<String>::new()
+        );
+        // A comment counts, and so does a use that an escape hides.
+        let comment = format!(
+            "on: pull_request\n# then actions/cache/save@{sha}\njobs:\n  j:\n    steps:\n      \
+             - uses: {restore}\n"
+        );
+        assert_eq!(problems(&comment), [named(2, "actions/cache/save")]);
+        let escaped = format!(
+            "on: pull_request\njobs:\n  j:\n    steps:\n      - uses: \"actions/cache\\x2Fsave@{sha}\"\n"
+        );
+        assert_eq!(problems(&escaped), [used("actions/cache/save")]);
+        // The steps of a reusable workflow or of a local action are not
+        // read, so a pull request workflow uses neither.
+        let unread =
+            "whose steps this check does not read, in a workflow that runs on pull_request";
+        let reusable =
+            |called: &str| format!("on: pull_request\njobs:\n  j:\n    uses: {called}\n");
+        for called in [
+            "./.github/workflows/b.yml".to_string(),
+            format!("owner/repo/.github/workflows/b.yml@{sha}"),
+        ] {
+            let text = reusable(&called);
+            let problem = format!("{path}: job `j` calls the workflow `{called}`, {unread}");
+            assert_eq!(problems(&text), [problem]);
+            assert_eq!(
+                problems(&text.replace("pull_request", "push")),
+                Vec::<String>::new()
+            );
+        }
+        let local = "./.github/actions/x";
+        let problem = format!("{path}: job `j` uses the local action `{local}`, {unread}");
+        assert_eq!(problems(&workflow("pull_request", local)), [problem]);
+        assert_eq!(problems(&workflow("push", local)), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_workflows_step_rejects_a_cache_save_in_a_pull_request_workflow() {
+        // A repository with the committed pin and the committed workflow of
+        // the gate, as in the test of the image references, and a workflow
+        // that runs on pull requests and uses a cache.
+        let root = crate::repo::root();
+        let scratch = Scratch::temporary("workflows-cache");
+        let pin = Layout::PRODUCTION.image_pin;
+        let formal = ".github/workflows/formal.yml";
+        for file in [pin, formal] {
+            let text = std::fs::read_to_string(root.join(file)).expect("a committed file");
+            scratch.write(file, &text);
+        }
+        let git = |args: &[&str]| {
+            let status = Command::new("git")
+                .args(args)
+                .current_dir(&scratch.0)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .status()
+                .expect("run git");
+            assert!(status.success(), "git {args:?}");
+        };
+        git(&["init", "--quiet"]);
+        let path = ".github/workflows/cache.yml";
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        for (action, saves) in [
+            ("actions/cache/save", true),
+            ("actions/cache", true),
+            ("actions/cache/restore", false),
+        ] {
+            let workflow = format!(
+                "on: pull_request\njobs:\n  j:\n    permissions: {{}}\n    steps:\n      \
+                 - uses: {action}@{sha}\n"
+            );
+            scratch.write(path, &workflow);
+            git(&["add", "--all"]);
+            let result = check_workflows(&scratch.0, &mut Facts::new());
+            if saves {
+                let problems = result.expect_err("a save fails the step");
+                let expected = format!("{path}: job `j` uses {action}, which saves a cache");
+                assert!(problems.contains(&expected), "{problems}");
+            } else {
+                assert_eq!(result, Ok(()));
+            }
+        }
+    }
+
+    #[test]
+    fn every_step_is_in_one_segment_or_lane() {
+        let expected = [
+            (
+                Lane::Lint,
+                vec!["fmt", "clippy", "kalyx-fmt", "kalyx-clippy"],
+            ),
+            (
+                Lane::Debug,
+                vec![
+                    "test",
+                    "kalyx-test",
+                    "kalyx-symbols",
+                    "kalyx-allocation",
+                    "docs",
+                    "commits",
+                    "workflows",
+                    "lean",
+                    "subset",
+                    "guard",
+                ],
+            ),
+            (Lane::Formal, vec!["formal"]),
+        ]
+        .map(|(lane, steps)| LaneSteps { lane, steps });
+        for skip_formal in [false, true] {
+            let steps = steps(skip_formal);
+            let names: Vec<&str> = steps.iter().map(|step| step.name).collect();
+            assert_eq!(names, ORDER, "the order of --sequential");
+            assert_eq!(layout(&steps), expected);
+            // Each step is in exactly one lane, and so in one segment.
+            let mut placed: Vec<&str> = layout(&steps)
+                .into_iter()
+                .flat_map(|lane| lane.steps)
+                .collect();
+            placed.sort_unstable();
+            let mut sorted = ORDER;
+            sorted.sort_unstable();
+            assert_eq!(placed, sorted);
+        }
+        let segments: Vec<(&str, u32)> = (Lane::ALL.iter())
+            .map(|lane| (lane.name(), lane.segment()))
+            .collect();
+        assert_eq!(segments, [("lint", 1), ("debug", 2), ("formal", 2)]);
+    }
+
+    #[test]
+    fn the_committed_check_workflow_partitions_every_lane_and_summarizes_both_jobs() {
+        let tree = Tree::load(&crate::repo::root()).expect("the tracked files");
+        let path = ".github/workflows/check.yml";
+        let text = tree.text(path).expect("the check workflow is tracked");
+        let documents = YamlLoader::load_from_str(text).expect("valid YAML");
+        let jobs = documents
+            .first()
+            .and_then(|document| document["jobs"].as_hash())
+            .expect("the workflow defines jobs");
+        let mut seen = Vec::new();
+        let mut check_job_lanes = Vec::new();
+        for (_, job) in jobs {
+            let name = job["name"].as_str().unwrap_or_default();
+            for step in job["steps"].as_vec().into_iter().flatten() {
+                let Some(run) = step["run"].as_str() else {
+                    continue;
+                };
+                let mut tokens = run.split_whitespace();
+                while let Some(token) = tokens.next() {
+                    let list = if token == "--lanes" {
+                        tokens.next().expect("--lanes takes a lane list")
+                    } else if let Some(list) = token.strip_prefix("--lanes=") {
+                        list
+                    } else {
+                        continue;
+                    };
+                    let lanes = Lane::list(list).expect("valid --lanes list");
+                    seen.extend(lanes);
+                    if name == "cargo xtask check" {
+                        check_job_lanes.push(list.to_string());
+                    }
+                }
+            }
+        }
+        for lane in Lane::ALL {
+            let count = seen.iter().filter(|&&found| found == lane).count();
+            assert_eq!(
+                count,
+                1,
+                "lane `{}` must appear once in {path}",
+                lane.name()
+            );
+        }
+        assert_eq!(
+            seen.len(),
+            Lane::ALL.len(),
+            "unexpected lane count in {path}"
+        );
+        assert_eq!(check_job_lanes, ["lint,debug"]);
+        let summary_key = yaml_rust2::Yaml::String("summary".to_string());
+        let summary_job = jobs.get(&summary_key).expect("the summary job exists");
+        let needs: Vec<&str> = summary_job["needs"]
+            .as_vec()
+            .expect("summary has a needs list")
+            .iter()
+            .map(|entry| entry.as_str().expect("string job id in needs"))
+            .collect();
+        assert_eq!(needs, ["check", "formal"]);
+    }
+
+    #[test]
+    fn the_committed_repository_has_no_calibration_project_files() {
+        let tree = Tree::load(&crate::repo::root()).expect("the tracked files");
+        let calibration = Layout::CALIBRATION.project;
+        assert_eq!(calibration, "verification/qualification/calibration");
+        let found: Vec<&str> = tree
+            .entries()
+            .map(|(path, _)| path)
+            .filter(|path| crate::repo::is_within(path, calibration))
+            .collect();
+        assert_eq!(found, Vec::<&str>::new());
     }
 
     #[test]
     fn command_steps_cover_the_xtask_workspace_the_package_and_the_allocation_check() {
         let mut seen = Vec::new();
-        for step in steps() {
+        for step in steps(false) {
             if let Action::Commands(commands) = step.action {
                 for cmd in commands {
                     let at = cmd.args.iter().position(|arg| arg == "--manifest-path");
@@ -491,9 +1267,9 @@ mod tests {
             [
                 ("fmt", MANIFEST.to_string()),
                 ("clippy", MANIFEST.to_string()),
-                ("test", MANIFEST.to_string()),
                 ("kalyx-fmt", PACKAGE_MANIFEST.to_string()),
                 ("kalyx-clippy", PACKAGE_MANIFEST.to_string()),
+                ("test", MANIFEST.to_string()),
                 ("kalyx-test", PACKAGE_MANIFEST.to_string()),
                 ("kalyx-allocation", ALLOCATION_MANIFEST.to_string()),
                 ("kalyx-allocation", ALLOCATION_MANIFEST.to_string()),
@@ -505,11 +1281,11 @@ mod tests {
 
     /// The arguments of each command of the step `name`.
     fn commands_of(name: &str) -> Vec<Vec<String>> {
-        let steps = steps();
+        let steps = steps(false);
         let step = steps.iter().find(|step| step.name == name).unwrap();
         match &step.action {
             Action::Commands(commands) => commands.iter().map(|cmd| cmd.args.clone()).collect(),
-            Action::Internal(_) => panic!("{name} runs a command"),
+            _ => panic!("{name} runs a command"),
         }
     }
 
@@ -552,154 +1328,450 @@ mod tests {
         assert!(commands[3].contains(&"--locked".to_string()));
     }
 
-    /// The real step list with `failing` replaced by a failing action and
-    /// every other step replaced by one that records that it ran and adds a
-    /// fact.
-    fn with_failure(failing: &str, ran: &Rc<RefCell<Vec<&'static str>>>) -> Vec<Step> {
-        steps()
-            .into_iter()
-            .map(|step| {
-                let name = step.name;
-                let action = if name == failing {
-                    match step.action {
-                        // A real process that exits with a non-zero status.
-                        Action::Commands(_) => Action::Commands(vec![Cmd {
-                            program: "sh".into(),
-                            args: vec!["-c".into(), "exit 3".into()],
-                        }]),
-                        Action::Internal(_) => Action::Internal(Box::new(|_, facts| {
-                            facts.push(("seen".to_string(), "before failing".to_string()));
-                            Err("forced failure".to_string())
-                        })),
-                    }
-                } else {
-                    let ran = Rc::clone(ran);
-                    Action::Internal(Box::new(move |_, facts| {
-                        ran.borrow_mut().push(name);
-                        facts.push(("ran".to_string(), name.to_string()));
-                        Ok(())
-                    }))
-                };
-                Step { name, action }
-            })
-            .collect()
-    }
-
-    fn assert_fails_at(failing: &'static str) {
-        let ran = Rc::new(RefCell::new(Vec::new()));
-        let steps = with_failure(failing, &ran);
-        let outcomes = run_steps(Path::new("."), &steps);
-        let (step, _) = failure(&outcomes).expect("the check fails");
-        assert_eq!(step, failing);
-        let failed_at = ORDER.iter().position(|name| *name == failing).unwrap();
-        assert_eq!(
-            *ran.borrow(),
-            ORDER[..failed_at],
-            "steps after the failure must not run"
-        );
-        let names: Vec<&str> = outcomes.iter().map(|outcome| outcome.step).collect();
-        assert_eq!(names, ORDER, "every step has an outcome");
-        for (index, outcome) in outcomes.iter().enumerate() {
-            match index.cmp(&failed_at) {
-                std::cmp::Ordering::Less => {
-                    assert_eq!(outcome.status, Status::Passed);
-                    assert_eq!(
-                        outcome.facts,
-                        [("ran".to_string(), outcome.step.to_string())]
-                    );
-                }
-                std::cmp::Ordering::Equal => {
-                    assert!(matches!(outcome.status, Status::Failed(_)), "{outcome:?}");
-                }
-                std::cmp::Ordering::Greater => {
-                    assert_eq!(outcome.status, Status::NotRun);
-                    assert_eq!(outcome.duration, Duration::ZERO);
-                    assert!(outcome.facts.is_empty());
-                }
+    #[test]
+    fn the_command_line_takes_the_options_in_any_order() {
+        let all = ["--sequential", "--skip-formal", "--receipt p"];
+        let expected = Options {
+            sequential: true,
+            skip_formal: true,
+            receipt: Some(PathBuf::from("p")),
+            lanes: Lane::ALL.to_vec(),
+        };
+        // Every order of the three options.
+        let orders = (0..27).map(|n| [n % 3, n / 3 % 3, n / 9]);
+        let orders = orders.filter(|order| {
+            let mut sorted = *order;
+            sorted.sort_unstable();
+            sorted == [0, 1, 2]
+        });
+        for order in orders {
+            // `check` before all the options, between them and after them.
+            for split in 0..=order.len() {
+                let mut words = order.map(|at| all[at]).to_vec();
+                words.insert(split, "check");
+                let line = words.join(" ");
+                let words: Vec<&str> = line.split(' ').collect();
+                let args = arguments(&words).expect("the line names the check");
+                assert_eq!(
+                    options(&args).expect("the options parse"),
+                    expected,
+                    "{line}"
+                );
             }
+        }
+        let none = Options {
+            sequential: false,
+            skip_formal: false,
+            receipt: None,
+            lanes: Lane::ALL.to_vec(),
+        };
+        assert_eq!(options(&[]).expect("no option"), none);
+        for wrong in [
+            &["--receipt"][..],
+            &["--fast"],
+            &["--sequential", "--sequential"],
+            &["--skip-formal", "--skip-formal"],
+            &["--receipt", "a", "--receipt", "b"],
+            &["extra"],
+        ] {
+            let error = options(wrong).expect_err("a usage error");
+            assert_eq!(error.exit_code(), 2, "{wrong:?}");
+        }
+        let help = options(&["--help"]).expect_err("help is printed");
+        assert_eq!(help.exit_code(), 0);
+        let text = help.to_string();
+        for option in ["--sequential", "--skip-formal", "--receipt <PATH>"] {
+            assert!(text.contains(option), "{text}");
         }
     }
 
     #[test]
-    fn a_format_failure_stops_the_check() {
-        assert_fails_at("fmt");
-    }
-
-    #[test]
-    fn a_clippy_failure_stops_the_check() {
-        assert_fails_at("clippy");
-    }
-
-    #[test]
-    fn a_test_failure_stops_the_check() {
-        assert_fails_at("test");
-    }
-
-    #[test]
-    fn a_docs_failure_stops_the_check() {
-        assert_fails_at("docs");
-    }
-
-    #[test]
-    fn a_commits_failure_stops_the_check() {
-        assert_fails_at("commits");
-    }
-
-    #[test]
-    fn a_workflows_failure_stops_the_check() {
-        assert_fails_at("workflows");
-    }
-
-    #[test]
-    fn a_package_format_failure_stops_the_check() {
-        assert_fails_at("kalyx-fmt");
-    }
-
-    #[test]
-    fn a_package_clippy_failure_stops_the_check() {
-        assert_fails_at("kalyx-clippy");
-    }
-
-    #[test]
-    fn a_package_test_failure_stops_the_check() {
-        assert_fails_at("kalyx-test");
-    }
-
-    #[test]
-    fn a_symbols_failure_stops_the_check() {
-        assert_fails_at("kalyx-symbols");
-    }
-
-    #[test]
-    fn an_allocation_failure_stops_the_check() {
-        assert_fails_at("kalyx-allocation");
-    }
-
-    #[test]
-    fn a_lean_failure_stops_the_check() {
-        assert_fails_at("lean");
-    }
-
-    #[test]
-    fn a_subset_failure_stops_the_check() {
-        assert_fails_at("subset");
-    }
-
-    #[test]
-    fn a_guard_failure_fails_the_check_after_every_other_step() {
-        assert_fails_at("guard");
-    }
-
-    #[test]
-    fn a_failing_step_keeps_the_facts_it_added() {
-        let ran = Rc::new(RefCell::new(Vec::new()));
-        let outcomes = run_steps(Path::new("."), &with_failure("commits", &ran));
-        let commits = &outcomes[ORDER.iter().position(|name| *name == "commits").unwrap()];
+    fn only_options_of_the_check_come_before_it() {
+        let cases: [(&[&str], &[&str]); 4] = [
+            (&["check"], &[]),
+            (
+                &["--receipt=p", "check", "--sequential"],
+                &["--receipt=p", "--sequential"],
+            ),
+            (&["--receipt", "check", "check"], &["--receipt", "check"]),
+            (
+                &["--sequential", "check", "--sequential"],
+                &["--sequential", "--sequential"],
+            ),
+        ];
+        for (line, args) in cases {
+            assert_eq!(arguments(line).as_deref(), Some(args), "{line:?}");
+        }
+        let receipt = options(&arguments(&["--receipt", "check", "check"]).expect("the check"));
         assert_eq!(
-            commits.facts,
-            [("seen".to_string(), "before failing".to_string())]
+            receipt.expect("a receipt").receipt,
+            Some(PathBuf::from("check"))
         );
-        assert_eq!(commits.status, Status::Failed("forced failure".to_string()));
+        let twice =
+            options(&arguments(&["--sequential", "check", "--sequential"]).expect("the check"));
+        assert_eq!(twice.expect_err("a usage error").exit_code(), 2);
+        for other in [
+            &[][..],
+            &["help"],
+            &["--sequential"],
+            &["--receipt", "check"],
+            &["--fast", "check"],
+            &["extra", "check"],
+            &["formal", "run", "check"],
+        ] {
+            assert_eq!(arguments(other), None, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn the_lanes_option_runs_its_lanes_and_records_the_other_steps_as_not_run() {
+        // The names of lanes, once each and in any order, in the order of the
+        // lanes; every lane without the option.
+        let lanes = |line: &[&str]| options(line).map(|options| options.lanes);
+        let given = lanes(&["--lanes", "formal,lint"]).expect("two lanes");
+        assert_eq!(given, [Lane::Lint, Lane::Formal]);
+        assert_eq!(lanes(&[]).expect("no option"), Lane::ALL);
+        for wrong in ["", "lint,", "lint,lint", "fast", "Lint", "lint debug"] {
+            let error = lanes(&["--lanes", wrong]).expect_err("a usage error");
+            assert_eq!(error.exit_code(), 2, "{wrong:?}");
+        }
+        let twice = lanes(&["--lanes", "lint", "--lanes", "debug"]);
+        assert_eq!(twice.expect_err("a usage error").exit_code(), 2);
+        let help = options(&["--help"]).expect_err("help").to_string();
+        assert!(help.contains("--lanes <LIST>"), "{help}");
+        // The steps that a selection leaves out, with the detail, whatever
+        // --skip-formal says of the formal step.
+        let skipped = |steps: Vec<Step>| {
+            let skip = |step: Step| match step.action {
+                Action::Skip(option) => Some((step.name, option)),
+                _ => None,
+            };
+            Vec::from_iter(steps.into_iter().filter_map(skip))
+        };
+        assert_eq!(
+            skipped(select(steps(true), &Lane::ALL)),
+            Vec::<(&str, &str)>::new()
+        );
+        let others = ORDER.into_iter().filter(|name| *name != "formal");
+        let expected = Vec::from_iter(others.map(|name| (name, "--lanes")));
+        assert_eq!(skipped(select(steps(true), &[Lane::Formal])), expected);
+        // Runs of a step in each lane, of the debug and formal lanes, in both
+        // modes; the receipt lists every lane and the selected ones.
+        for mode in [None, Some("--sequential")] {
+            let scratch = Scratch::temporary("lanes");
+            let path = scratch.0.join("receipt.json").display().to_string();
+            let mut line = vec!["--lanes", "debug,formal", "--receipt", path.as_str()];
+            line.extend(mode);
+            let options = options(&line).expect("the options");
+            let fake = |lane: Lane| Step {
+                name: lane.name(),
+                lane,
+                action: Action::Internal(Box::new(|_, _| Ok(()))),
+            };
+            let steps = select(Lane::ALL.map(fake).into(), &options.lanes);
+            assert_eq!(run(&scratch.0, &options, &steps), 0);
+            let text = fs::read_to_string(&path).expect("the receipt");
+            let receipt: Value = serde_json::from_str(&text).expect("JSON");
+            assert_eq!(receipt["format"], 3);
+            assert_eq!(receipt["result"], "passed");
+            assert_eq!(
+                receipt["selected_lanes"],
+                serde_json::json!(["debug", "formal"])
+            );
+            assert_eq!(receipt["lanes"].as_array().map(Vec::len), Some(3));
+            let steps = receipt["steps"].as_array().expect("the steps");
+            let shown = Vec::from_iter(steps.iter().map(|step| {
+                let detail = step.get("detail").and_then(Value::as_str);
+                (step["status"].as_str(), detail, step["offset_ms"].is_null())
+            }));
+            let not_run = (Some("not run"), Some("--lanes"), true);
+            let passed = (Some("passed"), None, false);
+            assert_eq!(shown, [not_run, passed, passed], "{mode:?}");
+        }
+        // The formal lane alone with --skip-formal: the formal step keeps the
+        // detail of that option.
+        let scratch = Scratch::temporary("lanes-formal");
+        let path = scratch.0.join("receipt.json").display().to_string();
+        let options = options(&[
+            "--lanes",
+            "formal",
+            "--skip-formal",
+            "--receipt",
+            path.as_str(),
+        ]);
+        let options = options.expect("the options");
+        let steps = select(steps(options.skip_formal), &options.lanes);
+        assert_eq!(run(&scratch.0, &options, &steps), 0);
+        let text = fs::read_to_string(&path).expect("the receipt");
+        let receipt: Value = serde_json::from_str(&text).expect("JSON");
+        let details = Vec::from_iter(
+            (receipt["steps"].as_array().into_iter().flatten())
+                .map(|step| (step["name"].as_str(), step["detail"].as_str())),
+        );
+        let mut expected = Vec::from_iter(
+            ORDER[..ORDER.len() - 1]
+                .iter()
+                .map(|name| (Some(*name), Some("--lanes"))),
+        );
+        expected.push((Some("formal"), Some("--skip-formal")));
+        assert_eq!(details, expected);
+    }
+
+    #[test]
+    fn a_stop_keeps_the_detail_of_the_steps_that_the_lanes_option_leaves_out() {
+        // The lint lane fails, which stops the check before the steps of the
+        // other lanes, in both modes.
+        for mode in [None, Some("--sequential")] {
+            let scratch = Scratch::temporary("lanes-stop");
+            let path = scratch.0.join("receipt.json").display().to_string();
+            let mut line = vec!["--lanes", "lint", "--receipt", path.as_str()];
+            line.extend(mode);
+            let options = options(&line).expect("the options");
+            let fake = |lane: Lane| Step {
+                name: lane.name(),
+                lane,
+                action: match lane {
+                    Lane::Lint => Action::Internal(Box::new(|_, _| Err("forced".to_string()))),
+                    _ => Action::Internal(Box::new(|_, _| Ok(()))),
+                },
+            };
+            let steps = select(Lane::ALL.map(fake).into(), &options.lanes);
+            assert_eq!(run(&scratch.0, &options, &steps), 1);
+            let text = fs::read_to_string(&path).expect("the receipt");
+            let receipt: Value = serde_json::from_str(&text).expect("JSON");
+            assert_eq!(receipt["result"], "failed");
+            let steps = receipt["steps"].as_array().expect("the steps");
+            let shown = Vec::from_iter(
+                (steps.iter()).map(|step| (step["status"].as_str(), step["detail"].as_str())),
+            );
+            let not_run = (Some("not run"), Some("--lanes"));
+            let failed = (Some("failed"), Some("forced"));
+            assert_eq!(shown, [failed, not_run, not_run], "{mode:?}");
+        }
+    }
+
+    /// An outcome of a step that ran from `start` for `seconds`.
+    fn ran(step: &'static str, lane: Lane, status: Status, start: f64, seconds: f64) -> Outcome {
+        Outcome {
+            step,
+            lane,
+            status,
+            offset: Some(Duration::from_secs_f64(start)),
+            duration: Duration::from_secs_f64(seconds),
+            facts: Facts::new(),
+        }
+    }
+
+    /// A report of four steps across the three lanes, with the formal lane empty.
+    fn sample() -> Report {
+        let not_run = Outcome {
+            step: "docs",
+            lane: Lane::Debug,
+            status: Status::NotRun,
+            offset: None,
+            duration: Duration::ZERO,
+            facts: Facts::new(),
+        };
+        let outcomes = vec![
+            ran("fmt", Lane::Lint, Status::Passed, 0.0, 0.43),
+            ran(
+                "test",
+                Lane::Debug,
+                Status::Cancelled("step formal failed".to_string()),
+                15.72,
+                3.021,
+            ),
+            ran(
+                "formal",
+                Lane::Formal,
+                Status::Failed("`cargo test` exited with exit status: 101".to_string()),
+                15.72,
+                3.0,
+            ),
+            not_run,
+        ];
+        let lane = |lane, steps| LaneSteps { lane, steps };
+        Report {
+            mode: Mode::Parallel,
+            layout: vec![
+                lane(Lane::Lint, vec!["fmt"]),
+                lane(Lane::Debug, vec!["test", "docs"]),
+                lane(Lane::Formal, vec![]),
+            ],
+            selected: Lane::ALL.to_vec(),
+            outcomes,
+            elapsed: Duration::from_millis(18_760),
+            signal: None,
+        }
+    }
+
+    #[test]
+    fn the_summary_has_a_row_with_seconds_for_every_step() {
+        let report = sample();
+        let expected = "\
+summary: parallel, 18.8 s; step logs in artifacts/check/x
+segment  lane     step    status        start  seconds
+1        lint     fmt     passed          0.0      0.4
+2        debug    test    cancelled      15.7      3.0
+2        formal   formal  failed         15.7      3.0
+2        debug    docs    not run           -        -
+2        formal   (no steps)
+";
+        assert_eq!(summary(&report, "step logs in artifacts/check/x"), expected);
+        assert_eq!(
+            ending(&report),
+            Err("`cargo test` exited with exit status: 101\n\
+                 check failed at step formal\n"
+                .to_string())
+        );
+        let mut passed = report.clone();
+        passed.outcomes.truncate(1);
+        assert_eq!(ending(&passed), Ok("check passed\n".to_string()));
+        let mut stopped = report.clone();
+        stopped.signal = Some(libc::SIGTERM);
+        assert_eq!(
+            ending(&stopped),
+            Ok("check interrupted by SIGTERM\n".to_string())
+        );
+        // A sequential run of other steps: the column of the names widens,
+        // and that of the statuses holds a tool failure.
+        let mut other = passed;
+        other.mode = Mode::Sequential;
+        other.outcomes[0].step = "a-much-longer-step";
+        let mut formal = ran("formal", Lane::Formal, Status::Passed, 1.0, 2.0);
+        formal.status = Status::ToolFailure("no docker".to_string());
+        other.outcomes.push(formal);
+        other.layout.clear();
+        let text = summary(&other, "no step logs: cannot create x");
+        assert_eq!(
+            text.lines().collect::<Vec<_>>(),
+            [
+                "summary: sequential, 18.8 s; no step logs: cannot create x",
+                "segment  lane     step                status        start  seconds",
+                "1        lint     a-much-longer-step  passed          0.0      0.4",
+                "2        formal   formal              tool failure    1.0      2.0",
+            ]
+        );
+        assert_eq!(
+            ending(&other),
+            Err("no docker\ncheck failed at step formal\n".to_string())
+        );
+    }
+
+    #[test]
+    fn an_interrupted_run_exits_with_128_plus_the_signal() {
+        let report = sample();
+        assert_eq!(report.verdict(), Verdict::Failed);
+        assert_eq!(exit_code(report.verdict(), true), 1);
+        let mut passed = report.clone();
+        passed.outcomes.truncate(1);
+        assert_eq!(passed.verdict(), Verdict::Passed);
+        assert_eq!(exit_code(passed.verdict(), true), 0);
+        assert_eq!(exit_code(passed.verdict(), false), 1);
+        // The interruption takes precedence over a failed step, a passed
+        // run and a receipt that could not be written.
+        for (signal, code) in [
+            (libc::SIGTERM, 143),
+            (libc::SIGINT, 130),
+            (libc::SIGHUP, 129),
+        ] {
+            for mut stopped in [report.clone(), passed.clone()] {
+                stopped.signal = Some(signal);
+                assert_eq!(stopped.verdict(), Verdict::Interrupted(signal));
+                assert_eq!(exit_code(stopped.verdict(), true), code);
+                assert_eq!(exit_code(stopped.verdict(), false), code);
+            }
+        }
+        assert_eq!(signal_name(libc::SIGINT), "SIGINT");
+        assert_eq!(signal_name(libc::SIGHUP), "SIGHUP");
+    }
+
+    #[test]
+    fn a_term_signal_interrupts_the_check_with_143() {
+        let sleepers = ["debug-sleeper", "formal-sleeper"];
+        if let Some(root) = std::env::var_os(STOPPED) {
+            // The check that the test stops: one sleeper in each of two
+            // lanes, which write the numbers of their groups and wait.
+            let root = PathBuf::from(root);
+            let steps = [
+                lanes::tests::sleeper(sleepers[0], Lane::Debug),
+                lanes::tests::sleeper(sleepers[1], Lane::Formal),
+            ];
+            let options = Options {
+                sequential: false,
+                skip_formal: false,
+                receipt: Some(root.join("receipt.json")),
+                lanes: Lane::ALL.to_vec(),
+            };
+            std::process::exit(i32::from(run(&root, &options, &steps)));
+        }
+        let (_, tests) = module_path!()
+            .split_once("::")
+            .expect("a module path below the crate");
+        let name = format!("{tests}::a_term_signal_interrupts_the_check_with_143");
+        // Outside the repository, so that the receipt reads no Git state.
+        let scratch = Scratch::temporary("check-term");
+        let (stdout, stderr) = (scratch.0.join("stdout"), scratch.0.join("stderr"));
+        let mut command = Command::new(std::env::current_exe().expect("the test executable"));
+        command
+            .args([name.as_str(), "--exact", "--test-threads=1", "--nocapture"])
+            .env(STOPPED, &scratch.0)
+            .stdin(Stdio::null())
+            .stdout(File::create(&stdout).expect("create the output file"))
+            .stderr(File::create(&stderr).expect("create the error file"));
+        // Under `nohup`, the check would inherit SIGHUP ignored.
+        with_hangup(&mut command, libc::SIG_DFL);
+        let mut child = command.spawn().expect("start the test executable");
+        let said = || {
+            let read = |path: &Path| fs::read_to_string(path).unwrap_or_default();
+            format!("{}{}", read(&stdout), read(&stderr))
+        };
+        // A bound for a check that hangs before both lanes run, not a bound
+        // on how long a step takes.
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let groups: Vec<i32> = loop {
+            let read = |name: &str| fs::read_to_string(scratch.0.join(format!("{name}.pgid")));
+            if let [Ok(first), Ok(second)] = sleepers.map(read) {
+                let number = |text: String| text.trim().parse().expect("a process number");
+                break vec![number(first), number(second)];
+            }
+            let ended = child.try_wait().expect("look at the check").is_some();
+            assert!(!ended && Instant::now() < deadline, "{}", said());
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        // SAFETY: kill touches no memory of this process; the check is a
+        // child of it that has not been collected.
+        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+        let status = child.wait().expect("collect the check");
+        // The check exits; the signal does not end it.
+        assert_eq!(status.code(), Some(143), "{}", said());
+        let output = fs::read_to_string(&stdout).expect("the output");
+        for sleeper in sleepers {
+            let row = output.lines().find(|line| {
+                line.split_whitespace().nth(2) == Some(sleeper) && line.starts_with('2')
+            });
+            let row = row.unwrap_or_else(|| panic!("a summary row for {sleeper}: {output}"));
+            assert_eq!(row.split_whitespace().nth(3), Some("cancelled"), "{row}");
+        }
+        assert!(output.contains("\nsummary: parallel, "), "{output}");
+        assert!(
+            output.contains("\ncheck interrupted by SIGTERM\n"),
+            "{output}"
+        );
+        let text = fs::read_to_string(scratch.0.join("receipt.json")).expect("the receipt");
+        let receipt: Value = serde_json::from_str(&text).expect("the receipt is JSON");
+        assert_eq!(receipt["result"], "interrupted");
+        assert_eq!(receipt["signal"], 15);
+        assert_eq!(receipt["mode"], "parallel");
+        let steps = receipt["steps"].as_array().expect("the steps");
+        assert_eq!(steps.len(), 2);
+        for step in steps {
+            assert_eq!(step["status"], "cancelled", "{step}");
+            assert_eq!(step["detail"], "SIGTERM", "{step}");
+        }
+        for group in groups {
+            assert_eq!(probe(group), Some(libc::ESRCH));
+        }
     }
 }
 
@@ -711,6 +1783,7 @@ mod tests {
 mod package_tests {
     use std::fs;
     use std::path::PathBuf;
+    use std::process::Command;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
@@ -813,7 +1886,7 @@ mod tests {
         /// runs them in the repository root; whether every command passed,
         /// and the output.
         fn run(&self, name: &str) -> (bool, String) {
-            let steps = steps();
+            let steps = steps(false);
             let step = steps.iter().find(|step| step.name == name).unwrap();
             let Action::Commands(commands) = &step.action else {
                 panic!("{name} runs commands");

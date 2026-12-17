@@ -56,7 +56,9 @@ pub fn listed(tree: &Tree) -> (BTreeSet<String>, Vec<String>) {
     let (mut files, mut problems) = (BTreeSet::new(), Vec::new());
     for (path, text) in tree.texts() {
         for line in entries(path, text) {
-            let named = rust.iter().filter(|file| repo::is_within(file, line));
+            let named = rust
+                .iter()
+                .filter(|file| !line.is_empty() && repo::is_within(file, line));
             let none = format!("{path}: {line:?} names no tracked .rs file");
             problems.extend((named.clone().count() == 0).then_some(none));
             files.extend(named.map(|file| file.to_string()));
@@ -140,7 +142,7 @@ impl<'ast> Visit<'ast> for Scan {
 /// of files; no other file is checked.
 pub fn check(tree: &Tree, roots: &[(String, bool)]) -> (usize, Vec<String>) {
     let (files, mut problems) = listed(tree);
-    let reached = inventory::inventory(tree, roots, &files).0.reached;
+    let reached = inventory::inventory_listed(tree, roots, &files).0.reached;
     let files = Vec::from_iter(files.iter().filter(|f| reached.get(*f) != Some(&false)));
     for file in &files {
         let text = (tree.text(file)).ok_or("not a UTF-8 regular file".to_string());

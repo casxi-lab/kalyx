@@ -1,71 +1,418 @@
-//! The proof target registry, `verification/targets.json`, as far as the
-//! gate reads it: the names of the registered targets and the keys that they
-//! prove or leave unclosed, and what the gate does not support yet. Also the
-//! names that a Lean file declares with `axiom`, which the generated
-//! templates of external items and the reviewed declarations declare.
+//! The proof target registry, `verification/targets.json`: its targets and
+//! specifications, the static rules of the registry that
+//! `cargo xtask formal check` applies without running a tool, and what the
+//! gate does not support yet. Also the names that a Lean file declares with
+//! `axiom`, which the generated templates of external items and the
+//! reviewed declarations declare.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
-use serde::de::IgnoredAny;
 use serde_json::Value;
 
-/// The schema version of the registries that this module reads.
-pub const SCHEMA: u32 = 1;
+/// The schema version of the target registry.
+pub const SCHEMA: u32 = 3;
 
-/// The fields of the registry that this module reads.
-#[derive(Debug, Deserialize)]
-struct Registry {
-    schema: u32,
-    targets: Vec<Target>,
+/// The budget of a target, or of a part of one, that registers none, in seconds.
+pub const BUDGET: u64 = 1_800;
+
+/// The most source mutants that a target may register.
+pub const MUTANTS: usize = 30;
+
+/// The most parts of a target, and the most that their budgets add up to.
+pub const PARTS: (usize, u64) = (4, 7_200);
+
+/// The registry, `verification/targets.json`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(dead_code, reason = "the schema is read before the registry")]
+pub struct Registry {
+    pub schema: u32,
+    #[serde(default)]
+    pub specifications: Vec<Specification>,
+    pub targets: Vec<Target>,
 }
 
-#[derive(Debug, Deserialize)]
-struct Target {
-    name: String,
-    proves: Option<Vec<String>>,
-    unclosed: Option<Vec<String>>,
-    premises: Option<Vec<IgnoredAny>>,
-    exclude: Option<Vec<IgnoredAny>>,
+/// A specification module and the theorems that establish its properties.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(dead_code, reason = "the specification phase reads the feature")]
+pub struct Specification {
+    pub module: String,
+    pub feature: Option<String>,
+    #[serde(default)]
+    pub theorems: Vec<String>,
 }
 
-/// The targets that the registry `text` registers.
-fn targets(text: &str) -> Result<Vec<Target>, String> {
-    let registry: Registry =
-        serde_json::from_str(text).map_err(|error| format!("not a target registry: {error}"))?;
-    let schema = registry.schema;
+/// Whether a target is registered for the gate or only planned: a planned
+/// target is only extracted and type-checked, and needs no obligation and
+/// no mutant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    #[default]
+    Formal,
+    Planned,
+}
+
+/// A proof target, as "Proof targets" in `docs/formal-verification.md`
+/// describes its fields.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Target {
+    pub name: String,
+    #[serde(default)]
+    pub state: State,
+    pub budget: Option<u64>,
+    pub module: Option<String>,
+    pub feature: Option<String>,
+    pub description: Option<String>,
+    #[serde(default)]
+    pub start_from: Vec<String>,
+    #[serde(default)]
+    pub opaque: Vec<Opaque>,
+    #[serde(default)]
+    pub exclude: Vec<Value>,
+    pub models: Option<String>,
+    #[serde(default)]
+    pub unconstrained: Vec<String>,
+    #[serde(default)]
+    pub proves: Vec<String>,
+    #[serde(default)]
+    pub unclosed: Vec<String>,
+    #[serde(default)]
+    pub derived: Vec<String>,
+    #[serde(default)]
+    pub trusted_axioms: Vec<TrustedAxiom>,
+    #[serde(default)]
+    pub premises: Vec<Value>,
+    #[serde(default)]
+    pub proof_modules: Vec<String>,
+    #[serde(default)]
+    pub obligations: Vec<Obligation>,
+    #[serde(default)]
+    pub mutants: Vec<Mutant>,
+    #[serde(default)]
+    pub parts: Vec<Part>,
+}
+
+fn budget() -> u64 {
+    BUDGET
+}
+
+/// A part of a target: its budget and the names of its registered mutants.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Part {
+    #[serde(default = "budget")]
+    pub budget: u64,
+    #[serde(default)]
+    pub mutants: Vec<String>,
+}
+
+impl Target {
+    /// The parts of the target, the first first: those that it registers, or
+    /// one with its budget and every registered mutant.
+    pub fn parts(&self) -> Vec<Part> {
+        if !self.parts.is_empty() {
+            return self.parts.clone();
+        }
+        let mutants = self.mutants.iter().map(|m| m.name.clone()).collect();
+        let budget = self.budget.unwrap_or(BUDGET);
+        vec![Part { budget, mutants }]
+    }
+
+    /// The budget of the target: the sum of those of its parts.
+    pub fn budget(&self) -> u64 {
+        (self.parts().iter().map(|part| part.budget)).fold(0, u64::saturating_add)
+    }
+
+    /// The target with its part `i`, from 1, alone, and the registered
+    /// mutants of that part; none when it has no such part.
+    pub fn in_part(&self, i: usize) -> Option<Target> {
+        let part = self.parts().into_iter().nth(i.checked_sub(1)?)?;
+        let ours = |m: &&Mutant| part.mutants.contains(&m.name);
+        let mutants = self.mutants.iter().filter(ours).cloned().collect();
+        let (budget, parts) = (None, vec![part]);
+        Some(Target {
+            budget,
+            mutants,
+            parts,
+            ..self.clone()
+        })
+    }
+}
+
+/// A cut point: the Charon pattern of the items translated without their
+/// bodies, where they are and why the statements do not depend on their
+/// bodies.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Opaque {
+    pub pattern: String,
+    pub source: Option<String>,
+    pub reason: Option<String>,
+}
+
+/// An axiom beyond the allowlist that the theorems of a target may use.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrustedAxiom {
+    pub name: String,
+    pub reason: String,
+}
+
+/// An obligation: a statement and the theorems that establish it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Obligation {
+    pub id: String,
+    pub statement: Option<String>,
+    #[serde(default)]
+    pub theorems: Vec<String>,
+}
+
+/// A source mutant: `find`, which occurs once in `file`, replaced by
+/// `replace`, must make a theorem of `fails` fail.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mutant {
+    pub name: String,
+    pub file: String,
+    pub find: String,
+    pub replace: String,
+    #[serde(default)]
+    pub fails: Vec<String>,
+}
+
+/// The registry `text` of schema [`SCHEMA`].
+pub fn parse(text: &str) -> Result<Registry, String> {
+    let not = |error: serde_json::Error| format!("not a target registry: {error}");
+    let value: Value = serde_json::from_str(text).map_err(not)?;
+    let schema = &value["schema"];
     if schema != SCHEMA {
         return Err(format!("schema {schema} where {SCHEMA} is expected"));
     }
-    Ok(registry.targets)
+    serde_json::from_value(value).map_err(not)
 }
 
-/// The names of the targets that the registry `text` registers.
-pub fn target_names(text: &str) -> Result<BTreeSet<String>, String> {
-    Ok(targets(text)?.into_iter().map(|t| t.name).collect())
+/// The targets that the registry `text` registers, by name, with their
+/// states and budgets.
+pub fn states(text: &str) -> Result<BTreeMap<String, (State, u64)>, String> {
+    let targets = parse(text)?.targets.into_iter();
+    Ok(targets
+        .map(|target| (target.name.clone(), (target.state, target.budget())))
+        .collect())
 }
 
-/// The keys that the targets of `targets` prove or leave unclosed, and what
-/// it and the model registry `models` hold that the gate does not support.
-pub fn check(targets: &str, models: &str) -> Result<(BTreeSet<String>, Vec<String>), String> {
-    let json: Value = serde_json::from_str(models).unwrap_or_default();
-    let schema = json["schema"] == SCHEMA;
-    let models = json["models"].as_array().filter(|_| schema);
-    let models = models.ok_or_else(|| format!("not a model registry of schema {SCHEMA}"))?;
-    let model = "models are not compared with their implementations yet".to_string();
-    let mut refused = Vec::from_iter((!models.is_empty()).then_some(model));
-    let mut keys = BTreeSet::new();
-    for target in self::targets(targets)? {
-        let name = &target.name;
-        if target.premises.is_some_and(|list| !list.is_empty()) {
-            refused.push(format!("target {name}: premises are not supported yet"));
+/// Whether `text` is empty or only whitespace.
+fn blank(text: &Option<String>) -> bool {
+    text.as_deref().is_none_or(|text| text.trim().is_empty())
+}
+
+/// The static rules of the registry: names, modules and theorems are
+/// unique; a target name is made of lowercase letters, digits and hyphens
+/// and starts with a letter or a digit; a target with a module has a root
+/// in `start_from`; a formal target has an obligation and a mutant, every
+/// obligation a theorem, every mutant a theorem of its target that is to
+/// fail; `proves`, `unclosed` and `derived` are disjoint; a cut point gives
+/// its source and reason; no target registers more than [`MUTANTS`]
+/// mutants; and a target with parts has no budget of its own, at most as
+/// many parts, whose budgets add up to at most as much, as [`PARTS`] gives,
+/// and each of its mutants in exactly one part, which names no other.
+pub fn rules(registry: &Registry) -> Vec<String> {
+    let mut problems = Vec::new();
+    let (mut names, mut modules, mut theorems) =
+        (BTreeSet::new(), BTreeMap::new(), BTreeMap::new());
+    let mut theorem = |name: &String, place: String, problems: &mut Vec<String>| {
+        if let Some(first) = theorems.insert(name.clone(), place.clone()) {
+            problems.push(format!(
+                "theorem {name} is registered twice: by {first} and by {place}"
+            ));
         }
-        if target.exclude.is_some_and(|list| !list.is_empty()) {
-            refused.push(format!("target {name}: exclude is not supported yet"));
+    };
+    for specification in &registry.specifications {
+        for name in &specification.theorems {
+            let place = format!("specification {}", specification.module);
+            theorem(name, place, &mut problems);
         }
-        keys.extend(target.proves.into_iter().chain(target.unclosed).flatten());
     }
-    Ok((keys, refused))
+    for target in &registry.targets {
+        let name = &target.name;
+        if !names.insert(name) {
+            problems.push(format!("two targets are named {name}"));
+        }
+        let first = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+        if !name.starts_with(first) || !name.chars().all(|c| first(c) || c == '-') {
+            problems.push(format!(
+                "target name {name:?} does not match [a-z0-9][a-z0-9-]*"
+            ));
+        }
+        if let Some(module) = &target.module
+            && let Some(first) = modules.insert(module, name)
+        {
+            problems.push(format!(
+                "target {name}: module {module} is that of target {first} too"
+            ));
+        }
+        if let Some(module) = &target.module
+            && target.start_from.is_empty()
+        {
+            problems.push(format!(
+                "target {name}: module {module} has no root in start_from"
+            ));
+        }
+        let formal = target.state == State::Formal;
+        if formal && target.obligations.is_empty() {
+            problems.push(format!(
+                "target {name}: a formal target needs an obligation"
+            ));
+        }
+        let mut own = BTreeSet::new();
+        for obligation in &target.obligations {
+            let id = &obligation.id;
+            if obligation.theorems.is_empty() {
+                problems.push(format!("target {name}: obligation {id} has no theorem"));
+            }
+            for name_of in &obligation.theorems {
+                let place = format!("target {name}, obligation {id}");
+                theorem(name_of, place, &mut problems);
+                own.insert(name_of);
+            }
+        }
+        if formal && target.mutants.is_empty() {
+            problems.push(format!("target {name}: a formal target needs a mutant"));
+        }
+        if target.mutants.len() > MUTANTS {
+            let count = target.mutants.len();
+            problems.push(format!(
+                "target {name}: {count} mutants, more than the {MUTANTS} that a target may register"
+            ));
+        }
+        for mutant in &target.mutants {
+            let mutant_name = &mutant.name;
+            if mutant.fails.is_empty() {
+                problems.push(format!(
+                    "target {name}: mutant {mutant_name} names no theorem to fail"
+                ));
+            }
+            for fails in mutant.fails.iter().filter(|fails| !own.contains(fails)) {
+                problems.push(format!(
+                    "target {name}: mutant {mutant_name} names {fails}, which is no theorem of the target's obligations"
+                ));
+            }
+        }
+        let (k, sum, (most, limit)) = (target.parts.len(), target.budget(), PARTS);
+        if k > 0 {
+            let own = "it has parts and a budget of its own".to_string();
+            let mut found = Vec::from_iter(target.budget.map(|_| own));
+            let many = format!("{k} parts, more than the {most} that a target may have");
+            found.extend((k > most).then_some(many));
+            let over = format!("the budgets of its parts add up to {sum} s, more than {limit} s");
+            found.extend((sum > limit).then_some(over));
+            for mutant in &target.mutants {
+                let of = |part: &&Part| part.mutants.contains(&mutant.name);
+                let count = target.parts.iter().filter(of).count();
+                let not = format!("mutant {} is in {count} parts", mutant.name);
+                found.extend((count != 1).then_some(not));
+            }
+            let named = |m: &String| target.mutants.iter().any(|mutant| mutant.name == *m);
+            let parts = target.parts.iter().enumerate();
+            let other = parts.flat_map(|(i, p)| p.mutants.iter().map(move |m| (i + 1, m)));
+            let other = other.filter(|(_, m)| !named(m));
+            found.extend(other.map(|(i, m)| format!("part {i} names {m}, no mutant of it")));
+            let found = found.into_iter();
+            problems.extend(found.map(|found| format!("target {name}: {found}")));
+        }
+        let lists = [
+            ("proves", &target.proves),
+            ("unclosed", &target.unclosed),
+            ("derived", &target.derived),
+        ];
+        for (index, (first, keys)) in lists.iter().enumerate() {
+            for (second, others) in &lists[index + 1..] {
+                for key in keys.iter().filter(|key| others.contains(key)) {
+                    problems.push(format!(
+                        "target {name}: {key} is in {first} and in {second}"
+                    ));
+                }
+            }
+        }
+        for opaque in &target.opaque {
+            let pattern = &opaque.pattern;
+            for (field, text) in [("source", &opaque.source), ("reason", &opaque.reason)] {
+                if blank(text) {
+                    problems.push(format!("target {name}: opaque {pattern} has no {field}"));
+                }
+            }
+        }
+    }
+    problems
+}
+
+/// `verification/axioms.json`, with the fields that the gate requires, as
+/// `lean::load_axioms` reads it, and refuses a field that it does not know;
+/// the source and the reason are optional here, so that the rule reports
+/// each axiom that lacks one.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Axioms {
+    schema: u32,
+    axioms: Vec<LibraryAxiom>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LibraryAxiom {
+    name: String,
+    source: Option<String>,
+    reason: Option<String>,
+}
+
+/// The static rule of the registry of library axioms `text`: every axiom
+/// gives its source and reason. An empty text or one of only whitespace
+/// gives neither.
+pub fn axiom_rules(text: &str) -> Result<Vec<String>, String> {
+    let axioms: Axioms = serde_json::from_str(text)
+        .map_err(|error| format!("not a registry of library axioms: {error}"))?;
+    if axioms.schema != 1 {
+        return Err(format!("schema {} where 1 is expected", axioms.schema));
+    }
+    let mut problems = Vec::new();
+    for axiom in &axioms.axioms {
+        let name = &axiom.name;
+        for (field, text) in [("source", &axiom.source), ("reason", &axiom.reason)] {
+            if blank(text) {
+                problems.push(format!("axiom {name} has no {field}"));
+            }
+        }
+    }
+    Ok(problems)
+}
+
+/// The registry `targets`, and the problems of it and of the model
+/// registry `models`: the static rules, the shard limit ([`super::merge`])
+/// and what the gate does not support yet.
+pub fn check(targets: &str, models: &str) -> Result<(Registry, Vec<String>), String> {
+    let json: Value = serde_json::from_str(models).unwrap_or_default();
+    let schema = json["schema"] == 1;
+    let models = json["models"].as_array().filter(|_| schema);
+    let models = models.ok_or_else(|| "not a model registry of schema 1".to_string())?;
+    let model = "models are not compared with their implementations yet".to_string();
+    let mut problems = Vec::from_iter((!models.is_empty()).then_some(model));
+    let registry = parse(targets)?;
+    for target in &registry.targets {
+        let name = &target.name;
+        if !target.premises.is_empty() {
+            problems.push(format!("target {name}: premises are not supported yet"));
+        }
+        if !target.exclude.is_empty() {
+            problems.push(format!("target {name}: exclude is not supported yet"));
+        }
+    }
+    problems.extend(super::merge::budget_problems(&registry.targets));
+    problems.extend(rules(&registry));
+    Ok((registry, problems))
 }
 
 /// Names declared with `axiom` in a Lean file, qualified by the enclosing
@@ -140,74 +487,543 @@ fn without_modifiers(mut line: &str) -> &str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use serde_json::json;
+
     use super::*;
 
+    /// A registry that keeps every rule: a formal target and a planned one
+    /// without obligations and mutants, beside a specification.
+    pub(crate) fn valid() -> Value {
+        json!({
+            "schema": 3,
+            "specifications": [{
+                "module": "Kalyx.Spec.Table",
+                "feature": "kalyx.memory.table",
+                "theorems": ["Kalyx.Spec.Table.lookup_total"]
+            }],
+            "targets": [
+                {
+                    "name": "table",
+                    "module": "Table",
+                    "feature": "kalyx.memory.table",
+                    "description": "The lookup of the table.",
+                    "budget": 900,
+                    "start_from": ["kalyx_kernel::table::lookup"],
+                    "opaque": [{
+                        "pattern": "kalyx_kernel::table::hardware::read",
+                        "source": "kernel/src/table.rs",
+                        "reason": "A register read, a deterministic function of its arguments: no statement depends on two reads agreeing."
+                    }],
+                    "unconstrained": [],
+                    "proves": ["kernel/src/table.rs#lookup"],
+                    "unclosed": ["kernel/src/table.rs#hardware::read"],
+                    "derived": ["kernel/src/table.rs#Slot::clone"],
+                    "proof_modules": ["Kalyx.Proofs.Table"],
+                    "obligations": [{
+                        "id": "lookup",
+                        "statement": "Kalyx.Statements.Table.lookup",
+                        "theorems": ["Kalyx.Proofs.Table.lookup_refines", "Kalyx.Proofs.Table.lookup_bound"]
+                    }],
+                    "mutants": [{
+                        "name": "bound",
+                        "file": "kernel/src/table.rs",
+                        "find": "index < 4",
+                        "replace": "index <= 4",
+                        "fails": ["Kalyx.Proofs.Table.lookup_bound"]
+                    }]
+                },
+                {
+                    "name": "slots",
+                    "state": "planned",
+                    "module": "Slots",
+                    "start_from": ["kalyx_kernel::slots"]
+                }
+            ]
+        })
+    }
+
+    /// The problems of the static rules on [`valid`] after `edit`.
+    fn broken(edit: impl FnOnce(&mut Value)) -> Vec<String> {
+        let mut registry = valid();
+        edit(&mut registry);
+        rules(&parse(&registry.to_string()).expect("a registry"))
+    }
+
+    /// The formal target of [`valid`] in `registry`.
+    fn table(registry: &mut Value) -> &mut Value {
+        &mut registry["targets"][0]
+    }
+
     #[test]
-    fn the_names_of_the_registered_targets_are_read() {
-        let text = r#"{"schema": 1, "specifications": [],
-            "targets": [{"name": "demo", "module": "Demo"}, {"name": "alpha"}]}"#;
+    fn the_targets_are_read_with_their_states_and_budgets() {
+        let registry = parse(&valid().to_string()).expect("a registry");
+        let read: Vec<_> = (registry.targets.iter())
+            .map(|target| (target.name.as_str(), target.state, target.budget()))
+            .collect();
         assert_eq!(
-            target_names(text),
-            Ok(BTreeSet::from(["alpha".to_string(), "demo".to_string()]))
+            read,
+            [
+                ("table", State::Formal, 900),
+                ("slots", State::Planned, BUDGET)
+            ]
         );
-        let committed = include_str!("../../../verification/targets.json");
-        assert_eq!(target_names(committed), Ok(BTreeSet::new()));
+        assert_eq!(
+            states(&valid().to_string()),
+            Ok(BTreeMap::from([
+                ("slots".to_string(), (State::Planned, BUDGET)),
+                ("table".to_string(), (State::Formal, 900))
+            ]))
+        );
+    }
+
+    #[test]
+    fn the_rules_hold_on_a_registry_that_keeps_them() {
+        // The planned target has neither an obligation nor a mutant.
+        assert_eq!(broken(|_| ()), Vec::<String>::new());
     }
 
     #[test]
     fn a_registry_of_another_schema_or_shape_is_refused() {
         assert_eq!(
-            target_names(r#"{"schema": 2, "targets": []}"#),
+            states(r#"{"schema": 2, "targets": []}"#),
+            Err("schema 2 where 3 is expected".to_string())
+        );
+        assert_eq!(
+            states(r#"{"targets": []}"#),
+            Err("schema null where 3 is expected".to_string())
+        );
+        for (text, error) in [
+            (r#"{"schema": 3}"#, "missing field `targets`"),
+            (r#"{"schema": 3, "targets": [{}]}"#, "missing field `name`"),
+            (
+                r#"{"schema": 3, "targets": [{"name": "a", "state": "proved"}]}"#,
+                "unknown variant `proved`",
+            ),
+            (
+                r#"{"schema": 3, "targets": [{"name": "a", "opaque": ["k::f"]}]}"#,
+                "invalid type: string",
+            ),
+            (
+                r#"{"schema": 3, "targets": [{"name": "a", "mutant": []}]}"#,
+                "unknown field `mutant`",
+            ),
+            (
+                r#"{"schema": 3, "targets": [{"name": "a", "proves": "f"}]}"#,
+                "invalid type: string",
+            ),
+        ] {
+            let found = states(text).expect_err("not a registry");
+            assert!(
+                found.starts_with("not a target registry: ") && found.contains(error),
+                "{text}: {found}"
+            );
+        }
+    }
+
+    #[test]
+    fn two_targets_of_one_name_fail() {
+        let problems = broken(|registry| registry["targets"][1]["name"] = json!("table"));
+        assert_eq!(problems, ["two targets are named table"]);
+    }
+
+    #[test]
+    fn a_target_name_outside_lowercase_letters_digits_and_hyphens_is_refused() {
+        let refused = [
+            "", "-table", "Table", "table_1", "table 1", "tablé", "table/x",
+        ];
+        for name in refused {
+            let problems = broken(|registry| registry["targets"][1]["name"] = json!(name));
+            let problem = format!("target name {name:?} does not match [a-z0-9][a-z0-9-]*");
+            assert_eq!(problems, [problem], "{name}");
+        }
+        for name in ["0table", "table-2", "table-", "a"] {
+            let problems = broken(|registry| registry["targets"][1]["name"] = json!(name));
+            assert_eq!(problems, Vec::<String>::new(), "{name}");
+        }
+    }
+
+    #[test]
+    fn two_targets_of_one_module_fail() {
+        let problems = broken(|registry| registry["targets"][1]["module"] = json!("Table"));
+        assert_eq!(
+            problems,
+            ["target slots: module Table is that of target table too"]
+        );
+    }
+
+    #[test]
+    fn a_target_with_a_module_and_no_root_fails() {
+        let problems = broken(|registry| table(registry)["start_from"] = json!([]));
+        assert_eq!(
+            problems,
+            ["target table: module Table has no root in start_from"]
+        );
+        let problems = broken(|registry| registry["targets"][1]["start_from"] = json!([]));
+        assert_eq!(
+            problems,
+            ["target slots: module Slots has no root in start_from"]
+        );
+        // A target without a module needs no root.
+        let problems = broken(|registry| {
+            let slots = registry["targets"][1].as_object_mut().expect("a target");
+            slots.remove("module");
+            slots.remove("start_from");
+        });
+        assert_eq!(problems, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_theorem_registered_twice_fails() {
+        // Twice in one obligation, in two targets and in a specification.
+        let repeated = broken(|registry| {
+            let theorems = &mut table(registry)["obligations"][0]["theorems"];
+            let theorems = theorems.as_array_mut().expect("a list");
+            theorems.push(json!("Kalyx.Proofs.Table.lookup_refines"));
+        });
+        assert_eq!(
+            repeated,
+            [
+                "theorem Kalyx.Proofs.Table.lookup_refines is registered twice: by target table, obligation lookup and by target table, obligation lookup"
+            ]
+        );
+        let planned = broken(|registry| {
+            registry["targets"][1]["obligations"] =
+                json!([{"id": "o", "theorems": ["Kalyx.Proofs.Table.lookup_bound"]}]);
+        });
+        assert_eq!(
+            planned,
+            [
+                "theorem Kalyx.Proofs.Table.lookup_bound is registered twice: by target table, obligation lookup and by target slots, obligation o"
+            ]
+        );
+        let specified = broken(|registry| {
+            table(registry)["obligations"][0]["theorems"][0] =
+                json!("Kalyx.Spec.Table.lookup_total");
+        });
+        assert_eq!(
+            specified,
+            [
+                "theorem Kalyx.Spec.Table.lookup_total is registered twice: by specification Kalyx.Spec.Table and by target table, obligation lookup"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_formal_target_without_an_obligation_fails() {
+        // Its mutant then names no theorem of the target.
+        let problems = broken(|registry| table(registry)["obligations"] = json!([]));
+        assert_eq!(
+            problems,
+            [
+                "target table: a formal target needs an obligation",
+                "target table: mutant bound names Kalyx.Proofs.Table.lookup_bound, which is no theorem of the target's obligations"
+            ]
+        );
+        // The same planned target needs none.
+        let planned = broken(|registry| {
+            table(registry)["obligations"] = json!([]);
+            table(registry)["mutants"] = json!([]);
+            table(registry)["state"] = json!("planned");
+        });
+        assert_eq!(planned, Vec::<String>::new());
+    }
+
+    #[test]
+    fn an_obligation_without_a_theorem_fails() {
+        let problems = broken(|registry| {
+            let obligations = table(registry)["obligations"]
+                .as_array_mut()
+                .expect("a list");
+            obligations.push(json!({"id": "empty", "statement": "Kalyx.Statements.Table.empty"}));
+        });
+        assert_eq!(problems, ["target table: obligation empty has no theorem"]);
+    }
+
+    #[test]
+    fn a_formal_target_without_a_mutant_fails() {
+        let problems = broken(|registry| table(registry)["mutants"] = json!([]));
+        assert_eq!(problems, ["target table: a formal target needs a mutant"]);
+    }
+
+    #[test]
+    fn a_mutant_that_names_no_theorem_fails() {
+        let problems = broken(|registry| table(registry)["mutants"][0]["fails"] = json!([]));
+        assert_eq!(
+            problems,
+            ["target table: mutant bound names no theorem to fail"]
+        );
+        let problems = broken(|registry| {
+            table(registry)["mutants"][0]
+                .as_object_mut()
+                .expect("a mutant")
+                .remove("fails");
+        });
+        assert_eq!(
+            problems,
+            ["target table: mutant bound names no theorem to fail"]
+        );
+    }
+
+    #[test]
+    fn a_mutant_that_names_another_theorem_fails() {
+        // A theorem of a specification is no theorem of the target.
+        let problems = broken(|registry| {
+            table(registry)["mutants"][0]["fails"] = json!([
+                "Kalyx.Proofs.Table.lookup_bound",
+                "Kalyx.Spec.Table.lookup_total"
+            ]);
+        });
+        assert_eq!(
+            problems,
+            [
+                "target table: mutant bound names Kalyx.Spec.Table.lookup_total, which is no theorem of the target's obligations"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_key_both_proved_and_unclosed_fails() {
+        let problems = broken(|registry| {
+            table(registry)["unclosed"] = json!(["kernel/src/table.rs#lookup"]);
+        });
+        assert_eq!(
+            problems,
+            ["target table: kernel/src/table.rs#lookup is in proves and in unclosed"]
+        );
+    }
+
+    #[test]
+    fn a_key_both_proved_and_derived_fails() {
+        let problems = broken(|registry| {
+            table(registry)["derived"] = json!(["kernel/src/table.rs#lookup"]);
+        });
+        assert_eq!(
+            problems,
+            ["target table: kernel/src/table.rs#lookup is in proves and in derived"]
+        );
+    }
+
+    #[test]
+    fn a_key_both_unclosed_and_derived_fails() {
+        let problems = broken(|registry| {
+            table(registry)["derived"] = json!(["kernel/src/table.rs#hardware::read"]);
+        });
+        assert_eq!(
+            problems,
+            ["target table: kernel/src/table.rs#hardware::read is in unclosed and in derived"]
+        );
+    }
+
+    #[test]
+    fn a_library_axiom_without_its_source_or_reason_fails() {
+        let axiom = |fields: Value| {
+            let mut axiom = json!({"name": "Aeneas.Std.ax"});
+            axiom
+                .as_object_mut()
+                .expect("an axiom")
+                .extend(fields.as_object().expect("fields").clone());
+            axiom_rules(&json!({"schema": 1, "axioms": [axiom]}).to_string())
+        };
+        assert_eq!(
+            axiom(json!({"source": "Aeneas.Std.Core", "reason": "Used by slices."})),
+            Ok(Vec::new())
+        );
+        assert_eq!(
+            axiom(json!({"source": " \t", "reason": "Used by slices."})),
+            Ok(vec!["axiom Aeneas.Std.ax has no source".to_string()])
+        );
+        assert_eq!(
+            axiom(json!({"source": "Aeneas.Std.Core"})),
+            Ok(vec!["axiom Aeneas.Std.ax has no reason".to_string()])
+        );
+        // A field that the gate does not know, which it refuses.
+        let unknown = axiom(json!({"source": "Aeneas.Std.Core", "reason": "r", "note": "n"}));
+        assert!(
+            unknown
+                .as_ref()
+                .is_err_and(|error| error.contains("unknown field `note`")),
+            "{unknown:?}"
+        );
+        let committed = include_str!("../../../verification/axioms.json");
+        assert_eq!(axiom_rules(committed), Ok(Vec::new()));
+        assert_eq!(
+            axiom_rules(r#"{"schema": 2, "axioms": []}"#),
             Err("schema 2 where 1 is expected".to_string())
         );
-        let error = target_names(r#"{"schema": 1}"#).expect_err("no targets");
-        assert!(error.starts_with("not a target registry: "), "{error}");
-        let error = target_names(r#"{"schema": 1, "targets": [{}]}"#).expect_err("no name");
-        assert!(error.contains("missing field `name`"), "{error}");
+    }
+
+    #[test]
+    fn a_cut_point_without_its_source_or_reason_fails() {
+        let problems = broken(|registry| {
+            let opaque = &mut table(registry)["opaque"][0];
+            opaque["source"] = json!("");
+            opaque
+                .as_object_mut()
+                .expect("a cut point")
+                .remove("reason");
+        });
+        assert_eq!(
+            problems,
+            [
+                "target table: opaque kalyx_kernel::table::hardware::read has no source",
+                "target table: opaque kalyx_kernel::table::hardware::read has no reason"
+            ]
+        );
+    }
+
+    /// The formal target of [`valid`] with `count` mutants, `m1` on, in parts
+    /// of `size` mutants in turn, each with `budget`.
+    fn parted(registry: &mut Value, count: usize, size: usize, budget: u64) {
+        let mutant = table(registry)["mutants"][0].clone();
+        let named = |i: usize| {
+            let mut mutant = mutant.clone();
+            mutant["name"] = json!(format!("m{i}"));
+            mutant
+        };
+        let names = Vec::from_iter((1..=count).map(|i| format!("m{i}")));
+        let parts = names
+            .chunks(size)
+            .map(|m| json!({"budget": budget, "mutants": m}));
+        let target = table(registry).as_object_mut().expect("the target");
+        target.remove("budget");
+        target.insert(
+            "mutants".into(),
+            Vec::from_iter((1..=count).map(named)).into(),
+        );
+        target.insert("parts".into(), Vec::from_iter(parts).into());
+    }
+
+    #[test]
+    fn more_mutants_than_a_target_may_register_fail() {
+        // However many parts hold them.
+        let mutants = |count: usize| broken(|registry| parted(registry, count, 8, 1_000));
+        assert_eq!(mutants(MUTANTS), Vec::<String>::new());
+        assert_eq!(
+            mutants(MUTANTS + 1),
+            ["target table: 31 mutants, more than the 30 that a target may register"]
+        );
+    }
+
+    #[test]
+    fn the_parts_of_a_target_are_read_with_their_budgets_and_mutants() {
+        let mut registry = valid();
+        parted(&mut registry, 3, 2, 1_000);
+        let second = table(&mut registry)["parts"][1].as_object_mut();
+        second.expect("the second part").remove("budget");
+        let read = parse(&registry.to_string()).expect("a registry");
+        let target = &read.targets[0];
+        let part = |budget, names: &[&str]| Part {
+            budget,
+            mutants: Vec::from_iter(names.iter().map(|name| name.to_string())),
+        };
+        let parts = [part(1_000, &["m1", "m2"]), part(BUDGET, &["m3"])];
+        assert_eq!(target.parts(), parts);
+        assert_eq!(target.budget(), 1_000 + BUDGET);
+        // Without parts, a target is one part with its budget and every
+        // mutant, and each part of a target is the target alone.
+        let whole = &parse(&valid().to_string()).expect("a registry").targets[0];
+        assert_eq!(whole.parts(), [part(900, &["bound"])]);
+        let second = target.in_part(2).expect("the second part");
+        let names = Vec::from_iter(second.mutants.iter().map(|m| m.name.as_str()));
+        assert_eq!(
+            (names, second.budget(), second.parts.len()),
+            (vec!["m3"], BUDGET, 1)
+        );
+        assert_eq!(whole.in_part(1).as_ref().map(Target::budget), Some(900));
+        assert!(target.in_part(3).is_none() && target.in_part(0).is_none());
+        assert_eq!(
+            states(&registry.to_string()).expect("the states")["table"].1,
+            2_800
+        );
+    }
+
+    #[test]
+    fn a_target_has_at_most_four_parts() {
+        let parts = |count: usize| broken(|registry| parted(registry, count, 1, 1_000));
+        assert_eq!(parts(PARTS.0), Vec::<String>::new());
+        assert_eq!(
+            parts(5),
+            ["target table: 5 parts, more than the 4 that a target may have"]
+        );
+    }
+
+    #[test]
+    fn the_budgets_of_the_parts_of_a_target_add_up_to_at_most_7200_s() {
+        let sum = |budget: u64| broken(|registry| parted(registry, 4, 1, budget));
+        assert_eq!(sum(1_800), Vec::<String>::new());
+        assert_eq!(
+            sum(1_801),
+            ["target table: the budgets of its parts add up to 7204 s, more than 7200 s"]
+        );
+    }
+
+    #[test]
+    fn each_mutant_of_a_target_with_parts_is_in_exactly_one_part() {
+        let edited = |edit: fn(&mut Value)| {
+            broken(|registry| {
+                parted(registry, 3, 2, 1_000);
+                edit(&mut table(registry)["parts"]);
+            })
+        };
+        // A mutant in no part, and one in two.
+        let none = edited(|parts| parts[1]["mutants"] = json!([]));
+        assert_eq!(none, ["target table: mutant m3 is in 0 parts"]);
+        let two = edited(|parts| parts[1]["mutants"] = json!(["m3", "m1"]));
+        assert_eq!(two, ["target table: mutant m1 is in 2 parts"]);
+        // A part names only mutants of its target.
+        let other = edited(|parts| parts[1]["mutants"] = json!(["m3", "bound"]));
+        assert_eq!(other, ["target table: part 2 names bound, no mutant of it"]);
+    }
+
+    #[test]
+    fn a_target_with_parts_has_no_budget_of_its_own() {
+        let problems = broken(|registry| {
+            parted(registry, 2, 1, 1_000);
+            table(registry)["budget"] = json!(2_000);
+        });
+        assert_eq!(
+            problems,
+            ["target table: it has parts and a budget of its own"]
+        );
+        // A part has only a budget and mutants.
+        let mut registry = valid();
+        parted(&mut registry, 2, 1, 1_000);
+        table(&mut registry)["parts"][0]["name"] = json!("first");
+        let error = parse(&registry.to_string()).expect_err("an unknown field");
+        assert!(error.contains("unknown field `name`"), "{error}");
     }
 
     /// An empty model registry.
     const NO_MODELS: &str = r#"{"schema": 1, "models": []}"#;
 
-    /// The problems of the gate's check for one target `target`.
+    /// The problems of the gate's check for the planned target `target`.
     fn unsupported(target: &str) -> Vec<String> {
-        let targets = format!(r#"{{"schema": 1, "targets": [{target}]}}"#);
+        let targets = format!(r#"{{"schema": 3, "targets": [{target}]}}"#);
         check(&targets, NO_MODELS).expect("valid registries").1
     }
 
     #[test]
-    fn the_keys_of_proves_and_unclosed_are_read() {
-        let targets = r#"{"schema": 1, "targets": [
-            {"name": "a", "proves": ["kernel/a/src/lib.rs#f"], "unclosed": ["kernel/a/src/lib.rs#g"]},
-            {"name": "b", "proves": ["kernel/a/src/lib.rs#f", "kernel/b/src/lib.rs#E::from#2"],
-             "premises": [], "exclude": []}]}"#;
-        let (keys, unsupported) = check(targets, NO_MODELS).expect("valid registries");
-        assert_eq!(
-            Vec::from_iter(keys),
-            [
-                "kernel/a/src/lib.rs#f",
-                "kernel/a/src/lib.rs#g",
-                "kernel/b/src/lib.rs#E::from#2"
-            ]
-        );
-        assert_eq!(unsupported, Vec::<String>::new());
+    fn the_rules_and_the_refusals_are_checked_together() {
+        let (registry, problems) = check(&valid().to_string(), NO_MODELS).expect("valid");
+        assert_eq!((registry.targets.len(), problems), (2, Vec::new()));
         for models in [r#"{"schema": 2, "models": []}"#, r#"{"schema": 1}"#, "[]"] {
-            let error = check(targets, models).expect_err("not a model registry");
+            let error = check(&valid().to_string(), models).expect_err("not a model registry");
             assert_eq!(error, "not a model registry of schema 1", "{models}");
         }
-        let error = check(
-            r#"{"schema": 1, "targets": [{"name": "a", "proves": "f"}]}"#,
-            NO_MODELS,
-        )
-        .expect_err("proves is not a list");
-        assert!(error.starts_with("not a target registry: "), "{error}");
+        assert_eq!(
+            unsupported(r#"{"name": "a", "mutants": []}"#),
+            [
+                "target a: a formal target needs an obligation",
+                "target a: a formal target needs a mutant"
+            ]
+        );
     }
 
     #[test]
     fn non_empty_premises_are_refused() {
         assert_eq!(
-            unsupported(r#"{"name": "a", "premises": [{}]}"#),
+            unsupported(r#"{"name": "a", "state": "planned", "premises": [{}]}"#),
             ["target a: premises are not supported yet"]
         );
     }
@@ -215,7 +1031,7 @@ mod tests {
     #[test]
     fn a_non_empty_model_registry_is_refused() {
         let models = r#"{"schema": 1, "models": [{"name": "m"}]}"#;
-        let (_, unsupported) = check(r#"{"schema": 1, "targets": []}"#, models).expect("valid");
+        let (_, unsupported) = check(r#"{"schema": 3, "targets": []}"#, models).expect("valid");
         assert_eq!(
             unsupported,
             ["models are not compared with their implementations yet"]
@@ -225,15 +1041,9 @@ mod tests {
     #[test]
     fn exclude_cut_points_are_refused() {
         assert_eq!(
-            unsupported(r#"{"name": "a", "exclude": ["k::f"]}"#),
+            unsupported(r#"{"name": "a", "state": "planned", "exclude": ["k::f"]}"#),
             ["target a: exclude is not supported yet"]
         );
-        // The committed registries register nothing that the gate refuses.
-        let committed = check(
-            include_str!("../../../verification/targets.json"),
-            include_str!("../../../verification/models.json"),
-        );
-        assert_eq!(committed, Ok((BTreeSet::new(), Vec::new())));
     }
 
     #[test]

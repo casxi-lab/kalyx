@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "parts": [
+    {
+      "part": "qualification",
+      "disk_peak": 728489984,
+      "seconds": 1107.198,
+      "cgroup_memory_peak": 14022316032,
+      "run_id": "49235525991",
+      "commit": "6678fefa631ddd3f81eff1d196231b40a12fb49c"
+    },
+    {
+      "part": "lane/base",
+      "disk_peak": 728489984,
+      "seconds": 430.163,
+      "cgroup_memory_peak": 14022316032,
+      "run_id": "49235525991",
+      "commit": "6678fefa631ddd3f81eff1d196231b40a12fb49c"
+    }
+  ]
+}
