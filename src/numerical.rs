@@ -15,11 +15,14 @@
     )
 )]
 
+pub(crate) mod elementary;
 mod interval;
 mod summer;
 
 #[cfg(test)]
 mod dyadic_tests;
+#[cfg(test)]
+mod rb_tests;
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -28,10 +31,6 @@ use crate::context::{Storage, StorageCost};
 use crate::number::Rational;
 use crate::{Context, Error, FaultKind, LimitField, LimitScope, MathState, Result, Settled};
 
-#[expect(
-    unused_imports,
-    reason = "re-exported for the upcoming elementary kernels and numerical evaluation entry"
-)]
 pub(crate) use interval::ComplexBall;
 pub(crate) use interval::RealBall;
 

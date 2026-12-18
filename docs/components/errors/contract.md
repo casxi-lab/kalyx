@@ -149,10 +149,11 @@ request kind and never turns an error into the state of a cap.
   every error with its kind, span, cause frames, exceeded limit and message.
   Since `Error::new` cannot build a request failure, an error of a request
   kind that a classification sees always comes from the request context.
-- **Owned elsewhere.** The iterative methods with caps of their own, their
-  inner caps and their classifications come with the numerical kernel and
-  evaluation framework, planned for 0.3, and with the method families after
-  it.
+- **Owned elsewhere.** The iterative methods with caps of their own and their
+  inner caps are in place in the crate-internal numerical kernel
+  (`Cap::ElementarySeries`); the public numerical evaluation framework remains
+  for the next step of release 0.3, and further method families follow in later
+  releases.
 - **Evidence.** `settle_partitions_runs_into_values_states_and_errors`,
   `evaluation_stop_keeps_stops_and_errors_and_names_caps`,
   `each_math_state_settles_into_a_state` and
@@ -172,10 +173,9 @@ request context takes precedence over every result state.
   reached, and `settle` and `evaluation_stop` never turn an error into a
   state.
 - **Owned elsewhere.** The charges themselves belong to the
-  [request context](../context/contract.md); that every operation and every
-  series step charges the context belongs to the components that perform
-  them, such as the numerical kernel and evaluation framework, planned for
-  0.3.
+  [request context](../context/contract.md); every operation and series step of
+  the crate-internal numerical kernel charges the context, while the public
+  numerical evaluation framework remains for the next step of release 0.3.
 - **Evidence.** `faults_are_never_of_the_context_class_and_errors_never_states`
   in `src/error.rs`.
 
@@ -190,8 +190,10 @@ state, while the point zero is a `DivisionByZero` error.
   `FaultKind::DivisionByZero`. No error kind stands for an undecided outcome,
   so the earlier implementation's report of this state as an error cannot
   recur.
-- **Owned elsewhere.** Interval arithmetic comes with the numerical kernel and
-  evaluation framework, planned for 0.3.
+- **Owned elsewhere.** Interval arithmetic and elementary enclosures are in place
+  in the crate-internal numerical kernel (`src/numerical/interval.rs` and
+  `src/numerical/elementary.rs`); the public numerical evaluation framework
+  remains for the next step of release 0.3.
 - **Evidence.** `each_math_state_settles_into_a_state` in `src/error.rs`.
 
 ### CTX-R02
