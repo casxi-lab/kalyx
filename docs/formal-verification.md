@@ -79,7 +79,7 @@ proves no Rust implementation code at tier A3. An A2 component is described as
 | Term core and canonical forms (`term`) | A2 (specification checked) for canonical forms; A1 for the rest | None (no A3 target) |
 | Univariate polynomials (`polynomial`) | A2 (specification checked) | None (no A3 target) |
 | Multivariate polynomials and monomial orders (`multivariate`) | A2 (specification checked) | 1 open entry in `verification/open.json` for monomial orders (`src/multivariate/order.rs`), carried to release `0.3` ([multivariate contract](components/multivariate/contract.md#open-obligations)) |
-| Sharded proof gate (gate capability, no component contract) | Not yet in place | OPEN, carried to release `0.3`: the proof tools taken from krepi do not yet have target sharding or receipt merging (`formal merge`), nor target rounds with refinement checking, per-target budgets, trusted-base classification, precondition checks, or a required proof gate |
+| Sharded proof gate (gate capability, no component contract) | Not yet in place | CLOSED in release `0.3` at merge commit `bb92faaa3e0562d9d16b1271437b1a03e7145075` (tree-identical to commit `7518c5ac5fd705a0965f11dc0225d41a8046e256` checked by hosted four-lane `full-check` run `50405118929`, `VERIFIED`, 315 units, 0 problems): the four component lanes (`fields`, `terms`, `polynomials`, `multivariate`), `qualification`, `formal merge`, axioms, `leanchecker`, and comparator checks were verified in that run; tooling for target sharding, per-target budgets, trusted-base classification, waivers, mutants, and the `REQUIRED`-mode pull-request gate workflow is ported (no proof target is registered yet, and `formal` jobs are not yet required checks on `main`) |
 
 - **Registered statements.** `verification/statements.json` registers 155
   proved statements and 0 planned statements (`sorry` count 0), with statement
@@ -91,11 +91,14 @@ proves no Rust implementation code at tier A3. An A2 component is described as
     (`Kalyx.Proofs.Multivariate.*`): 30 proved statements.
 - **Open obligations.** Five A3 targets (context accounting core, result-state
   core, function registry, machine-word prime field, and monomial orders) map
-  to 9 entries in `verification/open.json`, all carried to release `0.3`
-  because the proof tools taken from krepi do not yet have the target-round,
-  budget, sharding, trusted-base, precondition, library-model and required-gate
-  features they need; the sharded proof gate is carried OPEN to release `0.3`
-  for the same reason.
+  to 9 entries in `verification/open.json`, carried from release `0.2` to
+  release `0.3` because target rounds with refinement checking, precondition
+  checks, and trusted library models (`Vec`, `Box`) are not yet in place (the
+  component contracts linked above and `verification/open.json` still cite the
+  release `0.2` phrasing and will be updated when those obligations are next
+  touched). The sharded proof gate row above is CLOSED in release `0.3` (merge
+  commit `bb92faaa3e0562d9d16b1271437b1a03e7145075`, hosted `full-check` run
+  `50405118929`, `VERIFIED`).
 - **Known specification-to-code note (`Term.freeSymbols` and `substitute`).**
   In the release 0.2 term-core specification, `Term.freeSymbols` in
   `verification/Kalyx/Spec/Terms/Eval.lean` skips the variable and binding
