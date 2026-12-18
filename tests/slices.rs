@@ -2,28 +2,31 @@
 //! earlier implementation.
 //!
 //! A slice is the part of the full vectors that one capability answers. The
-//! table `SLICES` names each slice by the commands of its command-line cases
-//! (the `command` column of `cli_cases.tsv`), the requests of its root calls
-//! (the `request` column of `root_calls.tsv`) and the operations of its
-//! library observations (the `operation` column of `library.tsv`, with the
-//! inputs that the slice takes of them), and states the rows that it selects
-//! in each file. Three kinds of rows belong to no slice: the sessions, which
-//! are the cases of the line mode `repl` and the two terminal sessions; the
-//! integration tests, which are a list and not answers; and the rows of the
-//! commands, requests and inputs that no slice names. They are neither
-//! replayed nor counted as pending, and a test checks how many there are.
+//! table `SLICES` names each slice by its command-line case selection (either
+//! the `command` column of `cli_cases.tsv` or an explicit list of row `id`
+//! values when a slice owns a subset of a shared command or non-dispatch CLI
+//! invocations), the requests of its root calls (the `request` column of
+//! `root_calls.tsv`) and the operations of its library observations (the
+//! `operation` column of `library.tsv`, with the inputs that the slice takes of
+//! them), and states the rows that it selects in each file. Rows outside every
+//! slice are the remaining `repl` sessions and command-line cases of later
+//! releases, the integration test inventory, the terminal session transcripts,
+//! and the library `expand` observations and root calls that no slice names.
+//! They are neither replayed nor counted as pending, and a test checks how many
+//! there are.
 //!
-//! A slice is enabled when the dispatch table of the command entry registers
-//! every command that it names, and pending otherwise. The replay reads the
-//! three files once and replays the rows of an enabled slice, each row that
-//! it runs as one request through `execute`. It compares only the answer,
-//! read with `parse` and compared by canonical form, the result state and
-//! the error kind, never display text or work, and reports a row that no
-//! request can express yet as a difference. A scope, a ring and the
-//! operands of a command become entries of the operand table of the
-//! request, and a condition and a scope of an answer are split from its
-//! text. The rows of the pending slices are counted. `vectors/README.md`
-//! states how a row becomes a request and under which limits it runs.
+//! A slice is enabled when its entry in `SLICES` is marked enabled and the
+//! dispatch table of the command entry registers every command that it selects
+//! by name, and pending otherwise. The replay reads the three files once and
+//! replays the rows of an enabled slice, each row that it runs as one request
+//! through `execute`. It compares only the answer, read with `parse` and
+//! compared by canonical form, the result state and the error kind, never
+//! display text or work, and reports a row that no request can express yet as a
+//! difference. A scope, a ring and the operands of a command become entries of
+//! the operand table of the request, and a condition and a scope of an answer
+//! are split from its text. The rows of the pending slices are counted.
+//! `vectors/README.md` states how a row becomes a request and under which
+//! limits it runs.
 
 #![allow(
     clippy::expect_used,
@@ -86,13 +89,35 @@ struct Operation {
     scope_free: bool,
 }
 
+/// Whether a slice is enabled for replay or pending a future capability.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SliceState {
+    Enabled,
+    Pending,
+}
+
+/// How a slice selects rows from `cli_cases.tsv`.
+#[derive(Clone, Copy, Debug)]
+enum CliSelector {
+    /// Select every `cli_cases.tsv` row whose `command` column appears here.
+    /// When the slice is enabled, every listed command must be registered in
+    /// the dispatch table.
+    Commands(&'static [&'static str]),
+    /// Select only the `cli_cases.tsv` rows with these exact `id` values.
+    /// Used when a slice owns a subset of a shared command (such as `program`
+    /// or `repl`) or non-dispatch CLI invocations (such as `--help`, `-`, or
+    /// `unknown`).
+    Ids(&'static [&'static str]),
+}
+
 /// A slice of the full vectors.
 struct Slice {
     /// The name of the capability.
     name: &'static str,
-    /// The commands of its command-line cases, which the dispatch table must
-    /// register for the slice to be enabled.
-    commands: &'static [&'static str],
+    /// Whether this slice is enabled for replay or pending.
+    state: SliceState,
+    /// How command-line cases in `cli_cases.tsv` are selected.
+    cli: CliSelector,
     /// The requests of its root calls.
     requests: &'static [&'static str],
     /// The operations of its library observations.
@@ -106,19 +131,60 @@ struct Slice {
 /// $\mathbb{Q}[x]$ in the syntax of release 0.1.
 const POLYNOMIAL_INPUTS: [&str; 8] = ["(-x)^2", "(x+x)^3", "-x", "-x^3", "0", "0^0", "x", "x+x-x"];
 
-/// The slices: first the two of the commands of release 0.1, then the
-/// pending slices, which name commands that kalyx does not have yet.
-static SLICES: [Slice; 15] = [
+/// The 8 command-line cases of the pending `command_line` slice (including the
+/// missing-command row whose raw `command` column is `-`, decoded as `None`).
+const COMMAND_LINE_CLI_IDS: &[&str] = &[
+    "interface/help-lists-mat-add",
+    "interface/help-lists-mat-mul",
+    "interface/help-lists-mat-scale",
+    "interface/help-lists-mat-sub",
+    "interface/help-lists-matrix",
+    "interface/help-lists-transpose",
+    "interface/missing-command-is-a-usage-error",
+    "interface/unknown-command-is-a-usage-error",
+];
+
+/// The 7 `program` command-line cases of the pending `programs` slice.
+const PROGRAMS_CLI_IDS: &[&str] = &[
+    "environment/collections-program-keeps-string-text",
+    "environment/program-calls-user-function",
+    "environment/program-extra-operand-is-a-usage-error",
+    "environment/program-invalid-work-is-a-usage-error",
+    "environment/program-rejects-missing-argument",
+    "environment/program-without-body-is-a-usage-error",
+    "environment/program-work-limit",
+];
+
+/// The 10 command-line cases (9 `repl` rows and 1 `program` row) of the
+/// pending `terminal_session` slice.
+const TERMINAL_SESSION_CLI_IDS: &[&str] = &[
+    "environment/collections-keyed-repl",
+    "environment/collections-repl-session",
+    "interface/repl-arguments-are-a-usage-error",
+    "interface/repl-assignment-session-succeeds",
+    "interface/repl-blank-lines-and-unterminated-quit-succeed",
+    "interface/repl-empty-input-succeeds",
+    "interface/repl-help-lists-clear",
+    "interface/repl-starts-without-earlier-bindings",
+    "interface/repl-unterminated-failing-line-fails",
+    "numerics/approx-reports-the-iteration-limit",
+];
+
+/// The slices: first the 15 enabled slices of releases 0.1 and 0.2, then the
+/// 7 pending slices of release 0.3.
+static SLICES: [Slice; 22] = [
     Slice {
         name: "exact_numbers",
-        commands: &["eval"],
+        state: SliceState::Enabled,
+        cli: CliSelector::Commands(&["eval"]),
         requests: &[],
         operations: &[],
         rows: [9, 0, 0],
     },
     Slice {
         name: "polynomials",
-        commands: &["expand", "diff"],
+        state: SliceState::Enabled,
+        cli: CliSelector::Commands(&["expand", "diff"]),
         requests: &[],
         operations: &[Operation {
             name: "expand",
@@ -131,7 +197,8 @@ static SLICES: [Slice; 15] = [
     },
     Slice {
         name: "function_expressions",
-        commands: &["fexpr", "simplify"],
+        state: SliceState::Enabled,
+        cli: CliSelector::Commands(&["fexpr", "simplify"]),
         requests: &["parse"],
         operations: &[
             Operation {
@@ -153,7 +220,8 @@ static SLICES: [Slice; 15] = [
     },
     Slice {
         name: "questions_and_refinement",
-        commands: &["f-refine", "ask", "f-ask"],
+        state: SliceState::Enabled,
+        cli: CliSelector::Commands(&["f-refine", "ask", "f-ask"]),
         requests: &["refine positive", "ask real"],
         operations: &[Operation {
             name: "ask",
@@ -166,14 +234,16 @@ static SLICES: [Slice; 15] = [
     },
     Slice {
         name: "substitution",
-        commands: &["f-subs", "subs", "at"],
+        state: SliceState::Enabled,
+        cli: CliSelector::Commands(&["f-subs", "subs", "at"]),
         requests: &["substitute -8"],
         operations: &[],
         rows: [20, 0, 162],
     },
     Slice {
         name: "function_derivatives",
-        commands: &["f-diff", "rat-diff"],
+        state: SliceState::Enabled,
+        cli: CliSelector::Commands(&["f-diff", "rat-diff"]),
         requests: &["differentiate"],
         operations: &[Operation {
             name: "diff",
@@ -186,14 +256,16 @@ static SLICES: [Slice; 15] = [
     },
     Slice {
         name: "series",
-        commands: &["f-series"],
+        state: SliceState::Enabled,
+        cli: CliSelector::Commands(&["f-series"]),
         requests: &["series"],
         operations: &[],
         rows: [2, 0, 162],
     },
     Slice {
         name: "univariate_polynomials",
-        commands: &[
+        state: SliceState::Enabled,
+        cli: CliSelector::Commands(&[
             "compose",
             "discriminant",
             "divrem",
@@ -201,21 +273,23 @@ static SLICES: [Slice; 15] = [
             "gcdex",
             "resultant",
             "squarefree",
-        ],
+        ]),
         requests: &[],
         operations: &[],
         rows: [16, 0, 0],
     },
     Slice {
         name: "univariate_factorization",
-        commands: &["factor", "apart"],
+        state: SliceState::Enabled,
+        cli: CliSelector::Commands(&["factor", "apart"]),
         requests: &[],
         operations: &[],
         rows: [7, 0, 0],
     },
     Slice {
         name: "multivariate_polynomials",
-        commands: &[
+        state: SliceState::Enabled,
+        cli: CliSelector::Commands(&[
             "mdiff",
             "mdiv",
             "mfactor",
@@ -224,35 +298,38 @@ static SLICES: [Slice; 15] = [
             "mpoly",
             "msubs",
             "poly-ring",
-        ],
+        ]),
         requests: &[],
         operations: &[],
         rows: [17, 0, 0],
     },
     Slice {
         name: "real_roots",
-        commands: &["roots", "count-roots", "refine"],
+        state: SliceState::Enabled,
+        cli: CliSelector::Commands(&["roots", "count-roots", "refine"]),
         requests: &[],
         operations: &[],
         rows: [12, 0, 0],
     },
     Slice {
         name: "real_algebraic_numbers",
-        commands: &[
+        state: SliceState::Enabled,
+        cli: CliSelector::Commands(&[
             "alg",
             "alg-root",
             "radical",
             "alg-compare",
             "minpoly",
             "alg-at",
-        ],
+        ]),
         requests: &[],
         operations: &[],
         rows: [12, 0, 0],
     },
     Slice {
         name: "complex_algebraic_numbers",
-        commands: &[
+        state: SliceState::Enabled,
+        cli: CliSelector::Commands(&[
             "complex",
             "complex-at",
             "complex-equal",
@@ -264,21 +341,23 @@ static SLICES: [Slice; 15] = [
             "conjugate",
             "norm2",
             "principal-root",
-        ],
+        ]),
         requests: &[],
         operations: &[],
         rows: [19, 0, 0],
     },
     Slice {
         name: "number_fields",
-        commands: &["field-element", "field-value", "number-field"],
+        state: SliceState::Enabled,
+        cli: CliSelector::Commands(&["field-element", "field-value", "number-field"]),
         requests: &[],
         operations: &[],
         rows: [6, 0, 0],
     },
     Slice {
         name: "real_sets_and_inequalities",
-        commands: &[
+        state: SliceState::Enabled,
+        cli: CliSelector::Commands(&[
             "contains",
             "ineq",
             "interval",
@@ -290,10 +369,75 @@ static SLICES: [Slice; 15] = [
             "set-difference",
             "set-intersect",
             "set-union",
-        ],
+        ]),
         requests: &[],
         operations: &[],
         rows: [19, 0, 0],
+    },
+    Slice {
+        name: "numerical_evaluation",
+        state: SliceState::Pending,
+        cli: CliSelector::Commands(&["approx", "round"]),
+        requests: &["approximate 2", "approximate -8"],
+        operations: &[],
+        rows: [4, 0, 324],
+    },
+    Slice {
+        name: "binary64_scalar_fixtures",
+        state: SliceState::Pending,
+        cli: CliSelector::Commands(&[]),
+        requests: &[],
+        operations: &[],
+        rows: [0, 0, 0],
+    },
+    Slice {
+        name: "collections",
+        state: SliceState::Pending,
+        cli: CliSelector::Commands(&[
+            "col-concat",
+            "col-contains",
+            "col-elem",
+            "col-equal",
+            "col-field",
+            "col-len",
+            "col-lookup",
+            "col-slice",
+        ]),
+        requests: &[],
+        operations: &[],
+        rows: [15, 0, 0],
+    },
+    Slice {
+        name: "session_environment",
+        state: SliceState::Pending,
+        cli: CliSelector::Commands(&["assume", "assumptions"]),
+        requests: &[],
+        operations: &[],
+        rows: [4, 0, 0],
+    },
+    Slice {
+        name: "command_line",
+        state: SliceState::Pending,
+        cli: CliSelector::Ids(COMMAND_LINE_CLI_IDS),
+        requests: &[],
+        operations: &[],
+        rows: [8, 0, 0],
+    },
+    Slice {
+        name: "programs",
+        state: SliceState::Pending,
+        cli: CliSelector::Ids(PROGRAMS_CLI_IDS),
+        requests: &[],
+        operations: &[],
+        rows: [7, 0, 0],
+    },
+    Slice {
+        name: "terminal_session",
+        state: SliceState::Pending,
+        cli: CliSelector::Ids(TERMINAL_SESSION_CLI_IDS),
+        requests: &[],
+        operations: &[],
+        rows: [10, 0, 0],
     },
 ];
 
@@ -321,9 +465,16 @@ fn registered(command: &str) -> bool {
     !(unknown && context.work_used() == 0)
 }
 
-/// Whether every command of `slice` is registered.
+/// Whether `slice` is marked enabled and every command that it selects by
+/// name is registered in the dispatch table.
 fn enabled(slice: &Slice) -> bool {
-    slice.commands.iter().all(|command| registered(command))
+    if slice.state != SliceState::Enabled {
+        return false;
+    }
+    match slice.cli {
+        CliSelector::Commands(commands) => commands.iter().all(|command| registered(command)),
+        CliSelector::Ids(_) => true,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -409,18 +560,25 @@ impl Selection<'_> {
     }
 }
 
-/// The rows of `vectors` that `slice` selects: the command-line cases of its
-/// commands, the library observations of its operations and inputs, and the
-/// root calls of its requests.
+/// The rows of `vectors` that `slice` selects: its command-line cases (by
+/// command name or explicit row id), the library observations of its
+/// operations and inputs, and the root calls of its requests.
 fn select<'v>(slice: &'static Slice, vectors: &'v Vectors) -> Selection<'v> {
-    let cli = vectors
-        .cli
-        .iter()
-        .filter(|row| {
-            row.get("command")
-                .is_some_and(|command| slice.commands.contains(&command))
-        })
-        .collect();
+    let cli = match slice.cli {
+        CliSelector::Commands(commands) => vectors
+            .cli
+            .iter()
+            .filter(|row| {
+                row.get("command")
+                    .is_some_and(|command| commands.contains(&command))
+            })
+            .collect(),
+        CliSelector::Ids(ids) => vectors
+            .cli
+            .iter()
+            .filter(|row| ids.contains(&row.text("id")))
+            .collect(),
+    };
     let library = vectors
         .library
         .iter()
@@ -3078,9 +3236,10 @@ fn verify_roots_answer(
 // ---------------------------------------------------------------------------
 // The tests
 
-// Every slice selects the rows that it states, every command, request,
-// operation and input that it names selects at least one row, every
-// operation maps to a command of its slice, and no row is in two slices.
+// Every slice selects the rows that it states, every command, row id, request,
+// operation and input that it names selects at least one row, every operation
+// maps to a command of its slice, enabled state agrees with dispatch-table
+// registration, and no row is in two slices.
 #[test]
 fn every_slice_selects_its_rows_and_no_row_is_in_two_slices() {
     let vectors = vectors();
@@ -3088,17 +3247,42 @@ fn every_slice_selects_its_rows_and_no_row_is_in_two_slices() {
     let mut selected = BTreeSet::new();
     for slice in &SLICES {
         assert!(names.insert(slice.name), "{}", slice.name);
+        assert_eq!(
+            enabled(slice),
+            slice.state == SliceState::Enabled,
+            "{}",
+            slice.name
+        );
         let selection = select(slice, vectors);
         assert_eq!(selection.rows(), slice.rows, "{}", slice.name);
-        for command in slice.commands {
-            assert!(
-                selection
-                    .cli
-                    .iter()
-                    .any(|row| row.text("command") == *command),
-                "{}: {command}",
-                slice.name
-            );
+        match slice.cli {
+            CliSelector::Commands(commands) => {
+                for command in commands {
+                    assert!(
+                        selection
+                            .cli
+                            .iter()
+                            .any(|row| row.get("command") == Some(*command)),
+                        "{}: {command}",
+                        slice.name
+                    );
+                }
+                for operation in slice.operations {
+                    assert!(commands.contains(&operation.command), "{}", operation.name);
+                }
+            }
+            CliSelector::Ids(ids) => {
+                let unique: BTreeSet<&str> = ids.iter().copied().collect();
+                assert_eq!(unique.len(), ids.len(), "{}: duplicate cli id", slice.name);
+                for id in ids {
+                    assert!(
+                        selection.cli.iter().any(|row| row.text("id") == *id),
+                        "{}: missing cli id {id}",
+                        slice.name
+                    );
+                }
+                assert!(slice.operations.is_empty(), "{}", slice.name);
+            }
         }
         for request in slice.requests {
             assert!(
@@ -3111,11 +3295,6 @@ fn every_slice_selects_its_rows_and_no_row_is_in_two_slices() {
             );
         }
         for operation in slice.operations {
-            assert!(
-                slice.commands.contains(&operation.command),
-                "{}",
-                operation.name
-            );
             for input in operation.inputs {
                 assert!(
                     selection.library.iter().any(|(chosen, row)| {
@@ -3147,13 +3326,14 @@ fn every_slice_selects_its_rows_and_no_row_is_in_two_slices() {
             assert!(selected.insert(id), "{id:?} is in two slices");
         }
     }
-    assert_eq!(selected.len(), 160 + 9_853 + 972);
+    assert_eq!(selected.len(), 208 + 9_853 + 1_296);
 }
 
-// The rows of no slice in the three files are the sessions of the line mode
-// and the rows of the commands, requests and inputs that no slice names: the
-// other command-line cases, the expansions of the inputs that are not
-// polynomials, and the root calls of five requests.
+// The rows of no slice in the three files are the remaining sessions of the
+// line mode and the rows of the commands, requests and inputs that no slice
+// names: the 6 remaining `repl` sessions, the 188 other command-line cases,
+// the 2,720 expansions of the inputs that are not polynomials, and the 486
+// root calls of three requests.
 #[test]
 fn the_rows_of_no_slice_are_the_sessions_and_the_unnamed_rows() {
     /// The rows of `rows` whose id is not in `ids`.
@@ -3184,7 +3364,7 @@ fn the_rows_of_no_slice_are_the_sessions_and_the_unnamed_rows() {
             library.len(),
             root_calls.len()
         ],
-        [15, 227, 2_720, 810]
+        [6, 188, 2_720, 486]
     );
     let operations: BTreeSet<&str> = library.iter().map(|row| row.text("operation")).collect();
     assert_eq!(operations, BTreeSet::from(["expand"]));
@@ -3198,13 +3378,7 @@ fn the_rows_of_no_slice_are_the_sessions_and_the_unnamed_rows() {
     let requests: BTreeSet<&str> = root_calls.iter().map(|row| row.text("request")).collect();
     assert_eq!(
         requests,
-        BTreeSet::from([
-            "approximate -8",
-            "approximate 2",
-            "integral",
-            "limit +inf",
-            "limit 0+",
-        ])
+        BTreeSet::from(["integral", "limit +inf", "limit 0+"])
     );
 }
 
@@ -4229,6 +4403,25 @@ fn assert_known_real_sets_differences(replay: &Replay) {
 // the 12 cases of `real_roots`, 1 is a usage error; of the 12 cases of
 // `real_algebraic_numbers`, all 12 are compared (10 exact matches and 2
 // accounted `alg-root` error-kind differences).
+/// The `(slice, compared, usage, budget)` replay counts of the 15 enabled slices.
+const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 15] = [
+    ("exact_numbers", 7, 2, 0),
+    ("polynomials", 5 + 96, 0, 160),
+    ("function_expressions", 1_563, 1, 2_250),
+    ("questions_and_refinement", 1_443, 0, 1_860),
+    ("substitution", 177, 5, 0),
+    ("function_derivatives", 1_283, 1, 1_860),
+    ("series", 164, 0, 0),
+    ("univariate_polynomials", 13, 3, 0),
+    ("univariate_factorization", 6, 1, 0),
+    ("multivariate_polynomials", 14, 0, 3),
+    ("real_roots", 11, 1, 0),
+    ("real_algebraic_numbers", 12, 0, 0),
+    ("complex_algebraic_numbers", 16, 2, 1),
+    ("number_fields", 5, 0, 1),
+    ("real_sets_and_inequalities", 19, 0, 0),
+];
+
 #[test]
 fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
     let vectors = vectors();
@@ -4265,26 +4458,7 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
         differences.len(),
         differences.join("\n")
     );
-    assert_eq!(
-        enabled_slices,
-        [
-            ("exact_numbers", 7, 2, 0),
-            ("polynomials", 5 + 96, 0, 160),
-            ("function_expressions", 1_563, 1, 2_250),
-            ("questions_and_refinement", 1_443, 0, 1_860),
-            ("substitution", 177, 5, 0),
-            ("function_derivatives", 1_283, 1, 1_860),
-            ("series", 164, 0, 0),
-            ("univariate_polynomials", 13, 3, 0),
-            ("univariate_factorization", 6, 1, 0),
-            ("multivariate_polynomials", 14, 0, 3),
-            ("real_roots", 11, 1, 0),
-            ("real_algebraic_numbers", 12, 0, 0),
-            ("complex_algebraic_numbers", 16, 2, 1),
-            ("number_fields", 5, 0, 1),
-            ("real_sets_and_inequalities", 19, 0, 0),
-        ]
-    );
+    assert_eq!(enabled_slices, ENABLED_SLICE_REPLAY_COUNTS);
 }
 
 #[test]
@@ -4547,11 +4721,12 @@ fn number_fields_slice_replays_all_six_cli_cases_with_zero_differences() {
     assert_eq!(val.equals(&minus_one, &mut c).unwrap(), Evidence::Proved);
 }
 
-// The slices whose commands the dispatch table does not register yet are
-// pending; their rows are counted and printed, not replayed.
+// The slices marked pending are counted and printed, not replayed; the
+// enabled and pending slice counts match the registered table.
 #[test]
 fn the_pending_slices_are_counted() {
     let vectors = vectors();
+    let enabled_count = SLICES.iter().filter(|slice| enabled(slice)).count();
     let mut pending = Vec::new();
     let mut rows = [0; 3];
     for slice in SLICES.iter().filter(|slice| !enabled(slice)) {
@@ -4566,14 +4741,221 @@ fn the_pending_slices_are_counted() {
         pending.push(slice.name);
     }
     println!(
-        "{} pending slices: {} command-line cases, {} library observations, {} root calls",
+        "{} enabled slices, {} pending slices: {} command-line cases, {} library observations, {} root calls",
+        enabled_count,
         pending.len(),
         rows[0],
         rows[1],
         rows[2]
     );
-    assert!(pending.is_empty(), "unexpected pending slices: {pending:?}");
-    assert_eq!(rows, [0, 0, 0]);
+    assert_eq!(enabled_count, 15);
+    assert_eq!(
+        pending,
+        [
+            "numerical_evaluation",
+            "binary64_scalar_fixtures",
+            "collections",
+            "session_environment",
+            "command_line",
+            "programs",
+            "terminal_session",
+        ]
+    );
+    assert_eq!(rows, [48, 0, 324]);
+    assert!(!enabled(slice("binary64_scalar_fixtures")));
+    assert!(
+        select(slice("command_line"), vectors)
+            .cli
+            .iter()
+            .any(
+                |row| row.text("id") == "interface/missing-command-is-a-usage-error"
+                    && row.get("command").is_none()
+            )
+    );
+}
+
+// The slice status table in `vectors/README.md` matches `SLICES` row for row:
+// exact slice names, command/id selectors, root-call requests, library
+// operations, `[cli, library, root_calls]` counts, and enabled/pending status.
+#[test]
+fn vectors_readme_slice_table_matches_slices() {
+    const README: &str = include_str!("../vectors/README.md");
+    const HEADER: &str = "| Slice | Commands | Root-call requests | Library operations | Rows: cases, observations, root calls | State |";
+
+    /// Extracts backtick-delimited code spans from a Markdown table cell.
+    fn backticked(cell: &str) -> Vec<&str> {
+        let mut items = Vec::new();
+        let mut rest = cell;
+        while let Some((_, after_open)) = rest.split_once('`') {
+            let (item, after_close) = after_open
+                .split_once('`')
+                .unwrap_or_else(|| panic!("unclosed backtick in `{cell}`"));
+            items.push(item);
+            rest = after_close;
+        }
+        items
+    }
+
+    /// Parses a comma-grouped decimal count such as `"3,645"` or `"0"`.
+    fn parse_count(text: &str) -> usize {
+        text.trim()
+            .replace(',', "")
+            .parse::<usize>()
+            .unwrap_or_else(|err| panic!("invalid count `{text}`: {err}"))
+    }
+
+    let vectors = vectors();
+    let mut lines = README.lines();
+    assert!(
+        lines.any(|line| line.trim() == HEADER),
+        "slice status table header missing from vectors/README.md"
+    );
+    let separator = lines.next().expect("missing table separator row");
+    assert!(
+        separator.trim().starts_with("| --- |"),
+        "unexpected table separator row: {separator}"
+    );
+
+    let mut parsed_rows = Vec::new();
+    for line in lines {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('|') {
+            break;
+        }
+        let cells: Vec<&str> = trimmed
+            .trim_matches('|')
+            .split('|')
+            .map(str::trim)
+            .collect();
+        assert_eq!(cells.len(), 6, "expected 6 columns in `{line}`");
+        parsed_rows.push(cells);
+    }
+
+    assert_eq!(
+        parsed_rows.len(),
+        SLICES.len(),
+        "README slice table row count does not match SLICES"
+    );
+
+    for (cells, slice) in parsed_rows.iter().zip(SLICES.iter()) {
+        let names = backticked(cells[0]);
+        assert_eq!(names, [slice.name], "slice name mismatch in `{:?}`", cells);
+
+        let cmd_tokens = backticked(cells[1]);
+        match slice.cli {
+            CliSelector::Commands(commands) => {
+                assert!(
+                    !cells[1].contains("by id"),
+                    "{}: command-selected slice must not carry a `by id` suffix",
+                    slice.name
+                );
+                assert_eq!(cmd_tokens, commands, "{}: commands mismatch", slice.name);
+            }
+            CliSelector::Ids(ids) => {
+                let expected_suffix = format!("({} by id)", ids.len());
+                assert!(
+                    cells[1].ends_with(&expected_suffix),
+                    "{}: expected Commands cell `{}` to end with `{expected_suffix}`",
+                    slice.name,
+                    cells[1]
+                );
+                let expected_cmds: Vec<&str> = select(slice, vectors)
+                    .cli
+                    .iter()
+                    .map(|row| row.get("command").unwrap_or("-"))
+                    .collect::<BTreeSet<&str>>()
+                    .into_iter()
+                    .collect();
+                assert_eq!(
+                    cmd_tokens, expected_cmds,
+                    "{}: distinct commands mismatch",
+                    slice.name
+                );
+            }
+        }
+
+        assert_eq!(
+            backticked(cells[2]),
+            slice.requests,
+            "{}: root-call requests mismatch",
+            slice.name
+        );
+
+        let expected_ops: Vec<&str> = slice.operations.iter().map(|op| op.name).collect();
+        assert_eq!(
+            backticked(cells[3]),
+            expected_ops,
+            "{}: library operations mismatch",
+            slice.name
+        );
+
+        let row_parts: Vec<&str> = cells[4].split(", ").collect();
+        assert_eq!(
+            row_parts.len(),
+            3,
+            "{}: expected 3 row counts in `{}`",
+            slice.name,
+            cells[4]
+        );
+        let parsed_counts = [
+            parse_count(row_parts[0]),
+            parse_count(row_parts[1]),
+            parse_count(row_parts[2]),
+        ];
+        assert_eq!(
+            parsed_counts, slice.rows,
+            "{}: row counts mismatch",
+            slice.name
+        );
+
+        let state_cell = cells[5];
+        if enabled(slice) {
+            let detail = state_cell.strip_prefix("enabled: ").unwrap_or_else(|| {
+                panic!("{}: expected enabled state, got `{state_cell}`", slice.name)
+            });
+            let mut compared = 0;
+            let mut usage = 0;
+            let mut budget = 0;
+            for part in detail.split(", ") {
+                if let Some(n) = part.strip_suffix(" compared") {
+                    compared = parse_count(n);
+                } else if let Some(n) = part
+                    .strip_suffix(" usage errors")
+                    .or_else(|| part.strip_suffix(" usage error"))
+                {
+                    usage = parse_count(n);
+                } else if let Some(n) = part.strip_suffix(" under other budgets") {
+                    budget = parse_count(n);
+                } else {
+                    panic!("{}: unexpected enabled state clause `{part}`", slice.name);
+                }
+            }
+            let expected = ENABLED_SLICE_REPLAY_COUNTS
+                .iter()
+                .find(|(name, ..)| *name == slice.name)
+                .unwrap_or_else(|| {
+                    panic!("{}: missing from ENABLED_SLICE_REPLAY_COUNTS", slice.name)
+                });
+            assert_eq!(
+                (compared, usage, budget),
+                (expected.1, expected.2, expected.3),
+                "{}: enabled replay counts mismatch",
+                slice.name
+            );
+            assert_eq!(
+                compared + usage + budget,
+                slice.rows.iter().sum::<usize>(),
+                "{}: enabled counts do not sum to selected rows",
+                slice.name
+            );
+        } else {
+            assert!(
+                state_cell == "pending" || state_cell.starts_with("pending ("),
+                "{}: expected pending state, got `{state_cell}`",
+                slice.name
+            );
+        }
+    }
 }
 
 // An observation targeting an unregistered command or a still-pending root
