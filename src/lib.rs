@@ -53,6 +53,7 @@ const _: () = assert!(usize::BITS == 64, "kalyx supports only 64-bit targets");
 
 pub mod algebra;
 pub mod assumptions;
+pub(crate) mod binary64;
 pub mod coefficient;
 pub mod command;
 pub mod context;
@@ -69,6 +70,7 @@ mod registry;
 mod shared;
 pub mod syntax;
 pub mod term;
+mod test_support;
 
 pub use command::{Outcome, Request, execute};
 pub use context::{Context, Limits};
