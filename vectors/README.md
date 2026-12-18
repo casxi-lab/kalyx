@@ -190,8 +190,9 @@ mean no value, so it reads the same under this rule.
 earlier implementation, one for each case file
 `tests/interface/cases/<area>/<name>.toml`, in the order of their paths. For
 each case the export ran the program with the arguments of its case file
-and, for the 14 sessions of its line mode, with the standard input of the
-case, and recorded the exit status and both output streams. Where a case
+and, for the 15 sessions of its line mode (14 with `kind` `-` and 1 usage
+error), with the standard input of the case, and recorded the exit status and
+both output streams. Where a case
 file accepts any text in an output, the row holds the text that the program
 actually wrote.
 
@@ -272,9 +273,8 @@ id	scope	operation	input	limits	cancelled	result	answer
 | `result` | `ok`, or the outcome in kalyx's terms; see [Kinds](#kinds). |
 | `answer` | For `ok`, the value as the earlier implementation displayed it: for `simplify`, the simplified expression; for `parse`, `expand` and `diff`, the function expression, followed by ` where <condition>` when its domain condition is not `true`; for `ask`, `true`, `false` or `unknown`. For any other result, `-`. |
 
-Four of the operations correspond to one kalyx command each, which kalyx
-does not have yet; `expand` corresponds to a kalyx command only for some
-inputs:
+Four of the operations correspond to one kalyx command each; `expand`
+corresponds to a kalyx command only for some inputs:
 
 | `operation` | What the earlier library did | kalyx command |
 | --- | --- | --- |
@@ -539,33 +539,38 @@ memory and shows that the check rejects it.
 ### Slice replay
 
 A slice is the part of the full vectors that one capability of kalyx
-answers. `tests/slices.rs` holds the table of the slices. Each names the
-commands of its command-line cases, by the `command` column of
-`cli_cases.tsv`; the requests of its root calls, by the `request` column of
-`root_calls.tsv`; and the operations of its library observations, by the
-`operation` column of `library.tsv`, each with its kalyx command from the
-table of [Library observations](#library-observations) and the inputs that
-the slice takes, where it does not take all of them. Each slice also states
-the number of rows that it selects in each of the three files, and no row is
-in two slices. Three kinds of rows belong to no slice, and the test neither
-replays them nor counts them as pending: the sessions, which are the cases
-of the line mode, whose command is `repl`, and the two terminal sessions;
-the integration tests, which list tests and record no answers; and the rows
-of the commands, requests and inputs that no slice names. These are the
-227 other command-line cases, among them those of `program`, `cancel`,
-`solve` and `matrix`; the 2,720 `expand` observations of the 85 inputs other
-than the eight polynomial inputs; and the 810 root calls of the requests
-`limit 0+`, `limit +inf`, `integral`, `approximate 2` and `approximate -8`.
-A test checks these numbers.
+answers. `tests/slices.rs` holds the table of the slices (`SLICES`). Each
+selects its command-line cases either by the `command` column of
+`cli_cases.tsv` or, where a slice owns a subset of a shared command (`program`,
+`repl`) or non-dispatch CLI invocations (`--help`, `-`, `unknown`), by an
+explicit list of row `id` values; selects the requests of its root calls by
+the `request` column of `root_calls.tsv`; and selects the operations of its
+library observations by the `operation` column of `library.tsv`, each with its
+kalyx command from the table of [Library observations](#library-observations)
+and the inputs that the slice takes, where it does not take all of them. One
+pending slice, `binary64_scalar_fixtures`, tracks 6 external scalar fixture
+files totaling 1,053 rows and selects 0 rows from `vectors/`. Each slice also
+states the number of rows that it selects in each of the three files, and no
+row is in two slices. Rows outside every slice in the three files are neither
+replayed nor counted as pending: the 6 remaining line-mode `repl` sessions and
+188 other command-line cases of later releases (among them later `program`
+cases, `cancel`, `solve` and `matrix`); the 2,720 `expand` observations of the
+85 inputs other than the eight polynomial inputs; and the 486 root calls of
+the three requests `limit 0+`, `limit +inf` and `integral`. The integration
+test inventory (`integration_tests.tsv`) and the two terminal session
+transcripts (`terminal_session.tsv` and `terminal_collections.tsv`) are not
+selected by the three-file replay table; their release 0.3 subsets are tracked
+by the pending slices below. A test checks these numbers.
 
-A slice is enabled when the dispatch table of the command entry registers
-every command that it names. The test reads this from the command entry,
-which fails a request whose operation the table does not hold with
-`Unsupported`, without a span and before any work. The other slices are
-pending: the test counts their rows, prints the counts and checks them, and
-replays none of them. The test reads the three files once and replays the
-rows of an enabled slice, each row that it runs as one request through
-`execute`:
+A slice is enabled when its entry in `SLICES` is marked enabled and the
+dispatch table of the command entry registers every command that it selects by
+name. The test reads this from the command entry, which fails a request whose
+operation the table does not hold with `Unsupported`, without a span and
+before any work. The other slices are marked pending (so slices with no
+dispatch commands or row-id subsets remain pending until explicitly enabled):
+the test counts their rows, prints the counts and checks them, and replays
+none of them. The test reads the three files once and replays the rows of an
+enabled slice, each row that it runs as one request through `execute`:
 
 - A command-line case takes the input of the request from its arguments,
   the variable from `--var NAME`, or `x` without it, and runs under the
@@ -620,47 +625,65 @@ rows of an enabled slice, each row that it runs as one request through
   The polynomial expansion reads no scope, since a scope assumes a property
   of `x`, which does not change a polynomial, so its rows in all four scopes
   are the same request, without an entry.
-- No request has the form of a root call yet, so a root call of an enabled
-  slice is reported as a difference.
+- A root call of an enabled slice maps to its command request under the default
+  limits: `parse` to `fexpr`, `refine positive` to `f-refine` with `x: positive`,
+  `ask real` to `f-ask` with `property = real`, `differentiate` to `f-diff` with
+  `order = 1`, `series` to `f-series` with `center = 1` and `order = 3`, and
+  `substitute -8` to `f-subs` with `binding = x = -8` (each carrying the row's
+  `scope` when not `none`). Other root-call requests (`approximate 2`,
+  `approximate -8`, `limit 0+`, `limit +inf` and `integral`) have no request
+  form yet and are reported as a difference if replayed directly.
 
-The comparison is the one of `r02.tsv`: a row that is `ok` needs a value
-equal by canonical form to its answer, read with `parse`; a result state
-needs the same state; and an error needs the same kind and, for a
-`ResourceLimit` under `max_work=0`, the field `max_work`. An expected answer
-splits as an answer line holds it: a trailing ` assuming {…}` is its scope,
-written as the role `scope` is, and the text before the first ` where ` is
-the text of its value and the rest its condition. The replay reads and
-compares the text; the condition and the scope are split only, and are
-compared once a kind of value with a condition or a scope exists. An answer
-of a kind that has no comparison yet is a difference. Display text and work
-are never compared, and a row whose outcome kalyx does not define is a
-difference. A negative test corrupts, each in a copy of its file, the answer
-of a library observation, the kind of a command-line case and the outcome of
-a cancelled request, and shows that each gives exactly one difference, at
-its row; another checks the requests that a scope, a property and an order
-give, and the difference of each while its command is pending; and another
-checks the requests of a ring and of a scope argument, a case that stays a
-difference, and the split of a condition and of a scope.
+The replay compares only the answer, the result state and the error kind,
+never display text or work. A row that is `ok` needs a value equal by
+canonical form to its answer, read with `parse`; a result state needs the same
+state; and an error needs the same kind and, for a `ResourceLimit` under
+`max_work=0`, the field `max_work`. An expected answer splits as an answer
+line holds it: a trailing ` assuming {...}` is its scope, written as the role
+`scope` is, and the text before the first ` where ` is the text of its value
+and the rest its condition. The replay compares the parsed value together with
+its split condition and scope where the answer kind carries them; an answer of
+a kind that has no comparison yet is a difference, and a row whose outcome
+kalyx does not define is a difference. A negative test corrupts, each in a
+copy of its file, the answer of a library observation, the kind of a
+command-line case and the outcome of a cancelled request, and shows that each
+gives exactly one difference, at its row; another checks the requests that a
+scope, a property and an order give, and the difference of each while its
+command is pending; and another checks the requests of a ring and of a scope
+argument, a case that stays a difference, and the split of a condition and of
+a scope.
 
 | Slice | Commands | Root-call requests | Library operations | Rows: cases, observations, root calls | State |
 | --- | --- | --- | --- | --- | --- |
 | `exact_numbers` | `eval` | | | 9, 0, 0 | enabled: 7 compared, 2 usage errors |
 | `polynomials` | `expand`, `diff` | | `expand` on the eight inputs of [Library observations](#library-observations) | 5, 256, 0 | enabled: 101 compared, 160 under other budgets |
-| `function_expressions` | `fexpr`, `simplify` | `parse` | `parse`, `simplify` | 7, 3,645, 162 | pending |
-| `questions_and_refinement` | `f-refine`, `ask`, `f-ask` | `refine positive`, `ask real` | `ask` | 3, 2,976, 324 | pending |
-| `substitution` | `f-subs`, `subs`, `at` | `substitute -8` | | 20, 0, 162 | pending |
-| `function_derivatives` | `f-diff`, `rat-diff` | `differentiate` | `diff` | 6, 2,976, 162 | pending |
-| `series` | `f-series` | `series` | | 2, 0, 162 | pending |
-| `univariate_polynomials` | `compose`, `discriminant`, `divrem`, `gcd`, `gcdex`, `resultant`, `squarefree` | | | 16, 0, 0 | pending |
-| `univariate_factorization` | `factor`, `apart` | | | 7, 0, 0 | pending |
-| `multivariate_polynomials` | `mdiff`, `mdiv`, `mfactor`, `mgcd`, `mp-at`, `mpoly`, `msubs`, `poly-ring` | | | 17, 0, 0 | pending |
-| `real_roots` | `roots`, `count-roots`, `refine` | | | 12, 0, 0 | pending |
-| `real_algebraic_numbers` | `alg`, `alg-root`, `radical`, `alg-compare`, `minpoly`, `alg-at` | | | 12, 0, 0 | pending |
-| `complex_algebraic_numbers` | `complex`, `complex-at`, `complex-equal`, `complex-imag`, `complex-minpoly`, `complex-real`, `complex-root`, `complex-roots`, `conjugate`, `norm2`, `principal-root` | | | 19, 0, 0 | pending |
-| `number_fields` | `field-element`, `field-value`, `number-field` | | | 6, 0, 0 | pending |
-| `real_sets_and_inequalities` | `contains`, `ineq`, `interval`, `rel-and`, `rel-not`, `rel-or`, `set`, `set-complement`, `set-difference`, `set-intersect`, `set-union` | | | 19, 0, 0 | pending |
+| `function_expressions` | `fexpr`, `simplify` | `parse` | `parse`, `simplify` | 7, 3,645, 162 | enabled: 1,563 compared, 1 usage error, 2,250 under other budgets |
+| `questions_and_refinement` | `f-refine`, `ask`, `f-ask` | `refine positive`, `ask real` | `ask` | 3, 2,976, 324 | enabled: 1,443 compared, 1,860 under other budgets |
+| `substitution` | `f-subs`, `subs`, `at` | `substitute -8` | | 20, 0, 162 | enabled: 177 compared, 5 usage errors |
+| `function_derivatives` | `f-diff`, `rat-diff` | `differentiate` | `diff` | 6, 2,976, 162 | enabled: 1,283 compared, 1 usage error, 1,860 under other budgets |
+| `series` | `f-series` | `series` | | 2, 0, 162 | enabled: 164 compared |
+| `univariate_polynomials` | `compose`, `discriminant`, `divrem`, `gcd`, `gcdex`, `resultant`, `squarefree` | | | 16, 0, 0 | enabled: 13 compared, 3 usage errors |
+| `univariate_factorization` | `factor`, `apart` | | | 7, 0, 0 | enabled: 6 compared, 1 usage error |
+| `multivariate_polynomials` | `mdiff`, `mdiv`, `mfactor`, `mgcd`, `mp-at`, `mpoly`, `msubs`, `poly-ring` | | | 17, 0, 0 | enabled: 14 compared, 3 under other budgets |
+| `real_roots` | `roots`, `count-roots`, `refine` | | | 12, 0, 0 | enabled: 11 compared, 1 usage error |
+| `real_algebraic_numbers` | `alg`, `alg-root`, `radical`, `alg-compare`, `minpoly`, `alg-at` | | | 12, 0, 0 | enabled: 12 compared |
+| `complex_algebraic_numbers` | `complex`, `complex-at`, `complex-equal`, `complex-imag`, `complex-minpoly`, `complex-real`, `complex-root`, `complex-roots`, `conjugate`, `norm2`, `principal-root` | | | 19, 0, 0 | enabled: 16 compared, 2 usage errors, 1 under other budgets |
+| `number_fields` | `field-element`, `field-value`, `number-field` | | | 6, 0, 0 | enabled: 5 compared, 1 under other budgets |
+| `real_sets_and_inequalities` | `contains`, `ineq`, `interval`, `rel-and`, `rel-not`, `rel-or`, `set`, `set-complement`, `set-difference`, `set-intersect`, `set-union` | | | 19, 0, 0 | enabled: 19 compared |
+| `numerical_evaluation` | `approx`, `round` | `approximate 2`, `approximate -8` | | 4, 0, 324 | pending |
+| `binary64_scalar_fixtures` | | | | 0, 0, 0 | pending (6 external fixture files, 1,053 rows) |
+| `collections` | `col-concat`, `col-contains`, `col-elem`, `col-equal`, `col-field`, `col-len`, `col-lookup`, `col-slice` | | | 15, 0, 0 | pending |
+| `session_environment` | `assume`, `assumptions` | | | 4, 0, 0 | pending |
+| `command_line` | `-`, `--help`, `unknown` (8 by id) | | | 8, 0, 0 | pending |
+| `programs` | `program` (7 by id) | | | 7, 0, 0 | pending |
+| `terminal_session` | `program`, `repl` (10 by id) | | | 10, 0, 0 | pending |
 
-The two enabled slices hold the commands of release 0.1, and their rows
-replay without a difference. The 13 pending slices hold 146 command-line
-cases, 9,597 library observations and 972 root calls, and name commands
-that kalyx does not have yet.
+The 15 enabled slices hold 160 command-line cases, 9,853 library observations
+and 972 root calls (10,985 rows total), and replay with all specification
+differences accounted for in `tests/slices.rs`. The 7 pending slices hold 48
+command-line cases, 0 library observations and 324 root calls in `vectors/`
+(372 rows total; `binary64_scalar_fixtures` tracks 6 external scalar fixture
+files totaling 1,053 rows outside `vectors/`, and the pending slices also
+cover 185 integration test inventory rows, 222 rows of `terminal_session.tsv`
+and 28 rows of `terminal_collections.tsv`). A test in `tests/slices.rs` parses
+the table above and asserts that it matches `SLICES` row for row.
