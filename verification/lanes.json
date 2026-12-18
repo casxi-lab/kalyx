@@ -11,7 +11,7 @@
         "Kalyx.SpecTests.Fields",
         "Kalyx.Statements.Fields"
       ],
-      "budget": 2400
+      "budget": 600
     },
     {
       "name": "terms",
@@ -22,7 +22,7 @@
         "Kalyx.SpecTests.Terms",
         "Kalyx.Statements.Terms"
       ],
-      "budget": 2400
+      "budget": 900
     },
     {
       "name": "polynomials",
@@ -33,7 +33,7 @@
         "Kalyx.SpecTests.Polynomials",
         "Kalyx.Statements.Polynomials"
       ],
-      "budget": 2400
+      "budget": 840
     },
     {
       "name": "multivariate",
@@ -44,7 +44,7 @@
         "Kalyx.SpecTests.Multivariate",
         "Kalyx.Statements.Multivariate"
       ],
-      "budget": 2400
+      "budget": 780
     }
   ]
 }
