@@ -17,7 +17,11 @@ format of the library, the line that the command entry writes for the
 outcome of a request, the section [value kinds](#value-kinds) the table of
 the kinds of values that a line writes, and the last section,
 [the command-line program](#the-command-line-program), the forms of the
-program `kalyx`, its line format and its exit statuses.
+program `kalyx`, its line format and its exit statuses. The planned release 0.3
+additive grammar extensions are stated in
+[release 0.3 grammar extensions](#release-03-grammar-extensions-planned) and
+detailed with per-production examples in
+[the syntax contract](components/syntax/contract.md#planned-release-03-grammar-extensions).
 
 **Status.** The grammar of this release reads value expressions (numbers, the
 named constants `pi` and `i`, `undefined`, identifiers, calls of registered
@@ -266,6 +270,256 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
   `scope_input`, brackets (including bracket interval notation such as
   `[0, 1)`), bare `inf` or `empty` in `set_input`, and operators outside ASCII
   are not part of the grammar and are syntax errors.
+
+### Release 0.3 grammar extensions (planned)
+
+Release 0.3 extends the input grammar additively without altering any release
+0.1 or 0.2 production, entry-point signature, or canonical form. The six
+non-scope entry points (`parse`, `parse_condition`, `parse_binding`,
+`parse_real_set`, `parse_number_field`, and `parse_field_element`) keep their
+exact release 0.1 and 0.2 behavior, error spans, and work charges byte for
+byte. `parse_scope` is extended additively to accept conjunction (`&`) and
+negation (`!`) of property masks, and five new strongly typed entry points are
+planned in `kalyx::syntax` (with `source` first and `context` last, and no new
+crate-root re-exports):
+
+- `parse_literal(source, context) -> Result<Value>` (`literal_input`)
+- `parse_user_function(source, user_calls, context) -> Result<CompiledFunction>` (`fn_input`)
+- `parse_program(source, user_calls, context) -> Result<CompiledProgram>` (`program_input`)
+- `parse_call(source, user_calls, context) -> Result<CompiledCall>` (`call_input`)
+- `parse_with_calls(source, user_calls, context) -> Result<CompiledExpr>` (`input` with `UserCallTable`)
+
+#### Additive ISO EBNF
+
+The productions below extend `scope_input` and `fact`, add `user_call` as an
+additive alternative of `value_call` under `parse_with_calls`, and define the
+new release 0.3 start symbols and nonterminals alongside the release 0.1 and
+0.2 grammar above:
+
+```text
+(* Extended scope productions: incremental & and unary ! *)
+scope_input     = fact , { "," , fact } ;
+fact            = identifier , ":" , prop_conj ;
+prop_conj       = prop_lit , { "&" , prop_lit } ;
+prop_lit        = [ "!" ] , property_name ;
+
+(* New top-level start symbols *)
+literal_input   = lit_expr ;
+fn_input        = fn_def ;
+program_input   = [ "program" ] , block ;
+call_input      = call_form ;
+
+(* Additive call alternative for parse_with_calls *)
+user_call       = ? a function name held by the caller's UserCallTable ?
+                , "(" , [ expression , { "," , expression } ] , ")" ;
+
+(* Collection and string literals *)
+lit_expr        = lit_term , { ( "+" | "-" ) , lit_term } ;
+lit_term        = lit_unary , { ( "*" | "/" ) , lit_unary } ;
+lit_unary       = "-" , lit_unary | lit_power ;
+lit_power       = lit_primary , [ "^" , lit_unary ] ;
+lit_primary     = number | string_lit | truth_lit
+                | list_lit | tuple_lit | record_lit | map_lit
+                | lit_call | identifier | "(" , lit_expr , ")" ;
+lit_call        = identifier , "(" , [ lit_expr , { "," , lit_expr } ] , ")" ;
+truth_lit       = "true" | "false" ;
+integer_lit     = digit , { digit } ;
+string_lit      = ? double-quoted UTF-8 string token with fixed escape set ? ;
+list_lit        = "[" , [ lit_expr , { "," , lit_expr } ] , "]"
+                | "list" , "(" , [ lit_expr , { "," , lit_expr } ] , ")" ;
+tuple_lit       = "(" , ")"
+                | "(" , lit_expr , "," , [ lit_expr , { "," , lit_expr } ] , ")"
+                | "tuple" , "(" , [ lit_expr , { "," , lit_expr } ] , ")" ;
+record_lit      = "{" , record_entry , { "," , record_entry } , "}"
+                | "record" , "(" , [ record_entry , { "," , record_entry } ] , ")" ;
+record_entry    = record_key , ":" , lit_expr ;
+record_key      = identifier ;
+map_lit         = "{" , "}"
+                | "{" , map_entry , { "," , map_entry } , "}"
+                | "map" , "(" , [ map_entry , { "," , map_entry } ] , ")" ;
+map_entry       = map_key , ":" , lit_expr ;
+map_key         = truth_lit | [ "-" ] , integer_lit | string_lit ;
+
+(* User functions and programs *)
+fn_def          = "fn" , identifier , "(" , [ param_list ] , ")"
+                , ( "=" , expression | ":=" , block ) ;
+param_list      = identifier , { "," , identifier } ;
+block           = "{" , stmt , { ";" , stmt } , "}" ;
+stmt            = let_stmt | fn_def | for_stmt | return_stmt | if_stmt | prog_expr ;
+let_stmt        = "let" , identifier , "=" , prog_expr ;
+for_stmt        = "for" , identifier , "in" , prog_expr , "do" , block ;
+return_stmt     = "return" , prog_expr ;
+if_stmt         = "if" , prog_cond , "then" , block , "else" , block ;
+call_form       = "call" , identifier , "(" , [ prog_expr , { "," , prog_expr } ] , ")" ;
+prog_expr       = call_form | lit_expr ;
+prog_cond       = lit_condition | prog_expr ;
+lit_condition   = truth_lit
+                | "not" , "(" , lit_condition , ")"
+                | ( "and" | "or" ) , "(" , lit_condition , "," , lit_condition , { "," , lit_condition } , ")"
+                | ( "defined" | property_head ) , "(" , lit_expr , ")"
+                | lit_expr , relation , lit_expr ;
+```
+
+#### Lexical domains and reserved tokens
+
+The lexer partitions token recognition into three modes so release 0.1 and 0.2
+entry points never observe new tokens:
+
+- `LexMode::Core`: used by `parse`, `parse_condition`, `parse_binding`,
+  `parse_real_set`, `parse_number_field`, `parse_field_element`, and
+  `parse_with_calls`. Recognizes only the release 0.1 and 0.2 token set.
+- `LexMode::Scope`: used by `parse_scope`. Recognizes `:` plus `&` and unary
+  `!` for composite and negated assumption masks.
+- `LexMode::Extended`: used by `parse_literal`, `parse_user_function`,
+  `parse_program`, and `parse_call`. Recognizes `[`, `]`, `{`, `}`, `"`, `:`,
+  `:=`, and `;` in addition to the core operators.
+
+| Token | Release 0.1-0.2 status | Release 0.3 mode | Release 0.3 syntactic role | Compatibility |
+| --- | --- | --- | --- | --- |
+| `[`, `]` | `Syntax` | `Extended` | List literals `[e1, ...]` and `[]` in `literal_input` and `program_input` | All 7 existing entry points still report `Syntax` at the same span |
+| `{`, `}` | `Syntax` | `Extended` | 1. Record/Map literals `{k: v}` and `{}` in value position; 2. statement blocks `{ stmt ; ... }` after `program`, `fn ... :=`, `then`, `else`, and `do` | All 7 existing entry points still report `Syntax`; literal and block positions are syntactically disjoint |
+| `"` | `Syntax` | `Extended` | Single-token UTF-8 string literals `"..."` | All 7 existing entry points still report `Syntax` |
+| `:` | `scope_input` only | `Scope`, `Extended` | `sym: prop_conj` in `scope_input`; key-value separator `k: v` in `Extended` | The 6 non-scope entry points still report `Syntax`; positive `scope_input` unchanged |
+| `:=` | `Syntax` (at `:`) | `Extended` | Delayed function definition `fn f(x) := { ... }` only | Not enabled in `Scope` (`x: =` already fails); zero conflict |
+| `=` | `binding_input`, `substitute` | All modes | Binding only (`binding_input`, `substitute`, `fn f(x) = EXPR`, local `let x = e`); never an equation or assignment expression | Identical to releases 0.1 and 0.2 |
+| `;` | `Syntax` | `Extended` | Sole statement separator inside `block` (no empty statements, no trailing `;`; rejected inside `[...]`) | All 7 existing entry points still report `Syntax` |
+| `&`, bare `!` | `Syntax` (except `!=`) | `Scope` only | Composite and negated masks `complex&!real`, `!real` (rejects `!!real`) | All other entry points still report `Syntax` |
+| `|` | `Syntax` | None (reserved) | Not accepted in release 0.3; reserved for future set-builder and pattern-alternation syntax | All entry points report `Syntax` |
+| `.` | Consumed by numbers | Unchanged | Release 0.3 does not accept `r.field`; dot-consumption rules for numbers stay unchanged | Byte-for-byte identical to releases 0.1 and 0.2 |
+
+#### Positional keyword rules
+
+Every new release 0.3 keyword is positional or restricted to its own start
+symbol; none is reserved globally in `input`:
+
+| Word class | `input` value position | Followed by `(` | `condition_input` | `literal_input` / `program_input` | Symbol, binding, parameter, or `fn` name slot |
+| --- | --- | --- | --- | --- | --- |
+| `pi`, `i` | Named constant | `Syntax` | Constant in comparison operand | Named constant | `Unsupported` |
+| `undefined` | Lazy `piecewise` primary; `OutsideDomain` if evaluated | `Syntax` | Not a condition | Same as `input` | `Unsupported` |
+| 11 registered functions; 5 special forms and algebraic heads (`piecewise`, `derivative`, `substitute`, `root`, `croot`) | Ordinary symbol | Built-in call, special form, or algebraic literal | Same in value position | Same in value position | `fn` name fails with `InvalidBinding`; ordinary name elsewhere |
+| `list`, `tuple`, `record`, `map` | Ordinary symbol | `Syntax` in `input`; collection constructor in `Extended` | Same as `input` | Collection constructor before `(`; ordinary symbol when bare | `fn` name fails with `InvalidBinding`; ordinary name elsewhere |
+| `true`, `false` | Ordinary symbol | `Syntax` | Truth literal at condition start; `(true)` is a symbol in comparisons | Bare `Truth` literal (and `MapKey::Bool`); `unknown` is always an ordinary symbol | `fn` name fails with `InvalidBinding`; ordinary name elsewhere |
+| `not`, `and`, `or`, `defined`, `is_<property>` | Ordinary symbol | `Syntax` in `input` | Connective or predicate before `(` | Same in condition position; ordinary symbol when bare in value position | `fn` name fails with `InvalidBinding`; ordinary name elsewhere |
+| `fn`, `program`, `call` | Ordinary symbol | `Syntax` in `input` (unless in `UserCallTable`) | Same as `input` | Keyword only at start of `fn_input`, `program_input`, `call_input`, or statement/call position | Ordinary name |
+| `let`, `for`, `in`, `do`, `return`, `if`, `then`, `else` | Ordinary symbol | Same as above | Same as `input` | Keyword only in block statement positions of `program_input` | Ordinary name |
+| `reals`, `union`, `Icc`..`Iio`, `field`, `field_element` | Ordinary symbol | Valid only in their own start symbols | Same as `input` | Ordinary symbol (zero conflict with `union`) | Ordinary name |
+
+#### Extended scope masks, literals, strings, and programs
+
+- **Extended assumption scopes (`scope_input`).** Each fact maps an identifier
+  to a non-empty `&`-separated conjunction of positive or negated property
+  names (`[ "!" ] , property_name`). Double negation (`!!real`) is a syntax
+  error. Literals are applied left to right through `Assumptions::with`,
+  failing with `ContradictoryAssumptions` when the resulting six-class mask is
+  empty. Together, `&` and `!` cover all 26 constructible non-trivial masks of
+  `Assumptions::mask_basis` (14 positive-intersection masks and 12
+  negated-literal masks, such as mask 32 displayed canonically as `x: !real`,
+  to which `x: complex&!real` also parses), eliminating `Fault(Internal)` from
+  scope formatting and enabling canonical round-trip of `assumption-scope`.
+- **Collection literals and canonical text display.** Lists, tuples, records,
+  and maps accept both bracket shorthand and explicit constructors:
+  - List: `[e1, ...]` / `[]` and `list(e1, ...)` / `list()`.
+  - Tuple: `()` / `(e,)` / `(e1, e2, ...)` and `tuple()` / `tuple(e)` /
+    `tuple(e1, e2, ...)`. A single parenthesized expression `(e)` remains a
+    grouping expression, not a 1-tuple.
+  - Record: non-empty `{ident: v, ...}` (where `ident` is neither `true` nor
+    `false`) and `record(ident: v, ...)` / `record()`. An empty record must be
+    written `record()`; inside `record(...)`, `record(true: v)` is valid, while
+    brace `{true: v}` parses as a `Bool`-keyed map.
+  - Map: empty `{}` (which denotes the empty map `map()`), `{map_key: v, ...}`,
+    and `map(map_key: v, ...)` / `map()`. A `map_key` accepts only `Bool`
+    (`true`/`false`), `Integer` (`[ "-" ] , integer_lit`), and `Text`
+    (`string_lit`); `unknown` has no input literal and is rejected as a map
+    key. Map keys canonicalize in ascending `Bool < Integer < Text` order, and
+    duplicate keys (including `-0` and `0`) or duplicate record fields fail
+    during reading with `Fault(InvalidBinding)`.
+  - Canonical text display always uses constructor forms (`list(...)`,
+    `tuple(...)`, `record(...)`, `map(...)`, and `"..."`), so nested lists
+    render as `list(list(1, 2), list(3, 4))` and never collide with future
+    matrix notation.
+- **String literals (`string_lit`).** Delimited by ASCII `"` and lexed as a
+  single token in `LexMode::Extended` so internal `;`, `|`, `{}`, `then`, or
+  option text are literal character data. Unterminated strings fail with
+  `Syntax` spanning `open_quote..source.len()`. Raw Unicode control characters
+  (`char::is_control()`) are rejected with `Syntax` at the character's byte
+  span. The exact escape set is `\"`, `\\`, `\n`, `\r`, `\t`, and `\u{H...}`
+  (1 to 6 ASCII hexadecimal digits denoting a valid Unicode scalar value,
+  rejecting surrogates `D800..=DFFF` and values above `10FFFF`); every other
+  `\X` (including `\0` and `\xHH`) fails with `Syntax` at the escape span.
+  Valid non-control UTF-8 scalars are stored verbatim without NFC or NFD
+  normalization. Canonical text display uses the five short escapes for `"`,
+  `\`, `\n`, `\r`, `\t` and lowercase `\u{<hex>}` without leading zeros for
+  every other `char::is_control()` scalar.
+- **User functions, programs, and `UserCallTable`.** `fn_def` defines an
+  immediate expression function with `=` or a delayed block function with `:=`,
+  taking zero or more distinct non-reserved parameters (none equal to the
+  function name, no trailing comma). `program_input` accepts an optional
+  `program` keyword before a non-empty `block`. `call_input` uses uniform
+  parenthesized comma-separated arguments `call name(arg1, ...)`. Inside
+  `block`, `;` is the sole statement separator (no empty block, no trailing
+  `;`, no `;;`; `|` is rejected). `return` and `if ... then { ... } else { ... }`
+  are tail-only within their enclosing block; `if-zero` and parenthesized
+  conditions such as `if (e == 0) then { ... } else { ... }` are rejected.
+  Call resolution checks built-in heads first and then the caller-supplied
+  read-only, `dyn`-free `UserCallTable` (`name -> arity`); `crate::registry`
+  holds zero user-function entries. Defining `fn NAME(...)` rejects all five
+  built-in shadowing categories during reading: reserved names (`pi`, `i`,
+  `undefined`) fail with `Unsupported`; the 11 registered functions, 5 special
+  forms and algebraic heads, 4 collection constructors, and condition heads
+  plus `true`/`false` fail with `InvalidBinding`. Arity mismatches at call
+  sites fail during reading with `Syntax` spanning the whole call.
+- **Span-free canonical program AST.** `parse_user_function` and
+  `parse_program` produce canonical representations carrying no source text,
+  whitespace, or byte spans, shared with
+  [stable value encoding and digests](components/encoding/contract.md):
+
+```text
+CompiledProgram  := { body: ProgramBody }
+CompiledFunction := { name: Ident, params: Vec<Ident>, body: FnBody }
+FnBody           := Immediate(SyntaxExpr) | Delayed(ProgramBody)
+ProgramBody      := { statements: Vec<Stmt> }         // non-empty
+Stmt             := Expr(ProgExpr)
+                  | Let { name: Ident, value: ProgExpr }
+                  | LocalFn(CompiledFunction)
+                  | For { var: Ident, source: ProgExpr, body: ProgramBody }
+                  | Return(ProgExpr)                  // tail-only in statements
+                  | If { cond: ProgCond, then_body: ProgramBody, else_body: ProgramBody } // tail-only
+ProgExpr         := Lit(LiteralExpr) | Call { name: Ident, args: Vec<ProgExpr> }
+ProgCond         := Cond(LitCondition) | Expr(ProgExpr)
+```
+
+- **Explicit exclusions and future reservations.**
+  - **No `r.field` dot field access in release 0.3.** Release 0.3 explicitly
+    does not accept dot field-access syntax (`r.field`). Record field lookup
+    uses `col-field`, neither `Term` nor `ProgramBody` includes a dot-access
+    node, and the lexer's dot-handling path is unchanged. If a later release
+    adds `.ident` field access, three disjoint lexical rules prevent any
+    conflict with numeric dot consumption or release 0.7 numeric literals
+    (`.5`, `1.`, `1e-3`): (L1) any token starting with an ASCII digit greedily
+    consumes all contiguous `[A-Za-z0-9_.]` as one `Number` token (`1.`,
+    `1e-3`, and `1.field` are never split); (L2) a leading `.` followed by an
+    ASCII digit greedily consumes `[A-Za-z0-9_.]` as one `Number` token (`.5`
+    is one number and `r.5` is `Ident("r")` followed by `Number(".5")`,
+    rejected by juxtaposition); (L3) a `.` not followed by an ASCII digit
+    terminates an identifier cleanly and would emit a separate `Dot` token only
+    in an extended mode, leaving `LexMode::Core` and `LexMode::Scope`
+    completely unchanged.
+  - **No matrix or vector linear syntax in release 0.3.** Release 0.3 does not
+    add linear syntax for matrices or vectors; `[[1, 2], [3, 4]]` parses as a
+    list of lists and displays canonically as `list(list(1, 2), list(3, 4))`.
+    Three conflict-free additive paths remain open for release 0.4: explicit
+    constructors (`matrix(...)`, `vector(...)`, `zeros(...)`), dedicated start
+    symbols (`matrix_input`, `vector_input`), and row-semicolon brackets
+    (`[a, b; c, d]`, since `;` is rejected inside `[...]` in release 0.3).
+- **Flat depth and node charging.** Containers (`[...]`, `(...)`, `{...}`,
+  `list(...)`, `tuple(...)`, `record(...)`, `map(...)`) and blocks (`{...}`)
+  increment syntax depth by 1 on their opening delimiter and reset to
+  `container_level + 1` after each `,` or `;`, so a 1,000-element list or
+  1,000-statement block has syntax depth 2; every syntax node checks
+  `max_nodes` via `Storage::new(count, 0)` and charges 1 work unit. See
+  [the syntax contract](components/syntax/contract.md#planned-release-03-grammar-extensions)
+  for full spans, error ordering, and per-production positive and negative
+  examples.
 
 ## From syntax to terms
 
