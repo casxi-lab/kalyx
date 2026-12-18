@@ -17,6 +17,7 @@ use super::process::Ran;
 use super::run::{self, Gate};
 use super::toolchain::environment::{Tool, text};
 use super::toolchain::{self, sha256};
+use super::vendor;
 
 /// The extraction configuration, `verification/extraction.toml`: how Charon
 /// compiles each crate that the gate extracts.
@@ -138,6 +139,9 @@ pub struct Request<'a> {
     pub work: &'a Path,
     /// The triple for which Cargo compiles the package, or none for the host.
     pub triple: Option<&'a str>,
+    /// Optional read-only vendor directory for offline crates.io replacement
+    /// on the root package, or none for crates with no registry dependencies.
+    pub vendor: Option<&'a Path>,
 }
 
 /// The fields of `translation.json` that the gate reads; Aeneas writes all of
@@ -346,6 +350,9 @@ pub fn extract(gate: &Gate, request: &Request) -> Result<Extraction, String> {
         .iter()
         .flat_map(|triple| ["--target", triple]);
     charon_args.extend(triple.map(str::to_string));
+    if let Some(vendor_dir) = request.vendor {
+        charon_args.extend(vendor::cargo_config_args(vendor_dir)?);
+    }
     // Aeneas runs on one thread (`-sequential`): its pool of threads takes a
     // time that varies with the load and, after an internal exception, can
     // report errors in other functions.
@@ -578,6 +585,7 @@ mod tests {
                 opaque: &opaque,
                 work: &work,
                 triple: None,
+                vendor: None,
             };
             let extracted = extract(gate, &request);
             let stopped = extracted.as_ref().err().cloned();
@@ -597,6 +605,56 @@ mod tests {
             work,
             fixture,
         }
+    }
+
+    #[test]
+    fn vendor_directory_adds_offline_cargo_source_replacement_args() {
+        let fixture = Fixture::new("extract-vendor");
+        fixture.write("verification/qualification/src/lib.rs", "pub fn f() {}\n");
+        fixture.commit_all();
+        fixture.tool("charon", WRITES_LLBC);
+        fixture.tool("aeneas", WRITES_TRANSLATION);
+        let start_from = vec!["crate::f".to_string()];
+        let opaque = Vec::new();
+        let vendor_dir = Path::new("/kalyx-vendor");
+        let phases = vec![phase("qualification", LONG, &[UNIT], |gate| {
+            let package = gate.source().join(gate.layout().qualification);
+            let work = gate.work().join("cases/f");
+            let request = Request {
+                unit: UNIT,
+                module: "Qual.F",
+                package: &package,
+                start_from: &start_from,
+                opaque: &opaque,
+                work: &work,
+                triple: Some("aarch64-unknown-linux-gnu"),
+                vendor: Some(vendor_dir),
+            };
+            let _ = extract(gate, &request)?;
+            gate.conclude(UNIT, (Status::Verified, None));
+            Ok(())
+        })];
+        let done = gate(&fixture, &[], phases);
+        let charon = done
+            .receipt
+            .commands
+            .iter()
+            .find(|cmd| cmd.site == Site::Charon)
+            .expect("charon command");
+        assert!(
+            charon
+                .argv
+                .contains(&"source.crates-io.replace-with=\"vendored-sources\"".to_string()),
+            "{:?}",
+            charon.argv
+        );
+        assert!(
+            charon
+                .argv
+                .contains(&"source.vendored-sources.directory=\"/kalyx-vendor\"".to_string()),
+            "{:?}",
+            charon.argv
+        );
     }
 
     fn extract_with(label: &str, charon: &str, aeneas: &str) -> Extracted {
@@ -1252,6 +1310,7 @@ mod tests {
                     opaque: &[],
                     work: &work,
                     triple: None,
+                    vendor: None,
                 };
                 result = Some(extract(gate, &request).map(|_| ()));
                 Ok(())

@@ -29,6 +29,7 @@ pub mod run;
 pub mod storage;
 pub mod toolchain;
 pub mod vectors;
+pub mod vendor;
 pub mod waiver;
 
 use std::collections::BTreeSet;
@@ -203,6 +204,11 @@ pub const COMMANDS: &[Command] = &[
         about: "Replay the test vectors of COMPONENT, or of each component whose contract names a replay, through its specification with the pinned Lean, and compare the results line by line with those that its host tests wrote",
         subcommands: &[],
     },
+    Command {
+        name: "vendor",
+        about: "Fetch (or read from --cache) and verify every crates.io dependency locked in Cargo.lock against guard/crates.txt and its SHA-256 checksum into --out DIR, for read-only mounting inside the offline proof container",
+        subcommands: &[],
+    },
 ];
 
 /// The command line of `cargo xtask formal`, with the texts of [`COMMANDS`].
@@ -255,6 +261,7 @@ fn cli() -> clap::Command {
         .subcommand(merge::cli(about("merge")))
         .subcommand(receipt::cli(about("receipt")))
         .subcommand(vectors::cli(about("vectors")))
+        .subcommand(vendor::cli(about("vendor")))
 }
 
 /// The flag of the commands that run the gate, which keeps the work
@@ -321,6 +328,7 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
             inventory::command(root, layout(matches), matches.get_flag("write"))
         }
         Some(("vectors", matches)) => vectors::command(root, &Layout::PRODUCTION, matches),
+        Some(("vendor", matches)) => vendor::command(root, matches),
         _ => {
             let _ = cli().print_help();
             ExitCode::SUCCESS
@@ -585,6 +593,21 @@ mod tests {
         assert!(help.to_string().contains("--event <PATH>"), "{help}");
         let help = read(&["vectors", "--help"]).expect_err("the help");
         assert!(help.to_string().contains("[COMPONENT]"), "{help}");
+        let matches =
+            read(&["vendor", "--out", "v", "--cache", "c"]).expect("a valid vendor command");
+        let (name, matches) = matches.subcommand().expect("a subcommand");
+        assert_eq!(name, "vendor");
+        assert_eq!(
+            matches.get_one::<PathBuf>("out").map(PathBuf::as_path),
+            Some(Path::new("v"))
+        );
+        assert_eq!(
+            matches.get_one::<PathBuf>("cache").map(PathBuf::as_path),
+            Some(Path::new("c"))
+        );
+        let help = read(&["vendor", "--help"]).expect_err("the help");
+        assert!(help.to_string().contains("--out <DIR>"), "{help}");
+        assert_eq!(read(&["vendor"]).expect_err("missing --out").exit_code(), 2);
     }
 
     #[test]

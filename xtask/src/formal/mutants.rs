@@ -427,11 +427,14 @@ fn prepare(
             work.join("check"),
             ["check", "--lib", "--locked", "--quiet"],
         );
-        let args = Vec::from_iter(
+        let mut args = Vec::from_iter(
             args.iter()
                 .chain(&["--target", layout.triple])
                 .map(|a| a.to_string()),
         );
+        if let Some(vendor_dir) = gate.vendor() {
+            args.extend(super::vendor::cargo_config_args(vendor_dir)?);
+        }
         let tool = Tool::Charon {
             target_dir: &target_dir,
         };
@@ -463,6 +466,7 @@ fn prepare(
         opaque: &opaque,
         work: &work.join("extract"),
         triple: Some(layout.triple),
+        vendor: gate.vendor(),
     };
     let extraction = extract::extract(gate, &request)?;
     let untranslated = |why: String| Ok(Ready::Told(Judged::Untranslated(why)));

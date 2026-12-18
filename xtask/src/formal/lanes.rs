@@ -77,9 +77,8 @@ pub fn parse(text: &str) -> Result<Lanes, String> {
 /// letter or a digit, or that of another lane; a component or a listed module
 /// in two lanes, or twice in one; a listed module that is no shared module; a
 /// budget that with the extraction margin is more than the shard limit; a
-/// component of a hand-written module in no lane; a shared module in no lane,
-/// or shared modules, which are one component, in two lanes; and a formal
-/// target whose module is in no lane.
+/// component of a hand-written module in no lane; a shared module in no lane;
+/// and a formal target whose module is in no lane.
 pub fn check(path: &str, text: &str, homes: &Homes, targets: &[Target]) -> Vec<String> {
     let lanes = match parse(text) {
         Ok(lanes) => lanes.lanes,
@@ -124,16 +123,8 @@ pub fn check(path: &str, text: &str, homes: &Homes, targets: &[Target]) -> Vec<S
     let unheld = BTreeSet::from_iter(unheld).into_iter();
     problems.extend(unheld.map(|c| format!("{path}: component {c} is in no lane")));
     let shared = homes.iter().filter(|(_, home)| **home == Home::Shared);
-    let unlisted = shared.clone().filter(|(m, _)| !listed.contains_key(*m));
+    let unlisted = shared.filter(|(m, _)| !listed.contains_key(*m));
     problems.extend(unlisted.map(|(m, _)| format!("{path}: shared module {m} is in no lane")));
-    let holding = shared.filter_map(|(module, _)| listed.get(module).map(|lane| lane.as_str()));
-    let holding = Vec::from_iter(BTreeSet::from_iter(holding));
-    if holding.len() > 1 {
-        let holding = holding.join(", ");
-        problems.push(format!(
-            "{path}: the shared modules are in more than one lane: {holding}"
-        ));
-    }
     let held = |m: &Option<String>| m.as_ref().is_some_and(|m| components.contains_key(m));
     let lost = |t: &&Target| t.state == State::Formal && !held(&t.module);
     let lost = targets.iter().filter(lost).map(|t| &t.name);

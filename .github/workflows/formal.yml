@@ -571,6 +571,9 @@ jobs:
             echo "== build xtask, started $(date -u +%FT%TZ)"
             rustup toolchain install
             cargo build --locked --manifest-path xtask/Cargo.toml
+            echo "== fetch and verify vendored crates"
+            rm -rf "$RUNNER_TEMP/vendor"
+            xtask/target/debug/xtask formal vendor --out "$RUNNER_TEMP/vendor"
           } 2>&1 | tee -a artifacts/formal/job.txt
 
       # The comparator runs this copy of xtask, mounted read-only: the base
@@ -589,10 +592,15 @@ jobs:
           read -r -a gate_flags <<< "$GATE_FLAGS"
           docker run --rm -i "${gate_flags[@]}" --user "$(id -u):$(id -g)" \
             --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE:ro" --workdir "$GITHUB_WORKSPACE" \
+            --volume "$RUNNER_TEMP/vendor:/kalyx-vendor:ro" \
             "$IMAGE" bash -s 2>&1 <<'PROBE' | tee -a artifacts/formal/job.txt
           [ "$(id -u)" != 0 ] || { echo "FAILED: the container runs as root"; exit 1; }
           grep -q '^CapBnd:[[:space:]]*0*$' /proc/self/status || { echo "FAILED: capabilities"; exit 1; }
           [ "$(ls /sys/class/net)" = lo ] || { echo "FAILED: the container has a network"; exit 1; }
+          if touch /kalyx-vendor/.probe 2>/dev/null; then
+            echo "FAILED: /kalyx-vendor is writable"
+            exit 1
+          fi
           "$PWD/xtask/target/debug/xtask" help > /dev/null
           echo "the probe passed"
           PROBE
@@ -614,6 +622,7 @@ jobs:
             docker run --rm --name "formal-lane-$NAME-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "${gate_flags[@]}" \
             --user "$(id -u):$(id -g)" \
             --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" --workdir "$GITHUB_WORKSPACE" \
+            --volume "$RUNNER_TEMP/vendor:/kalyx-vendor:ro" --env KALYX_FORMAL_VENDOR=/kalyx-vendor \
             --env GITHUB_REF --env GITHUB_RUN_ID --env GITHUB_RUN_ATTEMPT --env KALYX_FORMAL_TRIGGER \
             --env KALYX_FORMAL_IMAGE="$IMAGE" \
             "$IMAGE" "$GITHUB_WORKSPACE/xtask/target/debug/xtask" formal run --shard "$PART" --keep
@@ -813,6 +822,9 @@ jobs:
             echo "== build xtask, started $(date -u +%FT%TZ)"
             rustup toolchain install
             cargo build --locked --manifest-path xtask/Cargo.toml
+            echo "== fetch and verify vendored crates"
+            rm -rf "$RUNNER_TEMP/vendor"
+            xtask/target/debug/xtask formal vendor --out "$RUNNER_TEMP/vendor"
           } 2>&1 | tee -a artifacts/formal/job.txt
 
       # The probe of the job `formal scoped`.
@@ -823,10 +835,15 @@ jobs:
           read -r -a gate_flags <<< "$GATE_FLAGS"
           docker run --rm -i "${gate_flags[@]}" --user "$(id -u):$(id -g)" \
             --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE:ro" --workdir "$GITHUB_WORKSPACE" \
+            --volume "$RUNNER_TEMP/vendor:/kalyx-vendor:ro" \
             "$IMAGE" bash -s 2>&1 <<'PROBE' | tee -a artifacts/formal/job.txt
           [ "$(id -u)" != 0 ] || { echo "FAILED: the container runs as root"; exit 1; }
           grep -q '^CapBnd:[[:space:]]*0*$' /proc/self/status || { echo "FAILED: capabilities"; exit 1; }
           [ "$(ls /sys/class/net)" = lo ] || { echo "FAILED: the container has a network"; exit 1; }
+          if touch /kalyx-vendor/.probe 2>/dev/null; then
+            echo "FAILED: /kalyx-vendor is writable"
+            exit 1
+          fi
           "$PWD/xtask/target/debug/xtask" help > /dev/null
           echo "the probe passed"
           PROBE
@@ -847,6 +864,7 @@ jobs:
             docker run --rm --name "formal-$KEY-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "${gate_flags[@]}" \
             --user "$(id -u):$(id -g)" \
             --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" --workdir "$GITHUB_WORKSPACE" \
+            --volume "$RUNNER_TEMP/vendor:/kalyx-vendor:ro" --env KALYX_FORMAL_VENDOR=/kalyx-vendor \
             --env GITHUB_REF --env GITHUB_RUN_ID --env GITHUB_RUN_ATTEMPT --env KALYX_FORMAL_TRIGGER \
             --env KALYX_FORMAL_IMAGE="$IMAGE" \
             "$IMAGE" "$GITHUB_WORKSPACE/xtask/target/debug/xtask" formal run --shard "$PART"
@@ -1097,6 +1115,9 @@ jobs:
             echo "== build xtask, started $(date -u +%FT%TZ)"
             rustup toolchain install
             cargo build --locked --manifest-path xtask/Cargo.toml
+            echo "== fetch and verify vendored crates"
+            rm -rf "$RUNNER_TEMP/vendor"
+            xtask/target/debug/xtask formal vendor --out "$RUNNER_TEMP/vendor"
           } 2>&1 | tee -a artifacts/formal/job.txt
 
       # The same probe as that of the job `formal run`, shorter: a user other
@@ -1109,10 +1130,15 @@ jobs:
           read -r -a gate_flags <<< "$GATE_FLAGS"
           docker run --rm -i "${gate_flags[@]}" --user "$(id -u):$(id -g)" \
             --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE:ro" --workdir "$GITHUB_WORKSPACE" \
+            --volume "$RUNNER_TEMP/vendor:/kalyx-vendor:ro" \
             "$IMAGE" bash -s 2>&1 <<'PROBE' | tee -a artifacts/formal/job.txt
           [ "$(id -u)" != 0 ] || { echo "FAILED: the container runs as root"; exit 1; }
           grep -q '^CapBnd:[[:space:]]*0*$' /proc/self/status || { echo "FAILED: capabilities"; exit 1; }
           [ "$(ls /sys/class/net)" = lo ] || { echo "FAILED: the container has a network"; exit 1; }
+          if touch /kalyx-vendor/.probe 2>/dev/null; then
+            echo "FAILED: /kalyx-vendor is writable"
+            exit 1
+          fi
           "$PWD/xtask/target/debug/xtask" help > /dev/null
           echo "the probe passed"
           PROBE
@@ -1134,6 +1160,7 @@ jobs:
             docker run --rm --name "formal-scoped-$NAME-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "${gate_flags[@]}" \
             --user "$(id -u):$(id -g)" \
             --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" --workdir "$GITHUB_WORKSPACE" \
+            --volume "$RUNNER_TEMP/vendor:/kalyx-vendor:ro" --env KALYX_FORMAL_VENDOR=/kalyx-vendor \
             --env GITHUB_REF --env GITHUB_RUN_ID --env GITHUB_RUN_ATTEMPT \
             --env KALYX_FORMAL_IMAGE="$IMAGE" \
             "$IMAGE" "$GITHUB_WORKSPACE/xtask/target/debug/xtask" formal run --target "$NAME"
@@ -2084,6 +2111,9 @@ jobs:
             echo "== build xtask, started $(date -u +%FT%TZ)"
             rustup toolchain install
             cargo build --locked --manifest-path xtask/Cargo.toml
+            echo "== fetch and verify vendored crates"
+            rm -rf "$RUNNER_TEMP/vendor"
+            xtask/target/debug/xtask formal vendor --out "$RUNNER_TEMP/vendor"
           } 2>&1 | tee -a artifacts/formal/job.txt
 
       # Every attempt of the qualification job of the run into one path,
@@ -2108,6 +2138,7 @@ jobs:
             docker run --rm --name "formal-mutants-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "${gate_flags[@]}" \
             --user "$(id -u):$(id -g)" \
             --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" --workdir "$GITHUB_WORKSPACE" \
+            --volume "$RUNNER_TEMP/vendor:/kalyx-vendor:ro" --env KALYX_FORMAL_VENDOR=/kalyx-vendor \
             --env GITHUB_REF --env GITHUB_RUN_ID --env GITHUB_RUN_ATTEMPT \
             --env KALYX_FORMAL_IMAGE="$IMAGE" \
             --env KALYX_FORMAL_QUALIFICATION="$GITHUB_WORKSPACE/artifacts/formal/qualification" \

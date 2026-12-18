@@ -21,11 +21,12 @@
 //!   a file that a scanned file declares as non-test code is scanned. Such a
 //!   `.rs` entry that is a symbolic link, a submodule or not UTF-8 is a
 //!   finding, since it cannot be scanned;
-//! - `Cargo.lock` holds only the package itself and the packages that
-//!   [`CRATES`] names, and never a package of [`DENIED_CRATES`]; so does the
-//!   lock file of each check crate of [`CHECK_CRATES`], which may also hold
-//!   the check crate itself, and a manifest or lock file under `checks/`
-//!   outside those crates is a finding;
+//! - `Cargo.lock` holds the package itself and exactly the registry packages
+//!   that [`CRATES`] names, and never a package of [`DENIED_CRATES`]; the
+//!   lock file of each check crate of [`CHECK_CRATES`] holds only the package,
+//!   the check crate itself and packages that [`CRATES`] names (never one of
+//!   [`DENIED_CRATES`]), and a manifest or lock file under `checks/` outside
+//!   those crates is a finding;
 //! - the `license` field of the package in `Cargo.toml` is exactly
 //!   [`LICENSE`], and its `[profile.release]` table sets
 //!   `overflow-checks = true`.
@@ -158,7 +159,14 @@ pub fn check(tree: &Tree) -> Report {
     match tree.text("Cargo.lock") {
         Some(lock) => {
             let own: Vec<&str> = package.iter().map(String::as_str).collect();
-            check_lock("Cargo.lock", lock, &own, &crates, &mut report.problems);
+            check_lock(
+                "Cargo.lock",
+                lock,
+                &own,
+                &crates,
+                true,
+                &mut report.problems,
+            );
         }
         None => report.problems.push("Cargo.lock is missing".to_string()),
     }
@@ -207,7 +215,7 @@ fn check_crate_lock(
     let manifest = tree.text(&format!("{dir}/Cargo.toml")).unwrap_or_default();
     let name = package_field(manifest, "name");
     let own: Vec<&str> = name.as_deref().into_iter().chain(package).collect();
-    check_lock(&path, lock, &own, crates, problems);
+    check_lock(&path, lock, &own, crates, false, problems);
 }
 
 /// Whether the allow list `entries` permits the `std` path `path`.
@@ -418,13 +426,26 @@ fn locked_packages(lock: &str) -> Vec<Locked> {
 /// Checks the packages of the lock file `lock` at `path` against the allow
 /// list `crates`. The packages named in `own`, without a source, are the
 /// packages of the repository: the package itself and, in the lock file of a
-/// check crate, the check crate.
-fn check_lock(path: &str, lock: &str, own: &[&str], crates: &[String], problems: &mut Vec<String>) {
+/// check crate, the check crate. When `exact` is true (the root lock file),
+/// every entry of `crates` must also appear as a registry/sourced package in
+/// `lock`.
+fn check_lock(
+    path: &str,
+    lock: &str,
+    own: &[&str],
+    crates: &[String],
+    exact: bool,
+    problems: &mut Vec<String>,
+) {
+    let mut seen: BTreeSet<String> = BTreeSet::new();
     for package in locked_packages(lock) {
         let Some(name) = package.name else {
             problems.push(format!("{path}:{}: a package without a name", package.line));
             continue;
         };
+        if package.source {
+            seen.insert(name.clone());
+        }
         if denied_crate(&name) {
             problems.push(format!(
                 "{path}:{}: package `{name}` is never allowed, even when {CRATES} names it",
@@ -435,6 +456,13 @@ fn check_lock(path: &str, lock: &str, own: &[&str], crates: &[String], problems:
                 "{path}:{}: package `{name}` is not in {CRATES}",
                 package.line
             ));
+        }
+    }
+    if exact {
+        for name in crates {
+            if !seen.contains(name) {
+                problems.push(format!("{CRATES}: package `{name}` is not in {path}"));
+            }
         }
     }
 }
@@ -639,6 +667,14 @@ mod tests {
     }
 
     #[test]
+    fn rejects_an_unused_entry_in_crates_list() {
+        assert_eq!(
+            problems(&[(CRATES, "num-traits\nnum-bigint\n")]),
+            ["guard/crates.txt: package `num-bigint` is not in Cargo.lock"]
+        );
+    }
+
+    #[test]
     fn rejects_getrandom_in_the_lock_file_even_when_listed() {
         let lock = format!(
             "{LOCK}\n[[package]]\nname = \"getrandom\"\nversion = \"0.3.3\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
@@ -712,7 +748,8 @@ mod tests {
                 (CRATES, "num-traits\nrand_core\n")
             ]),
             [
-                "checks/allocation/Cargo.lock:22: package `rand_core` is never allowed, even when guard/crates.txt names it"
+                "guard/crates.txt: package `rand_core` is not in Cargo.lock",
+                "checks/allocation/Cargo.lock:22: package `rand_core` is never allowed, even when guard/crates.txt names it",
             ]
         );
         // A registry package that has the name of the check crate is not the
