@@ -1748,7 +1748,7 @@ fn merge(a: &Set, b: &Set) -> Set { a.union(b) }
     }
 
     #[test]
-    fn shared_modules_in_two_lanes_fail_the_check() {
+    fn distinct_shared_modules_may_live_in_distinct_lanes() {
         let lib = (LIB, "");
         let common = ("verification/Kalyx/Proofs/Common.lean", "module\n");
         let lanes = |a: &str, b: &str| {
@@ -1758,13 +1758,23 @@ fn merge(a: &Set, b: &Set) -> Set { a.union(b) }
             )
         };
         let (basic, common_name) = (r#""Kalyx.Statements.Basic""#, r#""Kalyx.Proofs.Common""#);
-        // The shared modules are one component, which is in one lane.
-        let split = lanes(basic, common_name);
-        let problem = "verification/lanes.json: the shared modules are in more than one lane: a, b";
         let files = |lanes| [lib, BASIC, common, (LAYOUT.lanes, lanes)];
-        assert_eq!(problems(&files(&split)), [problem]);
+        // Distinct shared modules may live in distinct lanes or together in one lane.
+        let split = lanes(basic, common_name);
+        assert_eq!(problems(&files(&split)), Vec::<String>::new());
         let together = lanes(&format!("{basic}, {common_name}"), "");
         assert_eq!(problems(&files(&together)), Vec::<String>::new());
+        // A shared module listed in two lanes, or in no lane, fails the check.
+        let duplicate = lanes(&format!("{basic}, {common_name}"), basic);
+        assert_eq!(
+            problems(&files(&duplicate)),
+            ["verification/lanes.json: lane b: module Kalyx.Statements.Basic is in lane a already"]
+        );
+        let missing = lanes(basic, "");
+        assert_eq!(
+            problems(&files(&missing)),
+            ["verification/lanes.json: shared module Kalyx.Proofs.Common is in no lane"]
+        );
     }
 
     #[test]

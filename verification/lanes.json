@@ -9,13 +9,7 @@
       "modules": [
         "Kalyx.Proofs.Fields",
         "Kalyx.SpecTests.Fields",
-        "Kalyx.SpecTests.Multivariate",
-        "Kalyx.SpecTests.Polynomials",
-        "Kalyx.SpecTests.Terms",
-        "Kalyx.Statements.Fields",
-        "Kalyx.Statements.Multivariate",
-        "Kalyx.Statements.Polynomials",
-        "Kalyx.Statements.Terms"
+        "Kalyx.Statements.Fields"
       ],
       "budget": 2400
     },
@@ -24,7 +18,10 @@
       "components": [
         "Terms"
       ],
-      "modules": [],
+      "modules": [
+        "Kalyx.SpecTests.Terms",
+        "Kalyx.Statements.Terms"
+      ],
       "budget": 2400
     },
     {
@@ -32,7 +29,10 @@
       "components": [
         "Polynomials"
       ],
-      "modules": [],
+      "modules": [
+        "Kalyx.SpecTests.Polynomials",
+        "Kalyx.Statements.Polynomials"
+      ],
       "budget": 2400
     },
     {
@@ -40,7 +40,10 @@
       "components": [
         "Multivariate"
       ],
-      "modules": [],
+      "modules": [
+        "Kalyx.SpecTests.Multivariate",
+        "Kalyx.Statements.Multivariate"
+      ],
       "budget": 2400
     }
   ]
