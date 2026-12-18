@@ -130,6 +130,93 @@ impl Integer {
     pub(crate) fn magnitude_u64(&self) -> Option<u64> {
         ToPrimitive::to_u64(self.0.magnitude())
     }
+
+    /// Left-shifts the integer by `shift` bits. Callers check the bit bound
+    /// and charge the context first.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "used by the crate-internal numerical kernel ahead of its public entry"
+        )
+    )]
+    pub(crate) fn shl_bits(&self, shift: usize) -> Self {
+        Self(&self.0 << shift)
+    }
+
+    /// Whether the integer is odd.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "used by the crate-internal numerical kernel ahead of its public entry"
+        )
+    )]
+    pub(crate) fn is_odd(&self) -> bool {
+        self.0.magnitude().bit(0)
+    }
+
+    /// This integer plus one. Callers check the bit bound first.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "used by the crate-internal numerical kernel ahead of its public entry"
+        )
+    )]
+    pub(crate) fn increment(self) -> Self {
+        Self(self.0 + 1u8)
+    }
+
+    /// The negation of this integer.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "used by the crate-internal numerical kernel ahead of its public entry"
+        )
+    )]
+    pub(crate) fn negated(self) -> Self {
+        Self(-self.0)
+    }
+
+    /// Truncated quotient and remainder by a positive `divisor`, taking a
+    /// bit-shift fast path when `divisor` is a power of two.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "used by the crate-internal numerical kernel ahead of its public entry"
+        )
+    )]
+    pub(crate) fn div_rem_rounded(&self, divisor: &Self) -> Result<(Self, Self)> {
+        if divisor.is_zero() {
+            return Err(arithmetic::internal(None, "zero rounding denominator"));
+        }
+        let (quotient, remainder) = if divisor.is_positive() && !self.is_negative() {
+            match divisor.0.trailing_zeros() {
+                Some(zeros) if zeros.checked_add(1) == Some(divisor.0.bits()) => {
+                    let quotient = &self.0 >> zeros;
+                    let remainder = &self.0 - (&quotient << zeros);
+                    (quotient, remainder)
+                }
+                _ => (&self.0 / &divisor.0, &self.0 % &divisor.0),
+            }
+        } else {
+            (&self.0 / &divisor.0, &self.0 % &divisor.0)
+        };
+        Ok((Self(quotient), Self(remainder)))
+    }
+
+    /// General truncated quotient and remainder by a positive `divisor`,
+    /// without the power-of-two shift fast path, for differential tests.
+    #[cfg(test)]
+    pub(crate) fn div_rem_general(&self, divisor: &Self) -> Result<(Self, Self)> {
+        if divisor.is_zero() {
+            return Err(arithmetic::internal(None, "zero rounding denominator"));
+        }
+        Ok((Self(&self.0 / &divisor.0), Self(&self.0 % &divisor.0)))
+    }
 }
 
 impl From<i64> for Integer {
@@ -632,6 +719,83 @@ impl Rational {
         let value = Self::from_canonical(parts);
         context.check_at(LimitField::IntegerBits, value.bits(), span)?;
         Ok(value)
+    }
+
+    /// The larger bit length of the numerator and denominator.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "used by the crate-internal numerical kernel ahead of its public entry"
+        )
+    )]
+    pub(crate) fn bit_length(&self) -> u64 {
+        self.bits()
+    }
+
+    /// The negation `-self`, without checking or charging. Callers validate
+    /// and charge the context first.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "used by the crate-internal numerical kernel ahead of its public entry"
+        )
+    )]
+    pub(crate) fn negated_unchecked(&self) -> Self {
+        Self {
+            numerator: Integer(-&self.numerator.0),
+            denominator: self.denominator.clone(),
+        }
+    }
+
+    /// The absolute value `|self|`, without checking or charging. Callers
+    /// validate and charge the context first.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "used by the crate-internal numerical kernel ahead of its public entry"
+        )
+    )]
+    pub(crate) fn abs_unchecked(&self) -> Self {
+        if self.is_negative() {
+            self.negated_unchecked()
+        } else {
+            self.clone()
+        }
+    }
+
+    /// `2^shift` when `nonnegative` is true, or `1 / 2^shift` otherwise,
+    /// canonical by construction. Callers check the bit bound and charge
+    /// the context first.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "used by the crate-internal numerical kernel ahead of its public entry"
+        )
+    )]
+    pub(crate) fn power_of_two_unchecked(nonnegative: bool, shift: usize) -> Self {
+        let power = BigInt::one() << shift;
+        if nonnegative {
+            Self::from_canonical((power, BigInt::one()))
+        } else {
+            Self::from_canonical((BigInt::one(), power))
+        }
+    }
+
+    /// The canonical dyadic rational `numerator / 2^exponent`. Callers
+    /// check the bit bound and charge the context first.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "used by the crate-internal numerical kernel ahead of its public entry"
+        )
+    )]
+    pub(crate) fn dyadic_unchecked(numerator: Integer, exponent: u64) -> Self {
+        Self::from_canonical(arithmetic::dyadic(numerator.0, exponent))
     }
 }
 

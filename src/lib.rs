@@ -61,6 +61,7 @@ mod error;
 pub mod functions;
 pub mod multivariate;
 pub mod number;
+pub(crate) mod numerical;
 pub mod polynomial;
 pub mod real_roots;
 pub mod real_sets;
