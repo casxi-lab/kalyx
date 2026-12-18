@@ -11,3 +11,14 @@ num-bigint
 num-integer
 num-rational
 num-traits
+
+# SHA-256 content digests (compile-time software backend) and its closure.
+block-buffer
+cfg-if
+cpufeatures
+crypto-common
+digest
+hybrid-array
+libc
+sha2
+typenum

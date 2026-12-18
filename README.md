@@ -263,9 +263,10 @@ their limits.
   transcendental functions of the platform math library.
 - Library code uses only the standard library interfaces listed in
   [guard/std-paths.txt](guard/std-paths.txt). Its only direct third-party
-  dependencies are num-bigint, num-rational and num-traits, for
-  arbitrary-precision integers and rationals; adding one is a reviewed change
-  of its own.
+  dependencies are num-bigint, num-rational and num-traits (for
+  arbitrary-precision integers and rationals) and `sha2` (exact-pinned to
+  `0.11.1` with default features disabled, for planned SHA-256 content
+  digests); adding one is a reviewed change of its own.
 - Code taken over from the earlier implementation is recorded in
   [PORTING.md](PORTING.md) and tested again here; its tests, proofs and
   results are not evidence for kalyx.

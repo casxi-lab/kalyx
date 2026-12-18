@@ -334,10 +334,9 @@ run. No target is registered, so nothing of the root package is extracted.
 The proof-tool image holds no crates.io sources, and every container of the
 gate runs with `--network none`, a read-only root file system, and
 `CARGO_NET_OFFLINE=true`. To let Charon and `cargo check` compile the root
-package's registry dependencies (`num-bigint`, `num-integer`, `num-rational`,
-`num-traits`, and their build dependency `autocfg`) without opening network
-access inside the container, each workflow job that can extract or check the
-root package (`lane`, `shard`, `scoped`, `mutants`) runs
+package's registry dependencies (every registry package listed in
+`guard/crates.txt`) without opening network access inside the container, each
+workflow job that can extract or check the root package (`lane`, `shard`, `scoped`, `mutants`) runs
 `cargo xtask formal vendor --out "$RUNNER_TEMP/vendor"` on the host runner
 before starting the container:
 

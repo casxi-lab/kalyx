@@ -33,8 +33,11 @@
   `#[allow]` states its reason. Non-test code uses only the `std` paths and
   `std`-only `f64` primitive methods listed in
   [guard/std-paths.txt](guard/std-paths.txt). The library's only direct
-  third-party dependencies are num-bigint, num-rational and num-traits, which
-  the `number` module wraps; `Cargo.lock` may hold only the packages listed in
+  third-party dependencies are num-bigint, num-rational and num-traits (wrapped
+  by the `number` module) and `sha2` (exact-pinned to `=0.11.1` with
+  `default-features = false` and compiled with the software backend via
+  `.cargo/config.toml`, planned to be wrapped by a single internal module);
+  `Cargo.lock` may hold only the packages listed in
   [guard/crates.txt](guard/crates.txt), and adding a dependency is a reviewed
   change of its own. `cargo xtask check` enforces these rules, within the
   limits that [CONTRIBUTING](CONTRIBUTING.md#guard) states: the compiler and
