@@ -368,14 +368,15 @@ not the value of the field, and the record does not name the width.
 
 ### Caps in this release
 
-`Cap` names where a cap was reached and gives its diagnostic text. No method
-of this release has a cap of its own, so `Cap` has one general variant,
-`IterationBound`: a method reached the iteration bound that its caller gave
-it. Its text is `iteration bound reached`. The caps of the earlier
-implementation, an elementary series that did not reach its error target and
-the scaling steps of a matrix exponential, belong to features that kalyx does
-not have yet. A method family that brings a cap adds a variant naming its
-place, with a fixed text, in the release that brings it.
+`Cap` names where a cap was reached and gives its diagnostic text. It has one
+variant, `ElementarySeries`: an elementary series did not reach its error
+target within the iteration bound. Its fixed diagnostic text is
+`elementary series did not reach its error target within the iteration bound`.
+A method that reaches `Cap::ElementarySeries` stops with
+`MathState::IterationLimit`. The other cap of the earlier implementation, the
+scaling steps of a matrix exponential, belongs to a feature that kalyx does not
+have yet. A method family that brings a cap adds a variant naming its place,
+with a fixed text, in the release that brings it.
 
 ### Messages
 
@@ -449,13 +450,15 @@ single-pass implementation might report first.
 ## Testing obligations
 
 1. **Boundaries.** The unit tests in `src/error.rs` check that `settle` keeps
-   values, turns a stop in each of the five states into that state and keeps
-   every request failure, a domain error and an invalid input with its kind,
-   span, cause frames and exceeded limit, and that no fault kind becomes a
-   state;
+   values, turns a stop in each of the five states into that state for every
+   cap variant and keeps every request failure, a domain error and an invalid
+   input with its kind, span, cause frames and exceeded limit, and that no
+   fault kind becomes a state;
    that `evaluation_stop` keeps stops and errors and turns every stop into the
-   given stop; the fixed text of the cap; the accessors of `Settled`; and
-   that `with_default_span` fills only a missing span
+   given stop; the fixed text of each cap (`caps_have_fixed_messages`); that
+   an elementary-series stop settles to its state and preserves its cap
+   (`an_elementary_series_stop_settles_to_its_state`); the accessors of
+   `Settled`; and that `with_default_span` fills only a missing span
    (`a_default_span_fills_only_a_missing_span`).
 2. **Two types.** For request failures and for mathematical states, one
    positive and one negative test each:

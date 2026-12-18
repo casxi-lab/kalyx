@@ -42,7 +42,7 @@ fn map_isolation_outcome(give_up: bool, broken_invariant: bool) -> crate::Result
             "sturm self-check invariant violated",
         )))
     } else if give_up {
-        Err(Halt::Stop(MathState::NotApplicable, Cap::IterationBound))
+        Err(Halt::Stop(MathState::NotApplicable, Cap::ElementarySeries))
     } else {
         Ok(1)
     };
