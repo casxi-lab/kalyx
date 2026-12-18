@@ -589,6 +589,7 @@ fn qualify_case(gate: &mut Gate, backend: &Path, case: &Case) -> Result<(), Stri
             opaque: &case.opaque,
             work: directory,
             triple: None,
+            vendor: None,
         };
         extractions.push(extract::extract(gate, &request)?);
     }

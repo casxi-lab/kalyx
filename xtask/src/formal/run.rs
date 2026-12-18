@@ -26,7 +26,9 @@ use super::receipt::{self, Budgets, Failure, Mode, Receipt, Trigger};
 use super::registry::{self, State, Target};
 use super::toolchain::environment::{self, Installation, RunDirs, Tool};
 use super::toolchain::{self, Manifest};
-use super::{base, classify, externals, extract, guard, merge, mutants, qualify, storage, waiver};
+use super::{
+    base, classify, externals, extract, guard, merge, mutants, qualify, storage, vendor, waiver,
+};
 use crate::repo::{self, Entry, Tree};
 
 /// The two phases of 3,600 s that the gate runs, from the start of a run.
@@ -225,6 +227,9 @@ pub struct Gate {
     pub(super) waived: waiver::LeftOut,
     /// Whether the run keeps its work directory and what it extracted.
     pub(super) keep: bool,
+    /// Optional read-only vendor directory for offline crates.io sources, read
+    /// from [`vendor::ENV`].
+    vendor: Option<PathBuf>,
     progress: Mutex<Box<dyn Write + Send>>,
     /// The site, limit and program that a test gives the commands there.
     #[cfg(test)]
@@ -232,8 +237,14 @@ pub struct Gate {
 }
 
 impl Gate {
-    fn fail(&mut self, status: Status, message: String) {
+    pub(super) fn fail(&mut self, status: Status, message: String) {
         self.receipt.failures.push(Failure { status, message });
+    }
+
+    /// The read-only vendor directory configured for offline Cargo builds of
+    /// the root package, if any.
+    pub(super) fn vendor(&self) -> Option<&Path> {
+        self.vendor.as_deref()
     }
 
     /// The records of the commands, as a thread that panicked with them left them.
@@ -592,6 +603,9 @@ pub(crate) fn execute(
         handwritten: Vec::new(),
         waived: waiver::LeftOut::new(),
         keep: context.keep,
+        vendor: (context.var)(vendor::ENV)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from),
         progress: Mutex::new(progress),
         #[cfg(test)]
         overrides: None,
@@ -1010,8 +1024,28 @@ fn check_package(
         .map_err(|error| format!("cannot read {crates} of the snapshot: {error}"))?;
     let listed = String::from_utf8_lossy(&listed);
     let dir = gate.layout.kernel;
-    for problem in package_problems(&source.join(dir), &listed)? {
-        gate.fail(Status::Rejected, problem);
+    let pkg_problems = package_problems(&source.join(dir), &listed)?;
+    for problem in &pkg_problems {
+        gate.fail(Status::Rejected, problem.clone());
+    }
+    if pkg_problems.is_empty()
+        && let Some(vendor_dir) = gate.vendor().map(Path::to_path_buf)
+    {
+        let lock_path = source.join(dir).join("Cargo.lock");
+        let lock_text = fs::read_to_string(&lock_path)
+            .map_err(|error| format!("cannot read Cargo.lock of the export: {error}"))?;
+        let require_read_only = gate.receipt.host.as_deref() == Some(toolchain::HOSTS[0]);
+        match vendor::check_dir(&lock_text, &listed, &vendor_dir, require_read_only) {
+            Ok((mount_problems, integrity_problems)) => {
+                for problem in mount_problems {
+                    gate.fail(Status::ToolFailure, problem);
+                }
+                for problem in integrity_problems {
+                    gate.fail(Status::Rejected, problem);
+                }
+            }
+            Err(error) => gate.fail(Status::ToolFailure, error),
+        }
     }
     // The inventory of the export, which the registration checks read.
     if extracts {
@@ -1302,6 +1336,7 @@ fn extract_target(
             opaque: &opaque,
             work: &extracted,
             triple: Some(layout.triple),
+            vendor: gate.vendor(),
         };
         let extraction = extract::extract(gate, &request)?;
         record.observed = qualify::observed(std::slice::from_ref(&extraction));
@@ -5354,5 +5389,20 @@ pub(crate) mod tests {
         if let Some(host) = host() {
             assert!(toolchain::HOSTS.contains(&host), "{host}");
         }
+    }
+
+    #[test]
+    fn a_relative_or_tampered_vendor_dir_fails_the_package_check() {
+        let fixture = Fixture::new("vendor-run");
+        let done = on_the_ci_host(&fixture, other_uid(), &[(vendor::ENV, "relative/vendor")]);
+        assert_eq!(done.code, ExitCode::FAILURE);
+        assert_eq!(done.written().status, Status::ToolFailure);
+        assert!(
+            done.failures()
+                .iter()
+                .any(|f| f.contains("must be an absolute path")),
+            "{:?}",
+            done.failures()
+        );
     }
 }

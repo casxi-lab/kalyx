@@ -2,12 +2,9 @@
   "schema": 1,
   "lanes": [
     {
-      "name": "base",
+      "name": "fields",
       "components": [
-        "Fields",
-        "Multivariate",
-        "Polynomials",
-        "Terms"
+        "Fields"
       ],
       "modules": [
         "Kalyx.Proofs.Fields",
@@ -20,7 +17,31 @@
         "Kalyx.Statements.Polynomials",
         "Kalyx.Statements.Terms"
       ],
-      "budget": 1538
+      "budget": 2400
+    },
+    {
+      "name": "terms",
+      "components": [
+        "Terms"
+      ],
+      "modules": [],
+      "budget": 2400
+    },
+    {
+      "name": "polynomials",
+      "components": [
+        "Polynomials"
+      ],
+      "modules": [],
+      "budget": 2400
+    },
+    {
+      "name": "multivariate",
+      "components": [
+        "Multivariate"
+      ],
+      "modules": [],
+      "budget": 2400
     }
   ]
 }
