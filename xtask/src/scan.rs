@@ -2215,4 +2215,44 @@ pub(crate) fn fma(a: f64, b: f64, c: f64) -> f64 { a.mul_add(b, c) }
             );
         }
     }
+
+    #[test]
+    fn renamed_elementary_enclosure_methods_pass_libm_scan() {
+        let text = r#"
+pub(crate) fn call_enclosures(ball: &RealBall, bits: u32, max: usize, ctx: &mut Context) {
+    let _ = ball.enclose_sin(bits, max, ctx);
+    let _ = ball.enclose_cos(bits, max, ctx);
+    let _ = ball.enclose_tan(bits, max, ctx);
+    let _ = ball.enclose_exp(bits, max, ctx);
+    let _ = ball.enclose_log(bits, max, ctx);
+    let _ = ball.enclose_atan(bits, max, ctx);
+    let _ = ball.enclose_asin(bits, max, ctx);
+    let _ = ball.enclose_acos(bits, max, ctx);
+}
+"#;
+        assert_eq!(
+            findings_at("src/numerical/elementary.rs", text),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn platform_libm_method_and_path_calls_remain_flagged() {
+        for (text, expected) in [
+            (
+                "pub fn f(x: f64) -> f64 {\n    x.sin()\n}\n",
+                ".sin( calls a transcendental function of the platform math library",
+            ),
+            (
+                "pub fn f(x: f64) -> f64 {\n    f64::sin(x)\n}\n",
+                "`f64::sin` is a transcendental function of the platform math library",
+            ),
+        ] {
+            let found = findings_at("src/numerical/elementary.rs", text);
+            assert!(
+                found.iter().any(|finding| finding.contains(expected)),
+                "{text}\nexpected: {expected}\nfound: {found:?}"
+            );
+        }
+    }
 }

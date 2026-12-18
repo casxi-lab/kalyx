@@ -217,6 +217,55 @@ impl Integer {
         }
         Ok((Self(&self.0 / &divisor.0), Self(&self.0 % &divisor.0)))
     }
+
+    /// The exact value as an `i64`, or `None` when it does not fit in `i64`.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "used by the crate-internal numerical kernel ahead of its public entry"
+        )
+    )]
+    pub(crate) fn to_i64(&self) -> Option<i64> {
+        ToPrimitive::to_i64(&self.0)
+    }
+
+    /// The integer floor of the `degree`-th root of a nonnegative integer.
+    /// Callers validate `degree > 0`, check bit bounds, and charge first.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "used by the crate-internal numerical kernel ahead of its public entry"
+        )
+    )]
+    pub(crate) fn nth_root_unchecked(&self, degree: u32) -> Result<Self> {
+        if degree == 0 || self.is_negative() {
+            return Err(arithmetic::internal(
+                None,
+                "invalid integer root operand or degree",
+            ));
+        }
+        Ok(Self(self.0.nth_root(degree)))
+    }
+
+    /// Whether `self^degree * factor == target`. Callers check the bit bound
+    /// and charge the context first.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "used by the crate-internal numerical kernel ahead of its public entry"
+        )
+    )]
+    pub(crate) fn pow_mul_equals_unchecked(
+        &self,
+        degree: u32,
+        factor: &Self,
+        target: &Self,
+    ) -> bool {
+        self.0.pow(degree) * &factor.0 == target.0
+    }
 }
 
 impl From<i64> for Integer {
@@ -796,6 +845,32 @@ impl Rational {
     )]
     pub(crate) fn dyadic_unchecked(numerator: Integer, exponent: u64) -> Self {
         Self::from_canonical(arithmetic::dyadic(numerator.0, exponent))
+    }
+
+    /// The nearest integer to `self`, with ties rounded away from zero.
+    /// Callers check bit bounds and charge the context first.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "used by the crate-internal numerical kernel ahead of its public entry"
+        )
+    )]
+    pub(crate) fn round_to_integer_unchecked(&self) -> Integer {
+        let (quot, rem) = (
+            &self.numerator.0 / &self.denominator.0,
+            &self.numerator.0 % &self.denominator.0,
+        );
+        let twice_rem = rem.abs() << 1usize;
+        if twice_rem >= self.denominator.0 {
+            if self.numerator.is_negative() {
+                Integer(quot - 1u8)
+            } else {
+                Integer(quot + 1u8)
+            }
+        } else {
+            Integer(quot)
+        }
     }
 }
 

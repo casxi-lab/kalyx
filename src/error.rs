@@ -761,13 +761,6 @@ impl<T> Settled<T> {
 /// variant that names its place, with a fixed diagnostic text, in the release
 /// that brings it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "no method of this release has a cap; the unit tests reach every case"
-    )
-)]
 pub(crate) enum Cap {
     /// An elementary series did not reach its error target within the
     /// iteration bound.
@@ -781,7 +774,7 @@ impl Cap {
         not(test),
         expect(
             dead_code,
-            reason = "no method of this release has a cap; the unit tests reach every case"
+            reason = "the diagnostic text of a cap awaits its first production caller in a later release; the unit tests reach every case"
         )
     )]
     pub(crate) fn message(self) -> String {
@@ -799,13 +792,6 @@ impl Cap {
 /// There is deliberately no conversion from `Halt` to `Error`, so every place
 /// that ends an internal computation decides what a stop means there.
 #[derive(Clone, Debug)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "no method of this release stops in a state; the unit tests reach every case"
-    )
-)]
 pub(crate) enum Halt {
     Error(Error),
     Stop(MathState, Cap),
@@ -820,25 +806,11 @@ impl From<Error> for Halt {
 /// An internal computation that can stop in a state. Sequencing with `?`
 /// stops at the first halt, so a stop in an inner computation reaches the
 /// boundary of the method unchanged.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "no method of this release stops in a state; the unit tests reach every case"
-    )
-)]
 pub(crate) type Run<T> = std::result::Result<T, Halt>;
 
 /// Ends an internal computation at the boundary of a method that returns
 /// [`Settled`]: a value becomes [`Settled::Value`], a stop becomes
 /// [`Settled::State`] with its state, and every error stays the same error.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "no method of this release stops in a state; the unit tests reach every case"
-    )
-)]
 pub(crate) fn settle<T>(run: Run<T>) -> Result<Settled<T>> {
     match run {
         Ok(value) => Ok(Settled::Value(value)),
@@ -855,7 +827,7 @@ pub(crate) fn settle<T>(run: Run<T>) -> Result<Settled<T>> {
     not(test),
     expect(
         dead_code,
-        reason = "no method of this release stops in a state; the unit tests reach every case"
+        reason = "evaluation_stop awaits its first production caller in a later release; the unit tests reach every case"
     )
 )]
 pub(crate) fn evaluation_stop<S>(run: Run<S>, capped: S) -> Result<S> {
