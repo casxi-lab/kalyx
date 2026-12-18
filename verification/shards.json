@@ -3,11 +3,43 @@
   "parts": [
     {
       "part": "qualification",
-      "disk_peak": 728489984,
-      "seconds": 1107.198,
-      "cgroup_memory_peak": 14022316032,
-      "run_id": "49235525991",
-      "commit": "6678fefa631ddd3f81eff1d196231b40a12fb49c"
+      "disk_peak": 590327808,
+      "seconds": 1057.925,
+      "cgroup_memory_peak": 3986518016,
+      "run_id": "50396935367",
+      "commit": "9a99347d4a64afe80d99245eda5312d9c2f92fa3"
+    },
+    {
+      "part": "lane/fields",
+      "disk_peak": 202977280,
+      "seconds": 368.445,
+      "cgroup_memory_peak": 2893647872,
+      "run_id": "50396935367",
+      "commit": "9a99347d4a64afe80d99245eda5312d9c2f92fa3"
+    },
+    {
+      "part": "lane/terms",
+      "disk_peak": 350154752,
+      "seconds": 599.159,
+      "cgroup_memory_peak": 3054272512,
+      "run_id": "50396935367",
+      "commit": "9a99347d4a64afe80d99245eda5312d9c2f92fa3"
+    },
+    {
+      "part": "lane/polynomials",
+      "disk_peak": 422580224,
+      "seconds": 562.394,
+      "cgroup_memory_peak": 2985836544,
+      "run_id": "50396935367",
+      "commit": "9a99347d4a64afe80d99245eda5312d9c2f92fa3"
+    },
+    {
+      "part": "lane/multivariate",
+      "disk_peak": 403681280,
+      "seconds": 514.906,
+      "cgroup_memory_peak": 2977820672,
+      "run_id": "50396935367",
+      "commit": "9a99347d4a64afe80d99245eda5312d9c2f92fa3"
     }
   ]
 }
