@@ -22,8 +22,9 @@ transformations (`src/binary64/error_free.rs`), directed-rounding helpers
 `src/test_support/binary64.rs` and unit/property tests in
 `src/binary64/tests.rs`, `src/binary64/directed.rs`, and
 `src/binary64/normalize.rs`. Outward-rounded intervals, double-double
-arithmetic, reproducible elementary functions, and explicit rational
-conversions follow in release 0.3.
+arithmetic, reproducible elementary functions, explicit rational conversions,
+public library API exposure (`kalyx::binary64`), and the six scalar fixture
+files follow in release 0.3 under the planned rules below.
 
 ## Terms
 
@@ -214,6 +215,134 @@ These rules cover the positive finite normalization core of **FP-R11**
   most 52 iterations. Separating `normalize_positive` into
   `src/binary64/normalize.rs` isolates a pure integer proof target with zero
   floating-point primitives or elementary lookup tables.
+
+## Double-double arithmetic (planned for release 0.3)
+
+These rules fix the remaining release 0.3 double-double specification for
+**FP-R09** (`src/binary64/double_double.rs`, `DoubleDouble`):
+
+- **Algorithms and relative-error bounds.**
+  - Addition and subtraction use Joldes-Muller-Popescu (2017) Algorithm 6 with
+    relative error bound $\varepsilon_{\mathrm{add}} = 3u^2 + 13u^3$
+    ($u = 2^{-53}$).
+  - Multiplication uses Joldes-Muller-Popescu (2017) Algorithm 12 /
+    Muller-Rideau (2022) Algorithm 8 (FMA-based) with relative error bound
+    $\varepsilon_{\mathrm{mul}} = 4u^2$.
+- **Normalization obligation (`dd-normalized`).** Every returned `DoubleDouble`
+  satisfies standard double-word normalization (`DD.Normalized`:
+  $h = \mathop{\mathrm{RN}}(h + \ell)$ with low-part zero canonicalized to
+  $+0$), and `negate` preserves normalization. Both the release 0.3 formal
+  specification and the `binary64-double-double` A3 refinement target include
+  the `dd-normalized` obligation and retain the `dd-not-normalized` mutant.
+- **Completeness and underflow-domain thresholds.**
+  - Completeness threshold: $2^{e_{\max} - 1} = 2^{1022}$. Addition is
+    guaranteed to return `Some` whenever $\lvert a \rvert + \lvert b \rvert \le 2^{1022}$,
+    and multiplication is guaranteed to return `Some` whenever
+    $\lvert a b \rvert \le 2^{1022}$.
+  - Multiplication relative-error domain: $a b = 0$ or
+    $\lvert a b \rvert \ge 2^{e_{\min} + 2p} = 2^{-916}$, explicitly permitting
+    gradual underflow of cross terms.
+  - Any future algorithm change whose intermediate bounds cannot maintain these
+    thresholds requires an explicit scope-change decision to tighten them.
+- **Boundary tests.** When `src/binary64/double_double.rs` lands in release
+  0.3, unit tests cover `dd-normalized` and both boundary thresholds
+  ($2^{1022}$ and $2^{-916}$).
+
+## Public scalar boundary and rational conversions (planned for release 0.3)
+
+- **Public scalar boundary (`FP-R05`).**
+  - Every public scalar entry point checks operand finiteness strictly left to
+    right: any NaN or $\pm\infty$ input fails with `FaultKind::OutsideDomain`.
+  - When finite inputs produce a non-finite result, the entry point returns a
+    non-exhaustive result state (`NonFinite`) or `Option::None` and never
+    leaks a non-finite bit pattern into a stored value.
+  - The release 0.3 A2 formal specification retains the public-boundary
+    statement names (`Format.publicInput`, `PublicOutcome`,
+    `Format.publicApply`). Release 0.3 scalar public entries are verified at
+    tier A1 by boundary tests, and tier A3 refinement of the public boundary is
+    assigned to release 0.6 (alongside binary64 matrix entries).
+- **Exact rational conversions (`FP-R10`, `src/binary64/conversion.rs`).**
+  - Conversions between `Rational` and `Binary64` use pure integer and
+    exact-rational arithmetic with zero platform float parsing or formatting:
+    - `to_rational`: exact rational value of a finite `Binary64`.
+    - `from_rational`: outward directed rounding `(RD, RU)` from `Rational` to
+      `(Binary64, Binary64)`.
+    - `from_rational_nearest`: exact round-to-nearest ties-to-even (`RN`) from
+      `Rational` to `Binary64`, covering normal, subnormal, and
+      overflow-threshold midpoint ties.
+  - Release 0.3 tests cover `ties-to-even` positive cases and an explicit
+    `ties-to-odd` negative test, fixed-seed round-trip and directed-rounding
+    property tests, rejection of non-finite values from stored values, and
+    distinct `+0` / `-0` bit-pattern identity.
+  - `src/binary64/conversion.rs` remains at tier A1 in release 0.3 (outside
+    the `paths` block below); tier A3 refinement is deferred until a Lean
+    library model for `num-rational` is available.
+- **Re-review of the three primitive faults.** Because
+  `src/binary64/primitive.rs` is cut during extraction and carries no
+  refinement mutants, the three primitive faults (ties-to-odd rounding,
+  $\infty \cdot 0 = \infty$, and $(+0) + (-0) = -0$) are re-confirmed for
+  release 0.3 as accepted via the exact-rational oracle tests and explicit
+  negative tests (with `conversion.rs` additionally testing `ties-to-odd` at
+  tier A1).
+
+## Public library API surface (planned for release 0.3)
+
+The scalar path exposes a library-only Rust API under `kalyx::binary64` (items
+registered in `api/root-names.txt` and public enums in `api/public-enums.txt`):
+
+- **Available on all 64-bit hosts** (pure integer bit operations, zero
+  floating-point arithmetic):
+  - `Binary64`: `from_bits`, `to_bits`, `from_f64`, `to_f64`, `classify`,
+    `sign_bit`, `is_nan`, `is_infinite`, `is_finite`, `is_zero`, `negate`,
+    `abs`, `next_up`, `next_down`, `less`, `less_or_equal`, `equal`,
+    `identical`.
+  - `Binary64Class` (`#[non_exhaustive]`: `Zero`, `Subnormal`, `Normal`,
+    `Infinite`, `Nan`).
+- **Available on supported 64-bit floating-point configurations**
+  (hardware-verified on AArch64 and x86-64 with FMA under the ISA-independent
+  compile configuration; pure-integer `Binary64` and `Binary64Class` remain
+  available on all 64-bit hosts):
+  - `error_free::{two_sum, two_product}`.
+  - `directed::{add, sub, mul, div, sqrt}`.
+  - `Binary64Interval`, `IntervalOutcome` (`#[non_exhaustive]`), with
+    `is_zero -> crate::coefficient::ZeroTest` and methods `new`, `lower`,
+    `upper`, `is_zero`, `negate`, `add`, `subtract`, `multiply`, `reciprocal`,
+    `divide`, `sqrt`, `from_real_ball`, `to_real_ball`.
+  - `DoubleDouble`: `from_binary64`, `from_parts`, `high`, `low`, `negate`,
+    `add`, `subtract`, `multiply`, `to_real_ball`.
+  - `conversion::{to_rational, from_rational, from_rational_nearest}`.
+  - `elementary::{ElementaryEstimate, evaluate, evaluate_root}` covering the
+    11 reproducible elementary functions (`sin`, `cos`, `tan`, `abs`, `sqrt`,
+    `atan`, `exp`, `log`, `asin`, `acos`, `rootn`) and the `FP-R05`
+    finite-checked public wrapper (`Binary64ScalarOutcome` / `ScalarStatus`,
+    `#[non_exhaustive]`).
+- **Excluded from command entry and co-sign surface.** `kalyx::binary64` adds
+  zero entries to `OPERATIONS`, makes zero changes to `Request`, `Outcome`,
+  `serialize`, or the five output line kinds, and does not enter the
+  co-signed surface of the [command entry contract](../command/contract.md).
+
+## Scalar fixture TSV column format (frozen for release 0.3)
+
+The six release 0.3 scalar fixture files (1,053 total data rows, ported from
+`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78`) have their exact
+tab-separated column schemas fixed here rather than in the command-entry
+co-sign list. `#`-prefixed comment headers record provenance (including MPFR
+version and generation method). Hexadecimal bit fields hold 16 lowercase hex
+digits representing IEEE 754 binary64 patterns; dyadic fields use `v@e` for
+the signed hexadecimal integer $v \cdot 2^e$.
+
+| Fixture file | Data rows | Columns | Tab-separated column names | Reference provenance |
+| --- | --- | --- | --- | --- |
+| `binary64-circular-tiny.tsv` | 40 | 7 | `input_hex`, `sin_lo_dyadic`, `sin_hi_dyadic`, `cos_lo_dyadic`, `cos_hi_dyadic`, `tan_lo_dyadic`, `tan_hi_dyadic` | MPFR directed dyadic enclosures |
+| `binary64-circular.tsv` | 231 | 10 | `input_hex`, `seq_sin_hex`, `seq_cos_hex`, `seq_tan_hex`, `mpfr_sin_lo_hex`, `mpfr_sin_hi_hex`, `mpfr_cos_lo_hex`, `mpfr_cos_hi_hex`, `mpfr_tan_lo_hex`, `mpfr_tan_hi_hex` | Fixed operation sequence + MPFR directed binary64 bounds |
+| `binary64-elementary.tsv` | 28 | 5 | `input_hex`, `abs_hex`, `sqrt_hex`, `nearest_atan_hex`, `fixed_atan_hex` | 256-bit MPFR directed enclosures + step-by-step MPFR binary64 trace |
+| `binary64-exp-log.tsv` | 370 | 3 | `function` (`exp` or `log`), `input_bits`, `output_bits` | Independent exact-rational round-to-nearest evaluation |
+| `binary64-inverse-trig.tsv` | 184 | 3 | `function` (`asin` or `acos`), `input_bits`, `output_bits` | Independent exact-rational round-to-nearest evaluation |
+| `binary64-principal-root.tsv` | 200 | 5 | `input_bits`, `degree` (positive decimal integer), `fixed_result_bits`, `ref_lo_bits`, `ref_hi_bits` | Fixed sequence + directed root reference bit patterns |
+
+The remaining eight binary64 matrix and matrix-multiplication reproducibility
+fixture files are deferred to release 0.6. Any change to a scalar fixture
+column format requires contract review and explicit release-note disclosure.
 
 ## Guardrails
 

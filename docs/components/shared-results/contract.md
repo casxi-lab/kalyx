@@ -23,8 +23,12 @@ written anew for kalyx; the earlier implementation served only as a reference,
 so [PORTING](../../../PORTING.md) has no row for them. `Evidence`, `Truth` and
 `Completeness` have production callers in release 0.2 (assumption queries,
 algebraic zero tests, complex equality, root lists, `RealSet` and
-`RealRelation`). No entry of the library produces numerical evidence except by
-combining evidence that is already numerical. `Guarantee` lands in
+`RealRelation`). No public entry of the library produces
+`Evidence::NumericEvidence` in releases 0.2 or 0.3, because approximate
+entries return `Guarantee` rather than `Evidence`; the first public producer
+of numerical evidence is planned for release 0.6 (numerical evidence sources),
+and until then `Evidence::NumericEvidence` is constructed only by combining
+existing numerical evidence and in unit tests. `Guarantee` lands in
 `src/shared.rs` at tier A1 ahead of its first production caller (`approx`,
 planned for release 0.3; see [Components](../../architecture.md#components)):
 approximate entries return `Guarantee` rather than `Evidence`. The unit tests
@@ -251,10 +255,14 @@ test.
   `guarantee_certified_displays_as_certified`,
   `guarantee_estimated_displays_as_estimated` and
   `guarantee_heuristic_displays_as_heuristic` construct each variant and check
-  its fixed lowercase ASCII keyword. No entry produces numerical evidence yet
-  except by combining evidence that is already numerical, so the unit tests
-  give `NumericEvidence` to the combinations as an operand, as the unit tests
-  of the errors produce each `MathState`. The tests of `Completeness` and
+  its fixed lowercase ASCII keyword. No public entry produces
+  `Evidence::NumericEvidence` in releases 0.2 or 0.3 (approximate entries
+  return `Guarantee` rather than `Evidence`; the first public producer of
+  numerical evidence is planned for release 0.6), so until then
+  `NumericEvidence` is constructed only by combining existing numerical
+  evidence and in the unit tests, which give `NumericEvidence` to the
+  combinations as an operand, as the unit tests of the errors produce each
+  `MathState`. The tests of `Completeness` and
   `Guarantee` match their variants without a wildcard arm, fixing their exact
   variant sets.
 

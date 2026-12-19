@@ -20,8 +20,8 @@ configuration (`Precision`), rational-endpoint real and complex enclosures
 enclose_acos, enclose_sin, enclose_cos, enclose_tan}` and
 `ComplexBall::{abs, argument, root, power, enclose_exp, enclose_log,
 enclose_sin, enclose_cos, enclose_tan}`). The public numerical evaluation
-framework, single precision driver, and command entries follow in the next
-change of release 0.3.
+framework, single precision-escalation driver, offline reference fixtures,
+and numerical commands follow in release 0.3 under the planned rules below.
 
 ## Core rules
 
@@ -93,8 +93,11 @@ change of release 0.3.
   math library functions use the `enclose_` prefix (`enclose_exp`,
   `enclose_log`, `enclose_atan`, `enclose_asin`, `enclose_acos`, `enclose_sin`,
   `enclose_cos`, `enclose_tan` on `RealBall`; `enclose_exp`, `enclose_log`,
-  `enclose_sin`, `enclose_cos`, `enclose_tan` on `ComplexBall`) so the source
-  guard continues to reject every platform math call without exceptions.
+  `enclose_sin`, `enclose_cos`, `enclose_tan` on `ComplexBall`) so the
+  fail-closed source guard (`xtask/src/scan.rs`, 25 platform math names with
+  zero exceptions) continues to reject every platform math call alongside the
+  115 disallowed methods in `clippy.toml` as a two-layer defense. Future
+  release 0.5 enclosure methods adopt the same `enclose_` prefix.
 
 ## Charging formulas
 
@@ -125,6 +128,213 @@ storage via `Context::check_storage` at `LimitScope::Value`:
 | `RealBall::enclose_sin` / `enclose_cos` / `enclose_tan` | `storage_cost` + `width` + wide check (`above`); otherwise `2 * pi_run` + midpoint division + `1` unit for rounding `k` + range reduction + `TrigSeries` + `enclose` + `[-1, 1]` clamp + `from_bounds` (`enclose_tan` runs `sin_run`, `cos_run`, and `RealBall::divide`). |
 | `ComplexBall` elementary kernels | Operand `storage_cost` plus the exact charges of the real and complex interval and elementary sub-kernels invoked along the branch. |
 
+## Planned release 0.3 evaluation framework and precision driver
+
+The evaluation framework, numerical result types, single precision-escalation
+driver, offline reference fixtures, and numerical commands (`precision`,
+`ball`, `round`, `approx`) are planned for release 0.3 at tier A1 (tested with
+a written contract, outside the provable Rust subset `paths` block below).
+
+### Single precision-escalation driver
+
+The crate contains strictly one precision-escalation loop, verified
+mechanically by a structural check:
+
+```rust
+/// Result of one working-precision attempt inside the single precision driver.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum AttemptOutcome<T> {
+    /// Target precision or decision was reached; stop immediately.
+    Done(T),
+    /// A non-escalatable mathematical state (such as `IterationLimit` or
+    /// `NotApplicable`) was reached; the driver MUST stop immediately and
+    /// NEVER escalate guard bits.
+    Stop {
+        state: MathState,
+        fallback: Option<T>,
+    },
+    /// Evaluation assessment gave `InsufficientPrecision`, or domain/sign
+    /// decision settled to `MathState::Undecided`; retry with the next
+    /// strictly larger guard-bit level if budget permits, otherwise return
+    /// this value as the best available outcome.
+    Retry(T),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct EscalationResult<T> {
+    pub(crate) outcome: EscalationOutcome<T>,
+    pub(crate) working_bits: u32,
+    pub(crate) attempts: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum EscalationOutcome<T> {
+    Value(T),
+    Stopped {
+        state: MathState,
+        fallback: Option<T>,
+    },
+}
+
+/// The sole precision-escalation loop in `kalyx`.
+/// Validates `precision` once, charges 1 work unit per attempt on shared
+/// `context` (polling cancellation/deadline), strictly increases guard bits
+/// (`0 -> min(16, max)`, `g -> min(2*g, max)`) bounded by `max_integer_bits`,
+/// and NEVER escalates on `AttemptOutcome::Stop`.
+pub(crate) fn escalate_precision<T, F>(
+    precision: &Precision,
+    context: &mut Context,
+    mut attempt: F,
+) -> Result<EscalationResult<T>>
+where
+    F: FnMut(u32, usize, &mut Context) -> Result<AttemptOutcome<T>>;
+```
+
+Driver invariants:
+
+- **Single validation and shared context.** `escalate_precision` validates
+  `precision` once before entering the loop. All attempts share the caller's
+  `&mut Context`, charging `1` work unit at the start of every attempt and
+  polling cancellation and deadline on every round.
+- **Strictly increasing guard bits.** Guard bits start at
+  `precision.initial_guard_bits()`, advance by `0 -> min(16, max_guard_bits)`
+  and `g -> min(2 * g, max_guard_bits)`, stop when
+  `guard == precision.max_guard_bits()`, and enforce
+  `precision.bits() + guard <= Limits::max_integer_bits`.
+- **Structural prohibition on escalating `IterationLimit`.** Returning
+  `AttemptOutcome::Stop` (for example on `MathState::IterationLimit` or
+  `MathState::NotApplicable`) terminates the loop immediately without
+  escalating guard bits.
+- **Separation of assessment from kernels.** `InsufficientPrecision` is
+  produced only by evaluation/convergence assessment, never by the underlying
+  elementary enclosure kernels.
+
+### Caller usage patterns and forward obligation
+
+1. **Release 0.3 `approximate` (sole production caller in release 0.3,
+   verified mechanically to have call-site count = 1).** Passes shared
+   `&mut Context` and `Precision` to `escalate_precision`. At each `bits`
+   attempt, evaluates the expression enclosure (`Result<Settled<ComplexBall>>`):
+   on `Settled::Value(ball)`, the convergence assessor checks tolerances and
+   returns `AttemptOutcome::Done(result)` if converged or
+   `AttemptOutcome::Retry(not_converged_result)` if precision is insufficient;
+   on `Settled::State(MathState::Undecided)`, returns
+   `AttemptOutcome::Retry(undecided_result)`; on
+   `Settled::State(MathState::IterationLimit)`, returns
+   `AttemptOutcome::Stop { state: MathState::IterationLimit, fallback: None }`
+   without escalating.
+2. **Release 0.6 `sign_at` (rigorous single-point sign decision).**
+   Substitutes an exact rational point to form a closed expression `point` and
+   calls `escalate_precision`. At `bits`, if the enclosure is real with lower
+   bound `> 0`, returns `Done(Some(Ordering::Greater))`; if upper bound `< 0`,
+   returns `Done(Some(Ordering::Less))`; if point zero `[0, 0]`, returns
+   `Done(Some(Ordering::Equal))`; if straddling zero or `MathState::Undecided`,
+   returns `Retry(None)`; if `MathState::IterationLimit`, returns
+   `Stop { state: MathState::IterationLimit, fallback: None }`.
+3. **Release 0.6 `numerical_root` (continuity pre-check and bisection).**
+   - *Phase 1 (interval continuity and real-valued verification):* calls
+     `escalate_precision` on the `RealBall` `[lower, upper]` and returns
+     `Done(())` once verified, `Retry(())` on `MathState::Undecided`, or
+     `Stop { state: MathState::IterationLimit, fallback: None }` on
+     `MathState::IterationLimit`.
+   - *Phase 2 (endpoint and midpoint bisection):* runs a bisection loop
+     bounded by `precision.max_iterations()` (not a precision-escalation loop),
+     delegates each point sign check to `sign_at` (which invokes
+     `escalate_precision`), tracks maximum `working_bits`, and stops
+     immediately on `IterationLimit` or an undecided sign to return the
+     current bracket.
+4. **Release 0.6 `numerical_integral` (certified Taylor-7 quadrature with
+   8th-derivative remainder).** Calls `escalate_precision` directly to run
+   adaptive Taylor-cell quadrature at working precision `bits`: returns
+   `Done(result)` on convergence,
+   `Stop { state: MathState::IterationLimit, fallback: Some(result) }` when a
+   subdivision or series iteration cap is reached (structurally preventing
+   guard-bit escalation on iteration caps), and `Retry(result)` on
+   `InsufficientPrecision` or `MathState::Undecided`.
+5. **Forward obligation.** Release 0.6 numerical matrix verification,
+   initial-value problems, fitting, and optimization routines MUST reuse
+   `escalate_precision` whenever they escalate working precision and MUST NOT
+   introduce a separate precision-escalation loop.
+
+### Guarantee and output-line integration
+
+- **Guarantee vs. evidence.** Certified numerical enclosures carry
+  `Guarantee::Certified` ([shared result types](../shared-results/contract.md));
+  approximate entries return `Guarantee` rather than `Evidence`. No public
+  entry produces `Evidence::NumericEvidence` in release 0.3.
+- **Co-signed 9-field output lines.** `real-ball` and `complex-ball` results
+  (from both `ball` and `approx`) serialize as 9-field `answer` lines with the
+  authoritative rational-endpoint enclosure and metadata suffix
+  `; guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>`
+  in field 6 and the display-only, non-readable-back, pure-integer decimal
+  midpoint-plus-radius summary in field 9 (`<mid> +/- <rad>` for `real-ball`,
+  `(<mid_re> +/- <rad_re>, <mid_im> +/- <rad_im>)` for `complex-ball`), as
+  fixed in [command entry](../command/contract.md#output-lines),
+  [input syntax and semantics](../../semantics.md#output-lines), and the
+  explicit exception in
+  [public API convention 17](../../conventions/public-api.md#17-no-implicit-conventions).
+  Unconverged mathematical states (`NotConverged`, `Undecided`,
+  `IterationLimit`, `NotApplicable`) settle to `Settled::State` and emit
+  standard 5-field `state` lines.
+
+### Offline reference fixtures and license disposition
+
+CI never installs Python and never executes offline reference-generation
+scripts. Reference fixtures are generated offline once, committed under
+`tests/fixtures/`, and parsed in Rust tests into exact `Rational` intervals
+with zero floating-point arithmetic, checking enclosure intersection/containment
+and width at `bits = 128` and `bits = 160`:
+
+- **Pinned `mpmath==1.3.0` outward decimal brackets (10-column TSV):**
+  - Generation checks `mpmath.__version__ == "1.3.0"`, computes at working
+    precision `mp.dps = 80`, and exports 50-significant-digit outward-rounded
+    decimal brackets `[ref_lo, ref_hi]`.
+  - Files and minimum row counts:
+    - `tests/fixtures/mpmath-elementary.tsv`: covers all 11 registered
+      functions (`sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `exp`, `log`,
+      `sqrt`, `rootn`, `abs`) plus `pi`, with at least 12 real points per
+      function plus 1 row for `pi` and at least 8 complex points for each of
+      the 10 complex kernels (213 per-category floor), and at least `220` data
+      rows total.
+    - `tests/fixtures/mpmath-registry-random.tsv`: fixed-seed points with at
+      least 10 points for each of the 11 registered functions (`>= 110` data
+      rows total).
+  - Exact tab-separated columns (10): `id`, `function`, `domain` (`real` or
+    `complex`), `arg_re`, `arg_im`, `aux_param` (positive integer root degree
+    or `-`), `ref_re_lo`, `ref_re_hi`, `ref_im_lo`, `ref_im_hi` (real rows set
+    `ref_im_lo = 0` and `ref_im_hi = 0`).
+  - Fixed 4-line `#` metadata header recording `source`, `precision`,
+    `command`, and `license`.
+- **NIST DLMF table values (8-column TSV):**
+  - File: `tests/fixtures/dlmf-elementary.tsv`, with at least `30` data rows
+    and at least `40` significant decimal digits as outward decimal brackets
+    `[ref_lo, ref_hi]`.
+  - Exact tab-separated columns (8): `id`, `function`, `arg_re`, `arg_im`,
+    `aux_param`, `ref_lo`, `ref_hi`, `dlmf_citation`.
+  - Per-row citation format:
+    `DLMF <chapter>.<section>.<item> (https://dlmf.nist.gov/<ch>.<sec>#<item>)`.
+- **Public MIT repository license verification:**
+  - `mpmath==1.3.0` is licensed under BSD-3-Clause (permissive and
+    MIT-compatible), and committed TSV files contain only offline-computed
+    numerical data (objective mathematical facts, no `mpmath` source code) with
+    `mpmath==1.3.0` and BSD-3-Clause attribution in the header.
+  - NIST DLMF is a U.S. Government work in the public domain (17 U.S.C.
+    Section 105; mathematical constants and identities are factual data), with
+    NIST attribution in the header and per-row `dlmf_citation` retained.
+
+### Specification backlog and mutant disposition
+
+Four open items carried from the earlier numerical-evaluation specification
+(`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78`) are partitioned across
+releases without ambiguity:
+
+| Earlier open item | Target release | Disposition |
+| --- | --- | --- |
+| Nine uncovered obligations `(1)`-`(9)` | `0.3` / `0.5` / `0.6` | `(1)` `round_rational`/comparison rounding and `DyadicAt`, `(2)` `exp`/`log`/`atan` series and alternating preconditions, `(3)` `sin`/`cos` `2*pi` reduction, `[-1, 1]` clamping, and `tan` undecidedness, `(4)` complex reciprocal and complex branch enclosures, `(5)` two-component complex assessment and `correct_rounding`, and `(8)` elementary-kernel charging and bit clamping belong to release **0.3** (A2 inclusion specification, `series-summation` A3 refinement, and A1 evaluation tests). `(6)` `no_bracket` and root brackets belong to release **0.6** (`iterations`/`working_bits` echo is tested at tier A1 in 0.3). `(7)` binary-splitting budgets, `(8)` hypergeometric charging instantiations, and `(9)` hypergeometric/dispatch/shortcut clauses belong to release **0.5**. |
+| Hypergeometric witness starting point (`N = 0`) and over-strong starting-point quantification | `0.5` | Deferred to the next specification revision when hypergeometric evaluation is ported; release 0.3 does not introduce hypergeometric specification modules. |
+| Hypergeometric evaluator model charging and final outward rounding | `0.5` | Modeled together with zero deviations when the hypergeometric evaluator is ported in release 0.5. |
+| Three framework-level mutants (`insufficient-precision-as-error`, `negative-tolerance-accepted`, `guard-sequence-not-increasing`) | `0.3` (tier A1) | Explicitly removed from the `series-summation` A3 mutant list (they belong to assessment, `Precision::with_tolerances`, and the guard-bit loop) and covered by three explicit tier A1 negative tests in the release 0.3 evaluation framework; re-attached to a proof target only if the framework is ever upgraded to tier A3. |
+
 ## Extractability
 
 The numerical kernel follows the
@@ -137,7 +347,9 @@ non-recursive `atan_unit`/`atan_positive`, `match` on `Ordering`, `Option`, and
 `Result` instead of `Ordering` equality or closure combinators, overflow-free
 `magnitude` and `floor_div_pos` in place of `i64::unsigned_abs` and
 `div_euclid`, bound checks and lossless `as` casts in place of `try_from`, and
-exact `Storage` accounting without `div_ceil`.
+exact `Storage` accounting without `div_ceil`. The planned evaluation framework
+and single precision driver (`escalate_precision`) are tier A1 and remain
+outside the module list below.
 
 The module list of the component checked by the `subset` step of
 `cargo xtask check` holds all numerical kernel modules:
