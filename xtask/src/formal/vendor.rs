@@ -1333,10 +1333,19 @@ mod tests {
             names,
             [
                 "autocfg",
+                "block-buffer",
+                "cfg-if",
+                "cpufeatures",
+                "crypto-common",
+                "digest",
+                "hybrid-array",
+                "libc",
                 "num-bigint",
                 "num-integer",
                 "num-rational",
                 "num-traits",
+                "sha2",
+                "typenum",
             ]
         );
     }

@@ -19,6 +19,11 @@ exclude = [".cargo/", ".githooks/", ".github/", "xtask/", "checks/", "guard/", "
 num-bigint = "=0.4.8"
 num-rational = "=0.4.2"
 num-traits = "=0.2.19"
+# SHA-256 content digests over canonical encodings, planned to be wrapped by a
+# single internal module; repository builds select the software backend via
+# `.cargo/config.toml` (when `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`, and
+# `target.*.rustflags` are unset).
+sha2 = { version = "=0.11.1", default-features = false }
 
 # The rules hold for every target of the package: the library, the program
 # and the tests. Explicit panics are denied in non-test code; clippy.toml

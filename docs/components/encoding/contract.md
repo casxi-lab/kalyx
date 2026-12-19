@@ -233,6 +233,45 @@ in a payload fails with `FaultKind::InvalidEncoding`:
     change; the wrapper is verified against NIST CAVP SHA-256 known-answer
     vectors.
 
+### Digest dependency audit
+
+The exact-pinned digest dependency `sha2 = { version = "=0.11.1", default-features = false }`
+adds 9 registry packages to `Cargo.lock` and `guard/crates.txt` (8 compiled on
+`x86_64-linux` and bare-metal `aarch64-unknown-none` /
+`aarch64-unknown-none-softfloat` targets, where `libc` is excluded by `cfg`).
+All 9 packages were audited against their locked `crates.io` sources and the
+RustSec Advisory Database on `2026-12-18` (code-only `unsafe` counts exclude
+comments and doc-tests):
+
+| Package | Version | Source | License | Advisory check (`2026-12-18`) | `unsafe` in `src/` (code-only) | Runtime CPU detection |
+| --- | --- | --- | --- | --- | --- | --- |
+| `sha2` | `0.11.1` | `crates.io` | `MIT OR Apache-2.0` | None affecting `0.11.1` (`RUSTSEC-2021-0100` affected `0.9.7` only, patched `>= 0.9.8`) | 39 occurrences across 14 files: 37 in hardware/SIMD backends compiled out under `--cfg sha2_backend="soft"`, plus 2 bounded round-constant reads (`src/sha256/soft/unroll.rs:39-40` `K32` with `i < 64`, and `src/sha512/soft/unroll.rs:33-34` `K64` with `i < 80`) | Disabled at compile time in repository builds via `--cfg sha2_backend="soft"` in `.cargo/config.toml` |
+| `block-buffer` | `0.12.3` | `crates.io` | `MIT OR Apache-2.0` | None | 26 occurrences in `src/lib.rs`, `src/read.rs`, `src/sealed.rs` (slice/pointer block-buffer framing) | None |
+| `cfg-if` | `1.0.5` | `crates.io` | `MIT OR Apache-2.0` | None | None (0 occurrences) | None |
+| `cpufeatures` | `0.3.2` | `crates.io` | `MIT OR Apache-2.0` | None | 6 occurrences in `src/aarch64.rs`, `src/loongarch64.rs`, `src/x86.rs` (OS/ISA probe helpers; `build.rs` inspects `rustc` target features) | Unused in repository builds under `--cfg sha2_backend="soft"` (and statically `false` on `target_os = "none"`) |
+| `crypto-common` | `0.2.2` | `crates.io` | `MIT OR Apache-2.0` | None | None (0 occurrences) | None |
+| `digest` | `0.11.3` | `crates.io` | `MIT OR Apache-2.0` | None | None (0 occurrences) | None |
+| `hybrid-array` | `0.4.16` | `crates.io` | `MIT OR Apache-2.0` | None | 37 occurrences in `src/lib.rs`, `src/flatten.rs`, `src/from_fn.rs`, `src/sizes.rs`, `src/traits.rs` (fixed-length `no_std` array casts and initialization) | None |
+| `libc` | `0.2.191` | `crates.io` | `MIT OR Apache-2.0` | None | 800 occurrences across 69 source files (OS FFI definitions; `build.rs` probes `rustc` version/target); pulled in by `cpufeatures` only on `aarch64` Linux/Android/Apple and `loongarch64` Linux targets, excluded on `x86_64-linux` and bare-metal `target_os = "none"` | None |
+| `typenum` | `1.20.1` | `crates.io` | `MIT OR Apache-2.0` | None | None (0 occurrences) | None |
+
+Verified build properties on the locked closure:
+
+- Every package is fetched exclusively from `registry+https://github.com/rust-lang/crates.io-index`
+  with exact versions and SHA-256 checksums pinned in `Cargo.lock` and crate
+  names listed in `guard/crates.txt`.
+- `.cargo/config.toml` sets `rustflags = ["--cfg", "sha2_backend=\"soft\""]` so
+  repository builds (including tests, CI, and formal runs, which clear
+  `RUSTFLAGS`) compile the pure-software SHA-256 path without hardware assembly
+  backends or runtime CPU feature detection. Cargo ignores `build.rustflags`
+  when `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`, or `target.*.rustflags` is set,
+  and downstream crates do not inherit `.cargo/config.toml` (which is excluded
+  from the published package).
+- Offline builds succeed across all 14 locked crates when sources are unpacked
+  and verified with `cargo xtask formal vendor --out <dir>` and checked with
+  `cargo check --lib --locked --offline` using the vendored directory-source
+  `--config` overrides and an empty `CARGO_HOME`.
+
 ## Receiving checks, limits, and error mapping
 
 - **Check-before-allocate and depth boundary.** Encoding and decoding enforce

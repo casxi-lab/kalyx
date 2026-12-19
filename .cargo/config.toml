@@ -1,2 +1,8 @@
 [alias]
 xtask = "run --quiet --locked --manifest-path xtask/Cargo.toml --"
+
+# Select the pure-software SHA-256 backend at compile time for repository
+# builds (when `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS` and `target.*.rustflags`
+# are unset) so builds omit hardware assembly backends and runtime CPU probing.
+[build]
+rustflags = ["--cfg", "sha2_backend=\"soft\""]
