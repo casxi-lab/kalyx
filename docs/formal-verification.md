@@ -49,36 +49,130 @@ they use, and the specifications of the coefficient fields, of the term core,
 of the polynomials and of the multivariate polynomials with their statements,
 replays and the theorems of their statements, whose state
 `verification/statements.json` records (155 proved statements, 0 planned).
-`verification/open.json` holds the 9 open obligations of the five A3 targets
-that the component contracts carry open to release 0.3; `cargo xtask formal
-check` checks those tables, `open.json` (up to stage `0.4`), the A3 coverage
-ratchet (`inventory::RATCHET`), and the target, lane, shard, waiver, axiom,
-derived-item and survivor registries, passing with 0 problems. A2-only
-modules stay in the contract `paths` module list and the `subset` check
-without per-function inventory coverage or `open.json` entries. The `formal`
-step of `cargo xtask check` runs `cargo xtask formal check` and replays the
-vector fixture in the pinned image; proof targets remain planned, and this
-page changes with them.
+`verification/open.json` holds 67 open obligations across the five carried A3
+target components (45 targeted at release `0.3` and 22 deferred to release
+`0.4`); `cargo xtask formal check` checks those tables, `open.json` (up to
+stage `0.4`), the A3 coverage ratchet (`inventory::RATCHET`), and the target,
+lane, shard, waiver, axiom, derived-item and survivor registries, passing with
+0 problems (8 files, 100 functions, 264 derived, 67 open). A2-only modules
+stay in the contract `paths` module list and the `subset` check without
+per-function inventory coverage or `open.json` entries. The `formal` step of
+`cargo xtask check` runs `cargo xtask formal check` and replays the vector
+fixture in the pinned image; proof targets remain planned, and this page
+changes with them.
+
+## Release 0.3 statement
+
+Release 0.3 synchronizes the proof tooling, closes the sharded proof gate, and
+updates the carried open obligations to function-level `0.3` and `0.4` stages.
+No Rust implementation code is proved at tier A3 yet
+(`verification/targets.json` is empty, with 0 registered proof targets).
+`verification/statements.json` continues to register 155 proved statements and
+0 planned statements (`sorry` count 0, statement hash
+`f2c6e95971ec7e0953f692e750861177aaa728a2`) across the four tier-A2
+specifications. An A2 component is described as "specification checked", never
+as "verified". Composition and linking theorems (tier A4) remain unassigned
+and unclosed.
+
+### Component verification tiers
+
+| Component | Current tier | Planned / target tier and open obligations |
+| --- | --- | --- |
+| Repository checks and guard, answer vectors, command-line program (`src/main.rs`), exact numbers (`src/number.rs`, excluding the integer kernel), formal verification tooling (`xtask/src/formal/`, `verification/`) | A0 (tested) | None (no A3 upgrade) |
+| Parser (`syntax`), command entry and output serialization (`command`), integer kernel (`number`), exact polynomial algebra over $\mathbb{Q}$ (`algebra`), elimination skeleton (`elimination`), assumption system (`assumptions`), shared result types (`shared`, including `Guarantee`), function values (`functions`), real root isolation and algebraic numbers (`real_roots`), real sets and inequalities (`real_sets`) | A1 (tested with a written contract) | None (no A3 target; Chinese remaindering in `number` is planned for A2 in release `0.4`) |
+| Errors and result states (`error`) | A1 (tested with a written contract) | A3 planned for the result-state core: 4 open entries at `0.3` ([errors contract](components/errors/contract.md#open-obligations)) |
+| Context and limits (`context`) | A1 (tested with a written contract) | A3 planned for the accounting core: 48 open entries (33 at `0.3`, 15 deferred to `0.4`; [context contract](components/context/contract.md#open-obligations)) |
+| Function registry (`registry`) | A1 (tested with a written contract) | A3 planned for the registry core: 1 open entry at `0.3` ([registry contract](components/registry/contract.md#open-obligations)) |
+| Coefficient-field interface and fields (`coefficient`) | A2 (specification checked; 28 proved statements in `Kalyx.Proofs.Fields`) | A3 planned for the `u32` prime-field core: 13 open entries (6 at `0.3`, 7 deferred to `0.4`; [numbers contract](components/numbers/contract.md#open-obligations)) |
+| Term core and canonical forms (`term`) | A2 (specification checked; 39 proved statements in `Kalyx.Proofs.Terms.*`) for canonical forms; A1 for the rest | None (no A3 target; next specification revision in release `0.3` aligns `Term.freeSymbols` for `substitute`) |
+| Univariate polynomials (`polynomial`) | A2 (specification checked; 58 proved statements in `Kalyx.Proofs.Polynomials.*`) for univariate polynomials and the polynomial ring as a coefficient ring; A1 for the rest | None (no A3 target) |
+| Multivariate polynomials and monomial orders (`multivariate`) | A2 (specification checked; 30 proved statements in `Kalyx.Proofs.Multivariate.*`) | A3 planned for monomial orders: 1 open entry at `0.3` ([multivariate contract](components/multivariate/contract.md#open-obligations)) |
+| Numerical kernel and evaluation framework (`numerical`) | Kernel implemented (`src/numerical.rs`, `src/numerical/`, checked by `subset`); evaluation framework planned | Target tiers in release `0.3`: A2 for inclusion, A1 for the framework, A3 for the series summer (not yet registered in `targets.json` or `inventory::RATCHET`; [numerical contract](components/numerical/contract.md)) |
+| binary64 scalars (`binary64`) | Core modules implemented (`src/binary64.rs`, `error_free.rs`, `directed.rs`, `normalize.rs` checked by `subset`; `primitive.rs` excluded from extraction); remaining scalar operations and public API planned | Target tiers in release `0.3`: A1 overall with A3 upgrades for four scalar cores (`binary64-eft`, `binary64-positive-normalization`, `binary64-interval`, `binary64-double-double`; not yet registered; [binary64 contract](components/binary64/contract.md)) |
+| Value model, collection values and controlled iteration (`value`) | Planned for release `0.3` (no Rust module yet) | Target tiers in release `0.3`: A2 for the value model, A1 overall with A3 upgrade for the collection tree and text core (not yet registered; [value contract](components/value/contract.md)) |
+| Stable value encoding and digests (`encoding`) | Internal SHA-256 wrapper (`src/digest.rs`) implemented; canonical binary encoding/decoding planned | Target tier in release `0.3`: A2 ([encoding contract](components/encoding/contract.md)) |
+| Reproducible random streams (`random-stream`) | Planned for release `0.3` (no Rust module yet) | Target tier in release `0.3`: A1 for generator/sampling, with wire encoding specified at A2 alongside `encoding` ([random-stream contract](components/random-stream/contract.md)) |
+
+See [architecture](architecture.md#components) for first production callers
+and planned foundations beyond release `0.3`.
+
+### Open obligations and target releases
+
+`verification/open.json` holds **67** open obligations across the five carried
+A3 target components audited by `inventory::RATCHET` (`cargo xtask formal
+check` reports `8 files, 100 functions, 264 derived, 67 open; 0 problems`):
+**45** targeted at release `0.3` and **22** deferred to release `0.4`.
+
+| Contract | Total | Stage `0.3` | Stage `0.4` | Scope breakdown |
+| --- | --- | --- | --- | --- |
+| [numbers/contract.md](components/numbers/contract.md#open-obligations) | 13 | 6 | 7 | `0.3`: 6 `u32` prime-field core functions in `src/coefficient/prime.rs` (`PrimeField::add`, `sub`, `mul`, `inverse`, `modulus`, `PrimeResidue::value`). `0.4`: `src/coefficient/prime` (charging trait implementations; precondition checks and `from_integer` library-model differential checking) and 6 `num-bigint` constructor/primality functions in `src/coefficient/prime.rs` (`PrimeField::new`, `not_prime`, `integer`, `passes_every_base`, `passes_base`, `squares_reach`) |
+| [context/contract.md](components/context/contract.md#open-obligations) | 48 | 33 | 15 | `0.3`: 31 accounting-core functions in `src/context.rs` plus `Context::fmt` and `clone_guard::not_clone` (pending accounting-core registration and disposition). `0.4`: 13 frame-table functions (`Vec::truncate` library-model differential checking) and 2 observer-adapter constructors (`Context::new`, `Context::with_observers`, `Box<dyn Clock>` / `Box<dyn CancelProbe>` boundary unsupported by the pinned extractor) |
+| [errors/contract.md](components/errors/contract.md#open-obligations) | 4 | 4 | 0 | `0.3`: result-state core (`src/error.rs#Cap::message`, `Halt::from`, `evaluation_stop`, `settle`) |
+| [multivariate/contract.md](components/multivariate/contract.md#open-obligations) | 1 | 1 | 0 | `0.3`: monomial-order comparison core (`src/multivariate/order.rs`) |
+| [registry/contract.md](components/registry/contract.md#open-obligations) | 1 | 1 | 0 | `0.3`: function registry core (`src/registry.rs`) |
+| **Total** | **67** | **45** | **22** | Five carried A3 target components in `inventory::RATCHET` |
+
+- `docs/components/numbers/contract.md` and
+  `docs/components/context/contract.md` record updated per-group release `0.3`
+  and `0.4` carriers matching the synchronized gate; the remaining three
+  contracts (`errors`, `multivariate`, `registry`) retain their 6 entries at
+  stage `0.3` until their respective proof targets are registered.
+- The newly planned release `0.3` A3 targets (series summer, four `binary64`
+  scalar cores, and collection tree/text) are not yet registered in
+  `verification/targets.json` or `inventory::RATCHET` and therefore have no
+  entries in `verification/open.json` yet.
+
+### Sharded proof gate status
+
+- **Closed in release `0.3` and verified.** The release `0.2` open obligation
+  for the sharded proof gate was closed at merge commit
+  `bb92faaa3e0562d9d16b1271437b1a03e7145075` (tree-identical to commit
+  `7518c5ac5fd705a0965f11dc0225d41a8046e256`), verified by hosted four-lane
+  `full-check` run `50405118929` (`formal merge` verdict `VERIFIED`,
+  `complete = true`, 315 units, 0 planned statements, 0 problems). That run
+  verified `qualification`, all four component lanes, `formal merge`,
+  `formal axioms`, `formal leanchecker`, and `formal comparator`.
+- **Active shard calibration.** `verification/lanes.json` partitions the
+  hand-written Lean into four component base lanes with budgets calibrated
+  from hosted run `50396935367` (commit
+  `9a99347d4a64afe80d99245eda5312d9c2f92fa3`): `fields` (600 s), `terms`
+  (900 s), `polynomials` (840 s), and `multivariate` (780 s).
+  `verification/shards.json` records measured wall time, disk peak, and cgroup
+  memory peak from run `50396935367` for all five active parts
+  (`qualification`, `lane/fields`, `lane/terms`, `lane/polynomials`, and
+  `lane/multivariate`).
+- **Ported target-gate tooling.** Tooling for target sharding, per-target
+  budgets, trusted-base classification, time-bounded waivers, source mutants,
+  offline dependency vendoring (`cargo xtask formal vendor`), and the
+  `REQUIRED`-mode pull-request workflow is ported and checked by unit tests,
+  with 0 proof targets registered in `verification/targets.json` yet.
+- **Required-check status on `main`.** Formal checks are **not yet required**
+  on `main`: only `cargo xtask check` is currently required on `main`, while
+  `formal step`, `check summary`, and the jobs of `formal` are not required
+  yet. Formal checks become required checks on `main` upon registration of the
+  first A3 proof target.
 
 ## Release 0.2 declaration
 
-Release 0.2 establishes the proof tooling and four tier-A2 specifications, and
-proves no Rust implementation code at tier A3. An A2 component is described as
-"specification checked", never as "verified".
+Release 0.2 established the proof tooling and four tier-A2 specifications, and
+proved no Rust implementation code at tier A3. An A2 component is described as
+"specification checked", never as "verified". The current release `0.3` state
+and expanded open-obligation counts are in
+[Release 0.3 statement](#release-03-statement).
 
 ### Component tiers and open obligations
 
-| Component | Tier in 0.2 | A3 / open obligations |
+| Component | Tier in 0.2 | A3 / open obligations (updated for 0.3) |
 | --- | --- | --- |
 | Repository checks and guard, answer vectors, command-line program, exact numbers (`src/number.rs`, excluding the integer kernel), formal verification tooling (`xtask/src/formal/`, `verification/`) | A0 (tested) | None |
 | Parser (`syntax`), command entry and output serialization (`command`), integer kernel (`number`), exact polynomial algebra over $\mathbb{Q}$ (`algebra`), elimination skeleton (`elimination`), assumption system (`assumptions`), shared result types (`shared`), function values (`functions`), real root isolation and algebraic numbers (`real_roots`), real sets and inequalities (`real_sets`) | A1 (tested with a written contract) | None |
-| Errors and result states (`error`) | A1 (tested with a written contract) | 4 open entries in `verification/open.json` for the result-state core (`src/error.rs#Cap::message`, `src/error.rs#Halt::from`, `src/error.rs#evaluation_stop`, `src/error.rs#settle`), carried to release `0.3` ([errors contract](components/errors/contract.md#open-obligations)) |
-| Context and limits (`context`) | A1 (tested with a written contract) | 1 open entry in `verification/open.json` for the accounting core (`src/context.rs`), carried to release `0.3` ([context contract](components/context/contract.md#open-obligations)) |
-| Function registry (`registry`) | A1 (tested with a written contract) | 1 open entry in `verification/open.json` (`src/registry.rs`), carried to release `0.3` ([registry contract](components/registry/contract.md#open-obligations)) |
-| Coefficient-field interface and fields (`coefficient`) | A2 (specification checked) | 2 open entries in `verification/open.json` for `PrimeField` (`src/coefficient/prime.rs`, `src/coefficient/prime`), carried to release `0.3` ([numbers contract](components/numbers/contract.md#open-obligations)) |
+| Errors and result states (`error`) | A1 (tested with a written contract) | 4 open entries in `verification/open.json` for the result-state core (`src/error.rs#Cap::message`, `src/error.rs#Halt::from`, `src/error.rs#evaluation_stop`, `src/error.rs#settle`), stage `0.3` ([errors contract](components/errors/contract.md#open-obligations)) |
+| Context and limits (`context`) | A1 (tested with a written contract) | Originally 1 coarse entry (`src/context.rs`) in 0.2; expanded in 0.3 to 48 open entries in `verification/open.json` (33 at `0.3`, 15 deferred to `0.4`; [context contract](components/context/contract.md#open-obligations)) |
+| Function registry (`registry`) | A1 (tested with a written contract) | 1 open entry in `verification/open.json` (`src/registry.rs`), stage `0.3` ([registry contract](components/registry/contract.md#open-obligations)) |
+| Coefficient-field interface and fields (`coefficient`) | A2 (specification checked) | Originally 2 coarse entries (`src/coefficient/prime.rs`, `src/coefficient/prime`) in 0.2; expanded in 0.3 to 13 open entries in `verification/open.json` (6 at `0.3`, 7 deferred to `0.4`; [numbers contract](components/numbers/contract.md#open-obligations)) |
 | Term core and canonical forms (`term`) | A2 (specification checked) for canonical forms; A1 for the rest | None (no A3 target) |
 | Univariate polynomials (`polynomial`) | A2 (specification checked) | None (no A3 target) |
-| Multivariate polynomials and monomial orders (`multivariate`) | A2 (specification checked) | 1 open entry in `verification/open.json` for monomial orders (`src/multivariate/order.rs`), carried to release `0.3` ([multivariate contract](components/multivariate/contract.md#open-obligations)) |
+| Multivariate polynomials and monomial orders (`multivariate`) | A2 (specification checked) | 1 open entry in `verification/open.json` for monomial orders (`src/multivariate/order.rs`), stage `0.3` ([multivariate contract](components/multivariate/contract.md#open-obligations)) |
 | Sharded proof gate (gate capability, no component contract) | Not yet in place | CLOSED in release `0.3` at merge commit `bb92faaa3e0562d9d16b1271437b1a03e7145075` (tree-identical to commit `7518c5ac5fd705a0965f11dc0225d41a8046e256` checked by hosted four-lane `full-check` run `50405118929`, `VERIFIED`, 315 units, 0 problems): the four component lanes (`fields`, `terms`, `polynomials`, `multivariate`), `qualification`, `formal merge`, axioms, `leanchecker`, and comparator checks were verified in that run; tooling for target sharding, per-target budgets, trusted-base classification, waivers, mutants, and the `REQUIRED`-mode pull-request gate workflow is ported (no proof target is registered yet, and `formal` jobs are not yet required checks on `main`) |
 
 - **Registered statements.** `verification/statements.json` registers 155
@@ -89,15 +183,15 @@ proves no Rust implementation code at tier A3. An A2 component is described as
   - univariate polynomials (`Kalyx.Proofs.Polynomials.*`): 58 proved statements;
   - multivariate polynomials and monomial orders
     (`Kalyx.Proofs.Multivariate.*`): 30 proved statements.
-- **Open obligations.** Five A3 targets (context accounting core, result-state
-  core, function registry, machine-word prime field, and monomial orders) map
-  to 9 entries in `verification/open.json`, carried from release `0.2` to
-  release `0.3` because target rounds with refinement checking, precondition
-  checks, and trusted library models (`Vec`, `Box`) are not yet in place (the
-  component contracts linked above and `verification/open.json` still cite the
-  release `0.2` phrasing and will be updated when those obligations are next
-  touched). The sharded proof gate row above is CLOSED in release `0.3` (merge
-  commit `bb92faaa3e0562d9d16b1271437b1a03e7145075`, hosted `full-check` run
+- **Open obligations.** Five carried A3 target components (context accounting
+  core, result-state core, function registry, machine-word prime field, and
+  monomial orders) originally registered 9 coarse entries at release `0.2`. In
+  release `0.3`, `context/contract.md` and `numbers/contract.md` were expanded
+  to function-level entries and split across stages `0.3` and `0.4`, bringing
+  `verification/open.json` to 67 entries (45 at `0.3`, 22 at `0.4`; see
+  [Open obligations and target releases](#open-obligations-and-target-releases)).
+  The sharded proof gate row above is CLOSED in release `0.3` (merge commit
+  `bb92faaa3e0562d9d16b1271437b1a03e7145075`, hosted `full-check` run
   `50405118929`, `VERIFIED`).
 - **Known specification-to-code note (`Term.freeSymbols` and `substitute`).**
   In the release 0.2 term-core specification, `Term.freeSymbols` in
@@ -121,9 +215,6 @@ proves no Rust implementation code at tier A3. An A2 component is described as
   entries, and non-target A0 and A1 feature modules are outside both.
   `inventory::RATCHET` is append-only: entries are only added, and shrinking
   or removing an entry requires review approval.
-- **`models.json` `used_by` rule.** `verification/models.json` is empty in
-  release 0.2 and does not record `used_by` lists until the proof tooling can
-  recompute them mechanically from registered targets.
 
 ## Layout
 
@@ -137,12 +228,12 @@ proves no Rust implementation code at tier A3. An A2 component is described as
 | `verification/Kalyx/Qualification/` | The proofs about the qualification shapes, with the definitions in `Models/` that the reviewed external declarations of three qualification cases use |
 | `verification/externals/` | The reviewed external declarations of the qualification cases |
 | `verification/qualification/` | The qualification crate, a workspace of its own, and its cases, `cases.json` ([qualification](#qualification)) |
-| `verification/targets.json`, `models.json`, `axioms.json`, `tcb.json` | The registries of proof targets (schema 3, empty), models, library axioms and the trusted base; all empty (`models.json` records no `used_by` lists until the tooling can recompute them) |
+| `verification/targets.json`, `models.json`, `axioms.json`, `tcb.json` | The registries of proof targets (schema 3, empty), models, library axioms and the trusted base; all empty |
 | `verification/lanes.json` | Schema-1 lane partition of the hand-written Lean into four component lanes (`fields`, `terms`, `polynomials`, `multivariate`, with each lane holding its own two-segment `Statements`, `SpecTests` and (for `fields`) `Proofs` modules), budgeted at 600 s, 900 s, 840 s and 780 s respectively from hosted run `50396935367` (`9a99347d4a64afe80d99245eda5312d9c2f92fa3`) |
 | `verification/shards.json` | Schema-1 shard measurement record holding `qualification` and all four component lanes (`lane/fields`, `lane/terms`, `lane/polynomials`, `lane/multivariate`), populated from hosted run `50396935367` (commit `9a99347d4a64afe80d99245eda5312d9c2f92fa3`) |
 | `verification/waivers.json` | Schema-1 registry of time-bounded target waivers; empty (0 entries) |
 | `verification/statements.json` | The statement hash (`f2c6e95971ec7e0953f692e750861177aaa728a2`) and the 155 proved statements (0 planned) of the specifications of the coefficient fields, of the term core, of the polynomials and of the multivariate polynomials ([statements and proofs](#statements-and-proofs)) |
-| `verification/open.json` | The 9 open obligations that the contracts of the five A3 targets list, generated by `cargo xtask formal check --write` ([module list](#module-list)) |
+| `verification/open.json` | The 67 open obligations (45 at stage `0.3`, 22 at stage `0.4`) that the contracts of the five carried A3 target components list, generated by `cargo xtask formal check --write` ([module list](#module-list)) |
 | `xtask/src/formal/` | The commands of `cargo xtask formal` |
 | `xtask/src/subset.rs` | The `subset` step of `cargo xtask check` |
 
@@ -621,7 +712,8 @@ with read-only repository permissions and no stored credentials:
   qualification job.
 
 Only `cargo xtask check` is currently a required check on `main`; `formal
-step`, `check summary`, and the jobs of `formal` are not required yet.
+step`, `check summary`, and the jobs of `formal` are not required yet, and
+become required upon registration of the first A3 proof target.
 
 ### Vectors in CI
 
@@ -646,15 +738,18 @@ repository paths of a tracked `.rs` file or of a directory that holds one;
 a line that names no tracked `.rs` file is a problem. The list holds the
 term core, the coefficient-field trait with the prime fields, the integers,
 the residue rings and the maps, the polynomials, the multivariate polynomials,
-the errors and result states, the accounting core of the
-context and the function registry, as the contracts of the
+the errors and result states, the accounting core of the context, the function
+registry, the numerical kernel, and the extractable binary64 scalar modules,
+as the contracts of the
 [terms](components/terms/contract.md#extractability),
 [numbers](components/numbers/contract.md#extractability),
 [polynomials](components/polynomials/contract.md#extractability),
 [multivariate](components/multivariate/contract.md#extractability),
 [errors](components/errors/contract.md#extractability),
-[context](components/context/contract.md#extractability) and
-[function registry](components/registry/contract.md#extractability)
+[context](components/context/contract.md#extractability),
+[function registry](components/registry/contract.md#extractability),
+[numerical](components/numerical/contract.md#extractability) and
+[binary64](components/binary64/contract.md#extractability)
 components state. Files outside the list are neither checked by the
 `subset` step nor inventoried. The `module-list` rule of the
 [guard](#guard) lets an entry be removed or narrowed only with an approval;
@@ -754,5 +849,6 @@ rules are met as follows:
 
 - The image and its tools are krepi's, taken by digest; a change of a tool
   needs a new image from krepi.
-- The gate's CI job is not required, and no receipt decides whether a change
-  may be merged.
+- The gate's CI job is not required yet (formal checks become required on
+  `main` upon registration of the first A3 proof target), and no receipt
+  decides whether a change may be merged.
