@@ -524,7 +524,10 @@ does not name it, and the contract of its component says so at its rule:
   grammar, for powers with the exponent 0 and for its measures of depth and
   nodes;
 - in the [command entry](../components/command/contract.md#the-dispatch-table),
-  `execute`, for powers with the exponent 0, and, as the
+  `execute`, for powers with the exponent 0, `serialize`, for the fixed
+  decimal display rounding rules (`ties-to-even` midpoint and ceiling-to-2-digits
+  radius, independent of `Precision::rounding`) of field 9 on `real-ball` and
+  `complex-ball` `answer` lines, and, as the
   [context](../components/context/contract.md#limits) states, for the bytes
   that `max_input_bytes` bounds when a request has a nonempty operand
   table.

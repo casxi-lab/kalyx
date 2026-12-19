@@ -325,8 +325,8 @@ as their implementing modules land; the existing 37-row table in
 | No. | Kind name | Component area | Wire tag | Input syntax | Canonical display summary |
 | --- | --- | --- | --- | --- | --- |
 | 38 | `precision` | Numerical evaluation | `0x40` | No (`precision` command) | Deterministic ASCII precision specification (`bits=<n>` and rounding/guard parameters) |
-| 39 | `real-ball` | Numerical evaluation | `0x41` | No (`ball`, `approx` commands) | Exact rational-endpoint enclosure `[<lo>, <hi>]` |
-| 40 | `complex-ball` | Numerical evaluation | `0x42` | No (`ball`, `approx` commands) | Exact rational-endpoint real and imaginary interval pair `([<rlo>, <rhi>], [<ilo>, <ihi>])` |
+| 39 | `real-ball` | Numerical evaluation | `0x41` | No (`ball`, `approx` commands) | Exact rational-endpoint enclosure `[<lo>, <hi>]; guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>` (field 6, read back by the display grammar) with display-only trailing decimal summary `<mid> +/- <rad>` in field 9 of 9-field `answer` lines |
+| 40 | `complex-ball` | Numerical evaluation | `0x42` | No (`ball`, `approx` commands) | Exact rational-endpoint interval pair `([<rlo>, <rhi>], [<ilo>, <ihi>]); guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>` (field 6, read back by the display grammar) with display-only trailing decimal summary `(<mid_re> +/- <rad_re>, <mid_im> +/- <rad_im>)` in field 9 of 9-field `answer` lines |
 | 41 | `rounded-real` | Numerical evaluation | `0x43` | No (`round` command) | Deterministic ASCII rounded value with explicit rounding mode and precision metadata |
 | 42 | `text` | Collection values | `0x44` | Yes (`"..."`) | Double-quoted UTF-8 string escaping `"`, `\`, and control characters |
 | 43 | `list` | Collection values | `0x45` | Yes | Unambiguous list display traversed with an explicit stack |

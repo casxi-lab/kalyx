@@ -808,12 +808,15 @@ fn framed(error: Error, frames: &[(&'static str, u64)]) -> Error {
     error
 }
 
-// An answer line has eight fields: `answer`, the three versions, the kind,
-// the text, the condition and the assumptions, `-` for a part that the
-// value does not have. Each field with its tab is charged and written, so
-// the output charged is the length of the line, and the three texts are
-// printable ASCII. This test constructs a representative eight-field answer
-// line directly from its parts to cover condition and assumptions fields.
+// An answer line has eight fields for every non-term value kind other than
+// `real-ball` and `complex-ball` (which always append a display-only 9th
+// field; see `docs/semantics.md#output-lines`): `answer`, the three
+// versions, the kind, the text, the condition and the assumptions, `-` for a
+// part that the value does not have. Each field with its tab is charged and
+// written, so the output charged is the length of the line, and the three
+// texts are printable ASCII. This test constructs a representative
+// eight-field answer line directly from its parts to cover condition and
+// assumptions fields.
 #[test]
 fn an_answer_line_has_its_eight_fields() {
     let versions = outcome(Ok(Settled::State(MathState::Undecided)));
