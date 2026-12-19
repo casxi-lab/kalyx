@@ -1651,16 +1651,19 @@ change: one line of UTF-8 text per request, fields separated by one tab and
 the line ended by one line feed, versions in decimal, the same escaping,
 every byte charged as output with the output of a line exactly its length,
 no partial line, and the same bytes for the same outcome under every
-context. The kinds of lines that 0.1 writes keep their number of fields and
-the form of every field, and new information comes as a new kind of line or
-as a new field at the end of a line:
+context. For every line written by a released request, the number of fields,
+field order and bytes of each released kind do not change; new information
+comes as a new kind of line or as a trailing field added to a value kind that
+no tagged release has written yet, and that value kind always carries the
+trailing field thereafter. An `answer` line's number of fields is fixed
+jointly by the line kind and field 5 (the value kind):
 
 | Kind | Fields | Written for |
 | --- | --- | --- |
 | `value` | 5, as in 0.1: `value`, the three versions and the display of the term | an answer `Answer::Term` |
 | `state` | 5, as in 0.1: `state`, the three versions and the name of the state | a state |
 | `error` | 11, as in 0.1: `error`, the three versions, the kind, the span, the limit, the scope, the allowed value, the amount and the message | an error without a location, or whose location is the operand 0 with no nested frame |
-| `answer` | 8: `answer`, the three versions, KIND, TEXT, CONDITION and ASSUMPTIONS | an answer of every value kind other than a term |
+| `answer` | 8 for every non-term value kind other than `real-ball` and `complex-ball` unless the table of value kinds gives another number: `answer`, the three versions, KIND, TEXT, CONDITION and ASSUMPTIONS; 9 unconditionally for `real-ball` and `complex-ball`, appending field 9 (the display-only trailing decimal approximation) | an answer of every value kind other than a term |
 | `error-at` | 12: `error-at`, fields 2 to 11 as in an `error` line, and LOCATION | every other error |
 
 - **The `answer` line.** KIND is the name of the value kind in

@@ -1,10 +1,18 @@
 # Command entry
 
 **Co-signed.** krepi, whose job service runs the command entry, co-signed
-this contract twice: for release 0.1 on 2026-11-07, and for the changes of
-release 0.2 on 2026-11-11, the operand table of a request, its answer and
-the cause frames of its errors, the `answer` and `error-at` lines, and the
-rules below that they change. A change to any part of this list is reviewed
+this contract for:
+
+- release 0.1 on 2026-11-07;
+- release 0.2 on 2026-11-11 (the operand table of a request, its answer and
+  the cause frames of its errors, the `answer` and `error-at` lines, and the
+  rules below that they change); and
+- release 0.3 on 2026-12-18 (the `answer` lines of the value kinds
+  `real-ball` and `complex-ball`: field 6 with its guarantee, bits,
+  working_bits and method suffix, and the trailing decimal approximation in
+  field 9; and the rules below that they change).
+
+A change to any part of this list is reviewed
 as a change of a contract, co-signed by krepi and approved by the owner:
 
 - **The shapes and the order.** The fields of `Request` and `Operand`; the
@@ -605,24 +613,43 @@ match outcome.result() {
 [the output lines](../../semantics.md#output-lines) state. These rules are
 common to every line: a line is UTF-8 text, its fields separated by one tab
 and the line ended by one line feed; its first field names its kind, and
-its kind fixes its number of fields; versions are decimal `u64` numbers; the
+its kind fixes its number of fields, except that an `answer` line's number
+of fields is fixed jointly by the line kind and field 5 (the kind of the
+value): `real-ball` and `complex-ball` `answer` lines always have 9 fields
+(appending the display-only trailing decimal approximation as field 9, for
+both `ball` and `approx` results), and every other non-term value kind
+has 8 fields unless the Line column of the table of value kinds gives
+another number; versions are decimal `u64` numbers; the
 escaping of messages and parameter names is that of release 0.1; every byte
 is charged as output, so the output charged for a line is its length, and
 a failure leaves no partial line; one request has one line; and the same
 outcome gives the same bytes under every context. A line has one of five
 kinds:
 
-| Kind | Release 0.1 | This release |
-| --- | --- | --- |
-| `value` | 5 fields: the kind, the three versions and the display text of the term | the same, for `Answer::Term` only |
-| `state` | 5 fields: the kind, the three versions and the name of the state | the same |
-| `error` | 11 fields: the kind, the three versions, the error kind, the span, the limit, the scope, the allowed value, the amount and the message | the same fields in the same order with the same bytes, for an error without a location or with the location of the index 0 and no nested frame |
-| `answer` | none | 8 fields: the kind, the three versions, the kind of the value, its text, its condition and its assumptions, for every kind of value but a term |
-| `error-at` | none | 12 fields: `error-at`, then fields 2 to 11 with the meaning and the bytes of those of an `error` line, and the location, for every other error |
+| Kind | Release 0.1 | Release 0.2 | Release 0.3 |
+| --- | --- | --- | --- |
+| `value` | 5 fields: the kind, the three versions and the display text of the term | the same, for `Answer::Term` only | the same |
+| `state` | 5 fields: the kind, the three versions and the name of the state | the same | the same |
+| `error` | 11 fields: the kind, the three versions, the error kind, the span, the limit, the scope, the allowed value, the amount and the message | the same fields in the same order with the same bytes, for an error without a location or with the location of the index 0 and no nested frame | the same |
+| `answer` | none | 8 fields: the kind, the three versions, the kind of the value, its text, its condition and its assumptions, for every kind of value but a term | 8 fields for every non-term value kind other than `real-ball` and `complex-ball` (byte-identical to release 0.2); 9 fields unconditionally for `real-ball` and `complex-ball` (whether from `ball` or `approx`), where field 6 carries the rational-endpoint enclosure together with `; guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>` and field 9 carries the display-only, non-readable-back trailing decimal approximation (`<mid> +/- <rad>` for `real-ball`, `(<mid_re> +/- <rad_re>, <mid_im> +/- <rad_im>)` for `complex-ball` unconditionally even when the imaginary part is `[0, 0]`) |
+| `error-at` | none | 12 fields: `error-at`, then fields 2 to 11 with the meaning and the bytes of those of an `error` line, and the location, for every other error | the same |
 
-The number of fields of a released kind and the bytes of each field do not
-change; new information comes as a new kind of line or as a new field at
-the end of a line. The fields of an `answer` line, the location of an
+For every line written by a released request, the number of fields, field
+order and bytes of each released kind do not change; new information comes
+as a new kind of line or as a trailing field added to a value kind that no
+tagged release has written yet, and that value kind always carries the
+trailing field thereafter. An `answer` line's number of fields is fixed
+jointly by the line kind and field 5 (the value kind). The fixed rounding
+rules of field 9 (`ties-to-even` for the midpoint and rounding toward
+$+\infty$ to 2 significant digits for the radius, independent of
+`Precision::rounding`) are an explicit exception to
+[convention 17](../../conventions/public-api.md#17-no-implicit-conventions).
+Regardless of `Limits`, a line that `serialize` writes under the context of
+its request (an `answer` line with field 9 included) is at most the
+`max_output_bytes` that the request has left; a longer line fails and
+returns no bytes, with `ResourceLimit` naming `max_output_bytes` unless an
+earlier charge fails first. A fallback line is at most $B$. The
+fields of an `answer` line, the location of an
 `error-at` line and its grammar, and the base of the span are stated with
 the bytes of every field in
 [the output lines](../../semantics.md#output-lines). `serialize` is the
@@ -643,7 +670,11 @@ callers as text only through it, never through `Display`.
   charges one work unit per byte. It writes the line field by field: each
   field with the tab before it is charged and then appended, the display
   text of a value charges its own steps, one unit each, and its pieces, and
-  the line feed is charged last. So the output charged for a line is exactly
+  the line feed is charged last. For `real-ball` and `complex-ball` `answer`
+  lines, each integer operation that computes field 9 charges `max_work` as
+  the exact numbers charge it (polling cancellation and deadline at each
+  charge point), and the bytes of field 9 are charged with `charge_output`.
+  So the output charged for a line is exactly
   its length, and every field is a charge point.
 - **The estimate.** Before it writes a line, `serialize` estimates its size
   from the fields that it knows, every field but the display text of a
@@ -807,9 +838,10 @@ sets:
    line holds no display text and the fallback line charges one work unit
    per byte, so a line of at most $B \le$ 65,536 bytes also fits the default
    `max_work` of 100,000 units, and under a fresh flag without a deadline
-   its writing reports neither `Cancelled` nor `DeadlineExceeded`. krepi
-   sizes the queue of the standard output of a job to at least one whole
-   line by this bound. A later change may lengthen a message, add a longer
+   its writing reports neither `Cancelled` nor `DeadlineExceeded`. A line of
+   a value, a state or an answer is at most the `max_output_bytes` of the
+   context of its request, and a fallback line is at most $B$. A later change
+   may lengthen a message, add a longer
    name of an error kind or add a name to the list of parameter names, and
    update the current values of $K$, $Q$ and $M$ here, as long as every
    condition of the fallback step still holds: no text of the caller, the
@@ -840,7 +872,14 @@ line bytes. Neither the outcome nor the line depends on pointer identity,
 on whether terms share nodes, on addresses, on hash order or on time; the
 numbers of a line are written in decimal, and the display text of a term
 depends only on the term
-([convention 8](../../conventions/public-api.md#8-determinism)). A result
+([convention 8](../../conventions/public-api.md#8-determinism)). Field 9 of
+a `real-ball` or `complex-ball` `answer` line is computed solely from the
+`Outcome` (deriving its decimal digit count $d$ from the `bits:` value $b$
+written in field 6, never from `Context` or `Limits`). No floating-point
+value determines any byte of field 9: it is computed with integer and
+rational arithmetic, without platform floating-point formatting (the
+decimal conversion of `num-bigint` uses a floating-point estimate only to
+size its buffer). A result
 depends on the order of the operand table only through the indices of the
 operands and through the order of the entries of one repeatable role. Only
 the outcome of cancellation and of a deadline depends on the injected probe
@@ -1137,7 +1176,7 @@ which is co-signed.
 | `max_depth` | kalyx | every level of nesting: the parser at every level of the input, the term core at every node, the expansion at its entry |
 | `max_nodes` | kalyx | `check_storage` at scope `Value`: the syntax nodes of the parser, every new term and every polynomial |
 | `max_storage_bytes` | kalyx: a logical quantity, computed from bit lengths and names by the formula of each value kind, and not the memory that a value occupies | `check_storage` at scope `Value`: every new term and every polynomial |
-| `max_integer_bits` | kalyx | every number that a literal, an operation of the exact numbers or the display of a number gives or reads |
+| `max_integer_bits` | kalyx | every number that a literal, an operation of the exact numbers or the display of a number gives or reads (the endpoints and `bits` of a `real-ball` or `complex-ball` are checked on construction; the scratch integers of field 9 are not checked against `max_integer_bits`; each integer operation of field 9 charges `max_work` as the exact numbers charge it, and the bytes of field 9 are charged with `charge_output`) |
 | `max_exponent` | kalyx | every exponent, degree and order: the exponents of the input and of the term core, and the degree of every polynomial |
 | `max_frames` | kalyx | `enter_frame`; no operation of this release opens a frame, and the cause frames of an error are records that do not count |
 | Real memory: the heap and the stack of the worker | krepi's resource scope | the allocations of the job; the logical sizes of kalyx bound what a request retains, not the bytes it allocates |

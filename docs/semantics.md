@@ -691,24 +691,28 @@ the line is charged and when it is written; this section states its bytes.
 **Lines and fields.** A line is UTF-8 text: fields separated by one tab, the
 byte `0x09`, and ended by one line feed, the byte `0x0A`. A line holds no
 other tab, line feed or control character, since the text of a field that
-could hold one is escaped. The first field names the kind of the line, and
-the kind fixes the number of fields:
+could hold one is escaped. The first field names the kind of the line, and the kind fixes the number of
+fields, except that an `answer` line's number of fields is fixed jointly by
+the line kind and field 5 (the kind of the value):
 
 | First field | Fields |
 | --- | --- |
 | `value` | 5: `value`, the three versions and the text of the value |
 | `state` | 5: `state`, the three versions and the name of the state |
 | `error` | 11: `error`, the three versions, the kind, the span, the limit, the scope, the allowed value, the amount and the message |
-| `answer` | 8: `answer`, the three versions, the kind of the value, its text, its condition and its assumptions |
+| `answer` | 8 for every non-term value kind other than `real-ball` and `complex-ball` unless the Line column of the table of value kinds gives another number (`answer`, the three versions, the kind of the value, its text, its condition and its assumptions); 9 unconditionally for `real-ball` and `complex-ball`, appending field 9 (the display-only trailing decimal approximation) |
 | `error-at` | 12: `error-at`, then fields 2 to 11 as an `error` line has them, and the location |
 
 A value of an `Answer::Term` has a `value` line; a value of every other kind
 of the [table of value kinds](#value-kinds) has an `answer` line. An error without a location, or whose location is the
 input with no nested frame, has an `error` line, and every other error an
-`error-at` line. The fields of the kinds `value`, `state` and `error` and
-the bytes of each field are those of release 0.1; new information comes as
-a new kind of line or as a new field at the end of a line, never as a
-change of a field that a released kind has.
+`error-at` line. For every line written by a released request, the fields
+and bytes of the released kinds (`value`, `state`, and `error` from release
+0.1, and `answer` and `error-at` from release 0.2) do not change; new
+information comes as a new kind of line or as a trailing field added to a
+value kind that no tagged release has written yet, which always carries that
+trailing field thereafter. An `answer` line's number of fields is fixed
+jointly by the line kind and field 5 (the value kind).
 
 Fields 2, 3 and 4 are the input version, the context version and the
 settings version of the request, which the outcome echoes. A version, a
@@ -743,11 +747,98 @@ after the versions:
 | Field | Bytes |
 | --- | --- |
 | Kind | the name of the kind of the value in the [table of value kinds](#value-kinds): lowercase ASCII letters and `-`, never renamed and never reused |
-| Text | the display text of the value, which the input grammar or the display grammar that the table names for the kind reads |
-| Condition | the condition of the value, written as a condition is written, so that it reads back as a condition; `true` for a conditioned kind (`function-value`, `partial-fractions`, `rational-function`, `query` from `f-ask`, and `series`) whose condition is trivial, and `-` for a kind without a condition part (including `query` from `ask`, `complex-equal`, and `contains`) |
+| Text | the display text of the value, which the input grammar or the display grammar that the table names for the kind reads; for `real-ball` and `complex-ball`, the rational-endpoint enclosure followed by `; guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>` (where `guarantee_keyword` is `exact`, `certified`, `estimated` or `heuristic`, and `ball` results use `guarantee: certified; bits: <b>; working_bits: <b>; method: ball`) |
+| Condition | the condition of the value, written as a condition is written, so that it reads back as a condition; `true` for a conditioned kind (`function-value`, `partial-fractions`, `rational-function`, `query` from `f-ask`, and `series`) whose condition is trivial, and `-` for a kind without a condition part (including `query` from `ask`, `complex-equal`, and `contains`, and `real-ball` and `complex-ball`) |
 | Assumptions | the scope of assumptions of the value, written as the role `scope` of a request is written, such as `x: positive`, so that it reads back as a scope; `-` for a kind without a scope part and for a scope without facts |
+| Decimal approximation (field 9) | present unconditionally on `real-ball` and `complex-ball` `answer` lines (for both `ball` and `approx`), and absent on every other kind; display-only and exempt from the read-back rule, specified below |
 
-The three fields are printable ASCII, so none is escaped.
+These fields are printable ASCII, so none is escaped.
+
+**Field 9 of `real-ball` and `complex-ball` `answer` lines.** Field 9 is a
+display-only decimal midpoint-plus-radius summary derived solely from the
+`Outcome`. No floating-point value determines any byte of field 9: it is
+computed with integer and rational arithmetic, without platform
+floating-point formatting (the decimal conversion of `num-bigint` uses a
+floating-point estimate only to size its buffer). It is exempt from the
+value read-back rule below: only field 6 is read back by a display grammar.
+Non-converged mathematical outcomes of `approx` (insufficient precision,
+indeterminate domain, iteration limit, and missing bracket) map to
+`Settled::State` (`MathState::NotConverged`, `MathState::Undecided`,
+`MathState::IterationLimit`, and `MathState::NotApplicable`, respectively)
+and emit standard 5-field `state` lines with no field 9; insufficient
+precision is never an `ErrorKind`.
+
+- **Shape by value kind.** `real-ball` always emits `<mid> +/- <rad>`.
+  `complex-ball` always emits `(<mid_re> +/- <rad_re>, <mid_im> +/- <rad_im>)`,
+  even when its imaginary part is the point interval `[0, 0]`.
+- **Canonical grammar (no `-0`, no `0.0`, no trailing fractional zeros).**
+  Zero is always written `0` (never `-0` or `0.0`). Every nonzero number is
+  written with a leading `-` iff negative, followed by a canonical positive
+  token determined uniquely by its base-10 exponent $e = \lfloor\log_{10}|x|\rfloor$:
+  - fixed-point iff $-4 \le e \le 6$: either `[1-9][0-9]{0,6}(\.[0-9]*[1-9])?`
+    (for $0 \le e \le 6$) or `0\.0{0,3}[1-9]([0-9]*[1-9])?` (for $-4 \le e \le -1$),
+    with trailing fractional zeros stripped;
+  - scientific iff $e < -4$ or $e > 6$:
+    `[1-9](\.[0-9]*[1-9])?e(\+([7-9]|[1-9][0-9]+)|-([5-9]|[1-9][0-9]+))`
+    (one nonzero leading digit, optional fractional digits with trailing
+    zeros stripped, lowercase `e`, explicit `+` or `-`, and unsigned decimal
+    exponent with no leading zeros).
+- **Inputs and fixed rounding (Convention 17 exception).** The midpoint
+  significant-digit count is
+  $d(b) = \max(1, \lfloor b \cdot 301\,029\,995\,663\,981\,195\,213\,738\,894 / 10^{27} \rfloor)$,
+  where $b$ is the value written after `bits:` in field 6, the requested
+  precision of the result, without guard bits; both components of a
+  `complex-ball` use this $b$ (never read from `Context` or `Limits`).
+  Midpoint rounding is always `ties-to-even` on the $d$-th retained digit
+  and radius rounding is always toward $+\infty$ to 2 significant digits,
+  regardless of `Precision::rounding` (an explicit exception to
+  [convention 17](conventions/public-api.md#17-no-implicit-conventions)).
+- **Exact pure-integer algorithm (per real component $[lo, hi]$).**
+  Each integer operation that computes field 9 charges `max_work` as the
+  exact numbers charge it (polling cancellation and deadline at each charge
+  point), and the scratch integers are not checked against
+  `max_integer_bits`; every output byte of field 9 is charged with
+  `charge_output`.
+  1. For any positive rational $N/D$ ($N, D \in \mathbb{Z}_{>0}$),
+     $e = \lfloor \log_{10}(N/D) \rfloor$ is computed from the bit-length
+     difference $\Delta = \operatorname{bit\_len}(N) - \operatorname{bit\_len}(D)$
+     via $e_0 = \lfloor \Delta \cdot 301\,029\,995\,663\,981\,195 / 10^{18} \rfloor$
+     followed by at most 2 exact integer comparisons against $10^e$ and $10^{e+1}$.
+  2. Let $m = (lo + hi)/2$. If $m = 0$, or if $lo < 0 < hi$ and
+     $|lo + hi| \cdot 10^d < 2(hi - lo)$ (cross-zero zero absorption), set
+     $M = 0$ and `mid_str = "0"`. Otherwise compute $e_m = \lfloor\log_{10}|m|\rfloor$,
+     scale $|m| \cdot 10^{d - 1 - e_m} = A / B$, divide $A = q B + r$, round
+     $q$ with `ties-to-even` (increment iff $2r > B$, or $2r = B$ and $q$ is
+     odd), renormalize on carry ($q = 10^d \Rightarrow q \leftarrow 10^{d-1}, e_m \leftarrow e_m + 1$),
+     and format $(-1)^{\text{neg}} q \cdot 10^{e_m - d + 1}$ by the canonical
+     fixed/scientific rule.
+  3. Let $R_{\text{exact}} = \max(hi - M, M - lo) \ge 0$. If $R_{\text{exact}} = 0$,
+     set $R = 0$ and `rad_str = "0"`. Otherwise compute $e_r = \lfloor\log_{10} R_{\text{exact}}\rfloor$,
+     scale $R_{\text{exact}} \cdot 10^{1 - e_r} = A_r / B_r$, take
+     $q_r = \lceil A_r / B_r \rceil = \lfloor (A_r + B_r - 1) / B_r \rfloor$,
+     renormalize on carry ($q_r = 100 \Rightarrow q_r \leftarrow 10, e_r \leftarrow e_r + 1$),
+     and format $q_r \cdot 10^{e_r - 1}$. This guarantees
+     $[M - R, M + R] \supseteq [lo, hi]$.
+- **Output-byte bounds.** With endpoint numerator/denominator max bit length
+  $B \ge 1$, $D_{\text{dec}}(B) = \lfloor B \cdot C_{27} / 10^{27} \rfloor + 1$,
+  $E_m(B) = \lfloor (2B+1) \cdot C_{27} / 10^{27} \rfloor + 2$, and
+  $E_r(d, B) = E_m(B) + d + D_{\text{dec}}(B) + 1$:
+  $L_{\text{dec,real}}(d, B) = d + 14 + \max(3, \operatorname{dig}(E_m(B))) + \max(2, \operatorname{dig}(E_r(d, B)))$,
+  $L_{\text{dec,complex}}(d, B) = 4 + 2 \cdot L_{\text{dec,real}}(d, B)$,
+  $L_{\text{line,real}}(d, B) = 186 + 4 D_{\text{dec}}(B) + L_{\text{dec,real}}(d, B)$,
+  $L_{\text{line,complex}}(d, B) = 201 + 8 D_{\text{dec}}(B) + L_{\text{dec,complex}}(d, B)$.
+  Under default `Limits::new()` (`max_integer_bits = 4,096`, `max_output_bytes = 65,536`):
+  at $b = 53, B \le 69$ ($d = 15$), field 9 is at most 34 B (real) / 72 B (complex)
+  and the whole line at most 304 B (real) / 441 B (complex); at the default
+  worst case $b = B = 4,096$ ($d = 1,233$), field 9 is at most 1,255 B (real) /
+  2,514 B (complex) and the whole line at most 6,377 B (real) / 12,587 B (complex).
+  Regardless of `Limits`, a line that `serialize` writes under the context of
+  its request (an `answer` line with field 9 included) is at most the
+  `max_output_bytes` that the request has left; a longer line fails and
+  returns no bytes, with `ResourceLimit` naming `max_output_bytes` unless an
+  earlier charge fails first. A fallback line is at most the bound of the
+  [fallback step](components/command/contract.md#the-fallback-line) of the
+  command entry, which is at most 65,536 bytes.
 
 **Error lines.** The fields after the versions, the same in an `error` line
 and in fields 5 to 11 of an `error-at` line:
@@ -882,9 +973,11 @@ request can build adds its row, every variant of `Answer` has exactly one row,
 every `TermKind` has at least one row, and the test
 `the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape` in
 `src/command/tests.rs` checks that, and that each test that a row names is a
-function of the test file that it names. The display text of every kind is read
+function of the test file that it names. The display text (field 5 of a `value` line, field 6 of an `answer` line) of every kind is read
 back by the input grammar, with the round-trip tests that the row names, or by
-a display grammar that the row names with its parse test.
+a display grammar that the row names with its parse test; field 9 of
+`real-ball` and `complex-ball` `answer` lines is display-only and exempt from
+this read-back rule.
 
 The planned release 0.3 [value model](components/value/contract.md) introduces
 an extensible static value-kind registry with 53 constructible value kinds (the
