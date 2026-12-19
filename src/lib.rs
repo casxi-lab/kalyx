@@ -57,6 +57,7 @@ pub(crate) mod binary64;
 pub mod coefficient;
 pub mod command;
 pub mod context;
+pub(crate) mod digest;
 mod elimination;
 mod error;
 pub mod functions;

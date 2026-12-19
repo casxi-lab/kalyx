@@ -68,7 +68,10 @@
 //!   std allow list does not permit. A `use` tree is expanded first, so
 //!   `use std::{io, fmt};` names the paths `std::io` and `std::fmt`, and a
 //!   glob `use std::fmt::*;` names `std::fmt`. `extern crate std as name;`
-//!   names the path `std`.
+//!   names the path `std`;
+//! - outside [`DIGEST_WRAPPER_MODULE`] (`src/digest.rs`), any non-test
+//!   reference, import, path, macro token, or `extern crate` naming the
+//!   `sha2` crate.
 
 use std::collections::BTreeSet;
 
@@ -140,6 +143,12 @@ pub const BINARY64_MODULE: &str = "binary64";
 
 /// The isolated machine floating-point scalar type name.
 pub const BINARY64_TYPE: &str = "Binary64";
+
+/// The sole non-test module permitted to reference the `sha2` crate.
+pub const DIGEST_WRAPPER_MODULE: &str = "src/digest.rs";
+
+/// The external SHA-256 digest crate isolated behind [`DIGEST_WRAPPER_MODULE`].
+pub const SHA2_CRATE: &str = "sha2";
 
 /// The frozen 0.1-0.2 exact-path module roots under `src/`. Each entry
 /// `<name>` matches `src/<name>.rs` and every file under `src/<name>/`.
@@ -214,6 +223,11 @@ pub fn is_binary64_path(path: &str) -> bool {
     path == "src/binary64.rs" || path.starts_with("src/binary64/")
 }
 
+/// Whether `path` may reference [`SHA2_CRATE`] in non-test code.
+pub fn may_use_sha2(path: &str) -> bool {
+    path == DIGEST_WRAPPER_MODULE
+}
+
 /// Scans the source file at the repository-relative `path` with content
 /// `text`. `std_allowed` tells whether the std allow list permits a path
 /// such as `std::io::stdin`. Fails when the file cannot be parsed.
@@ -232,6 +246,7 @@ pub fn scan(
         float_arithmetic_allowed: may_allow_float_arithmetic(path),
         isolate_binary64: is_exact_path_module(path),
         is_binary64_path: is_binary64_path(path),
+        sha2_allowed: may_use_sha2(path),
         is_primitive_module: path == PRIMITIVE_FMA_MODULE,
         is_crate_root: path == "src/lib.rs",
         in_primitive_fma: false,
@@ -514,6 +529,7 @@ struct Scanner<'a> {
     float_arithmetic_allowed: bool,
     isolate_binary64: bool,
     is_binary64_path: bool,
+    sha2_allowed: bool,
     is_primitive_module: bool,
     is_crate_root: bool,
     /// True only directly inside top-level `fn fma` of `src/binary64/primitive.rs`
@@ -641,6 +657,20 @@ impl Scanner<'_> {
             self.find(
                 at,
                 "`binary64` may not be referenced from exact-path modules".into(),
+            );
+        }
+    }
+
+    fn check_sha2_path(&mut self, segments: &[String], at: usize, from_use_or_extern: bool) {
+        if self.sha2_allowed {
+            return;
+        }
+        if segments.first().is_some_and(|first| first == SHA2_CRATE)
+            && (from_use_or_extern || segments.len() >= 2)
+        {
+            self.find(
+                at,
+                format!("`{SHA2_CRATE}` may be referenced only in `{DIGEST_WRAPPER_MODULE}`"),
             );
         }
     }
@@ -959,6 +989,18 @@ impl Scanner<'_> {
                             self.scan_include_literals(&group.stream());
                         }
                     }
+                    if !self.sha2_allowed && name == SHA2_CRATE {
+                        let is_field_colon = punct(at + 1, ':') && !punct(at + 2, ':');
+                        let is_field_access = at > 0 && punct(at - 1, '.');
+                        if !is_field_colon && !is_field_access {
+                            self.find(
+                                at_line,
+                                format!(
+                                    "`{SHA2_CRATE}` may be referenced only in `{DIGEST_WRAPPER_MODULE}`"
+                                ),
+                            );
+                        }
+                    }
                     if colons(at + 1)
                         && let Some(next) = ident(at + 3)
                     {
@@ -1041,8 +1083,14 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         }
         match item {
             Item::Verbatim(tokens) => self.scan_tokens(tokens, true),
-            Item::ExternCrate(krate) if krate.ident == "std" && krate.rename.is_some() => {
-                self.check_std(&["std".to_string()], line(krate.ident.span()));
+            Item::ExternCrate(krate) => {
+                let name = plain(&krate.ident);
+                if name == "std" && krate.rename.is_some() {
+                    self.check_std(&["std".to_string()], line(krate.ident.span()));
+                }
+                if name == SHA2_CRATE {
+                    self.check_sha2_path(&[name], line(krate.ident.span()), true);
+                }
                 visit::visit_item(self, item);
             }
             _ => visit::visit_item(self, item),
@@ -1238,6 +1286,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         let (names, at) = segments(path);
         self.check_std(&names, at);
         self.check_binary64_path(&names, at, false);
+        self.check_sha2_path(&names, at, path.leading_colon.is_some());
         for (pair, segment) in names.windows(2).zip(path.segments.iter().skip(1)) {
             self.check_pair(&pair[0], &pair[1], line(segment.ident.span()));
         }
@@ -1309,6 +1358,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         for (path, at) in paths {
             self.check_std(&path, at);
             self.check_binary64_path(&path, at, true);
+            self.check_sha2_path(&path, at, true);
         }
         visit::visit_item_use(self, item);
     }
@@ -2253,6 +2303,80 @@ pub(crate) fn call_enclosures(ball: &RealBall, bits: u32, max: usize, ctx: &mut 
                 found.iter().any(|finding| finding.contains(expected)),
                 "{text}\nexpected: {expected}\nfound: {found:?}"
             );
+        }
+    }
+
+    #[test]
+    fn sha2_references_are_restricted_to_digest_wrapper() {
+        let allowed_wrapper = r#"
+use sha2::{Digest, Sha256};
+
+pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
+    sha2::Sha256::digest(bytes).into()
+}
+"#;
+        assert_eq!(
+            findings_at("src/digest.rs", allowed_wrapper),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            findings_at("src/digest.rs", "extern crate sha2;\n"),
+            Vec::<String>::new()
+        );
+
+        // Callers outside src/digest.rs may use crate::digest and test-only sha2 references.
+        let allowed_caller = r#"
+//! Uses `crate::digest::sha256` instead of calling `sha2::Sha256` directly.
+use crate::digest::sha256;
+
+pub(crate) fn hash(bytes: &[u8]) -> [u8; 32] {
+    sha256(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use sha2::Digest;
+
+    #[test]
+    fn cross_check() {
+        let _ = sha2::Sha256::digest(b"abc");
+    }
+}
+"#;
+        assert_eq!(
+            findings_at("src/encoding.rs", allowed_caller),
+            Vec::<String>::new()
+        );
+
+        // Any non-test reference, import, path, macro token, or extern crate to sha2
+        // outside src/digest.rs must be rejected.
+        for text in [
+            "use sha2;\n",
+            "use sha2::Digest;\n",
+            "use ::sha2::{Digest, Sha256};\n",
+            "use sha2 as hasher;\n",
+            "use sha2::*;\n",
+            "pub fn f() {\n    let _ = sha2::Sha256::new();\n}\n",
+            "pub fn f() {\n    let _ = ::sha2::Sha256::digest(b\"\");\n}\n",
+            "extern crate sha2;\n",
+            "extern crate sha2 as my_sha2;\n",
+            "pub fn f() {\n    let _ = vec![sha2::Sha256::new()];\n}\n",
+            "macro_rules! m { () => { use sha2::Digest; }; }\n",
+            "macro_rules! m { () => { extern crate sha2; }; }\n",
+        ] {
+            for path in [
+                "src/lib.rs",
+                "src/number.rs",
+                "src/encoding.rs",
+                "src/digest/extra.rs",
+            ] {
+                let found = findings_at(path, text);
+                assert!(
+                    found.iter().any(|finding| finding
+                        .contains("`sha2` may be referenced only in `src/digest.rs`")),
+                    "{path}\n{text}\nfound: {found:?}"
+                );
+            }
         }
     }
 }

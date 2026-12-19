@@ -99,12 +99,15 @@ does not accept; `--help` lists all options):
      `release` profiles (`cargo build --lib --locked` and `cargo build --lib
      --release --locked`) on supported 64-bit hosts (64-bit ELF on Linux and
      64-bit Mach-O on macOS) and inspects every compiled object member inside
-     the resulting `.rlib` archives (`LC_SYMTAB` for 64-bit Mach-O and
-     `SHT_SYMTAB`/`SHT_DYNSYM` for 64-bit ELF), failing if any object
-     references or exports a platform math library (`libm`), compiler-rt
-     `powi`, or library `fma`/`fmaf` symbol, as the
-     [binary64 contract](docs/components/binary64/contract.md#guardrails)
-     describes;
+     the resulting `libkalyx*.rlib` and `libsha2-*.rlib` archives (`LC_SYMTAB`
+     for 64-bit Mach-O and `SHT_SYMTAB`/`SHT_DYNSYM` for 64-bit ELF), failing
+     if any object references or exports a platform math library (`libm`),
+     compiler-rt `powi`, or library `fma`/`fmaf` symbol, or references or
+     defines a runtime CPU-probing or hardware SHA-256/SHA-512 backend symbol,
+     as the
+     [binary64 contract](docs/components/binary64/contract.md#guardrails) and
+     [encoding contract](docs/components/encoding/contract.md#content-digests)
+     describe;
    - `kalyx-allocation`: `cargo fmt --all --check`, `cargo clippy
      --all-targets --locked` with warnings as errors, `cargo test --locked`,
      which tests the verdict of the check on the runs that it rejects, and
@@ -241,7 +244,9 @@ holds:
   `round`, `round_ties_even`, `trunc`, `fract`, `rem_euclid`, `div_euclid`,
   `min`, `max`, `minimum`, `maximum`, `clamp`) as method calls or qualified
   paths; and anywhere in non-test code, a path `f64::name`, `Float::name`,
-  `FloatCore::name`, or `Real::name` for any of those 14 methods.
+  `FloatCore::name`, or `Real::name` for any of those 14 methods;
+- outside `src/digest.rs`, any non-test reference, import, path, macro token,
+  or `extern crate` naming the `sha2` crate.
 
 An entry of `guard/std-paths.txt` is either a `std::...` path of at least two
 segments or an `f64::...` path of two segments naming one of the two permitted

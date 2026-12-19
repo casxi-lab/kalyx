@@ -1,14 +1,15 @@
-//! The `kalyx-symbols` step: verifies that compiled `kalyx` library artifacts
-//! neither call platform math library (`libm`) routines nor reference library
-//! `fma`/`fmaf` symbols.
+//! The `kalyx-symbols` step: verifies that compiled `kalyx` and `sha2` library
+//! artifacts neither call platform math library (`libm`) or compiler-rt `powi`
+//! routines, nor reference library `fma`/`fmaf` symbols, nor contain runtime
+//! CPU-probing or hardware SHA-256/SHA-512 backend symbols.
 //!
 //! The step builds the `kalyx` library target in both the `dev` and `release`
 //! profiles (`cargo build --lib --locked` and `cargo build --lib --release
-//! --locked`) and inspects every object member inside the resulting `.rlib`
-//! archives directly in pure Rust by parsing the `ar` container (BSD and GNU
-//! long-filename formats) and each object's native symbol table (`LC_SYMTAB`
-//! for 64-bit Mach-O on macOS; `SHT_SYMTAB` and `SHT_DYNSYM` for 64-bit ELF on
-//! Linux).
+//! --locked`) and inspects every object member inside the resulting
+//! `libkalyx*.rlib` and `libsha2-*.rlib` archives directly in pure Rust by
+//! parsing the `ar` container (BSD and GNU long-filename formats) and each
+//! object's native symbol table (`LC_SYMTAB` for 64-bit Mach-O on macOS;
+//! `SHT_SYMTAB` and `SHT_DYNSYM` for 64-bit ELF on Linux).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,6 +26,23 @@ pub const FORBIDDEN_FMA: &[&str] = &["fma", "fmaf", "fmal", "__fma", "__fmaf", "
 /// Compiler-rt floating-point power helpers (`f64::powi` / `f32::powi`) that
 /// compiled library artifacts must not call.
 pub const FORBIDDEN_COMPILER_RT: &[&str] = &["__powidf2", "__powisf2"];
+
+/// Runtime CPU feature probing symbols and hardware SHA-256/SHA-512 backend
+/// symbol markers that compiled `kalyx` and `sha2` library artifacts must
+/// never reference or define.
+pub const FORBIDDEN_CPU_PROBE_AND_HW_SHA2: &[&str] = &[
+    "cpufeatures",
+    "getauxval",
+    "elf_aux_info",
+    "sysctlbyname",
+    "aarch64_sha2",
+    "aarch64_sha3",
+    "x86_sha",
+    "x86_avx2",
+    "loongarch64_asm",
+    "riscv_zknh",
+    "hwcap",
+];
 
 /// Platform math library (`libm`) transcendental, special, rounding,
 /// remainder, min/max, scaling, and library square-root symbols (double,
@@ -271,8 +289,8 @@ impl Endian {
 }
 
 /// Classifies a normalized symbol name as forbidden (`library fma`,
-/// `compiler-rt floating-point helper`, or `platform math library (libm)`), or
-/// `None` when permitted.
+/// `compiler-rt floating-point helper`, `platform math library (libm)`, or
+/// `runtime CPU-probe or hardware SHA-256 backend`), or `None` when permitted.
 pub fn classify_symbol(normalized: &str) -> Option<&'static str> {
     if FORBIDDEN_FMA.contains(&normalized) || is_mangled_library_fma(normalized) {
         Some("library fma")
@@ -280,9 +298,20 @@ pub fn classify_symbol(normalized: &str) -> Option<&'static str> {
         Some("compiler-rt floating-point helper")
     } else if FORBIDDEN_LIBM.contains(&normalized) {
         Some("platform math library (libm)")
+    } else if is_cpu_probe_or_hw_sha2(normalized) {
+        Some("runtime CPU-probe or hardware SHA-256 backend")
     } else {
         None
     }
+}
+
+/// Detects runtime CPU-probing routines (`cpufeatures`, OS auxv/sysctl probes,
+/// `hwcap`) and hardware SHA-256/SHA-512 backend symbols in C or Rust-mangled
+/// symbol names.
+fn is_cpu_probe_or_hw_sha2(symbol: &str) -> bool {
+    FORBIDDEN_CPU_PROBE_AND_HW_SHA2
+        .iter()
+        .any(|marker| symbol.contains(marker))
 }
 
 /// Detects Rust-mangled symbols belonging to external `libm` or
@@ -542,9 +571,14 @@ fn check_object_bytes(member: &str, payload: &[u8], report: &mut ScanReport) -> 
         if sym.undefined {
             report.undefined_symbols += 1;
         }
-        if (sym.undefined || sym.external)
-            && let Some(kind) = classify_symbol(&sym.name)
-        {
+        let kind = if sym.undefined || sym.external {
+            classify_symbol(&sym.name)
+        } else if is_cpu_probe_or_hw_sha2(&sym.name) {
+            Some("runtime CPU-probe or hardware SHA-256 backend")
+        } else {
+            None
+        };
+        if let Some(kind) = kind {
             report.findings.push(Finding {
                 member: member.to_string(),
                 symbol: sym.name,
@@ -684,7 +718,7 @@ pub fn scan_artifact(path: &Path) -> Result<ScanReport, String> {
 }
 
 /// Builds the `kalyx` library target for one Cargo profile (`dev` or `release`)
-/// and returns the resulting `.rlib` artifact path(s).
+/// and returns the resulting `kalyx` and `sha2` `.rlib` artifact path(s).
 fn build_library_artifacts(root: &Path, release: bool) -> Result<Vec<PathBuf>, String> {
     let mut cmd = Command::new(check::cargo());
     cmd.arg("build")
@@ -711,6 +745,8 @@ fn build_library_artifacts(root: &Path, release: bool) -> Result<Vec<PathBuf>, S
     let stdout = String::from_utf8(output.stdout)
         .map_err(|_| "cargo build --lib JSON output was not UTF-8".to_string())?;
     let mut artifacts = Vec::new();
+    let mut found_kalyx = false;
+    let mut found_sha2 = false;
     for line in stdout.lines() {
         let Ok(value) = serde_json::from_str::<Value>(line) else {
             continue;
@@ -727,28 +763,42 @@ fn build_library_artifacts(root: &Path, release: bool) -> Result<Vec<PathBuf>, S
             .and_then(|t| t.get("kind"))
             .and_then(Value::as_array)
             .is_some_and(|kinds| kinds.iter().any(|k| k.as_str() == Some("lib")));
-        if target_name != Some("kalyx") || !is_lib {
+        if !matches!(target_name, Some("kalyx" | "sha2")) || !is_lib {
             continue;
         }
         if let Some(filenames) = value.get("filenames").and_then(Value::as_array) {
             for filename in filenames.iter().filter_map(Value::as_str) {
                 if filename.ends_with(".rlib") {
+                    if target_name == Some("kalyx") {
+                        found_kalyx = true;
+                    } else if target_name == Some("sha2") {
+                        found_sha2 = true;
+                    }
                     artifacts.push(PathBuf::from(filename));
                 }
             }
         }
     }
-    if artifacts.is_empty() {
-        let profile = if release { "release" } else { "dev" };
+    artifacts.sort();
+    artifacts.dedup();
+    let profile = if release { "release" } else { "dev" };
+    if !found_kalyx {
         return Err(format!(
             "`cargo build --lib` ({profile}) reported no kalyx .rlib artifact"
+        ));
+    }
+    let expects_sha2 = fs::read_to_string(root.join("Cargo.lock"))
+        .is_ok_and(|lock| lock.lines().any(|line| line.trim() == "name = \"sha2\""));
+    if expects_sha2 && !found_sha2 {
+        return Err(format!(
+            "`cargo build --lib` ({profile}) reported no sha2 .rlib artifact"
         ));
     }
     Ok(artifacts)
 }
 
 /// Runs the `kalyx-symbols` step of `cargo xtask check` against both the `dev`
-/// and `release` `kalyx` library artifacts.
+/// and `release` `kalyx` and `sha2` library artifacts.
 pub fn run(root: &Path, facts: &mut Facts) -> Result<(), String> {
     let mut problems = Vec::new();
     let mut total_objects = 0usize;
@@ -763,7 +813,7 @@ pub fn run(root: &Path, facts: &mut Facts) -> Result<(), String> {
                 let role = if finding.undefined {
                     "undefined reference to"
                 } else {
-                    "defined external"
+                    "defined"
                 };
                 problems.push(format!(
                     "{profile} ({}) {}: {role} forbidden {} symbol `{}`",
@@ -1224,5 +1274,164 @@ pub fn bad(x: f64, y: f64, z: f64) -> f64 {
         assert!(err.contains("`sin`"), "{err}");
         assert!(err.contains("`fma`"), "{err}");
         assert!(err.contains("dev (") && err.contains("release ("), "{err}");
+    }
+
+    #[test]
+    fn classifies_cpu_probe_and_hardware_sha2_symbols_without_flagging_soft_backend() {
+        for forbidden in [
+            "getauxval",
+            "elf_aux_info",
+            "sysctlbyname",
+            "_RNvNtCs0_11cpufeatures7aarch6415getauxval_hwcap",
+            "_RNvNtNtCs0_4sha26sha25610sha2_hwcap3get",
+            "_RNvNtNtCs0_4sha26sha25612aarch64_sha28compress",
+            "_RNvNtNtCs0_4sha26sha51212aarch64_sha38compress",
+            "_RNvNtNtCs0_4sha26sha2567x86_sha8compress",
+            "_RNvNtNtCs0_4sha26sha5128x86_avx28compress",
+            "_RNvNtNtCs0_4sha26sha25615loongarch64_asm8compress",
+            "_RNvNtNtCs0_4sha26sha25610riscv_zknh8compress",
+        ] {
+            assert_eq!(
+                classify_symbol(forbidden),
+                Some("runtime CPU-probe or hardware SHA-256 backend"),
+                "{forbidden}"
+            );
+        }
+        for allowed in [
+            "_RNvNtNtCs0_4sha26sha2564soft8compress",
+            "_RNvNtNtCs0_4sha26sha5124soft8compress",
+            "_RNvNtCs0_5kalyx6digest6sha256",
+        ] {
+            assert_eq!(classify_symbol(allowed), None, "{allowed}");
+        }
+    }
+
+    #[test]
+    fn negative_runtime_cpu_probe_symbols_in_compiled_rlib_fail() {
+        let scratch = Scratch::temporary("symbols-cpu-probe");
+        let rlib = compile_rlib(
+            &scratch,
+            "calls_cpu_probe",
+            r#"
+unsafe extern "C" {
+    fn getauxval(kind: u64) -> u64;
+    fn elf_aux_info(aux: i32, buf: *mut u8, buflen: i32) -> i32;
+    fn sysctlbyname(name: *const u8, oldp: *mut u8, oldlenp: *mut usize, newp: *const u8, newlen: usize) -> i32;
+}
+pub fn probe_all(buf: *mut u8, len: *mut usize) -> u64 {
+    unsafe {
+        let a = getauxval(16);
+        let b = elf_aux_info(25, buf, 8) as u64;
+        let c = sysctlbyname(b"hw.optional.armv8_2_sha3\0".as_ptr(), buf, len, core::ptr::null(), 0) as u64;
+        a ^ b ^ c
+    }
+}
+"#,
+        );
+        let report = scan_artifact(&rlib).expect("rlib scans");
+        assert!(report.objects >= 1);
+        let symbols: Vec<&str> = report.findings.iter().map(|f| f.symbol.as_str()).collect();
+        assert!(
+            symbols.contains(&"getauxval")
+                && symbols.contains(&"elf_aux_info")
+                && symbols.contains(&"sysctlbyname"),
+            "expected CPU-probe findings, got {:?}",
+            report.findings
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .all(|f| f.kind == "runtime CPU-probe or hardware SHA-256 backend")
+        );
+    }
+
+    #[test]
+    fn negative_macho64_and_elf64_archives_with_hw_sha2_and_local_probe_symbols_fail() {
+        let macho = synthetic_macho64(&[
+            ("_sysctlbyname", true, true),
+            ("__RNvNtNtCs0_4sha26sha25610sha2_hwcap3get", false, false),
+            (
+                "__RNvNtNtCs0_4sha26sha25612aarch64_sha28compress",
+                false,
+                false,
+            ),
+            (
+                "__RNvNtNtCs0_4sha26sha51212aarch64_sha38compress",
+                false,
+                false,
+            ),
+            ("__RNvNtNtCs0_4sha26sha2564soft8compress", false, false),
+        ]);
+        let macho_archive = bsd_ar_with_long_name("libsha2.sha2-cgu.0.rcgu.o", &macho);
+        let macho_report = scan_archive(&macho_archive).expect("macho archive scans");
+        let macho_syms: Vec<&str> = macho_report
+            .findings
+            .iter()
+            .map(|f| f.symbol.as_str())
+            .collect();
+        assert_eq!(
+            macho_syms,
+            [
+                "_RNvNtNtCs0_4sha26sha25610sha2_hwcap3get",
+                "_RNvNtNtCs0_4sha26sha25612aarch64_sha28compress",
+                "_RNvNtNtCs0_4sha26sha51212aarch64_sha38compress",
+                "sysctlbyname",
+            ]
+        );
+        assert!(
+            macho_report
+                .findings
+                .iter()
+                .all(|f| f.kind == "runtime CPU-probe or hardware SHA-256 backend")
+        );
+
+        let elf = synthetic_elf64(&[
+            ("getauxval@GLIBC_2.17", true, true),
+            ("elf_aux_info", true, true),
+            (
+                "_RNvNtCs0_11cpufeatures7aarch6415getauxval_hwcap",
+                false,
+                true,
+            ),
+            ("_RNvNtNtCs0_4sha26sha2567x86_sha8compress", false, false),
+            ("_RNvNtNtCs0_4sha26sha5128x86_avx28compress", false, false),
+            (
+                "_RNvNtNtCs0_4sha26sha25615loongarch64_asm8compress",
+                false,
+                false,
+            ),
+            (
+                "_RNvNtNtCs0_4sha26sha25610riscv_zknh8compress",
+                false,
+                false,
+            ),
+            ("_RNvNtNtCs0_4sha26sha2564soft8compress", false, false),
+        ]);
+        let elf_archive = gnu_ar_with_long_name("libsha2.sha2-cgu.0.rcgu.o", &elf);
+        let elf_report = scan_archive(&elf_archive).expect("elf archive scans");
+        let elf_syms: Vec<&str> = elf_report
+            .findings
+            .iter()
+            .map(|f| f.symbol.as_str())
+            .collect();
+        assert_eq!(
+            elf_syms,
+            [
+                "_RNvNtCs0_11cpufeatures7aarch6415getauxval_hwcap",
+                "_RNvNtNtCs0_4sha26sha25610riscv_zknh8compress",
+                "_RNvNtNtCs0_4sha26sha25615loongarch64_asm8compress",
+                "_RNvNtNtCs0_4sha26sha2567x86_sha8compress",
+                "_RNvNtNtCs0_4sha26sha5128x86_avx28compress",
+                "elf_aux_info",
+                "getauxval",
+            ]
+        );
+        assert!(
+            elf_report
+                .findings
+                .iter()
+                .all(|f| f.kind == "runtime CPU-probe or hardware SHA-256 backend")
+        );
     }
 }

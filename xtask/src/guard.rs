@@ -14,8 +14,8 @@
 //!   outside `src/binary64/primitive.rs`, referencing `binary64` or `Binary64`
 //!   from the frozen 0.1-0.2 exact-path modules, calling `mul_add` or
 //!   suppressing `clippy::disallowed_methods` outside top-level `fn fma` of
-//!   `src/binary64/primitive.rs`, and `std` or `f64` primitive paths that
-//!   [`STD_PATHS`] does not permit.
+//!   `src/binary64/primitive.rs`, referencing `sha2` outside `src/digest.rs`,
+//!   and `std` or `f64` primitive paths that [`STD_PATHS`] does not permit.
 //!   The file of a module that only test code declares, as
 //!   `#[cfg(test)] mod name;`, and the files of its submodules are skipped;
 //!   a file that a scanned file declares as non-test code is scanned. Such a
@@ -1143,6 +1143,30 @@ mod tests {
             found.iter().any(|p| p.contains("src/binary64/other.rs:1:")
                 && p.contains(".mul_add( is allowed only inside `fn fma`")),
             "{found:?}"
+        );
+    }
+
+    #[test]
+    fn guard_restricts_sha2_to_digest_wrapper() {
+        let ok = problems(&[(
+            "src/digest.rs",
+            "use sha2::{Digest, Sha256};\npub(crate) fn h(b: &[u8]) -> [u8; 32] { Sha256::digest(b).into() }\n",
+        )]);
+        assert_eq!(ok, Vec::<String>::new());
+
+        let bad = problems(&[
+            ("src/eval.rs", "use sha2::Digest;\n"),
+            ("src/lib.rs", "extern crate sha2;\n"),
+        ]);
+        assert!(
+            bad.iter().any(|p| p.contains("src/eval.rs:1:")
+                && p.contains("`sha2` may be referenced only in `src/digest.rs`")),
+            "{bad:?}"
+        );
+        assert!(
+            bad.iter().any(|p| p.contains("src/lib.rs:1:")
+                && p.contains("`sha2` may be referenced only in `src/digest.rs`")),
+            "{bad:?}"
         );
     }
 }
