@@ -2006,13 +2006,28 @@ src/coefficient
 ## Open obligations
 
 The machine-word prime field (`PrimeField`) is planned for tier A3
-(implementation proved) and is carried open to release 0.3 while the proof
-tools needed for target refinement are not yet in place.
+(implementation proved). The six machine-word arithmetic functions in
+`src/coefficient/prime.rs` remain open for proof registration in release 0.3;
+the six constructor and primality functions in `src/coefficient/prime.rs` and
+the charging trait implementations in `src/coefficient/prime` are deferred to
+release 0.4 because library-model differential checking and precondition checks
+are not yet implemented in the proof gate.
 
 | Obligation | Kind | Verified state | Carrier | Stage |
 | --- | --- | --- | --- | --- |
-| `src/coefficient/prime.rs` | `code` | Neither | The proof tools taken from krepi do not yet have target rounds with refinement checking, per-target budgets, a sharded proof gate, trusted-base classification, precondition checks, or a required proof gate. | `0.3` |
-| `src/coefficient/prime` | `code` | Neither | The proof tools taken from krepi do not yet have target rounds with refinement checking, per-target budgets, a sharded proof gate, trusted-base classification, precondition checks, or a required proof gate. | `0.3` |
+| `src/coefficient/prime.rs#PrimeField::add` | `code` | Neither | Proof target registration and Lean refinement proof for the u32 prime-field core remain to be completed in release 0.3. | `0.3` |
+| `src/coefficient/prime.rs#PrimeField::sub` | `code` | Neither | Proof target registration and Lean refinement proof for the u32 prime-field core remain to be completed in release 0.3. | `0.3` |
+| `src/coefficient/prime.rs#PrimeField::mul` | `code` | Neither | Proof target registration and Lean refinement proof for the u32 prime-field core remain to be completed in release 0.3. | `0.3` |
+| `src/coefficient/prime.rs#PrimeField::inverse` | `code` | Neither | Proof target registration and Lean refinement proof for the u32 prime-field core remain to be completed in release 0.3. | `0.3` |
+| `src/coefficient/prime.rs#PrimeField::modulus` | `code` | Neither | Proof target registration and Lean refinement proof for the u32 prime-field core remain to be completed in release 0.3. | `0.3` |
+| `src/coefficient/prime.rs#PrimeResidue::value` | `code` | Neither | Proof target registration and Lean refinement proof for the u32 prime-field core remain to be completed in release 0.3. | `0.3` |
+| `src/coefficient/prime.rs#PrimeField::new` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Integer` (`num-bigint`). | `0.4` |
+| `src/coefficient/prime.rs#not_prime` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Integer` (`num-bigint`). | `0.4` |
+| `src/coefficient/prime.rs#integer` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Integer` (`num-bigint`). | `0.4` |
+| `src/coefficient/prime.rs#passes_every_base` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Integer` (`num-bigint`). | `0.4` |
+| `src/coefficient/prime.rs#passes_base` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Integer` (`num-bigint`). | `0.4` |
+| `src/coefficient/prime.rs#squares_reach` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Integer` (`num-bigint`). | `0.4` |
+| `src/coefficient/prime` | `code` | Neither | The proof gate does not yet support precondition checks for charging trait laws or library-model differential checking for `from_integer` (`num-bigint`). | `0.4` |
 
 ## Current deviations
 
