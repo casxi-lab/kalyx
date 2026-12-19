@@ -671,12 +671,65 @@ src/context.rs
 ## Open obligations
 
 The accounting core of `Context` is planned for tier A3 (implementation
-proved) and is carried open to release 0.3 while the proof tools needed for
-target refinement are not yet in place.
+proved). Thirty-three functions in `src/context.rs` (the 31 accounting-core
+functions, `Context::fmt`, and `clone_guard::not_clone`) remain open for proof
+registration in release 0.3; the 13 frame-table functions are deferred to
+release 0.4 because library-model differential checking for `Vec::truncate` is
+not yet implemented in the proof gate; and the two constructors `Context::new`
+and `Context::with_observers` are deferred to release 0.4 due to the dynamic
+trait object observer adapter boundary (`Box<dyn Clock>` and
+`Box<dyn CancelProbe>`), which the pinned extractor does not support.
 
 | Obligation | Kind | Verified state | Carrier | Stage |
 | --- | --- | --- | --- | --- |
-| `src/context.rs` | `code` | Neither | The proof tools taken from krepi do not yet have target rounds with refinement checking, per-target budgets, a sharded proof gate, trusted-base classification, trusted library models for `Vec` and `Box`, or a required proof gate. | `0.3` |
+| `src/context.rs#overrun_bound` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Reserved::cost` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::with_deadline` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::with_timeout` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::limits` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::work_used` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::output_used` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::retained` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::charge` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::charge_at` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::charge_output` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::observe` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::poll_deadline` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::admit_work` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::exhausted` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::deadline_reached` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::admit_output` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::check` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::check_at` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::check_bound_at` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::check_width_at` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::check_parameter` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::check_storage` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::check_storage_at` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::admit` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::reserve` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::release` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#lower` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#fit` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#retained_exceeded` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#field_exceeded` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
+| `src/context.rs#Context::fmt` | `code` | Neither | Remains open in release 0.3 pending `Context` accounting-core proof target registration and disposition. | `0.3` |
+| `src/context.rs#clone_guard::not_clone` | `code` | Neither | Remains open in release 0.3 pending `Context` accounting-core proof target registration and disposition. | `0.3` |
+| `src/context.rs#Context::open_frames` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Vec::truncate`. | `0.4` |
+| `src/context.rs#Context::frame_cost` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Vec::truncate`. | `0.4` |
+| `src/context.rs#Context::enter_frame` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Vec::truncate`. | `0.4` |
+| `src/context.rs#Context::push_frame` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Vec::truncate`. | `0.4` |
+| `src/context.rs#Context::set_frame_cost` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Vec::truncate`. | `0.4` |
+| `src/context.rs#Context::write_frame_cost` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Vec::truncate`. | `0.4` |
+| `src/context.rs#Context::leave_frame` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Vec::truncate`. | `0.4` |
+| `src/context.rs#Context::truncate_frames` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Vec::truncate`. | `0.4` |
+| `src/context.rs#Context::mark` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Vec::truncate`. | `0.4` |
+| `src/context.rs#Context::restore` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Vec::truncate`. | `0.4` |
+| `src/context.rs#Context::frame_count` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Vec::truncate`. | `0.4` |
+| `src/context.rs#without_frames` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Vec::truncate`. | `0.4` |
+| `src/context.rs#opened_since` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Vec::truncate`. | `0.4` |
+| `src/context.rs#Context::new` | `code` | Neither | Constructs the dynamic trait object observer adapter boundary (`Box<dyn Clock>` and `Box<dyn CancelProbe>`), which the pinned Charon/Aeneas extractor does not support. | `0.4` |
+| `src/context.rs#Context::with_observers` | `code` | Neither | Constructs the dynamic trait object observer adapter boundary (`Box<dyn Clock>` and `Box<dyn CancelProbe>`), which the pinned Charon/Aeneas extractor does not support. | `0.4` |
 
 ## Current deviations
 
