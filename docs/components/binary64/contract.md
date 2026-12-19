@@ -13,18 +13,23 @@ enclosure path, and [AGENTS](../../../AGENTS.md) and
 [CONTRIBUTING](../../../CONTRIBUTING.md#guard) state the repository-wide rules
 and checks.
 
-**Status.** Crate-internal foundation (`pub(crate) mod binary64;`) covering
-IEEE 754 bit-pattern data and integer bit operations (`src/binary64.rs`), the
-sole `f64` primitive module (`src/binary64/primitive.rs`), error-free
-transformations (`src/binary64/error_free.rs`), directed-rounding helpers
-(`src/binary64/directed.rs`), and positive finite normalization
-(`src/binary64/normalize.rs`), together with the exact-rational oracle in
-`src/test_support/binary64.rs` and unit/property tests in
-`src/binary64/tests.rs`, `src/binary64/directed.rs`, and
-`src/binary64/normalize.rs`. Outward-rounded intervals, double-double
-arithmetic, reproducible elementary functions, explicit rational conversions,
-public library API exposure (`kalyx::binary64`), and the six scalar fixture
-files follow in release 0.3 under the planned rules below.
+**Status.** Public library module (`pub mod binary64;`, release 0.3 scalar
+interface) shipping IEEE 754 bit-pattern data and integer bit operations
+(`src/binary64.rs`), the sole `f64` primitive module
+(`src/binary64/primitive.rs`), error-free transformations
+(`src/binary64/error_free.rs`), directed-rounding helpers
+(`src/binary64/directed.rs`), positive finite normalization
+(`src/binary64/normalize.rs`), outward-rounded intervals
+(`src/binary64/interval.rs`), standard double-double arithmetic
+(`src/binary64/double_double.rs`), reproducible scalar elementary functions
+(`src/binary64/elementary.rs` and `src/binary64/elementary/`), explicit
+exact-rational conversions (`src/binary64/conversion.rs`), the six scalar
+fixture files (`1,053` data rows in `tests/fixtures/`), the exact-rational
+oracle in `src/test_support/binary64.rs`, unit/property tests across
+`src/binary64/`, and public integration tests in `tests/binary64.rs`. All
+reproducibility and fixture replay assertions established by this contract
+claim **host bit-exactness only**; target device verdicts are deferred to
+downstream system verification.
 
 ## Terms
 
@@ -68,7 +73,7 @@ and value identity).
 
 - **Binary64 only.** The path computes with IEEE 754 binary64 only. Binary32,
   extended precision, and decimal floating-point formats are not used.
-- **Bit-pattern representation.** A datum is held in a crate-internal `Copy`
+- **Bit-pattern representation.** A datum is held in a public `Copy`
   struct `Binary64` with one private `u64` field (`bits`): sign in bit 63,
   11-bit exponent field in bits 52..62, and 52-bit fraction field in bits
   0..51. `Binary64` derives neither `PartialEq` nor `PartialOrd`, because raw
@@ -129,10 +134,13 @@ special values and public-boundary separation).
   finite $x / \pm\infty$ returns $\pm 0$ by the product sign rule;
   $(-0) + (-0) = -0$ while every other exact zero sum or difference is $+0$;
   $\sqrt{\pm 0} = \pm 0$; overflow produces $\pm\infty$ and underflow to zero
-  preserves the exact sign. At future public boundaries, non-finite inputs are
-  rejected as `OutsideDomain` errors and non-finite results from finite inputs
-  are reported as a result state (`NonFinite`) without storing or returning
-  non-finite data.
+  preserves the exact sign. At public scalar boundaries (`evaluate_finite`,
+  `evaluate_root_finite`, `DoubleDouble::from_binary64`,
+  `DoubleDouble::from_parts`, `conversion::to_rational`, and
+  `Binary64Interval::new`), non-finite inputs are rejected with
+  `FaultKind::OutsideDomain` and non-finite results from finite inputs are
+  reported as a result state (`ScalarStatus::NonFinite` or `Option::None`)
+  without storing or returning non-finite data.
 - **Uniform 64-bit compilation and hardware verification.** All modules of
   `src/binary64/` compile uniformly across 64-bit targets without
   `target_arch` or `target_feature` `cfg` gates. Hardware lowering of
@@ -216,10 +224,32 @@ These rules cover the positive finite normalization core of **FP-R11**
   `src/binary64/normalize.rs` isolates a pure integer proof target with zero
   floating-point primitives or elementary lookup tables.
 
-## Double-double arithmetic (planned for release 0.3)
+## Outward-rounded intervals
 
-These rules fix the remaining release 0.3 double-double specification for
-**FP-R09** (`src/binary64/double_double.rs`, `DoubleDouble`):
+These rules cover **FP-R08** (`src/binary64/interval.rs`, `Binary64Interval`,
+`IntervalOutcome`):
+
+- **Representation invariant.** `Binary64Interval` holds private `(lower, upper)`
+  endpoints with neither endpoint NaN, `lower <= upper`, no $+\infty$ lower
+  endpoint and no $-\infty$ upper endpoint, and any zero endpoint normalized to
+  `+0`. Infinities represent unbounded sides of a real enclosure rather than
+  enclosed values. `Binary64Interval::new` checks NaN first (`OutsideDomain`),
+  reversed endpoints second (`InvalidInterval`), and inward infinities third
+  (`OutsideDomain`).
+- **Arithmetic and partial operations.** `negate`, `add`, `subtract`, and
+  `multiply` (using sign-partitioned products that map endpoint zero times an
+  unbounded side to zero without invoking primitive `0 * inf`) return total
+  outward-rounded enclosures built on `directed::{add, sub, mul}`. `is_zero`
+  reuses `crate::coefficient::ZeroTest<()>` (`Zero`, `Nonzero`,
+  `Undecided(())`). `reciprocal`, `divide` (formed directly via `directed::div`
+  rather than via a rounded reciprocal), and `sqrt` separate strict domain
+  faults (`DivisionByZero` for point zero, `OutsideDomain` for strictly
+  negative intervals) from domain-straddling states (`IntervalOutcome::Undecided`).
+
+## Double-double arithmetic
+
+These rules specify **FP-R09** (`src/binary64/double_double.rs`,
+`DoubleDouble`):
 
 - **Algorithms and relative-error bounds.**
   - Addition and subtraction use Joldes-Muller-Popescu (2017) Algorithm 6 with
@@ -234,115 +264,204 @@ These rules fix the remaining release 0.3 double-double specification for
   $+0$), and `negate` preserves normalization. Both the release 0.3 formal
   specification and the `binary64-double-double` A3 refinement target include
   the `dd-normalized` obligation and retain the `dd-not-normalized` mutant.
+  Verified by `double_double_outputs_and_negate_satisfy_dd_normalized` in
+  `tests/binary64.rs` and `src/binary64/double_double_tests.rs`.
 - **Completeness and underflow-domain thresholds.**
-  - Completeness threshold: $2^{e_{\max} - 1} = 2^{1022}$. Addition is
-    guaranteed to return `Some` whenever $\lvert a \rvert + \lvert b \rvert \le 2^{1022}$,
-    and multiplication is guaranteed to return `Some` whenever
-    $\lvert a b \rvert \le 2^{1022}$.
+  - Completeness threshold: $2^{e_{\max} - 1} = 2^{1022}$. Addition and
+    subtraction are guaranteed to return `Some` whenever
+    $\lvert a \rvert + \lvert b \rvert \le 2^{1022}$, and multiplication is
+    guaranteed to return `Some` whenever $\lvert a b \rvert \le 2^{1022}$.
   - Multiplication relative-error domain: $a b = 0$ or
     $\lvert a b \rvert \ge 2^{e_{\min} + 2p} = 2^{-916}$, explicitly permitting
     gradual underflow of cross terms.
   - Any future algorithm change whose intermediate bounds cannot maintain these
     thresholds requires an explicit scope-change decision to tighten them.
-- **Boundary tests.** When `src/binary64/double_double.rs` lands in release
-  0.3, unit tests cover `dd-normalized` and both boundary thresholds
-  ($2^{1022}$ and $2^{-916}$).
+- **Boundary tests.** Verified by
+  `double_double_completeness_and_underflow_thresholds_hold_at_2_to_1022_and_2_to_neg_916`
+  in `tests/binary64.rs` alongside `src/binary64/double_double_tests.rs`.
 
-## Public scalar boundary and rational conversions (planned for release 0.3)
+## Public scalar boundary and rational conversions
 
 - **Public scalar boundary (`FP-R05`).**
   - Every public scalar entry point checks operand finiteness strictly left to
     right: any NaN or $\pm\infty$ input fails with `FaultKind::OutsideDomain`.
   - When finite inputs produce a non-finite result, the entry point returns a
-    non-exhaustive result state (`NonFinite`) or `Option::None` and never
-    leaks a non-finite bit pattern into a stored value.
+    non-exhaustive result state (`Binary64ScalarOutcome::State(ScalarStatus::NonFinite)`)
+    or `Option::None` and never leaks a non-finite bit pattern into a stored
+    value.
   - The release 0.3 A2 formal specification retains the public-boundary
     statement names (`Format.publicInput`, `PublicOutcome`,
     `Format.publicApply`). Release 0.3 scalar public entries are verified at
-    tier A1 by boundary tests, and tier A3 refinement of the public boundary is
+    tier A1 by
+    `public_scalar_boundary_rejects_non_finite_inputs_and_reports_non_finite_results`
+    and `non_finite_values_are_excluded_from_stored_scalar_values` in
+    `tests/binary64.rs`, and tier A3 refinement of the public boundary is
     assigned to release 0.6 (alongside binary64 matrix entries).
 - **Exact rational conversions (`FP-R10`, `src/binary64/conversion.rs`).**
   - Conversions between `Rational` and `Binary64` use pure integer and
     exact-rational arithmetic with zero platform float parsing or formatting:
-    - `to_rational`: exact rational value of a finite `Binary64`.
+    - `to_rational`: exact rational value of a finite `Binary64`, checking
+      `max_integer_bits` and charging `Context` before allocation.
     - `from_rational`: outward directed rounding `(RD, RU)` from `Rational` to
-      `(Binary64, Binary64)`.
+      `(Binary64, Binary64)` with zero endpoints normalized to `+0`.
     - `from_rational_nearest`: exact round-to-nearest ties-to-even (`RN`) from
-      `Rational` to `Binary64`, covering normal, subnormal, and
-      overflow-threshold midpoint ties.
-  - Release 0.3 tests cover `ties-to-even` positive cases and an explicit
-    `ties-to-odd` negative test, fixed-seed round-trip and directed-rounding
-    property tests, rejection of non-finite values from stored values, and
-    distinct `+0` / `-0` bit-pattern identity.
+      `Rational` to `Binary64`, covering normal, subnormal, zero-underflow
+      (preserving sign of nonzero underflow), and overflow-threshold midpoint
+      ties.
+  - Verified by `rational_to_binary64_nearest_rejects_ties_to_odd` (covering
+    `ties-to-even` positive cases and explicit `ties-to-odd` negative cases),
+    `conversion_fixed_seed_1024_round_trip_and_rounding_properties` (1,024
+    fixed-seed cases: 512 finite round-trip + 512 rational `(RD, RU)` / `RN`),
+    `non_finite_values_are_excluded_from_stored_scalar_values`, and
+    `signed_zeros_keep_distinct_bit_patterns_and_equal_numerical_value` in
+    `tests/binary64.rs`, together with `src/binary64/conversion_resource_tests.rs`.
   - `src/binary64/conversion.rs` remains at tier A1 in release 0.3 (outside
     the `paths` block below); tier A3 refinement is deferred until a Lean
     library model for `num-rational` is available.
-- **Re-review of the three primitive faults.** Because
-  `src/binary64/primitive.rs` is cut during extraction and carries no
-  refinement mutants, the three primitive faults (ties-to-odd rounding,
-  $\infty \cdot 0 = \infty$, and $(+0) + (-0) = -0$) are re-confirmed for
-  release 0.3 as accepted via the exact-rational oracle tests and explicit
-  negative tests (with `conversion.rs` additionally testing `ties-to-odd` at
-  tier A1).
+- **Re-evaluating rejection of the three primitive faults when writing rational-to-binary64 conversion.**
+  Writing exact rational-to-binary64 rounding (`from_rational` and
+  `from_rational_nearest`) confirms the release 0.3 decision on the three
+  primitive faults (ties-to-odd rounding, $\infty \cdot 0 = \infty$, and
+  $(+0) + (-0) = -0$): `src/binary64/primitive.rs` remains cut during
+  extraction and carries no refinement mutants, so all three primitive faults
+  remain guarded by the exact-rational oracle tests and explicit negative tests
+  in `src/binary64/tests.rs`, while `src/binary64/conversion.rs` additionally
+  rejects `ties-to-odd` at tier A1 via
+  `rational_to_binary64_nearest_rejects_ties_to_odd` in `tests/binary64.rs`.
 
-## Public library API surface (planned for release 0.3)
+## Public library API surface
 
-The scalar path exposes a library-only Rust API under `kalyx::binary64` (items
-registered in `api/root-names.txt` and public enums in `api/public-enums.txt`):
+The release 0.3 binary64 scalar interface (API version `0.3`) exposes a
+library-only Rust API of **68 public items** under `kalyx::binary64` (7
+modules, 8 types including 4 `#[non_exhaustive]` enums, 30 free functions, and
+23 inherent methods; `binary64` registered in `api/root-names.txt` and all 4
+public enums registered in `api/public-enums.txt`):
 
+- **Modules (7):** `binary64`, `binary64::error_free`, `binary64::directed`,
+  `binary64::interval`, `binary64::double_double`, `binary64::conversion`, and
+  `binary64::elementary` (`primitive` and `normalize` stay crate-internal).
 - **Available on all 64-bit hosts** (pure integer bit operations, zero
   floating-point arithmetic):
-  - `Binary64`: `from_bits`, `to_bits`, `from_f64`, `to_f64`, `classify`,
-    `sign_bit`, `is_nan`, `is_infinite`, `is_finite`, `is_zero`, `negate`,
-    `abs`, `next_up`, `next_down`, `less`, `less_or_equal`, `equal`,
-    `identical`.
+  - `Binary64` (methods: `from_bits`, `to_bits`).
   - `Binary64Class` (`#[non_exhaustive]`: `Zero`, `Subnormal`, `Normal`,
     `Infinite`, `Nan`).
+  - `binary64::*` free functions (16): `from_f64`, `to_f64` (re-exported from
+    `primitive`), `classify`, `sign_bit`, `is_nan`, `is_infinite`, `is_finite`,
+    `is_zero`, `negate`, `abs`, `next_up`, `next_down`, `less`,
+    `less_or_equal`, `equal`, `identical`.
 - **Available on supported 64-bit floating-point configurations**
   (hardware-verified on AArch64 and x86-64 with FMA under the ISA-independent
   compile configuration; pure-integer `Binary64` and `Binary64Class` remain
   available on all 64-bit hosts):
-  - `error_free::{two_sum, two_product}`.
-  - `directed::{add, sub, mul, div, sqrt}`.
-  - `Binary64Interval`, `IntervalOutcome` (`#[non_exhaustive]`), with
-    `is_zero -> crate::coefficient::ZeroTest` and methods `new`, `lower`,
-    `upper`, `is_zero`, `negate`, `add`, `subtract`, `multiply`, `reciprocal`,
-    `divide`, `sqrt`, `from_real_ball`, `to_real_ball`.
-  - `DoubleDouble`: `from_binary64`, `from_parts`, `high`, `low`, `negate`,
-    `add`, `subtract`, `multiply`, `to_real_ball`.
-  - `conversion::{to_rational, from_rational, from_rational_nearest}`.
-  - `elementary::{ElementaryEstimate, evaluate, evaluate_root}` covering the
+  - `error_free::*` (2): `two_sum`, `two_product`.
+  - `directed::*` (5): `add`, `sub`, `mul`, `div`, `sqrt`.
+  - `interval::{Binary64Interval, IntervalOutcome}` (re-exported at
+    `binary64::{Binary64Interval, IntervalOutcome}`; `IntervalOutcome` is
+    `#[non_exhaustive]`; `Binary64Interval` has 11 public methods: `new`,
+    `lower`, `upper`, `is_zero -> crate::coefficient::ZeroTest<()>`, `negate`,
+    `add`, `subtract`, `multiply`, `reciprocal`, `divide`, `sqrt`).
+  - `double_double::DoubleDouble` (re-exported at `binary64::DoubleDouble`;
+    8 public methods: `from_binary64`, `from_parts`, `high`, `low`, `negate`,
+    `add`, `subtract`, `multiply`).
+  - `conversion::*` (3): `to_rational`, `from_rational`,
+    `from_rational_nearest`.
+  - `elementary::*` (3 types, 2 methods, 4 free functions):
+    `ElementaryEstimate` (private fields with accessors `value`,
+    `relative_error_units`), `Binary64ScalarOutcome` (`#[non_exhaustive]`),
+    `ScalarStatus` (`#[non_exhaustive]`), and free functions `evaluate`,
+    `evaluate_root`, `evaluate_finite`, `evaluate_root_finite`, covering the
     11 reproducible elementary functions (`sin`, `cos`, `tan`, `abs`, `sqrt`,
-    `atan`, `exp`, `log`, `asin`, `acos`, `rootn`) and the `FP-R05`
-    finite-checked public wrapper (`Binary64ScalarOutcome` / `ScalarStatus`,
-    `#[non_exhaustive]`).
+    `atan`, `exp`, `log`, `asin`, `acos`, `rootn`).
+- **Crate-internal `RealBall` bridge methods (excluded from the 68-item public
+  API).** Because `crate::numerical::RealBall` is currently crate-internal
+  (`pub(crate)`), the three bridge methods `Binary64Interval::from_real_ball`,
+  `Binary64Interval::to_real_ball`, and `DoubleDouble::to_real_ball` remain
+  `pub(crate)` in `src/binary64/conversion.rs` until the public numerical
+  evaluation entry exposes `RealBall` in release 0.3.
 - **Excluded from command entry and co-sign surface.** `kalyx::binary64` adds
-  zero entries to `OPERATIONS`, makes zero changes to `Request`, `Outcome`,
-  `serialize`, or the five output line kinds, and does not enter the
-  co-signed surface of the [command entry contract](../command/contract.md).
+  zero entries to `OPERATIONS` (unchanged at 65), makes zero changes to
+  `Request`, `Outcome`, `serialize`, or the five output line kinds, and does
+  not enter the co-signed surface of the
+  [command entry contract](../command/contract.md).
 
-## Scalar fixture TSV column format (frozen for release 0.3)
+## Scalar fixture TSV column format
 
-The six release 0.3 scalar fixture files (1,053 total data rows, ported from
+The six release 0.3 scalar fixture files (`1,053` total data rows under
+`tests/fixtures/`, ported from
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78`) have their exact
 tab-separated column schemas fixed here rather than in the command-entry
-co-sign list. `#`-prefixed comment headers record provenance (including MPFR
-version and generation method). Hexadecimal bit fields hold 16 lowercase hex
-digits representing IEEE 754 binary64 patterns; dyadic fields use `v@e` for
-the signed hexadecimal integer $v \cdot 2^e$.
+co-sign list. `#`-prefixed comment headers record provenance (source path,
+MPFR 4.2.2 or exact-rational generation method, and column names). Hexadecimal
+bit fields hold 16 lowercase hex digits representing IEEE 754 binary64
+patterns; dyadic fields use `v@e` for the signed hexadecimal integer
+$v \cdot 2^e$.
 
-| Fixture file | Data rows | Columns | Tab-separated column names | Reference provenance |
+| Fixture path | Data rows | Columns | Tab-separated column names | Reference provenance |
 | --- | --- | --- | --- | --- |
-| `binary64-circular-tiny.tsv` | 40 | 7 | `input_hex`, `sin_lo_dyadic`, `sin_hi_dyadic`, `cos_lo_dyadic`, `cos_hi_dyadic`, `tan_lo_dyadic`, `tan_hi_dyadic` | MPFR directed dyadic enclosures |
-| `binary64-circular.tsv` | 231 | 10 | `input_hex`, `seq_sin_hex`, `seq_cos_hex`, `seq_tan_hex`, `mpfr_sin_lo_hex`, `mpfr_sin_hi_hex`, `mpfr_cos_lo_hex`, `mpfr_cos_hi_hex`, `mpfr_tan_lo_hex`, `mpfr_tan_hi_hex` | Fixed operation sequence + MPFR directed binary64 bounds |
-| `binary64-elementary.tsv` | 28 | 5 | `input_hex`, `abs_hex`, `sqrt_hex`, `nearest_atan_hex`, `fixed_atan_hex` | 256-bit MPFR directed enclosures + step-by-step MPFR binary64 trace |
-| `binary64-exp-log.tsv` | 370 | 3 | `function` (`exp` or `log`), `input_bits`, `output_bits` | Independent exact-rational round-to-nearest evaluation |
-| `binary64-inverse-trig.tsv` | 184 | 3 | `function` (`asin` or `acos`), `input_bits`, `output_bits` | Independent exact-rational round-to-nearest evaluation |
-| `binary64-principal-root.tsv` | 200 | 5 | `input_bits`, `degree` (positive decimal integer), `fixed_result_bits`, `ref_lo_bits`, `ref_hi_bits` | Fixed sequence + directed root reference bit patterns |
+| `tests/fixtures/binary64-circular-tiny.tsv` | 40 | 7 | `input_hex`, `sin_lo_dyadic`, `sin_hi_dyadic`, `cos_lo_dyadic`, `cos_hi_dyadic`, `tan_lo_dyadic`, `tan_hi_dyadic` | MPFR 4.2.2 256-bit directed dyadic enclosures |
+| `tests/fixtures/binary64-circular.tsv` | 231 | 10 | `input_hex`, `seq_sin_hex`, `seq_cos_hex`, `seq_tan_hex`, `mpfr_sin_lo_hex`, `mpfr_sin_hi_hex`, `mpfr_cos_lo_hex`, `mpfr_cos_hi_hex`, `mpfr_tan_lo_hex`, `mpfr_tan_hi_hex` | Fixed operation sequence + MPFR 4.2.2 directed binary64 bounds |
+| `tests/fixtures/binary64-elementary.tsv` | 28 | 5 | `input_hex`, `abs_hex`, `sqrt_hex`, `nearest_atan_hex`, `fixed_atan_hex` | MPFR 4.2.2 256-bit directed enclosures + step-by-step binary64 trace |
+| `tests/fixtures/binary64-exp-log.tsv` | 370 | 3 | `function` (`exp` or `log`), `input_bits`, `output_bits` | Independent exact-rational nearest-even evaluation |
+| `tests/fixtures/binary64-inverse-trig.tsv` | 184 | 3 | `function` (`asin` or `acos`), `input_bits`, `output_bits` | Independent exact-rational nearest-even evaluation |
+| `tests/fixtures/binary64-principal-root.tsv` | 200 | 5 | `input_bits`, `degree` (positive decimal integer), `fixed_result_bits`, `ref_lo_bits`, `ref_hi_bits` | Fixed sequence + MPFR 4.2.2 directed 256-bit root bounds |
 
 The remaining eight binary64 matrix and matrix-multiplication reproducibility
 fixture files are deferred to release 0.6. Any change to a scalar fixture
 column format requires contract review and explicit release-note disclosure.
+
+## Reproducibility and test obligations
+
+- **Test obligation 7 (scalar reproducibility, host bit-exactness only).**
+  Every one of the eleven reproducible scalar elementary functions (`sin`,
+  `cos`, `tan`, `abs`, `sqrt`, `atan`, `exp`, `log`, `asin`, `acos`, `rootn`)
+  has scalar reproducibility coverage in
+  `scalar_elementary_functions_are_bit_reproducible_across_runs_and_construction_orders`
+  (`tests/binary64.rs`), checking identical 64-bit output patterns across two
+  repeated runs and two distinct input construction orders (direct bit-pattern
+  construction vs. rational/`f64`/negation round-trip in reverse evaluation
+  order). All six scalar fixtures (`1,053` data rows) replay bit-exact on the
+  build host via `binary64_scalar_fixtures_replay_1053_rows_bit_exact_on_host`
+  (`tests/binary64.rs`) and the unit fixture tests in `src/binary64/`. This
+  contract claims **host bit-exactness only**; cross-target device verdicts are
+  deferred to downstream system verification.
+- **Named boundary and property tests (`tests/binary64.rs`).**
+  - `dd-normalized`: `double_double_outputs_and_negate_satisfy_dd_normalized`
+  - Double-double completeness (`2^1022`) and underflow (`2^-916`) thresholds:
+    `double_double_completeness_and_underflow_thresholds_hold_at_2_to_1022_and_2_to_neg_916`
+  - Public scalar finiteness boundary (`FP-R05`):
+    `public_scalar_boundary_rejects_non_finite_inputs_and_reports_non_finite_results`
+  - Rational nearest-even `ties-to-odd` rejection:
+    `rational_to_binary64_nearest_rejects_ties_to_odd`
+  - Fixed-seed 1,024-case conversion properties (512 finite round-trip + 512
+    rational rounding):
+    `conversion_fixed_seed_1024_round_trip_and_rounding_properties`
+  - Non-finite storage exclusion and signed-zero identity:
+    `non_finite_values_are_excluded_from_stored_scalar_values`,
+    `signed_zeros_keep_distinct_bit_patterns_and_equal_numerical_value`
+- **Ignored tests in the ported scalar suite (9 of 118 ported scalar tests).**
+  The default `cargo test` run executes 109 of the 118 ported scalar tests
+  (plus 8 unit tests in `directed.rs` and `normalize.rs`, and 10 public
+  integration tests in `tests/binary64.rs`). Nine ported stress tests remain
+  `#[ignore]` because each expands an active default-run property test to a
+  high-volume generated corpus that is too slow for default CI runs:
+  1. `binary64::tests::properties::arithmetic::many_sums_round_to_nearest`:
+     131,072 generated sums (`slow: 131072 generated sums`).
+  2. `binary64::tests::properties::arithmetic::many_differences_round_to_nearest_and_add_the_negation`:
+     131,072 generated differences (`slow: 131072 generated differences`).
+  3. `binary64::tests::properties::arithmetic::many_products_round_to_nearest`:
+     131,072 generated products (`slow: 131072 generated products`).
+  4. `binary64::tests::properties::arithmetic::many_quotients_round_to_nearest`:
+     131,072 generated quotients (`slow: 131072 generated quotients`).
+  5. `binary64::tests::properties::arithmetic::many_square_roots_round_to_nearest`:
+     131,072 generated square roots (`slow: 131072 generated square roots`).
+  6. `binary64::tests::properties::arithmetic::many_fused_multiply_adds_round_once_to_nearest`:
+     131,072 generated fused multiply-adds (`slow: 131072 generated fused multiply-adds`).
+  7. `binary64::tests::properties::arithmetic::many_two_sums_are_exact_and_follow_the_six_roundings`:
+     131,072 generated TwoSum pairs per check (`slow: 131072 generated pairs of TwoSum for each check`).
+  8. `binary64::tests::properties::arithmetic::many_two_products_recover_their_errors_and_follow_the_fused_residual`:
+     131,072 generated TwoProduct pairs per check (`slow: 131072 generated pairs of TwoProduct for each check`).
+  9. `binary64::double_double_tests::properties::operations_match_exact_composition_and_original_domain_bounds_slow`:
+     8,192 generated double-word pairs (`additional complete-exponent and low-part double-word cases`).
 
 ## Guardrails
 
@@ -512,27 +631,32 @@ special-value faults (ties-to-odd rounding, `infinity * 0`, and `(+0) + (-0)`
 sign) are guarded by the exact-rational oracle and negative tests.
 
 The module list of the component checked by the `subset` step of
-`cargo xtask check` holds the four extractable modules:
+`cargo xtask check` holds the six extractable modules:
 
 ```paths
 src/binary64.rs
 src/binary64/error_free.rs
 src/binary64/directed.rs
 src/binary64/normalize.rs
+src/binary64/interval.rs
+src/binary64/double_double.rs
 ```
 
 ## Not yet
 
 | Capability | Planned release | Notes |
 | --- | --- | --- |
-| Outward-rounded `Binary64Interval`, `DoubleDouble` (`add`, `sub`, `mul`), reproducible scalar elementary functions, and explicit rational/ball conversions | 0.3 | Remaining release 0.3 binary64 scalar modules and tests. |
+| Public `RealBall` bridge exposure (`Binary64Interval::{from_real_ball, to_real_ball}`, `DoubleDouble::to_real_ball`) | 0.3 | Remains `pub(crate)` in `src/binary64/conversion.rs` until `RealBall` is exposed publicly. |
 | Double-double division and square root | 0.6 | Outside the release 0.3 double-double core (`add`, `sub`, `mul`); planned for release 0.6. |
 | Binary64 matrices, numerical linear algebra, and the a-posteriori verification bridge | 0.6 | Planned for release 0.6. |
-| Lean 4 specification and A3 refinement targets for the scalar cores | 0.3 | Follows once the scalar modules are complete. |
+| Lean 4 specification and A3 refinement targets for the four scalar cores | 0.3 | Follows once the scalar modules land. |
 
 ## Current deviations
 
 None: all implemented binary64 scalar modules (`src/binary64.rs`,
 `src/binary64/primitive.rs`, `src/binary64/error_free.rs`,
-`src/binary64/directed.rs`, `src/binary64/normalize.rs`) and their tests follow
-every rule above (0 deviations).
+`src/binary64/directed.rs`, `src/binary64/normalize.rs`,
+`src/binary64/interval.rs`, `src/binary64/double_double.rs`,
+`src/binary64/elementary.rs`, `src/binary64/elementary/`,
+`src/binary64/conversion.rs`) and their tests follow every rule above (0
+deviations).

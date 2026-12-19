@@ -51,7 +51,8 @@ skeleton](components/elimination/contract.md),
 [assumptions](components/assumptions/contract.md),
 [functions](components/functions/contract.md),
 [real roots and algebraic numbers](components/real-roots/contract.md),
-[real sets](components/real-sets/contract.md), [command
+[real sets](components/real-sets/contract.md),
+[binary64 scalars](components/binary64/contract.md), [command
 entry](components/command/contract.md), co-signed with krepi). No code of
 kalyx is proved at tier A3 yet: all five A3 targets of release 0.2 are carried
 open to release 0.3 while the proof tools are not yet in place
@@ -172,7 +173,7 @@ when each release is planned, except where the plan already fixes them.
 | Numerical kernel and evaluation framework: rational-endpoint intervals, complex balls, summation, elementary kernels, one precision driver (kernel implemented, [contract](components/numerical/contract.md); framework planned) | 0.3 | A2 for inclusion; A1 for the framework; A3 upgrade in 0.3 for the series summer | the numerical evaluation entries `precision`, `ball`, `round` and `approx`, 0.3 |
 | Collection values and controlled iteration | 0.3 | A3 upgrade in 0.3 for the collection tree and text | user functions, programs and the session, 0.3 |
 | Value model | 0.3 | A2 | every value kind of 0.1 to 0.3, 0.3 |
-| binary64 scalars: error-free transformations, outward-rounded intervals, double-double, reproducible elementary functions, conversion between rationals and binary64 ([contract](components/binary64/contract.md)) | 0.3 | A3 upgrades in 0.3 for four scalar cores | the calculator job of krepi, built from the 0.3 release, which runs bit-exact scalar fixtures |
+| binary64 scalars: format and bit operations, error-free transformations, directed rounding, positive normalization, outward-rounded intervals, double-double arithmetic, reproducible elementary functions, and rational conversions (`binary64`; implemented, [contract](components/binary64/contract.md)) | 0.3 | A1 (A3 upgrades in 0.3 for four scalar cores: format/EFT, directed/interval, double-double, and positive normalization; A1 for reproducible elementary functions and rational conversions) | the calculator job of krepi, built from the 0.3 release, which runs bit-exact scalar fixtures |
 | Stable value encoding and digests | 0.3 | A2 | typed session values and the cache key of the command layer, 0.3 |
 | Coefficient-field extensions: $K(t)$, arbitrary-precision prime and extension fields, matrices over $\mathbb{Z}$ and $K[x]$, differential towers | 0.4 | set when planned | the algebra and number theory features, 0.4 |
 | Fast arithmetic: rational reconstruction, fast polynomial multiplication and division, and half-GCD (multimodular GCD in `algebra` and CRT in `number` delivered in 0.2) | 0.4 | A2 for CRT upgrade and rational reconstruction; A1 for the rest | polynomial factorization and GCD, 0.4 |

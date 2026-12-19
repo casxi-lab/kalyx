@@ -37,6 +37,10 @@
 //! The [`functions`] module holds [`functions::FunctionValue`], pairing a
 //! canonical term with its accumulated domain condition and explicit assumption
 //! scope, together with [`functions::remove_negative_exponents`].
+//! The [`binary64`] module holds the IEEE 754 binary64 scalar path: bit-pattern
+//! operations, error-free transformations, outward-rounded directed arithmetic
+//! and intervals, normalized double-double arithmetic, reproducible elementary
+//! functions, and exact conversions with [`number::Rational`].
 //! The [`command`] module holds the command entry:
 //! [`execute`] runs a [`Request`] under a context and returns its
 //! [`Outcome`], and [`command::serialize`] writes an outcome as the line
@@ -53,7 +57,7 @@ const _: () = assert!(usize::BITS == 64, "kalyx supports only 64-bit targets");
 
 pub mod algebra;
 pub mod assumptions;
-pub(crate) mod binary64;
+pub mod binary64;
 pub mod coefficient;
 pub mod command;
 pub mod context;

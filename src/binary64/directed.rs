@@ -34,7 +34,7 @@ fn residuals(value: Binary64, down: Binary64, up: Binary64) -> (Binary64, Binary
 
 /// Directed sum. The non-finite-error corner of TwoSum widens each endpoint
 /// by one neighbour; every other finite sum gives the exact directed pair.
-pub(crate) fn add(a: Binary64, b: Binary64) -> (Binary64, Binary64) {
+pub fn add(a: Binary64, b: Binary64) -> (Binary64, Binary64) {
     if !is_finite(a) || !is_finite(b) {
         let value = primitive::add(a, b);
         return (value, value);
@@ -61,13 +61,13 @@ pub(crate) fn add(a: Binary64, b: Binary64) -> (Binary64, Binary64) {
 }
 
 /// Directed difference, with the same one-step corner as a sum.
-pub(crate) fn sub(a: Binary64, b: Binary64) -> (Binary64, Binary64) {
+pub fn sub(a: Binary64, b: Binary64) -> (Binary64, Binary64) {
     add(a, negate(b))
 }
 
 /// Directed product. The two fused residuals are oppositely oriented; an
 /// exact zero residual has positive sign, even for a negative zero product.
-pub(crate) fn mul(a: Binary64, b: Binary64) -> (Binary64, Binary64) {
+pub fn mul(a: Binary64, b: Binary64) -> (Binary64, Binary64) {
     let value = primitive::mul(a, b);
     if !is_finite(a) || !is_finite(b) {
         return (value, value);
@@ -84,7 +84,7 @@ pub(crate) fn mul(a: Binary64, b: Binary64) -> (Binary64, Binary64) {
 
 /// Directed quotient, formed directly rather than through a rounded
 /// reciprocal. A negative divisor is changed to a positive one exactly.
-pub(crate) fn div(a: Binary64, b: Binary64) -> (Binary64, Binary64) {
+pub fn div(a: Binary64, b: Binary64) -> (Binary64, Binary64) {
     let (a, b) = if sign_bit(b) {
         (negate(a), negate(b))
     } else {
@@ -106,7 +106,7 @@ pub(crate) fn div(a: Binary64, b: Binary64) -> (Binary64, Binary64) {
 
 /// Directed square root. Interval endpoints normalize a zero operand to +0,
 /// which makes an exact zero residual have positive sign in both orientations.
-pub(crate) fn sqrt(a: Binary64) -> (Binary64, Binary64) {
+pub fn sqrt(a: Binary64) -> (Binary64, Binary64) {
     let value = primitive::sqrt(a);
     if !is_finite(a) {
         return (value, value);

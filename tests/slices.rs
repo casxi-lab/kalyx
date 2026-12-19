@@ -384,7 +384,7 @@ static SLICES: [Slice; 22] = [
     },
     Slice {
         name: "binary64_scalar_fixtures",
-        state: SliceState::Pending,
+        state: SliceState::Enabled,
         cli: CliSelector::Commands(&[]),
         requests: &[],
         operations: &[],
@@ -4403,8 +4403,8 @@ fn assert_known_real_sets_differences(replay: &Replay) {
 // the 12 cases of `real_roots`, 1 is a usage error; of the 12 cases of
 // `real_algebraic_numbers`, all 12 are compared (10 exact matches and 2
 // accounted `alg-root` error-kind differences).
-/// The `(slice, compared, usage, budget)` replay counts of the 15 enabled slices.
-const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 15] = [
+/// The `(slice, compared, usage, budget)` replay counts of the 16 enabled slices.
+const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 16] = [
     ("exact_numbers", 7, 2, 0),
     ("polynomials", 5 + 96, 0, 160),
     ("function_expressions", 1_563, 1, 2_250),
@@ -4420,6 +4420,7 @@ const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 15] = [
     ("complex_algebraic_numbers", 16, 2, 1),
     ("number_fields", 5, 0, 1),
     ("real_sets_and_inequalities", 19, 0, 0),
+    ("binary64_scalar_fixtures", 0, 0, 0),
 ];
 
 #[test]
@@ -4748,12 +4749,11 @@ fn the_pending_slices_are_counted() {
         rows[1],
         rows[2]
     );
-    assert_eq!(enabled_count, 15);
+    assert_eq!(enabled_count, 16);
     assert_eq!(
         pending,
         [
             "numerical_evaluation",
-            "binary64_scalar_fixtures",
             "collections",
             "session_environment",
             "command_line",
@@ -4762,7 +4762,7 @@ fn the_pending_slices_are_counted() {
         ]
     );
     assert_eq!(rows, [48, 0, 324]);
-    assert!(!enabled(slice("binary64_scalar_fixtures")));
+    assert!(enabled(slice("binary64_scalar_fixtures")));
     assert!(
         select(slice("command_line"), vectors)
             .cli
@@ -4913,6 +4913,7 @@ fn vectors_readme_slice_table_matches_slices() {
             let detail = state_cell.strip_prefix("enabled: ").unwrap_or_else(|| {
                 panic!("{}: expected enabled state, got `{state_cell}`", slice.name)
             });
+            let detail = detail.split(" (").next().unwrap();
             let mut compared = 0;
             let mut usage = 0;
             let mut budget = 0;

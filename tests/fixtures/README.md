@@ -588,3 +588,53 @@ generator comment lines while keeping every data row byte for byte identical:
   `9e343fc1ed59348bd7d0ec764c9803fd8c259d042bedae992d6beadbacf60cbb`; 576 data
   rows SHA-256
   `6fd16068a1cef49619334362c1aaf6a4035d4e02aae9a255abf6126de963440f`).
+
+Six binary64 scalar fixtures (1,053 total data rows, replayed bit-exact on host
+by `tests/binary64.rs` and the unit tests under `src/binary64/`, with fixed
+column schemas documented in
+[the binary64 contract](../../docs/components/binary64/contract.md#scalar-fixture-tsv-column-format))
+keep every data row byte for byte identical to their source under `#`-prefixed
+provenance comment headers:
+
+- `binary64-circular-tiny.tsv` (40 data rows, 7 columns; MPFR 4.2.2 256-bit
+  directed dyadic bounds) from
+  `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/binary64-circular-tiny.tsv`
+  (source SHA-256
+  `1c89e849c24ea53e4756dd9ec98f65aec78c2b46dcd7a5b892af86577ef78ff2`; 40 data
+  rows SHA-256
+  `33ff0d0b86d2f78e2f1b72a6b39b79692ab67139485cd2ddad4ad39a1aaeab55`).
+- `binary64-circular.tsv` (231 data rows, 10 columns; fixed operation sequence
+  plus MPFR 4.2.2 directed binary64 bounds) from
+  `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/binary64-circular.tsv`
+  (source SHA-256
+  `c02fd0f306a672f242e38ee564452b5b9941a54f900aa18e90423d749392fec9`; 231 data
+  rows SHA-256
+  `75db15aa6046d421bd97385b8cae3baff394ec8a723700c96b0e1ad5011058f2`).
+- `binary64-elementary.tsv` (28 data rows, 5 columns; MPFR 4.2.2 256-bit
+  directed enclosures plus binary64 step-by-step trace) from
+  `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/binary64-elementary.tsv`
+  (source SHA-256
+  `8261dc90265ab0263434afe571d933a6aff590fe217ae7fd093aee944fb1d8fb`; 28 data
+  rows SHA-256
+  `3a3520f7a93359f1e30996006815bf0e0e020439d45a776c8b7c44a74c33a85a`).
+- `binary64-exp-log.tsv` (370 data rows, 3 columns; independent exact-rational
+  nearest-even evaluation) from
+  `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/binary64-exp-log.tsv`
+  (source SHA-256
+  `4709a670755bba2ce01cadf948d2b69683ec5ebb61da098bbf51058b87f2a098`; 370 data
+  rows SHA-256
+  `732c09839d8b42da8ec05844c6163293516fe876537fb89a962d1c2ed2c4dbb7`).
+- `binary64-inverse-trig.tsv` (184 data rows, 3 columns; independent
+  exact-rational nearest-even evaluation) from
+  `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/binary64-inverse-trig.tsv`
+  (source SHA-256
+  `efb7c508375e88cb2711ae8f9f731ae00aac61751f6f763e5b0ecab9bd1eb291`; 184 data
+  rows SHA-256
+  `9f5e37cc713485d8baf9088d15817cae6b0cdaae688cb64333dd0a3a6393e9b8`).
+- `binary64-principal-root.tsv` (200 data rows, 5 columns; fixed operation
+  sequence plus MPFR 4.2.2 256-bit directed root bounds) from
+  `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/binary64-principal-root.tsv`
+  (source SHA-256
+  `92d457ea572af1d219d588d1e4e035d2bca5cec9bc2036229cb3d26880558b41`; 200 data
+  rows SHA-256
+  `53ed2d8e93fbb82a55a0d1ae4887f58ce90df6ed15ce7c3ec3ebb4bc433b1ee7`).

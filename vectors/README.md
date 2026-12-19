@@ -548,8 +548,9 @@ the `request` column of `root_calls.tsv`; and selects the operations of its
 library observations by the `operation` column of `library.tsv`, each with its
 kalyx command from the table of [Library observations](#library-observations)
 and the inputs that the slice takes, where it does not take all of them. One
-pending slice, `binary64_scalar_fixtures`, tracks 6 external scalar fixture
-files totaling 1,053 rows and selects 0 rows from `vectors/`. Each slice also
+enabled slice, `binary64_scalar_fixtures`, tracks 6 external scalar fixture
+files totaling 1,053 rows in `tests/fixtures/` (replayed bit-exact on host by
+`tests/binary64.rs`) and selects 0 rows from `vectors/`. Each slice also
 states the number of rows that it selects in each of the three files, and no
 row is in two slices. Rows outside every slice in the three files are neither
 replayed nor counted as pending: the 6 remaining line-mode `repl` sessions and
@@ -671,19 +672,20 @@ a scope.
 | `number_fields` | `field-element`, `field-value`, `number-field` | | | 6, 0, 0 | enabled: 5 compared, 1 under other budgets |
 | `real_sets_and_inequalities` | `contains`, `ineq`, `interval`, `rel-and`, `rel-not`, `rel-or`, `set`, `set-complement`, `set-difference`, `set-intersect`, `set-union` | | | 19, 0, 0 | enabled: 19 compared |
 | `numerical_evaluation` | `approx`, `round` | `approximate 2`, `approximate -8` | | 4, 0, 324 | pending |
-| `binary64_scalar_fixtures` | | | | 0, 0, 0 | pending (6 external fixture files, 1,053 rows) |
+| `binary64_scalar_fixtures` | | | | 0, 0, 0 | enabled: 0 compared (6 external fixture files, 1,053 rows) |
 | `collections` | `col-concat`, `col-contains`, `col-elem`, `col-equal`, `col-field`, `col-len`, `col-lookup`, `col-slice` | | | 15, 0, 0 | pending |
 | `session_environment` | `assume`, `assumptions` | | | 4, 0, 0 | pending |
 | `command_line` | `-`, `--help`, `unknown` (8 by id) | | | 8, 0, 0 | pending |
 | `programs` | `program` (7 by id) | | | 7, 0, 0 | pending |
 | `terminal_session` | `program`, `repl` (10 by id) | | | 10, 0, 0 | pending |
 
-The 15 enabled slices hold 160 command-line cases, 9,853 library observations
-and 972 root calls (10,985 rows total), and replay with all specification
-differences accounted for in `tests/slices.rs`. The 7 pending slices hold 48
+The 16 enabled slices hold 160 command-line cases, 9,853 library observations
+and 972 root calls in `vectors/` (10,985 rows total, plus 6 external scalar
+fixture files totaling 1,053 rows for `binary64_scalar_fixtures` replayed
+bit-exact on host in `tests/binary64.rs`), and replay with all specification
+differences accounted for in `tests/slices.rs`. The 6 pending slices hold 48
 command-line cases, 0 library observations and 324 root calls in `vectors/`
-(372 rows total; `binary64_scalar_fixtures` tracks 6 external scalar fixture
-files totaling 1,053 rows outside `vectors/`, and the pending slices also
-cover 185 integration test inventory rows, 222 rows of `terminal_session.tsv`
-and 28 rows of `terminal_collections.tsv`). A test in `tests/slices.rs` parses
-the table above and asserts that it matches `SLICES` row for row.
+(372 rows total; the pending slices also cover 185 integration test inventory
+rows, 222 rows of `terminal_session.tsv` and 28 rows of
+`terminal_collections.tsv`). A test in `tests/slices.rs` parses the table above
+and asserts that it matches `SLICES` row for row.
