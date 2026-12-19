@@ -1,0 +1,260 @@
+# Reproducible random streams
+
+This contract specifies the planned explicit, deterministic, reproducible
+random stream component for release 0.3 of kalyx (`kalyx::random`). It fixes
+the in-crate generator algorithm, extensible algorithm enumeration, key and
+counter widths, domain-separated stream forking, canonical display and wire
+encoding, unbiased integer sampling, list permutation, pure-function command
+surface, and known-answer test (KAT) obligations ahead of the implementation
+modules.
+
+The [architecture](../../architecture.md#later-foundations) places reproducible
+randomness among the foundations of release 0.3, and the
+[public API conventions](../../conventions/public-api.md) govern every public
+interface. Request accounting, depth bounds, and cancellation belong to the
+[context](../context/contract.md), errors to
+[errors and result states](../errors/contract.md), the `random-stream`
+(`0x4D`), `list` (`0x45`), and `record` (`0x47`) value kinds to
+[value model and collection values](../value/contract.md#value-kind-registry-table),
+and canonical wire serialization and the single SHA-256 wrapper to
+[stable value encoding and digests](../encoding/contract.md).
+
+**Status.** Planned for release 0.3; no Rust implementation module exists in
+this repository yet.
+
+## Scope
+
+- **Included in release 0.3 (planned).**
+  - In-crate pure-safe-Rust ChaCha20 (IETF RFC 8439, 20 rounds) block function
+    and stream generator with zero external PRNG crates, zero `unsafe`, zero
+    floating-point operations, and explicit little-endian byte order.
+  - Public extensible algorithm enumeration `kalyx::random::RandomAlgorithm`
+    (`#[non_exhaustive]`) with initial variant `RandomAlgorithm::ChaCha20`.
+  - Immutable stream value `RandomStream` (`random-stream`, wire tag `0x4D`)
+    carrying a 256-bit key, a 64-bit block counter, and a `Vec<u64>` fork path,
+    plus strongly typed library output `SampleResult<T>`.
+  - Root-key derivation from arbitrary-precision integer seeds via kalyx's
+    single internal SHA-256 wrapper (`sha2 = "=0.11.1"`), plus a direct
+    32-byte key constructor for dependency-free KAT verification.
+  - Cryptographically independent, non-commutative pure-function stream forking
+    using a domain-separated nonce disjoint from block generation.
+  - Unbiased uniform integer sampling on `[low, high]` (Lemire 2019 rejection
+    sampling for range sizes `2 <= S <= 2^64` and bit-mask rejection sampling
+    for `S > 2^64`) and Durstenfeld / Fisher-Yates permutation on `list`
+    (`0x45`).
+  - Four pure-function commands (`rand-stream`, `rand-fork`, `rand-int`,
+    `rand-permute`) reusing the frozen 53 constructible value kinds
+    (`random-stream` `0x4D` and `record` `0x47`).
+- **Deferred to later releases.**
+  - Constructible probability distributions (`distribution`, reserved wire tag
+    `0xC2`) and higher-level statistical or sampling user layers: release 0.6.
+
+## Generator, algorithm enum, and stream state
+
+### In-crate ChaCha20 block function (RFC 8439)
+
+- **Zero external PRNG dependencies.** The 20-round ChaCha20 block function
+  `chacha20_block(key: [u8; 32], block_counter: u32, nonce: [u8; 12]) -> [u8; 64]`
+  is implemented directly inside `kalyx` in safe Rust using pure `u32` ARX
+  operations (`wrapping_add`, `^`, `rotate_left`) and explicit little-endian
+  conversions, with zero `unsafe`, zero external PRNG crates, zero runtime CPU
+  probing, and zero floating-point arithmetic.
+- **Cross-platform bit identity.** Outputs are bit-for-bit identical across
+  all host and target architectures.
+
+### Extensible algorithm enumeration (`RandomAlgorithm`)
+
+- Defined in `kalyx::random` as `#[non_exhaustive]` and deriving `Clone`,
+  `Copy`, `Debug`, `PartialEq`, `Eq`, and `Hash`; registered in
+  `api/public-enums.txt`.
+- Release 0.3 defines one variant:
+  - `RandomAlgorithm::ChaCha20`: fixed lowercase ASCII keyword `"chacha20"`,
+    wire algorithm code `0x01`.
+- **Stability rule.** Any future change that alters generated output bits MUST
+  introduce a new `RandomAlgorithm` variant and a new wire algorithm code; the
+  bit stream of `RandomAlgorithm::ChaCha20` is never silently changed.
+
+### Stream state (`RandomStream`) and `SampleResult<T>`
+
+A `RandomStream` (value-kind registry name `random-stream`, wire tag `0x4D`)
+holds four logical fields:
+
+- `algorithm: RandomAlgorithm` (`ChaCha20` in release 0.3);
+- `key: [u8; 32]` (256-bit stream key, interpreted as eight little-endian
+  `u32` words);
+- `counter: u64` (64-bit monotonic block counter starting at `0`; each 64-byte
+  block yields eight little-endian `u64` words and advances `counter` by `1`);
+- `fork_path: Vec<u64>` (fork label path from the root stream; `[]` for a root
+  stream; length bounded by `Limits::max_depth` and storage limits).
+
+The Rust library module `kalyx::random` also exposes:
+
+```rust
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SampleResult<T> {
+    pub algorithm: RandomAlgorithm,
+    pub stream: RandomStream,
+    pub consumed: u64,
+    pub value: T,
+}
+```
+
+so every library sampling operation returns the algorithm identifier, the
+advanced stream, the number of 64-byte blocks consumed, and the sampled value.
+
+### Block generation and counter exhaustion
+
+- To generate 64-byte block `c: u64`, invoke RFC 8439 Section 2.3
+  `chacha20_block(key, block_counter, nonce)` with:
+  - `block_counter = (c & 0xFFFF_FFFF) as u32`;
+  - 12-byte domain-separated nonce
+    `nonce = [b'G', b'E', b'N', 0, b0, b1, b2, b3, 0, 0, 0, 0]`, where
+    `[b0, b1, b2, b3] = ((c >> 32) as u32).to_le_bytes()`.
+- Attempting to generate a block when `counter == u64::MAX` (64-bit block
+  counter exhaustion) fails with `FaultKind::OutsideDomain`.
+
+### Root-seed derivation and direct key construction
+
+- **`from_seed(&BigInt)`.** Derives the 32-byte root `key` by hashing the
+  fixed ASCII domain tag `"kalyx-m5-seed-v1"` together with the canonical
+  signed little-endian byte encoding of the integer seed through kalyx's
+  single internal SHA-256 wrapper
+  ([content digests](../encoding/contract.md#content-digests)), returning a
+  root stream with `algorithm = RandomAlgorithm::ChaCha20`, `counter = 0`, and
+  `fork_path = []`.
+- **`from_key_bytes([u8; 32])`.** Constructs a root stream directly from a
+  32-byte key (`counter = 0`, `fork_path = []`), allowing known-answer tests
+  to exercise `chacha20_block` and stream generation directly without hash
+  indirection.
+
+### Pure-function stream forking (`fork`)
+
+- `fork(stream, label: u64)` is a pure function that leaves the parent stream
+  unchanged.
+- Before allocating, it checks `fork_path.len() + 1 <= Limits::max_depth` and
+  checks the resulting storage via `Context::check_storage`, and charges work
+  through `Context`.
+- It forms a 12-byte domain-separated nonce disjoint from block generation
+  (first four bytes `"FORK"` != `"GEN\0"`):
+  `nonce_fork = [b'F', b'O', b'R', b'K', l0, l1, l2, l3, l4, l5, l6, l7]`, where
+  `[l0, l1, l2, l3, l4, l5, l6, l7] = label.to_le_bytes()`.
+- It computes `child_block = chacha20_block(parent.key, 0, nonce_fork)` and
+  sets `child_key = child_block[0..32]`.
+- It returns a new `RandomStream` with `algorithm: parent.algorithm`,
+  `key: child_key`, `counter: 0`, and
+  `fork_path: parent.fork_path ++ [label]`.
+- **Independence guarantees.** Sibling streams with distinct labels from the
+  same parent are cryptographically independent; a child stream is independent
+  of its parent regardless of how many blocks the parent consumed before or
+  after forking; and forking is non-commutative (`[1, 2] != [2, 1]`).
+
+## Canonical display and wire encoding
+
+- **Canonical text display.** Pure printable ASCII with zero floating point:
+  `random-stream(chacha20, key=0x<64-lower-hex>, counter=<u64>, path=[<u64>, ...])`
+  (matching row 51 of the
+  [value-kind registry table](../value/contract.md#new-constructible-kinds-in-release-03-16-kinds-tags-0x400x4f)).
+- **Canonical wire encoding (tag `0x4D`).** Following the carrier primitives
+  and receiving limit checks of
+  [stable value encoding and digests](../encoding/contract.md#wire-format-and-primitives),
+  the `random-stream` payload encodes:
+  `alg_code (u8) || key ([u8; 32]) || counter (u64) || path_len || path[0..len]`,
+  where `alg_code = 0x01` identifies `RandomAlgorithm::ChaCha20`. Any unknown
+  algorithm code or malformed payload fails decoding with
+  `FaultKind::InvalidEncoding`.
+
+## Sampling and permutation algorithms
+
+### Unbiased uniform integer sampling on `[low, high]`
+
+- Inputs are exact integers `low` and `high` (inclusive bounds). If
+  `low > high`, the operation fails with `FaultKind::OutsideDomain`.
+- Let $S = \text{high} - \text{low} + 1 \ge 1$.
+  - **$S = 1$:** returns `low` immediately, consuming `0` blocks.
+  - **$2 \le S \le 2^{64}$ (Lemire 2019 unbiased rejection sampling):** if
+    $S = 2^{64}$, draws one little-endian `u64` word $x$ directly as the
+    unbiased offset in $[0, 2^{64} - 1]$ (zero rejections); for
+    $2 \le S < 2^{64}$ (where `S` fits in `u64`), draws one little-endian
+    `u64` word $x$, computes $m = \text{u128::from}(x) \cdot \text{u128::from}(S)$,
+    and if the low 64 bits $l < (-S) \bmod S$ (`S.wrapping_neg() % S`),
+    rejects and retries; each rejection round charges `1` work unit and polls
+    cancellation and deadline. The accepted offset is the high 64 bits of $m$.
+  - **$S > 2^{64}$ (exact bit-mask rejection sampling):** lets
+    $k = \operatorname{bit\_len}(S - 1)$, draws $\lceil k / 64 \rceil$
+    little-endian `u64` words to assemble a non-negative integer, masks to the
+    low $k$ bits, and rejects while the candidate is $\ge S$; each rejection
+    round charges `1` work unit and polls cancellation and deadline.
+
+### Random permutation (Durstenfeld / Fisher-Yates)
+
+- Operates strictly on `list` values (wire tag `0x45`). Any operand whose
+  value kind is not `list` fails with `FaultKind::OutsideDomain`.
+- For a list of length $n \le 1$, returns an equal list consuming `0` blocks.
+- For a list of length $n \ge 2$, iterates $i$ from $n - 1$ down to $1$:
+  charges `1` work unit (polling cancellation and deadline), draws an unbiased
+  index $j \in [0, i]$ via Lemire rejection sampling, and swaps positions $i$
+  and $j$.
+
+## Command interface (planned)
+
+Four pure-function commands expose random streams without modifying any stream
+in place and without adding value kinds beyond the 53 constructible kinds of
+release 0.3:
+
+| Command | Inputs and role operands | Target value kind | Result value kind (wire tag) | Result structure and notes |
+| --- | --- | --- | --- | --- |
+| `rand-stream` | `input`: integer seed; optional `algorithm` (default `chacha20`) | integer (`Term`) | `random-stream` (`0x4D`) | Root stream `random-stream(chacha20, key=0x<64-lower-hex>, counter=0, path=[])` |
+| `rand-fork` | `input`: `random-stream` (or session binding); required `label` (non-negative `u64`) | `random-stream` | `random-stream` (`0x4D`) | Child stream (`counter=0`, `path` appends `label`), leaving parent unchanged |
+| `rand-int` | `input`: `random-stream` (or session binding); required `low`, `high` (integers); optional `count` (non-negative integer, default `1`) | `random-stream` | `record` (`0x47`) | `record(algorithm: "chacha20", consumed: <u64>, stream: <new_stream>, values: list(<int>...))` |
+| `rand-permute` | `input`: list to permute (literal or session binding); required `stream` (`random-stream` or session binding) | `list` (`0x45`) | `record` (`0x47`) | `record(algorithm: "chacha20", consumed: <u64>, stream: <new_stream>, value: list(<elem>...))` |
+
+- **Purity and rollback.** None of the four commands mutates a stream in place.
+  Every command checks storage before allocating and charges work monotonically
+  through `Context`; on any argument error, resource limit, deadline, or
+  cancellation, the command returns `Err` and leaves the caller's stream and
+  any session binding unchanged.
+
+## Testing obligations (planned)
+
+When the implementation modules land, their test suites must cover:
+
+1. **Official IETF RFC 8439 known-answer tests (9 vectors).** Built-in tests
+   against IETF RFC 8439 (Nir and Langley, May 2015, *ChaCha20 and Poly1305
+   for IETF Protocols*):
+   - Section 2.1.1 (Quarter Round test vector, 1 vector);
+   - Section 2.2.1 (ChaCha state Quarter Round test vector, 1 vector);
+   - Section 2.3.2 (ChaCha20 block function test vector: key `000102...1f`,
+     counter `1`, nonce `000000090000004a00000000`, full 64-byte output, 1
+     vector);
+   - Section 2.4.2 (first two encryption keystream blocks, counters `1` and
+     `2`, nonce `000000000000004a00000000`, 114-byte output, 1 vector);
+   - Appendix A.1 (Test Vectors 1 through 5, covering all-zero key/nonce and
+     single-bit keys, 5 vectors).
+2. **End-to-end deterministic regression vectors.** Frozen regression vectors
+   covering `from_seed`, `fork` (sibling independence, parent/child
+   independence across parent draws, and non-commutativity `[1, 2] != [2, 1]`),
+   `rand-int` ($S = 1$, $2 \le S \le 2^{64}$, and $S > 2^{64}$), and
+   `rand-permute` ($n = 0$, $n = 1$, and $n \ge 2$).
+3. **Domain, limit, cancellation, and purity negative tests.** `low > high`,
+   non-`list` operand to `rand-permute`, `u64::MAX` block-counter exhaustion
+   (`FaultKind::OutsideDomain`), `Limits::max_depth` on `fork`, `max_work`,
+   `max_nodes`, and `max_storage_bytes` bounds, cancellation polling during
+   rejection sampling, and unchanged input streams after success or failure.
+4. **Extensible enum, display, and wire round-trip tests.** `compile_fail,E0004`
+   documentation test on `RandomAlgorithm`, `api/public-enums.txt` check,
+   canonical ASCII display format check, and canonical wire encode/decode
+   round-trip for tag `0x4D` with `FaultKind::InvalidEncoding` on unknown
+   algorithm codes.
+
+## Extractability
+
+No Rust module of this component is implemented yet, so this contract has no
+`paths` block at this stage. The in-crate ChaCha20 generator, forking, and
+sampling routines are planned for tier A1 (tested with a written contract and
+the nine official RFC 8439 KATs); the canonical wire encoding of
+`random-stream` (`0x4D`) is planned to be specified at tier A2 alongside
+[stable value encoding and digests](../encoding/contract.md#extractability).
+
+## Current deviations
+
+None.
