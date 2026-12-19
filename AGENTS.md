@@ -24,7 +24,8 @@
   `allow`/`expect` of `clippy::disallowed_methods`) are restricted to direct
   top-level `fn fma` of `src/binary64/primitive.rs`. Compiled library artifacts
   must not reference platform math library (`libm`), compiler-rt `powi`, or
-  library `fma` symbols. The release profile keeps overflow checks. Non-test
+  library `fma` symbols, or runtime CPU-probing / hardware SHA-256 backend
+  symbols (`libkalyx*.rlib` and `libsha2-*.rlib`). The release profile keeps overflow checks. Non-test
   code uses no threads, hash containers, `RandomState`, `SystemTime`,
   `thread_local!`, `catch_unwind`, `static mut` or the transcendental functions
   of the platform math library, and constructs the context only in the command
@@ -36,18 +37,19 @@
   third-party dependencies are num-bigint, num-rational and num-traits (wrapped
   by the `number` module) and `sha2` (exact-pinned to `=0.11.1` with
   `default-features = false` and compiled with the software backend via
-  `.cargo/config.toml`, planned to be wrapped by a single internal module);
+  `.cargo/config.toml`, wrapped solely by `src/digest.rs`);
   `Cargo.lock` may hold only the packages listed in
   [guard/crates.txt](guard/crates.txt), and adding a dependency is a reviewed
   change of its own. `cargo xtask check` enforces these rules, within the
   limits that [CONTRIBUTING](CONTRIBUTING.md#guard) states: the compiler and
   Clippy check the attributes and lints in `Cargo.toml`, `src/lib.rs` and
   `clippy.toml` (where the 15 `f64` entries resolve inherent `f64` methods),
-  the `kalyx-symbols` step checks compiled library artifacts for `libm`,
-  compiler-rt `powi`, and library `fma` symbols, and the guard step checks
-  trait-path forms, exact-path isolation, lint suppressions, and the rest,
-  including the release profile and the license. Extending either list is a
-  reviewed change of its own.
+  the `kalyx-symbols` step checks compiled `kalyx` and `sha2` library artifacts
+  for `libm`, compiler-rt `powi`, library `fma`, and runtime CPU-probing /
+  hardware SHA-256 backend symbols, and the guard step checks trait-path forms,
+  exact-path isolation, single-caller `sha2` isolation, lint suppressions, and
+  the rest, including the release profile and the license. Extending either list
+  is a reviewed change of its own.
 - Public interfaces follow the
   [public API conventions](docs/conventions/public-api.md). Components follow
   the tiers and design rules of the [architecture](docs/architecture.md);

@@ -19,8 +19,10 @@ interface. Request accounting and limits belong to the
 registry, `ErasedPolynomial`, `MapKey`, `binary64`, and collection/iterator
 semantics to [value model and collection values](../value/contract.md).
 
-**Status.** Planned for release 0.3; no Rust implementation module exists in
-this repository yet. The requirement IDs `ENC-R01` through `ENC-R12` are
+**Status.** The internal SHA-256 wrapper (`src/digest.rs`, exposing crate-internal
+`sha256` and `Sha256Hasher`) is implemented and verified against NIST CAVP test
+vectors; the canonical binary encoding and decoding modules remain planned for
+release 0.3. The requirement IDs `ENC-R01` through `ENC-R12` are
 carried from the reference stable-encoding contract at
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/stable-encoding/requirements.md`
 and are never renumbered or reused.
@@ -215,23 +217,33 @@ in a payload fails with `FaultKind::InvalidEncoding`:
   <tag>, <body...>]`). Two values with equal canonical data encodings always
   produce identical digests, and decoding then re-encoding preserves the
   digest.
-- **Dependency and build constraints.** SHA-256 is isolated behind a single
-  internal wrapper module backed by the exact-pinned crate `sha2 = "=0.11.1"`
-  with `default-features = false`:
+- **Dependency and build constraints.** SHA-256 is isolated behind the sole
+  internal wrapper module `src/digest.rs` (crate-internal `pub(crate) mod digest`
+  exposing `sha256` and `Sha256Hasher`, with no crate-root re-export), backed by
+  the exact-pinned crate `sha2 = "=0.11.1"` with `default-features = false`:
   - Full `#![no_std]` library path; entire transitive closure licensed under
     `MIT OR Apache-2.0`.
-  - Zero runtime CPU feature probing symbols in compiled artifacts: host builds
-    pass `--cfg sha2_backend="soft"` via `.cargo/config.toml` (compiling out
-    all hardware SHA-256 backends and runtime probes), and bare-metal
-    `aarch64-unknown-none` / `aarch64-unknown-none-softfloat` targets
-    statically disable runtime probing without host `libc`.
+  - Single-caller enforcement: the `guard` step of `cargo xtask check` rejects
+    any non-test reference, import, path, macro token, or `extern crate` naming
+    `sha2` outside `src/digest.rs`.
+  - Zero runtime CPU feature probing or hardware SHA-256 backend symbols in
+    compiled artifacts: host builds pass `--cfg sha2_backend="soft"` via
+    `.cargo/config.toml` (compiling out all hardware SHA-256 backends and
+    runtime probes), the `kalyx-symbols` step of `cargo xtask check` scans both
+    `libkalyx*.rlib` and `libsha2-*.rlib` (in both `dev` and `release` profiles)
+    to fail on any runtime CPU-probing (`cpufeatures`, `getauxval`,
+    `elf_aux_info`, `sysctlbyname`, `hwcap`) or hardware backend (`aarch64_sha2`,
+    `aarch64_sha3`, `x86_sha`, `x86_avx2`, `loongarch64_asm`, `riscv_zknh`)
+    symbol, and bare-metal `aarch64-unknown-none` /
+    `aarch64-unknown-none-softfloat` targets statically disable runtime probing
+    without host `libc`.
   - Zero non-test `std` paths or disallowed runtime APIs (`std::thread`,
     `HashMap`, `HashSet`, `RandomState`, `SystemTime`, `thread_local!`,
-    `catch_unwind`) in the target code closure.
+    `catch_unwind`) in the target library code closure.
   - Adding `sha2 = "=0.11.1"` and its transitive closure to `Cargo.toml`,
     `Cargo.lock`, and `guard/crates.txt` is a dedicated reviewed dependency
-    change; the wrapper is verified against NIST CAVP SHA-256 known-answer
-    vectors.
+    change; `src/digest.rs` is verified against NIST CAVP FIPS 180-4 SHA-256
+    known-answer vectors and streaming chunk-equivalence tests.
 
 ### Digest dependency audit
 
@@ -245,14 +257,14 @@ comments and doc-tests):
 
 | Package | Version | Source | License | Advisory check (`2026-12-18`) | `unsafe` in `src/` (code-only) | Runtime CPU detection |
 | --- | --- | --- | --- | --- | --- | --- |
-| `sha2` | `0.11.1` | `crates.io` | `MIT OR Apache-2.0` | None affecting `0.11.1` (`RUSTSEC-2021-0100` affected `0.9.7` only, patched `>= 0.9.8`) | 39 occurrences across 14 files: 37 in hardware/SIMD backends compiled out under `--cfg sha2_backend="soft"`, plus 2 bounded round-constant reads (`src/sha256/soft/unroll.rs:39-40` `K32` with `i < 64`, and `src/sha512/soft/unroll.rs:33-34` `K64` with `i < 80`) | Disabled at compile time in repository builds via `--cfg sha2_backend="soft"` in `.cargo/config.toml` |
-| `block-buffer` | `0.12.3` | `crates.io` | `MIT OR Apache-2.0` | None | 26 occurrences in `src/lib.rs`, `src/read.rs`, `src/sealed.rs` (slice/pointer block-buffer framing) | None |
+| `sha2` | `0.11.1` | `crates.io` | `MIT OR Apache-2.0` | None affecting `0.11.1` (`RUSTSEC-2021-0100` affected `0.9.7` only, patched `>= 0.9.8`) | 39 occurrences across 14 files: 37 in hardware/SIMD backends compiled out under `--cfg sha2_backend="soft"`, plus 2 bounded round-constant reads (`src/sha256/soft/unroll.rs:39-42` `K32` with `i < 64`, and `src/sha512/soft/unroll.rs:33-36` `K64` with `i < 80`) | Disabled at compile time in repository builds via `--cfg sha2_backend="soft"` in `.cargo/config.toml` |
+| `block-buffer` | `0.12.3` | `crates.io` | `MIT OR Apache-2.0` | None | 25 occurrences in `src/lib.rs`, `src/read.rs`, `src/sealed.rs` (slice/pointer block-buffer framing) | None |
 | `cfg-if` | `1.0.5` | `crates.io` | `MIT OR Apache-2.0` | None | None (0 occurrences) | None |
 | `cpufeatures` | `0.3.2` | `crates.io` | `MIT OR Apache-2.0` | None | 6 occurrences in `src/aarch64.rs`, `src/loongarch64.rs`, `src/x86.rs` (OS/ISA probe helpers; `build.rs` inspects `rustc` target features) | Unused in repository builds under `--cfg sha2_backend="soft"` (and statically `false` on `target_os = "none"`) |
 | `crypto-common` | `0.2.2` | `crates.io` | `MIT OR Apache-2.0` | None | None (0 occurrences) | None |
 | `digest` | `0.11.3` | `crates.io` | `MIT OR Apache-2.0` | None | None (0 occurrences) | None |
 | `hybrid-array` | `0.4.16` | `crates.io` | `MIT OR Apache-2.0` | None | 37 occurrences in `src/lib.rs`, `src/flatten.rs`, `src/from_fn.rs`, `src/sizes.rs`, `src/traits.rs` (fixed-length `no_std` array casts and initialization) | None |
-| `libc` | `0.2.191` | `crates.io` | `MIT OR Apache-2.0` | None | 800 occurrences across 69 source files (OS FFI definitions; `build.rs` probes `rustc` version/target); pulled in by `cpufeatures` only on `aarch64` Linux/Android/Apple and `loongarch64` Linux targets, excluded on `x86_64-linux` and bare-metal `target_os = "none"` | None |
+| `libc` | `0.2.191` | `crates.io` | `MIT OR Apache-2.0` | None | 799 occurrences across 68 source files (OS FFI definitions; `build.rs` probes `rustc` version/target); pulled in by `cpufeatures` only on `aarch64` Linux/Android/Apple and `loongarch64` Linux targets, excluded on `x86_64-linux` and bare-metal `target_os = "none"` | None |
 | `typenum` | `1.20.1` | `crates.io` | `MIT OR Apache-2.0` | None | None (0 occurrences) | None |
 
 Verified build properties on the locked closure:
@@ -271,6 +283,66 @@ Verified build properties on the locked closure:
   and verified with `cargo xtask formal vendor --out <dir>` and checked with
   `cargo check --lib --locked --offline` using the vendored directory-source
   `--config` overrides and an empty `CARGO_HOME`.
+- Bare-metal `no_std` checks pass for `sha2` on both
+  `aarch64-unknown-none` and `aarch64-unknown-none-softfloat`
+  (`cargo check -p sha2 --locked --target aarch64-unknown-none` and
+  `cargo check -p sha2 --locked --target aarch64-unknown-none-softfloat`,
+  compiling the 8-crate closure without `libc`).
+
+### Transitive closure verification
+
+To reproduce the non-test `std` path export and disallowed runtime API scan
+over the locked 9-crate `sha2` closure (`block-buffer`, `cfg-if`,
+`cpufeatures`, `crypto-common`, `digest`, `hybrid-array`, `libc`, `sha2`,
+`typenum`), unpack the locked sources with `cargo xtask formal vendor` and
+inspect every `.rs` file outside `tests/`, `benches/`, `examples/`, and
+`#[cfg(test)]` items:
+
+```sh
+cargo xtask formal vendor --out <vendor-dir>
+python3 - <vendor-dir> <<'PY'
+import os, pathlib, re, sys
+
+vendor = pathlib.Path(sys.argv[1])
+crates = [
+    "block-buffer-0.12.3", "cfg-if-1.0.5", "cpufeatures-0.3.2",
+    "crypto-common-0.2.2", "digest-0.11.3", "hybrid-array-0.4.16",
+    "libc-0.2.191", "sha2-0.11.1", "typenum-1.20.1",
+]
+disallowed = re.compile(
+    r"\b(?:std::thread|HashMap|HashSet|RandomState|SystemTime|catch_unwind)\b"
+    r"|\bthread_local\s*!"
+)
+std_path = re.compile(r"\b(?:use\s+)?(?:::)?std::[A-Za-z0-9_:{}*,\s]+")
+for crate in crates:
+    for root, dirs, files in os.walk(vendor / crate):
+        dirs[:] = sorted(d for d in dirs if d not in {"tests", "benches", "examples"})
+        for fname in sorted(files):
+            if not fname.endswith(".rs"):
+                continue
+            path = pathlib.Path(root) / fname
+            text = path.read_text(encoding="utf-8")
+            # Strip line comments and #[cfg(all(..., test, ...))] / #[cfg(test)] mod tests.
+            lines = [ln for ln in text.splitlines() if not ln.lstrip().startswith("//")]
+            body = "\n".join(lines)
+            body = re.sub(r"#\[cfg\([^\n]*\btest\b[^\n]*\)\]\s*mod\s+\w+\s*\{[\s\S]*?\n\}", "", body)
+            rel = path.relative_to(vendor).as_posix()
+            for m in std_path.finditer(body):
+                print("STD:", rel, " ".join(m.group(0).split()))
+            for m in disallowed.finditer(body):
+                print("DISALLOWED:", rel, m.group(0))
+PY
+```
+
+Across the locked 9-crate closure, all compiled target library sources (`src/`,
+516 files) report `0` non-test `std` paths and `0` disallowed runtime API hits
+(`std::thread`, `HashMap`, `HashSet`, `RandomState`, `SystemTime`,
+`thread_local!`, `catch_unwind`). The only `std` paths in the closure appear in
+the two host-only Cargo build scripts (`cpufeatures-0.3.2/build.rs` and
+`libc-0.2.191/build.rs`, neither linked into target artifacts, with `0`
+disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
+`extern crate std` and `std::panic::catch_unwind` solely inside
+`#[cfg(all(test, target_vendor = "apple"))] mod tests`.
 
 ## Receiving checks, limits, and error mapping
 
@@ -329,7 +401,7 @@ is accounted for below without renumbering or reuse.
 | `ENC-R06` | Rejection without panics | Active | Total panic-free decoder using checked constructors, verified by deterministic mutation tests and counting-allocator bounds tests. |
 | `ENC-R07` | Receiving limits | Active (adapted) | Enforces receiving bounds strictly through kalyx's 9-field `Limits` (`max_input_bytes`, `max_output_bytes`, `max_depth`, `max_nodes`, `max_storage_bytes`, `max_integer_bits`, `max_exponent`, `max_work`) before allocation; `max_frames` is unused because encoders and decoders use explicit stacks. |
 | `ENC-R08` | Re-verification of results | Active | Decoding a `VerifiableResult` (`0xD1`) runs the receiver's verifier; verification failure returns `FaultKind::VerificationFailure`, distinct from `InvalidEncoding` and `ResourceLimit`. |
-| `ENC-R09` | Content digests | Active | Fixed to SHA-256 (FIPS 180-4) over canonical data-value encoding bytes via a single internal wrapper over pinned `sha2 = "=0.11.1"` (`default-features = false`, compile-time software backend on hosts). |
+| `ENC-R09` | Content digests | Active | Fixed to SHA-256 (FIPS 180-4) over canonical data-value encoding bytes via the sole internal wrapper `src/digest.rs` (`sha256`, `Sha256Hasher`) over pinned `sha2 = "=0.11.1"` (`default-features = false`, compile-time software backend on hosts, enforced by `guard` and `kalyx-symbols`). |
 | `ENC-R10` | Snapshot format | Deferred (release 1.0) | Format byte `0xE0` is reserved in the disjoint tag space; environment snapshot encoding and decoding land in release 1.0. |
 | `ENC-R11` | Context-accounted encode and decode | Active (adapted) | Context-taking encode and decode entry points for data values and stored values with deterministic linear work charging; snapshot context entry points deferred to release 1.0 with `ENC-R10`. |
 | `ENC-R12` | Error kinds and monotonicity | Active (adapted) | Maps rejections to `ResourceLimit`, `InvalidEncoding`, `VerificationFailure`, and `Unsupported` (for reserved tags `0xC0..=0xC3`) with strict limit monotonicity and check-order determinism. |
@@ -371,12 +443,12 @@ When the implementation modules land, their test suites must cover:
 
 ## Extractability
 
-No Rust module of this component is implemented yet, so this contract has no
-`paths` block at this stage. The component is planned for tier A2
-(specification checked), covering carrier primitives, tag dispatch, canonical
-round trip, unique spelling, receiving limit checks, and error-kind
-monotonicity. The single internal SHA-256 wrapper module isolates the external
-`sha2` dependency outside the pure specification core.
+`src/digest.rs` isolates the external `sha2` dependency outside the pure
+specification core. No provable-subset encoding or decoding module is
+implemented yet, so this contract has no `paths` block at this stage. The
+component is planned for tier A2 (specification checked), covering carrier
+primitives, tag dispatch, canonical round trip, unique spelling, receiving
+limit checks, and error-kind monotonicity.
 
 ## Current deviations
 

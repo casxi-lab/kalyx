@@ -19,8 +19,8 @@ exclude = [".cargo/", ".githooks/", ".github/", "xtask/", "checks/", "guard/", "
 num-bigint = "=0.4.8"
 num-rational = "=0.4.2"
 num-traits = "=0.2.19"
-# SHA-256 content digests over canonical encodings, planned to be wrapped by a
-# single internal module; repository builds select the software backend via
+# SHA-256 content digests over canonical encodings, wrapped solely by
+# `src/digest.rs`; repository builds select the software backend via
 # `.cargo/config.toml` (when `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`, and
 # `target.*.rustflags` are unset).
 sha2 = { version = "=0.11.1", default-features = false }
