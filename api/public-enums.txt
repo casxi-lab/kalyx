@@ -15,6 +15,8 @@
 # change.
 
 Answer src/command.rs
+Binary64Class src/binary64.rs
+Binary64ScalarOutcome src/binary64/elementary.rs
 CallClass src/term.rs
 Completeness src/shared.rs
 CondShape src/term.rs
@@ -26,6 +28,7 @@ Evidence src/shared.rs
 ExactQuotient src/number/integer.rs
 FaultKind src/error.rs
 Guarantee src/shared.rs
+IntervalOutcome src/binary64/interval.rs
 LimitAmount src/error.rs
 LimitField src/error.rs
 LimitId src/error.rs
@@ -38,6 +41,7 @@ Property src/assumptions.rs
 Relation src/term.rs
 RingInverse src/coefficient.rs
 RingQuotient src/coefficient.rs
+ScalarStatus src/binary64/elementary.rs
 Settled src/error.rs
 TermKind src/term.rs
 Truth src/shared.rs

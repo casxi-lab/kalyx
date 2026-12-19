@@ -338,3 +338,79 @@ pub(crate) fn exact_sqrt(a: u64) -> Exact {
         }
     }
 }
+
+/// Converts a `num_rational::BigRational` to a kalyx `Rational` under an ample
+/// test context.
+pub(crate) fn from_big(value: &Rational) -> crate::number::Rational {
+    let mut ctx = crate::Context::new(
+        crate::Limits::new()
+            .with_max_integer_bits(32_768)
+            .with_max_work(500_000_000),
+        crate::context::CancelFlag::new(),
+    );
+    let parse_int = |s: &str, ctx: &mut crate::Context| -> crate::number::Rational {
+        if let Some(rest) = s.strip_prefix('-') {
+            crate::number::Rational::parse_decimal(rest, ctx)
+                .unwrap()
+                .negate(ctx)
+                .unwrap()
+        } else {
+            crate::number::Rational::parse_decimal(s, ctx).unwrap()
+        }
+    };
+    let n = parse_int(&value.numer().to_string(), &mut ctx);
+    let d = parse_int(&value.denom().to_string(), &mut ctx);
+    n.divide(&d, &mut ctx).unwrap()
+}
+
+/// Converts a kalyx `Rational` to a `num_rational::BigRational`.
+pub(crate) fn to_big(value: &crate::number::Rational) -> Rational {
+    let n: BigInt = value.numerator().to_string().parse().unwrap();
+    let d: BigInt = value.denominator().to_string().parse().unwrap();
+    Rational::new(n, d)
+}
+
+/// Fixed test clock for deterministic deadline checks.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FixedClock(pub(crate) u64);
+
+impl crate::context::Clock for FixedClock {
+    fn now(&mut self) -> u64 {
+        self.0
+    }
+
+    fn fork(&self) -> Box<dyn crate::context::Clock> {
+        Box::new(*self)
+    }
+}
+
+/// Cancellation probe that trips after `cancel_after` observations.
+#[derive(Clone, Debug)]
+pub(crate) struct CountingProbe {
+    polls: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    cancel_after: u64,
+}
+
+impl CountingProbe {
+    pub(crate) fn after(cancel_after: u64) -> Self {
+        Self {
+            polls: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            cancel_after,
+        }
+    }
+
+    pub(crate) fn polls(&self) -> u64 {
+        self.polls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl crate::context::CancelProbe for CountingProbe {
+    fn is_cancelled(&mut self) -> bool {
+        let poll = self.polls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        poll > self.cancel_after
+    }
+
+    fn fork(&self) -> Box<dyn crate::context::CancelProbe> {
+        Box::new(self.clone())
+    }
+}

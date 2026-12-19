@@ -1,29 +1,50 @@
-//! Binary64 data as IEEE 754 bit patterns and integer operations on them.
+//! Binary64 data as IEEE 754 bit patterns, integer bit operations, error-free
+//! transformations, outward-rounded directed arithmetic and intervals,
+//! normalized double-double arithmetic, reproducible elementary functions, and
+//! exact rational conversions.
 //!
 //! A datum is held as its 64-bit pattern in [`Binary64`]. Every operation of
-//! the path on `f64` values lives in [`primitive`]. Everything in this file is
-//! pure integer code on the bits: classification, sign bit, negation, absolute
-//! value, neighbours, comparisons, and value identity. The error-free
-//! transformations of [`error_free`], the directed-rounding helpers of
-//! [`directed`], and the positive finite normalization of [`normalize`] build
-//! on [`Binary64`] and [`primitive`]. The rules are stated in
-//! `docs/components/binary64/contract.md`.
+//! the path on `f64` values lives in the crate-internal `primitive` module.
+//! Everything in this file is pure integer code on the bits: classification,
+//! sign bit, negation, absolute value, neighbours, comparisons, and value
+//! identity. The error-free transformations of [`error_free`], the
+//! directed-rounding helpers of [`directed`], the outward-rounded enclosures of
+//! [`interval`], the double-word approximations of [`double_double`], the
+//! reproducible scalar kernels of [`elementary`], and the exact rational
+//! conversions of [`conversion`] build on [`Binary64`] and `primitive`. The
+//! rules are stated in `docs/components/binary64/contract.md`.
 //!
 //! Scalar operations take their operands by value and no request context. A NaN
 //! is distinguished only as NaN: no function reads its sign or payload, and a
 //! NaN returned by a scalar function may have any NaN bit pattern.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the binary64 path is crate-internal until its callers use it"
-    )
-)]
 
-pub(crate) mod directed;
-pub(crate) mod error_free;
+pub mod conversion;
+pub mod directed;
+pub mod double_double;
+pub mod elementary;
+pub mod error_free;
+pub mod interval;
 pub(crate) mod normalize;
 pub(crate) mod primitive;
+
+pub use double_double::DoubleDouble;
+pub use interval::{Binary64Interval, IntervalOutcome};
+pub use primitive::{from_f64, to_f64};
+
+#[cfg(test)]
+mod conversion_resource_tests;
+#[cfg(test)]
+mod double_double_tests;
+#[cfg(test)]
+mod elementary_exp_log_tests;
+#[cfg(test)]
+mod elementary_inverse_trig_tests;
+#[cfg(test)]
+mod elementary_root_tests;
+#[cfg(test)]
+mod elementary_tests;
+#[cfg(test)]
+mod interval_tests;
 #[cfg(test)]
 mod tests;
 
@@ -46,18 +67,18 @@ const MIN_NORMAL: u64 = 0x0010_0000_0000_0000;
 /// numerical equality of `equal`, under which -0 = +0, nor the identity of
 /// `identical`, under which every NaN is identical to every other.
 #[derive(Clone, Copy)]
-pub(crate) struct Binary64 {
+pub struct Binary64 {
     bits: u64,
 }
 
 impl Binary64 {
     /// The datum with the bit pattern `bits`.
-    pub(crate) fn from_bits(bits: u64) -> Self {
+    pub fn from_bits(bits: u64) -> Self {
         Binary64 { bits }
     }
 
     /// The bit pattern of the datum.
-    pub(crate) fn to_bits(self) -> u64 {
+    pub fn to_bits(self) -> u64 {
         self.bits
     }
 }
@@ -71,7 +92,8 @@ impl fmt::Debug for Binary64 {
 
 /// The class of a datum.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Binary64Class {
+#[non_exhaustive]
+pub enum Binary64Class {
     /// +0 or -0.
     Zero,
     /// A nonzero value below 2^-1022 in magnitude: exponent field 0.
@@ -85,7 +107,7 @@ pub(crate) enum Binary64Class {
 }
 
 /// The class of `a`, from its magnitude bits.
-pub(crate) fn classify(a: Binary64) -> Binary64Class {
+pub fn classify(a: Binary64) -> Binary64Class {
     let magnitude = a.bits & MAGNITUDE;
     if magnitude == 0 {
         Binary64Class::Zero
@@ -101,32 +123,32 @@ pub(crate) fn classify(a: Binary64) -> Binary64Class {
 }
 
 /// Whether the sign bit of `a` is set. For a NaN the bit carries no meaning.
-pub(crate) fn sign_bit(a: Binary64) -> bool {
+pub fn sign_bit(a: Binary64) -> bool {
     a.bits & SIGN != 0
 }
 
 /// Whether `a` is NaN.
-pub(crate) fn is_nan(a: Binary64) -> bool {
+pub fn is_nan(a: Binary64) -> bool {
     a.bits & MAGNITUDE > INFINITY
 }
 
 /// Whether `a` is +inf or -inf.
-pub(crate) fn is_infinite(a: Binary64) -> bool {
+pub fn is_infinite(a: Binary64) -> bool {
     a.bits & MAGNITUDE == INFINITY
 }
 
 /// Whether `a` is a zero or a finite nonzero value.
-pub(crate) fn is_finite(a: Binary64) -> bool {
+pub fn is_finite(a: Binary64) -> bool {
     a.bits & MAGNITUDE < INFINITY
 }
 
 /// Whether `a` is +0 or -0.
-pub(crate) fn is_zero(a: Binary64) -> bool {
+pub fn is_zero(a: Binary64) -> bool {
     a.bits & MAGNITUDE == 0
 }
 
 /// The negation of `a`: bit 63 flipped, exact for every datum, NaN included.
-pub(crate) fn negate(a: Binary64) -> Binary64 {
+pub fn negate(a: Binary64) -> Binary64 {
     Binary64 {
         bits: a.bits ^ SIGN,
     }
@@ -134,7 +156,7 @@ pub(crate) fn negate(a: Binary64) -> Binary64 {
 
 /// The absolute value of `a`: bit 63 cleared, exact for every datum, NaN
 /// included.
-pub(crate) fn abs(a: Binary64) -> Binary64 {
+pub fn abs(a: Binary64) -> Binary64 {
     Binary64 {
         bits: a.bits & MAGNITUDE,
     }
@@ -145,7 +167,7 @@ pub(crate) fn abs(a: Binary64) -> Binary64 {
 /// pattern of a nonzero finite datum steps by one, away from zero for a clear
 /// sign bit and toward zero for a set one, so the successor of -2^-1074 is -0.
 /// A NaN is returned unchanged.
-pub(crate) fn next_up(a: Binary64) -> Binary64 {
+pub fn next_up(a: Binary64) -> Binary64 {
     if is_nan(a) || a.bits == INFINITY {
         return a;
     }
@@ -163,13 +185,13 @@ pub(crate) fn next_up(a: Binary64) -> Binary64 {
 /// successor of the negation. Both zeros give -2^-1074, the least finite
 /// value gives -inf, and -inf is its own predecessor. A NaN is returned
 /// unchanged.
-pub(crate) fn next_down(a: Binary64) -> Binary64 {
+pub fn next_down(a: Binary64) -> Binary64 {
     negate(next_up(negate(a)))
 }
 
 /// Whether `a < b` numerically. False when either is NaN; -0 and +0 are
 /// equal, so neither is less than the other.
-pub(crate) fn less(a: Binary64, b: Binary64) -> bool {
+pub fn less(a: Binary64, b: Binary64) -> bool {
     if is_nan(a) || is_nan(b) {
         return false;
     }
@@ -190,7 +212,7 @@ pub(crate) fn less(a: Binary64, b: Binary64) -> bool {
 
 /// Whether `a <= b` numerically. False when either is NaN; -0 and +0 are
 /// equal.
-pub(crate) fn less_or_equal(a: Binary64, b: Binary64) -> bool {
+pub fn less_or_equal(a: Binary64, b: Binary64) -> bool {
     if is_nan(a) || is_nan(b) {
         return false;
     }
@@ -211,7 +233,7 @@ pub(crate) fn less_or_equal(a: Binary64, b: Binary64) -> bool {
 
 /// Whether `a = b` numerically. False when either is NaN; -0 and +0 are
 /// equal.
-pub(crate) fn equal(a: Binary64, b: Binary64) -> bool {
+pub fn equal(a: Binary64, b: Binary64) -> bool {
     if is_nan(a) || is_nan(b) {
         return false;
     }
@@ -220,6 +242,6 @@ pub(crate) fn equal(a: Binary64, b: Binary64) -> bool {
 
 /// Whether `a` and `b` are the same datum: equal patterns, with every NaN
 /// identical to every other. +0 and -0 are different data.
-pub(crate) fn identical(a: Binary64, b: Binary64) -> bool {
+pub fn identical(a: Binary64, b: Binary64) -> bool {
     (is_nan(a) && is_nan(b)) || a.bits == b.bits
 }

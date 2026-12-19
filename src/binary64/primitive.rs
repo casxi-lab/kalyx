@@ -16,14 +16,14 @@
 use super::Binary64;
 
 /// The datum of an `f64` value, by its bit pattern.
-pub(crate) fn from_f64(value: f64) -> Binary64 {
+pub fn from_f64(value: f64) -> Binary64 {
     Binary64 {
         bits: value.to_bits(),
     }
 }
 
 /// The `f64` value of a datum, by its bit pattern.
-pub(crate) fn to_f64(a: Binary64) -> f64 {
+pub fn to_f64(a: Binary64) -> f64 {
     f64::from_bits(a.bits)
 }
 

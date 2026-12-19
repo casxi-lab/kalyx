@@ -133,13 +133,6 @@ impl Integer {
 
     /// Left-shifts the integer by `shift` bits. Callers check the bit bound
     /// and charge the context first.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used by the crate-internal numerical kernel ahead of its public entry"
-        )
-    )]
     pub(crate) fn shl_bits(&self, shift: usize) -> Self {
         Self(&self.0 << shift)
     }
@@ -771,26 +764,12 @@ impl Rational {
     }
 
     /// The larger bit length of the numerator and denominator.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used by the crate-internal numerical kernel ahead of its public entry"
-        )
-    )]
     pub(crate) fn bit_length(&self) -> u64 {
         self.bits()
     }
 
     /// The negation `-self`, without checking or charging. Callers validate
     /// and charge the context first.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used by the crate-internal numerical kernel ahead of its public entry"
-        )
-    )]
     pub(crate) fn negated_unchecked(&self) -> Self {
         Self {
             numerator: Integer(-&self.numerator.0),
@@ -800,13 +779,6 @@ impl Rational {
 
     /// The absolute value `|self|`, without checking or charging. Callers
     /// validate and charge the context first.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used by the crate-internal numerical kernel ahead of its public entry"
-        )
-    )]
     pub(crate) fn abs_unchecked(&self) -> Self {
         if self.is_negative() {
             self.negated_unchecked()
@@ -836,13 +808,6 @@ impl Rational {
 
     /// The canonical dyadic rational `numerator / 2^exponent`. Callers
     /// check the bit bound and charge the context first.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used by the crate-internal numerical kernel ahead of its public entry"
-        )
-    )]
     pub(crate) fn dyadic_unchecked(numerator: Integer, exponent: u64) -> Self {
         Self::from_canonical(arithmetic::dyadic(numerator.0, exponent))
     }
