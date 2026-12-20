@@ -245,6 +245,7 @@ pub struct Inventory {
 /// The inventory of the `.rs` files that `tree` tracks below `kernel` from
 /// the `roots`, each with whether it is a production root; a file that two
 /// `mod` declarations load is walked from both.
+#[cfg(test)]
 pub fn inventory(tree: &Tree, roots: &[(String, bool)], kernel: &str) -> (Inventory, Problems) {
     let listed = tree
         .entries()
