@@ -1,0 +1,326 @@
+# Dependency extraction and pure-computation cache keys
+
+This contract specifies two closely paired release 0.3 facilities:
+
+1. **Static lexical-scope dependency extraction** (`kalyx::dependencies` and
+   command `deps`), which computes the direct set of session binding names read
+   by a compiled unit (`Term`, `CompiledExpr`, `CompiledFunction`,
+   `CompiledProgram`, or `CompiledCall`) in exact alignment with
+   capture-by-freeze closure semantics.
+2. **Pure-computation cache keys** (`kalyx::encoding::compute_cache_key` and
+   the public `kalyx::encoding` / `OPERATIONS` encoding entry points), which
+   define the seven-class canonical preimage and SHA-256 key derivation for
+   deterministic caching by external hosts.
+
+The [architecture](../../architecture.md#later-foundations) places dependency
+extraction and cache-key computation in the release 0.3 session and encoding
+layers, and the
+[public API conventions](../../conventions/public-api.md) govern every public
+interface. Carrier primitives, canonical binary value encodings, and the single
+internal SHA-256 wrapper belong to
+[stable value encoding and digests](../encoding/contract.md), value kinds and
+`MapKey` UTF-8 ordering to
+[value model and collection values](../value/contract.md), compiled AST shapes
+and capture-by-freeze closures to
+[user functions and programs](../program/contract.md), session bindings and
+versions to [session environment](../session/contract.md), pure deterministic
+random streams to
+[reproducible random streams](../random-stream/contract.md), `Term::free_symbols`
+to [terms](../terms/contract.md#conditions-formal-calls-and-free-symbols), and
+request accounting to [context](../context/contract.md).
+
+**Status.** Planned for release 0.3; no Rust implementation module exists yet
+for `kalyx::dependencies` or the canonical encoding/cache-key API in
+`kalyx::encoding` (the internal SHA-256 wrapper `src/digest.rs` is
+implemented).
+
+## Scope
+
+- **Included in release 0.3 (planned).**
+  - Direct static lexical-scope dependency extraction over compiled units
+    (`CompiledUnit`), producing UTF-8 sorted session binding names only (never
+    session values) and canonical binary wire encoding as `list` (`0x45`) of
+    `text` (`0x44`).
+  - Library API `kalyx::dependencies::{free_read_names, extract_dependencies, DependencySet}`
+    and dispatch-table command `deps`.
+  - Pure-computation cache key specification (`"kalyx-cache-key-v1\0"` prefix
+    plus seven ordered field classes hashed with SHA-256), `Ok(None)` for
+    external file/device requests, and `RandomStream` (`0x4D`) canonical wire
+    bytes included in the key.
+  - Public external encoding and cache-key entry names in `kalyx::encoding`
+    (`encode_value`, `decode_value`, `value_digest`, `compute_cache_key`) and
+    in the single dispatch table (`encode-value`, `decode-value`,
+    `value-digest`).
+- **Excluded or deferred, with owners.**
+  - Multi-hop dependency DAG assembly, dirty propagation, cache storage and
+    eviction, reactive recomputation, multi-step transactions, and undo:
+    external document and job hosts.
+  - Purity checking/annotations (`pure fn`) and user-configurable settings
+    context: release 0.7.
+
+## Static lexical-scope dependency extraction
+
+### Input, output, canonical wire encoding, and accounting
+
+- **Input (`CompiledUnit` only; never uncompiled source text).** Dependency
+  extraction operates exclusively on already-compiled, span-free units:
+  - `CompiledUnit::Term(&Term)`
+  - `CompiledUnit::Expr(&CompiledExpr)`
+  - `CompiledUnit::Function(&CompiledFunction)`
+  - `CompiledUnit::Program(&CompiledProgram)` (and `CompiledUnit::Call(&CompiledCall)`)
+  paired with a read-only set of bound session names
+  `bound_names: &BTreeSet<String>`. Extraction reads **names only** and never
+  reads or inspects session values.
+- **Output (`DependencySet`) and canonical binary representation.**
+  `DependencySet` holds a finite `BTreeSet<String>` of session binding names in
+  strictly ascending UTF-8 byte order (`String::cmp`, identical to
+  [MapKey `Text` order](../value/contract.md#map-key-total-order-mapkey)). Its
+  canonical binary wire representation is a `list` (`0x45`) of `text` (`0x44`)
+  values:
+  ```text
+  [0x01][0x45][count: base-255][0x44][len_1][utf8_1]...[0x44][len_k][utf8_k]
+  ```
+  An empty dependency set encodes as `[0x01, 0x45, 0xFF]`.
+- **Traversal and resource accounting.** Extraction uses an explicit heap work
+  stack (zero native recursion, safe on a 2 MiB debug stack), charges work per
+  visited AST node while polling cancellation and deadline, and checks output
+  `max_nodes` and `max_storage_bytes` before allocation. On any limit excess or
+  cancellation, it returns `Err` with no partial output.
+
+### Formal direct-extraction rules
+
+Let `BUILTINS` denote the union of all reserved constants (`pi`, `i`,
+`undefined`), truth literals (`true`, `false`), the 11 registered mathematical
+functions, the 5 special forms and algebraic heads (`piecewise`, `derivative`,
+`substitute`, `root`, `croot`), the 4 collection constructors (`list`, `tuple`,
+`record`, `map`), and all condition connectives and predicates (`not`, `and`,
+`or`, `defined`, `is_*`).
+
+Define the lexical free-read function `FreeReads(node, L)` where `L` is the
+finite set of currently shadowed local names:
+
+1. **Identifier / symbol `x`:** `empty` if `x` is in `L union BUILTINS`;
+   otherwise `{x}`.
+2. **Literals (numbers, strings, truth literals):** `empty`.
+3. **Collection literals (`list`, `tuple`, `record`, `map`):** record field
+   labels and release 0.3 literal map keys (`Bool`, `Integer`, `Text`)
+   contribute `empty`; take the union of `FreeReads` over all element and value
+   subexpressions.
+4. **Built-in call `h(e_1, ..., e_k)` (`h` in `BUILTINS`):** take the union of
+   `FreeReads(e_i, L)`, with special binding forms matching
+   `Term::free_symbols` exactly:
+   - `derivative(body, var, order)` -> `FreeReads(body, L) union FreeReads(order, L)`
+     (skips argument slot 1 `var` without adding `var` to `L`, so occurrences
+     of `var` inside `body` remain free);
+   - `root(poly, var, idx)` and `croot(poly, var, idx)` ->
+     `FreeReads(poly, L union {var})`;
+   - `substitute(body, v_1 = r_1, ..., v_k = r_k)` ->
+     `FreeReads(body, L union {v_1, ..., v_k}) union union_i FreeReads(r_i, L)`.
+5. **User function call `Call { name: f, args: [a_1, ..., a_k] }` (direct
+   dependency):**
+   ```text
+   FreeReads(Call(f, [a_1, ..., a_k]), L) = ({f} \ L) union union_i FreeReads(a_i, L)
+   ```
+   A locally defined function `f` in `L` is excluded; otherwise `"f"` is
+   recorded directly as a read dependency without transitively expanding `f`'s
+   body.
+6. **Condition (`ProgCond`):** union of `FreeReads` over all atomic comparisons
+   and boolean subexpressions.
+7. **Statement sequence `[s_1; ...; s_n]` (sequential lexical scope):**
+   initialize `R = empty` and `L_c = L`, then process each statement in order:
+   - `Stmt::Expr(e)`: `R = R union FreeReads(e, L_c)`.
+   - `Stmt::Let { name, value }`: first `R = R union FreeReads(value, L_c)`,
+     then `L_c = L_c union {name}` (so the initializer reads outer bindings
+     before `name` enters local scope).
+   - `Stmt::LocalFn(fn_def)`: first `R = R union FreeReads(fn_def, L_c)`, then
+     `L_c = L_c union {fn_def.name}`.
+   - `Stmt::For { var, source, body }`: first
+     `R = R union FreeReads(source, L_c)`, then
+     `R = R union FreeReads(body, L_c union {var})` (`var` is scoped strictly
+     to `body` and never leaks after the loop).
+   - `Stmt::Return(e)`: `R = R union FreeReads(e, L_c)`.
+   - `Stmt::If { cond, then_body, else_body }`:
+     `R = R union FreeReads(cond, L_c) union FreeReads(then_body, L_c) union FreeReads(else_body, L_c)`
+     (local bindings inside either branch do not leak out of the branch).
+8. **User function definition `CompiledFunction { name, params, body }`:**
+   - Immediate (`FnBody::Immediate(expr)`):
+     `FreeReads(expr, L union set(params))` (non-recursive; an occurrence of
+     `name` in `expr` reads any outer binding).
+   - Delayed (`FnBody::Delayed(program_body)`):
+     `FreeReads(program_body, L union set(params) union {name})` (self-recursive
+     calls to `name` bind to the function itself rather than an outer binding).
+
+### Session projection and capture-by-freeze alignment
+
+```text
+SessionDeps(unit, bound_names) = FreeReads(unit, empty) intersect bound_names
+```
+
+- **Equivalence with `Term::free_symbols`.** For every `Term` `t` and binding
+  name set `S`, `SessionDeps(CompiledUnit::Term(t), S)` equals
+  `Term::free_symbols(t) intersect S`.
+- **Exact match with capture-by-freeze.** Because user functions freeze
+  captured session values at definition time
+  ([user functions and programs](../program/contract.md#capture-by-freeze-closure-semantics)),
+  calling `call f(z)` depends directly on `"f"` and `"z"`, never transitively
+  on names captured inside `f`'s definition. Rebinding a name captured by `f`
+  does not alter `call f(z)`, whereas redefining `f` itself does. Direct
+  extraction is therefore sound, exact, and completely deterministic even if
+  `f`'s body changes across session versions.
+
+### Library API and `deps` command (planned)
+
+```rust
+pub fn free_read_names(
+    unit: CompiledUnit<'_>,
+    context: &mut Context,
+) -> Result<DependencySet>;
+
+pub fn extract_dependencies(
+    unit: CompiledUnit<'_>,
+    bound_names: &BTreeSet<String>,
+    context: &mut Context,
+) -> Result<DependencySet>;
+```
+
+- `DependencySet` exposes `names(&self) -> &BTreeSet<String>`,
+  `is_empty(&self) -> bool`, `len(&self) -> usize`, and canonical binary wire
+  encoding to `list` (`0x45`) of `text` (`0x44`).
+- Command `deps` in `OPERATIONS`: takes optional role `kind` in
+  `{expr, fn, program, call}` (default `expr`) and returns a UTF-8 sorted
+  `list` of `text`. Under stateless `execute` (where `bound_names` is empty),
+  `deps` returns the empty list `list()`.
+
+### Ten worked examples
+
+The ten worked examples below freeze the behavioral baseline for dependency
+extraction across expressions, literals, shadowing `let`, unused bindings,
+function parameters, nested loops and branches, delayed recursion, direct
+capture-by-freeze calls, and local functions:
+
+| No. | Scenario | Compiled input | Bound names `S` | `FreeReads(unit, empty)` | `SessionDeps = FreeReads intersect S` | Rule applied |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Simple session reads | `Expr`: `a*x + b` | `{"a", "b", "c"}` | `{"a", "b", "x"}` | `["a", "b"]` | `a` and `b` are in `S`; `x` is a free symbol; unread `c` is excluded |
+| 2 | Pure literals and built-in constants | `Expr`: `[1 + 2, "hi", true, pi]` | `{"a", "b", "pi"}` | `empty` | `[]` (wire `01 45 ff`) | Literals and reserved constant `pi` in `BUILTINS` yield no reads |
+| 3 | Shadowing `let` RHS reads outer name | `Program`: `program { let a = a + 1; a * b }` | `{"a", "b"}` | `{"a", "b"}` | `["a", "b"]` | RHS `a + 1` is analyzed before `a` enters `L_c`, reading outer `a`; next statement reads local `a` and outer `b` |
+| 4 | Pure local bind before read | `Program`: `program { let a = 10; a + 5 }` | `{"a", "b"}` | `empty` | `[]` (wire `01 45 ff`) | RHS `10` has no reads; `a` enters `L_c`; `a + 5` reads only local `a` |
+| 5 | Unused local `let` whose RHS reads session | `Program`: `program { let unused = k + 1; 42 }` | `{"k", "m"}` | `{"k"}` | `["k"]` | RHS `k + 1` is still evaluated and reads `k`; local `unused` is excluded |
+| 6 | User function parameter shadowing | `Function`: `fn f(x, y) = x^2 + y + a + sin(x)` | `{"a", "x", "y"}` | `{"a"}` | `["a"]` | Parameters `x`, `y` enter `L`; `sin` is in `BUILTINS`; only `a` remains |
+| 7 | Nested `for`/`if` and non-leaking loop var | `Program`: `program { let acc = init; for i in xs do { let t = i + step }; if i == 0 then { return acc } else { return fallback } }` | `{"fallback", "i", "init", "step", "xs"}` | `{"fallback", "i", "init", "step", "xs"}` | `["fallback", "i", "init", "step", "xs"]` | Loop `i` is local inside `do` while `step` reads outer; `i` does not leak, so `if i == 0` reads outer `i`; `acc` is local; `else` reads `fallback` |
+| 8 | Delayed recursive `fn` excludes self-call | `Function`: `fn fac(n) := { if n == 0 then { return base } else { let p = call fac(n - 1); return n * p } }` | `{"base", "fac", "n"}` | `{"base"}` | `["base"]` | Delayed `fn` adds both parameter `n` and self-name `fac` to `L`, leaving only outer `base` |
+| 9 | Direct user call and capture-by-freeze | `Call`: `call affine(z)` (session binds `a = 3`, `affine = fn affine(x) = a*x + 1`, `z = 5`) | `{"a", "affine", "z"}` | `{"affine", "z"}` | `["affine", "z"]` | Direct extraction records `"affine"` and argument `"z"`, not `"a"`; rebinding `a` cannot alter frozen closure `affine` |
+| 10 | Local `fn` and external session call | `Program`: `program { fn helper(u) = u + k; let r = call helper(2); return call g(r) }` | `{"g", "helper", "k", "r"}` | `{"g", "k"}` | `["g", "k"]` | Local `helper` reads `k` then enters `L_c` (`call helper(2)` does not read outer `helper`); `call g(r)` deterministically records `"g"` |
+
+## Pure-computation cache key specification
+
+### Cryptographic primitive and prefix-free preimage
+
+- **Hash algorithm and domain tag.** Cache keys are 32-byte SHA-256
+  (FIPS 180-4) digests (`CacheKey([u8; 32])`) computed through kalyx's single
+  internal SHA-256 wrapper `src/digest.rs` (`sha2 = "=0.11.1"`,
+  `default-features = false`, software backend). The preimage begins with the
+  fixed ASCII domain-separation prefix `"kalyx-cache-key-v1\0"`, followed in
+  fixed order by the seven field classes below.
+- **Prefix-free canonical wire primitives.** All variable-length fields use the
+  canonical wire primitives of
+  [stable value encoding and digests](../encoding/contract.md#carrier-primitives-and-version-byte):
+  little-endian base-255 unsigned varints terminated by `0xFF`, base-255
+  byte-length-prefixed raw UTF-8 strings, and `0x01`-prefixed canonical binary
+  value encodings. Equal mathematical inputs therefore yield byte-identical
+  preimages and keys across runs and hosts.
+- **Boundary of responsibility.** `kalyx` specifies and computes cache keys and
+  provides pinned contract vectors; cache storage, eviction policies,
+  dependency graphs, and invalidation belong to external hosts.
+
+### Seven field classes
+
+| Class | Name | Exact subfields and canonical wire encoding | Determinism and invalidation invariant |
+| --- | --- | --- | --- |
+| 1 | **Engine version** | (a) `kalyx_semver`: compile-time `env!("CARGO_PKG_VERSION")` as canonical UTF-8 wire string; (b) `wire_format_version: u8` (`0x01`); (c) `cache_key_schema_version: u8` (`0x01`). | Pure compile-time constants with zero runtime `git`, clock, or host-triple dependence. Any package version change (including prerelease tags), wire format version bump, or cache-key schema bump invalidates old keys automatically. |
+| 2 | **Source and resolved dependencies** | (a) `operation`: canonical UTF-8 string (`request.operation`); (b) `variable`: canonical UTF-8 string (`""` if unused); (c) `input`: 1-byte `input_kind_tag` (`0x00 = SourceText` + canonical UTF-8 string, or `0x01 = CompiledUnit` + canonical binary AST bytes); (d) `operands`: base-255 count `k` + `k` pairs `(role, text)` in `request.operands` order (preserving repeatable-role order); (e) `dependencies`: base-255 count `m` + `m` pairs `(name, canonical_value_bytes)` in strictly ascending UTF-8 order by `name` (duplicate or unsorted names fail with `FaultKind::InvalidBinding`), covering every referenced session value including `list`, `map`, `iterator` (`0x49`), `user-function` (`0x4A`), `program` (`0x4B`), `binary64` (`0x4C`), and `random-stream` (`0x4D`). | Identical source/unit and resolved dependency values yield identical preimages regardless of construction order or node sharing; changing any operand, repeatable-role order, or dependency wire byte changes the key. |
+| 3 | **Variable scope** | `bound_variables`: base-255 count `v` + `v` pairs `(var_name, binding_kind: u8)` in strictly ascending UTF-8 order by `var_name`, where `0x00 = FreeSymbolic` and `0x01 = SessionBound`. | Prevents cache collisions between an expression treating `x` as a free symbolic variable and one where `x` is bound/shadowed in a session. |
+| 4 | **Domain and assumptions** | (a) `explicit_domain`: `0x00` (`None`) or `0x01` + canonical UTF-8 domain label; (b) `assumptions`: canonical binary `assumption-scope` (`0x4F`) encoding of merged session-scoped assumptions and request-level `scope` operand (empty scope encodes as canonical empty `0x4F`). | Adding, removing, or strengthening any assumption changes the canonical `0x4F` bytes and key; equivalent scopes written in different orders normalize to identical bytes. |
+| 5 | **Exact or approximate mode** | `mode_tag: u8`: `0x00 = Exact` (no payload) for exact symbolic, algebraic, set, and exact random operations; `0x01 = Approximate` + canonical binary `precision` (`0x40`) encoding (`bits`, `rounding`, `max_guard_bits`, `abs_tol`, `rel_tol`, `max_iterations`). | Strictly separates exact and approximate evaluation; any change in precision bits, rounding mode, guard bits, tolerances, or iteration limit changes the `0x40` payload and key. |
+| 6 | **Settings (exhaustive release 0.3 list: 0 items)** | `settings_count = 0` (base-255 `[0xFF]`, empty key-value list). **Active release 0.3 settings: none (0 items).** In release 0.3, `kalyx::command::Settings` has no fields (non-default settings fail at step 1 with `FaultKind::Unsupported`). No non-0.3 setting (such as angle units, branch-cut preferences, or display formatting) is included. `Request::settings_version` (host revision echo) and `Limits` (resource caps) are not mathematical settings and are excluded from the key. | Future releases introducing settings append tag-sorted entries with `settings_count > 0` (bumping `cache_key_schema_version` if needed). |
+| 7 | **Call table or session anchor** | `env_anchor_tag: u8`: `0x00 = Stateless` (no session, empty `UserCallTable`); `0x01 = CallTableSnapshot` + base-255 count `c` + `c` triples `(fn_name, arity: base-255, fn_value_digest: [u8; 32])` in strictly ascending UTF-8 order by `fn_name` (where `fn_value_digest` is the SHA-256 digest of the `user-function` `0x4A` canonical binary encoding); `0x02 = SessionVersionAnchor` + `session_version: u64` (8-byte little-endian) + `call_table_present: u8` (`0x00` absent, or `0x01` followed by the `CallTableSnapshot` count and triples). | Any change to a referenced user function's definition, arity, or frozen captures changes its `0x4A` digest and key; advancing `session_version` changes `0x02` anchors; pure stateless calls (`0x00`) share keys across sessions. |
+
+### External I/O non-cacheability and `RandomStream` inclusion
+
+- **External file or device requests return `Ok(None)`.** `CacheKeyInput`
+  carries an explicit `io_dependency: ExternalDependency` (`None` vs
+  `FileOrDevice`). Any request depending on external files, paths, host
+  devices, hardware clocks, or external I/O MUST cause `compute_cache_key` to
+  return `Ok(None)`. Although no release 0.3 operation performs file or device
+  I/O, the type signature and negative contract vectors enforce this invariant
+  from the start.
+- **`RandomStream` (`0x4D`) included in the cache key.** All four reproducible
+  random-stream operations (`rand-stream`, `rand-fork`, `rand-int`,
+  `rand-permute`) are pure deterministic functions
+  ([reproducible random streams](../random-stream/contract.md)). The canonical
+  binary encoding of an input `RandomStream` (`0x4D`: algorithm code, 256-bit
+  key, 64-bit block counter, and fork path) is included in field class 2
+  (`dependencies`) and `compute_cache_key` returns `Ok(Some(key))`. Identical
+  stream state and parameters produce the same key; advancing the counter or
+  forking alters the `0x4D` bytes and yields a distinct key.
+
+### Public encoding and cache-key entry names (planned)
+
+External callers and command-line users access canonical value encoding,
+content digests, and pure-computation cache keys through these public entry
+names (all charging library functions take `context: &mut Context` last per
+[convention 1](../../conventions/public-api.md#1-request-context-last)):
+
+- **Library entries (`kalyx::encoding`):**
+  - `encode_value(value: &Value, context: &mut Context) -> Result<Vec<u8>>`
+  - `decode_value(bytes: &[u8], context: &mut Context) -> Result<Value>`
+  - `value_digest(value: &Value, context: &mut Context) -> Result<[u8; 32]>`
+  - `compute_cache_key(input: &CacheKeyInput, context: &mut Context) -> Result<Option<CacheKey>>`
+- **Dispatch-table commands (`OPERATIONS`):**
+  - `encode-value`
+  - `decode-value`
+  - `value-digest`
+
+These entries cover all 53 constructible value kinds of releases 0.1 through
+0.3 (and reject the 4 reserved non-constructible slots `0xC0..=0xC3` with
+`FaultKind::Unsupported`).
+
+## Testing obligations (planned)
+
+When the implementation modules land, their test suites must cover:
+
+1. **Ten worked dependency-extraction examples and equivalence.** All 10 worked
+   examples frozen as fixture tests; property tests asserting
+   `SessionDeps(CompiledUnit::Term(t), S) == Term::free_symbols(t) intersect S`;
+   determinism across session redefinitions of callees; explicit-stack deep
+   AST traversal on a 2 MiB stack; `max_work`, `max_nodes`, `max_storage_bytes`,
+   and cancellation checks; canonical wire encoding `[0x01, 0x45, ...]` and
+   empty set `[0x01, 0x45, 0xFF]`; and stateless `deps` returning `list()`.
+2. **Cache-key sensitivity and determinism.** Pinned SHA-256 contract vectors
+   covering every one of the seven field classes (engine version, source vs
+   compiled unit, operand order, dependency value change, free vs session-bound
+   variable, assumption scope normalization, exact vs approximate precision,
+   empty 0.3 settings, and stateless vs call-table vs session-version anchors);
+   rejection of duplicate or unsorted dependency names with
+   `FaultKind::InvalidBinding`.
+3. **External I/O and `RandomStream` cache-key tests.** Explicit negative
+   vector asserting `ExternalDependency::FileOrDevice` returns `Ok(None)`;
+   positive and negative tests asserting identical `RandomStream` (`0x4D`)
+   states hit the same cache key while stepped counters and forked streams
+   produce distinct keys.
+4. **Public encoding entries.** End-to-end tests for `encode_value`,
+   `decode_value`, `value_digest`, `compute_cache_key`, and the commands
+   `encode-value`, `decode-value`, and `value-digest` across all 53
+   constructible value kinds.
+
+## Extractability
+
+No Rust module of this component is implemented yet, so this contract has no
+`paths` block at this stage. Dependency extraction and cache-key computation
+are planned for tier A1 (tested with a written contract and property-tested
+against the tier-A2 `Term::free_symbols` specification), while the underlying
+canonical binary encodings are planned for tier A2 alongside
+[stable value encoding and digests](../encoding/contract.md#extractability).
+
+## Current deviations
+
+None.

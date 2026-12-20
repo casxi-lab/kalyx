@@ -150,7 +150,7 @@ exceptions are listed here:
 | Parser (`syntax`; implemented, [contract](components/syntax/contract.md), grammar in [the input syntax](semantics.md)) | A1 | none | the command entry, in 0.1 |
 | Univariate polynomials over $\mathbb{Q}$ with expansion and differentiation (`polynomial`; implemented, [contract](components/polynomials/contract.md)) | A2 (specification checked) | none | the command entry (`expand`, `diff`), in 0.1 |
 | Command entry and output serialization (`command`; implemented, [contract](components/command/contract.md)) | A1 | none | the command-line program, in 0.1; the calculator job of krepi, built from a pinned 0.1 commit |
-| Command-line program (`src/main.rs`; implemented, forms in [the command-line program](semantics.md#the-command-line-program)) | A0 | none | none: it is the top level |
+| Command-line program (`src/main.rs`; implemented for 0.1/0.2, forms in [the command-line program](semantics.md#the-command-line-program), planned 0.3 [contract](components/cli/contract.md)) | A0 | none | none: it is the top level |
 
 ### Later foundations
 
@@ -175,6 +175,10 @@ when each release is planned, except where the plan already fixes them.
 | Value model | 0.3 | A2 | every value kind of 0.1 to 0.3, 0.3 |
 | binary64 scalars: format and bit operations, error-free transformations, directed rounding, positive normalization, outward-rounded intervals, double-double arithmetic, reproducible elementary functions, and rational conversions (`binary64`; implemented, [contract](components/binary64/contract.md)) | 0.3 | A1 (A3 upgrades in 0.3 for four scalar cores: format/EFT, directed/interval, double-double, and positive normalization; A1 for reproducible elementary functions and rational conversions) | the calculator job of krepi, built from the 0.3 release, which runs bit-exact scalar fixtures |
 | Stable value encoding and digests | 0.3 | A2 | typed session values and the cache key of the command layer, 0.3 |
+| Session environment (`session`; planned, [contract](components/session/contract.md)) | 0.3 | A1; no A3 upgrade | stateful session execution, the one-shot CLI metadata and the standalone REPL, 0.3 |
+| User functions and programs (`program`; planned, [contract](components/program/contract.md)) | 0.3 | A1; no A3 upgrade | compiled expressions, `fn`/`call` and program blocks in sessions, 0.3 |
+| Dependency extraction and pure-computation cache keys (`dependencies`, `encoding`; planned, [contract](components/dependencies/contract.md)) | 0.3 | A1 (wire encoding at A2 alongside `encoding`); no A3 upgrade | direct lexical dependency queries (`deps`) and host pure-computation caching (`compute_cache_key`), 0.3 |
+| Standalone interactive REPL (`repl/Cargo.toml`; planned, [contract](components/repl/contract.md)) | 0.3 | A0/A1 (separate binary crate); no A3 upgrade | interactive terminal sessions via `kalyx repl` or `kalyx-repl`, 0.3 |
 | Coefficient-field extensions: $K(t)$, arbitrary-precision prime and extension fields, matrices over $\mathbb{Z}$ and $K[x]$, differential towers | 0.4 | set when planned | the algebra and number theory features, 0.4 |
 | Fast arithmetic: rational reconstruction, fast polynomial multiplication and division, and half-GCD (multimodular GCD in `algebra` and CRT in `number` delivered in 0.2) | 0.4 | A2 for CRT upgrade and rational reconstruction; A1 for the rest | polynomial factorization and GCD, 0.4 |
 | Evaluator families: asymptotic expansion, recurrences and continued fractions, binary splitting, hypergeometric evaluation | 0.5 | set when planned | the special functions, 0.5 |
