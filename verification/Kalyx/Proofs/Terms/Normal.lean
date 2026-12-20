@@ -39,15 +39,10 @@ public theorem sumsAndProductsIgnoreOrderAndGrouping : SumsAndProductsIgnoreOrde
 public theorem canonicalFormsAreClosedAndIdempotent : CanonicalFormsAreClosedAndIdempotent :=
   Closure.canonicalFormsAreClosedAndIdempotent_holds
 
-/-- Proves `MergingAddsCoefficientsAndExponents`. -/
-public theorem mergingAddsCoefficientsAndExponents : MergingAddsCoefficientsAndExponents :=
-  fun o me R ho _ =>
-  ⟨Sums.sumsMergeCoefficients o me R ho,
-    fun _ _ _ _ hc hp hr h0 hu hq => Products.mkProduct_parts o ho hc hp hr h0 hu hq,
-    fun _ _ _ h => Products.mkProduct_zero o ho me h,
-    fun _ _ _ hb => Products.mkProduct_one o ho me hb,
-    fun _ hk => Products.mkPower_imaginaryUnit o me hk,
-    Grouping.powersOfRoots o me R ho⟩
+/-- Proves `MergingAddsCoefficientsAndExponents` (planned while restating the
+product root-reduction conjuncts). -/
+public theorem mergingAddsCoefficientsAndExponents : MergingAddsCoefficientsAndExponents := by
+  sorry
 
 /-- Proves `ConstructorsKeepNegativeBases`. -/
 public theorem constructorsKeepNegativeBases : ConstructorsKeepNegativeBases :=

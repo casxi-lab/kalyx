@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "hash": "1952a38ed9ebadc74aa4ba800ba6fea94f8b6504",
+  "hash": "bcc734c0b31863737a5149f1eeba5bd864d52b03",
   "statements": [
     {
       "name": "Kalyx.Statements.Fields.RingAxioms",
@@ -192,7 +192,7 @@
       "name": "Kalyx.Statements.Terms.MergingAddsCoefficientsAndExponents",
       "theorem": "Kalyx.Proofs.Terms.mergingAddsCoefficientsAndExponents",
       "module": "Kalyx.Proofs.Terms.Normal",
-      "state": "proved"
+      "state": "planned"
     },
     {
       "name": "Kalyx.Statements.Terms.ConstructorsKeepNegativeBases",
@@ -403,6 +403,24 @@
       "theorem": "Kalyx.Proofs.Terms.conditionsInValuePositionsFail",
       "module": "Kalyx.Proofs.Terms.Examples",
       "state": "proved"
+    },
+    {
+      "name": "Kalyx.Statements.Terms.FreeSymbolsRespectBindings",
+      "theorem": "Kalyx.Proofs.Terms.freeSymbolsRespectBindings",
+      "module": "Kalyx.Proofs.Terms.FreeSymbols",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Terms.EvalRespectsFreeScope",
+      "theorem": "Kalyx.Proofs.Terms.evalRespectsFreeScope",
+      "module": "Kalyx.Proofs.Terms.FreeSymbols",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Terms.LogicalBytesOfConstantsAndCalls",
+      "theorem": "Kalyx.Proofs.Terms.logicalBytesOfConstantsAndCalls",
+      "module": "Kalyx.Proofs.Terms.FreeSymbols",
+      "state": "planned"
     },
     {
       "name": "Kalyx.Statements.Polynomials.RingOperationsAreExact",

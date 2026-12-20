@@ -44,9 +44,10 @@ open Kalyx.Spec.Fields (LimitField)
 /-! ## Classes and the table of the special forms -/
 
 /-- The role of an argument position of a call. Only a condition position
-takes a condition; the other roles take values. The free symbols of a term
-skip the variable and the binding positions (architecture, "Call nodes"); how
-a binding is written as a term is fixed with the special forms, not here. -/
+takes a condition; the other roles take values. For free-symbol traversal
+(`Term.freeSymbolsIn` in `Eval.lean`), `derivative(u, x, n)` skips slot 1
+(`x`) only, while a well-formed `substitute(u, x1, v1, ..., xk, vk)` binds
+`x1..xk` in `u` and visits `v1..vk` under the outer bound set. -/
 inductive ArgRole where
   /-- A condition: the first argument of `piecewise`. -/
   | condition
@@ -80,8 +81,9 @@ def Head.role (h : Head) (i : ℕ) : ArgRole :=
   | .formal, "substitute", _ + 1 => .binding
   | _, _, _ => .value
 
-/-- Whether the free symbols of a term skip the argument at the position `i`
-of a call with the head `h`: the variable and the binding positions. -/
+/-- Whether position `i` of a call with head `h` has a variable or binding
+role (`.var` or `.binding`). Free-symbol traversal (`Term.freeSymbols`) applies
+full binding scope for `substitute` and slot-1 skipping for `derivative`. -/
 def Head.skips (h : Head) (i : ℕ) : Bool :=
   match h.role i with
   | .var | .binding => true

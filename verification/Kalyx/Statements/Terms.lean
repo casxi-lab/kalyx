@@ -26,7 +26,12 @@ report `ResourceLimit`; and calls are atoms. A property holds for every total
 choice of the orders that are parameters (`Orders.Total`), for rules of calls
 that return canonical terms and keep the bases of negative powers
 (`RegistryRules.Closed`), and for every limit `maxExponent`, on operands that
-are canonical under them (`Term.Canonical`).
+are canonical under them (`Term.Canonical`); `ConstructorsKeepMeanings` also
+assumes meaning-preserving call rules (`RegistryRules.Keeps`) and a lawful
+interpretation (`Interp.Lawful`). Free-symbol scoping, closed-vs-open `eval`
+behavior, and fixed logical bytes for named constants and calls are stated by
+`FreeSymbolsRespectBindings`, `EvalRespectsFreeScope` and
+`LogicalBytesOfConstantsAndCalls`.
 
 The others are a positive and a negative example of each requirement. The
 examples fix the parameters: the order `Orders.sample`, the rules
@@ -187,19 +192,23 @@ canonical operands:
   operand; its monomials with the coefficient 0 are at most the witness
   monomial over the maximal elements of the bases that the cores of total 0
   hold with a negative exponent and the other cores do not;
-* the product of operands whose items are no roots of a literal degree, with
-  a coefficient other than 0, keeps the coefficient and, for every key other
-  than that of `i`, the total exponent of its operands; a constant has one key
-  for both signs; and the total exponent `e` of `i` returns to `i ^ (e mod 4)`:
-  the sign `-1` in the coefficient when `e mod 4` is 2 or 3, and `i` with the
-  exponent 1 when `e` is odd;
+* the product of operands whose merged root items have exponent below their
+  degree, with a coefficient other than 0, keeps the coefficient and, for
+  every key other than that of `i`, the total exponent of its operands; a
+  constant has one key for both signs; and the total exponent `e` of `i`
+  returns to `i ^ (e mod 4)`: the sign `-1` in the coefficient when `e mod 4`
+  is 2 or 3, and `i` with the exponent 1 when `e` is odd;
 * the product with the coefficient 0 is the zero witness of the maximal
   elements of the bases of its operands;
-* a one `(b⁻¹)⁰` whose base the other operands hold with a negative
+* a one `(b^-1)^0` whose base the other operands hold with a negative
   exponent does not change the product;
 * `i ^ k` is `i` to the power `k` modulo 4, the sign in the coefficient;
-* for a root `ⁿ√u` of a literal degree `n` and `k ≥ n`,
-  `(ⁿ√u)ᵏ = u ^ ⌊k/n⌋ (ⁿ√u) ^ (k mod n)` when both sides succeed. -/
+* for a root `s` of radicand `u` and literal degree `n` and `k >= n`,
+  `s^k = u ^ (k / n) * s ^ (k % n)` when both sides succeed;
+* for a root `s` of radicand `u` and literal degree `n` and positive
+  exponents `j`, `k` with `j + k >= n`, a product holding factors `s^j` and
+  `s^k` equals the product replacing them by `u ^ ((j + k) / n)` and
+  `s ^ ((j + k) % n)` when both sides succeed. -/
 def MergingAddsCoefficientsAndExponents : Prop :=
   ∀ (o : Orders) (maxExponent : ℕ) (R : RegistryRules), o.Total →
     R.Closed (fun me => Term.Canonical o me R) Term.negBases →
@@ -214,7 +223,8 @@ def MergingAddsCoefficientsAndExponents : Prop :=
         (sumParts [u]).2.filter (fun m => m.1 = 0) =
           if bs = [] then [] else [(0, witnessCore bs)]) ∧
     (∀ ts u p q, (∀ t ∈ ts, canonical t) → productParts maxExponent ts = .value p →
-      (∀ x ∈ p.items, rootOf x.1 = none) → p.coefficient ≠ 0 →
+      (forall K r n, rootOf K.base = some (r, n) -> exponentOf K p.items < (n : Int)) ->
+      Not (p.coefficient = 0) ->
       mkProduct o maxExponent ts = .value u → productParts maxExponent [u] = .value q →
       let e := exponentOf (Key.of Term.imaginaryUnit 1) p.items
       q.coefficient = p.coefficient * (if e % 4 = 2 ∨ e % 4 = 3 then -1 else 1) ∧
@@ -226,13 +236,24 @@ def MergingAddsCoefficientsAndExponents : Prop :=
       mkProduct o maxExponent (b.oneOf :: ts) = mkProduct o maxExponent ts) ∧
     (∀ k, k.natAbs ≤ exponentBound maxExponent →
       mkPower o maxExponent Term.imaginaryUnit k = .value (iPower k)) ∧
-    ∀ s u n k v w, canonical s → rootOf s = some (u, n) → (n : ℤ) ≤ k →
-      mkPower o maxExponent s k = .value v →
+    (forall s u n k v w, canonical s -> rootOf s = some (u, n) -> (n : Int) <= k ->
+      mkPower o maxExponent s k = .value v ->
       (do
-        let a ← mkPower o maxExponent u (k / n)
-        let b ← mkPower o maxExponent s (k % n)
-        mkProduct o maxExponent [a, b] : Result Term) = .value w →
-      v = w
+        let a <- mkPower o maxExponent u (k / n)
+        let b <- mkPower o maxExponent s (k % n)
+        mkProduct o maxExponent [a, b] : Result Term) = .value w ->
+      v = w) /\
+    (forall ts s u n j k a b v w,
+      (forall t, List.Mem t ts -> canonical t) -> canonical s -> rootOf s = some (u, n) ->
+      0 < j -> 0 < k -> (n : Int) <= j + k ->
+      mkPower o maxExponent s j = .value a ->
+      mkPower o maxExponent s k = .value b ->
+      mkProduct o maxExponent (a :: b :: ts) = .value v ->
+      (do
+        let p <- mkPower o maxExponent u ((j + k) / n)
+        let r <- mkPower o maxExponent s ((j + k) % n)
+        mkProduct o maxExponent (p :: r :: ts) : Result Term) = .value w ->
+      v = w)
 
 /-- The constructors keep the bases of negative powers (TRM-R05, TRM-R06,
 TRM-R13, TRM-R14), the structural form of the negative-exponent invariant.
@@ -312,10 +333,14 @@ def ConstructorsKeepMeanings : Prop :=
 /-- The faults of strict evaluation (TRM-R05 to TRM-R07), under an explicit
 `maxExponent`:
 
-* an exponent beyond the effective bound makes the power fail with
-  `ResourceLimit` naming `max_exponent` before anything else, whatever its
-  base; so does the sum of the exponents of one key in a product, and the
-  product of the exponents of a power of a power that merges;
+* every exponent the term core takes or computes (the argument of a power,
+  the exponent of a power operand of a product, the sum of the exponents of
+  one key in a product, the exponent of every merged item of a product
+  including an unmerged item and the implicit exponent 1 of a factor that is
+  not a power, and the product of the exponents of a power of a power that
+  merges) is checked against the effective bound, failing with `ResourceLimit`
+  naming `max_exponent`; the conjuncts below state this for a power argument
+  before its base is read, a merged product sum, and a merged power of a power;
 * after that check, the power of a canonical base fails with
   `DivisionByZero` exactly for a negative exponent and a base that is the
   number 0 or a product with the coefficient 0, and the quotient exactly for
@@ -818,6 +843,98 @@ def ConditionsInValuePositionsFail : Prop :=
   mkSum o [x, Term.ofBool true] = .fault (.syntax none) ∧
     mkCall me RegistryRules.empty Head.piecewise [.number 1, x, y] = .fault (.syntax none) ∧
     mkCondition .not [x] = .fault (.syntax none)
+
+/-! ## Free-symbol scoping and fixed logical bytes (TRM-R08, TRM-R12 to TRM-R15) -/
+
+/-- Free symbols respect bindings (TRM-R12 to TRM-R15): numbers and constants
+yield no free symbols; symbols check the bound set; regular calls (including
+`piecewise` and registered calls) and conditions traverse all children under
+the current bound set; `derivative(u, x, n)` skips child 1 (`x`) only and
+visits `u` and `n` under the current bound set; well-formed
+`substitute(u, x1, v1, ..., xk, vk)` binds `x1..xk` in `u` and visits
+`v1..vk` under the outer bound set while malformed `substitute` traverses all
+children; bound symbols never appear in the result; and `freeSymbolsIn`
+depends only on bound-set membership (covering nested shadowing). -/
+def FreeSymbolsRespectBindings : Prop :=
+  (forall (q : Rat) (bound : List String), (Term.number q).freeSymbolsIn bound = []) /\
+  (forall (c : Constant) (bound : List String), (Term.constant c).freeSymbolsIn bound = []) /\
+  (forall (s : String) (bound : List String),
+    (Term.symbol s).freeSymbolsIn bound = if bound.contains s then [] else [s]) /\
+  (forall (h : Head) (args : List Term) (bound : List String),
+    Not (h = Head.derivative) -> Not (h = Head.substitute) ->
+    (Term.call h args).freeSymbolsIn bound = Term.freeSymbolsListIn bound args) /\
+  (forall (s : CondShape) (ops : List Term) (bound : List String),
+    (Term.condition s ops).freeSymbolsIn bound = Term.freeSymbolsListIn bound ops) /\
+  (forall (u x n : Term) (bound : List String),
+    (Term.call Head.derivative [u, x, n]).freeSymbolsIn bound =
+      u.freeSymbolsIn bound ++ n.freeSymbolsIn bound) /\
+  (forall (u : Term) (rest : List Term) (xs : List String) (bound : List String),
+    substituteBoundNames? rest = some xs ->
+    (Term.call Head.substitute (u :: rest)).freeSymbolsIn bound =
+      u.freeSymbolsIn (xs ++ bound) ++ Term.freeSymbolsValuesIn bound rest) /\
+  (forall (u v : Term) (x : String) (bound : List String),
+    (Term.call Head.substitute [u, .symbol x, v]).freeSymbolsIn bound =
+      u.freeSymbolsIn (x :: bound) ++ v.freeSymbolsIn bound) /\
+  (forall (u : Term) (rest : List Term) (bound : List String),
+    substituteBoundNames? rest = none ->
+    (Term.call Head.substitute (u :: rest)).freeSymbolsIn bound =
+      Term.freeSymbolsListIn bound (u :: rest)) /\
+  (forall (t : Term) (bound : List String) (s : String),
+    bound.contains s = true -> (t.freeSymbolsIn bound).contains s = false) /\
+  (forall (t : Term) (b1 b2 : List String),
+    (forall s, b1.contains s = b2.contains s) ->
+    t.freeSymbolsIn b1 = t.freeSymbolsIn b2)
+
+/-- `eval` respects free-symbol scoping (TRM-R12, TRM-R14): any term with a
+non-empty free-symbol list fails with `UnknownSymbol`; any closed term
+succeeds (returning the term under `asIs` and `unevaluated` under `unevaluated`
+when holding a formal call); a well-formed `substitute` whose body is closed
+under its bound names and whose right-hand sides are closed evaluates without
+`UnknownSymbol`, whereas an unbound body symbol or free right-hand-side symbol
+fails with `UnknownSymbol`; and `derivative(u, x, n)` is closed iff `u` and
+`n` have no free symbols. -/
+def EvalRespectsFreeScope : Prop :=
+  (forall (cf : ClosedFormal) (t : Term),
+    t.freeSymbols.isEmpty = false -> Term.eval cf t = .fault .unknownSymbol) /\
+  (forall (t : Term),
+    t.freeSymbols = [] -> Term.eval .asIs t = .value (.value t)) /\
+  (forall (t : Term),
+    t.freeSymbols = [] -> t.holdsFormal = true ->
+    Term.eval .unevaluated t = .value (.unevaluated t)) /\
+  (forall (u : Term) (rest : List Term) (xs : List String),
+    substituteBoundNames? rest = some xs ->
+    u.freeSymbolsIn xs = [] ->
+    Term.freeSymbolsValuesIn [] rest = [] ->
+    let t := Term.call Head.substitute (u :: rest)
+    Term.eval .asIs t = .value (.value t) /\
+    Term.eval .unevaluated t = .value (.unevaluated t)) /\
+  (forall (cf : ClosedFormal) (u : Term) (rest : List Term) (xs : List String),
+    substituteBoundNames? rest = some xs ->
+    ((u.freeSymbolsIn xs).isEmpty = false \/ (Term.freeSymbolsValuesIn [] rest).isEmpty = false) ->
+    Term.eval cf (.call Head.substitute (u :: rest)) = .fault .unknownSymbol) /\
+  (forall (u x n : Term),
+    u.freeSymbols = [] -> n.freeSymbols = [] ->
+    let t := Term.call Head.derivative [u, x, n]
+    Term.eval .asIs t = .value (.value t) /\
+    Term.eval .unevaluated t = .value (.unevaluated t)) /\
+  (forall (cf : ClosedFormal) (u x n : Term),
+    (u.freeSymbols.isEmpty = false \/ n.freeSymbols.isEmpty = false) ->
+    Term.eval cf (.call Head.derivative [u, x, n]) = .fault .unknownSymbol)
+
+/-- Fixed logical bytes of named constants and calls (TRM-R08, TRM-R13,
+TRM-R14): for any parameters of algebraic constants and conditions, a named
+constant costs the UTF-8 byte length of its name (`1` for `i` and `2` for
+`pi`), and a call costs the UTF-8 byte length of its head name, the sum of the
+bytes of its arguments, and `4` per argument. -/
+def LogicalBytesOfConstantsAndCalls : Prop :=
+  (forall (p : ByteParams) (c : NamedConstant),
+    Term.bytes p (.constant (.named c)) = c.name.utf8ByteSize) /\
+  (forall (p : ByteParams),
+    Term.bytes p (.constant (.named .i)) = 1 /\
+    Term.bytes p (.constant (.named .pi)) = 2) /\
+  (forall (p : ByteParams) (h : Head) (args : List Term),
+    Term.bytes p (.call h args) =
+      h.name.utf8ByteSize + (Term.bytesList p args).sum + 4 * args.length)
 
 end Kalyx.Statements.Terms
 
