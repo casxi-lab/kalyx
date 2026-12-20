@@ -59,8 +59,8 @@ use kalyx::context::CancelFlag;
 use kalyx::number::{Integer, Rational};
 use kalyx::numerical::{
     ComplexBall, ComplexBallTarget, ComplexKernel, EvalTarget, NumericMethod, NumericResult,
-    NumericStatus, Precision, RealBall, RealBallTarget, RealKernel, Rounding, dispatch_complex,
-    dispatch_complex_power, dispatch_real, dispatch_real_pi,
+    NumericStatus, Precision, RealBall, RealBallTarget, RealKernel, Rounding, approximate,
+    dispatch_complex, dispatch_complex_power, dispatch_real, dispatch_real_pi,
 };
 use kalyx::{
     Context, ErrorKind, FaultKind, Guarantee, Limits, MathState, Outcome, Request, Settled, execute,
@@ -346,9 +346,166 @@ fn numeric_status_iteration_limit_and_no_bracket(
     }
 }
 
-/// Numerical result-type and evaluation-framework cases checked for zero
-/// leaked bytes across `RUNS` repeated runs.
-fn numeric_cases() -> [NumericCase; 6] {
+/// Numerical result-type, evaluation-framework, and precision-driver cases
+/// checked for zero leaked bytes across `RUNS` repeated runs.
+fn numeric_driver_escalate_converged(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let Ok(base) = Precision::new(32, Rounding::NearestEven, context) else {
+        return ("error", None);
+    };
+    let Ok(precision) = base.with_guard_bits(0, 64, context) else {
+        return ("error", None);
+    };
+    let one = Rational::from(1_i64);
+    let two = Rational::from(2_i64);
+    let Ok(result) = approximate(
+        &precision,
+        NumericMethod::Evaluation,
+        |bits, c| {
+            if bits < 64 {
+                Ok(Settled::Value(RealBall::from_bounds(&one, &two, bits, c)?))
+            } else {
+                Ok(Settled::Value(RealBall::from_rational(&one, bits, c)?))
+            }
+        },
+        context,
+    ) else {
+        return ("error", None);
+    };
+    if result.status() != NumericStatus::Converged
+        || result.attempts() != 3
+        || result.working_bits() != 64
+        || result.guarantee() != Guarantee::Certified
+    {
+        return ("mismatch", None);
+    }
+    let summary = format!(
+        "{}:{}:{}:{}",
+        result.status(),
+        result.method(),
+        result.attempts(),
+        result.working_bits()
+    );
+    match result.into_settled() {
+        Settled::Value(_) => ("converged", Some(summary.into_bytes())),
+        _ => ("mismatch", None),
+    }
+}
+
+fn numeric_driver_insufficient_precision(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let Ok(base) = Precision::new(32, Rounding::NearestEven, context) else {
+        return ("error", None);
+    };
+    let Ok(precision) = base.with_guard_bits(0, 16, context) else {
+        return ("error", None);
+    };
+    let Ok(wide) =
+        RealBall::from_bounds(&Rational::from(0_i64), &Rational::from(1_i64), 32, context)
+    else {
+        return ("error", None);
+    };
+    let Ok(result) = approximate(
+        &precision,
+        NumericMethod::ExpSeries,
+        |bits, c| wide.enclose_exp(bits, precision.max_iterations(), c),
+        context,
+    ) else {
+        return ("error", None);
+    };
+    if result.status() != NumericStatus::InsufficientPrecision
+        || result.attempts() != 2
+        || result.enclosure().is_none()
+    {
+        return ("mismatch", None);
+    }
+    let summary = format!(
+        "{}:{}:{}",
+        result.status(),
+        result.attempts(),
+        result.working_bits()
+    );
+    match result.into_settled() {
+        Settled::State(MathState::NotConverged) => ("not_converged", Some(summary.into_bytes())),
+        _ => ("mismatch", None),
+    }
+}
+
+fn numeric_driver_iteration_limit(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let Ok(base) = Precision::new(32, Rounding::NearestEven, context) else {
+        return ("error", None);
+    };
+    let Ok(guarded) = base.with_guard_bits(16, 256, context) else {
+        return ("error", None);
+    };
+    let Ok(precision) = guarded.with_max_iterations(1, context) else {
+        return ("error", None);
+    };
+    let Ok(one) = RealBall::from_rational(&Rational::from(1_i64), 48, context) else {
+        return ("error", None);
+    };
+    let Ok(result) = approximate(
+        &precision,
+        NumericMethod::ExpSeries,
+        |bits, c| one.enclose_exp(bits, precision.max_iterations(), c),
+        context,
+    ) else {
+        return ("error", None);
+    };
+    if result.status() != NumericStatus::IterationLimit
+        || result.attempts() != 1
+        || result.working_bits() != 48
+    {
+        return ("mismatch", None);
+    }
+    let summary = format!(
+        "{}:{}:{}",
+        result.status(),
+        result.attempts(),
+        result.working_bits()
+    );
+    match result.into_settled() {
+        Settled::State(MathState::IterationLimit) => {
+            ("iteration_limit", Some(summary.into_bytes()))
+        }
+        _ => ("mismatch", None),
+    }
+}
+
+fn numeric_driver_indeterminate_domain(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let Ok(base) = Precision::new(32, Rounding::NearestEven, context) else {
+        return ("error", None);
+    };
+    let Ok(precision) = base.with_guard_bits(0, 16, context) else {
+        return ("error", None);
+    };
+    let Ok(straddling) =
+        RealBall::from_bounds(&Rational::from(-1_i64), &Rational::from(1_i64), 32, context)
+    else {
+        return ("error", None);
+    };
+    let Ok(result) = approximate(
+        &precision,
+        NumericMethod::LogSeries,
+        |bits, c| straddling.enclose_log(bits, precision.max_iterations(), c),
+        context,
+    ) else {
+        return ("error", None);
+    };
+    if result.status() != NumericStatus::IndeterminateDomain || result.attempts() != 2 {
+        return ("mismatch", None);
+    }
+    let summary = format!(
+        "{}:{}:{}",
+        result.status(),
+        result.attempts(),
+        result.working_bits()
+    );
+    match result.into_settled() {
+        Settled::State(MathState::Undecided) => ("undecided", Some(summary.into_bytes())),
+        _ => ("mismatch", None),
+    }
+}
+
+fn numeric_cases() -> [NumericCase; 10] {
     let limits = Limits::new().with_max_work(5_000_000);
     [
         NumericCase {
@@ -386,6 +543,30 @@ fn numeric_cases() -> [NumericCase; 6] {
             expected: "states",
             limits,
             job: numeric_status_iteration_limit_and_no_bracket,
+        },
+        NumericCase {
+            id: "numeric_driver_escalate_converged",
+            expected: "converged",
+            limits,
+            job: numeric_driver_escalate_converged,
+        },
+        NumericCase {
+            id: "numeric_driver_insufficient_precision",
+            expected: "not_converged",
+            limits,
+            job: numeric_driver_insufficient_precision,
+        },
+        NumericCase {
+            id: "numeric_driver_iteration_limit",
+            expected: "iteration_limit",
+            limits,
+            job: numeric_driver_iteration_limit,
+        },
+        NumericCase {
+            id: "numeric_driver_indeterminate_domain",
+            expected: "undecided",
+            limits,
+            job: numeric_driver_indeterminate_domain,
         },
     ]
 }

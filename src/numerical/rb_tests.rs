@@ -559,3 +559,457 @@ fn iteration_limit_stop_restores_reservations_for_subsequent_reserve() {
     ctx.release(caller_held);
     assert_eq!(ctx.retained(), Storage::ZERO);
 }
+
+// ---------------------------------------------------------------------------
+// Evaluation framework and precision-driver RB suite (6 inputs + 256 seeded
+// random property tests covering ResourceLimit, fake Clock deadline, and
+// rollback/state invariants).
+
+#[derive(Clone, Debug)]
+struct SteppingClock {
+    current: Arc<AtomicU64>,
+    step: u64,
+}
+
+impl SteppingClock {
+    fn new(start: u64, step: u64) -> Self {
+        Self {
+            current: Arc::new(AtomicU64::new(start)),
+            step,
+        }
+    }
+}
+
+impl Clock for SteppingClock {
+    fn now(&mut self) -> u64 {
+        self.current.fetch_add(self.step, AtomicOrdering::SeqCst)
+    }
+
+    fn fork(&self) -> Box<dyn Clock> {
+        Box::new(self.clone())
+    }
+}
+
+/// Evaluates `x^3 + 2*x^2 - 5*x + 1` generically over any [`EvalTarget`].
+fn eval_cubic<T: EvalTarget>(
+    target: &T,
+    x: &T::Element,
+    context: &mut Context,
+) -> Result<T::Element> {
+    let x3 = target.power_u64(x, 3, context)?;
+    let x2 = target.power_u64(x, 2, context)?;
+    let two = target.from_integer(&Integer::from(2_i64), context)?;
+    let five = target.from_integer(&Integer::from(5_i64), context)?;
+    let one = target.one(context)?;
+    let two_x2 = target.multiply(&two, &x2, context)?;
+    let five_x = target.multiply(&five, x, context)?;
+    let s1 = target.add(&x3, &two_x2, context)?;
+    let s2 = target.subtract(&s1, &five_x, context)?;
+    target.add(&s2, &one, context)
+}
+
+// RB input 1: exact ring via blanket EvalTarget implementation.
+#[test]
+fn rb_framework_01_exact_ring_eval_target() {
+    let x = q(3, 5);
+    let expected = {
+        let mut c = ample_ctx();
+        eval_cubic(&crate::coefficient::Rationals, &x, &mut c).unwrap()
+    };
+    check_rb("EvalTarget::<Rationals> cubic at 3/5", |ctx| {
+        let got = eval_cubic(&crate::coefficient::Rationals, &x, ctx)?;
+        assert_eq!(got, expected);
+        let cost = crate::coefficient::Rationals.measure(&got);
+        bound(cost, ctx)?;
+        Ok(())
+    });
+}
+
+// RB input 2: converged ball via single-round `approximate`.
+#[test]
+fn rb_framework_02_converged_ball_approximate() {
+    let precision = Precision::new(32, Rounding::NearestEven, &mut ample_ctx())
+        .unwrap()
+        .with_guard_bits(16, 64, &mut ample_ctx())
+        .unwrap();
+    let half = q(1, 2);
+    check_rb("approximate(RealBall::enclose_exp, 1/2, 32 bits)", |ctx| {
+        let res = approximate(
+            &precision,
+            NumericMethod::ExpSeries,
+            |bits, c| {
+                let arg = RealBall::from_rational(&half, bits, c)?;
+                arg.enclose_exp(bits, precision.max_iterations(), c)
+            },
+            ctx,
+        )?;
+        assert_eq!(res.status(), NumericStatus::Converged);
+        assert_eq!(res.attempts(), 1);
+        Ok(())
+    });
+}
+
+// RB input 3: multi-round escalation with per-round cancellation AND 1..=K
+// per-charge-point cancellation returning `Cancelled`.
+#[test]
+fn rb_framework_03_multi_round_escalation_per_round_and_every_charge_cancel() {
+    let precision = Precision::new(32, Rounding::NearestEven, &mut ample_ctx())
+        .unwrap()
+        .with_guard_bits(0, 64, &mut ample_ctx())
+        .unwrap();
+    let one = q(1, 1);
+    let wide_hi = q(2, 1);
+
+    // Operation that escalates across 3 rounds (32 -> 48 -> 64 bits) before
+    // converging at working_bits >= 64.
+    let run_multi_round = |ctx: &mut Context| -> Result<NumericResult<RealBall>> {
+        approximate(
+            &precision,
+            NumericMethod::Evaluation,
+            |bits, c| {
+                if bits < 64 {
+                    // Wide ball -> assessment returns InsufficientPrecision -> Retry.
+                    Ok(Settled::Value(RealBall::from_bounds(
+                        &one, &wide_hi, bits, c,
+                    )?))
+                } else {
+                    // Exact point -> assessment returns Converged -> Done.
+                    Ok(Settled::Value(RealBall::from_rational(&one, bits, c)?))
+                }
+            },
+            ctx,
+        )
+    };
+
+    // Full RB check: exact work/nodes/bytes, -1 on each, and 1..=K cancel.
+    check_rb("approximate multi-round escalation (3 rounds)", |ctx| {
+        let res = run_multi_round(ctx)?;
+        assert_eq!(res.status(), NumericStatus::Converged);
+        assert_eq!(res.attempts(), 3);
+        assert_eq!(res.working_bits(), 64);
+        Ok(())
+    });
+
+    // Explicit per-round cancellation: inject cancellation at the start of
+    // round 1, round 2, and round 3, verifying each returns Cancelled and
+    // preserves retained().
+    for cancel_round in 1..=3_usize {
+        let flag = CancelFlag::new();
+        let mut ctx = Context::new(Limits::new().with_max_work(5_000_000), flag.clone());
+        let held = ctx.reserve(CALLER_RESERVED).unwrap();
+        let mut round_seen = 0_usize;
+        let err = approximate(
+            &precision,
+            NumericMethod::Evaluation,
+            |bits, c| {
+                round_seen += 1;
+                if round_seen == cancel_round {
+                    flag.cancel();
+                }
+                // Next charge inside the round (or next round entry) must observe cancel.
+                c.charge(1)?;
+                if bits < 64 {
+                    Ok(Settled::Value(RealBall::from_bounds(
+                        &one, &wide_hi, bits, c,
+                    )?))
+                } else {
+                    Ok(Settled::Value(RealBall::from_rational(&one, bits, c)?))
+                }
+            },
+            &mut ctx,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.kind(),
+            ErrorKind::Cancelled,
+            "per-round cancel on round {cancel_round}"
+        );
+        assert_eq!(round_seen, cancel_round);
+        assert_eq!(ctx.retained(), CALLER_RESERVED);
+        ctx.release(held);
+    }
+}
+
+// RB input 4: Undecided and InsufficientPrecision outcomes via `approximate`.
+#[test]
+fn rb_framework_04_undecided_and_insufficient_precision() {
+    let precision = Precision::new(32, Rounding::NearestEven, &mut ample_ctx())
+        .unwrap()
+        .with_guard_bits(0, 16, &mut ample_ctx())
+        .unwrap();
+    let wide = real_ball(q(0, 1), q(1, 1), 32);
+    let straddling = real_ball(q(-1, 1), q(1, 1), 32);
+
+    check_rb("approximate -> InsufficientPrecision (2 rounds)", |ctx| {
+        let res = approximate(
+            &precision,
+            NumericMethod::ExpSeries,
+            |bits, c| wide.enclose_exp(bits, precision.max_iterations(), c),
+            ctx,
+        )?;
+        assert_eq!(res.status(), NumericStatus::InsufficientPrecision);
+        assert_eq!(res.attempts(), 2);
+        assert_eq!(res.into_settled().state(), Some(MathState::NotConverged));
+        Ok(())
+    });
+
+    check_rb(
+        "approximate -> Undecided / IndeterminateDomain (2 rounds)",
+        |ctx| {
+            let res = approximate(
+                &precision,
+                NumericMethod::LogSeries,
+                |bits, c| straddling.enclose_log(bits, precision.max_iterations(), c),
+                ctx,
+            )?;
+            assert_eq!(res.status(), NumericStatus::IndeterminateDomain);
+            assert_eq!(res.attempts(), 2);
+            assert_eq!(res.into_settled().state(), Some(MathState::Undecided));
+            Ok(())
+        },
+    );
+}
+
+// RB input 5: IterationLimit stops without escalating precision.
+#[test]
+fn rb_framework_05_iteration_limit() {
+    let precision = Precision::new(32, Rounding::NearestEven, &mut ample_ctx())
+        .unwrap()
+        .with_guard_bits(16, 256, &mut ample_ctx())
+        .unwrap()
+        .with_max_iterations(1, &mut ample_ctx())
+        .unwrap();
+    let one = real_ball(q(1, 1), q(1, 1), 48);
+
+    check_rb("approximate -> IterationLimit (no escalation)", |ctx| {
+        let res = approximate(
+            &precision,
+            NumericMethod::ExpSeries,
+            |bits, c| one.enclose_exp(bits, precision.max_iterations(), c),
+            ctx,
+        )?;
+        assert_eq!(res.status(), NumericStatus::IterationLimit);
+        assert_eq!(res.attempts(), 1);
+        assert_eq!(res.working_bits(), 48);
+        assert_eq!(res.into_settled().state(), Some(MathState::IterationLimit));
+        Ok(())
+    });
+}
+
+// RB input 6: deep framework evaluation and multi-round escalation on a 2 MiB stack thread.
+#[test]
+fn rb_framework_06_two_mib_stack_thread() {
+    let handle = std::thread::Builder::new()
+        .name("numerical-framework-2mib".into())
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let mut c = Context::new(
+                Limits::new()
+                    .with_max_work(50_000_000)
+                    .with_max_nodes(32_768)
+                    .with_max_storage_bytes(2_097_152),
+                CancelFlag::new(),
+            );
+            let precision = Precision::new(64, Rounding::NearestEven, &mut c)
+                .unwrap()
+                .with_guard_bits(0, 64, &mut c)
+                .unwrap();
+
+            // Chained EvalTarget evaluations on RealBallTarget and ComplexBallTarget.
+            let rt = RealBallTarget::new(64, &mut c).unwrap();
+            let mut acc = rt.from_rational(&q(1, 1), &mut c).unwrap();
+            let step = rt.from_rational(&q(1, 1024), &mut c).unwrap();
+            for _ in 0..256 {
+                acc = rt.add(&acc, &step, &mut c).unwrap();
+            }
+            assert!(acc.contains(&q(5, 4), &mut c).unwrap());
+
+            let ct = ComplexBallTarget::new(64, &mut c).unwrap();
+            let mut cacc = ct.from_rational(&q(1, 2), &mut c).unwrap();
+            let cstep = ct.from_rational(&q(1, 512), &mut c).unwrap();
+            for _ in 0..128 {
+                cacc = ct.add(&cacc, &cstep, &mut c).unwrap();
+            }
+            assert!(cacc.real().contains(&q(3, 4), &mut c).unwrap());
+
+            // Multi-round approximate escalation on the same 2 MiB thread.
+            let half = q(1, 2);
+            let res = approximate(
+                &precision,
+                NumericMethod::TrigSeries,
+                |bits, ctx| {
+                    let arg = RealBall::from_rational(&half, bits, ctx)?;
+                    arg.enclose_sin(bits, precision.max_iterations(), ctx)
+                },
+                &mut c,
+            )
+            .unwrap();
+            assert_eq!(res.status(), NumericStatus::Converged);
+        })
+        .expect("spawn 2 MiB stack thread");
+    handle.join().expect("2 MiB stack thread panicked");
+}
+
+// 256 fixed-seed randomized property tests covering ResourceLimit, fake Clock
+// deadline, cancellation precedence, and rollback/state invariants.
+#[test]
+fn rb_framework_256_seeded_random_resource_deadline_and_rollback() {
+    let mut rng = SplitMix::new(0x4b41_4c59_5830_3304);
+    let mut deadline_hits = 0_usize;
+    let mut limit_hits = 0_usize;
+    let mut cancel_hits = 0_usize;
+    let mut converged_hits = 0_usize;
+    let mut state_hits = 0_usize;
+
+    let work_table = [1_u64, 5, 25, 200, 5_000, 200_000, 2_000_000];
+    let nodes_table = [2_u64, 8, 32, 256, 8_192];
+    let bytes_table = [32_u64, 128, 1_024, 16_384, 262_144];
+    let bits_cap_table = [16_u64, 64, 256, 4_096];
+
+    for case in 0..256_usize {
+        let req_bits = [8_u32, 16, 24, 32][(rng.next() as usize) % 4];
+        let init_guard = [0_u32, 8, 16][(rng.next() as usize) % 3];
+        let max_guard = init_guard + [0_u32, 16, 32][(rng.next() as usize) % 3];
+        let max_iter = [0_usize, 1, 2, 16, 64][(rng.next() as usize) % 5];
+
+        let mut setup = ample_ctx();
+        let precision = Precision::new(req_bits, Rounding::NearestEven, &mut setup)
+            .unwrap()
+            .with_guard_bits(init_guard, max_guard, &mut setup)
+            .unwrap()
+            .with_max_iterations(max_iter, &mut setup)
+            .unwrap();
+
+        let limits = Limits::new()
+            .with_max_work(work_table[(rng.next() as usize) % work_table.len()])
+            .with_max_nodes(nodes_table[(rng.next() as usize) % nodes_table.len()])
+            .with_max_storage_bytes(bytes_table[(rng.next() as usize) % bytes_table.len()])
+            .with_max_integer_bits(bits_cap_table[(rng.next() as usize) % bits_cap_table.len()])
+            .with_max_exponent(16);
+
+        // Configure fake Clock deadline and/or CountingProbe cancellation deterministically.
+        let mode = case % 6;
+        let clock = SteppingClock::new(10, 5);
+        let probe = if mode == 4 {
+            CountingProbe::after(rng.next() % 8)
+        } else {
+            CountingProbe::never()
+        };
+        let mut ctx = Context::with_observers(limits, Box::new(clock), Box::new(probe));
+        if mode == 2 || mode == 3 {
+            // Short deadline triggered by SteppingClock during charges.
+            ctx = ctx.with_deadline(15 + (rng.next() % 25));
+        } else if mode == 5 {
+            // Already-expired deadline.
+            ctx = ctx.with_deadline(0);
+        }
+
+        let held = ctx.reserve(CALLER_RESERVED).ok();
+        let expected_retained = if held.is_some() {
+            CALLER_RESERVED
+        } else {
+            Storage::ZERO
+        };
+
+        let a = rng.small_real_ball();
+        let b = rng.small_real_ball();
+        let za = ComplexBall::new(&a, &b, &mut ample_ctx()).unwrap();
+        let x_rat = rng.small_rational();
+
+        let outcome: Result<Option<NumericStatus>> = match case % 8 {
+            0 => {
+                // Exact ring EvalTarget.
+                eval_cubic(&crate::coefficient::Rationals, &x_rat, &mut ctx).map(|_| None)
+            }
+            1 => {
+                // RealBallTarget EvalTarget.
+                RealBallTarget::new(req_bits, &mut ctx)
+                    .and_then(|t| eval_cubic(&t, &a, &mut ctx))
+                    .map(|_| None)
+            }
+            2 => {
+                // ComplexBallTarget EvalTarget.
+                ComplexBallTarget::new(req_bits, &mut ctx)
+                    .and_then(|t| eval_cubic(&t, &za, &mut ctx))
+                    .map(|_| None)
+            }
+            3 => approximate(
+                &precision,
+                NumericMethod::ExpSeries,
+                |bits, c| a.enclose_exp(bits, precision.max_iterations(), c),
+                &mut ctx,
+            )
+            .map(|r| Some(r.status())),
+            4 => approximate(
+                &precision,
+                NumericMethod::LogSeries,
+                |bits, c| a.enclose_log(bits, precision.max_iterations(), c),
+                &mut ctx,
+            )
+            .map(|r| Some(r.status())),
+            5 => approximate(
+                &precision,
+                NumericMethod::TrigSeries,
+                |bits, c| a.enclose_sin(bits, precision.max_iterations(), c),
+                &mut ctx,
+            )
+            .map(|r| Some(r.status())),
+            6 => approximate(
+                &precision,
+                NumericMethod::ComplexExp,
+                |bits, c| za.enclose_exp(bits, precision.max_iterations(), c),
+                &mut ctx,
+            )
+            .map(|r| Some(r.status())),
+            _ => {
+                // Deliberate IterationLimit stop check: must never escalate beyond 1 attempt.
+                let mut calls = 0_usize;
+                let res = approximate::<RealBall, _>(
+                    &precision,
+                    NumericMethod::Evaluation,
+                    |_bits, c| {
+                        calls += 1;
+                        let _tmp = c.reserve(Storage::new(1, 8))?;
+                        c.charge(1)?;
+                        Ok(Settled::State(MathState::IterationLimit))
+                    },
+                    &mut ctx,
+                );
+                assert!(
+                    calls <= 1,
+                    "case {case}: IterationLimit escalated to {calls} attempts"
+                );
+                res.map(|r| Some(r.status()))
+            }
+        };
+
+        assert_no_parameter_limit(&outcome, case);
+        match &outcome {
+            Ok(Some(NumericStatus::Converged)) => converged_hits += 1,
+            Ok(Some(_)) => state_hits += 1,
+            Ok(None) => converged_hits += 1,
+            Err(err) => match err.kind() {
+                ErrorKind::DeadlineExceeded => deadline_hits += 1,
+                ErrorKind::ResourceLimit => limit_hits += 1,
+                ErrorKind::Cancelled => cancel_hits += 1,
+                ErrorKind::Fault(FaultKind::OutsideDomain | FaultKind::DivisionByZero) => {}
+                other => panic!("case {case}: unexpected error kind {other:?}: {err}"),
+            },
+        }
+        assert_eq!(
+            ctx.retained(),
+            expected_retained,
+            "case {case} leaked retained storage"
+        );
+        if let Some(token) = held {
+            ctx.release(token);
+        }
+        assert_eq!(ctx.retained(), Storage::ZERO);
+    }
+
+    assert!(deadline_hits > 0, "expected fake-clock deadline triggers");
+    assert!(limit_hits > 0, "expected resource-limit triggers");
+    assert!(cancel_hits > 0, "expected cancellation triggers");
+    assert!(converged_hits > 0, "expected converged outcomes");
+    assert!(state_hits > 0, "expected non-converged mathematical states");
+}

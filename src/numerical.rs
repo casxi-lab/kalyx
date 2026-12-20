@@ -9,6 +9,7 @@
 //! charges every arithmetic and series step deterministically through
 //! `Context`.
 
+mod driver;
 pub(crate) mod elementary;
 mod framework;
 mod interval;
@@ -27,6 +28,7 @@ use crate::context::{Storage, StorageCost};
 use crate::number::Rational;
 use crate::{Context, Error, FaultKind, LimitField, LimitScope, MathState, Result, Settled};
 
+pub use driver::{CertifiedEnclosure, approximate};
 pub use framework::{
     ComplexBallTarget, ComplexKernel, EvalTarget, RealBallTarget, RealKernel, dispatch_complex,
     dispatch_complex_abs, dispatch_complex_argument, dispatch_complex_power, dispatch_real,

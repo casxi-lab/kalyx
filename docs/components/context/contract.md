@@ -268,9 +268,11 @@ temporaries below zero.
   with user functions and programs, planned for 0.3, which rewrite its
   wording on these rules.
 - **CTX-R09, iteration caps are result states,** belongs to the
-  [errors and result states](../errors/contract.md#ctx-r09); the result
-  states of iterative methods come with the numerical kernel and evaluation
-  framework, planned for 0.3.
+  [errors and result states](../errors/contract.md#ctx-r09) and is implemented
+  in the [numerical kernel and evaluation framework](../numerical/contract.md):
+  reaching an iteration cap settles to `Settled::State(MathState::IterationLimit)`
+  without escalating precision or turning the cap into an error, and every
+  future iterative method follows this rule.
 
 ## Rules
 

@@ -1,11 +1,13 @@
 # Numerical kernel and evaluation framework
 
 This contract states the extractability module list, core rules, charging
-formulas, evaluation framework and result-type interfaces, and deferred scope
-for the `kalyx::numerical` component: the provable-subset numerical kernel
-(`src/numerical.rs`, `src/numerical/interval.rs`, `src/numerical/summer.rs`,
-and `src/numerical/elementary.rs`) and the tier A1 evaluation framework and
-result types (`src/numerical/framework.rs` and `src/numerical/result.rs`). The
+formulas, evaluation framework, result-type and precision-driver interfaces,
+offline reference fixtures, and deferred scope for the `kalyx::numerical`
+component: the provable-subset numerical kernel (`src/numerical.rs`,
+`src/numerical/interval.rs`, `src/numerical/summer.rs`, and
+`src/numerical/elementary.rs`) and the tier A1 evaluation framework, result
+types, and single precision-escalation driver (`src/numerical/framework.rs`,
+`src/numerical/result.rs`, and `src/numerical/driver.rs`). The
 [architecture](../../architecture.md#later-foundations) places the numerical
 kernel in release 0.3 at tier A2 for inclusion (with a planned tier A3 upgrade
 for the series summer) and the evaluation framework at tier A1, the
@@ -28,9 +30,14 @@ evaluation target trait and elementary kernel dispatch (`EvalTarget`,
 `dispatch_real`, `dispatch_real_pi`, `dispatch_complex`,
 `dispatch_complex_abs`, `dispatch_complex_argument`, `dispatch_complex_power`),
 and numerical result types and convergence assessment (`NumericStatus`,
-`NumericMethod`, `NumericResult`, `assess_real`, `assess_complex`). The single
-precision-escalation driver, offline reference fixtures, and numerical commands
-follow in release 0.3 under the planned rules below.
+`NumericMethod`, `NumericResult`, `assess_real`, `assess_complex`), the single
+crate-wide precision-escalation driver (`escalate_precision`, `AttemptOutcome`,
+`EscalationResult`, `EscalationOutcome`) wired through its sole release 0.3
+production caller (`approximate`, `CertifiedEnclosure`), and the 360 frozen
+offline reference rows (`tests/fixtures/mpmath-elementary.tsv`,
+`tests/fixtures/mpmath-registry-random.tsv`, and
+`tests/fixtures/dlmf-elementary.tsv`). The numerical commands (`precision`,
+`ball`, `round`, `approx`) follow in release 0.3.
 
 ## Core rules
 
@@ -97,9 +104,9 @@ follow in release 0.3 under the planned rules below.
   the dominating field (`IntegerBits` or `Exponent`) with the effective allowed
   value.
 - **No machine floating point.** `RealBall::from_f64` is omitted; rational
-  enclosures are constructed from exact `Rational` values only. The 13
-  crate-internal wrapper methods whose names would otherwise match platform
-  math library functions use the `enclose_` prefix (`enclose_exp`,
+  enclosures are constructed from exact `Rational` values only. The 13 public
+  enclosure methods whose names would otherwise match platform math library
+  functions use the `enclose_` prefix (`enclose_exp`,
   `enclose_log`, `enclose_atan`, `enclose_asin`, `enclose_acos`, `enclose_sin`,
   `enclose_cos`, `enclose_tan` on `RealBall`; `enclose_exp`, `enclose_log`,
   `enclose_sin`, `enclose_cos`, `enclose_tan` on `ComplexBall`) so the
@@ -237,19 +244,23 @@ Every variant of `NumericStatus` maps deterministically to `Settled`:
 | `NumericStatus::NoBracket` | `no_bracket` | `Settled::State(MathState::NotApplicable)` | `status_no_bracket_maps_to_not_applicable` |
 
 Allocation leak freedom (`0` bytes leaked across repeated runs for all five
-`NumericStatus` variants, `EvalTarget`, and elementary kernel dispatch) is
-verified by `checks/allocation/src/main.rs` (`numeric_cases`).
+`NumericStatus` variants, `EvalTarget`, elementary kernel dispatch, and
+multi-round precision escalation through `approximate`) is verified by
+`checks/allocation/src/main.rs` (`numeric_cases`).
 
-## Planned release 0.3 precision driver, reference fixtures, and commands
+## Single precision-escalation driver and offline reference fixtures
 
-The single precision-escalation driver, offline reference fixtures, and
-numerical commands (`precision`, `ball`, `round`, `approx`) follow in release
-0.3 at tier A1 (outside the provable Rust subset `paths` block below).
+The single precision-escalation driver (`src/numerical/driver.rs`) and offline
+reference fixtures (`tests/fixtures/{mpmath-elementary,mpmath-registry-random,dlmf-elementary}.tsv`)
+are implemented at tier A1 (outside the provable Rust subset `paths` block
+below); the numerical commands (`precision`, `ball`, `round`, `approx`) follow
+in release 0.3.
 
 ### Single precision-escalation driver
 
-The crate contains strictly one precision-escalation loop, verified
-mechanically by a structural check:
+The crate contains strictly one precision-escalation loop, implemented in
+`src/numerical/driver.rs` and verified mechanically by
+`crate_contains_exactly_one_precision_escalation_loop` (`tests/numerical.rs`):
 
 ```rust
 /// Result of one working-precision attempt inside the single precision driver.
@@ -319,21 +330,39 @@ Driver invariants:
 - **Separation of assessment from kernels.** `InsufficientPrecision` is
   produced only by evaluation/convergence assessment, never by the underlying
   elementary enclosure kernels.
+- **Driver invariant, mutant, and RB tests.**
+  - `insufficient_precision_is_produced_only_by_assessment_and_never_as_error`
+    (`src/numerical/driver.rs`) and
+    `insufficient_precision_is_only_constructed_in_result_assessment`
+    (`tests/numerical.rs`)
+  - `iteration_limit_never_escalates_precision` (`src/numerical/driver.rs`)
+  - `all_escalation_attempts_share_one_single_context` (`src/numerical/driver.rs`)
+  - `negative_tolerance_accepted_mutant_is_rejected_at_zero_work`
+    (`src/numerical/driver.rs`)
+  - `guard_sequence_is_strictly_increasing_and_terminates_at_max_guard`
+    (`src/numerical/driver.rs`)
+  - `only_approximate_calls_escalate_precision_in_release_0_3`
+    (`tests/numerical.rs`, asserting call-site count = 1)
+  - `rb_framework_01_exact_ring_eval_target` through
+    `rb_framework_06_two_mib_stack_thread` and
+    `rb_framework_256_seeded_random_resource_deadline_and_rollback`
+    (`src/numerical/rb_tests.rs`).
 
-### Caller usage patterns and forward obligation
+### Caller usage patterns and forward obligations
 
 1. **Release 0.3 `approximate` (sole production caller in release 0.3,
-   verified mechanically to have call-site count = 1).** Passes shared
-   `&mut Context` and `Precision` to `escalate_precision`. At each `bits`
-   attempt, evaluates the expression enclosure (`Result<Settled<ComplexBall>>`):
-   on `Settled::Value(ball)`, the convergence assessor checks tolerances and
-   returns `AttemptOutcome::Done(result)` if converged or
-   `AttemptOutcome::Retry(not_converged_result)` if precision is insufficient;
-   on `Settled::State(MathState::Undecided)`, returns
+   verified mechanically by
+   `only_approximate_calls_escalate_precision_in_release_0_3` to have
+   call-site count = 1).** Passes shared `&mut Context` and `Precision` to
+   `escalate_precision`. At each `bits` attempt, evaluates the certified
+   enclosure (`Result<Settled<T>>` for `T: CertifiedEnclosure`, covering
+   `RealBall` and `ComplexBall`): on `Settled::Value(ball)`, the convergence
+   assessor checks tolerances and returns `AttemptOutcome::Done(result)` if
+   converged or `AttemptOutcome::Retry(not_converged_result)` if precision is
+   insufficient; on `Settled::State(MathState::Undecided)`, returns
    `AttemptOutcome::Retry(undecided_result)`; on
-   `Settled::State(MathState::IterationLimit)`, returns
-   `AttemptOutcome::Stop { state: MathState::IterationLimit, fallback: None }`
-   without escalating.
+   `Settled::State(MathState::IterationLimit)` or `MathState::NotApplicable`,
+   returns `AttemptOutcome::Stop { state, fallback: None }` without escalating.
 2. **Release 0.6 `sign_at` (rigorous single-point sign decision).**
    Substitutes an exact rational point to form a closed expression `point` and
    calls `escalate_precision`. At `bits`, if the enclosure is real with lower
@@ -362,10 +391,11 @@ Driver invariants:
    subdivision or series iteration cap is reached (structurally preventing
    guard-bit escalation on iteration caps), and `Retry(result)` on
    `InsufficientPrecision` or `MathState::Undecided`.
-5. **Forward obligation.** Release 0.6 numerical matrix verification,
-   initial-value problems, fitting, and optimization routines MUST reuse
-   `escalate_precision` whenever they escalate working precision and MUST NOT
-   introduce a separate precision-escalation loop.
+5. **Forward obligations.** When matrix verification, initial-value problem
+   (IVP) solvers, fitting, and optimization routines are ported in later
+   releases, all of their precision-escalation rules MUST reuse
+   `escalate_precision` and MUST NOT introduce a separate precision-escalation
+   loop.
 
 ### Guarantee and output-line integration
 
@@ -432,6 +462,12 @@ and width at `bits = 128` and `bits = 160`:
   - NIST DLMF is a U.S. Government work in the public domain (17 U.S.C.
     Section 105; mathematical constants and identities are factual data), with
     NIST attribution in the header and per-row `dlmf_citation` retained.
+- **Verification tests (`tests/numerical.rs`, pure `Rational` arithmetic with
+  zero floating point across all 360 rows at `bits = 128` and `bits = 160`
+  covering all 19 elementary kernels plus `RealBall::abs` = 20 kernels):**
+  - `mpmath_elementary_220_rows_enclosed_at_128_and_160_bits` (220 rows)
+  - `mpmath_registry_random_110_rows_enclosed_at_128_and_160_bits` (110 rows)
+  - `dlmf_elementary_30_rows_enclosed_at_128_and_160_bits` (30 rows).
 
 ### Specification backlog and mutant disposition
 
@@ -460,8 +496,8 @@ non-recursive `atan_unit`/`atan_positive`, `match` on `Ordering`, `Option`, and
 `div_euclid`, bound checks and lossless `as` casts in place of `try_from`, and
 exact `Storage` accounting without `div_ceil`. The tier A1 evaluation framework
 (`src/numerical/framework.rs`), numerical result types
-(`src/numerical/result.rs`), and planned single precision driver
-(`escalate_precision`) remain outside the module list below.
+(`src/numerical/result.rs`), and single precision-escalation driver
+(`src/numerical/driver.rs`) remain outside the module list below.
 
 The module list of the component checked by the `subset` step of
 `cargo xtask check` holds the four numerical kernel modules:
@@ -477,7 +513,7 @@ src/numerical/elementary.rs
 
 | Capability | Planned release | Notes |
 | --- | --- | --- |
-| Single precision-escalation driver (`escalate_precision`), offline reference fixtures, and numerical commands (`precision`, `ball`, `round`, `approx`) | 0.3 | Next change of release 0.3; evaluation framework, result types, and method echo are implemented above. |
+| Numerical commands (`precision`, `ball`, `round`, `approx`) | 0.3 | Next change of release 0.3; numerical kernel, evaluation framework, result types, method echo, single precision driver, and offline reference fixtures are implemented above. |
 | Midpoint-radius balls | 0.5 | Deferred to evaluation and admissibility review in release 0.5; release 0.3 uses rational-endpoint enclosures. |
 | Binary splitting and hypergeometric series | 0.5 | Deferred to evaluator families in release 0.5. |
 | Four numerical evaluator families (asymptotic expansion, recurrences and continued fractions, binary splitting, hypergeometric evaluation) | 0.5 | Deferred to special-function evaluation in release 0.5. |
@@ -487,7 +523,7 @@ src/numerical/elementary.rs
 
 None: all numerical kernel modules (`src/numerical.rs`,
 `src/numerical/interval.rs`, `src/numerical/summer.rs`, and
-`src/numerical/elementary.rs`), evaluation framework and result modules
-(`src/numerical/framework.rs` and `src/numerical/result.rs`), and their tests
-follow every rule above with zero deviations (including method echo on all
-elementary kernels).
+`src/numerical/elementary.rs`), evaluation framework, result, and driver modules
+(`src/numerical/framework.rs`, `src/numerical/result.rs`, and
+`src/numerical/driver.rs`), and their tests follow every rule above with zero
+deviations (including method echo on all elementary kernels).

@@ -1067,4 +1067,167 @@ mod tests {
         assert_eq!(ok_complex.status(), NumericStatus::Converged);
         assert_eq!(ok_complex.enclosure(), Some(&both_tight));
     }
+
+    #[test]
+    fn assess_handles_zero_relative_tolerance_and_large_magnitude_relative_scaling() {
+        let mut c = ctx();
+        let base = Precision::new(32, Rounding::NearestEven, &mut c).unwrap();
+        let zero = Rational::from(0_i64);
+        let one_thousandth = rat(1, 1_000, &mut c);
+
+        // Zero relative tolerance: only absolute tolerance applies, even at large magnitude.
+        let abs_only = base
+            .with_tolerances(&one_thousandth, &zero, &mut c)
+            .unwrap();
+        let wide_large = RealBall::from_bounds(
+            &Rational::from(1_000_i64),
+            &rat(100_001, 100, &mut c),
+            64,
+            &mut c,
+        )
+        .unwrap();
+        let tight_large = RealBall::from_bounds(
+            &Rational::from(1_000_i64),
+            &rat(2_000_001, 2_000, &mut c),
+            64,
+            &mut c,
+        )
+        .unwrap();
+
+        let res_wide = assess_real(
+            wide_large.clone(),
+            &abs_only,
+            NumericMethod::Evaluation,
+            64,
+            1,
+            &mut c,
+        )
+        .unwrap();
+        assert_eq!(res_wide.status(), NumericStatus::InsufficientPrecision);
+
+        let res_tight = assess_real(
+            tight_large.clone(),
+            &abs_only,
+            NumericMethod::Evaluation,
+            64,
+            1,
+            &mut c,
+        )
+        .unwrap();
+        assert_eq!(res_tight.status(), NumericStatus::Converged);
+
+        let complex_mixed = ComplexBall::new(&tight_large, &wide_large, &mut c).unwrap();
+        let res_cmplx = assess_complex(
+            complex_mixed,
+            &abs_only,
+            NumericMethod::Evaluation,
+            64,
+            1,
+            &mut c,
+        )
+        .unwrap();
+        assert_eq!(res_cmplx.status(), NumericStatus::InsufficientPrecision);
+
+        // Large-magnitude relative scaling (abs = 0, rel = 1/1000):
+        // threshold = (1/1000) * max(|lo|, |hi|).
+        let rel_only = base
+            .with_tolerances(&zero, &one_thousandth, &mut c)
+            .unwrap();
+        let pos_ok = RealBall::from_bounds(
+            &Rational::from(1_000_000_i64),
+            &Rational::from(1_000_500_i64),
+            64,
+            &mut c,
+        )
+        .unwrap();
+        let pos_too_wide = RealBall::from_bounds(
+            &Rational::from(1_000_000_i64),
+            &Rational::from(1_002_000_i64),
+            64,
+            &mut c,
+        )
+        .unwrap();
+        let neg_ok = RealBall::from_bounds(
+            &Rational::from(-1_000_500_i64),
+            &Rational::from(-1_000_000_i64),
+            64,
+            &mut c,
+        )
+        .unwrap();
+        let neg_too_wide = RealBall::from_bounds(
+            &Rational::from(-1_002_000_i64),
+            &Rational::from(-1_000_000_i64),
+            64,
+            &mut c,
+        )
+        .unwrap();
+
+        assert_eq!(
+            assess_real(
+                pos_ok.clone(),
+                &rel_only,
+                NumericMethod::Evaluation,
+                64,
+                1,
+                &mut c
+            )
+            .unwrap()
+            .status(),
+            NumericStatus::Converged
+        );
+        assert_eq!(
+            assess_real(
+                pos_too_wide,
+                &rel_only,
+                NumericMethod::Evaluation,
+                64,
+                1,
+                &mut c
+            )
+            .unwrap()
+            .status(),
+            NumericStatus::InsufficientPrecision
+        );
+        assert_eq!(
+            assess_real(
+                neg_ok.clone(),
+                &rel_only,
+                NumericMethod::Evaluation,
+                64,
+                1,
+                &mut c
+            )
+            .unwrap()
+            .status(),
+            NumericStatus::Converged
+        );
+        assert_eq!(
+            assess_real(
+                neg_too_wide,
+                &rel_only,
+                NumericMethod::Evaluation,
+                64,
+                1,
+                &mut c
+            )
+            .unwrap()
+            .status(),
+            NumericStatus::InsufficientPrecision
+        );
+
+        let complex_large = ComplexBall::new(&pos_ok, &neg_ok, &mut c).unwrap();
+        assert_eq!(
+            assess_complex(
+                complex_large,
+                &rel_only,
+                NumericMethod::Evaluation,
+                64,
+                1,
+                &mut c
+            )
+            .unwrap()
+            .status(),
+            NumericStatus::Converged
+        );
+    }
 }

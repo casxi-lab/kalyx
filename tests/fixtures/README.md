@@ -638,3 +638,21 @@ provenance comment headers:
   `92d457ea572af1d219d588d1e4e035d2bca5cec9bc2036229cb3d26880558b41`; 200 data
   rows SHA-256
   `53ed2d8e93fbb82a55a0d1ae4887f58ce90df6ed15ce7c3ec3ebb4bc433b1ee7`).
+
+Three offline numerical elementary-kernel reference fixtures (360 total data
+rows, verified in pure `Rational` arithmetic with zero floating point at
+`bits = 128` and `bits = 160` by `tests/numerical.rs`, with schemas documented
+in [the numerical contract](../../docs/components/numerical/contract.md#offline-reference-fixtures-and-license-disposition)):
+
+- `mpmath-elementary.tsv` (220 data rows, 10 columns, 4 `#`-prefixed metadata
+  header lines; `mpmath==1.3.0` BSD-3-Clause offline generation at `mp.dps=80`
+  with 50-significant-digit outward decimal brackets covering all 11 real
+  functions, `pi`, all 10 complex kernels, and 7 boundary rows).
+- `mpmath-registry-random.tsv` (110 data rows, 10 columns, 4 `#`-prefixed
+  metadata header lines; `mpmath==1.3.0` BSD-3-Clause deterministic
+  SplitMix64-seeded offline generation at `mp.dps=80` with 50-significant-digit
+  outward decimal brackets, 10 points for each of the 11 registered functions).
+- `dlmf-elementary.tsv` (30 data rows, 8 columns, 4 `#`-prefixed metadata
+  header lines; NIST DLMF public-domain constants and special values under
+  17 U.S.C. Section 105 with per-row `dlmf_citation` and 45-significant-digit
+  outward decimal brackets).
