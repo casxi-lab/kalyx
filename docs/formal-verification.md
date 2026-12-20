@@ -48,7 +48,7 @@ hand-written Lean: today the qualification proofs and the definitions that
 they use, and the specifications of the coefficient fields, of the term core,
 of the polynomials and of the multivariate polynomials with their statements,
 replays and the theorems of their statements, whose state
-`verification/statements.json` records (155 proved statements, 0 planned).
+`verification/statements.json` records (203 proved statements, 0 planned).
 `verification/open.json` holds 67 open obligations across the five carried A3
 target components (45 targeted at release `0.3` and 22 deferred to release
 `0.4`); `cargo xtask formal check` checks those tables, `open.json` (up to
@@ -67,9 +67,9 @@ Release 0.3 synchronizes the proof tooling, closes the sharded proof gate, and
 updates the carried open obligations to function-level `0.3` and `0.4` stages.
 No Rust implementation code is proved at tier A3 yet
 (`verification/targets.json` is empty, with 0 registered proof targets).
-`verification/statements.json` continues to register 155 proved statements and
+`verification/statements.json` registers 203 proved statements and
 0 planned statements (`sorry` count 0, statement hash
-`f2c6e95971ec7e0953f692e750861177aaa728a2`) across the four tier-A2
+`bcc734c0b31863737a5149f1eeba5bd864d52b03`) across the registered
 specifications. An A2 component is described as "specification checked", never
 as "verified". Composition and linking theorems (tier A4) remain unassigned
 and unclosed.
@@ -84,7 +84,7 @@ and unclosed.
 | Context and limits (`context`) | A1 (tested with a written contract) | A3 planned for the accounting core: 48 open entries (33 at `0.3`, 15 deferred to `0.4`; [context contract](components/context/contract.md#open-obligations)) |
 | Function registry (`registry`) | A1 (tested with a written contract) | A3 planned for the registry core: 1 open entry at `0.3` ([registry contract](components/registry/contract.md#open-obligations)) |
 | Coefficient-field interface and fields (`coefficient`) | A2 (specification checked; 28 proved statements in `Kalyx.Proofs.Fields`) | A3 planned for the `u32` prime-field core: 13 open entries (6 at `0.3`, 7 deferred to `0.4`; [numbers contract](components/numbers/contract.md#open-obligations)) |
-| Term core and canonical forms (`term`) | A2 (specification checked; 39 proved statements in `Kalyx.Proofs.Terms.*`) for canonical forms; A1 for the rest | None (no A3 target; next specification revision in release `0.3` aligns `Term.freeSymbols` for `substitute`) |
+| Term core and canonical forms (`term`) | A2 (specification checked; 42 proved statements in `Kalyx.Proofs.Terms.*`) for canonical forms; A1 for the rest | None (no A3 target) |
 | Univariate polynomials (`polynomial`) | A2 (specification checked; 58 proved statements in `Kalyx.Proofs.Polynomials.*`) for univariate polynomials and the polynomial ring as a coefficient ring; A1 for the rest | None (no A3 target) |
 | Multivariate polynomials and monomial orders (`multivariate`) | A2 (specification checked; 30 proved statements in `Kalyx.Proofs.Multivariate.*`) | A3 planned for monomial orders: 1 open entry at `0.3` ([multivariate contract](components/multivariate/contract.md#open-obligations)) |
 | Numerical kernel and evaluation framework (`numerical`) | Kernel implemented (`src/numerical.rs`, `src/numerical/`, checked by `subset`); evaluation framework planned | Target tiers in release `0.3`: A2 for inclusion, A1 for the framework, A3 for the series summer (not yet registered in `targets.json` or `inventory::RATCHET`; [numerical contract](components/numerical/contract.md)) |
@@ -193,16 +193,20 @@ and expanded open-obligation counts are in
   The sharded proof gate row above is CLOSED in release `0.3` (merge commit
   `bb92faaa3e0562d9d16b1271437b1a03e7145075`, hosted `full-check` run
   `50405118929`, `VERIFIED`).
-- **Known specification-to-code note (`Term.freeSymbols` and `substitute`).**
-  In the release 0.2 term-core specification, `Term.freeSymbols` in
-  `verification/Kalyx/Spec/Terms/Eval.lean` skips the variable and binding
+- **Known specification-to-code note (`Term.freeSymbols` and `substitute`,
+  resolved in release 0.3).** In the release 0.2 term-core specification,
+  `Term.freeSymbols` in `verification/Kalyx/Spec/Terms/Eval.lean` skipped
   argument positions of special forms without filtering bound symbol names out
-  of the body $u$ of `substitute(u, x_1 = v_1, ...)`, whereas the release 0.2
-  implementation and contract treat bound names in $u$ as non-free and symbols
-  in the right-hand sides $v_i$ as free. `Eval.lean` is kept unchanged in
-  release 0.2 so the registered statement hash remains invariant; aligning
-  `Term.freeSymbols` is deferred to the next version of the term-core
-  specification in release `0.3`.
+  of the body $u$ of `substitute(u, x_1 = v_1, ...)`, whereas the
+  implementation and contract treated bound names in $u$ as non-free and
+  symbols in the right-hand sides $v_i$ as free. In release 0.3, `Eval.lean`
+  is aligned with the Rust implementation (tracking bound symbol names in
+  `substitute` bodies, visiting right-hand sides under the outer bound set,
+  and skipping only the variable slot of `derivative`), and
+  `verification/statements.json` proves all 42 term-core statements
+  (`FreeSymbolsRespectBindings`, `EvalRespectsFreeScope`,
+  `LogicalBytesOfConstantsAndCalls`, and the restated
+  `MergingAddsCoefficientsAndExponents` included).
 - **Tier A4.** Composition and linking theorems (tier A4) are unclosed and not
   assigned to any component in release 0.2.
 - **Coverage ratchet scope.** The `subset` check covers every module listed
@@ -232,7 +236,7 @@ and expanded open-obligation counts are in
 | `verification/lanes.json` | Schema-1 lane partition of the hand-written Lean into four component lanes (`fields`, `terms`, `polynomials`, `multivariate`, with each lane holding its own two-segment `Statements`, `SpecTests` and (for `fields`) `Proofs` modules), budgeted at 600 s, 900 s, 840 s and 780 s respectively from hosted run `50396935367` (`9a99347d4a64afe80d99245eda5312d9c2f92fa3`) |
 | `verification/shards.json` | Schema-1 shard measurement record holding `qualification` and all four component lanes (`lane/fields`, `lane/terms`, `lane/polynomials`, `lane/multivariate`), populated from hosted run `50396935367` (commit `9a99347d4a64afe80d99245eda5312d9c2f92fa3`) |
 | `verification/waivers.json` | Schema-1 registry of time-bounded target waivers; empty (0 entries) |
-| `verification/statements.json` | The statement hash (`f2c6e95971ec7e0953f692e750861177aaa728a2`) and the 155 proved statements (0 planned) of the specifications of the coefficient fields, of the term core, of the polynomials and of the multivariate polynomials ([statements and proofs](#statements-and-proofs)) |
+| `verification/statements.json` | The statement hash (`bcc734c0b31863737a5149f1eeba5bd864d52b03`) and the 203 proved statements (0 planned) of the registered specifications ([statements and proofs](#statements-and-proofs)) |
 | `verification/open.json` | The 67 open obligations (45 at stage `0.3`, 22 at stage `0.4`) that the contracts of the five carried A3 target components list, generated by `cargo xtask formal check --write` ([module list](#module-list)) |
 | `xtask/src/formal/` | The commands of `cargo xtask formal` |
 | `xtask/src/subset.rs` | The `subset` step of `cargo xtask check` |

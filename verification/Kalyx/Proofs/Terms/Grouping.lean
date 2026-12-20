@@ -326,4 +326,197 @@ public theorem powersOfRoots (o : Orders) (me : ℕ) (R : RegistryRules) (ho : o
     show ¬ k / n < 0 by omega, show ¬ k % n < 0 by omega, false_and]
   simp only [Term.negBases, Term.negBasesList, List.mem_append]; tauto
 
+/-- A nonnegative power of a root settles like its single item (or empty for 0). -/
+private theorem root_pow_settle (ho : o.Total) {s u x : Term} {n : Nat} {m : Int} {X : ProductParts}
+    (hs : Term.Canonical o me R s) (hr : rootOf s = some (u, n)) (hm : 0 <= m)
+    (hx : mkPower o me s m = .value x) (hX : factorParts me 1 x = .value X) :
+    SettleEq o (ProductParts.mk 1 (if m = 0 then [] else [(s, m)]) []) X := by
+  have hK := keyCmp_total o ho
+  rcases root_pow hr hm hx with h0 | h1 | h2
+  . rw [h0.2] at hX; have hp := powerZero_parts hX; rw [ite_eq_left h0.1]
+    exact SettleEq.of_perm hK hp.1.symm (by rw [hp.2])
+  . rw [ite_eq_right (by omega), h1.1]; rw [h1.2] at hX
+    match rootOf_some hr with
+    | And.intro _ (Exists.intro _ (Exists.intro _ (And.intro hsr _))) =>
+      subst hsr; simp [factorParts, itemParts] at hX; subst hX
+      exact SettleEq.of_perm hK rfl (.refl _)
+  . rw [ite_eq_right (by omega)]
+    exact (built ho (fun _ y hy => by
+      simp only [List.mem_singleton] at hy; subst hy; exact rootShape_root hs hr (by omega))
+      h2.2 hX).1
+
+/-- A `mergedPower` with exponent at least 2 implies `itemParts` succeeds. -/
+private theorem itemParts_of_mergedPower {f r : Term} {q : Int} (hq : 2 <= q)
+    (h : mergedPower o me f q = .value r) : Exists fun X => itemParts me q f = .value X := by
+  cases f with
+  | power b j =>
+    by_cases hj : j = 0
+    . exact Exists.intro _ (by simp only [itemParts, hj, ite_true]; rfl)
+    . have hm : mergeCondition j q = true := mergeCondition_iff.2 (.inr (by omega))
+      simp only [mergedPower, mergePowers, hm, ite_true, checkExponent] at h
+      split at h
+      . cases h
+      . rename_i hb; exact Exists.intro _ (by simp only [itemParts, hj, ite_false, checkExponent, hb]; rfl)
+  | _ => exact Exists.intro _ rfl
+
+/-- A successful `mapM` of `itemParts` from pointwise existence. -/
+private theorem mapM_itemParts {q : Int} :
+    forall fs : List Term,
+      (forall f, List.Mem f fs -> Exists fun X => itemParts me q f = .value X) ->
+      Exists fun Xs => fs.mapM (itemParts me q) = .value Xs
+  | [], _ => Exists.intro [] rfl
+  | f :: fs, h =>
+    match h f (List.mem_cons_self ..), mapM_itemParts fs (fun g hg => h g (List.mem_cons_of_mem _ hg)) with
+    | Exists.intro X hX, Exists.intro Xs hXs =>
+      Exists.intro (X :: Xs) (by rw [List.mapM_cons, hX, bind_value, hXs]; rfl)
+
+/-- A positive power of a canonical value whose result reads back has defined `factorParts`. -/
+private theorem factorParts_of_mkPower {u p : Term} {q : Int} {P : ProductParts} (hq : 1 <= q)
+    (hv : u.isCondition = false) (hp : mkPower o me u q = .value p)
+    (hP : factorParts me 1 p = .value P) : Exists fun U => factorParts me q u = .value U := by
+  by_cases h1 : q = 1
+  . subst h1
+    cases u with
+    | number _ => exact Exists.intro _ rfl
+    | condition _ _ => cases hv
+    | _ =>
+      unfold mkPower checkExponent at hp; split at hp
+      . cases hp
+      . simp [hv] at hp; subst hp; exact Exists.intro P hP
+  . have hq2 : 2 <= q := by omega
+    have h0 : Not (q = 0) := by omega
+    cases u with
+    | condition _ _ => cases hv
+    | power _ _ =>
+      unfold mkPower checkExponent at hp; split at hp
+      . cases hp
+      . simp only [Term.isCondition, Bool.false_eq_true, ite_false] at hp
+        exact itemParts_of_mergedPower hq2 hp
+    | product _ fs =>
+      unfold mkPower checkExponent at hp; split at hp
+      . cases hp
+      . simp only [Term.isCondition, Bool.false_eq_true, ite_false, distributedPower] at hp
+        match bind_eq_value.1 hp with
+        | Exists.intro _ (And.intro _ hck) =>
+          match bind_eq_value.1 hck with
+          | Exists.intro _ (And.intro hrs _) =>
+            have hfs : forall f, List.Mem f fs -> Exists fun X => itemParts me q f = .value X :=
+              fun f hf => match (mapM_mem hrs).1 f hf with
+                | Exists.intro _ (And.intro _ hr) => itemParts_of_mergedPower hq2 hr
+            match mapM_itemParts fs hfs with
+            | Exists.intro _ hXs => exact Exists.intro _ (by simp [factorParts, hXs]; rfl)
+    | _ => exact Exists.intro _ rfl
+
+/-- Unpacks the parts of a product whose first two operands are `x` and `y`. -/
+private theorem productParts_two {x y : Term} {ts : List Term} {P : ProductParts}
+    (h : productParts me (x :: y :: ts) = .value P) :
+    Exists fun X => Exists fun Y => Exists fun T =>
+      factorParts me 1 x = .value X /\ factorParts me 1 y = .value Y /\
+        productParts me ts = .value T /\
+        P.coefficient = X.coefficient * Y.coefficient * T.coefficient /\
+        P.items = X.items ++ Y.items ++ T.items := by
+  rw [productParts_cons] at h
+  match bind_eq_value.1 h with
+  | Exists.intro X (And.intro hX h1) =>
+    match map_eq_value.1 h1 with
+    | Exists.intro YT (And.intro hYT hP) =>
+      rw [productParts_cons] at hYT
+      match bind_eq_value.1 hYT with
+      | Exists.intro Y (And.intro hY h2) =>
+        match map_eq_value.1 h2 with
+        | Exists.intro T (And.intro hT hYT2) =>
+          subst hP; subst hYT2
+          exact Exists.intro X (Exists.intro Y (Exists.intro T
+            (And.intro hX (And.intro hY (And.intro hT
+              (And.intro (by simp [mul_assoc]) (by simp [List.append_assoc])))))))
+
+/-- Product root-reduction: two positive powers of a root whose exponents sum to at least
+its degree reduce identically inside any product when both sides succeed. -/
+public theorem productsOfRootPowers (o : Orders) (me : Nat) (R : RegistryRules) (ho : o.Total) :
+    forall ts s u n j k a b v w,
+      (forall t, List.Mem t ts -> Term.Canonical o me R t) ->
+      Term.Canonical o me R s -> rootOf s = some (u, n) ->
+      0 < j -> 0 < k -> (n : Int) <= j + k ->
+      mkPower o me s j = .value a ->
+      mkPower o me s k = .value b ->
+      mkProduct o me (a :: b :: ts) = .value v ->
+      (do
+        let p <- mkPower o me u ((j + k) / n)
+        let r <- mkPower o me s ((j + k) % n)
+        mkProduct o me (p :: r :: ts) : Result Term) = .value w ->
+      v = w := by
+  intro ts s u n j k a b v w _ hs hr hj hk hjk ha hb hv hw
+  have hK := keyCmp_total o ho
+  match bind_eq_value.1 hw with
+  | Exists.intro p (And.intro hp hw1) =>
+  match bind_eq_value.1 hw1 with
+  | Exists.intro r (And.intro hr' hw2) =>
+  have hn := (rootOf_some hr).1
+  have hq : 1 <= (j + k) / n := Int.le_ediv_of_mul_le (by omega) (by omega)
+  have hm := Int.emod_nonneg (j + k) (show Not ((n : Int) = 0) by omega)
+  have hur := (rootShape_root hs hr one_ne_zero).2 u n hr
+  match (mkProduct_split hv).2, (mkProduct_split hw2).2 with
+  | Exists.intro Pv (And.intro hPv hbv), Exists.intro Pw (And.intro hPw hbw) =>
+  match productParts_two hPv, productParts_two hPw with
+  | Exists.intro A (Exists.intro B (Exists.intro T (And.intro hA (And.intro hB (And.intro hT (And.intro hPvc hPvi)))))),
+    Exists.intro P (Exists.intro R' (Exists.intro T2 (And.intro hP (And.intro hR' (And.intro hT2 (And.intro hPwc hPwi)))))) =>
+  have hTeq : T2 = T := Result.value.inj (hT2.symm.trans hT)
+  subst hTeq
+  have hAeq : SettleEq o A (ProductParts.mk 1 [(s, j)] []) := by
+    have h0 := root_pow_settle ho hs hr (by omega) ha hA
+    rw [ite_eq_right (by omega)] at h0; exact h0.symm
+  have hBeq : SettleEq o B (ProductParts.mk 1 [(s, k)] []) := by
+    have h0 := root_pow_settle ho hs hr (by omega) hb hB
+    rw [ite_eq_right (by omega)] at h0; exact h0.symm
+  have hReq : SettleEq o
+      (ProductParts.mk 1 (if (j + k) % n = 0 then [] else [(s, (j + k) % n)]) []) R' :=
+    root_pow_settle ho hs hr hm hr' hR'
+  match factorParts_of_mkPower hq hur.2 hp hP with
+  | Exists.intro U hU =>
+  have hPeq : SettleEq o (uFactor ((j + k) / n) u) P := by
+    have hUe := factorParts_eq hU; subst hUe; exact pow_parts ho hq hur.1 hur.2 hp hU hP
+  have hsum : SettleEq o
+      ((ProductParts.mk 1 [(s, j)] []).append (ProductParts.mk 1 [(s, k)] []))
+      (ProductParts.mk 1 [(s, j + k)] []) := by
+    refine SettleEq.of_same hK (by simp [ProductParts.append]) (fun K => ?_)
+    have hkj : Key.of s j = Key.of s (j + k) := by
+      simp [Key.of, show Not (j < 0) by omega, show Not (j + k < 0) by omega]
+    have hkk : Key.of s k = Key.of s (j + k) := by
+      simp [Key.of, show Not (k < 0) by omega, show Not (j + k < 0) by omega]
+    simp only [ProductParts.append, List.cons_append, List.nil_append, exponentOf_cons, hkj, hkk]
+    split <;> simp [exponentOf]
+  have hAB_PR : SettleEq o (A.append B) (P.append R') :=
+    (hAeq.append hK hBeq).trans
+      (hsum.trans ((SettleEq.reduce_root hK hr hjk).trans (hPeq.append hK hReq)))
+  have hPv_eq : SettleEq o Pv ((A.append B).append T2) :=
+    SettleEq.of_perm hK (by simp [ProductParts.append, hPvc]) (by simp [ProductParts.append, hPvi])
+  have hPw_eq : SettleEq o ((P.append R').append T2) Pw :=
+    SettleEq.of_perm hK (by simp [ProductParts.append, hPwc]) (by simp [ProductParts.append, hPwi])
+  have hAll : SettleEq o Pv Pw :=
+    hPv_eq.trans ((hAB_PR.append hK (SettleEq.of_perm hK rfl (.refl _))).trans hPw_eq)
+  rw [buildProduct_eq] at hbv hbw
+  match map_eq_value.1 hbv, map_eq_value.1 hbw with
+  | Exists.intro rho (And.intro hrho hvr), Exists.intro rho' (And.intro hrho' hwr) =>
+  rw [hvr.symm, hwr.symm]
+  have he := hAll.settle hK hrho hrho'
+  refine finish_eq ho he.1 he.2 fun x =>
+    (settled_N hPv hrho x).trans (Iff.trans ?_ (settled_N hPw hrho' x).symm)
+  have h1 := (mkPower_bases hs ha).1 x
+  have h2 := (mkPower_bases hs hb).1 x
+  have h3 := (mkPower_bases hur.1 hp).1 x
+  have h4 := (mkPower_bases hs hr').1 x
+  match rootOf_some hr with
+  | And.intro _ (Exists.intro _ (Exists.intro _ (And.intro hsr hrest))) =>
+  have hsu : Membership.mem s.negBases x <-> Membership.mem u.negBases x := by
+    rw [hsr]; simp only [Term.negBases, Term.negBasesList, List.mem_append]
+    refine Iff.intro (fun h => h.elim id fun h => ?_) Or.inl
+    match mem_negBasesList.1 h with
+    | Exists.intro t (And.intro ht hx) =>
+      match hrest t ht with
+      | Exists.intro q hq => rw [hq] at hx; cases hx
+  simp only [Term.negBasesList, List.mem_append, h1, h2, h3, h4,
+    show Not (j < 0) by omega, show Not (k < 0) by omega,
+    show Not ((j + k) / n < 0) by omega, show Not ((j + k) % n < 0) by omega,
+    false_and, or_false, hsu]
+
 end Kalyx.Proofs.Terms.Grouping

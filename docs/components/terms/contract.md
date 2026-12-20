@@ -26,9 +26,9 @@ named constants $\pi$ and $i$, real and complex algebraic constants and the
 principal roots of rationals of [TRM-R13](#trm-r13), the calls of the
 registered functions and formal special forms (`piecewise`, `derivative`,
 `substitute`) with free-symbol scoping of [TRM-R14](#trm-r14), and the
-conditions of [TRM-R15](#trm-r15) are implemented; the planned Lean
-specification alignment of `verification/Kalyx/Spec/Terms/Eval.lean` remains
-planned for a later formal verification update. The term
+conditions of [TRM-R15](#trm-r15) are implemented; the Lean specification
+in `verification/Kalyx/Spec/Terms/Eval.lean` is aligned with the
+implementation and its registered statements are proved. The term
 core is written anew for kalyx after the design rules of the architecture: no
 code and no test is taken over from the earlier implementation, so
 [PORTING](../../../PORTING.md) has no row for it. Its first caller in the
@@ -908,9 +908,6 @@ $\sqrt{8} = 2 \sqrt{2}$, are not applied.
     `x` inside `u` remain free;
   - `substitute(u, x1 = v1, ..., xk = vk)` binds `x1..xk` while visiting `u`,
     pops them when leaving `u`, and visits `v1..vk` under the outer bindings.
-  (Planned Lean specification alignment of `verification/Kalyx/Spec/Terms/Eval.lean`,
-  whose `Term.freeSymbols` currently skips all variable and binding positions
-  without scoping `substitute` bindings separately.)
 
 ### Symbol names
 
@@ -1209,9 +1206,8 @@ renumbered or reused; the six canonical-form invariants come first.
 [TRM-R13](#trm-r13) to [TRM-R15](#trm-r15) state the constants, the calls and
 the conditions of release 0.2; of them the named constants, the principal
 roots of rationals, the registered and formal calls and the conditions are
-implemented, and only the algebraic constants of [TRM-R13](#trm-r13) (together
-with the planned Lean specification alignment of
-`verification/Kalyx/Spec/Terms/Eval.lean`) remain planned. The Lean specification states every
+implemented, and only the algebraic constants of [TRM-R13](#trm-r13) remain
+planned. The Lean specification states every
 requirement, as [requirements and statements](#requirements-and-statements)
 lists. Tests are in `tests/terms.rs` unless the entry names
 `tests/term_properties.rs`, `tests/term_call_properties.rs`,
@@ -1651,10 +1647,9 @@ the registry, assumed to keep the meaning of a call and to return canonical
 values that keep the bases of $N$; the values of calls and of algebraic
 constants and the truth of conditions, of which only the truth values are
 fixed; the answer of `eval` for a term without free symbols that holds a formal
-call; and the bytes of constants, calls and conditions and the text of
-algebraic constants and conditions. This contract fixes the bytes of the named
-constants and of the calls, which the specification still takes as parameters;
-the text of the named constants is fixed by the specification. The bounds on
+call; and the bytes and text of algebraic constants and conditions. Both the
+bytes and the text of named constants, and the bytes of calls, are fixed by
+the specification. The bounds on
 the bits of numbers are those of the [exact
 numbers](../numbers/contract.md#requirements-and-statements), whose
 specification this one imports. [TRM-R08](#trm-r08) is stated for the tree
@@ -1668,8 +1663,10 @@ conditions are not stated.
 
 The propositions of
 [`verification/Kalyx/Statements/Terms.lean`](../../../verification/Kalyx/Statements/Terms.lean)
-are its registered statements: nine properties of the canonical forms, and a
-positive and a negative example of each requirement.
+are its registered statements: twelve properties (nine properties of the
+canonical forms, plus free-symbol binding scope, closed-vs-open evaluation
+scope, and fixed logical bytes for named constants and calls), and a positive
+and a negative example of each requirement.
 `verification/statements.json` registers them with the theorems of the
 modules in
 [`verification/Kalyx/Proofs/Terms/`](../../../verification/Kalyx/Proofs/Terms)
@@ -1691,14 +1688,14 @@ term core alone decides.
 | [TRM-R05](#trm-r05) | `CanonicalFormsAreClosedAndIdempotent`, `MergingAddsCoefficientsAndExponents`, `ConstructorsKeepNegativeBases`, `ConstructorsKeepMeanings`, `StrictEvaluationFaults` | `ZeroAndOneDisappear` | `WitnessesKeepCancelledBases` |
 | [TRM-R06](#trm-r06) | `CanonicalFormsAreClosedAndIdempotent`, `ConstructorsKeepNegativeBases`, `ConstructorsKeepMeanings`, `StrictEvaluationFaults` | `PowersMergeAndDistribute` | `PowersThatWouldHideBasesStay` |
 | [TRM-R07](#trm-r07) | `StrictEvaluationFaults` | `ZeroToTheZeroIsOne` | `StrictEvaluationFailures` |
-| [TRM-R08](#trm-r08) | `ComparisonUnderBitLimit` | `LogicalBytesOfProducts` | `SharedSubtermsCountOncePerOccurrence` |
+| [TRM-R08](#trm-r08) | `ComparisonUnderBitLimit`, `LogicalBytesOfConstantsAndCalls` | `LogicalBytesOfProducts` | `SharedSubtermsCountOncePerOccurrence` |
 | [TRM-R09](#trm-r09) | None | `DepthOfLeavesAndProducts` | `DepthIsNotSize` |
 | [TRM-R10](#trm-r10) | None | `DisplayIsTheSameForEveryConstruction` | `DisplayOfANegatedReciprocal` |
 | [TRM-R11](#trm-r11) | None | `SymbolNames` | `ReservedAndMalformedNames` |
-| [TRM-R12](#trm-r12) | None | `EvalGivesTheCanonicalTerm` | `EvalOfFreeSymbolsFails` |
-| [TRM-R13](#trm-r13) | `SumsAndProductsIgnoreOrderAndGrouping`, `CanonicalFormsAreClosedAndIdempotent`, `TermOrderIsTotal`, `MergingAddsCoefficientsAndExponents`, `ConstructorsKeepNegativeBases`, `ConstructorsKeepMeanings` | `ConstantsMergeAndOrder` | `ConstantsAreNotNegativeBases` |
-| [TRM-R14](#trm-r14) | `SumsAndProductsIgnoreOrderAndGrouping`, `CanonicalFormsAreClosedAndIdempotent`, `TermOrderIsTotal`, `ConstructorsKeepNegativeBases`, `ConstructorsKeepMeanings`, `CallsAreAtoms` | `CallsMergeAsAtoms` | `CallsAreNotExpanded` |
-| [TRM-R15](#trm-r15) | `CanonicalFormsAreClosedAndIdempotent`, `TermOrderIsTotal`, `ConstructorsKeepMeanings` | `ConditionsRankLastAndSelectBranches` | `ConditionsInValuePositionsFail` |
+| [TRM-R12](#trm-r12) | `FreeSymbolsRespectBindings`, `EvalRespectsFreeScope` | `EvalGivesTheCanonicalTerm` | `EvalOfFreeSymbolsFails` |
+| [TRM-R13](#trm-r13) | `SumsAndProductsIgnoreOrderAndGrouping`, `CanonicalFormsAreClosedAndIdempotent`, `TermOrderIsTotal`, `MergingAddsCoefficientsAndExponents`, `ConstructorsKeepNegativeBases`, `ConstructorsKeepMeanings`, `FreeSymbolsRespectBindings`, `LogicalBytesOfConstantsAndCalls` | `ConstantsMergeAndOrder` | `ConstantsAreNotNegativeBases` |
+| [TRM-R14](#trm-r14) | `SumsAndProductsIgnoreOrderAndGrouping`, `CanonicalFormsAreClosedAndIdempotent`, `TermOrderIsTotal`, `ConstructorsKeepNegativeBases`, `ConstructorsKeepMeanings`, `CallsAreAtoms`, `FreeSymbolsRespectBindings`, `EvalRespectsFreeScope`, `LogicalBytesOfConstantsAndCalls` | `CallsMergeAsAtoms` | `CallsAreNotExpanded` |
+| [TRM-R15](#trm-r15) | `CanonicalFormsAreClosedAndIdempotent`, `TermOrderIsTotal`, `ConstructorsKeepMeanings`, `FreeSymbolsRespectBindings` | `ConditionsRankLastAndSelectBranches` | `ConditionsInValuePositionsFail` |
 
 ## Defects of the earlier implementation
 
@@ -1981,6 +1978,4 @@ src/term
 
 ## Current deviations
 
-Planned Lean specification alignment of `verification/Kalyx/Spec/Terms/Eval.lean`
-(for `substitute` binding scope and `derivative` variable-slot skipping in
-`Term.freeSymbols`) is deferred to a later formal verification update.
+None.
