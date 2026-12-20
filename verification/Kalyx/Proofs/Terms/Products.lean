@@ -748,15 +748,25 @@ private def red (x : Term × ℤ) : ProductParts :=
     ⟨if x.2 % 4 = 2 ∨ x.2 % 4 = 3 then -1 else 1,
       if x.2 % 4 = 1 ∨ x.2 % 4 = 3 then [(x.1, 1)] else [], []⟩
   else ⟨1, [x], []⟩
-/-- `reduceItem` of an item that is no root. -/
-private theorem reduceItem_red {me : ℕ} {x : Term × ℤ} {r : ProductParts × List (Term × ℤ)}
-    (hn : rootOf x.1 = none) (h : reduceItem me x = .value r) : r = (red x, []) := by
-  obtain ⟨b, k⟩ := x
-  rcases reduceItem_cases h with ⟨hk, rfl⟩ | ⟨hk, rfl, rfl⟩ | ⟨-, -, u, n, hr, -⟩ | ⟨hk, hb, -, rfl⟩
-  · simp [red, hk]
-  · simp [red, hk]
-  · rw [hn] at hr; cases hr
-  · simp [red, hk, hb]
+/-- `reduceItem` of an item whose root degree, if any, exceeds its exponent. -/
+private theorem reduceItem_red {me : Nat} {x : Prod Term Int} {r : Prod ProductParts (List (Prod Term Int))}
+    (hn : forall u n, rootOf x.1 = some (u, n) -> x.2 < (n : Int))
+    (h : reduceItem me x = .value r) : r = (red x, []) := by
+  cases x with
+  | mk b k =>
+    rcases reduceItem_cases h with h1 | h2 | h3 | h4
+    . simp [red, h1.1, h1.2]
+    . simp [red, h2.1, h2.2.1, h2.2.2]
+    . cases h3 with
+      | intro _ h3 =>
+        cases h3 with
+        | intro _ h3 =>
+          cases h3 with
+          | intro u h3 =>
+            cases h3 with
+            | intro n h3 =>
+              exact absurd h3.2.1 (not_le.2 (hn u n h3.1))
+    . simp [red, h4.1, h4.2.1, h4.2.2.2]
 /-- `red` of an item over `i`. -/
 private theorem red_i (k : ℤ) : red (Term.imaginaryUnit, k) =
     ⟨if k % 4 = 2 ∨ k % 4 = 3 then -1 else 1,
@@ -771,18 +781,19 @@ public theorem exponentOf_flatMap (K : Key) (g : α → List (Term × ℤ)) :
     ∀ M : List α, exponentOf K (M.flatMap g) = (M.map fun x => exponentOf K (g x)).sum
   | [] => rfl
   | x :: M => by simp [exponentOf_append, exponentOf_flatMap K g M]
-/-- The product of operands whose items are no roots, with a coefficient other than 0,
-keeps the coefficient and the total exponent of every key but that of `i`, whose total
-`e` returns to `i ^ (e mod 4)`. -/
-public theorem mkProduct_parts (o : Orders) (ho : o.Total) {me : ℕ} {R : RegistryRules}
-    {ts : List Term} {u : Term} {p q : ProductParts} (hcan : ∀ t ∈ ts, Term.Canonical o me R t)
-    (hp : productParts me ts = .value p) (hroot : ∀ x ∈ p.items, rootOf x.1 = none)
-    (hc : p.coefficient ≠ 0) (hu : mkProduct o me ts = .value u)
+/-- The product of operands whose merged root items stay below their degree,
+with a coefficient other than 0, keeps the coefficient and the total exponent of
+every key but that of `i`, whose total `e` returns to `i ^ (e mod 4)`. -/
+public theorem mkProduct_parts (o : Orders) (ho : o.Total) {me : Nat} {R : RegistryRules}
+    {ts : List Term} {u : Term} {p q : ProductParts} (hcan : forall t, List.Mem t ts -> Term.Canonical o me R t)
+    (hp : productParts me ts = .value p)
+    (hroot : forall K r n, rootOf K.base = some (r, n) -> exponentOf K p.items < (n : Int))
+    (hc : Not (p.coefficient = 0)) (hu : mkProduct o me ts = .value u)
     (hq : productParts me [u] = .value q) :
     let e := exponentOf (Key.of Term.imaginaryUnit 1) p.items
-    q.coefficient = p.coefficient * (if e % 4 = 2 ∨ e % 4 = 3 then -1 else 1) ∧
-      exponentOf (Key.of Term.imaginaryUnit 1) q.items = (if e % 2 = 1 then 1 else 0) ∧
-      ∀ K, K.base ≠ Term.imaginaryUnit → exponentOf K q.items = exponentOf K p.items := by
+    q.coefficient = p.coefficient * (if e % 4 = 2 \/ e % 4 = 3 then -1 else 1) /\
+      exponentOf (Key.of Term.imaginaryUnit 1) q.items = (if e % 2 = 1 then 1 else 0) /\
+      forall K, Not (K.base = Term.imaginaryUnit) -> exponentOf K q.items = exponentOf K p.items := by
   have hK := keyCmp_total o ho; intro e
   obtain ⟨hv, p', hp', hu⟩ := mkProduct_split hu; rw [hp] at hp'; cases hp'
   rw [buildProduct_eq, settleItems_succ] at hu
@@ -794,7 +805,9 @@ public theorem mkProduct_parts (o : Orders) (ho : o.Total) {me : ℕ} {R : Regis
   have hbase := fun x (hx : x ∈ mergeItems o p.items) =>
     mergeItems_base hK (fun y hy => (hpi y hy).1) hx
   rw [forall₂_map (mapM_value hrs) fun x hx r hr => reduceItem_red (by
-    obtain ⟨y, hy, e, -⟩ := hbase x hx; rw [← e]; exact hroot y hy) hr] at hs
+    intro u' n' hru
+    rw [((mem_mergeItems hK).1 hx).2]
+    exact hroot (Key.of x.1 x.2) u' n' hru) hr] at hs
   simp [List.map_map, Function.comp_def] at hs
   subst hs
   set M := mergeItems o p.items

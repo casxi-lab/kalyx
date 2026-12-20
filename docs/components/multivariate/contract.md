@@ -414,7 +414,7 @@ requirements above and from the design rules of the architecture, not from
 code. It excludes partial derivatives, evaluation, substitution, the storage
 cost formula, limit checks and step charging, and the `CoefficientRing`
 methods `measure`, `same_parent` and pair checks failing with
-`VariableMismatch` (whose A2 coverage is deferred to release 0.3). Its
+`VariableMismatch` (whose A2 coverage is deferred to release 0.4). Its
 polynomials and operations are computable definitions over the coefficient
 rings of the
 [specification of the exact numbers](../numbers/contract.md#requirements-and-statements),

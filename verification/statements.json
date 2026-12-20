@@ -192,7 +192,7 @@
       "name": "Kalyx.Statements.Terms.MergingAddsCoefficientsAndExponents",
       "theorem": "Kalyx.Proofs.Terms.mergingAddsCoefficientsAndExponents",
       "module": "Kalyx.Proofs.Terms.FreeSymbols",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Terms.ConstructorsKeepNegativeBases",
@@ -408,19 +408,19 @@
       "name": "Kalyx.Statements.Terms.FreeSymbolsRespectBindings",
       "theorem": "Kalyx.Proofs.Terms.freeSymbolsRespectBindings",
       "module": "Kalyx.Proofs.Terms.FreeSymbols",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Terms.EvalRespectsFreeScope",
       "theorem": "Kalyx.Proofs.Terms.evalRespectsFreeScope",
       "module": "Kalyx.Proofs.Terms.FreeSymbols",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Terms.LogicalBytesOfConstantsAndCalls",
       "theorem": "Kalyx.Proofs.Terms.logicalBytesOfConstantsAndCalls",
       "module": "Kalyx.Proofs.Terms.FreeSymbols",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Polynomials.RingOperationsAreExact",

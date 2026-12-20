@@ -812,6 +812,25 @@ public theorem SettleEq.trans {p q r : ProductParts} (h : SettleEq o p q) (h' : 
     let a := h D (le_of_max_le_left hD) L hL; let b := h' D (le_of_max_le_right hD) L hL
     ⟨a.1.trans b.1, fun e => (a.2 e).trans (b.2 (a.1 ▸ e))⟩⟩
 
+/-- `SettleEq` is symmetric. -/
+public theorem SettleEq.symm {p q : ProductParts} (h : SettleEq o p q) : SettleEq o q p :=
+  match h with
+  | Exists.intro D0 h =>
+    Exists.intro D0 fun D hD L hL =>
+      let a := h D hD L hL
+      And.intro a.1.symm fun e => (a.2 (by rw [a.1]; exact e)).symm
+
+/-- Parts with the same coefficient and total exponent per key settle alike. -/
+public theorem SettleEq.of_same (hK : TotalCmp (Key.cmp o)) {p q : ProductParts}
+    (hc : p.coefficient = q.coefficient)
+    (he : forall K, exponentOf K p.items = exponentOf K q.items) : SettleEq o p q :=
+  Exists.intro 0 fun D _ L _ =>
+    let e := nf_congr hK D (p := ProductParts.mk 1 (L ++ p.items) [])
+      (q := ProductParts.mk 1 (L ++ q.items) [])
+      (And.intro rfl (And.intro (fun K => by rw [exponentOf_append, exponentOf_append, he K])
+        (fun _ => Iff.rfl)))
+    And.intro (by rw [hc, e.1]) fun _ => e.2.1
+
 /-- Parts with the same coefficient and the same items up to order settle alike. -/
 public theorem SettleEq.of_perm (hK : TotalCmp (Key.cmp o)) {p q : ProductParts}
     (hc : p.coefficient = q.coefficient) (hi : p.items.Perm q.items) : SettleEq o p q :=
@@ -848,6 +867,35 @@ public theorem SettleEq.reduce (hK : TotalCmp (Key.cmp o)) {me : ℕ} {x : Term 
   have e' := nf_perm (o := o) hK D (List.perm_append_comm (l₁ := (ured x).1.items ++ (ured x).2)
     (l₂ := L))
   exact ⟨by rw [one_mul, e.1, e'.1, one_mul], fun _ => e.2.1.trans e'.2.1⟩
+
+/-- A root item of exponent at least its degree settles like its unchecked reduction. -/
+public theorem SettleEq.reduce_root (hK : TotalCmp (Key.cmp o)) {s u : Term} {n : Nat} {k : Int}
+    (hr : rootOf s = some (u, n)) (hk : (n : Int) <= k) :
+    SettleEq o (ProductParts.mk 1 [(s, k)] [])
+      ((uFactor (k / n) u).append
+        (ProductParts.mk 1 (if k % n = 0 then [] else [(s, k % n)]) [])) := by
+  have hb : Not (s = Term.imaginaryUnit) := by
+    match rootOf_some hr with
+    | And.intro _ (Exists.intro _ (Exists.intro _ (And.intro hsr _))) =>
+      rw [hsr]; intro h; cases h
+  have hred : ured (s, k) =
+      (ProductParts.mk (uFactor (k / n) u).coefficient
+        (if k % n = 0 then [] else [(s, k % n)]) (uFactor (k / n) u).ones,
+        (uFactor (k / n) u).items) := by
+    rw [ured_root hb hr, ite_eq_left hk]
+  have h1 : SettleEq o (ProductParts.mk 1 [(s, k)] [])
+      (ProductParts.mk (ured (s, k)).1.coefficient
+        ((ured (s, k)).1.items ++ (ured (s, k)).2) []) := by
+    refine Exists.intro s.depth fun D hD L _ => ?_
+    have e := (nf_perm hK D (List.perm_append_comm : List.Perm (L ++ [(s, k)]) _)).trans
+      (reduce_any hK (s, k) D 1 L [] hD)
+    rw [nf_scale D (1 * _)] at e
+    have e' := nf_perm (o := o) hK D
+      (List.perm_append_comm : List.Perm (((ured (s, k)).1.items ++ (ured (s, k)).2) ++ L) _)
+    exact And.intro (by rw [one_mul, e.1, e'.1, one_mul]) fun _ => e.2.1.trans e'.2.1
+  rw [hred] at h1
+  exact h1.trans (SettleEq.of_perm hK (by simp [ProductParts.append])
+    (by simpa [ProductParts.append] using List.perm_append_comm))
 
 /-- Parts that settle alike, joined, settle alike. -/
 public theorem SettleEq.append (hK : TotalCmp (Key.cmp o)) {p q p' q' : ProductParts}
