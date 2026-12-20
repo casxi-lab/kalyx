@@ -351,7 +351,11 @@ pub fn extract(gate: &Gate, request: &Request) -> Result<Extraction, String> {
         .flat_map(|triple| ["--target", triple]);
     charon_args.extend(triple.map(str::to_string));
     if let Some(vendor_dir) = request.vendor {
-        charon_args.extend(vendor::cargo_config_args(vendor_dir)?);
+        let host_linker = gate.host_linker();
+        charon_args.extend(vendor::cargo_config_args(
+            vendor_dir,
+            host_linker.as_deref(),
+        )?);
     }
     // Aeneas runs on one thread (`-sequential`): its pool of threads takes a
     // time that varies with the load and, after an internal exception, can

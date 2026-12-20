@@ -433,7 +433,11 @@ fn prepare(
                 .map(|a| a.to_string()),
         );
         if let Some(vendor_dir) = gate.vendor() {
-            args.extend(super::vendor::cargo_config_args(vendor_dir)?);
+            let host_linker = gate.host_linker();
+            args.extend(super::vendor::cargo_config_args(
+                vendor_dir,
+                host_linker.as_deref(),
+            )?);
         }
         let tool = Tool::Charon {
             target_dir: &target_dir,
