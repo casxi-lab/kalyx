@@ -936,103 +936,103 @@
       "name": "Kalyx.Statements.MonomialOrders.KeyCmpIsTotalOrder",
       "theorem": "Kalyx.Proofs.MonomialOrders.Orders.keyCmpIsTotalOrder",
       "module": "Kalyx.Proofs.MonomialOrders.Orders",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.MonomialOrders.OrderCmpRefinesSpec",
       "theorem": "Kalyx.Proofs.MonomialOrders.Orders.orderCmpRefinesSpec",
       "module": "Kalyx.Proofs.MonomialOrders.Orders",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.MonomialOrders.MonomialOrderBlock",
       "theorem": "Kalyx.Proofs.MonomialOrders.Orders.monomialOrderBlock",
       "module": "Kalyx.Proofs.MonomialOrders.Orders",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.MonomialOrders.MonomialOrderOrdCmp",
       "theorem": "Kalyx.Proofs.MonomialOrders.Orders.monomialOrderOrdCmp",
       "module": "Kalyx.Proofs.MonomialOrders.Orders",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.MonomialOrders.MonomialNew",
       "theorem": "Kalyx.Proofs.MonomialOrders.Orders.monomialNew",
       "module": "Kalyx.Proofs.MonomialOrders.Orders",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.MonomialOrders.MonomialPowers",
       "theorem": "Kalyx.Proofs.MonomialOrders.Orders.monomialPowers",
       "module": "Kalyx.Proofs.MonomialOrders.Orders",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.MonomialOrders.MonomialDegree",
       "theorem": "Kalyx.Proofs.MonomialOrders.Orders.monomialDegree",
       "module": "Kalyx.Proofs.MonomialOrders.Orders",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.MonomialOrders.CompareLexRefines",
       "theorem": "Kalyx.Proofs.MonomialOrders.Orders.compareLexRefines",
       "module": "Kalyx.Proofs.MonomialOrders.Orders",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.MonomialOrders.CompareReverseRefines",
       "theorem": "Kalyx.Proofs.MonomialOrders.Orders.compareReverseRefines",
       "module": "Kalyx.Proofs.MonomialOrders.Orders",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.MonomialOrders.CompareReverseRangeRefines",
       "theorem": "Kalyx.Proofs.MonomialOrders.Orders.compareReverseRangeRefines",
       "module": "Kalyx.Proofs.MonomialOrders.Orders",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.MonomialOrders.PartialDegreeRefines",
       "theorem": "Kalyx.Proofs.MonomialOrders.Orders.partialDegreeRefines",
       "module": "Kalyx.Proofs.MonomialOrders.Orders",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.MonomialOrders.CompareGradedReverseRefines",
       "theorem": "Kalyx.Proofs.MonomialOrders.Orders.compareGradedReverseRefines",
       "module": "Kalyx.Proofs.MonomialOrders.Orders",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.MonomialOrders.CompareBlocksRefines",
       "theorem": "Kalyx.Proofs.MonomialOrders.Orders.compareBlocksRefines",
       "module": "Kalyx.Proofs.MonomialOrders.Orders",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.MonomialOrders.CompareExponentsRefines",
       "theorem": "Kalyx.Proofs.MonomialOrders.Orders.compareExponentsRefines",
       "module": "Kalyx.Proofs.MonomialOrders.Orders",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.MonomialOrders.MonomialOrdCmpRefines",
       "theorem": "Kalyx.Proofs.MonomialOrders.Orders.monomialOrdCmpRefines",
       "module": "Kalyx.Proofs.MonomialOrders.Orders",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.MonomialOrders.MonomialPartialOrdCmpRefines",
       "theorem": "Kalyx.Proofs.MonomialOrders.Orders.monomialPartialOrdCmpRefines",
       "module": "Kalyx.Proofs.MonomialOrders.Orders",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.MonomialOrders.FrozenVectorWitnesses",
       "theorem": "Kalyx.Proofs.MonomialOrders.Orders.frozenVectorWitnesses",
       "module": "Kalyx.Proofs.MonomialOrders.Orders",
-      "state": "planned"
+      "state": "proved"
     }
   ]
 }
