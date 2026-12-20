@@ -691,31 +691,42 @@ the line is charged and when it is written; this section states its bytes.
 **Lines and fields.** A line is UTF-8 text: fields separated by one tab, the
 byte `0x09`, and ended by one line feed, the byte `0x0A`. A line holds no
 other tab, line feed or control character, since the text of a field that
-could hold one is escaped. The first field names the kind of the line, and the kind fixes the number of
-fields, except that an `answer` line's number of fields is fixed jointly by
-the line kind and field 5 (the kind of the value):
+could hold one is escaped. The first field names the kind of the line, and
+the kind fixes the number of fields, except that an `answer` line's number
+of fields is fixed jointly by the line kind and field 5 (the kind of the
+value), and a `committed` line's number of fields is fixed jointly by the
+line kind and field 6 (the kind of the value):
 
 | First field | Fields |
 | --- | --- |
 | `value` | 5: `value`, the three versions and the text of the value |
 | `state` | 5: `state`, the three versions and the name of the state |
 | `error` | 11: `error`, the three versions, the kind, the span, the limit, the scope, the allowed value, the amount and the message |
-| `answer` | 8 for every non-term value kind other than `real-ball` and `complex-ball` unless the Line column of the table of value kinds gives another number (`answer`, the three versions, the kind of the value, its text, its condition and its assumptions); 9 unconditionally for `real-ball` and `complex-ball`, appending field 9 (the display-only trailing decimal approximation) |
+| `answer` | 8 (`answer`, the three versions, the kind of the value, its text, its condition and its assumptions) for every non-term value kind other than `real-ball` and `complex-ball`; 9 unconditionally for `real-ball` and `complex-ball`, appending field 9 (the display-only trailing decimal approximation) |
 | `error-at` | 12: `error-at`, then fields 2 to 11 as an `error` line has them, and the location |
+| `committed` | 9 (`committed`, the three echoed request versions, `committed_context_version`, the kind of the value, its text, its condition and its assumptions) for `term` and for every value kind whose `answer` line has 8 fields; 10 unconditionally for `real-ball` and `complex-ball`, appending field 10 (the display-only trailing decimal approximation); in every case one field more than the `answer` line of its value kind would have |
 
-A value of an `Answer::Term` has a `value` line; a value of every other kind
-of the [table of value kinds](#value-kinds) has an `answer` line. An error without a location, or whose location is the
-input with no nested frame, has an `error` line, and every other error an
-`error-at` line. For every line written by a released request, the fields
-and bytes of the released kinds (`value`, `state`, and `error` from release
-0.1, and `answer` and `error-at` from release 0.2) do not change; new
-information comes as a new kind of line or as a trailing field added to a
-value kind that no tagged release has written yet, which always carries that
-trailing field thereafter. An `answer` line's number of fields is fixed
-jointly by the line kind and field 5 (the value kind).
+A value of an `Answer::Term` that does not commit has a `value` line; a
+value of every other kind of the [table of value kinds](#value-kinds) that
+does not commit has an `answer` line; and the line of every value whose
+outcome commits (`outcome.committed_context_version().is_some()`) is a
+`committed` line.
+An error without a location, or whose location is the input with no nested
+frame, has an `error` line, and every other error an `error-at` line. For
+every line written by a released request, the fields and bytes of the
+released kinds (`value`, `state`, and `error` from release 0.1, `answer`
+and `error-at` from release 0.2, and `committed` from release 0.3) do not
+change; new information comes as a new kind of line or as a trailing field
+added to a value kind that no tagged release has written yet, which always
+carries that trailing field thereafter. An `answer` line's number of fields
+is fixed jointly by the line kind and field 5 (the value kind), and a
+`committed` line's number of fields is fixed jointly by the line kind and
+field 6 (the value kind).
 
 Fields 2, 3 and 4 are the input version, the context version and the
-settings version of the request, which the outcome echoes. A version, a
+settings version of the request, which the outcome echoes; on a `committed`
+line, field 5 is `committed_context_version`, written by the same decimal
+`u64` rule below. A version, a
 span offset, an allowed value, an amount and an operand index are `u64`
 numbers, written in decimal ASCII digits without a sign, separators or
 leading zeros, so zero is `0`. The display text of a value is not such a
@@ -750,23 +761,49 @@ after the versions:
 | Text | the display text of the value, which the input grammar or the display grammar that the table names for the kind reads; for `real-ball` and `complex-ball`, the rational-endpoint enclosure followed by `; guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>` (where `guarantee_keyword` is `exact`, `certified`, `estimated` or `heuristic`, and `ball` results use `guarantee: certified; bits: <b>; working_bits: <b>; method: ball`) |
 | Condition | the condition of the value, written as a condition is written, so that it reads back as a condition; `true` for a conditioned kind (`function-value`, `partial-fractions`, `rational-function`, `query` from `f-ask`, and `series`) whose condition is trivial, and `-` for a kind without a condition part (including `query` from `ask`, `complex-equal`, and `contains`, and `real-ball` and `complex-ball`) |
 | Assumptions | the scope of assumptions of the value, written as the role `scope` of a request is written, such as `x: positive`, so that it reads back as a scope; `-` for a kind without a scope part and for a scope without facts |
-| Decimal approximation (field 9) | present unconditionally on `real-ball` and `complex-ball` `answer` lines (for both `ball` and `approx`), and absent on every other kind; display-only and exempt from the read-back rule, specified below |
+| Decimal approximation (field 9 of `answer`, field 10 of `committed`) | present unconditionally on `real-ball` and `complex-ball` `answer` lines (field 9) and `committed` lines (field 10), for both `ball` and `approx`, and absent on every other kind; display-only and exempt from the read-back rule, specified below |
 
 These fields are printable ASCII, so none is escaped.
 
-**Field 9 of `real-ball` and `complex-ball` `answer` lines.** Field 9 is a
-display-only decimal midpoint-plus-radius summary derived solely from the
-`Outcome`. No floating-point value determines any byte of field 9: it is
+**Committed lines.** The line of an outcome is a `committed` line if and
+only if `outcome.committed_context_version()` is `Some(new_version)` (a
+mutating request executed through `Session::execute`, including
+`Session::define`, that ended in `Ok(Settled::Value(_))` and committed
+atomically; never for stateless `execute`, never for read-only session
+requests, never for `Settled::State`, and never for `Err`); such a line can
+still fail under the context of its request, and the outcome then has no
+line, as the command entry contract states. Field 1 is `committed`; fields
+2, 3
+and 4 are the echoed request versions (`input_version`, `context_version`
+and `settings_version`); field 5 is `committed_context_version` (always
+`context_version + 1`), written in decimal ASCII digits without a sign,
+separators or leading zeros, by the same `u64` rule above. Fields 6 to 9
+have the exact meaning and bytes of fields 5 to 8 of an `answer` line
+(`Kind`, `Text`, `Condition` and `Assumptions`): when the committed value is
+an `Answer::Term`, field 6 is `term`, field 7 is the exact display text
+that a `value` line writes in field 5, field 8 is `-` and field 9 is `-`.
+When the committed value is `real-ball` or `complex-ball`, field 10 is
+present unconditionally with the exact bytes, pure-integer computation,
+`max_work` and `charge_output` charging, fixed rounding exception and
+read-back exemption of field 9 of an `answer` line. All fields of a
+`committed` line are printable ASCII, so none is escaped.
+
+**Trailing decimal approximation of `real-ball` and `complex-ball` lines
+(`answer` field 9, `committed` field 10).** This trailing field (field 9 on
+`answer` lines, field 10 on `committed` lines) is a display-only decimal
+midpoint-plus-radius summary derived solely from the `Outcome`. No
+floating-point value determines any byte of field 9 or field 10: it is
 computed with integer and rational arithmetic, without platform
 floating-point formatting (the decimal conversion of `num-bigint` uses a
 floating-point estimate only to size its buffer). It is exempt from the
-value read-back rule below: only field 6 is read back by a display grammar.
+value read-back rule below: only the text field (field 6 of an `answer`
+line, field 7 of a `committed` line) is read back by a display grammar.
 Non-converged mathematical outcomes of `approx` (insufficient precision,
 indeterminate domain, iteration limit, and missing bracket) map to
 `Settled::State` (`MathState::NotConverged`, `MathState::Undecided`,
 `MathState::IterationLimit`, and `MathState::NotApplicable`, respectively)
-and emit standard 5-field `state` lines with no field 9; insufficient
-precision is never an `ErrorKind`.
+and emit standard 5-field `state` lines with no trailing decimal field;
+insufficient precision is never an `ErrorKind`.
 
 - **Shape by value kind.** `real-ball` always emits `<mid> +/- <rad>`.
   `complex-ball` always emits `(<mid_re> +/- <rad_re>, <mid_im> +/- <rad_im>)`,
@@ -783,34 +820,38 @@ precision is never an `ErrorKind`.
     (one nonzero leading digit, optional fractional digits with trailing
     zeros stripped, lowercase `e`, explicit `+` or `-`, and unsigned decimal
     exponent with no leading zeros).
-- **Inputs and fixed rounding (Convention 17 exception).** The midpoint
+- **Inputs and fixed rounding (Convention 17 exception).** With
+  $C_{27} = 301\,029\,995\,663\,981\,195\,213\,738\,894$, the midpoint
   significant-digit count is
-  $d(b) = \max(1, \lfloor b \cdot 301\,029\,995\,663\,981\,195\,213\,738\,894 / 10^{27} \rfloor)$,
-  where $b$ is the value written after `bits:` in field 6, the requested
-  precision of the result, without guard bits; both components of a
-  `complex-ball` use this $b$ (never read from `Context` or `Limits`).
-  Midpoint rounding is always `ties-to-even` on the $d$-th retained digit
+  $d(b) = \max(1, \lfloor b \cdot C_{27} / 10^{27} \rfloor)$,
+  where $b$ is the value written after `bits:` in the text field (field 6 of
+  an `answer` line, field 7 of a `committed` line), the requested precision
+  of the result, without guard bits; both components of a `complex-ball` use
+  this $b$ (never read from `Context` or `Limits`).
+  Midpoint rounding is always `ties-to-even` on the $d(b)$-th retained digit
   and radius rounding is always toward $+\infty$ to 2 significant digits,
   regardless of `Precision::rounding` (an explicit exception to
   [convention 17](conventions/public-api.md#17-no-implicit-conventions)).
-- **Exact pure-integer algorithm (per real component $[lo, hi]$).**
-  Each integer operation that computes field 9 charges `max_work` as the
+- **Exact pure-integer algorithm (per real component $[lo, hi]$, real part
+  before imaginary part for `complex-ball`).**
+  Each integer operation that computes this trailing field (field 9 on
+  `answer` lines, field 10 on `committed` lines) charges `max_work` as the
   exact numbers charge it (polling cancellation and deadline at each charge
   point), and the scratch integers are not checked against
-  `max_integer_bits`; every output byte of field 9 is charged with
-  `charge_output`.
+  `max_integer_bits`; every output byte of this trailing field is charged
+  with `charge_output`.
   1. For any positive rational $N/D$ ($N, D \in \mathbb{Z}_{>0}$),
      $e = \lfloor \log_{10}(N/D) \rfloor$ is computed from the bit-length
      difference $\Delta = \operatorname{bit\_len}(N) - \operatorname{bit\_len}(D)$
      via $e_0 = \lfloor \Delta \cdot 301\,029\,995\,663\,981\,195 / 10^{18} \rfloor$
      followed by at most 2 exact integer comparisons against $10^e$ and $10^{e+1}$.
   2. Let $m = (lo + hi)/2$. If $m = 0$, or if $lo < 0 < hi$ and
-     $|lo + hi| \cdot 10^d < 2(hi - lo)$ (cross-zero zero absorption), set
+     $|lo + hi| \cdot 10^{d(b)} < 2(hi - lo)$ (cross-zero zero absorption), set
      $M = 0$ and `mid_str = "0"`. Otherwise compute $e_m = \lfloor\log_{10}|m|\rfloor$,
-     scale $|m| \cdot 10^{d - 1 - e_m} = A / B$, divide $A = q B + r$, round
-     $q$ with `ties-to-even` (increment iff $2r > B$, or $2r = B$ and $q$ is
-     odd), renormalize on carry ($q = 10^d \Rightarrow q \leftarrow 10^{d-1}, e_m \leftarrow e_m + 1$),
-     and format $(-1)^{\text{neg}} q \cdot 10^{e_m - d + 1}$ by the canonical
+     scale $|m| \cdot 10^{d(b) - 1 - e_m} = A_m / B_m$, divide $A_m = q B_m + r$, round
+     $q$ with `ties-to-even` (increment iff $2r > B_m$, or $2r = B_m$ and $q$ is
+     odd), renormalize on carry ($q = 10^{d(b)} \Rightarrow q \leftarrow 10^{d(b)-1}, e_m \leftarrow e_m + 1$),
+     and format $(-1)^{\text{neg}} q \cdot 10^{e_m - d(b) + 1}$ by the canonical
      fixed/scientific rule.
   3. Let $R_{\text{exact}} = \max(hi - M, M - lo) \ge 0$. If $R_{\text{exact}} = 0$,
      set $R = 0$ and `rad_str = "0"`. Otherwise compute $e_r = \lfloor\log_{10} R_{\text{exact}}\rfloor$,
@@ -820,23 +861,33 @@ precision is never an `ErrorKind`.
      and format $q_r \cdot 10^{e_r - 1}$. This guarantees
      $[M - R, M + R] \supseteq [lo, hi]$.
 - **Output-byte bounds.** With endpoint numerator/denominator max bit length
-  $B \ge 1$, $D_{\text{dec}}(B) = \lfloor B \cdot C_{27} / 10^{27} \rfloor + 1$,
-  $E_m(B) = \lfloor (2B+1) \cdot C_{27} / 10^{27} \rfloor + 2$, and
-  $E_r(d, B) = E_m(B) + d + D_{\text{dec}}(B) + 1$:
-  $L_{\text{dec,real}}(d, B) = d + 14 + \max(3, \operatorname{dig}(E_m(B))) + \max(2, \operatorname{dig}(E_r(d, B)))$,
-  $L_{\text{dec,complex}}(d, B) = 4 + 2 \cdot L_{\text{dec,real}}(d, B)$,
-  $L_{\text{line,real}}(d, B) = 186 + 4 D_{\text{dec}}(B) + L_{\text{dec,real}}(d, B)$,
-  $L_{\text{line,complex}}(d, B) = 201 + 8 D_{\text{dec}}(B) + L_{\text{dec,complex}}(d, B)$.
+  $\ell \ge 1$ and $C_{27}$ as above,
+  $D_{\text{dec}}(\ell) = \lfloor \ell \cdot C_{27} / 10^{27} \rfloor + 1$,
+  $E_m(\ell) = \lfloor (2\ell+1) \cdot C_{27} / 10^{27} \rfloor + 2$, and
+  $E_r(d(b), \ell) = E_m(\ell) + d(b) + D_{\text{dec}}(\ell) + 1$:
+  $L_{\text{dec,real}}(d(b), \ell) = d(b) + 14 + \max(3, \operatorname{dig}(E_m(\ell))) + \max(2, \operatorname{dig}(E_r(d(b), \ell)))$,
+  $L_{\text{dec,complex}}(d(b), \ell) = 4 + 2 \cdot L_{\text{dec,real}}(d(b), \ell)$,
+  $L_{\text{line,real}}(d(b), \ell) = 186 + 4 D_{\text{dec}}(\ell) + L_{\text{dec,real}}(d(b), \ell)$,
+  $L_{\text{line,complex}}(d(b), \ell) = 201 + 8 D_{\text{dec}}(\ell) + L_{\text{dec,complex}}(d(b), \ell)$.
+  For `committed` lines (`committed` is 9 B vs `answer` 6 B for +3 B, plus
+  `committed_context_version` up to 20 decimal digits and 1 tab for +21 B,
+  totaling +24 B):
+  $L_{\text{line,real}}^{\text{committed}}(d(b), \ell) = 210 + 4 D_{\text{dec}}(\ell) + L_{\text{dec,real}}(d(b), \ell)$,
+  $L_{\text{line,complex}}^{\text{committed}}(d(b), \ell) = 225 + 8 D_{\text{dec}}(\ell) + L_{\text{dec,complex}}(d(b), \ell)$.
   Under default `Limits::new()` (`max_integer_bits = 4,096`, `max_output_bytes = 65,536`):
-  at $b = 53, B \le 69$ ($d = 15$), field 9 is at most 34 B (real) / 72 B (complex)
-  and the whole line at most 304 B (real) / 441 B (complex); at the default
-  worst case $b = B = 4,096$ ($d = 1,233$), field 9 is at most 1,255 B (real) /
-  2,514 B (complex) and the whole line at most 6,377 B (real) / 12,587 B (complex).
-  Regardless of `Limits`, a line that `serialize` writes under the context of
-  its request (an `answer` line with field 9 included) is at most the
-  `max_output_bytes` that the request has left; a longer line fails and
-  returns no bytes, with `ResourceLimit` naming `max_output_bytes` unless an
-  earlier charge fails first. A fallback line is at most the bound of the
+  at $b = 53, \ell \le 69$ ($d(b) = 15$), the trailing decimal field is at
+  most 34 B (real) / 72 B (complex), the whole `answer` line at most 304 B
+  (real) / 441 B (complex), and the whole `committed` line at most 328 B
+  (real) / 465 B (complex); at the default worst case $b = \ell = 4,096$
+  ($d(b) = 1,233$), the trailing decimal field is at most 1,255 B (real) /
+  2,514 B (complex), the whole `answer` line at most 6,377 B (real) /
+  12,587 B (complex), and the whole `committed` line at most 6,401 B (real) /
+  12,611 B (complex). Regardless of `Limits`, a line that `serialize` writes
+  under the context of its request (an `answer` line with field 9 or a
+  `committed` line with field 10 included) is at most the `max_output_bytes`
+  that the request has left; a longer line fails and returns no bytes, with
+  `ResourceLimit` naming `max_output_bytes` unless an earlier charge fails
+  first. A fallback line is at most the bound of the
   [fallback step](components/command/contract.md#the-fallback-line) of the
   command entry, which is at most 65,536 bytes.
 
@@ -964,8 +1015,9 @@ operand 0.
 
 Every kind of value that an answer can have, every shape of a term that has
 a display rule, and each sub-value of a structured answer with its own display
-rule is a row of this table. The kind is the name that the kind
-field of an [answer line](#output-lines) writes; the level says whether it is
+rule is a row of this table. The kind is the name that the kind field of an
+[answer line](#output-lines) (field 5) or of a `committed` line (field 6)
+writes; the level says whether it is
 the kind of an answer, a variant of `kalyx::command::Answer`, a shape inside
 a term, or a sub-value of an answer. The display rule of each kind is stated in the contract of its
 component, and the table links to it. The change that adds a kind that a
@@ -973,11 +1025,15 @@ request can build adds its row, every variant of `Answer` has exactly one row,
 every `TermKind` has at least one row, and the test
 `the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape` in
 `src/command/tests.rs` checks that, and that each test that a row names is a
-function of the test file that it names. The display text (field 5 of a `value` line, field 6 of an `answer` line) of every kind is read
-back by the input grammar, with the round-trip tests that the row names, or by
-a display grammar that the row names with its parse test; field 9 of
-`real-ball` and `complex-ball` `answer` lines is display-only and exempt from
-this read-back rule.
+function of the test file that it names. The `Line` column gives the line
+kind of a result that does not commit; when a mutating request commits,
+every value kind uses a `committed` line instead. The display text (field 5
+of a `value` line, field 6 of an `answer` line, field 7 of a `committed`
+line) of every kind is read back by the input grammar, with the round-trip
+tests that the row names, or by a display grammar that the row names with
+its parse test; field 9 of `real-ball` and `complex-ball` `answer` lines
+and field 10 of `real-ball` and `complex-ball` `committed` lines are
+display-only and exempt from this read-back rule.
 
 The planned release 0.3 [value model](components/value/contract.md) introduces
 an extensible static value-kind registry with 53 constructible value kinds (the
@@ -1039,82 +1095,129 @@ input lines are not part of the grammar of expressions: the program splits
 them into the operation, the variable, the input and the limits of a
 request, and the input is read by the grammar alone.
 
-**Forms.** The arguments after the program name take one of these forms:
+**Forms.** The arguments after the program name take one of these forms,
+where `[OPTS]` stands for zero or more pre-operation options
+`[--limits LIMITS]`, `[--work N]`, `[--deadline DURATION]`, `[--var NAME]`,
+and repeatable `[--operand ROLE=TEXT]`:
 
 | Arguments | What the program does |
 | --- | --- |
-| none | Line mode: one request per line of standard input. |
-| `--version` | Writes `kalyx` and the version of the package, such as `kalyx 0.2.0`, and a line feed. |
+| none | Line mode: one stateless request per line of standard input. |
+| `--version` | Writes `kalyx` and the version of the package, such as `kalyx 0.3.0`, and a line feed. |
 | `--help` or `-h` | Writes the usage text. |
-| `[--limits LIMITS] OPERATION INPUT` | Argument mode: the request of `OPERATION` on `INPUT`, with the empty variable, which `eval`, `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`, `alg`, `radical`, `alg-compare`, `f-subs`, `subs`, `complex`, `conjugate`, `norm2`, `principal-root`, `complex-equal`, `complex-real`, `complex-imag`, `interval`, `set`, `set-union`, `set-intersect`, `set-difference`, `set-complement`, `contains`, `field-element` and `field-value` do not read. |
-| `[--limits LIMITS] OPERATION VARIABLE INPUT` | Argument mode: the request of `OPERATION` on `INPUT` in `VARIABLE`, such as `expand x '(x+1)^2'`. |
+| `[--limits LIMITS] [--work N] [--deadline DURATION] repl` | Interactive REPL: dispatches to the companion `kalyx-repl` executable (using Unix `exec` image replacement), running stateful requests through `Session::execute` with the given per-request default limits and deadline. Rejects `--var`, `--operand` and trailing positional arguments as usage errors. |
+| `[OPTS] OPERATION INPUT` | Argument mode: the request of `OPERATION` on `INPUT` (with the variable from `--var`, or empty if omitted). |
+| `[OPTS] OPERATION VARIABLE INPUT` | Argument mode: the request of `OPERATION` on `INPUT` in `VARIABLE`, such as `expand x '(x+1)^2'`. |
 
 `LIMITS` has the format of the `limits` column of the
 [answer vectors](../vectors/README.md#format): `-` for the default limits,
 or `field=value` settings separated by `;`, applied on top of the defaults,
-where `field` is a field of `Limits` and `value` the decimal digits of a
-`u64`, without a sign; no field may be set twice. The empty text is the
-default limits as well. Options are read only before the operation: every
-argument after it is an operand, so `kalyx eval -2` evaluates $-2$. The
-operation is given to the command entry as it is: an operation that the
-entry does not have, such as `solve`, is a request that fails with
-`Unsupported`, never a usage error and never another operation. Any other
-form is a usage error: an operation without an input or with more than two
-operands, an option other than these, `--limits` without its value or
-without an operation, an invalid `LIMITS`, or an argument that is not
-UTF-8.
+where `field` is a field of `Limits` (or `work` as an alias for `max_work`,
+rejecting duplicate `work` and `max_work`) and `value` the decimal digits
+of a `u64`, without a sign; no field may be set twice. The empty text is
+the default limits as well. `--work N` is a shorthand for `max_work=N`;
+combining `--work` with `--limits` setting `work=` or `max_work=` in either
+order is a usage error, and every invalid `--work` value reports one
+unified usage error. Combining `--var NAME` with a positional `VARIABLE` is
+a usage error. `--deadline` requires an explicit unsigned integer and unit
+suffix (`ns`, `us`, `ms` or `s`; a bare integer is a usage error) and is
+applied via an injected `Clock`/`MonotonicClock`. Repeatable
+`--operand ROLE=TEXT` supplies role operands in argument mode.
 
-**Line format.** In line mode the program reads standard input as lines,
-each ended by a line feed; the last line may lack it. A line, without its
-line feed and without one carriage return before it, holds up to four
-fields separated by tabs:
+Options are read only before the operation (or `repl`): every argument
+after the operation is an operand, so `kalyx eval -2` evaluates $-2$. Here
+a "recognized command" means an operation name in the single dispatch
+table, and a "required operand" means positional `INPUT` (when required by
+the operation's signature) or any role marked `required` in its signature.
+Starting argument mode or a REPL line with a recognized command name while
+omitting a required operand is a usage error (status `2`); note that this
+changes release 0.2 argument-mode behavior, where passing a recognized
+command with `INPUT` while omitting a required role was sent as a request
+and failed at step 4 with `Fault(Syntax)` (status `1`). Release 0.2 line
+mode is unchanged (fewer than 4 tab fields on a valid UTF-8 line remains a
+request). An unrecognized operation name given in one of the argument-mode
+forms with 1 or 2 positional operands (`[OPTS] OPERATION INPUT` or
+`[OPTS] OPERATION VARIABLE INPUT`, such as `kalyx solve x`) is passed to
+the command entry as a request that fails at step 2 with
+`Fault(Unsupported)` (status `1`), never a usage error and never another
+operation; an unrecognized operation name with 0 positional operands (such
+as `kalyx solve`) or more than 2 positional operands does not match any
+argument-mode form and is a usage error (status `2`). Whole-line byte spans
+appear only in standard-error diagnostics and interactive REPL prompts,
+never altering `serialize` result line bytes. Any other form is a usage
+error: an option other than these, a conflicting or malformed option, an
+operation with more than two positional operands, or an argument that is
+not UTF-8.
+
+**Line format.** Line mode stays stateless: every line executes through
+stateless `execute` with versions `0` (so session-only operations fail at
+step 2 with `Fault(Unsupported)`). In line mode the program reads standard
+input as lines, each ended by a line feed; the last line may lack it. A
+line, without its line feed and without one carriage return before it,
+holds up to four fields separated by tabs, plus an optional fifth tab field
+`OPERANDS` in release 0.3 carrying escaped `ROLE=TEXT` operands:
 
 ```text
-OPERATION⇥VARIABLE⇥INPUT⇥LIMITS
+OPERATION⇥VARIABLE⇥INPUT⇥LIMITS[⇥OPERANDS]
 ```
 
 where `⇥` stands for a tab. The fields are the operation, the variable, the
-input and the limits of the request, in the format of `LIMITS` above; a
-field that the line does not have is empty, and empty limits are the
-default limits. Since the tab separates fields, an input in line mode holds
-no tab. A line with fewer fields is still a request: `eval` alone is the
-request of `eval` with the empty input, which fails with `Syntax` at its
-end, and the empty line is the request of the empty operation, which fails
-with `Unsupported`. A line that is not UTF-8, has more than four fields or
-has invalid limits is not a request: the program writes a diagnostic with
-its line number to standard error, writes no line for it on standard
-output, and goes on with the next line.
+input, the limits (in the format of `LIMITS` above) and the optional fifth
+field `OPERANDS` of the request; a field that the line does not have is
+empty, and empty limits are the default limits. The optional fifth field
+`OPERANDS`, when omitted or empty, gives an empty operand table; otherwise
+it is a `;`-separated sequence of one or more `ROLE=TEXT` entries (in
+operand-table order). Each entry is split at its first `=` into a non-empty
+`ROLE` (containing no `=`, `;`, or `\`) and an escaped `TEXT` in which `\\`
+denotes `\`, `\;` denotes `;`, `\t` denotes tab (`0x09`), `\n` denotes line
+feed (`0x0A`), `\r` denotes carriage return (`0x0D`), and an unescaped `;`
+ends the entry. Any empty entry, missing `=`, empty or illegal `ROLE`,
+trailing `\`, or unrecognized `\X` escape is a malformed fifth field. Since
+the tab separates fields, no field of a line holds a literal tab. A line
+with fewer than four fields is still a request: `eval` alone is the request
+of `eval` with the empty input, which fails with `Syntax` at its end, and
+the empty line is the request of the empty operation, which fails with
+`Unsupported`. A line that is not UTF-8, has more than five fields (more
+than four in release 0.2), has invalid limits or has a malformed fifth
+field is not a request: the program writes a diagnostic with its line
+number to standard error, writes no line for it on standard output, and
+goes on with the next line.
 
-**Requests and lines.** For every request the program creates a context
-with the limits of the request, a cancellation flag of its own, which
-nothing in the program sets, and no deadline, runs `execute` under it, and builds the line of the outcome with
-`serialize` under the same context. When that fails and the outcome is an
-error, it builds the line again under a fresh context with the default
-limits, a fresh flag and no deadline, the
+**Requests, lines and the REPL.** For every request in argument mode and
+line mode, the program creates a context with the limits (and optional
+deadline) of the request and a cancellation flag of its own, runs stateless
+`execute` under it, and builds the line of the outcome with `serialize`
+under the same context. In the interactive REPL (`kalyx repl` /
+`kalyx-repl`), the program holds a `Session` across lines, creates a fresh
+context per request (wiring Ctrl-C to its `CancelProbe`), runs each request
+through `Session::execute` passing `session.version()` as
+`context_version`, and writes the result line through `serialize` (emitting
+`committed` lines on commits, byte-identical to the library entry). When
+`serialize` fails and the outcome is an error, both programs build the line
+again under a fresh context with the default limits, a fresh flag and no
+deadline, the
 [fallback step](components/command/contract.md#the-fallback-line) of the
 command entry. A value or a state whose line fails under the context of its
 request has no line: the program writes a diagnostic to standard error
 instead. The line is complete before its first byte is written, and the
 program writes it with one `write!` to the locked standard output and then
 flushes it, so a cancellation or a limit leaves the whole line or nothing,
-and a reader of line mode sees each line as soon as its request is done.
-The versions of every request are 0. Line mode answers its lines in order,
-one at a time; each request is independent of the others.
+and a reader sees each line as soon as its request is done. The versions of
+every argument-mode and line-mode request are `0`. Line mode answers its
+lines in order, one at a time; each request is independent of the others.
 
 **Terminals.** When standard input is a terminal, line mode writes one
 line of guidance to standard error before it reads; standard output is the
 same either way.
 
-**Exit statuses.**
-
-| Status | Meaning |
-| --- | --- |
-| 0 | Every request gave a value or a state, or the version or the usage text was written. |
-| 1 | Some request ended with an error, whose error line was written, or its value or state has no line under the limits of the request. |
-| 2 | A usage error: the arguments are not one of the forms above, or a line of line mode is not a request. |
-| 3 | Reading standard input or writing standard output failed, as when the reader of a pipe has closed it; the program stops at once. |
-
-In line mode the status is the highest status of its lines. Diagnostics go
-to standard error and start with `kalyx:`; a failure to write them is
-ignored. The program never panics on input or on a closed stream: it
-writes with `write!` and `flush` and returns its status from `main`.
+**Exit statuses.** Argument mode, line mode and the interactive REPL all
+follow the single
+[unified exit code table](components/command/contract.md#unified-exit-codes)
+(`0` success, `1` request failed, `2` usage error, `3` stream failure) in
+the command entry contract. In line mode and the REPL, the process status
+is the highest status observed across processed lines (`0 < 1 < 2 < 3`),
+stopping at once with `3` on any stream failure. Diagnostics go to standard
+error and start with `kalyx:` (or `kalyx-repl:` in the standalone REPL); a
+failure to write them is ignored. Neither program panics on input or on a
+closed stream: each writes with `write!` and `flush` and returns its status
+from `main`.

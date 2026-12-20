@@ -6,20 +6,36 @@ this contract for:
 - release 0.1 on 2026-11-07;
 - release 0.2 on 2026-11-11 (the operand table of a request, its answer and
   the cause frames of its errors, the `answer` and `error-at` lines, and the
-  rules below that they change); and
+  rules below that they change);
 - release 0.3 on 2026-12-18 (the `answer` lines of the value kinds
   `real-ball` and `complex-ball`: field 6 with its guarantee, bits,
   working_bits and method suffix, and the trailing decimal approximation in
-  field 9; and the rules below that they change).
+  field 9; and the rules below that they change); and
+- release 0.3 on 2026-12-19 (stateful session execution through
+  `kalyx::session::Session` and `Session::execute`, step 2b verification
+  of `context_version` with `FaultKind::StaleEnvironment`, step 9 commit
+  checks including version overflow to `FaultKind::Internal` and session
+  storage pool checks, `Outcome::committed_context_version()`, the
+  `committed` output line kind and its field-10 decimal approximation for
+  `real-ball` and `complex-ball`, the Table 1 `Line` column update and
+  commit-before-`serialize` rule, the first-charge table row for
+  `Session::execute`, the `Determinism` rule for `Session::execute`, the
+  unified exit code table of argument mode, line mode and the REPL,
+  session-only and mutating operations, and clarifications to Table 2, the
+  buffer estimate, nested frames for user functions, and
+  `real-ball`/`complex-ball` wording; and the rules below that they change).
 
 A change to any part of this list is reviewed
 as a change of a contract, co-signed by krepi and approved by the owner:
 
 - **The shapes and the order.** The fields of `Request` and `Operand`; the
-  accessors of `Outcome`; the classes of a result, a value, a state or an
-  error (`Ok(Settled::Value(_))`, `Ok(Settled::State(_))` and `Err(_)`);
-  the [order of a request](#the-request-and-its-order).
-- **The lines.** The set of the kinds of [output lines](#output-lines), the
+  accessors of `Outcome` (including `committed_context_version()`); the
+  `kalyx::session::Session` execution interface; the classes of a result, a
+  value, a state or an error (`Ok(Settled::Value(_))`,
+  `Ok(Settled::State(_))` and `Err(_)`); the
+  [order of a request](#the-request-and-its-order).
+- **The lines.** The set of the six kinds of [output lines](#output-lines)
+  (`value`, `state`, `error`, `answer`, `error-at` and `committed`), the
   fields of each kind and the form of the location.
 - **The job.** The classes of
   [Table 1](#table-1-outcomes-and-the-terminal-states-of-a-job), the
@@ -42,14 +58,18 @@ as a change of a contract, co-signed by krepi and approved by the owner:
   which the fallback step needs. The estimate of the size of a line before
   it is written does not change these rules.
 - **The names of the entry and the host.** The signatures of
-  `execute(&Request, &mut Context) -> Outcome` and
-  `serialize(&Outcome, &mut Context) -> Result<Vec<u8>>`, and that the
+  `execute(&Request, &mut Context) -> Outcome`,
+  `kalyx::session::Session::execute(&mut self, &Request, &mut Context) -> Outcome`
+  and `serialize(&Outcome, &mut Context) -> Result<Vec<u8>>`, and that the
   library never creates a context; the accessors of `Outcome`
   (`input_version()`, `context_version()`, `settings_version()`,
-  `result()` and `into_result()`) and `Error::kind()`; and that none of
-  the public names that a host uses is removed, renamed or given another
-  signature: `Request::new`, `with_input_version`, `with_context_version`
-  and `with_settings_version`, `execute`, `kalyx::command::serialize`,
+  `committed_context_version()`, `result()` and `into_result()`) and
+  `Error::kind()`; and that none of the public names that a host uses is
+  removed, renamed or given another signature: `Request::new`,
+  `with_input_version`, `with_context_version` and `with_settings_version`,
+  `execute`, `kalyx::command::serialize`, `kalyx::session::Session`,
+  `Session::new`, `Session::version`, `Session::execute`, `Session::define`,
+  `Session::get`, `Session::list_names`, `Session::remove`, `Session::clear`,
   `Context::new`, `with_observers`, `with_deadline` and `with_timeout`,
   `Limits` and its setters, `CancelFlag`, `MonotonicClock`, `Clock` and
   `CancelProbe`. The functions `publish` and `run_job` of the documentation
@@ -80,6 +100,11 @@ as a change of a contract, co-signed by krepi and approved by the owner:
 - **The kinds.** The variants of `ErrorKind` outside `Fault`, the variants
   of `Settled`, and that the `class()` of a new `FaultKind` is only `Input`
   or `Internal`.
+- **The exit codes.** The [unified exit code table](#unified-exit-codes) of
+  argument mode, line mode and the REPL. (krepi calls the library entry
+  directly and does not depend on process exit codes; the table is
+  co-signed here as the single exit-code contract of the command-line
+  front ends.)
 
 After the release `v0.3.0`, a change to any part of this list, in any
 release, is co-signed before the tag that krepi locks is made, and a change
@@ -101,8 +126,11 @@ lists:
   [operation index](#the-dispatch-table) and a section to the contract of
   its component; a change of the signature or the result of an operation
   that release 0.2 adds and that no tag has released yet; and a new value
-  kind with its variant of `Answer`. A change of the signature or the
-  result of `eval`, `expand` or `diff` is not among them.
+  kind with its variant of `Answer` whose `answer` line has 8 fields (and
+  so whose `committed` line has 9). Adding a value kind whose `answer` line
+  has a number of fields other than 8 changes the line structure and is
+  co-signed. A change of the signature
+  or the result of `eval`, `expand` or `diff` is not among them.
 - With the review of a change of a contract: a new start symbol or a new
   spelling of the parser, and a new `FaultKind` whose `class()` is `Input`
   or `Internal`, which falls into the existing classes of Table 1.
@@ -192,34 +220,44 @@ the unit tests of `src/command/tests.rs`.
 ## Scope
 
 - **Included.** The request, with its operation, variable, input, operand
-  table, versions and settings; the entry `execute` and the order of the
-  checks of a request; the dispatch table with `eval`, `expand` and `diff`,
-  their signatures and the operation index; the outcome, which echoes the
-  versions of its request and holds its answer, state or error, with the
-  entry frame of an error; `serialize`, which writes an outcome as one line
-  of one of five kinds; the mapping of outcomes to the terminal states of a
-  job, the rule for a job of several requests and the fallback step for the
+  table, versions and settings; the entries `execute` and
+  `Session::execute`, step 2b context-version verification with
+  `FaultKind::StaleEnvironment`, version overflow before commit, and the
+  order of the checks of a request; the dispatch table with `eval`,
+  `expand` and `diff`, their signatures, the operation index, and the
+  closed set of session-only and mutating operations; the outcome, which
+  echoes the versions of its request, reports
+  `committed_context_version()` on atomic session commits, and holds its
+  answer, state or error, with the entry frame of an error; `serialize`,
+  which writes an outcome as one line of one of six kinds (including
+  `committed`); the mapping of outcomes to the terminal states of a job,
+  the rule for a job of several requests and the fallback step for the
   line of a failed request, with the list of nested categories and the bound
   of the fallback line, and the division of the limits between kalyx and
-  the host; the list of the public names of the crate root with its test;
-  and the allocation check of repeated requests.
+  the host; the [unified exit code table](#unified-exit-codes) of argument
+  mode, line mode and the REPL; the list of the public names of the crate
+  root with its test; and the allocation check of repeated requests.
 - **Excluded, with their owners.**
   - What `eval` reads, its steps and its result: the
     [term core](../terms/contract.md#evaluation-of-a-request); and those of
     `expand` and `diff`: the
     [polynomials](../polynomials/contract.md#expansion-and-differentiation-of-a-request).
-  - Arguments, standard streams, line mode and process exit codes: the
-    command-line program, `src/main.rs`, which builds requests,
-    calls `execute` and `serialize` and chooses its exit code
+  - Arguments, standard streams, line mode and REPL line handling: the
+    command-line program, `src/main.rs`, and the standalone REPL
+    executable, which build requests, call `execute` or `Session::execute`
+    and `serialize`, and choose their process exit code by the
+    [unified exit code table](#unified-exit-codes)
     ([the command-line program](../../semantics.md#the-command-line-program)).
-    It builds no operand table in this release.
   - The operations beyond the three of this release, with the roles of their
     signatures and the start symbols that read them, and the steps by which
     they enter the nested categories of the
     [fallback step](#the-fallback-line): the releases that add them.
-  - Sessions, bindings, a context version that is checked against a
-    session, the fault `StaleEnvironment` and nested commands: the session
-    and command layer, release 0.3.
+  - Session binding storage, session-scoped assumptions, user-function
+    evaluation, nested commands and the individual session operations: the
+    session and program layer, release 0.3 (whose entry signature, step 2b
+    context-version check, `StaleEnvironment` fault, step 9 commit checks,
+    commit semantics and `committed` output line are governed by this
+    contract).
   - Streaming entries with a progress receiver
     ([convention 13](../../conventions/public-api.md#13-request-inputs-and-progress)):
     with their first streaming operation.
@@ -257,9 +295,9 @@ re-exports.
   | `input` | `String` | the input text, the operand of index 0, in the [input syntax](../../semantics.md) |
   | `operands` | `Vec<Operand>` | the operand table: the entry `operands[k-1]` is the operand of index $k \ge 1$ |
   | `input_version` | `u64` | the version of the input, such as the revision of a cell; echoed |
-  | `context_version` | `u64` | the version of the computation context of the input, such as a document or a session; echoed and not checked in this release |
-  | `settings` | `Settings` | the settings of the request |
-  | `settings_version` | `u64` | the version of the settings, such as their revision in a document; echoed |
+  | `context_version` | `u64` | the version of the computation context of the input, such as a document or a session; echoed on every outcome; unchecked by stateless `execute`, and verified against `Session::version()` at step 2b by `Session::execute` (failing with `FaultKind::StaleEnvironment` on mismatch) |
+  | `settings` | `Settings` | the settings of the request (in release 0.3, `Settings` has no fields and stays an explicit default-only request field) |
+  | `settings_version` | `u64` | the version of the settings, such as their revision in a document; echoed (stays an explicit request field in release 0.3) |
 
 - `Operand`, a `#[non_exhaustive]` record with `Clone`, `Debug`,
   `PartialEq` and `Eq`, as `Request` has, and no `Default`, with the public
@@ -299,8 +337,8 @@ re-exports.
   `kalyx::coefficient::NumberField`, and `Answer::FieldElement` of a
   `kalyx::real_roots::FieldElement`.
 - `QueryAnswer`, with private fields (`compile_fail,E0451`), `Clone` and
-  `Debug`, built only by `execute` (`ask`, `f-ask`, `complex-equal`, and
-  `contains`),
+  `Debug`, built only by `execute` or `Session::execute` (`ask`, `f-ask`,
+  `complex-equal`, and `contains`),
   carrying the `Truth` and `Evidence` pair (`evidence.truth() == truth`),
   optional domain condition (`None` for `ask`, `complex-equal`, and `contains`,
   `Some(&Term)` for `f-ask`), and `Assumptions` scope, with zero-charge accessors `truth()`,
@@ -308,25 +346,65 @@ re-exports.
   `format_display(&self, context: &mut Context) -> Result<String>`.
 - `MultivariatePolynomialAnswer`, with private fields (`compile_fail,E0451`),
   `Clone` and `Debug` (no `PartialEq`, `Eq`, `Ord`, or `Hash`), built only by
-  `execute` (`mpoly`, `mgcd`, `msubs`, and `mdiff`), pairing a
+  `execute` or `Session::execute` (`mpoly`, `mgcd`, `msubs`, and `mdiff`),
+  pairing a
   `kalyx::multivariate::MultivariateRing<Rationals>` with its
   `kalyx::multivariate::MultivariatePolynomial<Rationals>`, with zero-charge
   accessors `ring()` and `polynomial()`, plus
   `format_display(&self, context: &mut Context) -> Result<String>`.
-- `Outcome`, with private fields, built only by `execute`, with the accessors
-  `input_version()`, `context_version()`, `settings_version()`, `result()`,
-  which returns `&Result<Settled<Answer>>`, and `into_result()`; `Clone`
-  and `Debug`, and `#[must_use]`.
+- `Outcome`, with private fields, built only by `execute` and
+  `Session::execute` (including `Session::define`, which delegates to
+  `Session::execute` for `session-set` and produces an identical `Outcome`),
+  with the zero-charge accessors `input_version()`, `context_version()`,
+  `settings_version()`, `committed_context_version() -> Option<u64>`,
+  `result()`, which returns `&Result<Settled<Answer>>`, and
+  `into_result()`; `Clone` and `Debug`, and `#[must_use]`.
+  `committed_context_version()` returns `Some(new_version)` (always
+  `request.context_version + 1`) if and only if a mutating request executed
+  through `Session::execute` (including `Session::define`) ended in
+  `Ok(Settled::Value(_))` and committed atomically; it returns `None` for
+  every stateless `execute` request, every read-only session request, every
+  mutating session request settling to `Ok(Settled::State(_))` (which does
+  not commit, leaves session bindings, assumptions and version unchanged,
+  and writes a standard 5-field `state` line), and every `Err(_)` outcome.
 - `execute(request: &Request, context: &mut Context) -> Outcome`.
 - `serialize(outcome: &Outcome, context: &mut Context) -> Result<Vec<u8>>`.
+- `kalyx::session::Session`, built by `Session::new()` with version `0` and
+  no bindings, with `Session::version(&self) -> u64` (zero charge),
+  `Session::execute(&mut self, request: &Request, context: &mut Context) -> Outcome`,
+  `Session::define(&mut self, name: &str, request: &Request, context: &mut Context) -> Outcome`
+  (gives the outcome of `Session::execute` on the `session-set` request
+  that binds `name` to the result of `request`, carrying the operation,
+  variable, input, operands, versions and settings of `request`), and four
+  typed non-`Outcome` methods:
+  - `Session::get(&self, name: &str, expected_version: u64, context: &mut Context) -> Result<Option<kalyx::value::Value>>`,
+  - `Session::list_names(&self, expected_version: u64, context: &mut Context) -> Result<Vec<String>>`,
+  - `Session::remove(&mut self, name: &str, expected_version: u64, context: &mut Context) -> Result<bool>`, and
+  - `Session::clear(&mut self, expected_version: u64, context: &mut Context) -> Result<usize>`.
 
-`execute` returns an `Outcome` and not a `Result`, so that the versions of a
-request come back with every result and every error; the outcome holds the
-`Result<Settled<Answer>>` of
+  None of these four methods produces an `Outcome` or an output line; each
+  first charges one work unit (polling cancellation and the deadline first)
+  and checks `expected_version == self.version()`, failing with
+  `Fault(StaleEnvironment)` (without a span or cause frame, with a fixed
+  message that holds no version numbers, leaving the session unchanged) on
+  mismatch. `remove` and `clear` commit as `session-clear` does: on success
+  each advances the version by one; on failure, or on a session whose
+  version is `u64::MAX`, each leaves the session unchanged (the latter with
+  `Fault(Internal)`). `get` and `list_names` never commit. Every method of
+  `Session` that charges takes `context: &mut Context` last, and none
+  creates a context. In step 9, a mutating request that ends step 8 in
+  `Ok(Settled::Value(_))` on a session whose version is `u64::MAX` fails
+  with `Fault(Internal)` before commit, without a span and without a cause
+  frame, and leaves the session unchanged.
+
+`execute` and `Session::execute` return an `Outcome` and not a `Result`, so
+that the versions of a request come back with every result and every error;
+the outcome holds the `Result<Settled<Answer>>` of
 [convention 2](../../conventions/public-api.md#2-errors-separate-from-result-states).
-Both functions take the context last
+`execute`, `Session::execute`, `serialize` and every charging method of
+`Session` take the context last
 ([convention 1](../../conventions/public-api.md#1-request-context-last)), and
-neither creates one. The component uses public interfaces of the other
+none creates one. The component uses public interfaces of the other
 components, `parse`, `PolynomialRing` over `Rationals`, the accessors and
 `display` of `Term`, `charge` and `charge_output` of the context, the
 accessors `limits()` and `output_used()` of the context and `Limits::get`,
@@ -346,9 +424,9 @@ $k \ge 1$ is the entry `operands[k-1]` of the operand table. Each operation
 declares its signature in the contract of its component: the roles of the
 table that it reads, whether each is required, optional with a stated
 default or repeatable, and the start symbol of the input syntax that reads
-it. `operation` and `variable` stay typed fields. `execute` checks a
-request in this fixed order and stops at the first failure, which the
-outcome holds:
+it. `operation` and `variable` stay typed fields. `execute` and
+`Session::execute` check a request in this fixed order and stop at the
+first failure, which the outcome holds:
 
 1. **Settings.** Settings other than the default fail with
    `Fault(Unsupported)`, without a span and before any charge. The check
@@ -357,9 +435,23 @@ outcome holds:
    release supports is accepted from that release on.
 2. **Operation.** The name is looked up in the dispatch table, byte for byte:
    no trimming, no case folding and no prefix match. A name that the table
-   does not hold, the empty name included, fails with `Fault(Unsupported)`,
-   without a span and before any charge. An unknown operation never falls
-   back to another operation.
+   does not hold, the empty name included, or, for `execute`, the name of a
+   session-only operation, fails with `Fault(Unsupported)`, without a span
+   and before any charge. The message of a session-only operation rejected
+   through `execute` is a fixed text that does not name the operation. An
+   unknown operation never falls back to another operation.
+
+   **2b. Session context version (`Session::execute` only).** The entry
+   charges one work unit (polling cancellation and the deadline first),
+   then checks `request.context_version == session.version()`. Every
+   failure of that charge (`Cancelled`, `DeadlineExceeded`, or
+   `ResourceLimit` naming `max_work`) is reported before
+   `StaleEnvironment` and leaves the session unchanged. A mismatch fails
+   with `Fault(StaleEnvironment)`, without a span and without a cause
+   frame, with a fixed message that holds no version numbers, and leaves
+   the session bindings, assumptions and version unchanged
+   (`committed_context_version() == None`). Stateless `execute` skips
+   step 2b.
 3. **The operand table**, entry by entry in the order of the table: each
    entry first charges one work unit, then its role is looked up in the
    signature. A role that the signature does not read fails with
@@ -394,13 +486,33 @@ outcome holds:
 7. **The operands** are read in the order of the signature, and an error
    carries the index of its operand.
 8. **The operation itself.**
+9. **Commit (`Session::execute`, mutating operations only).** After step 8
+   ends in `Ok(Settled::Value(_))` (an `Err(_)` or `Ok(Settled::State(_))`
+   from step 8 returns directly without entering step 9 and leaves the
+   session unchanged), the entry runs two pre-commit checks in fixed order,
+   neither of which is a charge point and either of which leaves the session
+   bindings, assumptions and version unchanged on failure
+   (`committed_context_version() == None`): first, **version overflow** --
+   if `session.version() == u64::MAX`, the request fails with
+   `Fault(Internal)`, without a span and without a cause frame; second,
+   **session storage pool** -- the entry checks the post-commit retained
+   nodes and logical storage bytes of the session's bindings and
+   session-scoped assumptions against `max_nodes` and `max_storage_bytes`
+   with `check_storage` at scope `Value` (failing with `ResourceLimit`
+   naming `Field(max_nodes)` or `Field(max_storage_bytes)` at scope `Value`,
+   without a span and without a cause frame, on excess). If both checks
+   pass, the entry commits the new bindings or assumptions atomically,
+   advances `session.version()` by one and sets
+   `committed_context_version()` to `Some(request.context_version + 1)`.
 
 An operation without an operand never falls back to another operation, and
 an entry of a role that the signature does not read is always an unknown
-role. A request with an empty operand table whose signature has no
-required role of the table, every case of `vectors/r02.tsv` and every
-request of the three operations of release 0.1 among them, takes the steps
-of release 0.1 in their order with their charges. Whether the whole work of
+role. A request run through `execute` with an empty operand table whose
+signature has no required role of the table, every case of
+`vectors/r02.tsv` and every request of the three operations of release 0.1
+among them, takes the steps of release 0.1 in their order with their
+charges, as in release 0.2, except that a session-only operation fails at
+step 2. Whether the whole work of
 such a request is that of release 0.1 once the parser looks up a table of
 calls is not part of this rule: work is not compared across releases, and
 the replay of the answer vectors does not compare it.
@@ -519,6 +631,39 @@ message of an unknown operation are those of the table.
 | `field-element` | [real root isolation and real algebraic numbers](../real-roots/contract.md#command-interface) | role `field`, required, read with `field_input`; `input`, required, read with `input` | `Answer::FieldElement` | `v0.2.0` |
 | `field-value` | [real root isolation and real algebraic numbers](../real-roots/contract.md#command-interface) | role `field`, required, read with `field_input`; `input`, required, read with `input` | `Answer::ComplexAlgebraic` | `v0.2.0` |
 
+**Session-only and mutating operations (release 0.3).** Every release 0.3
+session-only operation is registered in the single dispatch table and added
+as a row to the operation index above (tagged `session only`, and `mutating`
+where applicable) in the change that implements it. Only mutating operations
+run through `Session::execute` (including `Session::define`, which delegates
+to `Session::execute` for `session-set`) and the methods `remove` and
+`clear` can commit; only the former give
+`committed_context_version() == Some(request.context_version + 1)` and a
+`committed` line; non-mutating operations never commit. The closed set of
+release 0.3 session-only operations is:
+
+- **Mutating (`session only`, `mutating`):**
+  - `session-set` (including `Session::define`): commits the bound value;
+    fields 6 to 9 of its `committed` line carry the value kind, display
+    text, condition and assumptions of the committed value (`kind = term`,
+    display text of the term, `-`, `-` for `Answer::Term`; plus field 10
+    unconditionally for `real-ball` and `complex-ball`).
+  - `session-clear`: commits removing one named binding or all session
+    bindings; fields 6 to 9 of its `committed` line carry kind `term`,
+    text equal to the decimal integer count of removed bindings, condition
+    `-` and assumptions `-`.
+  - `assume`: commits updated session-scoped assumptions; fields 6 to 9 of
+    its `committed` line carry kind `assumption-scope`, text equal to the
+    canonical scope display text (`-` if empty), condition `-` and
+    assumptions `-`.
+  - `fn`: commits a compiled user function binding; fields 6 to 9 of its
+    `committed` line carry kind `user-function`, text equal to the
+    canonical user-function display text, condition `-` and assumptions `-`.
+- **Read-only (`session only`, non-mutating):** `session-get`,
+  `session-vars`, `assumptions` and `call`. Calling any session-only
+  operation through stateless `execute` fails at step 2 with
+  `Fault(Unsupported)` before any charge.
+
 Operations of this release return `Settled::Value` of an `Answer::Term`,
 `Answer::Divrem`, `Answer::Gcdex`, `Answer::Squarefree`, `Answer::Roots`,
 `Answer::RootCount`, `Answer::FunctionValue`, `Answer::Factorization`,
@@ -541,9 +686,12 @@ states, and neither the outcome nor its line names the convention.
 - The outcome echoes the input version, the context version and the
   settings version of its request, with every result: a value, a state, a
   fault and a request failure.
-- `Outcome` is a structure with private fields, built only by `execute`, and
-  the signatures of `execute` and `serialize` and of the three accessors of
-  the versions are those of release 0.1. `result()` returns
+- `Outcome` is a structure with private fields, built only by `execute` and
+  `Session::execute` (including `Session::define`, which delegates to
+  `Session::execute` for `session-set`), and the signatures of `execute`
+  and `serialize` and of the three accessors of the versions are those of
+  release 0.1; `committed_context_version()` is an additional zero-charge
+  accessor returning `Option<u64>`. `result()` returns
   `&Result<Settled<Answer>>`, and `into_result()` returns
   `Result<Settled<Answer>>`; release 0.1 returned `Settled<Term>`.
   `Answer` has one variant for each kind of value that an operation
@@ -571,11 +719,12 @@ states, and neither the outcome nor its line names the convention.
     at an entry of the table (step 3), at the reading of an operand
     (step 7), or in the operation itself (step 8), whose errors `eval`,
     `expand` and `diff` give the index 0 of their input. A request failure
-    at a charge has the frame of the step that charged, and none at steps 4
-    and 5. An error that concerns no operand, of the settings, the
-    operation name, a missing role, the byte sum or the variable, has no
-    frame, and neither has an error of a library function that is called
-    directly.
+    at a charge has the frame of the step that charged, and none at steps
+    2b, 4 and 5. An error that concerns no operand, of the settings, the
+    operation name, the context version (including step 2b charges and
+    `StaleEnvironment`), version overflow before commit, a missing role,
+    the byte sum or the variable, has no frame, and neither has an error of
+    a library function that is called directly.
   - The frames after it are nested frames, whose names and number
     [the fallback line](#the-fallback-line) bounds. Among the operations of
     this release, `alg-at` attaches the nested `algebraic-evaluation` frame
@@ -588,8 +737,8 @@ states, and neither the outcome nor its line names the convention.
     operand that the innermost frame names; with no frame, or with only
     the entry frame of the index 0, that is the input, as in release 0.1, so
     the spans of the requests of release 0.1 are those of that release.
-- The context version is echoed and not checked in this release, which has
-  no session.
+- The context version is echoed; stateless `execute` does not check it, and
+  `Session::execute` checks it at step 2b.
 
 Code that matches only `Ok(_)`, `Err(e)` and `e.kind()` with a wildcard arm
 compiles against `v0.1.0` and against this version, and is to compile
@@ -615,73 +764,95 @@ common to every line: a line is UTF-8 text, its fields separated by one tab
 and the line ended by one line feed; its first field names its kind, and
 its kind fixes its number of fields, except that an `answer` line's number
 of fields is fixed jointly by the line kind and field 5 (the kind of the
-value): `real-ball` and `complex-ball` `answer` lines always have 9 fields
-(appending the display-only trailing decimal approximation as field 9, for
-both `ball` and `approx` results), and every other non-term value kind
-has 8 fields unless the Line column of the table of value kinds gives
-another number; versions are decimal `u64` numbers; the
-escaping of messages and parameter names is that of release 0.1; every byte
-is charged as output, so the output charged for a line is its length, and
-a failure leaves no partial line; one request has one line; and the same
-outcome gives the same bytes under every context. A line has one of five
-kinds:
+value), and a `committed` line's number of fields is fixed jointly by the
+line kind and field 6 (the kind of the value): `real-ball` and
+`complex-ball` `answer` lines always have 9 fields (appending the
+display-only trailing decimal approximation as field 9, for both `ball` and
+`approx` results), and every other non-term value kind has 8 fields; a
+`committed` line has one field more than the `answer` line of its value
+kind would have (the committed context version in field 5), and 9 fields
+for `term`: so 9 for every value kind whose `answer` line has 8 fields, and
+10 for `real-ball` and `complex-ball`; versions are decimal `u64` numbers;
+the escaping of messages and parameter names is that of release 0.1; every
+byte is charged as output, so the output charged for a line is its length,
+and a failure leaves no partial line; one request has one line; and the
+same outcome gives the same bytes under every context. A line has one of
+six kinds:
 
 | Kind | Release 0.1 | Release 0.2 | Release 0.3 |
 | --- | --- | --- | --- |
 | `value` | 5 fields: the kind, the three versions and the display text of the term | the same, for `Answer::Term` only | the same |
 | `state` | 5 fields: the kind, the three versions and the name of the state | the same | the same |
 | `error` | 11 fields: the kind, the three versions, the error kind, the span, the limit, the scope, the allowed value, the amount and the message | the same fields in the same order with the same bytes, for an error without a location or with the location of the index 0 and no nested frame | the same |
-| `answer` | none | 8 fields: the kind, the three versions, the kind of the value, its text, its condition and its assumptions, for every kind of value but a term | 8 fields for every non-term value kind other than `real-ball` and `complex-ball` (byte-identical to release 0.2); 9 fields unconditionally for `real-ball` and `complex-ball` (whether from `ball` or `approx`), where field 6 carries the rational-endpoint enclosure together with `; guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>` and field 9 carries the display-only, non-readable-back trailing decimal approximation (`<mid> +/- <rad>` for `real-ball`, `(<mid_re> +/- <rad_re>, <mid_im> +/- <rad_im>)` for `complex-ball` unconditionally even when the imaginary part is `[0, 0]`) |
+| `answer` | none | 8 fields: the kind, the three versions, the kind of the value, its text, its condition and its assumptions, for every kind of value but a term | 8 fields for every non-term value kind other than `real-ball` and `complex-ball` (for every value kind of release 0.2, byte-identical to release 0.2); 9 fields unconditionally for `real-ball` and `complex-ball` (whether from `ball` or `approx`), where field 6 carries the rational-endpoint enclosure together with `; guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>` and field 9 carries the display-only, non-readable-back trailing decimal approximation (`<mid> +/- <rad>` for `real-ball`, `(<mid_re> +/- <rad_re>, <mid_im> +/- <rad_im>)` for `complex-ball` unconditionally even when the imaginary part is `[0, 0]`) |
 | `error-at` | none | 12 fields: `error-at`, then fields 2 to 11 with the meaning and the bytes of those of an `error` line, and the location, for every other error | the same |
+| `committed` | none | none | 9 fields for `term` (`kind = term`, `condition = -`, `assumptions = -`) and for every value kind whose `answer` line has 8 fields: `committed`, the three echoed request versions (`input_version`, `context_version`, `settings_version`), `committed_context_version` (decimal `u64`, always `context_version + 1`), the kind of the committed value, its text, its condition and its assumptions; 10 fields unconditionally for `real-ball` and `complex-ball`, appending field 10 with the same display-only trailing decimal approximation as field 9 of an `answer` line. The line of the outcome is a `committed` line if and only if `outcome.committed_context_version().is_some()` (never for stateless `execute`, never for read-only session requests, never for `Settled::State`, and never for `Err` outcomes); under the context of its request such a line can still fail and leave no line, as the commit-before-`serialize` rule below states. |
 
 For every line written by a released request, the number of fields, field
 order and bytes of each released kind do not change; new information comes
 as a new kind of line or as a trailing field added to a value kind that no
 tagged release has written yet, and that value kind always carries the
 trailing field thereafter. An `answer` line's number of fields is fixed
-jointly by the line kind and field 5 (the value kind). The fixed rounding
-rules of field 9 (`ties-to-even` for the midpoint and rounding toward
-$+\infty$ to 2 significant digits for the radius, independent of
-`Precision::rounding`) are an explicit exception to
+jointly by the line kind and field 5 (the value kind), and a `committed`
+line's number of fields is fixed jointly by the line kind and field 6 (the
+value kind). The fixed rounding rules of field 9 of an `answer` line and
+field 10 of a `committed` line (`ties-to-even` for the midpoint and
+rounding toward $+\infty$ to 2 significant digits for the radius,
+independent of `Precision::rounding`) are an explicit exception to
 [convention 17](../../conventions/public-api.md#17-no-implicit-conventions).
 Regardless of `Limits`, a line that `serialize` writes under the context of
-its request (an `answer` line with field 9 included) is at most the
-`max_output_bytes` that the request has left; a longer line fails and
-returns no bytes, with `ResourceLimit` naming `max_output_bytes` unless an
-earlier charge fails first. A fallback line is at most $B$. The
-fields of an `answer` line, the location of an
-`error-at` line and its grammar, and the base of the span are stated with
-the bytes of every field in
-[the output lines](../../semantics.md#output-lines). `serialize` is the
-only output format of the library
+its request (an `answer` line with field 9 or a `committed` line with field
+10 included) is at most the `max_output_bytes` that the request has left; a
+longer line fails and returns no bytes, with `ResourceLimit` naming
+`max_output_bytes` unless an earlier charge fails first. Mutating requests
+whose outcome is an `Err` never commit (`committed_context_version() == None`)
+and write standard `error` or `error-at` lines bounded by the unchanged
+fallback bound $B$. A mutating request whose outcome is `Settled::State`
+does not commit (`committed_context_version() == None`) and writes a
+standard 5-field `state` line. A request commits inside `Session::execute`,
+before `serialize`, and its commit is not undone when its `committed` line
+fails under the request's context: the job follows the `serialize` row of
+Table 1 with no line for it, and the session holds the version that
+`committed_context_version()` returns. Repeating that request with the same
+`context_version` then fails at step 2b, with `StaleEnvironment` unless the
+charge of that step fails first. A fallback line is at most $B$. The fields
+of an
+`answer` line and a `committed` line, the location of an `error-at` line
+and its grammar, and the base of the span are stated with the bytes of
+every field in [the output lines](../../semantics.md#output-lines).
+`serialize` is the only output format of the library
 ([convention 10](../../conventions/public-api.md#10-bounded-output)): the
 command-line program writes its results only through it, and results reach
 callers as text only through it, never through `Display`.
 
 ### Charging and bounded output
 
-- **`execute`** charges the context as its steps charge it: one unit for
-  each entry of the operand table and one for each required role of the
-  signature, the ring one unit and one per byte of the variable, the
-  parser, the term core and the polynomials as their contracts state. It
-  charges no output.
+- **`execute` and `Session::execute`** charge the context as their steps
+  charge it: one unit at step 2b for `Session::execute` before comparing
+  `context_version`, one unit for each entry of the operand table and one
+  for each required role of the signature, the ring one unit and one per
+  byte of the variable, the parser, the term core and the polynomials as
+  their contracts state. Neither charges output.
 - **`serialize`** charges every byte that it writes with `charge_output`,
   which first checks the request's cumulative `max_output_bytes`, then
   charges one work unit per byte. It writes the line field by field: each
   field with the tab before it is charged and then appended, the display
   text of a value charges its own steps, one unit each, and its pieces, and
   the line feed is charged last. For `real-ball` and `complex-ball` `answer`
-  lines, each integer operation that computes field 9 charges `max_work` as
+  lines (field 9) and `committed` lines (field 10), each integer operation
+  that computes the trailing decimal approximation charges `max_work` as
   the exact numbers charge it (polling cancellation and deadline at each
-  charge point), and the bytes of field 9 are charged with `charge_output`.
-  So the output charged for a line is exactly
-  its length, and every field is a charge point.
+  charge point), and the bytes of that trailing field are charged with
+  `charge_output`. So the output charged for a line is exactly its length,
+  and every field is a charge point.
 - **The estimate.** Before it writes a line, `serialize` estimates its size
   from the fields that it knows, every field but the display text of a
-  value, and reserves that much of its buffer, at most the output that the
-  request has left. The estimate only reserves: the charges and their
-  charge points are those of the fields, so an estimate never makes a line
-  that fits fail.
+  value and the trailing decimal approximation of a `real-ball` or
+  `complex-ball` line (field 9 on `answer` lines, field 10 on `committed`
+  lines, which is computed step by step), and reserves that much of its
+  buffer, at most the output that the request has left. The estimate only
+  reserves: the charges and their charge points are those of the fields, so
+  an estimate never makes a line that fits fail.
 - **No partial output.** The line is returned only when every charge has
   succeeded. A failure returns the error and no bytes; what was charged for
   the fields before it stays charged, as every charge does.
@@ -786,10 +957,12 @@ sets:
       the span, and a frame is added only where an operation enters a nested
       category through a fixed step of the library.
 
-   A user function of release 0.3 that made nesting follow the input
-   recursively would break the first condition, so that the location could
-   grow without a bound that a limit controls; that changes the fallback
-   step and is co-signed.
+   User functions of release 0.3 bound call recursion with `enter_frame`
+   against `max_frames` and add no nested error-frame category, so they do
+   not break the first condition and $d$ stays 1; a later change that made
+   error-frame nesting follow the input recursively would break the first
+   condition, so that the location could grow without a bound that a limit
+   controls, and would change the fallback step and require co-signature.
 3. **Frame names from the library.** The name of a nested frame is the name
    of an operation of the dispatch table when its step is that operation,
    and otherwise a name from the fixed list of category names. A frame name
@@ -866,20 +1039,25 @@ sets:
 
 ### Determinism
 
-The same request under the same limits charges the same work and gives the
-same outcome in every run, on every host, and the same outcome gives the same
-line bytes. Neither the outcome nor the line depends on pointer identity,
-on whether terms share nodes, on addresses, on hash order or on time; the
-numbers of a line are written in decimal, and the display text of a term
-depends only on the term
-([convention 8](../../conventions/public-api.md#8-determinism)). Field 9 of
-a `real-ball` or `complex-ball` `answer` line is computed solely from the
-`Outcome` (deriving its decimal digit count $d$ from the `bits:` value $b$
-written in field 6, never from `Context` or `Limits`). No floating-point
-value determines any byte of field 9: it is computed with integer and
-rational arithmetic, without platform floating-point formatting (the
-decimal conversion of `num-bigint` uses a floating-point estimate only to
-size its buffer). A result
+Through `execute`, the same request under the same limits charges the same
+work and gives the same outcome in every run, on every host, and the same
+outcome gives the same line bytes. Through `Session::execute`, the same
+holds for the same request under the same limits on a session with the same
+bindings, assumptions and version; once such a request passes step 2, its
+first charge point is the one-unit charge of step 2b. Stateless `execute`
+neither reads nor changes a session. Neither the
+outcome nor the line depends on pointer identity, on whether terms share
+nodes, on addresses, on hash order or on time; the numbers of a line are
+written in decimal, and the display text of a term depends only on the term
+([convention 8](../../conventions/public-api.md#8-determinism)). The
+trailing decimal approximation of a `real-ball` or `complex-ball` line
+(field 9 on `answer` lines, field 10 on `committed` lines) is computed
+solely from the `Outcome` (deriving its decimal digit count $d(b)$ from the
+`bits:` value $b$ written in the text field, never from `Context` or
+`Limits`). No floating-point value determines any byte of field 9 or field
+10: it is computed with integer and rational arithmetic, without platform
+floating-point formatting (the decimal conversion of `num-bigint` uses a
+floating-point estimate only to size its buffer). A result
 depends on the order of the operand table only through the indices of the
 operands and through the order of the entries of one repeatable role. Only
 the outcome of cancellation and of a deadline depends on the injected probe
@@ -918,17 +1096,24 @@ clock.
   between two requests itself. Which requests those are depends on the
   request:
 
+  The first three rows below apply to stateless `execute`, and the fourth
+  row applies to `Session::execute`:
+
   | Request | First charge point | Fails before it with its own error |
   | --- | --- | --- |
   | An empty operand table and a signature without a required role of the table: every case of `vectors/r02.tsv`, every request of the three operations of release 0.1, and an operation that reads `input` and optional roles only | as in release 0.1 | as in release 0.1: settings other than the default, an unknown operation, a malformed or reserved variable, read once by the rule of symbol names before its charge, and an input over `max_input_bytes`, which the parser checks before it reads the input and which is not a charge point; an empty input fails, as in release 0.1, after the parser charges the end of the input, so cancellation comes first |
   | A nonempty operand table | its first entry | only settings other than the default and an unknown operation |
   | An empty operand table and a signature with a required role of the table | the first charge of step 4 | only settings other than the default and an unknown operation |
+  | Every request through `Session::execute` | the charge of step 2b | only settings other than the default and an unknown operation |
 
-  An entry of the table charges one unit before its role is looked up, and
+  For stateless `execute`, a session-only operation also fails at step 2
+  with `Fault(Unsupported)`, without a span and before any charge. An entry
+  of the table charges one unit before its role is looked up, and
   a required role one unit before the table is searched for it, so an
   error of a role and a missing role come after a charge point, and under
-  a cancelled flag the request fails with `Cancelled` there: the list of
-  requests that fail before their first charge point has no new entry.
+  a cancelled flag the request fails with `Cancelled` there: the operand
+  table and the required roles add no entry to the list of requests that
+  fail before their first charge point.
 - **The deadline of a job** belongs to the job, not to one request. A
   deadline is a reading of the clock of the context, and `Context::new`
   creates a `MonotonicClock` whose origin is the creation of the context, so
@@ -1058,17 +1243,17 @@ line fails under the context of the request; the job then publishes the
 
 | Outcome | Line | Terminal state of the job |
 | --- | --- | --- |
-| `Ok(Settled::Value(answer))`, of any variant of `Answer` | `value` for a term, `answer` for every other kind of value | `completed`, with the line |
+| `Ok(Settled::Value(answer))`, of any variant of `Answer` | `committed` when `committed_context_version().is_some()`; otherwise `value` for a term, `answer` for every other kind of value | `completed`, with the line |
 | `Ok(Settled::State(state))`, such as `IterationLimit` | `state` | `completed`, with the state attached: the line names it |
-| `Err` of kind `Fault(_)`, of any fault kind, those that later releases add included: invalid or unsupported input, a domain error or an internal defect | `error` or `error-at`; none under the request's context when the work or the output that the request has left is less than the line needs | `failed`, with the line |
+| `Err` of kind `Fault(_)`, of any fault kind, those that later releases add included (including `FaultKind::StaleEnvironment`, whose `class()` is `Input`): invalid or unsupported input, a domain error or an internal defect | `error` or `error-at`; none under the request's context when the work or the output that the request has left is less than the line needs | `failed`, with the line |
 | `Err` of kind `ResourceLimit` | `error` or `error-at`, with the limit; none under the request's context when the work or the output that the request has left is less than the line needs | `failed`, with the line: the limit is a limit of the request, which a larger value of the named field or parameter lifts, not the resource scope of the job, and it never stops the job |
 | `Err` of kind `Cancelled` | none under the request's context | `cancelled`, after `cancel_requested`: the request stopped at the charge point where the probe of its context reported the cancellation |
 | `Err` of kind `DeadlineExceeded` | none under the request's context | `resource_exhausted`, as for a job whose time is exhausted; `cancelled` for a job that has entered `cancel_requested`, as [cancellation first](#cancellation-first) states |
-| `serialize` fails under the request's context | the fallback line for an `Err`; none for a value or a state | the error of `serialize` is an error of the request, as [a job of several requests](#a-job-of-several-requests) states |
+| `serialize` fails under the request's context | the fallback line for an `Err`; none for a value or a state (for a committed request, the commit inside `Session::execute` is not undone) | the error of `serialize` is an error of the request, as [a job of several requests](#a-job-of-several-requests) states |
 
 The seven rows are those of release 0.1: the first row takes every answer
-where release 0.1 had a term, and the line of a row takes the `answer` and
-`error-at` lines. An answer whose completeness is partial or unsolved, such as an
+where release 0.1 had a term, and the line of a row takes the `answer`,
+`committed` and `error-at` lines. An answer whose completeness is partial or unsolved, such as an
 incomplete list of roots, is still `Ok(Settled::Value(_))`, and its job
 ends `completed`: the terminal state says whether the request finished,
 not whether its answer is complete. A new variant of `Answer` or of
@@ -1170,16 +1355,16 @@ which is co-signed.
 
 | Limit | Enforced by | Checkpoints in this release |
 | --- | --- | --- |
-| `max_work` | kalyx | every charge: each entry of the operand table and each required role of a signature, the steps of the parser, the term core, the polynomials and the display of a term, and every output byte |
+| `max_work` | kalyx | every charge: session context-version verification (step 2b, one unit), each entry of the operand table and each required role of a signature, the steps of the parser, the term core, the polynomials and the display of a term, every integer operation (such as `floor_log10`, powers of 10, midpoint scaling and `ties-to-even` rounding, and radius scaling and upward rounding, real part before imaginary part) computing the trailing decimal approximation of a `real-ball` or `complex-ball` line (field 9 on `answer` lines, field 10 on `committed` lines), and every output byte |
 | `max_input_bytes` | kalyx | with an empty operand table, the parser, before it reads the input; with a nonempty table, the byte sum of every text operand, the input and each entry, which the entry checks before it reads the first operand and which is not a charge point |
 | `max_output_bytes` | kalyx | `charge_output`: every field of a line and every piece of display text |
 | `max_depth` | kalyx | every level of nesting: the parser at every level of the input, the term core at every node, the expansion at its entry |
-| `max_nodes` | kalyx | `check_storage` at scope `Value`: the syntax nodes of the parser, every new term and every polynomial |
-| `max_storage_bytes` | kalyx: a logical quantity, computed from bit lengths and names by the formula of each value kind, and not the memory that a value occupies | `check_storage` at scope `Value`: every new term and every polynomial |
-| `max_integer_bits` | kalyx | every number that a literal, an operation of the exact numbers or the display of a number gives or reads (the endpoints and `bits` of a `real-ball` or `complex-ball` are checked on construction; the scratch integers of field 9 are not checked against `max_integer_bits`; each integer operation of field 9 charges `max_work` as the exact numbers charge it, and the bytes of field 9 are charged with `charge_output`) |
+| `max_nodes` | kalyx | `check_storage` at scope `Value`: the syntax nodes of the parser, every new term and every polynomial; the bindings and session-scoped assumptions that the session holds count against the limits of every request run through `Session::execute`, together with what the request adds; an excess is checked in step 9 before commit with `check_storage` at scope `Value` (no `LimitScope` is added; stateless `execute` has no session pool) |
+| `max_storage_bytes` | kalyx: a logical quantity, computed from bit lengths and names by the formula of each value kind, and not the memory that a value occupies | `check_storage` at scope `Value`: every new term and every polynomial; the bindings and session-scoped assumptions that the session holds count against the limits of every request run through `Session::execute`, together with what the request adds; an excess is checked in step 9 before commit with `check_storage` at scope `Value` (no `LimitScope` is added; stateless `execute` has no session pool) |
+| `max_integer_bits` | kalyx | every number that a literal, an operation of the exact numbers or the display of a number gives or reads (the endpoints and `bits` of a `real-ball` or `complex-ball` are checked on construction; the scratch integers of the trailing decimal approximation (field 9 on `answer` lines, field 10 on `committed` lines) are not checked against `max_integer_bits`; each integer operation of that trailing field charges `max_work` as the exact numbers charge it, and its bytes are charged with `charge_output`) |
 | `max_exponent` | kalyx | every exponent, degree and order: the exponents of the input and of the term core, and the degree of every polynomial |
-| `max_frames` | kalyx | `enter_frame`; no operation of this release opens a frame, and the cause frames of an error are records that do not count |
-| Real memory: the heap and the stack of the worker | krepi's resource scope | the allocations of the job; the logical sizes of kalyx bound what a request retains, not the bytes it allocates |
+| `max_frames` | kalyx | `enter_frame`; operations of releases 0.1 and 0.2 open no frame, user-function calls of release 0.3 open frames bounded by `max_frames` without adding a nested error-frame category, and the cause frames of an error are records that do not count |
+| Real memory: the heap and the stack of the worker | krepi's resource scope | the allocations of the job; the logical sizes of kalyx bound what a request retains, not the bytes it allocates; a session that the host keeps between requests is memory of the host |
 | CPU time | krepi's resource scope | the budget of the job: this CPU budget is the total budget of the job, and its exhaustion ends the job `resource_exhausted`. A host that derives `max_work` from it still gets `failed` for the `ResourceLimit` of a request, by Table 1 |
 | The deadline | both: kalyx observes it at its charge points, within the overrun bound; krepi sets the deadline of the job, which the host converts to the clock of the context of every request, checks it between two requests and stops a job by force after its grace period (as `resource_exhausted`, or `cancelled` after a cancel request) | every charge point of the request |
 | Cancellation | both: kalyx observes it at the next charge point; krepi checks it between two requests and stops a job by force after its grace period | every charge point of the request |
@@ -1191,6 +1376,26 @@ these fields: the order of a derivative or of a series, the degree of
 and the check of required roles into `max_work`; scopes into
 `max_storage_bytes`; and nested operations into `max_frames`, while the
 cause frames of an error are records and do not count against it.
+
+### Unified exit codes
+
+The command-line program (`src/main.rs`) and the standalone interactive REPL
+executable share one four-tier process exit code table across argument mode,
+line mode and the REPL. krepi calls the library entry directly and does not
+depend on process exit codes; this section is the single authoritative exit
+code table referenced by
+[the command-line program](../../semantics.md#the-command-line-program).
+
+| Exit code | Constant | Argument mode (`kalyx [OPTS] OP ...`) | Line mode (`kalyx`) | Interactive REPL (`kalyx repl` / `kalyx-repl`) |
+| --- | --- | --- | --- | --- |
+| `0` | `SUCCESS` | Request ended in `Settled::Value` or `Settled::State` and its line was written; or `--version` / `--help` succeeded. | Every input line (including 0 lines) ended in `Settled::Value` or `Settled::State` and its line was written. | Session exited cleanly (`:quit`, `:exit`, or EOF) with every executed request ending in `Settled::Value` or `Settled::State` (Ctrl-C at an idle prompt clears input without failing a request). |
+| `1` | `REQUEST_FAILED` | Request ended in `Err(_)` (`Fault`, `ResourceLimit`, `Cancelled`, `DeadlineExceeded`), or its value or state has no line under the limits of the request. | At least one line ended in `Err(_)` or its value or state has no line under the limits of the request (and no line had status `2` or `3`). | At least one executed request ended in `Err(_)` -- including an in-flight request cancelled by Ctrl-C (`ErrorKind::Cancelled`, session continues with environment unchanged) -- or its value or state has no line under the limits of the request (and no line had status `2` or `3`). |
+| `2` | `USAGE` | Invalid arguments or options, conflicting options (`--work` with `--limits work=`/`max_work=`; `--var` with positional `VARIABLE`), missing required operand (positional `INPUT` when required by the signature, or any role marked `required` in the signature) on a recognized command (an operation in the single dispatch table; in release 0.2 omitting a required role with `INPUT` present was sent as a request and failed at step 4 with status `1`), an unrecognized operation with 0 or more than 2 positional operands, invalid `--limits`/`--work`/`--deadline`, or non-UTF-8 argument. | At least one line was not a valid request (non-UTF-8, more than 5 tab fields -- or more than 4 in release 0.2 -- or invalid `LIMITS` or `OPERANDS` fifth field), and no stream error occurred. (Fewer than 4 tab fields on a valid UTF-8 line remains a request as in release 0.2.) | At least one line was a REPL usage error (missing required operand -- `INPUT` when required, or any `required` role -- on a recognized command, malformed `let` or option syntax, or unknown `:meta` command), and no stream error occurred. |
+| `3` | `STREAM_FAILED` | Reading standard input or writing/flushing standard output failed, or `kalyx repl` failed to locate or execute `kalyx-repl`. Stops at once. | Reading standard input or writing/flushing standard output failed. Stops at once. | Reading standard input or writing/flushing standard output failed. Stops at once. |
+
+In line mode and the REPL, the process exit code is the highest status
+observed across processed lines (`0 < 1 < 2 < 3`), stopping at once with
+`3` on any stream failure.
 
 ### The names of the crate root
 
@@ -1295,11 +1500,12 @@ error, never an exit code.
 
 **The order of checks.** A request is checked in
 [the order of a request](#the-request-and-its-order): the settings, the
-operation, the entries of the operand table, the required roles, the
-variable, the byte sum, the operands and the operation itself, and the first
-failure ends it. A request with an empty table and a signature without a
-required role of the table takes the steps of release 0.1 with their
-charges.
+operation, step 2b context-version verification (`Session::execute` only),
+the entries of the operand table, the required roles, the variable, the
+byte sum, the operands and the operation itself, and the first failure ends
+it. A request run through `execute` with an empty table and a signature
+without a required role of the table takes the steps of release 0.1 with
+their charges, except that a session-only operation fails at step 2.
 
 - **Implemented here.** `result_of` in `src/command.rs`, `run` and the
   operations in `src/command/dispatch.rs`, and `check_table`,
@@ -1397,7 +1603,7 @@ operation.
 
 ### CMD-R07
 
-**Output lines.** Every outcome is written as one line of one of the five
+**Output lines.** Every outcome is written as one line of one of the six
 kinds, in the format of [the output lines](../../semantics.md#output-lines),
 and the table of value kinds has a row for every variant of `Answer`.
 
@@ -1488,7 +1694,7 @@ gives no bytes.
   poll of a request and of a value, an error and an `error-at` line;
   `a_cancellation_at_any_charge_point_writes_a_whole_line_or_nothing` in
   `src/command/tests.rs`, with a fake clock and an injected probe, for the
-  five kinds of lines; `representative_lines_cancelled_at_every_charge_point_leave_nothing`,
+  six kinds of lines; `representative_lines_cancelled_at_every_charge_point_leave_nothing`,
   in `tests/command.rs` and in `src/command/tests.rs`;
   `a_flag_cancelled_between_two_requests_stops_the_second`;
   `a_request_that_fails_before_its_first_charge_reports_its_own_error`, for
