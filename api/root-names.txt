@@ -39,6 +39,7 @@ execute
 functions
 multivariate
 number
+numerical
 parse
 polynomial
 real_roots

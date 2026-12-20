@@ -53,9 +53,18 @@ use std::process::{Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use kalyx::coefficient::Rationals;
 use kalyx::command::serialize;
 use kalyx::context::CancelFlag;
-use kalyx::{Context, ErrorKind, FaultKind, Limits, Outcome, Request, Settled, execute};
+use kalyx::number::{Integer, Rational};
+use kalyx::numerical::{
+    ComplexBall, ComplexBallTarget, ComplexKernel, EvalTarget, NumericMethod, NumericResult,
+    NumericStatus, Precision, RealBall, RealBallTarget, RealKernel, Rounding, dispatch_complex,
+    dispatch_complex_power, dispatch_real, dispatch_real_pi,
+};
+use kalyx::{
+    Context, ErrorKind, FaultKind, Guarantee, Limits, MathState, Outcome, Request, Settled, execute,
+};
 
 /// The case of a request with an operand table, which the check runs after
 /// the cases of the vector file: `eval` of `1` with the entry `scope` of
@@ -110,6 +119,283 @@ fn number_field_cases() -> [Case<'static>; 5] {
             limits: Limits::new(),
         },
     ]
+}
+
+/// One library-level numerical allocation case checked for zero leaked bytes
+/// across `RUNS` repeated runs.
+struct NumericCase {
+    id: &'static str,
+    expected: &'static str,
+    limits: Limits,
+    job: fn(&mut Context) -> (&'static str, Option<Vec<u8>>),
+}
+
+/// Evaluates `x^2 + 3*x - 1` generically over any [`EvalTarget`].
+fn eval_poly<T: EvalTarget>(
+    target: &T,
+    x: &T::Element,
+    context: &mut Context,
+) -> kalyx::Result<T::Element> {
+    let x2 = target.power_u64(x, 2, context)?;
+    let three = target.from_integer(&Integer::from(3_i64), context)?;
+    let one = target.one(context)?;
+    let term = target.multiply(&three, x, context)?;
+    let sum = target.add(&x2, &term, context)?;
+    target.subtract(&sum, &one, context)
+}
+
+fn numeric_real_exp_converged(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let Ok(precision) = Precision::new(53, Rounding::NearestEven, context) else {
+        return ("error", None);
+    };
+    let Ok(half) = Rational::new(Integer::from(1_i64), Integer::from(2_i64), context) else {
+        return ("error", None);
+    };
+    let Ok(arg) = RealBall::from_rational(&half, 69, context) else {
+        return ("error", None);
+    };
+    let Ok(result) = dispatch_real(RealKernel::Exp, &arg, &precision, 69, context) else {
+        return ("error", None);
+    };
+    if result.status() != NumericStatus::Converged
+        || result.guarantee() != Guarantee::Certified
+        || result.method() != NumericMethod::ExpSeries
+    {
+        return ("mismatch", None);
+    }
+    let summary = format!(
+        "{}:{}:{}:{}",
+        result.status(),
+        result.method(),
+        result.requested_bits(),
+        result.working_bits()
+    );
+    match result.into_settled() {
+        Settled::Value(_) => ("converged", Some(summary.into_bytes())),
+        _ => ("state", None),
+    }
+}
+
+fn numeric_real_pi_and_eval_target(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let Ok(precision) = Precision::new(40, Rounding::NearestEven, context) else {
+        return ("error", None);
+    };
+    let Ok(pi_res) = dispatch_real_pi(&precision, 56, context) else {
+        return ("error", None);
+    };
+    let Ok(half) = Rational::new(Integer::from(1_i64), Integer::from(2_i64), context) else {
+        return ("error", None);
+    };
+    let Ok(exact) = eval_poly(&Rationals, &half, context) else {
+        return ("error", None);
+    };
+    let Ok(rt) = RealBallTarget::new(56, context) else {
+        return ("error", None);
+    };
+    let Ok(r_half) = rt.from_rational(&half, context) else {
+        return ("error", None);
+    };
+    let Ok(r_val) = eval_poly(&rt, &r_half, context) else {
+        return ("error", None);
+    };
+    let Ok(ct) = ComplexBallTarget::new(56, context) else {
+        return ("error", None);
+    };
+    let Ok(c_half) = ct.from_real(&r_half, context) else {
+        return ("error", None);
+    };
+    let Ok(c_val) = eval_poly(&ct, &c_half, context) else {
+        return ("error", None);
+    };
+    let Ok(contains) = r_val.contains(&exact, context) else {
+        return ("error", None);
+    };
+    if !contains
+        || pi_res.guarantee() != Guarantee::Certified
+        || pi_res.method() != NumericMethod::MachinSeries
+        || !c_val.is_real()
+    {
+        return ("mismatch", None);
+    }
+    let summary = format!("{}:{}:{}", pi_res.status(), pi_res.method(), exact);
+    ("converged", Some(summary.into_bytes()))
+}
+
+fn numeric_complex_power_converged(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let Ok(precision) = Precision::new(32, Rounding::NearestEven, context) else {
+        return ("error", None);
+    };
+    let Ok(half) = Rational::new(Integer::from(1_i64), Integer::from(2_i64), context) else {
+        return ("error", None);
+    };
+    let Ok(part) = RealBall::from_rational(&half, 64, context) else {
+        return ("error", None);
+    };
+    let Ok(z) = ComplexBall::new(&part, &part, context) else {
+        return ("error", None);
+    };
+    let Ok(exp_val) = ComplexBall::from_rational(&Rational::from(2_i64), 64, context) else {
+        return ("error", None);
+    };
+    let Ok(sin_res) = dispatch_complex(ComplexKernel::Sin, &z, &precision, 64, context) else {
+        return ("error", None);
+    };
+    let Ok(pow_res) = dispatch_complex_power(&z, &exp_val, &precision, 64, context) else {
+        return ("error", None);
+    };
+    if sin_res.method() != NumericMethod::ComplexTrig
+        || pow_res.method() != NumericMethod::ComplexPower
+        || pow_res.guarantee() != Guarantee::Certified
+        || !pow_res.is_converged()
+    {
+        return ("mismatch", None);
+    }
+    let summary = format!(
+        "{}:{}:{}",
+        sin_res.method(),
+        pow_res.method(),
+        pow_res.status()
+    );
+    ("converged", Some(summary.into_bytes()))
+}
+
+fn numeric_status_insufficient_precision(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let Ok(precision) = Precision::new(32, Rounding::NearestEven, context) else {
+        return ("error", None);
+    };
+    let Ok(wide) =
+        RealBall::from_bounds(&Rational::from(0_i64), &Rational::from(1_i64), 64, context)
+    else {
+        return ("error", None);
+    };
+    let Ok(result) = dispatch_real(RealKernel::Exp, &wide, &precision, 64, context) else {
+        return ("error", None);
+    };
+    if result.status() != NumericStatus::InsufficientPrecision
+        || result.guarantee() != Guarantee::Certified
+        || result.enclosure().is_none()
+    {
+        return ("mismatch", None);
+    }
+    let summary = format!("{}:{}", result.status(), result.method());
+    match result.into_settled() {
+        Settled::State(MathState::NotConverged) => ("not_converged", Some(summary.into_bytes())),
+        _ => ("mismatch", None),
+    }
+}
+
+fn numeric_status_indeterminate_domain(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let Ok(precision) = Precision::new(32, Rounding::NearestEven, context) else {
+        return ("error", None);
+    };
+    let Ok(straddling) =
+        RealBall::from_bounds(&Rational::from(-1_i64), &Rational::from(1_i64), 64, context)
+    else {
+        return ("error", None);
+    };
+    let Ok(result) = dispatch_real(RealKernel::Log, &straddling, &precision, 64, context) else {
+        return ("error", None);
+    };
+    if result.status() != NumericStatus::IndeterminateDomain || result.enclosure().is_some() {
+        return ("mismatch", None);
+    }
+    let summary = format!("{}:{}", result.status(), result.method());
+    match result.into_settled() {
+        Settled::State(MathState::Undecided) => ("undecided", Some(summary.into_bytes())),
+        _ => ("mismatch", None),
+    }
+}
+
+fn numeric_status_iteration_limit_and_no_bracket(
+    context: &mut Context,
+) -> (&'static str, Option<Vec<u8>>) {
+    let Ok(base_precision) = Precision::new(32, Rounding::NearestEven, context) else {
+        return ("error", None);
+    };
+    let Ok(low_iter) = base_precision.with_max_iterations(1, context) else {
+        return ("error", None);
+    };
+    let Ok(one) = RealBall::from_rational(&Rational::from(1_i64), 64, context) else {
+        return ("error", None);
+    };
+    let Ok(iter_res) = dispatch_real(RealKernel::Exp, &one, &low_iter, 64, context) else {
+        return ("error", None);
+    };
+    let Ok(no_bracket_res) = NumericResult::<RealBall>::non_converged(
+        NumericStatus::NoBracket,
+        None,
+        NumericMethod::Evaluation,
+        32,
+        32,
+        1,
+        context,
+    ) else {
+        return ("error", None);
+    };
+    let summary = format!(
+        "{}:{}:{}",
+        iter_res.status(),
+        no_bracket_res.status(),
+        iter_res.method()
+    );
+    match (iter_res.into_settled(), no_bracket_res.into_settled()) {
+        (Settled::State(MathState::IterationLimit), Settled::State(MathState::NotApplicable)) => {
+            ("states", Some(summary.into_bytes()))
+        }
+        _ => ("mismatch", None),
+    }
+}
+
+/// Numerical result-type and evaluation-framework cases checked for zero
+/// leaked bytes across `RUNS` repeated runs.
+fn numeric_cases() -> [NumericCase; 6] {
+    let limits = Limits::new().with_max_work(5_000_000);
+    [
+        NumericCase {
+            id: "numeric_real_exp_converged",
+            expected: "converged",
+            limits,
+            job: numeric_real_exp_converged,
+        },
+        NumericCase {
+            id: "numeric_real_pi_and_eval_target",
+            expected: "converged",
+            limits,
+            job: numeric_real_pi_and_eval_target,
+        },
+        NumericCase {
+            id: "numeric_complex_power_converged",
+            expected: "converged",
+            limits,
+            job: numeric_complex_power_converged,
+        },
+        NumericCase {
+            id: "numeric_status_insufficient_precision",
+            expected: "not_converged",
+            limits,
+            job: numeric_status_insufficient_precision,
+        },
+        NumericCase {
+            id: "numeric_status_indeterminate_domain",
+            expected: "undecided",
+            limits,
+            job: numeric_status_indeterminate_domain,
+        },
+        NumericCase {
+            id: "numeric_status_iteration_limit_and_no_bracket",
+            expected: "states",
+            limits,
+            job: numeric_status_iteration_limit_and_no_bracket,
+        },
+    ]
+}
+
+/// One run of a library-level numerical allocation case under its limits.
+fn run_numeric(case: &NumericCase, baseline: u64) -> Run {
+    measure(baseline, || {
+        let mut context = Context::new(case.limits, CancelFlag::new());
+        (case.job)(&mut context)
+    })
 }
 
 /// The answer vectors, embedded when the program is built.
@@ -427,6 +713,7 @@ fn check() -> ExitCode {
     };
     cases.push(table_case());
     let nf_cases = number_field_cases();
+    let num_cases = numeric_cases();
     if !self_test() {
         eprintln!("allocation: the leak self-test failed");
         return ExitCode::from(1);
@@ -435,6 +722,7 @@ fn check() -> ExitCode {
     // recording it allocates nothing.
     let mut runs: Vec<Run> = Vec::with_capacity(cases.len() * RUNS);
     let mut nf_runs: Vec<Run> = Vec::with_capacity(nf_cases.len() * RUNS);
+    let mut num_runs: Vec<Run> = Vec::with_capacity(num_cases.len() * RUNS);
     let baseline = LIVE.load(Ordering::SeqCst);
     let blocks = BLOCKS.load(Ordering::SeqCst);
     for case in &cases {
@@ -445,6 +733,11 @@ fn check() -> ExitCode {
     for case in &nf_cases {
         for _ in 0..RUNS {
             nf_runs.push(run(&case.request, case.limits, baseline));
+        }
+    }
+    for case in &num_cases {
+        for _ in 0..RUNS {
+            num_runs.push(run_numeric(case, baseline));
         }
     }
     let allocated = BLOCKS.load(Ordering::SeqCst) - blocks;
@@ -459,20 +752,30 @@ fn check() -> ExitCode {
 
     let mut failed = 0;
     let mut peak = (0, "");
-    for (case, found) in cases
+    for (id, expected, found) in cases
         .iter()
         .zip(runs.chunks(RUNS))
-        .chain(nf_cases.iter().zip(nf_runs.chunks(RUNS)))
+        .map(|(c, r)| (c.id, c.result, r))
+        .chain(
+            nf_cases
+                .iter()
+                .zip(nf_runs.chunks(RUNS))
+                .map(|(c, r)| (c.id, c.result, r)),
+        )
+        .chain(
+            num_cases
+                .iter()
+                .zip(num_runs.chunks(RUNS))
+                .map(|(c, r)| (c.id, c.expected, r)),
+        )
     {
-        for index in failures(found, case.result) {
+        for index in failures(found, expected) {
             let run = found[index];
             eprintln!(
-                "{} run {}: {} bytes left behind, result {} (expected {}), line length {:?}, checksum {:016x}",
-                case.id,
+                "{id} run {}: {} bytes left behind, result {} (expected {expected}), line length {:?}, checksum {:016x}",
                 index + 1,
                 run.left,
                 run.result,
-                case.result,
                 run.length,
                 run.checksum
             );
@@ -480,15 +783,16 @@ fn check() -> ExitCode {
         }
         for run in found {
             if run.peak > peak.0 {
-                peak = (run.peak, case.id);
+                peak = (run.peak, id);
             }
         }
     }
-    let total = runs.len() + nf_runs.len();
+    let total = runs.len() + nf_runs.len() + num_runs.len();
     println!(
-        "allocation: {} cases of vectors/r02.tsv, 1 with an operand table, and {} number-field cases, {RUNS} runs each, {total} runs, {allocated} blocks",
+        "allocation: {} cases of vectors/r02.tsv, 1 with an operand table, {} number-field cases, and {} numerical result cases, {RUNS} runs each, {total} runs, {allocated} blocks",
         runs.len() / RUNS - 1,
-        nf_cases.len()
+        nf_cases.len(),
+        num_cases.len()
     );
     println!(
         "allocation: the largest peak {} bytes above the baseline of {baseline} bytes, in {}",
@@ -1225,6 +1529,26 @@ mod tests {
                 (second.length, second.checksum),
                 (first.length, first.checksum),
                 "{} non-deterministic line",
+                case.id
+            );
+        }
+    }
+
+    // Verifies the six numerical result-type and evaluation-framework cases
+    // produce their expected statuses and deterministic summaries (zero-leak
+    // accounting runs in the single-threaded `kalyx-allocation-check` binary).
+    #[test]
+    fn checks_allocation_numeric_result_cases_are_deterministic() {
+        for case in super::numeric_cases() {
+            let first = super::run_numeric(&case, 0);
+            assert_eq!(first.result, case.expected, "{}", case.id);
+            assert!(first.length.is_some(), "{}", case.id);
+            let second = super::run_numeric(&case, 0);
+            assert_eq!(second.result, case.expected, "{}", case.id);
+            assert_eq!(
+                (second.length, second.checksum),
+                (first.length, first.checksum),
+                "{} non-deterministic summary",
                 case.id
             );
         }

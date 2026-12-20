@@ -19,6 +19,7 @@ Binary64Class src/binary64.rs
 Binary64ScalarOutcome src/binary64/elementary.rs
 CallClass src/term.rs
 Completeness src/shared.rs
+ComplexKernel src/numerical/framework.rs
 CondShape src/term.rs
 CrtResult src/number/integer.rs
 Endpoint src/real_sets.rs
@@ -37,10 +38,14 @@ MapResult src/coefficient.rs
 MathState src/error.rs
 ModularInverse src/number/integer.rs
 MonomialOrder src/multivariate/order.rs
+NumericMethod src/numerical/result.rs
+NumericStatus src/numerical/result.rs
 Property src/assumptions.rs
+RealKernel src/numerical/framework.rs
 Relation src/term.rs
 RingInverse src/coefficient.rs
 RingQuotient src/coefficient.rs
+Rounding src/numerical.rs
 ScalarStatus src/binary64/elementary.rs
 Settled src/error.rs
 TermKind src/term.rs

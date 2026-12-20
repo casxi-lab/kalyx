@@ -1,27 +1,36 @@
-# Numerical kernel
+# Numerical kernel and evaluation framework
 
 This contract states the extractability module list, core rules, charging
-formulas, and deferred scope for the crate-internal numerical kernel
+formulas, evaluation framework and result-type interfaces, and deferred scope
+for the `kalyx::numerical` component: the provable-subset numerical kernel
 (`src/numerical.rs`, `src/numerical/interval.rs`, `src/numerical/summer.rs`,
-and `src/numerical/elementary.rs`). The
+and `src/numerical/elementary.rs`) and the tier A1 evaluation framework and
+result types (`src/numerical/framework.rs` and `src/numerical/result.rs`). The
 [architecture](../../architecture.md#later-foundations) places the numerical
 kernel in release 0.3 at tier A2 for inclusion (with a planned tier A3 upgrade
-for the series summer), the [context contract](../context/contract.md) states
-limits, storage accounting, and charging, and the
-[errors contract](../errors/contract.md) states `Settled`, `MathState`, `Cap`,
-`Halt`, and `Run`.
+for the series summer) and the evaluation framework at tier A1, the
+[context contract](../context/contract.md) states limits, storage accounting,
+and charging, the [errors contract](../errors/contract.md) states `Settled`,
+`MathState`, `Cap`, `Halt`, and `Run`, and the
+[shared result types contract](../shared-results/contract.md) states
+`Guarantee`.
 
-**Status.** Crate-internal foundation (`pub(crate) mod numerical;`) covering
-exact dyadic rounding (`Rounding`, `RoundedReal`, `round_rational`), precision
-configuration (`Precision`), rational-endpoint real and complex enclosures
-(`RealBall`, `ComplexBall`), the shared series summer (`Series`, `PartialSum`,
-`sum_series`, `small`), and elementary real and complex enclosure kernels
-(`RealBall::{root, pi, enclose_exp, enclose_log, enclose_atan, enclose_asin,
-enclose_acos, enclose_sin, enclose_cos, enclose_tan}` and
-`ComplexBall::{abs, argument, root, power, enclose_exp, enclose_log,
-enclose_sin, enclose_cos, enclose_tan}`). The public numerical evaluation
-framework, single precision-escalation driver, offline reference fixtures,
-and numerical commands follow in release 0.3 under the planned rules below.
+**Status.** Public module (`pub mod numerical;`) covering exact dyadic rounding
+(`Rounding`, `RoundedReal`, `round_rational`), precision configuration
+(`Precision`), rational-endpoint real and complex enclosures (`RealBall`,
+`ComplexBall`), the shared series summer (`Series`, `PartialSum`, `sum_series`,
+`small`), elementary real and complex enclosure kernels (`RealBall::{abs, root,
+pi, enclose_exp, enclose_log, enclose_atan, enclose_asin, enclose_acos,
+enclose_sin, enclose_cos, enclose_tan}` and `ComplexBall::{abs, argument, root,
+power, enclose_exp, enclose_log, enclose_sin, enclose_cos, enclose_tan}`), the
+evaluation target trait and elementary kernel dispatch (`EvalTarget`,
+`RealBallTarget`, `ComplexBallTarget`, `RealKernel`, `ComplexKernel`,
+`dispatch_real`, `dispatch_real_pi`, `dispatch_complex`,
+`dispatch_complex_abs`, `dispatch_complex_argument`, `dispatch_complex_power`),
+and numerical result types and convergence assessment (`NumericStatus`,
+`NumericMethod`, `NumericResult`, `assess_real`, `assess_complex`). The single
+precision-escalation driver, offline reference fixtures, and numerical commands
+follow in release 0.3 under the planned rules below.
 
 ## Core rules
 
@@ -128,12 +137,114 @@ storage via `Context::check_storage` at `LimitScope::Value`:
 | `RealBall::enclose_sin` / `enclose_cos` / `enclose_tan` | `storage_cost` + `width` + wide check (`above`); otherwise `2 * pi_run` + midpoint division + `1` unit for rounding `k` + range reduction + `TrigSeries` + `enclose` + `[-1, 1]` clamp + `from_bounds` (`enclose_tan` runs `sin_run`, `cos_run`, and `RealBall::divide`). |
 | `ComplexBall` elementary kernels | Operand `storage_cost` plus the exact charges of the real and complex interval and elementary sub-kernels invoked along the branch. |
 
-## Planned release 0.3 evaluation framework and precision driver
+## Evaluation framework and result types
 
-The evaluation framework, numerical result types, single precision-escalation
-driver, offline reference fixtures, and numerical commands (`precision`,
-`ball`, `round`, `approx`) are planned for release 0.3 at tier A1 (tested with
-a written contract, outside the provable Rust subset `paths` block below).
+The evaluation framework (`src/numerical/framework.rs`) and numerical result
+types (`src/numerical/result.rs`) are implemented at tier A1 (tested with this
+contract, outside the provable Rust subset `paths` block below).
+
+### Evaluation target trait and ball separation
+
+- **Sealed `EvalTarget` trait.** `EvalTarget` abstracts ring arithmetic
+  evaluation (`zero`, `one`, `from_integer`, `negate`, `add`, `subtract`,
+  `multiply`, `power_u64`, `measure`, and `guarantee`) over both exact rings
+  and certified ball targets. The trait is sealed so external crates cannot
+  implement it (`compile_fail,E0603` doc test on `EvalTarget`).
+- **Blanket implementation for `CoefficientRing`.** Every exact coefficient
+  ring implements `EvalTarget` automatically via
+  `impl<R: CoefficientRing> EvalTarget for R` with `Guarantee::Exact`.
+- **Certified ball targets are not coefficient rings.** `RealBallTarget` and
+  `ComplexBallTarget` (validated via `new(bits, context)`) implement
+  `EvalTarget` with `Guarantee::Certified`, alongside `from_rational`,
+  `divide`, and `pow` methods returning `Result<Settled<_>>` where division or
+  negative powers on straddling zero enclosures settle to
+  `Settled::State(MathState::Undecided)`. Neither `RealBall`, `ComplexBall`,
+  `RealBallTarget`, nor `ComplexBallTarget` implements `CoefficientRing`,
+  because outward-rounded enclosures have neither canonical structural equality
+  nor a decidable zero test. Verified by:
+  - `balls_do_not_implement_coefficient_ring_while_rings_implement_eval_target`
+    (`src/numerical/framework.rs`)
+  - `generic_eval_target_runs_on_exact_rings_and_certified_ball_targets`
+    (`src/numerical/framework.rs`)
+  - `compile_fail,E0277` documentation tests on `EvalTarget` for `RealBall`,
+    `ComplexBall`, `RealBallTarget`, and `ComplexBallTarget`.
+
+### Elementary kernel dispatch and method echo
+
+Elementary kernels are dispatched through `dispatch_real` (`RealKernel`),
+`dispatch_real_pi`, `dispatch_complex` (`ComplexKernel`),
+`dispatch_complex_abs`, `dispatch_complex_argument`, and
+`dispatch_complex_power`. Every dispatched call validates precision metadata at
+zero work, executes the underlying kernel at `working_bits` and
+`precision.max_iterations()`, runs tolerance assessment (`assess_real` or
+`assess_complex`) on `Settled::Value`, maps kernel `Settled::State` stops
+without escalating or turning them into errors, carries `Guarantee::Certified`,
+and echoes the exact `NumericMethod` used.
+
+| `NumericMethod` variant | Keyword (<= 16 B) | Producer / kernel |
+| --- | --- | --- |
+| `Ball` | `ball` | Direct rational-endpoint ball construction |
+| `Interval` | `interval` | Interval arithmetic and `RealBall::abs` (`RealKernel::Abs`) |
+| `Evaluation` | `evaluation` | Composite expression evaluation |
+| `IntegerRoot` | `integer-root` | `RealBall::root` (`RealKernel::{Sqrt, Root}`), `ComplexBall::abs` |
+| `MachinSeries` | `machin-series` | `RealBall::pi` (`dispatch_real_pi`) |
+| `ExpSeries` | `exp-series` | `RealBall::enclose_exp` (`RealKernel::Exp`) |
+| `LogSeries` | `log-series` | `RealBall::enclose_log` (`RealKernel::Log`) |
+| `AtanSeries` | `atan-series` | `RealBall::enclose_atan` (`RealKernel::Atan`) |
+| `AsinAtan` | `asin-atan` | `RealBall::enclose_asin` (`RealKernel::Asin`) |
+| `AcosAtan` | `acos-atan` | `RealBall::enclose_acos` (`RealKernel::Acos`) |
+| `TrigSeries` | `trig-series` | `RealBall::{enclose_sin, enclose_cos}` (`RealKernel::{Sin, Cos}`) |
+| `TanQuotient` | `tan-quotient` | `RealBall::enclose_tan` (`RealKernel::Tan`) |
+| `ComplexExp` | `complex-exp` | `ComplexBall::enclose_exp` (`ComplexKernel::Exp`) |
+| `ComplexArg` | `complex-arg` | `ComplexBall::argument` (`dispatch_complex_argument`) |
+| `ComplexLog` | `complex-log` | `ComplexBall::enclose_log` (`ComplexKernel::Log`) |
+| `ComplexRoot` | `complex-root` | `ComplexBall::root` (`ComplexKernel::{Sqrt, Root}`) |
+| `ComplexTrig` | `complex-trig` | `ComplexBall::{enclose_sin, enclose_cos}` (`ComplexKernel::{Sin, Cos}`) |
+| `ComplexTan` | `complex-tan` | `ComplexBall::enclose_tan` (`ComplexKernel::Tan`) |
+| `ComplexPower` | `complex-power` | `ComplexBall::power` (`dispatch_complex_power`) |
+
+Method echo and 16-byte keyword compliance are verified by
+`elementary_kernel_dispatch_echoes_method_and_certified_guarantee_for_all_kernels`
+(`src/numerical/framework.rs`) and
+`all_method_keywords_are_lowercase_ascii_within_16_bytes`
+(`src/numerical/result.rs`).
+
+### Numerical result types and `NumericStatus` to `Settled` mapping
+
+`NumericResult<T>` holds the outcome status (`NumericStatus`), guarantee level
+(`Guarantee::Certified` for certified enclosures, never `Evidence`), echoed
+method (`NumericMethod`), `requested_bits`, `working_bits`, `attempts`, and
+enclosure (`Some(&T)` whenever converged, and optionally `Some(&T)` when
+non-converged so best-available enclosures are retained on
+`InsufficientPrecision`). It does not derive `PartialEq` or `Eq`, implements
+`StorageCost` when `T: StorageCost`, and rejects invalid metadata (`bits == 0`,
+`working_bits < requested_bits`, `attempts == 0`, or `Converged` without an
+enclosure) at zero work.
+
+Convergence assessment (`assess_real` and two-component `assess_complex`) checks
+`width <= absolute_tolerance + relative_tolerance * max(|lower|, |upper|)` in
+exact `Rational` arithmetic charged to `Context`, and is the sole producer of
+`NumericStatus::InsufficientPrecision`.
+
+Every variant of `NumericStatus` maps deterministically to `Settled`:
+
+| `NumericStatus` variant | Keyword | `Settled` mapping | Unit test (`src/numerical/result.rs`) |
+| --- | --- | --- | --- |
+| `NumericStatus::Converged` | `converged` | `Settled::Value(value)` | `status_converged_maps_to_settled_value` |
+| `NumericStatus::InsufficientPrecision` | `insufficient_precision` | `Settled::State(MathState::NotConverged)` | `status_insufficient_precision_maps_to_not_converged` |
+| `NumericStatus::IndeterminateDomain` | `indeterminate_domain` | `Settled::State(MathState::Undecided)` | `status_indeterminate_domain_maps_to_undecided` |
+| `NumericStatus::IterationLimit` | `iteration_limit` | `Settled::State(MathState::IterationLimit)` | `status_iteration_limit_maps_to_iteration_limit` |
+| `NumericStatus::NoBracket` | `no_bracket` | `Settled::State(MathState::NotApplicable)` | `status_no_bracket_maps_to_not_applicable` |
+
+Allocation leak freedom (`0` bytes leaked across repeated runs for all five
+`NumericStatus` variants, `EvalTarget`, and elementary kernel dispatch) is
+verified by `checks/allocation/src/main.rs` (`numeric_cases`).
+
+## Planned release 0.3 precision driver, reference fixtures, and commands
+
+The single precision-escalation driver, offline reference fixtures, and
+numerical commands (`precision`, `ball`, `round`, `approx`) follow in release
+0.3 at tier A1 (outside the provable Rust subset `paths` block below).
 
 ### Single precision-escalation driver
 
@@ -347,23 +458,26 @@ non-recursive `atan_unit`/`atan_positive`, `match` on `Ordering`, `Option`, and
 `Result` instead of `Ordering` equality or closure combinators, overflow-free
 `magnitude` and `floor_div_pos` in place of `i64::unsigned_abs` and
 `div_euclid`, bound checks and lossless `as` casts in place of `try_from`, and
-exact `Storage` accounting without `div_ceil`. The planned evaluation framework
-and single precision driver (`escalate_precision`) are tier A1 and remain
-outside the module list below.
+exact `Storage` accounting without `div_ceil`. The tier A1 evaluation framework
+(`src/numerical/framework.rs`), numerical result types
+(`src/numerical/result.rs`), and planned single precision driver
+(`escalate_precision`) remain outside the module list below.
 
 The module list of the component checked by the `subset` step of
-`cargo xtask check` holds all numerical kernel modules:
+`cargo xtask check` holds the four numerical kernel modules:
 
 ```paths
 src/numerical.rs
-src/numerical
+src/numerical/interval.rs
+src/numerical/summer.rs
+src/numerical/elementary.rs
 ```
 
 ## Not yet
 
 | Capability | Planned release | Notes |
 | --- | --- | --- |
-| Public numerical evaluation framework, single precision driver, and commands (`precision`, `ball`, `round`, `approx`) | 0.3 | Next change of release 0.3; owns `InsufficientPrecision` reporting and method echo. |
+| Single precision-escalation driver (`escalate_precision`), offline reference fixtures, and numerical commands (`precision`, `ball`, `round`, `approx`) | 0.3 | Next change of release 0.3; evaluation framework, result types, and method echo are implemented above. |
 | Midpoint-radius balls | 0.5 | Deferred to evaluation and admissibility review in release 0.5; release 0.3 uses rational-endpoint enclosures. |
 | Binary splitting and hypergeometric series | 0.5 | Deferred to evaluator families in release 0.5. |
 | Four numerical evaluator families (asymptotic expansion, recurrences and continued fractions, binary splitting, hypergeometric evaluation) | 0.5 | Deferred to special-function evaluation in release 0.5. |
@@ -373,4 +487,7 @@ src/numerical
 
 None: all numerical kernel modules (`src/numerical.rs`,
 `src/numerical/interval.rs`, `src/numerical/summer.rs`, and
-`src/numerical/elementary.rs`) and their tests follow every rule above.
+`src/numerical/elementary.rs`), evaluation framework and result modules
+(`src/numerical/framework.rs` and `src/numerical/result.rs`), and their tests
+follow every rule above with zero deviations (including method echo on all
+elementary kernels).

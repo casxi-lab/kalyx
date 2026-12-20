@@ -41,6 +41,9 @@
 //! operations, error-free transformations, outward-rounded directed arithmetic
 //! and intervals, normalized double-double arithmetic, reproducible elementary
 //! functions, and exact conversions with [`number::Rational`].
+//! The [`numerical`] module holds exact dyadic rounding, precision settings,
+//! certified real and complex enclosures, the evaluation target trait and
+//! elementary kernel dispatch, and numerical result types.
 //! The [`command`] module holds the command entry:
 //! [`execute`] runs a [`Request`] under a context and returns its
 //! [`Outcome`], and [`command::serialize`] writes an outcome as the line
@@ -67,7 +70,7 @@ mod error;
 pub mod functions;
 pub mod multivariate;
 pub mod number;
-pub(crate) mod numerical;
+pub mod numerical;
 pub mod polynomial;
 pub mod real_roots;
 pub mod real_sets;

@@ -1,5 +1,7 @@
-//! Numerical kernel: exact dyadic rounding, precision configuration,
-//! rational-endpoint real and complex enclosures, and series summation.
+//! Numerical kernel and evaluation framework: exact dyadic rounding, precision
+//! configuration, rational-endpoint real and complex enclosures, series
+//! summation, evaluation target trait and elementary kernel dispatch, and
+//! numerical result types.
 //!
 //! Every operation validates its domain and precision bounds before charging
 //! work, bounds working precision by `Limits::max_integer_bits`, checks
@@ -7,16 +9,10 @@
 //! charges every arithmetic and series step deterministically through
 //! `Context`.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the numerical kernel is crate-internal until the numerical evaluation entry lands"
-    )
-)]
-
 pub(crate) mod elementary;
+mod framework;
 mod interval;
+mod result;
 mod summer;
 
 #[cfg(test)]
@@ -31,13 +27,19 @@ use crate::context::{Storage, StorageCost};
 use crate::number::Rational;
 use crate::{Context, Error, FaultKind, LimitField, LimitScope, MathState, Result, Settled};
 
-pub(crate) use interval::ComplexBall;
-pub(crate) use interval::RealBall;
+pub use framework::{
+    ComplexBallTarget, ComplexKernel, EvalTarget, RealBallTarget, RealKernel, dispatch_complex,
+    dispatch_complex_abs, dispatch_complex_argument, dispatch_complex_power, dispatch_real,
+    dispatch_real_pi,
+};
+pub use interval::ComplexBall;
+pub use interval::RealBall;
+pub use result::{NumericMethod, NumericResult, NumericStatus, assess_complex, assess_real};
 
 /// Rounding mode for exact dyadic rounding of rationals.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
-pub(crate) enum Rounding {
+pub enum Rounding {
     NearestEven,
     Down,
     Up,
@@ -81,7 +83,7 @@ impl fmt::Display for Rounding {
 /// A finite rational rounded to a binary significand precision, together with
 /// the exact comparison of the rounded value against the original input.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct RoundedReal {
+pub struct RoundedReal {
     value: Rational,
     bits: u32,
     rounding: Rounding,
@@ -89,23 +91,27 @@ pub(crate) struct RoundedReal {
 }
 
 impl RoundedReal {
-    pub(crate) fn value(&self) -> &Rational {
+    pub fn value(&self) -> &Rational {
         &self.value
     }
 
-    pub(crate) fn bits(&self) -> u32 {
+    pub fn bits(&self) -> u32 {
         self.bits
     }
 
-    pub(crate) fn rounding(&self) -> Rounding {
+    pub fn rounding(&self) -> Rounding {
         self.rounding
     }
 
     /// Comparison of the rounded value with the exact input value.
-    pub(crate) fn relation(&self) -> Ordering {
+    pub fn relation(&self) -> Ordering {
         self.relation
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "used by the round command entry in release 0.3")
+    )]
     pub(crate) fn storage_cost(&self, context: &mut Context) -> Result<Storage> {
         precision_bits(self.bits, context)?;
         storage_of(&self.value, context)
@@ -129,7 +135,7 @@ impl fmt::Display for RoundedReal {
 }
 
 /// Correctly rounds a finite exact rational to a binary significand precision.
-pub(crate) fn round_rational(
+pub fn round_rational(
     value: &Rational,
     bits: u32,
     rounding: Rounding,
@@ -152,7 +158,7 @@ pub(crate) fn round_rational(
 /// Precision, tolerance, guard-bit, and iteration settings for numerical
 /// evaluation.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Precision {
+pub struct Precision {
     bits: u32,
     rounding: Rounding,
     absolute_tolerance: Rational,
@@ -163,7 +169,7 @@ pub(crate) struct Precision {
 }
 
 impl Precision {
-    pub(crate) fn new(bits: u32, rounding: Rounding, context: &mut Context) -> Result<Self> {
+    pub fn new(bits: u32, rounding: Rounding, context: &mut Context) -> Result<Self> {
         precision_bits(bits, context)?;
         let tolerance = power_two(1 - (bits as i64), context)?;
         let max_bits = context.limits().max_integer_bits;
@@ -188,7 +194,7 @@ impl Precision {
         Ok(result)
     }
 
-    pub(crate) fn with_tolerances(
+    pub fn with_tolerances(
         &self,
         absolute: &Rational,
         relative: &Rational,
@@ -214,7 +220,7 @@ impl Precision {
         Ok(result)
     }
 
-    pub(crate) fn with_guard_bits(
+    pub fn with_guard_bits(
         &self,
         initial: u32,
         maximum: u32,
@@ -242,11 +248,7 @@ impl Precision {
         Ok(result)
     }
 
-    pub(crate) fn with_max_iterations(
-        &self,
-        maximum: usize,
-        context: &mut Context,
-    ) -> Result<Self> {
+    pub fn with_max_iterations(&self, maximum: usize, context: &mut Context) -> Result<Self> {
         self.storage_cost(context)?;
         let mut result = self.clone();
         result.max_iterations = maximum;
@@ -254,31 +256,31 @@ impl Precision {
         Ok(result)
     }
 
-    pub(crate) fn bits(&self) -> u32 {
+    pub fn bits(&self) -> u32 {
         self.bits
     }
 
-    pub(crate) fn rounding(&self) -> Rounding {
+    pub fn rounding(&self) -> Rounding {
         self.rounding
     }
 
-    pub(crate) fn absolute_tolerance(&self) -> &Rational {
+    pub fn absolute_tolerance(&self) -> &Rational {
         &self.absolute_tolerance
     }
 
-    pub(crate) fn relative_tolerance(&self) -> &Rational {
+    pub fn relative_tolerance(&self) -> &Rational {
         &self.relative_tolerance
     }
 
-    pub(crate) fn initial_guard_bits(&self) -> u32 {
+    pub fn initial_guard_bits(&self) -> u32 {
         self.initial_guard_bits
     }
 
-    pub(crate) fn max_guard_bits(&self) -> u32 {
+    pub fn max_guard_bits(&self) -> u32 {
         self.max_guard_bits
     }
 
-    pub(crate) fn max_iterations(&self) -> usize {
+    pub fn max_iterations(&self) -> usize {
         self.max_iterations
     }
 
@@ -535,6 +537,13 @@ fn storage(values: &[Rational], context: &mut Context) -> Result<Storage> {
 
 /// The storage of the single value `q`, as `storage` measures a slice that
 /// holds only `q`.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "used by RoundedReal::storage_cost for the round command entry in release 0.3"
+    )
+)]
 fn storage_of(q: &Rational, context: &mut Context) -> Result<Storage> {
     bound(stored(q, Storage::new(1, 1), context)?, context)
 }

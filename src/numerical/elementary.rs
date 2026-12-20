@@ -699,12 +699,7 @@ fn asin_endpoint(
 }
 
 impl RealBall {
-    pub(crate) fn root(
-        &self,
-        degree: u32,
-        bits: u32,
-        context: &mut Context,
-    ) -> Result<Settled<Self>> {
+    pub fn root(&self, degree: u32, bits: u32, context: &mut Context) -> Result<Settled<Self>> {
         check_precision_bits(bits, context)?;
         if degree == 0 {
             return Err(outside("root degree must be positive"));
@@ -729,7 +724,7 @@ impl RealBall {
     }
 
     /// Machin's identity, with bounded rational arctangent series.
-    pub(crate) fn pi(bits: u32, maximum: usize, context: &mut Context) -> Result<Settled<Self>> {
+    pub fn pi(bits: u32, maximum: usize, context: &mut Context) -> Result<Settled<Self>> {
         settle(Self::pi_run(bits, maximum, context))
     }
 
@@ -744,7 +739,7 @@ impl RealBall {
         Ok(left.subtract(&right, bits, context)?)
     }
 
-    pub(crate) fn enclose_exp(
+    pub fn enclose_exp(
         &self,
         bits: u32,
         maximum: usize,
@@ -762,7 +757,7 @@ impl RealBall {
         Ok(Self::from_bounds(lo.lower(), hi.upper(), bits, context)?)
     }
 
-    pub(crate) fn enclose_log(
+    pub fn enclose_log(
         &self,
         bits: u32,
         maximum: usize,
@@ -796,7 +791,7 @@ impl RealBall {
         )?))
     }
 
-    pub(crate) fn enclose_atan(
+    pub fn enclose_atan(
         &self,
         bits: u32,
         maximum: usize,
@@ -814,7 +809,7 @@ impl RealBall {
         Ok(Self::from_bounds(lo.lower(), hi.upper(), bits, context)?)
     }
 
-    pub(crate) fn enclose_asin(
+    pub fn enclose_asin(
         &self,
         bits: u32,
         maximum: usize,
@@ -851,7 +846,7 @@ impl RealBall {
         )?))
     }
 
-    pub(crate) fn enclose_acos(
+    pub fn enclose_acos(
         &self,
         bits: u32,
         maximum: usize,
@@ -885,7 +880,7 @@ impl RealBall {
         Ok(Settled::Value(half_pi.subtract(&arc, bits, context)?))
     }
 
-    pub(crate) fn enclose_sin(
+    pub fn enclose_sin(
         &self,
         bits: u32,
         maximum: usize,
@@ -898,7 +893,7 @@ impl RealBall {
         self.trig(false, bits, maximum, context)
     }
 
-    pub(crate) fn enclose_cos(
+    pub fn enclose_cos(
         &self,
         bits: u32,
         maximum: usize,
@@ -911,7 +906,7 @@ impl RealBall {
         self.trig(true, bits, maximum, context)
     }
 
-    pub(crate) fn enclose_tan(
+    pub fn enclose_tan(
         &self,
         bits: u32,
         maximum: usize,
@@ -1005,7 +1000,7 @@ impl RealBall {
 }
 
 impl ComplexBall {
-    pub(crate) fn enclose_exp(
+    pub fn enclose_exp(
         &self,
         bits: u32,
         maximum: usize,
@@ -1025,7 +1020,7 @@ impl ComplexBall {
         Ok(Self::new(&real, &imag, context)?)
     }
 
-    pub(crate) fn abs(&self, bits: u32, context: &mut Context) -> Result<RealBall> {
+    pub fn abs(&self, bits: u32, context: &mut Context) -> Result<RealBall> {
         check_precision_bits(bits, context)?;
         match self.norm_squared(bits, context)?.root(2, bits, context)? {
             Settled::Value(value) => Ok(value),
@@ -1037,7 +1032,7 @@ impl ComplexBall {
         }
     }
 
-    pub(crate) fn argument(
+    pub fn argument(
         &self,
         bits: u32,
         maximum: usize,
@@ -1120,7 +1115,7 @@ impl ComplexBall {
         Ok(Settled::State(MathState::Undecided))
     }
 
-    pub(crate) fn enclose_log(
+    pub fn enclose_log(
         &self,
         bits: u32,
         maximum: usize,
@@ -1157,7 +1152,7 @@ impl ComplexBall {
         Ok(Settled::Value(Self::new(&real, &imaginary, context)?))
     }
 
-    pub(crate) fn root(
+    pub fn root(
         &self,
         degree: u32,
         bits: u32,
@@ -1216,7 +1211,7 @@ impl ComplexBall {
         Ok(Settled::Value(scaled.exp_run(bits, maximum, context)?))
     }
 
-    pub(crate) fn enclose_sin(
+    pub fn enclose_sin(
         &self,
         bits: u32,
         maximum: usize,
@@ -1229,7 +1224,7 @@ impl ComplexBall {
         self.trig(false, bits, maximum, context)
     }
 
-    pub(crate) fn enclose_cos(
+    pub fn enclose_cos(
         &self,
         bits: u32,
         maximum: usize,
@@ -1288,7 +1283,7 @@ impl ComplexBall {
         })
     }
 
-    pub(crate) fn enclose_tan(
+    pub fn enclose_tan(
         &self,
         bits: u32,
         maximum: usize,
@@ -1310,7 +1305,7 @@ impl ComplexBall {
         Ok(sine.divide(&cosine, bits, context)?)
     }
 
-    pub(crate) fn power(
+    pub fn power(
         &self,
         exponent: &Self,
         bits: u32,

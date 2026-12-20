@@ -138,50 +138,22 @@ impl Integer {
     }
 
     /// Whether the integer is odd.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used by the crate-internal numerical kernel ahead of its public entry"
-        )
-    )]
     pub(crate) fn is_odd(&self) -> bool {
         self.0.magnitude().bit(0)
     }
 
     /// This integer plus one. Callers check the bit bound first.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used by the crate-internal numerical kernel ahead of its public entry"
-        )
-    )]
     pub(crate) fn increment(self) -> Self {
         Self(self.0 + 1u8)
     }
 
     /// The negation of this integer.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used by the crate-internal numerical kernel ahead of its public entry"
-        )
-    )]
     pub(crate) fn negated(self) -> Self {
         Self(-self.0)
     }
 
     /// Truncated quotient and remainder by a positive `divisor`, taking a
     /// bit-shift fast path when `divisor` is a power of two.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used by the crate-internal numerical kernel ahead of its public entry"
-        )
-    )]
     pub(crate) fn div_rem_rounded(&self, divisor: &Self) -> Result<(Self, Self)> {
         if divisor.is_zero() {
             return Err(arithmetic::internal(None, "zero rounding denominator"));
@@ -212,26 +184,12 @@ impl Integer {
     }
 
     /// The exact value as an `i64`, or `None` when it does not fit in `i64`.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used by the crate-internal numerical kernel ahead of its public entry"
-        )
-    )]
     pub(crate) fn to_i64(&self) -> Option<i64> {
         ToPrimitive::to_i64(&self.0)
     }
 
     /// The integer floor of the `degree`-th root of a nonnegative integer.
     /// Callers validate `degree > 0`, check bit bounds, and charge first.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used by the crate-internal numerical kernel ahead of its public entry"
-        )
-    )]
     pub(crate) fn nth_root_unchecked(&self, degree: u32) -> Result<Self> {
         if degree == 0 || self.is_negative() {
             return Err(arithmetic::internal(
@@ -244,13 +202,6 @@ impl Integer {
 
     /// Whether `self^degree * factor == target`. Callers check the bit bound
     /// and charge the context first.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used by the crate-internal numerical kernel ahead of its public entry"
-        )
-    )]
     pub(crate) fn pow_mul_equals_unchecked(
         &self,
         degree: u32,
@@ -790,13 +741,6 @@ impl Rational {
     /// `2^shift` when `nonnegative` is true, or `1 / 2^shift` otherwise,
     /// canonical by construction. Callers check the bit bound and charge
     /// the context first.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used by the crate-internal numerical kernel ahead of its public entry"
-        )
-    )]
     pub(crate) fn power_of_two_unchecked(nonnegative: bool, shift: usize) -> Self {
         let power = BigInt::one() << shift;
         if nonnegative {
@@ -814,13 +758,6 @@ impl Rational {
 
     /// The nearest integer to `self`, with ties rounded away from zero.
     /// Callers check bit bounds and charge the context first.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used by the crate-internal numerical kernel ahead of its public entry"
-        )
-    )]
     pub(crate) fn round_to_integer_unchecked(&self) -> Integer {
         let (quot, rem) = (
             &self.numerator.0 / &self.denominator.0,
