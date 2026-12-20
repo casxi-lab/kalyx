@@ -20,7 +20,8 @@ use crate::context::{Storage, StorageCost};
 use crate::number::{Integer, Rational};
 use crate::numerical::result::{assess_complex, assess_real, check_result_metadata};
 use crate::numerical::{
-    ComplexBall, NumericMethod, NumericResult, NumericStatus, Precision, RealBall, precision_bits,
+    ComplexBall, NumericMethod, NumericResult, NumericStatus, Precision, RealBall,
+    check_precision_bits, precision_bits,
 };
 use crate::{Context, Error, FaultKind, Guarantee, LimitField, MathState, Result, Settled};
 
@@ -388,6 +389,7 @@ impl EvalTarget for RealBallTarget {
 
     fn power_u64(&self, a: &RealBall, exponent: u64, context: &mut Context) -> Result<RealBall> {
         context.check(LimitField::Exponent, exponent)?;
+        check_precision_bits(self.bits, context)?;
         a.storage_cost(context)?;
         let mut base = a.round(self.bits, context)?;
         let mut result = RealBall::from_rational(&Rational::from(1_i64), self.bits, context)?;
@@ -543,6 +545,7 @@ impl EvalTarget for ComplexBallTarget {
         context: &mut Context,
     ) -> Result<ComplexBall> {
         context.check(LimitField::Exponent, exponent)?;
+        check_precision_bits(self.bits, context)?;
         a.storage_cost(context)?;
         if a.is_real() {
             let real_target = RealBallTarget { bits: self.bits };
@@ -1167,5 +1170,34 @@ mod tests {
         let err = dispatch_real(RealKernel::Log, &neg, &precision, w, &mut c_dom).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
         assert_eq!(c_dom.work_used(), 0);
+    }
+
+    #[test]
+    fn ball_targets_power_u64_validate_precision_bits_at_zero_work() {
+        let mut setup = ctx();
+        let rt = RealBallTarget::new(64, &mut setup).unwrap();
+        let ct = ComplexBallTarget::new(64, &mut setup).unwrap();
+        let r_two = RealBall::from_rational(&Rational::from(2_i64), 32, &mut setup).unwrap();
+        let c_two = ComplexBall::from_rational(&Rational::from(2_i64), 32, &mut setup).unwrap();
+
+        let tight_limits = Limits::new().with_max_integer_bits(32);
+
+        let mut c_real = Context::new(tight_limits, CancelFlag::new());
+        let err = rt.power_u64(&r_two, 2, &mut c_real).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &crate::LimitId::Field(LimitField::IntegerBits)
+        );
+        assert_eq!(c_real.work_used(), 0);
+
+        let mut c_complex = Context::new(tight_limits, CancelFlag::new());
+        let err = ct.power_u64(&c_two, 2, &mut c_complex).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &crate::LimitId::Field(LimitField::IntegerBits)
+        );
+        assert_eq!(c_complex.work_used(), 0);
     }
 }
