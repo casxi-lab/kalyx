@@ -715,6 +715,12 @@ a value.
   [special values and symmetries](#special-values-and-symmetries).
 - **Evidence.** `items_are_those_of_the_contract`,
   `items::values_are_built_in_the_form_of_their_record`,
+  `items::special_values_are_those_of_the_specification`,
+  `items::quarter_turns_are_the_values_at_multiples_of_half_pi`,
+  `items::root_values_are_the_principal_roots`,
+  `items::periods_are_those_of_the_specification`,
+  `items::parities_are_those_of_the_specification`,
+  `items::only_abs_has_sign_rules`,
   `items::items_follow_the_records`,
   `completeness_and_consistency::completeness_traverses_all_eleven_records_and_thirty_nine_slots`,
   `completeness_and_consistency::all_required_slot_categories_and_identities_are_filled_for_all_eleven_functions`
@@ -732,6 +738,8 @@ of `log`.
 - **Implemented here.** The formula and the regions of
   [derivatives](#derivatives).
 - **Evidence.** `items_are_those_of_the_contract`,
+  `items::derivatives_are_those_of_the_specification`,
+  `items::regions_hold_exactly_where_the_records_are_differentiable`,
   `items::only_the_sign_formula_has_the_real_nonzero_region`,
   `completeness_and_consistency::completeness_exercises_refine_differentiate_and_series_entries_for_all_eleven_functions`
   and
@@ -748,6 +756,9 @@ above; and each multivalued record takes its principal range.
   support, the cut, the closed side, the value on the cut and the principal
   range of [node, domain and branch cuts](#node-domain-and-branch-cuts).
 - **Evidence.** `items_are_those_of_the_contract`,
+  `items::domains_are_those_of_the_specification`,
+  `items::only_the_inverse_functions_are_real_only`,
+  `items::cuts_are_those_of_the_specification`,
   `items::sqrt_has_the_items_of_rootn_of_degree_two`,
   `completeness_and_consistency::all_required_slot_categories_and_identities_are_filled_for_all_eleven_functions`
   and the negative
@@ -852,21 +863,51 @@ with a test that rejects it:
    `completeness_and_consistency::all_required_slot_categories_and_identities_are_filled_for_all_eleven_functions`
    and, in `src/binary64/elementary.rs`,
    `tests::registry_binary64_slot_drives_all_eleven_reproducible_functions`.
-   The tests of the module `items` check the records against each other and
-   against the documented meaning of their variants:
+   The tests of the module `items` check the records against each other,
+   against the documented meaning of their variants, and against exact
+   rational and certified enclosure oracles with zero floating-point or
+   platform math library calls:
    `items::items_follow_the_records`,
+   `items::domains_are_those_of_the_specification`,
+   `items::only_the_inverse_functions_are_real_only`,
+   `items::cuts_are_those_of_the_specification`,
+   `items::special_values_are_those_of_the_specification`,
    `items::values_are_built_in_the_form_of_their_record`,
-   `items::sqrt_has_the_items_of_rootn_of_degree_two` and
-   `items::only_the_sign_formula_has_the_real_nonzero_region`.
+   `items::quarter_turns_are_the_values_at_multiples_of_half_pi`,
+   `items::root_values_are_the_principal_roots`,
+   `items::periods_are_those_of_the_specification`,
+   `items::parities_are_those_of_the_specification`,
+   `items::only_abs_has_sign_rules`,
+   `items::sqrt_has_the_items_of_rootn_of_degree_two`,
+   `items::derivatives_are_those_of_the_specification`,
+   `items::regions_hold_exactly_where_the_records_are_differentiable`,
+   `items::only_the_sign_formula_has_the_real_nonzero_region`,
+   `items::expansions_are_those_of_the_baseline`,
+   `items::singular_points_are_those_of_the_baseline`,
+   `items::kernels_and_requirements_are_those_of_the_baseline`,
+   `items::real_kernels_run_exactly_on_real_enclosures`,
+   `items::only_the_root_heads_have_the_root_kernel`,
+   `items::only_sin_cos_exp_and_log_are_taylor_eligible`,
+   `items::kernels_enclose_the_values_of_the_specification` (291 in-domain
+   samples verified through `dispatch_registered` and an independent
+   pure-rational Taylor and inverse oracle), and
+   `items::inferred_properties_hold_at_samples_of_every_class`.
 4. **Identity list.** `identities_are_those_of_the_contract` compares the
    entries with the table of this contract and checks that every record is
    named by an entry.
-5. **Cross-slot consistency.**
+5. **Cross-slot and high-precision numerical consistency.**
    `completeness_and_consistency::derivative_and_series_slots_agree_at_regular_points_for_all_eleven_functions`
    compares $f^{(k)}(c) / k!$ from the derivative slot against the series
    slot coefficients $a_k$ through order 6 ($0 \le k \le 5$) at eighteen
    regular points covering all eleven functions and both branches of `abs`,
    using exact canonical term equality.
+   `completeness_and_consistency::registry_numerical_dispatch_matches_mpmath_random_110_rows`
+   loads `tests/fixtures/mpmath-registry-random.tsv` (110 rows: 10
+   deterministic points for each of the 11 registered functions, 50-digit
+   outward decimal brackets), evaluates every point through
+   `dispatch_registered` at 128-bit precision, verifies that every certified
+   enclosure intersects its reference bracket in exact rational arithmetic,
+   and confirms 10 kernel dispatches per function.
 6. **Negative examples of the corrected deviations.**
    `log_value_on_the_cut_is_not_from_below`,
    `exp_log_keeps_the_domain_of_its_left_side`, `abs_is_not_analytic`,

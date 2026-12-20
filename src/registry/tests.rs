@@ -1178,7 +1178,522 @@ fn identities_are_those_of_the_contract() {
 /// Tests of the item slots that read one record against another or against
 /// the documented meaning of a variant.
 mod items {
+    use std::cmp::Ordering;
+
+    use crate::assumptions::{Assumptions, Property};
+    use crate::context::CancelFlag;
+    use crate::number::{Integer, Rational};
+    use crate::numerical::framework::dispatch_registered;
+    use crate::numerical::{ComplexBall, NumericStatus, Precision, RealBall, Rounding};
+    use crate::term::Term;
+    use crate::{Context, ErrorKind, FaultKind, Guarantee, Limits, Settled, Truth};
+
     use super::*;
+
+    /// Exact complex sample point `re_rat + re_half_pi * (pi / 2) + i * (im_rat + im_half_pi * (pi / 2))`.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    struct Sample {
+        re_rat: Rational,
+        re_half_pi: i32,
+        im_rat: Rational,
+        im_half_pi: i32,
+    }
+
+    impl Sample {
+        fn rat(re_num: i64, re_den: i64, im_num: i64, im_den: i64, ctx: &mut Context) -> Self {
+            Self {
+                re_rat: Rational::new(Integer::from(re_num), Integer::from(re_den), ctx).unwrap(),
+                re_half_pi: 0,
+                im_rat: Rational::new(Integer::from(im_num), Integer::from(im_den), ctx).unwrap(),
+                im_half_pi: 0,
+            }
+        }
+
+        fn real_rat(num: i64, den: i64, ctx: &mut Context) -> Self {
+            Self::rat(num, den, 0, 1, ctx)
+        }
+
+        fn half_pi(k: i32) -> Self {
+            Self {
+                re_rat: Rational::from(0_i64),
+                re_half_pi: k,
+                im_rat: Rational::from(0_i64),
+                im_half_pi: 0,
+            }
+        }
+
+        fn imag_half_pi(k: i32) -> Self {
+            Self {
+                re_rat: Rational::from(0_i64),
+                re_half_pi: 0,
+                im_rat: Rational::from(0_i64),
+                im_half_pi: k,
+            }
+        }
+
+        fn from_rationals(re_rat: Rational, im_rat: Rational) -> Self {
+            Self {
+                re_rat,
+                re_half_pi: 0,
+                im_rat,
+                im_half_pi: 0,
+            }
+        }
+
+        fn neg(&self, ctx: &mut Context) -> Self {
+            Self {
+                re_rat: self.re_rat.negate(ctx).unwrap(),
+                re_half_pi: -self.re_half_pi,
+                im_rat: self.im_rat.negate(ctx).unwrap(),
+                im_half_pi: -self.im_half_pi,
+            }
+        }
+
+        fn add(&self, other: &Self, ctx: &mut Context) -> Self {
+            Self {
+                re_rat: self.re_rat.add(&other.re_rat, ctx).unwrap(),
+                re_half_pi: self.re_half_pi + other.re_half_pi,
+                im_rat: self.im_rat.add(&other.im_rat, ctx).unwrap(),
+                im_half_pi: self.im_half_pi + other.im_half_pi,
+            }
+        }
+
+        fn sub(&self, other: &Self, ctx: &mut Context) -> Self {
+            let neg_other = other.neg(ctx);
+            self.add(&neg_other, ctx)
+        }
+
+        fn scale_i32(&self, factor: i32, ctx: &mut Context) -> Self {
+            let f = Rational::from(i64::from(factor));
+            Self {
+                re_rat: self.re_rat.multiply(&f, ctx).unwrap(),
+                re_half_pi: self.re_half_pi * factor,
+                im_rat: self.im_rat.multiply(&f, ctx).unwrap(),
+                im_half_pi: self.im_half_pi * factor,
+            }
+        }
+
+        fn is_real(&self) -> bool {
+            self.im_rat.is_zero() && self.im_half_pi == 0
+        }
+
+        fn is_zero(&self) -> bool {
+            self.re_rat.is_zero() && self.re_half_pi == 0 && self.is_real()
+        }
+
+        fn is_odd_half_pi(&self) -> bool {
+            self.is_real() && self.re_rat.is_zero() && self.re_half_pi.rem_euclid(2) == 1
+        }
+
+        /// Exact real-part enclosure at `bits` working precision.
+        fn real_ball(&self, bits: u32, max_iter: usize, ctx: &mut Context) -> RealBall {
+            if self.re_half_pi == 0 {
+                return RealBall::from_rational(&self.re_rat, bits, ctx).unwrap();
+            }
+            let pi = match RealBall::pi(bits, max_iter, ctx).unwrap() {
+                Settled::Value(v) => v,
+                Settled::State(s) => panic!("RealBall::pi did not settle: {s:?}"),
+            };
+            let coeff = Rational::new(
+                Integer::from(i64::from(self.re_half_pi)),
+                Integer::from(2_i64),
+                ctx,
+            )
+            .unwrap();
+            let coeff_ball = RealBall::from_rational(&coeff, bits, ctx).unwrap();
+            let pi_term = pi.multiply(&coeff_ball, bits, ctx).unwrap();
+            if self.re_rat.is_zero() {
+                pi_term
+            } else {
+                let r_ball = RealBall::from_rational(&self.re_rat, bits, ctx).unwrap();
+                r_ball.add(&pi_term, bits, ctx).unwrap()
+            }
+        }
+
+        /// Exact imaginary-part enclosure at `bits` working precision.
+        fn imag_ball(&self, bits: u32, max_iter: usize, ctx: &mut Context) -> RealBall {
+            if self.im_half_pi == 0 {
+                return RealBall::from_rational(&self.im_rat, bits, ctx).unwrap();
+            }
+            let pi = match RealBall::pi(bits, max_iter, ctx).unwrap() {
+                Settled::Value(v) => v,
+                Settled::State(s) => panic!("RealBall::pi did not settle: {s:?}"),
+            };
+            let coeff = Rational::new(
+                Integer::from(i64::from(self.im_half_pi)),
+                Integer::from(2_i64),
+                ctx,
+            )
+            .unwrap();
+            let coeff_ball = RealBall::from_rational(&coeff, bits, ctx).unwrap();
+            let pi_term = pi.multiply(&coeff_ball, bits, ctx).unwrap();
+            if self.im_rat.is_zero() {
+                pi_term
+            } else {
+                let r_ball = RealBall::from_rational(&self.im_rat, bits, ctx).unwrap();
+                r_ball.add(&pi_term, bits, ctx).unwrap()
+            }
+        }
+
+        fn to_ball(&self, bits: u32, max_iter: usize, ctx: &mut Context) -> ComplexBall {
+            let re = self.real_ball(bits, max_iter, ctx);
+            if self.is_real() {
+                ComplexBall::from_real(&re, ctx).unwrap()
+            } else {
+                let im = self.imag_ball(bits, max_iter, ctx);
+                ComplexBall::new(&re, &im, ctx).unwrap()
+            }
+        }
+
+        /// Exact sign of the real part for a real sample.
+        fn sign_real(&self, ctx: &mut Context) -> Ordering {
+            assert!(self.is_real(), "sign_real requires a real sample");
+            if self.re_half_pi == 0 {
+                return self.re_rat.compare(&Rational::from(0_i64), ctx).unwrap();
+            }
+            let ball = self.real_ball(96, 1024, ctx);
+            if ball.lower().is_positive() {
+                Ordering::Greater
+            } else if ball.upper().is_negative() {
+                Ordering::Less
+            } else {
+                panic!("real sample {self:?} straddled zero at 96 bits");
+            }
+        }
+
+        fn in_unit_interval(&self, ctx: &mut Context) -> bool {
+            if !self.is_real() {
+                return false;
+            }
+            let neg_one = Rational::from(-1_i64);
+            let one = Rational::from(1_i64);
+            if self.re_half_pi == 0 {
+                return !matches!(self.re_rat.compare(&neg_one, ctx).unwrap(), Ordering::Less)
+                    && !matches!(self.re_rat.compare(&one, ctx).unwrap(), Ordering::Greater);
+            }
+            let ball = self.real_ball(96, 1024, ctx);
+            if matches!(ball.lower().compare(&neg_one, ctx).unwrap(), Ordering::Less) {
+                assert!(
+                    matches!(ball.upper().compare(&neg_one, ctx).unwrap(), Ordering::Less),
+                    "real sample {self:?} straddled -1"
+                );
+                return false;
+            }
+            if matches!(ball.upper().compare(&one, ctx).unwrap(), Ordering::Greater) {
+                assert!(
+                    matches!(ball.lower().compare(&one, ctx).unwrap(), Ordering::Greater),
+                    "real sample {self:?} straddled 1"
+                );
+                return false;
+            }
+            true
+        }
+
+        fn in_open_unit_interval(&self, ctx: &mut Context) -> bool {
+            if !self.is_real() {
+                return false;
+            }
+            let neg_one = Rational::from(-1_i64);
+            let one = Rational::from(1_i64);
+            if self.re_half_pi == 0 {
+                return matches!(
+                    self.re_rat.compare(&neg_one, ctx).unwrap(),
+                    Ordering::Greater
+                ) && matches!(self.re_rat.compare(&one, ctx).unwrap(), Ordering::Less);
+            }
+            let ball = self.real_ball(96, 1024, ctx);
+            matches!(
+                ball.lower().compare(&neg_one, ctx).unwrap(),
+                Ordering::Greater
+            ) && matches!(ball.upper().compare(&one, ctx).unwrap(), Ordering::Less)
+        }
+    }
+
+    fn oracle_ctx() -> Context {
+        Context::new(
+            Limits::new()
+                .with_max_work(u64::MAX)
+                .with_max_integer_bits(32_768)
+                .with_max_nodes(65_536)
+                .with_max_storage_bytes(4_194_304),
+            CancelFlag::new(),
+        )
+    }
+
+    /// Independent 40-digit rational bracket for pi, used by the independent
+    /// specification oracle so it never depends on `RealBall::pi`.
+    fn independent_pi_ball(bits: u32, ctx: &mut Context) -> RealBall {
+        let scale = Rational::from(10_i64).power(39, ctx).unwrap();
+        let lo_num =
+            Rational::parse_decimal("3141592653589793238462643383279502884197", ctx).unwrap();
+        let hi_num =
+            Rational::parse_decimal("3141592653589793238462643383279502884198", ctx).unwrap();
+        let lo = lo_num.divide(&scale, ctx).unwrap();
+        let hi = hi_num.divide(&scale, ctx).unwrap();
+        RealBall::from_bounds(&lo, &hi, bits, ctx).unwrap()
+    }
+
+    /// Exact sample converted to a `ComplexBall` using the independent pi
+    /// bracket (for independent specification checks).
+    fn sample_to_independent_ball(u: &Sample, bits: u32, ctx: &mut Context) -> ComplexBall {
+        let pi = independent_pi_ball(bits, ctx);
+        let half = RealBall::from_rational(
+            &Rational::new(Integer::from(1_i64), Integer::from(2_i64), ctx).unwrap(),
+            bits,
+            ctx,
+        )
+        .unwrap();
+        let half_pi = pi.multiply(&half, bits, ctx).unwrap();
+        let re = if u.re_half_pi == 0 {
+            RealBall::from_rational(&u.re_rat, bits, ctx).unwrap()
+        } else {
+            let k = RealBall::from_rational(&Rational::from(i64::from(u.re_half_pi)), bits, ctx)
+                .unwrap();
+            let term = half_pi.multiply(&k, bits, ctx).unwrap();
+            if u.re_rat.is_zero() {
+                term
+            } else {
+                RealBall::from_rational(&u.re_rat, bits, ctx)
+                    .unwrap()
+                    .add(&term, bits, ctx)
+                    .unwrap()
+            }
+        };
+        if u.is_real() {
+            return ComplexBall::from_real(&re, ctx).unwrap();
+        }
+        let im = if u.im_half_pi == 0 {
+            RealBall::from_rational(&u.im_rat, bits, ctx).unwrap()
+        } else {
+            let k = RealBall::from_rational(&Rational::from(i64::from(u.im_half_pi)), bits, ctx)
+                .unwrap();
+            let term = half_pi.multiply(&k, bits, ctx).unwrap();
+            if u.im_rat.is_zero() {
+                term
+            } else {
+                RealBall::from_rational(&u.im_rat, bits, ctx)
+                    .unwrap()
+                    .add(&term, bits, ctx)
+                    .unwrap()
+            }
+        };
+        ComplexBall::new(&re, &im, ctx).unwrap()
+    }
+
+    /// Independent pure-rational complex exponential oracle via argument
+    /// halving (`w = z / 2^k` with `|w| <= 1/2`), direct Taylor summation
+    /// through degree 32 with rigorous remainder bound, and `k` squarings.
+    /// Uses only basic interval arithmetic (`add`, `multiply`, `from_bounds`)
+    /// and never calls `enclose_exp`, `enclose_sin`, `enclose_cos`, or `f64`.
+    fn independent_exp(z: &ComplexBall, bits: u32, ctx: &mut Context) -> ComplexBall {
+        let half = Rational::new(Integer::from(1_i64), Integer::from(2_i64), ctx).unwrap();
+        let mut halvings = 0_u32;
+        let mut w = z.clone();
+        loop {
+            let norm_ub = w.abs(bits, ctx).unwrap().upper().clone();
+            if !matches!(norm_ub.compare(&half, ctx).unwrap(), Ordering::Greater) {
+                break;
+            }
+            let half_ball = ComplexBall::from_rational(&half, bits, ctx).unwrap();
+            w = w.multiply(&half_ball, bits, ctx).unwrap();
+            halvings += 1;
+        }
+        let one = ComplexBall::from_rational(&Rational::from(1_i64), bits, ctx).unwrap();
+        let mut sum = one.clone();
+        let mut term = one;
+        for k in 1_i64..=32 {
+            let inv_k = Rational::new(Integer::from(1_i64), Integer::from(k), ctx).unwrap();
+            let inv_k_ball = ComplexBall::from_rational(&inv_k, bits, ctx).unwrap();
+            term = term
+                .multiply(&w, bits, ctx)
+                .unwrap()
+                .multiply(&inv_k_ball, bits, ctx)
+                .unwrap();
+            sum = sum.add(&term, bits, ctx).unwrap();
+        }
+        // For `|w| <= 1/2`, `sum_{k >= 33} |w|^k / k! <= (1/2)^33 / (33! * (1 - 1/2)) < 10^-45`.
+        // Use a conservative rational remainder bound of `10^-35` on both parts.
+        let rem = Rational::from(10_i64).power(-35, ctx).unwrap();
+        let neg_rem = rem.negate(ctx).unwrap();
+        let err_box = RealBall::from_bounds(&neg_rem, &rem, bits, ctx).unwrap();
+        let err_complex = ComplexBall::new(&err_box, &err_box, ctx).unwrap();
+        let mut result = sum.add(&err_complex, bits, ctx).unwrap();
+        for _ in 0..halvings {
+            result = result.multiply(&result, bits, ctx).unwrap();
+        }
+        result
+    }
+
+    /// Independent complex sine oracle: `(exp(i*z) - exp(-i*z)) / (2*i)`.
+    fn independent_sin(z: &ComplexBall, bits: u32, ctx: &mut Context) -> ComplexBall {
+        let zero = RealBall::from_rational(&Rational::from(0_i64), bits, ctx).unwrap();
+        let one = RealBall::from_rational(&Rational::from(1_i64), bits, ctx).unwrap();
+        let imag_unit = ComplexBall::new(&zero, &one, ctx).unwrap();
+        let iz = imag_unit.multiply(z, bits, ctx).unwrap();
+        let neg_iz = iz.negate(ctx).unwrap();
+        let e_pos = independent_exp(&iz, bits, ctx);
+        let e_neg = independent_exp(&neg_iz, bits, ctx);
+        let diff = e_pos.subtract(&e_neg, bits, ctx).unwrap();
+        let two_i = ComplexBall::new(
+            &zero,
+            &RealBall::from_rational(&Rational::from(2_i64), bits, ctx).unwrap(),
+            ctx,
+        )
+        .unwrap();
+        match diff.divide(&two_i, bits, ctx).unwrap() {
+            Settled::Value(v) => v,
+            Settled::State(s) => panic!("independent_sin division unsettled: {s:?}"),
+        }
+    }
+
+    /// Independent complex cosine oracle: `(exp(i*z) + exp(-i*z)) / 2`.
+    fn independent_cos(z: &ComplexBall, bits: u32, ctx: &mut Context) -> ComplexBall {
+        let zero = RealBall::from_rational(&Rational::from(0_i64), bits, ctx).unwrap();
+        let one = RealBall::from_rational(&Rational::from(1_i64), bits, ctx).unwrap();
+        let imag_unit = ComplexBall::new(&zero, &one, ctx).unwrap();
+        let iz = imag_unit.multiply(z, bits, ctx).unwrap();
+        let neg_iz = iz.negate(ctx).unwrap();
+        let e_pos = independent_exp(&iz, bits, ctx);
+        let e_neg = independent_exp(&neg_iz, bits, ctx);
+        let sum = e_pos.add(&e_neg, bits, ctx).unwrap();
+        let half = ComplexBall::from_rational(
+            &Rational::new(Integer::from(1_i64), Integer::from(2_i64), ctx).unwrap(),
+            bits,
+            ctx,
+        )
+        .unwrap();
+        sum.multiply(&half, bits, ctx).unwrap()
+    }
+
+    /// Independent complex tangent oracle: `sin(z) / cos(z)`.
+    fn independent_tan(z: &ComplexBall, bits: u32, ctx: &mut Context) -> ComplexBall {
+        let s = independent_sin(z, bits, ctx);
+        let c = independent_cos(z, bits, ctx);
+        match s.divide(&c, bits, ctx).unwrap() {
+            Settled::Value(v) => v,
+            Settled::State(st) => panic!("independent_tan division unsettled: {st:?}"),
+        }
+    }
+
+    fn real_ball_intersects(a: &RealBall, b: &RealBall, ctx: &mut Context) -> bool {
+        !matches!(
+            a.lower().compare(b.upper(), ctx).unwrap(),
+            Ordering::Greater
+        ) && !matches!(
+            b.lower().compare(a.upper(), ctx).unwrap(),
+            Ordering::Greater
+        )
+    }
+
+    fn complex_ball_intersects(a: &ComplexBall, b: &ComplexBall, ctx: &mut Context) -> bool {
+        real_ball_intersects(a.real(), b.real(), ctx)
+            && real_ball_intersects(a.imaginary(), b.imaginary(), ctx)
+    }
+
+    /// Checks `|a - b|_upper <= tol * (1 + |b|_upper)` in exact rational arithmetic.
+    fn complex_ball_within_rel_tol(
+        a: &ComplexBall,
+        b: &ComplexBall,
+        tol: &Rational,
+        bits: u32,
+        ctx: &mut Context,
+    ) -> bool {
+        let diff = a.subtract(b, bits, ctx).unwrap();
+        let diff_ub = diff.abs(bits, ctx).unwrap().upper().clone();
+        let b_ub = b.abs(bits, ctx).unwrap().upper().clone();
+        let one_plus_b = Rational::from(1_i64).add(&b_ub, ctx).unwrap();
+        let limit = tol.multiply(&one_plus_b, ctx).unwrap();
+        !matches!(diff_ub.compare(&limit, ctx).unwrap(), Ordering::Greater)
+    }
+
+    /// The degrees at which a record is checked: a `sqrt` call is a root of
+    /// degree 2, and `rootn` is checked from degree 0 on.
+    fn degrees(id: FunctionId) -> Vec<u32> {
+        match id {
+            FunctionId::Rootn => vec![0, 1, 2, 3, 4],
+            _ => vec![2],
+        }
+    }
+
+    /// Operands around the special points of every record: the exact 24
+    /// baseline samples (10 real rationals, 9 quarter turns `k * pi / 2`,
+    /// and 5 non-real complex rationals).
+    fn samples(ctx: &mut Context) -> Vec<Sample> {
+        let mut out = Vec::with_capacity(24);
+        for (num, den) in [
+            (0, 1),
+            (1, 1),
+            (-1, 1),
+            (1, 2),
+            (-1, 2),
+            (2, 1),
+            (-2, 1),
+            (3, 10),
+            (-17, 10),
+            (3, 1),
+        ] {
+            out.push(Sample::real_rat(num, den, ctx));
+        }
+        for k in -4_i32..=4 {
+            out.push(Sample::half_pi(k));
+        }
+        for (re_n, re_d, im_n, im_d) in [
+            (0, 1, 1, 1),
+            (0, 1, -1, 1),
+            (1, 1, 1, 1),
+            (-2, 1, 1, 2),
+            (3, 10, -17, 10),
+        ] {
+            out.push(Sample::rat(re_n, re_d, im_n, im_d, ctx));
+        }
+        assert_eq!(out.len(), 24);
+        out
+    }
+
+    /// Whether the domain condition `domain` holds at `u` with `degree`, as
+    /// the variant documents it.
+    fn admits(domain: FunctionDomain, u: &Sample, degree: u32, ctx: &mut Context) -> bool {
+        match domain {
+            FunctionDomain::Total => true,
+            FunctionDomain::CosineNonzero => !u.is_odd_half_pi(),
+            FunctionDomain::RealUnitInterval => u.in_unit_interval(ctx),
+            FunctionDomain::Real => u.is_real(),
+            FunctionDomain::Nonzero => !u.is_zero(),
+            FunctionDomain::PositiveDegree => degree >= 1,
+            FunctionDomain::Empty => panic!("empty domain slot"),
+        }
+    }
+
+    /// Certified enclosure semantics of `id` at `u` (degree `degree` for
+    /// `rootn`), evaluated via `dispatch_registered` in pure rational interval
+    /// arithmetic. Returns `None` iff `u` (or `degree`) is outside the domain.
+    fn semantics(
+        id: FunctionId,
+        u: &Sample,
+        degree: u32,
+        bits: u32,
+        ctx: &mut Context,
+    ) -> Option<ComplexBall> {
+        let prec_bits = 32_u32;
+        let precision = Precision::new(prec_bits, Rounding::NearestEven, ctx).unwrap();
+        let u_ball = u.to_ball(bits, precision.max_iterations(), ctx);
+        let root_deg = match id {
+            FunctionId::Rootn => Some(degree),
+            _ => None,
+        };
+        match dispatch_registered(id, &u_ball, root_deg, &precision, bits, ctx) {
+            Ok(res) => {
+                assert_eq!(res.guarantee(), Guarantee::Certified, "{id:?} at {u:?}");
+                match res.status() {
+                    NumericStatus::Converged => Some(res.enclosure().unwrap().clone()),
+                    NumericStatus::IndeterminateDomain => None,
+                    other => panic!("unexpected numeric status {other:?} for {id:?} at {u:?}"),
+                }
+            }
+            Err(err) if err.kind() == ErrorKind::Fault(FaultKind::OutsideDomain) => None,
+            Err(err) => panic!("unexpected error {err:?} for {id:?} at {u:?}"),
+        }
+    }
 
     #[test]
     fn items_follow_the_records() {
@@ -1370,6 +1885,1604 @@ mod items {
         // At degree 1 the root has no cut and is not `sqrt`.
         assert_eq!(cut_at(rootn.cut, 1), FunctionCut::NoCut);
         assert_ne!(at_degree(rootn, 1), sqrt);
+    }
+
+    #[test]
+    fn domains_are_those_of_the_specification() {
+        let mut ctx = oracle_ctx();
+        let sample_points = samples(&mut ctx);
+        for (index, (id, key, _)) in KEYS.into_iter().enumerate() {
+            assert_eq!(items(id).domain, DOMAINS[index], "{key}");
+            for u in &sample_points {
+                for degree in degrees(id) {
+                    assert_eq!(
+                        admits(items(id).domain, u, degree, &mut ctx),
+                        semantics(id, u, degree, 80, &mut ctx).is_some(),
+                        "{key} at {u:?} of degree {degree}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_inverse_functions_are_real_only() {
+        let mut ctx = oracle_ctx();
+        let sample_points = samples(&mut ctx);
+        for (id, key, _) in KEYS {
+            let real_only = sample_points
+                .iter()
+                .all(|u| match semantics(id, u, 2, 80, &mut ctx) {
+                    Some(v) => u.is_real() && v.is_real(),
+                    None => true,
+                });
+            assert_eq!(
+                matches!(items(id).support, FunctionSupport::Real),
+                real_only,
+                "{key}"
+            );
+            assert_eq!(real_only, matches!(key, "asin" | "acos" | "atan"), "{key}");
+        }
+    }
+
+    /// The cut that `cut` describes at `degree`: `None` without a cut, and
+    /// otherwise whether the record is defined and continuous at the branch
+    /// point 0.
+    fn cut_continuous_at_zero(cut: FunctionCut, degree: u32) -> Option<bool> {
+        match cut {
+            FunctionCut::NoCut => None,
+            FunctionCut::Logarithm => Some(false),
+            FunctionCut::Root => Some(true),
+            FunctionCut::RootFromDegreeTwo => (degree >= 2).then_some(true),
+            FunctionCut::Empty => panic!("empty cut slot"),
+        }
+    }
+
+    #[test]
+    fn cuts_are_those_of_the_specification() {
+        let mut ctx = oracle_ctx();
+        for (index, (id, key, _)) in KEYS.into_iter().enumerate() {
+            assert_eq!(items(id).cut, CUTS[index], "{key}");
+        }
+        let expected = |id: FunctionId, degree: u32| match id {
+            FunctionId::Log => Some(false),
+            FunctionId::Sqrt => Some(true),
+            FunctionId::Rootn if degree >= 2 => Some(true),
+            _ => None,
+        };
+        let eps = Rational::from(10_i64).power(-9, &mut ctx).unwrap();
+        let neg_eps = eps.negate(&mut ctx).unwrap();
+        let jump_threshold =
+            Rational::new(Integer::from(1_i64), Integer::from(1_000_i64), &mut ctx).unwrap();
+        let cont_threshold = Rational::from(10_i64).power(-6, &mut ctx).unwrap();
+        let tiny = Rational::from(10_i64).power(-40, &mut ctx).unwrap();
+        let neg_tiny = tiny.negate(&mut ctx).unwrap();
+        let zero_rat = Rational::from(0_i64);
+
+        for (id, key, _) in KEYS {
+            for degree in degrees(id).into_iter().filter(|&d| d != 0) {
+                assert_eq!(
+                    cut_continuous_at_zero(items(id).cut, degree),
+                    expected(id, degree),
+                    "{key} of degree {degree}"
+                );
+                // The values jump across the negative real axis exactly when
+                // there is a cut, and never across the positive real axis.
+                for (re_n, re_d) in [(-3_i64, 1_i64), (-1, 1), (-1, 2), (1, 2), (2, 1)] {
+                    let re_r =
+                        Rational::new(Integer::from(re_n), Integer::from(re_d), &mut ctx).unwrap();
+                    let above_u = Sample::from_rationals(re_r.clone(), eps.clone());
+                    let below_u = Sample::from_rationals(re_r, neg_eps.clone());
+                    let above = semantics(id, &above_u, degree, 80, &mut ctx);
+                    let below = semantics(id, &below_u, degree, 80, &mut ctx);
+                    let jumps = match (above, below) {
+                        (Some(a), Some(b)) => {
+                            let diff = a.subtract(&b, 80, &mut ctx).unwrap();
+                            let norm = diff.abs(80, &mut ctx).unwrap();
+                            if matches!(
+                                norm.lower().compare(&jump_threshold, &mut ctx).unwrap(),
+                                Ordering::Greater
+                            ) {
+                                true
+                            } else {
+                                assert!(
+                                    matches!(
+                                        norm.upper().compare(&jump_threshold, &mut ctx).unwrap(),
+                                        Ordering::Less
+                                    ),
+                                    "{key} of degree {degree} straddled jump threshold at {re_n}/{re_d}"
+                                );
+                                false
+                            }
+                        }
+                        _ => false,
+                    };
+                    assert_eq!(
+                        jumps,
+                        re_n < 0 && expected(id, degree).is_some(),
+                        "{key} of degree {degree} at {re_n}/{re_d}"
+                    );
+                }
+                if let Some(continuous) = expected(id, degree) {
+                    let zero_u = Sample::real_rat(0, 1, &mut ctx);
+                    let at_zero = semantics(id, &zero_u, degree, 80, &mut ctx);
+                    assert_eq!(at_zero.is_some(), continuous, "{key}");
+                    if let Some(v) = at_zero {
+                        let near_points = [
+                            Sample::from_rationals(tiny.clone(), zero_rat.clone()),
+                            Sample::from_rationals(neg_tiny.clone(), zero_rat.clone()),
+                            Sample::from_rationals(zero_rat.clone(), tiny.clone()),
+                        ];
+                        for near in near_points {
+                            let w = semantics(id, &near, degree, 80, &mut ctx).unwrap();
+                            let diff = w.subtract(&v, 80, &mut ctx).unwrap();
+                            let norm_ub = diff.abs(80, &mut ctx).unwrap().upper().clone();
+                            assert!(
+                                matches!(
+                                    norm_ub.compare(&cont_threshold, &mut ctx).unwrap(),
+                                    Ordering::Less
+                                ),
+                                "{key} of degree {degree} near zero: {norm_ub}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// An exact real value `r + q * pi`, with `r` and `q` as reduced fractions.
+    type ExactValue = ((i64, i64), (i64, i64));
+
+    /// The exact value that `value` registers at `point`, as the variant
+    /// documents it.
+    fn registered_exact(value: FunctionPointValue, point: Point) -> Option<ExactValue> {
+        let pi_mul = |q: (i64, i64)| Some(((0, 1), q));
+        let point_rat = |p: Point| match p {
+            Point::Zero => Some((0, 1)),
+            Point::One => Some((1, 1)),
+            Point::MinusOne => Some((-1, 1)),
+            Point::Unit => None,
+        };
+        match value {
+            FunctionPointValue::Empty | FunctionPointValue::NoValue => None,
+            FunctionPointValue::Zero => Some(((0, 1), (0, 1))),
+            FunctionPointValue::One => Some(((1, 1), (0, 1))),
+            FunctionPointValue::Argument => {
+                Some((point_rat(point).expect("a real argument"), (0, 1)))
+            }
+            FunctionPointValue::ZeroPi => pi_mul((0, 1)),
+            FunctionPointValue::HalfPi => pi_mul((1, 2)),
+            FunctionPointValue::MinusHalfPi => pi_mul((-1, 2)),
+            FunctionPointValue::Pi => pi_mul((1, 1)),
+            FunctionPointValue::QuarterPi => pi_mul((1, 4)),
+            FunctionPointValue::MinusQuarterPi => pi_mul((-1, 4)),
+        }
+    }
+
+    const SPECIAL_EXACT_VALUES: [(FunctionId, Point, ExactValue); 19] = [
+        (FunctionId::Sin, Point::Zero, ((0, 1), (0, 1))),
+        (FunctionId::Cos, Point::Zero, ((1, 1), (0, 1))),
+        (FunctionId::Tan, Point::Zero, ((0, 1), (0, 1))),
+        (FunctionId::Exp, Point::Zero, ((1, 1), (0, 1))),
+        (FunctionId::Log, Point::One, ((0, 1), (0, 1))),
+        (FunctionId::Asin, Point::MinusOne, ((0, 1), (-1, 2))),
+        (FunctionId::Asin, Point::Zero, ((0, 1), (0, 1))),
+        (FunctionId::Asin, Point::One, ((0, 1), (1, 2))),
+        (FunctionId::Acos, Point::MinusOne, ((0, 1), (1, 1))),
+        (FunctionId::Acos, Point::Zero, ((0, 1), (1, 2))),
+        (FunctionId::Acos, Point::One, ((0, 1), (0, 1))),
+        (FunctionId::Atan, Point::MinusOne, ((0, 1), (-1, 4))),
+        (FunctionId::Atan, Point::Zero, ((0, 1), (0, 1))),
+        (FunctionId::Atan, Point::One, ((0, 1), (1, 4))),
+        (FunctionId::Sqrt, Point::Zero, ((0, 1), (0, 1))),
+        (FunctionId::Sqrt, Point::One, ((1, 1), (0, 1))),
+        (FunctionId::Rootn, Point::Zero, ((0, 1), (0, 1))),
+        (FunctionId::Rootn, Point::One, ((1, 1), (0, 1))),
+        (FunctionId::Abs, Point::Unit, ((1, 1), (0, 1))),
+    ];
+
+    #[test]
+    fn special_values_are_those_of_the_specification() {
+        let mut ctx = oracle_ctx();
+        let tol = Rational::from(10_i64).power(-9, &mut ctx).unwrap();
+        let pi_ball = independent_pi_ball(96, &mut ctx);
+        for (id, key, _) in KEYS {
+            for point in Point::ALL {
+                let expected = SPECIAL_EXACT_VALUES
+                    .iter()
+                    .find(|(i, p, _)| *i == id && *p == point)
+                    .map(|v| v.2);
+                let value = registered_exact(point.slot(items(id)), point);
+                assert_eq!(value, expected, "{key} at {point:?}");
+                if let Some(((rn, rd), (qn, qd))) = value {
+                    let r = Rational::new(Integer::from(rn), Integer::from(rd), &mut ctx).unwrap();
+                    let q = Rational::new(Integer::from(qn), Integer::from(qd), &mut ctx).unwrap();
+                    let exact_re = RealBall::from_rational(&r, 96, &mut ctx)
+                        .unwrap()
+                        .add(
+                            &RealBall::from_rational(&q, 96, &mut ctx)
+                                .unwrap()
+                                .multiply(&pi_ball, 96, &mut ctx)
+                                .unwrap(),
+                            96,
+                            &mut ctx,
+                        )
+                        .unwrap();
+                    let exact_ball = ComplexBall::from_real(&exact_re, &mut ctx).unwrap();
+                    let sample = match point {
+                        Point::Zero => Sample::real_rat(0, 1, &mut ctx),
+                        Point::One => Sample::real_rat(1, 1, &mut ctx),
+                        Point::MinusOne => Sample::real_rat(-1, 1, &mut ctx),
+                        Point::Unit => Sample::rat(0, 1, 1, 1, &mut ctx),
+                    };
+                    for degree in degrees(id).into_iter().filter(|&d| d != 0) {
+                        let v = semantics(id, &sample, degree, 96, &mut ctx).unwrap();
+                        assert!(
+                            complex_ball_intersects(&v, &exact_ball, &mut ctx),
+                            "{key} at {point:?}: {v} does not intersect {exact_ball}"
+                        );
+                        assert!(
+                            complex_ball_within_rel_tol(&v, &exact_ball, &tol, 96, &mut ctx),
+                            "{key} at {point:?}: {v} not within 1e-9 of {exact_ball}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// The exact integer values at quarter turns 0, 1, 2 and 3 registered by a
+    /// slot, with `None` for an undefined point.
+    fn quarter_turn_values(entry: FunctionItems) -> Option<[Option<i64>; 4]> {
+        match entry.family {
+            FunctionFamily::QuarterTurns => Some(entry.quarter_turns.map(|v| match v {
+                FunctionQuarterValue::Zero => Some(0),
+                FunctionQuarterValue::One => Some(1),
+                FunctionQuarterValue::MinusOne => Some(-1),
+                FunctionQuarterValue::Undefined => None,
+                FunctionQuarterValue::Empty | FunctionQuarterValue::NoQuarterTurns => {
+                    panic!("a quarter turn without a value")
+                }
+            })),
+            FunctionFamily::NoFamily | FunctionFamily::PrincipalRoots | FunctionFamily::Modulus => {
+                None
+            }
+            FunctionFamily::Empty => panic!("empty family slot"),
+        }
+    }
+
+    #[test]
+    fn quarter_turns_are_the_values_at_multiples_of_half_pi() {
+        let mut ctx = oracle_ctx();
+        let tol = Rational::from(10_i64).power(-9, &mut ctx).unwrap();
+        let expected = |key: &str| match key {
+            "sin" => Some([Some(0), Some(1), Some(0), Some(-1)]),
+            "cos" => Some([Some(1), Some(0), Some(-1), Some(0)]),
+            "tan" => Some([Some(0), None, Some(0), None]),
+            _ => None,
+        };
+        for (id, key, _) in KEYS {
+            let turns = quarter_turn_values(items(id));
+            assert_eq!(turns, expected(key), "{key}");
+            let Some(turns) = turns else {
+                continue;
+            };
+            for k in -8_i32..=8 {
+                let u = Sample::half_pi(k);
+                let value = semantics(id, &u, 2, 96, &mut ctx);
+                let index = k.rem_euclid(4) as usize;
+                match (turns[index], value) {
+                    (Some(t), Some(v)) => {
+                        let target =
+                            ComplexBall::from_rational(&Rational::from(t), 96, &mut ctx).unwrap();
+                        assert!(
+                            complex_ball_intersects(&v, &target, &mut ctx),
+                            "{key} at {k}*pi/2: {v} does not enclose {t}"
+                        );
+                        assert!(
+                            complex_ball_within_rel_tol(&v, &target, &tol, 96, &mut ctx),
+                            "{key} at {k}*pi/2: {v} too wide"
+                        );
+                    }
+                    (None, None) => {}
+                    (_, other) => panic!("{key} at {k}*pi/2: {other:?}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn root_values_are_the_principal_roots() {
+        let mut ctx = oracle_ctx();
+        let tol = Rational::from(10_i64).power(-9, &mut ctx).unwrap();
+        for (id, key, _) in KEYS {
+            assert_eq!(
+                matches!(items(id).family, FunctionFamily::PrincipalRoots),
+                matches!(key, "sqrt" | "rootn"),
+                "{key}"
+            );
+        }
+        for u in samples(&mut ctx) {
+            let v = semantics(FunctionId::Rootn, &u, 1, 96, &mut ctx).unwrap();
+            let u_ball = u.to_ball(96, 1024, &mut ctx);
+            assert!(
+                complex_ball_intersects(&v, &u_ball, &mut ctx),
+                "rootn({u:?}, 1): {v} vs {u_ball}"
+            );
+            assert!(
+                complex_ball_within_rel_tol(&v, &u_ball, &tol, 96, &mut ctx),
+                "rootn({u:?}, 1) width"
+            );
+        }
+        let cases = [
+            ((9, 4), (3, 2, 0, 1)),
+            ((-4, 1), (0, 1, 2, 1)),
+            ((49, 1), (7, 1, 0, 1)),
+        ];
+        for ((sq_n, sq_d), (r_re_n, r_re_d, r_im_n, r_im_d)) in cases {
+            let sq = Sample::real_rat(sq_n, sq_d, &mut ctx);
+            let target =
+                Sample::rat(r_re_n, r_re_d, r_im_n, r_im_d, &mut ctx).to_ball(96, 1024, &mut ctx);
+            for id in [FunctionId::Sqrt, FunctionId::Rootn] {
+                let v = semantics(id, &sq, 2, 96, &mut ctx).unwrap();
+                assert!(
+                    complex_ball_intersects(&v, &target, &mut ctx),
+                    "{id:?} of {sq_n}/{sq_d}: {v} vs {target}"
+                );
+                assert!(
+                    complex_ball_within_rel_tol(&v, &target, &tol, 96, &mut ctx),
+                    "{id:?} of {sq_n}/{sq_d} width"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn periods_are_those_of_the_specification() {
+        let mut ctx = oracle_ctx();
+        let tol = Rational::from(10_i64).power(-9, &mut ctx).unwrap();
+        let sample_points = samples(&mut ctx);
+        for (index, (id, key, _)) in KEYS.into_iter().enumerate() {
+            assert_eq!(items(id).period, PERIODS[index], "{key}");
+            let shift = match items(id).period {
+                FunctionPeriod::NoPeriod => continue,
+                FunctionPeriod::TwoPi => Sample::half_pi(4),
+                FunctionPeriod::Pi => Sample::half_pi(2),
+                FunctionPeriod::TwoPiI => Sample::imag_half_pi(4),
+                FunctionPeriod::Empty => panic!("empty period slot"),
+            };
+            for u in &sample_points {
+                for k in [-2_i32, -1, 1, 3] {
+                    let delta = shift.scale_i32(k, &mut ctx);
+                    let shifted = u.add(&delta, &mut ctx);
+                    match (
+                        semantics(id, u, 2, 96, &mut ctx),
+                        semantics(id, &shifted, 2, 96, &mut ctx),
+                    ) {
+                        (Some(a), Some(b)) => {
+                            assert!(
+                                complex_ball_intersects(&b, &a, &mut ctx),
+                                "{key} at {u:?} shifted by {k}: {b} vs {a}"
+                            );
+                            assert!(
+                                complex_ball_within_rel_tol(&b, &a, &tol, 96, &mut ctx),
+                                "{key} at {u:?} shifted by {k}: relative diff too large"
+                            );
+                        }
+                        (None, None) => {}
+                        (a, b) => panic!("{key} at {u:?} shifted by {k}: {a:?} and {b:?}"),
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn parities_are_those_of_the_specification() {
+        let mut ctx = oracle_ctx();
+        let sample_points = samples(&mut ctx);
+        let pi_ball = ComplexBall::from_real(&independent_pi_ball(96, &mut ctx), &mut ctx).unwrap();
+        let holds = |id: FunctionId,
+                     transform: fn(&ComplexBall, &ComplexBall, &mut Context) -> ComplexBall,
+                     ctx: &mut Context| {
+            sample_points.iter().all(|u| {
+                let neg_u = u.neg(ctx);
+                match (
+                    semantics(id, &neg_u, 3, 96, ctx),
+                    semantics(id, u, 3, 96, ctx),
+                ) {
+                    (Some(a), Some(b)) => {
+                        let expected = transform(&b, &pi_ball, ctx);
+                        complex_ball_intersects(&a, &expected, ctx)
+                    }
+                    _ => true,
+                }
+            })
+        };
+        let odd = |v: &ComplexBall, _pi: &ComplexBall, ctx: &mut Context| v.negate(ctx).unwrap();
+        let even = |v: &ComplexBall, _pi: &ComplexBall, _ctx: &mut Context| v.clone();
+        let reflection =
+            |v: &ComplexBall, pi: &ComplexBall, ctx: &mut Context| pi.subtract(v, 96, ctx).unwrap();
+        for (index, (id, key, _)) in KEYS.into_iter().enumerate() {
+            assert_eq!(items(id).parity, PARITIES[index], "{key}");
+            match items(id).parity {
+                FunctionParity::Odd => assert!(holds(id, odd, &mut ctx), "{key}"),
+                FunctionParity::Even => assert!(holds(id, even, &mut ctx), "{key}"),
+                FunctionParity::Reflection => assert!(holds(id, reflection, &mut ctx), "{key}"),
+                FunctionParity::NoParity => assert!(
+                    !holds(id, odd, &mut ctx)
+                        && !holds(id, even, &mut ctx)
+                        && !holds(id, reflection, &mut ctx),
+                    "{key}"
+                ),
+                FunctionParity::Empty => panic!("empty parity slot"),
+            }
+        }
+    }
+
+    #[test]
+    fn only_abs_has_sign_rules() {
+        let mut ctx = oracle_ctx();
+        let tol = Rational::from(10_i64).power(-9, &mut ctx).unwrap();
+        for (id, key, _) in KEYS {
+            let modulus = matches!(items(id).sign_rule, FunctionSignRule::Modulus);
+            assert_eq!(modulus, key == "abs", "{key}");
+        }
+        for u in samples(&mut ctx).into_iter().filter(Sample::is_real) {
+            let v = semantics(FunctionId::Abs, &u, 2, 96, &mut ctx).unwrap();
+            let expected_sample = if matches!(u.sign_real(&mut ctx), Ordering::Less) {
+                u.neg(&mut ctx)
+            } else {
+                u.clone()
+            };
+            let expected = expected_sample.to_ball(96, 1024, &mut ctx);
+            assert!(
+                complex_ball_intersects(&v, &expected, &mut ctx),
+                "abs({u:?}): {v} vs {expected}"
+            );
+            assert!(
+                complex_ball_within_rel_tol(&v, &expected, &tol, 96, &mut ctx),
+                "abs({u:?}) width"
+            );
+        }
+    }
+
+    /// Evaluates the registered derivative formula `rule` at operand `u` of a
+    /// call of degree `degree` whose value is `value`, in certified rational
+    /// interval arithmetic.
+    fn derivative_formula(
+        rule: FunctionDerivative,
+        u: &Sample,
+        u_ball: &ComplexBall,
+        value: &ComplexBall,
+        degree: u32,
+        bits: u32,
+        ctx: &mut Context,
+    ) -> ComplexBall {
+        let one = ComplexBall::from_rational(&Rational::from(1_i64), bits, ctx).unwrap();
+        match rule {
+            FunctionDerivative::Cosine => semantics(FunctionId::Cos, u, 2, bits, ctx).unwrap(),
+            FunctionDerivative::NegativeSine => semantics(FunctionId::Sin, u, 2, bits, ctx)
+                .unwrap()
+                .negate(ctx)
+                .unwrap(),
+            FunctionDerivative::InverseCosineSquared => {
+                let c = semantics(FunctionId::Cos, u, 2, bits, ctx).unwrap();
+                let c2 = c.multiply(&c, bits, ctx).unwrap();
+                match one.divide(&c2, bits, ctx).unwrap() {
+                    Settled::Value(v) => v,
+                    Settled::State(s) => panic!("cos^-2 unsettled: {s:?}"),
+                }
+            }
+            FunctionDerivative::Arcsine | FunctionDerivative::Arccosine => {
+                let u2 = u_ball.multiply(u_ball, bits, ctx).unwrap();
+                let diff = one.subtract(&u2, bits, ctx).unwrap();
+                let root = match diff.root(2, bits, 1024, ctx).unwrap() {
+                    Settled::Value(v) => v,
+                    Settled::State(s) => panic!("sqrt(1 - u^2) unsettled: {s:?}"),
+                };
+                let inv = match one.divide(&root, bits, ctx).unwrap() {
+                    Settled::Value(v) => v,
+                    Settled::State(s) => panic!("1/sqrt(1 - u^2) unsettled: {s:?}"),
+                };
+                if matches!(rule, FunctionDerivative::Arccosine) {
+                    inv.negate(ctx).unwrap()
+                } else {
+                    inv
+                }
+            }
+            FunctionDerivative::Arctangent => {
+                let u2 = u_ball.multiply(u_ball, bits, ctx).unwrap();
+                let denom = one.add(&u2, bits, ctx).unwrap();
+                match one.divide(&denom, bits, ctx).unwrap() {
+                    Settled::Value(v) => v,
+                    Settled::State(s) => panic!("1/(1 + u^2) unsettled: {s:?}"),
+                }
+            }
+            FunctionDerivative::Itself => value.clone(),
+            FunctionDerivative::Reciprocal => match one.divide(u_ball, bits, ctx).unwrap() {
+                Settled::Value(v) => v,
+                Settled::State(s) => panic!("1/u unsettled: {s:?}"),
+            },
+            FunctionDerivative::RootPower => {
+                let mut power = one;
+                for _ in 1..degree {
+                    power = power.multiply(value, bits, ctx).unwrap();
+                }
+                let inv_deg = ComplexBall::from_rational(
+                    &Rational::new(Integer::from(1_i64), Integer::from(i64::from(degree)), ctx)
+                        .unwrap(),
+                    bits,
+                    ctx,
+                )
+                .unwrap();
+                match inv_deg.divide(&power, bits, ctx).unwrap() {
+                    Settled::Value(v) => v,
+                    Settled::State(s) => panic!("root derivative unsettled: {s:?}"),
+                }
+            }
+            FunctionDerivative::Sign => {
+                let sign = match u.sign_real(ctx) {
+                    Ordering::Greater => 1_i64,
+                    Ordering::Less => -1_i64,
+                    Ordering::Equal => 0_i64,
+                };
+                ComplexBall::from_rational(&Rational::from(sign), bits, ctx).unwrap()
+            }
+            FunctionDerivative::Empty => panic!("empty derivative slot"),
+        }
+    }
+
+    /// Whether `region` holds the operand `u`, along a real path when `real`
+    /// is true (where `u` is real), and along a complex path otherwise.
+    fn in_region(region: FunctionRegion, u: &Sample, real: bool, ctx: &mut Context) -> bool {
+        let off_cut = !(u.is_real() && !matches!(u.sign_real(ctx), Ordering::Greater));
+        match region {
+            FunctionRegion::Domain => true,
+            FunctionRegion::OffCutOrRealDomain => off_cut || real,
+            FunctionRegion::OffCutOrRealNonzero => off_cut || (real && !u.is_zero()),
+            FunctionRegion::RealOpenUnitInterval => real && u.in_open_unit_interval(ctx),
+            FunctionRegion::RealLine => real,
+            FunctionRegion::RealNonzero => real && !u.is_zero(),
+            FunctionRegion::Empty => panic!("empty region slot"),
+        }
+    }
+
+    /// Whether `semantics` of `id` at degree `degree` is differentiable at `u`
+    /// along the real axis (when `real` is true) or in the complex plane,
+    /// tested via exact-rational one-sided difference quotients.
+    fn differentiable(
+        id: FunctionId,
+        u: &Sample,
+        degree: u32,
+        real: bool,
+        ctx: &mut Context,
+    ) -> bool {
+        let bits = 96_u32;
+        let Some(value) = semantics(id, u, degree, bits, ctx) else {
+            return false;
+        };
+        let step = Rational::from(10_i64).power(-7, ctx).unwrap();
+        let neg_step = step.negate(ctx).unwrap();
+        let zero = Rational::from(0_i64);
+        let mut directions = vec![
+            Sample::from_rationals(step.clone(), zero.clone()),
+            Sample::from_rationals(neg_step.clone(), zero.clone()),
+        ];
+        if !real {
+            directions.push(Sample::from_rationals(zero.clone(), step));
+            directions.push(Sample::from_rationals(zero, neg_step));
+        }
+        let mut quotients = Vec::with_capacity(directions.len());
+        for direction in directions {
+            let shifted = u.add(&direction, ctx);
+            match semantics(id, &shifted, degree, bits, ctx) {
+                Some(near) => {
+                    let dir_ball = direction.to_ball(bits, 1024, ctx);
+                    let diff = near.subtract(&value, bits, ctx).unwrap();
+                    let q = match diff.divide(&dir_ball, bits, ctx).unwrap() {
+                        Settled::Value(v) => v,
+                        Settled::State(s) => panic!("difference quotient unsettled: {s:?}"),
+                    };
+                    quotients.push(q);
+                }
+                None => return false,
+            }
+        }
+        let bound = Rational::from(10_000_i64);
+        let rel_tol = Rational::new(Integer::from(1_i64), Integer::from(1_000_i64), ctx).unwrap();
+        let first = &quotients[0];
+        quotients.iter().all(|q| {
+            let norm_ub = q.abs(bits, ctx).unwrap().upper().clone();
+            matches!(norm_ub.compare(&bound, ctx).unwrap(), Ordering::Less)
+                && complex_ball_within_rel_tol(q, first, &rel_tol, bits, ctx)
+        })
+    }
+
+    #[test]
+    fn derivatives_are_those_of_the_specification() {
+        let mut ctx = oracle_ctx();
+        for (index, (id, key, _)) in KEYS.into_iter().enumerate() {
+            assert_eq!(
+                (items(id).derivative, items(id).region),
+                DERIVATIVES[index],
+                "{key}"
+            );
+        }
+        let bits = 96_u32;
+        let step = Rational::from(10_i64).power(-6, &mut ctx).unwrap();
+        let zero = Rational::from(0_i64);
+        let tol = Rational::from(10_i64).power(-5, &mut ctx).unwrap();
+        let sample_points = samples(&mut ctx);
+        let mut checked = 0_usize;
+
+        for (id, key, _) in KEYS {
+            let entry = items(id);
+            for degree in degrees(id).into_iter().filter(|&d| d != 0) {
+                for u in &sample_points {
+                    let Some(value) = semantics(id, u, degree, bits, &mut ctx) else {
+                        continue;
+                    };
+                    let u_ball = u.to_ball(bits, 1024, &mut ctx);
+                    for real in [true, false] {
+                        if (real && !u.is_real()) || !in_region(entry.region, u, real, &mut ctx) {
+                            continue;
+                        }
+                        let expected = derivative_formula(
+                            entry.derivative,
+                            u,
+                            &u_ball,
+                            &value,
+                            degree,
+                            bits,
+                            &mut ctx,
+                        );
+                        let mut directions =
+                            vec![Sample::from_rationals(step.clone(), zero.clone())];
+                        if !real {
+                            directions.push(Sample::from_rationals(zero.clone(), step.clone()));
+                        }
+                        for direction in directions {
+                            let after_u = u.add(&direction, &mut ctx);
+                            let before_u = u.sub(&direction, &mut ctx);
+                            let after = semantics(id, &after_u, degree, bits, &mut ctx).unwrap();
+                            let before = semantics(id, &before_u, degree, bits, &mut ctx).unwrap();
+                            let two_dir = direction
+                                .add(&direction, &mut ctx)
+                                .to_ball(bits, 1024, &mut ctx);
+                            let diff = after.subtract(&before, bits, &mut ctx).unwrap();
+                            let quotient = match diff.divide(&two_dir, bits, &mut ctx).unwrap() {
+                                Settled::Value(v) => v,
+                                Settled::State(s) => panic!("centered quotient unsettled: {s:?}"),
+                            };
+                            assert!(
+                                complex_ball_within_rel_tol(
+                                    &quotient, &expected, &tol, bits, &mut ctx
+                                ),
+                                "{key} of degree {degree} at {u:?}: {quotient} is not {expected}"
+                            );
+                            checked += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 300, "{checked}");
+    }
+
+    #[test]
+    fn regions_hold_exactly_where_the_records_are_differentiable() {
+        let mut ctx = oracle_ctx();
+        let sample_points = samples(&mut ctx);
+        for (id, key, _) in KEYS {
+            for degree in degrees(id).into_iter().filter(|&d| d >= 2) {
+                for u in &sample_points {
+                    if semantics(id, u, degree, 96, &mut ctx).is_none() {
+                        continue;
+                    }
+                    for real in [true, false] {
+                        if real && !u.is_real() {
+                            continue;
+                        }
+                        assert_eq!(
+                            in_region(items(id).region, u, real, &mut ctx),
+                            differentiable(id, u, degree, real, &mut ctx),
+                            "{key} of degree {degree} at {u:?} on a real path: {real}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn expansions_are_those_of_the_baseline() {
+        let mut ctx = oracle_ctx();
+        let bits = 96_u32;
+        let sample_points = samples(&mut ctx);
+        for (index, (id, key, _)) in KEYS.into_iter().enumerate() {
+            assert_eq!(items(id).expansion, EXPANSIONS[index], "{key}");
+        }
+        for (id, key, _) in KEYS {
+            let entry = items(id);
+            match entry.expansion {
+                FunctionExpansion::ExponentialRecurrence => {
+                    assert_eq!(entry.derivative, FunctionDerivative::Itself, "{key}");
+                }
+                FunctionExpansion::SineRecurrence | FunctionExpansion::CosineRecurrence => {
+                    assert_eq!(
+                        super::items(FunctionId::Sin).derivative,
+                        FunctionDerivative::Cosine
+                    );
+                    assert_eq!(
+                        super::items(FunctionId::Cos).derivative,
+                        FunctionDerivative::NegativeSine
+                    );
+                }
+                FunctionExpansion::LogarithmIntegral => {
+                    assert_eq!(entry.derivative, FunctionDerivative::Reciprocal, "{key}");
+                    assert_eq!(entry.cut, FunctionCut::Logarithm, "{key}");
+                }
+                FunctionExpansion::ArcsineIntegral => {
+                    assert_eq!(entry.derivative, FunctionDerivative::Arcsine, "{key}");
+                    assert_eq!(entry.region, FunctionRegion::RealOpenUnitInterval, "{key}");
+                }
+                FunctionExpansion::ArccosineIntegral => {
+                    assert_eq!(entry.derivative, FunctionDerivative::Arccosine, "{key}");
+                    assert_eq!(entry.region, FunctionRegion::RealOpenUnitInterval, "{key}");
+                }
+                FunctionExpansion::ArctangentIntegral => {
+                    assert_eq!(entry.derivative, FunctionDerivative::Arctangent, "{key}");
+                    assert_eq!(entry.region, FunctionRegion::RealLine, "{key}");
+                }
+                FunctionExpansion::TangentQuotient => {
+                    for u in &sample_points {
+                        if let Some(v) = semantics(id, u, 2, bits, &mut ctx) {
+                            let s = semantics(FunctionId::Sin, u, 2, bits, &mut ctx).unwrap();
+                            let c = semantics(FunctionId::Cos, u, 2, bits, &mut ctx).unwrap();
+                            let quotient = match s.divide(&c, bits, &mut ctx).unwrap() {
+                                Settled::Value(q) => q,
+                                Settled::State(st) => panic!("tan quotient unsettled: {st:?}"),
+                            };
+                            assert!(
+                                complex_ball_intersects(&v, &quotient, &mut ctx),
+                                "{key} at {u:?}: {v} vs {quotient}"
+                            );
+                        }
+                    }
+                }
+                FunctionExpansion::RootComposition => {
+                    for degree in degrees(id).into_iter().filter(|&d| d != 0) {
+                        let deg_ball = ComplexBall::from_rational(
+                            &Rational::from(i64::from(degree)),
+                            bits,
+                            &mut ctx,
+                        )
+                        .unwrap();
+                        for u in sample_points.iter().filter(|u| !u.is_zero()) {
+                            let logged = semantics(FunctionId::Log, u, 2, bits, &mut ctx).unwrap();
+                            let scaled = match logged.divide(&deg_ball, bits, &mut ctx).unwrap() {
+                                Settled::Value(q) => q,
+                                Settled::State(st) => panic!("log/deg unsettled: {st:?}"),
+                            };
+                            let prec = Precision::new(64, Rounding::NearestEven, &mut ctx).unwrap();
+                            let composition = dispatch_registered(
+                                FunctionId::Exp,
+                                &scaled,
+                                None,
+                                &prec,
+                                bits,
+                                &mut ctx,
+                            )
+                            .unwrap()
+                            .enclosure()
+                            .unwrap()
+                            .clone();
+                            let v = semantics(id, u, degree, bits, &mut ctx).unwrap();
+                            assert!(
+                                complex_ball_intersects(&v, &composition, &mut ctx),
+                                "{key} of degree {degree} at {u:?}: {v} vs {composition}"
+                            );
+                        }
+                    }
+                }
+                FunctionExpansion::ModulusSign => {
+                    assert_eq!(entry.sign_rule, FunctionSignRule::Modulus, "{key}");
+                    for u in sample_points.iter().filter(|u| u.is_real()) {
+                        let v = semantics(id, u, 2, bits, &mut ctx).unwrap();
+                        let expected_sample = if matches!(u.sign_real(&mut ctx), Ordering::Greater)
+                        {
+                            u.clone()
+                        } else {
+                            u.neg(&mut ctx)
+                        };
+                        let expected = expected_sample.to_ball(bits, 1024, &mut ctx);
+                        assert!(
+                            complex_ball_intersects(&v, &expected, &mut ctx),
+                            "abs({u:?}): {v} vs {expected}"
+                        );
+                    }
+                }
+                FunctionExpansion::Empty => panic!("empty expansion slot for {key}"),
+            }
+        }
+    }
+
+    /// Whether the values of `id` at degree `degree`, or their slope, grow
+    /// without bound as the real operand approaches `p` from either side where
+    /// the record is defined.
+    fn singular_at(id: FunctionId, p: &Sample, degree: u32, ctx: &mut Context) -> bool {
+        let bits = 96_u32;
+        let step = Rational::from(10_i64).power(-7, ctx).unwrap();
+        let half_step = step.divide(&Rational::from(2_i64), ctx).unwrap();
+        let zero = Rational::from(0_i64);
+        let threshold = Rational::from(1_000_i64);
+        [1_i32, -1].into_iter().any(|side| {
+            let s = Rational::from(i64::from(side));
+            let d1 = Sample::from_rationals(step.multiply(&s, ctx).unwrap(), zero.clone());
+            let d2 = Sample::from_rationals(half_step.multiply(&s, ctx).unwrap(), zero.clone());
+            let near = semantics(id, &p.add(&d1, ctx), degree, bits, ctx);
+            let nearer = semantics(id, &p.add(&d2, ctx), degree, bits, ctx);
+            match (near, nearer) {
+                (Some(a), Some(b)) => {
+                    let diff = a.subtract(&b, bits, ctx).unwrap();
+                    let norm_lb = diff.abs(bits, ctx).unwrap().lower().clone();
+                    let slope_lb = norm_lb.divide(&half_step, ctx).unwrap();
+                    matches!(
+                        slope_lb.compare(&threshold, ctx).unwrap(),
+                        Ordering::Greater
+                    )
+                }
+                _ => false,
+            }
+        })
+    }
+
+    /// Whether `id` has a pole at `p`: the value itself grows large from both
+    /// real sides of `p` while `p` lies outside the domain.
+    fn pole_at(id: FunctionId, p: &Sample, degree: u32, ctx: &mut Context) -> bool {
+        let bits = 96_u32;
+        if semantics(id, p, degree, bits, ctx).is_some() {
+            return false;
+        }
+        let step = Rational::from(10_i64).power(-7, ctx).unwrap();
+        let zero = Rational::from(0_i64);
+        let threshold = Rational::from(1_000_i64);
+        [1_i32, -1].into_iter().all(|side| {
+            let s = Rational::from(i64::from(side));
+            let d = Sample::from_rationals(step.multiply(&s, ctx).unwrap(), zero.clone());
+            match semantics(id, &p.add(&d, ctx), degree, bits, ctx) {
+                Some(v) => {
+                    let norm_lb = v.abs(bits, ctx).unwrap().lower().clone();
+                    matches!(norm_lb.compare(&threshold, ctx).unwrap(), Ordering::Greater)
+                }
+                None => false,
+            }
+        })
+    }
+
+    #[test]
+    fn singular_points_are_those_of_the_baseline() {
+        let mut ctx = oracle_ctx();
+        // Adapted for the split slots: `pole_expansion` and `zeros_and_poles`
+        // are filled for all 11 records (only `tan` has poles), while
+        // `branch_expansion` remains on the exemption list until release 0.5.
+        for (index, (id, key, _)) in KEYS.into_iter().enumerate() {
+            let entry = items(id);
+            let expected_pole = if id == FunctionId::Tan {
+                FunctionPoleExpansion::TangentQuotient
+            } else {
+                FunctionPoleExpansion::NoPoles
+            };
+            assert_eq!(entry.pole_expansion, expected_pole, "{key}");
+            assert_eq!(entry.zeros_and_poles, ZEROS[index], "{key}");
+            assert_eq!(
+                entry.pole_expansion == FunctionPoleExpansion::TangentQuotient,
+                entry.zeros_and_poles == FunctionZerosAndPoles::TangentZerosAndPoles,
+                "{key}"
+            );
+            assert_eq!(
+                entry.branch_expansion,
+                FunctionBranchExpansion::Empty,
+                "{key}"
+            );
+        }
+
+        let points = [
+            Sample::real_rat(0, 1, &mut ctx),
+            Sample::real_rat(1, 1, &mut ctx),
+            Sample::real_rat(-1, 1, &mut ctx),
+            Sample::half_pi(1),
+            Sample::half_pi(-1),
+            Sample::real_rat(2, 1, &mut ctx),
+            Sample::real_rat(-2, 1, &mut ctx),
+            Sample::real_rat(1, 2, &mut ctx),
+        ];
+
+        for (id, key, _) in KEYS {
+            let entry = items(id);
+            for degree in degrees(id).into_iter().filter(|&d| d >= 2) {
+                let has_pole = points.iter().any(|p| pole_at(id, p, degree, &mut ctx));
+                assert_eq!(
+                    has_pole,
+                    entry.pole_expansion != FunctionPoleExpansion::NoPoles,
+                    "{key} pole check at degree {degree}"
+                );
+                let has_singularity = points.iter().any(|p| singular_at(id, p, degree, &mut ctx));
+                let expected_singular = entry.pole_expansion != FunctionPoleExpansion::NoPoles
+                    || entry.cut != FunctionCut::NoCut
+                    || entry.region == FunctionRegion::RealOpenUnitInterval;
+                assert_eq!(
+                    has_singularity, expected_singular,
+                    "{key} singularity check at degree {degree}"
+                );
+            }
+        }
+
+        // `log` has no value at 0, and its real values decrease below `-2*k`
+        // as the operand tends to 0 from the right (`10^-k`).
+        let zero_u = Sample::real_rat(0, 1, &mut ctx);
+        assert!(semantics(FunctionId::Log, &zero_u, 2, 96, &mut ctx).is_none());
+        let mut previous: Option<Rational> = None;
+        for k in [2_i64, 4, 8, 16] {
+            let x = Rational::from(10_i64).power(-k, &mut ctx).unwrap();
+            let u = Sample::from_rationals(x, Rational::from(0_i64));
+            let v = semantics(FunctionId::Log, &u, 2, 96, &mut ctx).unwrap();
+            assert!(v.is_real(), "log(10^-{k}) must be real");
+            let upper = v.real().upper().clone();
+            let bound = Rational::from(-2 * k);
+            assert!(
+                matches!(upper.compare(&bound, &mut ctx).unwrap(), Ordering::Less),
+                "log(10^-{k}) upper {upper} not < {bound}"
+            );
+            if let Some(prev) = previous {
+                assert!(
+                    matches!(upper.compare(&prev, &mut ctx).unwrap(), Ordering::Less),
+                    "log(10^-{k}) did not decrease strictly"
+                );
+            }
+            previous = Some(v.real().lower().clone());
+        }
+    }
+
+    #[test]
+    fn kernels_and_requirements_are_those_of_the_baseline() {
+        for (index, (id, key, _)) in KEYS.into_iter().enumerate() {
+            let entry = items(id);
+            assert_eq!(entry.binary64, BINARY64[index], "{key}");
+            assert_eq!(entry.kernel, KERNELS[index], "{key}");
+            assert_eq!(entry.requirement, REQUIREMENTS[index], "{key}");
+            assert_eq!(
+                matches!(entry.requirement, FunctionRequirement::RealEnclosure),
+                matches!(key, "asin" | "acos" | "atan"),
+                "{key}"
+            );
+        }
+    }
+
+    /// Whether `kernel` runs on the real part of the enclosure.
+    fn is_real_kernel(kernel: FunctionKernel) -> bool {
+        match kernel {
+            FunctionKernel::Arcsine | FunctionKernel::Arccosine | FunctionKernel::Arctangent => {
+                true
+            }
+            FunctionKernel::Sine
+            | FunctionKernel::Cosine
+            | FunctionKernel::Tangent
+            | FunctionKernel::Exponential
+            | FunctionKernel::Logarithm
+            | FunctionKernel::Root
+            | FunctionKernel::Modulus => false,
+            FunctionKernel::Empty => panic!("empty kernel slot"),
+        }
+    }
+
+    #[test]
+    fn real_kernels_run_exactly_on_real_enclosures() {
+        let mut ctx = oracle_ctx();
+        let sample_points = samples(&mut ctx);
+        for (id, key, _) in KEYS {
+            let entry = items(id);
+            let real = is_real_kernel(entry.kernel);
+            assert_eq!(
+                real,
+                matches!(entry.requirement, FunctionRequirement::RealEnclosure),
+                "{key}"
+            );
+            assert_eq!(
+                real,
+                matches!(entry.support, FunctionSupport::Real),
+                "{key}"
+            );
+            let real_result = real || matches!(entry.kernel, FunctionKernel::Modulus);
+            let real_values = sample_points
+                .iter()
+                .all(|u| semantics(id, u, 2, 80, &mut ctx).is_none_or(|v| v.is_real()));
+            assert_eq!(real_result, real_values, "{key}");
+            assert_eq!(
+                real_result,
+                matches!(
+                    entry.inference,
+                    FunctionInference::RealValued | FunctionInference::Modulus
+                ),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_root_heads_have_the_root_kernel() {
+        // Only `sqrt` and `rootn` use `FunctionKernel::Root`, and only they
+        // accept a root degree in `dispatch_registered`.
+        let mut ctx = oracle_ctx();
+        let precision = Precision::new(32, Rounding::NearestEven, &mut ctx).unwrap();
+        let two = ComplexBall::from_rational(&Rational::from(2_i64), 64, &mut ctx).unwrap();
+        for (id, key, _) in KEYS {
+            let is_root = matches!(id, FunctionId::Sqrt | FunctionId::Rootn);
+            assert_eq!(
+                matches!(items(id).kernel, FunctionKernel::Root),
+                is_root,
+                "{key}"
+            );
+            if !is_root {
+                let err =
+                    dispatch_registered(id, &two, Some(2), &precision, 64, &mut ctx).unwrap_err();
+                assert_eq!(
+                    err.kind(),
+                    ErrorKind::Fault(FaultKind::OutsideDomain),
+                    "{key} must reject a degree"
+                );
+            }
+        }
+        // `sqrt` accepts `None` or `Some(2)` and rejects any other degree;
+        // `rootn` accepts positive degrees `[1, 2, 3, 300]`.
+        assert_eq!(
+            dispatch_registered(FunctionId::Sqrt, &two, None, &precision, 64, &mut ctx)
+                .unwrap()
+                .status(),
+            NumericStatus::Converged
+        );
+        assert_eq!(
+            dispatch_registered(FunctionId::Sqrt, &two, Some(2), &precision, 64, &mut ctx)
+                .unwrap()
+                .status(),
+            NumericStatus::Converged
+        );
+        for n in [1_u32, 2, 3, 300] {
+            let res =
+                dispatch_registered(FunctionId::Rootn, &two, Some(n), &precision, 64, &mut ctx)
+                    .unwrap();
+            assert_eq!(res.status(), NumericStatus::Converged, "rootn degree {n}");
+        }
+    }
+
+    #[test]
+    fn only_sin_cos_exp_and_log_are_taylor_eligible() {
+        for (id, key, _) in KEYS {
+            assert_eq!(
+                matches!(items(id).taylor_model, FunctionTaylorModel::Eligible),
+                matches!(key, "sin" | "cos" | "exp" | "log"),
+                "{key}"
+            );
+        }
+        // An eligible record has a derivative formula valid on its whole real
+        // domain, and the formula names only eligible records, the call itself,
+        // or an integer power of the operand.
+        for (id, key, _) in KEYS {
+            let entry = items(id);
+            match entry.taylor_model {
+                FunctionTaylorModel::NotEligible => continue,
+                FunctionTaylorModel::Eligible => {}
+                FunctionTaylorModel::Empty => panic!("empty taylor_model slot for {key}"),
+            }
+            assert!(
+                matches!(
+                    entry.region,
+                    FunctionRegion::Domain | FunctionRegion::OffCutOrRealDomain
+                ),
+                "{key}"
+            );
+            let named = match entry.derivative {
+                FunctionDerivative::Cosine => Some(FunctionId::Cos),
+                FunctionDerivative::NegativeSine => Some(FunctionId::Sin),
+                FunctionDerivative::Itself => Some(id),
+                FunctionDerivative::Reciprocal => None,
+                other => panic!("{key}: the formula {other:?} leaves the eligible records"),
+            };
+            if let Some(named) = named {
+                assert!(
+                    matches!(
+                        super::items(named).taylor_model,
+                        FunctionTaylorModel::Eligible
+                    ),
+                    "{key}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn kernels_enclose_the_values_of_the_specification() {
+        // Evaluate every record through `dispatch_registered` at all 291
+        // in-domain samples across `KEYS` and `degrees(id)` (`d != 0`),
+        // verifying:
+        // 1. Certified convergence and relative width `<= 10^-9` in exact
+        //    rational arithmetic;
+        // 2. Agreement with an independent pure-rational specification oracle
+        //    (direct Taylor-series `independent_exp` + exact defining inverse
+        //    equations and principal branch constraints, zero `f64`/`libm`).
+        let mut ctx = oracle_ctx();
+        let prec = Precision::new(53, Rounding::NearestEven, &mut ctx).unwrap();
+        let dispatch_bits = 80_u32;
+        let oracle_bits = 128_u32;
+        let tol = Rational::from(10_i64).power(-9, &mut ctx).unwrap();
+        let pi_ball = independent_pi_ball(oracle_bits, &mut ctx);
+        let half = RealBall::from_rational(
+            &Rational::new(Integer::from(1_i64), Integer::from(2_i64), &mut ctx).unwrap(),
+            oracle_bits,
+            &mut ctx,
+        )
+        .unwrap();
+        let half_pi = pi_ball.multiply(&half, oracle_bits, &mut ctx).unwrap();
+        let neg_half_pi = half_pi.negate(&mut ctx).unwrap();
+        let neg_pi = pi_ball.negate(&mut ctx).unwrap();
+        let zero_rat = Rational::from(0_i64);
+
+        let sample_points = samples(&mut ctx);
+        let mut checked = 0_usize;
+
+        for (id, key, _) in KEYS {
+            for degree in degrees(id).into_iter().filter(|&d| d != 0) {
+                for u in &sample_points {
+                    if !admits(items(id).domain, u, degree, &mut ctx) {
+                        continue;
+                    }
+                    let label = format!("{key} of degree {degree} at {u:?}");
+                    let u_ball = u.to_ball(dispatch_bits, prec.max_iterations(), &mut ctx);
+                    let root_deg = match id {
+                        FunctionId::Rootn => Some(degree),
+                        _ => None,
+                    };
+                    let result =
+                        dispatch_registered(id, &u_ball, root_deg, &prec, dispatch_bits, &mut ctx)
+                            .expect(&label);
+                    assert_eq!(result.status(), NumericStatus::Converged, "{label}");
+                    assert_eq!(result.guarantee(), Guarantee::Certified, "{label}");
+                    let ball = result.enclosure().expect("a converged enclosure");
+
+                    // 1. Check tight rational endpoint width `upper - lower <= 10^-9 * (1 + |v|)`.
+                    let norm_ub = ball.abs(dispatch_bits, &mut ctx).unwrap().upper().clone();
+                    let width_bound = tol
+                        .multiply(
+                            &Rational::from(1_i64).add(&norm_ub, &mut ctx).unwrap(),
+                            &mut ctx,
+                        )
+                        .unwrap();
+                    for part in [ball.real(), ball.imaginary()] {
+                        let w = part.width(&mut ctx).unwrap();
+                        assert!(
+                            !matches!(
+                                w.compare(&width_bound, &mut ctx).unwrap(),
+                                Ordering::Greater
+                            ),
+                            "{label}: width {w} > {width_bound}"
+                        );
+                    }
+
+                    // 2. Check against the independent pure-rational specification oracle.
+                    let u_ind = sample_to_independent_ball(u, oracle_bits, &mut ctx);
+                    let ball_hi = ball.round(oracle_bits, &mut ctx).unwrap();
+                    match id {
+                        FunctionId::Sin => {
+                            let oracle = independent_sin(&u_ind, oracle_bits, &mut ctx);
+                            assert!(
+                                complex_ball_intersects(&ball_hi, &oracle, &mut ctx),
+                                "{label}: {ball_hi} vs {oracle}"
+                            );
+                        }
+                        FunctionId::Cos => {
+                            let oracle = independent_cos(&u_ind, oracle_bits, &mut ctx);
+                            assert!(
+                                complex_ball_intersects(&ball_hi, &oracle, &mut ctx),
+                                "{label}: {ball_hi} vs {oracle}"
+                            );
+                        }
+                        FunctionId::Tan => {
+                            let oracle = independent_tan(&u_ind, oracle_bits, &mut ctx);
+                            assert!(
+                                complex_ball_intersects(&ball_hi, &oracle, &mut ctx),
+                                "{label}: {ball_hi} vs {oracle}"
+                            );
+                        }
+                        FunctionId::Exp => {
+                            let oracle = independent_exp(&u_ind, oracle_bits, &mut ctx);
+                            assert!(
+                                complex_ball_intersects(&ball_hi, &oracle, &mut ctx),
+                                "{label}: {ball_hi} vs {oracle}"
+                            );
+                        }
+                        FunctionId::Log => {
+                            let exp_of_log = independent_exp(&ball_hi, oracle_bits, &mut ctx);
+                            assert!(
+                                complex_ball_intersects(&exp_of_log, &u_ind, &mut ctx),
+                                "{label}: exp(log(u))={exp_of_log} vs u={u_ind}"
+                            );
+                            // Principal strip: `-pi < Im(log u) <= pi` (the certified
+                            // enclosure must intersect `[-pi, pi]`), and `Im = pi` on
+                            // the negative real axis.
+                            let strip = RealBall::from_bounds(
+                                neg_pi.lower(),
+                                pi_ball.upper(),
+                                oracle_bits,
+                                &mut ctx,
+                            )
+                            .unwrap();
+                            assert!(
+                                real_ball_intersects(ball_hi.imaginary(), &strip, &mut ctx),
+                                "{label}: Im(log) outside (-pi, pi]"
+                            );
+                            if u.is_real() && matches!(u.sign_real(&mut ctx), Ordering::Less) {
+                                assert!(
+                                    real_ball_intersects(ball_hi.imaginary(), &pi_ball, &mut ctx),
+                                    "{label}: negative real cut must take +pi"
+                                );
+                            }
+                        }
+                        FunctionId::Asin => {
+                            assert!(ball.is_real(), "{label}");
+                            let range = RealBall::from_bounds(
+                                neg_half_pi.lower(),
+                                half_pi.upper(),
+                                oracle_bits,
+                                &mut ctx,
+                            )
+                            .unwrap();
+                            assert!(
+                                real_ball_intersects(ball_hi.real(), &range, &mut ctx),
+                                "{label}: asin outside [-pi/2, pi/2]"
+                            );
+                            let sin_of_asin = independent_sin(&ball_hi, oracle_bits, &mut ctx);
+                            assert!(
+                                complex_ball_intersects(&sin_of_asin, &u_ind, &mut ctx),
+                                "{label}: sin(asin(u))={sin_of_asin} vs u={u_ind}"
+                            );
+                        }
+                        FunctionId::Acos => {
+                            assert!(ball.is_real(), "{label}");
+                            let range = RealBall::from_bounds(
+                                &zero_rat,
+                                pi_ball.upper(),
+                                oracle_bits,
+                                &mut ctx,
+                            )
+                            .unwrap();
+                            assert!(
+                                real_ball_intersects(ball_hi.real(), &range, &mut ctx),
+                                "{label}: acos outside [0, pi]"
+                            );
+                            let cos_of_acos = independent_cos(&ball_hi, oracle_bits, &mut ctx);
+                            assert!(
+                                complex_ball_intersects(&cos_of_acos, &u_ind, &mut ctx),
+                                "{label}: cos(acos(u))={cos_of_acos} vs u={u_ind}"
+                            );
+                        }
+                        FunctionId::Atan => {
+                            assert!(ball.is_real(), "{label}");
+                            let range = RealBall::from_bounds(
+                                neg_half_pi.lower(),
+                                half_pi.upper(),
+                                oracle_bits,
+                                &mut ctx,
+                            )
+                            .unwrap();
+                            assert!(
+                                real_ball_intersects(ball_hi.real(), &range, &mut ctx),
+                                "{label}: atan outside (-pi/2, pi/2)"
+                            );
+                            let tan_of_atan = independent_tan(&ball_hi, oracle_bits, &mut ctx);
+                            assert!(
+                                complex_ball_intersects(&tan_of_atan, &u_ind, &mut ctx),
+                                "{label}: tan(atan(u))={tan_of_atan} vs u={u_ind}"
+                            );
+                        }
+                        FunctionId::Sqrt | FunctionId::Rootn => {
+                            let n = if id == FunctionId::Sqrt { 2 } else { degree };
+                            if u.is_zero() {
+                                assert!(
+                                    ball.is_singleton() && ball.contains_zero(),
+                                    "{label}: root(0) must be 0"
+                                );
+                            } else {
+                                let pow_n = match ball_hi
+                                    .pow(i64::from(n), oracle_bits, &mut ctx)
+                                    .unwrap()
+                                {
+                                    Settled::Value(v) => v,
+                                    Settled::State(s) => panic!("{label}: w^n unsettled: {s:?}"),
+                                };
+                                assert!(
+                                    complex_ball_intersects(&pow_n, &u_ind, &mut ctx),
+                                    "{label}: w^{n}={pow_n} vs u={u_ind}"
+                                );
+                                // Uniquely pin the principal branch `arg(w) in (-pi/n, pi/n]`:
+                                // for `n >= 2`, `Re(w) >= |w| * cos(pi/n)` and on the cut
+                                // (`u < 0`) `Im(w) > 0`.
+                                if n >= 2 {
+                                    let pi_over_n = pi_ball
+                                        .multiply(
+                                            &RealBall::from_rational(
+                                                &Rational::new(
+                                                    Integer::from(1_i64),
+                                                    Integer::from(i64::from(n)),
+                                                    &mut ctx,
+                                                )
+                                                .unwrap(),
+                                                oracle_bits,
+                                                &mut ctx,
+                                            )
+                                            .unwrap(),
+                                            oracle_bits,
+                                            &mut ctx,
+                                        )
+                                        .unwrap();
+                                    let cos_sector = independent_cos(
+                                        &ComplexBall::from_real(&pi_over_n, &mut ctx).unwrap(),
+                                        oracle_bits,
+                                        &mut ctx,
+                                    )
+                                    .real()
+                                    .clone();
+                                    let mod_w = ball_hi.abs(oracle_bits, &mut ctx).unwrap();
+                                    let min_re =
+                                        mod_w.multiply(&cos_sector, oracle_bits, &mut ctx).unwrap();
+                                    assert!(
+                                        !matches!(
+                                            ball_hi
+                                                .real()
+                                                .upper()
+                                                .compare(min_re.lower(), &mut ctx)
+                                                .unwrap(),
+                                            Ordering::Less
+                                        ),
+                                        "{label}: principal root left sector (-pi/{n}, pi/{n}]"
+                                    );
+                                    if u.is_real()
+                                        && matches!(u.sign_real(&mut ctx), Ordering::Less)
+                                    {
+                                        assert!(
+                                            ball_hi.imaginary().lower().is_positive(),
+                                            "{label}: negative real cut must take upper root"
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        FunctionId::Abs => {
+                            assert!(ball.is_real(), "{label}");
+                            assert!(!ball.real().lower().is_negative(), "{label}: abs < 0");
+                            let w_sq = ball_hi.real().square(oracle_bits, &mut ctx).unwrap();
+                            let u_norm_sq = u_ind.norm_squared(oracle_bits, &mut ctx).unwrap();
+                            assert!(
+                                real_ball_intersects(&w_sq, &u_norm_sq, &mut ctx),
+                                "{label}: |u|^2={w_sq} vs norm_sq={u_norm_sq}"
+                            );
+                        }
+                    }
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 291);
+    }
+
+    /// Exact six-class witness bit of a `Sample`:
+    /// 1 = zero, 2 = pos int, 4 = neg int, 8 = pos non-int real,
+    /// 16 = neg non-int real, 32 = non-real complex.
+    fn class_of_sample(u: &Sample, ctx: &mut Context) -> u8 {
+        if !u.is_real() {
+            return 32;
+        }
+        if u.is_zero() {
+            return 1;
+        }
+        if u.re_half_pi != 0 {
+            return match u.sign_real(ctx) {
+                Ordering::Greater => 8,
+                Ordering::Less => 16,
+                Ordering::Equal => 1,
+            };
+        }
+        let positive = u.re_rat.is_positive();
+        if u.re_rat.is_integer() {
+            if positive { 2 } else { 4 }
+        } else if positive {
+            8
+        } else {
+            16
+        }
+    }
+
+    /// Six-class witness bit of a certified complex enclosure `v` using pure
+    /// exact rational arithmetic (zero `f64`).
+    fn class_of_ball(v: &ComplexBall, bits: u32, ctx: &mut Context) -> u8 {
+        let tol_scale = Rational::from(10_i64).power(-9, ctx).unwrap();
+        let norm = v.abs(bits, ctx).unwrap();
+        let tol = tol_scale
+            .multiply(&Rational::from(1_i64).add(norm.upper(), ctx).unwrap(), ctx)
+            .unwrap();
+        if !matches!(norm.upper().compare(&tol, ctx).unwrap(), Ordering::Greater) {
+            return 1;
+        }
+        let im_abs = v.imaginary().abs(bits, ctx).unwrap();
+        if matches!(
+            im_abs.lower().compare(&tol, ctx).unwrap(),
+            Ordering::Greater
+        ) {
+            return 32;
+        }
+        let mid = v.real().midpoint(ctx).unwrap();
+        let nearest = Rational::from(mid.round_to_integer_unchecked());
+        let dist = mid.subtract(&nearest, ctx).unwrap();
+        let dist_abs = if dist.is_negative() {
+            dist.negate(ctx).unwrap()
+        } else {
+            dist
+        };
+        if !matches!(dist_abs.compare(&tol, ctx).unwrap(), Ordering::Greater) {
+            if mid.is_positive() { 2 } else { 4 }
+        } else if mid.is_positive() {
+            8
+        } else {
+            16
+        }
+    }
+
+    #[test]
+    fn inferred_properties_hold_at_samples_of_every_class() {
+        // Every constructible six-class assumption mask on `x` (all 26
+        // non-trivial masks from `Assumptions::mask_basis` plus the
+        // unconstrained mask 63, covering all 6 singleton classes and all 9
+        // properties): every decided property of every call holds at all
+        // in-domain samples whose class belongs to the mask.
+        let mut ctx = oracle_ctx();
+        let sample_points = samples(&mut ctx);
+        let sample_classes: Vec<u8> = sample_points
+            .iter()
+            .map(|u| class_of_sample(u, &mut ctx))
+            .collect();
+
+        let x = Term::symbol("x", &mut ctx).unwrap();
+        let calls: [(FunctionId, u32, Term); 12] = [
+            (
+                FunctionId::Sin,
+                2,
+                Term::call("sin", std::slice::from_ref(&x), &mut ctx).unwrap(),
+            ),
+            (
+                FunctionId::Cos,
+                2,
+                Term::call("cos", std::slice::from_ref(&x), &mut ctx).unwrap(),
+            ),
+            (
+                FunctionId::Tan,
+                2,
+                Term::call("tan", std::slice::from_ref(&x), &mut ctx).unwrap(),
+            ),
+            (
+                FunctionId::Asin,
+                2,
+                Term::call("asin", std::slice::from_ref(&x), &mut ctx).unwrap(),
+            ),
+            (
+                FunctionId::Acos,
+                2,
+                Term::call("acos", std::slice::from_ref(&x), &mut ctx).unwrap(),
+            ),
+            (
+                FunctionId::Atan,
+                2,
+                Term::call("atan", std::slice::from_ref(&x), &mut ctx).unwrap(),
+            ),
+            (
+                FunctionId::Exp,
+                2,
+                Term::call("exp", std::slice::from_ref(&x), &mut ctx).unwrap(),
+            ),
+            (
+                FunctionId::Log,
+                2,
+                Term::call("log", std::slice::from_ref(&x), &mut ctx).unwrap(),
+            ),
+            (
+                FunctionId::Abs,
+                2,
+                Term::call("abs", std::slice::from_ref(&x), &mut ctx).unwrap(),
+            ),
+            (
+                FunctionId::Sqrt,
+                2,
+                Term::call("sqrt", std::slice::from_ref(&x), &mut ctx).unwrap(),
+            ),
+            (
+                FunctionId::Rootn,
+                3,
+                Term::call(
+                    "rootn",
+                    &[
+                        x.clone(),
+                        Term::number(Rational::from(3_i64), &mut ctx).unwrap(),
+                    ],
+                    &mut ctx,
+                )
+                .unwrap(),
+            ),
+            (
+                FunctionId::Rootn,
+                4,
+                Term::call(
+                    "rootn",
+                    &[
+                        x.clone(),
+                        Term::number(Rational::from(4_i64), &mut ctx).unwrap(),
+                    ],
+                    &mut ctx,
+                )
+                .unwrap(),
+            ),
+        ];
+
+        // Precompute `(sample_class, output_class)` for every call and sample.
+        let mut call_sample_classes: Vec<Vec<(usize, u8, u8)>> = Vec::with_capacity(calls.len());
+        for (id, degree, _) in &calls {
+            let mut entries = Vec::new();
+            for (idx, u) in sample_points.iter().enumerate() {
+                if let Some(v) = semantics(*id, u, *degree, 80, &mut ctx) {
+                    let out_class = class_of_ball(&v, 80, &mut ctx);
+                    entries.push((idx, sample_classes[idx], out_class));
+                }
+            }
+            call_sample_classes.push(entries);
+        }
+
+        let mut masks_checked = 0_usize;
+        for mask in 1_u8..=63 {
+            let scope = if mask == 63 {
+                Assumptions::new()
+            } else if let Some(basis) = Assumptions::mask_basis(mask) {
+                let mut s = Assumptions::new();
+                for &(prop, holds) in basis {
+                    s = s.with("x", prop, holds, &mut ctx).unwrap();
+                }
+                s
+            } else {
+                continue;
+            };
+            assert_eq!(scope.symbol_mask("x"), mask);
+            masks_checked += 1;
+
+            for ((id, degree, term), entries) in calls.iter().zip(&call_sample_classes) {
+                for p in Property::ALL {
+                    let (truth, _) = scope.query(term, p, &mut ctx).unwrap();
+                    if truth == Truth::Unknown {
+                        continue;
+                    }
+                    for &(sample_idx, in_class, out_class) in entries {
+                        if in_class & mask == 0 {
+                            continue;
+                        }
+                        let holds = out_class & p.mask() != 0;
+                        assert_eq!(
+                            truth == Truth::True,
+                            holds,
+                            "{id:?} (deg {degree}) with mask {mask} at {:?}: {p} is {truth:?}",
+                            sample_points[sample_idx]
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(masks_checked, 27);
     }
 
     #[test]
@@ -2866,5 +4979,220 @@ mod completeness_and_consistency {
             seen, [true; 11],
             "every registered function must appear in an identity"
         );
+    }
+
+    /// Parses an exact signed integer or fraction `"a"` / `"a/b"` into a
+    /// `Rational` with zero floating-point arithmetic.
+    fn parse_exact_rational(text: &str, ctx: &mut Context) -> Rational {
+        if let Some((num_s, den_s)) = text.split_once('/') {
+            let num = parse_signed_int(num_s, ctx);
+            let den = parse_signed_int(den_s, ctx);
+            Rational::new(num, den, ctx)
+                .unwrap_or_else(|e| panic!("invalid rational {text:?}: {e}"))
+        } else {
+            Rational::from(parse_signed_int(text, ctx))
+        }
+    }
+
+    fn parse_signed_int(text: &str, ctx: &mut Context) -> Integer {
+        let (neg, digits) = match text.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, text),
+        };
+        let mut q = Rational::parse_decimal(digits, ctx)
+            .unwrap_or_else(|e| panic!("invalid decimal integer {text:?}: {e}"));
+        assert!(q.is_integer(), "expected integer, got {text:?}");
+        if neg {
+            q = q.negate(ctx).unwrap();
+        }
+        q.numerator().clone()
+    }
+
+    /// Parses an ASCII decimal or scientific-notation literal into an exact
+    /// `Rational` with zero floating-point arithmetic.
+    fn parse_decimal_rational(text: &str, ctx: &mut Context) -> Rational {
+        assert!(!text.is_empty(), "empty decimal literal");
+        if text == "0" {
+            return Rational::from(0_i64);
+        }
+        let (neg, rest) = match text.strip_prefix('-') {
+            Some(r) => (true, r),
+            None => (false, text),
+        };
+        let (mantissa, exp10): (&str, i64) = match rest.split_once(['e', 'E']) {
+            Some((m, e_str)) => {
+                let e: i64 = e_str
+                    .parse()
+                    .unwrap_or_else(|e| panic!("invalid exponent in {text:?}: {e}"));
+                (m, e)
+            }
+            None => (rest, 0),
+        };
+        let (whole, frac) = match mantissa.split_once('.') {
+            Some((w, f)) => (w, f),
+            None => (mantissa, ""),
+        };
+        let combined = format!("{whole}{frac}");
+        assert!(
+            !combined.is_empty() && combined.bytes().all(|b| b.is_ascii_digit()),
+            "invalid decimal mantissa in {text:?}"
+        );
+        let base = Rational::parse_decimal(&combined, ctx)
+            .unwrap_or_else(|e| panic!("failed to parse mantissa {combined:?}: {e}"));
+        let total_exp = exp10 - (frac.len() as i64);
+        let scaled = if total_exp == 0 {
+            base
+        } else {
+            let scale = Rational::from(10_i64)
+                .power(total_exp, ctx)
+                .unwrap_or_else(|e| panic!("10^{total_exp} failed: {e}"));
+            base.multiply(&scale, ctx).unwrap()
+        };
+        if neg {
+            scaled.negate(ctx).unwrap()
+        } else {
+            scaled
+        }
+    }
+
+    fn real_ball_intersects_bracket(
+        ball: &RealBall,
+        ref_lo: &Rational,
+        ref_hi: &Rational,
+        ctx: &mut Context,
+    ) -> bool {
+        let lo_le_ref_hi = !matches!(
+            ball.lower().compare(ref_hi, ctx).unwrap(),
+            Ordering::Greater
+        );
+        let ref_lo_le_hi = !matches!(
+            ref_lo.compare(ball.upper(), ctx).unwrap(),
+            Ordering::Greater
+        );
+        lo_le_ref_hi && ref_lo_le_hi
+    }
+
+    #[test]
+    fn registry_numerical_dispatch_matches_mpmath_random_110_rows() {
+        const FIXTURE: &str = include_str!("../../tests/fixtures/mpmath-registry-random.tsv");
+        let lines: Vec<&str> = FIXTURE.lines().collect();
+        assert!(lines.len() >= 5, "fixture missing header lines");
+        assert!(lines[0].starts_with("# source: ") && lines[0].contains("mpmath==1.3.0"));
+        assert!(lines[1].starts_with("# precision: "));
+        assert!(lines[2].starts_with("# command: "));
+        assert!(lines[3].starts_with("# license: ") && lines[3].contains("BSD-3-Clause"));
+        assert_eq!(
+            lines[4],
+            "id\tfunction\tdomain\targ_re\targ_im\taux_param\tref_re_lo\tref_re_hi\tref_im_lo\tref_im_hi"
+        );
+
+        let data_lines = &lines[5..];
+        assert_eq!(data_lines.len(), 110, "expected 110 random fixture rows");
+
+        let mut seen_ids = std::collections::BTreeSet::new();
+        let mut counts_per_fn = [0_usize; 11];
+
+        reset_registry_numerical_counters();
+
+        for (idx, line) in data_lines.iter().enumerate() {
+            let cols: Vec<&str> = line.split('\t').collect();
+            let [
+                row_id,
+                function,
+                domain,
+                arg_re_s,
+                arg_im_s,
+                aux_param,
+                ref_re_lo_s,
+                ref_re_hi_s,
+                ref_im_lo_s,
+                ref_im_hi_s,
+            ] = cols.as_slice()
+            else {
+                panic!("row {} must have 10 columns", idx + 1);
+            };
+            assert!(seen_ids.insert(*row_id), "duplicate row id {row_id}");
+
+            let fn_id = super::lookup(function.as_bytes())
+                .unwrap_or_else(|| panic!("unknown registry function {function:?} in {row_id}"));
+            counts_per_fn[fn_id as usize] += 1;
+
+            let degree = match fn_id {
+                FunctionId::Rootn => Some(
+                    aux_param
+                        .parse::<u32>()
+                        .unwrap_or_else(|e| panic!("invalid rootn degree in {row_id}: {e}")),
+                ),
+                _ => {
+                    assert_eq!(*aux_param, "-", "unexpected aux_param in {row_id}");
+                    None
+                }
+            };
+
+            let mut ctx = Context::new(
+                Limits::new()
+                    .with_max_work(500_000_000)
+                    .with_max_integer_bits(32_768)
+                    .with_max_nodes(65_536)
+                    .with_max_storage_bytes(4_194_304),
+                CancelFlag::new(),
+            );
+            let arg_re = parse_exact_rational(arg_re_s, &mut ctx);
+            let arg_im = parse_exact_rational(arg_im_s, &mut ctx);
+            let ref_re_lo = parse_decimal_rational(ref_re_lo_s, &mut ctx);
+            let ref_re_hi = parse_decimal_rational(ref_re_hi_s, &mut ctx);
+            let ref_im_lo = parse_decimal_rational(ref_im_lo_s, &mut ctx);
+            let ref_im_hi = parse_decimal_rational(ref_im_hi_s, &mut ctx);
+            assert!(
+                !matches!(
+                    ref_re_lo.compare(&ref_re_hi, &mut ctx).unwrap(),
+                    Ordering::Greater
+                ),
+                "{row_id}: ref_re_lo > ref_re_hi"
+            );
+            assert!(
+                !matches!(
+                    ref_im_lo.compare(&ref_im_hi, &mut ctx).unwrap(),
+                    Ordering::Greater
+                ),
+                "{row_id}: ref_im_lo > ref_im_hi"
+            );
+
+            let working_bits = 160_u32;
+            let precision = Precision::new(128, Rounding::NearestEven, &mut ctx).unwrap();
+            let arg = if *domain == "real" {
+                assert_eq!(*arg_im_s, "0", "{row_id}: real row must have arg_im = 0");
+                ComplexBall::from_rational(&arg_re, working_bits, &mut ctx).unwrap()
+            } else {
+                let re_ball = RealBall::from_rational(&arg_re, working_bits, &mut ctx).unwrap();
+                let im_ball = RealBall::from_rational(&arg_im, working_bits, &mut ctx).unwrap();
+                ComplexBall::new(&re_ball, &im_ball, &mut ctx).unwrap()
+            };
+
+            let res = dispatch_registered(fn_id, &arg, degree, &precision, working_bits, &mut ctx)
+                .unwrap_or_else(|e| panic!("{row_id} ({function}) dispatch failed: {e}"));
+            assert_eq!(
+                res.status(),
+                NumericStatus::Converged,
+                "{row_id} ({function}) did not converge at 128 bits: {res:?}"
+            );
+            assert_eq!(res.guarantee(), Guarantee::Certified, "{row_id}");
+            let ball = res
+                .enclosure()
+                .expect("converged dispatch must carry an enclosure");
+            assert!(
+                real_ball_intersects_bracket(ball.real(), &ref_re_lo, &ref_re_hi, &mut ctx),
+                "{row_id} ({function}) real enclosure {ball} missed [{ref_re_lo_s}, {ref_re_hi_s}]"
+            );
+            assert!(
+                real_ball_intersects_bracket(ball.imaginary(), &ref_im_lo, &ref_im_hi, &mut ctx),
+                "{row_id} ({function}) imag enclosure {ball} missed [{ref_im_lo_s}, {ref_im_hi_s}]"
+            );
+        }
+
+        // Verify exact 10-point coverage and 10 enclosure kernel dispatches
+        // for each of the 11 registered functions (110 total).
+        assert_eq!(counts_per_fn, [10; 11]);
+        assert_eq!(registry_numerical_slot_counts(), [10; 11]);
     }
 }
