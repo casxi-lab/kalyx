@@ -671,7 +671,8 @@ a scope.
 | `complex_algebraic_numbers` | `complex`, `complex-at`, `complex-equal`, `complex-imag`, `complex-minpoly`, `complex-real`, `complex-root`, `complex-roots`, `conjugate`, `norm2`, `principal-root` | | | 19, 0, 0 | enabled: 16 compared, 2 usage errors, 1 under other budgets |
 | `number_fields` | `field-element`, `field-value`, `number-field` | | | 6, 0, 0 | enabled: 5 compared, 1 under other budgets |
 | `real_sets_and_inequalities` | `contains`, `ineq`, `interval`, `rel-and`, `rel-not`, `rel-or`, `set`, `set-complement`, `set-difference`, `set-intersect`, `set-union` | | | 19, 0, 0 | enabled: 19 compared |
-| `numerical_evaluation` | `approx`, `round` | `approximate 2`, `approximate -8` | | 4, 0, 324 | pending |
+| `numerical_rounding` | `round` | | | 1, 0, 0 | enabled: 0 compared, 1 under other budgets |
+| `numerical_evaluation` | `approx` | `approximate 2`, `approximate -8` | | 3, 0, 324 | pending |
 | `binary64_scalar_fixtures` | | | | 0, 0, 0 | enabled: 0 compared (6 external fixture files, 1,053 rows) |
 | `collections` | `col-concat`, `col-contains`, `col-elem`, `col-equal`, `col-field`, `col-len`, `col-lookup`, `col-slice` | | | 15, 0, 0 | pending |
 | `session_environment` | `assume`, `assumptions` | | | 4, 0, 0 | pending |
@@ -679,13 +680,13 @@ a scope.
 | `programs` | `program` (7 by id) | | | 7, 0, 0 | pending |
 | `terminal_session` | `program`, `repl` (10 by id) | | | 10, 0, 0 | pending |
 
-The 16 enabled slices hold 160 command-line cases, 9,853 library observations
-and 972 root calls in `vectors/` (10,985 rows total, plus 6 external scalar
+The 17 enabled slices hold 161 command-line cases, 9,853 library observations
+and 972 root calls in `vectors/` (10,986 rows total, plus 6 external scalar
 fixture files totaling 1,053 rows for `binary64_scalar_fixtures` replayed
 bit-exact on host in `tests/binary64.rs`), and replay with all specification
-differences accounted for in `tests/slices.rs`. The 6 pending slices hold 48
+differences accounted for in `tests/slices.rs`. The 6 pending slices hold 47
 command-line cases, 0 library observations and 324 root calls in `vectors/`
-(372 rows total; the pending slices also cover 185 integration test inventory
+(371 rows total; the pending slices also cover 185 integration test inventory
 rows, 222 rows of `terminal_session.tsv` and 28 rows of
 `terminal_collections.tsv`). A test in `tests/slices.rs` parses the table above
 and asserts that it matches `SLICES` row for row.

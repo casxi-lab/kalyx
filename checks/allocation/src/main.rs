@@ -121,6 +121,52 @@ fn number_field_cases() -> [Case<'static>; 5] {
     ]
 }
 
+/// Numerical command cases covering all four numeric value kinds (`precision`,
+/// `real-ball`, `complex-ball`, and `rounded-real`) via `execute` + `serialize`,
+/// checked for zero leaked bytes across `RUNS` repeated runs.
+fn numerical_command_cases() -> [Case<'static>; 4] {
+    [
+        Case {
+            id: "numerical_cmd_precision",
+            request: Request::new("precision", "", "40")
+                .with_operand("rounding", "nearest")
+                .with_operand("abs_tolerance", "1/1000")
+                .with_operand("rel_tolerance", "1/10000")
+                .with_operand("initial_guard_bits", "12")
+                .with_operand("max_guard_bits", "48")
+                .with_operand("max_iterations", "250"),
+            result: "ok",
+            limits: Limits::new(),
+        },
+        Case {
+            id: "numerical_cmd_real_ball",
+            request: Request::new("ball", "", "53")
+                .with_operand("real_lower", "1/3")
+                .with_operand("real_upper", "2/3"),
+            result: "ok",
+            limits: Limits::new(),
+        },
+        Case {
+            id: "numerical_cmd_complex_ball",
+            request: Request::new("ball", "", "53")
+                .with_operand("real_lower", "-3/4")
+                .with_operand("real_upper", "5/4")
+                .with_operand("imag_lower", "1/5")
+                .with_operand("imag_upper", "7/5"),
+            result: "ok",
+            limits: Limits::new(),
+        },
+        Case {
+            id: "numerical_cmd_rounded_real",
+            request: Request::new("round", "", "7/4")
+                .with_operand("bits", "2")
+                .with_operand("rounding", "nearest"),
+            result: "ok",
+            limits: Limits::new(),
+        },
+    ]
+}
+
 /// One library-level numerical allocation case checked for zero leaked bytes
 /// across `RUNS` repeated runs.
 struct NumericCase {
@@ -894,6 +940,7 @@ fn check() -> ExitCode {
     };
     cases.push(table_case());
     let nf_cases = number_field_cases();
+    let num_cmd_cases = numerical_command_cases();
     let num_cases = numeric_cases();
     if !self_test() {
         eprintln!("allocation: the leak self-test failed");
@@ -903,6 +950,7 @@ fn check() -> ExitCode {
     // recording it allocates nothing.
     let mut runs: Vec<Run> = Vec::with_capacity(cases.len() * RUNS);
     let mut nf_runs: Vec<Run> = Vec::with_capacity(nf_cases.len() * RUNS);
+    let mut num_cmd_runs: Vec<Run> = Vec::with_capacity(num_cmd_cases.len() * RUNS);
     let mut num_runs: Vec<Run> = Vec::with_capacity(num_cases.len() * RUNS);
     let baseline = LIVE.load(Ordering::SeqCst);
     let blocks = BLOCKS.load(Ordering::SeqCst);
@@ -914,6 +962,11 @@ fn check() -> ExitCode {
     for case in &nf_cases {
         for _ in 0..RUNS {
             nf_runs.push(run(&case.request, case.limits, baseline));
+        }
+    }
+    for case in &num_cmd_cases {
+        for _ in 0..RUNS {
+            num_cmd_runs.push(run(&case.request, case.limits, baseline));
         }
     }
     for case in &num_cases {
@@ -944,6 +997,12 @@ fn check() -> ExitCode {
                 .map(|(c, r)| (c.id, c.result, r)),
         )
         .chain(
+            num_cmd_cases
+                .iter()
+                .zip(num_cmd_runs.chunks(RUNS))
+                .map(|(c, r)| (c.id, c.result, r)),
+        )
+        .chain(
             num_cases
                 .iter()
                 .zip(num_runs.chunks(RUNS))
@@ -968,11 +1027,12 @@ fn check() -> ExitCode {
             }
         }
     }
-    let total = runs.len() + nf_runs.len() + num_runs.len();
+    let total = runs.len() + nf_runs.len() + num_cmd_runs.len() + num_runs.len();
     println!(
-        "allocation: {} cases of vectors/r02.tsv, 1 with an operand table, {} number-field cases, and {} numerical result cases, {RUNS} runs each, {total} runs, {allocated} blocks",
+        "allocation: {} cases of vectors/r02.tsv, 1 with an operand table, {} number-field cases, {} numerical command cases, and {} numerical result cases, {RUNS} runs each, {total} runs, {allocated} blocks",
         runs.len() / RUNS - 1,
         nf_cases.len(),
+        num_cmd_cases.len(),
         num_cases.len()
     );
     println!(
@@ -1715,7 +1775,45 @@ mod tests {
         }
     }
 
-    // Verifies the six numerical result-type and evaluation-framework cases
+    // Verifies the four numerical command cases cover all four numeric value
+    // kinds (`Precision`, `RealBall`, `ComplexBall`, `RoundedReal`) and produce
+    // deterministic serialized lines (zero-leak accounting runs in the
+    // single-threaded `kalyx-allocation-check` binary).
+    #[test]
+    fn checks_allocation_numerical_command_cases_are_deterministic() {
+        use kalyx::Settled;
+        use kalyx::command::Answer;
+        use kalyx::context::CancelFlag;
+        use kalyx::{Context, execute};
+
+        let cases = super::numerical_command_cases();
+        assert_eq!(cases.len(), 4);
+        let expected_kinds = ["precision", "real-ball", "complex-ball", "rounded-real"];
+        for (case, expected_kind) in cases.iter().zip(expected_kinds) {
+            let mut ctx = Context::new(case.limits, CancelFlag::new());
+            let outcome = execute(&case.request, &mut ctx);
+            match (expected_kind, outcome.result()) {
+                ("precision", Ok(Settled::Value(Answer::Precision(_))))
+                | ("real-ball", Ok(Settled::Value(Answer::RealBall(_))))
+                | ("complex-ball", Ok(Settled::Value(Answer::ComplexBall(_))))
+                | ("rounded-real", Ok(Settled::Value(Answer::RoundedReal(_)))) => {}
+                other => panic!("{} returned unexpected outcome: {other:?}", case.id),
+            }
+            let first = run(&case.request, case.limits, 0);
+            assert_eq!(first.result, case.result, "{}", case.id);
+            assert!(first.length.is_some(), "{}", case.id);
+            let second = run(&case.request, case.limits, 0);
+            assert_eq!(second.result, case.result, "{}", case.id);
+            assert_eq!(
+                (second.length, second.checksum),
+                (first.length, first.checksum),
+                "{} non-deterministic line",
+                case.id
+            );
+        }
+    }
+
+    // Verifies the numerical result-type and evaluation-framework cases
     // produce their expected statuses and deterministic summaries (zero-leak
     // accounting runs in the single-threaded `kalyx-allocation-check` binary).
     #[test]

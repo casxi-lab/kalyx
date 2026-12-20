@@ -41,6 +41,7 @@
 )]
 mod full_vectors;
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
@@ -52,6 +53,7 @@ use kalyx::command::{Answer, serialize};
 use kalyx::context::CancelFlag;
 use kalyx::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRing};
 use kalyx::number::Rational;
+use kalyx::numerical::Rounding;
 use kalyx::polynomial::{Polynomial, PolynomialRing};
 use kalyx::real_roots::{
     ComplexAlgebraic, ComplexRoots, FieldElement, RealRoot, RealRoots, count_real_roots,
@@ -170,9 +172,9 @@ const TERMINAL_SESSION_CLI_IDS: &[&str] = &[
     "numerics/approx-reports-the-iteration-limit",
 ];
 
-/// The slices: first the 15 enabled slices of releases 0.1 and 0.2, then the
-/// 7 pending slices of release 0.3.
-static SLICES: [Slice; 22] = [
+/// The slices: the 15 enabled slices of releases 0.1 and 0.2, followed by the
+/// release 0.3 enabled and pending slices.
+static SLICES: [Slice; 23] = [
     Slice {
         name: "exact_numbers",
         state: SliceState::Enabled,
@@ -375,12 +377,20 @@ static SLICES: [Slice; 22] = [
         rows: [19, 0, 0],
     },
     Slice {
+        name: "numerical_rounding",
+        state: SliceState::Enabled,
+        cli: CliSelector::Commands(&["round"]),
+        requests: &[],
+        operations: &[],
+        rows: [1, 0, 0],
+    },
+    Slice {
         name: "numerical_evaluation",
         state: SliceState::Pending,
-        cli: CliSelector::Commands(&["approx", "round"]),
+        cli: CliSelector::Commands(&["approx"]),
         requests: &["approximate 2", "approximate -8"],
         operations: &[],
-        rows: [4, 0, 324],
+        rows: [3, 0, 324],
     },
     Slice {
         name: "binary64_scalar_fixtures",
@@ -908,6 +918,13 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
             ("field-element" | "field-value", [field_arg, expr]) => {
                 ((*expr).to_owned(), vec![("field", (*field_arg).to_owned())])
             }
+            ("round", [bits, rounding, value]) => (
+                (*value).to_owned(),
+                vec![
+                    ("bits", (*bits).to_owned()),
+                    ("rounding", (*rounding).to_owned()),
+                ],
+            ),
             (
                 "divrem" | "gcd" | "gcdex" | "resultant" | "compose" | "refine" | "count-roots"
                 | "ask" | "f-ask" | "poly-ring" | "mdiv" | "mgcd" | "mp-at" | "msubs" | "mdiff"
@@ -915,7 +932,7 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
                 | "subs" | "f-subs" | "complex-root" | "principal-root" | "complex-equal"
                 | "complex-at" | "ineq" | "interval" | "set" | "set-union" | "set-intersect"
                 | "set-difference" | "set-complement" | "contains" | "rel-and" | "rel-or"
-                | "rel-not" | "number-field" | "field-element" | "field-value",
+                | "rel-not" | "number-field" | "field-element" | "field-value" | "round",
                 _,
             ) => {
                 return Err(Disposition::Compared(Err(format!(
@@ -943,7 +960,8 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
     }
     for (role, text) in extra_operands {
         let rewritten = match role {
-            "scope" | "variables" | "monomial_order" | "property" | "binding" => text,
+            "scope" | "variables" | "monomial_order" | "property" | "binding" | "bits"
+            | "rounding" => text,
             _ => rewrite_frozen_algebraic_literals(&text),
         };
         request = request.with_operand(role, &rewritten);
@@ -1607,6 +1625,16 @@ fn observed(outcome: &Outcome) -> String {
             Ok(text) => format!("ok {text}"),
             Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
         },
+        Ok(Settled::Value(Answer::Precision(p))) => format!("ok {p}"),
+        Ok(Settled::Value(Answer::RealBall(ball))) => match ball.format_display(&mut wide()) {
+            Ok(text) => format!("ok {text}"),
+            Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
+        },
+        Ok(Settled::Value(Answer::ComplexBall(ball))) => match ball.format_display(&mut wide()) {
+            Ok(text) => format!("ok {text}"),
+            Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
+        },
+        Ok(Settled::Value(Answer::RoundedReal(rounded))) => format!("ok {rounded}"),
         Ok(Settled::State(state)) => format!("{state:?}"),
         Ok(_) => "ok (unhandled settled variant)".to_owned(),
         Err(error) => match (error.kind(), error.exceeded()) {
@@ -2285,6 +2313,50 @@ fn compare_outcome(
                     ", and field element comparison failed with {:?}",
                     error.kind()
                 ))),
+            }
+        }
+        (Named::Answer, Ok(Settled::Value(Answer::RoundedReal(rounded)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let c = &mut wide();
+            let text = split_answer(answer).text;
+            let parts: Vec<&str> = text.split("; ").collect();
+            let [val_str, bits_part, rounding_part, rel_part] = parts.as_slice() else {
+                return Err(differ(
+                    ", and expected rounded-real must have four `; `-separated fields",
+                ));
+            };
+            let expected_value = parse_rational_expected(val_str, c)
+                .map_err(|msg| differ(&format!(", and {msg}")))?;
+            let expected_bits: u32 = bits_part
+                .strip_prefix("bits: ")
+                .and_then(|s| s.parse().ok())
+                .ok_or_else(|| differ(", and expected rounded-real has invalid `bits:` field"))?;
+            let expected_rounding: Rounding = rounding_part
+                .strip_prefix("rounding: ")
+                .and_then(|s| s.parse().ok())
+                .ok_or_else(|| {
+                    differ(", and expected rounded-real has invalid `rounding:` field")
+                })?;
+            let expected_relation = match rel_part.strip_prefix("relation: ") {
+                Some("Less") => Ordering::Less,
+                Some("Equal") => Ordering::Equal,
+                Some("Greater") => Ordering::Greater,
+                _ => {
+                    return Err(differ(
+                        ", and expected rounded-real has invalid `relation:` field",
+                    ));
+                }
+            };
+            if rounded.value() == &expected_value
+                && rounded.bits() == expected_bits
+                && rounded.rounding() == expected_rounding
+                && rounded.relation() == expected_relation
+            {
+                Ok(())
+            } else {
+                Err(differ(""))
             }
         }
         (Named::Answer, Ok(Settled::Value(_))) => Err(differ(
@@ -3419,6 +3491,9 @@ fn a_command_is_registered_when_the_command_entry_runs_it() {
         "f-diff",
         "rat-diff",
         "f-series",
+        "precision",
+        "ball",
+        "round",
     ] {
         assert!(registered(command), "{command}");
     }
@@ -4403,8 +4478,8 @@ fn assert_known_real_sets_differences(replay: &Replay) {
 // the 12 cases of `real_roots`, 1 is a usage error; of the 12 cases of
 // `real_algebraic_numbers`, all 12 are compared (10 exact matches and 2
 // accounted `alg-root` error-kind differences).
-/// The `(slice, compared, usage, budget)` replay counts of the 16 enabled slices.
-const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 16] = [
+/// The `(slice, compared, usage, budget)` replay counts of the 17 enabled slices.
+const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 17] = [
     ("exact_numbers", 7, 2, 0),
     ("polynomials", 5 + 96, 0, 160),
     ("function_expressions", 1_563, 1, 2_250),
@@ -4420,6 +4495,7 @@ const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 16] = [
     ("complex_algebraic_numbers", 16, 2, 1),
     ("number_fields", 5, 0, 1),
     ("real_sets_and_inequalities", 19, 0, 0),
+    ("numerical_rounding", 0, 0, 1),
     ("binary64_scalar_fixtures", 0, 0, 0),
 ];
 
@@ -4722,6 +4798,112 @@ fn number_fields_slice_replays_all_six_cli_cases_with_zero_differences() {
     assert_eq!(val.equals(&minus_one, &mut c).unwrap(), Evidence::Proved);
 }
 
+#[test]
+fn numerical_rounding_slice_replays_round_cli_case_with_zero_differences() {
+    let round_slice = slice("numerical_rounding");
+    assert!(enabled(round_slice));
+    assert!(
+        SLICES
+            .iter()
+            .filter(|s| !enabled(s))
+            .all(|s| s.name != "numerical_rounding")
+    );
+    let selection = select(round_slice, vectors());
+    assert_eq!(selection.rows(), [1, 0, 0]);
+    let row = selection.cli[0];
+    assert_eq!(row.text("id"), "numerics/round-to-nearest-reports-relation");
+    let replay = replay(&selection);
+    assert_eq!((replay.compared, replay.usage, replay.budget), (0, 0, 1));
+    assert!(
+        replay.differences.is_empty(),
+        "unexpected differences in numerical_rounding slice: {:?}",
+        replay.differences
+    );
+
+    // Also verify the frozen row (`--work 500000000`, classified as `Budget` by
+    // `cli_request`) directly through `cli_request` (with its non-zero `--work`
+    // flag stripped), `execute`, and canonical `compare_outcome`.
+    let stripped_args = row
+        .text("args")
+        .strip_suffix("\t--work\t500000000")
+        .expect("frozen round row carries --work 500000000");
+    let stripped_fields: Vec<Option<String>> = row
+        .columns
+        .iter()
+        .zip(&row.fields)
+        .map(|(&col, val)| {
+            if col == "args" {
+                Some(stripped_args.to_owned())
+            } else {
+                val.clone()
+            }
+        })
+        .collect();
+    let stripped_row = Row {
+        columns: row.columns,
+        fields: stripped_fields,
+    };
+    let Ok((req, _, _)) = cli_request(&stripped_row) else {
+        panic!("stripped round row must map to a request");
+    };
+    assert_eq!(
+        req,
+        Request::new("round", "x", "7/4")
+            .with_operand("bits", "2")
+            .with_operand("rounding", "nearest")
+    );
+    let outcome = run(&req, Limits::new().with_max_work(500_000_000), false);
+    let expected_stdout = row.get("stdout").map(|s| s.strip_suffix('\n').unwrap_or(s));
+    assert_eq!(
+        compare_outcome(
+            row.text("kind"),
+            expected_stdout,
+            None,
+            None,
+            None,
+            &outcome
+        ),
+        Ok(())
+    );
+    let Ok(Settled::Value(Answer::RoundedReal(rounded))) = outcome.result() else {
+        panic!("expected Answer::RoundedReal for round");
+    };
+    assert_eq!(rounded.value(), &Rational::from(2_i64));
+    assert_eq!(rounded.bits(), 2);
+    assert_eq!(rounded.rounding(), Rounding::NearestEven);
+    assert_eq!(rounded.relation(), Ordering::Greater);
+    // Corrupting the canonical relation or value must report a difference.
+    assert!(
+        compare_outcome(
+            "ok",
+            Some("2; bits: 2; rounding: nearest; relation: Less"),
+            None,
+            None,
+            None,
+            &outcome
+        )
+        .is_err()
+    );
+    assert!(
+        compare_outcome(
+            "ok",
+            Some("3; bits: 2; rounding: nearest; relation: Greater"),
+            None,
+            None,
+            None,
+            &outcome
+        )
+        .is_err()
+    );
+
+    // Confirm remaining `approx` rows stay pending in `numerical_evaluation`
+    // and `numerics/approx-reports-the-iteration-limit` stays session-bound.
+    let eval_slice = slice("numerical_evaluation");
+    assert!(!enabled(eval_slice));
+    assert_eq!(select(eval_slice, vectors()).rows(), [3, 0, 324]);
+    assert!(TERMINAL_SESSION_CLI_IDS.contains(&"numerics/approx-reports-the-iteration-limit"));
+}
+
 // The slices marked pending are counted and printed, not replayed; the
 // enabled and pending slice counts match the registered table.
 #[test]
@@ -4749,7 +4931,7 @@ fn the_pending_slices_are_counted() {
         rows[1],
         rows[2]
     );
-    assert_eq!(enabled_count, 16);
+    assert_eq!(enabled_count, 17);
     assert_eq!(
         pending,
         [
@@ -4761,7 +4943,7 @@ fn the_pending_slices_are_counted() {
             "terminal_session",
         ]
     );
-    assert_eq!(rows, [48, 0, 324]);
+    assert_eq!(rows, [47, 0, 324]);
     assert!(enabled(slice("binary64_scalar_fixtures")));
     assert!(
         select(slice("command_line"), vectors)

@@ -1073,7 +1073,18 @@ fn verify_line_format(line: &[u8]) -> Result<&'static str, String> {
     let fields: Vec<&[u8]> = body.split(|b| *b == b'\t').collect();
     match fields.first().copied() {
         Some(b"value") if fields.len() == 5 => Ok("value"),
-        Some(b"answer") if fields.len() == 8 => Ok("answer"),
+        Some(b"answer")
+            if fields.len() == 8
+                && !matches!(fields.get(4).copied(), Some(b"real-ball" | b"complex-ball")) =>
+        {
+            Ok("answer")
+        }
+        Some(b"answer")
+            if fields.len() == 9
+                && matches!(fields.get(4).copied(), Some(b"real-ball" | b"complex-ball")) =>
+        {
+            Ok("answer")
+        }
         Some(b"error") if fields.len() == 11 => Ok("error"),
         Some(b"error-at") if fields.len() == 12 => Ok("error-at"),
         _ => Err(format!(
@@ -2058,7 +2069,18 @@ fn verify_line_format_safe(line: &[u8]) -> Result<&'static str, String> {
     let fields: Vec<&[u8]> = body.split(|b| *b == b'\t').collect();
     match fields.first().copied() {
         Some(b"value") if fields.len() == 5 => Ok("value"),
-        Some(b"answer") if fields.len() == 8 => Ok("answer"),
+        Some(b"answer")
+            if fields.len() == 8
+                && !matches!(fields.get(4).copied(), Some(b"real-ball" | b"complex-ball")) =>
+        {
+            Ok("answer")
+        }
+        Some(b"answer")
+            if fields.len() == 9
+                && matches!(fields.get(4).copied(), Some(b"real-ball" | b"complex-ball")) =>
+        {
+            Ok("answer")
+        }
         Some(b"error") if fields.len() == 11 => Ok("error"),
         Some(b"error-at") if fields.len() == 12 => Ok("error-at"),
         _ => Err(format!(
@@ -4948,4 +4970,265 @@ fn random_requests_cover_field_value_nested_frames_and_1000_seeded_number_field_
     handle
         .join()
         .expect("number-fields random 2 MiB stack thread panicked");
+}
+
+const NUMERICAL_RANDOM_SEED: u64 = 0x5EED_0000_0000_0214;
+const NUMERICAL_RANDOM_CASES: u64 = 256;
+
+fn generate_numerical_request(rng: &mut SplitMix64) -> Request {
+    let op = rng.pick(&["precision", "ball", "round"]);
+    let vars = ["", "x", "t", "1x", "pi"];
+    let bits_pool = [
+        "0", "1", "2", "16", "32", "53", "64", "1000000", "-4", "abc", "",
+    ];
+    let roundings = [
+        "nearest", "down", "up", "zero", "away", "NEAREST", "bogus", "",
+    ];
+    let rationals = [
+        "0", "1", "-1", "1/2", "-3/4", "7/4", "1/3", "2/3", "1/1000", "-1/1000", "10^-3",
+        "10000000", "1/0", "x", "sin(1)", "",
+    ];
+    let guards = ["0", "8", "16", "32", "64", "1000000", "bad"];
+    let iters = ["0", "1", "16", "100", "bad"];
+
+    let mut req = match op {
+        "precision" => {
+            let mut r = Request::new("precision", rng.pick(&vars), rng.pick(&bits_pool));
+            if rng.below(10) != 0 {
+                r = r.with_operand("rounding", rng.pick(&roundings));
+            }
+            match rng.below(5) {
+                0 => {}
+                1 => {
+                    r = r
+                        .with_operand("abs_tolerance", rng.pick(&rationals))
+                        .with_operand("rel_tolerance", rng.pick(&rationals));
+                }
+                2 => {
+                    r = r
+                        .with_operand("abs_tolerance", rng.pick(&rationals))
+                        .with_operand("rel_tolerance", rng.pick(&rationals))
+                        .with_operand("initial_guard_bits", rng.pick(&guards))
+                        .with_operand("max_guard_bits", rng.pick(&guards));
+                }
+                3 => {
+                    r = r
+                        .with_operand("abs_tolerance", rng.pick(&rationals))
+                        .with_operand("rel_tolerance", rng.pick(&rationals))
+                        .with_operand("initial_guard_bits", rng.pick(&guards))
+                        .with_operand("max_guard_bits", rng.pick(&guards))
+                        .with_operand("max_iterations", rng.pick(&iters));
+                }
+                _ => {
+                    // Partial/invalid arity (arity 3 or 5).
+                    r = r.with_operand("abs_tolerance", rng.pick(&rationals));
+                }
+            }
+            r
+        }
+        "ball" => {
+            let mut r = Request::new("ball", rng.pick(&vars), rng.pick(&bits_pool));
+            if rng.below(12) != 0 {
+                r = r
+                    .with_operand("real_lower", rng.pick(&rationals))
+                    .with_operand("real_upper", rng.pick(&rationals));
+            }
+            match rng.below(3) {
+                0 => {}
+                1 => {
+                    r = r
+                        .with_operand("imag_lower", rng.pick(&rationals))
+                        .with_operand("imag_upper", rng.pick(&rationals));
+                }
+                _ => {
+                    if rng.below(3) == 0 {
+                        // Missing imag_upper -> Syntax.
+                        r = r.with_operand("imag_lower", rng.pick(&rationals));
+                    }
+                }
+            }
+            r
+        }
+        "round" => {
+            let input = if rng.below(10) == 0 {
+                let d = 2 + rng.below(20) as usize;
+                format!("{}7/4{}", "(".repeat(d), ")".repeat(d))
+            } else {
+                rng.pick(&rationals).to_owned()
+            };
+            let mut r = Request::new("round", rng.pick(&vars), &input);
+            if rng.below(12) != 0 {
+                r = r.with_operand("bits", rng.pick(&bits_pool));
+            }
+            if rng.below(12) != 0 {
+                r = r.with_operand("rounding", rng.pick(&roundings));
+            }
+            r
+        }
+        other => panic!("unexpected numerical op {other}"),
+    };
+
+    if rng.below(16) == 0 {
+        req = req.with_operand("bogus", "1");
+    }
+    req.with_input_version(rng.below(1_000))
+        .with_context_version(rng.below(10))
+        .with_settings_version(rng.below(5))
+}
+
+#[test]
+fn random_requests_cover_256_seeded_numerical_command_requests() {
+    let nested = nested_frames();
+    let max_fallback_bytes = 999_usize;
+
+    let handle = std::thread::Builder::new()
+        .name("numerical-commands-random-2mib".to_owned())
+        .stack_size(2 * 1024 * 1024)
+        .spawn(move || {
+            let mut rng = SplitMix64(NUMERICAL_RANDOM_SEED);
+            let mut values = 0_u64;
+            let mut errors = 0_u64;
+            let mut seen_values: BTreeMap<&'static str, u64> = BTreeMap::new();
+            let mut seen_errors: BTreeMap<String, u64> = BTreeMap::new();
+
+            for index in 0..NUMERICAL_RANDOM_CASES {
+                let req = generate_numerical_request(&mut rng);
+                let limits = match rng.below(8) {
+                    0 => Limits::new().with_max_work(1 + rng.below(64)),
+                    1 => Limits::new().with_max_nodes(4 + rng.below(32)),
+                    2 => Limits::new().with_max_storage_bytes(32 + rng.below(512)),
+                    3 => Limits::new().with_max_output_bytes(16 + rng.below(128)),
+                    4 => Limits::new().with_max_depth(2 + rng.below(12)),
+                    5 => Limits::new().with_max_input_bytes(4 + rng.below(32)),
+                    _ => Limits::new().with_max_work(1_000_000),
+                };
+                let cancel_before = rng.below(24) == 0;
+                let flag = CancelFlag::new();
+                if cancel_before {
+                    flag.cancel();
+                }
+
+                let found = catch_unwind(AssertUnwindSafe(|| {
+                    let mut ctx = Context::new(limits, flag);
+                    let outcome = execute(&req, &mut ctx);
+                    if ctx.retained() != Storage::ZERO || ctx.open_frames() != 0 {
+                        return Err(format!(
+                            "leaked retained/frames after execute: frames={}",
+                            ctx.open_frames()
+                        ));
+                    }
+                    let result_tag = match outcome.result() {
+                        Ok(Settled::Value(Answer::Precision(_))) => Ok("precision"),
+                        Ok(Settled::Value(Answer::RealBall(_))) => Ok("real-ball"),
+                        Ok(Settled::Value(Answer::ComplexBall(_))) => Ok("complex-ball"),
+                        Ok(Settled::Value(Answer::RoundedReal(_))) => Ok("rounded-real"),
+                        Ok(other) => {
+                            return Err(format!("unexpected settled variant: {other:?}"));
+                        }
+                        Err(err) => {
+                            let depth = err.frames().len().saturating_sub(1);
+                            if depth > nested {
+                                return Err(format!(
+                                    "nested depth {depth} > {nested}: {:?}",
+                                    err.frames()
+                                ));
+                            }
+                            let fb = serialize(
+                                &outcome,
+                                &mut Context::new(Limits::new(), CancelFlag::new()),
+                            )
+                            .map_err(|e| format!("fallback serialize failed: {e:?}"))?;
+                            if fb.len() > max_fallback_bytes {
+                                return Err(format!(
+                                    "fallback length {} > {max_fallback_bytes}",
+                                    fb.len()
+                                ));
+                            }
+                            if !fb.is_ascii() {
+                                return Err("non-ASCII fallback line".to_owned());
+                            }
+                            let tag = match err.exceeded().map(|e| e.id()) {
+                                Some(LimitId::Field(field)) => {
+                                    format!("ResourceLimit {}", field.name())
+                                }
+                                Some(_) => "ResourceLimit parameter".to_owned(),
+                                None => format!("{:?}", err.kind()),
+                            };
+                            Err(tag)
+                        }
+                    };
+                    let ser = serialize(&outcome, &mut ctx);
+                    if ctx.retained() != Storage::ZERO || ctx.open_frames() != 0 {
+                        return Err(format!(
+                            "leaked retained/frames after serialize: frames={}",
+                            ctx.open_frames()
+                        ));
+                    }
+                    match &ser {
+                        Ok(bytes) => {
+                            if !bytes.is_ascii() {
+                                return Err("non-ASCII serialized line".to_owned());
+                            }
+                            let _ = verify_line_format_safe(bytes)?;
+                        }
+                        Err(err)
+                            if err.kind() == ErrorKind::ResourceLimit
+                                || (cancel_before && err.kind() == ErrorKind::Cancelled) => {}
+                        Err(err) => {
+                            return Err(format!("unexpected serialize error: {:?}", err.kind()));
+                        }
+                    }
+                    Ok(result_tag)
+                }));
+
+                match found {
+                    Ok(Ok(Ok(kind))) => {
+                        values += 1;
+                        *seen_values.entry(kind).or_default() += 1;
+                    }
+                    Ok(Ok(Err(err_tag))) => {
+                        errors += 1;
+                        *seen_errors.entry(err_tag).or_default() += 1;
+                    }
+                    Ok(Err(msg)) => panic!(
+                        "numerical random request {index} (seed {NUMERICAL_RANDOM_SEED:#x}): {msg}"
+                    ),
+                    Err(_) => panic!(
+                        "numerical random request {index} (seed {NUMERICAL_RANDOM_SEED:#x}) panicked"
+                    ),
+                }
+            }
+
+            assert_eq!(values + errors, NUMERICAL_RANDOM_CASES);
+            assert!(values > 0, "expected positive numerical random outcomes");
+            assert!(errors > 0, "expected error numerical random outcomes");
+            for required_val in ["precision", "real-ball", "complex-ball", "rounded-real"] {
+                assert!(
+                    seen_values.get(required_val).copied().unwrap_or(0) > 0,
+                    "missing value kind {required_val} in {seen_values:?}"
+                );
+            }
+            for required_err in [
+                "Fault(Syntax)",
+                "Fault(Unsupported)",
+                "Fault(InvalidInterval)",
+                "Fault(OutsideDomain)",
+                "Fault(DivisionByZero)",
+                "Cancelled",
+            ] {
+                assert!(
+                    seen_errors.get(required_err).copied().unwrap_or(0) > 0,
+                    "missing {required_err} in {seen_errors:?}"
+                );
+            }
+            assert!(
+                seen_errors.keys().any(|k| k.starts_with("ResourceLimit ")),
+                "missing ResourceLimit in {seen_errors:?}"
+            );
+        })
+        .expect("spawn 2 MiB stack thread");
+
+    handle
+        .join()
+        .expect("numerical commands random 2 MiB stack thread panicked");
 }
