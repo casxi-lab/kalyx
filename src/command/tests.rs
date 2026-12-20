@@ -2413,8 +2413,9 @@ fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
     assert!(listed_roots.contains(&"real_sets"));
     assert!(listed_roots.contains(&"assumptions"));
     assert!(listed_roots.contains(&"functions"));
+    assert!(listed_roots.contains(&"numerical"));
     assert!(listed_roots.contains(&"Guarantee"));
-    assert_eq!(listed_roots.len(), 38);
+    assert_eq!(listed_roots.len(), 39);
     let enums_list = include_str!("../../api/public-enums.txt");
     assert!(
         enums_list

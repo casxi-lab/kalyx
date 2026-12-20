@@ -15,14 +15,14 @@ mod tests;
 /// A finite real enclosure with dyadic endpoints.
 #[derive(Clone, Debug)]
 #[cfg_attr(test, derive(Eq, PartialEq))]
-pub(crate) struct RealBall {
+pub struct RealBall {
     lower: Rational,
     upper: Rational,
     bits: u32,
 }
 
 impl RealBall {
-    pub(crate) fn from_bounds(
+    pub fn from_bounds(
         lower: &Rational,
         upper: &Rational,
         bits: u32,
@@ -50,35 +50,31 @@ impl RealBall {
         Ok(result)
     }
 
-    pub(crate) fn from_rational(
-        value: &Rational,
-        bits: u32,
-        context: &mut Context,
-    ) -> Result<Self> {
+    pub fn from_rational(value: &Rational, bits: u32, context: &mut Context) -> Result<Self> {
         Self::from_bounds(value, value, bits, context)
     }
 
-    pub(crate) fn lower(&self) -> &Rational {
+    pub fn lower(&self) -> &Rational {
         &self.lower
     }
 
-    pub(crate) fn upper(&self) -> &Rational {
+    pub fn upper(&self) -> &Rational {
         &self.upper
     }
 
-    pub(crate) fn bits(&self) -> u32 {
+    pub fn bits(&self) -> u32 {
         self.bits
     }
 
-    pub(crate) fn is_singleton(&self) -> bool {
+    pub fn is_singleton(&self) -> bool {
         self.lower == self.upper
     }
 
-    pub(crate) fn contains_zero(&self) -> bool {
+    pub fn contains_zero(&self) -> bool {
         !self.lower.is_positive() && !self.upper.is_negative()
     }
 
-    pub(crate) fn contains(&self, value: &Rational, context: &mut Context) -> Result<bool> {
+    pub fn contains(&self, value: &Rational, context: &mut Context) -> Result<bool> {
         self.storage_cost(context)?;
         let value = canonical(value, context)?;
         // The upper endpoint is compared only when the lower one is at most
@@ -92,29 +88,29 @@ impl RealBall {
         }
     }
 
-    pub(crate) fn width(&self, context: &mut Context) -> Result<Rational> {
+    pub fn width(&self, context: &mut Context) -> Result<Rational> {
         self.storage_cost(context)?;
         self.upper.subtract(&self.lower, context)
     }
 
-    pub(crate) fn midpoint(&self, context: &mut Context) -> Result<Rational> {
+    pub fn midpoint(&self, context: &mut Context) -> Result<Rational> {
         self.storage_cost(context)?;
         let sum = self.lower.add(&self.upper, context)?;
         sum.divide(&Rational::from(2_i64), context)
     }
 
-    pub(crate) fn radius(&self, context: &mut Context) -> Result<Rational> {
+    pub fn radius(&self, context: &mut Context) -> Result<Rational> {
         let width = self.width(context)?;
         width.divide(&Rational::from(2_i64), context)
     }
 
-    pub(crate) fn round(&self, bits: u32, context: &mut Context) -> Result<Self> {
+    pub fn round(&self, bits: u32, context: &mut Context) -> Result<Self> {
         check_precision_bits(bits, context)?;
         self.storage_cost(context)?;
         Self::from_bounds(&self.lower, &self.upper, bits, context)
     }
 
-    pub(crate) fn negate(&self, context: &mut Context) -> Result<Self> {
+    pub fn negate(&self, context: &mut Context) -> Result<Self> {
         self.storage_cost(context)?;
         Ok(Self {
             lower: self.upper.negated_unchecked(),
@@ -123,7 +119,7 @@ impl RealBall {
         })
     }
 
-    pub(crate) fn add(&self, other: &Self, bits: u32, context: &mut Context) -> Result<Self> {
+    pub fn add(&self, other: &Self, bits: u32, context: &mut Context) -> Result<Self> {
         check_precision_bits(bits, context)?;
         self.pair(other, context)?;
         let lower = self.lower.add(&other.lower, context)?;
@@ -131,7 +127,7 @@ impl RealBall {
         Self::from_bounds(&lower, &upper, bits, context)
     }
 
-    pub(crate) fn subtract(&self, other: &Self, bits: u32, context: &mut Context) -> Result<Self> {
+    pub fn subtract(&self, other: &Self, bits: u32, context: &mut Context) -> Result<Self> {
         check_precision_bits(bits, context)?;
         self.pair(other, context)?;
         let lower = self.lower.subtract(&other.upper, context)?;
@@ -139,7 +135,7 @@ impl RealBall {
         Self::from_bounds(&lower, &upper, bits, context)
     }
 
-    pub(crate) fn multiply(&self, other: &Self, bits: u32, context: &mut Context) -> Result<Self> {
+    pub fn multiply(&self, other: &Self, bits: u32, context: &mut Context) -> Result<Self> {
         check_precision_bits(bits, context)?;
         self.pair(other, context)?;
         // The four endpoint products, in the order lower-lower, lower-upper,
@@ -152,7 +148,7 @@ impl RealBall {
         Self::from_bounds(&lower, &upper, bits, context)
     }
 
-    pub(crate) fn reciprocal(&self, bits: u32, context: &mut Context) -> Result<Settled<Self>> {
+    pub fn reciprocal(&self, bits: u32, context: &mut Context) -> Result<Settled<Self>> {
         check_precision_bits(bits, context)?;
         if self.contains_zero() && self.is_singleton() {
             return Err(Error::new(
@@ -173,12 +169,7 @@ impl RealBall {
         )?))
     }
 
-    pub(crate) fn divide(
-        &self,
-        other: &Self,
-        bits: u32,
-        context: &mut Context,
-    ) -> Result<Settled<Self>> {
+    pub fn divide(&self, other: &Self, bits: u32, context: &mut Context) -> Result<Settled<Self>> {
         check_precision_bits(bits, context)?;
         if other.contains_zero() && other.is_singleton() {
             return Err(Error::new(
@@ -194,7 +185,7 @@ impl RealBall {
         }
     }
 
-    pub(crate) fn square(&self, bits: u32, context: &mut Context) -> Result<Self> {
+    pub fn square(&self, bits: u32, context: &mut Context) -> Result<Self> {
         check_precision_bits(bits, context)?;
         self.storage_cost(context)?;
         let a = self.lower.multiply(&self.lower, context)?;
@@ -206,7 +197,7 @@ impl RealBall {
         Self::from_bounds(&lower, &upper, bits, context)
     }
 
-    pub(crate) fn abs(&self, bits: u32, context: &mut Context) -> Result<Self> {
+    pub fn abs(&self, bits: u32, context: &mut Context) -> Result<Self> {
         check_precision_bits(bits, context)?;
         self.storage_cost(context)?;
         let (mut lower, upper) = extrema(
@@ -219,7 +210,7 @@ impl RealBall {
         Self::from_bounds(&lower, &upper, bits, context)
     }
 
-    pub(crate) fn hull(&self, other: &Self, bits: u32, context: &mut Context) -> Result<Self> {
+    pub fn hull(&self, other: &Self, bits: u32, context: &mut Context) -> Result<Self> {
         check_precision_bits(bits, context)?;
         self.pair(other, context)?;
         let (lower, upper) = extrema(
@@ -234,12 +225,7 @@ impl RealBall {
         Self::from_bounds(&lower, &upper, bits, context)
     }
 
-    pub(crate) fn pow(
-        &self,
-        exponent: i64,
-        bits: u32,
-        context: &mut Context,
-    ) -> Result<Settled<Self>> {
+    pub fn pow(&self, exponent: i64, bits: u32, context: &mut Context) -> Result<Settled<Self>> {
         check_precision_bits(bits, context)?;
         let n = magnitude(exponent);
         context.check(LimitField::Exponent, n)?;
@@ -342,17 +328,13 @@ impl fmt::Display for RealBall {
 /// A finite rectangular enclosure in C, without an ordering operation.
 #[derive(Clone, Debug)]
 #[cfg_attr(test, derive(Eq, PartialEq))]
-pub(crate) struct ComplexBall {
+pub struct ComplexBall {
     real: RealBall,
     imaginary: RealBall,
 }
 
 impl ComplexBall {
-    pub(crate) fn new(
-        real: &RealBall,
-        imaginary: &RealBall,
-        context: &mut Context,
-    ) -> Result<Self> {
+    pub fn new(real: &RealBall, imaginary: &RealBall, context: &mut Context) -> Result<Self> {
         let result = Self {
             real: real.clone(),
             imaginary: imaginary.clone(),
@@ -361,7 +343,7 @@ impl ComplexBall {
         Ok(result)
     }
 
-    pub(crate) fn from_real(real: &RealBall, context: &mut Context) -> Result<Self> {
+    pub fn from_real(real: &RealBall, context: &mut Context) -> Result<Self> {
         Self::new(
             real,
             &RealBall::from_rational(&Rational::from(0_i64), real.bits, context)?,
@@ -369,35 +351,31 @@ impl ComplexBall {
         )
     }
 
-    pub(crate) fn from_rational(
-        value: &Rational,
-        bits: u32,
-        context: &mut Context,
-    ) -> Result<Self> {
+    pub fn from_rational(value: &Rational, bits: u32, context: &mut Context) -> Result<Self> {
         Self::from_real(&RealBall::from_rational(value, bits, context)?, context)
     }
 
-    pub(crate) fn real(&self) -> &RealBall {
+    pub fn real(&self) -> &RealBall {
         &self.real
     }
 
-    pub(crate) fn imaginary(&self) -> &RealBall {
+    pub fn imaginary(&self) -> &RealBall {
         &self.imaginary
     }
 
-    pub(crate) fn is_real(&self) -> bool {
+    pub fn is_real(&self) -> bool {
         self.imaginary.lower.is_zero() && self.imaginary.upper.is_zero()
     }
 
-    pub(crate) fn contains_zero(&self) -> bool {
+    pub fn contains_zero(&self) -> bool {
         self.real.contains_zero() && self.imaginary.contains_zero()
     }
 
-    pub(crate) fn is_singleton(&self) -> bool {
+    pub fn is_singleton(&self) -> bool {
         self.real.is_singleton() && self.imaginary.is_singleton()
     }
 
-    pub(crate) fn round(&self, bits: u32, context: &mut Context) -> Result<Self> {
+    pub fn round(&self, bits: u32, context: &mut Context) -> Result<Self> {
         check_precision_bits(bits, context)?;
         self.storage_cost(context)?;
         Self::new(
@@ -407,7 +385,7 @@ impl ComplexBall {
         )
     }
 
-    pub(crate) fn negate(&self, context: &mut Context) -> Result<Self> {
+    pub fn negate(&self, context: &mut Context) -> Result<Self> {
         self.storage_cost(context)?;
         Self::new(
             &self.real.negate(context)?,
@@ -416,12 +394,12 @@ impl ComplexBall {
         )
     }
 
-    pub(crate) fn conjugate(&self, context: &mut Context) -> Result<Self> {
+    pub fn conjugate(&self, context: &mut Context) -> Result<Self> {
         self.storage_cost(context)?;
         Self::new(&self.real, &self.imaginary.negate(context)?, context)
     }
 
-    pub(crate) fn add(&self, other: &Self, bits: u32, context: &mut Context) -> Result<Self> {
+    pub fn add(&self, other: &Self, bits: u32, context: &mut Context) -> Result<Self> {
         check_precision_bits(bits, context)?;
         self.pair(other, context)?;
         Self::new(
@@ -431,7 +409,7 @@ impl ComplexBall {
         )
     }
 
-    pub(crate) fn subtract(&self, other: &Self, bits: u32, context: &mut Context) -> Result<Self> {
+    pub fn subtract(&self, other: &Self, bits: u32, context: &mut Context) -> Result<Self> {
         check_precision_bits(bits, context)?;
         self.pair(other, context)?;
         Self::new(
@@ -441,7 +419,7 @@ impl ComplexBall {
         )
     }
 
-    pub(crate) fn multiply(&self, other: &Self, bits: u32, context: &mut Context) -> Result<Self> {
+    pub fn multiply(&self, other: &Self, bits: u32, context: &mut Context) -> Result<Self> {
         check_precision_bits(bits, context)?;
         self.pair(other, context)?;
         let ac = self.real.multiply(&other.real, bits, context)?;
@@ -455,7 +433,7 @@ impl ComplexBall {
         )
     }
 
-    pub(crate) fn norm_squared(&self, bits: u32, context: &mut Context) -> Result<RealBall> {
+    pub fn norm_squared(&self, bits: u32, context: &mut Context) -> Result<RealBall> {
         check_precision_bits(bits, context)?;
         self.storage_cost(context)?;
         let real_sq = self.real.square(bits, context)?;
@@ -463,7 +441,7 @@ impl ComplexBall {
         real_sq.add(&imag_sq, bits, context)
     }
 
-    pub(crate) fn reciprocal(&self, bits: u32, context: &mut Context) -> Result<Settled<Self>> {
+    pub fn reciprocal(&self, bits: u32, context: &mut Context) -> Result<Settled<Self>> {
         check_precision_bits(bits, context)?;
         if self.contains_zero() && self.is_singleton() {
             return Err(Error::new(
@@ -489,12 +467,7 @@ impl ComplexBall {
         Ok(Settled::Value(Self::new(&real, &imag, context)?))
     }
 
-    pub(crate) fn divide(
-        &self,
-        other: &Self,
-        bits: u32,
-        context: &mut Context,
-    ) -> Result<Settled<Self>> {
+    pub fn divide(&self, other: &Self, bits: u32, context: &mut Context) -> Result<Settled<Self>> {
         check_precision_bits(bits, context)?;
         if other.contains_zero() && other.is_singleton() {
             return Err(Error::new(
@@ -510,12 +483,7 @@ impl ComplexBall {
         }
     }
 
-    pub(crate) fn pow(
-        &self,
-        exponent: i64,
-        bits: u32,
-        context: &mut Context,
-    ) -> Result<Settled<Self>> {
+    pub fn pow(&self, exponent: i64, bits: u32, context: &mut Context) -> Result<Settled<Self>> {
         check_precision_bits(bits, context)?;
         let n = magnitude(exponent);
         context.check(LimitField::Exponent, n)?;
@@ -546,7 +514,7 @@ impl ComplexBall {
         }
     }
 
-    pub(crate) fn hull(&self, other: &Self, bits: u32, context: &mut Context) -> Result<Self> {
+    pub fn hull(&self, other: &Self, bits: u32, context: &mut Context) -> Result<Self> {
         check_precision_bits(bits, context)?;
         self.pair(other, context)?;
         Self::new(
