@@ -1,5 +1,28 @@
 {
   "schema": 3,
   "specifications": [],
-  "targets": []
+  "targets": [
+    {
+      "name": "monomial-orders",
+      "state": "planned",
+      "module": "MonomialOrders",
+      "feature": null,
+      "description": "The monomial-order comparison core (src/multivariate/order.rs): MonomialOrder::block and compare_exponents, Monomial::new, powers, degree, Ord::cmp and PartialOrd::partial_cmp, and the six comparison helpers compare_lex, compare_reverse, compare_blocks, compare_graded_reverse, partial_degree and compare_reverse_range. Each function of start_from refines its comparison in Kalyx.Spec.Multivariate (lex, grlex, grevlex and two-block grevlex elimination orders) and the total key order on arbitrary exponent slices and tags. Planned: the refinement statements are registered and their proofs are planned.",
+      "start_from": [
+        "crate::multivariate::order::MonomialOrder::block",
+        "crate::multivariate::order::MonomialOrder::compare_exponents",
+        "crate::multivariate::order::Monomial::new",
+        "crate::multivariate::order::Monomial::powers",
+        "crate::multivariate::order::Monomial::degree",
+        "{impl core::cmp::Ord for crate::multivariate::order::Monomial}::cmp",
+        "{impl core::cmp::PartialOrd for crate::multivariate::order::Monomial}::partial_cmp",
+        "crate::multivariate::order::compare_lex",
+        "crate::multivariate::order::compare_reverse",
+        "crate::multivariate::order::compare_blocks",
+        "crate::multivariate::order::compare_graded_reverse",
+        "crate::multivariate::order::partial_degree",
+        "crate::multivariate::order::compare_reverse_range"
+      ]
+    }
+  ]
 }

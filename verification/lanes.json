@@ -38,7 +38,8 @@
     {
       "name": "multivariate",
       "components": [
-        "Multivariate"
+        "Multivariate",
+        "MonomialOrders"
       ],
       "modules": [
         "Kalyx.SpecTests.Multivariate",
