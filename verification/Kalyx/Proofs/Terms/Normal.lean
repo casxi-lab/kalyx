@@ -39,11 +39,6 @@ public theorem sumsAndProductsIgnoreOrderAndGrouping : SumsAndProductsIgnoreOrde
 public theorem canonicalFormsAreClosedAndIdempotent : CanonicalFormsAreClosedAndIdempotent :=
   Closure.canonicalFormsAreClosedAndIdempotent_holds
 
-/-- Proves `MergingAddsCoefficientsAndExponents` (planned while restating the
-product root-reduction conjuncts). -/
-public theorem mergingAddsCoefficientsAndExponents : MergingAddsCoefficientsAndExponents := by
-  sorry
-
 /-- Proves `ConstructorsKeepNegativeBases`. -/
 public theorem constructorsKeepNegativeBases : ConstructorsKeepNegativeBases :=
   Bases.constructorsKeepNegativeBases_of Closure.negationReadsOpposite

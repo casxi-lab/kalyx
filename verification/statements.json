@@ -191,7 +191,7 @@
     {
       "name": "Kalyx.Statements.Terms.MergingAddsCoefficientsAndExponents",
       "theorem": "Kalyx.Proofs.Terms.mergingAddsCoefficientsAndExponents",
-      "module": "Kalyx.Proofs.Terms.Normal",
+      "module": "Kalyx.Proofs.Terms.FreeSymbols",
       "state": "planned"
     },
     {

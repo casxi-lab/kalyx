@@ -4,11 +4,12 @@ public import Kalyx.Statements.Terms
 import Mathlib.Util.CountHeartbeats
 
 /-!
-# Terms: planned proofs for free-symbol scoping and fixed logical bytes
+# Terms: planned proofs for restated and new statements
 
-One theorem for each newly registered statement of `Kalyx.Statements.Terms`
-covering free-symbol scoping, `eval` closed-vs-open behavior, and fixed logical
-bytes of named constants and calls, whose type is exactly that statement.
+One theorem for each planned statement of `Kalyx.Statements.Terms`
+(`MergingAddsCoefficientsAndExponents`, `FreeSymbolsRespectBindings`,
+`EvalRespectsFreeScope`, and `LogicalBytesOfConstantsAndCalls`), whose type is
+exactly that statement.
 
 Every theorem here is planned: its proof is `sorry` until an independent proof
 pull request proves it, and `verification/statements.json` registers it as
@@ -18,6 +19,10 @@ pull request proves it, and `verification/statements.json` registers it as
 namespace Kalyx.Proofs.Terms
 
 open Kalyx.Statements.Terms
+
+/-- Proves `MergingAddsCoefficientsAndExponents`. -/
+public theorem mergingAddsCoefficientsAndExponents : MergingAddsCoefficientsAndExponents := by
+  sorry
 
 /-- Proves `FreeSymbolsRespectBindings`. -/
 public theorem freeSymbolsRespectBindings : FreeSymbolsRespectBindings := by
