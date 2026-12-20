@@ -31,8 +31,10 @@ here.
 
 Rebuilding a canonical term through the constructors from its parts, as the
 accessors give them, gives the term (terms contract, "Idempotence";
-`Term.rebuild`), where the limit admits its exponents
-(`Term.exponentsWithin`).
+`Term.rebuild`), when the exponent limit is positive (`0 < maxExponent`) and
+admits its exponents (`Term.exponentsWithin`). A zero limit is excluded
+because rebuilding a product or a monomial checks the implicit exponent 1 of
+factors that are not powers.
 -/
 
 @[expose] public section

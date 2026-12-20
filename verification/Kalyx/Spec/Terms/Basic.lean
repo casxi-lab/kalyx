@@ -125,14 +125,17 @@ def Result.ofOutcome {α : Type} : Outcome α → Result α
 /-! ## Exponents
 
 An exponent of kalyx is an `i64`. Every exponent that the term core takes or
-computes (the argument of a power, the sum of the exponents of one key in a
-product, the product of two exponents in a power of a power) is checked
-against `maxExponent` and the width of `i64` before it is used: the
-effective bound is the smaller of `maxExponent` and `2⁶³ - 1`, and an
-exponent of a larger magnitude fails with `ResourceLimit` naming
-`max_exponent` (terms contract, "Exponents"). Exponents are integers here, so
-sums and products of exponents are exact before the check, as in kalyx. The
-check decides; it is the first step of a power, before its base is read. -/
+computes (the argument of a power, the exponent of a power operand of a
+product, the sum of the exponents of one key in a product, the exponent of
+every merged item of a product including an unmerged item and the implicit
+exponent 1 of a factor that is not a power, and the product of two exponents
+in a power of a power) is checked against `maxExponent` and the width of `i64`
+before it is used: the effective bound is the smaller of `maxExponent` and
+`2^63 - 1`, and an exponent of a larger magnitude fails with `ResourceLimit`
+naming `max_exponent` (terms contract, "Exponents"). Exponents are integers
+here, so sums and products of exponents are exact before the check, as in
+kalyx. The check decides; it is the first step of a power, before its base is
+read. -/
 
 /-- The default `max_exponent` of a request, 4096 (context contract). -/
 def defaultMaxExponent : ℕ := 4096

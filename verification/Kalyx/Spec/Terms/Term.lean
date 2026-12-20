@@ -23,8 +23,10 @@ since Lean derives it for no nested inductive type, and `==` on terms is that
 equality.
 
 The tree size, the depth and the logical bytes follow the terms contract
-("Size, depth and storage"); the bytes of constants, calls and conditions,
-whose formulas are fixed with these kinds, are parameters (`ByteParams`).
+("Size, depth and storage"); named constants cost the byte length of their
+display name and calls cost their head name plus their arguments plus 4 bytes
+per argument, while only algebraic constants and conditions remain parameters
+(`ByteParams`).
 -/
 
 @[expose] public section
@@ -303,35 +305,42 @@ bit length of the absolute value: the bytes of a rational in the term formula,
 and the storage bytes of a rational in the coefficient fields. -/
 def ratBytes (q : ℚ) : ℕ := q.num.natAbs.size + q.den.size + 3
 
-/-- The logical bytes of the kinds whose formula is fixed with them: of a
-constant, from the constant; of a call, from its head and the bytes of its
-arguments in order; and of a condition, from its shape and the bytes of its
-operands in order. -/
+/-- The logical bytes of the kinds whose formula remains parameterized here:
+of an algebraic constant, by its identity and its type; and of a condition,
+from its shape and the bytes of its operands in order. Named constants and
+calls are computed directly below. -/
 structure ByteParams where
-  /-- The bytes of a constant. -/
-  constant : Constant → ℕ
-  /-- The bytes of a call, from its head and the bytes of its arguments. -/
-  call : Head → List ℕ → ℕ
+  /-- The bytes of an algebraic constant; not read for `pi` and `i`. -/
+  algebraic : Constant -> Nat
   /-- The bytes of a condition, from its shape and the bytes of its operands. -/
-  condition : CondShape → List ℕ → ℕ
+  condition : CondShape -> List Nat -> Nat
+
+/-- The logical bytes of a constant: the UTF-8 byte length of its name for a
+named constant (`1` for `i` and `2` for `pi`), and `p.algebraic` for an
+algebraic constant. -/
+def Constant.bytes (p : ByteParams) : Constant -> Nat
+  | .named c => c.name.utf8ByteSize
+  | c => p.algebraic c
 
 mutual
 
 /-- The logical bytes of a term (TRM-R08), the term formula of the terms
-contract: a number costs the bytes of its value and a symbol the bytes of its
-name; a power costs its base, its exponent written as the rational `k/1` and
-4 for the operator; a product of `m` factors costs its factors and
+contract: a number costs the bytes of its value, a symbol the bytes of its
+name, and a named constant the bytes of its name (`1` for `i`, `2` for `pi`);
+a call costs the bytes of its head name, the bytes of its arguments and 4 per
+argument; a power costs its base, its exponent written as the rational `k/1`
+and 4 for the operator; a product of `m` factors costs its factors and
 `4 (m - 1)` with the coefficient 1, and otherwise its factors, the bytes of
 the coefficient and `4 m`; a sum costs its cores, the bytes of each
 coefficient other than 1 and 4 more, the bytes of the constant when it is not
 0, and 4 for each operator between its parts, its monomials and its constant
-when that is not 0. Constants, calls and conditions cost what the parameters
-give. A shared subterm counts once for each occurrence. -/
-def Term.bytes (p : ByteParams) : Term → ℕ
+when that is not 0. Algebraic constants and conditions cost what `p` gives. A
+shared subterm counts once for each occurrence. -/
+def Term.bytes (p : ByteParams) : Term -> Nat
   | .number q => ratBytes q
-  | .constant c => p.constant c
+  | .constant c => c.bytes p
   | .symbol s => s.utf8ByteSize
-  | .call h args => p.call h (Term.bytesList p args)
+  | .call h args => h.name.utf8ByteSize + (Term.bytesList p args).sum + 4 * args.length
   | .power b k => Term.bytes p b + ratBytes k + 4
   | .product c fs =>
     (Term.bytesList p fs).sum + if c = 1 then 4 * (fs.length - 1) else ratBytes c + 4 * fs.length

@@ -3,6 +3,7 @@ module
 public meta import Kalyx.Spec.Terms.Power
 public meta import Kalyx.Spec.Terms.Call
 public meta import Kalyx.Spec.Terms.Eval
+public meta import Kalyx.Spec.Terms.Algebraic
 
 /-!
 # Replays of the vectors of the term core
@@ -712,5 +713,66 @@ meta def s1024 : E := big [
 
 -- none_parse_76 (parse): `log(exp(x))` is `log(exp(x))`
 #guard same (fn "log" (fn "exp" x)) (fn "log" (fn "exp" x))
+
+/-! ## Free-symbol scoping (`Term.freeSymbols`) -/
+
+meta def tx : Term := .symbol "x"
+meta def ty : Term := .symbol "y"
+meta def tz : Term := .symbol "z"
+meta def tpi : Term := .constant (.named .pi)
+
+-- Constants (3): named, real algebraic, complex algebraic
+#guard Term.freeSymbols tpi == []
+#guard Term.freeSymbols (.constant (.real (AlgebraicId.mk [-1, -1, 0, 1] 0))) == []
+#guard Term.freeSymbols (.constant (.complex (AlgebraicId.mk [2, 0, 0, 1] 0))) == []
+
+-- Calls (3): registered, open piecewise, closed piecewise
+#guard Term.freeSymbols (.call (Head.mk "sin" .registered) [.sum 0 [(1, tx), (1, ty)]]) == ["x", "y"]
+#guard Term.freeSymbols (.call Head.piecewise [.condition (.comparison .gt) [tx, .number 0], ty, tz]) == ["x", "y", "z"]
+#guard Term.freeSymbols (.call Head.piecewise [.condition (.comparison .gt) [tpi, .number 0], .number 1, .number 2]) == []
+
+-- Conditions (3): truth/defined, comparison/property, connectives
+#guard Term.freeSymbols (.condition (.truth true) []) == [] &&
+  Term.freeSymbols (.condition .defined [tx]) == ["x"]
+#guard Term.freeSymbols (.condition (.comparison .lt) [tx, ty]) == ["x", "y"] &&
+  Term.freeSymbols (.condition (.predicate "real") [tz]) == ["z"]
+#guard Term.freeSymbols (.condition .and [
+  .condition .not [.condition (.comparison .eq) [tx, .number 0]],
+  .condition .or [.condition (.predicate "positive") [ty], .condition .defined [tz]]]) == ["x", "y", "z"]
+
+-- Derivative (3): slot-1 skip closed, body x free, order symbol free
+#guard Term.freeSymbols (.call Head.derivative [tpi, tx, .number 1]) == []
+#guard Term.freeSymbols (.call Head.derivative [.power tx 2, tx, .number 1]) == ["x"]
+#guard Term.freeSymbols (.call Head.derivative [tpi, tx, ty]) == ["y"]
+
+-- Substitute (4): closed x^2, partial + RHS free, self-referential RHS, nested shadowing + multi-binding
+#guard Term.freeSymbols (.call Head.substitute [.power tx 2, tx, .number 2]) == []
+#guard Term.freeSymbols (.call Head.substitute [.sum 0 [(1, tx), (1, ty)], tx, tz]) == ["y", "z"]
+#guard Term.freeSymbols (.call Head.substitute [.power tx 2, tx, .sum 1 [(1, tx)]]) == ["x"]
+#guard Term.freeSymbols (.call Head.substitute [
+  .call Head.substitute [.sum 0 [(1, tx), (1, ty), (1, tz)], tx, ty],
+  tx, .number 2, ty, tz]) == ["z", "z"]
+
+/-! ## Principal roots and algebraic embedding (`principalRoot`, `AlgebraicId.embed`) -/
+
+#guard principalRoot 64 6 == .number 2
+#guard principalRoot 4 6 == .call (Head.mk "rootn" .registered) [.number 2, .number 3]
+#guard principalRoot (-4) 2 == .product 2 [.constant (.named .i)]
+#guard principalRoot (-4) 4 == .sum 1 [(1, .constant (.named .i))]
+#guard AlgebraicId.embed (AlgebraicId.mk [-5, 1] 0) false (.constant (.real (AlgebraicId.mk [-5, 1] 0))) == .number 5
+#guard Constant.embed (.complex (AlgebraicId.mk [5, -2, 1] 0)) == .sum 1 [(-2, .constant (.named .i))]
+#guard Constant.embed (.real (AlgebraicId.mk [-2, 0, 0, 0, 1] 0)) ==
+  .product (-1) [.call (Head.mk "rootn" .registered) [.number 2, .number 4]]
+#guard Constant.embed (.complex (AlgebraicId.mk [2, 0, 0, 1] 2)) ==
+  .call (Head.mk "rootn" .registered) [.number (-2), .number 3]
+
+/-! ## Fixed logical bytes of named constants and calls (`Term.bytes`) -/
+
+meta def sampleByteParams : ByteParams := ByteParams.mk (fun _ => 0) (fun _ _ => 0)
+
+#guard Term.bytes sampleByteParams (.constant (.named .i)) == 1 &&
+  Term.bytes sampleByteParams (.constant (.named .pi)) == 2
+#guard Term.bytes sampleByteParams (.call (Head.mk "sin" .registered) [tx]) == 8 &&
+  Term.bytes sampleByteParams (.call (Head.mk "rootn" .registered) [tx, .number 3]) == 20
 
 end Kalyx.SpecTests.Terms
