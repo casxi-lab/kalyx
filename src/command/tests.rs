@@ -91,7 +91,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
 // its order, and no other name after the first of them, so it changes with
 // the table.
 #[test]
-fn the_dispatch_table_holds_all_sixty_five_operations() {
+fn the_dispatch_table_holds_all_sixty_eight_operations() {
     assert_eq!(
         OPERATIONS,
         [
@@ -160,6 +160,9 @@ fn the_dispatch_table_holds_all_sixty_five_operations() {
             ("number-field", CommandOperation::NumberField),
             ("field-element", CommandOperation::FieldElement),
             ("field-value", CommandOperation::FieldValue),
+            ("precision", CommandOperation::Precision),
+            ("ball", CommandOperation::Ball),
+            ("round", CommandOperation::Round),
         ]
     );
     for (name, operation) in OPERATIONS {
@@ -210,9 +213,18 @@ fn the_dispatch_table_holds_all_sixty_five_operations() {
             "ineq" | "rel-and" | "rel-or" | "rel-not" => "`Answer::RealRelation`",
             "number-field" => "`Answer::NumberField`",
             "field-element" => "`Answer::FieldElement`",
+            "precision" => "`Answer::Precision`",
+            "ball" => "`Answer::RealBall` or `Answer::ComplexBall`",
+            "round" => "`Answer::RoundedReal`",
             _ => "`Answer::Term`",
         };
-        let expected_since = if i < 3 { "`v0.1.0`" } else { "`v0.2.0`" };
+        let expected_since = if i < 3 {
+            "`v0.1.0`"
+        } else if i < 65 {
+            "`v0.2.0`"
+        } else {
+            "`v0.3.0`"
+        };
         assert_eq!(row[3], expected_result, "{row:?}");
         assert_eq!(row[4], expected_since, "{row:?}");
     }
@@ -1326,7 +1338,7 @@ fn every_nested_category_writes_its_frame_in_the_location() {
 /// $B = 181 + K + Q + M + 20 + d \cdot (N + 22)$.
 const K: u64 = 24;
 const Q: u64 = 24;
-const M: u64 = 684;
+const M: u64 = 708;
 const N: u64 = 20;
 const B: u64 = 181 + K + Q + M + 20 + (NESTED_FRAMES as u64) * (N + 22);
 
@@ -1725,10 +1737,10 @@ fn longest_message() -> u64 {
 // operation; the contract states these values and $B$.
 #[test]
 fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
-    assert_eq!(B, 975);
+    assert_eq!(B, 999);
     const { assert!(B <= 65_536) };
     assert_eq!(longest_message(), M, "the longest message of the sources");
-    assert!(CONTRACT.contains("$B = 975$"), "the contract states B");
+    assert!(CONTRACT.contains("$B = 999$"), "the contract states B");
     let d = NESTED_FRAMES as u64;
     for (quantity, value) in [("K", K), ("Q", Q), ("M", M), ("d", d), ("N", N)] {
         let stated = format!("${quantity} = {value}$");
@@ -1864,6 +1876,10 @@ fn answer_variant(answer: &Answer) -> &'static str {
         Answer::RealRelation(_) => "RealRelation",
         Answer::NumberField(_) => "NumberField",
         Answer::FieldElement(_) => "FieldElement",
+        Answer::Precision(_) => "Precision",
+        Answer::RealBall(_) => "RealBall",
+        Answer::ComplexBall(_) => "ComplexBall",
+        Answer::RoundedReal(_) => "RoundedReal",
     }
 }
 
@@ -1894,6 +1910,10 @@ fn answer_kind(answer: &Answer) -> &'static str {
         Answer::RealRelation(_) => "relation",
         Answer::NumberField(_) => "number-field",
         Answer::FieldElement(_) => "field-element",
+        Answer::Precision(_) => "precision",
+        Answer::RealBall(_) => "real-ball",
+        Answer::ComplexBall(_) => "complex-ball",
+        Answer::RoundedReal(_) => "rounded-real",
     }
 }
 
@@ -2178,6 +2198,50 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
     else {
         panic!("expected Answer::FieldElement");
     };
+    let precision_settled = execute(
+        &Request::new("precision", "", "53").with_operand("rounding", "nearest"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap();
+    let Settled::Value(precision_answer @ Answer::Precision(_)) = precision_settled else {
+        panic!("expected Answer::Precision");
+    };
+    let real_ball_settled = execute(
+        &Request::new("ball", "", "16")
+            .with_operand("real_lower", "1")
+            .with_operand("real_upper", "2"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap();
+    let Settled::Value(real_ball_answer @ Answer::RealBall(_)) = real_ball_settled else {
+        panic!("expected Answer::RealBall");
+    };
+    let complex_ball_settled = execute(
+        &Request::new("ball", "", "16")
+            .with_operand("real_lower", "1")
+            .with_operand("real_upper", "2")
+            .with_operand("imag_lower", "0")
+            .with_operand("imag_upper", "0"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap();
+    let Settled::Value(complex_ball_answer @ Answer::ComplexBall(_)) = complex_ball_settled else {
+        panic!("expected Answer::ComplexBall");
+    };
+    let rounded_real_settled = execute(
+        &Request::new("round", "", "7/4")
+            .with_operand("bits", "2")
+            .with_operand("rounding", "nearest"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap();
+    let Settled::Value(rounded_real_answer @ Answer::RoundedReal(_)) = rounded_real_settled else {
+        panic!("expected Answer::RoundedReal");
+    };
     let answers = [
         Answer::Term(symbol.clone()),
         Answer::Divrem(super::DivremAnswer {
@@ -2209,6 +2273,10 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         real_relation_answer,
         number_field_answer,
         field_element_answer,
+        precision_answer,
+        real_ball_answer,
+        complex_ball_answer,
+        rounded_real_answer,
     ];
     let listed: Vec<&str> = answers.iter().map(answer_variant).collect();
     assert_eq!(
@@ -2344,6 +2412,22 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
                 "the answer `Answer::FieldElement`".to_owned(),
                 "the input grammar reads it back",
             ),
+            "`precision`" => (
+                "the answer `Answer::Precision`".to_owned(),
+                "a display grammar reads it back",
+            ),
+            "`real-ball`" => (
+                "the answer `Answer::RealBall`".to_owned(),
+                "a display grammar reads it back",
+            ),
+            "`complex-ball`" => (
+                "the answer `Answer::ComplexBall`".to_owned(),
+                "a display grammar reads it back",
+            ),
+            "`rounded-real`" => (
+                "the answer `Answer::RoundedReal`".to_owned(),
+                "a display grammar reads it back",
+            ),
             "`algebraic-constant`" => (
                 "a shape in a term, `TermKind::Constant` (real algebraic constant)".to_owned(),
                 "the input grammar reads it back",
@@ -2393,7 +2477,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
 // command-contract completeness wording invariants together.
 #[test]
 fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
-    the_dispatch_table_holds_all_sixty_five_operations();
+    the_dispatch_table_holds_all_sixty_eight_operations();
     the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape();
     assert!(
         CONTRACT.contains("An answer whose completeness is partial or unsolved,"),
@@ -2444,8 +2528,8 @@ fn value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass() {
     a_fallback_line_with_d_nested_frames_fits_its_bound();
 }
 
-// Checks the 37 value kinds, all 65 registered operations, updated
-// fallback-line bounds (M = 684, B = 975 <= 65,536), and public API lists.
+// Checks the 41 value kinds, all 68 registered operations, updated
+// fallback-line bounds (M = 708, B = 999 <= 65,536), and public API lists.
 #[test]
 fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
     value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass();
@@ -2453,13 +2537,13 @@ fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
         SEMANTICS,
         "| Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |",
     );
-    assert_eq!(rows.len(), 37);
-    assert_eq!(OPERATIONS.len(), 65);
-    assert_eq!((M, B), (684, 975));
+    assert_eq!(rows.len(), 41);
+    assert_eq!(OPERATIONS.len(), 68);
+    assert_eq!((M, B), (708, 999));
 }
 
-// Verifies the 65-operation dispatch table, 37 value kinds, fallback-line
-// bounds (M = 684, B = 975 <= 65,536), nested category invariants (`ineq` in
+// Verifies the 68-operation dispatch table, 41 value kinds, fallback-line
+// bounds (M = 708, B = 999 <= 65,536), nested category invariants (`ineq` in
 // `OPERATIONS`, `CATEGORY_NAMES` disjoint), and public API lists (`real_sets`,
 // `Endpoint`).
 #[test]
@@ -3941,4 +4025,313 @@ fn guarantee_heuristic_displays_as_heuristic() {
     let keyword = guarantee_keyword(value);
     assert_eq!(keyword, "heuristic");
     assert!(keyword.bytes().all(|b| b.is_ascii_lowercase()));
+}
+
+#[test]
+fn field9_pure_integer_matches_all_24_worked_examples() {
+    use super::numerical::{compute_real_component_decimal, midpoint_significant_digits};
+    use crate::number::{Integer, Rational};
+
+    assert_eq!(midpoint_significant_digits(1), 1);
+    assert_eq!(midpoint_significant_digits(30), 9);
+    assert_eq!(midpoint_significant_digits(40), 12);
+    assert_eq!(midpoint_significant_digits(53), 15);
+    assert_eq!(midpoint_significant_digits(4096), 1233);
+
+    fn q_str(num: &str, den: &str) -> Rational {
+        let mut c = context(Limits::new().with_max_work(10_000_000));
+        let n = crate::syntax::parse(num, &mut c)
+            .unwrap()
+            .as_number()
+            .unwrap()
+            .numerator()
+            .clone();
+        let d = crate::syntax::parse(den, &mut c)
+            .unwrap()
+            .as_number()
+            .unwrap()
+            .numerator()
+            .clone();
+        Rational::new(n, d, &mut c).unwrap()
+    }
+
+    fn q_pow2(num: i128, shift: usize) -> Rational {
+        let mut c = context(Limits::new().with_max_work(10_000_000));
+        let n = if num >= 0 {
+            let hi = (num >> 64) as u64;
+            let lo = num as u64;
+            let mut v = Integer::from(hi);
+            v = v.shl_bits(64);
+            v.add(&Integer::from(lo), &mut c).unwrap()
+        } else {
+            let mag = (-num) as u128;
+            let hi = (mag >> 64) as u64;
+            let lo = mag as u64;
+            let mut v = Integer::from(hi);
+            v = v.shl_bits(64);
+            v.add(&Integer::from(lo), &mut c).unwrap().negated()
+        };
+        let d = Integer::from(1_u64).shl_bits(shift);
+        Rational::new(n, d, &mut c).unwrap()
+    }
+
+    fn q_expr(expr: &str) -> Rational {
+        let mut c = context(
+            Limits::new()
+                .with_max_work(10_000_000)
+                .with_max_integer_bits(4096),
+        );
+        crate::syntax::parse(expr, &mut c)
+            .unwrap()
+            .as_number()
+            .unwrap()
+            .clone()
+    }
+
+    let real_cases: [(&str, Rational, Rational, u64, &str); 22] = [
+        ("E01", q_str("3", "2"), q_str("3", "2"), 15, "1.5 +/- 0"),
+        (
+            "E02",
+            q_pow2(6_369_051_672_525_772, 52),
+            q_pow2(6_369_051_672_525_773, 52),
+            15,
+            "1.4142135623731 +/- 5.1e-15",
+        ),
+        (
+            "E03",
+            q_pow2(3_373_259_426, 30),
+            q_pow2(3_373_259_427, 30),
+            9,
+            "3.14159265 +/- 4.4e-9",
+        ),
+        (
+            "E04",
+            q_pow2(-762_123_384_786, 40),
+            q_pow2(-762_123_384_785, 40),
+            12,
+            "-0.69314718056 +/- 8e-13",
+        ),
+        ("E05", q_str("0", "1"), q_str("0", "1"), 15, "0 +/- 0"),
+        ("E06", q_str("-1", "1"), q_str("2", "1"), 10, "0.5 +/- 1.5"),
+        ("E07", q_expr("-1"), q_expr("1 + 1/10^20"), 15, "0 +/- 1.1"),
+        (
+            "E08",
+            q_expr("(10^12 - 1)/10^62"),
+            q_expr("(10^12 + 1)/10^62"),
+            10,
+            "1e-50 +/- 1e-62",
+        ),
+        (
+            "E09",
+            q_expr("-(10^12 + 1)*10^38"),
+            q_expr("-(10^12 - 1)*10^38"),
+            10,
+            "-1e+50 +/- 1e+38",
+        ),
+        (
+            "E10",
+            q_str("1", "1"),
+            q_str("1000", "1"),
+            6,
+            "500.5 +/- 500",
+        ),
+        (
+            "E11",
+            q_str("1", "3"),
+            q_str("1", "3"),
+            6,
+            "0.333333 +/- 3.4e-7",
+        ),
+        (
+            "E12",
+            q_str("99996", "10000"),
+            q_str("99998", "10000"),
+            4,
+            "10 +/- 0.0004",
+        ),
+        (
+            "E13",
+            q_str("12345", "10000"),
+            q_str("12345", "10000"),
+            4,
+            "1.234 +/- 0.0005",
+        ),
+        (
+            "E14",
+            q_str("12355", "10000"),
+            q_str("12355", "10000"),
+            4,
+            "1.236 +/- 0.0005",
+        ),
+        (
+            "E15a",
+            q_expr("1 - 995/10^12"),
+            q_expr("1 + 995/10^12"),
+            10,
+            "1 +/- 1e-9",
+        ),
+        ("E16a", q_expr("-1"), q_expr("1 + 4/10000"), 4, "0 +/- 1.1"),
+        (
+            "E16b",
+            q_expr("-1"),
+            q_expr("1 + 5/10000"),
+            4,
+            "0.00025 +/- 1.1",
+        ),
+        ("E18", q_str("-1", "3"), q_str("1", "3"), 6, "0 +/- 0.34"),
+        (
+            "E19",
+            q_str("1", "10000"),
+            q_str("1", "10000"),
+            4,
+            "0.0001 +/- 0",
+        ),
+        (
+            "E20",
+            q_str("1", "100000"),
+            q_str("1", "100000"),
+            4,
+            "1e-5 +/- 0",
+        ),
+        (
+            "E21",
+            q_str("1000000", "1"),
+            q_str("1000000", "1"),
+            4,
+            "1000000 +/- 0",
+        ),
+        (
+            "E22",
+            q_str("10000000", "1"),
+            q_str("10000000", "1"),
+            4,
+            "1e+7 +/- 0",
+        ),
+    ];
+
+    for (cid, lo, hi, d, expected) in &real_cases {
+        let mut c = context(Limits::new().with_max_work(10_000_000));
+        let (mid, rad) = compute_real_component_decimal(lo, hi, *d, &mut c).unwrap();
+        let actual = format!("{mid} +/- {rad}");
+        assert_eq!(actual, *expected, "case {cid}");
+        assert!(c.work_used() > 0, "case {cid} must charge work");
+    }
+
+    // Complex cases E15b and E17.
+    let mut c = context(Limits::new().with_max_work(10_000_000));
+    let (mr, rr) =
+        compute_real_component_decimal(&q_str("0", "1"), &q_str("0", "1"), 8, &mut c).unwrap();
+    let (mi, ri) = compute_real_component_decimal(
+        &q_expr("314159265/10^8"),
+        &q_expr("314159266/10^8"),
+        8,
+        &mut c,
+    )
+    .unwrap();
+    assert_eq!(
+        format!("({mr} +/- {rr}, {mi} +/- {ri})"),
+        "(0 +/- 0, 3.1415927 +/- 5e-8)"
+    );
+
+    let (mr, rr) =
+        compute_real_component_decimal(&q_str("3", "2"), &q_str("3", "2"), 15, &mut c).unwrap();
+    let (mi, ri) =
+        compute_real_component_decimal(&q_str("0", "1"), &q_str("0", "1"), 15, &mut c).unwrap();
+    assert_eq!(
+        format!("({mr} +/- {rr}, {mi} +/- {ri})"),
+        "(1.5 +/- 0, 0 +/- 0)"
+    );
+}
+
+#[test]
+fn numerical_answer_lines_serialize_with_exact_limits_and_cancellation() {
+    use crate::context::Storage;
+
+    let cases: [(&str, Request, usize); 4] = [
+        (
+            "precision",
+            Request::new("precision", "", "16").with_operand("rounding", "nearest"),
+            8,
+        ),
+        (
+            "real-ball",
+            Request::new("ball", "", "16")
+                .with_operand("real_lower", "3/2")
+                .with_operand("real_upper", "3/2"),
+            9,
+        ),
+        (
+            "complex-ball",
+            Request::new("ball", "", "16")
+                .with_operand("real_lower", "3/2")
+                .with_operand("real_upper", "3/2")
+                .with_operand("imag_lower", "0")
+                .with_operand("imag_upper", "0"),
+            9,
+        ),
+        (
+            "rounded-real",
+            Request::new("round", "", "7/4")
+                .with_operand("bits", "2")
+                .with_operand("rounding", "nearest"),
+            8,
+        ),
+    ];
+
+    for (case_id, req, expected_fields) in cases {
+        let mut exec_ctx = context(Limits::new());
+        let out = execute(&req, &mut exec_ctx);
+        assert!(out.result().is_ok(), "case {case_id}");
+
+        let probe = CountingProbe::never();
+        let mut measure_ctx = observed(Limits::new(), &probe);
+        let bytes = serialize(&out, &mut measure_ctx).unwrap();
+        let text = std::str::from_utf8(&bytes).unwrap();
+        let fields = fields_of(text);
+        assert_eq!(fields.len(), expected_fields, "case {case_id}: {text}");
+        let len = bytes.len() as u64;
+        let work = measure_ctx.work_used();
+        let total_points = probe.polls();
+        assert_eq!(measure_ctx.output_used(), len, "case {case_id}");
+        assert_eq!(measure_ctx.retained(), Storage::ZERO, "case {case_id}");
+
+        let mut exact_ctx = context(Limits::new().with_max_output_bytes(len).with_max_work(work));
+        let exact_bytes = serialize(&out, &mut exact_ctx).unwrap();
+        assert_eq!(exact_bytes, bytes, "case {case_id}");
+        assert_eq!(exact_ctx.output_used(), len, "case {case_id}");
+        assert_eq!(exact_ctx.retained(), Storage::ZERO, "case {case_id}");
+
+        let mut tight_out = context(Limits::new().with_max_output_bytes(len - 1));
+        let err = serialize(&out, &mut tight_out).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit, "case {case_id}");
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::OutputBytes),
+            "case {case_id}"
+        );
+        assert_eq!(tight_out.retained(), Storage::ZERO, "case {case_id}");
+
+        let mut tight_work = context(Limits::new().with_max_work(work - 1));
+        let w_err = serialize(&out, &mut tight_work).unwrap_err();
+        assert_eq!(w_err.kind(), ErrorKind::ResourceLimit, "case {case_id}");
+        assert_eq!(
+            w_err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Work),
+            "case {case_id}"
+        );
+        assert_eq!(tight_work.retained(), Storage::ZERO, "case {case_id}");
+
+        for k in 1..=total_points {
+            let cancel_probe = CountingProbe::after(k - 1);
+            let mut c_ctx = observed(Limits::new(), &cancel_probe);
+            let c_err = serialize(&out, &mut c_ctx).unwrap_err();
+            assert_eq!(
+                c_err.kind(),
+                ErrorKind::Cancelled,
+                "case {case_id}: cancel k={k}"
+            );
+            assert_eq!(cancel_probe.polls(), k, "case {case_id}: polls k={k}");
+            assert_eq!(c_ctx.retained(), Storage::ZERO, "case {case_id}");
+        }
+    }
 }

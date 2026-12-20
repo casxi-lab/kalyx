@@ -36,8 +36,11 @@ crate-wide precision-escalation driver (`escalate_precision`, `AttemptOutcome`,
 production caller (`approximate`, `CertifiedEnclosure`), and the 360 frozen
 offline reference rows (`tests/fixtures/mpmath-elementary.tsv`,
 `tests/fixtures/mpmath-registry-random.tsv`, and
-`tests/fixtures/dlmf-elementary.tsv`). The numerical commands (`precision`,
-`ball`, `round`, `approx`) follow in release 0.3.
+`tests/fixtures/dlmf-elementary.tsv`), and the command-entry numerical
+operations (`precision`, `ball`, and `round`) together with byte-charged P0
+display and pure-integer field-9 decimal approximation for `precision`,
+`real-ball`, `complex-ball`, and `rounded-real`. The `approx` command follows
+in release 0.3.
 
 ## Core rules
 
@@ -482,6 +485,137 @@ releases without ambiguity:
 | Hypergeometric evaluator model charging and final outward rounding | `0.5` | Modeled together with zero deviations when the hypergeometric evaluator is ported in release 0.5. |
 | Three framework-level mutants (`insufficient-precision-as-error`, `negative-tolerance-accepted`, `guard-sequence-not-increasing`) | `0.3` (tier A1) | Explicitly removed from the `series-summation` A3 mutant list (they belong to assessment, `Precision::with_tolerances`, and the guard-bit loop) and covered by three explicit tier A1 negative tests in the release 0.3 evaluation framework; re-attached to a proof target only if the framework is ever upgraded to tier A3. |
 
+## Command interface
+
+The command entry registers three numerical value-construction operations in
+the single dispatch table (`src/command/dispatch.rs`, implemented in
+`src/command/numerical.rs`). None of these three operations reads
+`request.variable`. Precision and rounding are explicit operand roles only and
+are never stored in `Settings` or `Context`; `Settings` remains an empty
+`#[non_exhaustive]` record whose non-default values fail with
+`FaultKind::Unsupported`.
+
+- **`precision` (arities 2, 4, 6, 7).** `input` holds `bits` (positive `u32`);
+  required role `rounding` holds `nearest`, `down`, `up`, `zero`, or `away`;
+  optional paired roles `abs_tolerance` and `rel_tolerance` (closed rational
+  expressions), optional paired roles `initial_guard_bits` and `max_guard_bits`
+  (`u32`), and optional `max_iterations` (`usize`) must appear in nested
+  prefixes matching arities 2, 4, 6, or 7. Any other combination of optional
+  roles fails with `FaultKind::Syntax`. Invalid `bits == 0`, negative or
+  both-zero tolerances, or `initial_guard_bits > max_guard_bits` fail with
+  `FaultKind::OutsideDomain`. Returns `Answer::Precision`.
+- **`ball` (arities 3, 5).** `input` holds `bits` (positive `u32`); required
+  roles `real_lower` and `real_upper` hold closed rational expressions;
+  optional paired roles `imag_lower` and `imag_upper` hold closed rational
+  expressions. Providing only one imaginary bound fails with
+  `FaultKind::Syntax`. Reversed real or imaginary endpoints (`lower > upper`)
+  propagate `FaultKind::InvalidInterval` from `RealBall::from_bounds`. Arity 3
+  returns `Answer::RealBall` and arity 5 returns `Answer::ComplexBall`, each
+  carrying `Guarantee::Certified`, `working_bits == bits`, and
+  `NumericMethod::Ball`.
+- **`round` (arity 3).** `input` holds a closed rational expression; required
+  role `bits` holds a positive `u32`; required role `rounding` holds a
+  `Rounding` keyword. Returns `Answer::RoundedReal` via `round_rational`.
+
+### Mathematical states of approximate evaluation
+
+Approximate evaluation (`approx`, planned next in release 0.3) settles
+non-converged mathematical outcomes to `Settled::State` (emitting 5-field
+`state` lines without a trailing decimal field) and never reports insufficient
+precision as an error:
+
+- **Insufficient precision (`NumericStatus::InsufficientPrecision` ->
+  `MathState::NotConverged`).** Tolerance assessment (`assess_real` or
+  `assess_complex`) determined that the certified enclosure width exceeded
+  `absolute_tolerance + relative_tolerance * max(|lower|, |upper|)` even after
+  exhausting the configured guard-bit ceiling (`precision.max_guard_bits()` or
+  `max_integer_bits`).
+- **Indeterminate domain (`NumericStatus::IndeterminateDomain` ->
+  `MathState::Undecided`).** An enclosure straddled a pole, zero divisor, or
+  branch cut so membership could not be certified at the available precision.
+- **Iteration limit (`NumericStatus::IterationLimit` ->
+  `MathState::IterationLimit`).** An explicit series or method iteration cap
+  (`precision.max_iterations()`) was reached; the precision-escalation driver
+  stops immediately without escalating guard bits.
+- **Missing bracket (`NumericStatus::NoBracket` ->
+  `MathState::NotApplicable`).** A required bracketing precondition (such as a
+  certified sign change across endpoints) was not established, or a bounded
+  evaluation method does not apply to the input.
+
+## Display
+
+All four numerical value kinds format deterministically as printable ASCII
+through `kalyx::command::serialize`, charging every emitted output byte via
+`Context::charge_output` before writing and returning `ResourceLimit` with zero
+partial output whenever `max_output_bytes`, `max_work`, or `max_integer_bits`
+is exceeded.
+
+1. **`precision` (8-field `answer` line, `Answer::Precision`).**
+   Field 6 display grammar:
+   `bits: <b>; rounding: <r>; abs: <a>; rel: <rel>; guards: <i>..<m>; iterations: <n>`
+   where `<b>`, `<i>`, `<m>`, and `<n>` are unsigned decimal integers, `<r>` is
+   one of `nearest`, `down`, `up`, `zero`, `away`, and `<a>`, `<rel>` are
+   canonical rational literals checked against `max_integer_bits`.
+2. **`real-ball` (9-field `answer` line, `Answer::RealBall`).**
+   - Field 6 display grammar (readable back):
+     `[<lo>, <hi>]; guarantee: <g>; bits: <b>; working_bits: <w>; method: <m>`
+     where `<lo>` and `<hi>` are canonical rationals checked against
+     `max_integer_bits`, `<g>` is a `Guarantee` keyword (`exact`, `certified`,
+     `estimated`, or `heuristic`), `<b>` and `<w>` are positive decimal
+     integers, and `<m>` is one of the 19 lowercase ASCII `NumericMethod`
+     keywords listed in [Elementary kernel dispatch and method echo](#elementary-kernel-dispatch-and-method-echo)
+     (all strictly at most 16 bytes; longest is 13 bytes, verified by
+     `all_method_keywords_are_lowercase_ascii_within_16_bytes`). Direct `ball`
+     results emit `guarantee: certified; bits: <b>; working_bits: <b>; method: ball`.
+   - Field 9 (display-only, exempt from read-back): `<mid> +/- <rad>`.
+3. **`complex-ball` (9-field `answer` line, `Answer::ComplexBall`).**
+   - Field 6 display grammar (readable back):
+     `([<rlo>, <rhi>], [<ilo>, <ihi>]); guarantee: <g>; bits: <b>; working_bits: <w>; method: <m>`
+     Always written as a parenthesized pair of intervals (distinct from Rust
+     `ComplexBall::fmt`), with the same metadata suffix and 16-byte method
+     keyword list as `real-ball`. Direct `ball` results emit
+     `guarantee: certified; bits: <b>; working_bits: <b>; method: ball`.
+   - Field 9 (display-only, exempt from read-back):
+     `(<mid_re> +/- <rad_re>, <mid_im> +/- <rad_im>)` unconditionally even when
+     the imaginary interval is `[0, 0]`.
+4. **`rounded-real` (8-field `answer` line, `Answer::RoundedReal`).**
+   Field 6 display grammar:
+   `<v>; bits: <b>; rounding: <r>; relation: <Less|Equal|Greater>`
+   where `<v>` is a canonical rational checked against `max_integer_bits`,
+   `<b>` is a positive decimal integer, `<r>` is a `Rounding` keyword, and
+   `relation` compares the rounded value to the exact input.
+
+### Pure-integer field-9 charging specification
+
+Field 9 is computed in `src/command/numerical.rs` using scratch `Integer`
+operations in `src/number.rs` with zero floating-point types or formatting:
+
+- **`10^k` exponentiation.** Computed by binary exponentiation (squaring from
+  the least-significant bit of `k`). `k == 0` charges `1` work unit; every
+  scratch multiplication charges $W(a) \cdot W(b)$ work units.
+- **Intermediate scratch fractions.** Intermediate sums (`lo + hi`), midpoint
+  distances (`hi - M`, `M - lo`), and scaled ratios (`A / B`) are kept as
+  unreduced exact integer pairs without intermediate GCD reduction.
+- **Bit lengths, comparisons, and decimal conversion.** Each `floor_log10`
+  call charges `1` work unit for its bit-length estimate; each scratch integer
+  comparison charges `1` work unit; decimal string conversion of a scratch
+  integer `q` charges $W(q)$ work units. Scratch integers are not checked
+  against `max_integer_bits`.
+- **Component and output charging order.** For `complex-ball`, the real
+  component `(mid_re, rad_re)` is computed completely before the imaginary
+  component `(mid_im, rad_im)`. After all integer work charges for the
+  component(s) succeed, output bytes are charged in emission order via
+  `Context::charge_output` (`mid`, `" +/- "`, `rad`, plus `"("`, `", "`, `")"`
+  for `complex-ball`), returning no partial output on any limit, deadline, or
+  cancellation error.
+
+Display determinism, byte charging, `ResourceLimit` zero-partial-output,
+display-grammar parse-back, and field-9 worked examples are verified by:
+
+- `tests/command.rs::numerical_value_kinds_display_determinism_and_output_bounds`
+- `tests/command.rs::numerical_value_kinds_display_grammar_parses_back`
+- `tests/command.rs::numerical_field9_worked_examples_and_canonical_grammar`.
+
 ## Extractability
 
 The numerical kernel follows the
@@ -513,7 +647,7 @@ src/numerical/elementary.rs
 
 | Capability | Planned release | Notes |
 | --- | --- | --- |
-| Numerical commands (`precision`, `ball`, `round`, `approx`) | 0.3 | Next change of release 0.3; numerical kernel, evaluation framework, result types, method echo, single precision driver, and offline reference fixtures are implemented above. |
+| Numerical `approx` command (`approx`) | 0.3 | Next change of release 0.3; `precision`, `ball`, and `round` commands and P0 display are implemented above. |
 | Midpoint-radius balls | 0.5 | Deferred to evaluation and admissibility review in release 0.5; release 0.3 uses rational-endpoint enclosures. |
 | Binary splitting and hypergeometric series | 0.5 | Deferred to evaluator families in release 0.5. |
 | Four numerical evaluator families (asymptotic expansion, recurrences and continued fractions, binary splitting, hypergeometric evaluation) | 0.5 | Deferred to special-function evaluation in release 0.5. |

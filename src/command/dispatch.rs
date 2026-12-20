@@ -161,10 +161,16 @@ pub(super) enum CommandOperation {
     FieldElement,
     /// `field-value`: complex algebraic evaluation of a field element in `field`.
     FieldValue,
+    /// `precision`: numerical precision, rounding, tolerance, guard-bit and iteration configuration.
+    Precision,
+    /// `ball`: certified real (arity 3) or complex (arity 5) rational-endpoint enclosure.
+    Ball,
+    /// `round`: exact dyadic rounding of a closed rational with comparison relation.
+    Round,
 }
 
 /// The dispatch table: each operation and its name.
-pub(super) const OPERATIONS: [(&str, CommandOperation); 65] = [
+pub(super) const OPERATIONS: [(&str, CommandOperation); 68] = [
     ("eval", CommandOperation::Eval),
     ("expand", CommandOperation::Expand),
     ("diff", CommandOperation::Diff),
@@ -230,6 +236,9 @@ pub(super) const OPERATIONS: [(&str, CommandOperation); 65] = [
     ("number-field", CommandOperation::NumberField),
     ("field-element", CommandOperation::FieldElement),
     ("field-value", CommandOperation::FieldValue),
+    ("precision", CommandOperation::Precision),
+    ("ball", CommandOperation::Ball),
+    ("round", CommandOperation::Round),
 ];
 
 /// The signature with one required role `"embedding"`.
@@ -494,6 +503,74 @@ const AT_SIGNATURE: Signature = Signature {
     }],
 };
 
+/// The signature of `precision`: required `"rounding"` and optional paired
+/// tolerances, guard bits, and `"max_iterations"`.
+const PRECISION_SIGNATURE: Signature = Signature {
+    roles: &[
+        Role {
+            name: "rounding",
+            presence: Presence::Required,
+        },
+        Role {
+            name: "abs_tolerance",
+            presence: Presence::Optional,
+        },
+        Role {
+            name: "rel_tolerance",
+            presence: Presence::Optional,
+        },
+        Role {
+            name: "initial_guard_bits",
+            presence: Presence::Optional,
+        },
+        Role {
+            name: "max_guard_bits",
+            presence: Presence::Optional,
+        },
+        Role {
+            name: "max_iterations",
+            presence: Presence::Optional,
+        },
+    ],
+};
+
+/// The signature of `ball`: required `"real_lower"` and `"real_upper"`, and
+/// optional paired `"imag_lower"` and `"imag_upper"`.
+const BALL_SIGNATURE: Signature = Signature {
+    roles: &[
+        Role {
+            name: "real_lower",
+            presence: Presence::Required,
+        },
+        Role {
+            name: "real_upper",
+            presence: Presence::Required,
+        },
+        Role {
+            name: "imag_lower",
+            presence: Presence::Optional,
+        },
+        Role {
+            name: "imag_upper",
+            presence: Presence::Optional,
+        },
+    ],
+};
+
+/// The signature of `round`: required `"bits"` and `"rounding"`.
+const ROUND_SIGNATURE: Signature = Signature {
+    roles: &[
+        Role {
+            name: "bits",
+            presence: Presence::Required,
+        },
+        Role {
+            name: "rounding",
+            presence: Presence::Required,
+        },
+    ],
+};
+
 /// The names of the nested categories: the fixed steps of the library that
 /// an operation enters and that are not operations of the dispatch table. A
 /// nested frame of an error takes the name of the operation that its step
@@ -531,7 +608,7 @@ pub(super) fn lookup(name: &str) -> Result<(&'static str, CommandOperation)> {
     Err(Error::new(
         FaultKind::Unsupported,
         None,
-        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element and field-value",
+        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball and round",
     ))
 }
 
@@ -596,6 +673,9 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         CommandOperation::At | CommandOperation::Contains => AT_SIGNATURE,
         CommandOperation::NumberField => EMBEDDING_SIGNATURE,
         CommandOperation::FieldElement | CommandOperation::FieldValue => FIELD_SIGNATURE,
+        CommandOperation::Precision => PRECISION_SIGNATURE,
+        CommandOperation::Ball => BALL_SIGNATURE,
+        CommandOperation::Round => ROUND_SIGNATURE,
     }
 }
 
@@ -676,6 +756,9 @@ pub(super) fn run(
         CommandOperation::NumberField => number_field(name, &table, request, context),
         CommandOperation::FieldElement => field_element(name, &table, request, context),
         CommandOperation::FieldValue => field_value(name, &table, request, context),
+        CommandOperation::Precision => super::numerical::precision(name, &table, request, context),
+        CommandOperation::Ball => super::numerical::ball(name, &table, request, context),
+        CommandOperation::Round => super::numerical::round(name, &table, request, context),
     }
 }
 

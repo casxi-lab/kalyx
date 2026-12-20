@@ -44,13 +44,14 @@ const LIMIT_FIELDS: usize = 9;
 
 /// The usage text, written for `--help` and after a usage error.
 const USAGE_TEXT: &str = "\
-Usage: kalyx [--limits LIMITS] OPERATION [VARIABLE] INPUT
+Usage: kalyx [--limits LIMITS] [--operand ROLE=TEXT]... OPERATION [VARIABLE] INPUT
        kalyx
        kalyx --version
        kalyx --help
 
 With an operation, runs one request: eval INPUT, expand VARIABLE INPUT or
-diff VARIABLE INPUT. Without arguments, reads one request from each line of
+diff VARIABLE INPUT, with optional repeatable --operand ROLE=TEXT entries
+before the operation. Without arguments, reads one request from each line of
 standard input: OPERATION, VARIABLE, INPUT and optionally LIMITS, separated
 by tabs. LIMITS is - or field=value settings separated by ;, such as
 max_work=1000;max_depth=32. Writes one result line per request to standard
@@ -145,8 +146,8 @@ fn write_text(text: &str) -> u8 {
 /// # Errors
 ///
 /// The usage problem, when an argument is not UTF-8, names an unknown
-/// option, or gives `--limits` without a valid value or without an
-/// operation, or an operation without an input or with more than two
+/// option, or gives `--limits` or `--operand` without a valid value or without
+/// an operation, or an operation without an input or with more than two
 /// operands.
 fn invocation(arguments: Vec<OsString>) -> Result<Invocation, &'static str> {
     let mut texts = Vec::with_capacity(arguments.len());
@@ -157,35 +158,66 @@ fn invocation(arguments: Vec<OsString>) -> Result<Invocation, &'static str> {
         }
     }
     match texts.as_slice() {
-        [] => Ok(Invocation::Lines),
-        [only] if only == "--version" => Ok(Invocation::Version),
-        [only] if only == "--help" || only == "-h" => Ok(Invocation::Help),
-        [only] if only == "--limits" => Err("--limits needs a value"),
-        [option, spec, rest @ ..] if option == "--limits" => match limits_of(spec) {
-            Ok(limits) => single(rest, limits),
-            Err(problem) => Err(problem),
-        },
-        rest => single(rest, Limits::new()),
+        [] => return Ok(Invocation::Lines),
+        [only] if only == "--version" => return Ok(Invocation::Version),
+        [only] if only == "--help" || only == "-h" => return Ok(Invocation::Help),
+        _ => {}
     }
+    let mut limits = Limits::new();
+    let mut saw_limits = false;
+    let mut operands: Vec<(&str, &str)> = Vec::new();
+    let mut index = 0;
+    while index < texts.len() {
+        let current = texts[index].as_str();
+        if current == "--limits" {
+            if saw_limits {
+                return Err("--limits may not be repeated");
+            }
+            let Some(spec) = texts.get(index + 1) else {
+                return Err("--limits needs a value");
+            };
+            limits = limits_of(spec)?;
+            saw_limits = true;
+            index += 2;
+        } else if current == "--operand" {
+            let Some(spec) = texts.get(index + 1) else {
+                return Err("--operand needs ROLE=TEXT");
+            };
+            let Some((role, value)) = spec.split_once('=') else {
+                return Err("--operand needs ROLE=TEXT");
+            };
+            if role.is_empty() {
+                return Err("--operand role must not be empty");
+            }
+            operands.push((role, value));
+            index += 2;
+        } else if current.starts_with('-') {
+            return Err("unknown option");
+        } else {
+            break;
+        }
+    }
+    single(&texts[index..], limits, &operands)
 }
 
 /// The invocation of argument mode for `rest`, the operation and its
-/// operands, under `limits`.
-fn single(rest: &[String], limits: Limits) -> Result<Invocation, &'static str> {
-    match rest {
-        [] => Err("--limits needs an operation"),
-        [operation, ..] if operation.starts_with('-') => Err("unknown option"),
-        [_] => Err("the operation needs an input"),
-        [operation, input] => Ok(Invocation::Single(
-            Request::new(operation, "", input),
-            limits,
-        )),
-        [operation, variable, input] => Ok(Invocation::Single(
-            Request::new(operation, variable, input),
-            limits,
-        )),
-        _ => Err("too many arguments: an operation takes a variable and an input"),
+/// positional operands, under `limits` and pre-operation `operands`.
+fn single(
+    rest: &[String],
+    limits: Limits,
+    operands: &[(&str, &str)],
+) -> Result<Invocation, &'static str> {
+    let mut request = match rest {
+        [] => return Err("an option needs an operation"),
+        [_] => return Err("the operation needs an input"),
+        [operation, input] => Request::new(operation, "", input),
+        [operation, variable, input] => Request::new(operation, variable, input),
+        _ => return Err("too many arguments: an operation takes a variable and an input"),
+    };
+    for &(role, text) in operands {
+        request = request.with_operand(role, text);
     }
+    Ok(Invocation::Single(request, limits))
 }
 
 /// Argument mode: runs `request` under `limits` and returns the exit status.
@@ -879,6 +911,25 @@ mod tests {
                 Limits::new()
             ))
         );
+        // Repeatable `--operand ROLE=TEXT` attaches role operands in order.
+        assert_eq!(
+            invocation(arguments(&[
+                "--limits",
+                "max_work=50000",
+                "--operand",
+                "bits=2",
+                "--operand",
+                "rounding=nearest",
+                "round",
+                "7/4",
+            ])),
+            Ok(Invocation::Single(
+                Request::new("round", "", "7/4")
+                    .with_operand("bits", "2")
+                    .with_operand("rounding", "nearest"),
+                Limits::new().with_max_work(50_000),
+            ))
+        );
     }
 
     #[test]
@@ -891,6 +942,18 @@ mod tests {
             &["--limits"],
             &["--limits", "max_work=1"],
             &["--limits", "max_work", "eval", "1"],
+            &[
+                "--limits",
+                "max_work=1",
+                "--limits",
+                "max_work=2",
+                "eval",
+                "1",
+            ],
+            &["--operand"],
+            &["--operand", "noequals", "eval", "1"],
+            &["--operand", "=value", "eval", "1"],
+            &["--operand", "bits=2"],
         ] {
             assert!(invocation(arguments(texts)).is_err(), "{texts:?}");
         }
