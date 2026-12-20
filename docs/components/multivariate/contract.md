@@ -23,10 +23,16 @@ variable to the [polynomials](../polynomials/contract.md).
 
 **Status.** Implemented in `src/multivariate.rs` and `src/multivariate/`, with
 the seal of `CoefficientRing` in `src/coefficient.rs`, at tier A2
-(specification checked), as the
+(specification checked) for the multivariate polynomial ring and operations,
+and at tier A3 (implementation proved) for the monomial-order comparison core
+in `src/multivariate/order.rs` (registered formal proof target
+`monomial-orders` in `verification/targets.json`), as the
 [architecture](../../architecture.md#later-foundations) lists. Their Lean
-specification is in `verification/Kalyx/Spec/Multivariate/`, and
-`verification/statements.json` records the state of its statements, as
+specification is in `verification/Kalyx/Spec/Multivariate/`, the
+monomial-order refinement statements and proofs are in
+`verification/Kalyx/Statements/MonomialOrders/` and
+`verification/Kalyx/Proofs/MonomialOrders/Orders.lean`, and
+`verification/statements.json` records the state of all statements, as
 [requirements and statements](#requirements-and-statements) lists. The
 specification is written anew for kalyx; the strict orders of `grevlex` and
 of the block orders, as well as `Monomial::cmp` and its six comparison helper
@@ -54,13 +60,13 @@ polynomial systems in release 0.4.
   and over $\mathbb{Q}$ the expansion of a term into a polynomial (`expand`)
   and the conversion of a polynomial back into a term (`to_term`), together
   with the executable specification (tier A2) in Lean, its statements and the
-  replays of its vectors.
+  replays of its vectors, and the tier A3 refinement proofs of the
+  monomial-order comparison core in `src/multivariate/order.rs` (target
+  `monomial-orders` in `verification/targets.json`).
 - **Excluded, with their owners.**
-  - The refinement of the monomial orders by the comparison of the
-    implementation, with the order tag and the cached total degree of a
-    monomial and the helpers of the comparison (tier A3): the A3 upgrade of
-    the monomial orders that the
-    [architecture](../../architecture.md#later-foundations) plans.
+  - `Display::fmt` on `MonomialOrder`, which formats order names outside the
+    extracted comparison core (`start_from` of `monomial-orders`) and remains
+    an open obligation in release 0.3 pending formatting-boundary disposition.
   - Reading the roles `variables` and `monomial_order` of a request into a
     ring, the names of the orders, the display text of rings and
     polynomials, the monic form, ordered multivariate polynomial division, the
@@ -632,8 +638,12 @@ polynomial inspectors, perform pure bounded reads and omit `context`.
 
 The multivariate component is written in the provable subset of Rust that
 the [polynomials contract](../polynomials/contract.md#extractability)
-describes, so that its modules can join a proof target without a rewrite; no
-proof target is registered yet, and none of its code has been extracted.
+describes, so that its modules can join a proof target without a rewrite. The
+monomial-order comparison core in `src/multivariate/order.rs` (excluding
+`Display::fmt`) is extracted and registered as formal proof target
+`monomial-orders` in `verification/targets.json`, with refinement proofs in
+`verification/Kalyx/Proofs/MonomialOrders/Orders.lean`; the remaining modules
+under `src/multivariate/` have no proof target registered yet.
 
 - **Constructs.** No function item is passed as a value (R1), no
   `Iterator::any` (R2) or `Iterator::flatten` (R3) is called, and outside
@@ -688,13 +698,15 @@ src/multivariate
 
 ## Open obligations
 
-The monomial-order comparison core (`src/multivariate/order.rs`) is planned
-for tier A3 (implementation proved) and is carried open to release 0.3 while
-the proof tools needed for target refinement are not yet in place.
+The monomial-order comparison core (`src/multivariate/order.rs`) is proved at
+tier A3 under the registered formal target `monomial-orders`
+(`verification/targets.json`), covering all 13 comparison functions in
+`start_from` and the derived `MonomialOrder::cmp`. Only `Display::fmt` on
+`MonomialOrder` remains open.
 
 | Obligation | Kind | Verified state | Carrier | Stage |
 | --- | --- | --- | --- | --- |
-| `src/multivariate/order.rs` | `code` | Neither | The proof tools taken from krepi do not yet have target rounds with refinement checking, per-target budgets, a sharded proof gate, trusted-base classification, or a required proof gate. | `0.3` |
+| `src/multivariate/order.rs#MonomialOrder::fmt` | `code` | Neither | Display::fmt formatting method on MonomialOrder is outside the monomial-orders comparison core (start_from); remains open in release 0.3 pending formatting-boundary disposition. | `0.3` |
 
 ## Current deviations
 

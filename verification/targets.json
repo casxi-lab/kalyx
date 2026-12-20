@@ -4,10 +4,11 @@
   "targets": [
     {
       "name": "monomial-orders",
-      "state": "planned",
+      "state": "formal",
+      "budget": 1800,
       "module": "MonomialOrders",
       "feature": null,
-      "description": "The monomial-order comparison core (src/multivariate/order.rs): MonomialOrder::block and compare_exponents, Monomial::new, powers, degree, Ord::cmp and PartialOrd::partial_cmp, and the six comparison helpers compare_lex, compare_reverse, compare_blocks, compare_graded_reverse, partial_degree and compare_reverse_range. Each function of start_from refines its comparison in Kalyx.Spec.Multivariate (lex, grlex, grevlex and two-block grevlex elimination orders) and the total key order on arbitrary exponent slices and tags. Planned: the refinement statements are registered and their proofs are planned.",
+      "description": "The monomial-order comparison core (src/multivariate/order.rs): MonomialOrder::block and compare_exponents, Monomial::new, powers, degree, Ord::cmp and PartialOrd::partial_cmp, and the six comparison helpers compare_lex, compare_reverse, compare_blocks, compare_graded_reverse, partial_degree and compare_reverse_range. Each function of start_from refines its comparison in Kalyx.Spec.Multivariate (lex, grlex, grevlex and two-block grevlex elimination orders) and the total key order on arbitrary exponent slices and tags.",
       "start_from": [
         "crate::multivariate::order::MonomialOrder::block",
         "crate::multivariate::order::MonomialOrder::compare_exponents",
@@ -22,6 +23,245 @@
         "crate::multivariate::order::compare_graded_reverse",
         "crate::multivariate::order::partial_degree",
         "crate::multivariate::order::compare_reverse_range"
+      ],
+      "opaque": [],
+      "models": null,
+      "unconstrained": [],
+      "proves": [
+        "src/multivariate/order.rs#MonomialOrder::block",
+        "src/multivariate/order.rs#MonomialOrder::compare_exponents",
+        "src/multivariate/order.rs#Monomial::new",
+        "src/multivariate/order.rs#Monomial::powers",
+        "src/multivariate/order.rs#Monomial::degree",
+        "src/multivariate/order.rs#Monomial::cmp",
+        "src/multivariate/order.rs#Monomial::partial_cmp",
+        "src/multivariate/order.rs#compare_lex",
+        "src/multivariate/order.rs#compare_reverse",
+        "src/multivariate/order.rs#compare_blocks",
+        "src/multivariate/order.rs#compare_graded_reverse",
+        "src/multivariate/order.rs#partial_degree",
+        "src/multivariate/order.rs#compare_reverse_range"
+      ],
+      "unclosed": [],
+      "derived": [
+        "src/multivariate/order.rs#MonomialOrder::cmp"
+      ],
+      "trusted_axioms": [],
+      "proof_modules": [
+        "Kalyx.Proofs.MonomialOrders.Orders"
+      ],
+      "obligations": [
+        {
+          "id": "key-cmp-is-total-order",
+          "statement": "Kalyx.Statements.MonomialOrders.KeyCmpIsTotalOrder",
+          "theorems": [
+            "Kalyx.Proofs.MonomialOrders.Orders.keyCmpIsTotalOrder"
+          ]
+        },
+        {
+          "id": "order-cmp-refines-spec",
+          "statement": "Kalyx.Statements.MonomialOrders.OrderCmpRefinesSpec",
+          "theorems": [
+            "Kalyx.Proofs.MonomialOrders.Orders.orderCmpRefinesSpec"
+          ]
+        },
+        {
+          "id": "monomial-order-block",
+          "statement": "Kalyx.Statements.MonomialOrders.MonomialOrderBlock",
+          "theorems": [
+            "Kalyx.Proofs.MonomialOrders.Orders.monomialOrderBlock"
+          ]
+        },
+        {
+          "id": "monomial-order-ord-cmp",
+          "statement": "Kalyx.Statements.MonomialOrders.MonomialOrderOrdCmp",
+          "theorems": [
+            "Kalyx.Proofs.MonomialOrders.Orders.monomialOrderOrdCmp"
+          ]
+        },
+        {
+          "id": "monomial-new",
+          "statement": "Kalyx.Statements.MonomialOrders.MonomialNew",
+          "theorems": [
+            "Kalyx.Proofs.MonomialOrders.Orders.monomialNew"
+          ]
+        },
+        {
+          "id": "monomial-powers",
+          "statement": "Kalyx.Statements.MonomialOrders.MonomialPowers",
+          "theorems": [
+            "Kalyx.Proofs.MonomialOrders.Orders.monomialPowers"
+          ]
+        },
+        {
+          "id": "monomial-degree",
+          "statement": "Kalyx.Statements.MonomialOrders.MonomialDegree",
+          "theorems": [
+            "Kalyx.Proofs.MonomialOrders.Orders.monomialDegree"
+          ]
+        },
+        {
+          "id": "compare-lex-refines",
+          "statement": "Kalyx.Statements.MonomialOrders.CompareLexRefines",
+          "theorems": [
+            "Kalyx.Proofs.MonomialOrders.Orders.compareLexRefines"
+          ]
+        },
+        {
+          "id": "compare-reverse-refines",
+          "statement": "Kalyx.Statements.MonomialOrders.CompareReverseRefines",
+          "theorems": [
+            "Kalyx.Proofs.MonomialOrders.Orders.compareReverseRefines"
+          ]
+        },
+        {
+          "id": "compare-reverse-range-refines",
+          "statement": "Kalyx.Statements.MonomialOrders.CompareReverseRangeRefines",
+          "theorems": [
+            "Kalyx.Proofs.MonomialOrders.Orders.compareReverseRangeRefines"
+          ]
+        },
+        {
+          "id": "partial-degree-refines",
+          "statement": "Kalyx.Statements.MonomialOrders.PartialDegreeRefines",
+          "theorems": [
+            "Kalyx.Proofs.MonomialOrders.Orders.partialDegreeRefines"
+          ]
+        },
+        {
+          "id": "compare-graded-reverse-refines",
+          "statement": "Kalyx.Statements.MonomialOrders.CompareGradedReverseRefines",
+          "theorems": [
+            "Kalyx.Proofs.MonomialOrders.Orders.compareGradedReverseRefines"
+          ]
+        },
+        {
+          "id": "compare-blocks-refines",
+          "statement": "Kalyx.Statements.MonomialOrders.CompareBlocksRefines",
+          "theorems": [
+            "Kalyx.Proofs.MonomialOrders.Orders.compareBlocksRefines"
+          ]
+        },
+        {
+          "id": "compare-exponents-refines",
+          "statement": "Kalyx.Statements.MonomialOrders.CompareExponentsRefines",
+          "theorems": [
+            "Kalyx.Proofs.MonomialOrders.Orders.compareExponentsRefines"
+          ]
+        },
+        {
+          "id": "monomial-ord-cmp-refines",
+          "statement": "Kalyx.Statements.MonomialOrders.MonomialOrdCmpRefines",
+          "theorems": [
+            "Kalyx.Proofs.MonomialOrders.Orders.monomialOrdCmpRefines"
+          ]
+        },
+        {
+          "id": "monomial-partial-ord-cmp-refines",
+          "statement": "Kalyx.Statements.MonomialOrders.MonomialPartialOrdCmpRefines",
+          "theorems": [
+            "Kalyx.Proofs.MonomialOrders.Orders.monomialPartialOrdCmpRefines"
+          ]
+        },
+        {
+          "id": "frozen-vector-witnesses",
+          "statement": "Kalyx.Statements.MonomialOrders.FrozenVectorWitnesses",
+          "theorems": [
+            "Kalyx.Proofs.MonomialOrders.Orders.frozenVectorWitnesses"
+          ]
+        }
+      ],
+      "mutants": [
+        {
+          "name": "lex-flip-cmp",
+          "file": "src/multivariate/order.rs",
+          "find": "return a[i].cmp(&b[i]);",
+          "replace": "return b[i].cmp(&a[i]);",
+          "fails": [
+            "Kalyx.Proofs.MonomialOrders.Orders.compareLexRefines"
+          ]
+        },
+        {
+          "name": "lex-skip-first",
+          "file": "src/multivariate/order.rs",
+          "find": "let mut i = 0;",
+          "replace": "let mut i = 1;",
+          "fails": [
+            "Kalyx.Proofs.MonomialOrders.Orders.compareLexRefines"
+          ]
+        },
+        {
+          "name": "reverse-flip-cmp",
+          "file": "src/multivariate/order.rs",
+          "find": "return b[j].cmp(&a[i]);",
+          "replace": "return a[i].cmp(&b[j]);",
+          "fails": [
+            "Kalyx.Proofs.MonomialOrders.Orders.compareReverseRefines"
+          ]
+        },
+        {
+          "name": "reverse-len-tie",
+          "file": "src/multivariate/order.rs",
+          "find": "b.len().cmp(&a.len())",
+          "replace": "a.len().cmp(&b.len())",
+          "fails": [
+            "Kalyx.Proofs.MonomialOrders.Orders.compareReverseRefines"
+          ]
+        },
+        {
+          "name": "reverse-range-flip-cmp",
+          "file": "src/multivariate/order.rs",
+          "find": "return b[i].cmp(&a[i]);",
+          "replace": "return a[i].cmp(&b[i]);",
+          "fails": [
+            "Kalyx.Proofs.MonomialOrders.Orders.compareReverseRangeRefines"
+          ]
+        },
+        {
+          "name": "partial-degree-init-one",
+          "file": "src/multivariate/order.rs",
+          "find": "let mut total = 0u64;",
+          "replace": "let mut total = 1u64;",
+          "fails": [
+            "Kalyx.Proofs.MonomialOrders.Orders.partialDegreeRefines"
+          ]
+        },
+        {
+          "name": "partial-degree-sub",
+          "file": "src/multivariate/order.rs",
+          "find": "total += a[i] as u64;",
+          "replace": "total -= a[i] as u64;",
+          "fails": [
+            "Kalyx.Proofs.MonomialOrders.Orders.partialDegreeRefines"
+          ]
+        },
+        {
+          "name": "blocks-swap-clamp",
+          "file": "src/multivariate/order.rs",
+          "find": "let split = if first < end { first } else { end };",
+          "replace": "let split = if first < end { end } else { first };",
+          "fails": [
+            "Kalyx.Proofs.MonomialOrders.Orders.compareBlocksRefines"
+          ]
+        },
+        {
+          "name": "compare-exponents-grlex-reverse",
+          "file": "src/multivariate/order.rs",
+          "find": "Ordering::Equal => compare_lex(a, b),",
+          "replace": "Ordering::Equal => compare_reverse(a, b),",
+          "fails": [
+            "Kalyx.Proofs.MonomialOrders.Orders.compareExponentsRefines"
+          ]
+        },
+        {
+          "name": "monomial-cmp-grevlex-lex",
+          "file": "src/multivariate/order.rs",
+          "find": "Ordering::Equal => compare_reverse(&self.powers, &other.powers),",
+          "replace": "Ordering::Equal => compare_lex(&self.powers, &other.powers),",
+          "fails": [
+            "Kalyx.Proofs.MonomialOrders.Orders.monomialOrdCmpRefines"
+          ]
+        }
       ]
     }
   ]
