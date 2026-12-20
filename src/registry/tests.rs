@@ -860,6 +860,66 @@ const INFERENCES: [FunctionInference; 11] = [
     FunctionInference::Modulus,
 ];
 
+/// The enclosure kernels of the contract.
+const KERNELS: [FunctionKernel; 11] = [
+    FunctionKernel::Sine,
+    FunctionKernel::Cosine,
+    FunctionKernel::Tangent,
+    FunctionKernel::Arcsine,
+    FunctionKernel::Arccosine,
+    FunctionKernel::Arctangent,
+    FunctionKernel::Exponential,
+    FunctionKernel::Logarithm,
+    FunctionKernel::Root,
+    FunctionKernel::Root,
+    FunctionKernel::Modulus,
+];
+
+/// The argument requirements of the contract.
+const REQUIREMENTS: [FunctionRequirement; 11] = [
+    FunctionRequirement::NoRequirement,
+    FunctionRequirement::NoRequirement,
+    FunctionRequirement::NoRequirement,
+    FunctionRequirement::RealEnclosure,
+    FunctionRequirement::RealEnclosure,
+    FunctionRequirement::RealEnclosure,
+    FunctionRequirement::NoRequirement,
+    FunctionRequirement::NoRequirement,
+    FunctionRequirement::NoRequirement,
+    FunctionRequirement::NoRequirement,
+    FunctionRequirement::NoRequirement,
+];
+
+/// The Taylor-model eligibility values of the contract.
+const TAYLOR_MODELS: [FunctionTaylorModel; 11] = [
+    FunctionTaylorModel::Eligible,
+    FunctionTaylorModel::Eligible,
+    FunctionTaylorModel::NotEligible,
+    FunctionTaylorModel::NotEligible,
+    FunctionTaylorModel::NotEligible,
+    FunctionTaylorModel::NotEligible,
+    FunctionTaylorModel::Eligible,
+    FunctionTaylorModel::Eligible,
+    FunctionTaylorModel::NotEligible,
+    FunctionTaylorModel::NotEligible,
+    FunctionTaylorModel::NotEligible,
+];
+
+/// The reproducible binary64 entries of the contract (11 of 11).
+const BINARY64: [FunctionBinary64; 11] = [
+    FunctionBinary64::Sine,
+    FunctionBinary64::Cosine,
+    FunctionBinary64::Tangent,
+    FunctionBinary64::Arcsine,
+    FunctionBinary64::Arccosine,
+    FunctionBinary64::Arctangent,
+    FunctionBinary64::Exponential,
+    FunctionBinary64::Logarithm,
+    FunctionBinary64::SquareRoot,
+    FunctionBinary64::PrincipalRoot,
+    FunctionBinary64::AbsoluteValue,
+];
+
 /// The number of records whose slot `empty` does not hold the empty variant.
 fn filled(empty: fn(&FunctionItems) -> bool) -> usize {
     KEYS.iter().filter(|key| !empty(&items(key.0))).count()
@@ -902,16 +962,16 @@ fn items_are_those_of_the_contract() {
             _ => FunctionPoleExpansion::NoPoles,
         };
         assert_eq!(items.pole_expansion, pole, "{key}");
+        assert_eq!(items.kernel, KERNELS[index], "{key}");
+        assert_eq!(items.requirement, REQUIREMENTS[index], "{key}");
+        assert_eq!(items.taylor_model, TAYLOR_MODELS[index], "{key}");
+        assert_eq!(items.binary64, BINARY64[index], "{key}");
         assert_eq!(items.analyticity, ANALYTICITY[index], "{key}");
         assert_eq!(items.inference, INFERENCES[index], "{key}");
-        // The 15 slots of the exemption list are empty.
+        // The 11 slots of the exemption list are empty.
         assert_eq!(items.branch_expansion, FunctionBranchExpansion::Empty);
         assert_eq!(items.at_plus_infinity, FunctionAtInfinity::Empty);
         assert_eq!(items.at_minus_infinity, FunctionAtInfinity::Empty);
-        assert_eq!(items.kernel, FunctionKernel::Empty);
-        assert_eq!(items.requirement, FunctionRequirement::Empty);
-        assert_eq!(items.taylor_model, FunctionTaylorModel::Empty);
-        assert_eq!(items.binary64, FunctionBinary64::Empty);
         assert_eq!(items.antiderivative, FunctionAntiderivative::Empty);
         assert_eq!(items.integration_result, FunctionIntegrationResult::Empty);
         assert_eq!(items.derivative_family, FunctionDerivativeFamily::Empty);
@@ -921,7 +981,7 @@ fn items_are_those_of_the_contract() {
         assert_eq!(items.output_name, FunctionOutputName::Empty);
         assert_eq!(items.dimensions, FunctionDimensions::Empty);
     }
-    // All 24 non-exempt slots hold a value for each of the 11 records.
+    // All 28 non-exempt slots hold a value for each of the 11 records.
     let counts = [
         filled(|i| i.domain == FunctionDomain::Empty),
         filled(|i| i.support == FunctionSupport::Empty),
@@ -945,10 +1005,14 @@ fn items_are_those_of_the_contract() {
         filled(|i| i.region == FunctionRegion::Empty),
         filled(|i| i.expansion == FunctionExpansion::Empty),
         filled(|i| i.pole_expansion == FunctionPoleExpansion::Empty),
+        filled(|i| i.kernel == FunctionKernel::Empty),
+        filled(|i| i.requirement == FunctionRequirement::Empty),
+        filled(|i| i.taylor_model == FunctionTaylorModel::Empty),
+        filled(|i| i.binary64 == FunctionBinary64::Empty),
         filled(|i| i.analyticity == FunctionAnalyticity::Empty),
         filled(|i| i.inference == FunctionInference::Empty),
     ];
-    assert_eq!(counts, [11; 24]);
+    assert_eq!(counts, [11; 28]);
 }
 
 #[test]
@@ -997,6 +1061,10 @@ fn registry_fills_asin_acos_atan_expansion_slots_with_zero_non_exempt_empty() {
         assert_ne!(entry.derivative, FunctionDerivative::Empty, "{key}");
         assert_ne!(entry.region, FunctionRegion::Empty, "{key}");
         assert_ne!(entry.pole_expansion, FunctionPoleExpansion::Empty, "{key}");
+        assert_ne!(entry.kernel, FunctionKernel::Empty, "{key}");
+        assert_ne!(entry.requirement, FunctionRequirement::Empty, "{key}");
+        assert_ne!(entry.taylor_model, FunctionTaylorModel::Empty, "{key}");
+        assert_ne!(entry.binary64, FunctionBinary64::Empty, "{key}");
         assert_ne!(entry.analyticity, FunctionAnalyticity::Empty, "{key}");
         assert_ne!(entry.inference, FunctionInference::Empty, "{key}");
     }
@@ -1267,12 +1335,22 @@ mod items {
         }
     }
 
+    /// The binary64 entry that `entry` gives at the degree `degree`: degree 2
+    /// of `PrincipalRoot` is the square root.
+    fn binary64_at(entry: FunctionBinary64, degree: u32) -> FunctionBinary64 {
+        match entry {
+            FunctionBinary64::PrincipalRoot if degree == 2 => FunctionBinary64::SquareRoot,
+            other => other,
+        }
+    }
+
     /// The items of a record at the degree `degree`.
     fn at_degree(items: FunctionItems, degree: u32) -> FunctionItems {
         FunctionItems {
             domain: domain_at(items.domain, degree),
             cut: cut_at(items.cut, degree),
             undefined_points: undefined_at(items.undefined_points, degree),
+            binary64: binary64_at(items.binary64, degree),
             ..items
         }
     }
@@ -1280,9 +1358,9 @@ mod items {
     #[test]
     fn sqrt_has_the_items_of_rootn_of_degree_two() {
         // `sqrt_eq_rootn`: every slot means the same for `sqrt` and for
-        // `rootn` of degree 2. The three slots that depend on the degree are
+        // `rootn` of degree 2. The four slots that depend on the degree are
         // compared at degree 2 through the labels that they give there; the
-        // other 36 slots are equal.
+        // other 35 slots are equal.
         let (sqrt, rootn) = (items(FunctionId::Sqrt), items(FunctionId::Rootn));
         assert_eq!(at_degree(sqrt, 2), sqrt);
         assert_eq!(at_degree(rootn, 2), sqrt);
@@ -1320,9 +1398,15 @@ mod completeness_and_consistency {
     use crate::context::CancelFlag;
     use crate::functions::FunctionValue;
     use crate::number::{Integer, Rational};
+    use crate::numerical::framework::{
+        dispatch_registered, registry_numerical_slot_counts, reset_registry_numerical_counters,
+    };
+    use crate::numerical::{
+        ComplexBall, NumericMethod, NumericResult, NumericStatus, Precision, RealBall, Rounding,
+    };
     use crate::syntax::{parse, parse_scope};
     use crate::term::{CallClass, CondShape, Relation, Term, TermKind};
-    use crate::{Context, Limits, Settled};
+    use crate::{Context, ErrorKind, FaultKind, Guarantee, Limits, Result, Settled};
 
     use super::{
         FunctionAnalyticity, FunctionAntiderivative, FunctionAtInfinity, FunctionBinary64,
@@ -1424,14 +1508,10 @@ mod completeness_and_consistency {
         SlotId::Inference,
     ];
 
-    /// The 15 slots of the contract exemption list (numerical evaluation,
-    /// connection rules, branch-point and infinity series, output names, and
-    /// dimensions and angles).
-    const EXEMPT_SLOTS: [SlotId; 15] = [
-        SlotId::Kernel,
-        SlotId::Requirement,
-        SlotId::TaylorModel,
-        SlotId::Binary64,
+    /// The 11 slots of the contract exemption list (connection rules,
+    /// branch-point and infinity series, output names, and dimensions and
+    /// angles).
+    const EXEMPT_SLOTS: [SlotId; 11] = [
         SlotId::Antiderivative,
         SlotId::IntegrationResult,
         SlotId::DerivativeFamily,
@@ -1953,9 +2033,9 @@ mod completeness_and_consistency {
 
     #[test]
     fn completeness_traverses_all_eleven_records_and_thirty_nine_slots() {
-        // Verify that the 39-slot catalog and 15-slot exemption list contain
-        // distinct entries and partition all 429 cells into 264 filled
-        // non-exempt cells and 165 empty exempt cells.
+        // Verify that the 39-slot catalog and 11-slot exemption list contain
+        // distinct entries and partition all 429 cells into 308 filled
+        // non-exempt cells and 121 empty exempt cells.
         for (i, slot) in ALL_SLOTS.iter().enumerate() {
             assert!(
                 !ALL_SLOTS[i + 1..].contains(slot),
@@ -1996,8 +2076,8 @@ mod completeness_and_consistency {
                 }
             }
         }
-        assert_eq!(filled_non_exempt, 11 * 24);
-        assert_eq!(empty_exempt, 11 * 15);
+        assert_eq!(filled_non_exempt, 11 * 28);
+        assert_eq!(empty_exempt, 11 * 11);
         assert_eq!(filled_non_exempt + empty_exempt, 11 * 39);
     }
 
@@ -2178,6 +2258,206 @@ mod completeness_and_consistency {
             cmd_pole[2] >= 1,
             "f-series missed tan pole slot: {cmd_pole:?}"
         );
+
+        // 4. Numerical evaluation (`dispatch_registered`).
+        let mut num_ctx = Context::new(Limits::new().with_max_work(5_000_000), CancelFlag::new());
+        let precision = Precision::new(32, Rounding::NearestEven, &mut num_ctx).unwrap();
+        let half = Rational::new(Integer::from(1_i64), Integer::from(2_i64), &mut num_ctx).unwrap();
+        let arg = ComplexBall::from_rational(&half, 64, &mut num_ctx).unwrap();
+        reset_registry_numerical_counters();
+        for (id, key, _) in KEYS {
+            let degree = match id {
+                FunctionId::Rootn => Some(3),
+                _ => None,
+            };
+            let res = dispatch_registered(id, &arg, degree, &precision, 64, &mut num_ctx).unwrap();
+            assert_eq!(res.status(), NumericStatus::Converged, "{key}");
+            assert_eq!(res.guarantee(), Guarantee::Certified, "{key}");
+            assert!(res.enclosure().is_some(), "{key}");
+        }
+        let num_counts = registry_numerical_slot_counts();
+        for (slot, &hits) in num_counts.iter().enumerate() {
+            assert!(
+                hits >= 1,
+                "numerical dispatch missed registry slot={slot}: {num_counts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn numerical_dispatch_routes_all_eleven_functions_through_certified_kernels() {
+        // Method (a) type-level witness: the registry numerical entry returns
+        // `Result<NumericResult<ComplexBall>>` carrying `Guarantee::Certified`
+        // and the echoed `NumericMethod` of each certified elementary kernel.
+        type RegistryDispatchFn = fn(
+            FunctionId,
+            &ComplexBall,
+            Option<u32>,
+            &Precision,
+            u32,
+            &mut Context,
+        ) -> Result<NumericResult<ComplexBall>>;
+        let entry_fn: RegistryDispatchFn = dispatch_registered;
+
+        let mut ctx = Context::new(Limits::new().with_max_work(5_000_000), CancelFlag::new());
+        let precision = Precision::new(32, Rounding::NearestEven, &mut ctx).unwrap();
+        let working_bits = 64_u32;
+        let half = Rational::new(Integer::from(1_i64), Integer::from(2_i64), &mut ctx).unwrap();
+        let real_half = ComplexBall::from_rational(&half, working_bits, &mut ctx).unwrap();
+        let real_two =
+            ComplexBall::from_rational(&Rational::from(2_i64), working_bits, &mut ctx).unwrap();
+
+        let cases: [(FunctionId, &ComplexBall, Option<u32>, NumericMethod); 11] = [
+            (
+                FunctionId::Sin,
+                &real_half,
+                None,
+                NumericMethod::ComplexTrig,
+            ),
+            (
+                FunctionId::Cos,
+                &real_half,
+                None,
+                NumericMethod::ComplexTrig,
+            ),
+            (FunctionId::Tan, &real_half, None, NumericMethod::ComplexTan),
+            (FunctionId::Asin, &real_half, None, NumericMethod::AsinAtan),
+            (FunctionId::Acos, &real_half, None, NumericMethod::AcosAtan),
+            (
+                FunctionId::Atan,
+                &real_half,
+                None,
+                NumericMethod::AtanSeries,
+            ),
+            (FunctionId::Exp, &real_half, None, NumericMethod::ComplexExp),
+            (FunctionId::Log, &real_two, None, NumericMethod::ComplexLog),
+            (
+                FunctionId::Sqrt,
+                &real_two,
+                None,
+                NumericMethod::ComplexRoot,
+            ),
+            (
+                FunctionId::Rootn,
+                &real_two,
+                Some(3),
+                NumericMethod::ComplexRoot,
+            ),
+            (
+                FunctionId::Abs,
+                &real_half,
+                None,
+                NumericMethod::IntegerRoot,
+            ),
+        ];
+
+        // Method (b) thread-local counters: verify each of the 11 functions
+        // routes through its elementary enclosure kernel exactly once.
+        reset_registry_numerical_counters();
+        for (id, arg, degree, expected_method) in cases {
+            let res = entry_fn(id, arg, degree, &precision, working_bits, &mut ctx).unwrap();
+            assert_eq!(res.status(), NumericStatus::Converged, "{id:?}");
+            assert_eq!(res.guarantee(), Guarantee::Certified, "{id:?}");
+            assert_eq!(res.method(), expected_method, "{id:?}");
+            assert!(res.enclosure().is_some(), "{id:?}");
+        }
+        assert_eq!(registry_numerical_slot_counts(), [1; 11]);
+
+        // Argument requirement enforcement: `asin`, `acos`, and `atan` reject
+        // strictly non-real enclosures at zero work and report
+        // `IndeterminateDomain` for enclosures straddling the real axis
+        // without invoking a kernel.
+        let r_half = RealBall::from_rational(&half, working_bits, &mut ctx).unwrap();
+        let r_one =
+            RealBall::from_rational(&Rational::from(1_i64), working_bits, &mut ctx).unwrap();
+        let non_real = ComplexBall::new(&r_half, &r_one, &mut ctx).unwrap();
+        let eps = Rational::new(Integer::from(1_i64), Integer::from(16_i64), &mut ctx).unwrap();
+        let neg_eps =
+            Rational::new(Integer::from(-1_i64), Integer::from(16_i64), &mut ctx).unwrap();
+        let straddling_im = RealBall::from_bounds(&neg_eps, &eps, working_bits, &mut ctx).unwrap();
+        let straddling = ComplexBall::new(&r_half, &straddling_im, &mut ctx).unwrap();
+
+        reset_registry_numerical_counters();
+        for id in [FunctionId::Asin, FunctionId::Acos, FunctionId::Atan] {
+            let mut zero_ctx = Context::new(Limits::new(), CancelFlag::new());
+            let err =
+                entry_fn(id, &non_real, None, &precision, working_bits, &mut zero_ctx).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::Fault(FaultKind::OutsideDomain),
+                "{id:?}"
+            );
+            assert_eq!(zero_ctx.work_used(), 0, "{id:?}");
+
+            let mut und_ctx = Context::new(Limits::new(), CancelFlag::new());
+            let und = entry_fn(
+                id,
+                &straddling,
+                None,
+                &precision,
+                working_bits,
+                &mut und_ctx,
+            )
+            .unwrap();
+            assert_eq!(und.status(), NumericStatus::IndeterminateDomain, "{id:?}");
+            assert_eq!(und.guarantee(), Guarantee::Certified, "{id:?}");
+            assert!(und.enclosure().is_none(), "{id:?}");
+            assert_eq!(und_ctx.work_used(), 0, "{id:?}");
+        }
+        assert_eq!(registry_numerical_slot_counts(), [0; 11]);
+
+        // Root degree validation fails at zero work without invoking a kernel.
+        for (id, degree) in [
+            (FunctionId::Rootn, None),
+            (FunctionId::Rootn, Some(0)),
+            (FunctionId::Sqrt, Some(3)),
+            (FunctionId::Sin, Some(2)),
+        ] {
+            let mut deg_ctx = Context::new(Limits::new(), CancelFlag::new());
+            let err = entry_fn(
+                id,
+                &real_two,
+                degree,
+                &precision,
+                working_bits,
+                &mut deg_ctx,
+            )
+            .unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::Fault(FaultKind::OutsideDomain),
+                "{id:?} deg={degree:?}"
+            );
+            assert_eq!(deg_ctx.work_used(), 0, "{id:?} deg={degree:?}");
+        }
+        assert_eq!(registry_numerical_slot_counts(), [0; 11]);
+    }
+
+    #[test]
+    fn empty_numerical_slot_fails_completeness() {
+        let live = live_items_table();
+        let numerical_slots = [
+            SlotId::Kernel,
+            SlotId::Requirement,
+            SlotId::TaylorModel,
+            SlotId::Binary64,
+        ];
+        for slot in numerical_slots {
+            assert!(
+                !EXEMPT_SLOTS.contains(&slot),
+                "{slot:?} must no longer be in EXEMPT_SLOTS"
+            );
+            let mut mutated = live;
+            clear_slot(&mut mutated[0].1, slot);
+            assert_eq!(
+                check_registry_completeness(&mutated, &EXEMPT_SLOTS),
+                Err(CompletenessViolation::NonExemptSlotEmpty {
+                    id: FunctionId::Sin,
+                    slot,
+                }),
+                "clearing non-exempt numerical slot {slot:?} must fail completeness"
+            );
+        }
     }
 
     #[test]
@@ -2187,7 +2467,7 @@ mod completeness_and_consistency {
             .into_iter()
             .filter(|slot| !EXEMPT_SLOTS.contains(slot))
             .collect();
-        assert_eq!(non_exempt.len(), 24);
+        assert_eq!(non_exempt.len(), 28);
 
         let mut cleared_cells = 0usize;
         for record_index in 0..live.len() {
@@ -2206,7 +2486,7 @@ mod completeness_and_consistency {
                 cleared_cells += 1;
             }
         }
-        assert_eq!(cleared_cells, 11 * 24);
+        assert_eq!(cleared_cells, 11 * 28);
 
         // Clearing any single position of the 4-element quarter-turn table
         // must also fail completeness on every record.
@@ -2252,7 +2532,7 @@ mod completeness_and_consistency {
             );
             removed_count += 1;
         }
-        assert_eq!(removed_count, 15);
+        assert_eq!(removed_count, 11);
     }
 
     #[test]
@@ -2526,6 +2806,12 @@ mod completeness_and_consistency {
         ];
         const DERIVATIVE_SLOTS: [SlotId; 2] = [SlotId::Derivative, SlotId::Region];
         const SERIES_SLOTS: [SlotId; 2] = [SlotId::Expansion, SlotId::PoleExpansion];
+        const NUMERICAL_SLOTS: [SlotId; 4] = [
+            SlotId::Kernel,
+            SlotId::Requirement,
+            SlotId::TaylorModel,
+            SlotId::Binary64,
+        ];
         const OTHER_FILLED_SLOTS: [SlotId; 2] = [SlotId::Analyticity, SlotId::Inference];
 
         for (id, key, _) in KEYS {
@@ -2535,6 +2821,7 @@ mod completeness_and_consistency {
                 .chain(SPECIAL_AND_SYMMETRY_SLOTS)
                 .chain(DERIVATIVE_SLOTS)
                 .chain(SERIES_SLOTS)
+                .chain(NUMERICAL_SLOTS)
                 .chain(OTHER_FILLED_SLOTS)
             {
                 assert!(

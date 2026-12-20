@@ -11,7 +11,7 @@
 //! evaluation; the connection rules; and the other fields. Every slot is a
 //! fieldless enumeration or an array of them, a template that its reader
 //! interprets with an exhaustive `match`. Every slot enumeration has the
-//! variant `Empty`, which only the 15 slots of the exemption list hold; every
+//! variant `Empty`, which only the 11 slots of the exemption list hold; every
 //! other slot is filled for all eleven records, and a value such as `NoValue`
 //! or `NoCut` is an ordinary value of its slot. `IDENTITIES` holds the ten
 //! entries of the identity list.
@@ -599,34 +599,90 @@ pub(crate) enum FunctionAtInfinity {
     Empty,
 }
 
-/// The enclosure kernel of a record. The slot is in the exemption list.
+/// The enclosure kernel of a record, run on the enclosure of the operand at
+/// the working precision; the series kernels also take the iteration bound of
+/// the evaluation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FunctionKernel {
     /// The slot is empty.
     Empty,
+    /// The sine on complex rectangles.
+    Sine,
+    /// The cosine on complex rectangles.
+    Cosine,
+    /// The tangent on complex rectangles.
+    Tangent,
+    /// The arcsine on the real part of the enclosure, a real interval.
+    Arcsine,
+    /// The arccosine on the real part of the enclosure, a real interval.
+    Arccosine,
+    /// The arctangent on the real part of the enclosure, a real interval.
+    Arctangent,
+    /// The exponential on complex rectangles.
+    Exponential,
+    /// The principal logarithm on complex rectangles.
+    Logarithm,
+    /// The principal root on complex rectangles, of the degree of the call
+    /// (2 for `sqrt`).
+    Root,
+    /// The modulus on complex rectangles, with a real result.
+    Modulus,
 }
 
 /// The condition that the enclosure of the operand must meet before the
-/// kernel runs. The slot is in the exemption list.
+/// kernel runs. A condition decided false fails with `OutsideDomain`, and one
+/// that the enclosure cannot decide settles to `IndeterminateDomain`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FunctionRequirement {
     /// The slot is empty.
     Empty,
+    /// No condition beyond the kernel's own domain check.
+    NoRequirement,
+    /// A real enclosure: one whose imaginary part is the singleton 0 meets
+    /// it, one whose imaginary part excludes 0 violates it, and every other
+    /// one leaves it undecided.
+    RealEnclosure,
 }
 
-/// Whether a call of the record may occur in Taylor-model integration. The
-/// slot is in the exemption list.
+/// Whether a call of the record may occur in the integrands that Taylor-model
+/// integration expands. Static metadata with no Taylor-model algorithm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FunctionTaylorModel {
     /// The slot is empty.
     Empty,
+    /// Eligible when its operand is.
+    Eligible,
+    /// Not eligible: an integrand with the call uses range enclosures.
+    NotEligible,
 }
 
-/// The binary64 scalar entry of a record. The slot is in the exemption list.
+/// The reproducible binary64 scalar entry of a record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FunctionBinary64 {
     /// The slot is empty.
     Empty,
+    /// Reproducible binary64 sine.
+    Sine,
+    /// Reproducible binary64 cosine.
+    Cosine,
+    /// Reproducible binary64 tangent.
+    Tangent,
+    /// Reproducible binary64 arcsine.
+    Arcsine,
+    /// Reproducible binary64 arccosine.
+    Arccosine,
+    /// Reproducible binary64 arctangent.
+    Arctangent,
+    /// Reproducible binary64 exponential.
+    Exponential,
+    /// Reproducible binary64 natural logarithm.
+    Logarithm,
+    /// Reproducible binary64 square root.
+    SquareRoot,
+    /// Reproducible binary64 principal integer root.
+    PrincipalRoot,
+    /// Exact binary64 absolute value.
+    AbsoluteValue,
 }
 
 /// The antiderivatives of a record with respect to its operand. The slot is
@@ -855,10 +911,10 @@ static ITEMS: [FunctionItems; 11] = [
         branch_expansion: FunctionBranchExpansion::Empty,
         at_plus_infinity: FunctionAtInfinity::Empty,
         at_minus_infinity: FunctionAtInfinity::Empty,
-        kernel: FunctionKernel::Empty,
-        requirement: FunctionRequirement::Empty,
-        taylor_model: FunctionTaylorModel::Empty,
-        binary64: FunctionBinary64::Empty,
+        kernel: FunctionKernel::Sine,
+        requirement: FunctionRequirement::NoRequirement,
+        taylor_model: FunctionTaylorModel::Eligible,
+        binary64: FunctionBinary64::Sine,
         antiderivative: FunctionAntiderivative::Empty,
         integration_result: FunctionIntegrationResult::Empty,
         derivative_family: FunctionDerivativeFamily::Empty,
@@ -902,10 +958,10 @@ static ITEMS: [FunctionItems; 11] = [
         branch_expansion: FunctionBranchExpansion::Empty,
         at_plus_infinity: FunctionAtInfinity::Empty,
         at_minus_infinity: FunctionAtInfinity::Empty,
-        kernel: FunctionKernel::Empty,
-        requirement: FunctionRequirement::Empty,
-        taylor_model: FunctionTaylorModel::Empty,
-        binary64: FunctionBinary64::Empty,
+        kernel: FunctionKernel::Cosine,
+        requirement: FunctionRequirement::NoRequirement,
+        taylor_model: FunctionTaylorModel::Eligible,
+        binary64: FunctionBinary64::Cosine,
         antiderivative: FunctionAntiderivative::Empty,
         integration_result: FunctionIntegrationResult::Empty,
         derivative_family: FunctionDerivativeFamily::Empty,
@@ -949,10 +1005,10 @@ static ITEMS: [FunctionItems; 11] = [
         branch_expansion: FunctionBranchExpansion::Empty,
         at_plus_infinity: FunctionAtInfinity::Empty,
         at_minus_infinity: FunctionAtInfinity::Empty,
-        kernel: FunctionKernel::Empty,
-        requirement: FunctionRequirement::Empty,
-        taylor_model: FunctionTaylorModel::Empty,
-        binary64: FunctionBinary64::Empty,
+        kernel: FunctionKernel::Tangent,
+        requirement: FunctionRequirement::NoRequirement,
+        taylor_model: FunctionTaylorModel::NotEligible,
+        binary64: FunctionBinary64::Tangent,
         antiderivative: FunctionAntiderivative::Empty,
         integration_result: FunctionIntegrationResult::Empty,
         derivative_family: FunctionDerivativeFamily::Empty,
@@ -996,10 +1052,10 @@ static ITEMS: [FunctionItems; 11] = [
         branch_expansion: FunctionBranchExpansion::Empty,
         at_plus_infinity: FunctionAtInfinity::Empty,
         at_minus_infinity: FunctionAtInfinity::Empty,
-        kernel: FunctionKernel::Empty,
-        requirement: FunctionRequirement::Empty,
-        taylor_model: FunctionTaylorModel::Empty,
-        binary64: FunctionBinary64::Empty,
+        kernel: FunctionKernel::Arcsine,
+        requirement: FunctionRequirement::RealEnclosure,
+        taylor_model: FunctionTaylorModel::NotEligible,
+        binary64: FunctionBinary64::Arcsine,
         antiderivative: FunctionAntiderivative::Empty,
         integration_result: FunctionIntegrationResult::Empty,
         derivative_family: FunctionDerivativeFamily::Empty,
@@ -1043,10 +1099,10 @@ static ITEMS: [FunctionItems; 11] = [
         branch_expansion: FunctionBranchExpansion::Empty,
         at_plus_infinity: FunctionAtInfinity::Empty,
         at_minus_infinity: FunctionAtInfinity::Empty,
-        kernel: FunctionKernel::Empty,
-        requirement: FunctionRequirement::Empty,
-        taylor_model: FunctionTaylorModel::Empty,
-        binary64: FunctionBinary64::Empty,
+        kernel: FunctionKernel::Arccosine,
+        requirement: FunctionRequirement::RealEnclosure,
+        taylor_model: FunctionTaylorModel::NotEligible,
+        binary64: FunctionBinary64::Arccosine,
         antiderivative: FunctionAntiderivative::Empty,
         integration_result: FunctionIntegrationResult::Empty,
         derivative_family: FunctionDerivativeFamily::Empty,
@@ -1090,10 +1146,10 @@ static ITEMS: [FunctionItems; 11] = [
         branch_expansion: FunctionBranchExpansion::Empty,
         at_plus_infinity: FunctionAtInfinity::Empty,
         at_minus_infinity: FunctionAtInfinity::Empty,
-        kernel: FunctionKernel::Empty,
-        requirement: FunctionRequirement::Empty,
-        taylor_model: FunctionTaylorModel::Empty,
-        binary64: FunctionBinary64::Empty,
+        kernel: FunctionKernel::Arctangent,
+        requirement: FunctionRequirement::RealEnclosure,
+        taylor_model: FunctionTaylorModel::NotEligible,
+        binary64: FunctionBinary64::Arctangent,
         antiderivative: FunctionAntiderivative::Empty,
         integration_result: FunctionIntegrationResult::Empty,
         derivative_family: FunctionDerivativeFamily::Empty,
@@ -1137,10 +1193,10 @@ static ITEMS: [FunctionItems; 11] = [
         branch_expansion: FunctionBranchExpansion::Empty,
         at_plus_infinity: FunctionAtInfinity::Empty,
         at_minus_infinity: FunctionAtInfinity::Empty,
-        kernel: FunctionKernel::Empty,
-        requirement: FunctionRequirement::Empty,
-        taylor_model: FunctionTaylorModel::Empty,
-        binary64: FunctionBinary64::Empty,
+        kernel: FunctionKernel::Exponential,
+        requirement: FunctionRequirement::NoRequirement,
+        taylor_model: FunctionTaylorModel::Eligible,
+        binary64: FunctionBinary64::Exponential,
         antiderivative: FunctionAntiderivative::Empty,
         integration_result: FunctionIntegrationResult::Empty,
         derivative_family: FunctionDerivativeFamily::Empty,
@@ -1184,10 +1240,10 @@ static ITEMS: [FunctionItems; 11] = [
         branch_expansion: FunctionBranchExpansion::Empty,
         at_plus_infinity: FunctionAtInfinity::Empty,
         at_minus_infinity: FunctionAtInfinity::Empty,
-        kernel: FunctionKernel::Empty,
-        requirement: FunctionRequirement::Empty,
-        taylor_model: FunctionTaylorModel::Empty,
-        binary64: FunctionBinary64::Empty,
+        kernel: FunctionKernel::Logarithm,
+        requirement: FunctionRequirement::NoRequirement,
+        taylor_model: FunctionTaylorModel::Eligible,
+        binary64: FunctionBinary64::Logarithm,
         antiderivative: FunctionAntiderivative::Empty,
         integration_result: FunctionIntegrationResult::Empty,
         derivative_family: FunctionDerivativeFamily::Empty,
@@ -1231,10 +1287,10 @@ static ITEMS: [FunctionItems; 11] = [
         branch_expansion: FunctionBranchExpansion::Empty,
         at_plus_infinity: FunctionAtInfinity::Empty,
         at_minus_infinity: FunctionAtInfinity::Empty,
-        kernel: FunctionKernel::Empty,
-        requirement: FunctionRequirement::Empty,
-        taylor_model: FunctionTaylorModel::Empty,
-        binary64: FunctionBinary64::Empty,
+        kernel: FunctionKernel::Root,
+        requirement: FunctionRequirement::NoRequirement,
+        taylor_model: FunctionTaylorModel::NotEligible,
+        binary64: FunctionBinary64::SquareRoot,
         antiderivative: FunctionAntiderivative::Empty,
         integration_result: FunctionIntegrationResult::Empty,
         derivative_family: FunctionDerivativeFamily::Empty,
@@ -1278,10 +1334,10 @@ static ITEMS: [FunctionItems; 11] = [
         branch_expansion: FunctionBranchExpansion::Empty,
         at_plus_infinity: FunctionAtInfinity::Empty,
         at_minus_infinity: FunctionAtInfinity::Empty,
-        kernel: FunctionKernel::Empty,
-        requirement: FunctionRequirement::Empty,
-        taylor_model: FunctionTaylorModel::Empty,
-        binary64: FunctionBinary64::Empty,
+        kernel: FunctionKernel::Root,
+        requirement: FunctionRequirement::NoRequirement,
+        taylor_model: FunctionTaylorModel::NotEligible,
+        binary64: FunctionBinary64::PrincipalRoot,
         antiderivative: FunctionAntiderivative::Empty,
         integration_result: FunctionIntegrationResult::Empty,
         derivative_family: FunctionDerivativeFamily::Empty,
@@ -1325,10 +1381,10 @@ static ITEMS: [FunctionItems; 11] = [
         branch_expansion: FunctionBranchExpansion::Empty,
         at_plus_infinity: FunctionAtInfinity::Empty,
         at_minus_infinity: FunctionAtInfinity::Empty,
-        kernel: FunctionKernel::Empty,
-        requirement: FunctionRequirement::Empty,
-        taylor_model: FunctionTaylorModel::Empty,
-        binary64: FunctionBinary64::Empty,
+        kernel: FunctionKernel::Modulus,
+        requirement: FunctionRequirement::NoRequirement,
+        taylor_model: FunctionTaylorModel::NotEligible,
+        binary64: FunctionBinary64::AbsoluteValue,
         antiderivative: FunctionAntiderivative::Empty,
         integration_result: FunctionIntegrationResult::Empty,
         derivative_family: FunctionDerivativeFamily::Empty,

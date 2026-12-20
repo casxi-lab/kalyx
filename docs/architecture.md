@@ -136,6 +136,15 @@ exceptions are listed here:
   value encoding decoding; `Guarantee`: `approx`), so downstream components
   build against fixed shared fault and guarantee types from the start of the
   release.
+- **The Taylor-model eligibility slot lands with the release-0.3 numerical
+  registry slots.** `FunctionTaylorModel` (`Eligible` for `sin`, `cos`, `exp`
+  and `log`, `NotEligible` for the remaining seven records) is filled in
+  `src/registry.rs` alongside `kernel`, `requirement` and `binary64` so all
+  four slots of the numerical evaluation group close together as pure static
+  metadata with no Taylor-model algorithm; it has no release 0.3 production
+  caller, and its first production caller is release 0.6 numerical quadrature
+  (`nquad`), as recorded in the
+  [function registry contract](components/registry/contract.md#numerical-evaluation).
 
 ### Release 0.1
 

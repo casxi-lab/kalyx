@@ -11,7 +11,7 @@
 
 mod driver;
 pub(crate) mod elementary;
-mod framework;
+pub(crate) mod framework;
 mod interval;
 mod result;
 mod summer;
