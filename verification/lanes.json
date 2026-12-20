@@ -46,6 +46,17 @@
         "Kalyx.Statements.Multivariate"
       ],
       "budget": 780
+    },
+    {
+      "name": "value",
+      "components": [
+        "Value"
+      ],
+      "modules": [
+        "Kalyx.SpecTests.Value",
+        "Kalyx.Statements.Value"
+      ],
+      "budget": 900
     }
   ]
 }

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "hash": "64f6dbe55fe88dee48512f25d2a9125d176312c3",
+  "hash": "e5ae3193959d948a73fc05f6c1f96e62dd06ea84",
   "statements": [
     {
       "name": "Kalyx.Statements.Fields.RingAxioms",
@@ -1033,6 +1033,78 @@
       "theorem": "Kalyx.Proofs.MonomialOrders.Orders.frozenVectorWitnesses",
       "module": "Kalyx.Proofs.MonomialOrders.Orders",
       "state": "proved"
+    },
+    {
+      "name": "Kalyx.Statements.Value.ValueKindRegistry",
+      "theorem": "Kalyx.Proofs.Value.Kinds.valueKindRegistry",
+      "module": "Kalyx.Proofs.Value.Kinds",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Value.ErasedPolynomialDispatch",
+      "theorem": "Kalyx.Proofs.Value.Kinds.erasedPolynomialDispatch",
+      "module": "Kalyx.Proofs.Value.Kinds",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Value.Binary64BitIdentity",
+      "theorem": "Kalyx.Proofs.Value.Kinds.binary64BitIdentity",
+      "module": "Kalyx.Proofs.Value.Kinds",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Value.UnifiedTruthAlgebra",
+      "theorem": "Kalyx.Proofs.Value.Truth.unifiedTruthAlgebra",
+      "module": "Kalyx.Proofs.Value.Truth",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Value.StructuralEqualitySoundness",
+      "theorem": "Kalyx.Proofs.Value.Truth.structuralEqualitySoundness",
+      "module": "Kalyx.Proofs.Value.Truth",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Value.MapKeyTotalOrder",
+      "theorem": "Kalyx.Proofs.Value.Truth.mapKeyTotalOrder",
+      "module": "Kalyx.Proofs.Value.Truth",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Value.WellFormedCollectionOperations",
+      "theorem": "Kalyx.Proofs.Value.Collections.wellFormedCollectionOperations",
+      "module": "Kalyx.Proofs.Value.Collections",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Value.MaxDepthBoundaryEnforcement",
+      "theorem": "Kalyx.Proofs.Value.Collections.maxDepthBoundaryEnforcement",
+      "module": "Kalyx.Proofs.Value.Collections",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Value.StorageCostFormulas",
+      "theorem": "Kalyx.Proofs.Value.Cost.storageCostFormulas",
+      "module": "Kalyx.Proofs.Value.Cost",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Value.UnifiedLimitsAdmission",
+      "theorem": "Kalyx.Proofs.Value.Cost.unifiedLimitsAdmission",
+      "module": "Kalyx.Proofs.Value.Cost",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Value.TextScanAndSliceBounds",
+      "theorem": "Kalyx.Proofs.Value.TreeText.textScanAndSliceBounds",
+      "module": "Kalyx.Proofs.Value.TreeText",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Value.TreeTraversalAndKeyCompare",
+      "theorem": "Kalyx.Proofs.Value.TreeText.treeTraversalAndKeyCompare",
+      "module": "Kalyx.Proofs.Value.TreeText",
+      "state": "planned"
     }
   ]
 }
