@@ -27,18 +27,24 @@ expressions (`functions`, `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`,
 `f-diff` and `f-series`), and the call constructor and assumption system, in
 the same release, are not counted
 as the first caller. The registry fixes all its slots at once, an exception
-that the [architecture](../../architecture.md#components) lists.
+that the [architecture](../../architecture.md#components) lists; in release
+0.3 the four numerical evaluation slots (`kernel`, `requirement`,
+`taylor_model` and `binary64`) are filled for all eleven records, read by
+`src/numerical/framework.rs` (`dispatch_registered`) and
+`src/binary64/elementary.rs` (`evaluate` and `evaluate_root`), while
+`taylor_model` carries no release 0.3 production caller and is listed as an
+exception in the [architecture](../../architecture.md#components).
 
 ## Scope
 
 - **Included.** The identity fields of the eleven records; the record
   schema of 39 slots and the value of every slot for every record; the
   meaning of each domain label as a condition; the identity list of ten
-  entries; the exemption list of 15 slots; lookup by name and the entry
+  entries; the exemption list of 11 slots; lookup by name and the entry
   that reports a name that the registry does not hold; completeness and
   consistency tests of the records across local normalization,
-  differentiation and series expansion; the representation
-  of the records for proof.
+  differentiation, series expansion and numerical evaluation; the
+  representation of the records for proof.
 - **Planned.** The slots of the [exemption list](#exemption-list), each with
   its release.
 - **Excluded.** Declared functions: names resolve only against the
@@ -156,7 +162,7 @@ The schema has 39 slots in seven groups. Each slot is one field of
 array of four of them; the four values at points share one enumeration,
 `FunctionPointValue`, and the two behaviours at infinity share
 `FunctionAtInfinity`, and every other slot has its own. Every slot
-enumeration has the variant `Empty`, which only the 15 slots of the
+enumeration has the variant `Empty`, which only the 11 slots of the
 [exemption list](#exemption-list) hold; every other slot is filled for all
 eleven records. A value that states that nothing applies, such as `NoValue`,
 `NoCut`, `SingleValued` or `NoPoles`, or a region whose holomorphic part is
@@ -189,10 +195,10 @@ empty, is an ordinary value of its slot.
 | 23 | Series | Expansion at a branch point | `branch_expansion` | exempt |
 | 24 | Series | Behaviour as the operand tends to $+\infty$ | `at_plus_infinity` | exempt |
 | 25 | Series | Behaviour as the operand tends to $-\infty$ | `at_minus_infinity` | exempt |
-| 26 | Numerical evaluation | Enclosure kernel | `kernel` | exempt |
-| 27 | Numerical evaluation | Argument requirement | `requirement` | exempt |
-| 28 | Numerical evaluation | Taylor-model eligibility | `taylor_model` | exempt |
-| 29 | Numerical evaluation | binary64 entry | `binary64` | exempt |
+| 26 | Numerical evaluation | Enclosure kernel | `kernel` | 11 |
+| 27 | Numerical evaluation | Argument requirement | `requirement` | 11 |
+| 28 | Numerical evaluation | Taylor-model eligibility | `taylor_model` | 11 |
+| 29 | Numerical evaluation | binary64 entry | `binary64` | 11 |
 | 30 | Connection rules | Antiderivatives | `antiderivative` | exempt |
 | 31 | Connection rules | Integration results | `integration_result` | exempt |
 | 32 | Connection rules | Derivative-closed family | `derivative_family` | exempt |
@@ -204,7 +210,7 @@ empty, is an ordinary value of its slot.
 | 38 | Other fields | Analyticity | `analyticity` | 11 |
 | 39 | Other fields | Property inference | `inference` | 11 |
 
-So 24 slots are filled for all eleven records, and 15 are exempt. The sources
+So 28 slots are filled for all eleven records, and 11 are exempt. The sources
 that a record relies on are not a slot: they are the DLMF sections of the
 [normative source](#normative-source).
 
@@ -448,13 +454,64 @@ The other slots of the group:
 - The expansion at a branch point and the behaviour at $+\infty$ and
   $-\infty$ are in the [exemption list](#exemption-list).
 
-### Numerical evaluation and connection rules
+### Numerical evaluation
 
-Every slot of these two groups is in the [exemption list](#exemption-list):
-the enclosure kernel, the argument requirement, the Taylor-model eligibility
-and the binary64 entry; the antiderivatives, the integration results, the
-derivative-closed family, the summation, the equation inversion and the
-limit rules.
+| Record | Enclosure kernel | Argument requirement | Taylor-model eligibility | binary64 entry |
+| --- | --- | --- | --- | --- |
+| `sin` | `Sine` | `NoRequirement` | `Eligible` | `Sine` |
+| `cos` | `Cosine` | `NoRequirement` | `Eligible` | `Cosine` |
+| `tan` | `Tangent` | `NoRequirement` | `NotEligible` | `Tangent` |
+| `asin` | `Arcsine` | `RealEnclosure` | `NotEligible` | `Arcsine` |
+| `acos` | `Arccosine` | `RealEnclosure` | `NotEligible` | `Arccosine` |
+| `atan` | `Arctangent` | `RealEnclosure` | `NotEligible` | `Arctangent` |
+| `exp` | `Exponential` | `NoRequirement` | `Eligible` | `Exponential` |
+| `log` | `Logarithm` | `NoRequirement` | `Eligible` | `Logarithm` |
+| `sqrt` | `Root` | `NoRequirement` | `NotEligible` | `SquareRoot` |
+| `rootn` | `Root` | `NoRequirement` | `NotEligible` | `PrincipalRoot` |
+| `abs` | `Modulus` | `NoRequirement` | `NotEligible` | `AbsoluteValue` |
+
+- **Enclosure kernel (`FunctionKernel`).** The certified enclosure kernel run
+  on the operand enclosure at the working precision. `Sine`, `Cosine`,
+  `Tangent`, `Exponential`, `Logarithm`, `Root` (with degree 2 for `sqrt` and
+  the call degree for `rootn`), and `Modulus` run on complex rectangles;
+  `Arcsine`, `Arccosine`, and `Arctangent` run on the real part of the
+  enclosure and wrap their real enclosure result in a complex ball. Numerical
+  dispatch lives in `src/numerical/framework.rs` (`dispatch_registered`),
+  outside the provable-subset module list of `numerical` and outside the
+  frozen exact-path modules; it reads `kernel` and `requirement` through
+  `registry::items`, routes all eleven functions exclusively to the certified
+  elementary enclosure kernels in `src/numerical/elementary.rs`, and returns
+  `NumericResult<ComplexBall>` with `Guarantee::Certified` (never `binary64`
+  or `f64`).
+- **Argument requirement (`FunctionRequirement`).** The precondition checked
+  on the operand enclosure before the kernel runs. `NoRequirement`: no
+  precondition beyond the kernel's own domain check. `RealEnclosure`: requires
+  a real enclosure whose imaginary part is the singleton 0 (`asin`, `acos`,
+  `atan`); an imaginary part that excludes 0 fails at zero work with
+  `Fault(OutsideDomain)`, and any non-singleton imaginary part containing 0
+  settles at zero work to `NumericStatus::IndeterminateDomain`
+  (`MathState::Undecided`) without invoking the kernel.
+- **Taylor-model eligibility (`FunctionTaylorModel`).** `Eligible` for `sin`,
+  `cos`, `exp`, and `log` (4 of 11 records), and `NotEligible` for `tan`,
+  `asin`, `acos`, `atan`, `sqrt`, `rootn`, and `abs` (7 of 11 records). This
+  slot is a pure static fieldless enumeration carrying no Taylor-model
+  algorithm; it has no release 0.3 production caller and is listed as a
+  stage-gate exception in [architecture](../../architecture.md#components),
+  with release 0.6 numerical quadrature (`nquad`) as its first production
+  caller.
+- **binary64 entry (`FunctionBinary64`).** All 11 of 11 records have a
+  reproducible binary64 scalar entry (`Sine`, `Cosine`, `Tangent`, `Arcsine`,
+  `Arccosine`, `Arctangent`, `Exponential`, `Logarithm`, `SquareRoot`,
+  `PrincipalRoot`, and `AbsoluteValue`), read by `src/binary64/elementary.rs`
+  (`evaluate` and `evaluate_root`) via `registry::lookup` and
+  `registry::items` outside `src/registry.rs` so the exact-path module stays
+  isolated from `binary64`.
+
+### Connection rules
+
+Every slot of connection rules is in the [exemption list](#exemption-list):
+the antiderivatives, the integration results, the derivative-closed family,
+the summation, the equation inversion and the limit rules.
 
 ### Other fields
 
@@ -531,16 +588,12 @@ direction, such as $\arcsin(\sin u) = u$, are not entries.
 
 ### Exemption list
 
-The 15 slots of the list hold `Empty` for every record. Each is listed with
+The 11 slots of the list hold `Empty` for every record. Each is listed with
 the release that is planned to fill it; a change of the list is reviewed
 like a change of the meaning of the records.
 
 | Group | Slot | Release | Planned with |
 | --- | --- | --- | --- |
-| Numerical slots and the binary64 entry | Enclosure kernel | 0.3 | numerical evaluation entries |
-| Numerical slots and the binary64 entry | Argument requirement | 0.3 | numerical evaluation entries |
-| Numerical slots and the binary64 entry | Taylor-model eligibility | 0.3 | numerical evaluation entries |
-| Numerical slots and the binary64 entry | binary64 entry | 0.3 | binary64 scalars |
 | Connection rules | Antiderivatives | 0.5 | indefinite integration |
 | Connection rules | Integration results | 0.5 | indefinite and definite integration |
 | Connection rules | Derivative-closed family | 0.5 | indefinite integration |
@@ -553,8 +606,8 @@ like a change of the meaning of the records.
 | Output names, dimensions and angles | Output names | 0.7 | structured output |
 | Output names, dimensions and angles | Dimensions and angles | 0.7 | quantity arithmetic and the settings context |
 
-The list has these four groups only. Every other slot is filled for all eleven
-records.
+The list has these three groups only. Every other slot is filled for all
+eleven records.
 
 ### Lookup and the entry
 
@@ -766,10 +819,12 @@ with a test that rejects it:
   `completeness_and_consistency::derivative_and_series_slots_agree_at_regular_points_for_all_eleven_functions`).
 - **No exemption list and no tests of completeness.** The exemption list is
   above, and completeness and consistency tests traverse all eleven records
-  across all 39 slots through local normalization, differentiation and series
-  expansion
+  across all 39 slots through local normalization, differentiation, series
+  expansion and numerical evaluation
   (`completeness_and_consistency::completeness_traverses_all_eleven_records_and_thirty_nine_slots`,
   `completeness_and_consistency::completeness_exercises_refine_differentiate_and_series_entries_for_all_eleven_functions`,
+  `completeness_and_consistency::numerical_dispatch_routes_all_eleven_functions_through_certified_kernels`,
+  `completeness_and_consistency::empty_numerical_slot_fails_completeness`,
   `completeness_and_consistency::clearing_any_non_exempt_slot_on_any_record_fails_completeness`
   and
   `completeness_and_consistency::removing_any_exemption_while_slot_stays_empty_fails_completeness`).
@@ -792,9 +847,11 @@ with a test that rejects it:
    records that fill each slot is counted: `items_are_those_of_the_contract`,
    `registry_fills_asin_acos_atan_expansion_slots_with_zero_non_exempt_empty`,
    `completeness_and_consistency::completeness_traverses_all_eleven_records_and_thirty_nine_slots`,
-   `completeness_and_consistency::completeness_exercises_refine_differentiate_and_series_entries_for_all_eleven_functions`
-   and
-   `completeness_and_consistency::all_required_slot_categories_and_identities_are_filled_for_all_eleven_functions`.
+   `completeness_and_consistency::completeness_exercises_refine_differentiate_and_series_entries_for_all_eleven_functions`,
+   `completeness_and_consistency::numerical_dispatch_routes_all_eleven_functions_through_certified_kernels`,
+   `completeness_and_consistency::all_required_slot_categories_and_identities_are_filled_for_all_eleven_functions`
+   and, in `src/binary64/elementary.rs`,
+   `tests::registry_binary64_slot_drives_all_eleven_reproducible_functions`.
    The tests of the module `items` check the records against each other and
    against the documented meaning of their variants:
    `items::items_follow_the_records`,
@@ -815,6 +872,7 @@ with a test that rejects it:
    `exp_log_keeps_the_domain_of_its_left_side`, `abs_is_not_analytic`,
    `unregistered_names_are_not_resolved`,
    `registry_fills_asin_acos_atan_expansion_slots_with_zero_non_exempt_empty`,
+   `completeness_and_consistency::empty_numerical_slot_fails_completeness`,
    `completeness_and_consistency::clearing_any_non_exempt_slot_on_any_record_fails_completeness`,
    `completeness_and_consistency::removing_any_exemption_while_slot_stays_empty_fails_completeness`,
    and, in `tests/terms.rs`,

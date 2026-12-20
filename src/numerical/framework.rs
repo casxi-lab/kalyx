@@ -23,6 +23,7 @@ use crate::numerical::{
     ComplexBall, NumericMethod, NumericResult, NumericStatus, Precision, RealBall,
     check_precision_bits, precision_bits,
 };
+use crate::registry::{self, FunctionId, FunctionKernel, FunctionRequirement};
 use crate::{Context, Error, FaultKind, Guarantee, LimitField, MathState, Result, Settled};
 
 mod sealed {
@@ -903,6 +904,277 @@ pub fn dispatch_complex_power(
         working_bits,
         context,
     )
+}
+
+/// Echoed [`NumericMethod`] for a registry enclosure kernel slot.
+const fn registry_kernel_method(kernel: FunctionKernel) -> Option<NumericMethod> {
+    match kernel {
+        FunctionKernel::Sine | FunctionKernel::Cosine => Some(NumericMethod::ComplexTrig),
+        FunctionKernel::Tangent => Some(NumericMethod::ComplexTan),
+        FunctionKernel::Arcsine => Some(NumericMethod::AsinAtan),
+        FunctionKernel::Arccosine => Some(NumericMethod::AcosAtan),
+        FunctionKernel::Arctangent => Some(NumericMethod::AtanSeries),
+        FunctionKernel::Exponential => Some(NumericMethod::ComplexExp),
+        FunctionKernel::Logarithm => Some(NumericMethod::ComplexLog),
+        FunctionKernel::Root => Some(NumericMethod::ComplexRoot),
+        FunctionKernel::Modulus => Some(NumericMethod::IntegerRoot),
+        FunctionKernel::Empty => None,
+    }
+}
+
+/// Dispatches certified enclosure evaluation for a registered function by
+/// reading its `kernel` and `requirement` slots from `crate::registry::items`
+/// and routing exclusively to the certified elementary enclosure kernels in
+/// `crate::numerical::elementary`.
+///
+/// The return type `NumericResult<ComplexBall>` carries [`Guarantee::Certified`]
+/// and the echoed [`NumericMethod`] of the underlying certified elementary
+/// kernel; `binary64` and `f64` are never invoked.
+///
+/// For `FunctionId::Sqrt`, `degree` may be `None` or `Some(2)`. For
+/// `FunctionId::Rootn`, `degree` must be `Some(n)` with `n >= 1`. For all
+/// other registered functions, `degree` must be `None`.
+///
+/// # Errors
+///
+/// Fails at zero work with `Fault(OutsideDomain)` on invalid precision
+/// metadata, mismatched or missing root degree, or a strictly non-real
+/// argument for a `RealEnclosure` function; propagates kernel domain faults
+/// and context resource, cancellation, and deadline errors.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "registry-driven numerical dispatch is called by release 0.3 numerical evaluation commands"
+    )
+)]
+pub(crate) fn dispatch_registered(
+    id: FunctionId,
+    argument: &ComplexBall,
+    degree: Option<u32>,
+    precision: &Precision,
+    working_bits: u32,
+    context: &mut Context,
+) -> Result<NumericResult<ComplexBall>> {
+    check_result_metadata(precision.bits(), working_bits, 1, context)?;
+    let entry = registry::items(id);
+    let Some(method) = registry_kernel_method(entry.kernel) else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "function registry kernel slot is empty",
+        ));
+    };
+
+    let root_degree = match entry.kernel {
+        FunctionKernel::Root => match (id, degree) {
+            (FunctionId::Sqrt, None | Some(2)) => Some(2),
+            (FunctionId::Rootn, Some(n)) => Some(n),
+            _ => {
+                return Err(Error::new(
+                    FaultKind::OutsideDomain,
+                    None,
+                    "root kernel requires a matching degree",
+                ));
+            }
+        },
+        _ => {
+            if degree.is_some() {
+                return Err(Error::new(
+                    FaultKind::OutsideDomain,
+                    None,
+                    "unexpected degree for unary registered function",
+                ));
+            }
+            None
+        }
+    };
+
+    match entry.requirement {
+        FunctionRequirement::NoRequirement => {}
+        FunctionRequirement::RealEnclosure => {
+            if !argument.is_real() {
+                if argument.imaginary().contains_zero() {
+                    return NumericResult::from_validated_state(
+                        NumericStatus::IndeterminateDomain,
+                        None,
+                        method,
+                        precision.bits(),
+                        working_bits,
+                        1,
+                    );
+                }
+                return Err(Error::new(
+                    FaultKind::OutsideDomain,
+                    None,
+                    "function requires a real argument enclosure",
+                ));
+            }
+        }
+        FunctionRequirement::Empty => {
+            return Err(Error::new(
+                FaultKind::Internal,
+                None,
+                "function registry requirement slot is empty",
+            ));
+        }
+    }
+
+    let max_iter = precision.max_iterations();
+    let settled = match entry.kernel {
+        FunctionKernel::Sine => {
+            let out = argument.enclose_sin(working_bits, max_iter, context)?;
+            #[cfg(test)]
+            registry_numerical_counters::record(id);
+            out
+        }
+        FunctionKernel::Cosine => {
+            let out = argument.enclose_cos(working_bits, max_iter, context)?;
+            #[cfg(test)]
+            registry_numerical_counters::record(id);
+            out
+        }
+        FunctionKernel::Tangent => {
+            let out = argument.enclose_tan(working_bits, max_iter, context)?;
+            #[cfg(test)]
+            registry_numerical_counters::record(id);
+            out
+        }
+        FunctionKernel::Arcsine => {
+            let out = match argument
+                .real()
+                .enclose_asin(working_bits, max_iter, context)?
+            {
+                Settled::Value(real) => Settled::Value(ComplexBall::from_real(&real, context)?),
+                Settled::State(state) => Settled::State(state),
+            };
+            #[cfg(test)]
+            registry_numerical_counters::record(id);
+            out
+        }
+        FunctionKernel::Arccosine => {
+            let out = match argument
+                .real()
+                .enclose_acos(working_bits, max_iter, context)?
+            {
+                Settled::Value(real) => Settled::Value(ComplexBall::from_real(&real, context)?),
+                Settled::State(state) => Settled::State(state),
+            };
+            #[cfg(test)]
+            registry_numerical_counters::record(id);
+            out
+        }
+        FunctionKernel::Arctangent => {
+            let out = match argument
+                .real()
+                .enclose_atan(working_bits, max_iter, context)?
+            {
+                Settled::Value(real) => Settled::Value(ComplexBall::from_real(&real, context)?),
+                Settled::State(state) => Settled::State(state),
+            };
+            #[cfg(test)]
+            registry_numerical_counters::record(id);
+            out
+        }
+        FunctionKernel::Exponential => {
+            let out = argument.enclose_exp(working_bits, max_iter, context)?;
+            #[cfg(test)]
+            registry_numerical_counters::record(id);
+            out
+        }
+        FunctionKernel::Logarithm => {
+            let out = argument.enclose_log(working_bits, max_iter, context)?;
+            #[cfg(test)]
+            registry_numerical_counters::record(id);
+            out
+        }
+        FunctionKernel::Root => {
+            let Some(n) = root_degree else {
+                return Err(Error::new(
+                    FaultKind::Internal,
+                    None,
+                    "missing validated root degree",
+                ));
+            };
+            let out = argument.root(n, working_bits, max_iter, context)?;
+            #[cfg(test)]
+            registry_numerical_counters::record(id);
+            out
+        }
+        FunctionKernel::Modulus => {
+            let real = argument.abs(working_bits, context)?;
+            let ball = ComplexBall::from_real(&real, context)?;
+            #[cfg(test)]
+            registry_numerical_counters::record(id);
+            Settled::Value(ball)
+        }
+        FunctionKernel::Empty => {
+            return Err(Error::new(
+                FaultKind::Internal,
+                None,
+                "function registry kernel slot is empty",
+            ));
+        }
+    };
+    settle_complex_kernel(settled, precision, method, working_bits, context)
+}
+
+// ---------------------------------------------------------------------------
+// Test-only 11-slot registry numerical kernel dispatch counters
+
+#[cfg(test)]
+pub(crate) fn reset_registry_numerical_counters() {
+    registry_numerical_counters::reset();
+}
+
+#[cfg(test)]
+pub(crate) fn registry_numerical_slot_counts() -> [u64; 11] {
+    registry_numerical_counters::counts()
+}
+
+#[cfg(test)]
+mod registry_numerical_counters {
+    use std::cell::RefCell;
+
+    use crate::registry::FunctionId;
+
+    thread_local! {
+        static SLOTS: RefCell<[u64; 11]> = const { RefCell::new([0; 11]) };
+    }
+
+    const fn slot_index(id: FunctionId) -> usize {
+        match id {
+            FunctionId::Sin => 0,
+            FunctionId::Cos => 1,
+            FunctionId::Tan => 2,
+            FunctionId::Asin => 3,
+            FunctionId::Acos => 4,
+            FunctionId::Atan => 5,
+            FunctionId::Exp => 6,
+            FunctionId::Log => 7,
+            FunctionId::Sqrt => 8,
+            FunctionId::Rootn => 9,
+            FunctionId::Abs => 10,
+        }
+    }
+
+    pub(super) fn record(id: FunctionId) {
+        let idx = slot_index(id);
+        SLOTS.with(|slots| {
+            let mut counts = slots.borrow_mut();
+            counts[idx] = counts[idx].saturating_add(1);
+        });
+    }
+
+    pub(super) fn reset() {
+        SLOTS.with(|slots| {
+            *slots.borrow_mut() = [0; 11];
+        });
+    }
+
+    pub(super) fn counts() -> [u64; 11] {
+        SLOTS.with(|slots| *slots.borrow())
+    }
 }
 
 #[cfg(test)]
