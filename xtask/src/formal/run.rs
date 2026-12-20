@@ -922,7 +922,7 @@ fn export_and_check(
     for problem in paths::rejected(&files, &gate.layout) {
         gate.fail(Status::Rejected, problem);
     }
-    check_package(gate, &source, &files, commit, extracts)
+    check_package(gate, &source, &files, commit, extracts, &registered)
 }
 
 /// Refuses the run, with a failure `NOT_RUN`, when the file system of its
@@ -997,6 +997,7 @@ fn check_package(
     files: &Files,
     commit: &str,
     extracts: bool,
+    registered: &[Target],
 ) -> Result<(), String> {
     let resolved = |path: &Path| {
         fs::canonicalize(path)
@@ -1056,7 +1057,8 @@ fn check_package(
             Err(error) => gate.fail(Status::ToolFailure, error),
         }
     }
-    // The inventory of the export, which the registration checks read.
+    // The inventory of the export, which the registration checks read,
+    // scoped to the production files referenced by formal targets.
     if extracts {
         let mut tree = Tree::default();
         let src = if dir.is_empty() { "src" } else { dir };
@@ -1071,7 +1073,20 @@ fn check_package(
             .then_some((lib, true))
             .into_iter()
             .collect::<Vec<_>>();
-        gate.inventory = Some(inventory::inventory(&tree, &roots, src));
+        let formal_files: BTreeSet<String> = registered
+            .iter()
+            .filter(|target| target.state == State::Formal)
+            .flat_map(|target| {
+                target
+                    .proves
+                    .iter()
+                    .chain(&target.unclosed)
+                    .chain(&target.derived)
+            })
+            .filter_map(|key| key.split_once('#').map(|(file, _)| file.to_string()))
+            .filter(|file| !file.is_empty())
+            .collect();
+        gate.inventory = Some(inventory::inventory_listed(&tree, &roots, &formal_files));
     }
     let path = repo::join(dir, "Cargo.toml").unwrap_or_else(|| "Cargo.toml".to_string());
     let root = fs::read_to_string(source.join(&path))
@@ -5412,6 +5427,119 @@ pub(crate) mod tests {
                 .any(|f| f.contains("must be an absolute path")),
             "{:?}",
             done.failures()
+        );
+    }
+
+    #[test]
+    fn formal_run_inventory_scopes_to_formal_target_files_and_stays_fail_closed() {
+        let theorem = "Kalyx.Proofs.T.f_spec";
+        let targets = serde_json::json!([
+            {
+                "name": "t",
+                "module": "T",
+                "budget": 1_800,
+                "start_from": ["crate::target::f"],
+                "proves": ["src/target.rs#f"],
+                "proof_modules": ["Kalyx.Proofs.T"],
+                "obligations": [{"id": "f", "theorems": [theorem]}],
+                "mutants": [{
+                    "name": "m0",
+                    "file": "src/target.rs",
+                    "find": "1",
+                    "replace": "2",
+                    "fails": [theorem]
+                }]
+            }
+        ])
+        .to_string();
+        let fixture = with_targets("scoped-inventory", &targets);
+        // Unreached `src/main.rs` and an unrelated module with duplicate method
+        // keys must not fail the formal target.
+        fixture.write(
+            "src/lib.rs",
+            "#![no_std]\npub mod target;\npub mod other;\n",
+        );
+        fixture.write("src/main.rs", "fn main() {}\n");
+        fixture.write(
+            "src/other.rs",
+            "pub struct S;\npub trait Storage { fn storage(&self); }\n\
+             impl S { pub fn storage(&self) {} }\n\
+             impl Storage for S { fn storage(&self) {} }\n",
+        );
+        fixture.write("src/target.rs", "pub fn f() -> u32 { 1 }\n");
+        fixture.commit_all();
+
+        let shape_dir = fixture.root().join("artifacts/shape-t");
+        let write_shape = |functions: serde_json::Value| {
+            fixture.write("artifacts/shape-t/KalyxGen/T/Types.lean", "");
+            fixture.write("artifacts/shape-t/KalyxGen/T/Funs.lean", "");
+            fixture.write(
+                "artifacts/shape-t/translation.json",
+                &serde_json::json!({"functions": functions, "types": []}).to_string(),
+            );
+            fixture.write(
+                "artifacts/shapes/KalyxGen.T.from",
+                shape_dir.to_str().expect("UTF-8"),
+            );
+        };
+        let target_fn = serde_json::json!({
+            "rust_name": "kalyx::target::f",
+            "lean_name": "kalyx.target.f",
+            "lean_file": "KalyxGen/T/Funs.lean",
+            "is_local": true,
+            "is_opaque": false,
+            "source": {"file": "src/target.rs"},
+            "loop": null
+        });
+        write_shape(serde_json::json!([target_fn]));
+
+        let done = gate(&fixture, &[], target_run(&fixture, &[]));
+        assert_eq!(done.receipt.status, Status::Verified, "{:?}", done.receipt);
+        assert_eq!(fixture::status(&done, "target/t"), (Status::Verified, None));
+        assert!(done.receipt.proof_targets["t"].problems.is_empty());
+
+        // Reaching a local function in an unlisted file still rejects the target.
+        let unlisted_fn = serde_json::json!({
+            "rust_name": "kalyx::other::S::storage",
+            "lean_name": "kalyx.other.S.storage",
+            "lean_file": "KalyxGen/T/Funs.lean",
+            "is_local": true,
+            "is_opaque": false,
+            "source": {"file": "src/other.rs"},
+            "loop": null
+        });
+        write_shape(serde_json::json!([target_fn, unlisted_fn]));
+        let done = gate(&fixture, &[], target_run(&fixture, &[]));
+        assert_eq!(done.receipt.status, Status::Rejected, "{:?}", done.receipt);
+        assert!(
+            done.receipt.proof_targets["t"]
+                .problems
+                .iter()
+                .any(|p| p.contains("src/other.rs, which is no production file of the package")),
+            "{:?}",
+            done.receipt.proof_targets["t"].problems
+        );
+
+        // A duplicate method key inside the formal target's own listed file
+        // still rejects the target.
+        write_shape(serde_json::json!([target_fn]));
+        fixture.write(
+            "src/target.rs",
+            "pub fn f() -> u32 { 1 }\n\
+             pub struct T;\npub trait Storage { fn storage(&self); }\n\
+             impl T { pub fn storage(&self) {} }\n\
+             impl Storage for T { fn storage(&self) {} }\n",
+        );
+        fixture.commit_all();
+        let done = gate(&fixture, &[], target_run(&fixture, &[]));
+        assert_eq!(done.receipt.status, Status::Rejected, "{:?}", done.receipt);
+        assert!(
+            done.receipt.proof_targets["t"]
+                .problems
+                .iter()
+                .any(|p| p.contains("src/target.rs#T::storage: 2 functions")),
+            "{:?}",
+            done.receipt.proof_targets["t"].problems
         );
     }
 }
