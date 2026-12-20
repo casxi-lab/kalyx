@@ -17,7 +17,12 @@ interface. Request accounting and limits belong to the
 [errors and result states](../errors/contract.md), shared result enums to
 [shared result types](../shared-results/contract.md), and the value-kind
 registry, `ErasedPolynomial`, `MapKey`, `binary64`, and collection/iterator
-semantics to [value model and collection values](../value/contract.md).
+semantics to [value model and collection values](../value/contract.md). The
+pure-computation cache key specification and planned public `kalyx::encoding`
+and command entry names (`encode_value`, `decode_value`, `value_digest`,
+`compute_cache_key`, `encode-value`, `decode-value`, `value-digest`) are
+specified in
+[dependency extraction and pure-computation cache keys](../dependencies/contract.md#pure-computation-cache-key-specification).
 
 **Status.** The internal SHA-256 wrapper (`src/digest.rs`, exposing crate-internal
 `sha256` and `Sha256Hasher`) is implemented and verified against NIST CAVP test
