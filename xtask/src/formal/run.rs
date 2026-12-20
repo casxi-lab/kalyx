@@ -247,6 +247,15 @@ impl Gate {
         self.vendor.as_deref()
     }
 
+    /// The bundled Lean linker wrapper to pass to offline vendored Cargo
+    /// builds on `linux-aarch64` containers without a system `cc`.
+    pub(super) fn host_linker(&self) -> Option<PathBuf> {
+        let (manifest, _) = self.manifest.as_ref()?;
+        let host = self.receipt.host.as_deref()?;
+        let install = environment::installation(manifest, host, &self.root).ok()?;
+        vendor::linux_host_linker(Some(host), &install.lean_bin())
+    }
+
     /// The records of the commands, as a thread that panicked with them left them.
     pub(super) fn records(&self) -> MutexGuard<'_, Records> {
         self.records.lock().unwrap_or_else(PoisonError::into_inner)

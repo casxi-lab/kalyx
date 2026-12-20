@@ -31,6 +31,12 @@ pub const ENV: &str = "KALYX_FORMAL_VENDOR";
 /// The sole crates.io registry source string accepted in `Cargo.lock`.
 const CRATES_IO_SOURCE: &str = "registry+https://github.com/rust-lang/crates.io-index";
 
+/// The Linux CI host column in `verification/toolchain.json`.
+const LINUX_HOST: &str = super::toolchain::HOSTS[0];
+
+/// The Rust host target triple inside the Linux proof-tool container.
+const LINUX_HOST_TRIPLE: &str = "aarch64-unknown-linux-gnu";
+
 /// A registry package locked in `Cargo.lock`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LockedCrate {
@@ -821,9 +827,26 @@ fn verify_crate_files(
     Ok(())
 }
 
+/// Returns the bundled Lean linker wrapper `<lean_bin>/leanc` when running on
+/// `linux-aarch64` with an absolute `lean_bin` directory containing a regular
+/// `leanc` file.
+///
+/// Minimal `linux-aarch64` proof containers ship no system `/usr/bin/cc`, so
+/// offline vendored Cargo builds reuse the pinned Lean toolchain's bundled
+/// `leanc` wrapper to link host `build.rs` scripts.
+pub fn linux_host_linker(host: Option<&str>, lean_bin: &Path) -> Option<PathBuf> {
+    if host != Some(LINUX_HOST) || !lean_bin.is_absolute() {
+        return None;
+    }
+    let leanc = lean_bin.join("leanc");
+    leanc.is_file().then_some(leanc)
+}
+
 /// Cargo `--config` arguments that redirect `crates-io` to the read-only
-/// directory source `dir` while keeping `CARGO_NET_OFFLINE=true`.
-pub fn cargo_config_args(dir: &Path) -> Result<[String; 4], String> {
+/// directory source `dir` while keeping `CARGO_NET_OFFLINE=true`, and
+/// optionally configure `target.aarch64-unknown-linux-gnu.linker` to
+/// `host_linker`.
+pub fn cargo_config_args(dir: &Path, host_linker: Option<&Path>) -> Result<Vec<String>, String> {
     if !dir.is_absolute() {
         return Err(format!(
             "vendor path {} must be an absolute path",
@@ -833,12 +856,26 @@ pub fn cargo_config_args(dir: &Path) -> Result<[String; 4], String> {
     let dir_text = environment::text(dir)?;
     let quoted = serde_json::to_string(&dir_text)
         .map_err(|error| format!("cannot quote vendor path {dir_text}: {error}"))?;
-    Ok([
+    let mut args = vec![
         "--config".to_string(),
         "source.crates-io.replace-with=\"vendored-sources\"".to_string(),
         "--config".to_string(),
         format!("source.vendored-sources.directory={quoted}"),
-    ])
+    ];
+    if let Some(linker) = host_linker {
+        if !linker.is_absolute() {
+            return Err(format!(
+                "host linker path {} must be an absolute path",
+                linker.display()
+            ));
+        }
+        let linker_text = environment::text(linker)?;
+        let quoted_linker = serde_json::to_string(&linker_text)
+            .map_err(|error| format!("cannot quote host linker path {linker_text}: {error}"))?;
+        args.push("--config".to_string());
+        args.push(format!("target.{LINUX_HOST_TRIPLE}.linker={quoted_linker}"));
+    }
+    Ok(args)
 }
 
 #[cfg(test)]
@@ -1022,7 +1059,7 @@ mod tests {
         let rel_err =
             check_dir(&lock, crates_txt, Path::new("relative-vendor"), false).expect_err("rel");
         assert!(rel_err.contains("must be an absolute path"), "{rel_err}");
-        let cfg_err = cargo_config_args(Path::new("relative-vendor")).expect_err("rel cfg");
+        let cfg_err = cargo_config_args(Path::new("relative-vendor"), None).expect_err("rel cfg");
         assert!(cfg_err.contains("must be an absolute path"), "{cfg_err}");
 
         // 2. Tamper with an unpacked file, add an extra file inside the crate,
@@ -1352,7 +1389,7 @@ mod tests {
 
     #[test]
     fn cargo_config_args_replaces_crates_io_with_vendored_sources() {
-        let args = cargo_config_args(Path::new("/kalyx-vendor")).expect("args");
+        let args = cargo_config_args(Path::new("/kalyx-vendor"), None).expect("args");
         assert_eq!(
             args,
             [
@@ -1361,6 +1398,49 @@ mod tests {
                 "--config",
                 "source.vendored-sources.directory=\"/kalyx-vendor\"",
             ]
+        );
+
+        let linker = Path::new("/opt/krepi-formal/lean/bin/leanc");
+        let with_linker =
+            cargo_config_args(Path::new("/kalyx-vendor"), Some(linker)).expect("args with linker");
+        assert_eq!(
+            with_linker,
+            [
+                "--config",
+                "source.crates-io.replace-with=\"vendored-sources\"",
+                "--config",
+                "source.vendored-sources.directory=\"/kalyx-vendor\"",
+                "--config",
+                "target.aarch64-unknown-linux-gnu.linker=\"/opt/krepi-formal/lean/bin/leanc\"",
+            ]
+        );
+
+        let rel_err = cargo_config_args(Path::new("/kalyx-vendor"), Some(Path::new("lean/leanc")))
+            .expect_err("relative host linker must be rejected");
+        assert!(rel_err.contains("must be an absolute path"), "{rel_err}");
+    }
+
+    #[test]
+    fn linux_host_linker_selects_bundled_leanc_only_on_linux_aarch64() {
+        let scratch = Scratch::temporary("vendor-host-linker");
+        let lean_bin = scratch.0.join("lean/bin");
+        fs::create_dir_all(&lean_bin).expect("create lean/bin");
+
+        // Missing leanc file returns None even on linux-aarch64.
+        assert_eq!(linux_host_linker(Some("linux-aarch64"), &lean_bin), None);
+
+        let leanc = lean_bin.join("leanc");
+        fs::write(&leanc, b"#!/bin/sh\n").expect("write leanc");
+
+        assert_eq!(linux_host_linker(None, &lean_bin), None);
+        assert_eq!(linux_host_linker(Some("darwin-arm64"), &lean_bin), None);
+        assert_eq!(
+            linux_host_linker(Some("linux-aarch64"), Path::new("lean/bin")),
+            None
+        );
+        assert_eq!(
+            linux_host_linker(Some("linux-aarch64"), &lean_bin),
+            Some(leanc)
         );
     }
 }

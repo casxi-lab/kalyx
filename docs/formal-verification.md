@@ -452,7 +452,12 @@ before starting the container:
    invocations then pass `--config source.crates-io.replace-with="vendored-sources"`
    and `--config source.vendored-sources.directory="/kalyx-vendor"` while
    keeping `CARGO_NET_OFFLINE=true` and leaving the zero-dependency
-   qualification crate unchanged.
+   qualification crate unchanged. On `linux-aarch64` inside the minimal
+   proof-tool container (which ships no system `cc`), offline vendored Cargo
+   invocations also pass
+   `--config target.aarch64-unknown-linux-gnu.linker="<prefix>/lean/bin/leanc"`
+   so Cargo uses the pinned Lean toolchain's bundled C compiler/linker wrapper
+   when linking vendored build scripts.
 
 ### Qualification
 
