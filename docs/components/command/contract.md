@@ -275,7 +275,7 @@ the unit tests of `src/command/tests.rs`.
 The module `kalyx::command` holds the component, and the crate root
 re-exports `Request`, `Outcome` and `execute`. `Operand`, `Answer`,
 `DivremAnswer`, `GcdexAnswer`, `QueryAnswer`, `MultivariatePolynomialAnswer`,
-`Settings` and `serialize` are
+`RealBallAnswer`, `ComplexBallAnswer`, `Settings` and `serialize` are
 reached through `kalyx::command` and are not in the crate root. `CauseFrame`, the record of a cause frame, belongs to the
 [errors](../errors/contract.md), whose public items the crate root
 re-exports.
@@ -291,7 +291,7 @@ re-exports.
   | Field | Type | Meaning |
   | --- | --- | --- |
   | `operation` | `String` | the name of the operation, looked up in the dispatch table |
-  | `variable` | `String` | the variable of the univariate polynomial and rational-function operations (`at` included), `mdiff`, `f-diff`, `f-series`, `alg-root`, `minpoly`, `alg-at`, `complex-roots`, `complex-root`, `complex-minpoly`, `complex-at`, `ineq`, `rel-and`, `rel-or`, `rel-not`, and `number-field`; `eval`, `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`, `alg`, `radical`, `alg-compare`, `f-subs`, `subs`, `complex`, `conjugate`, `norm2`, `principal-root`, `complex-equal`, `complex-real`, `complex-imag`, `interval`, `set`, `set-union`, `set-intersect`, `set-difference`, `set-complement`, `contains`, `field-element`, and `field-value` do not read it |
+  | `variable` | `String` | the variable of the univariate polynomial and rational-function operations (`at` included), `mdiff`, `f-diff`, `f-series`, `alg-root`, `minpoly`, `alg-at`, `complex-roots`, `complex-root`, `complex-minpoly`, `complex-at`, `ineq`, `rel-and`, `rel-or`, `rel-not`, and `number-field`; `eval`, `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`, `alg`, `radical`, `alg-compare`, `f-subs`, `subs`, `complex`, `conjugate`, `norm2`, `principal-root`, `complex-equal`, `complex-real`, `complex-imag`, `interval`, `set`, `set-union`, `set-intersect`, `set-difference`, `set-complement`, `contains`, `field-element`, `field-value`, `precision`, `ball`, and `round` do not read it |
   | `input` | `String` | the input text, the operand of index 0, in the [input syntax](../../semantics.md) |
   | `operands` | `Vec<Operand>` | the operand table: the entry `operands[k-1]` is the operand of index $k \ge 1$ |
   | `input_version` | `u64` | the version of the input, such as the revision of a cell; echoed |
@@ -334,8 +334,11 @@ re-exports.
   `kalyx::real_roots::ComplexRoots`, `Answer::RealSet` of a
   `kalyx::real_sets::RealSet`, `Answer::RealRelation` of a
   `kalyx::real_sets::RealRelation`, `Answer::NumberField` of a
-  `kalyx::coefficient::NumberField`, and `Answer::FieldElement` of a
-  `kalyx::real_roots::FieldElement`.
+  `kalyx::coefficient::NumberField`, `Answer::FieldElement` of a
+  `kalyx::real_roots::FieldElement`, `Answer::Precision` of a
+  `kalyx::numerical::Precision`, `Answer::RealBall` of a `RealBallAnswer`,
+  `Answer::ComplexBall` of a `ComplexBallAnswer`, and `Answer::RoundedReal` of
+  a `kalyx::numerical::RoundedReal`.
 - `QueryAnswer`, with private fields (`compile_fail,E0451`), `Clone` and
   `Debug`, built only by `execute` or `Session::execute` (`ask`, `f-ask`,
   `complex-equal`, and `contains`),
@@ -559,7 +562,7 @@ component, its signature, which gives its roles and so its number of
 operands, the variant of `Answer` that it returns and the version in which
 it first appears. What the operation reads, its steps, its result and the
 order of its errors are stated in the contract that the row links, and the
-test `the_dispatch_table_holds_all_sixty_five_operations` in
+test `the_dispatch_table_holds_all_sixty_eight_operations` in
 `src/command/tests.rs` checks that the names of the index and of the
 message of an unknown operation are those of the table.
 
@@ -630,6 +633,9 @@ message of an unknown operation are those of the table.
 | `number-field` | [real root isolation and real algebraic numbers](../real-roots/contract.md#command-interface) | role `embedding`, required, read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::NumberField` | `v0.2.0` |
 | `field-element` | [real root isolation and real algebraic numbers](../real-roots/contract.md#command-interface) | role `field`, required, read with `field_input`; `input`, required, read with `input` | `Answer::FieldElement` | `v0.2.0` |
 | `field-value` | [real root isolation and real algebraic numbers](../real-roots/contract.md#command-interface) | role `field`, required, read with `field_input`; `input`, required, read with `input` | `Answer::ComplexAlgebraic` | `v0.2.0` |
+| `precision` | [numerical kernel and evaluation framework](../numerical/contract.md#command-interface) | role `rounding`, required (`nearest`, `down`, `up`, `zero`, or `away`); optional paired roles `abs_tolerance` and `rel_tolerance` (read with `input`), `initial_guard_bits` and `max_guard_bits`, and `max_iterations` (arities 2, 4, 6, 7); `input`, required (`bits`) | `Answer::Precision` | `v0.3.0` |
+| `ball` | [numerical kernel and evaluation framework](../numerical/contract.md#command-interface) | roles `real_lower` and `real_upper`, required, read with `input`; optional paired roles `imag_lower` and `imag_upper`, read with `input` (arities 3, 5); `input`, required (`bits`) | `Answer::RealBall` or `Answer::ComplexBall` | `v0.3.0` |
+| `round` | [numerical kernel and evaluation framework](../numerical/contract.md#command-interface) | role `bits`, required; role `rounding`, required (`nearest`, `down`, `up`, `zero`, or `away`); `input`, required, read with `input` (arity 3) | `Answer::RoundedReal` | `v0.3.0` |
 
 **Session-only and mutating operations (release 0.3).** Every release 0.3
 session-only operation is registered in the single dispatch table and added
@@ -1005,9 +1011,9 @@ sets:
    library added, $K$, $Q$ and $M$ are constants of the library. Their
    current values are $K = 24$, `ContradictoryAssumptions`; $Q = 24$,
    `Field(max_storage_bytes)`, since the list of parameter names is empty;
-   $M = 684$, the message of an unknown operation; $d = 1$;
+   $M = 708$, the message of an unknown operation; $d = 1$;
    and $N = 20$, `algebraic-evaluation`, the longest frame name. So
-   $B = 975$, and $B \le$ 65,536, the default `max_output_bytes`. An error
+   $B = 999$, and $B \le$ 65,536, the default `max_output_bytes`. An error
    line holds no display text and the fallback line charges one work unit
    per byte, so a line of at most $B \le$ 65,536 bytes also fits the default
    `max_work` of 100,000 units, and under a fresh flag without a deadline
@@ -1557,7 +1563,7 @@ with `Unsupported` before any work.
   and `deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack` in
   `tests/command.rs`, `function_derivatives_slice_replays_3144_rows_without_pending`
   in `tests/slices.rs`,
-  `the_dispatch_table_holds_all_sixty_five_operations` in `src/command/tests.rs`
+  `the_dispatch_table_holds_all_sixty_eight_operations` in `src/command/tests.rs`
   (which checks the table, the operation index, and the message of an unknown
   operation), `f_diff_command_entry_exercises_registry_derivative_slots` in
   `src/command/tests.rs` (which checks registry derivative-slot dispatch and

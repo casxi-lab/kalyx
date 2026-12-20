@@ -161,7 +161,15 @@
 //! - `field-element` reduces a generator-`a` expression `input` in the
 //!   `field_input` operand `field`, returning [`Answer::FieldElement`];
 //! - `field-value` reduces `input` in `field` and evaluates it under the
-//!   field's complex embedding, returning [`Answer::ComplexAlgebraic`].
+//!   field's complex embedding, returning [`Answer::ComplexAlgebraic`];
+//! - `precision` constructs a [`Precision`] configuration from `input` (`bits`),
+//!   required `rounding`, and optional tolerance, guard-bit, and iteration roles
+//!   (arities 2, 4, 6, 7), returning [`Answer::Precision`];
+//! - `ball` constructs a certified [`RealBall`] (arity 3) or [`ComplexBall`]
+//!   (arity 5) from `input` (`bits`) and rational endpoint bounds, returning
+//!   [`Answer::RealBall`] or [`Answer::ComplexBall`];
+//! - `round` rounds a closed rational `input` to `bits` binary significand
+//!   digits under `rounding` (arity 3), returning [`Answer::RoundedReal`].
 //!
 //! An unknown operation, settings other than the default and an entry
 //! of the table with a role that the operation does not read fail with
@@ -197,6 +205,7 @@ mod bindings;
 mod dispatch;
 mod line;
 mod multivariate;
+mod numerical;
 mod operands;
 #[cfg(test)]
 mod tests;
@@ -211,6 +220,7 @@ use crate::assumptions::Assumptions;
 use crate::coefficient::{NumberField, Rationals};
 use crate::functions::{FunctionValue, SeriesExpansion};
 use crate::multivariate::{MultivariatePolynomial, MultivariateRing};
+use crate::numerical::{ComplexBall, NumericMethod, Precision, RealBall, RoundedReal};
 use crate::real_roots::{
     ComplexAlgebraic, ComplexRoots, FieldElement, RealAlgebraic, RealRoots, RootCount,
 };
@@ -721,13 +731,6 @@ const fn evidence_keyword(evidence: Evidence) -> &'static str {
 }
 
 /// The lowercase ASCII keyword of `guarantee`.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "numerical evaluation entries producing Guarantee land in later changes; unit tests cover every variant"
-    )
-)]
 pub(crate) const fn guarantee_keyword(guarantee: Guarantee) -> &'static str {
     match guarantee {
         Guarantee::Exact => "exact",
@@ -834,6 +837,243 @@ impl MultivariatePolynomialAnswer {
     }
 }
 
+/// A real rational-endpoint enclosure paired with its [`Guarantee`], requested
+/// and working bit precisions, and producing [`NumericMethod`], returned by
+/// `ball` (arity 3) and numerical evaluation commands.
+///
+/// All fields are private so metadata invariants hold on every constructed
+/// value. This type omits `PartialEq`, `Eq`, `Ord`, and `Hash` because
+/// outward-rounded enclosures have no unique canonical equality.
+///
+/// ```compile_fail,E0451
+/// use kalyx::command::RealBallAnswer;
+/// use kalyx::context::CancelFlag;
+/// use kalyx::number::Rational;
+/// use kalyx::numerical::{NumericMethod, RealBall};
+/// use kalyx::{Context, Guarantee, Limits};
+///
+/// let mut context = Context::new(Limits::new(), CancelFlag::new());
+/// let ball = RealBall::from_rational(&Rational::from(1_i64), 16, &mut context).unwrap();
+/// let _ = RealBallAnswer {
+///     ball,
+///     guarantee: Guarantee::Certified,
+///     bits: 16,
+///     working_bits: 16,
+///     method: NumericMethod::Ball,
+/// };
+/// ```
+///
+/// ```compile_fail,E0369
+/// use kalyx::command::RealBallAnswer;
+///
+/// fn same(left: &RealBallAnswer, right: &RealBallAnswer) -> bool {
+///     left == right
+/// }
+/// ```
+#[derive(Clone, Debug)]
+pub struct RealBallAnswer {
+    ball: RealBall,
+    guarantee: Guarantee,
+    bits: u32,
+    working_bits: u32,
+    method: NumericMethod,
+}
+
+impl RealBallAnswer {
+    /// Builds a [`RealBallAnswer`] from a validated enclosure and metadata.
+    pub(crate) const fn new(
+        ball: RealBall,
+        guarantee: Guarantee,
+        bits: u32,
+        working_bits: u32,
+        method: NumericMethod,
+    ) -> Self {
+        Self {
+            ball,
+            guarantee,
+            bits,
+            working_bits,
+            method,
+        }
+    }
+
+    /// The rational-endpoint real enclosure.
+    #[must_use]
+    pub const fn ball(&self) -> &RealBall {
+        &self.ball
+    }
+
+    /// The guarantee level of the enclosure.
+    #[must_use]
+    pub const fn guarantee(&self) -> Guarantee {
+        self.guarantee
+    }
+
+    /// The requested output precision in bits.
+    #[must_use]
+    pub const fn bits(&self) -> u32 {
+        self.bits
+    }
+
+    /// The working precision in bits used to produce this enclosure.
+    #[must_use]
+    pub const fn working_bits(&self) -> u32 {
+        self.working_bits
+    }
+
+    /// The numerical method echoed by the producer.
+    #[must_use]
+    pub const fn method(&self) -> NumericMethod {
+        self.method
+    }
+
+    /// Formats field 6 of a `real-ball` answer line:
+    /// `"[<lo>, <hi>]; guarantee: <g>; bits: <b>; working_bits: <w>; method: <m>"`,
+    /// charging every emitted byte to `context` via [`Context::charge_output`].
+    ///
+    /// # Errors
+    ///
+    /// Returns `ResourceLimit` when `max_output_bytes`, `max_work`, or
+    /// `max_integer_bits` is exceeded, and `Cancelled` or `DeadlineExceeded`
+    /// on request interruption, returning no partial output.
+    pub fn format_display(&self, context: &mut Context) -> Result<String> {
+        numerical::format_real_ball_text(self, context)
+    }
+
+    /// Formats field 9 of a `real-ball` answer line as the display-only
+    /// pure-integer midpoint-plus-radius decimal approximation
+    /// `"<mid> +/- <rad>"`, charging integer work to `max_work` and output
+    /// bytes via [`Context::charge_output`].
+    ///
+    /// # Errors
+    ///
+    /// Returns `ResourceLimit` when `max_output_bytes` or `max_work` is
+    /// exceeded, and `Cancelled` or `DeadlineExceeded` on request
+    /// interruption, returning no partial output.
+    pub fn format_decimal_approx(&self, context: &mut Context) -> Result<String> {
+        numerical::format_real_ball_decimal(self, context)
+    }
+}
+
+/// A complex rectangular rational-endpoint enclosure paired with its
+/// [`Guarantee`], requested and working bit precisions, and producing
+/// [`NumericMethod`], returned by `ball` (arity 5) and numerical evaluation
+/// commands.
+///
+/// All fields are private so metadata invariants hold on every constructed
+/// value. This type omits `PartialEq`, `Eq`, `Ord`, and `Hash`.
+///
+/// ```compile_fail,E0451
+/// use kalyx::command::ComplexBallAnswer;
+/// use kalyx::context::CancelFlag;
+/// use kalyx::number::Rational;
+/// use kalyx::numerical::{ComplexBall, NumericMethod};
+/// use kalyx::{Context, Guarantee, Limits};
+///
+/// let mut context = Context::new(Limits::new(), CancelFlag::new());
+/// let ball = ComplexBall::from_rational(&Rational::from(1_i64), 16, &mut context).unwrap();
+/// let _ = ComplexBallAnswer {
+///     ball,
+///     guarantee: Guarantee::Certified,
+///     bits: 16,
+///     working_bits: 16,
+///     method: NumericMethod::Ball,
+/// };
+/// ```
+///
+/// ```compile_fail,E0369
+/// use kalyx::command::ComplexBallAnswer;
+///
+/// fn same(left: &ComplexBallAnswer, right: &ComplexBallAnswer) -> bool {
+///     left == right
+/// }
+/// ```
+#[derive(Clone, Debug)]
+pub struct ComplexBallAnswer {
+    ball: ComplexBall,
+    guarantee: Guarantee,
+    bits: u32,
+    working_bits: u32,
+    method: NumericMethod,
+}
+
+impl ComplexBallAnswer {
+    /// Builds a [`ComplexBallAnswer`] from a validated enclosure and metadata.
+    pub(crate) const fn new(
+        ball: ComplexBall,
+        guarantee: Guarantee,
+        bits: u32,
+        working_bits: u32,
+        method: NumericMethod,
+    ) -> Self {
+        Self {
+            ball,
+            guarantee,
+            bits,
+            working_bits,
+            method,
+        }
+    }
+
+    /// The rational-endpoint complex rectangular enclosure.
+    #[must_use]
+    pub const fn ball(&self) -> &ComplexBall {
+        &self.ball
+    }
+
+    /// The guarantee level of the enclosure.
+    #[must_use]
+    pub const fn guarantee(&self) -> Guarantee {
+        self.guarantee
+    }
+
+    /// The requested output precision in bits.
+    #[must_use]
+    pub const fn bits(&self) -> u32 {
+        self.bits
+    }
+
+    /// The working precision in bits used to produce this enclosure.
+    #[must_use]
+    pub const fn working_bits(&self) -> u32 {
+        self.working_bits
+    }
+
+    /// The numerical method echoed by the producer.
+    #[must_use]
+    pub const fn method(&self) -> NumericMethod {
+        self.method
+    }
+
+    /// Formats field 6 of a `complex-ball` answer line:
+    /// `"([<rlo>, <rhi>], [<ilo>, <ihi>]); guarantee: <g>; bits: <b>; working_bits: <w>; method: <m>"`,
+    /// charging every emitted byte to `context` via [`Context::charge_output`].
+    ///
+    /// # Errors
+    ///
+    /// Returns `ResourceLimit` when `max_output_bytes`, `max_work`, or
+    /// `max_integer_bits` is exceeded, and `Cancelled` or `DeadlineExceeded`
+    /// on request interruption, returning no partial output.
+    pub fn format_display(&self, context: &mut Context) -> Result<String> {
+        numerical::format_complex_ball_text(self, context)
+    }
+
+    /// Formats field 9 of a `complex-ball` answer line as the display-only
+    /// pure-integer midpoint-plus-radius decimal approximation
+    /// `"(<mid_re> +/- <rad_re>, <mid_im> +/- <rad_im>)"` unconditionally,
+    /// charging integer work to `max_work` and output bytes via
+    /// [`Context::charge_output`].
+    ///
+    /// # Errors
+    ///
+    /// Returns `ResourceLimit` when `max_output_bytes` or `max_work` is
+    /// exceeded, and `Cancelled` or `DeadlineExceeded` on request
+    /// interruption, returning no partial output.
+    pub fn format_decimal_approx(&self, context: &mut Context) -> Result<String> {
+        numerical::format_complex_ball_decimal(self, context)
+    }
+}
+
 /// The value of a result, one variant for each kind of value that an
 /// operation returns.
 ///
@@ -919,6 +1159,16 @@ pub enum Answer {
     /// A reduced number-field element paired with its embedded parent field
     /// (`field-element`).
     FieldElement(FieldElement),
+    /// A numerical precision configuration (`precision`).
+    Precision(Precision),
+    /// A certified real rational-endpoint enclosure with guarantee and method
+    /// metadata (`ball`).
+    RealBall(RealBallAnswer),
+    /// A certified complex rational-endpoint enclosure with guarantee and
+    /// method metadata (`ball`).
+    ComplexBall(ComplexBallAnswer),
+    /// A dyadically rounded rational with exact rounding relation (`round`).
+    RoundedReal(RoundedReal),
 }
 
 /// The outcome of a request: the versions of the request and its result.

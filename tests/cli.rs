@@ -440,3 +440,220 @@ fn every_vector_of_r02_replays_through_line_mode_byte_for_byte() {
     assert_eq!(status(&output), 1);
     assert!(output.stderr.is_empty(), "{}", stderr(&output));
 }
+
+#[test]
+fn argument_mode_runs_numerical_commands_for_every_arity_and_matches_library() {
+    let cases: [(&str, &[&str], Request); 7] = [
+        (
+            "precision-arity-2",
+            &["--operand", "rounding=nearest", "precision", "53"],
+            Request::new("precision", "", "53").with_operand("rounding", "nearest"),
+        ),
+        (
+            "precision-arity-4",
+            &[
+                "--operand",
+                "rounding=down",
+                "--operand",
+                "abs_tolerance=1/1000",
+                "--operand",
+                "rel_tolerance=0",
+                "precision",
+                "32",
+            ],
+            Request::new("precision", "", "32")
+                .with_operand("rounding", "down")
+                .with_operand("abs_tolerance", "1/1000")
+                .with_operand("rel_tolerance", "0"),
+        ),
+        (
+            "precision-arity-6",
+            &[
+                "--operand",
+                "rounding=up",
+                "--operand",
+                "abs_tolerance=1/1000",
+                "--operand",
+                "rel_tolerance=1/1000",
+                "--operand",
+                "initial_guard_bits=8",
+                "--operand",
+                "max_guard_bits=64",
+                "precision",
+                "40",
+            ],
+            Request::new("precision", "", "40")
+                .with_operand("rounding", "up")
+                .with_operand("abs_tolerance", "1/1000")
+                .with_operand("rel_tolerance", "1/1000")
+                .with_operand("initial_guard_bits", "8")
+                .with_operand("max_guard_bits", "64"),
+        ),
+        (
+            "precision-arity-7",
+            &[
+                "--operand",
+                "rounding=zero",
+                "--operand",
+                "abs_tolerance=1/1000",
+                "--operand",
+                "rel_tolerance=1/1000",
+                "--operand",
+                "initial_guard_bits=8",
+                "--operand",
+                "max_guard_bits=64",
+                "--operand",
+                "max_iterations=5000",
+                "precision",
+                "40",
+            ],
+            Request::new("precision", "", "40")
+                .with_operand("rounding", "zero")
+                .with_operand("abs_tolerance", "1/1000")
+                .with_operand("rel_tolerance", "1/1000")
+                .with_operand("initial_guard_bits", "8")
+                .with_operand("max_guard_bits", "64")
+                .with_operand("max_iterations", "5000"),
+        ),
+        (
+            "ball-arity-3",
+            &[
+                "--operand",
+                "real_lower=3/2",
+                "--operand",
+                "real_upper=3/2",
+                "ball",
+                "16",
+            ],
+            Request::new("ball", "", "16")
+                .with_operand("real_lower", "3/2")
+                .with_operand("real_upper", "3/2"),
+        ),
+        (
+            "ball-arity-5",
+            &[
+                "--operand",
+                "real_lower=3/2",
+                "--operand",
+                "real_upper=3/2",
+                "--operand",
+                "imag_lower=0",
+                "--operand",
+                "imag_upper=0",
+                "ball",
+                "16",
+            ],
+            Request::new("ball", "", "16")
+                .with_operand("real_lower", "3/2")
+                .with_operand("real_upper", "3/2")
+                .with_operand("imag_lower", "0")
+                .with_operand("imag_upper", "0"),
+        ),
+        (
+            "round-arity-3",
+            &[
+                "--operand",
+                "bits=2",
+                "--operand",
+                "rounding=nearest",
+                "round",
+                "7/4",
+            ],
+            Request::new("round", "", "7/4")
+                .with_operand("bits", "2")
+                .with_operand("rounding", "nearest"),
+        ),
+    ];
+
+    for (label, args, req) in cases {
+        let output = run(args, b"");
+        assert_eq!(status(&output), 0, "{label}: {}", stderr(&output));
+        assert!(output.stderr.is_empty(), "{label}: {}", stderr(&output));
+        let expected = entry_line(&req, Limits::new()).expect("library line");
+        assert_eq!(output.stdout, expected, "{label}");
+    }
+}
+
+#[test]
+fn argument_mode_numerical_command_negative_cases_and_invalid_interval() {
+    let error_cases: [(&str, &[&str], &[u8]); 5] = [
+        (
+            "precision-zero-bits",
+            &["--operand", "rounding=nearest", "precision", "0"],
+            b"error\t0\t0\t0\tOutsideDomain\t",
+        ),
+        (
+            "ball-reversed-real",
+            &[
+                "--operand",
+                "real_lower=2",
+                "--operand",
+                "real_upper=1",
+                "ball",
+                "16",
+            ],
+            b"error\t0\t0\t0\tInvalidInterval\t",
+        ),
+        (
+            "ball-reversed-imag",
+            &[
+                "--operand",
+                "real_lower=0",
+                "--operand",
+                "real_upper=1",
+                "--operand",
+                "imag_lower=3",
+                "--operand",
+                "imag_upper=1",
+                "ball",
+                "16",
+            ],
+            b"error\t0\t0\t0\tInvalidInterval\t",
+        ),
+        (
+            "round-invalid-rounding",
+            &[
+                "--operand",
+                "bits=2",
+                "--operand",
+                "rounding=bogus",
+                "round",
+                "7/4",
+            ],
+            b"error-at\t0\t0\t0\tSyntax\t",
+        ),
+        (
+            "precision-invalid-arity",
+            &[
+                "--operand",
+                "rounding=nearest",
+                "--operand",
+                "abs_tolerance=1/10",
+                "precision",
+                "16",
+            ],
+            b"error\t0\t0\t0\tSyntax\t",
+        ),
+    ];
+
+    for (label, args, prefix) in error_cases {
+        let output = run(args, b"");
+        assert_eq!(status(&output), 1, "{label}");
+        assert!(output.stderr.is_empty(), "{label}: {}", stderr(&output));
+        assert!(
+            output.stdout.starts_with(prefix),
+            "{label}: got {:?}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+
+    // Usage errors for malformed --operand exit with 2.
+    for bad_args in [
+        &["--operand", "missing_equals", "eval", "1"][..],
+        &["--operand", "=value", "eval", "1"],
+    ] {
+        let output = run(bad_args, b"");
+        assert_eq!(status(&output), 2, "{bad_args:?}");
+        assert!(output.stdout.is_empty());
+    }
+}

@@ -14042,3 +14042,748 @@ fn number_field_deep_input_passes_on_2_mib_stack() {
         .expect("spawn 2 MiB thread");
     handle.join().expect("2 MiB stack thread panicked");
 }
+
+// ---------------------------------------------------------------------------
+// Numerical commands (`precision`, `ball`, `round`) and 4 numeric value kinds
+
+#[test]
+fn numerical_commands_positive_every_arity_and_negative_cases() {
+    use kalyx::Guarantee;
+    use kalyx::command::Settings;
+    use kalyx::numerical::{NumericMethod, Rounding};
+    use std::cmp::Ordering;
+
+    // 1. `precision`: all four arities (2, 4, 6, 7), ignoring request.variable.
+    let mut c = context(Limits::new());
+    let p2_out = execute(
+        &Request::new("precision", "ignored_bad!", "53")
+            .with_operand("rounding", "nearest")
+            .with_settings(Settings::new())
+            .with_settings_version(9),
+        &mut c,
+    );
+    assert_eq!(p2_out.settings_version(), 9);
+    let Ok(Settled::Value(Answer::Precision(p2))) = p2_out.result() else {
+        panic!("expected Answer::Precision for arity 2");
+    };
+    assert_eq!(p2.bits(), 53);
+    assert_eq!(p2.rounding(), Rounding::NearestEven);
+    assert_eq!(p2.initial_guard_bits(), 16);
+    assert_eq!(p2.max_guard_bits(), 256);
+    assert_eq!(p2.max_iterations(), 4_096);
+
+    let p4_out = execute(
+        &Request::new("precision", "", "32")
+            .with_operand("rounding", "down")
+            .with_operand("abs_tolerance", "1/1000")
+            .with_operand("rel_tolerance", "0"),
+        &mut c,
+    );
+    let Ok(Settled::Value(Answer::Precision(p4))) = p4_out.result() else {
+        panic!("expected Answer::Precision for arity 4");
+    };
+    assert_eq!(p4.bits(), 32);
+    assert_eq!(p4.rounding(), Rounding::Down);
+    assert_eq!(p4.absolute_tolerance().to_string(), "1/1000");
+    assert_eq!(p4.relative_tolerance().to_string(), "0");
+
+    let p6_out = execute(
+        &Request::new("precision", "", "40")
+            .with_operand("rounding", "up")
+            .with_operand("abs_tolerance", "1/1000000")
+            .with_operand("rel_tolerance", "1/1000000")
+            .with_operand("initial_guard_bits", "8")
+            .with_operand("max_guard_bits", "64"),
+        &mut c,
+    );
+    let Ok(Settled::Value(Answer::Precision(p6))) = p6_out.result() else {
+        panic!("expected Answer::Precision for arity 6");
+    };
+    assert_eq!(p6.bits(), 40);
+    assert_eq!(p6.rounding(), Rounding::Up);
+    assert_eq!(p6.initial_guard_bits(), 8);
+    assert_eq!(p6.max_guard_bits(), 64);
+
+    let p7_out = execute(
+        &Request::new("precision", "", "40")
+            .with_operand("rounding", "zero")
+            .with_operand("abs_tolerance", "1/1000000")
+            .with_operand("rel_tolerance", "1/1000000")
+            .with_operand("initial_guard_bits", "16")
+            .with_operand("max_guard_bits", "128")
+            .with_operand("max_iterations", "5000"),
+        &mut c,
+    );
+    let Ok(Settled::Value(Answer::Precision(p7))) = p7_out.result() else {
+        panic!("expected Answer::Precision for arity 7");
+    };
+    assert_eq!(p7.bits(), 40);
+    assert_eq!(p7.rounding(), Rounding::TowardZero);
+    assert_eq!(p7.max_iterations(), 5_000);
+
+    // 2. `ball`: both arities (3 -> RealBall, 5 -> ComplexBall), ignoring variable.
+    let b3_out = execute(
+        &Request::new("ball", "ignored!", "8")
+            .with_operand("real_lower", "1/3")
+            .with_operand("real_upper", "2/3"),
+        &mut c,
+    );
+    let Ok(Settled::Value(Answer::RealBall(b3))) = b3_out.result() else {
+        panic!("expected Answer::RealBall for arity 3");
+    };
+    assert_eq!(b3.guarantee(), Guarantee::Certified);
+    assert_eq!(b3.bits(), 8);
+    assert_eq!(b3.working_bits(), 8);
+    assert_eq!(b3.method(), NumericMethod::Ball);
+    assert!(b3.ball().lower().to_string() != "1/3"); // outward-rounded dyadic
+
+    let b5_out = execute(
+        &Request::new("ball", "ignored!", "16")
+            .with_operand("real_lower", "3/2")
+            .with_operand("real_upper", "3/2")
+            .with_operand("imag_lower", "0")
+            .with_operand("imag_upper", "0"),
+        &mut c,
+    );
+    let Ok(Settled::Value(Answer::ComplexBall(b5))) = b5_out.result() else {
+        panic!("expected Answer::ComplexBall for arity 5");
+    };
+    assert_eq!(b5.guarantee(), Guarantee::Certified);
+    assert_eq!(b5.bits(), 16);
+    assert_eq!(b5.working_bits(), 16);
+    assert_eq!(b5.method(), NumericMethod::Ball);
+    assert!(b5.ball().is_real());
+    assert_eq!(
+        String::from_utf8(serialize(&b5_out, &mut c).unwrap()).unwrap(),
+        "answer\t0\t0\t0\tcomplex-ball\t([3/2, 3/2], [0, 0]); guarantee: certified; bits: 16; working_bits: 16; method: ball\t-\t-\t(1.5 +/- 0, 0 +/- 0)\n"
+    );
+
+    // 3. `round`: arity 3, all rounding modes and relations.
+    let r_out = execute(
+        &Request::new("round", "ignored!", "7/4")
+            .with_operand("bits", "2")
+            .with_operand("rounding", "nearest"),
+        &mut c,
+    );
+    let Ok(Settled::Value(Answer::RoundedReal(r))) = r_out.result() else {
+        panic!("expected Answer::RoundedReal for round");
+    };
+    assert_eq!(r.value().to_string(), "2");
+    assert_eq!(r.bits(), 2);
+    assert_eq!(r.rounding(), Rounding::NearestEven);
+    assert_eq!(r.relation(), Ordering::Greater);
+    assert_eq!(
+        String::from_utf8(serialize(&r_out, &mut c).unwrap()).unwrap(),
+        "answer\t0\t0\t0\trounded-real\t2; bits: 2; rounding: nearest; relation: Greater\t-\t-\n"
+    );
+
+    let r_eq = execute(
+        &Request::new("round", "", "3/2")
+            .with_operand("bits", "4")
+            .with_operand("rounding", "away"),
+        &mut c,
+    );
+    let Ok(Settled::Value(Answer::RoundedReal(r_eq_val))) = r_eq.result() else {
+        panic!("expected Answer::RoundedReal");
+    };
+    assert_eq!(r_eq_val.relation(), Ordering::Equal);
+    assert_eq!(r_eq_val.rounding(), Rounding::AwayFromZero);
+
+    // 4. Negative tests for all 3 commands (including InvalidInterval for real and imag).
+    let negative_cases: [(Request, FaultKind); 17] = [
+        // `precision` negatives
+        (
+            Request::new("precision", "", "0").with_operand("rounding", "nearest"),
+            FaultKind::OutsideDomain,
+        ),
+        (
+            Request::new("precision", "", "53").with_operand("rounding", "bogus"),
+            FaultKind::Syntax,
+        ),
+        (
+            Request::new("precision", "", "53")
+                .with_operand("rounding", "nearest")
+                .with_operand("abs_tolerance", "1/10"),
+            FaultKind::Syntax, // arity 3 rejected
+        ),
+        (
+            Request::new("precision", "", "53")
+                .with_operand("rounding", "nearest")
+                .with_operand("abs_tolerance", "0")
+                .with_operand("rel_tolerance", "0"),
+            FaultKind::OutsideDomain,
+        ),
+        (
+            Request::new("precision", "", "53")
+                .with_operand("rounding", "nearest")
+                .with_operand("abs_tolerance", "1/10")
+                .with_operand("rel_tolerance", "1/10")
+                .with_operand("initial_guard_bits", "64")
+                .with_operand("max_guard_bits", "16"),
+            FaultKind::OutsideDomain,
+        ),
+        (
+            Request::new("precision", "", "").with_operand("rounding", "nearest"),
+            FaultKind::Syntax,
+        ),
+        (
+            Request::new("precision", "", "53"),
+            FaultKind::Syntax, // missing required rounding
+        ),
+        (
+            Request::new("precision", "", "53")
+                .with_operand("rounding", "nearest")
+                .with_operand("extra", "1"),
+            FaultKind::Unsupported,
+        ),
+        // `ball` negatives (including reversed real and reversed imag -> InvalidInterval)
+        (
+            Request::new("ball", "", "16")
+                .with_operand("real_lower", "2")
+                .with_operand("real_upper", "1"),
+            FaultKind::InvalidInterval,
+        ),
+        (
+            Request::new("ball", "", "16")
+                .with_operand("real_lower", "0")
+                .with_operand("real_upper", "1")
+                .with_operand("imag_lower", "3/2")
+                .with_operand("imag_upper", "1/2"),
+            FaultKind::InvalidInterval,
+        ),
+        (
+            Request::new("ball", "", "16")
+                .with_operand("real_lower", "0")
+                .with_operand("real_upper", "1")
+                .with_operand("imag_lower", "0"),
+            FaultKind::Syntax, // arity 4 rejected
+        ),
+        (
+            Request::new("ball", "", "0")
+                .with_operand("real_lower", "0")
+                .with_operand("real_upper", "1"),
+            FaultKind::OutsideDomain,
+        ),
+        (
+            Request::new("ball", "", "16")
+                .with_operand("real_lower", "x")
+                .with_operand("real_upper", "1"),
+            FaultKind::UnknownSymbol,
+        ),
+        // `round` negatives
+        (
+            Request::new("round", "", "7/4")
+                .with_operand("bits", "0")
+                .with_operand("rounding", "nearest"),
+            FaultKind::OutsideDomain,
+        ),
+        (
+            Request::new("round", "", "7/4")
+                .with_operand("bits", "2")
+                .with_operand("rounding", "half-up"),
+            FaultKind::Syntax,
+        ),
+        (
+            Request::new("round", "", "x + 1")
+                .with_operand("bits", "2")
+                .with_operand("rounding", "nearest"),
+            FaultKind::UnknownSymbol,
+        ),
+        (
+            Request::new("round", "", "1/0")
+                .with_operand("bits", "2")
+                .with_operand("rounding", "nearest"),
+            FaultKind::DivisionByZero,
+        ),
+    ];
+
+    for (req, expected_fault) in negative_cases {
+        let mut neg_ctx = context(Limits::new());
+        let out = execute(&req, &mut neg_ctx);
+        let err = out.result().as_ref().unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Fault(expected_fault), "{req:?}");
+    }
+}
+
+#[test]
+fn numerical_value_kinds_display_determinism_and_output_bounds() {
+    // Pairs of equivalent requests (different input spellings and operand orders)
+    // across all four numeric value kinds.
+    let pairs: [(&str, Request, Request, usize); 4] = [
+        (
+            "precision",
+            Request::new("precision", "", "32")
+                .with_operand("rounding", "nearest")
+                .with_operand("abs_tolerance", "1/1000")
+                .with_operand("rel_tolerance", "2/2000")
+                .with_operand("initial_guard_bits", "8")
+                .with_operand("max_guard_bits", "32")
+                .with_operand("max_iterations", "100"),
+            Request::new("precision", "", " 32 ")
+                .with_operand("max_iterations", "100")
+                .with_operand("max_guard_bits", "32")
+                .with_operand("initial_guard_bits", "8")
+                .with_operand("rel_tolerance", "1/1000")
+                .with_operand("abs_tolerance", "10^-3")
+                .with_operand("rounding", " nearest "),
+            8,
+        ),
+        (
+            "real-ball",
+            Request::new("ball", "", "16")
+                .with_operand("real_lower", "1/2")
+                .with_operand("real_upper", "3/2"),
+            Request::new("ball", "", "16")
+                .with_operand("real_upper", "6/4")
+                .with_operand("real_lower", "2/4"),
+            9,
+        ),
+        (
+            "complex-ball",
+            Request::new("ball", "", "16")
+                .with_operand("real_lower", "-1/2")
+                .with_operand("real_upper", "1/2")
+                .with_operand("imag_lower", "1/4")
+                .with_operand("imag_upper", "3/4"),
+            Request::new("ball", "", "16")
+                .with_operand("imag_upper", "6/8")
+                .with_operand("imag_lower", "2/8")
+                .with_operand("real_upper", "1/2")
+                .with_operand("real_lower", "-2/4"),
+            9,
+        ),
+        (
+            "rounded-real",
+            Request::new("round", "", "7/4")
+                .with_operand("bits", "2")
+                .with_operand("rounding", "nearest"),
+            Request::new("round", "", "14/8")
+                .with_operand("rounding", "nearest")
+                .with_operand("bits", "2"),
+            8,
+        ),
+    ];
+
+    for (kind, req_a, req_b, expected_fields) in pairs {
+        let mut ctx_a = context(Limits::new());
+        let out_a = execute(&req_a, &mut ctx_a);
+        let mut ser_a = context(Limits::new());
+        let bytes_a = serialize(&out_a, &mut ser_a).unwrap();
+
+        let mut ctx_b = context(Limits::new());
+        let out_b = execute(&req_b, &mut ctx_b);
+        let mut ser_b = context(Limits::new());
+        let bytes_b = serialize(&out_b, &mut ser_b).unwrap();
+
+        // Determinism across independent runs and operand spellings/orders.
+        assert_eq!(bytes_a, bytes_b, "kind {kind}");
+        let len = bytes_a.len() as u64;
+        assert_eq!(ser_a.output_used(), len, "kind {kind}");
+
+        let line = std::str::from_utf8(&bytes_a).unwrap();
+        let fields: Vec<&str> = line.trim_end_matches('\n').split('\t').collect();
+        assert_eq!(fields.len(), expected_fields, "kind {kind}: {line}");
+        assert_eq!(fields[0], "answer");
+        assert_eq!(fields[4], kind);
+        assert!(line.is_ascii(), "kind {kind}");
+
+        // ComplexBall field 6 uses tuple-of-intervals form, distinct from ComplexBall::fmt.
+        if kind == "complex-ball" {
+            assert!(fields[5].starts_with("(["), "{line}");
+            assert!(!fields[5].contains("real:"), "{line}");
+            assert!(
+                fields[8].starts_with('(') && fields[8].ends_with(')'),
+                "{line}"
+            );
+        }
+
+        // Exact max_output_bytes succeeds; len-1, len/2, and 0 fail with ResourceLimit
+        // and return no partial output.
+        let mut exact_ctx = context(Limits::new().with_max_output_bytes(len));
+        assert_eq!(serialize(&out_a, &mut exact_ctx).unwrap(), bytes_a);
+        assert_eq!(exact_ctx.output_used(), len);
+
+        for cap in [0_u64, len / 2, len - 1] {
+            let mut small = context(Limits::new().with_max_output_bytes(cap));
+            let err = serialize(&out_a, &mut small).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::ResourceLimit,
+                "kind {kind} cap={cap}"
+            );
+            assert_eq!(
+                err.exceeded().unwrap().id(),
+                &LimitId::Field(LimitField::OutputBytes),
+                "kind {kind} cap={cap}"
+            );
+        }
+    }
+}
+
+#[test]
+fn numerical_value_kinds_display_grammar_parses_back() {
+    use kalyx::numerical::Rounding;
+    use kalyx::parse;
+
+    fn parse_rat(text: &str) -> kalyx::number::Rational {
+        let mut c = context(Limits::new());
+        parse(text, &mut c).unwrap().as_number().unwrap().clone()
+    }
+
+    fn parse_interval_pair(
+        text: &str,
+    ) -> Option<(kalyx::number::Rational, kalyx::number::Rational)> {
+        let inner = text.strip_prefix('[')?.strip_suffix(']')?;
+        let (lo_s, hi_s) = inner.split_once(", ")?;
+        Some((parse_rat(lo_s), parse_rat(hi_s)))
+    }
+
+    fn parse_ball_meta(text: &str) -> Option<(&str, u32, u32, &str)> {
+        let mut parts = text.split("; ");
+        let g = parts.next()?.strip_prefix("guarantee: ")?;
+        let b = parts.next()?.strip_prefix("bits: ")?.parse::<u32>().ok()?;
+        let w = parts
+            .next()?
+            .strip_prefix("working_bits: ")?
+            .parse::<u32>()
+            .ok()?;
+        let m = parts.next()?.strip_prefix("method: ")?;
+        if parts.next().is_some() {
+            return None;
+        }
+        Some((g, b, w, m))
+    }
+
+    // 1. `precision` display grammar read-back.
+    let mut c = context(Limits::new());
+    let p_out = execute(
+        &Request::new("precision", "", "40")
+            .with_operand("rounding", "down")
+            .with_operand("abs_tolerance", "1/1000")
+            .with_operand("rel_tolerance", "1/10000")
+            .with_operand("initial_guard_bits", "12")
+            .with_operand("max_guard_bits", "48")
+            .with_operand("max_iterations", "250"),
+        &mut c,
+    );
+    let p_line = String::from_utf8(serialize(&p_out, &mut c).unwrap()).unwrap();
+    let p_fields: Vec<&str> = p_line.trim_end_matches('\n').split('\t').collect();
+    assert_eq!(p_fields.len(), 8);
+    assert_eq!(p_fields[4], "precision");
+    let p_parts: Vec<&str> = p_fields[5].split("; ").collect();
+    assert_eq!(p_parts.len(), 6);
+    assert_eq!(
+        p_parts[0]
+            .strip_prefix("bits: ")
+            .unwrap()
+            .parse::<u32>()
+            .unwrap(),
+        40
+    );
+    assert_eq!(
+        p_parts[1]
+            .strip_prefix("rounding: ")
+            .unwrap()
+            .parse::<Rounding>()
+            .unwrap(),
+        Rounding::Down
+    );
+    assert_eq!(
+        parse_rat(p_parts[2].strip_prefix("abs: ").unwrap()).to_string(),
+        "1/1000"
+    );
+    assert_eq!(
+        parse_rat(p_parts[3].strip_prefix("rel: ").unwrap()).to_string(),
+        "1/10000"
+    );
+    let (g_lo, g_hi) = p_parts[4]
+        .strip_prefix("guards: ")
+        .unwrap()
+        .split_once("..")
+        .unwrap();
+    assert_eq!(
+        (g_lo.parse::<u32>().unwrap(), g_hi.parse::<u32>().unwrap()),
+        (12, 48)
+    );
+    assert_eq!(
+        p_parts[5]
+            .strip_prefix("iterations: ")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap(),
+        250
+    );
+
+    // 2. `real-ball` display grammar read-back (field 6 only; field 9 is display-only).
+    let rb_out = execute(
+        &Request::new("ball", "", "16")
+            .with_operand("real_lower", "-3/4")
+            .with_operand("real_upper", "5/4"),
+        &mut c,
+    );
+    let rb_line = String::from_utf8(serialize(&rb_out, &mut c).unwrap()).unwrap();
+    let rb_fields: Vec<&str> = rb_line.trim_end_matches('\n').split('\t').collect();
+    assert_eq!(rb_fields.len(), 9);
+    assert_eq!(rb_fields[4], "real-ball");
+    let (rb_iv, rb_meta) = rb_fields[5].split_once("; ").unwrap();
+    let (rlo, rhi) = parse_interval_pair(rb_iv).unwrap();
+    assert_eq!(
+        (rlo.to_string(), rhi.to_string()),
+        ("-3/4".to_owned(), "5/4".to_owned())
+    );
+    assert_eq!(
+        parse_ball_meta(rb_meta),
+        Some(("certified", 16, 16, "ball"))
+    );
+
+    // 3. `complex-ball` display grammar read-back (field 6 only; field 9 is display-only).
+    let cb_out = execute(
+        &Request::new("ball", "", "16")
+            .with_operand("real_lower", "1/2")
+            .with_operand("real_upper", "3/2")
+            .with_operand("imag_lower", "-1/4")
+            .with_operand("imag_upper", "1/4"),
+        &mut c,
+    );
+    let cb_line = String::from_utf8(serialize(&cb_out, &mut c).unwrap()).unwrap();
+    let cb_fields: Vec<&str> = cb_line.trim_end_matches('\n').split('\t').collect();
+    assert_eq!(cb_fields.len(), 9);
+    assert_eq!(cb_fields[4], "complex-ball");
+    let (cb_pair, cb_meta) = cb_fields[5].split_once("; ").unwrap();
+    let inner = cb_pair
+        .strip_prefix('(')
+        .unwrap()
+        .strip_suffix(')')
+        .unwrap();
+    let (re_s, im_s) = inner.split_once("], [").unwrap();
+    let (rlo, rhi) = parse_interval_pair(&format!("{re_s}]")).unwrap();
+    let (ilo, ihi) = parse_interval_pair(&format!("[{im_s}")).unwrap();
+    assert_eq!(
+        (rlo.to_string(), rhi.to_string()),
+        ("1/2".to_owned(), "3/2".to_owned())
+    );
+    assert_eq!(
+        (ilo.to_string(), ihi.to_string()),
+        ("-1/4".to_owned(), "1/4".to_owned())
+    );
+    assert_eq!(
+        parse_ball_meta(cb_meta),
+        Some(("certified", 16, 16, "ball"))
+    );
+
+    // 4. `rounded-real` display grammar read-back.
+    let rr_out = execute(
+        &Request::new("round", "", "7/4")
+            .with_operand("bits", "2")
+            .with_operand("rounding", "nearest"),
+        &mut c,
+    );
+    let rr_line = String::from_utf8(serialize(&rr_out, &mut c).unwrap()).unwrap();
+    let rr_fields: Vec<&str> = rr_line.trim_end_matches('\n').split('\t').collect();
+    assert_eq!(rr_fields.len(), 8);
+    assert_eq!(rr_fields[4], "rounded-real");
+    let rr_parts: Vec<&str> = rr_fields[5].split("; ").collect();
+    assert_eq!(rr_parts.len(), 4);
+    assert_eq!(parse_rat(rr_parts[0]).to_string(), "2");
+    assert_eq!(
+        rr_parts[1]
+            .strip_prefix("bits: ")
+            .unwrap()
+            .parse::<u32>()
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        rr_parts[2]
+            .strip_prefix("rounding: ")
+            .unwrap()
+            .parse::<Rounding>()
+            .unwrap(),
+        Rounding::NearestEven
+    );
+    assert_eq!(rr_parts[3].strip_prefix("relation: ").unwrap(), "Greater");
+}
+
+#[test]
+fn numerical_field9_worked_examples_and_canonical_grammar() {
+    // Pure-Rust verifier for the exact canonical field-9 grammar from docs/semantics.md.
+    fn is_canon_pos_fixed(s: &str) -> bool {
+        if let Some(rest) = s.strip_prefix("0.") {
+            let bytes = rest.as_bytes();
+            if bytes.is_empty() || !bytes.iter().all(u8::is_ascii_digit) {
+                return false;
+            }
+            if *bytes.last().unwrap() == b'0' {
+                return false;
+            }
+            let leading_zeros = bytes.iter().take_while(|&&b| b == b'0').count();
+            return leading_zeros <= 3 && leading_zeros < bytes.len();
+        }
+        let (int_part, frac_part) = match s.split_once('.') {
+            Some((a, b)) => (a, Some(b)),
+            None => (s, None),
+        };
+        let ib = int_part.as_bytes();
+        if ib.is_empty()
+            || ib.len() > 7
+            || !(b'1'..=b'9').contains(&ib[0])
+            || !ib.iter().all(u8::is_ascii_digit)
+        {
+            return false;
+        }
+        if let Some(fb) = frac_part.map(str::as_bytes)
+            && (fb.is_empty() || !fb.iter().all(u8::is_ascii_digit) || *fb.last().unwrap() == b'0')
+        {
+            return false;
+        }
+        true
+    }
+
+    fn is_canon_pos_sci(s: &str) -> bool {
+        let Some((mant, exp)) = s.split_once('e') else {
+            return false;
+        };
+        let mb = mant.as_bytes();
+        if mb.is_empty() || !(b'1'..=b'9').contains(&mb[0]) {
+            return false;
+        }
+        if mb.len() > 1 {
+            if mb[1] != b'.' || mb.len() < 3 {
+                return false;
+            }
+            let frac = &mb[2..];
+            if !frac.iter().all(u8::is_ascii_digit) || *frac.last().unwrap() == b'0' {
+                return false;
+            }
+        }
+        let (sign, digits) = if let Some(d) = exp.strip_prefix('+') {
+            ('+', d)
+        } else if let Some(d) = exp.strip_prefix('-') {
+            ('-', d)
+        } else {
+            return false;
+        };
+        let db = digits.as_bytes();
+        if db.is_empty() || !(b'1'..=b'9').contains(&db[0]) || !db.iter().all(u8::is_ascii_digit) {
+            return false;
+        }
+        let val: u64 = digits.parse().unwrap_or(0);
+        match sign {
+            '+' => val >= 7,
+            '-' => val >= 5,
+            _ => false,
+        }
+    }
+
+    fn is_canon_pos(s: &str) -> bool {
+        is_canon_pos_fixed(s) || is_canon_pos_sci(s)
+    }
+
+    fn is_canon_nonneg(s: &str) -> bool {
+        s == "0" || is_canon_pos(s)
+    }
+
+    fn is_canon_num(s: &str) -> bool {
+        if s == "0" {
+            return true;
+        }
+        match s.strip_prefix('-') {
+            Some(pos) => is_canon_pos(pos),
+            None => is_canon_pos(s),
+        }
+    }
+
+    fn is_canon_real_field9(s: &str) -> bool {
+        let Some((mid, rad)) = s.split_once(" +/- ") else {
+            return false;
+        };
+        is_canon_num(mid) && is_canon_nonneg(rad)
+    }
+
+    fn is_canon_complex_field9(s: &str) -> bool {
+        let Some(inner) = s.strip_prefix('(').and_then(|t| t.strip_suffix(')')) else {
+            return false;
+        };
+        let Some((re, im)) = inner.split_once(", ") else {
+            return false;
+        };
+        is_canon_real_field9(re) && is_canon_real_field9(im)
+    }
+
+    // 1. Live `ball` command outputs satisfy canonical field-9 grammar and expected values.
+    let real_vectors: [(&str, &str, &str, &str); 8] = [
+        ("53", "3/2", "3/2", "1.5 +/- 0"),
+        ("53", "0", "0", "0 +/- 0"),
+        ("34", "-1", "2", "0.5 +/- 1.5"),
+        ("53", "-1", "1 + 1/2^80", "0 +/- 1.1"), // cross-zero zero absorption
+        ("16", "1/10000", "1/10000", "0.0001 +/- 1.7e-9"),
+        ("20", "1000000", "1000000", "1000000 +/- 0"),
+        ("24", "10000000", "10000000", "1e+7 +/- 0"),
+        ("16", "-1/4", "1/4", "0 +/- 0.25"),
+    ];
+    for (bits, lo, hi, expected_f9) in real_vectors {
+        let mut c = context(Limits::new().with_max_work(10_000_000));
+        let req = Request::new("ball", "", bits)
+            .with_operand("real_lower", lo)
+            .with_operand("real_upper", hi);
+        let out = execute(&req, &mut c);
+        let line = String::from_utf8(serialize(&out, &mut c).unwrap()).unwrap();
+        let fields: Vec<&str> = line.trim_end_matches('\n').split('\t').collect();
+        assert_eq!(fields.len(), 9, "{line}");
+        assert!(
+            is_canon_real_field9(fields[8]),
+            "non-canonical: {}",
+            fields[8]
+        );
+        assert_eq!(fields[8], expected_f9, "ball({bits}, {lo}, {hi})");
+    }
+
+    // Complex ball with zero imaginary still emits unconditional parenthesized pair.
+    let mut c = context(Limits::new());
+    let cb_out = execute(
+        &Request::new("ball", "", "53")
+            .with_operand("real_lower", "3/2")
+            .with_operand("real_upper", "3/2")
+            .with_operand("imag_lower", "0")
+            .with_operand("imag_upper", "0"),
+        &mut c,
+    );
+    let cb_line = String::from_utf8(serialize(&cb_out, &mut c).unwrap()).unwrap();
+    let cb_fields: Vec<&str> = cb_line.trim_end_matches('\n').split('\t').collect();
+    assert_eq!(cb_fields.len(), 9);
+    assert_eq!(cb_fields[8], "(1.5 +/- 0, 0 +/- 0)");
+    assert!(is_canon_complex_field9(cb_fields[8]));
+
+    // 2. All 15 illegal real field-9 forms and illegal complex forms are rejected.
+    for bad in [
+        "-0 +/- 0",
+        "0.0 +/- 0",
+        "0.10 +/- 0",
+        "0.0010 +/- 0",
+        "0x1 +/- 0",
+        "1.50 +/- 0",
+        "100e+0 +/- 0",
+        "1e+2 +/- 0",
+        "1e+06 +/- 0",
+        "1.0e+7 +/- 0",
+        "1e-4 +/- 0",
+        "0.00001 +/- 0",
+        "10000000 +/- 0",
+        "1 +/- -0.1",
+        "1 +/- 0.0",
+    ] {
+        assert!(!is_canon_real_field9(bad), "should reject {bad:?}");
+    }
+    for bad_complex in [
+        "1.5 +/- 0",
+        "(1.5 +/- 0)",
+        "(-0 +/- 0, 0 +/- 0)",
+        "(1.5 +/- 0, 0 +/- -1)",
+        "(1.50 +/- 0, 0 +/- 0)",
+    ] {
+        assert!(
+            !is_canon_complex_field9(bad_complex),
+            "should reject {bad_complex:?}"
+        );
+    }
+}

@@ -210,6 +210,90 @@ impl Integer {
     ) -> bool {
         self.0.pow(degree) * &factor.0 == target.0
     }
+
+    /// Absolute value of a scratch integer, charging one work unit without
+    /// checking `max_integer_bits`.
+    pub(crate) fn abs_scratch(&self, context: &mut Context) -> Result<Self> {
+        context.charge(OPERATION_CHARGE)?;
+        Ok(Self(self.0.abs()))
+    }
+
+    /// Sum of two scratch integers, charging one work unit without checking
+    /// `max_integer_bits`.
+    pub(crate) fn add_scratch(&self, other: &Self, context: &mut Context) -> Result<Self> {
+        context.charge(OPERATION_CHARGE)?;
+        Ok(Self(&self.0 + &other.0))
+    }
+
+    /// Difference of two scratch integers, charging one work unit without
+    /// checking `max_integer_bits`.
+    pub(crate) fn sub_scratch(&self, other: &Self, context: &mut Context) -> Result<Self> {
+        context.charge(OPERATION_CHARGE)?;
+        Ok(Self(&self.0 - &other.0))
+    }
+
+    /// Product of two scratch integers, charging `W(self) * W(other)` work
+    /// units without checking `max_integer_bits`.
+    pub(crate) fn mul_scratch(&self, other: &Self, context: &mut Context) -> Result<Self> {
+        let charge = words(self.bits()).saturating_mul(words(other.bits()));
+        context.charge(charge)?;
+        Ok(Self(&self.0 * &other.0))
+    }
+
+    /// Truncated quotient and remainder of nonnegative `self` by positive
+    /// `divisor`, charging `W(self) * W(divisor)` work units without checking
+    /// `max_integer_bits`.
+    pub(crate) fn div_rem_scratch(
+        &self,
+        divisor: &Self,
+        context: &mut Context,
+    ) -> Result<(Self, Self)> {
+        if !divisor.is_positive() {
+            return Err(arithmetic::internal(
+                None,
+                "non-positive scratch integer divisor",
+            ));
+        }
+        let charge = words(self.bits()).saturating_mul(words(divisor.bits()));
+        context.charge(charge)?;
+        Ok((Self(&self.0 / &divisor.0), Self(&self.0 % &divisor.0)))
+    }
+
+    /// Comparison of two scratch integers, charging one work unit.
+    pub(crate) fn cmp_scratch(&self, other: &Self, context: &mut Context) -> Result<Ordering> {
+        context.charge(OPERATION_CHARGE)?;
+        Ok(self.0.cmp(&other.0))
+    }
+
+    /// Exact integer `10^exponent` computed by binary exponentiation (squaring
+    /// from the least-significant bit of `exponent`), charging each scratch
+    /// multiplication via `mul_scratch` (or one work unit when `exponent == 0`)
+    /// without checking `max_integer_bits`.
+    pub(crate) fn pow10_scratch(mut exponent: u64, context: &mut Context) -> Result<Self> {
+        if exponent == 0 {
+            context.charge(OPERATION_CHARGE)?;
+            return Ok(Self::from(1_u64));
+        }
+        let mut acc = Self::from(1_u64);
+        let mut base = Self::from(10_u64);
+        while exponent > 0 {
+            if exponent & 1 == 1 {
+                acc = acc.mul_scratch(&base, context)?;
+            }
+            exponent >>= 1;
+            if exponent > 0 {
+                base = base.mul_scratch(&base, context)?;
+            }
+        }
+        Ok(acc)
+    }
+
+    /// Decimal ASCII digits of a scratch integer, charging `W(self)` work units
+    /// before formatting without checking `max_integer_bits`.
+    pub(crate) fn to_decimal_scratch(&self, context: &mut Context) -> Result<String> {
+        context.charge(words(self.bits()))?;
+        Ok(self.0.to_string())
+    }
 }
 
 impl From<i64> for Integer {

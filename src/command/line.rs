@@ -307,6 +307,32 @@ pub fn serialize(outcome: &Outcome, context: &mut Context) -> Result<Vec<u8>> {
             |ctx| element.format_display(ctx),
             context,
         ),
+        Ok(Settled::Value(Answer::Precision(precision))) => write_precharged_answer_line(
+            outcome,
+            b"precision",
+            |ctx| super::numerical::format_precision(precision, ctx),
+            context,
+        ),
+        Ok(Settled::Value(Answer::RealBall(ball))) => write_precharged_ball_answer_line(
+            outcome,
+            b"real-ball",
+            |ctx| ball.format_display(ctx),
+            |ctx| ball.format_decimal_approx(ctx),
+            context,
+        ),
+        Ok(Settled::Value(Answer::ComplexBall(ball))) => write_precharged_ball_answer_line(
+            outcome,
+            b"complex-ball",
+            |ctx| ball.format_display(ctx),
+            |ctx| ball.format_decimal_approx(ctx),
+            context,
+        ),
+        Ok(Settled::Value(Answer::RoundedReal(rounded))) => write_precharged_answer_line(
+            outcome,
+            b"rounded-real",
+            |ctx| super::numerical::format_rounded_real(rounded, ctx),
+            context,
+        ),
         Ok(Settled::State(state)) => {
             write_line(b"state", outcome, &[state_name(*state).to_vec()], context)
         }
@@ -341,6 +367,42 @@ fn write_precharged_answer_line(
     line.extend_from_slice(text.as_bytes());
     write_field(&mut line, NONE, context)?;
     write_field(&mut line, NONE, context)?;
+    write(&mut line, LINE_FEED, context)?;
+    Ok(line)
+}
+
+/// Writes a 9-field `answer` line for `real-ball` or `complex-ball` with no
+/// condition or assumptions (`-`, `-`) and a trailing display-only decimal
+/// approximation in field 9, where both formatters pre-charge their own output
+/// bytes via [`Context::charge_output`].
+fn write_precharged_ball_answer_line(
+    outcome: &Outcome,
+    kind: &[u8],
+    format_text: impl FnOnce(&mut Context) -> Result<String>,
+    format_decimal: impl FnOnce(&mut Context) -> Result<String>,
+    context: &mut Context,
+) -> Result<Vec<u8>> {
+    let estimate = [
+        kind.to_vec(),
+        Vec::new(),
+        NONE.to_vec(),
+        NONE.to_vec(),
+        Vec::new(),
+    ];
+    let mut line = Vec::new();
+    reserve(&mut line, b"answer", outcome, &estimate, context);
+    write_head(&mut line, b"answer", outcome, context)?;
+    write_field(&mut line, kind, context)?;
+    write(&mut line, TAB, context)?;
+    let text = format_text(context)?;
+    // The display formatter already charged every byte of `text`.
+    line.extend_from_slice(text.as_bytes());
+    write_field(&mut line, NONE, context)?;
+    write_field(&mut line, NONE, context)?;
+    write(&mut line, TAB, context)?;
+    let decimal = format_decimal(context)?;
+    // The decimal formatter already charged every byte of `decimal`.
+    line.extend_from_slice(decimal.as_bytes());
     write(&mut line, LINE_FEED, context)?;
     Ok(line)
 }
