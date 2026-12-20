@@ -57,6 +57,14 @@
         "Kalyx.Statements.Value"
       ],
       "budget": 900
+    },
+    {
+      "name": "context",
+      "components": [
+        "Context"
+      ],
+      "modules": [],
+      "budget": 600
     }
   ]
 }
