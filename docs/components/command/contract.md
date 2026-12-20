@@ -678,7 +678,8 @@ Operations of this release return `Settled::Value` of an `Answer::Term`,
 `Answer::MultivariateDivision`, `Answer::MultivariateFactorization`,
 `Answer::Series`, `Answer::RealAlgebraic`, `Answer::ComplexAlgebraic`,
 `Answer::ComplexRoots`, `Answer::RealSet`, `Answer::RealRelation`,
-`Answer::NumberField` or `Answer::FieldElement`;
+`Answer::NumberField`, `Answer::FieldElement`, `Answer::Precision`,
+`Answer::RealBall`, `Answer::ComplexBall` or `Answer::RoundedReal`;
 `factor` and `apart` may also return `Settled::State(MathState::NotApplicable)`
 when complete factorization legitimately abandons a bounded verification method.
 `execute` does not follow

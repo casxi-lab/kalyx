@@ -14787,3 +14787,260 @@ fn numerical_field9_worked_examples_and_canonical_grammar() {
         );
     }
 }
+
+#[test]
+fn numerical_commands_six_representative_resource_boundary_inputs() {
+    let nested_limit = nested_frames();
+    let max_fallback_bytes = 999_usize;
+
+    let nested_tol = format!("{}1/100000{}", "1/100000+(".repeat(40), ")".repeat(40));
+    let nested_sum = format!("{}1/3{}", "1+(".repeat(40), ")".repeat(40));
+
+    let inputs: [(&str, Request, &str); 6] = [
+        (
+            "rb_precision_arity7",
+            Request::new("precision", "", "40")
+                .with_operand("rounding", "nearest")
+                .with_operand("abs_tolerance", "1/1000")
+                .with_operand("rel_tolerance", "1/10000")
+                .with_operand("initial_guard_bits", "12")
+                .with_operand("max_guard_bits", "48")
+                .with_operand("max_iterations", "250"),
+            "precision",
+        ),
+        (
+            "rb_precision_nested_tolerance",
+            Request::new("precision", "", "32")
+                .with_operand("rounding", "down")
+                .with_operand("abs_tolerance", &nested_tol)
+                .with_operand("rel_tolerance", "1/10000"),
+            "precision",
+        ),
+        (
+            "rb_ball_real",
+            Request::new("ball", "", "64")
+                .with_operand("real_lower", "1/3")
+                .with_operand("real_upper", "2/3"),
+            "real-ball",
+        ),
+        (
+            "rb_ball_complex",
+            Request::new("ball", "", "53")
+                .with_operand("real_lower", "-5/7")
+                .with_operand("real_upper", "11/13")
+                .with_operand("imag_lower", "-3/11")
+                .with_operand("imag_upper", "17/19"),
+            "complex-ball",
+        ),
+        (
+            "rb_round_large_power",
+            Request::new("round", "", "(2^40 + 1)/(2^40 - 1)")
+                .with_operand("bits", "32")
+                .with_operand("rounding", "nearest"),
+            "rounded-real",
+        ),
+        (
+            "rb_round_nested_sum",
+            Request::new("round", "", &nested_sum)
+                .with_operand("bits", "16")
+                .with_operand("rounding", "up"),
+            "rounded-real",
+        ),
+    ];
+
+    let check_rollback_and_fallback =
+        |label: &str, outcome: &Outcome, ctx: &Context, held: Storage| {
+            assert_eq!(ctx.retained(), held, "{label}: leaked retained storage");
+            assert_eq!(ctx.open_frames(), 0, "{label}: leaked open frames");
+            if let Err(err) = outcome.result() {
+                assert!(
+                    err.frames().len().saturating_sub(1) <= nested_limit,
+                    "{label}: nested frames exceeded {nested_limit}: {:?}",
+                    err.frames()
+                );
+                let mut fb_ctx = context(Limits::new());
+                let fb = serialize(outcome, &mut fb_ctx)
+                    .unwrap_or_else(|e| panic!("{label}: fallback serialize failed: {e:?}"));
+                assert!(
+                    fb.len() <= max_fallback_bytes,
+                    "{label}: fallback line {} > {max_fallback_bytes}",
+                    fb.len()
+                );
+                assert!(fb.is_ascii(), "{label}: non-ASCII fallback line");
+                assert_eq!(fb_ctx.retained(), Storage::ZERO);
+                assert_eq!(fb_ctx.open_frames(), 0);
+            }
+        };
+
+    for (id, req, expected_kind) in &inputs {
+        // 1. Baseline deterministic execution and serialization.
+        let mut ctx1 = context(Limits::new().with_max_work(5_000_000));
+        let out1 = execute(req, &mut ctx1);
+        assert!(
+            out1.result().is_ok(),
+            "{id}: baseline failed: {:?}",
+            out1.result()
+        );
+        let exec_work = ctx1.work_used();
+        assert!(exec_work > 0, "{id}: baseline must charge work");
+        assert_eq!(ctx1.retained(), Storage::ZERO, "{id}");
+        assert_eq!(ctx1.open_frames(), 0, "{id}");
+
+        let mut ser_ctx1 = context(Limits::new().with_max_work(5_000_000));
+        let bytes1 = serialize(&out1, &mut ser_ctx1).unwrap();
+        let ser_work = ser_ctx1.work_used();
+        let line_len = bytes1.len() as u64;
+        assert_eq!(ser_ctx1.retained(), Storage::ZERO, "{id}");
+        assert_eq!(ser_ctx1.open_frames(), 0, "{id}");
+
+        let line1 = std::str::from_utf8(&bytes1).unwrap();
+        let cols: Vec<&str> = line1.trim_end_matches('\n').split('\t').collect();
+        assert_eq!(cols[0], "answer", "{id}: {line1}");
+        assert_eq!(cols[4], *expected_kind, "{id}: {line1}");
+
+        let mut ctx2 = context(Limits::new().with_max_work(5_000_000));
+        let out2 = execute(req, &mut ctx2);
+        let mut ser_ctx2 = context(Limits::new().with_max_work(5_000_000));
+        let bytes2 = serialize(&out2, &mut ser_ctx2).unwrap();
+        assert_eq!(bytes1, bytes2, "{id}: non-deterministic output");
+
+        // 2. Work limit boundary (0 and exec_work - 1) with pre-held storage rollback.
+        for cap in [0_u64, exec_work.saturating_sub(1)] {
+            let mut c = context(Limits::new().with_max_work(cap));
+            let _hold = c.reserve(Storage::new(2, 16)).unwrap();
+            let held = c.retained();
+            let out = execute(req, &mut c);
+            let err = out.result().as_ref().unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{id} max_work={cap}");
+            assert_eq!(
+                err.exceeded().unwrap().id(),
+                &LimitId::Field(LimitField::Work),
+                "{id} max_work={cap}"
+            );
+            check_rollback_and_fallback(id, &out, &c, held);
+        }
+
+        // 3. Serialize work limit boundary (for ball/complex-ball field-9 scratch work).
+        if ser_work > 0 {
+            let mut s = context(Limits::new().with_max_work(ser_work - 1));
+            let err = serialize(&out1, &mut s).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{id} ser_work");
+            assert_eq!(
+                err.exceeded().unwrap().id(),
+                &LimitId::Field(LimitField::Work),
+                "{id} ser_work"
+            );
+            assert_eq!(s.retained(), Storage::ZERO, "{id} ser_work");
+            assert_eq!(s.open_frames(), 0, "{id} ser_work");
+        }
+
+        // 4. Input-byte limit boundary.
+        let mut in_ctx = context(Limits::new().with_max_input_bytes(1));
+        let _hold = in_ctx.reserve(Storage::new(1, 8)).unwrap();
+        let held = in_ctx.retained();
+        let in_out = execute(req, &mut in_ctx);
+        let in_err = in_out.result().as_ref().unwrap_err();
+        assert_eq!(in_err.kind(), ErrorKind::ResourceLimit, "{id} input_bytes");
+        assert_eq!(
+            in_err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::InputBytes),
+            "{id} input_bytes"
+        );
+        check_rollback_and_fallback(id, &in_out, &in_ctx, held);
+
+        // 5. Output-byte limit boundary (0, len/2, len-1) -> no partial output.
+        for cap in [0_u64, line_len / 2, line_len.saturating_sub(1)] {
+            let mut out_ctx = context(
+                Limits::new()
+                    .with_max_work(5_000_000)
+                    .with_max_output_bytes(cap),
+            );
+            let err = serialize(&out1, &mut out_ctx).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{id} out_cap={cap}");
+            assert_eq!(
+                err.exceeded().unwrap().id(),
+                &LimitId::Field(LimitField::OutputBytes),
+                "{id} out_cap={cap}"
+            );
+            assert_eq!(out_ctx.retained(), Storage::ZERO, "{id} out_cap={cap}");
+            assert_eq!(out_ctx.open_frames(), 0, "{id} out_cap={cap}");
+        }
+
+        // 6. Pre-cancellation -> deterministic Cancelled with clean rollback.
+        let flag = CancelFlag::new();
+        flag.cancel();
+        let mut can_ctx = Context::new(Limits::new().with_max_work(5_000_000), flag);
+        let _hold = can_ctx.reserve(Storage::new(2, 16)).unwrap();
+        let held = can_ctx.retained();
+        let can_out = execute(req, &mut can_ctx);
+        assert_eq!(
+            can_out.result().as_ref().unwrap_err().kind(),
+            ErrorKind::Cancelled,
+            "{id} cancelled"
+        );
+        check_rollback_and_fallback(id, &can_out, &can_ctx, held);
+    }
+
+    // Targeted depth, node, storage, and integer-bit limit checks on the representative inputs.
+    for &(idx, expected_op_idx) in &[(1_usize, 2_u64), (5_usize, 0_u64)] {
+        let (id, req, _) = &inputs[idx];
+        let mut depth_ctx = context(Limits::new().with_max_depth(16));
+        let depth_out = execute(req, &mut depth_ctx);
+        let depth_err = depth_out.result().as_ref().unwrap_err();
+        assert_eq!(depth_err.kind(), ErrorKind::ResourceLimit, "{id} depth");
+        assert_eq!(
+            depth_err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Depth),
+            "{id} depth"
+        );
+        assert_eq!(
+            depth_err.frames()[0].operand_index(),
+            expected_op_idx,
+            "{id} depth frame"
+        );
+        check_rollback_and_fallback(id, &depth_out, &depth_ctx, Storage::ZERO);
+
+        let mut nodes_ctx = context(Limits::new().with_max_nodes(8));
+        let nodes_out = execute(req, &mut nodes_ctx);
+        let nodes_err = nodes_out.result().as_ref().unwrap_err();
+        assert_eq!(nodes_err.kind(), ErrorKind::ResourceLimit, "{id} nodes");
+        assert_eq!(
+            nodes_err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Nodes),
+            "{id} nodes"
+        );
+        check_rollback_and_fallback(id, &nodes_out, &nodes_ctx, Storage::ZERO);
+    }
+
+    for idx in [1_usize, 2, 3, 4, 5] {
+        let (id, req, _) = &inputs[idx];
+        let mut stor_ctx = context(Limits::new().with_max_storage_bytes(1));
+        let stor_out = execute(req, &mut stor_ctx);
+        let stor_err = stor_out.result().as_ref().unwrap_err();
+        assert_eq!(stor_err.kind(), ErrorKind::ResourceLimit, "{id} storage");
+        assert_eq!(
+            stor_err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::StorageBytes),
+            "{id} storage"
+        );
+        check_rollback_and_fallback(id, &stor_out, &stor_ctx, Storage::ZERO);
+    }
+
+    // Input 5 (`round` of `(2^40 + 1)/(2^40 - 1)`) hits `max_integer_bits = 32`.
+    let (id, req, _) = &inputs[4];
+    let mut bits_ctx = context(Limits::new().with_max_integer_bits(32));
+    let bits_out = execute(req, &mut bits_ctx);
+    let bits_err = bits_out.result().as_ref().unwrap_err();
+    assert_eq!(bits_err.kind(), ErrorKind::ResourceLimit, "{id} int_bits");
+    assert_eq!(
+        bits_err.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::IntegerBits),
+        "{id} int_bits"
+    );
+    assert_eq!(
+        bits_err.frames()[0].operand_index(),
+        0,
+        "{id} int_bits frame"
+    );
+    check_rollback_and_fallback(id, &bits_out, &bits_ctx, Storage::ZERO);
+}
