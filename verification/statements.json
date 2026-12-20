@@ -1110,97 +1110,97 @@
       "name": "Kalyx.Statements.Context.WorkChargeAccounting",
       "theorem": "Kalyx.Proofs.Context.Core.workChargeAccounting",
       "module": "Kalyx.Proofs.Context.Core",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Context.FailurePriority",
       "theorem": "Kalyx.Proofs.Context.Core.failurePriority",
       "module": "Kalyx.Proofs.Context.Core",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Context.ClockScheduleAndOverrun",
       "theorem": "Kalyx.Proofs.Context.Core.clockScheduleAndOverrun",
       "module": "Kalyx.Proofs.Context.Core",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Context.OutputAccounting",
       "theorem": "Kalyx.Proofs.Context.Core.outputAccounting",
       "module": "Kalyx.Proofs.Context.Core",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Context.LimitsAndChecks",
       "theorem": "Kalyx.Proofs.Context.Core.limitsAndChecks",
       "module": "Kalyx.Proofs.Context.Core",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Context.ReservationsAndRetained",
       "theorem": "Kalyx.Proofs.Context.Core.reservationsAndRetained",
       "module": "Kalyx.Proofs.Context.Core",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Context.CoreInvariantsPreserved",
       "theorem": "Kalyx.Proofs.Context.Core.coreInvariantsPreserved",
       "module": "Kalyx.Proofs.Context.Core",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Context.ChargeLawsAccounting",
       "theorem": "Kalyx.Proofs.Context.Core.chargeLawsAccounting",
       "module": "Kalyx.Proofs.Context.Core",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Context.ChargeLawsExhaustedWithoutDeadline",
       "theorem": "Kalyx.Proofs.Context.Core.chargeLawsExhaustedWithoutDeadline",
       "module": "Kalyx.Proofs.Context.Core",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Context.ChargeLawsBudgetMonotonicity",
       "theorem": "Kalyx.Proofs.Context.Core.chargeLawsBudgetMonotonicity",
       "module": "Kalyx.Proofs.Context.Core",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Context.ChargeLawsSequence",
       "theorem": "Kalyx.Proofs.Context.Core.chargeLawsSequence",
       "module": "Kalyx.Proofs.Context.Core",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Context.FrameEnterAndLimits",
       "theorem": "Kalyx.Proofs.Context.Frames.frameEnterAndLimits",
       "module": "Kalyx.Proofs.Context.Frames",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Context.FrameCostAndStaleTokens",
       "theorem": "Kalyx.Proofs.Context.Frames.frameCostAndStaleTokens",
       "module": "Kalyx.Proofs.Context.Frames",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Context.FrameLeaveAndTruncation",
       "theorem": "Kalyx.Proofs.Context.Frames.frameLeaveAndTruncation",
       "module": "Kalyx.Proofs.Context.Frames",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Context.MarkAndRestoreSemantics",
       "theorem": "Kalyx.Proofs.Context.Frames.markAndRestoreSemantics",
       "module": "Kalyx.Proofs.Context.Frames",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Context.FrameInvariantsPreserved",
       "theorem": "Kalyx.Proofs.Context.Frames.frameInvariantsPreserved",
       "module": "Kalyx.Proofs.Context.Frames",
-      "state": "planned"
+      "state": "proved"
     }
   ]
 }
