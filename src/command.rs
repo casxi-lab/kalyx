@@ -169,7 +169,11 @@
 //!   (arity 5) from `input` (`bits`) and rational endpoint bounds, returning
 //!   [`Answer::RealBall`] or [`Answer::ComplexBall`];
 //! - `round` rounds a closed rational `input` to `bits` binary significand
-//!   digits under `rounding` (arity 3), returning [`Answer::RoundedReal`].
+//!   digits under `rounding` (arity 3), returning [`Answer::RoundedReal`];
+//! - `approx` evaluates `input` to a certified enclosure under required
+//!   `precision`, required `scope`, and repeatable `binding` operands
+//!   (arity >= 3), returning [`Answer::RealBall`], [`Answer::ComplexBall`], or
+//!   [`Settled::State`].
 //!
 //! An unknown operation, settings other than the default and an entry
 //! of the table with a role that the operation does not read fail with
@@ -1162,10 +1166,10 @@ pub enum Answer {
     /// A numerical precision configuration (`precision`).
     Precision(Precision),
     /// A certified real rational-endpoint enclosure with guarantee and method
-    /// metadata (`ball`).
+    /// metadata (`ball`, `approx`).
     RealBall(RealBallAnswer),
     /// A certified complex rational-endpoint enclosure with guarantee and
-    /// method metadata (`ball`).
+    /// method metadata (`ball`, `approx`).
     ComplexBall(ComplexBallAnswer),
     /// A dyadically rounded rational with exact rounding relation (`round`).
     RoundedReal(RoundedReal),

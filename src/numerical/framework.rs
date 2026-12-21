@@ -15,16 +15,26 @@
 //! working precision and have neither structural equality nor a decidable zero
 //! test.
 
-use crate::coefficient::CoefficientRing;
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+
+use crate::assumptions::{Assumptions, Property};
+use crate::coefficient::{CoefficientRing, Rationals};
 use crate::context::{Storage, StorageCost};
+use crate::functions::FunctionValue;
 use crate::number::{Integer, Rational};
 use crate::numerical::result::{assess_complex, assess_real, check_result_metadata};
 use crate::numerical::{
-    ComplexBall, NumericMethod, NumericResult, NumericStatus, Precision, RealBall,
-    check_precision_bits, precision_bits,
+    ComplexBall, NumericMethod, NumericResult, NumericStatus, Precision, RealBall, approximate,
+    bound, check_precision_bits, power_two, precision_bits, validate_rational,
 };
+use crate::polynomial::{Polynomial, PolynomialRing};
+use crate::real_roots::{ComplexAlgebraic, RealAlgebraic, isolate_real_roots};
 use crate::registry::{self, FunctionId, FunctionKernel, FunctionRequirement};
-use crate::{Context, Error, FaultKind, Guarantee, LimitField, MathState, Result, Settled};
+use crate::term::{CallClass, CondShape, Relation, Term, TermKind};
+use crate::{
+    Context, Error, ErrorKind, FaultKind, Guarantee, LimitField, MathState, Result, Settled, Truth,
+};
 
 mod sealed {
     use super::{ComplexBallTarget, RealBallTarget};
@@ -941,13 +951,6 @@ const fn registry_kernel_method(kernel: FunctionKernel) -> Option<NumericMethod>
 /// metadata, mismatched or missing root degree, or a strictly non-real
 /// argument for a `RealEnclosure` function; propagates kernel domain faults
 /// and context resource, cancellation, and deadline errors.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "registry-driven numerical dispatch is called by release 0.3 numerical evaluation commands"
-    )
-)]
 pub(crate) fn dispatch_registered(
     id: FunctionId,
     argument: &ComplexBall,
@@ -1117,6 +1120,1085 @@ pub(crate) fn dispatch_registered(
         }
     };
     settle_complex_kernel(settled, precision, method, working_bits, context)
+}
+
+// ---------------------------------------------------------------------------
+// Certified approximate evaluation of function values (single precision driver
+// + registry kernel dispatch)
+
+/// A bound numeric input supplied to [`approximate_function_value`].
+#[derive(Clone, Debug)]
+pub(crate) enum ApproxInput {
+    /// An exact rational binding value (`x = 2`, `x = -1/3`).
+    Rational(Rational),
+    /// A certified enclosure literal (`x = [lo, hi]` or `z = ([rlo, rhi], [ilo, ihi])`).
+    Enclosure(Box<ComplexBall>),
+    /// A general closed expression binding (`x = sqrt(2)`, `x = pi/4`).
+    Expression(FunctionValue),
+}
+
+impl ApproxInput {
+    fn storage_cost(&self, context: &mut Context) -> Result<Storage> {
+        match self {
+            Self::Rational(q) => {
+                validate_rational(q, context)?;
+                context.charge(1)?;
+                bound(Storage::new(1, 1).saturating_add(q.storage()), context)
+            }
+            Self::Enclosure(ball) => ball.storage_cost(context),
+            Self::Expression(fv) => {
+                context.charge(1)?;
+                let cost = fv
+                    .term()
+                    .storage()
+                    .saturating_add(fv.condition().storage())
+                    .saturating_add(fv.assumptions().storage());
+                bound(cost, context)
+            }
+        }
+    }
+}
+
+const fn negate_truth(t: Truth) -> Truth {
+    match t {
+        Truth::True => Truth::False,
+        Truth::False => Truth::True,
+        Truth::Unknown => Truth::Unknown,
+    }
+}
+
+const fn conjunction(a: Truth, b: Truth) -> Truth {
+    match (a, b) {
+        (Truth::False, _) | (_, Truth::False) => Truth::False,
+        (Truth::True, Truth::True) => Truth::True,
+        _ => Truth::Unknown,
+    }
+}
+
+const fn disjunction(a: Truth, b: Truth) -> Truth {
+    match (a, b) {
+        (Truth::True, _) | (_, Truth::True) => Truth::True,
+        (Truth::False, Truth::False) => Truth::False,
+        _ => Truth::Unknown,
+    }
+}
+
+const fn proved_truth(yes: bool, no: bool) -> Truth {
+    if yes {
+        Truth::True
+    } else if no {
+        Truth::False
+    } else {
+        Truth::Unknown
+    }
+}
+
+const fn relation_property(relation: Relation) -> Property {
+    match relation {
+        Relation::Eq => Property::Zero,
+        Relation::Ne => Property::Nonzero,
+        Relation::Lt => Property::Negative,
+        Relation::Le => Property::Nonpositive,
+        Relation::Gt => Property::Positive,
+        Relation::Ge => Property::Nonnegative,
+    }
+}
+
+fn exact_input_property(
+    input: &ApproxInput,
+    property: Property,
+    context: &mut Context,
+) -> Result<Option<Truth>> {
+    let ApproxInput::Rational(q) = input else {
+        return Ok(None);
+    };
+    validate_rational(q, context)?;
+    context.charge(1)?;
+    let holds = match property {
+        Property::Complex | Property::Real => true,
+        Property::Integer => q.is_integer(),
+        Property::Zero => q.is_zero(),
+        Property::Nonzero => !q.is_zero(),
+        Property::Positive => q.is_positive(),
+        Property::Negative => q.is_negative(),
+        Property::Nonnegative => !q.is_negative(),
+        Property::Nonpositive => !q.is_positive(),
+    };
+    Ok(Some(if holds { Truth::True } else { Truth::False }))
+}
+
+fn floor_rational_int(q: &Rational, context: &mut Context) -> Result<Integer> {
+    context.charge(1)?;
+    let abs_n = q.numerator().abs_scratch(context)?;
+    let (abs_q, rem) = abs_n.div_rem_scratch(q.denominator(), context)?;
+    if q.numerator().is_negative() {
+        if rem.is_zero() {
+            Ok(abs_q.negated())
+        } else {
+            Ok(abs_q.add_scratch(&Integer::from(1_u64), context)?.negated())
+        }
+    } else {
+        Ok(abs_q)
+    }
+}
+
+fn ceil_rational_int(q: &Rational, context: &mut Context) -> Result<Integer> {
+    context.charge(1)?;
+    let abs_n = q.numerator().abs_scratch(context)?;
+    let (abs_q, rem) = abs_n.div_rem_scratch(q.denominator(), context)?;
+    if q.numerator().is_negative() {
+        Ok(abs_q.negated())
+    } else if rem.is_zero() {
+        Ok(abs_q)
+    } else {
+        abs_q.add_scratch(&Integer::from(1_u64), context)
+    }
+}
+
+fn ball_property(ball: &ComplexBall, property: Property, context: &mut Context) -> Result<Truth> {
+    ball.storage_cost(context)?;
+    let real = if ball.is_real() {
+        Truth::True
+    } else if !ball.imaginary().contains_zero() {
+        Truth::False
+    } else {
+        Truth::Unknown
+    };
+    let zero = if ball.is_singleton() && ball.contains_zero() {
+        Truth::True
+    } else if !ball.contains_zero() {
+        Truth::False
+    } else {
+        Truth::Unknown
+    };
+    let r = ball.real();
+    Ok(match property {
+        Property::Complex => Truth::True,
+        Property::Real => real,
+        Property::Zero => zero,
+        Property::Nonzero => negate_truth(zero),
+        Property::Integer => {
+            let int_part = if r.is_singleton() {
+                if r.lower().is_integer() {
+                    Truth::True
+                } else {
+                    Truth::False
+                }
+            } else {
+                let lo_ceil = ceil_rational_int(r.lower(), context)?;
+                let hi_floor = floor_rational_int(r.upper(), context)?;
+                let empty = matches!(lo_ceil.cmp_scratch(&hi_floor, context)?, Ordering::Greater);
+                proved_truth(false, empty)
+            };
+            conjunction(real, int_part)
+        }
+        Property::Positive => conjunction(
+            real,
+            proved_truth(r.lower().is_positive(), !r.upper().is_positive()),
+        ),
+        Property::Negative => conjunction(
+            real,
+            proved_truth(r.upper().is_negative(), !r.lower().is_negative()),
+        ),
+        Property::Nonnegative => conjunction(
+            real,
+            proved_truth(!r.lower().is_negative(), r.upper().is_negative()),
+        ),
+        Property::Nonpositive => conjunction(
+            real,
+            proved_truth(!r.upper().is_positive(), r.lower().is_positive()),
+        ),
+    })
+}
+
+fn enclose_real_algebraic(
+    alg: &RealAlgebraic,
+    bits: u32,
+    context: &mut Context,
+) -> Result<RealBall> {
+    if let Some(q) = alg.as_rational() {
+        return RealBall::from_rational(q, bits, context);
+    }
+    let Some(minpoly) = alg.irrational_minpoly() else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "irrational real algebraic constant is missing minimal polynomial",
+        ));
+    };
+    let ring = PolynomialRing::new(Rationals, "x", context)?;
+    let isolated = isolate_real_roots(&ring, minpoly, context)?;
+    let width = power_two(-(i64::from(bits)), context)?;
+    let refined = isolated.refine(&width, context)?;
+    let Some(root) = refined.roots().get(alg.root_index()) else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "real algebraic root index is out of range",
+        ));
+    };
+    let (lo, hi) = root.interval();
+    RealBall::from_bounds(lo, hi, bits, context)
+}
+
+fn build_minpoly(coeffs: &[Rational], context: &mut Context) -> Result<Polynomial<Rationals>> {
+    let ring = PolynomialRing::new(Rationals, "x", context)?;
+    let x = ring.generator(context)?;
+    let mut acc = ring.zero(context)?;
+    let mut idx = coeffs.len();
+    while idx > 0 {
+        idx -= 1;
+        acc = ring.multiply(&acc, &x, context)?;
+        let c = ring.constant(&coeffs[idx], context)?;
+        acc = ring.add(&acc, &c, context)?;
+    }
+    Ok(acc)
+}
+
+fn enclose_real_algebraic_id(
+    coeffs: &[Rational],
+    index: u64,
+    bits: u32,
+    context: &mut Context,
+) -> Result<ComplexBall> {
+    let poly = build_minpoly(coeffs, context)?;
+    let alg = RealAlgebraic::from_root(&poly, index, context)?;
+    let real = enclose_real_algebraic(&alg, bits, context)?;
+    ComplexBall::from_real(&real, context)
+}
+
+fn enclose_complex_algebraic_id(
+    coeffs: &[Rational],
+    index: u64,
+    bits: u32,
+    context: &mut Context,
+) -> Result<ComplexBall> {
+    let poly = build_minpoly(coeffs, context)?;
+    let alg = ComplexAlgebraic::from_root(&poly, index, context)?;
+    let re_alg = alg.real_part(context)?;
+    let im_alg = alg.imag_part(context)?;
+    let re = enclose_real_algebraic(&re_alg, bits, context)?;
+    let im = enclose_real_algebraic(&im_alg, bits, context)?;
+    ComplexBall::new(&re, &im, context)
+}
+
+enum EvalTask {
+    Term(Term),
+    Cond(Term),
+    AddScaled(Rational),
+    Multiply,
+    Power(i64),
+    CallRegistered {
+        id: FunctionId,
+        degree: Option<u32>,
+    },
+    CallRootnDynamic,
+    SelectPiecewise {
+        then_branch: Term,
+        else_branch: Term,
+    },
+    FinishPredicate(Property),
+    FinishCompare(Relation),
+    FinishNot,
+    FinishAnd {
+        remaining: Vec<Term>,
+        acc: Truth,
+    },
+    FinishOr {
+        remaining: Vec<Term>,
+        acc: Truth,
+    },
+}
+
+struct FunctionEvaluator<'a> {
+    inputs: &'a BTreeMap<String, ApproxInput>,
+    precision: &'a Precision,
+    working_bits: u32,
+    target: ComplexBallTarget,
+    values: BTreeMap<String, ComplexBall>,
+}
+
+impl<'a> FunctionEvaluator<'a> {
+    fn new(
+        inputs: &'a BTreeMap<String, ApproxInput>,
+        precision: &'a Precision,
+        working_bits: u32,
+        context: &mut Context,
+    ) -> Result<Self> {
+        let target = ComplexBallTarget::new(working_bits, context)?;
+        Ok(Self {
+            inputs,
+            precision,
+            working_bits,
+            target,
+            values: BTreeMap::new(),
+        })
+    }
+
+    fn eval_symbol(&mut self, name: &str, context: &mut Context) -> Result<Settled<ComplexBall>> {
+        if let Some(cached) = self.values.get(name) {
+            cached.storage_cost(context)?;
+            return Ok(Settled::Value(cached.clone()));
+        }
+        let Some(input) = self.inputs.get(name) else {
+            return Err(Error::new(
+                FaultKind::UnknownSymbol,
+                None,
+                "no numeric value for symbol",
+            ));
+        };
+        let ball = match input {
+            ApproxInput::Rational(q) => ComplexBall::from_rational(q, self.working_bits, context)?,
+            ApproxInput::Enclosure(enc) => {
+                enc.storage_cost(context)?;
+                (**enc).clone()
+            }
+            ApproxInput::Expression(fv) => {
+                let empty = BTreeMap::new();
+                let mut sub =
+                    FunctionEvaluator::new(&empty, self.precision, self.working_bits, context)?;
+                match sub.eval_function_value(fv, context)? {
+                    Settled::Value(val) => val,
+                    Settled::State(state) => return Ok(Settled::State(state)),
+                }
+            }
+        };
+        self.values.insert(String::from(name), ball.clone());
+        let mut total = Storage::ZERO;
+        for (k, v) in &self.values {
+            let cost = v.storage_cost(context)?;
+            total = total.saturating_add(Storage::new(
+                cost.nodes,
+                cost.bytes.saturating_add(k.len() as u64),
+            ));
+            bound(total, context)?;
+        }
+        Ok(Settled::Value(ball))
+    }
+
+    fn eval_function_value(
+        &mut self,
+        fv: &FunctionValue,
+        context: &mut Context,
+    ) -> Result<Settled<ComplexBall>> {
+        // 1. Check all captured assumptions against the bound numeric inputs.
+        for (sym_name, mask) in fv.assumptions().entries() {
+            let value = match self.eval_symbol(sym_name, context)? {
+                Settled::Value(v) => v,
+                Settled::State(state) => return Ok(Settled::State(state)),
+            };
+            let Some(basis) = Assumptions::mask_basis(mask) else {
+                return Err(Error::new(
+                    FaultKind::Internal,
+                    None,
+                    "invalid assumption mask in function value",
+                ));
+            };
+            let Some(input) = self.inputs.get(sym_name) else {
+                return Err(Error::new(
+                    FaultKind::UnknownSymbol,
+                    None,
+                    "no numeric value for symbol",
+                ));
+            };
+            for &(prop, expected_holds) in basis {
+                let actual = match exact_input_property(input, prop, context)? {
+                    Some(t) => t,
+                    None => ball_property(&value, prop, context)?,
+                };
+                let effective = if expected_holds {
+                    actual
+                } else {
+                    negate_truth(actual)
+                };
+                match effective {
+                    Truth::True => {}
+                    Truth::False => {
+                        return Err(Error::new(
+                            FaultKind::OutsideDomain,
+                            None,
+                            "numeric input violates the expression domain or captured assumptions",
+                        ));
+                    }
+                    Truth::Unknown => return Ok(Settled::State(MathState::Undecided)),
+                }
+            }
+        }
+
+        // 2. Check the preserved domain condition.
+        match self.eval_condition_iterative(fv.condition(), context)? {
+            Settled::Value(Truth::True) => {}
+            Settled::Value(Truth::False) => {
+                return Err(Error::new(
+                    FaultKind::OutsideDomain,
+                    None,
+                    "numeric input violates the expression domain or captured assumptions",
+                ));
+            }
+            Settled::Value(Truth::Unknown) => return Ok(Settled::State(MathState::Undecided)),
+            Settled::State(state) => return Ok(Settled::State(state)),
+        }
+
+        // 3. Evaluate the canonical value term.
+        self.eval_term_iterative(fv.term(), context)
+    }
+
+    fn eval_condition_iterative(
+        &mut self,
+        root: &Term,
+        context: &mut Context,
+    ) -> Result<Settled<Truth>> {
+        let mut tasks = vec![EvalTask::Cond(root.clone())];
+        let mut vals = Vec::new();
+        let mut truths = Vec::new();
+        if let Some(state) = self.run_tasks(&mut tasks, &mut vals, &mut truths, context)? {
+            return Ok(Settled::State(state));
+        }
+        let Some(truth) = truths.pop() else {
+            return Err(Error::new(
+                FaultKind::Internal,
+                None,
+                "condition evaluation ended without a truth value",
+            ));
+        };
+        Ok(Settled::Value(truth))
+    }
+
+    fn eval_term_iterative(
+        &mut self,
+        root: &Term,
+        context: &mut Context,
+    ) -> Result<Settled<ComplexBall>> {
+        let mut tasks = vec![EvalTask::Term(root.clone())];
+        let mut vals = Vec::new();
+        let mut truths = Vec::new();
+        if let Some(state) = self.run_tasks(&mut tasks, &mut vals, &mut truths, context)? {
+            return Ok(Settled::State(state));
+        }
+        let Some(val) = vals.pop() else {
+            return Err(Error::new(
+                FaultKind::Internal,
+                None,
+                "term evaluation ended without a numeric enclosure",
+            ));
+        };
+        Ok(Settled::Value(val))
+    }
+
+    fn run_tasks(
+        &mut self,
+        tasks: &mut Vec<EvalTask>,
+        vals: &mut Vec<ComplexBall>,
+        truths: &mut Vec<Truth>,
+        context: &mut Context,
+    ) -> Result<Option<MathState>> {
+        let bits = self.working_bits;
+        let max_iter = self.precision.max_iterations();
+        while let Some(task) = tasks.pop() {
+            match task {
+                EvalTask::Term(term) => {
+                    context.charge(1)?;
+                    match term.kind() {
+                        TermKind::Number => {
+                            let Some(q) = term.as_number() else {
+                                return Err(Error::new(
+                                    FaultKind::Internal,
+                                    None,
+                                    "number term is missing its rational value",
+                                ));
+                            };
+                            vals.push(self.target.from_rational(q, context)?);
+                        }
+                        TermKind::Constant => {
+                            if let Some(cname) = term.as_constant() {
+                                match cname {
+                                    "pi" => match RealBall::pi(bits, max_iter, context)? {
+                                        Settled::Value(pi) => {
+                                            vals.push(self.target.from_real(&pi, context)?);
+                                        }
+                                        Settled::State(state) => return Ok(Some(state)),
+                                    },
+                                    "i" => {
+                                        let zero = RealBall::from_rational(
+                                            &Rational::from(0_i64),
+                                            bits,
+                                            context,
+                                        )?;
+                                        let one = RealBall::from_rational(
+                                            &Rational::from(1_i64),
+                                            bits,
+                                            context,
+                                        )?;
+                                        vals.push(ComplexBall::new(&zero, &one, context)?);
+                                    }
+                                    _ => {
+                                        return Err(Error::new(
+                                            FaultKind::Unsupported,
+                                            None,
+                                            "unsupported named constant in numerical evaluation",
+                                        ));
+                                    }
+                                }
+                            } else if let Some((coeffs, idx)) = term.as_real_algebraic() {
+                                vals.push(enclose_real_algebraic_id(coeffs, idx, bits, context)?);
+                            } else if let Some((coeffs, idx)) = term.as_complex_algebraic() {
+                                vals.push(enclose_complex_algebraic_id(
+                                    coeffs, idx, bits, context,
+                                )?);
+                            } else {
+                                return Err(Error::new(
+                                    FaultKind::Internal,
+                                    None,
+                                    "constant term has unknown representation",
+                                ));
+                            }
+                        }
+                        TermKind::Symbol => {
+                            let Some(sym) = term.as_symbol() else {
+                                return Err(Error::new(
+                                    FaultKind::Internal,
+                                    None,
+                                    "symbol term is missing its name",
+                                ));
+                            };
+                            match self.eval_symbol(sym, context)? {
+                                Settled::Value(val) => vals.push(val),
+                                Settled::State(state) => return Ok(Some(state)),
+                            }
+                        }
+                        TermKind::Sum => {
+                            let Some((constant, coeffs, cores)) = term.as_sum() else {
+                                return Err(Error::new(
+                                    FaultKind::Internal,
+                                    None,
+                                    "sum term is missing its summands",
+                                ));
+                            };
+                            vals.push(self.target.from_rational(constant, context)?);
+                            let mut idx = cores.len();
+                            while idx > 0 {
+                                idx -= 1;
+                                tasks.push(EvalTask::AddScaled(coeffs[idx].clone()));
+                                tasks.push(EvalTask::Term(cores[idx].clone()));
+                            }
+                        }
+                        TermKind::Product => {
+                            let Some((coeff, factors)) = term.as_product() else {
+                                return Err(Error::new(
+                                    FaultKind::Internal,
+                                    None,
+                                    "product term is missing its factors",
+                                ));
+                            };
+                            vals.push(self.target.from_rational(coeff, context)?);
+                            let mut idx = factors.len();
+                            while idx > 0 {
+                                idx -= 1;
+                                tasks.push(EvalTask::Multiply);
+                                tasks.push(EvalTask::Term(factors[idx].clone()));
+                            }
+                        }
+                        TermKind::Power => {
+                            let Some((base, exp)) = term.as_power() else {
+                                return Err(Error::new(
+                                    FaultKind::Internal,
+                                    None,
+                                    "power term is missing its base and exponent",
+                                ));
+                            };
+                            tasks.push(EvalTask::Power(exp));
+                            tasks.push(EvalTask::Term(base.clone()));
+                        }
+                        TermKind::Call => {
+                            let Some(head) = term.as_call() else {
+                                return Err(Error::new(
+                                    FaultKind::Internal,
+                                    None,
+                                    "call term is missing its function name",
+                                ));
+                            };
+                            let args = term.children();
+                            match term.call_class() {
+                                Some(CallClass::Registered) => {
+                                    let Some(id) = registry::lookup(head.as_bytes()) else {
+                                        return Err(Error::new(
+                                            FaultKind::Internal,
+                                            None,
+                                            "registered call is missing from the function registry",
+                                        ));
+                                    };
+                                    if id == FunctionId::Rootn {
+                                        if args.len() != 2 {
+                                            return Err(Error::new(
+                                                FaultKind::Internal,
+                                                None,
+                                                "rootn call requires two arguments",
+                                            ));
+                                        }
+                                        if let Some(q) = args[1].as_number() {
+                                            let deg = extract_root_degree(q, context)?;
+                                            tasks.push(EvalTask::CallRegistered {
+                                                id,
+                                                degree: Some(deg),
+                                            });
+                                            tasks.push(EvalTask::Term(args[0].clone()));
+                                        } else {
+                                            tasks.push(EvalTask::CallRootnDynamic);
+                                            tasks.push(EvalTask::Term(args[1].clone()));
+                                            tasks.push(EvalTask::Term(args[0].clone()));
+                                        }
+                                    } else {
+                                        if args.len() != 1 {
+                                            return Err(Error::new(
+                                                FaultKind::Internal,
+                                                None,
+                                                "unary registered call requires one argument",
+                                            ));
+                                        }
+                                        tasks.push(EvalTask::CallRegistered { id, degree: None });
+                                        tasks.push(EvalTask::Term(args[0].clone()));
+                                    }
+                                }
+                                Some(CallClass::Formal) => match head {
+                                    "piecewise" if args.len() == 3 => {
+                                        tasks.push(EvalTask::SelectPiecewise {
+                                            then_branch: args[1].clone(),
+                                            else_branch: args[2].clone(),
+                                        });
+                                        tasks.push(EvalTask::Cond(args[0].clone()));
+                                    }
+                                    "undefined" => {
+                                        return Err(Error::new(
+                                            FaultKind::OutsideDomain,
+                                            None,
+                                            "undefined function value",
+                                        ));
+                                    }
+                                    _ => {
+                                        return Err(Error::new(
+                                            FaultKind::Unsupported,
+                                            None,
+                                            "formal call has no numerical evaluation rule",
+                                        ));
+                                    }
+                                },
+                                None => {
+                                    return Err(Error::new(
+                                        FaultKind::Internal,
+                                        None,
+                                        "call term is missing its call class",
+                                    ));
+                                }
+                            }
+                        }
+                        TermKind::Condition => {
+                            return Err(Error::new(
+                                FaultKind::Syntax,
+                                None,
+                                "a condition cannot be evaluated numerically",
+                            ));
+                        }
+                    }
+                }
+                EvalTask::AddScaled(coeff) => {
+                    let Some(rhs) = vals.pop() else {
+                        return Err(Error::new(
+                            FaultKind::Internal,
+                            None,
+                            "missing right summand on evaluation stack",
+                        ));
+                    };
+                    let Some(acc) = vals.pop() else {
+                        return Err(Error::new(
+                            FaultKind::Internal,
+                            None,
+                            "missing sum accumulator on evaluation stack",
+                        ));
+                    };
+                    let scaled = if coeff == Rational::from(1_i64) {
+                        rhs
+                    } else if coeff == Rational::from(-1_i64) {
+                        self.target.negate(&rhs, context)?
+                    } else {
+                        let c_ball = self.target.from_rational(&coeff, context)?;
+                        self.target.multiply(&c_ball, &rhs, context)?
+                    };
+                    vals.push(self.target.add(&acc, &scaled, context)?);
+                }
+                EvalTask::Multiply => {
+                    let Some(rhs) = vals.pop() else {
+                        return Err(Error::new(
+                            FaultKind::Internal,
+                            None,
+                            "missing right factor on evaluation stack",
+                        ));
+                    };
+                    let Some(acc) = vals.pop() else {
+                        return Err(Error::new(
+                            FaultKind::Internal,
+                            None,
+                            "missing product accumulator on evaluation stack",
+                        ));
+                    };
+                    vals.push(self.target.multiply(&acc, &rhs, context)?);
+                }
+                EvalTask::Power(exp) => {
+                    let Some(base) = vals.pop() else {
+                        return Err(Error::new(
+                            FaultKind::Internal,
+                            None,
+                            "missing power base on evaluation stack",
+                        ));
+                    };
+                    match self.target.pow(&base, exp, context)? {
+                        Settled::Value(val) => vals.push(val),
+                        Settled::State(state) => return Ok(Some(state)),
+                    }
+                }
+                EvalTask::CallRegistered { id, degree } => {
+                    let Some(arg) = vals.pop() else {
+                        return Err(Error::new(
+                            FaultKind::Internal,
+                            None,
+                            "missing function argument on evaluation stack",
+                        ));
+                    };
+                    let res = dispatch_registered(id, &arg, degree, self.precision, bits, context)?;
+                    if let Some(ball) = res.enclosure() {
+                        vals.push(ball.clone());
+                    } else if let Some(state) = res.status().math_state() {
+                        return Ok(Some(state));
+                    } else {
+                        return Err(Error::new(
+                            FaultKind::Internal,
+                            None,
+                            "converged registered kernel returned no enclosure",
+                        ));
+                    }
+                }
+                EvalTask::CallRootnDynamic => {
+                    let Some(deg_ball) = vals.pop() else {
+                        return Err(Error::new(
+                            FaultKind::Internal,
+                            None,
+                            "missing rootn degree on evaluation stack",
+                        ));
+                    };
+                    let Some(arg) = vals.pop() else {
+                        return Err(Error::new(
+                            FaultKind::Internal,
+                            None,
+                            "missing rootn argument on evaluation stack",
+                        ));
+                    };
+                    if !deg_ball.is_real() || !deg_ball.real().is_singleton() {
+                        if deg_ball.is_real() || deg_ball.imaginary().contains_zero() {
+                            return Ok(Some(MathState::Undecided));
+                        }
+                        return Err(Error::new(
+                            FaultKind::OutsideDomain,
+                            None,
+                            "root degree must be a positive integer",
+                        ));
+                    }
+                    let deg = extract_root_degree(deg_ball.real().lower(), context)?;
+                    let res = dispatch_registered(
+                        FunctionId::Rootn,
+                        &arg,
+                        Some(deg),
+                        self.precision,
+                        bits,
+                        context,
+                    )?;
+                    if let Some(ball) = res.enclosure() {
+                        vals.push(ball.clone());
+                    } else if let Some(state) = res.status().math_state() {
+                        return Ok(Some(state));
+                    } else {
+                        return Err(Error::new(
+                            FaultKind::Internal,
+                            None,
+                            "converged registered kernel returned no enclosure",
+                        ));
+                    }
+                }
+                EvalTask::SelectPiecewise {
+                    then_branch,
+                    else_branch,
+                } => {
+                    let Some(guard) = truths.pop() else {
+                        return Err(Error::new(
+                            FaultKind::Internal,
+                            None,
+                            "missing piecewise condition truth on stack",
+                        ));
+                    };
+                    match guard {
+                        Truth::True => tasks.push(EvalTask::Term(then_branch)),
+                        Truth::False => tasks.push(EvalTask::Term(else_branch)),
+                        Truth::Unknown => return Ok(Some(MathState::Undecided)),
+                    }
+                }
+                EvalTask::Cond(cond) => {
+                    context.charge(1)?;
+                    let Some((shape, children)) = cond.as_condition() else {
+                        return Err(Error::new(
+                            FaultKind::Internal,
+                            None,
+                            "expected a condition term during evaluation",
+                        ));
+                    };
+                    match shape {
+                        CondShape::Truth(b) => {
+                            truths.push(if *b { Truth::True } else { Truth::False });
+                        }
+                        CondShape::Predicate(prop_name) => {
+                            let prop = prop_name.parse::<Property>()?;
+                            let Some(child) = children.first() else {
+                                return Err(Error::new(
+                                    FaultKind::Internal,
+                                    None,
+                                    "predicate condition is missing its operand",
+                                ));
+                            };
+                            if let Some(sym) = child.as_symbol()
+                                && let Some(input) = self.inputs.get(sym)
+                                && let Some(exact) = exact_input_property(input, prop, context)?
+                            {
+                                truths.push(exact);
+                            } else {
+                                tasks.push(EvalTask::FinishPredicate(prop));
+                                tasks.push(EvalTask::Term(child.clone()));
+                            }
+                        }
+                        CondShape::Comparison(rel) => {
+                            if children.len() != 2 {
+                                return Err(Error::new(
+                                    FaultKind::Internal,
+                                    None,
+                                    "comparison condition requires two operands",
+                                ));
+                            }
+                            if children[0].equals(&children[1], context)? {
+                                let holds =
+                                    matches!(rel, Relation::Eq | Relation::Le | Relation::Ge);
+                                truths.push(if holds { Truth::True } else { Truth::False });
+                            } else {
+                                tasks.push(EvalTask::FinishCompare(*rel));
+                                tasks.push(EvalTask::Term(children[1].clone()));
+                                tasks.push(EvalTask::Term(children[0].clone()));
+                            }
+                        }
+                        CondShape::Defined => {
+                            let Some(child) = children.first() else {
+                                return Err(Error::new(
+                                    FaultKind::Internal,
+                                    None,
+                                    "defined condition is missing its operand",
+                                ));
+                            };
+                            match self.eval_term_iterative(child, context) {
+                                Ok(Settled::Value(_)) => truths.push(Truth::True),
+                                Ok(Settled::State(MathState::Undecided)) => {
+                                    truths.push(Truth::Unknown);
+                                }
+                                Ok(Settled::State(state)) => return Ok(Some(state)),
+                                Err(err)
+                                    if matches!(
+                                        err.kind(),
+                                        ErrorKind::Fault(
+                                            FaultKind::OutsideDomain | FaultKind::DivisionByZero
+                                        )
+                                    ) =>
+                                {
+                                    truths.push(Truth::False);
+                                }
+                                Err(err)
+                                    if matches!(
+                                        err.kind(),
+                                        ErrorKind::Fault(FaultKind::Unsupported)
+                                    ) =>
+                                {
+                                    truths.push(Truth::Unknown);
+                                }
+                                Err(err) => return Err(err),
+                            }
+                        }
+                        CondShape::Not => {
+                            let Some(child) = children.first() else {
+                                return Err(Error::new(
+                                    FaultKind::Internal,
+                                    None,
+                                    "negated condition is missing its operand",
+                                ));
+                            };
+                            tasks.push(EvalTask::FinishNot);
+                            tasks.push(EvalTask::Cond(child.clone()));
+                        }
+                        CondShape::And => {
+                            if children.is_empty() {
+                                truths.push(Truth::True);
+                            } else {
+                                tasks.push(EvalTask::FinishAnd {
+                                    remaining: children[1..].to_vec(),
+                                    acc: Truth::True,
+                                });
+                                tasks.push(EvalTask::Cond(children[0].clone()));
+                            }
+                        }
+                        CondShape::Or => {
+                            if children.is_empty() {
+                                truths.push(Truth::False);
+                            } else {
+                                tasks.push(EvalTask::FinishOr {
+                                    remaining: children[1..].to_vec(),
+                                    acc: Truth::False,
+                                });
+                                tasks.push(EvalTask::Cond(children[0].clone()));
+                            }
+                        }
+                    }
+                }
+                EvalTask::FinishPredicate(prop) => {
+                    let Some(val) = vals.pop() else {
+                        return Err(Error::new(
+                            FaultKind::Internal,
+                            None,
+                            "missing predicate operand on evaluation stack",
+                        ));
+                    };
+                    truths.push(ball_property(&val, prop, context)?);
+                }
+                EvalTask::FinishCompare(rel) => {
+                    let Some(rhs) = vals.pop() else {
+                        return Err(Error::new(
+                            FaultKind::Internal,
+                            None,
+                            "missing right comparison operand on evaluation stack",
+                        ));
+                    };
+                    let Some(lhs) = vals.pop() else {
+                        return Err(Error::new(
+                            FaultKind::Internal,
+                            None,
+                            "missing left comparison operand on evaluation stack",
+                        ));
+                    };
+                    let diff = self.target.subtract(&lhs, &rhs, context)?;
+                    truths.push(ball_property(&diff, relation_property(rel), context)?);
+                }
+                EvalTask::FinishNot => {
+                    let Some(t) = truths.pop() else {
+                        return Err(Error::new(
+                            FaultKind::Internal,
+                            None,
+                            "missing negated condition truth on stack",
+                        ));
+                    };
+                    truths.push(negate_truth(t));
+                }
+                EvalTask::FinishAnd { mut remaining, acc } => {
+                    let Some(t) = truths.pop() else {
+                        return Err(Error::new(
+                            FaultKind::Internal,
+                            None,
+                            "missing conjunction operand truth on stack",
+                        ));
+                    };
+                    let next = conjunction(acc, t);
+                    if next == Truth::False || remaining.is_empty() {
+                        truths.push(next);
+                    } else {
+                        let head = remaining.remove(0);
+                        tasks.push(EvalTask::FinishAnd {
+                            remaining,
+                            acc: next,
+                        });
+                        tasks.push(EvalTask::Cond(head));
+                    }
+                }
+                EvalTask::FinishOr { mut remaining, acc } => {
+                    let Some(t) = truths.pop() else {
+                        return Err(Error::new(
+                            FaultKind::Internal,
+                            None,
+                            "missing disjunction operand truth on stack",
+                        ));
+                    };
+                    let next = disjunction(acc, t);
+                    if next == Truth::True || remaining.is_empty() {
+                        truths.push(next);
+                    } else {
+                        let head = remaining.remove(0);
+                        tasks.push(EvalTask::FinishOr {
+                            remaining,
+                            acc: next,
+                        });
+                        tasks.push(EvalTask::Cond(head));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+}
+
+fn extract_root_degree(q: &Rational, context: &mut Context) -> Result<u32> {
+    if !q.is_integer() || !q.is_positive() {
+        return Err(Error::new(
+            FaultKind::OutsideDomain,
+            None,
+            "root degree must be a positive integer",
+        ));
+    }
+    let mag = q.numerator().magnitude_u64();
+    context.check_width_at(LimitField::Exponent, u64::from(u32::MAX), mag, None)?;
+    let Some(deg_u64) = mag else {
+        return Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "root degree magnitude exceeded u64 after width check",
+        ));
+    };
+    context.check(LimitField::Exponent, deg_u64)?;
+    Ok(deg_u64 as u32)
+}
+
+/// Evaluates `value` numerically with bound `inputs` and `precision` through
+/// [`approximate`] (the crate's sole precision-escalation driver), echoing
+/// [`NumericMethod::Evaluation`] and [`Guarantee::Certified`] and dispatching
+/// every registered function call through [`dispatch_registered`].
+pub(crate) fn approximate_function_value(
+    value: &FunctionValue,
+    inputs: &BTreeMap<String, ApproxInput>,
+    precision: &Precision,
+    context: &mut Context,
+) -> Result<NumericResult<ComplexBall>> {
+    // Validate input storage upfront before entering the precision driver.
+    let mut total = value
+        .term()
+        .storage()
+        .saturating_add(value.condition().storage())
+        .saturating_add(value.assumptions().storage());
+    bound(total, context)?;
+    for (name, input) in inputs {
+        let cost = input.storage_cost(context)?;
+        total = total.saturating_add(Storage::new(
+            cost.nodes,
+            cost.bytes.saturating_add(name.len() as u64),
+        ));
+        bound(total, context)?;
+    }
+
+    approximate(
+        precision,
+        NumericMethod::Evaluation,
+        |working_bits, ctx| {
+            let mut evaluator = FunctionEvaluator::new(inputs, precision, working_bits, ctx)?;
+            evaluator.eval_function_value(value, ctx)
+        },
+        context,
+    )
 }
 
 // ---------------------------------------------------------------------------

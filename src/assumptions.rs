@@ -264,6 +264,12 @@ impl Assumptions {
         self.mask(name)
     }
 
+    /// Crate-internal iterator over all constrained `(symbol, mask)` entries
+    /// in deterministic `BTreeMap` byte order.
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&str, u8)> {
+        self.masks.iter().map(|(name, &mask)| (name.as_str(), mask))
+    }
+
     /// Returns a new scope equal to `self` with every symbol in `removed` dropped.
     ///
     /// Charges one header unit plus one unit per symbol entry in `self`, and

@@ -14791,7 +14791,7 @@ fn numerical_field9_worked_examples_and_canonical_grammar() {
 #[test]
 fn numerical_commands_six_representative_resource_boundary_inputs() {
     let nested_limit = nested_frames();
-    let max_fallback_bytes = 999_usize;
+    let max_fallback_bytes = 1_007_usize;
 
     let nested_tol = format!("{}1/100000{}", "1/100000+(".repeat(40), ")".repeat(40));
     let nested_sum = format!("{}1/3{}", "1+(".repeat(40), ")".repeat(40));
@@ -15043,4 +15043,674 @@ fn numerical_commands_six_representative_resource_boundary_inputs() {
         "{id} int_bits frame"
     );
     check_rollback_and_fallback(id, &bits_out, &bits_ctx, Storage::ZERO);
+}
+
+/// Pure-rational parser for a canonical field-9 decimal/scientific token
+/// (`0`, `-1.25`, `1e-50`, `3.14159265`, etc.) with zero floating point.
+fn parse_field9_decimal_rational(token: &str, ctx: &mut Context) -> kalyx::number::Rational {
+    use kalyx::number::Rational;
+    if token == "0" {
+        return Rational::from(0_i64);
+    }
+    let (neg, rest) = match token.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, token),
+    };
+    let (mantissa, exp10): (&str, i64) = match rest.split_once('e') {
+        Some((m, e_str)) => (m, e_str.parse::<i64>().expect("valid exponent")),
+        None => (rest, 0),
+    };
+    let (whole, frac) = match mantissa.split_once('.') {
+        Some((w, f)) => (w, f),
+        None => (mantissa, ""),
+    };
+    let combined = format!("{whole}{frac}");
+    let base = Rational::parse_decimal(&combined, ctx).expect("decimal integer");
+    let total_exp = exp10 - (frac.len() as i64);
+    let scaled = if total_exp == 0 {
+        base
+    } else {
+        let p = Rational::from(10_i64).power(total_exp, ctx).unwrap();
+        base.multiply(&p, ctx).unwrap()
+    };
+    if neg {
+        scaled.negate(ctx).unwrap()
+    } else {
+        scaled
+    }
+}
+
+fn is_canonical_field9_number(s: &str) -> bool {
+    if s == "0" {
+        return true;
+    }
+    let pos = s.strip_prefix('-').unwrap_or(s);
+    if let Some((mant, exp)) = pos.split_once('e') {
+        let mb = mant.as_bytes();
+        if mb.is_empty() || !(b'1'..=b'9').contains(&mb[0]) {
+            return false;
+        }
+        if mb.len() > 1 {
+            if mb[1] != b'.' || mb.len() < 3 {
+                return false;
+            }
+            let frac = &mb[2..];
+            if !frac.iter().all(u8::is_ascii_digit) || *frac.last().unwrap() == b'0' {
+                return false;
+            }
+        }
+        let (sign, digits) = if let Some(d) = exp.strip_prefix('+') {
+            ('+', d)
+        } else if let Some(d) = exp.strip_prefix('-') {
+            ('-', d)
+        } else {
+            return false;
+        };
+        let db = digits.as_bytes();
+        if db.is_empty() || !(b'1'..=b'9').contains(&db[0]) || !db.iter().all(u8::is_ascii_digit) {
+            return false;
+        }
+        let val: u64 = digits.parse().unwrap_or(0);
+        return match sign {
+            '+' => val >= 7,
+            '-' => val >= 5,
+            _ => false,
+        };
+    }
+    if let Some(rest) = pos.strip_prefix("0.") {
+        let bytes = rest.as_bytes();
+        if bytes.is_empty()
+            || !bytes.iter().all(u8::is_ascii_digit)
+            || *bytes.last().unwrap() == b'0'
+        {
+            return false;
+        }
+        let leading_zeros = bytes.iter().take_while(|&&b| b == b'0').count();
+        return leading_zeros <= 3 && leading_zeros < bytes.len();
+    }
+    let (int_part, frac_part) = match pos.split_once('.') {
+        Some((a, b)) => (a, Some(b)),
+        None => (pos, None),
+    };
+    let ib = int_part.as_bytes();
+    if ib.is_empty()
+        || ib.len() > 7
+        || !(b'1'..=b'9').contains(&ib[0])
+        || !ib.iter().all(u8::is_ascii_digit)
+    {
+        return false;
+    }
+    if let Some(fb) = frac_part.map(str::as_bytes)
+        && (fb.is_empty() || !fb.iter().all(u8::is_ascii_digit) || *fb.last().unwrap() == b'0')
+    {
+        return false;
+    }
+    true
+}
+
+fn is_canonical_field9_real(s: &str) -> bool {
+    let Some((mid, rad)) = s.split_once(" +/- ") else {
+        return false;
+    };
+    is_canonical_field9_number(mid) && !rad.starts_with('-') && is_canonical_field9_number(rad)
+}
+
+fn is_canonical_field9_complex(s: &str) -> bool {
+    let Some(inner) = s.strip_prefix('(').and_then(|t| t.strip_suffix(')')) else {
+        return false;
+    };
+    let Some((re, im)) = inner.split_once(", ") else {
+        return false;
+    };
+    is_canonical_field9_real(re) && is_canonical_field9_real(im)
+}
+
+#[test]
+fn approx_positive_arities_worked_examples_and_determinism() {
+    use std::cmp::Ordering;
+
+    // 14 end-to-end `approx` examples covering real & complex results, arities
+    // 3, 4, and 5, exact rationals, transcendental/algebraic expressions,
+    // `NAME = EXPR` bindings, and real/complex ball bindings.
+    let real_examples: [(&str, Request, u32, Option<&str>); 11] = [
+        (
+            "exact-3/2",
+            Request::new("approx", "", "3/2")
+                .with_operand("precision", "53")
+                .with_operand("scope", "-"),
+            53,
+            Some("1.5 +/- 0"),
+        ),
+        (
+            "exact-zero",
+            Request::new("approx", "", "0")
+                .with_operand("precision", "53")
+                .with_operand("scope", "-"),
+            53,
+            Some("0 +/- 0"),
+        ),
+        (
+            "exact-1/10000",
+            Request::new("approx", "", "1/10000")
+                .with_operand("precision", "16")
+                .with_operand("scope", "-"),
+            16,
+            None,
+        ),
+        (
+            "exact-1000000",
+            Request::new("approx", "", "1000000")
+                .with_operand("precision", "20")
+                .with_operand("scope", "-"),
+            20,
+            Some("1000000 +/- 0"),
+        ),
+        (
+            "exact-10000000",
+            Request::new("approx", "", "10000000")
+                .with_operand("precision", "24")
+                .with_operand("scope", "-"),
+            24,
+            Some("1e+7 +/- 0"),
+        ),
+        (
+            "pi-40",
+            Request::new("approx", "", "pi")
+                .with_operand("precision", "40")
+                .with_operand("scope", "-"),
+            40,
+            None,
+        ),
+        (
+            "sqrt-2-53",
+            Request::new("approx", "", "sqrt(2)")
+                .with_operand("precision", "53")
+                .with_operand("scope", "-"),
+            53,
+            None,
+        ),
+        (
+            "neg-ln-2-40",
+            Request::new("approx", "", "-log(2)")
+                .with_operand("precision", "40")
+                .with_operand("scope", "-"),
+            40,
+            None,
+        ),
+        (
+            "bound-expr-arity-4",
+            Request::new("approx", "", "sin(x) + cos(x)")
+                .with_operand("precision", "32")
+                .with_operand("scope", "x: positive")
+                .with_operand("binding", "x = 1/2"),
+            32,
+            None,
+        ),
+        (
+            "bound-two-vars-arity-5",
+            Request::new("approx", "", "exp(a) + rootn(b, 3)")
+                .with_operand("precision", "32")
+                .with_operand("scope", "a: real, b: positive")
+                .with_operand("binding", "a = 0")
+                .with_operand("binding", "b = 8"),
+            32,
+            Some("3 +/- 0"),
+        ),
+        (
+            "bound-cross-zero-ball-zero-absorption",
+            Request::new("approx", "", "x")
+                .with_operand(
+                    "precision",
+                    "bits: 53; rounding: nearest; abs: 3; rel: 0; guards: 0..0; iterations: 100",
+                )
+                .with_operand("scope", "-")
+                .with_operand("binding", "x = [-1, 1 + 1/10^20]"),
+            53,
+            Some("0 +/- 1.1"),
+        ),
+    ];
+
+    let limits = Limits::new().with_max_work(50_000_000);
+    for (label, req, expected_bits, exact_f9) in &real_examples {
+        let mut c1 = context(limits);
+        let out1 = execute(req, &mut c1);
+        let work1 = c1.work_used();
+        let bytes1 = serialize(&out1, &mut c1).unwrap();
+
+        let mut c2 = context(limits);
+        let out2 = execute(req, &mut c2);
+        let work2 = c2.work_used();
+        let bytes2 = serialize(&out2, &mut c2).unwrap();
+
+        // Determinism: 2 identical runs produce identical work and line bytes.
+        assert_eq!(work1, work2, "{label}: deterministic execute work");
+        assert_eq!(bytes1, bytes2, "{label}: deterministic serialized bytes");
+
+        let line = String::from_utf8(bytes1).unwrap();
+        let fields: Vec<&str> = line.trim_end_matches('\n').split('\t').collect();
+        assert_eq!(fields.len(), 9, "{label}: {line}");
+        assert_eq!(fields[0], "answer", "{label}");
+        assert_eq!(fields[4], "real-ball", "{label}");
+        assert!(
+            fields[5].contains("; guarantee: certified; bits: "),
+            "{label}: {}",
+            fields[5]
+        );
+        assert!(
+            fields[5].ends_with("; method: evaluation"),
+            "{label}: {}",
+            fields[5]
+        );
+        assert_eq!(fields[6], "-", "{label}");
+        assert_eq!(fields[7], "-", "{label}");
+        assert!(
+            is_canonical_field9_real(fields[8]),
+            "{label}: non-canonical field 9: {}",
+            fields[8]
+        );
+        if let Some(expected) = exact_f9 {
+            assert_eq!(fields[8], *expected, "{label}");
+        }
+
+        // Strict pure-rational containment: [M - R, M + R] >= [lo, hi].
+        let Ok(Settled::Value(Answer::RealBall(ans))) = out1.result() else {
+            panic!("{label}: expected Answer::RealBall");
+        };
+        assert_eq!(ans.guarantee(), kalyx::Guarantee::Certified, "{label}");
+        assert_eq!(ans.bits(), *expected_bits, "{label}");
+        assert_eq!(ans.method(), kalyx::numerical::NumericMethod::Evaluation);
+        let (mid_s, rad_s) = fields[8].split_once(" +/- ").unwrap();
+        let mut vc = context(limits);
+        let mid = parse_field9_decimal_rational(mid_s, &mut vc);
+        let rad = parse_field9_decimal_rational(rad_s, &mut vc);
+        let m_minus_r = mid.subtract(&rad, &mut vc).unwrap();
+        let m_plus_r = mid.add(&rad, &mut vc).unwrap();
+        assert!(
+            !matches!(
+                m_minus_r.compare(ans.ball().lower(), &mut vc).unwrap(),
+                Ordering::Greater
+            ),
+            "{label}: M - R must be <= lo"
+        );
+        assert!(
+            !matches!(
+                m_plus_r.compare(ans.ball().upper(), &mut vc).unwrap(),
+                Ordering::Less
+            ),
+            "{label}: M + R must be >= hi"
+        );
+    }
+
+    // 3 complex `approx` examples (including complex ball literal binding).
+    let complex_examples: [(&str, Request, Option<&str>); 3] = [
+        (
+            "complex-sqrt-neg-4",
+            Request::new("approx", "", "sqrt(-4)")
+                .with_operand("precision", "40")
+                .with_operand("scope", "-"),
+            Some("(0 +/- 0, 2 +/- 0)"),
+        ),
+        (
+            "complex-pi-times-i",
+            Request::new("approx", "", "pi*i")
+                .with_operand("precision", "30")
+                .with_operand("scope", "-"),
+            None,
+        ),
+        (
+            "complex-ball-binding",
+            Request::new("approx", "", "z + 1")
+                .with_operand(
+                    "precision",
+                    "bits: 24; rounding: nearest; abs: 1; rel: 0; guards: 0..0; iterations: 100",
+                )
+                .with_operand("scope", "-")
+                .with_operand("binding", "z = ([1/2, 1/2], [3/2, 3/2])"),
+            Some("(1.5 +/- 0, 1.5 +/- 0)"),
+        ),
+    ];
+    for (label, req, exact_f9) in &complex_examples {
+        let mut c1 = context(limits);
+        let out1 = execute(req, &mut c1);
+        let bytes1 = serialize(&out1, &mut c1).unwrap();
+        let mut c2 = context(limits);
+        let out2 = execute(req, &mut c2);
+        let bytes2 = serialize(&out2, &mut c2).unwrap();
+        assert_eq!(bytes1, bytes2, "{label}: deterministic bytes");
+        let line = String::from_utf8(bytes1).unwrap();
+        let fields: Vec<&str> = line.trim_end_matches('\n').split('\t').collect();
+        assert_eq!(fields.len(), 9, "{label}: {line}");
+        assert_eq!(fields[4], "complex-ball", "{label}");
+        assert!(fields[5].ends_with("; method: evaluation"), "{label}");
+        assert!(
+            is_canonical_field9_complex(fields[8]),
+            "{label}: non-canonical complex field 9: {}",
+            fields[8]
+        );
+        if let Some(expected) = exact_f9 {
+            assert_eq!(fields[8], *expected, "{label}");
+        }
+    }
+}
+
+#[test]
+fn approx_negative_vectors_invalid_binding_invalid_interval_outside_domain() {
+    let cases: [(&str, Request, FaultKind); 11] = [
+        (
+            "missing-equals-binding",
+            Request::new("approx", "", "x")
+                .with_operand("precision", "32")
+                .with_operand("scope", "-")
+                .with_operand("binding", "x"),
+            FaultKind::InvalidBinding,
+        ),
+        (
+            "duplicate-binding",
+            Request::new("approx", "", "x")
+                .with_operand("precision", "32")
+                .with_operand("scope", "-")
+                .with_operand("binding", "x = 1")
+                .with_operand("binding", "x = 2"),
+            FaultKind::InvalidBinding,
+        ),
+        (
+            "reserved-name-binding",
+            Request::new("approx", "", "pi")
+                .with_operand("precision", "32")
+                .with_operand("scope", "-")
+                .with_operand("binding", "pi = 3"),
+            FaultKind::InvalidBinding,
+        ),
+        (
+            "malformed-ball-binding",
+            Request::new("approx", "", "x")
+                .with_operand("precision", "32")
+                .with_operand("scope", "-")
+                .with_operand("binding", "x = [1]"),
+            FaultKind::InvalidBinding,
+        ),
+        (
+            "reversed-real-ball-binding",
+            Request::new("approx", "", "x")
+                .with_operand("precision", "32")
+                .with_operand("scope", "-")
+                .with_operand("binding", "x = [2, 1]"),
+            FaultKind::InvalidInterval,
+        ),
+        (
+            "reversed-complex-ball-binding",
+            Request::new("approx", "", "z")
+                .with_operand("precision", "32")
+                .with_operand("scope", "-")
+                .with_operand("binding", "z = ([0, 1], [3, 1])"),
+            FaultKind::InvalidInterval,
+        ),
+        (
+            "point-violates-scope-assumption",
+            Request::new("approx", "", "x")
+                .with_operand("precision", "32")
+                .with_operand("scope", "x: positive")
+                .with_operand("binding", "x = -1"),
+            FaultKind::OutsideDomain,
+        ),
+        (
+            "absorbed-term-still-enforces-scope",
+            Request::new("approx", "", "0*x")
+                .with_operand("precision", "32")
+                .with_operand("scope", "x: positive")
+                .with_operand("binding", "x = -1"),
+            FaultKind::OutsideDomain,
+        ),
+        (
+            "asin-outside-real-domain",
+            Request::new("approx", "", "asin(x)")
+                .with_operand("precision", "32")
+                .with_operand("scope", "-")
+                .with_operand("binding", "x = 2"),
+            FaultKind::OutsideDomain,
+        ),
+        (
+            "asin-non-real-argument",
+            Request::new("approx", "", "asin(i)")
+                .with_operand("precision", "32")
+                .with_operand("scope", "-"),
+            FaultKind::OutsideDomain,
+        ),
+        (
+            "unbound-symbol",
+            Request::new("approx", "", "x + 1")
+                .with_operand("precision", "32")
+                .with_operand("scope", "-"),
+            FaultKind::UnknownSymbol,
+        ),
+    ];
+
+    for (label, req, expected_fault) in cases {
+        let mut c = context(Limits::new().with_max_work(5_000_000));
+        let out = execute(&req, &mut c);
+        let err = out
+            .result()
+            .as_ref()
+            .expect_err(&format!("{label}: expected error"));
+        assert_eq!(err.kind(), ErrorKind::Fault(expected_fault), "{label}");
+        let line = serialize(&out, &mut c).unwrap();
+        assert!(
+            line.starts_with(b"error\t") || line.starts_with(b"error-at\t"),
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn approx_non_converged_states_settle_to_five_field_state_lines() {
+    let cases: [(&str, Request, kalyx::MathState, &str); 3] = [
+        (
+            "wide-input-not-converged",
+            Request::new("approx", "", "x")
+                .with_operand(
+                    "precision",
+                    "bits: 30; rounding: nearest; abs: 1/1000000; rel: 1/1000000; guards: 0..32; iterations: 100",
+                )
+                .with_operand("scope", "-")
+                .with_operand("binding", "x = [1, 2]"),
+            kalyx::MathState::NotConverged,
+            "NotConverged",
+        ),
+        (
+            "pole-straddling-undecided",
+            Request::new("approx", "", "1/(x - 3/2)")
+                .with_operand(
+                    "precision",
+                    "bits: 30; rounding: nearest; abs: 1/1000000; rel: 1/1000000; guards: 0..32; iterations: 100",
+                )
+                .with_operand("scope", "-")
+                .with_operand("binding", "x = [1, 2]"),
+            kalyx::MathState::Undecided,
+            "Undecided",
+        ),
+        (
+            "low-series-cap-iteration-limit",
+            Request::new("approx", "", "exp(1)")
+                .with_operand(
+                    "precision",
+                    "bits: 40; rounding: nearest; abs: 1/1000000000000; rel: 0; guards: 16..16; iterations: 1",
+                )
+                .with_operand("scope", "-"),
+            kalyx::MathState::IterationLimit,
+            "IterationLimit",
+        ),
+    ];
+
+    for (label, req, expected_state, expected_name) in cases {
+        let mut c = context(Limits::new().with_max_work(50_000_000));
+        let out = execute(&req, &mut c);
+        assert_eq!(
+            out.result().as_ref().unwrap().state(),
+            Some(expected_state),
+            "{label}"
+        );
+        let line = String::from_utf8(serialize(&out, &mut c).unwrap()).unwrap();
+        let fields: Vec<&str> = line.trim_end_matches('\n').split('\t').collect();
+        assert_eq!(fields.len(), 5, "{label}: {line}");
+        assert_eq!(fields[0], "state", "{label}");
+        assert_eq!(fields[4], expected_name, "{label}");
+    }
+}
+
+#[test]
+fn approx_field9_byte_bound_formula_and_live_upper_bounds() {
+    // Pure-integer implementation of the output-byte bound formulas in docs/semantics.md.
+    const C27: u128 = 301_029_995_663_981_195_213_738_894;
+    const DEN27: u128 = 1_000_000_000_000_000_000_000_000_000;
+
+    fn dig(n: u64) -> u64 {
+        let mut count = 1_u64;
+        let mut x = n / 10;
+        while x > 0 {
+            count += 1;
+            x /= 10;
+        }
+        count
+    }
+
+    fn d_of_b(b: u32) -> u64 {
+        let raw = (u128::from(b) * C27) / DEN27;
+        if raw < 1 { 1 } else { raw as u64 }
+    }
+
+    fn d_dec(ell: u64) -> u64 {
+        ((u128::from(ell) * C27) / DEN27) as u64 + 1
+    }
+
+    fn l_dec_real(d: u64, ell: u64) -> u64 {
+        let e_m = ((u128::from(2 * ell + 1) * C27) / DEN27) as u64 + 2;
+        let e_r = e_m + d + d_dec(ell) + 1;
+        d + 14 + dig(e_m).max(3) + dig(e_r).max(2)
+    }
+
+    fn l_dec_complex(d: u64, ell: u64) -> u64 {
+        4 + 2 * l_dec_real(d, ell)
+    }
+
+    fn l_line_real(d: u64, ell: u64) -> u64 {
+        186 + 4 * d_dec(ell) + l_dec_real(d, ell)
+    }
+
+    fn l_line_complex(d: u64, ell: u64) -> u64 {
+        201 + 8 * d_dec(ell) + l_dec_complex(d, ell)
+    }
+
+    // Check reference points from docs/semantics.md.
+    assert_eq!(l_dec_real(d_of_b(53), 69), 34);
+    assert_eq!(l_dec_complex(d_of_b(53), 69), 72);
+    assert_eq!(l_line_real(d_of_b(53), 69), 304);
+    assert_eq!(l_line_complex(d_of_b(53), 69), 441);
+
+    assert_eq!(l_dec_real(d_of_b(4096), 4096), 1_255);
+    assert_eq!(l_dec_complex(d_of_b(4096), 4096), 2_514);
+    assert_eq!(l_line_real(d_of_b(4096), 4096), 6_377);
+    assert_eq!(l_line_complex(d_of_b(4096), 4096), 12_587);
+    assert!(l_line_complex(d_of_b(4096), 4096) <= 65_536);
+
+    // Exact 65,536-byte crossover thresholds (b = ell = M).
+    assert!(l_line_real(d_of_b(43_400), 43_400) <= 65_536);
+    assert!(l_line_real(d_of_b(43_401), 43_401) > 65_536);
+    assert!(l_line_complex(d_of_b(21_685), 21_685) <= 65_536);
+    assert!(l_line_complex(d_of_b(21_686), 21_686) > 65_536);
+
+    // Verify live `approx` outputs satisfy field-9 and full-line byte bounds,
+    // and enforce the two-stage hard `max_output_bytes` ceiling.
+    for (expr, bits, is_complex) in [
+        ("pi", 30_u32, false),
+        ("sqrt(2)", 53_u32, false),
+        ("exp(1)", 128_u32, false),
+        ("pi*i + exp(1)", 64_u32, true),
+    ] {
+        let mut c = context(Limits::new().with_max_work(100_000_000));
+        let req = Request::new("approx", "", expr)
+            .with_operand("precision", &bits.to_string())
+            .with_operand("scope", "-");
+        let out = execute(&req, &mut c);
+        let bytes = serialize(&out, &mut c).unwrap();
+        let text = std::str::from_utf8(&bytes).unwrap();
+        let fields: Vec<&str> = text.trim_end_matches('\n').split('\t').collect();
+        assert_eq!(fields.len(), 9);
+        let ell = match out.result().as_ref().unwrap() {
+            Settled::Value(Answer::RealBall(ans)) => ans
+                .ball()
+                .lower()
+                .numerator()
+                .bits()
+                .max(ans.ball().lower().denominator().bits())
+                .max(ans.ball().upper().numerator().bits())
+                .max(ans.ball().upper().denominator().bits())
+                .max(1),
+            Settled::Value(Answer::ComplexBall(ans)) => ans
+                .ball()
+                .real()
+                .lower()
+                .numerator()
+                .bits()
+                .max(ans.ball().real().lower().denominator().bits())
+                .max(ans.ball().real().upper().numerator().bits())
+                .max(ans.ball().real().upper().denominator().bits())
+                .max(ans.ball().imaginary().lower().numerator().bits())
+                .max(ans.ball().imaginary().lower().denominator().bits())
+                .max(ans.ball().imaginary().upper().numerator().bits())
+                .max(ans.ball().imaginary().upper().denominator().bits())
+                .max(1),
+            other => panic!("unexpected outcome: {other:?}"),
+        };
+        let d = d_of_b(bits);
+        let (max_f9, max_line) = if is_complex {
+            (l_dec_complex(d, ell), l_line_complex(d, ell))
+        } else {
+            (l_dec_real(d, ell), l_line_real(d, ell))
+        };
+        assert!(
+            (fields[8].len() as u64) <= max_f9,
+            "{expr}@{bits}: field9 {} > {max_f9}",
+            fields[8].len()
+        );
+        assert!(
+            (bytes.len() as u64) <= max_line,
+            "{expr}@{bits}: line {} > {max_line}",
+            bytes.len()
+        );
+
+        // Two-stage hard bound: max_output_bytes = len - 1 rejects with zero partial output.
+        let mut tight = context(
+            Limits::new()
+                .with_max_work(100_000_000)
+                .with_max_output_bytes((bytes.len() as u64) - 1),
+        );
+        let err = serialize(&out, &mut tight).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::OutputBytes)
+        );
+    }
+
+    // Extended complex field-9 negative forms (beyond the real-only negatives).
+    for bad_complex in [
+        "1.5 +/- 0",
+        "(1.5 +/- 0)",
+        "(1.5 +/- 0,0 +/- 0)",
+        "(1.5 +/- 0 , 0 +/- 0)",
+        "(-0 +/- 0, 0 +/- 0)",
+        "(0 +/- 0, -0 +/- 0)",
+        "(0.0 +/- 0, 0 +/- 0)",
+        "(1.50 +/- 0, 0 +/- 0)",
+        "(1 +/- 0.0, 0 +/- 0)",
+        "(1 +/- 0, 0 +/- -1e-5)",
+        "(1e+2 +/- 0, 0 +/- 0)",
+        "(1 +/- 0, 0.00001 +/- 0)",
+        "(1 +/- 0, 10000000 +/- 0)",
+    ] {
+        assert!(
+            !is_canonical_field9_complex(bad_complex),
+            "complex grammar must reject {bad_complex:?}"
+        );
+    }
 }

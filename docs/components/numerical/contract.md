@@ -36,11 +36,10 @@ crate-wide precision-escalation driver (`escalate_precision`, `AttemptOutcome`,
 production caller (`approximate`, `CertifiedEnclosure`), and the 360 frozen
 offline reference rows (`tests/fixtures/mpmath-elementary.tsv`,
 `tests/fixtures/mpmath-registry-random.tsv`, and
-`tests/fixtures/dlmf-elementary.tsv`), and the command-entry numerical
-operations (`precision`, `ball`, and `round`) together with byte-charged P0
-display and pure-integer field-9 decimal approximation for `precision`,
-`real-ball`, `complex-ball`, and `rounded-real`. The `approx` command follows
-in release 0.3.
+`tests/fixtures/dlmf-elementary.tsv`), and the command-entry numerical operations (`precision`, `ball`, `round`, and
+`approx`) together with byte-charged P0 display and pure-integer field-9
+decimal approximation for `precision`, `real-ball`, `complex-ball`, and
+`rounded-real`.
 
 ## Core rules
 
@@ -487,12 +486,12 @@ releases without ambiguity:
 
 ## Command interface
 
-The command entry registers three numerical value-construction operations in
-the single dispatch table (`src/command/dispatch.rs`, implemented in
-`src/command/numerical.rs`). None of these three operations reads
-`request.variable`. Precision and rounding are explicit operand roles only and
-are never stored in `Settings` or `Context`; `Settings` remains an empty
-`#[non_exhaustive]` record whose non-default values fail with
+The command entry registers four numerical operations in the single dispatch
+table (`src/command/dispatch.rs`, implemented in `src/command/numerical.rs`
+with expression evaluation in `src/numerical/framework.rs`). None of these four
+operations reads `request.variable`. Precision and rounding are explicit
+operand roles only and are never stored in `Settings` or `Context`; `Settings`
+remains an empty `#[non_exhaustive]` record whose non-default values fail with
 `FaultKind::Unsupported`.
 
 - **`precision` (arities 2, 4, 6, 7).** `input` holds `bits` (positive `u32`);
@@ -516,13 +515,29 @@ are never stored in `Settings` or `Context`; `Settings` remains an empty
 - **`round` (arity 3).** `input` holds a closed rational expression; required
   role `bits` holds a positive `u32`; required role `rounding` holds a
   `Rounding` keyword. Returns `Answer::RoundedReal` via `round_rational`.
+- **`approx` (arity >= 3).** `input` holds a function-value expression;
+  required role `precision` holds either a positive `u32` bit count (defaulting
+  to `Rounding::NearestEven`) or the full `precision` display grammar
+  (`bits: <b>; rounding: <r>; abs: <a>; rel: <rel>; guards: <i>..<m>; iterations: <n>`);
+  required role `scope` holds `-` (empty scope) or `scope_input`; repeatable
+  role `binding` (0 or more) holds `NAME = EXPR`, a real ball literal
+  `NAME = [lo, hi]`, or a complex ball literal
+  `NAME = ([re_lo, re_hi], [im_lo, im_hi])`. Malformed, reserved, or duplicate
+  bindings fail with `FaultKind::InvalidBinding`; reversed ball literal
+  endpoints fail with `FaultKind::InvalidInterval`; assumption or domain
+  violations fail with `FaultKind::OutsideDomain`. Evaluation routes through
+  `crate::numerical::approximate` (single `escalate_precision` driver) and
+  dispatches registered functions through `dispatch_registered` (registry
+  kernel slot). Converged results return `Answer::RealBall` (when the enclosure
+  is real with zero point imaginary part) or `Answer::ComplexBall`, carrying
+  `Guarantee::Certified` and echoed `NumericMethod::Evaluation`; non-converged
+  outcomes settle to `Settled::State`.
 
 ### Mathematical states of approximate evaluation
 
-Approximate evaluation (`approx`, planned next in release 0.3) settles
-non-converged mathematical outcomes to `Settled::State` (emitting 5-field
-`state` lines without a trailing decimal field) and never reports insufficient
-precision as an error:
+Approximate evaluation (`approx`) settles non-converged mathematical outcomes
+to `Settled::State` (emitting 5-field `state` lines without a trailing decimal
+field) and never reports insufficient precision as an error:
 
 - **Insufficient precision (`NumericStatus::InsufficientPrecision` ->
   `MathState::NotConverged`).** Tolerance assessment (`assess_real` or
@@ -647,7 +662,6 @@ src/numerical/elementary.rs
 
 | Capability | Planned release | Notes |
 | --- | --- | --- |
-| Numerical `approx` command (`approx`) | 0.3 | Next change of release 0.3; `precision`, `ball`, and `round` commands and P0 display are implemented above. |
 | Midpoint-radius balls | 0.5 | Deferred to evaluation and admissibility review in release 0.5; release 0.3 uses rational-endpoint enclosures. |
 | Binary splitting and hypergeometric series | 0.5 | Deferred to evaluator families in release 0.5. |
 | Four numerical evaluator families (asymptotic expansion, recurrences and continued fractions, binary splitting, hypergeometric evaluation) | 0.5 | Deferred to special-function evaluation in release 0.5. |

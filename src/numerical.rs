@@ -9,7 +9,7 @@
 //! charges every arithmetic and series step deterministically through
 //! `Context`.
 
-mod driver;
+pub(crate) mod driver;
 pub(crate) mod elementary;
 pub(crate) mod framework;
 mod interval;

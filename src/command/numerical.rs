@@ -1,17 +1,22 @@
 //! Command-entry handlers, byte-charged P0 display formatters, and pure-integer
 //! field-9 decimal approximation for the numerical operations (`precision`,
-//! `ball`, and `round`) and value kinds (`precision`, `real-ball`,
+//! `ball`, `round`, and `approx`) and value kinds (`precision`, `real-ball`,
 //! `complex-ball`, and `rounded-real`).
 
 use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
 
+use crate::assumptions::Assumptions;
+use crate::functions::FunctionValue;
 use crate::number::{Integer, Rational};
+use crate::numerical::framework::{ApproxInput, approximate_function_value};
 use crate::numerical::{
     ComplexBall, NumericMethod, Precision, RealBall, RoundedReal, Rounding, round_rational,
 };
+use crate::term::CondShape;
 use crate::{Context, Error, FaultKind, Guarantee, LimitField, Result, Settled, Span};
 
-use super::bindings::ascii_trim_bounds;
+use super::bindings::{ascii_trim_bounds, split_binding_entry};
 use super::dispatch::extract_number;
 use super::operands::{self, Entry, Table};
 use super::{Answer, ComplexBallAnswer, RealBallAnswer, Request, guarantee_keyword};
@@ -198,8 +203,407 @@ pub(super) fn round(
     Ok(Settled::Value(Answer::RoundedReal(rounded)))
 }
 
+/// `approx`: evaluates `input` numerically to a certified enclosure under
+/// required `precision` (`bits` or `precision` display grammar), required
+/// `scope` (`-` for empty scope, or `scope_input`), and repeatable `binding`
+/// operands (`NAME = EXPR`, `NAME = [lo, hi]`, or
+/// `NAME = ([rlo, rhi], [ilo, ihi])`), giving arity >= 3.
+///
+/// Converged results return [`Answer::RealBall`] (when the enclosure has zero
+/// point imaginary part) or [`Answer::ComplexBall`], carrying
+/// [`Guarantee::Certified`] and echoed [`NumericMethod::Evaluation`].
+/// Non-converged outcomes settle to [`Settled::State`] without returning an
+/// error. `request.variable` is not read.
+pub(super) fn approx(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    operands::check_input_bytes(request, context)?;
+    let tree = operands::in_operand(crate::syntax::read_tree(&request.input, context), name, 0)?;
+    let precision_entry = required_role_entry(table, 0, "approx")?;
+    let scope_entry = required_role_entry(table, 1, "approx")?;
+    let binding_entries = table.roles.get(2).map_or(&[][..], Vec::as_slice);
+
+    let precision = parse_precision_operand(name, precision_entry, context)?;
+    let scope = parse_approx_scope_operand(name, scope_entry, context)?;
+    let bindings = parse_approx_bindings(name, binding_entries, precision.bits(), context)?;
+
+    let value = operands::in_operand(
+        FunctionValue::build_from_syntax_tree(&request.input, tree, scope, context),
+        name,
+        0,
+    )?;
+    let result = operands::in_operand(
+        approximate_function_value(&value, &bindings, &precision, context),
+        name,
+        0,
+    )?;
+
+    let guarantee = result.guarantee();
+    let requested_bits = result.requested_bits();
+    let working_bits = result.working_bits();
+    let method = result.method();
+    match result.into_settled_enclosure() {
+        Settled::Value(ball) => {
+            if ball.is_real() {
+                Ok(Settled::Value(Answer::RealBall(RealBallAnswer::new(
+                    ball.real().clone(),
+                    guarantee,
+                    requested_bits,
+                    working_bits,
+                    method,
+                ))))
+            } else {
+                Ok(Settled::Value(Answer::ComplexBall(ComplexBallAnswer::new(
+                    ball,
+                    guarantee,
+                    requested_bits,
+                    working_bits,
+                    method,
+                ))))
+            }
+        }
+        Settled::State(state) => Ok(Settled::State(state)),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Operand parsing helpers
+
+fn parse_precision_operand(
+    name: &'static str,
+    entry: Entry<'_>,
+    context: &mut Context,
+) -> Result<Precision> {
+    let charge = (entry.text.len() as u64).saturating_add(1);
+    operands::in_operand(context.charge(charge), name, entry.index)?;
+    let (start, end) = ascii_trim_bounds(entry.text, 0, entry.text.len());
+    if start == end {
+        return Err(operands::at_operand(
+            Error::new(
+                FaultKind::Syntax,
+                Span::new(entry.text.len(), entry.text.len()),
+                "expected a positive bit count or precision specification",
+            ),
+            name,
+            entry.index,
+        ));
+    }
+    let Some(trimmed) = entry.text.get(start..end) else {
+        return Err(operands::at_operand(
+            Error::new(
+                FaultKind::Internal,
+                None,
+                "invalid UTF-8 boundary while parsing precision operand",
+            ),
+            name,
+            entry.index,
+        ));
+    };
+    if trimmed.starts_with("bits:") {
+        return parse_precision_display_spec(name, entry.index, start, end, trimmed, context);
+    }
+    if !trimmed.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(operands::at_operand(
+            Error::new(
+                FaultKind::Syntax,
+                Span::new(start, end),
+                "expected a positive bit count or precision specification",
+            ),
+            name,
+            entry.index,
+        ));
+    }
+    let Ok(bits) = trimmed.parse::<u32>() else {
+        return Err(operands::at_operand(
+            Error::new(
+                FaultKind::Syntax,
+                Span::new(start, end),
+                "expected a positive bit count or precision specification",
+            ),
+            name,
+            entry.index,
+        ));
+    };
+    operands::in_operand(
+        Precision::new(bits, Rounding::NearestEven, context),
+        name,
+        entry.index,
+    )
+}
+
+fn parse_precision_display_spec(
+    name: &'static str,
+    index: u64,
+    start: usize,
+    end: usize,
+    trimmed: &str,
+    context: &mut Context,
+) -> Result<Precision> {
+    let syntax_err = || {
+        operands::at_operand(
+            Error::new(
+                FaultKind::Syntax,
+                Span::new(start, end),
+                "expected precision specification `bits: <b>; rounding: <r>; abs: <a>; rel: <rel>; guards: <i>..<m>; iterations: <n>`",
+            ),
+            name,
+            index,
+        )
+    };
+    let parts: Vec<&str> = trimmed.split(';').map(str::trim).collect();
+    if parts.len() != 6 {
+        return Err(syntax_err());
+    }
+    let Some(bits_str) = parts[0].strip_prefix("bits:").map(str::trim) else {
+        return Err(syntax_err());
+    };
+    let Some(rounding_str) = parts[1].strip_prefix("rounding:").map(str::trim) else {
+        return Err(syntax_err());
+    };
+    let Some(abs_str) = parts[2].strip_prefix("abs:").map(str::trim) else {
+        return Err(syntax_err());
+    };
+    let Some(rel_str) = parts[3].strip_prefix("rel:").map(str::trim) else {
+        return Err(syntax_err());
+    };
+    let Some(guards_str) = parts[4].strip_prefix("guards:").map(str::trim) else {
+        return Err(syntax_err());
+    };
+    let Some(iters_str) = parts[5].strip_prefix("iterations:").map(str::trim) else {
+        return Err(syntax_err());
+    };
+    let Some((init_str, max_str)) = guards_str.split_once("..") else {
+        return Err(syntax_err());
+    };
+    let (Ok(bits), Ok(rounding), Ok(init_guard), Ok(max_guard), Ok(max_iters)) = (
+        bits_str.parse::<u32>(),
+        rounding_str.parse::<Rounding>(),
+        init_str.trim().parse::<u32>(),
+        max_str.trim().parse::<u32>(),
+        iters_str.parse::<usize>(),
+    ) else {
+        return Err(syntax_err());
+    };
+    let abs_tol = parse_rational_text(name, index, abs_str, context)?;
+    let rel_tol = parse_rational_text(name, index, rel_str, context)?;
+    let p = operands::in_operand(Precision::new(bits, rounding, context), name, index)?;
+    let p = operands::in_operand(p.with_tolerances(&abs_tol, &rel_tol, context), name, index)?;
+    let p = operands::in_operand(
+        p.with_guard_bits(init_guard, max_guard, context),
+        name,
+        index,
+    )?;
+    operands::in_operand(p.with_max_iterations(max_iters, context), name, index)
+}
+
+fn parse_approx_scope_operand(
+    name: &'static str,
+    entry: Entry<'_>,
+    context: &mut Context,
+) -> Result<Assumptions> {
+    let charge = (entry.text.len() as u64).saturating_add(1);
+    operands::in_operand(context.charge(charge), name, entry.index)?;
+    let (start, end) = ascii_trim_bounds(entry.text, 0, entry.text.len());
+    if let Some(trimmed) = entry.text.get(start..end)
+        && trimmed == "-"
+    {
+        return Ok(Assumptions::new());
+    }
+    operands::in_operand(
+        crate::syntax::parse_scope(entry.text, context),
+        name,
+        entry.index,
+    )
+}
+
+fn parse_approx_bindings(
+    name: &'static str,
+    entries: &[Entry<'_>],
+    bits: u32,
+    context: &mut Context,
+) -> Result<BTreeMap<String, ApproxInput>> {
+    let mut seen = BTreeSet::new();
+    let mut bindings = BTreeMap::new();
+    for &entry in entries {
+        let parsed = split_binding_entry(name, entry, &mut seen, context)?;
+        let input = parse_approx_binding_rhs(
+            name,
+            entry.index,
+            parsed.rhs_text,
+            parsed.rhs_offset,
+            bits,
+            context,
+        )?;
+        bindings.insert(String::from(parsed.name), input);
+    }
+    Ok(bindings)
+}
+
+fn parse_approx_binding_rhs(
+    name: &'static str,
+    index: u64,
+    rhs: &str,
+    rhs_offset: usize,
+    bits: u32,
+    context: &mut Context,
+) -> Result<ApproxInput> {
+    if rhs.starts_with('[') {
+        let real = parse_real_ball_literal(name, index, rhs, rhs_offset, bits, context)?;
+        let complex = operands::in_operand(ComplexBall::from_real(&real, context), name, index)?;
+        return Ok(ApproxInput::Enclosure(Box::new(complex)));
+    }
+    if let Some(after_open) = rhs.strip_prefix('(')
+        && after_open.trim_start().starts_with('[')
+    {
+        let complex = parse_complex_ball_literal(name, index, rhs, rhs_offset, bits, context)?;
+        return Ok(ApproxInput::Enclosure(Box::new(complex)));
+    }
+    let fv = match FunctionValue::parse(rhs, Assumptions::new(), context) {
+        Ok(val) => val,
+        Err(error) => {
+            return Err(operands::at_operand(
+                error.with_span_offset(rhs_offset),
+                name,
+                index,
+            ));
+        }
+    };
+    if let Some(q) = fv.term().as_number()
+        && fv.assumptions().is_empty()
+        && matches!(
+            fv.condition().as_condition(),
+            Some((CondShape::Truth(true), _))
+        )
+    {
+        return Ok(ApproxInput::Rational(q.clone()));
+    }
+    Ok(ApproxInput::Expression(fv))
+}
+
+fn parse_real_ball_literal(
+    name: &'static str,
+    index: u64,
+    text: &str,
+    base_offset: usize,
+    bits: u32,
+    context: &mut Context,
+) -> Result<RealBall> {
+    let invalid = || {
+        operands::at_operand(
+            Error::new(
+                FaultKind::InvalidBinding,
+                Span::new(base_offset, base_offset.saturating_add(text.len())),
+                "ball literal must have the form `[lower, upper]`",
+            ),
+            name,
+            index,
+        )
+    };
+    let Some(inner) = text.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
+        return Err(invalid());
+    };
+    let mut parts = inner.split(',');
+    let (Some(lo_raw), Some(hi_raw), None) = (parts.next(), parts.next(), parts.next()) else {
+        return Err(invalid());
+    };
+    let (lo_s, lo_e) = ascii_trim_bounds(lo_raw, 0, lo_raw.len());
+    let (hi_s, hi_e) = ascii_trim_bounds(hi_raw, 0, hi_raw.len());
+    if lo_s == lo_e || hi_s == hi_e {
+        return Err(invalid());
+    }
+    let lo_offset = base_offset.saturating_add(1).saturating_add(lo_s);
+    let hi_offset = base_offset
+        .saturating_add(1)
+        .saturating_add(lo_raw.len())
+        .saturating_add(1)
+        .saturating_add(hi_s);
+    let lo_text = &lo_raw[lo_s..lo_e];
+    let hi_text = &hi_raw[hi_s..hi_e];
+    let lo = parse_shifted_rational(name, index, lo_text, lo_offset, context)?;
+    let hi = parse_shifted_rational(name, index, hi_text, hi_offset, context)?;
+    operands::in_operand(RealBall::from_bounds(&lo, &hi, bits, context), name, index)
+}
+
+fn parse_complex_ball_literal(
+    name: &'static str,
+    index: u64,
+    text: &str,
+    base_offset: usize,
+    bits: u32,
+    context: &mut Context,
+) -> Result<ComplexBall> {
+    let invalid = || {
+        operands::at_operand(
+            Error::new(
+                FaultKind::InvalidBinding,
+                Span::new(base_offset, base_offset.saturating_add(text.len())),
+                "complex ball literal must have the form `([re_lo, re_hi], [im_lo, im_hi])`",
+            ),
+            name,
+            index,
+        )
+    };
+    let Some(inner) = text.strip_prefix('(').and_then(|s| s.strip_suffix(')')) else {
+        return Err(invalid());
+    };
+    let inner_offset = base_offset.saturating_add(1);
+    let (re_s, inner_end) = ascii_trim_bounds(inner, 0, inner.len());
+    if re_s == inner_end {
+        return Err(invalid());
+    }
+    let rest = &inner[re_s..inner_end];
+    let Some(close_re) = rest.find(']') else {
+        return Err(invalid());
+    };
+    let re_slice = &rest[..=close_re];
+    let after_re = &rest[close_re + 1..];
+    let after_re_offset = inner_offset
+        .saturating_add(re_s)
+        .saturating_add(close_re)
+        .saturating_add(1);
+    let (comma_pos, after_end) = ascii_trim_bounds(after_re, 0, after_re.len());
+    if comma_pos == after_end || !after_re[comma_pos..after_end].starts_with(',') {
+        return Err(invalid());
+    }
+    let after_comma = &after_re[comma_pos + 1..after_end];
+    let (im_s, im_e) = ascii_trim_bounds(after_comma, 0, after_comma.len());
+    if im_s == im_e {
+        return Err(invalid());
+    }
+    let im_slice = &after_comma[im_s..im_e];
+    let re_offset = inner_offset.saturating_add(re_s);
+    let im_offset = after_re_offset
+        .saturating_add(comma_pos)
+        .saturating_add(1)
+        .saturating_add(im_s);
+
+    let re = parse_real_ball_literal(name, index, re_slice, re_offset, bits, context)?;
+    let im = parse_real_ball_literal(name, index, im_slice, im_offset, bits, context)?;
+    operands::in_operand(ComplexBall::new(&re, &im, context), name, index)
+}
+
+fn parse_shifted_rational(
+    name: &'static str,
+    index: u64,
+    text: &str,
+    offset: usize,
+    context: &mut Context,
+) -> Result<Rational> {
+    let term = match crate::syntax::parse(text, context) {
+        Ok(term) => term,
+        Err(error) => {
+            return Err(operands::at_operand(
+                error.with_span_offset(offset),
+                name,
+                index,
+            ));
+        }
+    };
+    extract_number(name, index, &term)
+}
 
 fn required_role_entry<'a>(
     table: &Table<'a>,

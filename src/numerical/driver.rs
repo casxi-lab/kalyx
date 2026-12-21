@@ -174,6 +174,9 @@ where
     )?;
     precision.storage_cost(context)?;
 
+    #[cfg(test)]
+    driver_call_counter::record();
+
     let mark = context.mark();
     let mut guard = initial_guard;
     let mut attempts: usize = 0;
@@ -321,6 +324,37 @@ where
                 escalated.attempts,
             )
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn reset_driver_call_count() {
+    driver_call_counter::reset();
+}
+
+#[cfg(test)]
+pub(crate) fn driver_call_count() -> u64 {
+    driver_call_counter::get()
+}
+
+#[cfg(test)]
+mod driver_call_counter {
+    use std::cell::Cell;
+
+    thread_local! {
+        static CALLS: Cell<u64> = const { Cell::new(0) };
+    }
+
+    pub(super) fn record() {
+        CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
+    }
+
+    pub(super) fn reset() {
+        CALLS.with(|calls| calls.set(0));
+    }
+
+    pub(super) fn get() -> u64 {
+        CALLS.with(Cell::get)
     }
 }
 
