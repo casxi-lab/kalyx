@@ -1278,79 +1278,79 @@
       "name": "Kalyx.Statements.Binary64.FormatRepresentation",
       "theorem": "Kalyx.Proofs.Binary64.Format.formatRepresentation",
       "module": "Kalyx.Proofs.Binary64.Format",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Binary64.DirectedRealRounding",
       "theorem": "Kalyx.Proofs.Binary64.Format.directedRealRounding",
       "module": "Kalyx.Proofs.Binary64.Format",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Binary64.RoundingToNearestEven",
       "theorem": "Kalyx.Proofs.Binary64.Format.roundingToNearestEven",
       "module": "Kalyx.Proofs.Binary64.Format",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Binary64.DatumAndRounding",
       "theorem": "Kalyx.Proofs.Binary64.Operations.datumAndRounding",
       "module": "Kalyx.Proofs.Binary64.Operations",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Binary64.SingleRoundingOperations",
       "theorem": "Kalyx.Proofs.Binary64.Operations.singleRoundingOperations",
       "module": "Kalyx.Proofs.Binary64.Operations",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Binary64.SpecialValueRules",
       "theorem": "Kalyx.Proofs.Binary64.Operations.specialValueRules",
       "module": "Kalyx.Proofs.Binary64.Operations",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Binary64.BitPatternDecoding",
       "theorem": "Kalyx.Proofs.Binary64.Bits.bitPatternDecoding",
       "module": "Kalyx.Proofs.Binary64.Bits",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Binary64.ComparisonsAndOrder",
       "theorem": "Kalyx.Proofs.Binary64.Bits.comparisonsAndOrder",
       "module": "Kalyx.Proofs.Binary64.Bits",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Binary64.PrimitiveRefinementBoundary",
       "theorem": "Kalyx.Proofs.Binary64.Eft.primitiveRefinementBoundary",
       "module": "Kalyx.Proofs.Binary64.Eft",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Binary64.ErrorFreeTransformations",
       "theorem": "Kalyx.Proofs.Binary64.Eft.errorFreeTransformations",
       "module": "Kalyx.Proofs.Binary64.Eft",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Binary64.PositiveNormalization",
       "theorem": "Kalyx.Proofs.Binary64.Normalize.positiveNormalization",
       "module": "Kalyx.Proofs.Binary64.Normalize",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Binary64.RoundingAndOperationWitnesses",
       "theorem": "Kalyx.Proofs.Binary64.Operations.roundingAndOperationWitnesses",
       "module": "Kalyx.Proofs.Binary64.Operations",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Binary64.BitComparisonAndNormalizeWitnesses",
       "theorem": "Kalyx.Proofs.Binary64.Normalize.bitComparisonAndNormalizeWitnesses",
       "module": "Kalyx.Proofs.Binary64.Normalize",
-      "state": "planned"
+      "state": "proved"
     }
   ]
 }
