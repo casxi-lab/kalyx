@@ -263,6 +263,187 @@
           ]
         }
       ]
+    },
+    {
+      "name": "prime-field",
+      "state": "planned",
+      "budget": 1800,
+      "module": "PrimeField",
+      "feature": null,
+      "description": "The machine-word prime-field core (src/coefficient/prime.rs): PrimeField::modulus, PrimeResidue::value, and the four u32 arithmetic kernels PrimeField::add, sub, mul and inverse. Each function refines Kalyx.Spec.Fields.PrimeField with the 64-bit product bound for word moduli and exact domain-layer correspondence across valid residues, OutsideDomain and DivisionByZero. Planned: the refinement statements and source mutants are registered and their proofs are planned.",
+      "start_from": [
+        "crate::coefficient::prime::PrimeField::modulus",
+        "crate::coefficient::prime::PrimeField::add",
+        "crate::coefficient::prime::PrimeField::sub",
+        "crate::coefficient::prime::PrimeField::mul",
+        "crate::coefficient::prime::PrimeField::inverse",
+        "crate::coefficient::prime::PrimeResidue::value"
+      ],
+      "opaque": [],
+      "models": null,
+      "unconstrained": [],
+      "proves": [
+        "src/coefficient/prime.rs#PrimeField::add",
+        "src/coefficient/prime.rs#PrimeField::sub",
+        "src/coefficient/prime.rs#PrimeField::mul",
+        "src/coefficient/prime.rs#PrimeField::inverse",
+        "src/coefficient/prime.rs#PrimeField::modulus",
+        "src/coefficient/prime.rs#PrimeResidue::value"
+      ],
+      "unclosed": [],
+      "derived": [],
+      "trusted_axioms": [],
+      "proof_modules": [
+        "Kalyx.Proofs.PrimeField.Operations"
+      ],
+      "obligations": [
+        {
+          "id": "word-modulus-mul-lt",
+          "statement": "Kalyx.Statements.PrimeField.WordModulusMulLt",
+          "theorems": [
+            "Kalyx.Proofs.PrimeField.Operations.wordModulusMulLt"
+          ]
+        },
+        {
+          "id": "word-ops-refine-spec",
+          "statement": "Kalyx.Statements.PrimeField.WordOpsRefineSpec",
+          "theorems": [
+            "Kalyx.Proofs.PrimeField.Operations.wordOpsRefineSpec"
+          ]
+        },
+        {
+          "id": "prime-field-modulus-refines",
+          "statement": "Kalyx.Statements.PrimeField.PrimeFieldModulusRefines",
+          "theorems": [
+            "Kalyx.Proofs.PrimeField.Operations.primeFieldModulusRefines"
+          ]
+        },
+        {
+          "id": "prime-residue-value-refines",
+          "statement": "Kalyx.Statements.PrimeField.PrimeResidueValueRefines",
+          "theorems": [
+            "Kalyx.Proofs.PrimeField.Operations.primeResidueValueRefines"
+          ]
+        },
+        {
+          "id": "prime-field-add-refines",
+          "statement": "Kalyx.Statements.PrimeField.PrimeFieldAddRefines",
+          "theorems": [
+            "Kalyx.Proofs.PrimeField.Operations.primeFieldAddRefines"
+          ]
+        },
+        {
+          "id": "prime-field-sub-refines",
+          "statement": "Kalyx.Statements.PrimeField.PrimeFieldSubRefines",
+          "theorems": [
+            "Kalyx.Proofs.PrimeField.Operations.primeFieldSubRefines"
+          ]
+        },
+        {
+          "id": "prime-field-mul-refines",
+          "statement": "Kalyx.Statements.PrimeField.PrimeFieldMulRefines",
+          "theorems": [
+            "Kalyx.Proofs.PrimeField.Operations.primeFieldMulRefines"
+          ]
+        },
+        {
+          "id": "prime-field-inverse-refines",
+          "statement": "Kalyx.Statements.PrimeField.PrimeFieldInverseRefines",
+          "theorems": [
+            "Kalyx.Proofs.PrimeField.Operations.primeFieldInverseRefines"
+          ]
+        },
+        {
+          "id": "frozen-vector-witnesses",
+          "statement": "Kalyx.Statements.PrimeField.FrozenVectorWitnesses",
+          "theorems": [
+            "Kalyx.Proofs.PrimeField.Operations.frozenVectorWitnesses"
+          ]
+        }
+      ],
+      "mutants": [
+        {
+          "name": "add-off-by-one",
+          "file": "src/coefficient/prime.rs",
+          "find": "((u64::from(a) + u64::from(b)) % u64::from(self.p)) as u32",
+          "replace": "((u64::from(a) + u64::from(b) + 1) % u64::from(self.p)) as u32",
+          "fails": [
+            "Kalyx.Proofs.PrimeField.Operations.primeFieldAddRefines"
+          ]
+        },
+        {
+          "name": "sub-without-offset",
+          "file": "src/coefficient/prime.rs",
+          "find": "((u64::from(a) + u64::from(self.p) - u64::from(b)) % u64::from(self.p)) as u32",
+          "replace": "((u64::from(a) - u64::from(b)) % u64::from(self.p)) as u32",
+          "fails": [
+            "Kalyx.Proofs.PrimeField.Operations.primeFieldSubRefines"
+          ]
+        },
+        {
+          "name": "mul-squares-left",
+          "file": "src/coefficient/prime.rs",
+          "find": "((u64::from(a) * u64::from(b)) % u64::from(self.p)) as u32",
+          "replace": "((u64::from(a) * u64::from(a)) % u64::from(self.p)) as u32",
+          "fails": [
+            "Kalyx.Proofs.PrimeField.Operations.primeFieldMulRefines"
+          ]
+        },
+        {
+          "name": "inverse-wrong-exponent",
+          "file": "src/coefficient/prime.rs",
+          "find": "let mut n = self.p - 2;",
+          "replace": "let mut n = self.p - 1;",
+          "fails": [
+            "Kalyx.Proofs.PrimeField.Operations.primeFieldInverseRefines"
+          ]
+        },
+        {
+          "name": "inverse-init-zero",
+          "file": "src/coefficient/prime.rs",
+          "find": "let mut result = 1;",
+          "replace": "let mut result = 0;",
+          "fails": [
+            "Kalyx.Proofs.PrimeField.Operations.primeFieldInverseRefines"
+          ]
+        },
+        {
+          "name": "inverse-wrong-bit-test",
+          "file": "src/coefficient/prime.rs",
+          "find": "if n & 1 != 0 {",
+          "replace": "if n & 1 == 0 {",
+          "fails": [
+            "Kalyx.Proofs.PrimeField.Operations.primeFieldInverseRefines"
+          ]
+        },
+        {
+          "name": "inverse-skip-squaring",
+          "file": "src/coefficient/prime.rs",
+          "find": "a = self.mul(a, a);",
+          "replace": "a = self.mul(a, 1);",
+          "fails": [
+            "Kalyx.Proofs.PrimeField.Operations.primeFieldInverseRefines"
+          ]
+        },
+        {
+          "name": "modulus-xor-one",
+          "file": "src/coefficient/prime.rs",
+          "find": "pub const fn modulus(&self) -> u32 {\n        self.p\n    }",
+          "replace": "pub const fn modulus(&self) -> u32 {\n        self.p ^ 1\n    }",
+          "fails": [
+            "Kalyx.Proofs.PrimeField.Operations.primeFieldModulusRefines"
+          ]
+        },
+        {
+          "name": "value-xor-one",
+          "file": "src/coefficient/prime.rs",
+          "find": "pub const fn value(&self) -> u32 {\n        self.residue\n    }",
+          "replace": "pub const fn value(&self) -> u32 {\n        self.residue ^ 1\n    }",
+          "fails": [
+            "Kalyx.Proofs.PrimeField.Operations.primeResidueValueRefines"
+          ]
+        }
+      ]
     }
   ]
 }
