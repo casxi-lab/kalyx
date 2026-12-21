@@ -1,0 +1,193 @@
+//! Isolated non-subset atom type-erasure adapter.
+//!
+//! This private module confines `Box<dyn AtomPayload>` and `core::any::{Any,
+//! TypeId}` downcasting to a single file that is intentionally excluded from
+//! the provable Rust subset module list (`docs/components/value/contract.md`):
+//! the pinned Charon and Aeneas extraction pipeline does not translate trait
+//! objects (`dyn Trait`) or `TypeId`.
+//!
+//! Using `core::any::{Any, TypeId}` introduces zero `std` dependencies and
+//! requires no change to `guard/std-paths.txt`.
+
+use core::any::{Any, TypeId};
+use std::fmt;
+
+use crate::context::{Storage, StorageCost};
+use crate::term::Term;
+use crate::{Context, Result, Truth};
+
+use super::polynomial::ErasedPolynomial;
+use super::{TRUTH_STORAGE, truth_equal, truth_from_bool, truth_stored_eq};
+
+/// Type-erased atom payload stored inside a [`Value`](super::Value).
+///
+/// New value kinds implement `AtomPayload` and register a
+/// [`KindDescriptor`](super::KindDescriptor) without modifying a central
+/// enumeration of all value variants.
+pub trait AtomPayload: fmt::Debug + 'static {
+    /// The exact logical `(nodes, bytes)` storage cost of this atom payload.
+    ///
+    /// Every atom payload must cost at least one node (`nodes >= 1`).
+    fn atom_storage(&self) -> Storage;
+
+    /// Clones this payload into a boxed trait object.
+    fn clone_box(&self) -> Box<dyn AtomPayload>;
+
+    /// Two-valued stored-form equality against another atom payload of the
+    /// same concrete type, charged deterministically against `context`.
+    ///
+    /// # Errors
+    ///
+    /// Returns any request failure or limit error observed on `context`.
+    fn stored_eq(&self, other: &dyn AtomPayload, context: &mut Context) -> Result<bool>;
+
+    /// User-level three-valued structural equality against another atom
+    /// payload of the same concrete type, charged deterministically against
+    /// `context`.
+    ///
+    /// # Errors
+    ///
+    /// Returns any request failure or limit error observed on `context`.
+    fn value_equal(&self, other: &dyn AtomPayload, context: &mut Context) -> Result<Truth>;
+
+    /// Upcasts this payload to `&dyn Any` for safe concrete-type downcasting.
+    fn as_any(&self) -> &dyn Any;
+}
+
+/// Opaque type-erased atom box held inside [`Value`](super::Value).
+pub(crate) struct AtomBox {
+    inner: Box<dyn AtomPayload>,
+}
+
+impl AtomBox {
+    /// Boxes a concrete atom payload.
+    pub(crate) fn new<T: AtomPayload>(payload: T) -> Self {
+        Self {
+            inner: Box::new(payload),
+        }
+    }
+
+    /// Returns the concrete `TypeId` of the boxed atom payload.
+    pub(crate) fn type_id(&self) -> TypeId {
+        self.inner.as_any().type_id()
+    }
+
+    /// Downcasts the boxed atom payload to `&T` when the concrete type matches.
+    pub(crate) fn downcast_ref<T: 'static>(&self) -> Option<&T> {
+        self.inner.as_any().downcast_ref::<T>()
+    }
+
+    /// Two-valued stored-form equality between two boxed atom payloads.
+    pub(crate) fn stored_eq(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        if self.type_id() != other.type_id() {
+            return Ok(false);
+        }
+        self.inner.stored_eq(other.inner.as_ref(), context)
+    }
+
+    /// Three-valued structural equality between two boxed atom payloads.
+    pub(crate) fn value_equal(&self, other: &Self, context: &mut Context) -> Result<Truth> {
+        if self.type_id() != other.type_id() {
+            return Ok(Truth::False);
+        }
+        self.inner.value_equal(other.inner.as_ref(), context)
+    }
+}
+
+impl Clone for AtomBox {
+    fn clone(&self) -> Self {
+        Self {
+            inner: self.inner.clone_box(),
+        }
+    }
+}
+
+impl fmt::Debug for AtomBox {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.inner.as_ref(), f)
+    }
+}
+
+impl AtomPayload for Truth {
+    fn atom_storage(&self) -> Storage {
+        TRUTH_STORAGE
+    }
+
+    fn clone_box(&self) -> Box<dyn AtomPayload> {
+        Box::new(*self)
+    }
+
+    fn stored_eq(&self, other: &dyn AtomPayload, _context: &mut Context) -> Result<bool> {
+        match other.as_any().downcast_ref::<Self>() {
+            Some(rhs) => Ok(truth_stored_eq(*self, *rhs)),
+            None => Ok(false),
+        }
+    }
+
+    fn value_equal(&self, other: &dyn AtomPayload, _context: &mut Context) -> Result<Truth> {
+        match other.as_any().downcast_ref::<Self>() {
+            Some(rhs) => Ok(truth_equal(*self, *rhs)),
+            None => Ok(Truth::False),
+        }
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+impl AtomPayload for Term {
+    fn atom_storage(&self) -> Storage {
+        self.storage()
+    }
+
+    fn clone_box(&self) -> Box<dyn AtomPayload> {
+        Box::new(self.clone())
+    }
+
+    fn stored_eq(&self, other: &dyn AtomPayload, context: &mut Context) -> Result<bool> {
+        match other.as_any().downcast_ref::<Self>() {
+            Some(rhs) => self.equals(rhs, context),
+            None => Ok(false),
+        }
+    }
+
+    fn value_equal(&self, other: &dyn AtomPayload, context: &mut Context) -> Result<Truth> {
+        match other.as_any().downcast_ref::<Self>() {
+            Some(rhs) => Ok(truth_from_bool(self.equals(rhs, context)?)),
+            None => Ok(Truth::False),
+        }
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+impl AtomPayload for ErasedPolynomial {
+    fn atom_storage(&self) -> Storage {
+        self.storage()
+    }
+
+    fn clone_box(&self) -> Box<dyn AtomPayload> {
+        Box::new(self.clone())
+    }
+
+    fn stored_eq(&self, other: &dyn AtomPayload, context: &mut Context) -> Result<bool> {
+        match other.as_any().downcast_ref::<Self>() {
+            Some(rhs) => self.equals(rhs, context),
+            None => Ok(false),
+        }
+    }
+
+    fn value_equal(&self, other: &dyn AtomPayload, context: &mut Context) -> Result<Truth> {
+        match other.as_any().downcast_ref::<Self>() {
+            Some(rhs) => Ok(truth_from_bool(self.equals(rhs, context)?)),
+            None => Ok(Truth::False),
+        }
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
