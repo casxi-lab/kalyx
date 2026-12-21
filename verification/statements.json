@@ -174,55 +174,55 @@
       "name": "Kalyx.Statements.PrimeField.WordModulusMulLt",
       "theorem": "Kalyx.Proofs.PrimeField.Operations.wordModulusMulLt",
       "module": "Kalyx.Proofs.PrimeField.Operations",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.PrimeField.WordOpsRefineSpec",
       "theorem": "Kalyx.Proofs.PrimeField.Operations.wordOpsRefineSpec",
       "module": "Kalyx.Proofs.PrimeField.Operations",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.PrimeField.PrimeFieldModulusRefines",
       "theorem": "Kalyx.Proofs.PrimeField.Operations.primeFieldModulusRefines",
       "module": "Kalyx.Proofs.PrimeField.Operations",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.PrimeField.PrimeResidueValueRefines",
       "theorem": "Kalyx.Proofs.PrimeField.Operations.primeResidueValueRefines",
       "module": "Kalyx.Proofs.PrimeField.Operations",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.PrimeField.PrimeFieldAddRefines",
       "theorem": "Kalyx.Proofs.PrimeField.Operations.primeFieldAddRefines",
       "module": "Kalyx.Proofs.PrimeField.Operations",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.PrimeField.PrimeFieldSubRefines",
       "theorem": "Kalyx.Proofs.PrimeField.Operations.primeFieldSubRefines",
       "module": "Kalyx.Proofs.PrimeField.Operations",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.PrimeField.PrimeFieldMulRefines",
       "theorem": "Kalyx.Proofs.PrimeField.Operations.primeFieldMulRefines",
       "module": "Kalyx.Proofs.PrimeField.Operations",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.PrimeField.PrimeFieldInverseRefines",
       "theorem": "Kalyx.Proofs.PrimeField.Operations.primeFieldInverseRefines",
       "module": "Kalyx.Proofs.PrimeField.Operations",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.PrimeField.FrozenVectorWitnesses",
       "theorem": "Kalyx.Proofs.PrimeField.Operations.frozenVectorWitnesses",
       "module": "Kalyx.Proofs.PrimeField.Operations",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Terms.SumsAndProductsIgnoreOrderAndGrouping",

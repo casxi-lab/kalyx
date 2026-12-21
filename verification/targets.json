@@ -266,11 +266,11 @@
     },
     {
       "name": "prime-field",
-      "state": "planned",
+      "state": "formal",
       "budget": 1800,
       "module": "PrimeField",
       "feature": null,
-      "description": "The machine-word prime-field core (src/coefficient/prime.rs): PrimeField::modulus, PrimeResidue::value, and the four u32 arithmetic kernels PrimeField::add, sub, mul and inverse. Each function refines Kalyx.Spec.Fields.PrimeField with the 64-bit product bound for word moduli and exact domain-layer correspondence across valid residues, OutsideDomain and DivisionByZero. Planned: the refinement statements and source mutants are registered and their proofs are planned.",
+      "description": "The machine-word prime-field core (src/coefficient/prime.rs): PrimeField::modulus, PrimeResidue::value, and the four u32 arithmetic kernels PrimeField::add, sub, mul and inverse. Each function refines Kalyx.Spec.Fields.PrimeField with the 64-bit product bound for word moduli and exact domain-layer correspondence across valid residues, OutsideDomain and DivisionByZero.",
       "start_from": [
         "crate::coefficient::prime::PrimeField::modulus",
         "crate::coefficient::prime::PrimeField::add",
