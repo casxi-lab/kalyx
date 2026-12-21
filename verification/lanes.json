@@ -66,6 +66,14 @@
       ],
       "modules": [],
       "budget": 600
+    },
+    {
+      "name": "binary64",
+      "components": [
+        "Binary64"
+      ],
+      "modules": [],
+      "budget": 900
     }
   ]
 }

@@ -625,10 +625,50 @@ cut during extraction: Charon and Aeneas do not translate raw `f64` arithmetic,
 so the six hardware primitives enter refinement theorems as external
 declarations over `Binary64` backed by a primitive-agreement hypothesis (never
 a Lean axiom), while all statements quantify over decoded values so NaN bit
-patterns never constrain determinism. Because `src/binary64/primitive.rs` is
-cut during extraction and carries no refinement mutants, primitive rounding and
-special-value faults (ties-to-odd rounding, `infinity * 0`, and `(+0) + (-0)`
-sign) are guarded by the exact-rational oracle and negative tests.
+patterns never constrain determinism.
+
+### Formal primitive assumptions and IEEE 754 fault coverage
+
+Every formal specification and refinement statement over the binary64 scalar
+path enters hardware floating-point behaviour solely through the explicit
+hypothesis `Kalyx.Spec.Binary64.Primitives.Refines` (zero Lean axioms), which
+states three primitive assumptions:
+
+1. **Round-to-nearest ties-to-even (`RN`), gradual underflow, and special
+   values.** Each primitive arithmetic operation (`add`, `sub`, `mul`, `div`,
+   `sqrt`, `fma`) delivers the single IEEE 754 `RN` rounding of its exact
+   mathematical result with gradual underflow (never flushing subnormals to
+   zero) and IEEE 754 special-value propagation (NaN propagation, signed zeros,
+   signed infinities, and invalid operations returning NaN).
+2. **Single-rounding fused multiply-add (`f64::mul_add`).** `primitive::fma`
+   computes `RN(a * b + c)` with a single rounding of the exact product plus
+   addend rather than two separate roundings, lowered directly to hardware FMA
+   (`fmadd` / `vfmadd*sd`).
+3. **Correctly rounded square root (`f64::sqrt`).** `primitive::sqrt` computes
+   `RN(sqrt(a))` for finite nonnegative inputs, preserves signed zeros
+   (`sqrt(+0) = +0`, `sqrt(-0) = -0`), maps `+inf` to `+inf`, and returns NaN
+   for negative inputs and `-inf`, lowered directly to hardware square root
+   (`fsqrt` / `sqrtsd`).
+
+Three canonical IEEE 754 primitive faults are excluded in the formal model and
+embedded directly in `Primitives.Refines` (`PrimitiveRefinementBoundary`):
+
+- **Ties-to-odd rounding** (instead of ties-to-even): excluded by the
+  ties-to-even rounding witnesses (`nearest_one_add_half_ulp`,
+  `nearest_two_pow_53_add_one`, and `nearest_tenth`) and by the concrete
+  half-ulp midpoint equations under `Primitives.Refines`.
+- **`inf * 0 = inf`** (instead of NaN): excluded by `inf_mul_zero`
+  (`SpecialValueRules`) and by the corresponding multiplication rule under
+  `Primitives.Refines`.
+- **`(+0) + (-0) = -0` in round-to-nearest** (instead of `+0`): excluded by
+  `zero_add_zero` (`SpecialValueRules`) and by the signed-zero addition rule
+  under `Primitives.Refines`.
+
+Because `src/binary64/primitive.rs` is cut during extraction and carries zero
+source mutants, hardware conformance to these three assumptions and rejection
+of these three faults are verified by the exact-rational oracle tests, explicit
+negative tests in `src/binary64/tests.rs` and `tests/binary64.rs`, and the
+`kalyx-symbols` compiled-artifact check.
 
 The module list of the component checked by the `subset` step of
 `cargo xtask check` holds the six extractable modules:
