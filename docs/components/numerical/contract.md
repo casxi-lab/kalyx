@@ -658,6 +658,41 @@ src/numerical/summer.rs
 src/numerical/elementary.rs
 ```
 
+### Formal specification and requirement coverage
+
+The release 0.3 tier A2 inclusion specification lives under
+`verification/Kalyx/{Spec,Statements,SpecTests,Proofs}/Enclosures/` (lane
+`enclosures`, budget 900 s in `verification/lanes.json`), covering 14
+registered `Prop` statements in `verification/statements.json` and executable
+`#guard` specification tests in `Kalyx.SpecTests.Enclosures.Tests`. All
+statement-side files (`Spec`, `Statements`, `SpecTests`) are `sorry`-free and
+make no reference to `num-bigint`, `num-rational`, or machine floating-point
+types.
+
+| Requirement | Release 0.3 A2 coverage | Registered statement(s) / disposition |
+| --- | --- | --- |
+| `NUM-R01` | Full | `RealEnclosuresAndRounding`, `ArithmeticAndKernelWitnesses` (real enclosures, `InvalidInterval` on reversed bounds, `Dyadic`/`DyadicAt`, outward rounding `RoundsDown`/`RoundsUp`, dyadic grid `gridDown`/`gridUp`). |
+| `NUM-R02` | Full | `IntervalArithmeticInclusion`, `ArithmeticAndKernelWitnesses` (inclusion of real interval operations, point-zero `DivisionByZero`, non-point zero straddling as `KernelState.undecided`, `LimitField.exponent` bound on `pow`). |
+| `NUM-R03` | Full | `ComplexRectangleInclusion`, `ArithmeticAndKernelWitnesses` (inclusion of complex rectangle operations including `normSq`, `reciprocal`, and `div`, separating point zero from `KernelState.undecided`). |
+| `NUM-R04` | Full | `MonotoneKernelsInclusion`, `ArithmeticAndKernelWitnesses` (monotone endpoint-joining inclusion for `exp`, `atan`, `log`, `sqrt`, positive-degree `root`, `asin`, and `acos = pi / 2 - asin`). |
+| `NUM-R05` | Full | `SeriesRemainderAndTaylorBounds`, `SummationLoopAndProgress`, `ElementarySeriesContracts`, `SeriesAndAccountingWitnesses` (series remainders, Taylor bounds, `threshold`/`small`, verbatim `maximum` acceptance with no hidden cap, immediate `KernelState.iterationLimit` at `maximum = 0`, progress under vanishing/shrinking tails). |
+| `NUM-R06` | Full | `DomainClassificationAndRoot`, `ExpAndDomainOutcomes`, `ArithmeticAndKernelWitnesses` (interval placement trichotomy for `root`, `log`, `asin`/`acos`, and complex `argument`/`log`; `rootOutcome` and lower-before-upper `expOutcome` order). |
+| `NUM-R07` | Partial (kernel states only) | `IntervalArithmeticInclusion`, `ComplexRectangleInclusion`, `DomainClassificationAndRoot`, `ExpAndDomainOutcomes`, `SummationLoopAndProgress` (`KernelState.undecided` and `KernelState.iterationLimit`; evaluation-framework assessment and `no_bracket` remain tier A1 / release 0.6). |
+| `NUM-R08` | Excluded (tier A1) | Single precision-escalation driver (`src/numerical/driver.rs`) is verified at tier A1 by unit, mutant, and integration tests. |
+| `NUM-R09` | Excluded (release 0.5) | Binary splitting is deferred to release 0.5. |
+| `NUM-R10` | Full | `KernelAccountingAndCancellation`, `PreValidationAndRollback`, `SeriesAndAccountingWitnesses` (mandatory per-step charges and cancellation polling against `Kalyx.Spec.Context`, zero-work pre-validation before computation, and `FullState.mark`/`FullState.restore` rollback on stops or errors). |
+| `NUM-R11` | Full | `EvaluatorErrorBounds`, `SeriesAndAccountingWitnesses` (premise-form geometric, ratio, alternating, bracketing, continued-fraction, and backward/forward recurrence error bounds). |
+| `NUM-R12`-`NUM-R17` | Excluded (release 0.5) | Hypergeometric series, start search, method regions/dispatch, and cancellation/method-echo specifications are deferred to release 0.5. |
+
+For downstream tier A3 refinement of the `series-summation` target (`ExpSeries`,
+`LogSeries`, `AtanSeries`, `exp`/`log`/`atan` kernels, `small`, and
+`sum_series`), `ElementarySeriesContracts` and `ValuationContract` formulate
+the stop-rule equivalence, tail multipliers (`2`, `3`, `2`), remainder shapes,
+argument reductions, and Machin's `pi` identity over an abstract rational
+valuation without importing `num-bigint` or `num-rational` library models. The
+structural `interval-arithmetic` target from the earlier implementation is not
+ported.
+
 ## Not yet
 
 | Capability | Planned release | Notes |
