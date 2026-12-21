@@ -15714,3 +15714,276 @@ fn approx_field9_byte_bound_formula_and_live_upper_bounds() {
         );
     }
 }
+
+#[test]
+fn approx_six_representative_resource_boundary_inputs() {
+    let nested_limit = nested_frames();
+    let max_fallback_bytes = 1_007_usize;
+
+    let handle = std::thread::Builder::new()
+        .name("approx-rb-2mib".to_owned())
+        .stack_size(2 * 1024 * 1024)
+        .spawn(move || {
+            let nested_expr = format!("{}1/3{}", "1+(".repeat(40), ")".repeat(40));
+
+            let inputs: [(&str, Request, &str, &str); 6] = [
+                (
+                    "rb_approx_real_transcendental",
+                    Request::new("approx", "", "sin(x) + cos(x)")
+                        .with_operand("precision", "32")
+                        .with_operand("scope", "x: positive")
+                        .with_operand("binding", "x = 1/2"),
+                    "answer",
+                    "real-ball",
+                ),
+                (
+                    "rb_approx_complex_root",
+                    Request::new("approx", "", "sqrt(-4) + rootn(z, 3)")
+                        .with_operand("precision", "32")
+                        .with_operand("scope", "-")
+                        .with_operand("binding", "z = -8"),
+                    "answer",
+                    "complex-ball",
+                ),
+                (
+                    "rb_approx_nested_expr",
+                    Request::new("approx", "", &nested_expr)
+                        .with_operand("precision", "24")
+                        .with_operand("scope", "-"),
+                    "answer",
+                    "real-ball",
+                ),
+                (
+                    "rb_approx_two_bindings_ball",
+                    Request::new("approx", "", "exp(a) + log(b)")
+                        .with_operand("precision", "32")
+                        .with_operand("scope", "a: real, b: positive")
+                        .with_operand("binding", "a = 0")
+                        .with_operand("binding", "b = [1, 1 + 1/1000000000000]"),
+                    "answer",
+                    "real-ball",
+                ),
+                (
+                    "rb_approx_state_not_converged",
+                    Request::new("approx", "", "x")
+                        .with_operand(
+                            "precision",
+                            "bits: 30; rounding: nearest; abs: 1/1000000; rel: 1/1000000; guards: 0..16; iterations: 100",
+                        )
+                        .with_operand("scope", "-")
+                        .with_operand("binding", "x = [1, 2]"),
+                    "state",
+                    "NotConverged",
+                ),
+                (
+                    "rb_approx_large_power",
+                    Request::new("approx", "", "(2^40 + 1)/(2^40 - 1)")
+                        .with_operand("precision", "32")
+                        .with_operand("scope", "-"),
+                    "answer",
+                    "real-ball",
+                ),
+            ];
+
+            let check_rollback_and_fallback =
+                |label: &str, outcome: &Outcome, ctx: &Context, held: Storage| {
+                    assert_eq!(ctx.retained(), held, "{label}: leaked retained storage");
+                    assert_eq!(ctx.open_frames(), 0, "{label}: leaked open frames");
+                    if let Err(err) = outcome.result() {
+                        assert!(
+                            err.frames().len().saturating_sub(1) <= nested_limit,
+                            "{label}: nested frames exceeded {nested_limit}: {:?}",
+                            err.frames()
+                        );
+                        let mut fb_ctx = context(Limits::new());
+                        let fb = serialize(outcome, &mut fb_ctx).unwrap_or_else(|e| {
+                            panic!("{label}: fallback serialize failed: {e:?}")
+                        });
+                        assert!(
+                            fb.len() <= max_fallback_bytes,
+                            "{label}: fallback line {} > {max_fallback_bytes}",
+                            fb.len()
+                        );
+                        assert!(fb.is_ascii(), "{label}: non-ASCII fallback line");
+                        assert_eq!(fb_ctx.retained(), Storage::ZERO);
+                        assert_eq!(fb_ctx.open_frames(), 0);
+                    }
+                };
+
+            let ample = Limits::new().with_max_work(50_000_000);
+            for (id, req, expected_tag, expected_kind) in &inputs {
+                // 1. Baseline deterministic execution and serialization.
+                let mut ctx1 = context(ample);
+                let out1 = execute(req, &mut ctx1);
+                assert!(
+                    out1.result().is_ok(),
+                    "{id}: baseline failed: {:?}",
+                    out1.result()
+                );
+                let exec_work = ctx1.work_used();
+                assert!(exec_work > 0, "{id}: baseline must charge work");
+                assert_eq!(ctx1.retained(), Storage::ZERO, "{id}");
+                assert_eq!(ctx1.open_frames(), 0, "{id}");
+
+                let mut ser_ctx1 = context(ample);
+                let bytes1 = serialize(&out1, &mut ser_ctx1).unwrap();
+                let ser_work = ser_ctx1.work_used();
+                let line_len = bytes1.len() as u64;
+                assert_eq!(ser_ctx1.retained(), Storage::ZERO, "{id}");
+                assert_eq!(ser_ctx1.open_frames(), 0, "{id}");
+
+                let line1 = std::str::from_utf8(&bytes1).unwrap();
+                let cols: Vec<&str> = line1.trim_end_matches('\n').split('\t').collect();
+                assert_eq!(cols[0], *expected_tag, "{id}: {line1}");
+                assert_eq!(cols[4], *expected_kind, "{id}: {line1}");
+
+                let mut ctx2 = context(ample);
+                let out2 = execute(req, &mut ctx2);
+                let mut ser_ctx2 = context(ample);
+                let bytes2 = serialize(&out2, &mut ser_ctx2).unwrap();
+                assert_eq!(ctx1.work_used(), ctx2.work_used(), "{id}: work determinism");
+                assert_eq!(bytes1, bytes2, "{id}: non-deterministic output");
+
+                // 2. Work limit boundary (0 and exec_work - 1) with pre-held storage rollback.
+                for cap in [0_u64, exec_work.saturating_sub(1)] {
+                    let mut c = context(Limits::new().with_max_work(cap));
+                    let _hold = c.reserve(Storage::new(2, 16)).unwrap();
+                    let held = c.retained();
+                    let out = execute(req, &mut c);
+                    let err = out.result().as_ref().unwrap_err();
+                    assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{id} max_work={cap}");
+                    assert_eq!(
+                        err.exceeded().unwrap().id(),
+                        &LimitId::Field(LimitField::Work),
+                        "{id} max_work={cap}"
+                    );
+                    check_rollback_and_fallback(id, &out, &c, held);
+                }
+
+                // 3. Serialize work limit boundary.
+                if ser_work > 0 {
+                    let mut s = context(Limits::new().with_max_work(ser_work - 1));
+                    let err = serialize(&out1, &mut s).unwrap_err();
+                    assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{id} ser_work");
+                    assert_eq!(
+                        err.exceeded().unwrap().id(),
+                        &LimitId::Field(LimitField::Work),
+                        "{id} ser_work"
+                    );
+                    assert_eq!(s.retained(), Storage::ZERO, "{id} ser_work");
+                    assert_eq!(s.open_frames(), 0, "{id} ser_work");
+                }
+
+                // 4. Input-byte limit boundary.
+                let mut in_ctx = context(Limits::new().with_max_input_bytes(1));
+                let _hold = in_ctx.reserve(Storage::new(1, 8)).unwrap();
+                let held = in_ctx.retained();
+                let in_out = execute(req, &mut in_ctx);
+                let in_err = in_out.result().as_ref().unwrap_err();
+                assert_eq!(in_err.kind(), ErrorKind::ResourceLimit, "{id} input_bytes");
+                assert_eq!(
+                    in_err.exceeded().unwrap().id(),
+                    &LimitId::Field(LimitField::InputBytes),
+                    "{id} input_bytes"
+                );
+                check_rollback_and_fallback(id, &in_out, &in_ctx, held);
+
+                // 5. Output-byte limit boundary (0, len/2, len-1) -> no partial output.
+                for cap in [0_u64, line_len / 2, line_len.saturating_sub(1)] {
+                    let mut out_ctx = context(ample.with_max_output_bytes(cap));
+                    let err = serialize(&out1, &mut out_ctx).unwrap_err();
+                    assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{id} out_cap={cap}");
+                    assert_eq!(
+                        err.exceeded().unwrap().id(),
+                        &LimitId::Field(LimitField::OutputBytes),
+                        "{id} out_cap={cap}"
+                    );
+                    assert_eq!(out_ctx.retained(), Storage::ZERO, "{id} out_cap={cap}");
+                    assert_eq!(out_ctx.open_frames(), 0, "{id} out_cap={cap}");
+                }
+
+                // 6. Pre-cancellation -> deterministic Cancelled with clean rollback.
+                let flag = CancelFlag::new();
+                flag.cancel();
+                let mut can_ctx = Context::new(ample, flag);
+                let _hold = can_ctx.reserve(Storage::new(2, 16)).unwrap();
+                let held = can_ctx.retained();
+                let can_out = execute(req, &mut can_ctx);
+                assert_eq!(
+                    can_out.result().as_ref().unwrap_err().kind(),
+                    ErrorKind::Cancelled,
+                    "{id} cancelled"
+                );
+                check_rollback_and_fallback(id, &can_out, &can_ctx, held);
+
+                // 7. Fake-clock deadline -> deterministic DeadlineExceeded with clean rollback.
+                let probe = CountingProbe::never();
+                let clock = FakeClock::at(100);
+                let mut dl_ctx = observed(ample, clock, &probe).with_deadline(100);
+                let _hold = dl_ctx.reserve(Storage::new(2, 16)).unwrap();
+                let held = dl_ctx.retained();
+                let dl_out = execute(req, &mut dl_ctx);
+                assert_eq!(
+                    dl_out.result().as_ref().unwrap_err().kind(),
+                    ErrorKind::DeadlineExceeded,
+                    "{id} deadline"
+                );
+                check_rollback_and_fallback(id, &dl_out, &dl_ctx, held);
+            }
+
+            // Targeted depth, node, storage, and integer-bit limit checks.
+            let (id, req, _, _) = &inputs[2];
+            let mut depth_ctx = context(Limits::new().with_max_depth(16));
+            let depth_out = execute(req, &mut depth_ctx);
+            let depth_err = depth_out.result().as_ref().unwrap_err();
+            assert_eq!(depth_err.kind(), ErrorKind::ResourceLimit, "{id} depth");
+            assert_eq!(
+                depth_err.exceeded().unwrap().id(),
+                &LimitId::Field(LimitField::Depth),
+                "{id} depth"
+            );
+            assert_eq!(depth_err.frames()[0].operand_index(), 0, "{id} depth frame");
+            check_rollback_and_fallback(id, &depth_out, &depth_ctx, Storage::ZERO);
+
+            let mut nodes_ctx = context(Limits::new().with_max_nodes(8));
+            let nodes_out = execute(req, &mut nodes_ctx);
+            let nodes_err = nodes_out.result().as_ref().unwrap_err();
+            assert_eq!(nodes_err.kind(), ErrorKind::ResourceLimit, "{id} nodes");
+            assert_eq!(
+                nodes_err.exceeded().unwrap().id(),
+                &LimitId::Field(LimitField::Nodes),
+                "{id} nodes"
+            );
+            check_rollback_and_fallback(id, &nodes_out, &nodes_ctx, Storage::ZERO);
+
+            for (id, req, _, _) in &inputs {
+                let mut stor_ctx = context(Limits::new().with_max_storage_bytes(1));
+                let stor_out = execute(req, &mut stor_ctx);
+                let stor_err = stor_out.result().as_ref().unwrap_err();
+                assert_eq!(stor_err.kind(), ErrorKind::ResourceLimit, "{id} storage");
+                assert_eq!(
+                    stor_err.exceeded().unwrap().id(),
+                    &LimitId::Field(LimitField::StorageBytes),
+                    "{id} storage"
+                );
+                check_rollback_and_fallback(id, &stor_out, &stor_ctx, Storage::ZERO);
+            }
+
+            let (id, req, _, _) = &inputs[5];
+            let mut bits_ctx = context(Limits::new().with_max_integer_bits(32));
+            let bits_out = execute(req, &mut bits_ctx);
+            let bits_err = bits_out.result().as_ref().unwrap_err();
+            assert_eq!(bits_err.kind(), ErrorKind::ResourceLimit, "{id} int_bits");
+            assert_eq!(
+                bits_err.exceeded().unwrap().id(),
+                &LimitId::Field(LimitField::IntegerBits),
+                "{id} int_bits"
+            );
+            check_rollback_and_fallback(id, &bits_out, &bits_ctx, Storage::ZERO);
+        })
+        .expect("spawn 2 MiB stack thread");
+
+    handle
+        .join()
+        .expect("approx RB 2 MiB stack thread panicked");
+}

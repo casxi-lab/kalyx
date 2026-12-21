@@ -122,9 +122,10 @@ fn number_field_cases() -> [Case<'static>; 5] {
 }
 
 /// Numerical command cases covering all four numeric value kinds (`precision`,
-/// `real-ball`, `complex-ball`, and `rounded-real`) via `execute` + `serialize`,
-/// checked for zero leaked bytes across `RUNS` repeated runs.
-fn numerical_command_cases() -> [Case<'static>; 4] {
+/// `real-ball`, `complex-ball`, and `rounded-real`) and `approx` converged,
+/// non-converged, and domain-fault paths via `execute` + `serialize`, checked
+/// for zero leaked bytes across `RUNS` repeated runs.
+fn numerical_command_cases() -> [Case<'static>; 8] {
     [
         Case {
             id: "numerical_cmd_precision",
@@ -162,6 +163,45 @@ fn numerical_command_cases() -> [Case<'static>; 4] {
                 .with_operand("bits", "2")
                 .with_operand("rounding", "nearest"),
             result: "ok",
+            limits: Limits::new(),
+        },
+        Case {
+            id: "numerical_cmd_approx_real",
+            request: Request::new("approx", "", "sin(x) + cos(x)")
+                .with_operand("precision", "32")
+                .with_operand("scope", "x: positive")
+                .with_operand("binding", "x = 1/2"),
+            result: "ok",
+            limits: Limits::new().with_max_work(5_000_000),
+        },
+        Case {
+            id: "numerical_cmd_approx_complex",
+            request: Request::new("approx", "", "sqrt(-4) + rootn(z, 3)")
+                .with_operand("precision", "32")
+                .with_operand("scope", "-")
+                .with_operand("binding", "z = -8"),
+            result: "ok",
+            limits: Limits::new().with_max_work(5_000_000),
+        },
+        Case {
+            id: "numerical_cmd_approx_state",
+            request: Request::new("approx", "", "x")
+                .with_operand(
+                    "precision",
+                    "bits: 30; rounding: nearest; abs: 1/1000000; rel: 1/1000000; guards: 0..16; iterations: 100",
+                )
+                .with_operand("scope", "-")
+                .with_operand("binding", "x = [1, 2]"),
+            result: "state",
+            limits: Limits::new().with_max_work(5_000_000),
+        },
+        Case {
+            id: "numerical_cmd_approx_outside_domain",
+            request: Request::new("approx", "", "x")
+                .with_operand("precision", "32")
+                .with_operand("scope", "x: positive")
+                .with_operand("binding", "x = -1"),
+            result: "OutsideDomain",
             limits: Limits::new(),
         },
     ]
@@ -791,6 +831,7 @@ fn result_kind(outcome: &Outcome) -> &'static str {
             ErrorKind::Fault(FaultKind::NotPolynomial) => "NotPolynomial",
             ErrorKind::Fault(FaultKind::Unsupported) => "Unsupported",
             ErrorKind::Fault(FaultKind::Internal) => "Internal",
+            ErrorKind::Fault(FaultKind::OutsideDomain) => "OutsideDomain",
             _ => "another kind",
         },
     }
@@ -1781,14 +1822,22 @@ mod tests {
     // single-threaded `kalyx-allocation-check` binary).
     #[test]
     fn checks_allocation_numerical_command_cases_are_deterministic() {
-        use kalyx::Settled;
         use kalyx::command::Answer;
         use kalyx::context::CancelFlag;
-        use kalyx::{Context, execute};
+        use kalyx::{Context, ErrorKind, FaultKind, Settled, execute};
 
         let cases = super::numerical_command_cases();
-        assert_eq!(cases.len(), 4);
-        let expected_kinds = ["precision", "real-ball", "complex-ball", "rounded-real"];
+        assert_eq!(cases.len(), 8);
+        let expected_kinds = [
+            "precision",
+            "real-ball",
+            "complex-ball",
+            "rounded-real",
+            "real-ball",
+            "complex-ball",
+            "state",
+            "outside-domain",
+        ];
         for (case, expected_kind) in cases.iter().zip(expected_kinds) {
             let mut ctx = Context::new(case.limits, CancelFlag::new());
             let outcome = execute(&case.request, &mut ctx);
@@ -1796,7 +1845,10 @@ mod tests {
                 ("precision", Ok(Settled::Value(Answer::Precision(_))))
                 | ("real-ball", Ok(Settled::Value(Answer::RealBall(_))))
                 | ("complex-ball", Ok(Settled::Value(Answer::ComplexBall(_))))
-                | ("rounded-real", Ok(Settled::Value(Answer::RoundedReal(_)))) => {}
+                | ("rounded-real", Ok(Settled::Value(Answer::RoundedReal(_))))
+                | ("state", Ok(Settled::State(_))) => {}
+                ("outside-domain", Err(err))
+                    if err.kind() == ErrorKind::Fault(FaultKind::OutsideDomain) => {}
                 other => panic!("{} returned unexpected outcome: {other:?}", case.id),
             }
             let first = run(&case.request, case.limits, 0);
