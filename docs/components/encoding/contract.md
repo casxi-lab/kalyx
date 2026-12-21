@@ -211,6 +211,14 @@ in a payload fails with `FaultKind::InvalidEncoding`:
   identifier, and the sparse nonzero `(degree, coefficient)` pairs in strictly
   ascending degree order. Zero coefficients or duplicate/unsorted degrees fail
   with `FaultKind::InvalidEncoding`.
+  - **Variable-name storage accounting for erased polynomials.** In the value
+    layer and wire decoder (`0x4E`), an `ErasedPolynomial` charges the variable
+    name UTF-8 byte length `l` for both zero polynomials (`(1, 4 + l)` plus
+    the parent ring header cost) and constant polynomials (plus the parent ring
+    header cost), matching positive-degree polynomials and preserving an
+    `O(cost)` upper bound on wire length. Bare univariate polynomial storage
+    (`PolynomialRing::storage` in the polynomials component) remains `(1, 4)`
+    for the zero polynomial and is untouched.
 - `real-algebraic` (`0x10`) and `complex-algebraic` (`0x11`) encode only their
   canonical identity (minimal polynomial and canonical root index), never
   transient isolating intervals or root boxes.
@@ -446,12 +454,48 @@ When the implementation modules land, their test suites must cover:
      `{ResourceLimit, InvalidEncoding, VerificationFailure, Unsupported}`, with
      `0` panics and `0` `FaultKind::Internal`.
 
+## Formal specification partition
+
+The tier A2 Lean formal specification (`Kalyx.Spec.Encoding.*`,
+`Kalyx.Statements.Encoding.*`, `Kalyx.SpecTests.Encoding.*`) partitions all 53
+constructible release 0.3 value kinds plus the 4 reserved non-constructible
+slots (57 disjoint slots total) across three parts, excluding environment
+snapshots (`0xE0`, deferred to release 1.0) and exact matrices (`0x60..=0xBF`,
+deferred to release 0.4):
+
+| Part | Constructible kinds | Wire tags and scope |
+| --- | --- | --- |
+| Part 1 | 44 | All 37 release 0.1-0.2 kinds (`0x00..=0x24`), 7 release 0.3 kinds (`0x40..=0x43`, `0x4C`, `0x4E`, `0x4F`), the 4 reserved slots (`0xC0..=0xC3` -> `FaultKind::Unsupported`), stored-value classes (`0xD0..=0xD2`), reserved snapshot marker (`0xE0`), escape sentinel (`0xFF`), carrier primitives, five shared enum 16-code tables, parameterized content digests, receiving limits, and context-accounted entry points. |
+| Part 2 | 6 | Collection kinds (`0x44` `text`, `0x45` `list`, `0x46` `tuple`, `0x47` `record`, `0x48` `map` with typed `MapKey`) and base iterator (`0x49`, stage tags `0x00..=0x04`) with boundary `max_depth` enforcement. |
+| Part 3 | 3 | Session and procedural kinds (`0x4A` `user-function`, `0x4B` `program`, `0x4D` `random-stream`) and higher-order iterator stages (`0x05 Map`, `0x06 Filter`). |
+
+### Registered Part 1 statements
+
+Part 1 registers 15 planned statements in `verification/statements.json` under
+the `encoding` lane in `verification/lanes.json`:
+
+1. `Kalyx.Statements.Encoding.Base255VarintCodec`
+2. `Kalyx.Statements.Encoding.SignedIntAndFractionCodec`
+3. `Kalyx.Statements.Encoding.Binary64U64AndIdentifierCodec`
+4. `Kalyx.Statements.Encoding.DisjointTagSpaceAndThreePartPartition`
+5. `Kalyx.Statements.Encoding.SharedEnumSixteenCodeTables`
+6. `Kalyx.Statements.Encoding.Binary64AndAlgebraicCanonicalIdentity`
+7. `Kalyx.Statements.Encoding.CanonicalizationAndErasedPolyCost`
+8. `Kalyx.Statements.Encoding.DataValueRoundTripAndSoundness`
+9. `Kalyx.Statements.Encoding.DataValueInjectivityAndDigests`
+10. `Kalyx.Statements.Encoding.StrictRejectionAndReservedSlots`
+11. `Kalyx.Statements.Encoding.StoredValueCodecAndVerification`
+12. `Kalyx.Statements.Encoding.LimitMonotonicity`
+13. `Kalyx.Statements.Encoding.ContextAccountedEntryPoints`
+14. `Kalyx.Statements.Encoding.CoreCodecAndErasedPolyCostWitnesses`
+15. `Kalyx.Statements.Encoding.RejectionStoredAndLimitEdgeWitnesses`
+
 ## Extractability
 
 `src/digest.rs` isolates the external `sha2` dependency outside the pure
 specification core. No provable-subset encoding or decoding module is
 implemented yet, so this contract has no `paths` block at this stage. The
-component is planned for tier A2 (specification checked), covering carrier
+component is specified at tier A2 (specification checked), covering carrier
 primitives, tag dispatch, canonical round trip, unique spelling, receiving
 limit checks, and error-kind monotonicity.
 

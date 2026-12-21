@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "hash": "c2e5d56d1e4f9d5f88a1b47b00201a8b6e9508a1",
+  "hash": "f51059dd57ea3fb4a35972bdaa6f6a5133e266d4",
   "statements": [
     {
       "name": "Kalyx.Statements.Fields.RingAxioms",
@@ -1351,6 +1351,96 @@
       "theorem": "Kalyx.Proofs.Binary64.Normalize.bitComparisonAndNormalizeWitnesses",
       "module": "Kalyx.Proofs.Binary64.Normalize",
       "state": "proved"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.Base255VarintCodec",
+      "theorem": "Kalyx.Proofs.Encoding.Primitives.base255VarintCodec",
+      "module": "Kalyx.Proofs.Encoding.Primitives",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.SignedIntAndFractionCodec",
+      "theorem": "Kalyx.Proofs.Encoding.Primitives.signedIntAndFractionCodec",
+      "module": "Kalyx.Proofs.Encoding.Primitives",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.Binary64U64AndIdentifierCodec",
+      "theorem": "Kalyx.Proofs.Encoding.Primitives.binary64U64AndIdentifierCodec",
+      "module": "Kalyx.Proofs.Encoding.Primitives",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.DisjointTagSpaceAndThreePartPartition",
+      "theorem": "Kalyx.Proofs.Encoding.Tags.disjointTagSpaceAndThreePartPartition",
+      "module": "Kalyx.Proofs.Encoding.Tags",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.SharedEnumSixteenCodeTables",
+      "theorem": "Kalyx.Proofs.Encoding.Tags.sharedEnumSixteenCodeTables",
+      "module": "Kalyx.Proofs.Encoding.Tags",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.Binary64AndAlgebraicCanonicalIdentity",
+      "theorem": "Kalyx.Proofs.Encoding.Tags.binary64AndAlgebraicCanonicalIdentity",
+      "module": "Kalyx.Proofs.Encoding.Tags",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.CanonicalizationAndErasedPolyCost",
+      "theorem": "Kalyx.Proofs.Encoding.Codec.canonicalizationAndErasedPolyCost",
+      "module": "Kalyx.Proofs.Encoding.Codec",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.DataValueRoundTripAndSoundness",
+      "theorem": "Kalyx.Proofs.Encoding.Codec.dataValueRoundTripAndSoundness",
+      "module": "Kalyx.Proofs.Encoding.Codec",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.DataValueInjectivityAndDigests",
+      "theorem": "Kalyx.Proofs.Encoding.Codec.dataValueInjectivityAndDigests",
+      "module": "Kalyx.Proofs.Encoding.Codec",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.StrictRejectionAndReservedSlots",
+      "theorem": "Kalyx.Proofs.Encoding.Codec.strictRejectionAndReservedSlots",
+      "module": "Kalyx.Proofs.Encoding.Codec",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.StoredValueCodecAndVerification",
+      "theorem": "Kalyx.Proofs.Encoding.Codec.storedValueCodecAndVerification",
+      "module": "Kalyx.Proofs.Encoding.Codec",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.LimitMonotonicity",
+      "theorem": "Kalyx.Proofs.Encoding.Codec.limitMonotonicity",
+      "module": "Kalyx.Proofs.Encoding.Codec",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.ContextAccountedEntryPoints",
+      "theorem": "Kalyx.Proofs.Encoding.Codec.contextAccountedEntryPoints",
+      "module": "Kalyx.Proofs.Encoding.Codec",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.CoreCodecAndErasedPolyCostWitnesses",
+      "theorem": "Kalyx.Proofs.Encoding.Witnesses.coreCodecAndErasedPolyCostWitnesses",
+      "module": "Kalyx.Proofs.Encoding.Witnesses",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.RejectionStoredAndLimitEdgeWitnesses",
+      "theorem": "Kalyx.Proofs.Encoding.Witnesses.rejectionStoredAndLimitEdgeWitnesses",
+      "module": "Kalyx.Proofs.Encoding.Witnesses",
+      "state": "planned"
     }
   ]
 }
