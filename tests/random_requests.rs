@@ -1073,6 +1073,7 @@ fn verify_line_format(line: &[u8]) -> Result<&'static str, String> {
     let fields: Vec<&[u8]> = body.split(|b| *b == b'\t').collect();
     match fields.first().copied() {
         Some(b"value") if fields.len() == 5 => Ok("value"),
+        Some(b"state") if fields.len() == 5 => Ok("state"),
         Some(b"answer")
             if fields.len() == 8
                 && !matches!(fields.get(4).copied(), Some(b"real-ball" | b"complex-ball")) =>
@@ -2069,6 +2070,7 @@ fn verify_line_format_safe(line: &[u8]) -> Result<&'static str, String> {
     let fields: Vec<&[u8]> = body.split(|b| *b == b'\t').collect();
     match fields.first().copied() {
         Some(b"value") if fields.len() == 5 => Ok("value"),
+        Some(b"state") if fields.len() == 5 => Ok("state"),
         Some(b"answer")
             if fields.len() == 8
                 && !matches!(fields.get(4).copied(), Some(b"real-ball" | b"complex-ball")) =>
@@ -5231,4 +5233,264 @@ fn random_requests_cover_256_seeded_numerical_command_requests() {
     handle
         .join()
         .expect("numerical commands random 2 MiB stack thread panicked");
+}
+
+const APPROX_RANDOM_SEED: u64 = 0x5EED_0000_0000_0215;
+const APPROX_RANDOM_CASES: u64 = 256;
+
+fn generate_approx_request(rng: &mut SplitMix64) -> Request {
+    let vars = ["", "x", "t", "1x", "pi"];
+    let precisions = [
+        "16",
+        "24",
+        "32",
+        "40",
+        "0",
+        "bits: 24; rounding: nearest; abs: 1/100000; rel: 1/100000; guards: 0..16; iterations: 100",
+        "bits: 32; rounding: nearest; abs: 1/1000000; rel: 0; guards: 8..8; iterations: 1",
+        "bad",
+        "",
+    ];
+    let scopes = [
+        "-",
+        "x: real",
+        "x: positive",
+        "x: negative",
+        "x: integer",
+        "bad",
+    ];
+    let exprs = [
+        "3/2",
+        "pi",
+        "sqrt(2)",
+        "sqrt(-4)",
+        "pi*i",
+        "sin(x) + cos(x)",
+        "exp(x)",
+        "log(x)",
+        "tan(x)",
+        "asin(x)",
+        "acos(x)",
+        "atan(x)",
+        "rootn(x, 3)",
+        "abs(x)",
+        "1/(x - 3/2)",
+        "0*x",
+        "1/0",
+        "x + y",
+        "x^(1/2)",
+        "(",
+        "",
+    ];
+    let bindings = [
+        "x = 1/2",
+        "x = -1",
+        "x = 2",
+        "x = -8",
+        "x = [1, 2]",
+        "x = [2, 1]",
+        "x = ([1/2, 1/2], [3/2, 3/2])",
+        "x = ([0, 1], [3, 1])",
+        "y = 3/4",
+        "pi = 3",
+        "x = [1]",
+        "bad",
+    ];
+
+    let input = if rng.below(12) == 0 {
+        let d = 2 + rng.below(18) as usize;
+        format!("{}1/3{}", "(".repeat(d), ")".repeat(d))
+    } else {
+        rng.pick(&exprs).to_owned()
+    };
+    let mut req = Request::new("approx", rng.pick(&vars), &input);
+    if rng.below(14) != 0 {
+        req = req.with_operand("precision", rng.pick(&precisions));
+    }
+    if rng.below(14) != 0 {
+        req = req.with_operand("scope", rng.pick(&scopes));
+    }
+    match rng.below(4) {
+        0 => {}
+        1 | 2 => {
+            req = req.with_operand("binding", rng.pick(&bindings));
+        }
+        _ => {
+            req = req
+                .with_operand("binding", rng.pick(&bindings))
+                .with_operand("binding", rng.pick(&bindings));
+        }
+    }
+    if rng.below(16) == 0 {
+        req = req.with_operand("bogus", "1");
+    }
+    req.with_input_version(rng.below(1_000))
+        .with_context_version(rng.below(10))
+        .with_settings_version(rng.below(5))
+}
+
+#[test]
+fn random_requests_cover_256_seeded_approx_requests() {
+    let nested = nested_frames();
+    let max_fallback_bytes = 1_007_usize;
+
+    let handle = std::thread::Builder::new()
+        .name("approx-random-2mib".to_owned())
+        .stack_size(2 * 1024 * 1024)
+        .spawn(move || {
+            let mut rng = SplitMix64(APPROX_RANDOM_SEED);
+            let mut values = 0_u64;
+            let mut states = 0_u64;
+            let mut errors = 0_u64;
+            let mut seen_values: BTreeMap<&'static str, u64> = BTreeMap::new();
+            let mut seen_states: BTreeMap<String, u64> = BTreeMap::new();
+            let mut seen_errors: BTreeMap<String, u64> = BTreeMap::new();
+
+            for index in 0..APPROX_RANDOM_CASES {
+                let req = generate_approx_request(&mut rng);
+                let limits = match rng.below(8) {
+                    0 => Limits::new().with_max_work(1 + rng.below(128)),
+                    1 => Limits::new().with_max_nodes(4 + rng.below(32)),
+                    2 => Limits::new().with_max_storage_bytes(32 + rng.below(512)),
+                    3 => Limits::new().with_max_output_bytes(16 + rng.below(128)),
+                    4 => Limits::new().with_max_depth(2 + rng.below(12)),
+                    5 => Limits::new().with_max_input_bytes(4 + rng.below(32)),
+                    _ => Limits::new().with_max_work(5_000_000),
+                };
+                let cancel_before = rng.below(24) == 0;
+                let flag = CancelFlag::new();
+                if cancel_before {
+                    flag.cancel();
+                }
+
+                let found = catch_unwind(AssertUnwindSafe(|| {
+                    let mut ctx = Context::new(limits, flag);
+                    let outcome = execute(&req, &mut ctx);
+                    if ctx.retained() != Storage::ZERO || ctx.open_frames() != 0 {
+                        return Err(format!(
+                            "leaked retained/frames after execute: frames={}",
+                            ctx.open_frames()
+                        ));
+                    }
+                    let outcome_class = match outcome.result() {
+                        Ok(Settled::Value(Answer::RealBall(_))) => Ok(Ok("real-ball")),
+                        Ok(Settled::Value(Answer::ComplexBall(_))) => Ok(Ok("complex-ball")),
+                        Ok(Settled::State(state)) => Ok(Err(format!("{state:?}"))),
+                        Ok(other) => {
+                            return Err(format!("unexpected settled variant: {other:?}"));
+                        }
+                        Err(err) => {
+                            let depth = err.frames().len().saturating_sub(1);
+                            if depth > nested {
+                                return Err(format!(
+                                    "nested depth {depth} > {nested}: {:?}",
+                                    err.frames()
+                                ));
+                            }
+                            let fb = serialize(
+                                &outcome,
+                                &mut Context::new(Limits::new(), CancelFlag::new()),
+                            )
+                            .map_err(|e| format!("fallback serialize failed: {e:?}"))?;
+                            if fb.len() > max_fallback_bytes {
+                                return Err(format!(
+                                    "fallback length {} > {max_fallback_bytes}",
+                                    fb.len()
+                                ));
+                            }
+                            if !fb.is_ascii() {
+                                return Err("non-ASCII fallback line".to_owned());
+                            }
+                            let tag = match err.exceeded().map(|e| e.id()) {
+                                Some(LimitId::Field(field)) => {
+                                    format!("ResourceLimit {}", field.name())
+                                }
+                                Some(_) => "ResourceLimit parameter".to_owned(),
+                                None => format!("{:?}", err.kind()),
+                            };
+                            Err(tag)
+                        }
+                    };
+                    let ser = serialize(&outcome, &mut ctx);
+                    if ctx.retained() != Storage::ZERO || ctx.open_frames() != 0 {
+                        return Err(format!(
+                            "leaked retained/frames after serialize: frames={}",
+                            ctx.open_frames()
+                        ));
+                    }
+                    match &ser {
+                        Ok(bytes) => {
+                            if !bytes.is_ascii() {
+                                return Err("non-ASCII serialized line".to_owned());
+                            }
+                            let _ = verify_line_format_safe(bytes)?;
+                        }
+                        Err(err)
+                            if err.kind() == ErrorKind::ResourceLimit
+                                || (cancel_before && err.kind() == ErrorKind::Cancelled) => {}
+                        Err(err) => {
+                            return Err(format!("unexpected serialize error: {:?}", err.kind()));
+                        }
+                    }
+                    Ok(outcome_class)
+                }));
+
+                match found {
+                    Ok(Ok(Ok(Ok(kind)))) => {
+                        values += 1;
+                        *seen_values.entry(kind).or_default() += 1;
+                    }
+                    Ok(Ok(Ok(Err(state)))) => {
+                        states += 1;
+                        *seen_states.entry(state).or_default() += 1;
+                    }
+                    Ok(Ok(Err(err_tag))) => {
+                        errors += 1;
+                        *seen_errors.entry(err_tag).or_default() += 1;
+                    }
+                    Ok(Err(msg)) => panic!(
+                        "approx random request {index} (seed {APPROX_RANDOM_SEED:#x}): {msg}"
+                    ),
+                    Err(_) => panic!(
+                        "approx random request {index} (seed {APPROX_RANDOM_SEED:#x}) panicked"
+                    ),
+                }
+            }
+
+            assert_eq!(values + states + errors, APPROX_RANDOM_CASES);
+            assert!(values > 0, "expected positive approx random outcomes");
+            assert!(
+                states > 0,
+                "expected non-converged state approx random outcomes"
+            );
+            assert!(errors > 0, "expected error approx random outcomes");
+            for required_val in ["real-ball", "complex-ball"] {
+                assert!(
+                    seen_values.get(required_val).copied().unwrap_or(0) > 0,
+                    "missing value kind {required_val} in {seen_values:?}"
+                );
+            }
+            for required_err in [
+                "Fault(Syntax)",
+                "Fault(Unsupported)",
+                "Fault(InvalidBinding)",
+                "Fault(InvalidInterval)",
+                "Fault(OutsideDomain)",
+                "Cancelled",
+            ] {
+                assert!(
+                    seen_errors.get(required_err).copied().unwrap_or(0) > 0,
+                    "missing {required_err} in {seen_errors:?}"
+                );
+            }
+            assert!(
+                seen_errors.keys().any(|k| k.starts_with("ResourceLimit ")),
+                "missing ResourceLimit in {seen_errors:?}"
+            );
+        })
+        .expect("spawn 2 MiB stack thread");
+
+    handle
+        .join()
+        .expect("approx random 2 MiB stack thread panicked");
 }

@@ -53,7 +53,7 @@ use kalyx::command::{Answer, serialize};
 use kalyx::context::CancelFlag;
 use kalyx::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRing};
 use kalyx::number::Rational;
-use kalyx::numerical::Rounding;
+use kalyx::numerical::{NumericMethod, Rounding};
 use kalyx::polynomial::{Polynomial, PolynomialRing};
 use kalyx::real_roots::{
     ComplexAlgebraic, ComplexRoots, FieldElement, RealRoot, RealRoots, count_real_roots,
@@ -63,8 +63,8 @@ use kalyx::real_roots::{
 use kalyx::syntax::{parse_condition, parse_real_set, parse_scope};
 use kalyx::term::Term;
 use kalyx::{
-    Completeness, Context, ErrorKind, Evidence, FaultKind, LimitExceeded, LimitField, LimitId,
-    Limits, MathState, Outcome, Request, Settled, Truth, execute, parse,
+    Completeness, Context, ErrorKind, Evidence, FaultKind, Guarantee, LimitExceeded, LimitField,
+    LimitId, Limits, MathState, Outcome, Request, Settled, Truth, execute, parse,
 };
 
 // ---------------------------------------------------------------------------
@@ -386,7 +386,7 @@ static SLICES: [Slice; 23] = [
     },
     Slice {
         name: "numerical_evaluation",
-        state: SliceState::Pending,
+        state: SliceState::Enabled,
         cli: CliSelector::Commands(&["approx"]),
         requests: &["approximate 2", "approximate -8"],
         operations: &[],
@@ -925,6 +925,16 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
                     ("rounding", (*rounding).to_owned()),
                 ],
             ),
+            ("approx", [precision, input, bindings @ ..]) => {
+                let mut ops = vec![("precision", (*precision).to_owned())];
+                if !entries.iter().any(|(role, _)| *role == "scope") {
+                    ops.push(("scope", "-".to_owned()));
+                }
+                for binding in bindings {
+                    ops.push(("binding", (*binding).to_owned()));
+                }
+                ((*input).to_owned(), ops)
+            }
             (
                 "divrem" | "gcd" | "gcdex" | "resultant" | "compose" | "refine" | "count-roots"
                 | "ask" | "f-ask" | "poly-ring" | "mdiv" | "mgcd" | "mp-at" | "msubs" | "mdiff"
@@ -932,7 +942,7 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
                 | "subs" | "f-subs" | "complex-root" | "principal-root" | "complex-equal"
                 | "complex-at" | "ineq" | "interval" | "set" | "set-union" | "set-intersect"
                 | "set-difference" | "set-complement" | "contains" | "rel-and" | "rel-or"
-                | "rel-not" | "number-field" | "field-element" | "field-value" | "round",
+                | "rel-not" | "number-field" | "field-element" | "field-value" | "round" | "approx",
                 _,
             ) => {
                 return Err(Disposition::Compared(Err(format!(
@@ -961,7 +971,7 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
     for (role, text) in extra_operands {
         let rewritten = match role {
             "scope" | "variables" | "monomial_order" | "property" | "binding" | "bits"
-            | "rounding" => text,
+            | "rounding" | "precision" => text,
             _ => rewrite_frozen_algebraic_literals(&text),
         };
         request = request.with_operand(role, &rewritten);
@@ -1416,6 +1426,27 @@ fn root_call(row: &Row) -> Disposition {
             }
             request = request.with_operand("binding", "x = -8");
             let outcome = run(&request, Limits::new(), false);
+            Disposition::Compared(compare_outcome(
+                row.text("result"),
+                row.get("answer"),
+                None,
+                None,
+                None,
+                &outcome,
+            ))
+        }
+        "approximate 2" | "approximate -8" => {
+            let x_val = if row.text("request") == "approximate 2" {
+                "2"
+            } else {
+                "-8"
+            };
+            let scope = scope_entry(row.text("scope")).unwrap_or("-");
+            let request = Request::new("approx", "x", row.text("source"))
+                .with_operand("precision", "53")
+                .with_operand("scope", scope)
+                .with_operand("binding", &format!("x = {x_val}"));
+            let outcome = run(&request, Limits::new().with_max_work(10_000_000), false);
             Disposition::Compared(compare_outcome(
                 row.text("result"),
                 row.get("answer"),
@@ -2359,6 +2390,53 @@ fn compare_outcome(
                 Err(differ(""))
             }
         }
+        (Named::Answer, Ok(Settled::Value(Answer::RealBall(ans)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let c = &mut wide();
+            let zero = Rational::from(0_i64);
+            verify_approx_enclosure_answer(
+                ans.guarantee(),
+                ans.bits(),
+                ans.method(),
+                (ans.ball().lower(), ans.ball().upper()),
+                (&zero, &zero),
+                split_answer(answer).text,
+                c,
+            )
+            .map_err(|msg| differ(&format!(", and {msg}")))
+        }
+        (Named::Answer, Ok(Settled::Value(Answer::ComplexBall(ans)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let c = &mut wide();
+            verify_approx_enclosure_answer(
+                ans.guarantee(),
+                ans.bits(),
+                ans.method(),
+                (ans.ball().real().lower(), ans.ball().real().upper()),
+                (
+                    ans.ball().imaginary().lower(),
+                    ans.ball().imaginary().upper(),
+                ),
+                split_answer(answer).text,
+                c,
+            )
+            .map_err(|msg| differ(&format!(", and {msg}")))
+        }
+        (Named::Answer, Ok(Settled::State(found))) => {
+            let Some(answer) = answer else {
+                return Err(differ(""));
+            };
+            match parse_frozen_approx_expected(split_answer(answer).text, &mut wide()) {
+                Ok(FrozenApproxExpected::State(expected_state)) if expected_state == *found => {
+                    Ok(())
+                }
+                _ => Err(differ("")),
+            }
+        }
         (Named::Answer, Ok(Settled::Value(_))) => Err(differ(
             ", and no comparison exists yet for this kind of value",
         )),
@@ -3098,6 +3176,149 @@ fn parse_rational_expected(text: &str, c: &mut Context) -> Result<Rational, Stri
     term.as_number()
         .cloned()
         .ok_or_else(|| format!("expected rational number, got {text:?}"))
+}
+
+struct FrozenApproxConverged {
+    bits: u32,
+    real_lower: Rational,
+    real_upper: Rational,
+    imag_lower: Rational,
+    imag_upper: Rational,
+}
+
+enum FrozenApproxExpected {
+    Converged(Box<FrozenApproxConverged>),
+    State(MathState),
+}
+
+fn parse_bracket_pair(text: &str, c: &mut Context) -> Result<(Rational, Rational), String> {
+    let inner = text
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .ok_or_else(|| format!("expected bracketed interval `[lo, hi]`, got {text:?}"))?;
+    let (lo_s, hi_s) = inner
+        .split_once(", ")
+        .ok_or_else(|| format!("expected `, ` in interval {text:?}"))?;
+    Ok((
+        parse_rational_expected(lo_s.trim(), c)?,
+        parse_rational_expected(hi_s.trim(), c)?,
+    ))
+}
+
+fn parse_frozen_approx_expected(
+    text: &str,
+    c: &mut Context,
+) -> Result<FrozenApproxExpected, String> {
+    let parts: Vec<&str> = text.split("; ").collect();
+    let Some(status) = parts.first().and_then(|p| p.strip_prefix("status: ")) else {
+        return Err(format!(
+            "missing `status: ` prefix in approx answer {text:?}"
+        ));
+    };
+    match status {
+        "indeterminate_domain" => return Ok(FrozenApproxExpected::State(MathState::Undecided)),
+        "insufficient_precision" => {
+            return Ok(FrozenApproxExpected::State(MathState::NotConverged));
+        }
+        "iteration_limit" => return Ok(FrozenApproxExpected::State(MathState::IterationLimit)),
+        "no_bracket" => return Ok(FrozenApproxExpected::State(MathState::NotApplicable)),
+        "converged" => {}
+        other => return Err(format!("unknown frozen approx status `{other}`")),
+    }
+    let mut bits = None;
+    let mut real_bounds = None;
+    let mut imag_bounds = None;
+    for part in &parts[1..] {
+        if let Some(b) = part.strip_prefix("bits: ") {
+            bits = Some(
+                b.parse::<u32>()
+                    .map_err(|_| format!("invalid frozen approx bits `{b}`"))?,
+            );
+        } else if let Some(rest) = part.strip_prefix("enclosure: (real: ") {
+            real_bounds = Some(parse_bracket_pair(rest, c)?);
+        } else if let Some(rest) = part.strip_prefix("imaginary: ") {
+            let trimmed = rest
+                .strip_suffix(')')
+                .ok_or_else(|| format!("expected closing `)` in imaginary enclosure `{rest}`"))?;
+            imag_bounds = Some(parse_bracket_pair(trimmed, c)?);
+        }
+    }
+    let bits = bits.ok_or_else(|| format!("missing `bits:` in approx answer {text:?}"))?;
+    let (real_lower, real_upper) =
+        real_bounds.ok_or_else(|| format!("missing real enclosure in approx answer {text:?}"))?;
+    let (imag_lower, imag_upper) =
+        imag_bounds.ok_or_else(|| format!("missing imag enclosure in approx answer {text:?}"))?;
+    Ok(FrozenApproxExpected::Converged(Box::new(
+        FrozenApproxConverged {
+            bits,
+            real_lower,
+            real_upper,
+            imag_lower,
+            imag_upper,
+        },
+    )))
+}
+
+fn intervals_intersect(
+    a_lo: &Rational,
+    a_hi: &Rational,
+    b_lo: &Rational,
+    b_hi: &Rational,
+    c: &mut Context,
+) -> Result<bool, String> {
+    let a_le_b = a_lo
+        .compare(b_hi, c)
+        .map_err(|e| format!("interval compare failed: {:?}", e.kind()))?
+        != Ordering::Greater;
+    let b_le_a = b_lo
+        .compare(a_hi, c)
+        .map_err(|e| format!("interval compare failed: {:?}", e.kind()))?
+        != Ordering::Greater;
+    Ok(a_le_b && b_le_a)
+}
+
+fn verify_approx_enclosure_answer(
+    guarantee: Guarantee,
+    bits: u32,
+    method: NumericMethod,
+    got_real: (&Rational, &Rational),
+    got_imag: (&Rational, &Rational),
+    expected_text: &str,
+    c: &mut Context,
+) -> Result<(), String> {
+    let FrozenApproxExpected::Converged(exp) = parse_frozen_approx_expected(expected_text, c)?
+    else {
+        return Err("expected non-converged state, observed converged ball".to_owned());
+    };
+    let FrozenApproxConverged {
+        bits: exp_bits,
+        real_lower,
+        real_upper,
+        imag_lower,
+        imag_upper,
+    } = *exp;
+    if guarantee != Guarantee::Certified {
+        return Err(format!("expected Certified guarantee, got {guarantee:?}"));
+    }
+    if bits != exp_bits {
+        return Err(format!("expected {exp_bits} bits, got {bits}"));
+    }
+    if method != NumericMethod::Evaluation {
+        return Err(format!("expected Evaluation method, got {method:?}"));
+    }
+    if !intervals_intersect(got_real.0, got_real.1, &real_lower, &real_upper, c)? {
+        return Err(format!(
+            "real enclosures are disjoint: got [{}, {}], expected [{}, {}]",
+            got_real.0, got_real.1, real_lower, real_upper
+        ));
+    }
+    if !intervals_intersect(got_imag.0, got_imag.1, &imag_lower, &imag_upper, c)? {
+        return Err(format!(
+            "imaginary enclosures are disjoint: got [{}, {}], expected [{}, {}]",
+            got_imag.0, got_imag.1, imag_lower, imag_upper
+        ));
+    }
+    Ok(())
 }
 
 /// Parses multi-line `roots`/`refine` CLI expectations (`"[]"` or newline-separated entries).
@@ -4478,8 +4699,93 @@ fn assert_known_real_sets_differences(replay: &Replay) {
 // the 12 cases of `real_roots`, 1 is a usage error; of the 12 cases of
 // `real_algebraic_numbers`, all 12 are compared (10 exact matches and 2
 // accounted `alg-root` error-kind differences).
-/// The `(slice, compared, usage, budget)` replay counts of the 17 enabled slices.
-const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 17] = [
+/// The sorted `(file, id)` manifest of the 32 specification differences in the
+/// `numerical_evaluation` slice against the earlier implementation:
+/// - removal of the earlier hidden `max_degree = 256` cap on complex numerical
+///   roots (`rootn(x, 300)`, `rootn(x, 4096)`, `rootn(-8, 4096)` now converge
+///   under kalyx's `max_exponent = 4096` default instead of failing with
+///   `ResourceLimit`: 8 rows),
+/// - removal of `stable(...)` from the condition grammar (`Syntax` on
+///   `piecewise(stable(...), 1, 0)`: 8 rows),
+/// - unified grammar accepting symbolic degrees in `rootn(x, y)` (reaching
+///   evaluation and failing on unbound `y` with `UnknownSymbol` instead of
+///   `Unsupported`: 4 rows),
+/// - syntax check before domain check on unknown call head `foo` in
+///   `rootn(x, 0) + foo(y)` (`Syntax` instead of `OutsideDomain`: 4 rows), and
+/// - deferred bare fractional and symbolic powers `x^(1/3)` and `x^y`
+///   (`NonIntegerExponent`: 8 rows).
+const KNOWN_NUMERICAL_EVALUATION_DIFFERENCES: &[(&str, &str)] = &[
+    ("root_calls.tsv", "none_approximate_2_15"),
+    ("root_calls.tsv", "none_approximate_2_47"),
+    ("root_calls.tsv", "none_approximate_2_48"),
+    ("root_calls.tsv", "none_approximate_2_55"),
+    ("root_calls.tsv", "none_approximate_2_64"),
+    ("root_calls.tsv", "none_approximate_2_80"),
+    ("root_calls.tsv", "none_approximate_2_81"),
+    ("root_calls.tsv", "none_approximate_neg_8_07"),
+    ("root_calls.tsv", "none_approximate_neg_8_15"),
+    ("root_calls.tsv", "none_approximate_neg_8_47"),
+    ("root_calls.tsv", "none_approximate_neg_8_48"),
+    ("root_calls.tsv", "none_approximate_neg_8_52"),
+    ("root_calls.tsv", "none_approximate_neg_8_55"),
+    ("root_calls.tsv", "none_approximate_neg_8_64"),
+    ("root_calls.tsv", "none_approximate_neg_8_80"),
+    ("root_calls.tsv", "none_approximate_neg_8_81"),
+    ("root_calls.tsv", "real_approximate_2_15"),
+    ("root_calls.tsv", "real_approximate_2_47"),
+    ("root_calls.tsv", "real_approximate_2_48"),
+    ("root_calls.tsv", "real_approximate_2_55"),
+    ("root_calls.tsv", "real_approximate_2_64"),
+    ("root_calls.tsv", "real_approximate_2_80"),
+    ("root_calls.tsv", "real_approximate_2_81"),
+    ("root_calls.tsv", "real_approximate_neg_8_07"),
+    ("root_calls.tsv", "real_approximate_neg_8_15"),
+    ("root_calls.tsv", "real_approximate_neg_8_47"),
+    ("root_calls.tsv", "real_approximate_neg_8_48"),
+    ("root_calls.tsv", "real_approximate_neg_8_52"),
+    ("root_calls.tsv", "real_approximate_neg_8_55"),
+    ("root_calls.tsv", "real_approximate_neg_8_64"),
+    ("root_calls.tsv", "real_approximate_neg_8_80"),
+    ("root_calls.tsv", "real_approximate_neg_8_81"),
+];
+
+/// Verifies exact 1-for-1 set equality between `replay.differing_ids` and
+/// `KNOWN_NUMERICAL_EVALUATION_DIFFERENCES`.
+fn assert_known_numerical_evaluation_differences(replay: &Replay) {
+    assert!(
+        KNOWN_NUMERICAL_EVALUATION_DIFFERENCES
+            .windows(2)
+            .all(|w| w[0] < w[1]),
+        "KNOWN_NUMERICAL_EVALUATION_DIFFERENCES must be strictly sorted and deduplicated"
+    );
+    let expected: BTreeSet<(&str, &str)> = KNOWN_NUMERICAL_EVALUATION_DIFFERENCES
+        .iter()
+        .copied()
+        .collect();
+    let observed: BTreeSet<(&str, &str)> = replay
+        .differing_ids
+        .iter()
+        .map(|(file, id)| (*file, id.as_str()))
+        .collect();
+    let unexpected: Vec<_> = replay
+        .differing_ids
+        .iter()
+        .zip(&replay.differences)
+        .filter(|((file, id), _)| !expected.contains(&(*file, id.as_str())))
+        .map(|(_, line)| line.as_str())
+        .collect();
+    let stale: Vec<_> = expected.difference(&observed).copied().collect();
+    assert!(
+        unexpected.is_empty() && stale.is_empty(),
+        "unexpected differences ({}):\n{}\nstale expected differences ({}): {stale:?}",
+        unexpected.len(),
+        unexpected.join("\n"),
+        stale.len()
+    );
+}
+
+/// The `(slice, compared, usage, budget)` replay counts of the 18 enabled slices.
+const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 18] = [
     ("exact_numbers", 7, 2, 0),
     ("polynomials", 5 + 96, 0, 160),
     ("function_expressions", 1_563, 1, 2_250),
@@ -4496,6 +4802,7 @@ const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 17] = [
     ("number_fields", 5, 0, 1),
     ("real_sets_and_inequalities", 19, 0, 0),
     ("numerical_rounding", 0, 0, 1),
+    ("numerical_evaluation", 326, 0, 1),
     ("binary64_scalar_fixtures", 0, 0, 0),
 ];
 
@@ -4525,6 +4832,8 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
             assert_known_complex_algebraic_differences(&replay);
         } else if slice.name == "real_sets_and_inequalities" {
             assert_known_real_sets_differences(&replay);
+        } else if slice.name == "numerical_evaluation" {
+            assert_known_numerical_evaluation_differences(&replay);
         } else {
             differences.extend(replay.differences);
         }
@@ -4896,12 +5205,226 @@ fn numerical_rounding_slice_replays_round_cli_case_with_zero_differences() {
         .is_err()
     );
 
-    // Confirm remaining `approx` rows stay pending in `numerical_evaluation`
-    // and `numerics/approx-reports-the-iteration-limit` stays session-bound.
-    let eval_slice = slice("numerical_evaluation");
-    assert!(!enabled(eval_slice));
-    assert_eq!(select(eval_slice, vectors()).rows(), [3, 0, 324]);
+    // Confirm `numerics/approx-reports-the-iteration-limit` stays session-bound.
     assert!(TERMINAL_SESSION_CLI_IDS.contains(&"numerics/approx-reports-the-iteration-limit"));
+}
+
+#[test]
+fn numerical_evaluation_slice_replays_327_rows_with_accounted_differences() {
+    let eval_slice = slice("numerical_evaluation");
+    assert!(enabled(eval_slice));
+    assert!(
+        SLICES
+            .iter()
+            .filter(|s| !enabled(s))
+            .all(|s| s.name != "numerical_evaluation")
+    );
+    let selection = select(eval_slice, vectors());
+    assert_eq!(selection.rows(), [3, 0, 324]);
+    assert_eq!(selection.rows().iter().sum::<usize>(), 327);
+
+    let r = replay(&selection);
+    assert_eq!((r.compared, r.usage, r.budget), (326, 0, 1));
+    assert_known_numerical_evaluation_differences(&r);
+
+    // Also verify the budgeted CLI row (`numerics/approx-pi-converges`, carrying
+    // `--work 500000000`) directly through `cli_request`, `execute`, and
+    // `compare_outcome`, including a negative check rejecting a disjoint ball.
+    let pi_row = selection
+        .cli
+        .iter()
+        .copied()
+        .find(|row| row.text("id") == "numerics/approx-pi-converges")
+        .expect("approx-pi-converges row present");
+    let stripped_args = pi_row
+        .text("args")
+        .strip_suffix("\t--work\t500000000")
+        .expect("frozen approx-pi-converges row carries --work 500000000");
+    let stripped_fields: Vec<Option<String>> = pi_row
+        .columns
+        .iter()
+        .zip(&pi_row.fields)
+        .map(|(&col, val)| {
+            if col == "args" {
+                Some(stripped_args.to_owned())
+            } else {
+                val.clone()
+            }
+        })
+        .collect();
+    let stripped_row = Row {
+        columns: pi_row.columns,
+        fields: stripped_fields,
+    };
+    let Ok((req, _, _)) = cli_request(&stripped_row) else {
+        panic!("stripped approx-pi-converges row must map to a request");
+    };
+    assert_eq!(
+        req,
+        Request::new("approx", "x", "pi")
+            .with_operand("precision", "40")
+            .with_operand("scope", "-")
+    );
+    let outcome = run(&req, Limits::new().with_max_work(10_000_000), false);
+    let expected_stdout = pi_row
+        .get("stdout")
+        .map(|s| s.strip_suffix('\n').unwrap_or(s));
+    assert_eq!(
+        compare_outcome(
+            pi_row.text("kind"),
+            expected_stdout,
+            None,
+            None,
+            None,
+            &outcome
+        ),
+        Ok(())
+    );
+    let Ok(Settled::Value(Answer::RealBall(ans))) = outcome.result() else {
+        panic!("expected Answer::RealBall for approx pi");
+    };
+    assert_eq!(ans.guarantee(), Guarantee::Certified);
+    assert_eq!(ans.bits(), 40);
+    assert_eq!(ans.method(), NumericMethod::Evaluation);
+    assert!(
+        compare_outcome(
+            "ok",
+            Some(
+                "status: converged; method: Evaluation; bits: 40; working_bits: 56; iterations: 1; enclosure: (real: [3, 3]; imaginary: [0, 0]); rounded: (3, 0); max_error: 0; correct_rounding: true"
+            ),
+            None,
+            None,
+            None,
+            &outcome
+        )
+        .is_err()
+    );
+
+    // Count exact, narrower, widened, state, error, and accounted-difference
+    // rows across all 324 `root_calls.tsv` rows (`widened <= 16`).
+    let mut exact = 0_usize;
+    let mut narrower = 0_usize;
+    let mut widened = 0_usize;
+    let mut state_ok = 0_usize;
+    let mut err_ok = 0_usize;
+    let mut accounted_diffs = 0_usize;
+
+    for row in &selection.root_calls {
+        let x_val = if row.text("request") == "approximate 2" {
+            "2"
+        } else {
+            "-8"
+        };
+        let scope = scope_entry(row.text("scope")).unwrap_or("-");
+        let req = Request::new("approx", "x", row.text("source"))
+            .with_operand("precision", "53")
+            .with_operand("scope", scope)
+            .with_operand("binding", &format!("x = {x_val}"));
+        let outcome = run(&req, Limits::new().with_max_work(10_000_000), false);
+        if compare_outcome(
+            row.text("result"),
+            row.get("answer"),
+            None,
+            None,
+            None,
+            &outcome,
+        )
+        .is_err()
+        {
+            accounted_diffs += 1;
+            continue;
+        }
+        match outcome.result() {
+            Ok(Settled::Value(Answer::RealBall(ans))) => {
+                let mut c = wide();
+                let FrozenApproxExpected::Converged(exp) =
+                    parse_frozen_approx_expected(row.text("answer"), &mut c).unwrap()
+                else {
+                    panic!("expected converged frozen approx expectation");
+                };
+                let FrozenApproxConverged {
+                    real_lower,
+                    real_upper,
+                    imag_lower,
+                    imag_upper,
+                    ..
+                } = *exp;
+                let zero = Rational::from(0_i64);
+                let got_r_lo = ans.ball().lower();
+                let got_r_hi = ans.ball().upper();
+                if got_r_lo == &real_lower
+                    && got_r_hi == &real_upper
+                    && zero == imag_lower
+                    && zero == imag_upper
+                {
+                    exact += 1;
+                } else {
+                    let got_rw = got_r_hi.subtract(got_r_lo, &mut c).unwrap();
+                    let exp_rw = real_upper.subtract(&real_lower, &mut c).unwrap();
+                    let exp_iw = imag_upper.subtract(&imag_lower, &mut c).unwrap();
+                    if got_rw.compare(&exp_rw, &mut c).unwrap() == Ordering::Greater
+                        || zero.compare(&exp_iw, &mut c).unwrap() == Ordering::Greater
+                    {
+                        widened += 1;
+                    } else {
+                        narrower += 1;
+                    }
+                }
+            }
+            Ok(Settled::Value(Answer::ComplexBall(ans))) => {
+                let mut c = wide();
+                let FrozenApproxExpected::Converged(exp) =
+                    parse_frozen_approx_expected(row.text("answer"), &mut c).unwrap()
+                else {
+                    panic!("expected converged frozen approx expectation");
+                };
+                let FrozenApproxConverged {
+                    real_lower,
+                    real_upper,
+                    imag_lower,
+                    imag_upper,
+                    ..
+                } = *exp;
+                let got_r_lo = ans.ball().real().lower();
+                let got_r_hi = ans.ball().real().upper();
+                let got_i_lo = ans.ball().imaginary().lower();
+                let got_i_hi = ans.ball().imaginary().upper();
+                if got_r_lo == &real_lower
+                    && got_r_hi == &real_upper
+                    && got_i_lo == &imag_lower
+                    && got_i_hi == &imag_upper
+                {
+                    exact += 1;
+                } else {
+                    let got_rw = got_r_hi.subtract(got_r_lo, &mut c).unwrap();
+                    let exp_rw = real_upper.subtract(&real_lower, &mut c).unwrap();
+                    let got_iw = got_i_hi.subtract(got_i_lo, &mut c).unwrap();
+                    let exp_iw = imag_upper.subtract(&imag_lower, &mut c).unwrap();
+                    if got_rw.compare(&exp_rw, &mut c).unwrap() == Ordering::Greater
+                        || got_iw.compare(&exp_iw, &mut c).unwrap() == Ordering::Greater
+                    {
+                        widened += 1;
+                    } else {
+                        narrower += 1;
+                    }
+                }
+            }
+            Ok(Settled::State(_)) => state_ok += 1,
+            Err(_) => err_ok += 1,
+            other => panic!("unexpected settled outcome in numerical_evaluation: {other:?}"),
+        }
+    }
+    assert_eq!(exact, 196);
+    assert_eq!(narrower, 4);
+    assert_eq!(widened, 12);
+    assert!(widened <= 16, "widened rows {widened} exceeded 5% cap (16)");
+    assert_eq!(state_ok, 12);
+    assert_eq!(err_ok, 68);
+    assert_eq!(accounted_diffs, 32);
+    assert_eq!(
+        exact + narrower + widened + state_ok + err_ok + accounted_diffs,
+        324
+    );
 }
 
 // The slices marked pending are counted and printed, not replayed; the
@@ -4931,11 +5454,10 @@ fn the_pending_slices_are_counted() {
         rows[1],
         rows[2]
     );
-    assert_eq!(enabled_count, 17);
+    assert_eq!(enabled_count, 18);
     assert_eq!(
         pending,
         [
-            "numerical_evaluation",
             "collections",
             "session_environment",
             "command_line",
@@ -4943,7 +5465,7 @@ fn the_pending_slices_are_counted() {
             "terminal_session",
         ]
     );
-    assert_eq!(rows, [47, 0, 324]);
+    assert_eq!(rows, [44, 0, 0]);
     assert!(enabled(slice("binary64_scalar_fixtures")));
     assert!(
         select(slice("command_line"), vectors)

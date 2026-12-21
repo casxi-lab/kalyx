@@ -629,10 +629,12 @@ enabled slice, each row that it runs as one request through `execute`:
 - A root call of an enabled slice maps to its command request under the default
   limits: `parse` to `fexpr`, `refine positive` to `f-refine` with `x: positive`,
   `ask real` to `f-ask` with `property = real`, `differentiate` to `f-diff` with
-  `order = 1`, `series` to `f-series` with `center = 1` and `order = 3`, and
+  `order = 1`, `series` to `f-series` with `center = 1` and `order = 3`,
   `substitute -8` to `f-subs` with `binding = x = -8` (each carrying the row's
-  `scope` when not `none`). Other root-call requests (`approximate 2`,
-  `approximate -8`, `limit 0+`, `limit +inf` and `integral`) have no request
+  `scope` when not `none`), and `approximate 2` / `approximate -8` to `approx`
+  with `precision = 53`, `scope` (`-` for `none` or `x: real` for `real`), and
+  `binding = x = 2` or `binding = x = -8` under `max_work = 10_000_000`. Other
+  root-call requests (`limit 0+`, `limit +inf` and `integral`) have no request
   form yet and are reported as a difference if replayed directly.
 
 The replay compares only the answer, the result state and the error kind,
@@ -672,7 +674,7 @@ a scope.
 | `number_fields` | `field-element`, `field-value`, `number-field` | | | 6, 0, 0 | enabled: 5 compared, 1 under other budgets |
 | `real_sets_and_inequalities` | `contains`, `ineq`, `interval`, `rel-and`, `rel-not`, `rel-or`, `set`, `set-complement`, `set-difference`, `set-intersect`, `set-union` | | | 19, 0, 0 | enabled: 19 compared |
 | `numerical_rounding` | `round` | | | 1, 0, 0 | enabled: 0 compared, 1 under other budgets |
-| `numerical_evaluation` | `approx` | `approximate 2`, `approximate -8` | | 3, 0, 324 | pending |
+| `numerical_evaluation` | `approx` | `approximate 2`, `approximate -8` | | 3, 0, 324 | enabled: 326 compared, 1 under other budgets |
 | `binary64_scalar_fixtures` | | | | 0, 0, 0 | enabled: 0 compared (6 external fixture files, 1,053 rows) |
 | `collections` | `col-concat`, `col-contains`, `col-elem`, `col-equal`, `col-field`, `col-len`, `col-lookup`, `col-slice` | | | 15, 0, 0 | pending |
 | `session_environment` | `assume`, `assumptions` | | | 4, 0, 0 | pending |
@@ -680,13 +682,13 @@ a scope.
 | `programs` | `program` (7 by id) | | | 7, 0, 0 | pending |
 | `terminal_session` | `program`, `repl` (10 by id) | | | 10, 0, 0 | pending |
 
-The 17 enabled slices hold 161 command-line cases, 9,853 library observations
-and 972 root calls in `vectors/` (10,986 rows total, plus 6 external scalar
+The 18 enabled slices hold 164 command-line cases, 9,853 library observations
+and 1,296 root calls in `vectors/` (11,313 rows total, plus 6 external scalar
 fixture files totaling 1,053 rows for `binary64_scalar_fixtures` replayed
 bit-exact on host in `tests/binary64.rs`), and replay with all specification
-differences accounted for in `tests/slices.rs`. The 6 pending slices hold 47
-command-line cases, 0 library observations and 324 root calls in `vectors/`
-(371 rows total; the pending slices also cover 185 integration test inventory
+differences accounted for in `tests/slices.rs`. The 5 pending slices hold 44
+command-line cases, 0 library observations and 0 root calls in `vectors/`
+(44 rows total; the pending slices also cover 170 integration test inventory
 rows, 222 rows of `terminal_session.tsv` and 28 rows of
 `terminal_collections.tsv`). A test in `tests/slices.rs` parses the table above
 and asserts that it matches `SLICES` row for row.

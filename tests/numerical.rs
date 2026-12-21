@@ -1139,3 +1139,775 @@ fn command_numerical_module_has_zero_floating_point_types_or_formatting() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Ported numerical evaluation tests (12 adapted tests from the earlier
+// implementation's `tests/numerics/evaluation.rs`; zero `f64`/libm, fake clock,
+// and explicit iteration parameters).
+
+mod evaluation {
+    use std::cmp::Ordering;
+    use std::process::Command;
+
+    use kalyx::command::{Answer, serialize};
+    use kalyx::context::{CancelFlag, Clock};
+    use kalyx::number::{Integer, Rational};
+    use kalyx::numerical::{
+        ComplexBall, ComplexKernel, NumericMethod, NumericStatus, Precision, RealBall, Rounding,
+        approximate, assess_real, dispatch_complex, round_rational,
+    };
+    use kalyx::{
+        Context, ErrorKind, FaultKind, Guarantee, LimitField, LimitId, Limits, MathState, Request,
+        Settled, execute,
+    };
+
+    #[derive(Clone, Copy)]
+    struct FixedClock(u64);
+
+    impl Clock for FixedClock {
+        fn now(&mut self) -> u64 {
+            self.0
+        }
+
+        fn fork(&self) -> Box<dyn Clock> {
+            Box::new(*self)
+        }
+    }
+
+    fn eval_ctx() -> Context {
+        Context::new(Limits::new().with_max_work(500_000_000), CancelFlag::new())
+    }
+
+    fn q(num: i64, den: i64, ctx: &mut Context) -> Rational {
+        Rational::new(Integer::from(num), Integer::from(den), ctx).unwrap()
+    }
+
+    fn pow2_rat(exp: i64, ctx: &mut Context) -> Rational {
+        Rational::from(2_i64).power(exp, ctx).unwrap()
+    }
+
+    fn abs_rat(x: &Rational, ctx: &mut Context) -> Rational {
+        if x.is_negative() {
+            x.negate(ctx).unwrap()
+        } else {
+            x.clone()
+        }
+    }
+
+    fn prec(bits: u32, ctx: &mut Context) -> Precision {
+        Precision::new(bits, Rounding::NearestEven, ctx).unwrap()
+    }
+
+    fn approx_req(precision: &str, scope: &str, input: &str, bindings: &[&str]) -> Request {
+        let mut req = Request::new("approx", "", input)
+            .with_operand("precision", precision)
+            .with_operand("scope", scope);
+        for &binding in bindings {
+            req = req.with_operand("binding", binding);
+        }
+        req
+    }
+
+    /// Independent pure-rational binary grid-search rounding oracle: finds the
+    /// power of two `u` with `u <= |x| < 2*u`, places `|x|` between consecutive
+    /// multiples of `u / 2^(bits - 1)`, and selects the rounded grid point.
+    fn reference_round(x: &Rational, bits: u32, mode: Rounding, ctx: &mut Context) -> Rational {
+        if x.is_zero() {
+            return x.clone();
+        }
+        let negative = x.is_negative();
+        let magnitude = abs_rat(x, ctx);
+        let two = Rational::from(2_i64);
+        let mut unit = Rational::from(1_i64);
+        while magnitude.compare(&unit, ctx).unwrap() == Ordering::Less {
+            unit = unit.divide(&two, ctx).unwrap();
+        }
+        loop {
+            let twice = unit.multiply(&two, ctx).unwrap();
+            if magnitude.compare(&twice, ctx).unwrap() == Ordering::Less {
+                break;
+            }
+            unit = twice;
+        }
+        let step_scale = pow2_rat(i64::from(bits - 1), ctx);
+        unit = unit.divide(&step_scale, ctx).unwrap();
+        let scaled = magnitude.divide(&unit, ctx).unwrap();
+        let floor_int = scaled
+            .numerator()
+            .divide_with_remainder(scaled.denominator(), ctx)
+            .unwrap()
+            .quotient()
+            .clone();
+        let floor_rat = Rational::from(floor_int.clone());
+        let remainder = scaled.subtract(&floor_rat, ctx).unwrap();
+        let odd = !floor_int
+            .divide_with_remainder(&Integer::from(2_i64), ctx)
+            .unwrap()
+            .remainder()
+            .is_zero();
+        let half = q(1, 2, ctx);
+        let increment = !remainder.is_zero()
+            && match mode {
+                Rounding::AwayFromZero => true,
+                Rounding::Up => !negative,
+                Rounding::Down => negative,
+                Rounding::TowardZero => false,
+                Rounding::NearestEven => match remainder.compare(&half, ctx).unwrap() {
+                    Ordering::Greater => true,
+                    Ordering::Equal => odd,
+                    Ordering::Less => false,
+                },
+                _ => panic!("unexpected rounding mode"),
+            };
+        let integer = if increment {
+            floor_rat.add(&Rational::from(1_i64), ctx).unwrap()
+        } else {
+            floor_rat
+        };
+        let rounded = integer.multiply(&unit, ctx).unwrap();
+        if negative {
+            rounded.negate(ctx).unwrap()
+        } else {
+            rounded
+        }
+    }
+
+    mod examples {
+        use super::*;
+
+        #[test]
+        fn ex1_rounding_modes_bracket_the_exact_value() {
+            let c = &mut eval_ctx();
+            for (num, den, mode, exp_num, exp_den) in [
+                (7, 4, Rounding::NearestEven, 2, 1),
+                (7, 4, Rounding::Down, 3, 2),
+                (7, 4, Rounding::Up, 2, 1),
+                (7, 4, Rounding::TowardZero, 3, 2),
+                (7, 4, Rounding::AwayFromZero, 2, 1),
+                (-7, 4, Rounding::NearestEven, -2, 1),
+                (-7, 4, Rounding::Down, -2, 1),
+                (-7, 4, Rounding::Up, -3, 2),
+                (-7, 4, Rounding::TowardZero, -3, 2),
+                (-7, 4, Rounding::AwayFromZero, -2, 1),
+            ] {
+                let value = q(num, den, c);
+                let expected = q(exp_num, exp_den, c);
+                let rounded = round_rational(&value, 2, mode, c).unwrap();
+                assert_eq!(rounded.value(), &expected, "{value} {mode}");
+                assert_eq!(rounded.relation(), expected.compare(&value, c).unwrap());
+            }
+            let third = round_rational(&q(1, 3, c), 4, Rounding::NearestEven, c).unwrap();
+            assert_eq!(third.value(), &q(11, 32, c));
+            assert_eq!(third.relation(), Ordering::Greater);
+
+            let output = Command::new(env!("CARGO_BIN_EXE_kalyx"))
+                .args([
+                    "--operand",
+                    "bits=2",
+                    "--operand",
+                    "rounding=nearest",
+                    "round",
+                    "7/4",
+                ])
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            assert!(output.stderr.is_empty());
+            let line = String::from_utf8(output.stdout).unwrap();
+            let fields: Vec<&str> = line.trim_end_matches('\n').split('\t').collect();
+            assert_eq!(fields.len(), 8);
+            assert_eq!(fields[0], "answer");
+            assert_eq!(fields[4], "rounded-real");
+            assert_eq!(
+                fields[5],
+                "2; bits: 2; rounding: nearest; relation: Greater"
+            );
+        }
+
+        #[test]
+        fn ex2_inputs_are_enclosed_exactly_or_rounded_outward() {
+            let c = &mut eval_ctx();
+            let exact = q(3, 8, c);
+            let point = RealBall::from_rational(&exact, 8, c).unwrap();
+            assert!(point.is_singleton());
+            assert_eq!(point.lower(), &exact);
+            assert_eq!(point.upper(), &exact);
+
+            let third_val = q(1, 3, c);
+            let third = RealBall::from_rational(&third_val, 8, c).unwrap();
+            assert!(!third.is_singleton());
+            assert_eq!(
+                (third.lower(), third.upper()),
+                (&q(85, 256, c), &q(171, 512, c))
+            );
+            assert!(third.contains(&third_val, c).unwrap());
+
+            assert_eq!(
+                RealBall::from_bounds(&q(2, 1, c), &q(1, 1, c), 8, c)
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::Fault(FaultKind::InvalidInterval)
+            );
+        }
+
+        #[test]
+        fn ex3_precision_defaults_follow_the_target_bits() {
+            let c = &mut eval_ctx();
+            let p = prec(53, c);
+            assert_eq!(
+                p.to_string(),
+                "bits: 53; rounding: nearest; abs: 1/4503599627370496; \
+                 rel: 1/4503599627370496; guards: 16..256; iterations: 4096"
+            );
+            let mut narrow =
+                Context::new(Limits::new().with_max_integer_bits(64), CancelFlag::new());
+            let clamped = Precision::new(53, Rounding::NearestEven, &mut narrow).unwrap();
+            assert_eq!(
+                (clamped.initial_guard_bits(), clamped.max_guard_bits()),
+                (11, 11)
+            );
+            for error in [
+                Precision::new(0, Rounding::NearestEven, c).unwrap_err(),
+                p.with_tolerances(&q(0, 1, c), &q(0, 1, c), c).unwrap_err(),
+                p.with_guard_bits(32, 16, c).unwrap_err(),
+            ] {
+                assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+            }
+            // Iteration caps are explicit request parameters, not derived from `max_nodes`.
+            let raised = p.with_max_iterations(8_193, c).unwrap();
+            assert_eq!(raised.max_iterations(), 8_193);
+        }
+
+        #[test]
+        fn ex4_a_converged_result_can_certify_correct_rounding() {
+            let c = &mut eval_ctx();
+            let req = approx_req("53", "-", "sqrt(2)", &[]);
+            let outcome = execute(&req, c);
+            let Ok(Settled::Value(Answer::RealBall(ans))) = outcome.result() else {
+                panic!("expected converged RealBall for sqrt(2)");
+            };
+            assert_eq!(ans.guarantee(), Guarantee::Certified);
+            assert_eq!(ans.method(), NumericMethod::Evaluation);
+            assert_eq!((ans.bits(), ans.working_bits()), (53, 69));
+
+            let real = ans.ball();
+            let two = q(2, 1, c);
+            let lo_sq = real.lower().multiply(real.lower(), c).unwrap();
+            let hi_sq = real.upper().multiply(real.upper(), c).unwrap();
+            assert_ne!(lo_sq.compare(&two, c).unwrap(), Ordering::Greater);
+            assert_ne!(hi_sq.compare(&two, c).unwrap(), Ordering::Less);
+
+            // Pure-rational 53-bit nearest-even rounding of sqrt(2):
+            // 6369051672525773 / 2^52, certified without f64 or libm.
+            let expected_rounded = q(6_369_051_672_525_773, 4_503_599_627_370_496, c);
+            let half_ulp = pow2_rat(-53, c);
+            let below = expected_rounded.subtract(&half_ulp, c).unwrap();
+            let above = expected_rounded.add(&half_ulp, c).unwrap();
+            assert_eq!(
+                below.multiply(&below, c).unwrap().compare(&two, c).unwrap(),
+                Ordering::Less
+            );
+            assert_eq!(
+                above.multiply(&above, c).unwrap().compare(&two, c).unwrap(),
+                Ordering::Greater
+            );
+
+            let rounded_lo = round_rational(real.lower(), 53, Rounding::NearestEven, c).unwrap();
+            let rounded_hi = round_rational(real.upper(), 53, Rounding::NearestEven, c).unwrap();
+            assert_eq!(rounded_lo.value(), &expected_rounded);
+            assert_eq!(rounded_hi.value(), &expected_rounded);
+
+            let err_lo = abs_rat(&expected_rounded.subtract(real.lower(), c).unwrap(), c);
+            let err_hi = abs_rat(&expected_rounded.subtract(real.upper(), c).unwrap(), c);
+            let error = if err_lo.compare(&err_hi, c).unwrap() == Ordering::Greater {
+                err_lo
+            } else {
+                err_hi
+            };
+            let ulp52 = pow2_rat(-52, c);
+            let tolerance = ulp52
+                .add(&ulp52.multiply(real.lower(), c).unwrap(), c)
+                .unwrap();
+            assert_ne!(error.compare(&tolerance, c).unwrap(), Ordering::Greater);
+
+            let assessed = assess_real(
+                real.clone(),
+                &prec(53, c),
+                NumericMethod::Evaluation,
+                ans.working_bits(),
+                1,
+                c,
+            )
+            .unwrap();
+            assert_eq!(assessed.status(), NumericStatus::Converged);
+
+            let output = Command::new(env!("CARGO_BIN_EXE_kalyx"))
+                .args([
+                    "--limits",
+                    "max_work=50000000",
+                    "--operand",
+                    "precision=53",
+                    "--operand",
+                    "scope=-",
+                    "approx",
+                    "sqrt(2)",
+                ])
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            assert!(output.stderr.is_empty());
+            let cli_line = String::from_utf8(output.stdout).unwrap();
+            let lib_line = String::from_utf8(serialize(&outcome, c).unwrap()).unwrap();
+            assert_eq!(cli_line, lib_line);
+            assert!(cli_line.contains(
+                "; guarantee: certified; bits: 53; working_bits: 69; method: evaluation\t"
+            ));
+        }
+
+        #[test]
+        fn ex5_input_uncertainty_is_retained() {
+            let c = &mut eval_ctx();
+            let req = approx_req("30", "-", "x", &["x = [1, 2]"]);
+            let outcome = execute(&req, c);
+            assert_eq!(
+                outcome.result().as_ref().unwrap().state(),
+                Some(MathState::NotConverged)
+            );
+
+            // Driver-level verification: enclosure [1, 2] is retained after all
+            // 5 guard-bit attempts (16, 32, 64, 128, 256 -> working_bits = 286).
+            let p30 = prec(30, c);
+            let one = q(1, 1, c);
+            let two = q(2, 1, c);
+            let driven = approximate(
+                &p30,
+                NumericMethod::Evaluation,
+                |bits, ctx| {
+                    Ok(Settled::Value(RealBall::from_bounds(
+                        &one, &two, bits, ctx,
+                    )?))
+                },
+                c,
+            )
+            .unwrap();
+            assert_eq!(driven.status(), NumericStatus::InsufficientPrecision);
+            let real = driven.enclosure().unwrap();
+            assert_eq!((real.lower(), real.upper()), (&one, &two));
+            assert_eq!((driven.attempts(), driven.working_bits()), (5, 286));
+            let mid = real.midpoint(c).unwrap();
+            let rad = real.radius(c).unwrap();
+            assert_eq!(mid, q(3, 2, c));
+            assert_eq!(rad, q(1, 2, c));
+            let r_lo = round_rational(real.lower(), 30, Rounding::NearestEven, c).unwrap();
+            let r_hi = round_rational(real.upper(), 30, Rounding::NearestEven, c).unwrap();
+            assert_ne!(r_lo.value(), r_hi.value());
+        }
+
+        #[test]
+        fn ex6_unresolved_domains_are_statuses_and_violations_are_errors() {
+            let c = &mut eval_ctx();
+
+            let pole = execute(&approx_req("30", "-", "1/(x - 3/2)", &["x = [1, 2]"]), c);
+            assert_eq!(
+                pole.result().as_ref().unwrap().state(),
+                Some(MathState::Undecided)
+            );
+
+            let guarded = execute(&approx_req("20", "x: positive", "0*x", &["x = -1"]), c);
+            assert_eq!(
+                guarded.result().as_ref().unwrap_err().kind(),
+                ErrorKind::Fault(FaultKind::OutsideDomain)
+            );
+
+            let series_prec = prec(40, c).with_max_iterations(1, c).unwrap().to_string();
+            let limited = execute(&approx_req(&series_prec, "-", "exp(1)", &[]), c);
+            assert_eq!(
+                limited.result().as_ref().unwrap().state(),
+                Some(MathState::IterationLimit)
+            );
+
+            let mut empty = Context::new(Limits::new().with_max_work(0), CancelFlag::new());
+            let exhausted = execute(&approx_req("40", "-", "pi", &[]), &mut empty);
+            let err = exhausted.result().as_ref().unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+            assert_eq!(
+                err.exceeded().unwrap().id(),
+                &LimitId::Field(LimitField::Work)
+            );
+        }
+    }
+
+    mod properties {
+        use super::*;
+
+        #[test]
+        fn binary_rounding_modes_ties_and_exact_dyadic_inputs() {
+            let c = &mut eval_ctx();
+            for (n, d, bits, want) in [
+                (5, 4, 2, 1),
+                (7, 4, 2, 2),
+                (9, 4, 2, 2),
+                (11, 4, 2, 3),
+                (15, 4, 2, 4),
+            ] {
+                for sign in [1, -1] {
+                    let input = q(sign * n, d, c);
+                    let expected = q(sign * want, 1, c);
+                    let r = round_rational(&input, bits, Rounding::NearestEven, c).unwrap();
+                    assert_eq!(r.value(), &expected);
+                    assert_eq!(r.relation(), r.value().compare(&input, c).unwrap());
+                }
+            }
+            for n in -100..=100 {
+                for d in 1..=13 {
+                    let x = q(n, d, c);
+                    let down = round_rational(&x, 5, Rounding::Down, c).unwrap();
+                    let up = round_rational(&x, 5, Rounding::Up, c).unwrap();
+                    assert_ne!(down.value().compare(&x, c).unwrap(), Ordering::Greater);
+                    assert_ne!(up.value().compare(&x, c).unwrap(), Ordering::Less);
+                    let zero = round_rational(&x, 5, Rounding::TowardZero, c).unwrap();
+                    let away = round_rational(&x, 5, Rounding::AwayFromZero, c).unwrap();
+                    assert_eq!(zero.value(), if n < 0 { up.value() } else { down.value() });
+                    assert_eq!(away.value(), if n < 0 { down.value() } else { up.value() });
+                }
+            }
+            // Zero denominator is rejected at construction (kalyx has no unchecked rational).
+            assert_eq!(
+                Rational::new(Integer::from(1_i64), Integer::from(0_i64), c)
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::Fault(FaultKind::DivisionByZero)
+            );
+            for exp in [-200_i64, 200_i64] {
+                let x = Rational::from(3_i64)
+                    .multiply(&pow2_rat(exp, c), c)
+                    .unwrap();
+                assert_eq!(
+                    round_rational(&x, 2, Rounding::NearestEven, c)
+                        .unwrap()
+                        .value(),
+                    &x
+                );
+            }
+        }
+
+        #[test]
+        fn rounding_agrees_with_an_independent_grid_search() {
+            let c = &mut eval_ctx();
+            let inputs = [
+                q(0, 1, c),
+                q(1, 3, c),
+                q(-1, 7, c),
+                q(5, 4, c),
+                q(-7, 4, c),
+                pow2_rat(-151, c),
+                Rational::from(3_i64)
+                    .multiply(&pow2_rat(113, c), c)
+                    .unwrap(),
+                q(17, 29, c),
+                q(-1_234_567, 10_000, c),
+            ];
+            for bits in [2_u32, 7, 31, 83] {
+                for x in &inputs {
+                    for mode in [
+                        Rounding::NearestEven,
+                        Rounding::Down,
+                        Rounding::Up,
+                        Rounding::TowardZero,
+                        Rounding::AwayFromZero,
+                    ] {
+                        let rounded = round_rational(x, bits, mode, c).unwrap();
+                        let expected = reference_round(x, bits, mode, c);
+                        assert_eq!(rounded.value(), &expected, "{x} at {bits} bits, {mode}");
+                        assert_eq!(
+                            rounded.relation(),
+                            expected.compare(x, c).unwrap(),
+                            "{x} at {bits}, {mode}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    mod boundaries {
+        use super::*;
+
+        #[test]
+        fn a_cap_while_deciding_a_guard_is_an_iteration_limit() {
+            let c = &mut eval_ctx();
+            let limited = prec(32, c).with_max_iterations(1, c).unwrap().to_string();
+            for source in ["1/(exp(x)-2)", "piecewise(defined(asin(exp(x))), 1, 2)"] {
+                let out = execute(&approx_req(&limited, "-", source, &["x = 1"]), c);
+                assert_eq!(
+                    out.result().as_ref().unwrap().state(),
+                    Some(MathState::IterationLimit),
+                    "{source}"
+                );
+            }
+            let out = execute(
+                &approx_req(
+                    "32",
+                    "-",
+                    "piecewise(defined(asin(exp(x))), 1, 2)",
+                    &["x = 1"],
+                ),
+                c,
+            );
+            let Ok(Settled::Value(Answer::RealBall(ans))) = out.result() else {
+                panic!("expected converged RealBall for piecewise guard");
+            };
+            assert!(ans.ball().contains(&q(2, 1, c), c).unwrap());
+        }
+
+        #[test]
+        fn adaptive_precision_domain_uncertainty_and_algorithm_limits() {
+            let c = &mut eval_ctx();
+            let cancel_out = execute(
+                &approx_req(
+                    "40",
+                    "-",
+                    "(sqrt(2+1/1000000000000000000000000000000)-sqrt(2))*1000000000000000000000000000000",
+                    &[],
+                ),
+                c,
+            );
+            let Ok(Settled::Value(Answer::RealBall(ans))) = cancel_out.result() else {
+                panic!("expected cancellation expression to converge");
+            };
+            assert!(
+                ans.working_bits() > 56,
+                "expected guard escalation > 56, got {}",
+                ans.working_bits()
+            );
+
+            let wide_x = execute(&approx_req("40", "-", "x", &["x = [1, 2]"]), c);
+            assert_eq!(
+                wide_x.result().as_ref().unwrap().state(),
+                Some(MathState::NotConverged)
+            );
+
+            let pole = execute(&approx_req("40", "-", "1/(x - 3/2)", &["x = [1, 2]"]), c);
+            assert_eq!(
+                pole.result().as_ref().unwrap().state(),
+                Some(MathState::Undecided)
+            );
+
+            let violated = execute(&approx_req("20", "x: positive", "0*x", &["x = -1"]), c);
+            assert_eq!(
+                violated.result().as_ref().unwrap_err().kind(),
+                ErrorKind::Fault(FaultKind::OutsideDomain)
+            );
+
+            let cap_prec = prec(40, c).with_max_iterations(1, c).unwrap().to_string();
+            let capped = execute(&approx_req(&cap_prec, "-", "exp(1)", &[]), c);
+            assert_eq!(
+                capped.result().as_ref().unwrap().state(),
+                Some(MathState::IterationLimit)
+            );
+
+            let cut_out = execute(
+                &approx_req("20", "-", "log(z)", &["z = ([-1, -1], [-1/100, 1/100])"]),
+                c,
+            );
+            assert_eq!(
+                cut_out.result().as_ref().unwrap().state(),
+                Some(MathState::NotConverged)
+            );
+            let cut = ComplexBall::new(
+                &RealBall::from_rational(&q(-1, 1, c), 80, c).unwrap(),
+                &RealBall::from_bounds(&q(-1, 100, c), &q(1, 100, c), 80, c).unwrap(),
+                c,
+            )
+            .unwrap();
+            let log_cut = dispatch_complex(ComplexKernel::Log, &cut, &prec(20, c), 80, c).unwrap();
+            assert_eq!(log_cut.status(), NumericStatus::InsufficientPrecision);
+            assert_eq!(
+                log_cut
+                    .enclosure()
+                    .unwrap()
+                    .imaginary()
+                    .lower()
+                    .compare(&q(-3, 1, c), c)
+                    .unwrap(),
+                Ordering::Less
+            );
+            assert_eq!(
+                log_cut
+                    .enclosure()
+                    .unwrap()
+                    .imaginary()
+                    .upper()
+                    .compare(&q(3, 1, c), c)
+                    .unwrap(),
+                Ordering::Greater
+            );
+        }
+    }
+
+    mod resources {
+        use super::*;
+
+        #[test]
+        fn numerical_limits_cancellation_and_deadline_are_errors() {
+            let req = approx_req("24", "-", "sin(1)", &[]);
+
+            let mut none = Context::new(Limits::new().with_max_work(0), CancelFlag::new());
+            let out_none = execute(&req, &mut none);
+            assert_eq!(
+                out_none.result().as_ref().unwrap_err().kind(),
+                ErrorKind::ResourceLimit
+            );
+            assert_eq!(
+                out_none
+                    .result()
+                    .as_ref()
+                    .unwrap_err()
+                    .exceeded()
+                    .unwrap()
+                    .id(),
+                &LimitId::Field(LimitField::Work)
+            );
+
+            let flag = CancelFlag::new();
+            flag.cancel();
+            let mut cancelled = Context::new(Limits::new(), flag);
+            assert_eq!(
+                execute(&req, &mut cancelled)
+                    .result()
+                    .as_ref()
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::Cancelled
+            );
+
+            let mut expired = Context::with_observers(
+                Limits::new(),
+                Box::new(FixedClock(10)),
+                Box::new(CancelFlag::new()),
+            )
+            .with_deadline(10);
+            assert_eq!(
+                execute(&req, &mut expired)
+                    .result()
+                    .as_ref()
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::DeadlineExceeded
+            );
+
+            let c = &mut eval_ctx();
+            let p24 = prec(24, c);
+            let mut tight =
+                Context::new(Limits::new().with_max_integer_bits(16), CancelFlag::new());
+            assert_eq!(
+                p24.with_guard_bits(0, 0, &mut tight).unwrap_err().kind(),
+                ErrorKind::ResourceLimit
+            );
+            assert_eq!(
+                Precision::new(0, Rounding::NearestEven, c)
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::Fault(FaultKind::OutsideDomain)
+            );
+            assert_eq!(
+                p24.with_tolerances(&q(0, 1, c), &q(0, 1, c), c)
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::Fault(FaultKind::OutsideDomain)
+            );
+            assert_eq!(
+                round_rational(&q(1, 3, c), 20, Rounding::Down, c)
+                    .unwrap()
+                    .relation(),
+                Ordering::Less
+            );
+        }
+
+        #[test]
+        fn exact_facts_tight_rounding_and_request_budget_boundaries() {
+            let c = &mut eval_ctx();
+            let large_out = execute(
+                &approx_req(
+                    "20",
+                    "x: integer",
+                    "x",
+                    &["x = 1267650600228229401496703205377"],
+                ),
+                c,
+            );
+            assert!(matches!(
+                large_out.result(),
+                Ok(Settled::Value(Answer::RealBall(_)))
+            ));
+
+            // Kalyx assesses enclosure width against tolerances: at `bits = 3`
+            // with default guards (`16..256`), `working_bits = 19` already gives
+            // width `2^-20 < 1/1_000_000` and certifies identical 3-bit endpoint
+            // rounding; with `guards: 0..0`, the 3-bit enclosure width exceeds
+            // `1/1_000_000` and settles to `NotConverged`.
+            let tight_prec = prec(3, c)
+                .with_tolerances(&q(1, 1_000_000, c), &q(0, 1, c), c)
+                .unwrap();
+            let third_out = execute(&approx_req(&tight_prec.to_string(), "-", "1/3", &[]), c);
+            let Ok(Settled::Value(Answer::RealBall(third_ans))) = third_out.result() else {
+                panic!("expected 1/3 enclosure to satisfy width tolerance at working_bits = 19");
+            };
+            assert_eq!(third_ans.working_bits(), 19);
+            assert_ne!(
+                third_ans
+                    .ball()
+                    .width(c)
+                    .unwrap()
+                    .compare(&q(1, 1_000_000, c), c)
+                    .unwrap(),
+                Ordering::Greater
+            );
+            let r_lo =
+                round_rational(third_ans.ball().lower(), 3, Rounding::NearestEven, c).unwrap();
+            let r_hi =
+                round_rational(third_ans.ball().upper(), 3, Rounding::NearestEven, c).unwrap();
+            assert_eq!(r_lo.value(), r_hi.value());
+
+            let no_guard_prec = tight_prec.with_guard_bits(0, 0, c).unwrap();
+            let unescalated = execute(&approx_req(&no_guard_prec.to_string(), "-", "1/3", &[]), c);
+            assert_eq!(
+                unescalated.result().as_ref().unwrap().state(),
+                Some(MathState::NotConverged)
+            );
+
+            let req = approx_req("24", "-", "sin(1)", &[]);
+            let mut measured =
+                Context::new(Limits::new().with_max_work(50_000_000), CancelFlag::new());
+            let expected = execute(&req, &mut measured);
+            let expected_line = serialize(&expected, &mut eval_ctx()).unwrap();
+            let work = measured.work_used();
+            assert!(work > 0);
+
+            let mut exact = Context::new(Limits::new().with_max_work(work), CancelFlag::new());
+            let exact_out = execute(&req, &mut exact);
+            assert_eq!(exact.work_used(), work);
+            assert_eq!(
+                serialize(&exact_out, &mut eval_ctx()).unwrap(),
+                expected_line
+            );
+
+            let mut short = Context::new(Limits::new().with_max_work(work - 1), CancelFlag::new());
+            let short_err = execute(&req, &mut short).into_result().unwrap_err();
+            assert_eq!(short_err.kind(), ErrorKind::ResourceLimit);
+            assert_eq!(
+                short_err.exceeded().unwrap().id(),
+                &LimitId::Field(LimitField::Work)
+            );
+
+            let zero = RealBall::from_rational(&q(0, 1, c), 8, c).unwrap();
+            let mut tight_exp = Context::new(Limits::new().with_max_exponent(1), CancelFlag::new());
+            let root_err = zero.root(2, 8, &mut tight_exp).unwrap_err();
+            assert_eq!(root_err.kind(), ErrorKind::ResourceLimit);
+            assert_eq!(
+                root_err.exceeded().unwrap().id(),
+                &LimitId::Field(LimitField::Exponent)
+            );
+        }
+    }
+}
