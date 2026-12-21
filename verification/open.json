@@ -11,59 +11,11 @@
       "contract": "docs/components/numbers/contract.md"
     },
     {
-      "item": "src/coefficient/prime.rs#PrimeField::add",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the u32 prime-field core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/numbers/contract.md"
-    },
-    {
-      "item": "src/coefficient/prime.rs#PrimeField::inverse",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the u32 prime-field core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/numbers/contract.md"
-    },
-    {
-      "item": "src/coefficient/prime.rs#PrimeField::modulus",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the u32 prime-field core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/numbers/contract.md"
-    },
-    {
-      "item": "src/coefficient/prime.rs#PrimeField::mul",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the u32 prime-field core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/numbers/contract.md"
-    },
-    {
       "item": "src/coefficient/prime.rs#PrimeField::new",
       "kind": "code",
       "verified_state": "neither",
       "carrier": "The proof gate does not yet support library-model differential checking for `Integer` (`num-bigint`).",
       "stage": "0.4",
-      "contract": "docs/components/numbers/contract.md"
-    },
-    {
-      "item": "src/coefficient/prime.rs#PrimeField::sub",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the u32 prime-field core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/numbers/contract.md"
-    },
-    {
-      "item": "src/coefficient/prime.rs#PrimeResidue::value",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the u32 prime-field core remain to be completed in release 0.3.",
-      "stage": "0.3",
       "contract": "docs/components/numbers/contract.md"
     },
     {

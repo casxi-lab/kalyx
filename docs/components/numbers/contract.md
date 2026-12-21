@@ -34,6 +34,14 @@ release 0.2. Its Lean specification, with those of the rationals, the prime
 fields, the integers, the residue rings, the maps and the number fields, is in
 `verification/Kalyx/Spec/Fields/`; its statements are registered and proved,
 as [requirements and statements](#requirements-and-statements) lists. The
+machine-word prime-field core in `src/coefficient/prime.rs` (`PrimeField::modulus`,
+`PrimeResidue::value`, `PrimeField::add`, `PrimeField::sub`, `PrimeField::mul`,
+and `PrimeField::inverse`) is at tier A3 (implementation proved) under the
+registered formal proof target `prime-field` in `verification/targets.json`,
+with refinement statements and proofs in
+`verification/Kalyx/Statements/PrimeField/` and
+`verification/Kalyx/Proofs/PrimeField/Operations.lean`, and all statements
+recorded as proved in `verification/statements.json`. The
 first caller in the library is the [term core](../terms/contract.md), whose
 numbers, coefficients and constants are rationals; the
 [polynomials](../polynomials/contract.md) over $\mathbb{Q}$ reach their
@@ -1879,7 +1887,10 @@ literal scanner iterates over characters. The kernels of
 `src/number/arithmetic.rs` and `src/number/power.rs` use `match` instead of
 combinators with closures and instead of `if let`, and have at most one loop
 each; `log2_upper` in `src/number/power.rs` is a `const fn` over machine
-integers. No proof target is registered for this component.
+integers. For this component, the machine-word prime-field core in
+`src/coefficient/prime.rs` is registered as the formal proof target
+`prime-field` in `verification/targets.json`; no proof target is registered for
+the rationals or the remaining coefficient modules.
 
 The integer kernel in `src/number/integer.rs` is written to follow the
 provable subset of the krepi convention, its constructs R1 to R7, its loop
@@ -1916,8 +1927,14 @@ stated:
 The kernel is not a proof target, so the module list does not hold it.
 
 The prime fields are written in the provable subset of the krepi convention,
-its constructs R1 to R7, its loop shapes and its design rules, and are
-shaped for a proof of the four kernels; they have not been extracted. The
+its constructs R1 to R7, its loop shapes and its design rules. The six
+machine-word functions in `src/coefficient/prime.rs` (`PrimeField::modulus`,
+`PrimeResidue::value`, and the four arithmetic kernels `PrimeField::add`,
+`sub`, `mul` and `inverse`) are extracted and registered as formal proof target
+`prime-field` in `verification/targets.json`, with refinement proofs in
+`verification/Kalyx/Proofs/PrimeField/Operations.lean`; the constructor,
+primality helpers and charging trait implementations in `src/coefficient/prime/`
+have not been extracted. The
 kernels and the constructor are in `src/coefficient/prime.rs` and the
 methods of the coefficient traits in its child
 `src/coefficient/prime/traits.rs`: `add` and `inverse` name both a kernel
@@ -2005,22 +2022,18 @@ src/coefficient
 
 ## Open obligations
 
-The machine-word prime field (`PrimeField`) is planned for tier A3
-(implementation proved). The six machine-word arithmetic functions in
-`src/coefficient/prime.rs` remain open for proof registration in release 0.3;
-the six constructor and primality functions in `src/coefficient/prime.rs` and
-the charging trait implementations in `src/coefficient/prime` are deferred to
-release 0.4 because library-model differential checking and precondition checks
-are not yet implemented in the proof gate.
+The machine-word prime-field core (`src/coefficient/prime.rs`) is proved at
+tier A3 under the registered formal target `prime-field`
+(`verification/targets.json`), covering all six machine-word functions in
+`start_from` (`PrimeField::modulus`, `PrimeResidue::value`, `PrimeField::add`,
+`PrimeField::sub`, `PrimeField::mul`, and `PrimeField::inverse`). The six
+constructor and primality functions in `src/coefficient/prime.rs` and the
+charging trait implementations in `src/coefficient/prime` remain open and
+deferred to release 0.4 because library-model differential checking and
+precondition checks are not yet implemented in the proof gate.
 
 | Obligation | Kind | Verified state | Carrier | Stage |
 | --- | --- | --- | --- | --- |
-| `src/coefficient/prime.rs#PrimeField::add` | `code` | Neither | Proof target registration and Lean refinement proof for the u32 prime-field core remain to be completed in release 0.3. | `0.3` |
-| `src/coefficient/prime.rs#PrimeField::sub` | `code` | Neither | Proof target registration and Lean refinement proof for the u32 prime-field core remain to be completed in release 0.3. | `0.3` |
-| `src/coefficient/prime.rs#PrimeField::mul` | `code` | Neither | Proof target registration and Lean refinement proof for the u32 prime-field core remain to be completed in release 0.3. | `0.3` |
-| `src/coefficient/prime.rs#PrimeField::inverse` | `code` | Neither | Proof target registration and Lean refinement proof for the u32 prime-field core remain to be completed in release 0.3. | `0.3` |
-| `src/coefficient/prime.rs#PrimeField::modulus` | `code` | Neither | Proof target registration and Lean refinement proof for the u32 prime-field core remain to be completed in release 0.3. | `0.3` |
-| `src/coefficient/prime.rs#PrimeResidue::value` | `code` | Neither | Proof target registration and Lean refinement proof for the u32 prime-field core remain to be completed in release 0.3. | `0.3` |
 | `src/coefficient/prime.rs#PrimeField::new` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Integer` (`num-bigint`). | `0.4` |
 | `src/coefficient/prime.rs#not_prime` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Integer` (`num-bigint`). | `0.4` |
 | `src/coefficient/prime.rs#integer` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Integer` (`num-bigint`). | `0.4` |
