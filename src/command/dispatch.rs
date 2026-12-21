@@ -167,10 +167,12 @@ pub(super) enum CommandOperation {
     Ball,
     /// `round`: exact dyadic rounding of a closed rational with comparison relation.
     Round,
+    /// `approx`: certified numerical enclosure evaluation of an expression with explicit precision, scope, and bindings.
+    Approx,
 }
 
 /// The dispatch table: each operation and its name.
-pub(super) const OPERATIONS: [(&str, CommandOperation); 68] = [
+pub(super) const OPERATIONS: [(&str, CommandOperation); 69] = [
     ("eval", CommandOperation::Eval),
     ("expand", CommandOperation::Expand),
     ("diff", CommandOperation::Diff),
@@ -239,6 +241,7 @@ pub(super) const OPERATIONS: [(&str, CommandOperation); 68] = [
     ("precision", CommandOperation::Precision),
     ("ball", CommandOperation::Ball),
     ("round", CommandOperation::Round),
+    ("approx", CommandOperation::Approx),
 ];
 
 /// The signature with one required role `"embedding"`.
@@ -571,6 +574,25 @@ const ROUND_SIGNATURE: Signature = Signature {
     ],
 };
 
+/// The signature of `approx`: required `"precision"`, required `"scope"`, and
+/// repeatable `"binding"` (`NAME = EXPR` or ball literal), giving arity >= 3.
+const APPROX_SIGNATURE: Signature = Signature {
+    roles: &[
+        Role {
+            name: "precision",
+            presence: Presence::Required,
+        },
+        Role {
+            name: "scope",
+            presence: Presence::Required,
+        },
+        Role {
+            name: "binding",
+            presence: Presence::Repeatable,
+        },
+    ],
+};
+
 /// The names of the nested categories: the fixed steps of the library that
 /// an operation enters and that are not operations of the dispatch table. A
 /// nested frame of an error takes the name of the operation that its step
@@ -608,7 +630,7 @@ pub(super) fn lookup(name: &str) -> Result<(&'static str, CommandOperation)> {
     Err(Error::new(
         FaultKind::Unsupported,
         None,
-        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball and round",
+        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round and approx",
     ))
 }
 
@@ -676,6 +698,7 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         CommandOperation::Precision => PRECISION_SIGNATURE,
         CommandOperation::Ball => BALL_SIGNATURE,
         CommandOperation::Round => ROUND_SIGNATURE,
+        CommandOperation::Approx => APPROX_SIGNATURE,
     }
 }
 
@@ -759,6 +782,7 @@ pub(super) fn run(
         CommandOperation::Precision => super::numerical::precision(name, &table, request, context),
         CommandOperation::Ball => super::numerical::ball(name, &table, request, context),
         CommandOperation::Round => super::numerical::round(name, &table, request, context),
+        CommandOperation::Approx => super::numerical::approx(name, &table, request, context),
     }
 }
 

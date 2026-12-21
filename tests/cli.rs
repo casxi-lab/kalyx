@@ -657,3 +657,198 @@ fn argument_mode_numerical_command_negative_cases_and_invalid_interval() {
         assert!(output.stdout.is_empty());
     }
 }
+
+#[test]
+fn argument_mode_runs_approx_and_matches_library_byte_for_byte() {
+    let limits = Limits::new().with_max_work(50_000_000);
+    let positive_and_state_cases: [(&str, &[&str], Request); 6] = [
+        (
+            "approx-arity-3-pi",
+            &[
+                "--limits",
+                "max_work=50000000",
+                "--operand",
+                "precision=40",
+                "--operand",
+                "scope=-",
+                "approx",
+                "pi",
+            ],
+            Request::new("approx", "", "pi")
+                .with_operand("precision", "40")
+                .with_operand("scope", "-"),
+        ),
+        (
+            "approx-arity-3-complex",
+            &[
+                "--limits",
+                "max_work=50000000",
+                "--operand",
+                "precision=32",
+                "--operand",
+                "scope=-",
+                "approx",
+                "sqrt(-4) + 1",
+            ],
+            Request::new("approx", "", "sqrt(-4) + 1")
+                .with_operand("precision", "32")
+                .with_operand("scope", "-"),
+        ),
+        (
+            "approx-arity-4-expr-binding",
+            &[
+                "--limits",
+                "max_work=50000000",
+                "--operand",
+                "precision=32",
+                "--operand",
+                "scope=x: positive",
+                "--operand",
+                "binding=x=1/2",
+                "approx",
+                "sin(x)",
+            ],
+            Request::new("approx", "", "sin(x)")
+                .with_operand("precision", "32")
+                .with_operand("scope", "x: positive")
+                .with_operand("binding", "x=1/2"),
+        ),
+        (
+            "approx-arity-5-two-bindings",
+            &[
+                "--limits",
+                "max_work=50000000",
+                "--operand",
+                "precision=32",
+                "--operand",
+                "scope=a: real, b: positive",
+                "--operand",
+                "binding=a=0",
+                "--operand",
+                "binding=b=8",
+                "approx",
+                "exp(a) + rootn(b, 3)",
+            ],
+            Request::new("approx", "", "exp(a) + rootn(b, 3)")
+                .with_operand("precision", "32")
+                .with_operand("scope", "a: real, b: positive")
+                .with_operand("binding", "a=0")
+                .with_operand("binding", "b=8"),
+        ),
+        (
+            "approx-state-not-converged",
+            &[
+                "--limits",
+                "max_work=50000000",
+                "--operand",
+                "precision=bits: 30; rounding: nearest; abs: 1/1000000; rel: 1/1000000; guards: 0..16; iterations: 100",
+                "--operand",
+                "scope=-",
+                "--operand",
+                "binding=x=[1, 2]",
+                "approx",
+                "x",
+            ],
+            Request::new("approx", "", "x")
+                .with_operand(
+                    "precision",
+                    "bits: 30; rounding: nearest; abs: 1/1000000; rel: 1/1000000; guards: 0..16; iterations: 100",
+                )
+                .with_operand("scope", "-")
+                .with_operand("binding", "x=[1, 2]"),
+        ),
+        (
+            "approx-state-iteration-limit",
+            &[
+                "--limits",
+                "max_work=50000000",
+                "--operand",
+                "precision=bits: 40; rounding: nearest; abs: 1/1000000000000; rel: 0; guards: 16..16; iterations: 1",
+                "--operand",
+                "scope=-",
+                "approx",
+                "exp(1)",
+            ],
+            Request::new("approx", "", "exp(1)")
+                .with_operand(
+                    "precision",
+                    "bits: 40; rounding: nearest; abs: 1/1000000000000; rel: 0; guards: 16..16; iterations: 1",
+                )
+                .with_operand("scope", "-"),
+        ),
+    ];
+
+    for (label, args, req) in positive_and_state_cases {
+        let output = run(args, b"");
+        assert_eq!(status(&output), 0, "{label}: {}", stderr(&output));
+        assert!(output.stderr.is_empty(), "{label}: {}", stderr(&output));
+        let expected = entry_line(&req, limits).expect("library line");
+        assert_eq!(output.stdout, expected, "{label}");
+    }
+
+    let negative_cases: [(&str, &[&str], Request, &[u8]); 3] = [
+        (
+            "approx-invalid-binding",
+            &[
+                "--operand",
+                "precision=32",
+                "--operand",
+                "scope=-",
+                "--operand",
+                "binding=bad",
+                "approx",
+                "x",
+            ],
+            Request::new("approx", "", "x")
+                .with_operand("precision", "32")
+                .with_operand("scope", "-")
+                .with_operand("binding", "bad"),
+            b"error-at\t0\t0\t0\tInvalidBinding\t",
+        ),
+        (
+            "approx-invalid-interval",
+            &[
+                "--operand",
+                "precision=32",
+                "--operand",
+                "scope=-",
+                "--operand",
+                "binding=x=[2, 1]",
+                "approx",
+                "x",
+            ],
+            Request::new("approx", "", "x")
+                .with_operand("precision", "32")
+                .with_operand("scope", "-")
+                .with_operand("binding", "x=[2, 1]"),
+            b"error-at\t0\t0\t0\tInvalidInterval\t",
+        ),
+        (
+            "approx-outside-domain",
+            &[
+                "--operand",
+                "precision=32",
+                "--operand",
+                "scope=x: positive",
+                "--operand",
+                "binding=x=-1",
+                "approx",
+                "x",
+            ],
+            Request::new("approx", "", "x")
+                .with_operand("precision", "32")
+                .with_operand("scope", "x: positive")
+                .with_operand("binding", "x=-1"),
+            b"error\t0\t0\t0\tOutsideDomain\t",
+        ),
+    ];
+
+    for (label, args, req, prefix) in negative_cases {
+        let output = run(args, b"");
+        assert_eq!(status(&output), 1, "{label}");
+        assert!(output.stderr.is_empty(), "{label}: {}", stderr(&output));
+        assert!(output.stdout.starts_with(prefix), "{label}");
+        let expected = entry_line(&req, Limits::new()).expect("library line");
+        assert_eq!(output.stdout, expected, "{label}");
+    }
+}

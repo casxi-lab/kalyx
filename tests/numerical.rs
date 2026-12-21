@@ -1040,3 +1040,102 @@ fn insufficient_precision_is_only_constructed_in_result_assessment() {
         "InsufficientPrecision must only be constructed in src/numerical/result.rs, found in {non_result_sites:?}"
     );
 }
+
+/// Mechanical structural check (zero floating point in field-9 & command numerical
+/// implementation):
+/// 1. `src/command/numerical.rs` (and `src/numerical/framework.rs`) contain ZERO
+///    floating-point type identifiers (`f32`, `f64`, `binary64`, `Binary64`) and
+///    ZERO floating-point formatting traits (`LowerExp`, `UpperExp`) in
+///    production tokens.
+/// 2. `src/command/numerical.rs` contains ZERO floating-point format specifiers
+///    (`{:.`, `{:e`, `{:E`, `{:.*`, `{:0.`, `{:+e`, `{:+E`) or float-to-decimal
+///    formatting calls anywhere in its source.
+#[test]
+fn command_numerical_module_has_zero_floating_point_types_or_formatting() {
+    let files = load_production_src_tokens();
+    let forbidden_idents = [
+        "f32",
+        "f64",
+        "binary64",
+        "Binary64",
+        "LowerExp",
+        "UpperExp",
+        "to_bits",
+        "from_bits",
+    ];
+    for target in ["src/command/numerical.rs", "src/numerical/framework.rs"] {
+        let (_, tokens) = files
+            .iter()
+            .find(|(rel, _)| rel == target)
+            .unwrap_or_else(|| panic!("missing {target}"));
+        let mut hits = Vec::new();
+        for tok in tokens {
+            if let Tok::Ident(name) = tok
+                && forbidden_idents.contains(&name.as_str())
+            {
+                hits.push(name.clone());
+            }
+        }
+        assert!(
+            hits.is_empty(),
+            "{target} must not reference floating-point types or formatting entries: {hits:?}"
+        );
+    }
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let src = fs::read_to_string(root.join("src/command/numerical.rs")).unwrap();
+    for forbidden_fmt in [
+        "{:.",
+        "{:e",
+        "{:E",
+        "{:.*",
+        "{:0.",
+        "{:+e",
+        "{:+E",
+        "format_args!(",
+    ] {
+        assert!(
+            !src.contains(forbidden_fmt),
+            "src/command/numerical.rs must not contain float formatting entry {forbidden_fmt:?}"
+        );
+    }
+    // Also verify no floating-point literals (e.g. `1.0`, `1e-5`) appear in code
+    // lines (outside comments and string literals).
+    for (line_no, raw_line) in src.lines().enumerate() {
+        let code = raw_line.split("//").next().unwrap_or("");
+        let mut in_str = false;
+        let mut escape = false;
+        let bytes = code.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if in_str {
+                if escape {
+                    escape = false;
+                } else if b == b'\\' {
+                    escape = true;
+                } else if b == b'"' {
+                    in_str = false;
+                }
+                i += 1;
+                continue;
+            }
+            if b == b'"' {
+                in_str = true;
+                i += 1;
+                continue;
+            }
+            if b == b'.'
+                && i > 0
+                && bytes[i - 1].is_ascii_digit()
+                && bytes.get(i + 1).is_some_and(u8::is_ascii_digit)
+            {
+                panic!(
+                    "src/command/numerical.rs:{} contains a floating-point literal: {raw_line}",
+                    line_no + 1
+                );
+            }
+            i += 1;
+        }
+    }
+}

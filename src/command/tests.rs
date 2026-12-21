@@ -91,7 +91,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
 // its order, and no other name after the first of them, so it changes with
 // the table.
 #[test]
-fn the_dispatch_table_holds_all_sixty_eight_operations() {
+fn the_dispatch_table_holds_all_sixty_nine_operations() {
     assert_eq!(
         OPERATIONS,
         [
@@ -163,6 +163,7 @@ fn the_dispatch_table_holds_all_sixty_eight_operations() {
             ("precision", CommandOperation::Precision),
             ("ball", CommandOperation::Ball),
             ("round", CommandOperation::Round),
+            ("approx", CommandOperation::Approx),
         ]
     );
     for (name, operation) in OPERATIONS {
@@ -216,6 +217,7 @@ fn the_dispatch_table_holds_all_sixty_eight_operations() {
             "precision" => "`Answer::Precision`",
             "ball" => "`Answer::RealBall` or `Answer::ComplexBall`",
             "round" => "`Answer::RoundedReal`",
+            "approx" => "`Answer::RealBall`, `Answer::ComplexBall`, or `Settled::State`",
             _ => "`Answer::Term`",
         };
         let expected_since = if i < 3 {
@@ -1338,7 +1340,7 @@ fn every_nested_category_writes_its_frame_in_the_location() {
 /// $B = 181 + K + Q + M + 20 + d \cdot (N + 22)$.
 const K: u64 = 24;
 const Q: u64 = 24;
-const M: u64 = 708;
+const M: u64 = 716;
 const N: u64 = 20;
 const B: u64 = 181 + K + Q + M + 20 + (NESTED_FRAMES as u64) * (N + 22);
 
@@ -1737,10 +1739,10 @@ fn longest_message() -> u64 {
 // operation; the contract states these values and $B$.
 #[test]
 fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
-    assert_eq!(B, 999);
+    assert_eq!(B, 1_007);
     const { assert!(B <= 65_536) };
     assert_eq!(longest_message(), M, "the longest message of the sources");
-    assert!(CONTRACT.contains("$B = 999$"), "the contract states B");
+    assert!(CONTRACT.contains("$B = 1007$"), "the contract states B");
     let d = NESTED_FRAMES as u64;
     for (quantity, value) in [("K", K), ("Q", Q), ("M", M), ("d", d), ("N", N)] {
         let stated = format!("${quantity} = {value}$");
@@ -2477,7 +2479,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
 // command-contract completeness wording invariants together.
 #[test]
 fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
-    the_dispatch_table_holds_all_sixty_eight_operations();
+    the_dispatch_table_holds_all_sixty_nine_operations();
     the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape();
     assert!(
         CONTRACT.contains("An answer whose completeness is partial or unsolved,"),
@@ -2528,8 +2530,8 @@ fn value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass() {
     a_fallback_line_with_d_nested_frames_fits_its_bound();
 }
 
-// Checks the 41 value kinds, all 68 registered operations, updated
-// fallback-line bounds (M = 708, B = 999 <= 65,536), and public API lists.
+// Checks the 41 value kinds, all 69 registered operations, updated
+// fallback-line bounds (M = 716, B = 1,007 <= 65,536), and public API lists.
 #[test]
 fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
     value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass();
@@ -2538,12 +2540,12 @@ fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
         "| Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |",
     );
     assert_eq!(rows.len(), 41);
-    assert_eq!(OPERATIONS.len(), 68);
-    assert_eq!((M, B), (708, 999));
+    assert_eq!(OPERATIONS.len(), 69);
+    assert_eq!((M, B), (716, 1_007));
 }
 
-// Verifies the 68-operation dispatch table, 41 value kinds, fallback-line
-// bounds (M = 708, B = 999 <= 65,536), nested category invariants (`ineq` in
+// Verifies the 69-operation dispatch table, 41 value kinds, fallback-line
+// bounds (M = 716, B = 1,007 <= 65,536), nested category invariants (`ineq` in
 // `OPERATIONS`, `CATEGORY_NAMES` disjoint), and public API lists (`real_sets`,
 // `Endpoint`).
 #[test]
@@ -4334,4 +4336,250 @@ fn numerical_answer_lines_serialize_with_exact_limits_and_cancellation() {
             assert_eq!(c_ctx.retained(), Storage::ZERO, "case {case_id}");
         }
     }
+}
+
+#[test]
+fn approx_routes_through_single_precision_driver_and_registry_kernel_slots() {
+    use crate::numerical::driver::{driver_call_count, reset_driver_call_count};
+    use crate::numerical::framework::{
+        registry_numerical_slot_counts, reset_registry_numerical_counters,
+    };
+
+    // Every one of the 11 registered functions must invoke both the single
+    // precision driver (`escalate_precision` via `approximate`) and its exact
+    // registry kernel slot in `dispatch_registered`.
+    let calls: [(&str, &str, usize); 11] = [
+        ("sin", "sin(1/2)", 0),
+        ("cos", "cos(1/2)", 1),
+        ("tan", "tan(1/2)", 2),
+        ("asin", "asin(1/2)", 3),
+        ("acos", "acos(1/2)", 4),
+        ("atan", "atan(1/2)", 5),
+        ("exp", "exp(1/2)", 6),
+        ("log", "log(2)", 7),
+        ("sqrt", "sqrt(2)", 8),
+        ("rootn", "rootn(9/4, 3)", 9),
+        ("abs", "abs(pi - 4)", 10),
+    ];
+
+    for (label, expr, expected_slot) in calls {
+        reset_driver_call_count();
+        reset_registry_numerical_counters();
+
+        let req = Request::new("approx", "", expr)
+            .with_operand("precision", "32")
+            .with_operand("scope", "-");
+        let mut c = context(Limits::new().with_max_work(50_000_000));
+        let outcome = execute(&req, &mut c);
+        assert!(
+            matches!(outcome.result(), Ok(Settled::Value(Answer::RealBall(_)))),
+            "{label}: expected converged RealBall, got {:?}",
+            outcome.result()
+        );
+        assert_eq!(
+            driver_call_count(),
+            1,
+            "{label}: approx must call the single precision driver exactly once"
+        );
+        let counts = registry_numerical_slot_counts();
+        assert!(
+            counts[expected_slot] >= 1,
+            "{label}: expected registry slot {expected_slot} to be hit, got {counts:?}"
+        );
+    }
+
+    // Complex registered call also routes through driver + dispatch_registered.
+    reset_driver_call_count();
+    reset_registry_numerical_counters();
+    let req = Request::new("approx", "", "exp(i) + sin(1 + i)")
+        .with_operand("precision", "32")
+        .with_operand("scope", "-");
+    let mut c = context(Limits::new().with_max_work(50_000_000));
+    let outcome = execute(&req, &mut c);
+    assert!(matches!(
+        outcome.result(),
+        Ok(Settled::Value(Answer::ComplexBall(_)))
+    ));
+    assert_eq!(driver_call_count(), 1);
+    let counts = registry_numerical_slot_counts();
+    assert!(counts[0] >= 1, "sin slot not hit: {counts:?}");
+    assert!(counts[6] >= 1, "exp slot not hit: {counts:?}");
+}
+
+#[test]
+fn field9_work_charging_and_component_order() {
+    // Verifies deterministic total `serialize` work charging (integer scratch
+    // work + output byte charges) for real-ball and complex-ball `approx`
+    // lines, exact boundary `max_work = W` vs `W - 1`, and real-before-imag
+    // charging order.
+    let cases: [(&str, Request); 4] = [
+        (
+            "approx-exact-real",
+            Request::new("approx", "", "3/2")
+                .with_operand("precision", "53")
+                .with_operand("scope", "-"),
+        ),
+        (
+            "approx-nonterminating-real",
+            Request::new("approx", "", "1/3")
+                .with_operand("precision", "20")
+                .with_operand("scope", "-"),
+        ),
+        (
+            "approx-pi-30",
+            Request::new("approx", "", "pi")
+                .with_operand("precision", "30")
+                .with_operand("scope", "-"),
+        ),
+        (
+            "approx-complex",
+            Request::new("approx", "", "1/3 + 2*i/7")
+                .with_operand("precision", "24")
+                .with_operand("scope", "-"),
+        ),
+    ];
+
+    for (label, req) in cases {
+        let mut exec_ctx = context(Limits::new().with_max_work(50_000_000));
+        let outcome = execute(&req, &mut exec_ctx);
+        assert!(outcome.result().is_ok(), "{label}");
+
+        let mut c1 = context(Limits::new().with_max_work(10_000_000));
+        let line1 = serialize(&outcome, &mut c1).unwrap();
+        let w1 = c1.work_used();
+
+        let mut c2 = context(Limits::new().with_max_work(10_000_000));
+        let line2 = serialize(&outcome, &mut c2).unwrap();
+        let w2 = c2.work_used();
+
+        assert_eq!(line1, line2, "{label}: deterministic bytes");
+        assert_eq!(w1, w2, "{label}: deterministic total work");
+        assert!(
+            w1 > line1.len() as u64,
+            "{label}: total work ({w1}) must exceed byte count ({}) due to integer field-9 charges",
+            line1.len()
+        );
+
+        let mut exact = context(
+            Limits::new()
+                .with_max_work(w1)
+                .with_max_output_bytes(line1.len() as u64),
+        );
+        assert_eq!(serialize(&outcome, &mut exact).unwrap(), line1, "{label}");
+        assert_eq!(exact.work_used(), w1, "{label}");
+        assert_eq!(exact.output_used(), line1.len() as u64, "{label}");
+
+        let mut short = context(Limits::new().with_max_work(w1 - 1));
+        let err = serialize(&outcome, &mut short).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{label}");
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Work),
+            "{label}"
+        );
+    }
+
+    // Real component is computed strictly before imaginary component for complex-ball:
+    // comparing work of `([1/3, 1/3], [0, 0])` vs `([1/3, 1/3], [1/7, 1/7])` shows
+    // additional scratch integer work from the imaginary component.
+    let mut c = context(Limits::new().with_max_work(10_000_000));
+    let out_zero_im = execute(
+        &Request::new("ball", "", "24")
+            .with_operand("real_lower", "1/3")
+            .with_operand("real_upper", "1/3")
+            .with_operand("imag_lower", "0")
+            .with_operand("imag_upper", "0"),
+        &mut c,
+    );
+    let out_nonzero_im = execute(
+        &Request::new("ball", "", "24")
+            .with_operand("real_lower", "1/3")
+            .with_operand("real_upper", "1/3")
+            .with_operand("imag_lower", "1/7")
+            .with_operand("imag_upper", "1/7"),
+        &mut c,
+    );
+    let mut s1 = context(Limits::new().with_max_work(10_000_000));
+    let l1 = serialize(&out_zero_im, &mut s1).unwrap();
+    let mut s2 = context(Limits::new().with_max_work(10_000_000));
+    let l2 = serialize(&out_nonzero_im, &mut s2).unwrap();
+    let scratch_zero_im = s1.work_used() - (l1.len() as u64);
+    let scratch_nonzero_im = s2.work_used() - (l2.len() as u64);
+    assert!(
+        scratch_nonzero_im > scratch_zero_im,
+        "imaginary component must charge additional scratch work: {scratch_nonzero_im} vs {scratch_zero_im}"
+    );
+}
+
+#[test]
+fn stateless_and_cosigned_line_kinds_remain_invariant() {
+    // 1. Stateless `serialize` emits strictly the 5 stateless line kinds.
+    let expected_stateless = ["value", "state", "error", "error-at", "answer"];
+    for tag in expected_stateless {
+        let needle = format!("b\"{tag}\"");
+        assert!(
+            LINE.contains(&needle),
+            "src/command/line.rs must emit line kind {tag}"
+        );
+    }
+    assert!(
+        !LINE.contains("b\"approx\""),
+        "approx must not introduce a new line kind"
+    );
+
+    // 2. Co-signed contract table lists strictly the 6 line kinds.
+    let line_rows = table_rows(
+        CONTRACT,
+        "| Kind | Release 0.1 | Release 0.2 | Release 0.3 |",
+    );
+    let contract_kinds: Vec<String> = line_rows
+        .iter()
+        .map(|row| row[0].replace('`', ""))
+        .collect();
+    assert_eq!(
+        contract_kinds,
+        vec!["value", "state", "error", "answer", "error-at", "committed"]
+    );
+
+    // 3. Live `approx` outcomes use only existing `answer` (9 fields), `state`
+    // (5 fields), and `error`/`error-at` (11/12 fields) line kinds.
+    let mut c = context(Limits::new().with_max_work(50_000_000));
+    let ok_out = execute(
+        &Request::new("approx", "", "pi")
+            .with_operand("precision", "30")
+            .with_operand("scope", "-"),
+        &mut c,
+    );
+    let ok_line = String::from_utf8(serialize(&ok_out, &mut c).unwrap()).unwrap();
+    let ok_fields = fields_of(&ok_line);
+    assert_eq!(ok_fields[0], "answer");
+    assert_eq!(ok_fields.len(), 9);
+
+    let state_out = execute(
+        &Request::new("approx", "", "x")
+            .with_operand(
+                "precision",
+                "bits: 30; rounding: nearest; abs: 1/1000000; rel: 1/1000000; guards: 0..16; iterations: 100",
+            )
+            .with_operand("scope", "-")
+            .with_operand("binding", "x = [1, 2]"),
+        &mut c,
+    );
+    let state_line = String::from_utf8(serialize(&state_out, &mut c).unwrap()).unwrap();
+    let state_fields = fields_of(&state_line);
+    assert_eq!(state_fields[0], "state");
+    assert_eq!(state_fields.len(), 5);
+    assert_eq!(state_fields[4], "NotConverged");
+
+    let err_out = execute(
+        &Request::new("approx", "", "x")
+            .with_operand("precision", "30")
+            .with_operand("scope", "-")
+            .with_operand("binding", "bad_binding"),
+        &mut c,
+    );
+    let err_line = String::from_utf8(serialize(&err_out, &mut c).unwrap()).unwrap();
+    let err_fields = fields_of(&err_line);
+    assert_eq!(err_fields[0], "error-at");
+    assert_eq!(err_fields.len(), 12);
 }
