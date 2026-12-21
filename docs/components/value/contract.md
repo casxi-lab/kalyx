@@ -21,11 +21,18 @@ output lines to [input syntax and semantics](../../semantics.md#value-kinds),
 and canonical wire serialization and digests to
 [stable value encoding and digests](../encoding/contract.md).
 
-**Status.** Planned for release 0.3; no Rust implementation module exists in
-this repository yet. Existing `Answer` variants (23 variants) and `Outcome`
-accessors in the [command entry](../command/contract.md) remain unchanged. The
-requirement IDs `COL-R01` through `COL-R20` are carried from the reference
-collection contract at
+**Status.** The value-model core (`src/value.rs`, `src/value/kind.rs`,
+`src/value/polynomial.rs`, and the isolated private atom adapter
+`src/value/atom.rs`) is implemented for the extensible value-kind registry
+(42 active built-in kinds: all 41 existing kinds currently in
+`docs/semantics.md#value-kinds` plus `polynomial` `0x4E`, together with the 4
+reserved non-constructible slots), closed five-ring `ErasedPolynomial`, unified
+`Truth` helpers, and cached $O(1)$ `Storage` accounting on `Value`. The
+`binary64` value wrapper, collection values (`Tree<Atom>`), and controlled
+iteration remain planned for release 0.3. Existing `Answer` variants (23
+variants) and `Outcome` accessors in the [command entry](../command/contract.md)
+remain unchanged. The requirement IDs `COL-R01` through `COL-R20` are carried
+from the reference collection contract at
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/collections/requirements.md`
 and are never renumbered or reused.
 
@@ -91,14 +98,17 @@ and are never renumbered or reused.
   without trait objects (`dyn`), closures, or interior mutability, so the
   collection tree and text core remain extractable into Lean 4 at tier A3.
 - **Isolated non-subset atom adapter.** Non-collection atom payloads that
-  require type erasure (`Box<dyn AtomPayload>` with `TypeId` downcasting) are
-  confined to a single private adapter module that is explicitly excluded from
-  the provable subset module list.
-- **Reserved future slots.** Four slots are pre-registered as non-constructible
-  in release 0.3: `quantity` (`0xC0`, release 0.7), `date` (`0xC1`, release
-  0.7), `distribution` (`0xC2`, release 0.6), and `geometry` (`0xC3`, release
-  0.7). Any attempt to construct or decode a reserved slot in release 0.3 fails
-  with `FaultKind::Unsupported`.
+  require type erasure (`Box<dyn AtomPayload>` with `core::any::{Any, TypeId}`
+  downcasting) are confined to the single private module `src/value/atom.rs`,
+  which is explicitly excluded from the provable subset module list.
+- **Reserved future slots.** Four slots are pre-registered in `RESERVED_SLOTS`
+  as non-constructible in release 0.3 with no constructor entry point:
+  `quantity` (`0xC0`, target release 0.7), `date` (`0xC1`, target release 0.7),
+  `distribution` (`0xC2`, target release 0.6), and `geometry` (`0xC3`, target
+  release 0.7). Any attempt to construct, register as constructible, or decode
+  a reserved slot in release 0.3 fails with `FaultKind::Unsupported`, while
+  unassigned wire tags fail `resolve_constructible_tag` with
+  `FaultKind::InvalidEncoding`.
 - **Unchanged command surface.** `kalyx::command::Answer` (23 variants) and the
   existing `Outcome` accessors are not altered by the value-model skeleton.
 
@@ -124,6 +134,24 @@ and are never renumbered or reused.
   on two `ErasedPolynomial` values from different variants or with unequal
   parent rings (`same_parent == false`) fail with
   `FaultKind::VariableMismatch`.
+- **Storage cost of `ErasedPolynomial` (`0x4E`) versus bare
+  `PolynomialRing::storage`.** An `ErasedPolynomial` value carries its parent
+  ring and variable name on the wire (`0x4E`), so `ErasedPolynomial::storage`
+  charges the variable name length $\ell$ for **both zero and constant
+  polynomials** plus the parent coefficient-ring header, keeping wire length
+  $O(\mathrm{storage})$ under `ENC-R07`:
+  - Polynomial body: `ring.storage(poly)`, plus `(0, l)` when `poly.is_zero()`
+    (giving `(1, 4 + l)` for a zero polynomial; nonzero constant and
+    positive-degree polynomials already include $\ell$ in
+    `PolynomialRing::storage`).
+  - Parent coefficient-ring header added via `saturating_add`: `(0, 0)` for
+    `Rationals` and `Integers`; `(1, |p| + 4)` for `PrimeField(p)`;
+    `modulus.storage()` for `ResidueRing`; and `field.storage()` for
+    `NumberField`.
+  - Bare `PolynomialRing::storage` in `src/polynomial/terms.rs` is left
+    unchanged at `(1, 4)` for the zero polynomial (preserving the release 0.2
+    polynomial contract formula for bare polynomials without an embedded
+    value-layer parent header).
 - **No nested polynomial rings in 0.3.** No value kind in release 0.3 uses
   `PolynomialRing<K>` or `MultivariateRing<K>` as its coefficient ring
   (`multivariate-ring` and `multivariate-polynomial` are over `Rationals`, and
@@ -138,11 +166,14 @@ and are never renumbered or reused.
   `Truth::Unknown` is the third value and has display keyword `unknown` without
   an input literal.
 - **Two equalities and three-valued `equal`.** Rust `PartialEq` and `Eq`
-  (`==`) compare stored forms as a total two-valued equality (for example,
-  `Truth::Unknown == Truth::Unknown` is `true`, matching test assertions and
-  canonical representation equality). The user-level structural equality
-  operation `equal` returns `Truth` (`True` and `False` are reliable; `Unknown`
-  carries no information):
+  (`==`) on `Truth`, `truth_stored_eq`, and charged `Value::stored_eq` compare
+  stored forms as a total two-valued equality (for example,
+  `Truth::Unknown == Truth::Unknown` and `truth_stored_eq(Truth::Unknown,
+  Truth::Unknown)` are `true`, matching test assertions and canonical
+  representation equality). The user-level structural equality operation
+  (`truth_equal` and `Value::equal`) returns `Truth` (`True` and `False` are
+  reliable; `Unknown` carries no information), with `TRUTH_STORAGE =
+  Storage::new(1, 1)` for wrapped `Truth` values:
   - Values of different kinds are `Truth::False`, with no implicit conversion
     across kinds.
   - Same-kind collections with differing lengths (`list`, `tuple`, `text`) or
@@ -405,16 +436,27 @@ When the implementation modules land, their test suites must cover:
 
 ## Extractability
 
-No Rust module of this component is implemented yet, so this contract has no
-`paths` block at this stage. When the implementation lands:
+The implemented value-model core modules follow the
+[provable Rust subset](../../conventions/provable-subset.md) (explicit `while`
+index loops with at most one loop per helper, no closures or iterator
+combinators, no interior mutability, no `static mut`, and no `cfg` attributes
+outside `#[cfg(test)]` modules) and are checked by the `subset` step of
+`cargo xtask check` at tier A2 (specification checked; not part of the tier A3
+coverage ratchet):
 
-- The value-model core (`ErasedPolynomial`, `MapKey`, `Storage` accounting) is
-  planned for tier A2 (specification checked).
+```paths
+src/value.rs
+src/value/kind.rs
+src/value/polynomial.rs
+```
+
+- `src/value/atom.rs` is intentionally excluded from the `paths` block above
+  and lies outside the provable subset because it isolates
+  `Box<dyn AtomPayload>` and `core::any::{Any, TypeId}` downcasting, which the
+  pinned Charon and Aeneas extraction pipeline does not translate.
 - The `dyn`-free collection tree and text core (`Tree<Atom>`) is planned for
-  tier A3 (implementation proved) and will be listed in the `paths` block of
-  this section.
-- The single private atom type-erasure adapter module will remain excluded from
-  the `paths` block and outside the provable subset.
+  tier A3 (implementation proved) and will join the `paths` block when
+  implemented.
 
 ## Current deviations
 

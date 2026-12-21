@@ -1,0 +1,316 @@
+//! Extensible value model: static value-kind registry, reserved slots,
+//! erased univariate polynomials, unified three-valued truth, and cached
+//! $O(1)$ logical storage cost.
+//!
+//! A [`Value`] pairs a [`KindDescriptor`], a cached exact logical [`Storage`]
+//! cost so [`StorageCost::storage`] runs in $O(1)$ time without traversing
+//! nested payloads, and an isolated type-erased atom payload
+//! (`src/value/atom.rs`, intentionally excluded from the provable subset).
+//! Adding a new value kind registers a [`KindDescriptor`] without modifying a
+//! central enumeration of all value variants.
+//!
+//! Booleans are unified into the single shared [`Truth`] kind (`0x23`); there
+//! is no independent `boolean` kind. Four future value kinds (`quantity`,
+//! `date`, `distribution`, and `geometry`) are pre-registered in
+//! [`RESERVED_SLOTS`] (`0xC0..=0xC3`) with no constructor entry point and
+//! reject construction with [`FaultKind::Unsupported`].
+//!
+//! The rules of this module are stated in the component contract,
+//! `docs/components/value/contract.md`.
+
+mod atom;
+mod kind;
+mod polynomial;
+#[cfg(test)]
+mod tests;
+
+use std::fmt;
+use std::rc::Rc;
+
+use crate::context::{Storage, StorageCost};
+use crate::term::Term;
+use crate::{Context, Error, FaultKind, LimitScope, Result, Truth};
+
+use atom::AtomBox;
+
+pub use atom::AtomPayload;
+pub use kind::{
+    KIND_POLYNOMIAL, KIND_TERM, KIND_TRUTH, KindDescriptor, KindId, KindOrigin, KindRegistry,
+    RESERVED_SLOTS, ReservedSlot, TagClass, VALUE_KINDS, classify_tag, find_kind, find_kind_by_tag,
+    find_reserved, find_reserved_by_tag, is_kind_name, resolve_constructible_name,
+    resolve_constructible_tag,
+};
+pub use polynomial::{BaseScalarRing, ErasedPolynomial};
+
+/// Logical storage cost of a unified [`Truth`] value: 1 node and 1 logical
+/// byte.
+pub const TRUTH_STORAGE: Storage = Storage::new(1, 1);
+
+/// Work units charged to admit, clone, or enter equality on a [`Value`].
+const VALUE_CHARGE: u64 = 1;
+
+/// Embeds a two-valued `bool` into the unified [`Truth`] type.
+#[must_use]
+pub const fn truth_from_bool(value: bool) -> Truth {
+    if value { Truth::True } else { Truth::False }
+}
+
+/// Extracts a definite two-valued `bool` from a unified [`Truth`] value,
+/// returning `None` on [`Truth::Unknown`].
+#[must_use]
+pub const fn truth_to_bool(value: Truth) -> Option<bool> {
+    match value {
+        Truth::True => Some(true),
+        Truth::False => Some(false),
+        Truth::Unknown => None,
+    }
+}
+
+/// User-level three-valued structural equality on unified [`Truth`] values.
+///
+/// `truth_equal(Truth::True, Truth::True)` is `Truth::True`,
+/// `truth_equal(Truth::False, Truth::False)` is `Truth::True`,
+/// differing definite truth values yield `Truth::False`, and whenever either
+/// operand is `Truth::Unknown`, the result is `Truth::Unknown`.
+#[must_use]
+pub const fn truth_equal(left: Truth, right: Truth) -> Truth {
+    match (left, right) {
+        (Truth::True, Truth::True) | (Truth::False, Truth::False) => Truth::True,
+        (Truth::True, Truth::False) | (Truth::False, Truth::True) => Truth::False,
+        (Truth::Unknown, _) | (_, Truth::Unknown) => Truth::Unknown,
+    }
+}
+
+/// Stored-form two-valued equality on unified [`Truth`] values, matching
+/// Rust `PartialEq`/`Eq` (where `Truth::Unknown` equals `Truth::Unknown`).
+#[must_use]
+pub const fn truth_stored_eq(left: Truth, right: Truth) -> bool {
+    matches!(
+        (left, right),
+        (Truth::True, Truth::True)
+            | (Truth::False, Truth::False)
+            | (Truth::Unknown, Truth::Unknown)
+    )
+}
+
+/// Shared immutable inner envelope of a [`Value`].
+struct ValueInner {
+    descriptor: KindDescriptor,
+    storage: Storage,
+    payload: AtomBox,
+}
+
+/// A dynamically typed runtime value in kalyx's extensible value model.
+///
+/// Each `Value` caches its exact logical [`Storage`] cost so
+/// [`StorageCost::storage`] runs in $O(1)$ time without traversing children,
+/// and clones in $O(1)$ time through reference counting. Equality operations
+/// ([`Value::equal`] and [`Value::stored_eq`]) always compare structure
+/// deterministically under a [`Context`] without using pointer identity.
+#[derive(Clone)]
+pub struct Value(Rc<ValueInner>);
+
+impl Value {
+    /// Constructs a `Value` of the unified `truth` kind (`0x23`).
+    ///
+    /// # Errors
+    ///
+    /// Returns `ResourceLimit` when `max_nodes`, `max_storage_bytes`, or
+    /// `max_work` is exceeded, and `Cancelled` or `DeadlineExceeded` on
+    /// interruption.
+    pub fn from_truth(value: Truth, context: &mut Context) -> Result<Self> {
+        Self::from_atom(KIND_TRUTH, value, context)
+    }
+
+    /// Constructs a `Value` of the `term` kind (`0x00`).
+    ///
+    /// # Errors
+    ///
+    /// As [`from_truth`](Self::from_truth).
+    pub fn from_term(term: Term, context: &mut Context) -> Result<Self> {
+        Self::from_atom(KIND_TERM, term, context)
+    }
+
+    /// Constructs a `Value` of the `polynomial` kind (`0x4E`) from an
+    /// [`ErasedPolynomial`].
+    ///
+    /// # Errors
+    ///
+    /// As [`from_truth`](Self::from_truth).
+    pub fn from_polynomial(polynomial: ErasedPolynomial, context: &mut Context) -> Result<Self> {
+        Self::from_atom(KIND_POLYNOMIAL, polynomial, context)
+    }
+
+    /// Constructs a `Value` from a validated [`KindDescriptor`] and an
+    /// [`AtomPayload`], caching its logical storage cost for $O(1)$ queries.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Fault(Unsupported)` if `descriptor` names a reserved slot,
+    /// `Fault(InvalidEncoding)` if its tag lies outside `0x00..=0xBF`,
+    /// `Fault(Internal)` if `payload.atom_storage().nodes == 0`,
+    /// `ResourceLimit` when storage or work limits are exceeded, and
+    /// `Cancelled` or `DeadlineExceeded` on interruption.
+    pub fn from_atom<T: AtomPayload>(
+        descriptor: KindDescriptor,
+        payload: T,
+        context: &mut Context,
+    ) -> Result<Self> {
+        if find_reserved_by_tag(descriptor.tag()).is_some()
+            || find_reserved(descriptor.name()).is_some()
+        {
+            return Err(Error::new(
+                FaultKind::Unsupported,
+                None,
+                "reserved value-kind slot is not constructible in this release",
+            ));
+        }
+        if descriptor.tag() > 0xBF {
+            return Err(Error::new(
+                FaultKind::InvalidEncoding,
+                None,
+                "value-kind tag lies outside the constructible data partition",
+            ));
+        }
+        let storage = payload.atom_storage();
+        if storage.nodes == 0 {
+            return Err(Error::new(
+                FaultKind::Internal,
+                None,
+                "atom payload reported zero storage nodes",
+            ));
+        }
+        context.check_storage(storage, LimitScope::Value)?;
+        context.charge(VALUE_CHARGE)?;
+        Ok(Self(Rc::new(ValueInner {
+            descriptor,
+            storage,
+            payload: AtomBox::new(payload),
+        })))
+    }
+
+    /// Clones this value in $O(1)$ time after checking its cached storage cost
+    /// against `context` and charging one work unit.
+    ///
+    /// # Errors
+    ///
+    /// As [`from_truth`](Self::from_truth).
+    pub fn clone_checked(&self, context: &mut Context) -> Result<Self> {
+        context.check_storage(self.0.storage, LimitScope::Value)?;
+        context.charge(VALUE_CHARGE)?;
+        Ok(Self(Rc::clone(&self.0)))
+    }
+
+    /// The static descriptor of this value's kind.
+    #[must_use]
+    pub fn descriptor(&self) -> KindDescriptor {
+        self.0.descriptor
+    }
+
+    /// The canonical identifier of this value's kind.
+    #[must_use]
+    pub fn kind_id(&self) -> KindId {
+        self.0.descriptor.id()
+    }
+
+    /// The canonical registry name of this value's kind.
+    #[must_use]
+    pub fn kind_name(&self) -> &'static str {
+        self.0.descriptor.name()
+    }
+
+    /// The canonical 1-byte wire tag of this value's kind.
+    #[must_use]
+    pub fn kind_tag(&self) -> u8 {
+        self.0.descriptor.tag()
+    }
+
+    /// Extracts the underlying [`Truth`] when this value has kind `truth`.
+    #[must_use]
+    pub fn as_truth(&self) -> Option<Truth> {
+        if self.0.descriptor.tag() != KIND_TRUTH.tag() {
+            return None;
+        }
+        self.0.payload.downcast_ref::<Truth>().copied()
+    }
+
+    /// Borrows the underlying [`Term`] when this value has kind `term`.
+    #[must_use]
+    pub fn as_term(&self) -> Option<&Term> {
+        if self.0.descriptor.tag() != KIND_TERM.tag() {
+            return None;
+        }
+        self.0.payload.downcast_ref::<Term>()
+    }
+
+    /// Borrows the underlying [`ErasedPolynomial`] when this value has kind
+    /// `polynomial`.
+    #[must_use]
+    pub fn as_polynomial(&self) -> Option<&ErasedPolynomial> {
+        if self.0.descriptor.tag() != KIND_POLYNOMIAL.tag() {
+            return None;
+        }
+        self.0.payload.downcast_ref::<ErasedPolynomial>()
+    }
+
+    /// Downcasts the underlying atom payload to `&T` when its concrete type
+    /// matches `T`.
+    #[must_use]
+    pub fn downcast_atom<T: 'static>(&self) -> Option<&T> {
+        self.0.payload.downcast_ref::<T>()
+    }
+
+    /// User-level three-valued structural equality between two values, charged
+    /// deterministically against `context` without pointer-identity shortcuts.
+    ///
+    /// Values of different kinds are always [`Truth::False`]. For `truth`,
+    /// `equal(Truth::True, Truth::True)` is `Truth::True` and any operand
+    /// `Truth::Unknown` yields `Truth::Unknown`.
+    ///
+    /// # Errors
+    ///
+    /// Returns any request failure or limit error observed on `context`.
+    pub fn equal(&self, other: &Self, context: &mut Context) -> Result<Truth> {
+        context.charge(VALUE_CHARGE)?;
+        if self.0.descriptor.tag() != other.0.descriptor.tag() {
+            return Ok(Truth::False);
+        }
+        self.0.payload.value_equal(&other.0.payload, context)
+    }
+
+    /// Stored-form two-valued equality between two values, charged
+    /// deterministically against `context` without pointer-identity shortcuts.
+    ///
+    /// Unlike [`equal`](Self::equal), stored-form equality is total and
+    /// two-valued (for example, `Truth::Unknown` equals `Truth::Unknown`).
+    ///
+    /// # Errors
+    ///
+    /// Returns any request failure or limit error observed on `context`.
+    pub fn stored_eq(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        context.charge(VALUE_CHARGE)?;
+        if self.0.descriptor.tag() != other.0.descriptor.tag() {
+            return Ok(false);
+        }
+        self.0.payload.stored_eq(&other.0.payload, context)
+    }
+}
+
+impl StorageCost for Value {
+    /// Returns the cached exact logical `(nodes, bytes)` cost in $O(1)$ time.
+    fn storage(&self) -> Storage {
+        self.0.storage
+    }
+}
+
+impl fmt::Debug for Value {
+    /// A shallow $O(1)$ debug view showing kind name, wire tag, and cached
+    /// storage cost without traversing nested payloads.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Value")
+            .field("kind", &self.0.descriptor.name())
+            .field("tag", &self.0.descriptor.tag())
+            .field("storage", &self.0.storage)
+            .finish_non_exhaustive()
+    }
+}

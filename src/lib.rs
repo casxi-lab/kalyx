@@ -44,6 +44,9 @@
 //! The [`numerical`] module holds exact dyadic rounding, precision settings,
 //! certified real and complex enclosures, the evaluation target trait and
 //! elementary kernel dispatch, and numerical result types.
+//! The [`value`] module holds the extensible value-kind registry, reserved
+//! future slots, closed five-ring erased univariate polynomials, unified
+//! three-valued truth helpers, and cached-cost runtime values.
 //! The [`command`] module holds the command entry:
 //! [`execute`] runs a [`Request`] under a context and returns its
 //! [`Outcome`], and [`command::serialize`] writes an outcome as the line
@@ -79,6 +82,7 @@ mod shared;
 pub mod syntax;
 pub mod term;
 mod test_support;
+pub mod value;
 
 pub use command::{Outcome, Request, execute};
 pub use context::{Context, Limits};

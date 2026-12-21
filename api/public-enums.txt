@@ -15,6 +15,7 @@
 # change.
 
 Answer src/command.rs
+BaseScalarRing src/value/polynomial.rs
 Binary64Class src/binary64.rs
 Binary64ScalarOutcome src/binary64/elementary.rs
 CallClass src/term.rs
@@ -23,6 +24,7 @@ ComplexKernel src/numerical/framework.rs
 CondShape src/term.rs
 CrtResult src/number/integer.rs
 Endpoint src/real_sets.rs
+ErasedPolynomial src/value/polynomial.rs
 ErrorClass src/error.rs
 ErrorKind src/error.rs
 Evidence src/shared.rs
@@ -30,6 +32,7 @@ ExactQuotient src/number/integer.rs
 FaultKind src/error.rs
 Guarantee src/shared.rs
 IntervalOutcome src/binary64/interval.rs
+KindOrigin src/value/kind.rs
 LimitAmount src/error.rs
 LimitField src/error.rs
 LimitId src/error.rs
@@ -48,6 +51,7 @@ RingQuotient src/coefficient.rs
 Rounding src/numerical.rs
 ScalarStatus src/binary64/elementary.rs
 Settled src/error.rs
+TagClass src/value/kind.rs
 TermKind src/term.rs
 Truth src/shared.rs
 ZeroTest src/coefficient.rs exhaustive
