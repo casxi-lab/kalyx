@@ -6,9 +6,9 @@ public import Kalyx.Spec.Encoding.Tags
 # Stable value encoding: Part 1 values, canonicalization, costs, and limits
 
 This module specifies the 44 constructible Part 1 value kinds, canonicalization
-prior to encoding, exact `(nodes, bytes)` storage cost formulas aligned with
-`Kalyx.Spec.Value.Cost` and the nine-field `Kalyx.Spec.Value.Limits`, and the
-`ErasedPolynomial` (`0x4E`) variable-name cost rule:
+prior to encoding, the exact `(nodes, bytes)` storage cost of every kind as the
+library charges it, the receiving limits, and the parameter `Reval` that stands
+for the parts this specification does not model:
 
 * `AlgNumber` models real and complex algebraic numbers with canonical
   `(minPoly, rootIndex)` identity and an optional transient isolating hint
@@ -18,12 +18,16 @@ prior to encoding, exact `(nodes, bytes)` storage cost formulas aligned with
 * `ErasedPoly` models the closed five-ring erased univariate polynomial
   (`Rationals`, `PrimeField`, `NumberField`, `Integers`, `ResidueRing`).
   Both zero and constant erased polynomials charge the variable name length
-  `l` (`(1, 4 + l)` plus parent ring header cost) so wire length remains
-  `O(cost)` even for zero polynomials with long variable names, while bare
-  `PolynomialRing.storage` in `Kalyx.Spec.Polynomials.Storage` stays `(1, 4)`.
+  `l` once, on top of the parent ring header (nothing for `Q` and `Z`), so
+  wire length remains `O(cost)` even for zero polynomials with long variable
+  names, while bare `PolynomialRing.storage` in
+  `Kalyx.Spec.Polynomials.Storage` stays `(1, 4)`.
 * `Part1Value` covers all 44 Part 1 constructible value kinds (`0x00..=0x24`,
   `0x40..=0x43`, `0x4C`, `0x4E`, `0x4F`), excluding snapshots and exact
   matrices.
+* `Reval` answers for the opaque payloads, for irreducibility and roots, and
+  for the isolating data that decoding recomputes; `WireLimits` joins the
+  receiving limits with the fixed widths of the library's integer fields.
 -/
 
 @[expose] public section
@@ -39,7 +43,7 @@ open Kalyx.Spec.Value
 instance instDecidableStringLt (a b : String) : Decidable (stringLt a b) :=
   inferInstanceAs (Decidable (compareString a b = .lt))
 
-/-! ## Named constants, rounding modes, and finite binary64 -/
+/-! ## Named constants, rounding modes, finite binary64, and property masks -/
 
 /-- Exact named mathematical constants (`0x18`). -/
 inductive NamedConstant where
@@ -64,6 +68,7 @@ inductive RoundingMode where
   | towardPositive
   | towardNegative
   | towardZero
+  | awayFromZero
   deriving DecidableEq, Repr
 
 /-- Wire byte of a `RoundingMode`. -/
@@ -72,6 +77,7 @@ def RoundingMode.byte : RoundingMode -> Byte
   | .towardPositive => 0x01
   | .towardNegative => 0x02
   | .towardZero => 0x03
+  | .awayFromZero => 0x04
 
 /-- Decode a `RoundingMode` byte. -/
 def RoundingMode.ofByte : Byte -> Dec RoundingMode
@@ -79,6 +85,7 @@ def RoundingMode.ofByte : Byte -> Dec RoundingMode
   | 0x01 => .ok .towardPositive
   | 0x02 => .ok .towardNegative
   | 0x03 => .ok .towardZero
+  | 0x04 => .ok .awayFromZero
   | _ => .error .invalid
 
 /-- A validated finite IEEE 754 binary64 bit pattern (`bits < 2 ^ 64` and
@@ -87,6 +94,26 @@ structure FiniteBinary64 where
   bits : Nat
   finite : isFiniteBinary64Bits bits = true
   deriving DecidableEq, Repr
+
+/-- The 26 class masks that an assumption about one symbol can leave: the
+non-empty intersections of the masks of the nine properties (63, 31, 7, 10, 20,
+11, 21, 1, 62) and of their complements in 63, without 63 itself, which records
+no assumption. -/
+def propertyMasks : List Nat :=
+  [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 16, 20, 21, 24, 30, 31, 32, 33, 40, 42, 43, 48, 52, 53,
+    56, 62]
+
+/-- The class mask of one entry of an assumption scope (`0x4F`): one of the 26
+masks of `propertyMasks`, never `0` (a contradiction) or `63` (no assumption). -/
+structure PropertyMask where
+  bits : Nat
+  valid : propertyMasks.contains bits = true
+  deriving DecidableEq, Repr
+
+/-- Decode the 1-byte mask of a scope entry; every byte outside `propertyMasks`
+fails with `invalid`. -/
+def PropertyMask.ofByte (b : Byte) : Dec PropertyMask :=
+  if h : propertyMasks.contains b = true then .ok (PropertyMask.mk b h) else .error .invalid
 
 /-! ## Algebraic number canonical identity -/
 
@@ -177,8 +204,8 @@ def AlgNumber.Canonical (a : AlgNumber) : Prop :=
 
 /-! ## Closed five-ring erased univariate polynomials (`0x4E`) -/
 
-/-- Element of an embedded algebraic number field represented as sorted
-rational terms in the generator of degree `< deg`. -/
+/-- Element of a number field represented as sorted rational terms of degree
+`< deg` in the generator, whose name is always `a` and is not encoded. -/
 structure NfCoeff (deg : Nat) where
   terms : List (Prod Nat RawFraction)
   sorted : terms.Pairwise fun a b => a.1 < b.1
@@ -198,18 +225,21 @@ def NfCoeff.Canonical {deg : Nat} (c : NfCoeff deg) : Prop :=
   forall t, List.Mem t c.terms -> Ne t.2.num 0 /\ t.2.Reduced
 
 /-- Closed five-ring erased univariate polynomial (`0x4E`, matching
-`ErasedPolynomial` in `docs/components/value/contract.md`). -/
+`ErasedPolynomial` in `docs/components/value/contract.md`). A number field
+carries its minimal polynomial and an optional embedding, the index of the root
+that the generator denotes; a residue ring may have modulus `1`, whose only
+polynomial is zero. -/
 inductive ErasedPoly where
   | rationals (var : Ident) (terms : List (Prod Nat RawFraction))
       (sorted : terms.Pairwise fun a b => a.1 < b.1)
   | primeField (modulus : Nat) (mod_ge2 : 2 <= modulus) (var : Ident)
       (terms : List (Prod Nat Nat)) (sorted : terms.Pairwise fun a b => a.1 < b.1)
-  | numberField (gen : Ident) (minPoly : AlgMinPoly) (rootIndex : Nat) (var : Ident)
+  | numberField (minPoly : AlgMinPoly) (embedding : Option Nat) (var : Ident)
       (terms : List (Prod Nat (NfCoeff minPoly.deg)))
       (sorted : terms.Pairwise fun a b => a.1 < b.1)
   | integers (var : Ident) (terms : List (Prod Nat Int))
       (sorted : terms.Pairwise fun a b => a.1 < b.1)
-  | residueRing (modulus : Nat) (mod_ge2 : 2 <= modulus) (var : Ident)
+  | residueRing (modulus : Nat) (mod_pos : 1 <= modulus) (var : Ident)
       (terms : List (Prod Nat Nat)) (sorted : terms.Pairwise fun a b => a.1 < b.1)
   deriving DecidableEq, Repr
 
@@ -242,7 +272,7 @@ def ErasedPoly.ring : ErasedPoly -> BaseScalarRing
 def ErasedPoly.var : ErasedPoly -> Ident
   | .rationals v .. => v
   | .primeField _ _ v .. => v
-  | .numberField _ _ _ v .. => v
+  | .numberField _ _ v .. => v
   | .integers v .. => v
   | .residueRing _ _ v .. => v
 
@@ -267,8 +297,8 @@ def ErasedPoly.canonicalize : ErasedPoly -> ErasedPoly
   | .primeField p hp v ts hs =>
     .primeField p hp v (canonModTerms p ts)
       (pairwise_map_filter_deg (fun r => r % p) (fun t => t.2 != 0) hs)
-  | .numberField g mp ri v ts hs =>
-    .numberField g mp.canonicalize ri v (canonNfTerms ts)
+  | .numberField mp emb v ts hs =>
+    .numberField mp.canonicalize emb v (canonNfTerms ts)
       (pairwise_map_filter_deg NfCoeff.canonicalize (fun t => !t.2.terms.isEmpty) hs)
   | .integers v ts hs =>
     .integers v (canonIntTerms ts) (hs.filter _)
@@ -281,7 +311,7 @@ strictly nonzero canonical coefficients in every stored term. -/
 def ErasedPoly.Canonical : ErasedPoly -> Prop
   | .rationals _ ts _ => forall t, List.Mem t ts -> Ne t.2.num 0 /\ t.2.Reduced
   | .primeField p _ _ ts _ => forall t, List.Mem t ts -> 0 < t.2 /\ t.2 < p
-  | .numberField _ mp _ _ ts _ =>
+  | .numberField mp _ _ ts _ =>
     mp.Canonical /\ forall t, List.Mem t ts -> t.2.Canonical /\ Ne t.2.terms []
   | .integers _ ts _ => forall t, List.Mem t ts -> Ne t.2 0
   | .residueRing m _ _ ts _ => forall t, List.Mem t ts -> 0 < t.2 /\ t.2 < m
@@ -290,7 +320,10 @@ def ErasedPoly.Canonical : ErasedPoly -> Prop
 
 /-- Part 1 data values covering all 44 Part 1 constructible value kinds
 (`0x00..=0x24`, `0x40..=0x43`, `0x4C`, `0x4E`, `0x4F`). Snapshots and exact
-matrices are excluded. -/
+matrices are excluded. A numerical value carries every field that its Rust type
+compares: the seven fields of `Precision`, the precision of the ball itself
+(one for each part of a complex ball) beside the requested and working bits,
+the method, and the relation of a rounded value to its exact value. -/
 inductive Part1Value where
   | number (f : RawFraction)
   | polynomial (p : ErasedPoly)
@@ -302,16 +335,18 @@ inductive Part1Value where
   | evidence (e : Evidence)
   | query (t : Truth) (e : Evidence) (payload : List UInt8)
   | relation (comp : Completeness) (payload : List UInt8)
-  | precision (bits : Nat) (bits_pos : 1 <= bits) (mode : RoundingMode) (guardBits : Nat)
+  | precision (bits : Nat) (bits_pos : 1 <= bits) (mode : RoundingMode)
+      (absTol relTol : RawFraction) (initialGuard maxGuard maxIterations : Nat)
   | realBall (lo hi : RawFraction) (le : lo.toRat <= hi.toRat)
-      (guarantee : Guarantee) (bits workingBits : Nat)
-      (bits_pos : 1 <= bits) (wb_ge : bits <= workingBits)
+      (guarantee : Guarantee) (bits workingBits ballBits : Nat)
+      (bits_pos : 1 <= bits) (wb_ge : bits <= workingBits) (method : NumericMethod)
   | complexBall (reLo reHi imLo imHi : RawFraction)
       (re_le : reLo.toRat <= reHi.toRat) (im_le : imLo.toRat <= imHi.toRat)
-      (guarantee : Guarantee) (bits workingBits : Nat)
-      (bits_pos : 1 <= bits) (wb_ge : bits <= workingBits)
+      (guarantee : Guarantee) (bits workingBits reBits imBits : Nat)
+      (bits_pos : 1 <= bits) (wb_ge : bits <= workingBits) (method : NumericMethod)
   | roundedReal (val : RawFraction) (mode : RoundingMode) (bits : Nat) (bits_pos : 1 <= bits)
-  | assumptionScope (entries : List (Prod Ident (List UInt8)))
+      (relation : Ordering)
+  | assumptionScope (entries : List (Prod Ident PropertyMask))
       (sorted : entries.Pairwise fun a b => stringLt a.1.name b.1.name)
   | structured (kind : StructuredKind) (payload : List UInt8)
   deriving DecidableEq, Repr
@@ -353,16 +388,17 @@ def Part1Value.canonicalize : Part1Value -> Part1Value
   | .evidence e => .evidence e
   | .query t e bs => .query t e bs
   | .relation c bs => .relation c bs
-  | .precision bits hpos mode gb => .precision bits hpos mode gb
-  | .realBall lo hi hle g bits wb hpos hwb =>
+  | .precision bits hpos mode atol rtol ig mg it =>
+    .precision bits hpos mode atol.reduce rtol.reduce ig mg it
+  | .realBall lo hi hle g bits wb bb hpos hwb m =>
     .realBall lo.reduce hi.reduce (by rw [lo.toRat_reduce, hi.toRat_reduce]; exact hle)
-      g bits wb hpos hwb
-  | .complexBall rlo rhi ilo ihi hre him g bits wb hpos hwb =>
+      g bits wb bb hpos hwb m
+  | .complexBall rlo rhi ilo ihi hre him g bits wb rb ib hpos hwb m =>
     .complexBall rlo.reduce rhi.reduce ilo.reduce ihi.reduce
       (by rw [rlo.toRat_reduce, rhi.toRat_reduce]; exact hre)
       (by rw [ilo.toRat_reduce, ihi.toRat_reduce]; exact him)
-      g bits wb hpos hwb
-  | .roundedReal val mode bits hpos => .roundedReal val.reduce mode bits hpos
+      g bits wb rb ib hpos hwb m
+  | .roundedReal val mode bits hpos r => .roundedReal val.reduce mode bits hpos r
   | .assumptionScope es hs => .assumptionScope es hs
   | .structured sk bs => .structured sk bs
 
@@ -378,7 +414,7 @@ def Part1Value.Canonical : Part1Value -> Prop
   | .evidence _ => True
   | .query .. => True
   | .relation .. => True
-  | .precision .. => True
+  | .precision _ _ _ atol rtol .. => atol.Reduced /\ rtol.Reduced
   | .realBall lo hi .. => lo.Reduced /\ hi.Reduced
   | .complexBall rlo rhi ilo ihi .. =>
     rlo.Reduced /\ rhi.Reduced /\ ilo.Reduced /\ ihi.Reduced
@@ -389,6 +425,147 @@ def Part1Value.Canonical : Part1Value -> Prop
 /-- Canonical sameness of Part 1 values (`ENC-R01`): equal canonical forms. -/
 def Part1Value.Same (v w : Part1Value) : Prop :=
   v.canonicalize = w.canonicalize
+
+/-! ## Receiving limits (`Kalyx.Spec.Value.Limits`) and fixed widths -/
+
+/-- Componentwise order on the seven receiving-check fields of the nine-field
+`Kalyx.Spec.Value.Limits` (`maxWork` belongs to `Context`; `maxFrames` is
+unused because codecs use explicit stacks). -/
+structure LimitsLe (L L' : Limits) : Prop where
+  inputBytes : L.maxInputBytes <= L'.maxInputBytes
+  outputBytes : L.maxOutputBytes <= L'.maxOutputBytes
+  depth : L.maxDepth <= L'.maxDepth
+  nodes : L.maxNodes <= L'.maxNodes
+  storageBytes : L.maxStorageBytes <= L'.maxStorageBytes
+  integerBits : L.maxIntegerBits <= L'.maxIntegerBits
+  exponent : L.maxExponent <= L'.maxExponent
+
+/-- Limits with every field set to `n`. -/
+def limitsGenerous (n : Nat) : Limits where
+  maxWork := n
+  maxInputBytes := n
+  maxOutputBytes := n
+  maxDepth := n
+  maxNodes := n
+  maxStorageBytes := n
+  maxIntegerBits := n
+  maxExponent := n
+  maxFrames := n
+
+/-- The receiving limits together with the bounds of the library's fixed-width
+integer fields. A field wider than its type is rejected under every limit, with
+the `LimitField` of the limit that the field is compared with:
+* `degree` bounds a polynomial degree (`i64`), reporting `exponent`;
+* `bitCount` bounds a precision and the sum of the bits and the largest guard of
+  `precision` (`u32`), reporting `integerBits`;
+* `primeBits` bounds the size of a prime modulus (`u32`), reporting
+  `integerBits`;
+* `guardBits` bounds the initial guard of `precision` (`u32`) and `iterations`
+  its iteration cap (`u64`); no limit is compared with either, and both report
+  `integerBits` like the other integers of `precision`. -/
+structure WireLimits extends Limits where
+  degree : Nat
+  bitCount : Nat
+  primeBits : Nat
+  guardBits : Nat
+  iterations : Nat
+
+/-- The wire limits of the library under the receiving limits `L`. -/
+def wireLimits (L : Limits) : WireLimits where
+  toLimits := L
+  degree := min L.maxExponent (2 ^ 63 - 1)
+  bitCount := min L.maxIntegerBits (2 ^ 32 - 1)
+  primeBits := min L.maxIntegerBits 32
+  guardBits := 2 ^ 32 - 1
+  iterations := 2 ^ 64 - 1
+
+/-- The limits of the field readers: the receiving limits with `maxExponent`
+lowered to the width of a degree. -/
+def WireLimits.fields (W : WireLimits) : Limits :=
+  { W.toLimits with maxExponent := W.degree }
+
+/-! ## Revalidation parameter for the parts outside this specification -/
+
+/-- The kinds whose payload is opaque here: the 26 `StructuredKind`s, the
+condition and scope of `query`, and the body of `relation`, which is judged
+together with its completeness. -/
+inductive PayloadKind where
+  | structured (kind : StructuredKind)
+  | query
+  | relation (comp : Completeness)
+  deriving DecidableEq, Repr
+
+/-- What decoding validates again by a computation that has limits of its own:
+an opaque payload, a prime modulus, the minimal polynomial of a number field, or
+an algebraic number. -/
+inductive RevalItem where
+  | payload (kind : PayloadKind) (bytes : List UInt8)
+  | prime (p : Nat)
+  | field (minPoly : AlgMinPoly)
+  | root (flavor : AlgFlavor) (minPoly : AlgMinPoly) (index : Nat)
+  deriving DecidableEq, Repr
+
+/-- Isolating data that decoding computes for an algebraic number: the root index
+that its cost counts (for a real value of `complex-algebraic` the index among
+the real roots, otherwise the wire index) and the summed cost of the endpoints
+of the isolating interval or box. -/
+structure Isolation where
+  index : Nat
+  box : Storage
+  deriving DecidableEq, Repr
+
+/-- Everything that the codec asks of the parts outside this specification. An
+implementation of the encoding supplies one `Reval` and shows its laws; every
+registered statement holds for each of them.
+* `accept`, `cost` and `depth` judge an opaque payload: whether its bytes are the
+  canonical payload of an existing value, and the storage cost and nesting depth
+  of that value.
+* `over` gives the limit that a field inside a payload exceeds; encoding and
+  decoding both check it.
+* `recheck` gives the limit that validating an item again exceeds. Only decoding
+  checks it: encoding does not repeat a primality test, a factorization or a
+  root isolation.
+* `root` says whether the minimal polynomial is irreducible and the index is that
+  of a root of the flavor: any root in the ascending `(Re, Im)` order of all
+  roots for `complex-algebraic`, a non-real root in the same order for
+  `complex-algebraic-constant`, and a real root in ascending order otherwise.
+* `irreducible` judges the minimal polynomial of a number field.
+* `isolate` gives the isolating data of an algebraic number.
+
+The laws ask that a payload costs at least one node and one byte, that larger
+limits never turn an accepted item into an exceeded one, and that work, which
+`Context` accounts for, plays no part. -/
+structure Reval where
+  accept : PayloadKind -> List UInt8 -> Bool
+  cost : PayloadKind -> List UInt8 -> Storage
+  depth : PayloadKind -> List UInt8 -> Nat
+  over : Limits -> PayloadKind -> List UInt8 -> Option LimitField
+  recheck : Limits -> RevalItem -> Option LimitField
+  root : AlgFlavor -> AlgMinPoly -> Nat -> Bool
+  irreducible : AlgMinPoly -> Bool
+  isolate : AlgFlavor -> AlgMinPoly -> Nat -> Isolation
+  cost_pos : forall k bs, 1 <= (cost k bs).nodes /\ 1 <= (cost k bs).bytes
+  over_mono : forall L L' k bs, LimitsLe L L' -> over L k bs = none -> over L' k bs = none
+  over_work : forall L w k bs, over { L with maxWork := w } k bs = over L k bs
+  recheck_mono : forall L L' x, LimitsLe L L' -> recheck L x = none -> recheck L' x = none
+  recheck_work : forall L w x, recheck { L with maxWork := w } x = recheck L x
+
+/-- The parameter that accepts everything, charges `(1, 8 + length)` for a
+payload and nothing for isolating data, and exceeds no limit. -/
+def Reval.permissive : Reval where
+  accept _ _ := true
+  cost _ bs := Storage.mk 1 (8 + bs.length)
+  depth _ _ := 1
+  over _ _ _ := none
+  recheck _ _ := none
+  root _ _ _ := true
+  irreducible _ := true
+  isolate _ _ i := Isolation.mk i storageZero
+  cost_pos _ _ := And.intro (Nat.le_refl 1) (Nat.le_trans (by decide) (Nat.le_add_right 8 _))
+  over_mono _ _ _ _ _ _ := rfl
+  over_work _ _ _ _ := rfl
+  recheck_mono _ _ _ _ _ := rfl
+  recheck_work _ _ _ := rfl
 
 /-! ## Storage cost formulas (`ENC-R07` and `0x4E` variable-name costing) -/
 
@@ -439,26 +616,34 @@ Bare `Kalyx.Spec.Polynomials.PolynomialRing.storage` stays `(1, 4)` untouched. -
 def nameCost (len : Nat) {C : Type} (ts : List (Prod Nat C)) : Storage :=
   if ts.all (fun t => t.1 == 0) then Storage.mk 0 len else storageZero
 
-/-- Storage cost of a monic minimal polynomial (`AlgMinPoly`): leading term
-`x^deg` plus lower rational terms in `"x"`. -/
-def algMinPolyCost (p : AlgMinPoly) : Storage :=
-  let lead := polyTermCost 1 (Storage.mk 1 5) p.deg
+/-- Storage cost of a monic minimal polynomial (`AlgMinPoly`) in a variable of
+length `len`: leading term `x^deg` plus lower rational terms. The variable of a
+number field is its generator `a` (`len = 1`); an algebraic number stores no
+variable name (`len = 0`). -/
+def algMinPolyCost (len : Nat) (p : AlgMinPoly) : Storage :=
+  let lead := polyTermCost len (Storage.mk 1 5) p.deg
   let lower := p.lower.foldl
-    (fun acc t => storageAdd acc (storageAdd (polyTermCost 1 (ratCost t.2) t.1) (Storage.mk 1 4)))
+    (fun acc t => storageAdd acc (storageAdd (polyTermCost len (ratCost t.2) t.1) (Storage.mk 1 4)))
     storageZero
   storageAdd lead lower
 
-/-- Storage cost of a number-field coefficient `NfCoeff`. -/
+/-- Storage cost of a number-field coefficient `NfCoeff`: a polynomial in the
+generator `a`, whose name is charged when no term has positive degree. -/
 def nfCoeffCost {deg : Nat} (c : NfCoeff deg) : Storage :=
-  polyTermsCost 1 ratCost c.terms
+  storageAdd (polyTermsCost 1 ratCost c.terms) (nameCost 1 c.terms)
 
-/-- Storage cost of the parent coefficient-ring header in `0x4E`. -/
+/-- Storage cost of the parent coefficient-ring header in `0x4E`: nothing for the
+rationals and the integers, the modulus for the modular rings, and the minimal
+polynomial with the embedding index, if any, for a number field. -/
 def ringHeaderCost : ErasedPoly -> Storage
-  | .rationals .. => Storage.mk 1 4
+  | .rationals .. => storageZero
   | .primeField p .. => Storage.mk 1 (natBytes p)
-  | .numberField g mp ri .. =>
-    storageAdd (Storage.mk 1 (4 + g.bytes.length + ri.size)) (algMinPolyCost mp)
-  | .integers .. => Storage.mk 1 4
+  | .numberField mp emb .. =>
+    storageAdd (algMinPolyCost 1 mp)
+      (match emb with
+        | none => storageZero
+        | some k => Storage.mk 1 (natBytes k))
+  | .integers .. => storageZero
   | .residueRing m .. => Storage.mk 1 (natBytes m)
 
 /-- Exact `(nodes, bytes)` cost of an `ErasedPoly` (`0x4E`): parent ring
@@ -473,7 +658,7 @@ def ErasedPoly.cost (p : ErasedPoly) : Storage :=
   | .primeField _ _ v ts _ =>
     storageAdd h (storageAdd (polyTermsCost v.bytes.length (fun r => Storage.mk 1 (natBytes r)) ts)
       (nameCost v.bytes.length ts))
-  | .numberField _ _ _ v ts _ =>
+  | .numberField _ _ v ts _ =>
     storageAdd h (storageAdd (polyTermsCost v.bytes.length nfCoeffCost ts)
       (nameCost v.bytes.length ts))
   | .integers v ts _ =>
@@ -483,61 +668,78 @@ def ErasedPoly.cost (p : ErasedPoly) : Storage :=
     storageAdd h (storageAdd (polyTermsCost v.bytes.length (fun r => Storage.mk 1 (natBytes r)) ts)
       (nameCost v.bytes.length ts))
 
-/-- Storage cost of an assumption-scope entry list: `(1, 8)` container plus
-`(1, 8 + nameLen + payloadLen)` per binding. -/
-def scopeCost (es : List (Prod Ident (List UInt8))) : Storage :=
-  es.foldl
-    (fun acc e => storageAdd acc (Storage.mk 1 (8 + e.1.bytes.length + e.2.length)))
-    (Storage.mk 1 8)
+/-- Byte measure of the constant term of a minimal polynomial, `ratBytes` of zero
+when it has none; the root of a minimal polynomial of degree 1 costs the same,
+since negation changes no size. -/
+def AlgMinPoly.constantBytes (p : AlgMinPoly) : Nat :=
+  match p.lower with
+  | (0, c) :: _ => ratBytes c
+  | _ => 4
 
-/-- Exact logical `(nodes, bytes)` cost of every Part 1 value (`ENC-R07`). -/
-def Part1Value.cost : Part1Value -> Storage
+/-- Byte measure of the dense coefficients of a minimal polynomial from degree 0
+to `deg`, each `ratBytes + 4`: 8 for each absent coefficient and 9 for the
+leading one. -/
+def AlgMinPoly.denseBytes (p : AlgMinPoly) : Nat :=
+  p.lower.foldl (fun acc t => acc + (ratBytes t.2 + 4)) 0 +
+    8 * (p.deg - p.lower.length) + 9
+
+/-- Storage cost of an algebraic number (`0x10`, `0x11`, `0x19`, `0x1A`):
+* a `real-algebraic` or `complex-algebraic` value of degree 1 is rational and
+  costs `(1, 4)` plus that rational;
+* any other value of these two kinds costs its root index, its minimal
+  polynomial without a variable name, and the endpoints of the isolating interval
+  or box that `M.isolate` gives; the index is the wire index for
+  `real-algebraic` and the index of `M.isolate` for `complex-algebraic`;
+* the two constants are one term node each, which counts the root index and every
+  dense coefficient. -/
+def AlgNumber.cost (M : Reval) (fl : AlgFlavor) (a : AlgNumber) : Storage :=
+  let isolated (index : Nat) :=
+    if a.minPoly.deg = 1 then Storage.mk 2 (4 + a.minPoly.constantBytes)
+    else storageAdd (Storage.mk 1 (natBytes index))
+      (storageAdd (algMinPolyCost 0 a.minPoly) (M.isolate fl a.minPoly a.rootIndex).box)
+  match fl with
+  | .realAlgebraic => isolated a.rootIndex
+  | .complexAlgebraic => isolated (M.isolate fl a.minPoly a.rootIndex).index
+  | .algebraicConstant => Storage.mk 1 (4 + natBytes a.rootIndex + a.minPoly.denseBytes)
+  | .complexAlgebraicConstant => Storage.mk 1 (5 + natBytes a.rootIndex + a.minPoly.denseBytes)
+
+/-- Byte length of the name of a named constant: `pi` has 2 bytes, `i` has 1. -/
+def NamedConstant.nameBytes : NamedConstant -> Nat
+  | .pi => 2
+  | .imagI => 1
+
+/-- Storage cost of an assumption-scope entry list: `(1, 8)` container plus
+`(1, nameLen + 1)` per entry. -/
+def scopeCost (es : List (Prod Ident PropertyMask)) : Storage :=
+  es.foldl (fun acc e => storageAdd acc (Storage.mk 1 (e.1.bytes.length + 1))) (Storage.mk 1 8)
+
+/-- Exact logical `(nodes, bytes)` cost of every Part 1 value (`ENC-R07`), as the
+library charges the value that decoding returns. The bits, guards, iteration
+cap, rounding mode, relation, guarantee and method of a numerical value have a
+fixed width and are not charged. -/
+def Part1Value.cost (M : Reval) : Part1Value -> Storage
   | .number f => ratCost f
   | .polynomial p => p.cost
   | .binary64 _ => Storage.mk 1 8
-  | .algebraic _ a => storageAdd (algMinPolyCost a.minPoly) (Storage.mk 1 (4 + a.rootIndex.size))
-  | .symbol x => Storage.mk 1 (8 + x.bytes.length)
-  | .constant _ => Storage.mk 1 4
-  | .truth _ => Storage.mk 1 4
-  | .evidence _ => Storage.mk 1 4
-  | .query _ _ bs => Storage.mk 1 (8 + bs.length)
-  | .relation _ bs => Storage.mk 1 (8 + bs.length)
-  | .precision bits _ _ gb => Storage.mk 1 (8 + bits.size + gb.size)
-  | .realBall lo hi _ _ bits wb _ _ =>
-    storageAdd (Storage.mk 1 (8 + bits.size + wb.size)) (storageAdd (ratCost lo) (ratCost hi))
-  | .complexBall rlo rhi ilo ihi _ _ _ bits wb _ _ =>
-    storageAdd (Storage.mk 1 (8 + bits.size + wb.size))
+  | .algebraic fl a => a.cost M fl
+  | .symbol x => Storage.mk 1 x.bytes.length
+  | .constant c => Storage.mk 1 c.nameBytes
+  | .truth _ => Storage.mk 1 1
+  | .evidence _ => Storage.mk 1 1
+  | .query _ _ bs => M.cost .query bs
+  | .relation c bs => M.cost (.relation c) bs
+  | .precision _ _ _ atol rtol _ _ _ =>
+    storageAdd (Storage.mk 1 1) (storageAdd (ratCost atol) (ratCost rtol))
+  | .realBall lo hi .. => storageAdd (Storage.mk 2 2) (storageAdd (ratCost lo) (ratCost hi))
+  | .complexBall rlo rhi ilo ihi .. =>
+    storageAdd (Storage.mk 3 3)
       (storageAdd (storageAdd (ratCost rlo) (ratCost rhi))
         (storageAdd (ratCost ilo) (ratCost ihi)))
-  | .roundedReal val _ bits _ => storageAdd (Storage.mk 1 (8 + bits.size)) (ratCost val)
+  | .roundedReal val .. => storageAdd (Storage.mk 1 1) (ratCost val)
   | .assumptionScope es _ => scopeCost es
-  | .structured _ bs => Storage.mk 1 (8 + bs.length)
+  | .structured sk bs => M.cost (.structured sk) bs
 
-/-! ## Receiving limits alignment (`Kalyx.Spec.Value.Limits`) -/
-
-/-- Componentwise order on the seven receiving-check fields of the nine-field
-`Kalyx.Spec.Value.Limits` (`maxWork` belongs to `Context`; `maxFrames` is
-unused because codecs use explicit stacks). -/
-structure LimitsLe (L L' : Limits) : Prop where
-  inputBytes : L.maxInputBytes <= L'.maxInputBytes
-  outputBytes : L.maxOutputBytes <= L'.maxOutputBytes
-  depth : L.maxDepth <= L'.maxDepth
-  nodes : L.maxNodes <= L'.maxNodes
-  storageBytes : L.maxStorageBytes <= L'.maxStorageBytes
-  integerBits : L.maxIntegerBits <= L'.maxIntegerBits
-  exponent : L.maxExponent <= L'.maxExponent
-
-/-- Limits with every field set to `n`. -/
-def limitsGenerous (n : Nat) : Limits where
-  maxWork := n
-  maxInputBytes := n
-  maxOutputBytes := n
-  maxDepth := n
-  maxNodes := n
-  maxStorageBytes := n
-  maxIntegerBits := n
-  maxExponent := n
-  maxFrames := n
+/-! ## Per-field receiving checks -/
 
 /-- Check a list against a `LimitField`-returning predicate, returning the first
 exceeded `LimitField` if any. -/
@@ -568,104 +770,133 @@ def checkAlgMinPolyFits (L : Limits) (p : AlgMinPoly) : Option LimitField :=
 def algMinPolyFitsBool (L : Limits) (p : AlgMinPoly) : Bool :=
   (checkAlgMinPolyFits L p).isNone
 
+/-- `some f` when `n` exceeds `limit`, or `none`. -/
+def exceeds (f : LimitField) (limit n : Nat) : Option LimitField :=
+  if limit < n then some f else none
+
+/-- The first exceeded limit of a list of checks, or `none`. -/
+def firstExceeded (checks : List (Option LimitField)) : Option LimitField :=
+  firstLimitFailure id checks
+
 /-- First exceeded per-field `LimitField` for an `ErasedPoly`, or `none`. -/
-def ErasedPoly.checkClassFits (L : Limits) : ErasedPoly -> Option LimitField
+def ErasedPoly.checkClassFits (W : WireLimits) (p : ErasedPoly) : Option LimitField :=
+  let L := W.fields
+  let name (v : Ident) := exceeds .inputBytes L.maxInputBytes v.bytes.length
+  let residues (ts : List (Prod Nat Nat)) := firstLimitFailure (fun t =>
+    firstExceeded [exceeds .exponent L.maxExponent t.1,
+      exceeds .integerBits L.maxIntegerBits t.2.size]) ts
+  match p with
   | .rationals v ts _ =>
-    if L.maxInputBytes < v.bytes.length then some .inputBytes
-    else firstLimitFailure (fun t =>
-      if L.maxExponent < t.1 then some .exponent else checkFracFits L t.2) ts
+    firstExceeded [name v, firstLimitFailure (fun t =>
+      firstExceeded [exceeds .exponent L.maxExponent t.1, checkFracFits L t.2]) ts]
   | .primeField p _ v ts _ =>
-    if L.maxIntegerBits < p.size then some .integerBits
-    else if L.maxInputBytes < v.bytes.length then some .inputBytes
-    else firstLimitFailure (fun t =>
-      if L.maxExponent < t.1 then some .exponent
-      else if L.maxIntegerBits < t.2.size then some .integerBits
-      else none) ts
-  | .numberField g mp ri v ts _ =>
-    if L.maxInputBytes < g.bytes.length then some .inputBytes
-    else match checkAlgMinPolyFits L mp with
-    | some f => some f
-    | none =>
-      if L.maxExponent < ri then some .exponent
-      else if L.maxInputBytes < v.bytes.length then some .inputBytes
-      else firstLimitFailure (fun t =>
-        if L.maxExponent < t.1 then some .exponent
-        else firstLimitFailure (fun u =>
-          if L.maxExponent < u.1 then some .exponent else checkFracFits L u.2) t.2.terms) ts
+    firstExceeded [exceeds .integerBits W.primeBits p.size, name v, residues ts]
+  | .numberField mp emb v ts _ =>
+    firstExceeded [checkAlgMinPolyFits L mp,
+      emb.bind (exceeds .exponent L.maxExponent),
+      name v,
+      firstLimitFailure (fun t =>
+        firstExceeded [exceeds .exponent L.maxExponent t.1,
+          firstLimitFailure (fun u =>
+            firstExceeded [exceeds .exponent L.maxExponent u.1, checkFracFits L u.2])
+            t.2.terms]) ts]
   | .integers v ts _ =>
-    if L.maxInputBytes < v.bytes.length then some .inputBytes
-    else firstLimitFailure (fun t =>
-      if L.maxExponent < t.1 then some .exponent
-      else if L.maxIntegerBits < t.2.natAbs.size then some .integerBits
-      else none) ts
+    firstExceeded [name v, firstLimitFailure (fun t =>
+      firstExceeded [exceeds .exponent L.maxExponent t.1,
+        exceeds .integerBits L.maxIntegerBits t.2.natAbs.size]) ts]
   | .residueRing m _ v ts _ =>
-    if L.maxIntegerBits < m.size then some .integerBits
-    else if L.maxInputBytes < v.bytes.length then some .inputBytes
-    else firstLimitFailure (fun t =>
-      if L.maxExponent < t.1 then some .exponent
-      else if L.maxIntegerBits < t.2.size then some .integerBits
-      else none) ts
+    firstExceeded [exceeds .integerBits L.maxIntegerBits m.size, name v, residues ts]
 
 /-- Whether an `ErasedPoly` passes all per-field receiving checks (`maxInputBytes`
-on identifiers, `maxIntegerBits` on integers/moduli/rationals, `maxExponent` on
-degrees and root indices). -/
-def ErasedPoly.classFits (L : Limits) (p : ErasedPoly) : Bool :=
-  (p.checkClassFits L).isNone
+on identifiers, `maxIntegerBits` on integers, moduli and rationals, `maxExponent`
+on degrees and the embedding index, and the fixed widths of `W`). -/
+def ErasedPoly.classFits (W : WireLimits) (p : ErasedPoly) : Bool :=
+  (p.checkClassFits W).isNone
 
-/-- First exceeded per-field `LimitField` for a Part 1 value (`inputBytes`,
-`exponent`, or `integerBits`), or `none` when all per-field checks pass. -/
-def Part1Value.checkClassFits (L : Limits) : Part1Value -> Option LimitField
+/-- Nesting depth of a Part 1 value: 1 for the leaf terms (`number`, `constant`,
+`symbol` and the two algebraic constants), the depth of the payload for the
+kinds with an opaque payload, and 0 for the kinds without terms. -/
+def Part1Value.depth (M : Reval) : Part1Value -> Nat
+  | .number _ | .constant _ | .symbol _ => 1
+  | .algebraic .algebraicConstant _ | .algebraic .complexAlgebraicConstant _ => 1
+  | .query _ _ bs => M.depth .query bs
+  | .relation c bs => M.depth (.relation c) bs
+  | .structured sk bs => M.depth (.structured sk) bs
+  | _ => 0
+
+/-- First exceeded per-field `LimitField` for a Part 1 value, or `none` when all
+per-field checks pass. Encoding and decoding both apply these checks:
+* `maxIntegerBits` bounds every integer and rational, the tolerances of
+  `precision` included, and every precision in bits;
+* `precision` further bounds its bits plus its largest guard by the width of a
+  precision, and its initial guard and iteration cap by their own widths;
+* the coefficients of an algebraic constant are charged as bytes of one node, so
+  their count is bounded by `maxInputBytes` and not by the node budget. -/
+def Part1Value.checkFields (M : Reval) (W : WireLimits) (v : Part1Value) : Option LimitField :=
+  let L := W.fields
+  let input (n : Nat) := exceeds .inputBytes L.maxInputBytes n
+  let bitCount (n : Nat) := exceeds .integerBits W.bitCount n
+  let algebraic (a : AlgNumber) :=
+    firstExceeded [checkAlgMinPolyFits L a.minPoly, exceeds .exponent L.maxExponent a.rootIndex]
+  match v with
   | .number f => checkFracFits L f
-  | .polynomial p => p.checkClassFits L
-  | .binary64 _ => none
-  | .algebraic _ a =>
-    match checkAlgMinPolyFits L a.minPoly with
-    | some f => some f
-    | none => if L.maxExponent < a.rootIndex then some .exponent else none
-  | .symbol x => if L.maxInputBytes < x.bytes.length then some .inputBytes else none
-  | .constant _ => none
-  | .truth _ => none
-  | .evidence _ => none
-  | .query _ _ bs => if L.maxInputBytes < bs.length then some .inputBytes else none
-  | .relation _ bs => if L.maxInputBytes < bs.length then some .inputBytes else none
-  | .precision bits _ _ gb =>
-    if L.maxExponent < bits || L.maxExponent < gb then some .exponent else none
-  | .realBall lo hi _ _ bits wb _ _ =>
-    match checkFracFits L lo with
-    | some f => some f
-    | none => match checkFracFits L hi with
-      | some f => some f
-      | none => if L.maxExponent < bits || L.maxExponent < wb then some .exponent else none
-  | .complexBall rlo rhi ilo ihi _ _ _ bits wb _ _ =>
-    match checkFracFits L rlo with
-    | some f => some f
-    | none => match checkFracFits L rhi with
-      | some f => some f
-      | none => match checkFracFits L ilo with
-        | some f => some f
-        | none => match checkFracFits L ihi with
-          | some f => some f
-          | none => if L.maxExponent < bits || L.maxExponent < wb then some .exponent else none
-  | .roundedReal val _ bits _ =>
-    match checkFracFits L val with
-    | some f => some f
-    | none => if L.maxExponent < bits then some .exponent else none
-  | .assumptionScope es _ =>
-    firstLimitFailure (fun e =>
-      if L.maxInputBytes < e.1.bytes.length || L.maxInputBytes < e.2.length then some .inputBytes
-      else none) es
-  | .structured _ bs => if L.maxInputBytes < bs.length then some .inputBytes else none
+  | .polynomial p => p.checkClassFits W
+  | .binary64 _ | .constant _ | .truth _ | .evidence _ => none
+  | .algebraic .realAlgebraic a | .algebraic .complexAlgebraic a => algebraic a
+  | .algebraic .algebraicConstant a | .algebraic .complexAlgebraicConstant a =>
+    firstExceeded [input a.minPoly.lower.length, algebraic a]
+  | .symbol x => input x.bytes.length
+  | .query _ _ bs => firstExceeded [input bs.length, M.over W.toLimits .query bs]
+  | .relation c bs => firstExceeded [input bs.length, M.over W.toLimits (.relation c) bs]
+  | .precision bits _ _ atol rtol ig mg it =>
+    firstExceeded [bitCount (bits + mg), checkFracFits L atol, checkFracFits L rtol,
+      exceeds .integerBits W.guardBits ig, exceeds .integerBits W.iterations it]
+  | .realBall lo hi _ _ bits wb bb _ _ _ =>
+    firstExceeded [checkFracFits L lo, checkFracFits L hi, bitCount bits, bitCount wb, bitCount bb]
+  | .complexBall rlo rhi ilo ihi _ _ _ bits wb rb ib _ _ _ =>
+    firstExceeded [checkFracFits L rlo, checkFracFits L rhi, checkFracFits L ilo,
+      checkFracFits L ihi, bitCount bits, bitCount wb, bitCount rb, bitCount ib]
+  | .roundedReal val _ bits _ _ => firstExceeded [checkFracFits L val, bitCount bits]
+  | .assumptionScope es _ => firstLimitFailure (fun e => input e.1.bytes.length) es
+  | .structured sk bs => firstExceeded [input bs.length, M.over W.toLimits (.structured sk) bs]
 
-/-- Whether a Part 1 value passes all per-field receiving checks of `L`
+/-- First exceeded `LimitField` among the per-field checks and `maxDepth`, or
+`none`. -/
+def Part1Value.checkClassFits (M : Reval) (W : WireLimits) (v : Part1Value) : Option LimitField :=
+  firstExceeded [v.checkFields M W, exceeds .depth W.maxDepth (v.depth M)]
+
+/-- Whether a Part 1 value passes the per-field and depth checks of `W`
 (independent of total storage budget and total wire length). -/
-def Part1Value.classFits (L : Limits) (v : Part1Value) : Bool :=
-  (v.checkClassFits L).isNone
+def Part1Value.classFits (M : Reval) (W : WireLimits) (v : Part1Value) : Bool :=
+  (v.checkClassFits M W).isNone
 
-/-- Whether a Part 1 value fits the body receiving limits of `L` (per-field
-checks plus retained `(nodes, bytes)` cost within `maxNodes` and
-`maxStorageBytes`). -/
-def Part1Value.FitsBody (L : Limits) (v : Part1Value) : Prop :=
-  v.classFits L = true /\ v.cost.nodes <= L.maxNodes /\ v.cost.bytes <= L.maxStorageBytes
+/-- The item of a Part 1 value that decoding validates again, if any: an opaque
+payload, a prime modulus, the minimal polynomial of a number field, or an
+algebraic number. -/
+def Part1Value.revalItem : Part1Value -> Option RevalItem
+  | .query _ _ bs => some (.payload .query bs)
+  | .relation c bs => some (.payload (.relation c) bs)
+  | .structured sk bs => some (.payload (.structured sk) bs)
+  | .polynomial (.primeField p ..) => some (.prime p)
+  | .polynomial (.numberField mp ..) => some (.field mp)
+  | .algebraic fl a => some (.root fl a.minPoly a.rootIndex)
+  | _ => none
+
+/-- The limit that validating a Part 1 value again exceeds, or `none`. -/
+def Part1Value.checkRecheck (M : Reval) (L : Limits) (v : Part1Value) : Option LimitField :=
+  v.revalItem.bind (M.recheck L)
+
+/-- Validating the value again stays within `L`. It holds outright for the kinds
+that decoding does not validate again. -/
+def Part1Value.RecheckFits (M : Reval) (L : Limits) (v : Part1Value) : Prop :=
+  v.checkRecheck M L = none
+
+/-- Whether a Part 1 value fits the body receiving limits of `L`: per-field and
+depth checks, the limits of validating it again, and its `(nodes, bytes)` cost
+within `maxNodes` and `maxStorageBytes`. -/
+def Part1Value.FitsBody (M : Reval) (L : Limits) (v : Part1Value) : Prop :=
+  v.classFits M (wireLimits L) = true /\ v.RecheckFits M L /\
+    (v.cost M).nodes <= L.maxNodes /\ (v.cost M).bytes <= L.maxStorageBytes
 
 end Kalyx.Spec.Encoding
 

@@ -34,6 +34,9 @@ partition, and five shared result enum fixed 16-code tables of
   `MathState` (`0x00..=0x0F`), `Truth` (`0x10..=0x1F`),
   `Evidence` (`0x20..=0x2F`), `Completeness` (`0x30..=0x3F`), and
   `Guarantee` (`0x40..=0x4F`).
+* Two payload code tables of the numerical kinds, outside the shared 16-code
+  tables: `NumericMethod` (`0x00..=0x12`, 19 methods) and the relation of a
+  rounded value to its exact value (`0x00..=0x02`).
 -/
 
 @[expose] public section
@@ -187,6 +190,101 @@ def decodeGuaranteeByte (b : Byte) : Dec Guarantee :=
 def readEnumByte {E : Type} (dec : Byte -> Dec E) : List Byte -> Dec (Prod E (List Byte))
   | [] => .error .invalid
   | b :: rest => (dec b).map fun e => (e, rest)
+
+/-! ## Payload code tables of the numerical kinds -/
+
+/-- Numerical method carried by `real-ball` (`0x41`) and `complex-ball`
+(`0x42`), in the declaration order of `NumericMethod` in
+`src/numerical/result.rs`. -/
+inductive NumericMethod where
+  | ball
+  | interval
+  | evaluation
+  | integerRoot
+  | machinSeries
+  | expSeries
+  | logSeries
+  | atanSeries
+  | asinAtan
+  | acosAtan
+  | trigSeries
+  | tanQuotient
+  | complexExp
+  | complexArg
+  | complexLog
+  | complexRoot
+  | complexTrig
+  | complexTan
+  | complexPower
+  deriving DecidableEq, Repr
+
+/-- All 19 numerical methods in code order. -/
+def NumericMethod.all : List NumericMethod :=
+  [ .ball, .interval, .evaluation, .integerRoot, .machinSeries, .expSeries, .logSeries,
+    .atanSeries, .asinAtan, .acosAtan, .trigSeries, .tanQuotient, .complexExp, .complexArg,
+    .complexLog, .complexRoot, .complexTrig, .complexTan, .complexPower ]
+
+/-- Fixed wire byte of a `NumericMethod` (`0x00..=0x12`). The table lies inside
+the numerical payloads, so it is not one of the shared 16-code tables. -/
+def NumericMethod.byte : NumericMethod -> Byte
+  | .ball => 0x00
+  | .interval => 0x01
+  | .evaluation => 0x02
+  | .integerRoot => 0x03
+  | .machinSeries => 0x04
+  | .expSeries => 0x05
+  | .logSeries => 0x06
+  | .atanSeries => 0x07
+  | .asinAtan => 0x08
+  | .acosAtan => 0x09
+  | .trigSeries => 0x0A
+  | .tanQuotient => 0x0B
+  | .complexExp => 0x0C
+  | .complexArg => 0x0D
+  | .complexLog => 0x0E
+  | .complexRoot => 0x0F
+  | .complexTrig => 0x10
+  | .complexTan => 0x11
+  | .complexPower => 0x12
+
+/-- Strict decoder for `NumericMethod` bytes; any byte above `0x12` fails with
+`invalid`. -/
+def NumericMethod.ofByte : Byte -> Dec NumericMethod
+  | 0x00 => .ok .ball
+  | 0x01 => .ok .interval
+  | 0x02 => .ok .evaluation
+  | 0x03 => .ok .integerRoot
+  | 0x04 => .ok .machinSeries
+  | 0x05 => .ok .expSeries
+  | 0x06 => .ok .logSeries
+  | 0x07 => .ok .atanSeries
+  | 0x08 => .ok .asinAtan
+  | 0x09 => .ok .acosAtan
+  | 0x0A => .ok .trigSeries
+  | 0x0B => .ok .tanQuotient
+  | 0x0C => .ok .complexExp
+  | 0x0D => .ok .complexArg
+  | 0x0E => .ok .complexLog
+  | 0x0F => .ok .complexRoot
+  | 0x10 => .ok .complexTrig
+  | 0x11 => .ok .complexTan
+  | 0x12 => .ok .complexPower
+  | _ => .error .invalid
+
+/-- Fixed wire byte of the relation of a rounded value to its exact value
+(`rounded-real`, `0x43`): `0x00` less, `0x01` equal, `0x02` greater. -/
+def relationByte : Ordering -> Byte
+  | .lt => 0x00
+  | .eq => 0x01
+  | .gt => 0x02
+
+/-- Strict decoder for relation bytes; any byte above `0x02` fails with
+`invalid`. -/
+def decodeRelationByte : Byte -> Dec Ordering
+  | 0x00 => .ok .lt
+  | 0x01 => .ok .eq
+  | 0x02 => .ok .gt
+  | _ => .error .invalid
 
 /-! ## Stored-value classes and reserved non-constructible slots -/
 
