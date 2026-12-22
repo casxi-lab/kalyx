@@ -36,12 +36,17 @@ impl Writer {
         self.bytes
     }
 
-    /// Appends `more` after checking that the encoding still fits in
+    /// Checks that the encoding with `more` more bytes fits in
     /// `max_output_bytes` together with the output charged so far.
-    fn append(&mut self, more: &[u8], context: &Context) -> Result<()> {
-        let written = (self.bytes.len() as u64).saturating_add(more.len() as u64);
+    fn check_room(&self, more: u64, context: &Context) -> Result<()> {
+        let written = (self.bytes.len() as u64).saturating_add(more);
         let total = context.output_used().saturating_add(written);
-        context.check(LimitField::OutputBytes, total)?;
+        context.check(LimitField::OutputBytes, total)
+    }
+
+    /// Appends `more` after checking that there is room for it.
+    fn append(&mut self, more: &[u8], context: &Context) -> Result<()> {
+        self.check_room(more.len() as u64, context)?;
         self.bytes.extend_from_slice(more);
         Ok(())
     }
@@ -65,14 +70,18 @@ impl Writer {
     }
 
     /// The magnitude of `value` as a varint: its base-255 digits, least
-    /// significant first, and the terminator. Charges one unit per machine
-    /// word of `value` before the conversion. The caller checked its bits.
+    /// significant first, and the terminator. Checks that there is room for
+    /// the least bytes that the bits of `value` need, then charges one unit
+    /// per machine word of `value`, and only then converts it. The caller
+    /// checked its bits.
     ///
     /// # Errors
     ///
     /// As [`byte`](Writer::byte), and the request failures of the charge.
     pub(super) fn natural(&mut self, value: &Integer, context: &mut Context) -> Result<()> {
-        context.charge(words(value.bits()))?;
+        let bits = value.bits();
+        self.check_room(least_digits(bits) + 1, context)?;
+        context.charge(words(bits))?;
         self.append(&value.to_base255_digits(), context)?;
         self.byte(TERMINATOR, context)
     }
@@ -120,4 +129,10 @@ impl Writer {
         self.size(name.len() as u64, context)?;
         self.append(name.as_bytes(), context)
     }
+}
+
+/// The least digits of a number of `bits` bits: $\lceil b / 8 \rceil$, since a
+/// digit holds less than 8 bits.
+const fn least_digits(bits: u64) -> u64 {
+    bits.div_ceil(8)
 }

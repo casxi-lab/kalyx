@@ -387,6 +387,8 @@ fn binary64_decodes_with_integer_operations_only_and_so_on_every_host() {
     let value = decoded(&[0x01, 0x4C, 0x3F, 0xF8, 0, 0, 0, 0, 0, 0]);
     let bits = value.as_binary64().map(Binary64Value::to_bits);
     assert_eq!(bits, Some(ONE_AND_A_HALF));
+    // `Binary64Value::from_bits` belongs to the value model, which tests the
+    // pattern with integer operations; the scan covers the encoding.
     let sources = [
         include_str!("../encoding.rs"),
         include_str!("codes.rs"),

@@ -231,6 +231,40 @@ fn output_that_was_charged_before_counts_against_an_encoding() {
 }
 
 #[test]
+fn a_wide_integer_without_room_for_its_least_bytes_fails_before_its_charge() {
+    let value = wide_number();
+    let entries: [fn(&Value, &mut Context) -> Result<()>; 3] = [
+        |value, context| encode_value(value, context).map(drop),
+        |value, context| encode_stored(StoredClass::Data, value, context).map(drop),
+        |value, context| value_digest(value, context).map(drop),
+    ];
+    for entry in entries {
+        let context = &mut context_with(Limits::new().with_max_output_bytes(10));
+        let result = run(context, &|c: &mut Context| entry(&value, c));
+        assert_eq!(exceeded_field(result), LimitField::OutputBytes);
+        assert_eq!(context.work_used(), 0);
+    }
+}
+
+#[test]
+fn the_check_of_the_least_bytes_rejects_no_encoding_that_fits() {
+    // 254 and 65,024 = 255^2 - 1 are the largest numbers of one and of two
+    // digits, and fill the bits that these digits can hold.
+    for numerator in [0, 1, 254, 255, 256, 65_024, 65_025, i64::MAX, i64::MIN] {
+        for denominator in [1, 254, 65_024] {
+            let value = number(numerator, denominator);
+            let bytes = encoded(&value);
+            let length = bytes.len() as u64;
+            let context = &mut context_with(Limits::new().with_max_output_bytes(length));
+            assert_eq!(encode_value(&value, context).unwrap(), bytes);
+            let context = &mut context_with(Limits::new().with_max_output_bytes(length - 1));
+            let result = encode_value(&value, context);
+            assert_eq!(exceeded_field(result), LimitField::OutputBytes);
+        }
+    }
+}
+
+#[test]
 fn representative_values_round_trip_at_depth_one_on_a_two_mebibyte_stack() {
     let check = || {
         for value in [wide_number(), negative_zero()] {

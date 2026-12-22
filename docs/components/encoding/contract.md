@@ -439,11 +439,13 @@ under the same limits gives the same outcome:
   of the verifier, such as a request failure, is returned as it is.
 - **Encoding** makes the checks of the bits, the depth and the storage first.
   It then writes into a buffer that never grows beyond the output that is
-  left, charging $W(x) = \max(1, \lceil \lvert x \rvert / 64 \rceil)$ units
-  before it converts an integer $x$, and at the end charges every byte as
-  output, which also charges one work unit per byte. A failure returns no
-  bytes and charges no output. The value digest does the same but charges its
-  bytes as work only.
+  left. Before it converts an integer $x$, it checks that the
+  $\lceil \lvert x \rvert / 8 \rceil + 1$ bytes that $x$ needs at least fit in
+  `max_output_bytes`, and then charges
+  $W(x) = \max(1, \lceil \lvert x \rvert / 64 \rceil)$ units. At the end it
+  charges every byte as output, which also charges one work unit per byte. A
+  failure returns no bytes and charges no output. The value digest does the
+  same but charges its bytes as work only.
 - A value whose payload does not have the shape of its kind, which
   `Value::from_atom` does not rule out, is not encoded:
   `FaultKind::InvalidEncoding`.
