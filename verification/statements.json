@@ -1608,43 +1608,43 @@
       "name": "Kalyx.Statements.ResultStates.SameErrorHasFiveParts",
       "theorem": "Kalyx.Proofs.ResultStates.Core.sameErrorHasFiveParts",
       "module": "Kalyx.Proofs.ResultStates.Core",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.ResultStates.BoundaryRule",
       "theorem": "Kalyx.Proofs.ResultStates.Core.boundaryRule",
       "module": "Kalyx.Proofs.ResultStates.Core",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.ResultStates.SettleOutcomes",
       "theorem": "Kalyx.Proofs.ResultStates.Core.settleOutcomes",
       "module": "Kalyx.Proofs.ResultStates.Core",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.ResultStates.EvaluationStopOutcomes",
       "theorem": "Kalyx.Proofs.ResultStates.Core.evaluationStopOutcomes",
       "module": "Kalyx.Proofs.ResultStates.Core",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.ResultStates.FirstHaltEndsComputation",
       "theorem": "Kalyx.Proofs.ResultStates.Core.firstHaltEndsComputation",
       "module": "Kalyx.Proofs.ResultStates.Core",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.ResultStates.ErrorEntersUnchanged",
       "theorem": "Kalyx.Proofs.ResultStates.Core.errorEntersUnchanged",
       "module": "Kalyx.Proofs.ResultStates.Core",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.ResultStates.CapTextAndState",
       "theorem": "Kalyx.Proofs.ResultStates.Core.capTextAndState",
       "module": "Kalyx.Proofs.ResultStates.Core",
-      "state": "planned"
+      "state": "proved"
     }
   ]
 }

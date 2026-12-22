@@ -90,7 +90,7 @@ and unclosed.
 | Numerical kernel and evaluation framework (`numerical`) | Kernel implemented (`src/numerical.rs`, `src/numerical/`, checked by `subset`); evaluation framework planned | Target tiers in release `0.3`: A2 for inclusion, A1 for the framework, A3 for the series summer (not yet registered in `targets.json` or `inventory::RATCHET`; [numerical contract](components/numerical/contract.md)) |
 | binary64 scalars (`binary64`) | Core modules implemented (`src/binary64.rs`, `error_free.rs`, `directed.rs`, `normalize.rs` checked by `subset`; `primitive.rs` excluded from extraction); remaining scalar operations and public API planned | Target tiers in release `0.3`: A1 overall with A3 upgrades for four scalar cores (`binary64-eft`, `binary64-positive-normalization`, `binary64-interval`, `binary64-double-double`; not yet registered; [binary64 contract](components/binary64/contract.md)) |
 | Value model, collection values and controlled iteration (`value`) | Planned for release `0.3` (no Rust module yet) | Target tiers in release `0.3`: A2 for the value model, A1 overall with A3 upgrade for the collection tree and text core (not yet registered; [value contract](components/value/contract.md)) |
-| Stable value encoding and digests (`encoding`) | Internal SHA-256 wrapper (`src/digest.rs`) implemented; canonical binary encoding/decoding planned | Target tier in release `0.3`: A2 ([encoding contract](components/encoding/contract.md)) |
+| Stable value encoding and digests (`encoding`) | Internal SHA-256 wrapper (`src/digest.rs`) and the encoding framework with the kinds `number` and `binary64` (`src/encoding.rs`, `src/encoding/`, checked by `subset`) implemented; the other value kinds planned | Target tier in release `0.3`: A2 ([encoding contract](components/encoding/contract.md)) |
 | Reproducible random streams (`random-stream`) | Planned for release `0.3` (no Rust module yet) | Target tier in release `0.3`: A1 for generator/sampling, with wire encoding specified at A2 alongside `encoding` ([random-stream contract](components/random-stream/contract.md)) |
 
 See [architecture](architecture.md#components) for first production callers
@@ -146,11 +146,8 @@ check` reports `8 files, 100 functions, 264 derived, 67 open; 0 problems`):
   offline dependency vendoring (`cargo xtask formal vendor`), and the
   `REQUIRED`-mode pull-request workflow is ported and checked by unit tests,
   with 0 proof targets registered in `verification/targets.json` yet.
-- **Required-check status on `main`.** Formal checks are **not yet required**
-  on `main`: only `cargo xtask check` is currently required on `main`, while
-  `formal step`, `check summary`, and the jobs of `formal` are not required
-  yet. Formal checks become required checks on `main` upon registration of the
-  first A3 proof target.
+- **Required-check status on `main`.** The formal checks are required on
+  `main`; the section [CI job](#ci-job) lists the required checks.
 
 ## Release 0.2 declaration
 
@@ -173,7 +170,7 @@ and expanded open-obligation counts are in
 | Term core and canonical forms (`term`) | A2 (specification checked) for canonical forms; A1 for the rest | None (no A3 target) |
 | Univariate polynomials (`polynomial`) | A2 (specification checked) | None (no A3 target) |
 | Multivariate polynomials and monomial orders (`multivariate`) | A2 (specification checked) | 1 open entry in `verification/open.json` for monomial orders (`src/multivariate/order.rs`), stage `0.3` ([multivariate contract](components/multivariate/contract.md#open-obligations)) |
-| Sharded proof gate (gate capability, no component contract) | Not yet in place | CLOSED in release `0.3` at merge commit `bb92faaa3e0562d9d16b1271437b1a03e7145075` (tree-identical to commit `7518c5ac5fd705a0965f11dc0225d41a8046e256` checked by hosted four-lane `full-check` run `50405118929`, `VERIFIED`, 315 units, 0 problems): the four component lanes (`fields`, `terms`, `polynomials`, `multivariate`), `qualification`, `formal merge`, axioms, `leanchecker`, and comparator checks were verified in that run; tooling for target sharding, per-target budgets, trusted-base classification, waivers, mutants, and the `REQUIRED`-mode pull-request gate workflow is ported (no proof target is registered yet, and `formal` jobs are not yet required checks on `main`) |
+| Sharded proof gate (gate capability, no component contract) | Not yet in place | CLOSED in release `0.3` at merge commit `bb92faaa3e0562d9d16b1271437b1a03e7145075` (tree-identical to commit `7518c5ac5fd705a0965f11dc0225d41a8046e256` checked by hosted four-lane `full-check` run `50405118929`, `VERIFIED`, 315 units, 0 problems): the four component lanes (`fields`, `terms`, `polynomials`, `multivariate`), `qualification`, `formal merge`, axioms, `leanchecker`, and comparator checks were verified in that run; tooling for target sharding, per-target budgets, trusted-base classification, waivers, mutants, and the `REQUIRED`-mode pull-request gate workflow is ported (no proof target is registered yet) |
 
 - **Registered statements.** `verification/statements.json` registers 155
   proved statements and 0 planned statements (`sorry` count 0), with statement
@@ -720,9 +717,9 @@ with read-only repository permissions and no stored credentials:
   `formal mutants <target> <n>` runs `cargo xtask formal mutants` after the
   qualification job.
 
-Only `cargo xtask check` is currently a required check on `main`; `formal
-step`, `check summary`, and the jobs of `formal` are not required yet, and
-become required upon registration of the first A3 proof target.
+The required checks on `main` are `cargo xtask check`, `check summary` (which
+requires `formal step`), `formal fast`, `formal guard`, `formal merge`,
+`formal axioms`, `formal leanchecker` and `formal comparator`.
 
 ### Vectors in CI
 
@@ -748,8 +745,8 @@ a line that names no tracked `.rs` file is a problem. The list holds the
 term core, the coefficient-field trait with the prime fields, the integers,
 the residue rings and the maps, the polynomials, the multivariate polynomials,
 the errors and result states, the accounting core of the context, the function
-registry, the numerical kernel, and the extractable binary64 scalar modules,
-as the contracts of the
+registry, the numerical kernel, the extractable binary64 scalar modules, and
+the value encoding, as the contracts of the
 [terms](components/terms/contract.md#extractability),
 [numbers](components/numbers/contract.md#extractability),
 [polynomials](components/polynomials/contract.md#extractability),
@@ -757,8 +754,9 @@ as the contracts of the
 [errors](components/errors/contract.md#extractability),
 [context](components/context/contract.md#extractability),
 [function registry](components/registry/contract.md#extractability),
-[numerical](components/numerical/contract.md#extractability) and
-[binary64](components/binary64/contract.md#extractability)
+[numerical](components/numerical/contract.md#extractability),
+[binary64](components/binary64/contract.md#extractability) and
+[encoding](components/encoding/contract.md#extractability)
 components state. Files outside the list are neither checked by the
 `subset` step nor inventoried. The `module-list` rule of the
 [guard](#guard) lets an entry be removed or narrowed only with an approval;
@@ -858,6 +856,3 @@ rules are met as follows:
 
 - The image and its tools are krepi's, taken by digest; a change of a tool
   needs a new image from krepi.
-- The gate's CI job is not required yet (formal checks become required on
-  `main` upon registration of the first A3 proof target), and no receipt
-  decides whether a change may be merged.

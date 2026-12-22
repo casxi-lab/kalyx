@@ -17,6 +17,7 @@ use crate::term::Term;
 use crate::{Context, Result, Truth};
 
 use super::binary64::Binary64Value;
+use super::collection::{self, Collection};
 use super::polynomial::ErasedPolynomial;
 use super::{TRUTH_STORAGE, truth_equal, truth_from_bool, truth_stored_eq};
 
@@ -44,7 +45,8 @@ pub trait AtomPayload: fmt::Debug + 'static {
 
     /// User-level three-valued structural equality against another atom
     /// payload of the same concrete type, charged deterministically against
-    /// `context`.
+    /// `context`: `True` for equal stored forms, `False` only where the stored
+    /// forms decide that the values differ, and `Unknown` otherwise.
     ///
     /// # Errors
     ///
@@ -153,10 +155,19 @@ impl AtomPayload for Term {
         }
     }
 
+    /// Two terms of equal stored form are equal and two different numbers
+    /// differ. The stored forms decide nothing else: different symbols,
+    /// constants, calls or compound terms may have equal values.
     fn value_equal(&self, other: &dyn AtomPayload, context: &mut Context) -> Result<Truth> {
-        match other.as_any().downcast_ref::<Self>() {
-            Some(rhs) => Ok(truth_from_bool(self.equals(rhs, context)?)),
-            None => Ok(Truth::False),
+        let Some(rhs) = other.as_any().downcast_ref::<Self>() else {
+            return Ok(Truth::False);
+        };
+        if self.equals(rhs, context)? {
+            Ok(Truth::True)
+        } else if self.as_number().is_some() && rhs.as_number().is_some() {
+            Ok(Truth::False)
+        } else {
+            Ok(Truth::Unknown)
         }
     }
 
@@ -212,6 +223,59 @@ impl AtomPayload for Binary64Value {
     fn value_equal(&self, other: &dyn AtomPayload, context: &mut Context) -> Result<Truth> {
         match other.as_any().downcast_ref::<Self>() {
             Some(rhs) => Ok(truth_from_bool(self.equals(rhs, context)?)),
+            None => Ok(Truth::False),
+        }
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// A collection payload with the storage cost computed from its stored form
+/// when it was made, so that no later reading of the cost walks the
+/// collection.
+#[derive(Clone, Debug)]
+pub(super) struct Costed<C> {
+    collection: C,
+    storage: Storage,
+}
+
+impl<C: Collection> Costed<C> {
+    /// `collection` with its cost, computed by one charged traversal.
+    pub(super) fn new(collection: C, context: &mut Context) -> Result<Self> {
+        let storage = collection::measure(&collection, context)?;
+        Ok(Self {
+            collection,
+            storage,
+        })
+    }
+
+    /// The collection payload.
+    pub(super) const fn collection(&self) -> &C {
+        &self.collection
+    }
+}
+
+impl<C: Collection> AtomPayload for Costed<C> {
+    fn atom_storage(&self) -> Storage {
+        self.storage
+    }
+
+    fn clone_box(&self) -> Box<dyn AtomPayload> {
+        Box::new(self.clone())
+    }
+
+    fn stored_eq(&self, other: &dyn AtomPayload, context: &mut Context) -> Result<bool> {
+        match other.as_any().downcast_ref::<Self>() {
+            Some(rhs) => self.collection.stored_equal(&rhs.collection, context),
+            None => Ok(false),
+        }
+    }
+
+    fn value_equal(&self, other: &dyn AtomPayload, context: &mut Context) -> Result<Truth> {
+        match other.as_any().downcast_ref::<Self>() {
+            Some(rhs) => self.collection.equal(&rhs.collection, context),
             None => Ok(Truth::False),
         }
     }

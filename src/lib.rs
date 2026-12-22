@@ -69,6 +69,7 @@ pub mod command;
 pub mod context;
 pub(crate) mod digest;
 mod elimination;
+pub(crate) mod encoding;
 mod error;
 pub mod functions;
 pub mod multivariate;

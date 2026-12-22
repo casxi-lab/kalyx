@@ -33,6 +33,10 @@ pinned image; on other hosts run `cargo xtask check --skip-formal` and
 `cargo xtask formal check`. The last two commands report whitespace errors in
 unstaged and staged changes.
 
+A full local run of `cargo xtask check` is optional. Continuous integration
+runs its lanes on every pull request, and the merge depends on that run, as
+[Checks](#checks) describes.
+
 ## Library rules
 
 [AGENTS](AGENTS.md) lists the rules that library code follows: interfaces,
@@ -271,7 +275,7 @@ transcendental and disallowed `f64` methods).
 [guard/crates.txt](guard/crates.txt), one name per line: today the `num-*`
 packages for arbitrary-precision integers and rationals (which the `number`
 module uses), their build dependency `autocfg`, and `sha2` with its transitive
-closure for planned SHA-256 content digests. The lock file of the
+closure for SHA-256 content digests. The lock file of the
 allocation check, `checks/allocation/Cargo.lock`, may hold only the same
 packages, the package itself and the check crate, and a `Cargo.toml` or
 `Cargo.lock` elsewhere under `checks/` is a finding. `getrandom` and the
@@ -305,12 +309,15 @@ under `.github/scripts/deadline.sh`, requires the `formal` step in the
 receipt to have passed and uploads `check-receipt-formal-<commit>-<attempt>`;
 and `check summary` requires both jobs to succeed. The workflow `formal`
 runs the sharded proof gate as
-[formal verification](docs/formal-verification.md#ci-job) describes. Only
-`cargo xtask check` is currently a required check on `main`; `formal step`,
-`check summary`, and the jobs of `formal` are not required yet. Until the
-hosted gate is registered, the four `formal` verdict checks (`formal merge`,
-`formal axioms`, `formal leanchecker`, and `formal comparator`) fail on a
-gate-affecting pull request without a `full-check` run, and that is expected.
+[formal verification](docs/formal-verification.md#ci-job) describes. Eight
+checks are required on `main`: `cargo xtask check`, `check summary`,
+`formal fast`, `formal guard` and the four verdict checks `formal merge`,
+`formal axioms`, `formal leanchecker` and `formal comparator`. `formal step`
+is required through `check summary`. The verdict checks pass on a pull
+request that does not affect the gate. On one that does, they pass only in the
+run that adding the label `full-check` starts: they fail before it, which is
+expected, and again after any later event until the label is removed and added
+again.
 
 ## Proof fields
 
