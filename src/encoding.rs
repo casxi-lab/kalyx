@@ -27,6 +27,8 @@
     )
 )]
 
+#[cfg(test)]
+mod boundary_tests;
 mod codes;
 mod reader;
 #[cfg(test)]

@@ -509,7 +509,7 @@ is accounted for below without renumbering or reuse.
 ## Testing obligations (planned)
 
 The unit tests in `src/encoding/tests.rs` and
-`src/encoding/tests/boundaries.rs` cover what is implemented: the byte examples
+`src/encoding/boundary_tests.rs` cover what is implemented: the byte examples
 of `verification/Kalyx/SpecTests/Encoding/Tests.lean` for the primitives,
 `number`, `binary64` and stored values; one test per rejected spelling; the
 five code tables; and, for a `number` of 4,000 bits and the `binary64` value

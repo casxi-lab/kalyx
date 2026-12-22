@@ -1,9 +1,7 @@
 //! Unit tests of the value encoding: the byte examples of the formal
 //! specification, the strict rejection of every other spelling, the fixed
 //! code tables, and digests. The limits, cancellation and random inputs are
-//! tested in [`boundaries`].
-
-mod boundaries;
+//! tested in [`boundary_tests`](super::boundary_tests).
 
 use super::codes::*;
 use super::*;
@@ -18,14 +16,14 @@ use crate::{
 /// The encoding of 1/2 in the examples of the specification.
 const HALF: [u8; 7] = [0x01, 0x17, 0x00, 0x01, 0xFF, 0x02, 0xFF];
 
-const NEGATIVE_ZERO: u64 = 0x8000_0000_0000_0000;
+pub(super) const NEGATIVE_ZERO: u64 = 0x8000_0000_0000_0000;
 const ONE_AND_A_HALF: u64 = 0x3FF8_0000_0000_0000;
 
-fn context_with(limits: Limits) -> Context {
+pub(super) fn context_with(limits: Limits) -> Context {
     Context::new(limits, CancelFlag::new())
 }
 
-fn default_context() -> Context {
+pub(super) fn default_context() -> Context {
     context_with(Limits::new())
 }
 
@@ -52,35 +50,35 @@ fn number_kind() -> KindDescriptor {
     find_kind_by_tag(0x17).unwrap()
 }
 
-fn rational(numerator: Integer, denominator: Integer) -> Rational {
+pub(super) fn rational(numerator: Integer, denominator: Integer) -> Rational {
     Rational::new(numerator, denominator, &mut default_context()).unwrap()
 }
 
-fn number_value(value: Rational) -> Value {
+pub(super) fn number_value(value: Rational) -> Value {
     let context = &mut default_context();
     let term = Term::number(value, context).unwrap();
     Value::from_atom(number_kind(), term, context).unwrap()
 }
 
-fn number(numerator: i64, denominator: i64) -> Value {
+pub(super) fn number(numerator: i64, denominator: i64) -> Value {
     number_value(rational(numerator.into(), denominator.into()))
 }
 
-fn binary64(bits: u64) -> Value {
+pub(super) fn binary64(bits: u64) -> Value {
     let context = &mut default_context();
     let scalar = Binary64Value::from_bits(bits, context).unwrap();
     Value::from_binary64(scalar, context).unwrap()
 }
 
-fn encoded(value: &Value) -> Vec<u8> {
+pub(super) fn encoded(value: &Value) -> Vec<u8> {
     encode_value(value, &mut default_context()).unwrap()
 }
 
-fn decoded(bytes: &[u8]) -> Value {
+pub(super) fn decoded(bytes: &[u8]) -> Value {
     decode_value(bytes, &mut default_context()).unwrap()
 }
 
-fn assert_same(left: &Value, right: &Value) {
+pub(super) fn assert_same(left: &Value, right: &Value) {
     assert!(left.stored_eq(right, &mut default_context()).unwrap());
 }
 
@@ -91,7 +89,7 @@ fn fault<T>(result: Result<T>) -> FaultKind {
     }
 }
 
-fn exceeded_field<T>(result: Result<T>) -> LimitField {
+pub(super) fn exceeded_field<T>(result: Result<T>) -> LimitField {
     let error = result.err().expect("a limit is exceeded");
     match error.exceeded().map(|limit| limit.id()) {
         Some(LimitId::Field(field)) => *field,
@@ -101,13 +99,13 @@ fn exceeded_field<T>(result: Result<T>) -> LimitField {
 
 /// A receiver that answers `accepts` and counts the values it was asked
 /// about.
-struct Verdict {
+pub(super) struct Verdict {
     accepts: bool,
     asked: u32,
 }
 
 impl Verdict {
-    fn new(accepts: bool) -> Self {
+    pub(super) fn new(accepts: bool) -> Self {
         Self { accepts, asked: 0 }
     }
 }

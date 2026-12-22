@@ -7,9 +7,16 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use super::codes::StoredClass;
+use super::tests::{
+    NEGATIVE_ZERO, Verdict, assert_same, binary64, context_with, decoded, default_context, encoded,
+    exceeded_field, number, number_value, rational,
+};
 use super::*;
-use crate::context::{CancelProbe, Clock};
+use crate::context::{CancelFlag, CancelProbe, Clock, Storage};
+use crate::number::Integer;
 use crate::test_support::{Sequence, case};
+use crate::{ErrorKind, Limits};
 
 /// What the caller holds while an entry runs.
 const HELD: Storage = Storage::new(1, 8);
@@ -326,14 +333,14 @@ fn check_outcome(bytes: &[u8], result: &Result<Value>) {
     }
 }
 
-/// Limits of which one or none is tight.
+/// Limits of which one or none is tight, and which leave room for [`HELD`].
 fn random_limits(random: &mut Sequence) -> Limits {
     let amount = random.next_in(0, 700) as u64;
     match random.next_in(0, 5) {
         0 => Limits::new().with_max_work(amount),
         1 => Limits::new().with_max_input_bytes(amount),
-        2 => Limits::new().with_max_nodes(amount % 3),
-        3 => Limits::new().with_max_storage_bytes(amount),
+        2 => Limits::new().with_max_nodes(HELD.nodes + amount % 3),
+        3 => Limits::new().with_max_storage_bytes(HELD.bytes + amount),
         4 => Limits::new().with_max_integer_bits(amount),
         _ => Limits::new(),
     }
