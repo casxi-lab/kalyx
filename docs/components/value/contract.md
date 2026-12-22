@@ -828,8 +828,12 @@ The rest of each requirement is as in the reference.
   environment. A request failure (`Fault`, `ResourceLimit`, `Cancelled` or
   `DeadlineExceeded`) ends the loop and the program with that failure. The
   body cannot catch, observe, retry or replace it, and the work charged before
-  it stays charged. [Programs](../program/contract.md) state the statement
-  `for`.
+  it stays charged. An undecided condition or predicate, in the body or in a
+  step of the iterator, ends the loop in
+  `Settled::State(MathState::Undecided)`, where the reference reports an error;
+  this is a result state and not a request failure.
+  [Programs](../program/contract.md#program-blocks-and-control-flow) state the
+  statement `for` and the conditions of its body.
 - **`COL-R13`, iterators and generators.** A `filter` whose predicate answers
   `Truth::Unknown` ends the step or the materialization in
   `Settled::State(MathState::Undecided)`, where the reference reports an error;
@@ -911,9 +915,10 @@ The implemented value-model core modules follow the
 index loops with at most one loop per helper, no closures or iterator
 combinators, no interior mutability, no `static mut`, and no `cfg` attributes
 outside `#[cfg(test)]` modules, apart from the lint expectations named below)
-and are checked by the `subset` step of
-`cargo xtask check` at tier A2 (specification checked; not part of the tier A3
-coverage ratchet):
+and are checked by the `subset` step of `cargo xtask check`. The four files of
+the collection core are at tier A1 (tested with this contract) and the others
+at tier A2 (specification checked); none is part of the tier A3 coverage
+ratchet:
 
 ```paths
 src/value.rs
