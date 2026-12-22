@@ -275,7 +275,7 @@ transcendental and disallowed `f64` methods).
 [guard/crates.txt](guard/crates.txt), one name per line: today the `num-*`
 packages for arbitrary-precision integers and rationals (which the `number`
 module uses), their build dependency `autocfg`, and `sha2` with its transitive
-closure for planned SHA-256 content digests. The lock file of the
+closure for SHA-256 content digests. The lock file of the
 allocation check, `checks/allocation/Cargo.lock`, may hold only the same
 packages, the package itself and the check crate, and a `Cargo.toml` or
 `Cargo.lock` elsewhere under `checks/` is a finding. `getrandom` and the

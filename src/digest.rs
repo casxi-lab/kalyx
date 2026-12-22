@@ -11,7 +11,7 @@
     not(test),
     allow(
         dead_code,
-        reason = "internal digest wrapper for upcoming value encoding"
+        reason = "the incremental hasher has no caller yet; remove this attribute with the first one"
     )
 )]
 
@@ -19,7 +19,30 @@ use sha2::{Digest, Sha256};
 
 /// Computes the 32-byte FIPS 180-4 SHA-256 digest of `bytes`.
 pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
+    #[cfg(test)]
+    let () = call_counter::record_sha256();
+
     Sha256::digest(bytes).into()
+}
+
+/// Counts the calls of [`sha256`] on the current thread, so that a unit test
+/// can show that a computation goes through this wrapper.
+#[cfg(test)]
+pub(crate) mod call_counter {
+    use std::cell::Cell;
+
+    thread_local! {
+        static SHA256_CALLS: Cell<u64> = const { Cell::new(0) };
+    }
+
+    pub(super) fn record_sha256() {
+        SHA256_CALLS.with(|calls| calls.set(calls.get() + 1));
+    }
+
+    /// The calls of `sha256` on this thread so far.
+    pub(crate) fn sha256_calls() -> u64 {
+        SHA256_CALLS.with(Cell::get)
+    }
 }
 
 /// Incremental FIPS 180-4 SHA-256 hasher over streamed byte slices.
