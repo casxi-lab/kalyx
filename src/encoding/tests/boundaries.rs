@@ -253,7 +253,7 @@ fn random_value(random: &mut Sequence) -> Value {
 }
 
 fn random_word(random: &mut Sequence) -> u64 {
-    let mut word = 0;
+    let mut word = 0_u64;
     for _ in 0..3 {
         // Each draw gives 31 random bits.
         word = (word << 22) ^ random.next_in(0, i64::from(i32::MAX)) as u64;

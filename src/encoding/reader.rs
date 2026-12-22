@@ -266,7 +266,7 @@ fn digit_count(value: u64) -> u64 {
 
 /// The number of at most 9 `digits`, least significant first.
 fn digits_value(digits: &[u8]) -> u128 {
-    let mut value = 0;
+    let mut value: u128 = 0;
     let mut index = digits.len();
     while index > 0 {
         index -= 1;
@@ -286,7 +286,7 @@ fn narrow(value: u128) -> Option<u64> {
 
 /// The number of at most 8 `bytes`, most significant first.
 fn big_endian_value(bytes: &[u8]) -> u64 {
-    let mut value = 0;
+    let mut value: u64 = 0;
     let mut index = 0;
     while index < bytes.len() {
         value = (value << 8) | u64::from(bytes[index]);

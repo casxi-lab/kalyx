@@ -1,11 +1,11 @@
 # Stable value encoding and digests
 
-This contract specifies the planned canonical binary value encoding, stored
-value classification, content digests, receiving limit checks, error mapping,
-and mutation testing obligations for release 0.3 of kalyx. It fixes the wire
+This contract specifies the canonical binary value encoding, stored value
+classification, content digests, receiving limit checks, error mapping, and
+mutation testing obligations for release 0.3 of kalyx. It fixes the wire
 format, version byte, disjoint 1-byte tag space, shared enum code ranges,
-composite canonical forms, and digest crate requirements ahead of the formal
-specification and implementation modules.
+composite canonical forms, and digest crate requirements. The value kinds that
+the code covers so far are listed below; the rest is planned.
 
 The [architecture](../../architecture.md#later-foundations) places stable value
 encoding and digests among the foundations of release 0.3 at tier A2
@@ -24,10 +24,17 @@ and command entry names (`encode_value`, `decode_value`, `value_digest`,
 specified in
 [dependency extraction and pure-computation cache keys](../dependencies/contract.md#pure-computation-cache-key-specification).
 
-**Status.** The internal SHA-256 wrapper (`src/digest.rs`, exposing crate-internal
-`sha256` and `Sha256Hasher`) is implemented and verified against NIST CAVP test
-vectors; the canonical binary encoding and decoding modules remain planned for
-release 0.3. The requirement IDs `ENC-R01` through `ENC-R12` are
+**Status.** Implemented, inside the crate only (`src/encoding.rs` and
+`src/encoding/`): the carrier primitives, the version byte, the tag dispatch,
+the five shared enum code tables, the framing of the three stored classes, the
+content digest, and the value kinds `number` (`0x17`) and `binary64` (`0x4C`).
+Every other kind of the
+[value-kind registry](../value/contract.md#value-kind-registry-table) fails
+with `FaultKind::Unsupported` in both directions until its payload is
+implemented. No public entry point calls these functions yet. The internal
+SHA-256 wrapper (`src/digest.rs`, exposing crate-internal `sha256` and
+`Sha256Hasher`) is implemented and verified against NIST CAVP test vectors.
+The requirement IDs `ENC-R01` through `ENC-R12` are
 carried from the reference stable-encoding contract at
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/stable-encoding/requirements.md`
 and are never renumbered or reused.
@@ -230,6 +237,11 @@ in a payload fails with `FaultKind::InvalidEncoding`:
   <tag>, <body...>]`). Two values with equal canonical data encodings always
   produce identical digests, and decoding then re-encoding preserves the
   digest.
+- **Expected digest.** The digest is not a part of the encoding. A receiver
+  that was given a digest together with the bytes passes it to the decoder,
+  which first decodes the bytes and then compares: canonical bytes with
+  another digest fail with `FaultKind::VerificationFailure`, and bytes that do
+  not decode keep the error of their decoding.
 - **Dependency and build constraints.** SHA-256 is isolated behind the sole
   internal wrapper module `src/digest.rs` (crate-internal `pub(crate) mod digest`
   exposing `sha256` and `Sha256Hasher`, with no crate-root re-export), backed by
@@ -384,9 +396,12 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
     byte, truncated stream, trailing bytes, non-canonical spelling, unsorted or
     duplicate keys, cyclic or invalid iterator graph, or non-finite `binary64`.
   - `ErrorKind::Fault(FaultKind::VerificationFailure)`: a `VerifiableResult`
-    (`0xD1`) payload whose receiver re-verification check fails.
+    (`0xD1`) payload whose receiver re-verification check fails, or canonical
+    bytes whose digest is not the [expected digest](#content-digests).
   - `ErrorKind::Fault(FaultKind::Unsupported)`: decoding one of the four
-    reserved non-constructible value tags (`0xC0..=0xC3`).
+    reserved non-constructible value tags (`0xC0..=0xC3`), or, until its
+    payload is implemented, the tag of a registered kind that the **Status**
+    paragraph does not list.
   - Context interruption (`ErrorKind::Cancelled` or
     `ErrorKind::DeadlineExceeded`) propagates immediately when observed by a
     charge point.
@@ -397,6 +412,78 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
   `Unsupported`. Conversely, any `ResourceLimit` outcome remains
   `ResourceLimit` under any strictly smaller `Limits` (absent `Cancelled` or
   `DeadlineExceeded`).
+
+### Order of checks and charges
+
+The implemented entries check and charge in a fixed order, so the same input
+under the same limits gives the same outcome:
+
+- **Decoding** reads the version byte, the class byte of a stored value, and
+  the tag; a fault there does not depend on any limit and charges nothing. It
+  then checks the input length against `max_input_bytes`, charges one work
+  unit per input byte, and reads the payload:
+  - A `number` reads the numerator and the denominator. A varint stops at the
+    first digit beyond the $\lceil b / 7 \rceil$ digits that $b$ =
+    `max_integer_bits` bits can need, before anything is allocated for it;
+    the exact bit length is checked after the conversion. Then the zero
+    denominator is rejected, `Rational::new` reduces for one unit, and an
+    unreduced fraction is rejected. `Term::number` and `Value::from_atom`
+    check the bits, the depth 1 against `max_depth`, and the storage
+    $(1, \lvert n \rvert + \lvert d \rvert + 3)$, for one unit each.
+  - A `binary64` reads its eight bytes, rejects a non-finite pattern, and
+    checks the storage $(1, 8)$, for one unit in `Binary64Value::from_bits`
+    and one in `Value::from_binary64`.
+
+  Then bytes after the payload are rejected. The last step compares a given
+  digest, for one more unit per byte, or verifies a verifiable result; an error
+  of the verifier, such as a request failure, is returned as it is.
+- **Encoding** makes the checks of the bits, the depth and the storage first.
+  It then writes into a buffer that never grows beyond the output that is
+  left, charging $W(x) = \max(1, \lceil \lvert x \rvert / 64 \rceil)$ units
+  before it converts an integer $x$, and at the end charges every byte as
+  output, which also charges one work unit per byte. A failure returns no
+  bytes and charges no output. The value digest does the same but charges its
+  bytes as work only.
+- A value whose payload does not have the shape of its kind, which
+  `Value::from_atom` does not rule out, is not encoded:
+  `FaultKind::InvalidEncoding`.
+- The costs of decoded values come from the `StorageCost` of their types; the
+  encoding has no cost formula of its own. The entries open no frame and
+  reserve no temporary, so `Context::retained()` is the same after every
+  outcome.
+
+## Implementation to Lean specification mapping
+
+The definitions of `verification/Kalyx/Spec/Encoding/` correspond to the
+functions of `src/encoding.rs`, `src/encoding/codes.rs`,
+`src/encoding/reader.rs` and `src/encoding/writer.rs`:
+
+| Specification | Rust | Notes |
+| --- | --- | --- |
+| `Rejection.invalid`, `.unverified`, `.unsupported`, `.resourceLimit` | `FaultKind::InvalidEncoding`, `VerificationFailure`, `Unsupported`; `ErrorKind::ResourceLimit` with its `LimitField` | |
+| `charge` | `Context::check_storage` in `Term::number`, `Binary64Value::from_bits` and `Value::from_atom` | The nodes are reported before the bytes. |
+| `sentinel`, `digitBase` | `TERMINATOR`, `RADIX` | |
+| `encodeNat` | `Writer::natural`, `Writer::size`, `Integer::to_base255_digits` | |
+| `digitCount`, `bitCap` | `digit_count`, `digit_cap` | |
+| `readDigits`, `readCapped` | `scan_digits`, `Reader::digits` | |
+| `readField`, `readSize` | `Reader::size` | |
+| `readNatBits` | `Reader::natural`, `Integer::from_base255_digits` | |
+| `encodeInt`, `decodeInt` | `Writer::integer`, `Reader::integer` | The flag `nonzero` comes with the coefficients of polynomials. |
+| `encodeFraction`, `decodeFraction`, `RawFraction.reduce` | `Writer::rational`, `Reader::rational`, `Rational::new` | A `Rational` is always reduced. |
+| `encodeU64BE`, `decodeU64BE`, `readBytes` | `Writer::u64_big_endian`, `Reader::u64_big_endian`, `Reader::take` | |
+| `validIdent`, `encodeIdent`, `decodeIdent` | `is_identifier`, `Writer::identifier`, `Reader::identifier` | The reserved names are left to the kinds that hold a name. |
+| `encodeByteSeq`, `decodeByteSeq` | none yet | They come with the kinds whose payloads use them. |
+| `version` | `VERSION` | |
+| `encodeMathState`, `decodeMathStateByte`, and the pairs of `Truth`, `Evidence`, `Completeness` and `Guarantee` | `math_state_code`, `math_state_from_code`, and the pairs `truth_*`, `evidence_*`, `completeness_*` and `guarantee_*` | |
+| `StoredKind.byte`, `StoredKind.ofByte` | `StoredClass::code`, `stored_class_from_code` | |
+| `ReservedSlot.ofTag?`, `isPart1DataTag`, `classifyTopTag` | `resolve_constructible_tag`, `covered_kind` | `0x4F` (`assumption-scope`) is a tag of the specification that the Rust registry does not hold until the session environment registers it; until then it is unassigned, `FaultKind::InvalidEncoding`. |
+| `Part1Value.checkClassFits`, `Part1Value.FitsBody` | `admitted_payload`, `admitted_number` | The specification does not check `max_depth`; the term constructor does, so a `number` needs `max_depth` $\ge 1$. |
+| `Part1Value.cost`, `ratCost` | `StorageCost` of `Rational`, `Term`, `Binary64Value` and `Value` | |
+| `encodeBody`, `encode`, `encodeChecked`, `encodeIn` | `write_payload`, `write_encoding`, `encode_value` | |
+| `encodeStored`, `encodeStoredChecked`, `encodeStoredIn` | `write_encoding`, `encode_stored` | |
+| `decodeValue`, `decodeBody`, `decode`, `decodeIn` | `read_version`, `read_value`, `decode_value` | |
+| `decodeStored`, `decodeStoredIn` | `decode_stored` with a `ResultVerifier` | |
+| `digest` | `value_digest`, `decode_value_with_digest` | The specification has the digest function as a parameter; here it is `sha256`. |
 
 ## Requirements disposition (`ENC-R01` through `ENC-R12`)
 
@@ -421,7 +508,16 @@ is accounted for below without renumbering or reuse.
 
 ## Testing obligations (planned)
 
-When the implementation modules land, their test suites must cover:
+The unit tests in `src/encoding/tests.rs` and
+`src/encoding/tests/boundaries.rs` cover what is implemented: the byte examples
+of `verification/Kalyx/SpecTests/Encoding/Tests.lean` for the primitives,
+`number`, `binary64` and stored values; one test per rejected spelling; the
+five code tables; and, for a `number` of 4,000 bits and the `binary64` value
+$-0.0$, the exact limits and one less, cancellation at every charge, a passed
+deadline, the state after a failure, and 256 fixed-seed random values with
+mutated encodings.
+
+When all value kinds are implemented, the test suites must cover:
 
 1. **Full value-kind round trip and unique spelling.** Canonical encode,
    decode, and re-encode byte-identity round-trip tests covering all 53
@@ -492,12 +588,22 @@ the `encoding` lane in `verification/lanes.json`:
 
 ## Extractability
 
+The encoding modules follow the
+[provable Rust subset](../../conventions/provable-subset.md) and are checked by
+the `subset` step of `cargo xtask check`:
+
+```paths
+src/encoding.rs
+src/encoding
+```
+
 `src/digest.rs` isolates the external `sha2` dependency outside the pure
-specification core. No provable-subset encoding or decoding module is
-implemented yet, so this contract has no `paths` block at this stage. The
-component is specified at tier A2 (specification checked), covering carrier
-primitives, tag dispatch, canonical round trip, unique spelling, receiving
-limit checks, and error-kind monotonicity.
+specification core, and the conversion between integers and base-255 digits is
+in the `number` module, which wraps the arbitrary-precision integers; neither
+is in the block. The component is specified at tier A2 (specification checked;
+not part of the tier A3 coverage ratchet), covering carrier primitives, tag
+dispatch, canonical round trip, unique spelling, receiving limit checks, and
+error-kind monotonicity.
 
 ## Current deviations
 

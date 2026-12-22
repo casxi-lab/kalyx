@@ -90,7 +90,7 @@ and unclosed.
 | Numerical kernel and evaluation framework (`numerical`) | Kernel implemented (`src/numerical.rs`, `src/numerical/`, checked by `subset`); evaluation framework planned | Target tiers in release `0.3`: A2 for inclusion, A1 for the framework, A3 for the series summer (not yet registered in `targets.json` or `inventory::RATCHET`; [numerical contract](components/numerical/contract.md)) |
 | binary64 scalars (`binary64`) | Core modules implemented (`src/binary64.rs`, `error_free.rs`, `directed.rs`, `normalize.rs` checked by `subset`; `primitive.rs` excluded from extraction); remaining scalar operations and public API planned | Target tiers in release `0.3`: A1 overall with A3 upgrades for four scalar cores (`binary64-eft`, `binary64-positive-normalization`, `binary64-interval`, `binary64-double-double`; not yet registered; [binary64 contract](components/binary64/contract.md)) |
 | Value model, collection values and controlled iteration (`value`) | Planned for release `0.3` (no Rust module yet) | Target tiers in release `0.3`: A2 for the value model, A1 overall with A3 upgrade for the collection tree and text core (not yet registered; [value contract](components/value/contract.md)) |
-| Stable value encoding and digests (`encoding`) | Internal SHA-256 wrapper (`src/digest.rs`) implemented; canonical binary encoding/decoding planned | Target tier in release `0.3`: A2 ([encoding contract](components/encoding/contract.md)) |
+| Stable value encoding and digests (`encoding`) | Internal SHA-256 wrapper (`src/digest.rs`) and the encoding framework with the kinds `number` and `binary64` (`src/encoding.rs`, `src/encoding/`, checked by `subset`) implemented; the other value kinds planned | Target tier in release `0.3`: A2 ([encoding contract](components/encoding/contract.md)) |
 | Reproducible random streams (`random-stream`) | Planned for release `0.3` (no Rust module yet) | Target tier in release `0.3`: A1 for generator/sampling, with wire encoding specified at A2 alongside `encoding` ([random-stream contract](components/random-stream/contract.md)) |
 
 See [architecture](architecture.md#components) for first production callers
@@ -748,8 +748,8 @@ a line that names no tracked `.rs` file is a problem. The list holds the
 term core, the coefficient-field trait with the prime fields, the integers,
 the residue rings and the maps, the polynomials, the multivariate polynomials,
 the errors and result states, the accounting core of the context, the function
-registry, the numerical kernel, and the extractable binary64 scalar modules,
-as the contracts of the
+registry, the numerical kernel, the extractable binary64 scalar modules, and
+the value encoding, as the contracts of the
 [terms](components/terms/contract.md#extractability),
 [numbers](components/numbers/contract.md#extractability),
 [polynomials](components/polynomials/contract.md#extractability),
@@ -757,8 +757,9 @@ as the contracts of the
 [errors](components/errors/contract.md#extractability),
 [context](components/context/contract.md#extractability),
 [function registry](components/registry/contract.md#extractability),
-[numerical](components/numerical/contract.md#extractability) and
-[binary64](components/binary64/contract.md#extractability)
+[numerical](components/numerical/contract.md#extractability),
+[binary64](components/binary64/contract.md#extractability) and
+[encoding](components/encoding/contract.md#extractability)
 components state. Files outside the list are neither checked by the
 `subset` step nor inventoried. The `module-list` rule of the
 [guard](#guard) lets an entry be removed or narrowed only with an approval;
