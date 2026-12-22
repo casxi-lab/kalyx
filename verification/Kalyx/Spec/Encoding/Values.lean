@@ -515,8 +515,8 @@ structure Isolation where
   deriving DecidableEq, Repr
 
 /-- Everything that the codec asks of the parts outside this specification. An
-implementation of the encoding supplies one `Reval` and shows its laws; every
-registered statement holds for each of them.
+implementation of the encoding supplies one `Reval` and shows its laws; the
+registered statements quantify over all of them.
 * `accept`, `cost` and `depth` judge an opaque payload: whether its bytes are the
   canonical payload of an existing value, and the storage cost and nesting depth
   of that value.
