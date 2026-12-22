@@ -55,6 +55,14 @@ Three strings are not replaced: the name of the proof-tool image,
 `ghcr.io/casxi-lab/krepi-formal`, its path `/opt/krepi-formal` in the image,
 and the notation `krepi@` of a source.
 
+## Read as a reference, not ported
+
+- `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/encode.rs`
+  (839 lines) flattens expressions into arrays in postorder to evaluate
+  substitutions and to estimate storage; it writes no bytes. No code of it is
+  in `src/encoding.rs` or `src/encoding/`, which are written anew from the
+  [encoding contract](docs/components/encoding/contract.md).
+
 ## Modules
 
 | Module | Source | Change | Tests not carried over |
