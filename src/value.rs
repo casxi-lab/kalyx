@@ -1,6 +1,6 @@
 //! Extensible value model: static value-kind registry, reserved slots,
-//! erased univariate polynomials, finite `binary64` scalar values, unified
-//! three-valued truth, and cached $O(1)$ logical storage cost.
+//! erased univariate polynomials, finite `binary64` scalar values, collection
+//! values, unified three-valued truth, and cached $O(1)$ logical storage cost.
 //!
 //! A [`Value`] pairs a [`KindDescriptor`], a cached exact logical [`Storage`]
 //! cost so [`StorageCost::storage`] runs in $O(1)$ time without traversing
@@ -20,6 +20,7 @@
 
 mod atom;
 mod binary64;
+mod collection;
 mod kind;
 mod polynomial;
 #[cfg(test)]
@@ -32,15 +33,17 @@ use crate::context::{Storage, StorageCost};
 use crate::term::Term;
 use crate::{Context, Error, FaultKind, LimitScope, Result, Truth};
 
-use atom::AtomBox;
+use atom::{AtomBox, Costed};
+use collection::Collection;
 
 pub use atom::AtomPayload;
 pub use binary64::{BINARY64_DISPLAY_BYTES, BINARY64_STORAGE, Binary64Value, is_finite_bits};
+pub use collection::{List, Map, MapKey, Record, Text, Tuple};
 pub use kind::{
-    KIND_BINARY64, KIND_POLYNOMIAL, KIND_TERM, KIND_TRUTH, KindDescriptor, KindId, KindOrigin,
-    KindRegistry, RESERVED_SLOTS, ReservedSlot, TagClass, VALUE_KINDS, classify_tag, find_kind,
-    find_kind_by_tag, find_reserved, find_reserved_by_tag, is_kind_name,
-    resolve_constructible_name, resolve_constructible_tag,
+    KIND_BINARY64, KIND_LIST, KIND_MAP, KIND_POLYNOMIAL, KIND_RECORD, KIND_TERM, KIND_TEXT,
+    KIND_TRUTH, KIND_TUPLE, KindDescriptor, KindId, KindOrigin, KindRegistry, RESERVED_SLOTS,
+    ReservedSlot, TagClass, VALUE_KINDS, classify_tag, find_kind, find_kind_by_tag, find_reserved,
+    find_reserved_by_tag, is_kind_name, resolve_constructible_name, resolve_constructible_tag,
 };
 pub use polynomial::{BaseScalarRing, ErasedPolynomial};
 
@@ -151,6 +154,83 @@ impl Value {
     /// As [`from_truth`](Self::from_truth).
     pub fn from_binary64(value: Binary64Value, context: &mut Context) -> Result<Self> {
         Self::from_atom(KIND_BINARY64, value, context)
+    }
+
+    /// Constructs a `Value` of the `text` kind (`0x44`), caching the storage
+    /// cost of the string.
+    ///
+    /// # Errors
+    ///
+    /// As [`from_truth`](Self::from_truth).
+    pub fn from_text(text: Text, context: &mut Context) -> Result<Self> {
+        Self::from_collection(KIND_TEXT, text, context)
+    }
+
+    /// Constructs a `Value` of the `list` kind (`0x45`), computing the storage
+    /// cost of the list by one charged traversal and caching it.
+    ///
+    /// ```
+    /// use kalyx::context::{CancelFlag, Storage, StorageCost};
+    /// use kalyx::value::{List, Text, Value};
+    /// use kalyx::{Context, Limits, Truth};
+    ///
+    /// let mut context = Context::new(Limits::new(), CancelFlag::new());
+    /// let text = Text::new("a", &mut context)?;
+    /// let text = Value::from_text(text, &mut context)?;
+    /// let truth = Value::from_truth(Truth::True, &mut context)?;
+    /// let list = List::from_values(&[text, truth], &mut context)?;
+    /// let list = Value::from_list(list, &mut context)?;
+    /// // (1, 8) for the list, (1, 9) for the string and (1, 1) for the truth value.
+    /// assert_eq!(list.storage(), Storage::new(3, 18));
+    /// assert_eq!(list.equal(&list, &mut context)?, Truth::True);
+    /// # Ok::<(), kalyx::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As [`from_truth`](Self::from_truth).
+    pub fn from_list(list: List, context: &mut Context) -> Result<Self> {
+        Self::from_collection(KIND_LIST, list, context)
+    }
+
+    /// Constructs a `Value` of the `tuple` kind (`0x46`), computing the
+    /// storage cost of the tuple by one charged traversal and caching it.
+    ///
+    /// # Errors
+    ///
+    /// As [`from_truth`](Self::from_truth).
+    pub fn from_tuple(tuple: Tuple, context: &mut Context) -> Result<Self> {
+        Self::from_collection(KIND_TUPLE, tuple, context)
+    }
+
+    /// Constructs a `Value` of the `record` kind (`0x47`), computing the
+    /// storage cost of the record by one charged traversal and caching it.
+    ///
+    /// # Errors
+    ///
+    /// As [`from_truth`](Self::from_truth).
+    pub fn from_record(record: Record, context: &mut Context) -> Result<Self> {
+        Self::from_collection(KIND_RECORD, record, context)
+    }
+
+    /// Constructs a `Value` of the `map` kind (`0x48`), computing the storage
+    /// cost of the map by one charged traversal and caching it.
+    ///
+    /// # Errors
+    ///
+    /// As [`from_truth`](Self::from_truth).
+    pub fn from_map(map: Map, context: &mut Context) -> Result<Self> {
+        Self::from_collection(KIND_MAP, map, context)
+    }
+
+    /// A value of a collection kind, whose cost is computed once here.
+    fn from_collection<C: Collection>(
+        descriptor: KindDescriptor,
+        collection: C,
+        context: &mut Context,
+    ) -> Result<Self> {
+        let payload = Costed::new(collection, context)?;
+        Self::from_atom(descriptor, payload, context)
     }
 
     /// Constructs a `Value` from a validated [`KindDescriptor`] and an
@@ -275,8 +355,49 @@ impl Value {
         self.0.payload.downcast_ref::<Binary64Value>().copied()
     }
 
+    /// Borrows the underlying [`Text`] when this value has kind `text`.
+    #[must_use]
+    pub fn as_text(&self) -> Option<&Text> {
+        self.as_collection(KIND_TEXT)
+    }
+
+    /// Borrows the underlying [`List`] when this value has kind `list`.
+    #[must_use]
+    pub fn as_list(&self) -> Option<&List> {
+        self.as_collection(KIND_LIST)
+    }
+
+    /// Borrows the underlying [`Tuple`] when this value has kind `tuple`.
+    #[must_use]
+    pub fn as_tuple(&self) -> Option<&Tuple> {
+        self.as_collection(KIND_TUPLE)
+    }
+
+    /// Borrows the underlying [`Record`] when this value has kind `record`.
+    #[must_use]
+    pub fn as_record(&self) -> Option<&Record> {
+        self.as_collection(KIND_RECORD)
+    }
+
+    /// Borrows the underlying [`Map`] when this value has kind `map`.
+    #[must_use]
+    pub fn as_map(&self) -> Option<&Map> {
+        self.as_collection(KIND_MAP)
+    }
+
+    /// The collection payload `C` when this value has the kind `descriptor`.
+    fn as_collection<C: Collection>(&self, descriptor: KindDescriptor) -> Option<&C> {
+        if self.0.descriptor.tag() != descriptor.tag() {
+            return None;
+        }
+        let costed = self.0.payload.downcast_ref::<Costed<C>>()?;
+        Some(costed.collection())
+    }
+
     /// Downcasts the underlying atom payload to `&T` when its concrete type
-    /// matches `T`.
+    /// matches `T`. The payload of a collection value is reached by the
+    /// accessor of its kind, such as [`as_list`](Self::as_list), and not by
+    /// this function.
     #[must_use]
     pub fn downcast_atom<T: 'static>(&self) -> Option<&T> {
         self.0.payload.downcast_ref::<T>()

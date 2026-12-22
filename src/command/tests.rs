@@ -1981,6 +1981,14 @@ const TEST_FILES: [(&str, &str); 5] = [
     ("tests/value.rs", include_str!("../../tests/value.rs")),
 ];
 
+/// The cell of a part that a later change of release 0.3 implements.
+const PLANNED: &str = "release 0.3, planned";
+
+/// The kinds, as the table writes them, that can be built before their
+/// display and their literals are implemented: only these rows may leave
+/// their two test cells planned.
+const PLANNED_DISPLAY_KINDS: [&str; 5] = ["`text`", "`list`", "`tuple`", "`record`", "`map`"];
+
 /// Asserts that the cell `cell` names at least one test, as
 /// `` `file::name` ``, and that each is a function of its file.
 fn assert_tests_exist(cell: &str) {
@@ -2000,7 +2008,8 @@ fn assert_tests_exist(cell: &str) {
 // variant of `Answer` and one for each shape of a term with a display rule,
 // and every row names its display tests and its round-trip tests, each a
 // function of the test file that the row names, and the release of its
-// value model and encoding. The variants are read from the source of the
+// value model and encoding. Only the rows of the five collection kinds may
+// leave their test cells planned. The variants are read from the source of the
 // two enums: a value of each variant is listed below, so a new variant
 // fails until it is listed, and the matches above, which have no wildcard,
 // give every variant its row(s).
@@ -2312,7 +2321,15 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         "every TermKind has at least one row"
     );
     const SUB_VALUE_KINDS: [&str; 2] = ["truth", "evidence"];
-    const VALUE_MODEL_KINDS: [&str; 2] = ["binary64", "polynomial"];
+    const VALUE_MODEL_KINDS: [&str; 7] = [
+        "text",
+        "list",
+        "tuple",
+        "record",
+        "map",
+        "binary64",
+        "polynomial",
+    ];
     let mut expected: Vec<&str> = answers.iter().map(answer_kind).collect();
     expected.extend(
         shapes
@@ -2449,6 +2466,26 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
                 "a sub-value of `Answer::Query`, `Evidence`".to_owned(),
                 "a display grammar reads it back",
             ),
+            "`text`" => (
+                "a value-model collection value, `Text`".to_owned(),
+                PLANNED,
+            ),
+            "`list`" => (
+                "a value-model collection value, `List`".to_owned(),
+                PLANNED,
+            ),
+            "`tuple`" => (
+                "a value-model collection value, `Tuple`".to_owned(),
+                PLANNED,
+            ),
+            "`record`" => (
+                "a value-model collection value, `Record`".to_owned(),
+                PLANNED,
+            ),
+            "`map`" => (
+                "a value-model collection value, `Map`".to_owned(),
+                PLANNED,
+            ),
             "`binary64`" => (
                 "a value-model scalar, `Binary64Value`".to_owned(),
                 "a display grammar reads it back",
@@ -2480,9 +2517,13 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         };
         assert_eq!(row[1], level, "{row:?}");
         assert_eq!(row[8], reading, "{row:?}");
-        assert_eq!(row[10], "release 0.3, planned", "{row:?}");
-        assert_tests_exist(row[7]);
-        assert_tests_exist(row[9]);
+        assert_eq!(row[10], PLANNED, "{row:?}");
+        if PLANNED_DISPLAY_KINDS.contains(&row[0]) {
+            assert_eq!((row[7], row[9]), (PLANNED, PLANNED), "{row:?}");
+        } else {
+            assert_tests_exist(row[7]);
+            assert_tests_exist(row[9]);
+        }
     }
 }
 
@@ -2542,7 +2583,7 @@ fn value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass() {
     a_fallback_line_with_d_nested_frames_fits_its_bound();
 }
 
-// Checks the 43 value kinds, all 69 registered operations, updated
+// Checks the 48 value kinds, all 69 registered operations, updated
 // fallback-line bounds (M = 716, B = 1,007 <= 65,536), and public API lists.
 #[test]
 fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
@@ -2551,12 +2592,12 @@ fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
         SEMANTICS,
         "| Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |",
     );
-    assert_eq!(rows.len(), 43);
+    assert_eq!(rows.len(), 48);
     assert_eq!(OPERATIONS.len(), 69);
     assert_eq!((M, B), (716, 1_007));
 }
 
-// Verifies the 69-operation dispatch table, 43 value kinds, fallback-line
+// Verifies the 69-operation dispatch table, 48 value kinds, fallback-line
 // bounds (M = 716, B = 1,007 <= 65,536), nested category invariants (`ineq` in
 // `OPERATIONS`, `CATEGORY_NAMES` disjoint), and public API lists (`real_sets`,
 // `Endpoint`).

@@ -245,6 +245,26 @@ pub const KIND_TERM: KindDescriptor =
 pub const KIND_TRUTH: KindDescriptor =
     KindDescriptor::builtin("truth", 0x23, KindOrigin::Existing0102, true);
 
+/// Canonical descriptor for the `text` value kind (`0x44`).
+pub const KIND_TEXT: KindDescriptor =
+    KindDescriptor::builtin("text", 0x44, KindOrigin::Release03, true);
+
+/// Canonical descriptor for the `list` value kind (`0x45`).
+pub const KIND_LIST: KindDescriptor =
+    KindDescriptor::builtin("list", 0x45, KindOrigin::Release03, true);
+
+/// Canonical descriptor for the `tuple` value kind (`0x46`).
+pub const KIND_TUPLE: KindDescriptor =
+    KindDescriptor::builtin("tuple", 0x46, KindOrigin::Release03, true);
+
+/// Canonical descriptor for the `record` value kind (`0x47`).
+pub const KIND_RECORD: KindDescriptor =
+    KindDescriptor::builtin("record", 0x47, KindOrigin::Release03, true);
+
+/// Canonical descriptor for the `map` value kind (`0x48`).
+pub const KIND_MAP: KindDescriptor =
+    KindDescriptor::builtin("map", 0x48, KindOrigin::Release03, true);
+
 /// Canonical descriptor for the finite `binary64` scalar value kind
 /// (`0x4C`).
 pub const KIND_BINARY64: KindDescriptor =
@@ -257,12 +277,13 @@ pub const KIND_POLYNOMIAL: KindDescriptor =
 
 /// Static table of built-in constructible value kinds currently implemented in
 /// kalyx: all 37 existing kinds from releases 0.1 and 0.2 (`0x00..=0x24`), the
-/// 4 merged release 0.3 numerical kinds (`0x40..=0x43`), `binary64` (`0x4C`),
-/// and `polynomial` (`0x4E`).
+/// 4 merged release 0.3 numerical kinds (`0x40..=0x43`), the 5 collection kinds
+/// (`0x44..=0x48`), `binary64` (`0x4C`), and `polynomial` (`0x4E`). The grammar of
+/// the collection literals lands later in release 0.3.
 ///
 /// There is no separate `boolean` kind: booleans are unified into `truth`
 /// (`0x23`).
-pub const VALUE_KINDS: [KindDescriptor; 43] = [
+pub const VALUE_KINDS: [KindDescriptor; 48] = [
     KIND_TERM,
     KindDescriptor::builtin("divrem", 0x01, KindOrigin::Existing0102, false),
     KindDescriptor::builtin("gcdex", 0x02, KindOrigin::Existing0102, false),
@@ -324,6 +345,11 @@ pub const VALUE_KINDS: [KindDescriptor; 43] = [
     KindDescriptor::builtin("real-ball", 0x41, KindOrigin::Release03, false),
     KindDescriptor::builtin("complex-ball", 0x42, KindOrigin::Release03, false),
     KindDescriptor::builtin("rounded-real", 0x43, KindOrigin::Release03, false),
+    KIND_TEXT,
+    KIND_LIST,
+    KIND_TUPLE,
+    KIND_RECORD,
+    KIND_MAP,
     KIND_BINARY64,
     KIND_POLYNOMIAL,
 ];
