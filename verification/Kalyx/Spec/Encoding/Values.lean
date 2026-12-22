@@ -632,17 +632,21 @@ generator `a`, whose name is charged when no term has positive degree. -/
 def nfCoeffCost {deg : Nat} (c : NfCoeff deg) : Storage :=
   storageAdd (polyTermsCost 1 ratCost c.terms) (nameCost 1 c.terms)
 
+/-- Storage cost of a number field: its minimal polynomial in the generator `a`
+and the embedding index, if any. -/
+def fieldCost (mp : AlgMinPoly) (embedding : Option Nat) : Storage :=
+  storageAdd (algMinPolyCost 1 mp)
+    (match embedding with
+      | none => storageZero
+      | some k => Storage.mk 1 (natBytes k))
+
 /-- Storage cost of the parent coefficient-ring header in `0x4E`: nothing for the
-rationals and the integers, the modulus for the modular rings, and the minimal
-polynomial with the embedding index, if any, for a number field. -/
+rationals and the integers, the modulus for the modular rings, and `fieldCost`
+for a number field. -/
 def ringHeaderCost : ErasedPoly -> Storage
   | .rationals .. => storageZero
   | .primeField p .. => Storage.mk 1 (natBytes p)
-  | .numberField mp emb .. =>
-    storageAdd (algMinPolyCost 1 mp)
-      (match emb with
-        | none => storageZero
-        | some k => Storage.mk 1 (natBytes k))
+  | .numberField mp emb .. => fieldCost mp emb
   | .integers .. => storageZero
   | .residueRing m .. => Storage.mk 1 (natBytes m)
 
