@@ -33,7 +33,9 @@ assumption scopes.
 Multivariate polynomial substitution (`msubs`) in the command entry returns
 `InvalidBinding` for a malformed or duplicate binding.
 The value model (`kalyx::value`) returns `InvalidEncoding` for a binary64 bit
-pattern that is not finite and for a wire tag that no value kind has.
+pattern that is not finite, for an unassigned wire tag that it resolves and
+for an extension kind whose wire tag is outside `0x60..=0xBF`; for a reserved
+wire tag (`0xC0..=0xC3`) it returns `Unsupported` instead.
 `StaleEnvironment`, `DimensionMismatch` and `VerificationFailure` are also
 defined in `FaultKind` (class `Input`) ahead of their first producers in
 release 0.3 (see [Components](../../architecture.md#components)); no operation
