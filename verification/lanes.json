@@ -82,6 +82,14 @@
       ],
       "modules": [],
       "budget": 900
+    },
+    {
+      "name": "enclosures",
+      "components": [
+        "Enclosures"
+      ],
+      "modules": [],
+      "budget": 900
     }
   ]
 }
