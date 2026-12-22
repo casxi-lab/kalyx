@@ -91,9 +91,11 @@ def DoubleDoubleNormalization : Prop :=
    `2^-458 * 2^-458 = 2^-916` meets no obligation with a constant of at most one;
    with one operand replaced by the greatest stored number below it, a method may
    give that answer and still meet its obligation;
-5. no method that never answers, that returns an unnormalized pair, that stores a
-   zero low part as `-0`, or that answers `1` for a zero sum or a zero product
-   meets an obligation, whatever the constant;
+5. no method that never answers, or that answers `1` for a zero sum or a zero
+   product, meets an obligation, whatever the constant. Neither does a method that
+   answers `2 + 2` or `2 * 2` with the unnormalized pair `(2, 2)`, or `1 + 0` or
+   `1 * 1` with the pair `(1, -0)`: these answers have the exact value, so only the
+   invariant of stored numbers rejects them;
 6. the constant zero meets the obligations with the constant `1` but not with
    the published ones, and neither does the rounded sum or product of the high
    parts alone;
@@ -139,10 +141,19 @@ def DoubleDoubleErrorDomains : Prop :=
     (Not (DDAddBound (fun _ _ => none) eps) /\
       Not (DDSubBound (fun _ _ => none) eps) /\
       Not (DDMulBound (fun _ _ => none) eps)) /\
-    (Not (DDAddBound (fun a b => some (DoubleDoubleBits.mk a.hi b.hi)) eps) /\
-      Not (DDMulBound (fun a b => some (DoubleDoubleBits.mk a.hi b.hi)) eps)) /\
-    (Not (DDAddBound (fun a _ => some (DoubleDoubleBits.mk a.hi (zeroBits true))) eps) /\
-      Not (DDMulBound (fun a _ => some (DoubleDoubleBits.mk a.hi (zeroBits true))) eps)) /\
+    (forall f : DoubleDoubleBits -> DoubleDoubleBits -> Option DoubleDoubleBits,
+      (Not (DDAddBound (answerAt f (.mk 0x4000000000000000#64 0x0000000000000000#64)
+          (.mk 0x4000000000000000#64 0x0000000000000000#64)
+          (some (.mk 0x4000000000000000#64 0x4000000000000000#64))) eps) /\
+        Not (DDMulBound (answerAt f (.mk 0x4000000000000000#64 0x0000000000000000#64)
+          (.mk 0x4000000000000000#64 0x0000000000000000#64)
+          (some (.mk 0x4000000000000000#64 0x4000000000000000#64))) eps)) /\
+      (Not (DDAddBound (answerAt f (.mk 0x3ff0000000000000#64 0x0000000000000000#64)
+          (.mk 0x0000000000000000#64 0x0000000000000000#64)
+          (some (.mk 0x3ff0000000000000#64 0x8000000000000000#64))) eps) /\
+        Not (DDMulBound (answerAt f (.mk 0x3ff0000000000000#64 0x0000000000000000#64)
+          (.mk 0x3ff0000000000000#64 0x0000000000000000#64)
+          (some (.mk 0x3ff0000000000000#64 0x8000000000000000#64))) eps))) /\
     (Not (DDAddBound (fun _ _ => some (DoubleDoubleBits.mk 0x3ff0000000000000#64 (zeroBits false)))
         eps) /\
       Not (DDMulBound (fun _ _ => some (DoubleDoubleBits.mk 0x3ff0000000000000#64 (zeroBits false)))

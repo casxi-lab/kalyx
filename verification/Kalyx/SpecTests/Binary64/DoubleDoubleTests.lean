@@ -174,11 +174,13 @@ meta def family : List DoubleDoubleBits :=
 
 /-! ## Results that the obligations reject -/
 
--- The rounded sum of the high parts, the constant zero, and an exact but
--- unnormalized pair; the constant zero passes with the constant one.
+-- The rounded sum of the high parts, the constant zero, and two pairs of the exact
+-- value that are not stored numbers, one unnormalized and one with the low part
+-- `-0`; the constant zero passes with the constant one.
 #guard !within (exact (reference.add one pZero)) (value (dd one small)) addError
 #guard !within 0 1 addError && !within 0 1 mulError && within 0 1 1
-#guard within (value (dd one one)) 2 0 && !standard (dd one one)
+#guard within (value (dd two two)) 4 0 && !standard (dd two two) &&
+  within (value (dd one nZero)) 1 0 && !standard (dd one nZero)
 -- Without its last normalization the addition and the multiplication return pairs
 -- of the same values that are not standard: the high part is not the rounding of
 -- the sum.
