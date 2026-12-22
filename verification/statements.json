@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "hash": "56feb6753e8dac41eb263f2477491ccfe6e26dfb",
+  "hash": "fe5801220212dd3e1e48640591912e60489f498f",
   "statements": [
     {
       "name": "Kalyx.Statements.Fields.RingAxioms",
@@ -1525,6 +1525,48 @@
       "theorem": "Kalyx.Proofs.Enclosures.Witnesses.seriesAndAccountingWitnesses",
       "module": "Kalyx.Proofs.Enclosures.Witnesses",
       "state": "proved"
+    },
+    {
+      "name": "Kalyx.Statements.ResultStates.SameErrorHasFiveParts",
+      "theorem": "Kalyx.Proofs.ResultStates.Core.sameErrorHasFiveParts",
+      "module": "Kalyx.Proofs.ResultStates.Core",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ResultStates.BoundaryRule",
+      "theorem": "Kalyx.Proofs.ResultStates.Core.boundaryRule",
+      "module": "Kalyx.Proofs.ResultStates.Core",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ResultStates.SettleOutcomes",
+      "theorem": "Kalyx.Proofs.ResultStates.Core.settleOutcomes",
+      "module": "Kalyx.Proofs.ResultStates.Core",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ResultStates.EvaluationStopOutcomes",
+      "theorem": "Kalyx.Proofs.ResultStates.Core.evaluationStopOutcomes",
+      "module": "Kalyx.Proofs.ResultStates.Core",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ResultStates.FirstHaltEndsComputation",
+      "theorem": "Kalyx.Proofs.ResultStates.Core.firstHaltEndsComputation",
+      "module": "Kalyx.Proofs.ResultStates.Core",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ResultStates.ErrorEntersUnchanged",
+      "theorem": "Kalyx.Proofs.ResultStates.Core.errorEntersUnchanged",
+      "module": "Kalyx.Proofs.ResultStates.Core",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ResultStates.CapTextAndState",
+      "theorem": "Kalyx.Proofs.ResultStates.Core.capTextAndState",
+      "module": "Kalyx.Proofs.ResultStates.Core",
+      "state": "planned"
     }
   ]
 }
