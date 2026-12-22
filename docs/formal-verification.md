@@ -146,11 +146,8 @@ check` reports `8 files, 100 functions, 264 derived, 67 open; 0 problems`):
   offline dependency vendoring (`cargo xtask formal vendor`), and the
   `REQUIRED`-mode pull-request workflow is ported and checked by unit tests,
   with 0 proof targets registered in `verification/targets.json` yet.
-- **Required-check status on `main`.** Formal checks are **not yet required**
-  on `main`: only `cargo xtask check` is currently required on `main`, while
-  `formal step`, `check summary`, and the jobs of `formal` are not required
-  yet. Formal checks become required checks on `main` upon registration of the
-  first A3 proof target.
+- **Required-check status on `main`.** The formal checks are required on
+  `main`; the section [CI job](#ci-job) lists the required checks.
 
 ## Release 0.2 declaration
 
@@ -173,7 +170,7 @@ and expanded open-obligation counts are in
 | Term core and canonical forms (`term`) | A2 (specification checked) for canonical forms; A1 for the rest | None (no A3 target) |
 | Univariate polynomials (`polynomial`) | A2 (specification checked) | None (no A3 target) |
 | Multivariate polynomials and monomial orders (`multivariate`) | A2 (specification checked) | 1 open entry in `verification/open.json` for monomial orders (`src/multivariate/order.rs`), stage `0.3` ([multivariate contract](components/multivariate/contract.md#open-obligations)) |
-| Sharded proof gate (gate capability, no component contract) | Not yet in place | CLOSED in release `0.3` at merge commit `bb92faaa3e0562d9d16b1271437b1a03e7145075` (tree-identical to commit `7518c5ac5fd705a0965f11dc0225d41a8046e256` checked by hosted four-lane `full-check` run `50405118929`, `VERIFIED`, 315 units, 0 problems): the four component lanes (`fields`, `terms`, `polynomials`, `multivariate`), `qualification`, `formal merge`, axioms, `leanchecker`, and comparator checks were verified in that run; tooling for target sharding, per-target budgets, trusted-base classification, waivers, mutants, and the `REQUIRED`-mode pull-request gate workflow is ported (no proof target is registered yet, and `formal` jobs are not yet required checks on `main`) |
+| Sharded proof gate (gate capability, no component contract) | Not yet in place | CLOSED in release `0.3` at merge commit `bb92faaa3e0562d9d16b1271437b1a03e7145075` (tree-identical to commit `7518c5ac5fd705a0965f11dc0225d41a8046e256` checked by hosted four-lane `full-check` run `50405118929`, `VERIFIED`, 315 units, 0 problems): the four component lanes (`fields`, `terms`, `polynomials`, `multivariate`), `qualification`, `formal merge`, axioms, `leanchecker`, and comparator checks were verified in that run; tooling for target sharding, per-target budgets, trusted-base classification, waivers, mutants, and the `REQUIRED`-mode pull-request gate workflow is ported (no proof target is registered yet) |
 
 - **Registered statements.** `verification/statements.json` registers 155
   proved statements and 0 planned statements (`sorry` count 0), with statement
@@ -720,9 +717,9 @@ with read-only repository permissions and no stored credentials:
   `formal mutants <target> <n>` runs `cargo xtask formal mutants` after the
   qualification job.
 
-Only `cargo xtask check` is currently a required check on `main`; `formal
-step`, `check summary`, and the jobs of `formal` are not required yet, and
-become required upon registration of the first A3 proof target.
+The required checks on `main` are `cargo xtask check`, `check summary` (which
+requires `formal step`), `formal fast`, `formal guard`, `formal merge`,
+`formal axioms`, `formal leanchecker` and `formal comparator`.
 
 ### Vectors in CI
 
@@ -859,6 +856,3 @@ rules are met as follows:
 
 - The image and its tools are krepi's, taken by digest; a change of a tool
   needs a new image from krepi.
-- The gate's CI job is not required yet (formal checks become required on
-  `main` upon registration of the first A3 proof target), and no receipt
-  decides whether a change may be merged.
