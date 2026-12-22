@@ -2542,6 +2542,11 @@ mod resources {
             .collect()
     }
 
+    /// Every charge of `charges`, however long the request is.
+    fn every_charge(charges: u64) -> Vec<u64> {
+        (1..=charges).collect()
+    }
+
     impl Request<'_> {
         fn ends_as_expected(&self, result: &Result<Value>) {
             let label = &self.label;
@@ -2556,8 +2561,9 @@ mod resources {
 
         /// The request passes with exactly the work and the storage that it needs
         /// and names the limit when it has one unit less; every interruption ends
-        /// it as `Cancelled` or `DeadlineExceeded`.
-        fn check(&self) {
+        /// it as `Cancelled` or `DeadlineExceeded`. `points` chooses the charges to
+        /// cancel at from their number.
+        fn check(&self, points: fn(u64) -> Vec<u64>) {
             let label = &self.label;
             let (mut context, readings) = cancelling(roomy(), u64::MAX);
             self.ends_as_expected(&beside(self.run, &mut context));
@@ -2582,7 +2588,7 @@ mod resources {
                 );
             }
 
-            for at in interrupted(charges) {
+            for at in points(charges) {
                 let (mut context, _) = cancelling(roomy(), at);
                 let error = beside(self.run, &mut context).unwrap_err();
                 assert_eq!(error.kind(), ErrorKind::Cancelled, "{label}, charge {at}");
@@ -2613,13 +2619,23 @@ mod resources {
         expected: Expected,
         run: Run<'_>,
     ) {
+        check_at(interrupted, label, inputs, expected, run);
+    }
+
+    fn check_at(
+        points: fn(u64) -> Vec<u64>,
+        label: impl Into<String>,
+        inputs: Vec<(Value, Value)>,
+        expected: Expected,
+        run: Run<'_>,
+    ) {
         let request = Request {
             label: label.into(),
             run,
             expected,
             inputs,
         };
-        request.check();
+        request.check(points);
     }
 
     fn fault(kind: FaultKind, message: &'static str) -> Error {
@@ -2759,75 +2775,96 @@ mod resources {
         });
     }
 
-    // Every charge is interrupted at 64 levels, and 192 of them at 8,191 levels,
-    // the deepest nesting that the default node limit admits.
-    #[test]
-    fn deep_sequences_are_constructed_within_their_exact_bounds() {
-        on_small_stack(|| {
-            for depth in [64, 8_191] {
-                for tuples in [false, true] {
-                    let inner = [nested(depth - 1, tuples)];
-                    let snapshot = nested(depth - 1, tuples);
-                    let expected = nested(depth, tuples);
-                    assert_eq!(expected.storage().nodes, depth as u64 + 1);
-                    check(
-                        format!("{depth} levels, tuples {tuples}"),
-                        vec![(inner[0].clone(), snapshot)],
-                        Ok(expected),
-                        &|c| {
-                            if tuples {
-                                construct_tuple(&inner, c)
-                            } else {
-                                construct_list(&inner, c)
-                            }
-                        },
-                    );
-                }
+    fn deep_sequences(depth: usize, points: fn(u64) -> Vec<u64>) {
+        on_small_stack(move || {
+            for tuples in [false, true] {
+                let inner = [nested(depth - 1, tuples)];
+                let snapshot = nested(depth - 1, tuples);
+                let expected = nested(depth, tuples);
+                assert_eq!(expected.storage().nodes, depth as u64 + 1);
+                check_at(
+                    points,
+                    format!("{depth} levels, tuples {tuples}"),
+                    vec![(inner[0].clone(), snapshot)],
+                    Ok(expected),
+                    &|c| {
+                        if tuples {
+                            construct_tuple(&inner, c)
+                        } else {
+                            construct_list(&inner, c)
+                        }
+                    },
+                );
             }
         });
     }
 
-    // Every charge is interrupted for 40 entries, and 192 of them for 4,000. The
-    // keys come in descending order.
+    // Every charge is interrupted at 64 levels, and 192 of them at 8,191 levels,
+    // the deepest nesting that the default node limit admits.
+    #[test]
+    fn deep_sequences_are_constructed_within_their_exact_bounds() {
+        deep_sequences(64, interrupted);
+        deep_sequences(8_191, interrupted);
+    }
+
+    #[test]
+    #[ignore = "slow: 8191 levels cancelled at every one of 32765 charges"]
+    fn the_deepest_sequences_are_cancelled_at_every_charge() {
+        deep_sequences(8_191, every_charge);
+    }
+
+    /// A record and a map of `count` entries, whose keys come in descending order.
+    fn wide_keyed_containers(count: i64, points: fn(u64) -> Vec<u64>) {
+        let shared: Vec<(Value, Value)> = [Truth::False, Truth::True]
+            .iter()
+            .map(|value| (truth(*value), truth(*value)))
+            .collect();
+        let at = |n: i64| shared[n as usize % 2].0.clone();
+
+        let names: Vec<(String, Value)> = (0..count)
+            .rev()
+            .map(|n| (format!("k{n:05}"), at(n)))
+            .collect();
+        let ascending: Vec<(&str, Value)> = names
+            .iter()
+            .rev()
+            .map(|(name, value)| (name.as_str(), value.clone()))
+            .collect();
+        let expected = record(&ascending);
+        assert_eq!(expected.as_record().unwrap().len() as i64, count);
+        check_at(
+            points,
+            format!("a record of {count}"),
+            shared.clone(),
+            Ok(expected),
+            &|c| construct_record(&names, c),
+        );
+
+        let entries: Vec<(MapKey, Value)> = (0..count)
+            .rev()
+            .map(|n| (MapKey::Integer(Integer::from(n)), at(n)))
+            .collect();
+        let ascending: Vec<(MapKey, Value)> = entries.iter().rev().cloned().collect();
+        check_at(
+            points,
+            format!("a map of {count}"),
+            shared.clone(),
+            Ok(map(&ascending)),
+            &|c| construct_map(&entries, c),
+        );
+    }
+
+    // Every charge is interrupted for 40 entries, and 192 of them for 4,000.
     #[test]
     fn wide_keyed_containers_are_constructed_within_their_exact_bounds() {
-        for count in [40_i64, 4_000] {
-            let shared: Vec<(Value, Value)> = [Truth::False, Truth::True]
-                .iter()
-                .map(|value| (truth(*value), truth(*value)))
-                .collect();
-            let at = |n: i64| shared[n as usize % 2].0.clone();
+        wide_keyed_containers(40, interrupted);
+        wide_keyed_containers(4_000, interrupted);
+    }
 
-            let names: Vec<(String, Value)> = (0..count)
-                .rev()
-                .map(|n| (format!("k{n:05}"), at(n)))
-                .collect();
-            let ascending: Vec<(&str, Value)> = names
-                .iter()
-                .rev()
-                .map(|(name, value)| (name.as_str(), value.clone()))
-                .collect();
-            let expected = record(&ascending);
-            assert_eq!(expected.as_record().unwrap().len() as i64, count);
-            check(
-                format!("a record of {count}"),
-                shared.clone(),
-                Ok(expected),
-                &|c| construct_record(&names, c),
-            );
-
-            let entries: Vec<(MapKey, Value)> = (0..count)
-                .rev()
-                .map(|n| (MapKey::Integer(Integer::from(n)), at(n)))
-                .collect();
-            let ascending: Vec<(MapKey, Value)> = entries.iter().rev().cloned().collect();
-            check(
-                format!("a map of {count}"),
-                shared.clone(),
-                Ok(map(&ascending)),
-                &|c| construct_map(&entries, c),
-            );
-        }
+    #[test]
+    #[ignore = "slow: 4000 entries cancelled at every one of about 90000 charges"]
+    fn wide_keyed_containers_are_cancelled_at_every_charge() {
+        wide_keyed_containers(4_000, every_charge);
     }
 
     fn nested_pair() -> Value {

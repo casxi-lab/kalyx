@@ -891,7 +891,11 @@ The value-model test suites (`src/value/tests.rs`,
      Cancellation is injected at every charge of a request of at most 4,096
      charges and at 192 charges, the first and last 64 included, of the
      constructions of 8,191 levels and 4,000 entries; the same constructions
-     of 64 levels and 40 entries are cancelled at every charge.
+     of 64 levels and 40 entries are cancelled at every charge. Two ignored
+     tests, `resources::the_deepest_sequences_are_cancelled_at_every_charge`
+     and `resources::wide_keyed_containers_are_cancelled_at_every_charge`,
+     cancel the long constructions at every charge too; a default run leaves
+     them out because their work is quadratic.
    - Zero leaked bytes across 100 repeated runs per case under the counting
      allocator (`checks/allocation/src/main.rs`), with one case for each of
      the five collection kinds.
