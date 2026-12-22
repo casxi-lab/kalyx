@@ -2295,8 +2295,9 @@ mod tests {
     }
 
     // Verifies the value-model cases (`Value`, `Binary64Value`,
-    // `ErasedPolynomial`, `Truth`, the five collection kinds) produce deterministic summaries (zero-leak
-    // accounting runs in the single-threaded `kalyx-allocation-check` binary).
+    // `ErasedPolynomial`, `Truth`, the five collection kinds) produce
+    // deterministic summaries (zero-leak accounting runs in the
+    // single-threaded `kalyx-allocation-check` binary).
     #[test]
     fn checks_allocation_value_model_cases_are_deterministic() {
         for case in super::value_model_cases() {

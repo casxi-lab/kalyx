@@ -1096,14 +1096,28 @@ mod keys {
     fn map_keys_are_ordered_by_kind_and_then_by_value() {
         let integer = |n: i64| MapKey::Integer(Integer::from(n));
         let text = |s: &str| MapKey::Text(s.to_owned());
+        // n * 2^64: such keys share their low 64 bits, and those of one sign
+        // lie on the same side of every machine integer.
+        let wide = |n: i64| {
+            let mut context = context(1_000);
+            let half = Integer::from(1_i64 << 32);
+            let product = Integer::from(n).multiply(&half, &mut context).unwrap();
+            MapKey::Integer(product.multiply(&half, &mut context).unwrap())
+        };
         let ascending = [
             MapKey::Bool(false),
             MapKey::Bool(true),
+            wide(-2),
+            wide(-1),
+            integer(i64::MIN),
             integer(-256),
             integer(-1),
             integer(0),
             integer(255),
             integer(256),
+            integer(i64::MAX),
+            wide(1),
+            wide(2),
             text(""),
             text("1"),
             text("Z"),
@@ -1140,15 +1154,17 @@ mod key_order {
 
     type Order = fn(&MapKey, &MapKey) -> Ordering;
 
-    /// A key from small pools, so that equal keys, keys of different kinds
-    /// with the same digits and integers beyond a machine word are frequent.
+    /// A key from small pools, so that equal keys and keys of different kinds
+    /// with the same digits are frequent. Half of the integers are multiples
+    /// of `u64::MAX`, so that different integers of one sign beyond a machine
+    /// word meet too.
     fn generate_key(sequence: &mut Sequence) -> MapKey {
-        const DIGITS: [i64; 9] = [-10, -2, -1, 0, 1, 2, 9, 10, 100];
+        const DIGITS: [i64; 7] = [-2, -1, 0, 1, 2, 9, 10];
         match sequence.next_in(0, 2) {
             0 => MapKey::Bool(sequence.next_in(0, 1) == 1),
             1 => {
                 let integer = Integer::from(*sequence.pick(&DIGITS));
-                if sequence.next_in(0, 3) > 0 {
+                if sequence.next_in(0, 1) == 0 {
                     return MapKey::Integer(integer);
                 }
                 let wide = Integer::from(u64::MAX);
@@ -1205,9 +1221,10 @@ mod key_order {
     }
 
     // Finds an order that decides two kinds in one direction only, and one
-    // under which different keys are equal, such as texts by their length:
-    // the stored order then depends on the order of the input, or two
-    // different keys are refused as a repeated one.
+    // under which different keys are equal, such as texts by their length or
+    // integers by their nearest machine integer: the stored order then depends
+    // on the order of the input, or two different keys are refused as a
+    // repeated one.
     #[test]
     fn the_order_of_map_keys_is_antisymmetric() {
         let law = |order: Order| {
@@ -1227,6 +1244,14 @@ mod key_order {
             _ => a.cmp(b),
         };
         assert!(refuted(0xC011_0011, law(by_length)).is_some());
+        let saturating: Order = |a, b| match (a, b) {
+            (MapKey::Integer(m), MapKey::Integer(n)) => {
+                let (low, high) = (Integer::from(i64::MIN), Integer::from(i64::MAX));
+                m.clamp(&low, &high).cmp(n.clamp(&low, &high))
+            }
+            _ => a.cmp(b),
+        };
+        assert!(refuted(0xC011_0011, law(saturating)).is_some());
     }
 
     // Finds an order that compares two keys of one kind by their values but
@@ -2932,7 +2957,7 @@ mod resources {
         let parts: Vec<Value> = (0..length).map(|_| generate_value(sequence, 2)).collect();
         let ordered = sequence.next_in(0, 1) == 0;
         let build = if ordered { list } else { tuple };
-        match sequence.next_in(0, 5) {
+        match sequence.next_in(0, 7) {
             0 => run("a sequence", Ok(build(&parts)), &|c| {
                 if ordered {
                     construct_list(&parts, c)
@@ -2983,6 +3008,10 @@ mod resources {
                     return;
                 }
                 let value = map(&entries);
+                if ordered {
+                    run("a map", Ok(value), &|c| construct_map(&entries, c));
+                    return;
+                }
                 let found = entries.iter().find(|(key, _)| *key == wanted);
                 let expected = match found {
                     Some((_, value)) => Ok(value.clone()),
@@ -3024,6 +3053,26 @@ mod resources {
                     None => Ok(build(&parts[lo..hi])),
                 };
                 run("a slice", expected, &|c| slice(&value, lo, hi, c));
+            }
+            5 => {
+                let source: String = (0..length)
+                    .map(|_| *sequence.pick(&['a', 'é', '中', '😀']))
+                    .collect();
+                let expected = Ok(string(&source));
+                run("a string", expected, &|c| construct_text(&source, c));
+            }
+            6 => {
+                let names = &["_c", "a", "b", "b1"][..length];
+                let entries: Vec<(&str, Value)> = names.iter().copied().zip(parts).collect();
+                let value = record(&entries);
+                let wanted = *sequence.pick(&NAMES);
+                let expected = match entries.iter().find(|(name, _)| *name == wanted) {
+                    Some((_, value)) => Ok(value.clone()),
+                    None => Err(FaultKind::Unsupported),
+                };
+                run("a field", expected, &|c| {
+                    value.as_record().unwrap().get(wanted, c)
+                });
             }
             _ => {
                 let at = sequence.index(length + 1);
