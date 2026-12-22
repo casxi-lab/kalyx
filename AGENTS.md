@@ -101,4 +101,4 @@
   does not replace them. They format-check, lint and test both the package
   and the checks, check the Lean sources and the provable subset, run the
   guard and run the formal step; [CONTRIBUTING](CONTRIBUTING.md#checks)
-  describes the lanes and steps.
+  describes the lanes and steps, and lists every required check.

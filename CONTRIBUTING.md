@@ -313,9 +313,11 @@ runs the sharded proof gate as
 checks are required on `main`: `cargo xtask check`, `check summary`,
 `formal fast`, `formal guard` and the four verdict checks `formal merge`,
 `formal axioms`, `formal leanchecker` and `formal comparator`. `formal step`
-is required through `check summary`. The verdict checks fail on a
-gate-affecting pull request until its `full-check` run has passed; before the
-label is added, that is expected.
+is required through `check summary`. The verdict checks pass on a pull
+request that does not affect the gate. On one that does, they pass only in the
+run that adding the label `full-check` starts: they fail before it, which is
+expected, and again after any later event until the label is removed and added
+again.
 
 ## Proof fields
 
