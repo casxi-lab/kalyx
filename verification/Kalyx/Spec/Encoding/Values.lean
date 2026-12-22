@@ -428,9 +428,10 @@ def Part1Value.Same (v w : Part1Value) : Prop :=
 
 /-! ## Receiving limits (`Kalyx.Spec.Value.Limits`) and fixed widths -/
 
-/-- Componentwise order on the seven receiving-check fields of the nine-field
-`Kalyx.Spec.Value.Limits` (`maxWork` belongs to `Context`; `maxFrames` is
-unused because codecs use explicit stacks). -/
+/-- Componentwise order on eight fields of the nine-field
+`Kalyx.Spec.Value.Limits`, all but `maxWork`, which belongs to `Context`. The
+codecs use explicit stacks and open no frame of their own; `maxFrames` counts
+because validating a value again does, as in factoring a minimal polynomial. -/
 structure LimitsLe (L L' : Limits) : Prop where
   inputBytes : L.maxInputBytes <= L'.maxInputBytes
   outputBytes : L.maxOutputBytes <= L'.maxOutputBytes
@@ -439,6 +440,7 @@ structure LimitsLe (L L' : Limits) : Prop where
   storageBytes : L.maxStorageBytes <= L'.maxStorageBytes
   integerBits : L.maxIntegerBits <= L'.maxIntegerBits
   exponent : L.maxExponent <= L'.maxExponent
+  frames : L.maxFrames <= L'.maxFrames
 
 /-- Limits with every field set to `n`. -/
 def limitsGenerous (n : Nat) : Limits where
@@ -832,8 +834,9 @@ def Part1Value.depth (M : Reval) : Part1Value -> Nat
 per-field checks pass. Encoding and decoding both apply these checks:
 * `maxIntegerBits` bounds every integer and rational, the tolerances of
   `precision` included, and every precision in bits;
-* `precision` further bounds its bits plus its largest guard by the width of a
-  precision, and its initial guard and iteration cap by their own widths;
+* `precision` further bounds its bits plus its largest guard by `W.bitCount`, the
+  smaller of `maxIntegerBits` and the width of a precision, and its initial guard
+  and iteration cap by their own widths;
 * the coefficients of an algebraic constant are charged as bytes of one node, so
   their count is bounded by `maxInputBytes` and not by the node budget. -/
 def Part1Value.checkFields (M : Reval) (W : WireLimits) (v : Part1Value) : Option LimitField :=

@@ -144,6 +144,12 @@ meta def recheckBits : RevalItem -> Nat
   | .field mp | .root _ mp _ => if mp = mpQuartic then 6 else 0
   | .payload _ _ => 0
 
+/-- The frames that validating an item again opens at one time: factoring a
+polynomial of degree 2 or more opens one. -/
+meta def recheckFrames : RevalItem -> Nat
+  | .field mp | .root _ mp _ => if mp.deg <= 1 then 0 else 1
+  | .prime _ | .payload _ _ => 0
+
 /-- A parameter with real answers for the values of the tests. A payload must
 differ from `[0xFF]`; the payload of a relation has a residual when it holds the
 byte `0xEE`, and is complete exactly when it has none. A payload of `n` bytes
@@ -157,7 +163,9 @@ meta def strict : Reval where
   cost _ bs := Storage.mk (bs.length + 2) (bs.length + 8)
   depth _ bs := bs.length
   over L _ bs := exceeds .integerBits L.maxIntegerBits (bs.headD 0).toNat.size
-  recheck L x := exceeds .integerBits L.maxIntegerBits (recheckBits x)
+  recheck L x :=
+    if L.maxFrames < recheckFrames x then some .frames
+    else exceeds .integerBits L.maxIntegerBits (recheckBits x)
   root := strictRoot
   irreducible mp := (realRoots mp).isSome
   isolate := strictIsolation
@@ -168,9 +176,14 @@ meta def strict : Reval where
     omega
   over_work _ _ _ _ := rfl
   recheck_mono _ _ _ h h0 := by
+    have hf := h.frames
     have hb := h.integerBits
-    simp only [exceeds, ite_eq_right_iff, reduceCtorEq, imp_false] at *
-    omega
+    simp only [exceeds] at *
+    split at h0
+    · cases h0
+    · split at h0
+      · cases h0
+      · rw [ite_eq_right (by omega), ite_eq_right (by omega)]
   recheck_work _ _ _ := rfl
 
 /-- `v` decodes back to itself under `strict` and `L`. -/
@@ -571,6 +584,15 @@ meta def rounded (f : RawFraction) (mode : RoundingMode) (r : Ordering) : Part1V
   .error (.resourceLimit .integerBits)
 #guard decode strict { lim with maxIntegerBits := 8 } (encode (zeroPrime 9 (by decide))) ==
   .error .invalid
+
+-- Factoring a minimal polynomial of degree 2 or more again opens a frame; encoding
+-- does not, and neither does degree 1 or a prime.
+#guard [zeroField mpSqrt2 none, alg .realAlgebraic mpSqrt2 1].all fun v =>
+  let noFrame := { lim with maxFrames := 0 }
+  encodeChecked strict (v.cost strict) noFrame v == .ok (encode v) &&
+    exceedsLimit noFrame v .frames && roundTrips { lim with maxFrames := 1 } v
+#guard [zeroField mpHalf none, zeroPrime 7 (by decide)].all
+  (roundTrips { lim with maxFrames := 0 })
 
 -- Encoding does not validate again, so a value may encode under limits that do not
 -- decode it.

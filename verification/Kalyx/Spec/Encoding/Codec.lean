@@ -15,10 +15,16 @@ Snapshots (`0xE0`) and exact matrices (`0x60..=0xBF`) are excluded.
 Decoding takes a `Reval` for the parts outside this specification and works in
 one order: the length of the input, the fields of the value under the receiving
 limits and the fixed widths, the limits of validating it again, its storage cost,
-trailing bytes, and last whether the library can hold it (`Accepted`). A value
-that exceeds a limit therefore fails with `ResourceLimit` even when it is also
-not acceptable, and a larger limit never turns an accepted input into a rejected
-one.
+trailing bytes, and last whether the library can hold it (`Accepted`). A
+polynomial (`0x4E`) charges as it reads: first the header of its coefficient
+ring, with the limits of validating the header again before its cost, then the
+variable, and then each term before the next one is read.
+
+A condition that the fields show by themselves, such as ordered endpoints, a
+modulus of at least 2 or a residue below its modulus, fails with `invalid` where
+the fields are read. `Accepted` holds the other conditions, and a value that
+exceeds a limit fails with `ResourceLimit` even when it is also not `Accepted`. A
+larger limit never turns an accepted input into a rejected one.
 -/
 
 @[expose] public section
