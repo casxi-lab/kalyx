@@ -1,0 +1,530 @@
+//! Collection values: strings, lists, tuples, records and maps.
+//!
+//! The payloads [`Text`], [`List`], [`Tuple`], [`Record`] and [`Map`] hold
+//! the stored forms of their values, trees over [`Value`] from the `tree`
+//! module; records and maps also hold their keys in a separate vector in
+//! strictly increasing order. An atom position of a tree never holds a
+//! collection value, so every collection value has exactly one stored form,
+//! and no traversal recurses through `Value`.
+//!
+//! Every constructor computes the cost of its result first, checks it against
+//! the limits of the context, charges it, and only then allocates the result.
+//! The traversals charge one unit for every step, and no charge depends on
+//! which atoms are shared.
+//!
+//! The cost formulas and the complexity table are stated in the component
+//! contract, `docs/components/value/contract.md#collection-values`.
+
+mod key;
+#[cfg(test)]
+mod tests;
+mod text;
+mod tree;
+
+use std::cmp::Ordering;
+use std::fmt;
+
+use crate::context::{Storage, StorageCost};
+use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result, Truth};
+
+use super::Value;
+use key::Key;
+use tree::{Atom, CostSum, Tree};
+
+pub use key::MapKey;
+
+/// What the envelope of a [`Value`] needs of a collection payload: its cost,
+/// computed once when the value is made, and the two equalities.
+pub(super) trait Collection: Clone + fmt::Debug + 'static {
+    /// The cost computed from the stored form, charging one unit for every
+    /// step.
+    fn cost(&self, context: &mut Context) -> Result<CostSum>;
+    /// The three-valued equality of two payloads of one kind.
+    fn equal(&self, other: &Self, context: &mut Context) -> Result<Truth>;
+    /// The two-valued equality of the stored forms of two payloads of one kind.
+    fn stored_equal(&self, other: &Self, context: &mut Context) -> Result<bool>;
+}
+
+/// A string: Unicode scalar values stored as UTF-8, without normalization.
+///
+/// A string is data: it is never parsed or evaluated as an expression. Its
+/// value costs one node and eight bytes plus its UTF-8 bytes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Text(String);
+
+/// A list: values of any kinds, in the order in which they were given.
+#[derive(Clone)]
+pub struct List(Vec<Tree<Value>>);
+
+/// A tuple: values of any kinds, in order. A tuple is never equal to a list.
+#[derive(Clone)]
+pub struct Tuple(Vec<Tree<Value>>);
+
+/// A record: identifier keys in strictly increasing UTF-8 byte order, each
+/// with a value of any kind.
+#[derive(Clone)]
+pub struct Record {
+    keys: Vec<String>,
+    values: Vec<Tree<Value>>,
+}
+
+/// A map: typed keys in strictly increasing [`MapKey`] order, each with a
+/// value of any kind. A map is never equal to a record.
+#[derive(Clone)]
+pub struct Map {
+    keys: Vec<MapKey>,
+    values: Vec<Tree<Value>>,
+}
+
+impl Text {
+    /// The string `text`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ResourceLimit` when the cost of the string exceeds
+    /// `max_nodes` or `max_storage_bytes` or its charge exceeds `max_work`,
+    /// and `Cancelled` or `DeadlineExceeded` on interruption.
+    pub fn new(text: &str, context: &mut Context) -> Result<Self> {
+        let cost = admitted(tree::text_cost(text), context)?;
+        charge_copy(cost, context)?;
+        Ok(Self(text.to_owned()))
+    }
+
+    /// The characters of the string.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl List {
+    /// The list of copies of `values`, in their order.
+    ///
+    /// # Errors
+    ///
+    /// As [`Text::new`].
+    pub fn from_values(values: &[Value], context: &mut Context) -> Result<Self> {
+        Ok(Self(sequence(values, context)?))
+    }
+
+    /// The number of elements.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether the list has no elements.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl Tuple {
+    /// The tuple of copies of `values`, in their order.
+    ///
+    /// # Errors
+    ///
+    /// As [`Text::new`].
+    pub fn from_values(values: &[Value], context: &mut Context) -> Result<Self> {
+        Ok(Self(sequence(values, context)?))
+    }
+
+    /// The number of elements.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether the tuple has no elements.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl Record {
+    /// The record of copies of `entries`, which may come in any order.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(InvalidBinding)` when a key is not an identifier or when two
+    /// entries have equal keys, in this order and before the cost of the
+    /// record is computed; otherwise as [`Text::new`].
+    pub fn from_entries(entries: &[(String, Value)], context: &mut Context) -> Result<Self> {
+        check_identifiers(entries, context)?;
+        let (keys, values) = keyed(entries, context)?;
+        Ok(Self { keys, values })
+    }
+
+    /// The number of entries.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    /// Whether there are no entries.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    /// The keys, in strictly increasing UTF-8 byte order.
+    #[must_use]
+    pub fn keys(&self) -> &[String] {
+        &self.keys
+    }
+}
+
+impl Map {
+    /// The map of copies of `entries`, which may come in any order.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(InvalidBinding)` when two entries have equal keys, before the
+    /// cost of the map is computed; otherwise as [`Text::new`].
+    pub fn from_entries(entries: &[(MapKey, Value)], context: &mut Context) -> Result<Self> {
+        let (keys, values) = keyed(entries, context)?;
+        Ok(Self { keys, values })
+    }
+
+    /// The number of entries.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    /// Whether there are no entries.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    /// The keys, in strictly increasing order.
+    #[must_use]
+    pub fn keys(&self) -> &[MapKey] {
+        &self.keys
+    }
+}
+
+/// `cost`, checked against the limits as the cost of one value; a sum beyond
+/// `u64::MAX` exceeds the limit of the component that overflowed.
+fn admitted(cost: CostSum, context: &Context) -> Result<Storage> {
+    match cost {
+        Ok(cost) => {
+            context.check_storage(cost, LimitScope::Value)?;
+            Ok(cost)
+        }
+        Err(field) => {
+            // The check of an amount beyond u64::MAX fails under every limit.
+            context.check_bound_at(field, None, None)?;
+            Ok(Storage::new(u64::MAX, u64::MAX))
+        }
+    }
+}
+
+/// The sum of `total` and `part`, checked against the limits as the cost of
+/// one value; a sum beyond `u64::MAX` exceeds every limit, and the nodes are
+/// reported before the bytes. A constructor adds its parts one by one and so
+/// reports the first addition that exceeds a limit.
+fn grow(total: Storage, part: Storage, context: &Context) -> Result<Storage> {
+    let nodes = total.nodes.checked_add(part.nodes);
+    let bytes = total.bytes.checked_add(part.bytes);
+    context.check_bound_at(LimitField::Nodes, nodes, None)?;
+    context.check_bound_at(LimitField::StorageBytes, bytes, None)?;
+    // Exact: both sums fit in a u64.
+    Ok(total.saturating_add(part))
+}
+
+/// Charges the copy of a value of cost `cost`: its nodes and its bytes.
+fn charge_copy(cost: Storage, context: &mut Context) -> Result<()> {
+    context.charge(cost.nodes.saturating_add(cost.bytes))
+}
+
+/// The stored forms of `values`, after the cost of the sequence is checked and
+/// charged.
+fn sequence(values: &[Value], context: &mut Context) -> Result<Vec<Tree<Value>>> {
+    let cost = sequence_total(values, context)?;
+    charge_copy(cost, context)?;
+    let mut items = Vec::with_capacity(values.len());
+    let mut index = 0;
+    while index < values.len() {
+        items.push(to_tree(&values[index], context)?);
+        index += 1;
+    }
+    Ok(items)
+}
+
+/// The cost of a list or tuple of `values`, from their cached costs.
+fn sequence_total(values: &[Value], context: &mut Context) -> Result<Storage> {
+    let mut total = admitted(Ok(tree::container()), context)?;
+    let mut index = 0;
+    while index < values.len() {
+        context.charge(1)?;
+        total = grow(total, values[index].storage(), context)?;
+        index += 1;
+    }
+    Ok(total)
+}
+
+/// Refuses a key that is not an identifier, charging its bytes and one unit.
+fn check_identifiers(entries: &[(String, Value)], context: &mut Context) -> Result<()> {
+    let mut index = 0;
+    while index < entries.len() {
+        let name = &entries[index].0;
+        context.charge(name.logical_bytes().saturating_add(1))?;
+        if !key::is_identifier(name) {
+            return Err(Error::new(
+                FaultKind::InvalidBinding,
+                None,
+                "a record key is not an identifier",
+            ));
+        }
+        index += 1;
+    }
+    Ok(())
+}
+
+/// The keys of `entries` in strictly increasing order and the stored forms of
+/// their values, after the cost of the container is checked and charged.
+fn keyed<K: Key>(
+    entries: &[(K, Value)],
+    context: &mut Context,
+) -> Result<(Vec<K>, Vec<Tree<Value>>)> {
+    let order = tree::sorted_order(entries, context)?;
+    if tree::has_repeated_key(entries, &order, context)? {
+        return Err(Error::new(
+            FaultKind::InvalidBinding,
+            None,
+            "two entries have the same key",
+        ));
+    }
+    let cost = keyed_total(entries, context)?;
+    charge_copy(cost, context)?;
+    let mut keys = Vec::with_capacity(order.len());
+    let mut values = Vec::with_capacity(order.len());
+    let mut index = 0;
+    while index < order.len() {
+        let entry = &entries[order[index]];
+        keys.push(entry.0.copy());
+        values.push(to_tree(&entry.1, context)?);
+        index += 1;
+    }
+    Ok((keys, values))
+}
+
+/// The cost of a record or map of `entries`, from the cached costs of their
+/// values.
+fn keyed_total<K: Key>(entries: &[(K, Value)], context: &mut Context) -> Result<Storage> {
+    let mut total = admitted(Ok(tree::container()), context)?;
+    let mut index = 0;
+    while index < entries.len() {
+        context.charge(1)?;
+        let (key, value) = &entries[index];
+        total = grow(total, Storage::new(0, key.logical_bytes()), context)?;
+        total = grow(total, value.storage(), context)?;
+        index += 1;
+    }
+    Ok(total)
+}
+
+/// The stored form of a copy of `value`: a collection value becomes the
+/// container or string of the tree, and any other value becomes an atom that
+/// shares its payload. Every step is charged; the caller charges the cost.
+fn to_tree(value: &Value, context: &mut Context) -> Result<Tree<Value>> {
+    if let Some(text) = value.as_text() {
+        return Ok(Tree::Text(text.0.clone()));
+    }
+    if let Some(list) = value.as_list() {
+        return Ok(Tree::List(tree::copy_items(&list.0, context)?));
+    }
+    if let Some(tuple) = value.as_tuple() {
+        return Ok(Tree::Tuple(tree::copy_items(&tuple.0, context)?));
+    }
+    if let Some(record) = value.as_record() {
+        let keys = tree::copy_keys(&record.keys, context)?;
+        return Ok(Tree::Record(
+            keys,
+            tree::copy_items(&record.values, context)?,
+        ));
+    }
+    if let Some(map) = value.as_map() {
+        let keys = tree::copy_keys(&map.keys, context)?;
+        return Ok(Tree::Map(keys, tree::copy_items(&map.values, context)?));
+    }
+    Ok(Tree::Atom(value.duplicate()))
+}
+
+/// A value at an atom position of a tree. Its cost is cached.
+impl Atom for Value {
+    fn cost(&self, _context: &mut Context) -> Result<Storage> {
+        Ok(self.storage())
+    }
+
+    fn check(&self, context: &mut Context) -> Result<()> {
+        context.check_storage(self.storage(), LimitScope::Value)
+    }
+
+    fn same(&self, other: &Self, context: &mut Context) -> Result<Truth> {
+        self.equal(other, context)
+    }
+
+    fn same_stored(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        self.stored_eq(other, context)
+    }
+
+    fn duplicate(&self) -> Self {
+        self.clone()
+    }
+}
+
+/// The cost of a list or tuple with the elements `items`.
+fn sequence_cost(items: &[Tree<Value>], context: &mut Context) -> Result<CostSum> {
+    match tree::cost_items(items, context)? {
+        Ok(cost) => Ok(tree::add_cost(tree::container(), cost)),
+        Err(field) => Ok(Err(field)),
+    }
+}
+
+/// The cost of a record or map with the keys `keys` and the values `values`.
+fn keyed_cost<K: Key>(
+    keys: &[K],
+    values: &[Tree<Value>],
+    context: &mut Context,
+) -> Result<CostSum> {
+    let overhead = match tree::key_cost(keys, context)? {
+        Ok(cost) => cost,
+        Err(field) => return Ok(Err(field)),
+    };
+    match tree::cost_items(values, context)? {
+        Ok(cost) => Ok(tree::add_cost(overhead, cost)),
+        Err(field) => Ok(Err(field)),
+    }
+}
+
+impl Collection for Text {
+    fn cost(&self, context: &mut Context) -> Result<CostSum> {
+        context.charge(1)?;
+        Ok(tree::text_cost(&self.0))
+    }
+
+    fn equal(&self, other: &Self, context: &mut Context) -> Result<Truth> {
+        Ok(super::truth_from_bool(self.stored_equal(other, context)?))
+    }
+
+    fn stored_equal(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        Ok(tree::compare_keys(&self.0, &other.0, context)? == Ordering::Equal)
+    }
+}
+
+impl Collection for List {
+    fn cost(&self, context: &mut Context) -> Result<CostSum> {
+        sequence_cost(&self.0, context)
+    }
+
+    fn equal(&self, other: &Self, context: &mut Context) -> Result<Truth> {
+        tree::equal_items(&self.0, &other.0, context)
+    }
+
+    fn stored_equal(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        tree::stored_equal_items(&self.0, &other.0, context)
+    }
+}
+
+impl Collection for Tuple {
+    fn cost(&self, context: &mut Context) -> Result<CostSum> {
+        sequence_cost(&self.0, context)
+    }
+
+    fn equal(&self, other: &Self, context: &mut Context) -> Result<Truth> {
+        tree::equal_items(&self.0, &other.0, context)
+    }
+
+    fn stored_equal(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        tree::stored_equal_items(&self.0, &other.0, context)
+    }
+}
+
+impl Collection for Record {
+    fn cost(&self, context: &mut Context) -> Result<CostSum> {
+        keyed_cost(&self.keys, &self.values, context)
+    }
+
+    fn equal(&self, other: &Self, context: &mut Context) -> Result<Truth> {
+        if !tree::same_keys(&self.keys, &other.keys, context)? {
+            return Ok(Truth::False);
+        }
+        tree::equal_items(&self.values, &other.values, context)
+    }
+
+    fn stored_equal(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        if !tree::same_keys(&self.keys, &other.keys, context)? {
+            return Ok(false);
+        }
+        tree::stored_equal_items(&self.values, &other.values, context)
+    }
+}
+
+impl Collection for Map {
+    fn cost(&self, context: &mut Context) -> Result<CostSum> {
+        keyed_cost(&self.keys, &self.values, context)
+    }
+
+    fn equal(&self, other: &Self, context: &mut Context) -> Result<Truth> {
+        if !tree::same_keys(&self.keys, &other.keys, context)? {
+            return Ok(Truth::False);
+        }
+        tree::equal_items(&self.values, &other.values, context)
+    }
+
+    fn stored_equal(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        if !tree::same_keys(&self.keys, &other.keys, context)? {
+            return Ok(false);
+        }
+        tree::stored_equal_items(&self.values, &other.values, context)
+    }
+}
+
+/// The cost of `collection`, computed from its stored form.
+pub(super) fn measure<C: Collection>(collection: &C, context: &mut Context) -> Result<Storage> {
+    let cost = collection.cost(context)?;
+    admitted(cost, context)
+}
+
+// The debug forms are shallow: a debug form of the elements would have to
+// walk the nesting.
+impl fmt::Debug for List {
+    /// The number of elements.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("List")
+            .field("len", &self.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for Tuple {
+    /// The number of elements.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Tuple")
+            .field("len", &self.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for Record {
+    /// The number of entries.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Record")
+            .field("len", &self.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for Map {
+    /// The number of entries.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Map")
+            .field("len", &self.len())
+            .finish_non_exhaustive()
+    }
+}
