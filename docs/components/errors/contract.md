@@ -36,7 +36,10 @@ The value model (`kalyx::value`) returns `InvalidEncoding` for a binary64 bit
 pattern that is not finite, for an unassigned wire tag that it resolves and
 for an extension kind whose wire tag is outside `0x60..=0xBF`; for a reserved
 wire tag (`0xC0..=0xC3`) it returns `Unsupported` instead.
-`StaleEnvironment`, `DimensionMismatch` and `VerificationFailure` are also
+The [value encoding](../encoding/contract.md), which no public operation calls
+yet, returns `InvalidEncoding` for bytes that are not canonical and
+`VerificationFailure` for a decoded value that fails a check of its receiver.
+`StaleEnvironment` and `DimensionMismatch` are also
 defined in `FaultKind` (class `Input`) ahead of their first producers in
 release 0.3 (see [Components](../../architecture.md#components)); no operation
 of the library produces them yet.
