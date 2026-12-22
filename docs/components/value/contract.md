@@ -41,9 +41,10 @@ checked construction, their accessors, equalities, copies and storage costs.
 The collection operations, the display, the literals and the wire encoding of
 collection values, and controlled iteration remain planned for release 0.3.
 Existing `Answer` variants (23 release 0.1--0.2 variants plus 4 numerical
-variants) and `Outcome` accessors in the [command
-entry](../command/contract.md) remain unchanged. The requirement IDs `COL-R01`
-through `COL-R20` are carried from the reference collection contract at
+variants) and `Outcome` accessors in the
+[command entry](../command/contract.md) remain unchanged. The requirement IDs
+`COL-R01` through `COL-R20` are carried from the reference collection contract
+at
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/collections/requirements.md`
 and are never renumbered or reused.
 
@@ -812,7 +813,7 @@ The rest of each requirement is as in the reference.
   the version. The bindings after the assignment, with the replaced one
   counted once, share `max_nodes` and `max_storage_bytes` with everything else
   that the request retains; an excess is `ResourceLimit` naming that field,
-  and there is no limit on the number of bindings. An assignment at the
+  and there is no separate limit on the number of bindings. An assignment at the
   version `u64::MAX` fails with `FaultKind::Internal`, where the reference
   reports `ResourceLimit`: no field of `Limits` governs the version, so no
   larger limit would help

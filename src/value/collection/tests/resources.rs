@@ -8,8 +8,7 @@ use super::incremental::generate_value;
 use super::interruption::{CancelAt, Ticks};
 use super::values::{list, map, number, record, string, truth, tuple, wide};
 use super::*;
-use crate::value::collection::{admitted, charge_copy};
-use crate::value::collection::{text, tree};
+use crate::value::collection::{admitted, charge_copy, text, tree};
 
 /// The temporary that every request below finds reserved.
 const HELD: Storage = Storage::new(2, 16);
