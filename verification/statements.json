@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "hash": "f47317cc5dc22c17c15940604c65a5ba2e2f5db1",
+  "hash": "734e4a148a2dac1339313faa5352e0edcf1e49d6",
   "statements": [
     {
       "name": "Kalyx.Statements.Fields.RingAxioms",
@@ -1351,6 +1351,84 @@
       "theorem": "Kalyx.Proofs.Binary64.Normalize.bitComparisonAndNormalizeWitnesses",
       "module": "Kalyx.Proofs.Binary64.Normalize",
       "state": "proved"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.NeighbourSteps",
+      "theorem": "Kalyx.Proofs.Binary64.Neighbours.neighbourSteps",
+      "module": "Kalyx.Proofs.Binary64.Neighbours",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.DirectedRoundingFromNearest",
+      "theorem": "Kalyx.Proofs.Binary64.Directed.directedRoundingFromNearest",
+      "module": "Kalyx.Proofs.Binary64.Directed",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.DirectedPairs",
+      "theorem": "Kalyx.Proofs.Binary64.Directed.directedPairs",
+      "module": "Kalyx.Proofs.Binary64.Directed",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.BoundedIntervalOperations",
+      "theorem": "Kalyx.Proofs.Binary64.Interval.boundedIntervalOperations",
+      "module": "Kalyx.Proofs.Binary64.Interval",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.ExtendedIntervalOperations",
+      "theorem": "Kalyx.Proofs.Binary64.Interval.extendedIntervalOperations",
+      "module": "Kalyx.Proofs.Binary64.Interval",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.IntervalRepresentation",
+      "theorem": "Kalyx.Proofs.Binary64.IntervalBits.intervalRepresentation",
+      "module": "Kalyx.Proofs.Binary64.IntervalBits",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.IntervalInclusion",
+      "theorem": "Kalyx.Proofs.Binary64.IntervalBits.intervalInclusion",
+      "module": "Kalyx.Proofs.Binary64.IntervalBits",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.IntervalEndpoints",
+      "theorem": "Kalyx.Proofs.Binary64.IntervalBits.intervalEndpoints",
+      "module": "Kalyx.Proofs.Binary64.IntervalBits",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.PublicScalarBoundary",
+      "theorem": "Kalyx.Proofs.Binary64.PublicBoundary.publicScalarBoundary",
+      "module": "Kalyx.Proofs.Binary64.PublicBoundary",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.DoubleDoubleNormalization",
+      "theorem": "Kalyx.Proofs.Binary64.DoubleDouble.doubleDoubleNormalization",
+      "module": "Kalyx.Proofs.Binary64.DoubleDouble",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.DoubleDoubleErrorDomains",
+      "theorem": "Kalyx.Proofs.Binary64.DoubleDouble.doubleDoubleErrorDomains",
+      "module": "Kalyx.Proofs.Binary64.DoubleDouble",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.IntervalWitnesses",
+      "theorem": "Kalyx.Proofs.Binary64.IntervalWitnesses.intervalWitnesses",
+      "module": "Kalyx.Proofs.Binary64.IntervalWitnesses",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.DoubleDoubleWitnesses",
+      "theorem": "Kalyx.Proofs.Binary64.DoubleDoubleWitnesses.doubleDoubleWitnesses",
+      "module": "Kalyx.Proofs.Binary64.DoubleDoubleWitnesses",
+      "state": "planned"
     },
     {
       "name": "Kalyx.Statements.Encoding.Base255VarintCodec",

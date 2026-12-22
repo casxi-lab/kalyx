@@ -136,11 +136,13 @@ special values and public-boundary separation).
   $\sqrt{\pm 0} = \pm 0$; overflow produces $\pm\infty$ and underflow to zero
   preserves the exact sign. At public scalar boundaries (`evaluate_finite`,
   `evaluate_root_finite`, `DoubleDouble::from_binary64`,
-  `DoubleDouble::from_parts`, `conversion::to_rational`, and
-  `Binary64Interval::new`), non-finite inputs are rejected with
-  `FaultKind::OutsideDomain` and non-finite results from finite inputs are
-  reported as a result state (`ScalarStatus::NonFinite` or `Option::None`)
-  without storing or returning non-finite data.
+  `DoubleDouble::from_parts`, and `conversion::to_rational`), non-finite inputs
+  are rejected with `FaultKind::OutsideDomain` and non-finite results from
+  finite inputs are reported as a result state (`ScalarStatus::NonFinite` or
+  `Option::None`) without storing or returning non-finite data.
+  `Binary64Interval::new` is not such a boundary: it rejects NaN, but an
+  infinity that points outward is an unbounded side
+  ([intervals](#outward-rounded-intervals)).
 - **Uniform 64-bit compilation and hardware verification.** All modules of
   `src/binary64/` compile uniformly across 64-bit targets without
   `target_arch` or `target_feature` `cfg` gates. Hardware lowering of
@@ -184,10 +186,12 @@ These rules cover **FP-R03** (`next_up` and `next_down` in `src/binary64.rs`,
 and `directed::{add, sub, mul, div, sqrt}` in `src/binary64/directed.rs`).
 
 - **Neighbours.** `next_up` and `next_down` step the `u64` bit pattern by one
-  for nonzero finite values (away from zero for clear sign bit, toward zero for
-  set sign bit), map both zeros to $\pm 2^{-1074}$, map
-  $\pm\mathit{maxFinite}$ to $\pm\infty$, keep $\pm\infty$ fixed in their own
-  direction, and return NaN unchanged.
+  for nonzero finite values (`next_up` away from zero for a clear sign bit and
+  toward zero for a set one, `next_down` the other way round), map both zeros to
+  $\pm 2^{-1074}$, map $\pm\mathit{maxFinite}$ to $\pm\infty$, keep $\pm\infty$
+  fixed in their own direction and map them to $\pm\mathit{maxFinite}$ in the
+  other, and return NaN unchanged. A step toward zero that reaches zero gives
+  the zero of the sign of the start.
 - **Outward rounding without changing rounding mode.** Each helper returns a
   pair $(\ell, h)$ enclosing the exact result using only round-to-nearest
   primitives:
@@ -205,6 +209,13 @@ and `directed::{add, sub, mul, div, sqrt}` in `src/binary64/directed.rs`).
   - When an operand is infinite (excluding invalid combinations, which interval
     callers filter out), the exact result is its own directed rounding and
     `(value, value)` is returned without forming an error term.
+- **What the pair is.** Outside the non-finite-error corner of `two_sum` the
+  pair is exactly $(\mathop{\mathrm{RD}}, \mathop{\mathrm{RU}})$ of the exact
+  result, zeros with their signs included, except that an exact zero sum gives
+  the zero of rounding to nearest at both ends. In the corner only
+  $\ell \le a + b \le h$ is guaranteed; the corner does not occur when
+  $\lvert a \rvert + \lvert b \rvert \le 2^{1022}$. A zero divisor and the square
+  root of $-0$ are outside the domain of the helpers.
 
 ## Positive finite normalization
 
@@ -245,6 +256,15 @@ These rules cover **FP-R08** (`src/binary64/interval.rs`, `Binary64Interval`,
   rather than via a rounded reciprocal), and `sqrt` separate strict domain
   faults (`DivisionByZero` for point zero, `OutsideDomain` for strictly
   negative intervals) from domain-straddling states (`IntervalOutcome::Undecided`).
+  The outcomes are the same for bounded and unbounded operands: a divisor such as
+  $[0, +\infty]$ is `Undecided`, and the square root of $[4, +\infty]$ is
+  $[2, +\infty]$.
+- **Enclosure and endpoints.** For every operation and all enclosed reals the
+  exact result lies in the returned interval. The endpoints are
+  $\mathop{\mathrm{RD}}$ of the infimum and $\mathop{\mathrm{RU}}$ of the supremum
+  of the exact results, an endpoint beyond $\mathit{maxFinite}$ being an
+  unbounded side; an endpoint of a sum or a difference that meets the
+  non-finite-error corner of `two_sum` may lie one neighbour further out.
 
 ## Double-double arithmetic
 
@@ -266,6 +286,12 @@ These rules specify **FP-R09** (`src/binary64/double_double.rs`,
   the `dd-normalized` obligation and retain the `dd-not-normalized` mutant.
   Verified by `double_double_outputs_and_negate_satisfy_dd_normalized` in
   `tests/binary64.rs` and `src/binary64/double_double_tests.rs`.
+- **Construction and outcomes.** `from_binary64` stores a finite datum, the sign
+  of its zero included, with the low part $+0$. `from_parts` returns the
+  normalized pair of exactly the sum of two finite parts, or `None` when a
+  result of `two_sum` is not finite, which does not happen when the magnitudes of
+  the parts total at most $2^{1022}$. `add`, `subtract` and `multiply` return
+  `None` exactly when an intermediate result is not finite.
 - **Completeness and underflow-domain thresholds.**
   - Completeness threshold: $2^{e_{\max} - 1} = 2^{1022}$. Addition and
     subtraction are guaranteed to return `Some` whenever
@@ -285,14 +311,16 @@ These rules specify **FP-R09** (`src/binary64/double_double.rs`,
 - **Public scalar boundary (`FP-R05`).**
   - Every public scalar entry point checks operand finiteness strictly left to
     right: any NaN or $\pm\infty$ input fails with `FaultKind::OutsideDomain`.
+    The constructor of an interval follows its own rule
+    ([intervals](#outward-rounded-intervals)).
   - When finite inputs produce a non-finite result, the entry point returns a
     non-exhaustive result state (`Binary64ScalarOutcome::State(ScalarStatus::NonFinite)`)
     or `Option::None` and never leaks a non-finite bit pattern into a stored
     value.
   - The release 0.3 A2 formal specification retains the public-boundary
-    statement names (`Format.publicInput`, `PublicOutcome`,
-    `Format.publicApply`). Release 0.3 scalar public entries are verified at
-    tier A1 by
+    names (`Format.publicInput`, `PublicOutcome`, `Format.publicApply`), with
+    the statement `PublicScalarBoundary`. Release 0.3 scalar public entries are
+    verified at tier A1 by
     `public_scalar_boundary_rejects_non_finite_inputs_and_reports_non_finite_results`
     and `non_finite_values_are_excluded_from_stored_scalar_values` in
     `tests/binary64.rs`, and tier A3 refinement of the public boundary is
@@ -670,6 +698,42 @@ of these three faults are verified by the exact-rational oracle tests, explicit
 negative tests in `src/binary64/tests.rs` and `tests/binary64.rs`, and the
 `kalyx-symbols` compiled-artifact check.
 
+### Formal specification of neighbours, directed rounding, intervals and double-double numbers
+
+The Lean modules `Neighbours`, `Directed`, `Interval`, `IntervalBits`,
+`PublicBoundary` and `DoubleDouble` of `Kalyx.Spec.Binary64` model these parts
+of the path, the algorithms on 64-bit patterns over a provider of the six
+primitives and their meaning over the reals and the extended reals. The
+registered statements of `Kalyx.Statements.Binary64` cover the requirements:
+
+| Statement | Requirement and content |
+| --- | --- |
+| `NeighbourSteps` | FP-R03: the neighbours as least and greatest data, and as steps on patterns |
+| `DirectedRoundingFromNearest` | FP-R03, for every format: the sign of the error of rounding to nearest determines $\mathop{\mathrm{RD}}$ and $\mathop{\mathrm{RU}}$, under underflow and overflow too |
+| `DirectedPairs` | FP-R03: what the five directed helpers return for every operand of their domain |
+| `BoundedIntervalOperations` | FP-R08 with real endpoints: enclosure, attained extremes, and exactly when each fault, `Undecided` or a value occurs |
+| `ExtendedIntervalOperations` | FP-R08 with unbounded sides and overflow: enclosure, endpoints as infimum and supremum, the outcomes, and the selection of endpoint candidates by sign |
+| `IntervalRepresentation` | FP-R08: the invariant, the constructor with the order of its checks, and that every operation keeps the invariant |
+| `IntervalInclusion` | FP-R08: the exact result lies in the interval that the operations on patterns return |
+| `IntervalEndpoints` | FP-R08: the returned endpoints are the directed roundings of the exact ones |
+| `PublicScalarBoundary` | FP-R05: faults for non-finite inputs, the state for non-finite results |
+| `DoubleDoubleNormalization` | FP-R09: `dd-normalized`, $+0$ for a zero low part, exact construction and negation |
+| `DoubleDoubleErrorDomains` | FP-R09: the error constants, the thresholds $2^{1022}$ and $2^{-916}$, and what the obligations `DDAddBound`, `DDSubBound` and `DDMulBound` reject |
+| `IntervalWitnesses`, `DoubleDoubleWitnesses` | Concrete values and counterexamples for the statements above |
+
+Every input has its place in them. NaN endpoints, inward infinities and reversed
+endpoints are faults of the constructor (`IntervalRepresentation`), so the
+operations never meet them; NaN and infinite scalars are data in `NeighbourSteps`
+and `DirectedPairs` and faults in `PublicScalarBoundary`; signed zeros,
+subnormal numbers and the overflow threshold are covered by the clauses on every
+pattern of `NeighbourSteps` and `DirectedPairs`, and unbounded sides by the
+statements on intervals.
+
+Statements about sums take the exactness of `two_sum`, the proposition
+`Format.TwoSumExact`, as a hypothesis. That the double-double algorithms satisfy
+`DDAddBound`, `DDSubBound` and `DDMulBound` with the constants of FP-R09 is not
+part of the specification; it belongs to the refinement of the code.
+
 The module list of the component checked by the `subset` step of
 `cargo xtask check` holds the six extractable modules:
 
@@ -689,7 +753,8 @@ src/binary64/double_double.rs
 | Public `RealBall` bridge exposure (`Binary64Interval::{from_real_ball, to_real_ball}`, `DoubleDouble::to_real_ball`) | 0.3 | Remains `pub(crate)` in `src/binary64/conversion.rs` until `RealBall` is exposed publicly. |
 | Double-double division and square root | 0.6 | Outside the release 0.3 double-double core (`add`, `sub`, `mul`); planned for release 0.6. |
 | Binary64 matrices, numerical linear algebra, and the a-posteriori verification bridge | 0.6 | Planned for release 0.6. |
-| Lean 4 specification and A3 refinement targets for the four scalar cores | 0.3 | Follows once the scalar modules land. |
+| Proofs of the [statements on directed rounding, intervals and double-double numbers](#formal-specification-of-neighbours-directed-rounding-intervals-and-double-double-numbers) | 0.3 | The statements are registered as planned. |
+| A3 refinement targets for the four scalar cores | 0.3 | Follow the specification. |
 
 ## Current deviations
 
