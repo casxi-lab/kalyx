@@ -33,6 +33,10 @@ pinned image; on other hosts run `cargo xtask check --skip-formal` and
 `cargo xtask formal check`. The last two commands report whitespace errors in
 unstaged and staged changes.
 
+A full local run of `cargo xtask check` is optional. Continuous integration
+runs its lanes on every pull request, and the merge depends on that run, as
+[Checks](#checks) describes.
+
 ## Library rules
 
 [AGENTS](AGENTS.md) lists the rules that library code follows: interfaces,
@@ -305,12 +309,13 @@ under `.github/scripts/deadline.sh`, requires the `formal` step in the
 receipt to have passed and uploads `check-receipt-formal-<commit>-<attempt>`;
 and `check summary` requires both jobs to succeed. The workflow `formal`
 runs the sharded proof gate as
-[formal verification](docs/formal-verification.md#ci-job) describes. Only
-`cargo xtask check` is currently a required check on `main`; `formal step`,
-`check summary`, and the jobs of `formal` are not required yet. Until the
-hosted gate is registered, the four `formal` verdict checks (`formal merge`,
-`formal axioms`, `formal leanchecker`, and `formal comparator`) fail on a
-gate-affecting pull request without a `full-check` run, and that is expected.
+[formal verification](docs/formal-verification.md#ci-job) describes. Eight
+checks are required on `main`: `cargo xtask check`, `check summary`,
+`formal fast`, `formal guard` and the four verdict checks `formal merge`,
+`formal axioms`, `formal leanchecker` and `formal comparator`. `formal step`
+is required through `check summary`. The verdict checks fail on a
+gate-affecting pull request until its `full-check` run has passed; before the
+label is added, that is expected.
 
 ## Proof fields
 

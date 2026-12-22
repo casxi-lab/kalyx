@@ -146,11 +146,8 @@ check` reports `8 files, 100 functions, 264 derived, 67 open; 0 problems`):
   offline dependency vendoring (`cargo xtask formal vendor`), and the
   `REQUIRED`-mode pull-request workflow is ported and checked by unit tests,
   with 0 proof targets registered in `verification/targets.json` yet.
-- **Required-check status on `main`.** Formal checks are **not yet required**
-  on `main`: only `cargo xtask check` is currently required on `main`, while
-  `formal step`, `check summary`, and the jobs of `formal` are not required
-  yet. Formal checks become required checks on `main` upon registration of the
-  first A3 proof target.
+- **Required-check status on `main`.** The formal checks are required on
+  `main`; the section [CI job](#ci-job) lists the required checks.
 
 ## Release 0.2 declaration
 
@@ -720,9 +717,9 @@ with read-only repository permissions and no stored credentials:
   `formal mutants <target> <n>` runs `cargo xtask formal mutants` after the
   qualification job.
 
-Only `cargo xtask check` is currently a required check on `main`; `formal
-step`, `check summary`, and the jobs of `formal` are not required yet, and
-become required upon registration of the first A3 proof target.
+The required checks on `main` are `cargo xtask check`, `check summary` (which
+requires `formal step`), `formal fast`, `formal guard`, `formal merge`,
+`formal axioms`, `formal leanchecker` and `formal comparator`.
 
 ### Vectors in CI
 
