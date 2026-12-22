@@ -37,6 +37,7 @@ LimitAmount src/error.rs
 LimitField src/error.rs
 LimitId src/error.rs
 LimitScope src/error.rs
+MapKey src/value/collection/key.rs
 MapResult src/coefficient.rs
 MathState src/error.rs
 ModularInverse src/number/integer.rs

@@ -15,11 +15,12 @@ use crate::{Context, ErrorKind, FaultKind, LimitField, LimitId, Limits, Settled,
 
 use super::{
     AtomPayload, BINARY64_DISPLAY_BYTES, BINARY64_STORAGE, BaseScalarRing, Binary64Value,
-    ErasedPolynomial, KIND_BINARY64, KIND_POLYNOMIAL, KIND_TERM, KIND_TRUTH, KindDescriptor,
-    KindId, KindOrigin, KindRegistry, RESERVED_SLOTS, TRUTH_STORAGE, TagClass, VALUE_KINDS, Value,
-    classify_tag, find_kind, find_kind_by_tag, find_reserved, find_reserved_by_tag, is_finite_bits,
-    is_kind_name, resolve_constructible_name, resolve_constructible_tag, truth_equal,
-    truth_from_bool, truth_stored_eq, truth_to_bool,
+    ErasedPolynomial, KIND_BINARY64, KIND_LIST, KIND_MAP, KIND_POLYNOMIAL, KIND_RECORD, KIND_TERM,
+    KIND_TEXT, KIND_TRUTH, KIND_TUPLE, KindDescriptor, KindId, KindOrigin, KindRegistry,
+    RESERVED_SLOTS, TRUTH_STORAGE, TagClass, VALUE_KINDS, Value, classify_tag, find_kind,
+    find_kind_by_tag, find_reserved, find_reserved_by_tag, is_finite_bits, is_kind_name,
+    resolve_constructible_name, resolve_constructible_tag, truth_equal, truth_from_bool,
+    truth_stored_eq, truth_to_bool,
 };
 
 const SEMANTICS_DOC: &str = include_str!("../../docs/semantics.md");
@@ -72,15 +73,15 @@ fn make_number_field(
 }
 
 #[test]
-fn all_43_semantics_value_kinds_have_registry_entries() {
+fn all_48_semantics_value_kinds_have_registry_entries() {
     let semantics_kinds = semantics_value_kind_names();
     assert_eq!(
         semantics_kinds.len(),
-        43,
-        "expected 37 release 0.1-0.2 kinds plus 4 numerical kinds plus binary64 and polynomial"
+        48,
+        "expected 37 release 0.1-0.2 kinds, 4 numerical kinds, 5 collection kinds, binary64 and polynomial"
     );
 
-    let expected_43: [(&str, u8, KindOrigin); 43] = [
+    let expected_48: [(&str, u8, KindOrigin); 48] = [
         ("term", 0x00, KindOrigin::Existing0102),
         ("divrem", 0x01, KindOrigin::Existing0102),
         ("gcdex", 0x02, KindOrigin::Existing0102),
@@ -122,17 +123,22 @@ fn all_43_semantics_value_kinds_have_registry_entries() {
         ("condition", 0x22, KindOrigin::Existing0102),
         ("truth", 0x23, KindOrigin::Existing0102),
         ("evidence", 0x24, KindOrigin::Existing0102),
+        ("text", 0x44, KindOrigin::Release03),
+        ("list", 0x45, KindOrigin::Release03),
+        ("tuple", 0x46, KindOrigin::Release03),
+        ("record", 0x47, KindOrigin::Release03),
+        ("map", 0x48, KindOrigin::Release03),
         ("binary64", 0x4C, KindOrigin::Release03),
         ("polynomial", 0x4E, KindOrigin::Release03),
     ];
 
-    let expected_names: Vec<String> = expected_43
+    let expected_names: Vec<String> = expected_48
         .iter()
         .map(|(name, _, _)| (*name).to_owned())
         .collect();
     assert_eq!(semantics_kinds, expected_names);
 
-    for (name, tag, origin) in expected_43 {
+    for (name, tag, origin) in expected_48 {
         assert!(is_kind_name(name), "invalid kind name {name}");
         let by_name = find_kind(name).unwrap_or_else(|| panic!("missing kind {name}"));
         assert_eq!(by_name.name(), name);
@@ -146,9 +152,9 @@ fn all_43_semantics_value_kinds_have_registry_entries() {
         assert_eq!(KindId::from_name(name).unwrap(), by_name.id());
     }
 
-    // 43 active built-in kinds + 4 reserved slots = 47 slots total.
-    assert_eq!(VALUE_KINDS.len(), 43);
-    assert_eq!(VALUE_KINDS.len() + RESERVED_SLOTS.len(), 47);
+    // 48 active built-in kinds + 4 reserved slots = 52 slots total.
+    assert_eq!(VALUE_KINDS.len(), 48);
+    assert_eq!(VALUE_KINDS.len() + RESERVED_SLOTS.len(), 52);
     assert_eq!(find_kind("binary64"), Some(KIND_BINARY64));
     assert_eq!(find_kind_by_tag(0x4C), Some(KIND_BINARY64));
     assert_eq!(KIND_BINARY64.origin(), KindOrigin::Release03);
@@ -157,6 +163,10 @@ fn all_43_semantics_value_kinds_have_registry_entries() {
     assert_eq!(find_kind_by_tag(0x4E), Some(KIND_POLYNOMIAL));
     assert_eq!(KIND_POLYNOMIAL.origin(), KindOrigin::Release03);
     assert!(!KIND_POLYNOMIAL.has_input_syntax());
+    for collection in [KIND_TEXT, KIND_LIST, KIND_TUPLE, KIND_RECORD, KIND_MAP] {
+        assert_eq!(find_kind(collection.name()), Some(collection));
+        assert!(collection.has_input_syntax(), "{}", collection.name());
+    }
 
     // All names and tags are pairwise distinct and valid.
     for (i, left) in VALUE_KINDS.iter().enumerate() {
@@ -291,6 +301,23 @@ fn test_only_kind_registers_and_constructs_without_central_enum_change() {
 }
 
 #[test]
+fn collection_kinds_reject_atom_payloads() {
+    // An atom under the descriptor of a collection kind would be a value of
+    // that kind without its payload, at an atom position of every container.
+    let mut ctx = make_context(Limits::new());
+    for kind in [KIND_TEXT, KIND_LIST, KIND_TUPLE, KIND_RECORD, KIND_MAP] {
+        let error = Value::from_atom(kind, Truth::True, &mut ctx).unwrap_err();
+        assert_eq!(
+            error.kind(),
+            ErrorKind::Fault(FaultKind::Unsupported),
+            "{}",
+            kind.name()
+        );
+    }
+    assert_eq!(ctx.work_used(), 0);
+}
+
+#[test]
 fn all_four_reserved_slots_are_unconstructible_with_unsupported() {
     let expected: [(&str, u8, &str); 4] = [
         ("quantity", 0xC0, "0.7"),
@@ -357,7 +384,7 @@ fn all_four_reserved_slots_are_unconstructible_with_unsupported() {
 
     // Unassigned tags in every non-active partition fail with InvalidEncoding.
     for unassigned in [
-        0x25, 0x3F, 0x44, 0x50, 0x60, 0xBF, 0xC4, 0xCF, 0xD0, 0xE0, 0xFF,
+        0x25, 0x3F, 0x49, 0x50, 0x60, 0xBF, 0xC4, 0xCF, 0xD0, 0xE0, 0xFF,
     ] {
         assert_eq!(classify_tag(unassigned), TagClass::Unassigned);
         assert_eq!(
