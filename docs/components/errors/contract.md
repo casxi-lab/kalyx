@@ -36,7 +36,10 @@ The value model (`kalyx::value`) returns `InvalidEncoding` for a binary64 bit
 pattern that is not finite, for an unassigned wire tag that it resolves and
 for an extension kind whose wire tag is outside `0x60..=0xBF`; for a reserved
 wire tag (`0xC0..=0xC3`) it returns `Unsupported` instead.
-`StaleEnvironment`, `DimensionMismatch` and `VerificationFailure` are also
+The [value encoding](../encoding/contract.md), which no public operation calls
+yet, returns `InvalidEncoding` for bytes that are not canonical and
+`VerificationFailure` for a decoded value that fails a check of its receiver.
+`StaleEnvironment` and `DimensionMismatch` are also
 defined in `FaultKind` (class `Input`) ahead of their first producers in
 release 0.3 (see [Components](../../architecture.md#components)); no operation
 of the library produces them yet.
@@ -437,7 +440,7 @@ column, for their first producer:
 | `StaleEnvironment` | `FaultKind::StaleEnvironment`, appended under the same name (class `Input`; no producer implemented yet) | session environment receiver re-validation, 0.3 |
 | `DimensionMismatch` | `FaultKind::DimensionMismatch`, appended under the same name (class `Input`; no producer implemented yet) | iteration enumeration position check, 0.3 |
 | — (new in kalyx) | `FaultKind::InvalidEncoding`, appended for malformed or non-canonical encoded bytes (class `Input`) | the value model (binary64 bit patterns and wire tags), 0.3 |
-| — (new in kalyx) | `FaultKind::VerificationFailure`, appended for decoded values failing structural or certificate verification (class `Input`; no producer implemented yet) | value encoding decoding, 0.3 |
+| — (new in kalyx) | `FaultKind::VerificationFailure`, appended for decoded values failing structural or certificate verification (class `Input`) | value encoding decoding, 0.3 |
 | `InvalidMatrix`, `SingularMatrix` | feature kinds, appended under the same names | exact rational matrices and linear systems, 0.4 |
 | `FactorizationFailure`, `RootIsolationFailure` | `FaultKind::Internal` when a self-check fails; `MathState::NotApplicable` when the method legitimately gives up | polynomial factorization and real root isolation, 0.2 |
 | `InfiniteRoots` | `OutsideDomain`; the shared result type `Completeness` has no variant for "everything" | real root isolation, 0.2 |
