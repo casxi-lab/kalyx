@@ -22,17 +22,22 @@ and canonical wire serialization and digests to
 [stable value encoding and digests](../encoding/contract.md).
 
 **Status.** The value-model core (`src/value.rs`, `src/value/kind.rs`,
-`src/value/polynomial.rs`, and the isolated private atom adapter
-`src/value/atom.rs`) is implemented for the extensible value-kind registry
-(42 active built-in kinds: all 41 existing kinds currently in
-`docs/semantics.md#value-kinds` plus `polynomial` `0x4E`, together with the 4
-reserved non-constructible slots), closed five-ring `ErasedPolynomial`, unified
-`Truth` helpers, and cached $O(1)$ `Storage` accounting on `Value`. The
-`binary64` value wrapper, collection values (`Tree<Atom>`), and controlled
-iteration remain planned for release 0.3. Existing `Answer` variants (23
-variants) and `Outcome` accessors in the [command entry](../command/contract.md)
-remain unchanged. The requirement IDs `COL-R01` through `COL-R20` are carried
-from the reference collection contract at
+`src/value/polynomial.rs`, `src/value/binary64.rs`, and the isolated private
+atom adapter `src/value/atom.rs`) is implemented at tier A2 (specification
+checked against `verification/Kalyx/Spec/Value/*`) for the extensible
+value-kind registry (43 active built-in kinds matching all 43 rows of
+`docs/semantics.md#value-kinds`: the 37 existing release 0.1--0.2 kinds, the 4
+numerical kinds, `binary64` `0x4C`, and `polynomial` `0x4E`, together with the
+4 reserved non-constructible slots in `RESERVED_SLOTS` for 47 slots total),
+closed five-ring `ErasedPolynomial` (including canonical display), finite
+`Binary64Value` with pure-integer 28-byte display, unified `Truth` helpers,
+cached $O(1)$ `Storage` accounting on `Value`, and zero-leak coverage in
+`checks/allocation`. Collection values (`Tree<Atom>`) and controlled iteration
+remain planned for release 0.3. Existing `Answer` variants (23 release
+0.1--0.2 variants plus 4 numerical variants) and `Outcome` accessors in the
+[command entry](../command/contract.md) remain unchanged. The requirement IDs
+`COL-R01` through `COL-R20` are carried from the reference collection contract
+at
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/collections/requirements.md`
 and are never renumbered or reused.
 
@@ -79,8 +84,10 @@ and are never renumbered or reused.
   with private fields:
   - `KindId` identifies one slot in the static value-kind descriptor table.
   - `Storage` caches the exact logical `(nodes, bytes)` cost of the value so
-    `StorageCost::storage` runs in $O(1)$ time without traversing nested
-    structures.
+    `StorageCost::storage` and `Value::clone_checked` run in $O(1)$ time
+    without traversing nested structures (verified by the depth-independence
+    counting test
+    `src/value/tests.rs::cached_storage_cost_is_o1_and_independent_of_value_depth`).
   - `ValuePayload` separates the generic collection core `Tree<Atom>` from
     non-collection atoms.
 - **Static descriptor table.** Every registered value kind has a static
@@ -306,8 +313,12 @@ Release 0.3 freezes 53 constructible value kinds (37 existing kinds from
 releases 0.1 and 0.2 plus 16 new kinds for release 0.3) and 4 reserved
 non-constructible slots, totaling 57 registered slots. Rows for the 16 new
 kinds are added to [the table of value kinds](../../semantics.md#value-kinds)
-as their implementing modules land; the existing 37-row table in
-`docs/semantics.md` remains unchanged until then.
+as their implementing modules land; that table currently lists 43 constructible
+kinds (the 37 existing kinds from releases 0.1 and 0.2 plus the 6 implemented
+release 0.3 kinds: `precision`, `real-ball`, `complex-ball`, `rounded-real`,
+`binary64`, and `polynomial`), matching the 43 active built-in entries in
+`VALUE_KINDS` alongside the 4 reserved non-constructible slots in
+`RESERVED_SLOTS` (47 slots total).
 
 ### Existing kinds from releases 0.1 and 0.2 (37 kinds, tags `0x00..=0x24`)
 
@@ -381,6 +392,168 @@ as their implementing modules land; the existing 37-row table in
 | 56 | `distribution` | 0.6 | `0xC2` | No | Non-constructible; wire decode fails with `FaultKind::Unsupported` |
 | 57 | `geometry` | 0.7 | `0xC3` | No | Non-constructible; wire decode fails with `FaultKind::Unsupported` |
 
+## Public API to Lean specification mapping
+
+Every public type, constant, and function of the implemented value-model core
+(`src/value.rs`, `src/value/kind.rs`, `src/value/atom.rs`,
+`src/value/polynomial.rs`, and `src/value/binary64.rs`) maps to the formal
+specification in `verification/Kalyx/Spec/Value/` (`Kinds.lean`, `Truth.lean`,
+and `Cost.lean`) as follows:
+
+| Rust item (`src/value*`) | Formal specification counterpart (`verification/Kalyx/Spec/Value/`) | Notes |
+| --- | --- | --- |
+| `Value` (`src/value.rs`) | `Cost.lean`: `CachedValue A` | Runtime envelope caching `(KindDescriptor, Storage, AtomBox)` so `StorageCost::storage` is $O(1)$ (`CachedValue.Consistent`). |
+| `Value::from_truth`, `Value::from_term`, `Value::from_polynomial`, `Value::from_binary64`, `Value::from_atom` | `Cost.lean`: `CachedValue.mk`, `checkStorage`, `Costing.nodes_pos`; `Kinds.lean`: `resolveConstructibleTag` | Rejects reserved slots (`FaultKind::Unsupported`), tags `> 0xBF` (`FaultKind::InvalidEncoding`), and zero-node payloads (`FaultKind::Internal`); checks `LimitScope::Value` and charges 1 work unit. |
+| `Value::clone_checked` | `Cost.lean`: `checkStorage` | $O(1)$ reference-counted clone checking cached `Storage` and charging 1 work unit. |
+| `Value::descriptor`, `Value::kind_id`, `Value::kind_name`, `Value::kind_tag` | `Cost.lean`: `CachedValue.kind`; `Kinds.lean`: `ValueKind.descriptor` | Accessors over cached static descriptor metadata. |
+| `Value::as_truth`, `Value::as_term`, `Value::as_polynomial`, `Value::as_binary64`, `Value::downcast_atom` | `Kinds.lean`: `ErasedPoly.downcast` (for `ErasedPolynomial`); runtime `TypeId` downcast for atoms | Checked concrete-type recovery returning `None` on kind or type mismatch. |
+| `Value::equal` | `Collections.lean`: `equal`; `Truth.lean`: `Truth.equal` | Charged user-level three-valued equality without `Rc::ptr_eq` shortcuts; distinct kinds return `Truth::False`. |
+| `Value::stored_eq` | `Collections.lean`: `storedEq`; `Truth.lean`: `Truth.storedEq` | Charged total two-valued stored-form equality (`Truth::Unknown` equals `Truth::Unknown`). |
+| `StorageCost for Value` | `Cost.lean`: `CachedValue.cached` (`CachedValue.Consistent`) | Returns cached `(nodes, bytes)` in $O(1)$ time. |
+| `TRUTH_STORAGE` | `Cost.lean`: `Costing.atomCost` / `nodes_pos` (`Storage.mk 1 1`) | Fixed `(1, 1)` storage cost for unified `Truth` atoms. |
+| `truth_from_bool` | `Truth.lean`: `Truth.ofBool` | Embeds `bool` into unified `Truth`. |
+| `truth_to_bool` | `Truth.lean`: `Truth.toBool?` | Extracts `Option<bool>` (`None` on `Truth::Unknown`). |
+| `truth_equal` | `Truth.lean`: `Truth.equal` | Three-valued structural equality on `Truth` (`equal(True, True) = True`). |
+| `truth_stored_eq` | `Truth.lean`: `Truth.storedEq` | Two-valued stored-form equality on `Truth`. |
+| `KindId`, `KindId::from_tag`, `KindId::from_name`, `KindId::tag` | `Kinds.lean`: `ValueKind`, `ValueKind.ofTag?`, `resolveConstructibleTag` | Canonical kind identifier keyed by 1-byte wire tag. |
+| `KindOrigin` | `Kinds.lean`: `KindOrigin` | Release origin (`Existing0102`, `Release03`, plus runtime `Extension` for `0x60..=0xBF`). |
+| `KindDescriptor`, `KindDescriptor::extension`, `id`, `name`, `tag`, `origin`, `has_input_syntax` | `Kinds.lean`: `KindDescriptor`, `ValueKind.descriptor` | Static descriptor entry; `extension` validates `0x60..=0xBF` without enum churn. |
+| `ReservedSlot`, `RESERVED_SLOTS`, `name`, `tag`, `target_release` | `Kinds.lean`: `reservedSlotTags` (`[0xC0, 0xC1, 0xC2, 0xC3]`) | Four reserved non-constructible future slots (`quantity`, `date`, `distribution`, `geometry`). |
+| `TagClass`, `classify_tag` | `Kinds.lean`: `TagClass`, `classifyTag` | Partitions 1-byte tags into `Active`, `Reserved`, or `Unassigned`. |
+| `KIND_TERM`, `KIND_TRUTH`, `KIND_BINARY64`, `KIND_POLYNOMIAL`, `VALUE_KINDS` | `Kinds.lean`: `ValueKind.all`, `ValueKind.descriptor`, `totalRegisteredSlots` | Active built-in descriptor constants and table (43 active built-ins + 4 reserved = 47 slots; reaches 53 + 4 = 57 as remaining release 0.3 kinds land). |
+| `is_kind_name` | `Kinds.lean`: `isKindName`, `isAsciiLower`, `isAsciiDigit` | Canonical lowercase ASCII kind-name syntax predicate. |
+| `find_kind`, `find_kind_by_tag`, `find_reserved`, `find_reserved_by_tag` | `Kinds.lean`: `ValueKind.ofTag?`, `reservedSlotTags` | Total table lookup helpers on `VALUE_KINDS` and `RESERVED_SLOTS`. |
+| `resolve_constructible_tag`, `resolve_constructible_name` | `Kinds.lean`: `resolveConstructibleTag` | Construction/decode boundary: active succeeds, reserved fails `Unsupported`, unassigned tag fails `InvalidEncoding`. |
+| `KindRegistry` (`new`, `register_extension`, `active_count`, `find_kind`, `find_kind_by_tag`, `classify_tag`, `resolve_constructible_tag`, `resolve_constructible_name`) | `Kinds.lean`: `ValueKind.all`, `classifyTag`, `resolveConstructibleTag` | Local, non-global extension registry layering caller-supplied `0x60..=0xBF` descriptors over `VALUE_KINDS` without mutable globals. |
+| `AtomPayload` (`src/value/atom.rs`) | Runtime type-erasure boundary (intentionally outside `verification/Kalyx/Spec/Value/`) | Isolated `Box<dyn AtomPayload>` / `TypeId` adapter excluded from the provable subset; delegates storage and equality to typed payloads. |
+| `BaseScalarRing`, `BaseScalarRing::ALL` (`src/value/polynomial.rs`) | `Kinds.lean`: `BaseScalarRing`, `BaseScalarRing.all` | Closed five base scalar coefficient rings (`Rationals`, `PrimeField`, `NumberField`, `Integers`, `ResidueRing`). |
+| `ErasedPolynomial` (`from_*`, `base_ring`, `variable`, `is_zero`, `degree`, `term_count`, `as_*`, `into_*`, `same_parent`, `check_same_parent`, `equals`, `negate`, `add`, `subtract`, `multiply`, `display`, `StorageCost`) | `Kinds.lean`: `ErasedPoly`, `ErasedPoly.downcast`, `ErasedPoly.checkPair`; `Cost.lean`: `checkStorage` | Closed five-ring dispatch enum rejecting mismatched ring/parent pairs with `FaultKind::VariableMismatch`; zero-polynomial storage `(1, 4 + l)` plus ring header keeps wire length $O(\mathrm{storage})$ while bare `PolynomialRing::storage` stays `(1, 4)`. |
+| `BINARY64_STORAGE`, `BINARY64_DISPLAY_BYTES` (`src/value/binary64.rs`) | `Cost.lean`: `Costing.atomCost` (`Storage.mk 1 8`); `Kinds.lean`: `binary64Display` (28 ASCII bytes) | Fixed `(1, 8)` logical storage and fixed 28-byte display length. |
+| `is_finite_bits` | `Kinds.lean`: `binary64Exponent`, `isFiniteBinary64Bits` | Rejects IEEE 754 exponent `0x7FF` (NaN, `+inf`, `-inf`). |
+| `Binary64Value` (`from_bits`, `from_scalar`, `to_bits`, `to_scalar`, `equals`, `display_bytes`, `display`, `write_display`, `StorageCost`) | `Kinds.lean`: `mkBinary64Bits`, `lowerHexDigit`, `binary64HexDigits`, `binary64Display` | Finite-only `u64` bit-pattern scalar (`+0.0 != -0.0`) with pure-integer lowercase hex display `binary64(0x<16-hex>)` and zero partial output on limit failure. |
+
+## Reference `Value` variants mapping (104 variants)
+
+The reference implementation at
+`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment.rs`
+defines a central 104-variant `pub enum Value`. kalyx replaces that central
+enum with the extensible static descriptor table (`VALUE_KINDS` and
+`KindRegistry`) and accounts for all 104 reference variants below.
+
+For `polynomial` (`0x4E`, covering reference variants `Polynomial` and
+`FieldPolynomial`), `ErasedPolynomial::storage` explicitly charges the parent
+variable name length $\ell$ for zero polynomials (`(1, 4 + l)` plus the parent
+coefficient-ring header), matching the canonical wire encoding cost invariant
+$O(\mathrm{storage})$, while the bare release 0.2 `PolynomialRing::storage` in
+`src/polynomial/terms.rs` remains unchanged at `(1, 4)` for zero.
+
+| No. | Reference variant | kalyx value kind / disposition | Wire tag | Target release |
+| --- | --- | --- | --- | --- |
+| 1 | `EquilibriumSensitivity` | Deferred (dynamical systems / sensitivity analysis) | -- | 0.6+ |
+| 2 | `SensitivityModel` | Deferred (sensitivity analysis) | -- | 0.6+ |
+| 3 | `SensitivityOptions` | Deferred (sensitivity analysis) | -- | 0.6+ |
+| 4 | `SensitivityResult` | Deferred (sensitivity analysis) | -- | 0.6+ |
+| 5 | `SensitivitySample` | Deferred (sensitivity analysis) | -- | 0.6+ |
+| 6 | `DynamicFitModel` | Deferred (dynamic parameter fitting) | -- | 0.6+ |
+| 7 | `DynamicFitResult` | Deferred (dynamic parameter fitting) | -- | 0.6+ |
+| 8 | `Model` | Deferred (numerical function models / nonlinear analysis) | -- | 0.5+ |
+| 9 | `OdeModel` | Deferred (numerical ODE solvers) | -- | 0.6+ |
+| 10 | `OdeOptions` | Deferred (numerical ODE solvers) | -- | 0.6+ |
+| 11 | `OdeEvent` | Deferred (numerical ODE solvers) | -- | 0.6+ |
+| 12 | `OdeResult` | Deferred (numerical ODE solvers) | -- | 0.6+ |
+| 13 | `OdeSample` | Deferred (numerical ODE solvers) | -- | 0.6+ |
+| 14 | `OptimizationResult` | Deferred (numerical optimization) | -- | 0.6+ |
+| 15 | `LeastSquaresModel` | Deferred (nonlinear least squares) | -- | 0.6+ |
+| 16 | `LeastSquaresResult` | Deferred (nonlinear least squares) | -- | 0.6+ |
+| 17 | `RootCertificate` | Deferred (nonlinear root certification) | -- | 0.6+ |
+| 18 | `RootSearchResult` | Deferred (nonlinear root search) | -- | 0.6+ |
+| 19 | `NonlinearOptions` | Deferred (nonlinear solver options) | -- | 0.6+ |
+| 20 | `RootResult` | Deferred (nonlinear root finding) | -- | 0.6+ |
+| 21 | `Callable` | Active (planned in 0.3): `user-function` | `0x4A` | 0.3 |
+| 22 | `Iterator` | Active (planned in 0.3): `iterator` | `0x49` | 0.3 |
+| 23 | `Array` | Deferred (multidimensional arrays, `COL-R07`) | -- | 0.5 |
+| 24 | `Column` | Deferred (typed columns, `COL-R16`--`COL-R20`) | -- | 0.6 |
+| 25 | `DataTable` | Deferred (ordered data tables, `COL-R18`--`COL-R20`) | -- | 0.6 |
+| 26 | `Bound` | Sub-value of `real-set` (`kalyx::real_sets::Endpoint`, not a standalone value kind) | `0x13` (parent) | 0.2 |
+| 27 | `Analysis` | Replaced by `function-value` (`0x06`) and `series` (`0x0F`); further calculus analysis deferred | `0x06` / `0x0F` | 0.2 / 0.5 |
+| 28 | `Integer` | Subsumed by exact `number` (`0x17`) / `term` (`0x00`) and `kalyx::number::Integer` | `0x17` / `0x00` | 0.1--0.2 |
+| 29 | `Ode` | Deferred (symbolic ODE solutions) | -- | 0.5+ |
+| 30 | `Precision` | Active: `precision` | `0x40` | 0.3 |
+| 31 | `Enclosure` | Active: `complex-ball` (`0x42`) and `real-ball` (`0x41`) | `0x42` / `0x41` | 0.3 |
+| 32 | `Numeric` | Active: `real-ball` (`0x41`) / `complex-ball` (`0x42`) with `Settled::State` for non-converged outcomes | `0x41` / `0x42` | 0.3 |
+| 33 | `RoundedReal` | Active: `rounded-real` | `0x43` | 0.3 |
+| 34 | `Assumptions` | Active (planned in 0.3): `assumption-scope` (`kalyx::assumptions::Assumptions` in 0.2) | `0x4F` | 0.2 / 0.3 |
+| 35 | `Function` | Active: `function-value` | `0x06` | 0.2 |
+| 36 | `EquationSolutions` | Deferred (symbolic equation solver; univariate real inequalities use `relation` `0x14`) | -- | 0.4--0.5 |
+| 37 | `Truth` | Active: `truth` (unified three-valued truth) | `0x23` | 0.2 / 0.3 |
+| 38 | `PolynomialRing` | Active: `multivariate-ring` (`0x0B`); univariate rings carried inside `polynomial` (`0x4E`) | `0x0B` / `0x4E` | 0.2 / 0.3 |
+| 39 | `GroebnerBasis` | Deferred (ideals and Groebner bases) | -- | 0.4 |
+| 40 | `PolynomialSystem` | Deferred (polynomial systems) | -- | 0.4 |
+| 41 | `MultiPolynomial` | Active: `multivariate-polynomial` | `0x0C` | 0.2 |
+| 42 | `MultiDivision` | Active: `multivariate-division` | `0x0D` | 0.2 |
+| 43 | `MultiFactorization` | Active: `multivariate-factorization` | `0x0E` | 0.2 |
+| 44 | `MultiRationalFunction` | Deferred (multivariate rational functions / fraction fields) | -- | 0.4 |
+| 45 | `Number` | Active: `number` (`TermKind::Number`) / `term` | `0x17` / `0x00` | 0.1 |
+| 46 | `Boolean` | Unified into `truth` (`0x23`); no separate `boolean` kind in kalyx | `0x23` | 0.3 |
+| 47 | `Text` | Active (planned in 0.3): `text` | `0x44` | 0.3 |
+| 48 | `List` | Active (planned in 0.3): `list` | `0x45` | 0.3 |
+| 49 | `Tuple` | Active (planned in 0.3): `tuple` | `0x46` | 0.3 |
+| 50 | `Record` | Active (planned in 0.3): `record` | `0x47` | 0.3 |
+| 51 | `Map` | Active (planned in 0.3): `map` | `0x48` | 0.3 |
+| 52 | `IterationLimit` | Eliminated as a value kind; represented by `Settled::State(MathState::IterationLimit)` | -- | 0.1 / 0.3 |
+| 53 | `ComplexAlgebraic` | Active: `complex-algebraic` (`0x11`) and `complex-algebraic-constant` (`0x1A`) | `0x11` / `0x1A` | 0.2 |
+| 54 | `ComplexRoots` | Active: `complex-roots` | `0x12` | 0.2 |
+| 55 | `NumberField` | Active: `number-field` | `0x15` | 0.2 |
+| 56 | `FieldElement` | Active: `field-element` | `0x16` | 0.2 |
+| 57 | `FieldPolynomial` | Active: `polynomial` (`ErasedPolynomial::NumberField`, zero-poly cost `(1, 4 + l)` plus field header) | `0x4E` | 0.3 |
+| 58 | `FieldFactorization` | Deferred (polynomial factorization over number fields) | -- | 0.4 |
+| 59 | `RealAlgebraic` | Active: `real-algebraic` (`0x10`) and `algebraic-constant` (`0x19`) | `0x10` / `0x19` | 0.2 |
+| 60 | `RealSet` | Active: `real-set` | `0x13` | 0.2 |
+| 61 | `RealRelation` | Active: `relation` | `0x14` | 0.2 |
+| 62 | `Bezout` | Active: `gcdex` | `0x02` | 0.2 |
+| 63 | `PartialFractions` | Active: `partial-fractions` | `0x08` | 0.2 |
+| 64 | `Symbolic` | Active: `term` (`0x00`, with canonical shapes `0x17..=0x22`) | `0x00` | 0.1--0.2 |
+| 65 | `Polynomial` | Active: `polynomial` (`ErasedPolynomial` over the 5 base scalar rings; zero-poly cost `(1, 4 + l)` plus ring header, bare `PolynomialRing::storage` untouched at `(1, 4)`) | `0x4E` | 0.3 |
+| 66 | `Factorization` | Active: `factorization` | `0x07` | 0.2 |
+| 67 | `SquareFree` | Active: `squarefree` | `0x03` | 0.2 |
+| 68 | `RationalFunction` | Active: `rational-function` | `0x09` | 0.2 |
+| 69 | `Roots` | Active: `roots` | `0x04` | 0.2 |
+| 70 | `RootCount` | Active: `root-count` | `0x05` | 0.2 |
+| 71 | `Solutions` | Covered for univariate real inequalities by `real-set` (`0x13`) / `relation` (`0x14`); general algebraic solution sets deferred | `0x13` / `0x14` | 0.2 / 0.4 |
+| 72 | `AlgebraicMatrix` | Deferred (exact matrices over algebraic number fields) | -- | 0.4 |
+| 73 | `AlgebraicLu` | Deferred (exact LU over algebraic number fields) | -- | 0.4 |
+| 74 | `SparseIterativeResult` | Deferred (sparse numerical linear algebra) | -- | 0.6 |
+| 75 | `SparseOperator` | Deferred (sparse numerical linear algebra) | -- | 0.6 |
+| 76 | `SparseLu` | Deferred (sparse numerical linear algebra) | -- | 0.6 |
+| 77 | `SparseMatrix` | Deferred (sparse numerical linear algebra) | -- | 0.6 |
+| 78 | `NumericSpectrum` | Deferred (numerical linear algebra) | -- | 0.6 |
+| 79 | `NumericRank` | Deferred (numerical linear algebra) | -- | 0.6 |
+| 80 | `NumericMatrixResult` | Deferred (numerical linear algebra) | -- | 0.6 |
+| 81 | `NumericFactorization` | Deferred (numerical linear algebra) | -- | 0.6 |
+| 82 | `MatrixEstimate` | Deferred (numerical linear algebra) | -- | 0.6 |
+| 83 | `BallMatrix` | Deferred (numerical linear algebra / a-posteriori verification bridge) | -- | 0.6 |
+| 84 | `NumericMatrix` | Deferred (binary64 matrices) | -- | 0.6 |
+| 85 | `MatrixOdeSolution` | Deferred (matrix ODE solutions) | -- | 0.6 |
+| 86 | `SingularValueDecomposition` | Deferred (numerical linear algebra) | -- | 0.6 |
+| 87 | `MinimumNormLeastSquares` | Deferred (numerical linear algebra) | -- | 0.6 |
+| 88 | `RationalCanonical` | Deferred (exact matrix canonical forms) | -- | 0.4 |
+| 89 | `Eigenstructure` | Deferred (exact eigenstructure) | -- | 0.4 |
+| 90 | `JordanForm` | Deferred (exact Jordan normal form) | -- | 0.4 |
+| 91 | `HermitianSpectrum` | Deferred (numerical/spectral linear algebra) | -- | 0.6 |
+| 92 | `QrDecomposition` | Deferred (numerical linear algebra) | -- | 0.6 |
+| 93 | `LdlDecomposition` | Deferred (numerical linear algebra) | -- | 0.6 |
+| 94 | `CholeskyDecomposition` | Deferred (numerical linear algebra) | -- | 0.6 |
+| 95 | `LeastSquares` | Deferred (linear least squares) | -- | 0.4 / 0.6 |
+| 96 | `AlgebraicLinearSolution` | Deferred (exact linear systems over algebraic fields) | -- | 0.4 |
+| 97 | `FunctionMatrix` | Deferred (matrices of function expressions) | -- | 0.4--0.5 |
+| 98 | `ParameterMatrix` | Deferred (parametric matrices over `K[x]`) | -- | 0.4 |
+| 99 | `ParameterLinearSolution` | Deferred (parametric linear systems) | -- | 0.4 |
+| 100 | `Matrix` | Deferred (exact matrices over `Q`, `Z`, and `K[x]`) | -- | 0.4 |
+| 101 | `LinearSolution` | Deferred (exact linear systems) | -- | 0.4 |
+| 102 | `LuDecomposition` | Deferred (exact LU decomposition) | -- | 0.4 |
+| 103 | `RankFactorization` | Deferred (exact rank factorization) | -- | 0.4 |
+| 104 | `Division` | Active: `divrem` | `0x01` | 0.2 |
+
 ## Requirements disposition (`COL-R01` through `COL-R20`)
 
 Every requirement identifier from
@@ -410,29 +583,50 @@ is accounted for below without renumbering or reuse.
 | `COL-R19` | Complete storage cost and admission | Deferred (release 0.6) | Typed column and data-table storage accounting is planned for release 0.6. |
 | `COL-R20` | Public composition and failure order | Deferred (release 0.6) | Public data-table command and library operation family is planned for release 0.6. |
 
-## Testing obligations (planned)
+## Testing obligations
 
-When the implementation modules land, their test suites must cover:
+The value-model test suites (`src/value/tests.rs`, `tests/value.rs`, and
+`checks/allocation/src/main.rs`) cover:
 
 1. **Extensible kind registration.** Adding a test-only value kind via the
    descriptor table and isolated atom adapter without modifying a central enum;
-   verifying all 53 constructible kinds are registered and all 4 reserved slots
-   reject construction and decoding with `FaultKind::Unsupported`.
+   verifying all implemented constructible kinds (currently 43 in `VALUE_KINDS`
+   and `docs/semantics.md#value-kinds`, growing to 53 as remaining release 0.3
+   kinds land) are registered and all 4 reserved slots reject construction and
+   decoding with `FaultKind::Unsupported`.
 2. **Heterogeneous polynomials.** Storing `ErasedPolynomial` values over all
-   five base scalar rings in one collection, exact downcasting, and
-   `FaultKind::VariableMismatch` on cross-ring or unequal-parent operations.
+   five base scalar rings in one collection, exact downcasting, direct
+   `Value::equal` / `Value::stored_eq` wrapper checks, canonical display and
+   display-grammar read-back, `FaultKind::VariableMismatch` on cross-ring or
+   unequal-parent operations, and zero-polynomial `(1, 4 + l)` storage
+   accounting alongside untouched bare `PolynomialRing::storage` `(1, 4)`.
 3. **Unified `Truth` and `MapKey` order.** `equal(Truth::True, Truth::True) ==
-   Truth::True`, `Truth::Unknown` rejected as a `MapKey` with
+   Truth::True` (never `Truth::Unknown`), full 3x3 three-valued and stored
+   equality tables; `Truth::Unknown` rejected as a `MapKey` with
    `FaultKind::Unsupported`, `filter` settling `Truth::Unknown` to
    `Settled::State(MathState::Undecided)`, and reflexivity/antisymmetry/
-   transitivity of `MapKey` ordering across `Bool < Integer < Text`.
-4. **Limits, charges, and deep nesting.** Exact and one-below checks for
-   `max_work`, `max_nodes`, `max_storage_bytes`, `max_depth` (at parse and
-   encode boundaries only), cancellation at every charge point, and 2 MiB debug
-   stack tests for 8,191-deep nested lists and 100,000-deep iterator chains.
-5. **Canonical `binary64` display.** Exact 28-byte integer-formatted output for
-   `+0.0`, `-0.0`, normal, and subnormal values, plus rejection of NaN and
-   infinities.
+   transitivity of `MapKey` ordering across `Bool < Integer < Text` (when
+   collections and iteration land).
+4. **Cached $O(1)$ storage, limits, cancellation, deadlines, and deep nesting.**
+   - Cached $O(1)$ `(nodes, bytes)` depth-independence counting test:
+     `src/value/tests.rs::cached_storage_cost_is_o1_and_independent_of_value_depth`.
+   - Exact and exact-minus-1 budget checks (`max_work`, `max_nodes`,
+     `max_storage_bytes`, `max_output_bytes`), cancellation at every charge
+     point `1..=K`, rollback and `Context::retained()` invariance, fake-clock
+     deadlines, 2 MiB stack safety for deep wrapped values, and 256 seeded
+     random inputs with zero panics (`tests/value.rs`).
+   - Zero leaked bytes across 100 repeated runs per case under the counting
+     allocator (`checks/allocation/src/main.rs`).
+   - `max_depth` at parse and encode boundaries only, and 2 MiB debug stack
+     tests for 8,191-deep nested lists and 100,000-deep iterator chains (when
+     collections and iteration land).
+5. **Canonical `binary64` display and zero float formatting.** Exact 28-byte
+   integer-formatted output for `+0.0`, `-0.0`, normal, and subnormal values,
+   bit-pattern equality distinguishing `+0.0` from `-0.0`, rejection of NaN and
+   `+inf` / `-inf` with `FaultKind::InvalidEncoding`, zero partial output on
+   `max_output_bytes` exhaustion, display-grammar read-back, and structural
+   verification that `src/value/binary64.rs` contains zero floating-point
+   formatting imports or calls (`src/value/tests.rs::binary64_value_source_contains_zero_float_formatting`).
 
 ## Extractability
 
@@ -446,6 +640,7 @@ coverage ratchet):
 
 ```paths
 src/value.rs
+src/value/binary64.rs
 src/value/kind.rs
 src/value/polynomial.rs
 ```

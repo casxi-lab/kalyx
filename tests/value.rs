@@ -1,0 +1,1221 @@
+//! Public integration tests for `kalyx::value`:
+//! - P0 display determinism, output-byte bounds, and display-grammar read-back
+//!   for `binary64` (`0x4C`) and `polynomial` (`0x4E`).
+//! - Shared resource-bounding tests covering the 6 representative inputs
+//!   (`Term`, `Truth`, `ErasedPolynomial` over `Q[x]`, `ErasedPolynomial` over
+//!   `F_p[x]`, `Binary64Value`, and a deep wrapped value) across `construct`,
+//!   `clone`, and `compare`, including exact/exact-minus-1 limits,
+//!   cancellation at every charge point `1..=K`, rollback / `retained()`
+//!   invariance, 2 MiB stack safety, fake-clock deadlines, and 256 seeded
+//!   random inputs with zero panics.
+
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "integration tests unwrap expected outcomes and panic on mismatch"
+)]
+
+use core::any::Any;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+use kalyx::algebra::factor_univariate;
+use kalyx::binary64::Binary64;
+use kalyx::coefficient::{
+    CoefficientRing, Integers, NumberField, PrimeField, Rationals, ResidueRing,
+};
+use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
+use kalyx::number::{Integer, Rational};
+use kalyx::polynomial::PolynomialRing;
+use kalyx::term::Term;
+use kalyx::value::{
+    AtomPayload, BINARY64_DISPLAY_BYTES, BINARY64_STORAGE, Binary64Value, ErasedPolynomial,
+    KIND_BINARY64, KIND_POLYNOMIAL, KindDescriptor, Value, is_finite_bits, truth_from_bool,
+};
+use kalyx::{
+    Context, ErrorKind, FaultKind, LimitField, LimitId, LimitScope, Limits, Settled, Truth, parse,
+};
+
+fn ctx(limits: Limits) -> Context {
+    Context::new(limits, CancelFlag::new())
+}
+
+fn make_number_field(
+    poly_text: &str,
+    embedding: Option<u64>,
+    context: &mut Context,
+) -> NumberField {
+    let qx = PolynomialRing::new(Rationals, "x", context).unwrap();
+    let term = parse(poly_text, context).unwrap();
+    let poly = qx.expand(&term, context).unwrap();
+    let Settled::Value(fac) = factor_univariate(&qx, &poly, context).unwrap() else {
+        panic!("expected clean factorization for {poly_text}");
+    };
+    let cert = fac.factors()[0].certificate();
+    match embedding {
+        Some(idx) => NumberField::with_embedding(cert, idx, context).unwrap(),
+        None => NumberField::new(cert, context).unwrap(),
+    }
+}
+
+/// Deterministic counting cancellation probe: counts every `is_cancelled()`
+/// poll and optionally triggers cancellation on the `cancel_on`-th call
+/// (1-based).
+#[derive(Clone)]
+struct CountingCancelProbe {
+    polls: Arc<AtomicUsize>,
+    cancel_on: Option<usize>,
+}
+
+impl CountingCancelProbe {
+    fn new(cancel_on: Option<usize>) -> (Self, Arc<AtomicUsize>) {
+        let polls = Arc::new(AtomicUsize::new(0));
+        (
+            Self {
+                polls: Arc::clone(&polls),
+                cancel_on,
+            },
+            polls,
+        )
+    }
+}
+
+impl CancelProbe for CountingCancelProbe {
+    fn is_cancelled(&mut self) -> bool {
+        let count = self.polls.fetch_add(1, Ordering::SeqCst) + 1;
+        self.cancel_on.is_some_and(|at| count >= at)
+    }
+
+    fn fork(&self) -> Box<dyn CancelProbe> {
+        Box::new(self.clone())
+    }
+}
+
+/// Deterministic fake clock advancing by `step` nanoseconds on every `now()`
+/// reading from `current`.
+#[derive(Clone)]
+struct FakeClock {
+    current: Arc<AtomicU64>,
+    step: u64,
+}
+
+impl FakeClock {
+    fn new(start: u64, step: u64) -> (Self, Arc<AtomicU64>) {
+        let current = Arc::new(AtomicU64::new(start));
+        (
+            Self {
+                current: Arc::clone(&current),
+                step,
+            },
+            current,
+        )
+    }
+}
+
+impl Clock for FakeClock {
+    fn now(&mut self) -> u64 {
+        self.current.fetch_add(self.step, Ordering::SeqCst)
+    }
+
+    fn fork(&self) -> Box<dyn Clock> {
+        Box::new(self.clone())
+    }
+}
+
+/// Deep explicit-stack chain payload for deep-value resource-bounding and
+/// 2 MiB stack tests.
+#[derive(Debug)]
+struct DeepChainNode {
+    level: u64,
+    next: Option<Box<DeepChainNode>>,
+}
+
+impl Drop for DeepChainNode {
+    fn drop(&mut self) {
+        let mut cursor = self.next.take();
+        while let Some(mut node) = cursor {
+            cursor = node.next.take();
+        }
+    }
+}
+
+#[derive(Debug)]
+struct DeepChainAtom {
+    depth: usize,
+    root: DeepChainNode,
+}
+
+impl DeepChainAtom {
+    fn new(depth: usize) -> Self {
+        let mut node = DeepChainNode {
+            level: 0,
+            next: None,
+        };
+        for level in 1..=depth {
+            node = DeepChainNode {
+                level: level as u64,
+                next: Some(Box::new(node)),
+            };
+        }
+        Self { depth, root: node }
+    }
+}
+
+impl Clone for DeepChainAtom {
+    fn clone(&self) -> Self {
+        Self::new(self.depth)
+    }
+}
+
+impl AtomPayload for DeepChainAtom {
+    fn atom_storage(&self) -> Storage {
+        let nodes = (self.depth + 1) as u64;
+        Storage::new(nodes, nodes.saturating_mul(8))
+    }
+
+    fn clone_box(&self) -> Box<dyn AtomPayload> {
+        Box::new(self.clone())
+    }
+
+    fn stored_eq(&self, other: &dyn AtomPayload, context: &mut Context) -> kalyx::Result<bool> {
+        let Some(rhs) = other.as_any().downcast_ref::<Self>() else {
+            return Ok(false);
+        };
+        let mut left = Some(&self.root);
+        let mut right = Some(&rhs.root);
+        while let (Some(l), Some(r)) = (left, right) {
+            context.charge(1)?;
+            if l.level != r.level {
+                return Ok(false);
+            }
+            left = l.next.as_deref();
+            right = r.next.as_deref();
+        }
+        Ok(left.is_none() && right.is_none())
+    }
+
+    fn value_equal(&self, other: &dyn AtomPayload, context: &mut Context) -> kalyx::Result<Truth> {
+        Ok(truth_from_bool(self.stored_eq(other, context)?))
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Display determinism, output-byte bounds, and display-grammar read-back
+// (referenced by `docs/semantics.md#value-kinds` for `binary64` & `polynomial`)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn binary64_value_display_determinism_and_output_bounds() {
+    let bit_cases: [(u64, &str); 6] = [
+        (0x0000_0000_0000_0000, "binary64(0x0000000000000000)"),
+        (0x8000_0000_0000_0000, "binary64(0x8000000000000000)"),
+        (0x3ff8_0000_0000_0000, "binary64(0x3ff8000000000000)"),
+        (0x3fb9_9999_9999_999a, "binary64(0x3fb999999999999a)"),
+        (0x0000_0000_0000_0001, "binary64(0x0000000000000001)"),
+        (0x7fef_ffff_ffff_ffff, "binary64(0x7fefffffffffffff)"),
+    ];
+
+    for (bits, expected) in bit_cases {
+        let mut c1 = ctx(Limits::new());
+        let a = Binary64Value::from_bits(bits, &mut c1).unwrap();
+        let text_a = a.display(&mut c1).unwrap();
+
+        let mut c2 = ctx(Limits::new());
+        let b = Binary64Value::from_scalar(Binary64::from_bits(bits), &mut c2).unwrap();
+        let text_b = b.display(&mut c2).unwrap();
+
+        assert_eq!(text_a, expected);
+        assert_eq!(text_b, expected);
+        assert_eq!(text_a.len(), BINARY64_DISPLAY_BYTES);
+        assert_eq!(c1.output_used(), BINARY64_DISPLAY_BYTES as u64);
+        assert_eq!(c2.output_used(), BINARY64_DISPLAY_BYTES as u64);
+
+        // Exact max_output_bytes succeeds; exact-minus-1 fails with 0 partial output.
+        let mut exact = ctx(Limits::new().with_max_output_bytes(BINARY64_DISPLAY_BYTES as u64));
+        assert_eq!(a.display(&mut exact).unwrap(), expected);
+        assert_eq!(exact.output_used(), BINARY64_DISPLAY_BYTES as u64);
+
+        for cap in [0_u64, 14, (BINARY64_DISPLAY_BYTES as u64) - 1] {
+            let mut tight = ctx(Limits::new().with_max_output_bytes(cap));
+            let err = a.display(&mut tight).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+            assert_eq!(
+                err.exceeded().unwrap().id(),
+                &LimitId::Field(LimitField::OutputBytes)
+            );
+            assert_eq!(tight.output_used(), 0);
+
+            let mut out = String::new();
+            let mut tight_w = ctx(Limits::new().with_max_output_bytes(cap));
+            let err_w = a.write_display(&mut out, &mut tight_w).unwrap_err();
+            assert_eq!(err_w.kind(), ErrorKind::ResourceLimit);
+            assert!(out.is_empty());
+        }
+    }
+}
+
+#[test]
+fn binary64_value_display_grammar_parses_back() {
+    fn parse_binary64_display(text: &str, context: &mut Context) -> Option<Binary64Value> {
+        let hex = text.strip_prefix("binary64(0x")?.strip_suffix(')')?;
+        if hex.len() != 16
+            || !hex
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return None;
+        }
+        let bits = u64::from_str_radix(hex, 16).ok()?;
+        Binary64Value::from_bits(bits, context).ok()
+    }
+
+    let mut c = ctx(Limits::new());
+    for bits in [
+        0x0000_0000_0000_0000_u64,
+        0x8000_0000_0000_0000_u64,
+        0x3ff0_0000_0000_0000_u64,
+        0x3ff8_0000_0000_0000_u64,
+        0x3fb9_9999_9999_999a_u64,
+        0x0000_0000_0000_0001_u64,
+        0xffef_ffff_ffff_ffff_u64,
+    ] {
+        let orig = Binary64Value::from_bits(bits, &mut c).unwrap();
+        let text = orig.display(&mut c).unwrap();
+        let parsed = parse_binary64_display(&text, &mut c).expect("valid binary64 display");
+        assert_eq!(parsed, orig);
+        assert_eq!(parsed.to_bits(), bits);
+    }
+
+    // Non-finite patterns and uppercase/short hex are rejected by the grammar.
+    assert!(parse_binary64_display("binary64(0x7ff0000000000000)", &mut c).is_none());
+    assert!(parse_binary64_display("binary64(0xfff0000000000000)", &mut c).is_none());
+    assert!(parse_binary64_display("binary64(0x7ff8000000000000)", &mut c).is_none());
+    assert!(parse_binary64_display("binary64(0x3FF8000000000000)", &mut c).is_none());
+    assert!(parse_binary64_display("binary64(0x0)", &mut c).is_none());
+}
+
+fn build_five_ring_polynomials(context: &mut Context) -> [ErasedPolynomial; 5] {
+    // 1. Q[x]: x + 1/2
+    let qx = PolynomialRing::new(Rationals, "x", context).unwrap();
+    let q_poly = qx
+        .expand(&parse("x + 1/2", context).unwrap(), context)
+        .unwrap();
+    let e_q = ErasedPolynomial::from_rationals(qx, q_poly, context).unwrap();
+
+    // 2. F_7[x]: 2*x + 5
+    let f7 = PrimeField::new(7, context).unwrap();
+    let f7x = PolynomialRing::new(f7, "x", context).unwrap();
+    let x_f7 = f7x.generator(context).unwrap();
+    let two_f7 = f7x
+        .constant(
+            &f7.from_integer(&Integer::from(2_i64), context).unwrap(),
+            context,
+        )
+        .unwrap();
+    let five_f7 = f7x
+        .constant(
+            &f7.from_integer(&Integer::from(5_i64), context).unwrap(),
+            context,
+        )
+        .unwrap();
+    let p_f7 = f7x
+        .add(
+            &f7x.multiply(&two_f7, &x_f7, context).unwrap(),
+            &five_f7,
+            context,
+        )
+        .unwrap();
+    let e_f7 = ErasedPolynomial::from_prime_field(f7x, p_f7, context).unwrap();
+
+    // 3. Q(a)[x] with a^2 - 2 = 0, emb = 0: a*x + 1
+    let nf = make_number_field("x^2 - 2", Some(0), context);
+    let nfx = PolynomialRing::new(nf.clone(), "x", context).unwrap();
+    let a_gen = nf.generator(context).unwrap();
+    let a_const = nfx.constant(&a_gen, context).unwrap();
+    let x_nf = nfx.generator(context).unwrap();
+    let one_nf = nfx.one(context).unwrap();
+    let p_nf = nfx
+        .add(
+            &nfx.multiply(&a_const, &x_nf, context).unwrap(),
+            &one_nf,
+            context,
+        )
+        .unwrap();
+    let e_nf = ErasedPolynomial::from_number_field(nfx, p_nf, context).unwrap();
+
+    // 4. Z[x]: 3*x - 4
+    let zx = PolynomialRing::new(Integers, "x", context).unwrap();
+    let x_z = zx.generator(context).unwrap();
+    let three_z = zx.constant(&Integer::from(3_i64), context).unwrap();
+    let four_z = zx.constant(&Integer::from(4_i64), context).unwrap();
+    let p_z = zx
+        .subtract(
+            &zx.multiply(&three_z, &x_z, context).unwrap(),
+            &four_z,
+            context,
+        )
+        .unwrap();
+    let e_z = ErasedPolynomial::from_integers(zx, p_z, context).unwrap();
+
+    // 5. (Z/12Z)[x]: 5*x + 7
+    let z12 = ResidueRing::new(&Integer::from(12_i64), context).unwrap();
+    let z12x = PolynomialRing::new(z12.clone(), "x", context).unwrap();
+    let x_r = z12x.generator(context).unwrap();
+    let five_r = z12x
+        .constant(
+            &z12.from_integer(&Integer::from(5_i64), context).unwrap(),
+            context,
+        )
+        .unwrap();
+    let seven_r = z12x
+        .constant(
+            &z12.from_integer(&Integer::from(7_i64), context).unwrap(),
+            context,
+        )
+        .unwrap();
+    let p_r = z12x
+        .add(
+            &z12x.multiply(&five_r, &x_r, context).unwrap(),
+            &seven_r,
+            context,
+        )
+        .unwrap();
+    let e_r = ErasedPolynomial::from_residue_ring(z12x, p_r, context).unwrap();
+
+    [e_q, e_f7, e_nf, e_z, e_r]
+}
+
+#[test]
+fn erased_polynomial_display_determinism_and_output_bounds() {
+    let mut setup = ctx(Limits::new());
+    let polys_a = build_five_ring_polynomials(&mut setup);
+    let polys_b = build_five_ring_polynomials(&mut setup);
+
+    // Also test a zero polynomial in Q[alpha_var].
+    let q_alpha = PolynomialRing::new(Rationals, "alpha_var", &mut setup).unwrap();
+    let zero_q = q_alpha.zero(&mut setup).unwrap();
+    let e_zero = ErasedPolynomial::from_rationals(q_alpha, zero_q, &mut setup).unwrap();
+
+    let expected = [
+        "Q:x:(0,1/2),(1,1)",
+        "F(7):x:(0,5),(1,2)",
+        "Q(a|(0,-2),(2,1)|0):x:(0,[(0,1)]),(1,[(1,1)])",
+        "Z:x:(0,-4),(1,3)",
+        "Z/(12):x:(0,7),(1,5)",
+    ];
+
+    for ((poly_a, poly_b), exp) in polys_a.iter().zip(polys_b.iter()).zip(expected) {
+        let mut c1 = ctx(Limits::new());
+        let s1 = poly_a.display(&mut c1).unwrap();
+        let mut c2 = ctx(Limits::new());
+        let s2 = poly_b.display(&mut c2).unwrap();
+        assert_eq!(s1, exp);
+        assert_eq!(s2, exp);
+        assert!(s1.is_ascii());
+        let len = s1.len() as u64;
+        assert_eq!(c1.output_used(), len);
+
+        let mut exact = ctx(Limits::new().with_max_output_bytes(len));
+        assert_eq!(poly_a.display(&mut exact).unwrap(), exp);
+        assert_eq!(exact.output_used(), len);
+
+        for cap in [0_u64, len / 2, len - 1] {
+            let mut tight = ctx(Limits::new().with_max_output_bytes(cap));
+            let err = poly_a.display(&mut tight).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+            assert_eq!(
+                err.exceeded().unwrap().id(),
+                &LimitId::Field(LimitField::OutputBytes)
+            );
+        }
+    }
+
+    let mut cz = ctx(Limits::new());
+    assert_eq!(e_zero.display(&mut cz).unwrap(), "Q:alpha_var:0");
+}
+
+#[test]
+fn erased_polynomial_display_grammar_parses_back() {
+    fn split_top_level_terms(text: &str) -> Vec<&str> {
+        if text == "0" {
+            return Vec::new();
+        }
+        let mut parts = Vec::new();
+        let mut depth = 0_usize;
+        let mut start = 0_usize;
+        for (idx, ch) in text.char_indices() {
+            match ch {
+                '(' | '[' => depth += 1,
+                ')' | ']' => depth -= 1,
+                ',' if depth == 0 => {
+                    parts.push(&text[start..idx]);
+                    start = idx + 1;
+                }
+                _ => {}
+            }
+        }
+        parts.push(&text[start..]);
+        parts
+    }
+
+    fn parse_rat_poly(
+        ring: &PolynomialRing<Rationals>,
+        terms_text: &str,
+        context: &mut Context,
+    ) -> kalyx::polynomial::Polynomial<Rationals> {
+        let mut acc = ring.zero(context).unwrap();
+        let x = ring.generator(context).unwrap();
+        for item in split_top_level_terms(terms_text) {
+            let inner = item.strip_prefix('(').unwrap().strip_suffix(')').unwrap();
+            let (deg_s, coeff_s) = inner.split_once(',').unwrap();
+            let deg: u64 = deg_s.parse().unwrap();
+            let coeff_term = parse(coeff_s, context).unwrap();
+            let coeff = coeff_term.as_number().unwrap().clone();
+            let c_poly = ring.constant(&coeff, context).unwrap();
+            let x_deg = ring.power(&x, deg, context).unwrap();
+            let term = ring.multiply(&c_poly, &x_deg, context).unwrap();
+            acc = ring.add(&acc, &term, context).unwrap();
+        }
+        acc
+    }
+
+    fn parse_erased_display(text: &str, context: &mut Context) -> ErasedPolynomial {
+        let (header, rest) = text.split_once(':').unwrap();
+        let (var, terms_text) = rest.split_once(':').unwrap();
+        if header == "Q" {
+            let ring = PolynomialRing::new(Rationals, var, context).unwrap();
+            let poly = parse_rat_poly(&ring, terms_text, context);
+            return ErasedPolynomial::from_rationals(ring, poly, context).unwrap();
+        }
+        if header == "Z" {
+            let ring = PolynomialRing::new(Integers, var, context).unwrap();
+            let mut acc = ring.zero(context).unwrap();
+            let x = ring.generator(context).unwrap();
+            for item in split_top_level_terms(terms_text) {
+                let inner = item.strip_prefix('(').unwrap().strip_suffix(')').unwrap();
+                let (deg_s, coeff_s) = inner.split_once(',').unwrap();
+                let deg: u64 = deg_s.parse().unwrap();
+                let coeff = Integer::from(coeff_s.parse::<i64>().unwrap());
+                let c_poly = ring.constant(&coeff, context).unwrap();
+                let x_deg = ring.power(&x, deg, context).unwrap();
+                let term = ring.multiply(&c_poly, &x_deg, context).unwrap();
+                acc = ring.add(&acc, &term, context).unwrap();
+            }
+            return ErasedPolynomial::from_integers(ring, acc, context).unwrap();
+        }
+        if let Some(p_str) = header.strip_prefix("F(").and_then(|s| s.strip_suffix(')')) {
+            let p: u32 = p_str.parse().unwrap();
+            let fp = PrimeField::new(p, context).unwrap();
+            let ring = PolynomialRing::new(fp, var, context).unwrap();
+            let mut acc = ring.zero(context).unwrap();
+            let x = ring.generator(context).unwrap();
+            for item in split_top_level_terms(terms_text) {
+                let inner = item.strip_prefix('(').unwrap().strip_suffix(')').unwrap();
+                let (deg_s, coeff_s) = inner.split_once(',').unwrap();
+                let deg: u64 = deg_s.parse().unwrap();
+                let coeff = fp
+                    .from_integer(&Integer::from(coeff_s.parse::<i64>().unwrap()), context)
+                    .unwrap();
+                let c_poly = ring.constant(&coeff, context).unwrap();
+                let x_deg = ring.power(&x, deg, context).unwrap();
+                let term = ring.multiply(&c_poly, &x_deg, context).unwrap();
+                acc = ring.add(&acc, &term, context).unwrap();
+            }
+            return ErasedPolynomial::from_prime_field(ring, acc, context).unwrap();
+        }
+        if let Some(n_str) = header.strip_prefix("Z/(").and_then(|s| s.strip_suffix(')')) {
+            let n = Integer::from(n_str.parse::<i64>().unwrap());
+            let zn = ResidueRing::new(&n, context).unwrap();
+            let ring = PolynomialRing::new(zn.clone(), var, context).unwrap();
+            let mut acc = ring.zero(context).unwrap();
+            let x = ring.generator(context).unwrap();
+            for item in split_top_level_terms(terms_text) {
+                let inner = item.strip_prefix('(').unwrap().strip_suffix(')').unwrap();
+                let (deg_s, coeff_s) = inner.split_once(',').unwrap();
+                let deg: u64 = deg_s.parse().unwrap();
+                let coeff = zn
+                    .from_integer(&Integer::from(coeff_s.parse::<i64>().unwrap()), context)
+                    .unwrap();
+                let c_poly = ring.constant(&coeff, context).unwrap();
+                let x_deg = ring.power(&x, deg, context).unwrap();
+                let term = ring.multiply(&c_poly, &x_deg, context).unwrap();
+                acc = ring.add(&acc, &term, context).unwrap();
+            }
+            return ErasedPolynomial::from_residue_ring(ring, acc, context).unwrap();
+        }
+        if let Some(inner_nf) = header
+            .strip_prefix("Q(a|")
+            .and_then(|s| s.strip_suffix(')'))
+        {
+            let (minpoly_s, emb_s) = inner_nf.split_once('|').unwrap();
+            let qx = PolynomialRing::new(Rationals, "x", context).unwrap();
+            let minpoly = parse_rat_poly(&qx, minpoly_s, context);
+            let Settled::Value(fac) = factor_univariate(&qx, &minpoly, context).unwrap() else {
+                panic!("expected clean factorization");
+            };
+            let cert = fac.factors()[0].certificate();
+            let nf = if emb_s == "-" {
+                NumberField::new(cert, context).unwrap()
+            } else {
+                NumberField::with_embedding(cert, emb_s.parse().unwrap(), context).unwrap()
+            };
+            let ring = PolynomialRing::new(nf.clone(), var, context).unwrap();
+            let mut acc = ring.zero(context).unwrap();
+            let x = ring.generator(context).unwrap();
+            for item in split_top_level_terms(terms_text) {
+                let inner = item.strip_prefix('(').unwrap().strip_suffix(')').unwrap();
+                let (deg_s, coeff_bracket) = inner.split_once(',').unwrap();
+                let deg: u64 = deg_s.parse().unwrap();
+                let coeff_terms = coeff_bracket
+                    .strip_prefix('[')
+                    .unwrap()
+                    .strip_suffix(']')
+                    .unwrap();
+                let coeff_poly = parse_rat_poly(&qx, coeff_terms, context);
+                let coeff = nf.from_polynomial(&coeff_poly, context).unwrap();
+                let c_poly = ring.constant(&coeff, context).unwrap();
+                let x_deg = ring.power(&x, deg, context).unwrap();
+                let term = ring.multiply(&c_poly, &x_deg, context).unwrap();
+                acc = ring.add(&acc, &term, context).unwrap();
+            }
+            return ErasedPolynomial::from_number_field(ring, acc, context).unwrap();
+        }
+        panic!("unrecognized erased polynomial display header: {header}");
+    }
+
+    let mut c = ctx(Limits::new());
+    for poly in build_five_ring_polynomials(&mut c) {
+        let text = poly.display(&mut c).unwrap();
+        let reparsed = parse_erased_display(&text, &mut c);
+        assert!(
+            poly.equals(&reparsed, &mut c).unwrap(),
+            "display round-trip failed for {text}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Shared Criterion RB: 6 representative inputs across construct / clone / compare
+// ---------------------------------------------------------------------------
+
+enum RepresentativeInput {
+    Term(Term),
+    Truth(Truth),
+    PolyQ(ErasedPolynomial),
+    PolyFp(ErasedPolynomial),
+    Binary64(Binary64Value),
+    DeepWrapped(KindDescriptor, DeepChainAtom),
+}
+
+impl RepresentativeInput {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Term(_) => "Term",
+            Self::Truth(_) => "Truth",
+            Self::PolyQ(_) => "ErasedPolynomial(Q[x])",
+            Self::PolyFp(_) => "ErasedPolynomial(F_7[x])",
+            Self::Binary64(_) => "Binary64Value",
+            Self::DeepWrapped(_, _) => "DeepWrapped(depth=48)",
+        }
+    }
+
+    fn construct(&self, context: &mut Context) -> kalyx::Result<Value> {
+        match self {
+            Self::Term(t) => Value::from_term(t.clone(), context),
+            Self::Truth(t) => Value::from_truth(*t, context),
+            Self::PolyQ(p) | Self::PolyFp(p) => Value::from_polynomial(p.clone(), context),
+            Self::Binary64(b) => Value::from_binary64(*b, context),
+            Self::DeepWrapped(desc, atom) => Value::from_atom(*desc, atom.clone(), context),
+        }
+    }
+}
+
+fn six_representative_inputs() -> [RepresentativeInput; 6] {
+    let mut c = ctx(Limits::new());
+    let term = parse("x^3 + 2*x^2 + 3*x + 1", &mut c).unwrap();
+    let truth = Truth::True;
+
+    let qx = PolynomialRing::new(Rationals, "x", &mut c).unwrap();
+    let q_poly = qx
+        .expand(&parse("x^2 + 1/2*x - 3", &mut c).unwrap(), &mut c)
+        .unwrap();
+    let poly_q = ErasedPolynomial::from_rationals(qx, q_poly, &mut c).unwrap();
+
+    let f7 = PrimeField::new(7, &mut c).unwrap();
+    let f7x = PolynomialRing::new(f7, "x", &mut c).unwrap();
+    let x_f7 = f7x.generator(&mut c).unwrap();
+    let two_f7 = f7x
+        .constant(
+            &f7.from_integer(&Integer::from(2_i64), &mut c).unwrap(),
+            &mut c,
+        )
+        .unwrap();
+    let five_f7 = f7x
+        .constant(
+            &f7.from_integer(&Integer::from(5_i64), &mut c).unwrap(),
+            &mut c,
+        )
+        .unwrap();
+    let three_f7 = f7x
+        .constant(
+            &f7.from_integer(&Integer::from(3_i64), &mut c).unwrap(),
+            &mut c,
+        )
+        .unwrap();
+    let x2_f7 = f7x.multiply(&x_f7, &x_f7, &mut c).unwrap();
+    let p_f7 = f7x
+        .add(
+            &f7x.add(
+                &f7x.multiply(&two_f7, &x2_f7, &mut c).unwrap(),
+                &f7x.multiply(&five_f7, &x_f7, &mut c).unwrap(),
+                &mut c,
+            )
+            .unwrap(),
+            &three_f7,
+            &mut c,
+        )
+        .unwrap();
+    let poly_fp = ErasedPolynomial::from_prime_field(f7x, p_f7, &mut c).unwrap();
+
+    let b64 = Binary64Value::from_bits(0x3ff8_0000_0000_0000, &mut c).unwrap();
+    let deep_desc = KindDescriptor::extension("rb-deep-chain", 0x66, false).unwrap();
+    let deep_atom = DeepChainAtom::new(48);
+
+    [
+        RepresentativeInput::Term(term),
+        RepresentativeInput::Truth(truth),
+        RepresentativeInput::PolyQ(poly_q),
+        RepresentativeInput::PolyFp(poly_fp),
+        RepresentativeInput::Binary64(b64),
+        RepresentativeInput::DeepWrapped(deep_desc, deep_atom),
+    ]
+}
+
+#[test]
+fn value_model_rb_exact_and_minus_one_budgets_and_rollback() {
+    let inputs = six_representative_inputs();
+
+    for input in &inputs {
+        let label = input.label();
+        let mut setup = ctx(Limits::new());
+        let val_a = input.construct(&mut setup).unwrap();
+        let val_b = input.construct(&mut setup).unwrap();
+        let storage = val_a.storage();
+        assert!(storage.nodes >= 1, "{label}");
+        assert!(storage.bytes >= 1, "{label}");
+
+        // --- 1. construct: exact vs exact-minus-1 on work, nodes, bytes ---
+        let mut measure_c = ctx(Limits::new());
+        let _ = input.construct(&mut measure_c).unwrap();
+        let w_construct = measure_c.work_used();
+        assert!(w_construct >= 1, "{label}");
+
+        let mut ok_w = ctx(Limits::new().with_max_work(w_construct));
+        assert!(
+            input.construct(&mut ok_w).is_ok(),
+            "{label} construct exact work"
+        );
+        let mut fail_w = ctx(Limits::new().with_max_work(w_construct - 1));
+        let reserved_w = fail_w.reserve(Storage::new(1, 1)).unwrap();
+        let retained_before = fail_w.retained();
+        let err = input.construct(&mut fail_w).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{label}");
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Work),
+            "{label}"
+        );
+        assert_eq!(fail_w.retained(), retained_before, "{label}");
+        fail_w.release(reserved_w);
+        assert_eq!(fail_w.retained(), Storage::ZERO);
+
+        let mut ok_n = ctx(Limits::new().with_max_nodes(storage.nodes));
+        assert!(
+            input.construct(&mut ok_n).is_ok(),
+            "{label} construct exact nodes"
+        );
+        let mut fail_n = ctx(Limits::new().with_max_nodes(storage.nodes - 1));
+        let err = input.construct(&mut fail_n).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{label}");
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Nodes),
+            "{label}"
+        );
+        assert_eq!(err.exceeded().unwrap().scope(), Some(LimitScope::Value));
+        assert_eq!(fail_n.retained(), Storage::ZERO);
+
+        let mut ok_b = ctx(Limits::new().with_max_storage_bytes(storage.bytes));
+        assert!(
+            input.construct(&mut ok_b).is_ok(),
+            "{label} construct exact bytes"
+        );
+        let mut fail_b = ctx(Limits::new().with_max_storage_bytes(storage.bytes - 1));
+        let err = input.construct(&mut fail_b).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{label}");
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::StorageBytes),
+            "{label}"
+        );
+        assert_eq!(err.exceeded().unwrap().scope(), Some(LimitScope::Value));
+        assert_eq!(fail_b.retained(), Storage::ZERO);
+
+        // --- 2. clone: exact vs exact-minus-1 on work, nodes, bytes ---
+        let mut measure_cl = ctx(Limits::new());
+        let _ = val_a.clone_checked(&mut measure_cl).unwrap();
+        let w_clone = measure_cl.work_used();
+        assert!(w_clone >= 1, "{label}");
+
+        let mut ok_cl_w = ctx(Limits::new().with_max_work(w_clone));
+        assert!(
+            val_a.clone_checked(&mut ok_cl_w).is_ok(),
+            "{label} clone exact work"
+        );
+        let mut fail_cl_w = ctx(Limits::new().with_max_work(w_clone - 1));
+        let err = val_a.clone_checked(&mut fail_cl_w).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{label}");
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Work),
+            "{label}"
+        );
+        assert_eq!(fail_cl_w.retained(), Storage::ZERO);
+
+        let mut ok_cl_n = ctx(Limits::new().with_max_nodes(storage.nodes));
+        assert!(
+            val_a.clone_checked(&mut ok_cl_n).is_ok(),
+            "{label} clone exact nodes"
+        );
+        let mut fail_cl_n = ctx(Limits::new().with_max_nodes(storage.nodes - 1));
+        let err = val_a.clone_checked(&mut fail_cl_n).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{label}");
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Nodes),
+            "{label}"
+        );
+
+        let mut ok_cl_b = ctx(Limits::new().with_max_storage_bytes(storage.bytes));
+        assert!(
+            val_a.clone_checked(&mut ok_cl_b).is_ok(),
+            "{label} clone exact bytes"
+        );
+        let mut fail_cl_b = ctx(Limits::new().with_max_storage_bytes(storage.bytes - 1));
+        let err = val_a.clone_checked(&mut fail_cl_b).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{label}");
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::StorageBytes),
+            "{label}"
+        );
+
+        // --- 3. compare (`equal` and `stored_eq`): exact vs exact-minus-1 on work ---
+        let mut measure_eq = ctx(Limits::new());
+        assert_eq!(val_a.equal(&val_b, &mut measure_eq).unwrap(), Truth::True);
+        let w_eq = measure_eq.work_used();
+        assert!(w_eq >= 1, "{label}");
+
+        let mut ok_eq = ctx(Limits::new().with_max_work(w_eq));
+        assert_eq!(val_a.equal(&val_b, &mut ok_eq).unwrap(), Truth::True);
+        let mut fail_eq = ctx(Limits::new().with_max_work(w_eq - 1));
+        let err = val_a.equal(&val_b, &mut fail_eq).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{label}");
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Work),
+            "{label}"
+        );
+        assert_eq!(fail_eq.retained(), Storage::ZERO);
+
+        let mut measure_seq = ctx(Limits::new());
+        assert!(val_a.stored_eq(&val_b, &mut measure_seq).unwrap());
+        let w_seq = measure_seq.work_used();
+        let mut ok_seq = ctx(Limits::new().with_max_work(w_seq));
+        assert!(val_a.stored_eq(&val_b, &mut ok_seq).unwrap());
+        let mut fail_seq = ctx(Limits::new().with_max_work(w_seq - 1));
+        let err = val_a.stored_eq(&val_b, &mut fail_seq).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{label}");
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::Work),
+            "{label}"
+        );
+
+        // Inputs remain untouched after every failed attempt.
+        let mut verify_c = ctx(Limits::new());
+        assert_eq!(val_a.storage(), storage);
+        assert_eq!(val_b.storage(), storage);
+        assert_eq!(val_a.equal(&val_b, &mut verify_c).unwrap(), Truth::True);
+        assert!(val_a.stored_eq(&val_b, &mut verify_c).unwrap());
+    }
+}
+
+#[test]
+fn value_model_rb_cancellation_at_every_charge_point_preserves_inputs_and_retained() {
+    let inputs = six_representative_inputs();
+
+    for input in &inputs {
+        let label = input.label();
+        let mut setup = ctx(Limits::new());
+        let val_a = input.construct(&mut setup).unwrap();
+        let val_b = input.construct(&mut setup).unwrap();
+        let snapshot_a = input.construct(&mut setup).unwrap();
+        let snapshot_b = input.construct(&mut setup).unwrap();
+        let initial_storage = val_a.storage();
+
+        // Helper closure: measure K charge points, then cancel at every i in 1..=K.
+        let check_op = |op_name: &str, op: &dyn Fn(&mut Context) -> kalyx::Result<()>| {
+            let (probe_count, polls) = CountingCancelProbe::new(None);
+            let (clock_count, _) = FakeClock::new(0, 1);
+            let mut count_ctx = Context::with_observers(
+                Limits::new(),
+                Box::new(clock_count),
+                Box::new(probe_count),
+            );
+            op(&mut count_ctx).unwrap();
+            let k = polls.load(Ordering::SeqCst);
+            assert!(
+                k >= 1,
+                "{label} {op_name}: expected at least 1 charge point"
+            );
+
+            for cancel_at in 1..=k {
+                let (probe, _) = CountingCancelProbe::new(Some(cancel_at));
+                let (clock, _) = FakeClock::new(0, 1);
+                let mut cancel_ctx =
+                    Context::with_observers(Limits::new(), Box::new(clock), Box::new(probe));
+                // Keep a non-zero temporary reservation to verify `retained()` stays unchanged.
+                let temp = cancel_ctx.reserve(Storage::new(2, 16)).unwrap();
+                let retained_before = cancel_ctx.retained();
+
+                let err = op(&mut cancel_ctx).unwrap_err();
+                assert_eq!(
+                    err.kind(),
+                    ErrorKind::Cancelled,
+                    "{label} {op_name} cancel_at={cancel_at}/{k}"
+                );
+                assert_eq!(
+                    cancel_ctx.retained(),
+                    retained_before,
+                    "{label} {op_name} retained changed on cancel_at={cancel_at}"
+                );
+                cancel_ctx.release(temp);
+                assert_eq!(cancel_ctx.retained(), Storage::ZERO);
+            }
+        };
+
+        check_op("construct", &|c| input.construct(c).map(|_| ()));
+        check_op("clone", &|c| val_a.clone_checked(c).map(|_| ()));
+        check_op("equal", &|c| val_a.equal(&val_b, c).map(|_| ()));
+        check_op("stored_eq", &|c| val_a.stored_eq(&val_b, c).map(|_| ()));
+
+        // Verify inputs were never mutated across all cancellation points.
+        let mut verify = ctx(Limits::new());
+        assert_eq!(val_a.storage(), initial_storage, "{label}");
+        assert_eq!(val_b.storage(), initial_storage, "{label}");
+        assert_eq!(val_a.equal(&snapshot_a, &mut verify).unwrap(), Truth::True);
+        assert_eq!(val_b.equal(&snapshot_b, &mut verify).unwrap(), Truth::True);
+    }
+}
+
+#[test]
+fn value_model_rb_deadline_with_injected_fake_clock() {
+    let inputs = six_representative_inputs();
+
+    for input in &inputs {
+        let label = input.label();
+        let mut setup = ctx(Limits::new());
+        let val_a = input.construct(&mut setup).unwrap();
+        let val_b = input.construct(&mut setup).unwrap();
+
+        type ValueOp<'a> = &'a dyn Fn(&mut Context) -> kalyx::Result<()>;
+        let ops: [(&str, ValueOp<'_>); 4] = [
+            ("construct", &|c| input.construct(c).map(|_| ())),
+            ("clone", &|c| val_a.clone_checked(c).map(|_| ())),
+            ("equal", &|c| val_a.equal(&val_b, c).map(|_| ())),
+            ("stored_eq", &|c| val_a.stored_eq(&val_b, c).map(|_| ())),
+        ];
+
+        for (op_name, op) in ops {
+            // Fake clock far before deadline succeeds.
+            let (ok_clock, _) = FakeClock::new(10, 1);
+            let mut ok_ctx = Context::with_observers(
+                Limits::new(),
+                Box::new(ok_clock),
+                Box::new(CancelFlag::new()),
+            )
+            .with_deadline(1_000_000);
+            assert!(op(&mut ok_ctx).is_ok(), "{label} {op_name} before deadline");
+
+            // Fake clock already at deadline fails immediately with DeadlineExceeded.
+            let (exp_clock, _) = FakeClock::new(500, 10);
+            let mut exp_ctx = Context::with_observers(
+                Limits::new(),
+                Box::new(exp_clock),
+                Box::new(CancelFlag::new()),
+            )
+            .with_deadline(500);
+            let reserved = exp_ctx.reserve(Storage::new(1, 8)).unwrap();
+            let retained_before = exp_ctx.retained();
+            let err = op(&mut exp_ctx).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::DeadlineExceeded,
+                "{label} {op_name} at deadline"
+            );
+            assert_eq!(exp_ctx.retained(), retained_before);
+            exp_ctx.release(reserved);
+            assert_eq!(exp_ctx.retained(), Storage::ZERO);
+        }
+    }
+}
+
+#[test]
+fn value_model_rb_deep_wrapped_value_passes_on_2_mib_stack() {
+    const TWO_MIB: usize = 2 * 1024 * 1024;
+    let handle = std::thread::Builder::new()
+        .name("rb-deep-value-2mib".to_owned())
+        .stack_size(TWO_MIB)
+        .spawn(|| {
+            let limits = Limits::new()
+                .with_max_work(5_000_000)
+                .with_max_depth(2_048)
+                .with_max_nodes(200_000)
+                .with_max_storage_bytes(4_000_000);
+            let mut c = ctx(limits);
+
+            // 1. Deep explicit-stack custom AtomPayload wrapped in Value (depth 4,096).
+            let deep_desc = KindDescriptor::extension("rb-deep-2mib", 0x67, false).unwrap();
+            let v1 = Value::from_atom(deep_desc, DeepChainAtom::new(4_096), &mut c).unwrap();
+            let v2 = Value::from_atom(deep_desc, DeepChainAtom::new(4_096), &mut c).unwrap();
+            assert_eq!(v1.storage(), Storage::new(4_097, 4_097 * 8));
+            let v1_clone = v1.clone_checked(&mut c).unwrap();
+            assert_eq!(v1.equal(&v2, &mut c).unwrap(), Truth::True);
+            assert!(v1_clone.stored_eq(&v2, &mut c).unwrap());
+            drop(v1_clone);
+            drop(v1);
+            drop(v2);
+
+            // 2. Deep canonical Term wrapped in Value (nested sum/power tree of depth 512).
+            let x = Term::symbol("x", &mut c).unwrap();
+            let one = Term::number(Rational::from(1_i64), &mut c).unwrap();
+            let mut deep_term = x.clone();
+            for _ in 0..512 {
+                let sum = Term::sum(&[deep_term, one.clone()], &mut c).unwrap();
+                deep_term = Term::power(&sum, 2, &mut c).unwrap();
+            }
+            let vt1 = Value::from_term(deep_term.clone(), &mut c).unwrap();
+            let vt2 = Value::from_term(deep_term, &mut c).unwrap();
+            let vt1_clone = vt1.clone_checked(&mut c).unwrap();
+            assert_eq!(vt1.storage(), vt2.storage());
+            assert_eq!(vt1.equal(&vt2, &mut c).unwrap(), Truth::True);
+            assert!(vt1_clone.stored_eq(&vt2, &mut c).unwrap());
+            drop(vt1_clone);
+            drop(vt1);
+            drop(vt2);
+        })
+        .expect("spawn 2 MiB thread");
+
+    handle
+        .join()
+        .expect("2 MiB thread completed without panic or stack overflow");
+}
+
+#[test]
+fn value_model_rb_256_seeded_random_inputs_zero_panics() {
+    struct Rng(u64);
+    impl Rng {
+        fn next_u64(&mut self) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            self.0
+        }
+        fn next_range(&mut self, bound: u64) -> u64 {
+            (self.next_u64() >> 17) % bound
+        }
+    }
+
+    let mut rng = Rng(0x5641_4C55_455F_5242);
+    let mut setup = ctx(Limits::new().with_max_work(5_000_000));
+    let qx = PolynomialRing::new(Rationals, "x", &mut setup).unwrap();
+    let f7 = PrimeField::new(7, &mut setup).unwrap();
+    let f7x = PolynomialRing::new(f7, "x", &mut setup).unwrap();
+    let zx = PolynomialRing::new(Integers, "x", &mut setup).unwrap();
+    let z12 = ResidueRing::new(&Integer::from(12_i64), &mut setup).unwrap();
+    let z12x = PolynomialRing::new(z12.clone(), "x", &mut setup).unwrap();
+    let nf = make_number_field("x^2 - 2", Some(0), &mut setup);
+    let nfx = PolynomialRing::new(nf.clone(), "x", &mut setup).unwrap();
+    let ext_desc = KindDescriptor::extension("rb-rand-chain", 0x68, false).unwrap();
+
+    let mut previous: Option<Value> = None;
+    let mut succeeded = 0_usize;
+
+    for case_idx in 0..256_usize {
+        // Alternate generous and intentionally tight limits across cases.
+        let limits = if case_idx % 8 == 7 {
+            Limits::new()
+                .with_max_work(1 + rng.next_range(12))
+                .with_max_nodes(1 + rng.next_range(16))
+                .with_max_storage_bytes(4 + rng.next_range(64))
+                .with_max_output_bytes(rng.next_range(40))
+        } else {
+            Limits::new().with_max_work(500_000)
+        };
+        let mut c = ctx(limits);
+
+        let value_res: kalyx::Result<Value> = match case_idx % 6 {
+            0 => {
+                // Truth
+                let t = match rng.next_range(3) {
+                    0 => Truth::False,
+                    1 => Truth::True,
+                    _ => Truth::Unknown,
+                };
+                Value::from_truth(t, &mut c)
+            }
+            1 => {
+                // Term
+                let a = (rng.next_range(11) as i64) - 5;
+                let b = (rng.next_range(11) as i64) - 5;
+                let deg = rng.next_range(4);
+                let src = format!("{a}*x^{deg} + ({b})");
+                parse(&src, &mut c).and_then(|t| Value::from_term(t, &mut c))
+            }
+            2 => {
+                // Binary64Value (including occasional non-finite bit patterns!)
+                let bits = if case_idx % 12 == 2 {
+                    // Non-finite pattern: +inf, -inf, or NaN
+                    let special = [
+                        0x7FF0_0000_0000_0000_u64,
+                        0xFFF0_0000_0000_0000_u64,
+                        0x7FF8_0000_0000_0000_u64 | (rng.next_u64() & 0x0007_FFFF_FFFF_FFFF),
+                    ];
+                    special[(rng.next_range(3)) as usize]
+                } else {
+                    rng.next_u64() & !0x7FF0_0000_0000_0000 | ((rng.next_range(0x7FF)) << 52)
+                };
+                let expected_finite = is_finite_bits(bits);
+                match Binary64Value::from_bits(bits, &mut c) {
+                    Ok(bv) => {
+                        assert!(expected_finite, "case {case_idx}");
+                        assert_eq!(bv.storage(), BINARY64_STORAGE);
+                        let _ = bv.display(&mut c);
+                        Value::from_binary64(bv, &mut c)
+                    }
+                    Err(err) => {
+                        if !expected_finite {
+                            assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::InvalidEncoding));
+                        } else {
+                            assert_ne!(err.kind(), ErrorKind::Fault(FaultKind::Internal));
+                        }
+                        Err(err)
+                    }
+                }
+            }
+            3 => {
+                // ErasedPolynomial over Q[x] or Z[x]
+                let coeff = (rng.next_range(9) as i64) - 4;
+                if rng.next_range(2) == 0 {
+                    let src = format!("{coeff}*x + 1/2");
+                    parse(&src, &mut c)
+                        .and_then(|t| qx.expand(&t, &mut c))
+                        .and_then(|p| ErasedPolynomial::from_rationals(qx.clone(), p, &mut c))
+                        .and_then(|ep| {
+                            let _ = ep.display(&mut c);
+                            Value::from_polynomial(ep, &mut c)
+                        })
+                } else {
+                    zx.constant(&Integer::from(coeff), &mut c)
+                        .and_then(|p| ErasedPolynomial::from_integers(zx.clone(), p, &mut c))
+                        .and_then(|ep| {
+                            let _ = ep.display(&mut c);
+                            Value::from_polynomial(ep, &mut c)
+                        })
+                }
+            }
+            4 => {
+                // ErasedPolynomial over F_7[x], (Z/12Z)[x], or Q(sqrt(2))[x]
+                let k = (rng.next_range(7) as i64) - 3;
+                match rng.next_range(3) {
+                    0 => f7
+                        .from_integer(&Integer::from(k), &mut c)
+                        .and_then(|coeff| f7x.constant(&coeff, &mut c))
+                        .and_then(|p| ErasedPolynomial::from_prime_field(f7x.clone(), p, &mut c))
+                        .and_then(|ep| {
+                            let _ = ep.display(&mut c);
+                            Value::from_polynomial(ep, &mut c)
+                        }),
+                    1 => z12
+                        .from_integer(&Integer::from(k), &mut c)
+                        .and_then(|coeff| z12x.constant(&coeff, &mut c))
+                        .and_then(|p| ErasedPolynomial::from_residue_ring(z12x.clone(), p, &mut c))
+                        .and_then(|ep| {
+                            let _ = ep.display(&mut c);
+                            Value::from_polynomial(ep, &mut c)
+                        }),
+                    _ => nf
+                        .generator(&mut c)
+                        .and_then(|g| nfx.constant(&g, &mut c))
+                        .and_then(|p| ErasedPolynomial::from_number_field(nfx.clone(), p, &mut c))
+                        .and_then(|ep| {
+                            let _ = ep.display(&mut c);
+                            Value::from_polynomial(ep, &mut c)
+                        }),
+                }
+            }
+            _ => {
+                // Deep wrapped extension value
+                let depth = (rng.next_range(32) + 1) as usize;
+                Value::from_atom(ext_desc, DeepChainAtom::new(depth), &mut c)
+            }
+        };
+
+        match value_res {
+            Ok(val) => {
+                succeeded += 1;
+                assert!(val.storage().nodes >= 1, "case {case_idx}");
+                let _ = val.clone_checked(&mut c);
+                let _ = val.equal(&val, &mut c);
+                let _ = val.stored_eq(&val, &mut c);
+                if let Some(prev) = &previous {
+                    let _ = val.equal(prev, &mut c);
+                    let _ = val.stored_eq(prev, &mut c);
+                    if let (Some(p1), Some(p2)) = (val.as_polynomial(), prev.as_polynomial()) {
+                        let _ = p1.add(p2, &mut c);
+                    }
+                }
+                if val.descriptor() == KIND_BINARY64 {
+                    assert!(val.as_binary64().is_some());
+                } else if val.descriptor() == KIND_POLYNOMIAL {
+                    assert!(val.as_polynomial().is_some());
+                }
+                previous = Some(val);
+            }
+            Err(err) => {
+                assert_ne!(
+                    err.kind(),
+                    ErrorKind::Fault(FaultKind::Internal),
+                    "case {case_idx} hit Internal fault: {err:?}"
+                );
+            }
+        }
+        assert_eq!(
+            c.retained(),
+            Storage::ZERO,
+            "case {case_idx} leaked retained"
+        );
+    }
+
+    assert!(
+        succeeded >= 180,
+        "expected most random cases to construct cleanly, got {succeeded}"
+    );
+}

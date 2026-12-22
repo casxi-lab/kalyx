@@ -336,6 +336,168 @@ fn compare_residue_polys(
     )
 }
 
+/// Appends `text` to `out` after charging `text.len()` output bytes on
+/// `context`.
+fn push_charged(out: &mut String, text: &str, context: &mut Context) -> Result<()> {
+    context.charge_output(text.len() as u64)?;
+    out.push_str(text);
+    Ok(())
+}
+
+/// Appends the canonical unsigned base-10 decimal spelling of `value` to
+/// `out`, charging its output bytes on `context`.
+fn push_u64_decimal(out: &mut String, value: u64, context: &mut Context) -> Result<()> {
+    if value == 0 {
+        return push_charged(out, "0", context);
+    }
+    let mut digits = [0_u8; 20];
+    let mut start = digits.len();
+    let mut rem = value;
+    while rem > 0 {
+        start -= 1;
+        digits[start] = b'0' + (rem % 10) as u8;
+        rem /= 10;
+    }
+    let count = digits.len() - start;
+    context.charge_output(count as u64)?;
+    push_ascii_slice(out, &digits[start..]);
+    Ok(())
+}
+
+/// Appends an ASCII byte slice to `out` one character at a time.
+fn push_ascii_slice(out: &mut String, bytes: &[u8]) {
+    let mut index = 0_usize;
+    while index < bytes.len() {
+        out.push(bytes[index] as char);
+        index += 1;
+    }
+}
+
+/// Writes canonical sparse terms of a `Polynomial<Rationals>` to `out`: `"0"`
+/// for the zero polynomial, or comma-separated `(<deg>,<coeff>)` pairs in
+/// strictly ascending degree order.
+fn write_rational_terms(
+    out: &mut String,
+    poly: &Polynomial<Rationals>,
+    context: &mut Context,
+) -> Result<()> {
+    let degrees = poly.degrees();
+    let coeffs = poly.coefficients();
+    if degrees.is_empty() {
+        return push_charged(out, "0", context);
+    }
+    let mut index = 0_usize;
+    while index < degrees.len() {
+        if index > 0 {
+            push_charged(out, ",", context)?;
+        }
+        let (deg, coeff) = match (degrees.get(index), coeffs.get(index)) {
+            (Some(d), Some(c)) => (*d, c),
+            _ => return Err(invariant_fault("polynomial term index out of range")),
+        };
+        push_charged(out, "(", context)?;
+        push_u64_decimal(out, deg, context)?;
+        push_charged(out, ",", context)?;
+        let coeff_text = coeff.to_string();
+        push_charged(out, &coeff_text, context)?;
+        push_charged(out, ")", context)?;
+        index += 1;
+    }
+    Ok(())
+}
+
+/// Writes canonical sparse terms of a `Polynomial<PrimeField>` to `out`.
+fn write_prime_terms(
+    out: &mut String,
+    poly: &Polynomial<PrimeField>,
+    context: &mut Context,
+) -> Result<()> {
+    let degrees = poly.degrees();
+    let coeffs: &[PrimeResidue] = poly.coefficients();
+    if degrees.is_empty() {
+        return push_charged(out, "0", context);
+    }
+    let mut index = 0_usize;
+    while index < degrees.len() {
+        if index > 0 {
+            push_charged(out, ",", context)?;
+        }
+        let (deg, coeff) = match (degrees.get(index), coeffs.get(index)) {
+            (Some(d), Some(c)) => (*d, c.value() as u64),
+            _ => return Err(invariant_fault("polynomial term index out of range")),
+        };
+        push_charged(out, "(", context)?;
+        push_u64_decimal(out, deg, context)?;
+        push_charged(out, ",", context)?;
+        push_u64_decimal(out, coeff, context)?;
+        push_charged(out, ")", context)?;
+        index += 1;
+    }
+    Ok(())
+}
+
+/// Writes canonical sparse terms of a `Polynomial<Integers>` or
+/// `Polynomial<ResidueRing>` to `out`.
+fn write_integer_terms(
+    out: &mut String,
+    degrees: &[u64],
+    coeffs: &[Integer],
+    context: &mut Context,
+) -> Result<()> {
+    if degrees.is_empty() {
+        return push_charged(out, "0", context);
+    }
+    let mut index = 0_usize;
+    while index < degrees.len() {
+        if index > 0 {
+            push_charged(out, ",", context)?;
+        }
+        let (deg, coeff) = match (degrees.get(index), coeffs.get(index)) {
+            (Some(d), Some(c)) => (*d, c),
+            _ => return Err(invariant_fault("polynomial term index out of range")),
+        };
+        push_charged(out, "(", context)?;
+        push_u64_decimal(out, deg, context)?;
+        push_charged(out, ",", context)?;
+        let coeff_text = coeff.to_string();
+        push_charged(out, &coeff_text, context)?;
+        push_charged(out, ")", context)?;
+        index += 1;
+    }
+    Ok(())
+}
+
+/// Writes canonical sparse terms of a `Polynomial<NumberField>` to `out`,
+/// encoding each `NumberFieldElement` coefficient as `[<rational_terms>]`.
+fn write_number_field_terms(
+    out: &mut String,
+    poly: &Polynomial<NumberField>,
+    context: &mut Context,
+) -> Result<()> {
+    let degrees = poly.degrees();
+    let coeffs = poly.coefficients();
+    if degrees.is_empty() {
+        return push_charged(out, "0", context);
+    }
+    let mut index = 0_usize;
+    while index < degrees.len() {
+        if index > 0 {
+            push_charged(out, ",", context)?;
+        }
+        let (deg, coeff) = match (degrees.get(index), coeffs.get(index)) {
+            (Some(d), Some(c)) => (*d, c),
+            _ => return Err(invariant_fault("polynomial term index out of range")),
+        };
+        push_charged(out, "(", context)?;
+        push_u64_decimal(out, deg, context)?;
+        push_charged(out, ",[", context)?;
+        write_rational_terms(out, coeff.as_polynomial(), context)?;
+        push_charged(out, "])", context)?;
+        index += 1;
+    }
+    Ok(())
+}
+
 impl ErasedPolynomial {
     /// Wraps a `(PolynomialRing<Rationals>, Polynomial<Rationals>)` pair after
     /// checking its erased storage cost against `context`.
@@ -769,6 +931,66 @@ impl ErasedPolynomial {
             }
             _ => Err(variable_mismatch()),
         }
+    }
+    /// Renders the canonical ASCII display `<domain_header>:<var>:<sparse_terms>`,
+    /// charging every output byte against `context` before returning.
+    ///
+    /// If `max_output_bytes` or `max_work` is exceeded or the request is
+    /// interrupted, returns the error with zero partial output.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ResourceLimit` naming `max_output_bytes` or `max_work` when
+    /// limits are exceeded, and `Cancelled` or `DeadlineExceeded` on
+    /// interruption.
+    pub fn display(&self, context: &mut Context) -> Result<String> {
+        let mut out = String::new();
+        match self {
+            Self::Rationals(ring, poly) => {
+                push_charged(&mut out, "Q:", context)?;
+                push_charged(&mut out, ring.variable(), context)?;
+                push_charged(&mut out, ":", context)?;
+                write_rational_terms(&mut out, poly, context)?;
+            }
+            Self::Integers(ring, poly) => {
+                push_charged(&mut out, "Z:", context)?;
+                push_charged(&mut out, ring.variable(), context)?;
+                push_charged(&mut out, ":", context)?;
+                write_integer_terms(&mut out, poly.degrees(), poly.coefficients(), context)?;
+            }
+            Self::PrimeField(ring, poly) => {
+                push_charged(&mut out, "F(", context)?;
+                push_u64_decimal(&mut out, ring.coefficient_ring().modulus() as u64, context)?;
+                push_charged(&mut out, "):", context)?;
+                push_charged(&mut out, ring.variable(), context)?;
+                push_charged(&mut out, ":", context)?;
+                write_prime_terms(&mut out, poly, context)?;
+            }
+            Self::ResidueRing(ring, poly) => {
+                push_charged(&mut out, "Z/(", context)?;
+                let modulus = ring.coefficient_ring().modulus().to_string();
+                push_charged(&mut out, &modulus, context)?;
+                push_charged(&mut out, "):", context)?;
+                push_charged(&mut out, ring.variable(), context)?;
+                push_charged(&mut out, ":", context)?;
+                write_integer_terms(&mut out, poly.degrees(), poly.coefficients(), context)?;
+            }
+            Self::NumberField(ring, poly) => {
+                let field = ring.coefficient_ring();
+                push_charged(&mut out, "Q(a|", context)?;
+                write_rational_terms(&mut out, field.minimal_polynomial(), context)?;
+                push_charged(&mut out, "|", context)?;
+                match field.embedding() {
+                    Some(idx) => push_u64_decimal(&mut out, idx, context)?,
+                    None => push_charged(&mut out, "-", context)?,
+                }
+                push_charged(&mut out, "):", context)?;
+                push_charged(&mut out, ring.variable(), context)?;
+                push_charged(&mut out, ":", context)?;
+                write_number_field_terms(&mut out, poly, context)?;
+            }
+        }
+        Ok(out)
     }
 }
 
