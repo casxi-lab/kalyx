@@ -2,6 +2,8 @@
 //! the cost formulas, the sort and the order of the keys, the collection
 //! values and their accessors.
 
+mod resources;
+
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::rc::Rc;
@@ -2351,9 +2353,9 @@ mod interruption {
 
     /// A probe that reports cancellation from its reading `at` on.
     #[derive(Clone)]
-    struct CancelAt {
-        readings: Arc<AtomicU64>,
-        at: u64,
+    pub(super) struct CancelAt {
+        pub(super) readings: Arc<AtomicU64>,
+        pub(super) at: u64,
     }
 
     impl CancelProbe for CancelAt {
@@ -2368,7 +2370,7 @@ mod interruption {
 
     /// A clock that advances by one at every reading.
     #[derive(Clone)]
-    struct Ticks(u64);
+    pub(super) struct Ticks(pub(super) u64);
 
     impl Clock for Ticks {
         fn now(&mut self) -> u64 {
