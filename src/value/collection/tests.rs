@@ -1,5 +1,6 @@
 //! Tests of the collection core: the trees and their traversals, the strings,
-//! the cost formulas, the sort of the keys and the collection values.
+//! the cost formulas, the sort and the order of the keys, the collection
+//! values and their accessors.
 
 use std::cell::Cell;
 use std::cmp::Ordering;
@@ -1129,6 +1130,135 @@ mod keys {
     }
 }
 
+/// The three laws of a total order, on generated map keys of all three kinds.
+/// Every law is a predicate over an order, so that each test also shows that
+/// it rejects the faulty order that it is meant to find.
+mod key_order {
+    use super::*;
+
+    const GROUPS: usize = 256;
+
+    type Order = fn(&MapKey, &MapKey) -> Ordering;
+
+    /// A key from small pools, so that equal keys, keys of different kinds
+    /// with the same digits and integers beyond a machine word are frequent.
+    fn generate_key(sequence: &mut Sequence) -> MapKey {
+        const DIGITS: [i64; 9] = [-10, -2, -1, 0, 1, 2, 9, 10, 100];
+        match sequence.next_in(0, 2) {
+            0 => MapKey::Bool(sequence.next_in(0, 1) == 1),
+            1 => {
+                let integer = Integer::from(*sequence.pick(&DIGITS));
+                if sequence.next_in(0, 3) > 0 {
+                    return MapKey::Integer(integer);
+                }
+                let wide = Integer::from(u64::MAX);
+                MapKey::Integer(integer.multiply(&wide, &mut context(1_000)).unwrap())
+            }
+            _ => {
+                if sequence.next_in(0, 1) == 0 {
+                    return MapKey::Text(sequence.pick(&DIGITS).to_string());
+                }
+                let words = ["", "a", "ab", "b", "true", "e\u{301}", "\u{e9}", "中", "😀"];
+                MapKey::Text((*sequence.pick(&words)).to_owned())
+            }
+        }
+    }
+
+    /// The first of 256 generated groups of `N` keys for which `law` fails.
+    fn refuted<const N: usize>(seed: u64, law: impl Fn(&[MapKey; N]) -> bool) -> Option<usize> {
+        let mut sequence = Sequence::new(seed);
+        let mut kinds = [0_u32; 3];
+        let mut failed = None;
+        for group in 0..GROUPS {
+            let keys: [MapKey; N] = std::array::from_fn(|_| generate_key(&mut sequence));
+            for key in &keys {
+                kinds[match key {
+                    MapKey::Bool(_) => 0,
+                    MapKey::Integer(_) => 1,
+                    MapKey::Text(_) => 2,
+                }] += 1;
+            }
+            if failed.is_none() && !law(&keys) {
+                failed = Some(group);
+            }
+        }
+        assert!(kinds.iter().all(|count| *count > 60), "{kinds:?}");
+        failed
+    }
+
+    fn at_most(order: Order, a: &MapKey, b: &MapKey) -> bool {
+        order(a, b) != Ordering::Greater
+    }
+
+    // Finds an order that never answers that two keys are equal, under which
+    // a repeated key is stored twice and a stored key is not found.
+    #[test]
+    fn the_order_of_map_keys_is_reflexive() {
+        let law = |order: Order| {
+            move |[key]: &[MapKey; 1]| {
+                order(key, &key.copy()) == Ordering::Equal && at_most(order, key, key)
+            }
+        };
+        assert_eq!(refuted(0xC011_0010, law(MapKey::order)), None);
+        let never_equal: Order = |a, b| a.cmp(b).then(Ordering::Less);
+        assert!(refuted(0xC011_0010, law(never_equal)).is_some());
+    }
+
+    // Finds an order that decides two kinds in one direction only, and one
+    // under which different keys are equal, such as texts by their length:
+    // the stored order then depends on the order of the input, or two
+    // different keys are refused as a repeated one.
+    #[test]
+    fn the_order_of_map_keys_is_antisymmetric() {
+        let law = |order: Order| {
+            move |[a, b]: &[MapKey; 2]| {
+                let equal = at_most(order, a, b) && at_most(order, b, a);
+                order(a, b) == order(b, a).reverse() && equal == (a == b)
+            }
+        };
+        assert_eq!(refuted(0xC011_0011, law(MapKey::order)), None);
+        let one_sided: Order = |a, b| {
+            let same = std::mem::discriminant(a) == std::mem::discriminant(b);
+            if same { a.cmp(b) } else { Ordering::Less }
+        };
+        assert!(refuted(0xC011_0011, law(one_sided)).is_some());
+        let by_length: Order = |a, b| match (a, b) {
+            (MapKey::Text(s), MapKey::Text(t)) => s.len().cmp(&t.len()),
+            _ => a.cmp(b),
+        };
+        assert!(refuted(0xC011_0011, law(by_length)).is_some());
+    }
+
+    // Finds an order that compares two keys of one kind by their values but
+    // an integer and a text by their digits: 2 < 10 as integers and
+    // 10 < "2" <= 2 as texts. The binary search then misses stored keys.
+    #[test]
+    fn the_order_of_map_keys_is_transitive() {
+        let law = |order: Order| {
+            move |keys: &[MapKey; 3]| {
+                let at = |i: usize, j: usize| at_most(order, &keys[i], &keys[j]);
+                [
+                    [0, 1, 2],
+                    [0, 2, 1],
+                    [1, 0, 2],
+                    [1, 2, 0],
+                    [2, 0, 1],
+                    [2, 1, 0],
+                ]
+                .iter()
+                .all(|[a, b, c]| !(at(*a, *b) && at(*b, *c)) || at(*a, *c))
+            }
+        };
+        assert_eq!(refuted(0xC011_0012, law(MapKey::order)), None);
+        let by_digits: Order = |a, b| match (a, b) {
+            (MapKey::Integer(n), MapKey::Text(t)) => n.to_string().cmp(t),
+            (MapKey::Text(t), MapKey::Integer(n)) => t.cmp(&n.to_string()),
+            _ => a.cmp(b),
+        };
+        assert!(refuted(0xC011_0012, law(by_digits)).is_some());
+    }
+}
+
 /// Collection values over the atoms of the library.
 mod values {
     use super::*;
@@ -1469,6 +1599,264 @@ mod values {
     }
 }
 
+/// The accessors that read an element, an entry or all of them.
+mod accessors {
+    use super::values::{list, map, number, record, string, truth, tuple, wide};
+    use super::*;
+
+    fn integer(n: i64) -> MapKey {
+        MapKey::Integer(Integer::from(n))
+    }
+
+    fn key(text: &str) -> MapKey {
+        MapKey::Text(text.to_owned())
+    }
+
+    /// The elements 1, `é` and the list of 2 and 3.
+    fn elements() -> [Value; 3] {
+        [
+            number(1),
+            string("é"),
+            list(&[truth(Truth::Unknown), number(3)]),
+        ]
+    }
+
+    fn stored_equal(a: &Value, b: &Value) -> bool {
+        // The cached cost of a copy is the cost of the value it copies.
+        a.stored_eq(b, &mut wide()).unwrap() && a.storage() == b.storage()
+    }
+
+    fn all_equal(found: &[Value], expected: &[Value]) -> bool {
+        found.len() == expected.len()
+            && found
+                .iter()
+                .zip(expected)
+                .all(|(found, expected)| stored_equal(found, expected))
+    }
+
+    fn unsupported(result: Result<Value>) {
+        let error = result.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Unsupported));
+    }
+
+    // Rejects positions counted from one and a position equal to the length.
+    #[test]
+    fn elements_are_read_by_positions_counted_from_zero() {
+        let expected = elements();
+        let list = List::from_values(&expected, &mut wide()).unwrap();
+        let tuple = Tuple::from_values(&expected, &mut wide()).unwrap();
+        for (position, element) in expected.iter().enumerate() {
+            let found = list.get(position, &mut wide()).unwrap();
+            assert!(stored_equal(&found, element), "{position}");
+            let found = tuple.get(position, &mut wide()).unwrap();
+            assert!(stored_equal(&found, element), "{position}");
+        }
+        for position in [3, 4, usize::MAX] {
+            unsupported(list.get(position, &mut wide()));
+            unsupported(tuple.get(position, &mut wide()));
+        }
+        unsupported(List(Vec::new()).get(0, &mut wide()));
+        unsupported(Tuple(Vec::new()).get(0, &mut wide()));
+    }
+
+    // Rejects a search that finds the neighbor of a missing key and one that
+    // takes keys of different kinds with the same digits for equal.
+    #[test]
+    fn values_are_read_by_their_keys() {
+        let [one, text, nested] = elements();
+        let value = record(&[
+            ("c", nested.clone()),
+            ("a", one.clone()),
+            ("b", text.clone()),
+        ]);
+        let stored = value.as_record().unwrap();
+        for (name, expected) in [("a", &one), ("b", &text), ("c", &nested)] {
+            let found = stored.get(name, &mut wide()).unwrap();
+            assert!(stored_equal(&found, expected), "{name}");
+        }
+        for name in ["", "A", "aa", "d", "not an identifier"] {
+            unsupported(stored.get(name, &mut wide()));
+        }
+
+        let entries = [
+            (key("2"), nested.clone()),
+            (integer(1), one.clone()),
+            (MapKey::Bool(true), text.clone()),
+        ];
+        let value = map(&entries);
+        let stored = value.as_map().unwrap();
+        for (key, expected) in &entries {
+            let found = stored.get(key, &mut wide()).unwrap();
+            assert!(stored_equal(&found, expected), "{key:?}");
+        }
+        for missing in [MapKey::Bool(false), integer(2), key("1"), key("true")] {
+            unsupported(stored.get(&missing, &mut wide()));
+        }
+        let empty = map(&[]);
+        unsupported(empty.as_map().unwrap().get(&integer(0), &mut wide()));
+    }
+
+    // Rejects an iteration in the order of the input of a keyed container,
+    // one that drops or repeats an entry, and values paired with other keys.
+    #[test]
+    fn iteration_follows_the_stored_order() {
+        let expected = elements();
+        let list = List::from_values(&expected, &mut wide()).unwrap();
+        let found: Vec<Value> = list.iter(&mut wide()).unwrap().collect();
+        assert!(all_equal(&found, &expected));
+        let tuple = Tuple::from_values(&expected, &mut wide()).unwrap();
+        let found: Vec<Value> = tuple.iter(&mut wide()).unwrap().collect();
+        assert!(all_equal(&found, &expected));
+
+        let [one, text, nested] = elements();
+        let value = record(&[
+            ("c", nested.clone()),
+            ("a", one.clone()),
+            ("b", text.clone()),
+        ]);
+        let stored = value.as_record().unwrap();
+        assert!(all_equal(&stored.values(&mut wide()).unwrap(), &expected));
+        let (names, found): (Vec<String>, Vec<Value>) = stored.iter(&mut wide()).unwrap().unzip();
+        assert_eq!(names, ["a", "b", "c"]);
+        assert!(all_equal(&found, &expected));
+
+        let value = map(&[
+            (key("1"), nested),
+            (integer(1), text),
+            (MapKey::Bool(true), one),
+        ]);
+        let stored = value.as_map().unwrap();
+        assert!(all_equal(&stored.values(&mut wide()).unwrap(), &expected));
+        let entries: Vec<(MapKey, Value)> = stored.iter(&mut wide()).unwrap().collect();
+        assert!(stored_equal(&map(&entries), &value));
+        let (keys, found): (Vec<MapKey>, Vec<Value>) = entries.into_iter().unzip();
+        assert_eq!(keys, stored.keys());
+        assert!(all_equal(&found, &expected));
+    }
+
+    #[test]
+    fn empty_containers_yield_nothing() {
+        let list = List::from_values(&[], &mut wide()).unwrap();
+        assert!(list.is_empty() && list.iter(&mut wide()).unwrap().next().is_none());
+        let tuple = Tuple::from_values(&[], &mut wide()).unwrap();
+        assert!(tuple.is_empty() && tuple.iter(&mut wide()).unwrap().next().is_none());
+        let record = Record::from_entries(&[], &mut wide()).unwrap();
+        assert!(record.is_empty() && record.keys().is_empty());
+        assert!(record.values(&mut wide()).unwrap().is_empty());
+        assert!(record.iter(&mut wide()).unwrap().next().is_none());
+        let map = Map::from_entries(&[], &mut wide()).unwrap();
+        assert!(map.is_empty() && map.keys().is_empty());
+        assert!(map.values(&mut wide()).unwrap().is_empty());
+        assert!(map.iter(&mut wide()).unwrap().next().is_none());
+    }
+
+    /// Reading one element costs what the element costs, whatever else the
+    /// container holds; reading all of them costs a constant number of
+    /// traversals and the copies.
+    #[test]
+    fn reads_charge_the_values_that_they_copy() {
+        let work = |run: &dyn Fn(&mut Context)| {
+            let mut context = wide();
+            run(&mut context);
+            context.work_used()
+        };
+        for atoms in [0_u64, 3, 64] {
+            let inner: Vec<Value> = (0..atoms).map(|_| truth(Truth::True)).collect();
+            let inner = list(&inner);
+            // The position, one traversal of the element and the end, its
+            // cost (1 + n, 8 + n), its copy, and the value made from it.
+            let read = 1 + (2 + atoms + 1) + (9 + 2 * atoms) + (atoms + 1) + (atoms + 2);
+            for others in [0, 200] {
+                let mut items = vec![inner.clone()];
+                items.resize(1 + others, truth(Truth::False));
+                let list = List::from_values(&items, &mut wide()).unwrap();
+                let found = work(&|c| drop(list.get(0, c).unwrap()));
+                assert_eq!(found, read, "{atoms} atoms beside {others}");
+            }
+        }
+        // For n atoms: one traversal of n steps and the end, and for each atom
+        // two steps, its cost (1, 1) and no copy.
+        for n in [0_u64, 1, 64, 128] {
+            let items: Vec<Value> = (0..n).map(|_| truth(Truth::True)).collect();
+            let list = List::from_values(&items, &mut wide()).unwrap();
+            assert_eq!(work(&|c| drop(list.iter(c).unwrap())), n + 1 + 4 * n);
+        }
+        // A key of a record is charged before it is copied for the search.
+        let stored = record(&[("a", truth(Truth::True))]);
+        let stored = stored.as_record().unwrap();
+        let long = "b".repeat(1_000);
+        let found = work(&|c| assert!(stored.get(&long, c).is_err()));
+        assert_eq!(found, 1_001 + 2);
+    }
+
+    // Rejects a read that copies before it checks the limits of the context
+    // that receives the copy, and an iteration that checks its elements one
+    // by one only.
+    #[test]
+    fn copies_are_admitted_under_the_receiving_limits() {
+        // The elements cost (1, 5), (1, 10) and (3, 15), and the list (6, 38).
+        let value = list(&elements());
+        assert_eq!(value.storage(), Storage::new(6, 38));
+        let stored = value.as_list().unwrap();
+        let under = |nodes, bytes| {
+            let limits = Limits::new()
+                .with_max_nodes(nodes)
+                .with_max_storage_bytes(bytes);
+            Context::new(limits, CancelFlag::new())
+        };
+        let nested = elements()[2].storage();
+        assert_eq!(nested, Storage::new(3, 15));
+        assert!(stored.get(2, &mut under(3, 15)).is_ok());
+        assert!(stored.get(0, &mut under(2, 14)).is_ok());
+        for (nodes, bytes, field) in [
+            (2, 15, LimitField::Nodes),
+            (3, 14, LimitField::StorageBytes),
+        ] {
+            let error = stored.get(2, &mut under(nodes, bytes)).unwrap_err();
+            assert_eq!(limit_of(&error), field);
+        }
+        assert!(stored.iter(&mut under(6, 38)).is_ok());
+        for (nodes, bytes, field) in [
+            (5, 38, LimitField::Nodes),
+            (6, 37, LimitField::StorageBytes),
+        ] {
+            let error = stored.iter(&mut under(nodes, bytes)).unwrap_err();
+            assert_eq!(limit_of(&error), field);
+            assert_eq!(error.exceeded().unwrap().scope(), Some(LimitScope::Value));
+        }
+        // The keys count for the entries and not for the values.
+        let value = record(&[("ab", truth(Truth::True))]);
+        let stored = value.as_record().unwrap();
+        assert!(stored.values(&mut under(2, 9)).is_ok());
+        assert!(stored.iter(&mut under(2, 11)).is_ok());
+        let error = stored.iter(&mut under(2, 10)).unwrap_err();
+        assert_eq!(limit_of(&error), LimitField::StorageBytes);
+    }
+
+    #[test]
+    fn a_payload_is_borrowed_by_the_accessor_of_its_kind_only() {
+        let kinds = [
+            string("a"),
+            list(&[]),
+            tuple(&[]),
+            record(&[]),
+            map(&[]),
+            number(1),
+        ];
+        for (at, value) in kinds.iter().enumerate() {
+            let found = [
+                value.as_text().is_some(),
+                value.as_list().is_some(),
+                value.as_tuple().is_some(),
+                value.as_record().is_some(),
+                value.as_map().is_some(),
+            ];
+            assert_eq!(found, std::array::from_fn(|kind| kind == at), "{value:?}");
+        }
+        assert_eq!(kinds[0].as_text().unwrap().as_str(), "a");
+    }
+}
+
 /// The six cost formulas. Each test names the wrong formulas it rejects.
 mod formulas {
     use super::values::{list, map, record, string, truth, tuple};
@@ -1563,7 +1951,7 @@ mod incremental {
     use super::*;
 
     /// A value of any kind, nested at most `depth` deep.
-    fn generate_value(sequence: &mut Sequence, depth: u32) -> Value {
+    pub(super) fn generate_value(sequence: &mut Sequence, depth: u32) -> Value {
         let choice = sequence.next_in(0, if depth == 0 { 2 } else { 6 });
         if choice <= 2 {
             return match choice {
