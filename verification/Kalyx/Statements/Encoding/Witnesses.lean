@@ -68,6 +68,10 @@ def threeAbc : Part1Value :=
 /-- Generous witness limits (`64` in every field). -/
 def witnessLimits : Limits := limitsGenerous 64
 
+/-- The parameter of the witnesses, which accepts every payload and every
+algebraic number. -/
+def witnessReval : Reval := .permissive
+
 /-! ## Registered witness statements -/
 
 /-- Core codec, `binary64`, algebraic identity, enum table, and `0x4E`
@@ -78,31 +82,33 @@ variable-name cost witnesses:
   rejection of NaN (`0x7ff8000000000000`) and `+inf` (`0x7ff0000000000000`);
 * real algebraic (`0x10`): distinct isolating boxes encode identically and
   decode with `isolatingHint = none`;
-* `0x4E` `ErasedPolynomial`: `zeroAbc` costs `(2, 11)` (charging `l = 3` for
-  zero polynomial) and `threeAbc` costs `(2, 13)` (charging `l = 3` for
+* `0x4E` `ErasedPolynomial`: `zeroAbc` costs `(1, 7)` (charging `l = 3` for
+  zero polynomial) and `threeAbc` costs `(1, 9)` (charging `l = 3` for
   constant polynomial), both round-tripping cleanly;
 * concrete code checks across all five 16-code enum tables. -/
 def CoreCodecAndErasedPolyCostWitnesses : Prop :=
   encode (.number fracHalf) = [0x01, 0x17, 0x00, 0x01, 0xFF, 0x02, 0xFF] /\
   encode (.number fracTwoFourths) = encode (.number fracHalf) /\
-  decode witnessLimits [0x01, 0x17, 0x00, 0x01, 0xFF, 0x02, 0xFF] = .ok (.number fracHalf) /\
-  decode witnessLimits [0x01, 0x17, 0x00, 0x02, 0xFF, 0x04, 0xFF] = .error .invalid /\
-  decode witnessLimits [0x01, 0x17, 0x01, 0xFF, 0x01, 0xFF] = .error .invalid /\
+  decode witnessReval witnessLimits [0x01, 0x17, 0x00, 0x01, 0xFF, 0x02, 0xFF] =
+    .ok (.number fracHalf) /\
+  decode witnessReval witnessLimits [0x01, 0x17, 0x00, 0x02, 0xFF, 0x04, 0xFF] = .error .invalid /\
+  decode witnessReval witnessLimits [0x01, 0x17, 0x01, 0xFF, 0x01, 0xFF] = .error .invalid /\
   encode (.binary64 b64PosZero) = [0x01, 0x4C, 0, 0, 0, 0, 0, 0, 0, 0] /\
   encode (.binary64 b64NegZero) = [0x01, 0x4C, 0x80, 0, 0, 0, 0, 0, 0, 0] /\
-  decode witnessLimits (encode (.binary64 b64OnePointFive)) = .ok (.binary64 b64OnePointFive) /\
-  decode witnessLimits [0x01, 0x4C, 0x7F, 0xF8, 0, 0, 0, 0, 0, 0] = .error .invalid /\
-  decode witnessLimits [0x01, 0x4C, 0x7F, 0xF0, 0, 0, 0, 0, 0, 0] = .error .invalid /\
+  decode witnessReval witnessLimits (encode (.binary64 b64OnePointFive)) =
+    .ok (.binary64 b64OnePointFive) /\
+  decode witnessReval witnessLimits [0x01, 0x4C, 0x7F, 0xF8, 0, 0, 0, 0, 0, 0] = .error .invalid /\
+  decode witnessReval witnessLimits [0x01, 0x4C, 0x7F, 0xF0, 0, 0, 0, 0, 0, 0] = .error .invalid /\
   (let box1 := IsolatingBox.mk fracZero fracThree fracZero fracZero
    let box2 := IsolatingBox.mk fracHalf fracThree fracZero fracZero
    let a1 := Part1Value.algebraic .realAlgebraic (AlgNumber.mk minPolySqrt2 1 (some box1))
    let a2 := Part1Value.algebraic .realAlgebraic (AlgNumber.mk minPolySqrt2 1 (some box2))
    let ac := Part1Value.algebraic .realAlgebraic (AlgNumber.mk minPolySqrt2 1 none)
-   encode a1 = encode a2 /\ decode witnessLimits (encode a1) = .ok ac) /\
-  zeroAbc.cost = Storage.mk 2 11 /\
-  threeAbc.cost = Storage.mk 2 13 /\
-  decode witnessLimits (encode zeroAbc) = .ok zeroAbc /\
-  decode witnessLimits (encode threeAbc) = .ok threeAbc /\
+   encode a1 = encode a2 /\ decode witnessReval witnessLimits (encode a1) = .ok ac) /\
+  zeroAbc.cost witnessReval = Storage.mk 1 7 /\
+  threeAbc.cost witnessReval = Storage.mk 1 9 /\
+  decode witnessReval witnessLimits (encode zeroAbc) = .ok zeroAbc /\
+  decode witnessReval witnessLimits (encode threeAbc) = .ok threeAbc /\
   decodeMathStateByte 0x03 = .ok .undecided /\
   decodeTruthByte 0x12 = .ok .unknown /\
   decodeEvidenceByte 0x20 = .ok .proved /\
@@ -121,38 +127,41 @@ def CoreCodecAndErasedPolyCostWitnesses : Prop :=
 * exact vs one-below limit boundaries for `inputBytes`, `nodes`,
   `storageBytes`, and `integerBits`. -/
 def RejectionStoredAndLimitEdgeWitnesses : Prop :=
-  decode (limitsGenerous 0) [0x01, 0xC0] = .error .unsupported /\
-  decode (limitsGenerous 0) [0x01, 0xC1] = .error .unsupported /\
-  decode (limitsGenerous 0) [0x01, 0xC2] = .error .unsupported /\
-  decode (limitsGenerous 0) [0x01, 0xC3] = .error .unsupported /\
-  decode witnessLimits [0x01, 0xC4] = .error .invalid /\
-  decode witnessLimits [0x01, 0xE0] = .error .invalid /\
-  decode witnessLimits [0x01, 0xFF] = .error .invalid /\
-  decode witnessLimits [0x02, 0x17, 0x00, 0x01, 0xFF, 0x02, 0xFF] = .error .invalid /\
-  decodeStored witnessLimits (fun _ => false) (encodeStored (Stored.mk .data (.number fracHalf))) =
+  decode witnessReval (limitsGenerous 0) [0x01, 0xC0] = .error .unsupported /\
+  decode witnessReval (limitsGenerous 0) [0x01, 0xC1] = .error .unsupported /\
+  decode witnessReval (limitsGenerous 0) [0x01, 0xC2] = .error .unsupported /\
+  decode witnessReval (limitsGenerous 0) [0x01, 0xC3] = .error .unsupported /\
+  decode witnessReval witnessLimits [0x01, 0xC4] = .error .invalid /\
+  decode witnessReval witnessLimits [0x01, 0xE0] = .error .invalid /\
+  decode witnessReval witnessLimits [0x01, 0xFF] = .error .invalid /\
+  decode witnessReval witnessLimits [0x02, 0x17, 0x00, 0x01, 0xFF, 0x02, 0xFF] = .error .invalid /\
+  decodeStored witnessReval witnessLimits (fun _ => false)
+    (encodeStored (Stored.mk .data (.number fracHalf))) =
     .ok (Stored.mk .data (.number fracHalf)) /\
-  decodeStored witnessLimits (fun _ => true)
+  decodeStored witnessReval witnessLimits (fun _ => true)
     (encodeStored (Stored.mk .verifiable (.number fracHalf))) =
     .ok (Stored.mk .verifiable (.number fracHalf)) /\
-  decodeStored witnessLimits (fun _ => false)
+  decodeStored witnessReval witnessLimits (fun _ => false)
     (encodeStored (Stored.mk .verifiable (.number fracHalf))) = .error .unverified /\
-  decodeStored witnessLimits (fun _ => false)
+  decodeStored witnessReval witnessLimits (fun _ => false)
     (encodeStored (Stored.mk .expensive (.number fracHalf))) =
     .ok (Stored.mk .expensive (.number fracHalf)) /\
-  decode witnessLimits (encodeStored (Stored.mk .data (.number fracHalf))) = .error .invalid /\
-  decodeStored witnessLimits (fun _ => true) (encode (.number fracHalf)) = .error .invalid /\
-  decode { witnessLimits with maxInputBytes := 7 } (encode (.number fracHalf)) =
+  decode witnessReval witnessLimits (encodeStored (Stored.mk .data (.number fracHalf))) =
+    .error .invalid /\
+  decodeStored witnessReval witnessLimits (fun _ => true) (encode (.number fracHalf)) =
+    .error .invalid /\
+  decode witnessReval { witnessLimits with maxInputBytes := 7 } (encode (.number fracHalf)) =
     .ok (.number fracHalf) /\
-  decode { witnessLimits with maxInputBytes := 6 } (encode (.number fracHalf)) =
+  decode witnessReval { witnessLimits with maxInputBytes := 6 } (encode (.number fracHalf)) =
     .error (.resourceLimit .inputBytes) /\
-  decode { witnessLimits with maxStorageBytes := 11 } (encode zeroAbc) = .ok zeroAbc /\
-  decode { witnessLimits with maxStorageBytes := 10 } (encode zeroAbc) =
+  decode witnessReval { witnessLimits with maxStorageBytes := 7 } (encode zeroAbc) = .ok zeroAbc /\
+  decode witnessReval { witnessLimits with maxStorageBytes := 6 } (encode zeroAbc) =
     .error (.resourceLimit .storageBytes) /\
-  decode { witnessLimits with maxNodes := 1, maxStorageBytes := 4 } (encode zeroAbc) =
+  decode witnessReval { witnessLimits with maxNodes := 1, maxStorageBytes := 4 } (encode zeroAbc) =
+    .error (.resourceLimit .storageBytes) /\
+  decode witnessReval { witnessLimits with maxNodes := 0, maxStorageBytes := 0 } (encode zeroAbc) =
     .error (.resourceLimit .nodes) /\
-  decode { witnessLimits with maxNodes := 0, maxStorageBytes := 0 } (encode zeroAbc) =
-    .error (.resourceLimit .nodes) /\
-  decode { witnessLimits with maxIntegerBits := 1 } (encode (.number fracHalf)) =
+  decode witnessReval { witnessLimits with maxIntegerBits := 1 } (encode (.number fracHalf)) =
     .error (.resourceLimit .integerBits)
 
 end Kalyx.Statements.Encoding
