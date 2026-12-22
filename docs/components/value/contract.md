@@ -193,6 +193,15 @@ and are never renumbered or reused.
     differing key sets (`record`, `map`) are `Truth::False`; otherwise
     component comparisons fold with `Truth::and` starting from `Truth::True`,
     following [three-valued equality](../shared-results/contract.md#combinations).
+  - Two atoms of one kind other than `truth` with equal stored forms are
+    `Truth::True`. With different stored forms they are `Truth::False` only
+    where the canonical stored form decides the value: two terms that are both
+    numbers, two `polynomial` values, each with its ring and variable, and two
+    `binary64` values. Any other two terms are `Truth::Unknown`: symbols,
+    named and algebraic constants, calls, conditions and compound terms never
+    answer `Truth::False`, also not against a number. An extension kind
+    decides by the `AtomPayload::value_equal` of its payload, under the same
+    rule.
   - Within `Truth`: `equal(Truth::True, Truth::True)` is `Truth::True`,
     `equal(Truth::False, Truth::False)` is `Truth::True`,
     `equal(Truth::True, Truth::False)` and `equal(Truth::False, Truth::True)`
@@ -281,14 +290,23 @@ and are never renumbered or reused.
   vector in strictly ascending order. An atom position never holds a
   collection value: a collection that becomes an element is copied into the
   tree of its container, so every collection value has exactly one stored form
-  and no traversal recurses. Atoms are shared by reference counting, which no
-  charge depends on.
+  and no traversal recurses. `Value::from_atom` refuses the descriptors of the
+  five collection kinds with `FaultKind::Unsupported`. Atoms are shared by
+  reference counting, which no charge depends on.
 - **Construction order.** A constructor checks its keys, computes the cost of
   its result from the cached costs of its parts, checks the cost by the rules of
   `Context::check_storage` at `LimitScope::Value` after every addition,
-  charges the cost, and only then allocates the result.
-- **Where the cost lives.** The cost is cached once, in the envelope of
-  `Value`; no node of a tree holds a cost. `Value::from_text`, `from_list`,
+  charges the cost, and only then allocates the result. The parts are added
+  in the order of the input, the key of an entry before its value, and the
+  error names the limit of the first addition that exceeds one, the nodes
+  before the bytes. The specification (`produceChecked` in `Cost.lean`) checks
+  the whole cost once, as `Value::from_list` and its siblings and
+  `Value::clone_checked` do. Both forms refuse the same values; they may name
+  different limits when the whole cost exceeds both
+  (`budgets::construction_reports_the_first_addition_that_exceeds_a_limit`).
+- **Where the cost lives.** The cost is computed once, when the `Value` is
+  made, and is cached in its envelope and beside the payload that the envelope
+  holds; no node of a tree holds a cost. `Value::from_text`, `from_list`,
   `from_tuple`, `from_record` and `from_map` compute it by one charged
   traversal of the stored form. The accessors `Value::as_text`, `as_list`,
   `as_tuple`, `as_record` and `as_map` borrow a payload; `downcast_atom` does
@@ -301,8 +319,9 @@ and are never renumbered or reused.
 Costs are `(nodes, bytes)` pairs. A container adds the costs of its elements
 or values to its own cost, and a record or map adds the cost of every key. All
 sums are checked: a sum beyond `u64::MAX` exceeds every limit and is reported
-with `LimitAmount::Bound(u64::MAX)`, as `LimitField::Nodes` when the nodes
-overflow and as `LimitField::StorageBytes` otherwise. The tests are in
+with `LimitAmount::Bound(u64::MAX)`; the first addition that overflows is
+reported as `LimitField::Nodes` when its nodes overflow and as
+`LimitField::StorageBytes` otherwise. The tests are in
 `src/value/collection/tests.rs`.
 
 | Part | Cost | Test |
@@ -319,6 +338,7 @@ construction, insertion, deletion, replacement, slice and concatenation
 (`incremental::sequences_keep_their_cost_under_random_changes` and
 `incremental::keyed_containers_keep_their_cost_under_random_changes`), and the
 overflow of either component is tested by
+`costs::name_the_component_that_overflows` and
 `incremental::a_sum_beyond_u64_exceeds_every_limit`.
 
 #### Work and complexity
@@ -335,8 +355,8 @@ one before it reads them, and a copy charges the nodes and bytes of its result.
 | `Value::clone_checked` | one unit | `depth_independence::copies_and_comparisons_of_deep_lists_compute_no_cost` |
 | `Value::equal`, `Value::stored_eq` | $O(N + b)$ for the smaller value; no cost is computed again | `depth_independence::copies_and_comparisons_of_deep_lists_compute_no_cost`, `equality::strings_are_charged_by_the_shorter_length_before_comparing` |
 | Sort of the keys in `Record::from_entries` and `Map::from_entries` | at most $n \lceil \log_2 n \rceil$ comparisons | `keys::doubling_the_keys_multiplies_the_comparisons_by_at_most_two_and_a_half` |
-| Constructors, beside the sort | $O(N + b)$ | `copies::copies_every_kind_and_charges_one_unit_per_step` |
-| `Value::from_text`, `from_list`, `from_tuple`, `from_record`, `from_map` | $O(N)$, one traversal | `costs::agree_with_the_cost_formula` |
+| Constructors, beside the sort | $O(N + b)$ | `values::constructors_charge_their_parts_their_cost_and_their_steps`, `copies::copies_every_kind_and_charges_one_unit_per_step` |
+| `Value::from_text`, `from_list`, `from_tuple`, `from_record`, `from_map` | $O(N)$, one traversal | `values::constructors_charge_their_parts_their_cost_and_their_steps`, `costs::agree_with_the_cost_formula` |
 
 ### Canonical display of `binary64` values
 
@@ -478,7 +498,7 @@ formal specification in `verification/Kalyx/Spec/Value/` (`Kinds.lean`,
 | Rust item (`src/value*`) | Formal specification counterpart (`verification/Kalyx/Spec/Value/`) | Notes |
 | --- | --- | --- |
 | `Value` (`src/value.rs`) | `Cost.lean`: `CachedValue A` | Runtime envelope caching `(KindDescriptor, Storage, AtomBox)` so `StorageCost::storage` is $O(1)$ (`CachedValue.Consistent`). |
-| `Value::from_truth`, `Value::from_term`, `Value::from_polynomial`, `Value::from_binary64`, `Value::from_atom` | `Cost.lean`: `CachedValue.mk`, `checkStorage`, `Costing.nodes_pos`; `Kinds.lean`: `resolveConstructibleTag` | Rejects reserved slots (`FaultKind::Unsupported`), tags `> 0xBF` (`FaultKind::InvalidEncoding`), and zero-node payloads (`FaultKind::Internal`); checks `LimitScope::Value` and charges 1 work unit. |
+| `Value::from_truth`, `Value::from_term`, `Value::from_polynomial`, `Value::from_binary64`, `Value::from_atom` | `Cost.lean`: `CachedValue.mk`, `checkStorage`, `Costing.nodes_pos`; `Kinds.lean`: `resolveConstructibleTag` | Rejects reserved slots and, in `from_atom`, the collection kinds `0x44..=0x48` (`FaultKind::Unsupported`), tags `> 0xBF` (`FaultKind::InvalidEncoding`), and zero-node payloads (`FaultKind::Internal`); checks `LimitScope::Value` and charges 1 work unit. |
 | `Value::from_text`, `Value::from_list`, `Value::from_tuple`, `Value::from_record`, `Value::from_map` | `Cost.lean`: `cost`, `CachedValue.Consistent`, `checkStorage` | Compute the cost of the stored form once, cache it, and admit it as `from_atom` does. |
 | `Value::clone_checked` | `Cost.lean`: `checkStorage` | $O(1)$ reference-counted clone checking cached `Storage` and charging 1 work unit. |
 | `Value::descriptor`, `Value::kind_id`, `Value::kind_name`, `Value::kind_tag` | `Cost.lean`: `CachedValue.kind`; `Kinds.lean`: `ValueKind.descriptor` | Accessors over cached static descriptor metadata. |
@@ -489,7 +509,7 @@ formal specification in `verification/Kalyx/Spec/Value/` (`Kinds.lean`,
 | `Record` (`from_entries`, `len`, `is_empty`, `keys`) | `Collections.lean`: `recordOfEntries`, `isIdentifier`, `RecordFieldsWF` | Entries in any order; keys that are no identifiers or repeat fail with `FaultKind::InvalidBinding`. |
 | `Map` (`from_entries`, `len`, `is_empty`, `keys`) | `Collections.lean`: `mapOfEntries`, `MapEntriesWF` | Entries in any order; repeated keys fail with `FaultKind::InvalidBinding`. |
 | `MapKey`, `MapKey::from_truth` | `Truth.lean`: `MapKey`, `MapKey.cmp`, `MapKey.ofTruth`; `Cost.lean`: `Costing.mapKeyBytes` | `Ord` is the total order of the keys; `Truth::Unknown` fails with `FaultKind::Unsupported`. |
-| `Value::equal` | `Collections.lean`: `equal`; `Truth.lean`: `Truth.equal` | Charged user-level three-valued equality without `Rc::ptr_eq` shortcuts; distinct kinds return `Truth::False`. |
+| `Value::equal` | `Collections.lean`: `equal`; `Truth.lean`: `Truth.equal` | Charged user-level three-valued equality without `Rc::ptr_eq` shortcuts; distinct kinds return `Truth::False`, and terms that are not both numbers return `Truth::True` or `Truth::Unknown`. |
 | `Value::stored_eq` | `Collections.lean`: `storedEq`; `Truth.lean`: `Truth.storedEq` | Charged total two-valued stored-form equality (`Truth::Unknown` equals `Truth::Unknown`). |
 | `StorageCost for Value` | `Cost.lean`: `CachedValue.cached` (`CachedValue.Consistent`) | Returns cached `(nodes, bytes)` in $O(1)$ time. |
 | `TRUTH_STORAGE` | `Cost.lean`: `Costing.atomCost` / `nodes_pos` (`Storage.mk 1 1`) | Fixed `(1, 1)` storage cost for unified `Truth` atoms. |
@@ -724,7 +744,8 @@ The implemented value-model core modules follow the
 [provable Rust subset](../../conventions/provable-subset.md) (explicit `while`
 index loops with at most one loop per helper, no closures or iterator
 combinators, no interior mutability, no `static mut`, and no `cfg` attributes
-outside `#[cfg(test)]` modules) and are checked by the `subset` step of
+outside `#[cfg(test)]` modules, apart from the lint expectations named below)
+and are checked by the `subset` step of
 `cargo xtask check` at tier A2 (specification checked; not part of the tier A3
 coverage ratchet):
 
@@ -747,7 +768,10 @@ src/value/polynomial.rs
   (`src/value/collection/tree.rs` and `src/value/collection/text.rs`) is
   planned for tier A3 (implementation proved). Its functions reach atoms and
   keys only through two crate-internal traits, so they contain neither type
-  erasure nor integer arithmetic of keys.
+  erasure nor integer arithmetic of keys. The functions of these two files
+  that only the planned collection operations will call carry
+  `#[cfg_attr(not(test), expect(dead_code, ..))]` with their reason, which
+  changes a lint and not the code: each function is the same in every build.
 
 ## Current deviations
 

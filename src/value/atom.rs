@@ -45,7 +45,8 @@ pub trait AtomPayload: fmt::Debug + 'static {
 
     /// User-level three-valued structural equality against another atom
     /// payload of the same concrete type, charged deterministically against
-    /// `context`.
+    /// `context`: `True` for equal stored forms, `False` only where the stored
+    /// forms decide that the values differ, and `Unknown` otherwise.
     ///
     /// # Errors
     ///
@@ -154,10 +155,19 @@ impl AtomPayload for Term {
         }
     }
 
+    /// Two terms of equal stored form are equal and two different numbers
+    /// differ. The stored forms decide nothing else: different symbols,
+    /// constants, calls or compound terms may have equal values.
     fn value_equal(&self, other: &dyn AtomPayload, context: &mut Context) -> Result<Truth> {
-        match other.as_any().downcast_ref::<Self>() {
-            Some(rhs) => Ok(truth_from_bool(self.equals(rhs, context)?)),
-            None => Ok(Truth::False),
+        let Some(rhs) = other.as_any().downcast_ref::<Self>() else {
+            return Ok(Truth::False);
+        };
+        if self.equals(rhs, context)? {
+            Ok(Truth::True)
+        } else if self.as_number().is_some() && rhs.as_number().is_some() {
+            Ok(Truth::False)
+        } else {
+            Ok(Truth::Unknown)
         }
     }
 

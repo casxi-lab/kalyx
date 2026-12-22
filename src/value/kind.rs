@@ -175,8 +175,9 @@ impl KindDescriptor {
         self.origin
     }
 
-    /// Whether the input grammar accepts a literal or constructor syntax for
-    /// this kind.
+    /// Whether the input grammar of release 0.3 has a literal or constructor
+    /// syntax for this kind. The syntax of the kinds `text`, `list`, `tuple`,
+    /// `record` and `map` is not implemented yet.
     #[must_use]
     pub const fn has_input_syntax(&self) -> bool {
         self.has_input_syntax

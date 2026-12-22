@@ -230,7 +230,7 @@ impl Value {
         context: &mut Context,
     ) -> Result<Self> {
         let payload = Costed::new(collection, context)?;
-        Self::from_atom(descriptor, payload, context)
+        Self::from_payload(descriptor, payload, context)
     }
 
     /// Constructs a `Value` from a validated [`KindDescriptor`] and an
@@ -238,10 +238,12 @@ impl Value {
     ///
     /// # Errors
     ///
-    /// Returns `Fault(Unsupported)` if `descriptor` names a reserved slot,
-    /// `Fault(InvalidEncoding)` if its tag lies outside `0x00..=0xBF`,
-    /// `Fault(Internal)` if `payload.atom_storage().nodes == 0`,
-    /// `ResourceLimit` when storage or work limits are exceeded, and
+    /// Returns `Fault(Unsupported)` if `descriptor` names a reserved slot or
+    /// one of the collection kinds `0x44..=0x48`, whose values are made only
+    /// from their own payloads, as by [`from_list`](Self::from_list);
+    /// `Fault(InvalidEncoding)` if its tag lies outside `0x00..=0xBF`;
+    /// `Fault(Internal)` if `payload.atom_storage().nodes == 0`;
+    /// `ResourceLimit` when storage or work limits are exceeded; and
     /// `Cancelled` or `DeadlineExceeded` on interruption.
     pub fn from_atom<T: AtomPayload>(
         descriptor: KindDescriptor,
@@ -264,6 +266,23 @@ impl Value {
                 "value-kind tag lies outside the constructible data partition",
             ));
         }
+        if (KIND_TEXT.tag()..=KIND_MAP.tag()).contains(&descriptor.tag()) {
+            return Err(Error::new(
+                FaultKind::Unsupported,
+                None,
+                "a collection value is not constructible from an atom payload",
+            ));
+        }
+        Self::from_payload(descriptor, payload, context)
+    }
+
+    /// A value of the constructible kind `descriptor`, whose cost is checked
+    /// and cached.
+    fn from_payload<T: AtomPayload>(
+        descriptor: KindDescriptor,
+        payload: T,
+        context: &mut Context,
+    ) -> Result<Self> {
         let storage = payload.atom_storage();
         if storage.nodes == 0 {
             return Err(Error::new(
@@ -408,7 +427,9 @@ impl Value {
     ///
     /// Values of different kinds are always [`Truth::False`]. For `truth`,
     /// `equal(Truth::True, Truth::True)` is `Truth::True` and any operand
-    /// `Truth::Unknown` yields `Truth::Unknown`.
+    /// `Truth::Unknown` yields `Truth::Unknown`. Two terms of different stored
+    /// form are `Truth::False` only when both are numbers, and otherwise
+    /// `Truth::Unknown`.
     ///
     /// # Errors
     ///

@@ -10,8 +10,8 @@
 //! translate (see `docs/formal-verification.md`): one loop per function, no
 //! closures or iterator adapters, no range indexing of slices and no string
 //! literals. They report what the value layer turns into errors as a
-//! fieldless enumeration ([`SliceBounds`]) or as `None` for an overflowing
-//! cost.
+//! fieldless enumeration: [`SliceBounds`], or the [`LimitField`] that an
+//! overflowing cost exceeds.
 //!
 //! A tree holds no cost: the cost of a value is cached once, in the envelope
 //! of [`Value`](crate::value::Value).
@@ -20,7 +20,7 @@ use std::cmp::Ordering;
 
 use super::key::{Key, MapKey};
 use crate::context::Storage;
-use crate::{Context, Result, Truth};
+use crate::{Context, LimitField, Result, Truth};
 
 /// The stored form of a collection value over the atom type `A`.
 ///
@@ -113,11 +113,17 @@ const fn smaller(a: u64, b: u64) -> u64 {
     if a < b { a } else { b }
 }
 
-/// The sum of two costs, or `None` when it overflows.
-pub(super) fn add_cost(a: Storage, b: Storage) -> Option<Storage> {
+/// A checked sum of costs: the sum, or the limit of the component that
+/// overflowed in the first addition that did not fit in a `u64`.
+pub(super) type CostSum = std::result::Result<Storage, LimitField>;
+
+/// The sum of two costs. When both components overflow, the nodes are
+/// reported.
+pub(super) fn add_cost(a: Storage, b: Storage) -> CostSum {
     match (a.nodes.checked_add(b.nodes), a.bytes.checked_add(b.bytes)) {
-        (Some(nodes), Some(bytes)) => Some(Storage::new(nodes, bytes)),
-        _ => None,
+        (Some(nodes), Some(bytes)) => Ok(Storage::new(nodes, bytes)),
+        (None, _) => Err(LimitField::Nodes),
+        (Some(_), None) => Err(LimitField::StorageBytes),
     }
 }
 
@@ -126,11 +132,12 @@ pub(super) const fn container() -> Storage {
     Storage::new(1, 8)
 }
 
-/// The cost of a string, one node and eight bytes plus its UTF-8 bytes, or
-/// `None` when it overflows.
-pub(super) fn text_cost(text: &str) -> Option<Storage> {
-    let bytes = (text.len() as u64).checked_add(8)?;
-    Some(Storage::new(1, bytes))
+/// The cost of a string, one node and eight bytes plus its UTF-8 bytes.
+pub(super) fn text_cost(text: &str) -> CostSum {
+    match (text.len() as u64).checked_add(8) {
+        Some(bytes) => Ok(Storage::new(1, bytes)),
+        None => Err(LimitField::StorageBytes),
+    }
 }
 
 // Type aliases only name the tuples of the traversals. A container being
@@ -476,11 +483,9 @@ fn eq_walk<A: PartialEq>(left: &[Tree<A>], right: &[Tree<A>]) -> bool {
 /// The cost of the elements `items`: one node and eight bytes for every
 /// container, the bytes of every key of a record or map, one node and eight
 /// bytes plus its length for every string and the cost of every atom,
-/// charging one unit for every step. `None` when a sum overflows.
-pub(super) fn cost_items<A: Atom>(
-    items: &[Tree<A>],
-    context: &mut Context,
-) -> Result<Option<Storage>> {
+/// charging one unit for every step. The first sum that overflows ends the
+/// walk.
+pub(super) fn cost_items<A: Atom>(items: &[Tree<A>], context: &mut Context) -> Result<CostSum> {
     let mut total = Storage::ZERO;
     let mut frames: Vec<Walk<'_, A>> = Vec::new();
     frames.push((items, 0));
@@ -491,8 +496,8 @@ pub(super) fn cost_items<A: Atom>(
             let part = match &items[next] {
                 Tree::Atom(atom) => atom.cost(context)?,
                 Tree::Text(text) => match text_cost(text) {
-                    Some(cost) => cost,
-                    None => return Ok(None),
+                    Ok(cost) => cost,
+                    Err(field) => return Ok(Err(field)),
                 },
                 Tree::List(children) | Tree::Tuple(children) => {
                     frames.push((children, 0));
@@ -501,25 +506,25 @@ pub(super) fn cost_items<A: Atom>(
                 Tree::Record(keys, children) => {
                     frames.push((children, 0));
                     match key_cost(keys, context)? {
-                        Some(cost) => cost,
-                        None => return Ok(None),
+                        Ok(cost) => cost,
+                        Err(field) => return Ok(Err(field)),
                     }
                 }
                 Tree::Map(keys, children) => {
                     frames.push((children, 0));
                     match key_cost(keys, context)? {
-                        Some(cost) => cost,
-                        None => return Ok(None),
+                        Ok(cost) => cost,
+                        Err(field) => return Ok(Err(field)),
                     }
                 }
             };
             total = match add_cost(total, part) {
-                Some(sum) => sum,
-                None => return Ok(None),
+                Ok(sum) => sum,
+                Err(field) => return Ok(Err(field)),
             };
         }
     }
-    Ok(Some(total))
+    Ok(Ok(total))
 }
 
 /// The cost of the elements from `lo` up to but excluding `hi`, one element at
@@ -536,21 +541,21 @@ pub(super) fn cost_range<A: Atom>(
     lo: usize,
     hi: usize,
     context: &mut Context,
-) -> Result<Option<Storage>> {
+) -> Result<CostSum> {
     let mut total = Storage::ZERO;
     let mut index = lo;
     while index < hi {
         let part = match cost_items(std::slice::from_ref(&items[index]), context)? {
-            Some(cost) => cost,
-            None => return Ok(None),
+            Ok(cost) => cost,
+            Err(field) => return Ok(Err(field)),
         };
         total = match add_cost(total, part) {
-            Some(sum) => sum,
-            None => return Ok(None),
+            Ok(sum) => sum,
+            Err(field) => return Ok(Err(field)),
         };
         index += 1;
     }
-    Ok(Some(total))
+    Ok(Ok(total))
 }
 
 /// Revalidates every atom of the elements `items` under the limits of
@@ -618,18 +623,18 @@ pub(super) fn concat_items<A: Atom>(
 }
 
 /// The overhead of a keyed container, counting the logical bytes of each key.
-pub(super) fn key_cost<K: Key>(keys: &[K], context: &mut Context) -> Result<Option<Storage>> {
+pub(super) fn key_cost<K: Key>(keys: &[K], context: &mut Context) -> Result<CostSum> {
     let mut total = container();
     let mut index = 0;
     while index < keys.len() {
         context.charge(1)?;
         total = match total.bytes.checked_add(keys[index].logical_bytes()) {
             Some(bytes) => Storage::new(total.nodes, bytes),
-            None => return Ok(None),
+            None => return Ok(Err(LimitField::StorageBytes)),
         };
         index += 1;
     }
-    Ok(Some(total))
+    Ok(Ok(total))
 }
 
 pub(super) fn copy_keys<K: Key>(keys: &[K], context: &mut Context) -> Result<Vec<K>> {

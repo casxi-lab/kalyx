@@ -29,7 +29,7 @@ use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result, Truth};
 
 use super::Value;
 use key::Key;
-use tree::{Atom, Tree};
+use tree::{Atom, CostSum, Tree};
 
 pub use key::MapKey;
 
@@ -37,8 +37,8 @@ pub use key::MapKey;
 /// computed once when the value is made, and the two equalities.
 pub(super) trait Collection: Clone + fmt::Debug + 'static {
     /// The cost computed from the stored form, charging one unit for every
-    /// step; `None` when a sum overflows.
-    fn cost(&self, context: &mut Context) -> Result<Option<Storage>>;
+    /// step.
+    fn cost(&self, context: &mut Context) -> Result<CostSum>;
     /// The three-valued equality of two payloads of one kind.
     fn equal(&self, other: &Self, context: &mut Context) -> Result<Truth>;
     /// The two-valued equality of the stored forms of two payloads of one kind.
@@ -207,16 +207,17 @@ impl Map {
     }
 }
 
-/// `cost`, checked against the limits as the cost of one value.
-fn admitted(cost: Option<Storage>, context: &Context) -> Result<Storage> {
+/// `cost`, checked against the limits as the cost of one value; a sum beyond
+/// `u64::MAX` exceeds the limit of the component that overflowed.
+fn admitted(cost: CostSum, context: &Context) -> Result<Storage> {
     match cost {
-        Some(cost) => {
+        Ok(cost) => {
             context.check_storage(cost, LimitScope::Value)?;
             Ok(cost)
         }
-        None => {
+        Err(field) => {
             // The check of an amount beyond u64::MAX fails under every limit.
-            context.check_bound_at(LimitField::StorageBytes, None, None)?;
+            context.check_bound_at(field, None, None)?;
             Ok(Storage::new(u64::MAX, u64::MAX))
         }
     }
@@ -224,7 +225,8 @@ fn admitted(cost: Option<Storage>, context: &Context) -> Result<Storage> {
 
 /// The sum of `total` and `part`, checked against the limits as the cost of
 /// one value; a sum beyond `u64::MAX` exceeds every limit, and the nodes are
-/// reported before the bytes.
+/// reported before the bytes. A constructor adds its parts one by one and so
+/// reports the first addition that exceeds a limit.
 fn grow(total: Storage, part: Storage, context: &Context) -> Result<Storage> {
     let nodes = total.nodes.checked_add(part.nodes);
     let bytes = total.bytes.checked_add(part.bytes);
@@ -255,7 +257,7 @@ fn sequence(values: &[Value], context: &mut Context) -> Result<Vec<Tree<Value>>>
 
 /// The cost of a list or tuple of `values`, from their cached costs.
 fn sequence_total(values: &[Value], context: &mut Context) -> Result<Storage> {
-    let mut total = admitted(Some(tree::container()), context)?;
+    let mut total = admitted(Ok(tree::container()), context)?;
     let mut index = 0;
     while index < values.len() {
         context.charge(1)?;
@@ -314,7 +316,7 @@ fn keyed<K: Key>(
 /// The cost of a record or map of `entries`, from the cached costs of their
 /// values.
 fn keyed_total<K: Key>(entries: &[(K, Value)], context: &mut Context) -> Result<Storage> {
-    let mut total = admitted(Some(tree::container()), context)?;
+    let mut total = admitted(Ok(tree::container()), context)?;
     let mut index = 0;
     while index < entries.len() {
         context.charge(1)?;
@@ -377,10 +379,10 @@ impl Atom for Value {
 }
 
 /// The cost of a list or tuple with the elements `items`.
-fn sequence_cost(items: &[Tree<Value>], context: &mut Context) -> Result<Option<Storage>> {
+fn sequence_cost(items: &[Tree<Value>], context: &mut Context) -> Result<CostSum> {
     match tree::cost_items(items, context)? {
-        Some(cost) => Ok(tree::add_cost(tree::container(), cost)),
-        None => Ok(None),
+        Ok(cost) => Ok(tree::add_cost(tree::container(), cost)),
+        Err(field) => Ok(Err(field)),
     }
 }
 
@@ -389,19 +391,19 @@ fn keyed_cost<K: Key>(
     keys: &[K],
     values: &[Tree<Value>],
     context: &mut Context,
-) -> Result<Option<Storage>> {
+) -> Result<CostSum> {
     let overhead = match tree::key_cost(keys, context)? {
-        Some(cost) => cost,
-        None => return Ok(None),
+        Ok(cost) => cost,
+        Err(field) => return Ok(Err(field)),
     };
     match tree::cost_items(values, context)? {
-        Some(cost) => Ok(tree::add_cost(overhead, cost)),
-        None => Ok(None),
+        Ok(cost) => Ok(tree::add_cost(overhead, cost)),
+        Err(field) => Ok(Err(field)),
     }
 }
 
 impl Collection for Text {
-    fn cost(&self, context: &mut Context) -> Result<Option<Storage>> {
+    fn cost(&self, context: &mut Context) -> Result<CostSum> {
         context.charge(1)?;
         Ok(tree::text_cost(&self.0))
     }
@@ -416,7 +418,7 @@ impl Collection for Text {
 }
 
 impl Collection for List {
-    fn cost(&self, context: &mut Context) -> Result<Option<Storage>> {
+    fn cost(&self, context: &mut Context) -> Result<CostSum> {
         sequence_cost(&self.0, context)
     }
 
@@ -430,7 +432,7 @@ impl Collection for List {
 }
 
 impl Collection for Tuple {
-    fn cost(&self, context: &mut Context) -> Result<Option<Storage>> {
+    fn cost(&self, context: &mut Context) -> Result<CostSum> {
         sequence_cost(&self.0, context)
     }
 
@@ -444,7 +446,7 @@ impl Collection for Tuple {
 }
 
 impl Collection for Record {
-    fn cost(&self, context: &mut Context) -> Result<Option<Storage>> {
+    fn cost(&self, context: &mut Context) -> Result<CostSum> {
         keyed_cost(&self.keys, &self.values, context)
     }
 
@@ -464,7 +466,7 @@ impl Collection for Record {
 }
 
 impl Collection for Map {
-    fn cost(&self, context: &mut Context) -> Result<Option<Storage>> {
+    fn cost(&self, context: &mut Context) -> Result<CostSum> {
         keyed_cost(&self.keys, &self.values, context)
     }
 

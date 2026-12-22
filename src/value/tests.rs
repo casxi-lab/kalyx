@@ -301,6 +301,23 @@ fn test_only_kind_registers_and_constructs_without_central_enum_change() {
 }
 
 #[test]
+fn collection_kinds_reject_atom_payloads() {
+    // An atom under the descriptor of a collection kind would be a value of
+    // that kind without its payload, at an atom position of every container.
+    let mut ctx = make_context(Limits::new());
+    for kind in [KIND_TEXT, KIND_LIST, KIND_TUPLE, KIND_RECORD, KIND_MAP] {
+        let error = Value::from_atom(kind, Truth::True, &mut ctx).unwrap_err();
+        assert_eq!(
+            error.kind(),
+            ErrorKind::Fault(FaultKind::Unsupported),
+            "{}",
+            kind.name()
+        );
+    }
+    assert_eq!(ctx.work_used(), 0);
+}
+
+#[test]
 fn all_four_reserved_slots_are_unconstructible_with_unsupported() {
     let expected: [(&str, u8, &str); 4] = [
         ("quantity", 0xC0, "0.7"),

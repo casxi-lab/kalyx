@@ -10,19 +10,21 @@ use std::sync::atomic::{self, AtomicU64};
 use super::key::Key;
 use super::text::{char_count, char_offset, concat_text, text_slice};
 use super::tree::{
-    Atom, SliceBounds, Tree, add_cost, check_items, clone_items, concat_items, container,
+    Atom, CostSum, SliceBounds, Tree, add_cost, check_items, clone_items, concat_items, container,
     copy_items, copy_range, cost_items, cost_range, eq_items, equal_items, find_key,
     has_repeated_key, slice_bounds, sorted_order, stored_equal_items,
 };
 use super::{Collection, List, Map, MapKey, Record, Text, Tuple, keyed_total, sequence_total};
+use crate::coefficient::Rationals;
 use crate::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
 use crate::number::{Integer, Rational};
+use crate::polynomial::PolynomialRing;
 use crate::term::Term;
 use crate::test_support::{Sequence, case};
-use crate::value::{KIND_LIST, KindDescriptor, Value};
+use crate::value::{ErasedPolynomial, KIND_LIST, KindDescriptor, Value};
 use crate::{
     Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitScope, Limits, Result,
-    Truth,
+    Truth, parse,
 };
 
 /// The atoms of these tests. Numbers are decided classes, symbols are not,
@@ -576,7 +578,7 @@ mod costs {
     }
 
     #[test]
-    fn answer_none_when_a_sum_overflows() {
+    fn name_the_component_that_overflows() {
         let huge = Model::Atom(Item::Huge);
         for model in [
             Model::List(vec![huge.clone()]),
@@ -584,20 +586,27 @@ mod costs {
             Model::Tuple(vec![Model::List(vec![huge.clone(), huge])]),
         ] {
             let mut context = context(1_000);
-            assert!(
-                cost_items(&[build(&model)], &mut context)
-                    .unwrap()
-                    .is_none(),
+            assert_eq!(
+                cost_items(&[build(&model)], &mut context).unwrap(),
+                Err(LimitField::StorageBytes),
                 "{model:?}"
             );
         }
         let items = [Tree::Atom(Item::Huge), Tree::Atom(Item::Huge)];
-        assert!(
-            cost_range(&items, 0, 2, &mut context(1_000))
-                .unwrap()
-                .is_none()
+        assert_eq!(
+            cost_range(&items, 0, 2, &mut context(1_000)).unwrap(),
+            Err(LimitField::StorageBytes)
         );
-        assert!(add_cost(Storage::new(u64::MAX, 0), container()).is_none());
+        for (nodes, bytes, field) in [
+            (u64::MAX, 0, LimitField::Nodes),
+            (0, u64::MAX, LimitField::StorageBytes),
+            (u64::MAX, u64::MAX, LimitField::Nodes),
+        ] {
+            assert_eq!(
+                add_cost(Storage::new(nodes, bytes), container()),
+                Err(field)
+            );
+        }
     }
 
     #[test]
@@ -659,6 +668,36 @@ mod budgets {
         // One addition that exceeds both limits reports the nodes.
         let mut both = Context::new(limits(1, 8), CancelFlag::new());
         assert_eq!(stopped(&mut both), LimitField::Nodes);
+    }
+
+    /// The construction adds its parts one by one and reports the first
+    /// addition that exceeds a limit; the revalidation of the finished value
+    /// checks the whole cost, nodes first. Both refuse the same values.
+    #[test]
+    fn construction_reports_the_first_addition_that_exceeds_a_limit() {
+        let bit = || values::truth(Truth::True);
+        // The list costs (4, 21); the string alone takes it to (2, 19).
+        let items = [values::string("aaa"), bit(), bit()];
+        let whole = values::list(&items);
+        assert_eq!(whole.storage(), Storage::new(4, 21));
+        let narrow = || Context::new(limits(2, 10), CancelFlag::new());
+        let error = List::from_values(&items, &mut narrow()).unwrap_err();
+        assert_eq!(limit_of(&error), LimitField::StorageBytes);
+        let error = whole.clone_checked(&mut narrow()).unwrap_err();
+        assert_eq!(limit_of(&error), LimitField::Nodes);
+        let list = whole.as_list().unwrap().clone();
+        let error = Value::from_list(list, &mut narrow()).unwrap_err();
+        assert_eq!(limit_of(&error), LimitField::Nodes);
+
+        // The key of an entry is added before its value.
+        let entry = [(MapKey::Bool(true), bit())];
+        let whole = values::map(&entry);
+        assert_eq!(whole.storage(), Storage::new(2, 10));
+        let narrow = || Context::new(limits(1, 8), CancelFlag::new());
+        let error = Map::from_entries(&entry, &mut narrow()).unwrap_err();
+        assert_eq!(limit_of(&error), LimitField::StorageBytes);
+        let error = whole.clone_checked(&mut narrow()).unwrap_err();
+        assert_eq!(limit_of(&error), LimitField::Nodes);
     }
 
     #[test]
@@ -1229,6 +1268,16 @@ mod values {
         assert_eq!(limit_of(&error), LimitField::Nodes);
     }
 
+    /// The polynomial `text` in `x` over the rationals.
+    fn polynomial(text: &str) -> Value {
+        let mut context = wide();
+        let ring = PolynomialRing::new(Rationals, "x", &mut context).unwrap();
+        let term = parse(text, &mut context).unwrap();
+        let expanded = ring.expand(&term, &mut context).unwrap();
+        let erased = ErasedPolynomial::from_rationals(ring, expanded, &mut context).unwrap();
+        Value::from_polynomial(erased, &mut context).unwrap()
+    }
+
     #[test]
     fn atoms_answer_by_their_kinds() {
         let unknown = truth(Truth::Unknown);
@@ -1239,7 +1288,12 @@ mod values {
             (truth(Truth::True), number(1), Truth::False),
             (truth(Truth::True), unknown.clone(), Truth::Unknown),
             (symbol("x"), symbol("x"), Truth::True),
-            (symbol("x"), symbol("y"), Truth::False),
+            (symbol("x"), symbol("y"), Truth::Unknown),
+            (symbol("x"), number(1), Truth::Unknown),
+            (number(1), symbol("x"), Truth::Unknown),
+            (number(5), polynomial("5"), Truth::False),
+            (polynomial("x + 1"), polynomial("x + 1"), Truth::True),
+            (polynomial("x + 1"), polynomial("x + 2"), Truth::False),
         ] {
             assert_eq!(a.same(&b, &mut wide()).unwrap(), answer, "{a:?} and {b:?}");
             // A container of one atom answers as the atom does.
@@ -1251,6 +1305,45 @@ mod values {
         let right = list(&[number(7), unknown]);
         assert_eq!(compare(&left, &left), (Truth::Unknown, true));
         assert_eq!(compare(&left, &right), (Truth::False, false));
+        // Different symbols leave a list undecided and its stored form unequal.
+        let left = list(&[number(5), symbol("x")]);
+        let right = list(&[number(5), symbol("y")]);
+        assert_eq!(compare(&left, &right), (Truth::Unknown, false));
+        let right = list(&[number(7), symbol("y")]);
+        assert_eq!(compare(&left, &right), (Truth::False, false));
+    }
+
+    /// The work of the constructors: one unit for every part, the nodes and
+    /// bytes of the result, and one unit for every step of the copies.
+    #[test]
+    fn constructors_charge_their_parts_their_cost_and_their_steps() {
+        let work = |run: &dyn Fn(&mut Context)| {
+            let mut context = wide();
+            run(&mut context);
+            context.work_used()
+        };
+        let text = Text::new("aé", &mut wide()).unwrap();
+        assert_eq!(work(&|c| drop(Text::new("aé", c).unwrap())), 1 + 11);
+        assert_eq!(
+            work(&|c| drop(Value::from_text(text.clone(), c).unwrap())),
+            2
+        );
+        for n in [0_u64, 1, 64, 128] {
+            let atoms: Vec<Value> = (0..n).map(|_| truth(Truth::True)).collect();
+            let inner = List::from_values(&atoms, &mut wide()).unwrap();
+            // n parts and the cost (1 + n, 8 + n); atoms are shared.
+            let built = work(&|c| drop(List::from_values(&atoms, c).unwrap()));
+            assert_eq!(built, n + (1 + n) + (8 + n), "{n} atoms");
+            let built = work(&|c| drop(Tuple::from_values(&atoms, c).unwrap()));
+            assert_eq!(built, n + (1 + n) + (8 + n), "{n} atoms");
+            // One traversal, n steps and the end, and one unit for the value.
+            let cached = work(&|c| drop(Value::from_list(inner.clone(), c).unwrap()));
+            assert_eq!(cached, (n + 1) + 1, "{n} atoms");
+            // One part, the cost (2 + n, 16 + n) and the copy of the inner list.
+            let nested = [Value::from_list(inner, &mut wide()).unwrap()];
+            let built = work(&|c| drop(List::from_values(&nested, c).unwrap()));
+            assert_eq!(built, 1 + (2 + n) + (16 + n) + (n + 1), "{n} atoms");
+        }
     }
 
     #[test]
@@ -1779,9 +1872,21 @@ mod incremental {
         let error = Record::from_entries(&named, &mut unlimited());
         overflows(&error.unwrap_err(), LimitField::StorageBytes);
         // The traversal that computes the cached cost finds the overflow too.
-        let list = List(vec![Tree::Atom(weight(1, u64::MAX))]);
-        let error = Value::from_list(list, &mut unlimited()).unwrap_err();
-        overflows(&error, LimitField::StorageBytes);
+        for (nodes, bytes, field) in [
+            (1, u64::MAX, LimitField::StorageBytes),
+            (u64::MAX, 1, LimitField::Nodes),
+            (u64::MAX, u64::MAX, LimitField::Nodes),
+        ] {
+            let items = || vec![Tree::Atom(weight(nodes, bytes))];
+            let error = Value::from_list(List(items()), &mut unlimited()).unwrap_err();
+            overflows(&error, field);
+            let map = Map {
+                keys: vec![MapKey::Bool(true)],
+                values: items(),
+            };
+            let error = Value::from_map(map, &mut unlimited()).unwrap_err();
+            overflows(&error, field);
+        }
     }
 }
 
@@ -1798,7 +1903,7 @@ mod depth_independence {
     }
 
     impl Collection for Probe {
-        fn cost(&self, context: &mut Context) -> Result<Option<Storage>> {
+        fn cost(&self, context: &mut Context) -> Result<CostSum> {
             self.calls.set(self.calls.get() + 1);
             self.list.cost(context)
         }
