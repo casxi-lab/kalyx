@@ -164,8 +164,9 @@ fn covered_kind(kind: KindDescriptor) -> Result<CoveredKind> {
 }
 
 /// The content of `value` after the checks that the decoder will make, in the
-/// order in which it makes them: a value that passes can be decoded again
-/// under the same limits. Charges nothing.
+/// order in which it makes them, so that what is encoded under some limits is
+/// decoded under them too, as far as `max_input_bytes` and `max_work` allow.
+/// Charges nothing.
 fn admitted_payload<'a>(value: &'a Value, context: &Context) -> Result<Payload<'a>> {
     let payload = match covered_kind(value.descriptor())? {
         CoveredKind::Number => Payload::Number(admitted_number(value, context)?),
