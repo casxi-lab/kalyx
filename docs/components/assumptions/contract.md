@@ -90,7 +90,9 @@ Each `Property` variant denotes an exact union of these six witness classes:
   `BTreeMap<String, u8>` ordered by symbol name
   ([convention 8](../../conventions/public-api.md#8-determinism)).
 - **Canonical representation.** Unconstrained symbols (`mask == 63`) are
-  omitted from the map, and every stored entry satisfies $1 \le \text{mask} < 63$.
+  omitted from the map, and every stored entry satisfies $1 \le \text{mask} < 63$;
+  only 26 of these masks are constructible, the non-empty intersections of the
+  nine property masks and of their complements other than 63.
   Therefore structural equality agrees with logical equivalence over the
   six-class model
   ([convention 14](../../conventions/public-api.md#14-canonical-representation-and-equality)).
@@ -117,6 +119,10 @@ Each `Property` variant denotes an exact union of these six witness classes:
   - `nodes = len + 1` (saturating at `u64::MAX`)
   - `bytes = 8 + sum(name.len() + 1)` over stored symbol names (saturating at
     `u64::MAX`)
+- **Storage formula of a query answer.** The answer of a query stored as a value
+  (`query`, `0x0A`) costs $(1, 1)$, which covers its truth value and evidence, plus
+  the cost of its condition when it has one, plus that of its scope. The formula is
+  fixed ahead of the encoding of values; `QueryAnswer` has no `StorageCost` yet.
 - **Work and storage checks.**
   - `Assumptions::with` charges `1 + name.len()` work units before name
     validation, checks consistency, and validates the candidate `Storage`

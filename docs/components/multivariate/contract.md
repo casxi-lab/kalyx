@@ -583,6 +583,14 @@ polynomial inspectors, perform pure bounded reads and omit `context`.
   degree. At $n = 1$ this agrees identically with `PolynomialRing::storage`;
   at $n = 0$ zero is `(1, 4)` and a nonzero constant costs `K::measure(c)`.
   `CoefficientRing::measure` reads `storage` without charging.
+- **Storage cost of a ring and of a stored polynomial.** A `MultivariateRing` of
+  $n$ variables stored as a value (`multivariate-ring`, wire tag `0x0B`) costs
+  $(n + 1, \sum_{i=1}^n \mathrm{len}(x_i) + 1)$: a node for each name and one for
+  the ring with its order. A polynomial stored together with its ring
+  (`multivariate-polynomial`, `0x0C`) costs
+  $(n, \sum_{i=1}^n \mathrm{len}(x_i))$ for the names plus
+  `MultivariateRing::storage` of the polynomial. Both formulas are fixed ahead of
+  the encoding of values; neither type has a `StorageCost` yet.
 - **Powers, evaluation and parent checks.** `power` sets $a^0 = 1$ for every
   polynomial $a$, including $0^0 = 1$, and $0^k = 0$ for $k \ge 1$;
   `evaluate` sets $c^0 = 1$ for every coefficient element $c$, including

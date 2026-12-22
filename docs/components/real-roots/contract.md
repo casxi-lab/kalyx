@@ -827,7 +827,9 @@ Each operation is registered in the single dispatch table of
   `LimitScope::Value`: `RealRoots::storage()` is `1` node plus `variable.len()`
   bytes plus the sum of `RealRoot::storage()` (`1` header node, endpoint
   storage, multiplicity byte cost, and any defining-polynomial storage) over its
-  roots. `RealAlgebraic::storage()` is `(1, 4) + q.storage()` for a rational
+  roots. `RootCount::storage()` is
+  `(1, bit_length(distinct) + bit_length(with_multiplicity) + 8)`.
+  `RealAlgebraic::storage()` is `(1, 4) + q.storage()` for a rational
   $q$, and `(1, bit_length(index) + 4) + polynomial_storage_no_var(minpoly) + lower.storage() + upper.storage()`
   for an irrational value. `ComplexAlgebraic::storage()` is `r.storage()` for a
   real value `r`, and
@@ -835,7 +837,10 @@ Each operation is registered in the single dispatch table of
   for a non-real value; `ComplexRoot::storage()` is
   `(1, bit_length(multiplicity) + 4) + value.storage()`, and
   `ComplexRoots::storage()` is `(1, variable.len())` plus the sum over its
-  roots. Temporary Sturm remainder sequences, isolation
+  roots. `FieldElement::storage()` is
+  `(1, 4) + field.storage() + field.measure(element)`, with the
+  [storage of a number field and the measure of its elements](../numbers/contract.md#number-fields).
+  Temporary Sturm remainder sequences, isolation
   worklists, interpolation tables, bisection bounds, and iterative evaluation
   stacks check accumulated storage at `LimitScope::Temporary` and restore
   context marks on both success and failure.

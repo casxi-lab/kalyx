@@ -641,6 +641,33 @@ contract and are not named in `MultivariateFactorization`.
   execution with `Context::mark` / `Context::restore` so `Context::retained()`
   is restored unchanged on any error or interruption.
 
+### Storage cost of a stored result
+
+A result kept as a [value](../value/contract.md) costs the sum of its fields,
+without an outer node. $\ell$ is the length in bytes of the variable name,
+$\lvert x \rvert$ a bit length, and `ring.storage` the
+[cost of a polynomial](../../architecture.md#storage-bytes) in its ring; $n$ and
+$\sum \ell_i$ are the number and the summed name lengths of the variables of a
+multivariate ring.
+
+| Value kind | Cost |
+| --- | --- |
+| `divrem` (`0x01`) | `quotient` + `remainder`, both terms |
+| `gcdex` (`0x02`) | `left` + `right` + `gcd`, all terms |
+| `squarefree` (`0x03`), `factorization` (`0x07`) | `leading` + for each factor `ring.storage(factor)` $+ (1, \lvert m \rvert + 4)$ with $m$ its multiplicity; $+ (0, \ell)$ when there is no factor |
+| `partial-fractions` (`0x08`) | `ring.storage(polynomial)` + for each term its numerator and base $+ (1, \lvert e \rvert + 4)$ with $e$ its power + the conditions; $+ (0, \ell)$ when the polynomial part is zero and there is neither a term nor a condition |
+| `rational-function` (`0x09`) | `ring.storage(numerator)` + `ring.storage(denominator)` + the conditions |
+| `multivariate-division` (`0x0D`) | $(n, \sum \ell_i)$ + the quotients + the remainder |
+| `multivariate-factorization` (`0x0E`) | $(n, \sum \ell_i)$ + `leading` + for each factor `ring.storage(factor)` $+ (1, \lvert m \rvert + 4)$ |
+
+The added $(0, \ell)$ and $(n, \sum \ell_i)$ charge the variable names once when
+nothing else does, so that the length of an [encoding](../encoding/contract.md)
+stays within a constant times the cost. The formulas are fixed ahead of the
+encoding of values: the results have no `StorageCost` yet, and the totals that
+their constructors check at `LimitScope::Value` leave out the added $(0, \ell)$ and
+the names of a multivariate division, so a result at the edge of a limit may be
+constructed and still be too large to store as a value.
+
 ## Display
 
 Ten answer value kinds (`divrem`, `gcdex`, `squarefree`, `factorization`,
@@ -1150,4 +1177,6 @@ For command-entry dispatch, slice replay, resource boundaries, cancellation,
 
 ## Current deviations
 
-None: the code and the tests follow every rule above.
+None: the code and the tests follow every rule above. The
+[storage costs of stored results](#storage-cost-of-a-stored-result) are planned
+with the encoding of values.
