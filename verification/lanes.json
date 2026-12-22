@@ -74,6 +74,14 @@
       ],
       "modules": [],
       "budget": 900
+    },
+    {
+      "name": "encoding",
+      "components": [
+        "Encoding"
+      ],
+      "modules": [],
+      "budget": 900
     }
   ]
 }
