@@ -102,64 +102,74 @@ def runIn {A : Type} (s : Kalyx.Spec.Context.CoreState) (amounts : List Nat)
   | (some f, s') => (.contextFailure f, s')
   | (none, s') => (EncOutcome.ofDec r, s')
 
-/-- Checked Part 1 data-value encoder: checks that `v.canonicalize` fits the
-body limits of `L` (reporting the exact exceeded `LimitField`) and that the
-emitted byte length fits `L.maxOutputBytes` before returning `encode v`. -/
-def encodeChecked (L : Limits) (v : Part1Value) : Dec (List Byte) :=
-  let c := v.canonicalize
-  match c.checkClassFits L with
+/-- Checked Part 1 data-value encoder: checks that the fields and the depth of
+`v.canonicalize` fit `L`, that the storage cost `held` of the value at hand fits
+the node and storage budgets (reporting the exact exceeded `LimitField`), and
+that the emitted byte length fits `L.maxOutputBytes` before returning `encode v`.
+
+`held` is a parameter since the value at hand and the decoded value may be
+isolated by different intervals, whose endpoints are charged but not encoded; for
+every other kind it is the cost of `v.canonicalize`. The limits of validating the
+value again are not checked: the encoder does not repeat that computation. -/
+def encodeChecked (M : Reval) (held : Storage) (L : Limits) (v : Part1Value) :
+    Dec (List Byte) :=
+  match v.canonicalize.checkClassFits M (wireLimits L) with
   | some f => .error (.resourceLimit f)
   | none =>
-    if L.maxNodes < c.cost.nodes then .error (.resourceLimit .nodes)
-    else if L.maxStorageBytes < c.cost.bytes then .error (.resourceLimit .storageBytes)
+    if L.maxNodes < held.nodes then .error (.resourceLimit .nodes)
+    else if L.maxStorageBytes < held.bytes then .error (.resourceLimit .storageBytes)
     else
       let out := encode v
       if L.maxOutputBytes < out.length then .error (.resourceLimit .outputBytes)
       else .ok out
 
-/-- Checked stored-value encoder: checks payload body limits (reporting the
-exact exceeded `LimitField`) and `L.maxOutputBytes` before returning
+/-- Checked stored-value encoder: the checks of `encodeChecked` on the payload,
+whose value at hand costs `held`, and `L.maxOutputBytes` before returning
 `encodeStored s`. -/
-def encodeStoredChecked (L : Limits) (s : Stored) : Dec (List Byte) :=
-  let c := s.payload.canonicalize
-  match c.checkClassFits L with
+def encodeStoredChecked (M : Reval) (held : Storage) (L : Limits) (s : Stored) :
+    Dec (List Byte) :=
+  match s.payload.canonicalize.checkClassFits M (wireLimits L) with
   | some f => .error (.resourceLimit f)
   | none =>
-    if L.maxNodes < c.cost.nodes then .error (.resourceLimit .nodes)
-    else if L.maxStorageBytes < c.cost.bytes then .error (.resourceLimit .storageBytes)
+    if L.maxNodes < held.nodes then .error (.resourceLimit .nodes)
+    else if L.maxStorageBytes < held.bytes then .error (.resourceLimit .storageBytes)
     else
       let out := encodeStored s
       if L.maxOutputBytes < out.length then .error (.resourceLimit .outputBytes)
       else .ok out
 
-/-- Context-accounted Part 1 data-value encoder. -/
-def encodeIn (sig : Schedule Part1Value) (s : Kalyx.Spec.Context.CoreState)
+/-- Context-accounted Part 1 data-value encoder of a value at hand that costs
+`held`. -/
+def encodeIn (M : Reval) (held : Storage) (sig : Schedule Part1Value)
+    (s : Kalyx.Spec.Context.CoreState)
     (obs : Nat -> Kalyx.Spec.Context.Observations) (v : Part1Value) :
     Prod (EncOutcome (List Byte)) Kalyx.Spec.Context.CoreState :=
   let L := contextLimitsToValue s.limits
-  runIn s (sig.amounts L v) obs (encodeChecked L v)
+  runIn s (sig.amounts L v) obs (encodeChecked M held L v)
 
-/-- Context-accounted stored-value encoder. -/
-def encodeStoredIn (sig : Schedule Stored) (s : Kalyx.Spec.Context.CoreState)
+/-- Context-accounted stored-value encoder of a payload at hand that costs
+`held`. -/
+def encodeStoredIn (M : Reval) (held : Storage) (sig : Schedule Stored)
+    (s : Kalyx.Spec.Context.CoreState)
     (obs : Nat -> Kalyx.Spec.Context.Observations) (x : Stored) :
     Prod (EncOutcome (List Byte)) Kalyx.Spec.Context.CoreState :=
   let L := contextLimitsToValue s.limits
-  runIn s (sig.amounts L x) obs (encodeStoredChecked L x)
+  runIn s (sig.amounts L x) obs (encodeStoredChecked M held L x)
 
 /-- Context-accounted Part 1 data-value decoder. -/
-def decodeIn (sig : Schedule (List Byte)) (s : Kalyx.Spec.Context.CoreState)
+def decodeIn (M : Reval) (sig : Schedule (List Byte)) (s : Kalyx.Spec.Context.CoreState)
     (obs : Nat -> Kalyx.Spec.Context.Observations) (bs : List Byte) :
     Prod (EncOutcome Part1Value) Kalyx.Spec.Context.CoreState :=
   let L := contextLimitsToValue s.limits
-  runIn s (sig.amounts L bs) obs (decode L bs)
+  runIn s (sig.amounts L bs) obs (decode M L bs)
 
 /-- Context-accounted stored-value decoder. -/
-def decodeStoredIn (sig : Schedule (List Byte)) (s : Kalyx.Spec.Context.CoreState)
+def decodeStoredIn (M : Reval) (sig : Schedule (List Byte)) (s : Kalyx.Spec.Context.CoreState)
     (obs : Nat -> Kalyx.Spec.Context.Observations) (verify : Part1Value -> Bool)
     (bs : List Byte) :
     Prod (EncOutcome Stored) Kalyx.Spec.Context.CoreState :=
   let L := contextLimitsToValue s.limits
-  runIn s (sig.amounts L bs) obs (decodeStored L verify bs)
+  runIn s (sig.amounts L bs) obs (decodeStored M L verify bs)
 
 end Kalyx.Spec.Encoding
 

@@ -109,7 +109,10 @@ real/complex algebraic canonical identity (`0x10`, `0x11`, `0x19`, `0x1A`):
 * real and complex algebraic values with equal `(minPoly, rootIndex)` and
   arbitrary transient isolating intervals or root boxes are `Same`, produce
   byte-identical encodings and identical digests, and always decode with
-  `isolatingHint = none`. -/
+  `isolatingHint = none`. The root index is the one that the encoding writes; for
+  `complex-algebraic` it counts all roots in ascending `(Re, Im)` order even when
+  the value is real, so a real root and a non-real root of one polynomial never
+  share an index. -/
 def Binary64AndAlgebraicCanonicalIdentity : Prop :=
   (forall (b : FiniteBinary64),
     (encode (.binary64 b)).length = 10 /\
@@ -118,9 +121,9 @@ def Binary64AndAlgebraicCanonicalIdentity : Prop :=
       (hNeg : isFiniteBinary64Bits 0x8000000000000000 = true),
     Ne (encode (.binary64 (FiniteBinary64.mk 0x0000000000000000 hPos)))
        (encode (.binary64 (FiniteBinary64.mk 0x8000000000000000 hNeg)))) /\
-  (forall (L : Limits) (bits : Nat),
+  (forall (M : Reval) (L : Limits) (bits : Nat),
     10 <= L.maxInputBytes -> bits < 2 ^ 64 -> binary64Exponent bits = 0x7FF ->
-    decode L (version :: 0x4C :: encodeU64BE bits) = .error .invalid) /\
+    decode M L (version :: 0x4C :: encodeU64BE bits) = .error .invalid) /\
   (forall (fl : AlgFlavor) (mp : AlgMinPoly) (ri : Nat) (h1 h2 : Option IsolatingBox),
     Part1Value.Same (.algebraic fl (AlgNumber.mk mp ri h1))
                     (.algebraic fl (AlgNumber.mk mp ri h2)) /\
@@ -129,8 +132,8 @@ def Binary64AndAlgebraicCanonicalIdentity : Prop :=
     forall (D : Type) (hash : List Byte -> D),
       digest hash (.algebraic fl (AlgNumber.mk mp ri h1)) =
         digest hash (.algebraic fl (AlgNumber.mk mp ri h2))) /\
-  (forall (L : Limits) (bs : List Byte) (fl : AlgFlavor) (a : AlgNumber),
-    decode L bs = .ok (.algebraic fl a) -> a.isolatingHint = none /\ a.minPoly.Canonical)
+  (forall (M : Reval) (L : Limits) (bs : List Byte) (fl : AlgFlavor) (a : AlgNumber),
+    decode M L bs = .ok (.algebraic fl a) -> a.isolatingHint = none /\ a.minPoly.Canonical)
 
 end Kalyx.Statements.Encoding
 
