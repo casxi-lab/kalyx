@@ -1446,85 +1446,85 @@
       "name": "Kalyx.Statements.Enclosures.RealEnclosuresAndRounding",
       "theorem": "Kalyx.Proofs.Enclosures.Arithmetic.realEnclosuresAndRounding",
       "module": "Kalyx.Proofs.Enclosures.Arithmetic",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Enclosures.IntervalArithmeticInclusion",
       "theorem": "Kalyx.Proofs.Enclosures.Arithmetic.intervalArithmeticInclusion",
       "module": "Kalyx.Proofs.Enclosures.Arithmetic",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Enclosures.ComplexRectangleInclusion",
       "theorem": "Kalyx.Proofs.Enclosures.Arithmetic.complexRectangleInclusion",
       "module": "Kalyx.Proofs.Enclosures.Arithmetic",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Enclosures.MonotoneKernelsInclusion",
       "theorem": "Kalyx.Proofs.Enclosures.Arithmetic.monotoneKernelsInclusion",
       "module": "Kalyx.Proofs.Enclosures.Arithmetic",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Enclosures.SeriesRemainderAndTaylorBounds",
       "theorem": "Kalyx.Proofs.Enclosures.Series.seriesRemainderAndTaylorBounds",
       "module": "Kalyx.Proofs.Enclosures.Series",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Enclosures.EvaluatorErrorBounds",
       "theorem": "Kalyx.Proofs.Enclosures.Series.evaluatorErrorBounds",
       "module": "Kalyx.Proofs.Enclosures.Series",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Enclosures.SummationLoopAndProgress",
       "theorem": "Kalyx.Proofs.Enclosures.Series.summationLoopAndProgress",
       "module": "Kalyx.Proofs.Enclosures.Series",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Enclosures.ElementarySeriesContracts",
       "theorem": "Kalyx.Proofs.Enclosures.Series.elementarySeriesContracts",
       "module": "Kalyx.Proofs.Enclosures.Series",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Enclosures.DomainClassificationAndRoot",
       "theorem": "Kalyx.Proofs.Enclosures.Domains.domainClassificationAndRoot",
       "module": "Kalyx.Proofs.Enclosures.Domains",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Enclosures.ExpAndDomainOutcomes",
       "theorem": "Kalyx.Proofs.Enclosures.Domains.expAndDomainOutcomes",
       "module": "Kalyx.Proofs.Enclosures.Domains",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Enclosures.KernelAccountingAndCancellation",
       "theorem": "Kalyx.Proofs.Enclosures.Accounting.kernelAccountingAndCancellation",
       "module": "Kalyx.Proofs.Enclosures.Accounting",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Enclosures.PreValidationAndRollback",
       "theorem": "Kalyx.Proofs.Enclosures.Accounting.preValidationAndRollback",
       "module": "Kalyx.Proofs.Enclosures.Accounting",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Enclosures.ArithmeticAndKernelWitnesses",
       "theorem": "Kalyx.Proofs.Enclosures.Witnesses.arithmeticAndKernelWitnesses",
       "module": "Kalyx.Proofs.Enclosures.Witnesses",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Enclosures.SeriesAndAccountingWitnesses",
       "theorem": "Kalyx.Proofs.Enclosures.Witnesses.seriesAndAccountingWitnesses",
       "module": "Kalyx.Proofs.Enclosures.Witnesses",
-      "state": "planned"
+      "state": "proved"
     }
   ]
 }
