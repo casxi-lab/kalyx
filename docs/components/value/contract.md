@@ -182,7 +182,8 @@ and are never renumbered or reused.
   [multivariate contract](../multivariate/contract.md#rules); `evidence` in the
   [shared result types](../shared-results/contract.md#values); and the numerical
   kinds in the [numerical contract](../numerical/contract.md#charging-formulas).
-  `truth` costs `(1, 1)` and `binary64` `(1, 8)`. The
+  `truth` costs `(1, 1)` and `binary64` `(1, 8)`, and the collection kinds have
+  their [formulas](#storage-cost-formulas) below. The
   [specification of the encoding](../encoding/contract.md#formal-specification-partition)
   states the formulas of 16 kinds and takes those of the kinds with an opaque
   payload as a parameter.

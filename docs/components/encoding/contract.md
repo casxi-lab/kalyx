@@ -538,7 +538,8 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
   again nor carries isolating data.
 - **Order of the checks.** Within one value, decoding checks its fields, the
   limits of validating it again, its storage cost, trailing bytes, and last
-  whether the library can hold it.
+  whether the library can hold it. For the kinds that the code covers, the
+  [order of checks and charges](#order-of-checks-and-charges) adds the charges.
   - **Polynomials.** A `polynomial` (`0x4E`) is charged as it is read, since its
     number of terms is not fixed: the ring header, the limits of validating the
     prime modulus or the minimal polynomial again, the cost of the header, then the
@@ -585,7 +586,8 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
 ### Order of checks and charges
 
 The implemented entries check and charge in a fixed order, so the same input
-under the same limits gives the same outcome:
+under the same limits gives the same outcome. Within one value, decoding follows
+the [order for every kind](#receiving-checks-limits-and-error-mapping):
 
 - **Decoding** reads the version byte, the class byte of a stored value, and
   the tag; a fault there does not depend on any limit and charges nothing. It
@@ -648,10 +650,14 @@ functions of `src/encoding.rs`, `src/encoding/codes.rs`,
 | `encodeMathState`, `decodeMathStateByte`, and the pairs of `Truth`, `Evidence`, `Completeness` and `Guarantee` | `math_state_code`, `math_state_from_code`, and the pairs `truth_*`, `evidence_*`, `completeness_*` and `guarantee_*` | |
 | `StoredKind.byte`, `StoredKind.ofByte` | `StoredClass::code`, `stored_class_from_code` | |
 | `ReservedSlot.ofTag?`, `isPart1DataTag`, `classifyTopTag` | `resolve_constructible_tag`, `covered_kind` | `0x4F` (`assumption-scope`) is a tag of the specification that the Rust registry does not hold until the session environment registers it; until then it is unassigned, `FaultKind::InvalidEncoding`. |
-| `Part1Value.checkClassFits`, `Part1Value.FitsBody` | `admitted_payload`, `admitted_number` | The specification does not check `max_depth`; the term constructor does, so a `number` needs `max_depth` $\ge 1$. |
+| `Part1Value.checkClassFits`, `Part1Value.FitsBody` | `admitted_payload`, `admitted_number`; in decoding `Reader::natural` and `Term::number` | Both sides check the bits and the depth. A `number` has depth 1, so it needs `max_depth` $\ge 1$; a `binary64` has depth 0. |
+| `wireLimits` | none yet | The two covered kinds use the limits of the request only. The [fixed widths](#receiving-checks-limits-and-error-mapping) come with the kinds that hold an integer of such a type. |
+| `Reval` | none yet | The [parameter](#parameter-for-the-parts-outside-the-specification) has no part in the two covered kinds. It comes with the kinds that hold an opaque payload, a prime modulus, a minimal polynomial or an algebraic number. |
+| `Part1Value.checkRecheck`, `Part1Value.RecheckFits` | none yet | Decoding validates neither of the two covered kinds again; the check comes with `Reval`. |
+| `Accepted` | none yet | It holds for every `number` and every `binary64`. The check comes with the kinds that have [conditions](#values-that-the-library-can-hold) of this sort. |
 | `Part1Value.cost`, `ratCost` | `StorageCost` of `Rational`, `Term`, `Binary64Value` and `Value` | |
-| `encodeBody`, `encode`, `encodeChecked`, `encodeIn` | `write_payload`, `write_encoding`, `encode_value` | |
-| `encodeStored`, `encodeStoredChecked`, `encodeStoredIn` | `write_encoding`, `encode_stored` | |
+| `encodeBody`, `encode`, `encodeChecked`, `encodeIn` | `write_payload`, `write_encoding`, `encode_value` | The parameter `held`, the storage cost of the value at hand, is `Value::storage`. |
+| `encodeStored`, `encodeStoredChecked`, `encodeStoredIn` | `write_encoding`, `encode_stored` | The parameter `held` is `Value::storage` of the payload. |
 | `decodeValue`, `decodeBody`, `decode`, `decodeIn` | `read_version`, `read_value`, `decode_value` | |
 | `decodeStored`, `decodeStoredIn` | `decode_stored` with a `ResultVerifier` | |
 | `digest` | `value_digest`, `decode_value_with_digest` | The specification has the digest function as a parameter; here it is `sha256`. |
