@@ -23,7 +23,8 @@ library that compute: they return the faults `DivisionByZero`, `Syntax` and
 `Internal` and the request failures of the context, and the integer kernel,
 the prime fields and the residue rings of the exact numbers return
 `OutsideDomain` as well. The crate-internal pair check of the coefficient
-fields returns `VariableMismatch`; no layer of the library calls it yet.
+fields returns `VariableMismatch`; the comparison and the arithmetic of number
+field elements (`kalyx::real_roots::FieldElement`) call it.
 Real root isolation (`kalyx::real_roots`) returns `InvalidInterval` for
 reversed interval endpoints or a non-positive refinement width.
 The assumption system (`kalyx::assumptions`) returns
@@ -31,11 +32,12 @@ The assumption system (`kalyx::assumptions`) returns
 assumption scopes.
 Multivariate polynomial substitution (`msubs`) in the command entry returns
 `InvalidBinding` for a malformed or duplicate binding.
-`StaleEnvironment`, `DimensionMismatch`, `InvalidEncoding` and
-`VerificationFailure` are also defined in `FaultKind` (class `Input`) ahead
-of their first producers in release 0.3 (see
-[Components](../../architecture.md#components)); no operation of the library
-produces them yet.
+The value model (`kalyx::value`) returns `InvalidEncoding` for a binary64 bit
+pattern that is not finite and for a wire tag that no value kind has.
+`StaleEnvironment`, `DimensionMismatch` and `VerificationFailure` are also
+defined in `FaultKind` (class `Input`) ahead of their first producers in
+release 0.3 (see [Components](../../architecture.md#components)); no operation
+of the library produces them yet.
 The rings that are not fields and the maps return an outcome of their own
 inside `Ok`, such as `Inexact`, `NonUnit` or `NotInDomain`: an enum of the
 answer that refines a `MathState` for one operation, not a `Settled` value.
@@ -43,11 +45,14 @@ An error carries
 the [cause frames](#cause-frames) that `Error::frames` lists: the command
 entry adds the entry frame to the errors of the entries of the operand
 table, of the reading of the operands and of the operation itself, and an
-error that concerns no operand has none; no operation of this release adds
-a nested frame, which the unit tests of the command entry build. The first
-public method that returns `Settled` comes with a later release. The
-crate-internal channel and its boundaries, and the cause frames, are
-exercised by the unit tests of `src/error.rs`.
+error that concerns no operand has none; an operation that enters a nested
+category, such as `alg-at` or `contains`, adds a [nested frame](#cause-frames).
+Public functions such as `factor_univariate` and `partial_fractions` of
+`kalyx::algebra` return `Settled`, and so do the
+[command entry](../command/contract.md) and the
+[numerical kernel](../numerical/contract.md). The crate-internal channel and
+its boundaries, and the cause frames, are exercised by the unit tests of
+`src/error.rs`.
 
 ## Interface
 
@@ -116,9 +121,8 @@ add cause frames and for methods with states:
   `&'static str` and stores it as an owned string, and
   `Error::with_outer_frame(frame)`, which puts `frame` before the cause
   frames of an error and changes nothing else. The command entry calls them
-  to add the entry frame of an error, and an operation that enters a fixed
-  step of the library is to add the frames after it; no operation of this
-  release does;
+  to add the entry frame of an error, and the operations that enter a nested
+  category call them to add the frame after it;
 - the internal channel `Run<T>`, a `Result` whose error type `Halt` is either
   `Error(Error)` or `Stop(MathState, Cap)`, with `From<Error> for Halt`;
 - `Cap` and its diagnostic text `Cap::message`;
@@ -325,12 +329,12 @@ scope, the allowed value and the amount.
 - The [command entry](../command/contract.md#the-outcome) adds the entry
   frame, for the operand in which the error arose, to the errors of the
   entries of the operand table, of the reading of the operands and of the
-  operation itself; an error that concerns no operand has none. An
-  operation that enters a fixed step of the library is to add the frames
-  after it, by the list of nested categories of the
-  [fallback line](../command/contract.md#the-fallback-line); no operation of
-  this release does. An error of a library function that is called directly
-  has no frame.
+  operation itself; an error that concerns no operand has none. The
+  operations that enter another operation or a fixed step of the library add
+  the frame after it, by the list of nested categories of the
+  [fallback line](../command/contract.md#the-fallback-line): `alg-at`,
+  `field-value`, `contains`, `rel-and`, `rel-or` and `rel-not`. An error of a
+  library function that is called directly has no frame.
 
 ### Bounds set by a machine width
 
@@ -430,7 +434,7 @@ column, for their first producer:
 | `InvalidInterval` | `FaultKind::InvalidInterval`, a feature kind appended under the same name | real root isolation, and real sets and inequalities, 0.2 |
 | `StaleEnvironment` | `FaultKind::StaleEnvironment`, appended under the same name (class `Input`; no producer implemented yet) | session environment receiver re-validation, 0.3 |
 | `DimensionMismatch` | `FaultKind::DimensionMismatch`, appended under the same name (class `Input`; no producer implemented yet) | iteration enumeration position check, 0.3 |
-| — (new in kalyx) | `FaultKind::InvalidEncoding`, appended for malformed or non-canonical encoded bytes (class `Input`; no producer implemented yet) | value encoding decoding, 0.3 |
+| — (new in kalyx) | `FaultKind::InvalidEncoding`, appended for malformed or non-canonical encoded bytes (class `Input`) | the value model (binary64 bit patterns and wire tags), 0.3 |
 | — (new in kalyx) | `FaultKind::VerificationFailure`, appended for decoded values failing structural or certificate verification (class `Input`; no producer implemented yet) | value encoding decoding, 0.3 |
 | `InvalidMatrix`, `SingularMatrix` | feature kinds, appended under the same names | exact rational matrices and linear systems, 0.4 |
 | `FactorizationFailure`, `RootIsolationFailure` | `FaultKind::Internal` when a self-check fails; `MathState::NotApplicable` when the method legitimately gives up | polynomial factorization and real root isolation, 0.2 |
@@ -514,8 +518,9 @@ subset of Rust that Charon and Aeneas translate into Lean 4. `settle`,
 `evaluation_stop` and `Cap::message` are each one `match` on an argument taken
 by value, and `From<Error> for Halt` is one constructor. None has a loop,
 closure, combinator, function value, borrow or `?`, and the only allocation is
-the owned string of `Cap::message`, built by `String::from`. They have not
-been extracted: no proof target is registered for them yet.
+the owned string of `Cap::message`, built by `String::from`. In a trial run the
+pinned tools translate all four without a change of the source; no proof target
+is registered for them yet, so the gate does not extract them.
 
 The cause frames are written for the subset as well, and the qualification
 cases of the proof tooling cover part of their shapes. A frame stores its
@@ -538,7 +543,7 @@ under `cargo xtask check`, rejects every function that returns it, and an
 error without frames allocates nothing for them. A proof of `Error::frames`
 and `with_outer_frame` will need models of `Vec` and `Box`, as the frame
 table of the [context](../context/contract.md#extractability) does. They
-have not been extracted either.
+have not been extracted.
 
 The module list of the component, the files that the `subset` step of
 `cargo xtask check` checks against the provable subset and that
