@@ -378,8 +378,7 @@ all that read one. Every function that takes a context can also fail with
 `ResourceLimit` naming `max_work`, with `Cancelled` and with
 `DeadlineExceeded`, and every one that makes or copies a value with
 `ResourceLimit` naming `max_nodes` or `max_storage_bytes`. The tests are in
-`src/value/collection/tests.rs`; those of `resources::` are in
-`src/value/collection/tests/resources.rs`.
+`src/value/collection/tests.rs`.
 
 | Constructor | Result | Fault | Tests |
 | --- | --- | --- | --- |
@@ -845,8 +844,7 @@ The rest of each requirement is as in the reference.
 ## Testing obligations
 
 The value-model test suites (`src/value/tests.rs`,
-`src/value/collection/tests.rs`,
-`src/value/collection/tests/resources.rs`, `tests/value.rs`, and
+`src/value/collection/tests.rs`, `tests/value.rs`, and
 `checks/allocation/src/main.rs`) cover:
 
 1. **Extensible kind registration.** Adding a test-only value kind via the
