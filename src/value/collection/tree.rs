@@ -13,8 +13,9 @@
 //! fieldless enumeration: [`SliceBounds`], or the [`LimitField`] that an
 //! overflowing cost exceeds.
 //!
-//! A tree holds no cost: the cost of a value is cached once, in the envelope
-//! of [`Value`](crate::value::Value).
+//! A tree holds no cost: the cost of a value is computed once, when the
+//! [`Value`](crate::value::Value) is made, and cached in its envelope and
+//! beside its payload.
 
 use std::cmp::Ordering;
 
@@ -221,10 +222,7 @@ pub(super) fn copy_items<A: Atom>(
 /// time; the caller has checked that `lo <= hi <= items.len()`.
 #[cfg_attr(
     not(test),
-    expect(
-        dead_code,
-        reason = "the element and slice operations of release 0.3 call it"
-    )
+    expect(dead_code, reason = "the slice operation of release 0.3 calls it")
 )]
 pub(super) fn copy_range<A: Atom>(
     items: &[Tree<A>],
@@ -531,10 +529,7 @@ pub(super) fn cost_items<A: Atom>(items: &[Tree<A>], context: &mut Context) -> R
 /// a time; the caller has checked that `lo <= hi <= items.len()`.
 #[cfg_attr(
     not(test),
-    expect(
-        dead_code,
-        reason = "the element and slice operations of release 0.3 call it"
-    )
+    expect(dead_code, reason = "the slice operation of release 0.3 calls it")
 )]
 pub(super) fn cost_range<A: Atom>(
     items: &[Tree<A>],
@@ -684,13 +679,6 @@ fn same_keys_walk<K: Key>(a: &[K], b: &[K], context: &mut Context) -> Result<boo
 }
 
 /// The position of a key in strictly increasing keys; every comparison is charged.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the field and lookup accessors of release 0.3 call it"
-    )
-)]
 pub(super) fn find_key<K: Key>(
     keys: &[K],
     key: &K,

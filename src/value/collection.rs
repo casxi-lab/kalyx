@@ -12,6 +12,11 @@
 //! The traversals charge one unit for every step, and no charge depends on
 //! which atoms are shared.
 //!
+//! A container stores its elements as parts of one tree and not as
+//! [`Value`]s, so an accessor that reads one returns a copy and takes the
+//! context: it checks and charges the cost of the copy first, as a
+//! constructor does. Positions count from zero.
+//!
 //! The cost formulas and the complexity table are stated in the component
 //! contract, `docs/components/value/contract.md#collection-values`.
 
@@ -23,6 +28,8 @@ mod tree;
 
 use std::cmp::Ordering;
 use std::fmt;
+use std::slice;
+use std::vec;
 
 use crate::context::{Storage, StorageCost};
 use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result, Truth};
@@ -118,6 +125,44 @@ impl List {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+
+    /// A copy of the element at `position`, counted from zero.
+    ///
+    /// ```
+    /// use kalyx::context::CancelFlag;
+    /// use kalyx::value::{List, Value};
+    /// use kalyx::{Context, ErrorKind, FaultKind, Limits, Truth};
+    ///
+    /// let mut context = Context::new(Limits::new(), CancelFlag::new());
+    /// let no = Value::from_truth(Truth::False, &mut context)?;
+    /// let yes = Value::from_truth(Truth::True, &mut context)?;
+    /// let list = List::from_values(&[no, yes], &mut context)?;
+    /// assert_eq!(list.get(1, &mut context)?.as_truth(), Some(Truth::True));
+    /// let error = list.get(2, &mut context).unwrap_err();
+    /// assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Unsupported));
+    /// for item in list.iter(&mut context)? {
+    ///     assert!(item.as_truth().is_some());
+    /// }
+    /// # Ok::<(), kalyx::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// `Fault(Unsupported)` when the list has no element at `position`;
+    /// otherwise as [`Text::new`], for the cost of the element.
+    pub fn get(&self, position: usize, context: &mut Context) -> Result<Value> {
+        element(&self.0, position, context)
+    }
+
+    /// Copies of the elements, in their order.
+    ///
+    /// # Errors
+    ///
+    /// As [`Text::new`], for the cost of a copy of the whole list, which is
+    /// made before the first element is returned.
+    pub fn iter(&self, context: &mut Context) -> Result<vec::IntoIter<Value>> {
+        Ok(copies(&self.0, context)?.into_iter())
+    }
 }
 
 impl Tuple {
@@ -140,6 +185,26 @@ impl Tuple {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// A copy of the element at `position`, counted from zero.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(Unsupported)` when the tuple has no element at `position`;
+    /// otherwise as [`Text::new`], for the cost of the element.
+    pub fn get(&self, position: usize, context: &mut Context) -> Result<Value> {
+        element(&self.0, position, context)
+    }
+
+    /// Copies of the elements, in their order.
+    ///
+    /// # Errors
+    ///
+    /// As [`Text::new`], for the cost of a copy of the whole tuple, which is
+    /// made before the first element is returned.
+    pub fn iter(&self, context: &mut Context) -> Result<vec::IntoIter<Value>> {
+        Ok(copies(&self.0, context)?.into_iter())
     }
 }
 
@@ -174,6 +239,38 @@ impl Record {
     pub fn keys(&self) -> &[String] {
         &self.keys
     }
+
+    /// Copies of the values, in the order of their keys.
+    ///
+    /// # Errors
+    ///
+    /// As [`Text::new`], for the cost of a list of the values.
+    pub fn values(&self, context: &mut Context) -> Result<Vec<Value>> {
+        copies(&self.values, context)
+    }
+
+    /// A copy of the value whose key is `key`.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(Unsupported)` when the record has no such key; otherwise as
+    /// [`Text::new`], for the cost of the value.
+    pub fn get(&self, key: &str, context: &mut Context) -> Result<Value> {
+        // The search compares strings with strings: the copy of `key` is
+        // charged before it is made.
+        context.charge(charge_of_key(key.len() as u64))?;
+        value_of(&self.keys, &self.values, &key.to_owned(), context)
+    }
+
+    /// Copies of the entries, in the order of their keys.
+    ///
+    /// # Errors
+    ///
+    /// As [`Text::new`], for the cost of a copy of the whole record, which is
+    /// made before the first entry is returned.
+    pub fn iter(&self, context: &mut Context) -> Result<vec::IntoIter<(String, Value)>> {
+        Ok(entries(&self.keys, &self.values, context)?.into_iter())
+    }
 }
 
 impl Map {
@@ -204,6 +301,36 @@ impl Map {
     #[must_use]
     pub fn keys(&self) -> &[MapKey] {
         &self.keys
+    }
+
+    /// Copies of the values, in the order of their keys.
+    ///
+    /// # Errors
+    ///
+    /// As [`Text::new`], for the cost of a list of the values.
+    pub fn values(&self, context: &mut Context) -> Result<Vec<Value>> {
+        copies(&self.values, context)
+    }
+
+    /// A copy of the value whose key is `key`.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(Unsupported)` when the map has no such key; otherwise as
+    /// [`Text::new`], for the cost of the value.
+    pub fn get(&self, key: &MapKey, context: &mut Context) -> Result<Value> {
+        context.charge(1)?;
+        value_of(&self.keys, &self.values, key, context)
+    }
+
+    /// Copies of the entries, in the order of their keys.
+    ///
+    /// # Errors
+    ///
+    /// As [`Text::new`], for the cost of a copy of the whole map, which is
+    /// made before the first entry is returned.
+    pub fn iter(&self, context: &mut Context) -> Result<vec::IntoIter<(MapKey, Value)>> {
+        Ok(entries(&self.keys, &self.values, context)?.into_iter())
     }
 }
 
@@ -353,6 +480,106 @@ fn to_tree(value: &Value, context: &mut Context) -> Result<Tree<Value>> {
         return Ok(Tree::Map(keys, tree::copy_items(&map.values, context)?));
     }
     Ok(Tree::Atom(value.duplicate()))
+}
+
+/// The value whose stored form is a copy of `tree`, the inverse of
+/// [`to_tree`]: the cost of the tree is computed, checked and charged before
+/// the copy is made.
+fn from_tree(tree: &Tree<Value>, context: &mut Context) -> Result<Value> {
+    let cost = tree::cost_items(slice::from_ref(tree), context)?;
+    let cost = admitted(cost, context)?;
+    charge_copy(cost, context)?;
+    match tree {
+        Tree::Atom(value) => Ok(value.duplicate()),
+        Tree::Text(text) => Value::from_text(Text(text.clone()), context),
+        Tree::List(items) => {
+            let items = tree::copy_items(items, context)?;
+            Value::from_list(List(items), context)
+        }
+        Tree::Tuple(items) => {
+            let items = tree::copy_items(items, context)?;
+            Value::from_tuple(Tuple(items), context)
+        }
+        Tree::Record(keys, values) => {
+            let keys = tree::copy_keys(keys, context)?;
+            let values = tree::copy_items(values, context)?;
+            Value::from_record(Record { keys, values }, context)
+        }
+        Tree::Map(keys, values) => {
+            let keys = tree::copy_keys(keys, context)?;
+            let values = tree::copy_items(values, context)?;
+            Value::from_map(Map { keys, values }, context)
+        }
+    }
+}
+
+/// A copy of the element of `items` at `position`, counted from zero.
+fn element(items: &[Tree<Value>], position: usize, context: &mut Context) -> Result<Value> {
+    context.charge(1)?;
+    if position >= items.len() {
+        return Err(Error::new(
+            FaultKind::Unsupported,
+            None,
+            "the position is out of range",
+        ));
+    }
+    from_tree(&items[position], context)
+}
+
+/// A copy of the value whose key in `keys` is `key`.
+fn value_of<K: Key>(
+    keys: &[K],
+    values: &[Tree<Value>],
+    key: &K,
+    context: &mut Context,
+) -> Result<Value> {
+    match tree::find_key(keys, key, context)? {
+        Some(position) => from_tree(&values[position], context),
+        None => Err(Error::new(
+            FaultKind::Unsupported,
+            None,
+            "no entry has this key",
+        )),
+    }
+}
+
+/// Copies of all elements of `items`, after the cost of a list of them is
+/// checked.
+fn copies(items: &[Tree<Value>], context: &mut Context) -> Result<Vec<Value>> {
+    let cost = sequence_cost(items, context)?;
+    admitted(cost, context)?;
+    let mut values = Vec::with_capacity(items.len());
+    let mut index = 0;
+    while index < items.len() {
+        values.push(from_tree(&items[index], context)?);
+        index += 1;
+    }
+    Ok(values)
+}
+
+/// Copies of all entries of a record or map, after the cost of the container
+/// is checked.
+fn entries<K: Key>(
+    keys: &[K],
+    values: &[Tree<Value>],
+    context: &mut Context,
+) -> Result<Vec<(K, Value)>> {
+    let cost = keyed_cost(keys, values, context)?;
+    admitted(cost, context)?;
+    let mut entries = Vec::with_capacity(keys.len());
+    let mut index = 0;
+    while index < keys.len() {
+        context.charge(charge_of_key(keys[index].logical_bytes()))?;
+        let key = keys[index].copy();
+        entries.push((key, from_tree(&values[index], context)?));
+        index += 1;
+    }
+    Ok(entries)
+}
+
+/// The charge of a copy of a key of `bytes` bytes: one unit and its bytes.
+const fn charge_of_key(bytes: u64) -> u64 {
+    bytes.saturating_add(1)
 }
 
 /// A value at an atom position of a tree. Its cost is cached.
