@@ -143,7 +143,8 @@ variants follow the assigned ones, and any unassigned code fails with
 
 Decoding returns only values that a constructor of the library makes. An input
 with a canonical spelling whose value cannot exist fails with
-`FaultKind::InvalidEncoding`, after every limit has been checked:
+`FaultKind::InvalidEncoding`. The following is rejected only after every limit has
+been checked:
 
 - a symbol, a polynomial variable or a key of an assumption scope named `pi`,
   `i` or `undefined`;
@@ -152,9 +153,15 @@ with a canonical spelling whose value cannot exist fails with
   the degree of the number field;
 - a `query` whose truth value is not the one that its evidence establishes, or a
   `relation` that is `Complete` with a residual or incomplete without one;
-- a numerical value outside the [conditions](#numerical-values-0x40-to-0x43) of
-  its constructor;
+- a numerical value outside those [conditions](#numerical-values-0x40-to-0x43) of
+  its constructor that are checked last;
 - a payload of any other kind that is not the canonical payload of a value.
+
+Other conditions show in the fields themselves and are checked where these are
+read, before the limits that come later: the modulus of a prime field is at least
+2 and that of a residue ring at least 1, a residue lies strictly between zero and
+its modulus, and a numerical value meets the conditions that are checked while its
+fields are read.
 
 ### Maps (`0x48`) and typed keys
 
@@ -252,9 +259,13 @@ fraction is a signed numerator followed by its denominator, in lowest terms:
 - **Bits of a ball.** A ball keeps the precision that its endpoints were rounded
   to, which differs from the working bits when evaluation returns an enclosure
   that the caller bound; `RealBall::bits` reads it, so it is encoded.
-- **Conditions.** The tolerances of a `precision` are not negative and not both
-  zero, and its initial guard is at most its maximum guard. The bits of a ball
-  are positive and its endpoints are representable in them. A `rounded-real` is
+- **Conditions checked while the fields are read.** The bits of a `precision` and
+  of a `rounded-real` and the requested bits of a ball are positive. The lower
+  endpoint of a ball, in each part of a `complex-ball`, is at most the upper one,
+  and its working bits are at least its requested bits.
+- **Conditions checked last.** The tolerances of a `precision` are not negative and
+  not both zero, and its initial guard is at most its maximum guard. The bits of a
+  ball are positive and its endpoints are representable in them. A `rounded-real` is
   representable in its bits, and its relation is one that its rounding mode can
   give: a zero is always equal, since the exponent has no lower bound; `Down`
   never gives a greater value and `Up` never a smaller one; `TowardZero` never
@@ -503,7 +514,9 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
   isolation of a root, and the checks of a payload. They are subject to the same
   `Limits` and may need more than the value itself: the primality test of $p$
   works with integers of $2 \lvert p \rvert$ bits, so the field modulo 7 needs
-  `max_integer_bits` of at least 6. A limit exceeded there is an
+  `max_integer_bits` of at least 6, and the factorization of a polynomial of
+  degree 2 or more opens a frame, so a minimal polynomial of such a degree needs
+  `max_frames` of at least 1. A limit exceeded there is an
   `ErrorKind::ResourceLimit` like any other and is reported before the value is
   judged. The work of these checks is that of their computation and not linear in
   the size of the input. Encoding does not repeat them. An encoding made under some
@@ -513,8 +526,22 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
   again nor carries isolating data.
 - **Order of the checks.** Within one value, decoding checks its fields, the
   limits of validating it again, its storage cost, trailing bytes, and last
-  whether the library can hold it. An input that exceeds a limit and names a value
-  that cannot exist fails with `ResourceLimit`.
+  whether the library can hold it.
+  - **Polynomials.** A `polynomial` (`0x4E`) is charged as it is read, since its
+    number of terms is not fixed: the ring header, the limits of validating the
+    prime modulus or the minimal polynomial again, the cost of the header, then the
+    variable, then each term with its cost before the next one, and the name of the
+    variable when no term has charged it. Trailing bytes and the conditions checked
+    last follow. With `max_integer_bits` of 5, a polynomial modulo 7 with a zero
+    coefficient fails with `ResourceLimit`, since validating the modulus comes
+    first, and with 6 it fails with `InvalidEncoding`.
+  - **Two failures in one input.** A spelling that is not canonical and a condition
+    that shows in the fields fail with `InvalidEncoding` where they are read, also
+    when a later field exceeds a limit: a `real-ball` with the endpoints 1 and 0 and
+    100 working bits does so under `max_integer_bits` of 64. An input that exceeds
+    a limit and otherwise only breaks a
+    [condition checked after every limit](#values-that-the-library-can-hold) fails
+    with `ResourceLimit`.
 - **Exact error mapping.** Decoder rejections map strictly to four library
   error outcomes (never panicking and never returning `FaultKind::Internal`):
   - `ErrorKind::ResourceLimit` (with the corresponding `LimitField`): declared
@@ -554,7 +581,7 @@ is accounted for below without renumbering or reuse.
 | `ENC-R04` | Round trip | Active | Every canonical value within receiving `Limits` decodes to an equal value; prefix-free body decoding preserves trailing bytes. |
 | `ENC-R05` | Unique spelling | Active | Every accepted byte string equals the canonical re-encoding of the decoded value byte for byte; all non-canonical spellings are rejected with `FaultKind::InvalidEncoding`. |
 | `ENC-R06` | Rejection without panics | Active | Total panic-free decoder using checked constructors, verified by deterministic mutation tests and counting-allocator bounds tests. |
-| `ENC-R07` | Receiving limits | Active (adapted) | Enforces receiving bounds strictly through kalyx's 9-field `Limits` (`max_input_bytes`, `max_output_bytes`, `max_depth`, `max_nodes`, `max_storage_bytes`, `max_integer_bits`, `max_exponent`, `max_work`) before allocation; `max_frames` is unused because encoders and decoders use explicit stacks. |
+| `ENC-R07` | Receiving limits | Active (adapted) | Enforces receiving bounds strictly through kalyx's 9-field `Limits` (`max_input_bytes`, `max_output_bytes`, `max_depth`, `max_nodes`, `max_storage_bytes`, `max_integer_bits`, `max_exponent`, `max_work`) before allocation. Encoders and decoders use explicit stacks and open no frame, so `max_frames` bounds only [validating a value again](#receiving-checks-limits-and-error-mapping). |
 | `ENC-R08` | Re-verification of results | Active | Decoding a `VerifiableResult` (`0xD1`) runs the receiver's verifier; verification failure returns `FaultKind::VerificationFailure`, distinct from `InvalidEncoding` and `ResourceLimit`. |
 | `ENC-R09` | Content digests | Active | Fixed to SHA-256 (FIPS 180-4) over canonical data-value encoding bytes via the sole internal wrapper `src/digest.rs` (`sha256`, `Sha256Hasher`) over pinned `sha2 = "=0.11.1"` (`default-features = false`, compile-time software backend on hosts, enforced by `guard` and `kalyx-symbols`). |
 | `ENC-R10` | Snapshot format | Deferred (release 1.0) | Format byte `0xE0` is reserved in the disjoint tag space; environment snapshot encoding and decoding land in release 1.0. |
