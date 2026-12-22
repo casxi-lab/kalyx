@@ -179,6 +179,14 @@ def DDMulBound (mul : DoubleDoubleBits -> DoubleDoubleBits -> Option DoubleDoubl
           RelErrorBound z.value (x.value * y.value) eps)) /\
     (|x.value * y.value| <= (2 : Real) ^ (1022 : Int) -> (mul a b).isSome = true)
 
+/-- The method `f` with its answer on the single pair of operands `a0`, `b0`
+replaced by `r`. The statements use it to say on which operands an obligation
+binds a method. -/
+def answerAt (f : DoubleDoubleBits -> DoubleDoubleBits -> Option DoubleDoubleBits)
+    (a0 b0 : DoubleDoubleBits) (r : Option DoubleDoubleBits) :
+    DoubleDoubleBits -> DoubleDoubleBits -> Option DoubleDoubleBits :=
+  fun a b => if a = a0 /\ b = b0 then r else f a b
+
 end Kalyx.Spec.Binary64
 
 end

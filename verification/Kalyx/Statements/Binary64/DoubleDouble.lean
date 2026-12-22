@@ -11,8 +11,9 @@ path (`docs/components/binary64/contract.md`, FP-R09):
 * `DoubleDoubleNormalization`: the normal form, and that every stored number has
   it, with `+0` for a zero low part, whatever operation made it;
 * `DoubleDoubleErrorDomains`: the error constants and the magnitude domains of
-  addition, subtraction and multiplication, and what the obligations
-  `DDAddBound`, `DDSubBound` and `DDMulBound` reject.
+  addition, subtraction and multiplication, where the domains of the obligations
+  `DDAddBound`, `DDSubBound` and `DDMulBound` end, and what the obligations
+  reject.
 
 That the algorithms meet these obligations is part of the refinement of the code
 and is not claimed here.
@@ -72,23 +73,31 @@ def DoubleDoubleNormalization : Prop :=
 
 /-- The error constants and the domains of double-double arithmetic (`FP-R09`):
 1. the constants are `3 u^2 + 13 u^3` for addition and subtraction and `4 u^2`
-   for multiplication with `u = 2 ^ -53`, both below one; the completion domain
-   ends at `2 ^ 1022 = 2 ^ (emax - 1)`, and the relative error of a product is
-   bounded from `2 ^ -916 = 2 ^ (emin + 2 p)` on;
+   for multiplication with `u = 2 ^ -53`, both below one; the exponents of the
+   thresholds `2 ^ 1022` and `2 ^ -916` are `emax - 1` and `emin + 2 p`;
 2. the domains are not empty and their ends belong to them: there are stored
    operands with nonzero low parts inside, operands whose magnitudes total
    exactly `2 ^ 1022`, and operands whose product is exactly `2 ^ 1022` and
    exactly `2 ^ -916`;
 3. a method that meets the obligation of an addition gives, applied to the
    negated operand, one that meets the obligation of a subtraction with the same
-   constant;
-4. no method that never answers, that returns an unnormalized pair, that stores a
+   constant, and the other way round, so that every clause on additions below
+   binds subtractions too;
+4. the obligations bind up to the thresholds and not beyond them. A method
+   without an answer for `2^1021 + 2^1021 = 2^1022`, or for
+   `2^511 * 2^511 = 2^1022`, meets no obligation, whatever the constant; with one
+   operand replaced by the least stored number above it, a method may leave out
+   the answer and still meet its obligation. A method that answers `1` for
+   `2^-458 * 2^-458 = 2^-916` meets no obligation with a constant of at most one;
+   with one operand replaced by the greatest stored number below it, a method may
+   give that answer and still meet its obligation;
+5. no method that never answers, that returns an unnormalized pair, that stores a
    zero low part as `-0`, or that answers `1` for a zero sum or a zero product
    meets an obligation, whatever the constant;
-5. the constant zero meets the obligations with the constant `1` but not with
+6. the constant zero meets the obligations with the constant `1` but not with
    the published ones, and neither does the rounded sum or product of the high
    parts alone;
-6. a relative error `eps < 1` encloses the exact value around the computed one. -/
+7. a relative error `eps < 1` encloses the exact value around the computed one. -/
 def DoubleDoubleErrorDomains : Prop :=
   (ddAddError = 3 * (2 : Real) ^ (-106 : Int) + 13 * (2 : Real) ^ (-159 : Int) /\
     ddMulError = (2 : Real) ^ (-104 : Int) /\
@@ -104,8 +113,28 @@ def DoubleDoubleErrorDomains : Prop :=
       |x.value * y.value| = (2 : Real) ^ (1022 : Int)) /\
     (exists (a b : DoubleDoubleBits) (x y : DD), a.Standard x /\ b.Standard y /\
       |x.value * y.value| = (2 : Real) ^ (-916 : Int))) /\
-  (forall (add : DoubleDoubleBits -> DoubleDoubleBits -> Option DoubleDoubleBits) (eps : Real),
-    DDAddBound add eps -> DDSubBound (fun a b => add a (ddNegate b)) eps) /\
+  (forall (f : DoubleDoubleBits -> DoubleDoubleBits -> Option DoubleDoubleBits) (eps : Real),
+    (DDAddBound f eps -> DDSubBound (fun a b => f a (ddNegate b)) eps) /\
+    (DDSubBound f eps -> DDAddBound (fun a b => f a (ddNegate b)) eps)) /\
+  (forall (f : DoubleDoubleBits -> DoubleDoubleBits -> Option DoubleDoubleBits) (eps : Real),
+    (Not (DDAddBound (answerAt f (.mk 0x7fc0000000000000#64 0x0000000000000000#64)
+        (.mk 0x7fc0000000000000#64 0x0000000000000000#64) none) eps) /\
+      (DDAddBound f eps ->
+        DDAddBound (answerAt f (.mk 0x7fc0000000000000#64 0x0000000000000000#64)
+          (.mk 0x7fc0000000000000#64 0x0000000000000001#64) none) eps)) /\
+    (Not (DDMulBound (answerAt f (.mk 0x5fe0000000000000#64 0x0000000000000000#64)
+        (.mk 0x5fe0000000000000#64 0x0000000000000000#64) none) eps) /\
+      (DDMulBound f eps ->
+        DDMulBound (answerAt f (.mk 0x5fe0000000000000#64 0x0000000000000000#64)
+          (.mk 0x5fe0000000000000#64 0x0000000000000001#64) none) eps)) /\
+    ((eps <= 1 ->
+        Not (DDMulBound (answerAt f (.mk 0x2350000000000000#64 0x0000000000000000#64)
+          (.mk 0x2350000000000000#64 0x0000000000000000#64)
+          (some (.mk 0x3ff0000000000000#64 0x0000000000000000#64))) eps)) /\
+      (DDMulBound f eps ->
+        DDMulBound (answerAt f (.mk 0x2350000000000000#64 0x0000000000000000#64)
+          (.mk 0x2350000000000000#64 0x8000000000000001#64)
+          (some (.mk 0x3ff0000000000000#64 0x0000000000000000#64))) eps))) /\
   (forall eps : Real,
     (Not (DDAddBound (fun _ _ => none) eps) /\
       Not (DDSubBound (fun _ _ => none) eps) /\

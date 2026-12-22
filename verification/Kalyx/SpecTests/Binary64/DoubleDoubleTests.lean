@@ -44,6 +44,19 @@ meta def u : Rat := pow2 (-53)
 meta def addError : Rat := 3 * u * u + 13 * u * u * u
 meta def mulError : Rat := 4 * u * u
 
+/-- The addition without its last normalization. -/
+meta def unfinishedAdd (a b : DoubleDoubleBits) : Option DoubleDoubleBits := do
+  let s <- reference.ddNormalize a.hi b.hi
+  let t <- reference.ddNormalize a.lo b.lo
+  let v <- reference.ddNormalize s.hi (reference.add s.lo t.hi)
+  some (dd v.hi (reference.add t.lo v.lo))
+
+/-- The multiplication without its last normalization. -/
+meta def unfinishedMul (a b : DoubleDoubleBits) : Option DoubleDoubleBits :=
+  let r := reference.twoProduct a.hi b.hi
+  let t := reference.fma a.hi b.lo (reference.mul a.lo b.lo)
+  some (dd r.1 (reference.add r.2 (reference.fma a.lo b.hi t)))
+
 /-! ## The public boundary -/
 
 #guard binary64.publicInput .nan matches .error .outsideDomain
@@ -133,6 +146,21 @@ meta def family : List DoubleDoubleBits :=
   some (dd 0x7fd0000000000000#64 pZero)
 #guard reference.ddMul (dd 0x2350000000000000#64 pZero) (dd 0x2350000000000000#64 pZero) ==
   some (dd 0x06b0000000000000#64 pZero)
+-- They are the ends, where an answer of one is not within the relative error one
+-- of `2^-916`, and the next stored numbers lie beyond them.
+#guard value (dd 0x7fc0000000000000#64 pZero) + value (dd 0x7fc0000000000000#64 pZero) ==
+  pow2 1022
+#guard value (dd 0x5fe0000000000000#64 pZero) * value (dd 0x5fe0000000000000#64 pZero) ==
+  pow2 1022
+#guard value (dd 0x2350000000000000#64 pZero) * value (dd 0x2350000000000000#64 pZero) ==
+  pow2 (-916)
+#guard !within (value (dd one pZero)) (pow2 (-916)) 1
+#guard [dd 0x7fc0000000000000#64 1#64, dd 0x5fe0000000000000#64 1#64,
+  dd 0x2350000000000000#64 0x8000000000000001#64].all standard
+#guard pow2 1022 < value (dd 0x7fc0000000000000#64 pZero) + value (dd 0x7fc0000000000000#64 1#64)
+#guard pow2 1022 < value (dd 0x5fe0000000000000#64 pZero) * value (dd 0x5fe0000000000000#64 1#64)
+#guard value (dd 0x2350000000000000#64 pZero) *
+  value (dd 0x2350000000000000#64 0x8000000000000001#64) < pow2 (-916)
 -- Beyond them there may be no result although the exact sum is finite, and the
 -- relative error of a product may be missed.
 #guard reference.ddAdd (dd 0x7feffffffffffffe#64 0xfc90000000000000#64) (dd 0x7ca8000000000000#64 pZero) == none
@@ -151,14 +179,22 @@ meta def family : List DoubleDoubleBits :=
 #guard !within (exact (reference.add one pZero)) (value (dd one small)) addError
 #guard !within 0 1 addError && !within 0 1 mulError && within 0 1 1
 #guard within (value (dd one one)) 2 0 && !standard (dd one one)
--- The addition without its last normalization returns an unnormalized pair.
+-- Without its last normalization the addition and the multiplication return pairs
+-- of the same values that are not standard: the high part is not the rounding of
+-- the sum.
 #guard
-  let a := dd one 0x3ca0000000000000#64
-  match reference.ddNormalize a.hi a.hi, reference.ddNormalize a.lo a.lo with
-  | some s, some t =>
-    match reference.ddNormalize s.hi (reference.add s.lo t.hi) with
-    | some v => reference.ddAdd a a == some (dd v.hi (reference.add t.lo v.lo))
-    | none => false
-  | _, _ => false
+  let a := dd 0x4003ffffffffffff#64 0x3caa9c5a96a93cd8#64
+  let b := dd 0xc004000000000000#64 0x3ca109fc3a5f389b#64
+  let r := dd 0xbca459a92ef78a8c#64 0xb960000000000000#64
+  let full := dd 0xbca459a92ef78a8d#64 pZero
+  standard a && standard b && unfinishedAdd a b == some r && !standard r &&
+    reference.ddAdd a b == some full && standard full && value r == value full
+#guard
+  let a := dd 0x3ff6000000000000#64 0x3c97e62a1df9fd78#64
+  let b := dd 0x3ff2000000000000#64 0x3c97f1b1df1582b0#64
+  let r := dd 0x3ff8c00000000000#64 0x3cade7a1fa3b686c#64
+  let full := dd 0x3ff8c00000000001#64 0xbc70c2f02e24bca0#64
+  standard a && standard b && unfinishedMul a b == some r && !standard r &&
+    reference.ddMul a b == some full && standard full && value r == value full
 
 end Kalyx.SpecTests.Binary64.DoubleDouble
