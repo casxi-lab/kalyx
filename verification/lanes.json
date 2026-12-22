@@ -90,6 +90,14 @@
       ],
       "modules": [],
       "budget": 900
+    },
+    {
+      "name": "result-states",
+      "components": [
+        "ResultStates"
+      ],
+      "modules": [],
+      "budget": 600
     }
   ]
 }

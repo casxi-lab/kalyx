@@ -94,11 +94,11 @@
   rustfmt and free of Clippy warnings, with unit tests in `#[cfg(test)]`
   modules next to the code. A change to a check adds tests for the cases it
   rejects.
-- Before committing, run `cargo xtask check` from the repository root (or
-  `cargo xtask check --skip-formal` together with `cargo xtask formal check`
-  on hosts other than `linux-aarch64` without Docker and the pinned image);
-  it must pass. It format-checks, lints and tests both the package and the
-  checks, checks the Lean sources and the provable subset, runs the guard and
-  runs the formal step; [CONTRIBUTING](CONTRIBUTING.md#checks) describes its
-  lanes and steps. Also run `git diff --check` and `git diff --cached --check`
-  and review the staged diff.
+- Before committing, run `git diff --check` and `git diff --cached --check`
+  and review the staged diff. Continuous integration runs the lanes of
+  `cargo xtask check` on every pull request, and that run decides: its checks
+  must pass on the head of the pull request before it merges, and a local run
+  does not replace them. They format-check, lint and test both the package
+  and the checks, check the Lean sources and the provable subset, run the
+  guard and run the formal step; [CONTRIBUTING](CONTRIBUTING.md#checks)
+  describes the lanes and steps, and lists every required check.
