@@ -1,6 +1,6 @@
 //! Extensible value model: static value-kind registry, reserved slots,
-//! erased univariate polynomials, unified three-valued truth, and cached
-//! $O(1)$ logical storage cost.
+//! erased univariate polynomials, finite `binary64` scalar values, unified
+//! three-valued truth, and cached $O(1)$ logical storage cost.
 //!
 //! A [`Value`] pairs a [`KindDescriptor`], a cached exact logical [`Storage`]
 //! cost so [`StorageCost::storage`] runs in $O(1)$ time without traversing
@@ -19,6 +19,7 @@
 //! `docs/components/value/contract.md`.
 
 mod atom;
+mod binary64;
 mod kind;
 mod polynomial;
 #[cfg(test)]
@@ -34,11 +35,12 @@ use crate::{Context, Error, FaultKind, LimitScope, Result, Truth};
 use atom::AtomBox;
 
 pub use atom::AtomPayload;
+pub use binary64::{BINARY64_DISPLAY_BYTES, BINARY64_STORAGE, Binary64Value, is_finite_bits};
 pub use kind::{
-    KIND_POLYNOMIAL, KIND_TERM, KIND_TRUTH, KindDescriptor, KindId, KindOrigin, KindRegistry,
-    RESERVED_SLOTS, ReservedSlot, TagClass, VALUE_KINDS, classify_tag, find_kind, find_kind_by_tag,
-    find_reserved, find_reserved_by_tag, is_kind_name, resolve_constructible_name,
-    resolve_constructible_tag,
+    KIND_BINARY64, KIND_POLYNOMIAL, KIND_TERM, KIND_TRUTH, KindDescriptor, KindId, KindOrigin,
+    KindRegistry, RESERVED_SLOTS, ReservedSlot, TagClass, VALUE_KINDS, classify_tag, find_kind,
+    find_kind_by_tag, find_reserved, find_reserved_by_tag, is_kind_name,
+    resolve_constructible_name, resolve_constructible_tag,
 };
 pub use polynomial::{BaseScalarRing, ErasedPolynomial};
 
@@ -139,6 +141,16 @@ impl Value {
     /// As [`from_truth`](Self::from_truth).
     pub fn from_polynomial(polynomial: ErasedPolynomial, context: &mut Context) -> Result<Self> {
         Self::from_atom(KIND_POLYNOMIAL, polynomial, context)
+    }
+
+    /// Constructs a `Value` of the `binary64` kind (`0x4C`) from a finite
+    /// [`Binary64Value`].
+    ///
+    /// # Errors
+    ///
+    /// As [`from_truth`](Self::from_truth).
+    pub fn from_binary64(value: Binary64Value, context: &mut Context) -> Result<Self> {
+        Self::from_atom(KIND_BINARY64, value, context)
     }
 
     /// Constructs a `Value` from a validated [`KindDescriptor`] and an
@@ -251,6 +263,16 @@ impl Value {
             return None;
         }
         self.0.payload.downcast_ref::<ErasedPolynomial>()
+    }
+
+    /// Extracts the underlying [`Binary64Value`] when this value has kind
+    /// `binary64`.
+    #[must_use]
+    pub fn as_binary64(&self) -> Option<Binary64Value> {
+        if self.0.descriptor.tag() != KIND_BINARY64.tag() {
+            return None;
+        }
+        self.0.payload.downcast_ref::<Binary64Value>().copied()
     }
 
     /// Downcasts the underlying atom payload to `&T` when its concrete type

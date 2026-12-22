@@ -16,6 +16,7 @@ use crate::context::{Storage, StorageCost};
 use crate::term::Term;
 use crate::{Context, Result, Truth};
 
+use super::binary64::Binary64Value;
 use super::polynomial::ErasedPolynomial;
 use super::{TRUTH_STORAGE, truth_equal, truth_from_bool, truth_stored_eq};
 
@@ -171,6 +172,34 @@ impl AtomPayload for ErasedPolynomial {
 
     fn clone_box(&self) -> Box<dyn AtomPayload> {
         Box::new(self.clone())
+    }
+
+    fn stored_eq(&self, other: &dyn AtomPayload, context: &mut Context) -> Result<bool> {
+        match other.as_any().downcast_ref::<Self>() {
+            Some(rhs) => self.equals(rhs, context),
+            None => Ok(false),
+        }
+    }
+
+    fn value_equal(&self, other: &dyn AtomPayload, context: &mut Context) -> Result<Truth> {
+        match other.as_any().downcast_ref::<Self>() {
+            Some(rhs) => Ok(truth_from_bool(self.equals(rhs, context)?)),
+            None => Ok(Truth::False),
+        }
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+impl AtomPayload for Binary64Value {
+    fn atom_storage(&self) -> Storage {
+        self.storage()
+    }
+
+    fn clone_box(&self) -> Box<dyn AtomPayload> {
+        Box::new(*self)
     }
 
     fn stored_eq(&self, other: &dyn AtomPayload, context: &mut Context) -> Result<bool> {

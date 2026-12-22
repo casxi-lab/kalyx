@@ -53,17 +53,22 @@ use std::process::{Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use kalyx::coefficient::Rationals;
+use kalyx::algebra::factor_univariate;
+use kalyx::binary64::Binary64;
+use kalyx::coefficient::{Integers, NumberField, PrimeField, Rationals, ResidueRing};
 use kalyx::command::serialize;
-use kalyx::context::CancelFlag;
+use kalyx::context::{CancelFlag, StorageCost};
 use kalyx::number::{Integer, Rational};
 use kalyx::numerical::{
     ComplexBall, ComplexBallTarget, ComplexKernel, EvalTarget, NumericMethod, NumericResult,
     NumericStatus, Precision, RealBall, RealBallTarget, RealKernel, Rounding, approximate,
     dispatch_complex, dispatch_complex_power, dispatch_real, dispatch_real_pi,
 };
+use kalyx::polynomial::PolynomialRing;
+use kalyx::value::{Binary64Value, ErasedPolynomial, Value, truth_from_bool};
 use kalyx::{
-    Context, ErrorKind, FaultKind, Guarantee, Limits, MathState, Outcome, Request, Settled, execute,
+    Context, ErrorKind, FaultKind, Guarantee, Limits, MathState, Outcome, Request, Settled, Truth,
+    execute, parse,
 };
 
 /// The case of a request with an operand table, which the check runs after
@@ -657,12 +662,280 @@ fn numeric_cases() -> [NumericCase; 10] {
     ]
 }
 
-/// One run of a library-level numerical allocation case under its limits.
+/// One run of a library-level numerical or value-model allocation case under
+/// its limits.
 fn run_numeric(case: &NumericCase, baseline: u64) -> Run {
     measure(baseline, || {
         let mut context = Context::new(case.limits, CancelFlag::new());
         (case.job)(&mut context)
     })
+}
+
+fn value_truth_and_term(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let Ok(v_true) = Value::from_truth(Truth::True, context) else {
+        return ("error", None);
+    };
+    let Ok(v_bool) = Value::from_truth(truth_from_bool(true), context) else {
+        return ("error", None);
+    };
+    let Ok(v_unk) = Value::from_truth(Truth::Unknown, context) else {
+        return ("error", None);
+    };
+    let Ok(term_a) = parse("x^2 + 2*x + 1", context) else {
+        return ("error", None);
+    };
+    let Ok(term_b) = parse("1 + 2*x + x^2", context) else {
+        return ("error", None);
+    };
+    let Ok(v_ta) = Value::from_term(term_a, context) else {
+        return ("error", None);
+    };
+    let Ok(v_tb) = Value::from_term(term_b, context) else {
+        return ("error", None);
+    };
+    let Ok(v_ta_clone) = v_ta.clone_checked(context) else {
+        return ("error", None);
+    };
+    let Ok(eq_t) = v_true.equal(&v_bool, context) else {
+        return ("error", None);
+    };
+    let Ok(eq_u) = v_unk.equal(&v_unk, context) else {
+        return ("error", None);
+    };
+    let Ok(seq_u) = v_unk.stored_eq(&v_unk, context) else {
+        return ("error", None);
+    };
+    let Ok(eq_term) = v_ta_clone.equal(&v_tb, context) else {
+        return ("error", None);
+    };
+    if eq_t != Truth::True || eq_u != Truth::Unknown || !seq_u || eq_term != Truth::True {
+        return ("mismatch", None);
+    }
+    let summary = format!(
+        "truth:{}:{};term:{}:{}",
+        v_true.storage().nodes,
+        v_true.storage().bytes,
+        v_ta.storage().nodes,
+        v_ta.storage().bytes
+    );
+    ("ok", Some(summary.into_bytes()))
+}
+
+fn value_binary64_display_and_equality(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let Ok(pos_zero) = Binary64Value::from_bits(0x0000_0000_0000_0000, context) else {
+        return ("error", None);
+    };
+    let Ok(neg_zero) = Binary64Value::from_bits(0x8000_0000_0000_0000, context) else {
+        return ("error", None);
+    };
+    let Ok(one_half) =
+        Binary64Value::from_scalar(Binary64::from_bits(0x3ff8_0000_0000_0000), context)
+    else {
+        return ("error", None);
+    };
+    let Err(nan_err) = Binary64Value::from_bits(0x7FF8_0000_0000_0000, context) else {
+        return ("mismatch", None);
+    };
+    if nan_err.kind() != ErrorKind::Fault(FaultKind::InvalidEncoding) {
+        return ("mismatch", None);
+    }
+    let Ok(v_pos) = Value::from_binary64(pos_zero, context) else {
+        return ("error", None);
+    };
+    let Ok(v_neg) = Value::from_binary64(neg_zero, context) else {
+        return ("error", None);
+    };
+    let Ok(v_half) = Value::from_binary64(one_half, context) else {
+        return ("error", None);
+    };
+    let Ok(v_half_clone) = v_half.clone_checked(context) else {
+        return ("error", None);
+    };
+    let Ok(zeros_eq) = v_pos.equal(&v_neg, context) else {
+        return ("error", None);
+    };
+    let Ok(half_eq) = v_half.stored_eq(&v_half_clone, context) else {
+        return ("error", None);
+    };
+    if zeros_eq != Truth::False || !half_eq {
+        return ("mismatch", None);
+    }
+    let Ok(d_pos) = pos_zero.display(context) else {
+        return ("error", None);
+    };
+    let Ok(d_neg) = neg_zero.display(context) else {
+        return ("error", None);
+    };
+    let Ok(d_half) = one_half.display(context) else {
+        return ("error", None);
+    };
+    let summary = format!("{d_pos}|{d_neg}|{d_half}");
+    ("ok", Some(summary.into_bytes()))
+}
+
+fn value_erased_polynomial_all_five_rings(
+    context: &mut Context,
+) -> (&'static str, Option<Vec<u8>>) {
+    let Ok(qx) = PolynomialRing::new(Rationals, "x", context) else {
+        return ("error", None);
+    };
+    let Ok(qt) = parse("x + 1/2", context) else {
+        return ("error", None);
+    };
+    let Ok(qp) = qx.expand(&qt, context) else {
+        return ("error", None);
+    };
+    let Ok(e_q) = ErasedPolynomial::from_rationals(qx.clone(), qp, context) else {
+        return ("error", None);
+    };
+
+    let Ok(f7) = PrimeField::new(7, context) else {
+        return ("error", None);
+    };
+    let Ok(f7x) = PolynomialRing::new(f7, "x", context) else {
+        return ("error", None);
+    };
+    let Ok(x_f7) = f7x.generator(context) else {
+        return ("error", None);
+    };
+    let Ok(e_f7) = ErasedPolynomial::from_prime_field(f7x, x_f7, context) else {
+        return ("error", None);
+    };
+
+    let Ok(zx) = PolynomialRing::new(Integers, "x", context) else {
+        return ("error", None);
+    };
+    let Ok(x_z) = zx.generator(context) else {
+        return ("error", None);
+    };
+    let Ok(e_z) = ErasedPolynomial::from_integers(zx, x_z, context) else {
+        return ("error", None);
+    };
+
+    let Ok(z12) = ResidueRing::new(&Integer::from(12_i64), context) else {
+        return ("error", None);
+    };
+    let Ok(z12x) = PolynomialRing::new(z12, "x", context) else {
+        return ("error", None);
+    };
+    let Ok(x_r) = z12x.generator(context) else {
+        return ("error", None);
+    };
+    let Ok(e_r) = ErasedPolynomial::from_residue_ring(z12x, x_r, context) else {
+        return ("error", None);
+    };
+
+    let Ok(min_t) = parse("x^2 - 2", context) else {
+        return ("error", None);
+    };
+    let Ok(min_p) = qx.expand(&min_t, context) else {
+        return ("error", None);
+    };
+    let Ok(Settled::Value(fac)) = factor_univariate(&qx, &min_p, context) else {
+        return ("error", None);
+    };
+    let Ok(nf) = NumberField::with_embedding(fac.factors()[0].certificate(), 0, context) else {
+        return ("error", None);
+    };
+    let Ok(nfx) = PolynomialRing::new(nf, "x", context) else {
+        return ("error", None);
+    };
+    let Ok(x_nf) = nfx.generator(context) else {
+        return ("error", None);
+    };
+    let Ok(e_nf) = ErasedPolynomial::from_number_field(nfx, x_nf, context) else {
+        return ("error", None);
+    };
+
+    let Err(mm_err) = e_q.add(&e_f7, context) else {
+        return ("mismatch", None);
+    };
+    if mm_err.kind() != ErrorKind::Fault(FaultKind::VariableMismatch) {
+        return ("mismatch", None);
+    }
+
+    let Ok(v_q) = Value::from_polynomial(e_q.clone(), context) else {
+        return ("error", None);
+    };
+    let Ok(v_f7) = Value::from_polynomial(e_f7.clone(), context) else {
+        return ("error", None);
+    };
+    let Ok(v_z) = Value::from_polynomial(e_z.clone(), context) else {
+        return ("error", None);
+    };
+    let Ok(v_r) = Value::from_polynomial(e_r.clone(), context) else {
+        return ("error", None);
+    };
+    let Ok(v_nf) = Value::from_polynomial(e_nf.clone(), context) else {
+        return ("error", None);
+    };
+    let Ok(cross_eq) = v_q.equal(&v_f7, context) else {
+        return ("error", None);
+    };
+    if cross_eq != Truth::False {
+        return ("mismatch", None);
+    }
+    let Ok(dq) = e_q.display(context) else {
+        return ("error", None);
+    };
+    let Ok(df) = e_f7.display(context) else {
+        return ("error", None);
+    };
+    let summary = format!(
+        "{dq}|{df}|{}:{}:{}",
+        v_z.storage().bytes,
+        v_r.storage().bytes,
+        v_nf.storage().bytes
+    );
+    ("ok", Some(summary.into_bytes()))
+}
+
+fn value_limit_and_rollback(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let Ok(b64) = Binary64Value::from_bits(0x3fb9_9999_9999_999a, context) else {
+        return ("error", None);
+    };
+    let mut out = String::new();
+    let mut tight = Context::new(Limits::new().with_max_output_bytes(27), CancelFlag::new());
+    let Err(err) = b64.write_display(&mut out, &mut tight) else {
+        return ("mismatch", None);
+    };
+    if err.kind() != ErrorKind::ResourceLimit || !out.is_empty() {
+        return ("mismatch", None);
+    }
+    let Ok(text) = b64.display(context) else {
+        return ("error", None);
+    };
+    ("ok", Some(text.into_bytes()))
+}
+
+fn value_model_cases() -> [NumericCase; 4] {
+    let limits = Limits::new().with_max_work(5_000_000);
+    [
+        NumericCase {
+            id: "value_truth_and_term",
+            expected: "ok",
+            limits,
+            job: value_truth_and_term,
+        },
+        NumericCase {
+            id: "value_binary64_display_and_equality",
+            expected: "ok",
+            limits,
+            job: value_binary64_display_and_equality,
+        },
+        NumericCase {
+            id: "value_erased_polynomial_all_five_rings",
+            expected: "ok",
+            limits,
+            job: value_erased_polynomial_all_five_rings,
+        },
+        NumericCase {
+            id: "value_limit_and_rollback",
+            expected: "ok",
+            limits,
+            job: value_limit_and_rollback,
+        },
+    ]
 }
 
 /// The answer vectors, embedded when the program is built.
@@ -983,6 +1256,7 @@ fn check() -> ExitCode {
     let nf_cases = number_field_cases();
     let num_cmd_cases = numerical_command_cases();
     let num_cases = numeric_cases();
+    let val_cases = value_model_cases();
     if !self_test() {
         eprintln!("allocation: the leak self-test failed");
         return ExitCode::from(1);
@@ -993,6 +1267,7 @@ fn check() -> ExitCode {
     let mut nf_runs: Vec<Run> = Vec::with_capacity(nf_cases.len() * RUNS);
     let mut num_cmd_runs: Vec<Run> = Vec::with_capacity(num_cmd_cases.len() * RUNS);
     let mut num_runs: Vec<Run> = Vec::with_capacity(num_cases.len() * RUNS);
+    let mut val_runs: Vec<Run> = Vec::with_capacity(val_cases.len() * RUNS);
     let baseline = LIVE.load(Ordering::SeqCst);
     let blocks = BLOCKS.load(Ordering::SeqCst);
     for case in &cases {
@@ -1013,6 +1288,11 @@ fn check() -> ExitCode {
     for case in &num_cases {
         for _ in 0..RUNS {
             num_runs.push(run_numeric(case, baseline));
+        }
+    }
+    for case in &val_cases {
+        for _ in 0..RUNS {
+            val_runs.push(run_numeric(case, baseline));
         }
     }
     let allocated = BLOCKS.load(Ordering::SeqCst) - blocks;
@@ -1049,6 +1329,12 @@ fn check() -> ExitCode {
                 .zip(num_runs.chunks(RUNS))
                 .map(|(c, r)| (c.id, c.expected, r)),
         )
+        .chain(
+            val_cases
+                .iter()
+                .zip(val_runs.chunks(RUNS))
+                .map(|(c, r)| (c.id, c.expected, r)),
+        )
     {
         for index in failures(found, expected) {
             let run = found[index];
@@ -1068,13 +1354,14 @@ fn check() -> ExitCode {
             }
         }
     }
-    let total = runs.len() + nf_runs.len() + num_cmd_runs.len() + num_runs.len();
+    let total = runs.len() + nf_runs.len() + num_cmd_runs.len() + num_runs.len() + val_runs.len();
     println!(
-        "allocation: {} cases of vectors/r02.tsv, 1 with an operand table, {} number-field cases, {} numerical command cases, and {} numerical result cases, {RUNS} runs each, {total} runs, {allocated} blocks",
+        "allocation: {} cases of vectors/r02.tsv, 1 with an operand table, {} number-field cases, {} numerical command cases, {} numerical result cases, and {} value-model cases, {RUNS} runs each, {total} runs, {allocated} blocks",
         runs.len() / RUNS - 1,
         nf_cases.len(),
         num_cmd_cases.len(),
-        num_cases.len()
+        num_cases.len(),
+        val_cases.len()
     );
     println!(
         "allocation: the largest peak {} bytes above the baseline of {baseline} bytes, in {}",
@@ -1871,6 +2158,26 @@ mod tests {
     #[test]
     fn checks_allocation_numeric_result_cases_are_deterministic() {
         for case in super::numeric_cases() {
+            let first = super::run_numeric(&case, 0);
+            assert_eq!(first.result, case.expected, "{}", case.id);
+            assert!(first.length.is_some(), "{}", case.id);
+            let second = super::run_numeric(&case, 0);
+            assert_eq!(second.result, case.expected, "{}", case.id);
+            assert_eq!(
+                (second.length, second.checksum),
+                (first.length, first.checksum),
+                "{} non-deterministic summary",
+                case.id
+            );
+        }
+    }
+
+    // Verifies the value-model cases (`Value`, `Binary64Value`,
+    // `ErasedPolynomial`, `Truth`) produce deterministic summaries (zero-leak
+    // accounting runs in the single-threaded `kalyx-allocation-check` binary).
+    #[test]
+    fn checks_allocation_value_model_cases_are_deterministic() {
+        for case in super::value_model_cases() {
             let first = super::run_numeric(&case, 0);
             assert_eq!(first.result, case.expected, "{}", case.id);
             assert!(first.length.is_some(), "{}", case.id);

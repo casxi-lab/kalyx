@@ -245,6 +245,11 @@ pub const KIND_TERM: KindDescriptor =
 pub const KIND_TRUTH: KindDescriptor =
     KindDescriptor::builtin("truth", 0x23, KindOrigin::Existing0102, true);
 
+/// Canonical descriptor for the finite `binary64` scalar value kind
+/// (`0x4C`).
+pub const KIND_BINARY64: KindDescriptor =
+    KindDescriptor::builtin("binary64", 0x4C, KindOrigin::Release03, false);
+
 /// Canonical descriptor for the erased univariate `polynomial` value kind
 /// (`0x4E`).
 pub const KIND_POLYNOMIAL: KindDescriptor =
@@ -252,12 +257,12 @@ pub const KIND_POLYNOMIAL: KindDescriptor =
 
 /// Static table of built-in constructible value kinds currently implemented in
 /// kalyx: all 37 existing kinds from releases 0.1 and 0.2 (`0x00..=0x24`), the
-/// 4 merged release 0.3 numerical kinds (`0x40..=0x43`), and `polynomial`
-/// (`0x4E`).
+/// 4 merged release 0.3 numerical kinds (`0x40..=0x43`), `binary64` (`0x4C`),
+/// and `polynomial` (`0x4E`).
 ///
 /// There is no separate `boolean` kind: booleans are unified into `truth`
 /// (`0x23`).
-pub const VALUE_KINDS: [KindDescriptor; 42] = [
+pub const VALUE_KINDS: [KindDescriptor; 43] = [
     KIND_TERM,
     KindDescriptor::builtin("divrem", 0x01, KindOrigin::Existing0102, false),
     KindDescriptor::builtin("gcdex", 0x02, KindOrigin::Existing0102, false),
@@ -319,6 +324,7 @@ pub const VALUE_KINDS: [KindDescriptor; 42] = [
     KindDescriptor::builtin("real-ball", 0x41, KindOrigin::Release03, false),
     KindDescriptor::builtin("complex-ball", 0x42, KindOrigin::Release03, false),
     KindDescriptor::builtin("rounded-real", 0x43, KindOrigin::Release03, false),
+    KIND_BINARY64,
     KIND_POLYNOMIAL,
 ];
 

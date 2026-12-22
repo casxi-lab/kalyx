@@ -52,7 +52,8 @@ skeleton](components/elimination/contract.md),
 [functions](components/functions/contract.md),
 [real roots and algebraic numbers](components/real-roots/contract.md),
 [real sets](components/real-sets/contract.md),
-[binary64 scalars](components/binary64/contract.md), [command
+[binary64 scalars](components/binary64/contract.md), [value
+model](components/value/contract.md), [command
 entry](components/command/contract.md), co-signed with krepi). No code of
 kalyx is proved at tier A3 yet: all five A3 targets of release 0.2 are carried
 open to release 0.3 while the proof tools are not yet in place
@@ -181,7 +182,7 @@ when each release is planned, except where the plan already fixes them.
 | Assumption system (`assumptions`; implemented, [contract](components/assumptions/contract.md)) | 0.2 | A1; no A3 upgrade | the local normalization and assumption queries of function expressions (implemented in `functions` and `f-refine`/`ask`/`f-ask`), 0.2 |
 | Numerical kernel and evaluation framework: rational-endpoint intervals, complex balls, summation, elementary kernels, evaluation target trait, numeric result types, and one precision driver (`numerical`; implemented, [contract](components/numerical/contract.md)) | 0.3 | A2 for inclusion (kernel); A1 for the evaluation framework; A3 upgrade in 0.3 for the series summer | the numerical evaluation entries `precision`, `ball`, `round` and `approx`, 0.3 |
 | Collection values and controlled iteration | 0.3 | A3 upgrade in 0.3 for the collection tree and text | user functions, programs and the session, 0.3 |
-| Value model | 0.3 | A2 | every value kind of 0.1 to 0.3, 0.3 |
+| Value model: extensible value-kind registry, reserved future slots, closed five-ring erased polynomials, unified truth helpers, finite binary64 scalar values, and cached-cost runtime values (`value`; implemented, [contract](components/value/contract.md)) | 0.3 | A2 (specification checked); no A3 upgrade | every value kind of 0.1 to 0.3, 0.3 |
 | binary64 scalars: format and bit operations, error-free transformations, directed rounding, positive normalization, outward-rounded intervals, double-double arithmetic, reproducible elementary functions, and rational conversions (`binary64`; implemented, [contract](components/binary64/contract.md)) | 0.3 | A1 (A3 upgrades in 0.3 for four scalar cores: format/EFT, directed/interval, double-double, and positive normalization; A1 for reproducible elementary functions and rational conversions) | the calculator job of krepi, built from the 0.3 release, which runs bit-exact scalar fixtures |
 | Stable value encoding and digests | 0.3 | A2 | typed session values and the cache key of the command layer, 0.3 |
 | Session environment (`session`; planned, [contract](components/session/contract.md)) | 0.3 | A1; no A3 upgrade | stateful session execution, the one-shot CLI metadata and the standalone REPL, 0.3 |

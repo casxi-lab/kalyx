@@ -1,6 +1,9 @@
 use core::any::Any;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::algebra::factor_univariate;
+use crate::binary64::Binary64;
 use crate::coefficient::{
     CoefficientRing, Integers, NumberField, PrimeField, Rationals, ResidueRing,
 };
@@ -8,17 +11,19 @@ use crate::context::{CancelFlag, Storage, StorageCost};
 use crate::number::{Integer, Rational};
 use crate::polynomial::PolynomialRing;
 use crate::term::Term;
-use crate::{Context, ErrorKind, FaultKind, LimitField, Limits, Settled, Truth, parse};
+use crate::{Context, ErrorKind, FaultKind, LimitField, LimitId, Limits, Settled, Truth, parse};
 
 use super::{
-    AtomPayload, BaseScalarRing, ErasedPolynomial, KIND_POLYNOMIAL, KIND_TERM, KIND_TRUTH,
-    KindDescriptor, KindId, KindOrigin, KindRegistry, RESERVED_SLOTS, TRUTH_STORAGE, TagClass,
-    VALUE_KINDS, Value, classify_tag, find_kind, find_kind_by_tag, find_reserved,
-    find_reserved_by_tag, is_kind_name, resolve_constructible_name, resolve_constructible_tag,
-    truth_equal, truth_from_bool, truth_stored_eq, truth_to_bool,
+    AtomPayload, BINARY64_DISPLAY_BYTES, BINARY64_STORAGE, BaseScalarRing, Binary64Value,
+    ErasedPolynomial, KIND_BINARY64, KIND_POLYNOMIAL, KIND_TERM, KIND_TRUTH, KindDescriptor,
+    KindId, KindOrigin, KindRegistry, RESERVED_SLOTS, TRUTH_STORAGE, TagClass, VALUE_KINDS, Value,
+    classify_tag, find_kind, find_kind_by_tag, find_reserved, find_reserved_by_tag, is_finite_bits,
+    is_kind_name, resolve_constructible_name, resolve_constructible_tag, truth_equal,
+    truth_from_bool, truth_stored_eq, truth_to_bool,
 };
 
 const SEMANTICS_DOC: &str = include_str!("../../docs/semantics.md");
+const BINARY64_VALUE_SRC: &str = include_str!("binary64.rs");
 
 fn make_context(limits: Limits) -> Context {
     Context::new(limits, CancelFlag::new())
@@ -67,15 +72,15 @@ fn make_number_field(
 }
 
 #[test]
-fn all_41_existing_semantics_value_kinds_have_registry_entries() {
+fn all_43_semantics_value_kinds_have_registry_entries() {
     let semantics_kinds = semantics_value_kind_names();
     assert_eq!(
         semantics_kinds.len(),
-        41,
-        "expected 37 release 0.1-0.2 kinds plus 4 merged release 0.3 numerical kinds"
+        43,
+        "expected 37 release 0.1-0.2 kinds plus 4 numerical kinds plus binary64 and polynomial"
     );
 
-    let expected_existing_41: [(&str, u8, KindOrigin); 41] = [
+    let expected_43: [(&str, u8, KindOrigin); 43] = [
         ("term", 0x00, KindOrigin::Existing0102),
         ("divrem", 0x01, KindOrigin::Existing0102),
         ("gcdex", 0x02, KindOrigin::Existing0102),
@@ -117,15 +122,17 @@ fn all_41_existing_semantics_value_kinds_have_registry_entries() {
         ("condition", 0x22, KindOrigin::Existing0102),
         ("truth", 0x23, KindOrigin::Existing0102),
         ("evidence", 0x24, KindOrigin::Existing0102),
+        ("binary64", 0x4C, KindOrigin::Release03),
+        ("polynomial", 0x4E, KindOrigin::Release03),
     ];
 
-    let expected_names: Vec<String> = expected_existing_41
+    let expected_names: Vec<String> = expected_43
         .iter()
         .map(|(name, _, _)| (*name).to_owned())
         .collect();
     assert_eq!(semantics_kinds, expected_names);
 
-    for (name, tag, origin) in expected_existing_41 {
+    for (name, tag, origin) in expected_43 {
         assert!(is_kind_name(name), "invalid kind name {name}");
         let by_name = find_kind(name).unwrap_or_else(|| panic!("missing kind {name}"));
         assert_eq!(by_name.name(), name);
@@ -139,8 +146,13 @@ fn all_41_existing_semantics_value_kinds_have_registry_entries() {
         assert_eq!(KindId::from_name(name).unwrap(), by_name.id());
     }
 
-    // Plus `polynomial` (`0x4E`), bringing built-in active kinds to 42.
-    assert_eq!(VALUE_KINDS.len(), 42);
+    // 43 active built-in kinds + 4 reserved slots = 47 slots total.
+    assert_eq!(VALUE_KINDS.len(), 43);
+    assert_eq!(VALUE_KINDS.len() + RESERVED_SLOTS.len(), 47);
+    assert_eq!(find_kind("binary64"), Some(KIND_BINARY64));
+    assert_eq!(find_kind_by_tag(0x4C), Some(KIND_BINARY64));
+    assert_eq!(KIND_BINARY64.origin(), KindOrigin::Release03);
+    assert!(!KIND_BINARY64.has_input_syntax());
     assert_eq!(find_kind("polynomial"), Some(KIND_POLYNOMIAL));
     assert_eq!(find_kind_by_tag(0x4E), Some(KIND_POLYNOMIAL));
     assert_eq!(KIND_POLYNOMIAL.origin(), KindOrigin::Release03);
@@ -561,6 +573,31 @@ fn erased_polynomial_mixes_rationals_and_prime_field_and_downcasts_all_five_ring
         assert_eq!(sq.degree(), Some(2), "ring {:?}", poly.base_ring());
         assert!(poly.equals(poly, &mut ctx).unwrap());
     }
+
+    // Direct Value::equal and Value::stored_eq wrapper assertions on
+    // Value::from_polynomial values (equal, distinct same-ring, and
+    // cross-ring mismatched pairs).
+    let v_q_dup = Value::from_polynomial(e_q.clone(), &mut ctx).unwrap();
+    let v_q_neg = Value::from_polynomial(e_q.negate(&mut ctx).unwrap(), &mut ctx).unwrap();
+    assert_eq!(container[0].equal(&v_q_dup, &mut ctx).unwrap(), Truth::True);
+    assert!(container[0].stored_eq(&v_q_dup, &mut ctx).unwrap());
+    assert_eq!(
+        container[0].equal(&v_q_neg, &mut ctx).unwrap(),
+        Truth::False
+    );
+    assert!(!container[0].stored_eq(&v_q_neg, &mut ctx).unwrap());
+    // Cross-ring comparison Q[x] vs F_7[x] (and every pair of distinct rings)
+    // yields Truth::False / false through the Value wrapper.
+    for (i, left) in container.iter().enumerate() {
+        assert_eq!(left.equal(left, &mut ctx).unwrap(), Truth::True);
+        assert!(left.stored_eq(left, &mut ctx).unwrap());
+        for (j, right) in container.iter().enumerate() {
+            if i != j {
+                assert_eq!(left.equal(right, &mut ctx).unwrap(), Truth::False);
+                assert!(!left.stored_eq(right, &mut ctx).unwrap());
+            }
+        }
+    }
 }
 
 #[test]
@@ -814,4 +851,391 @@ fn value_caches_storage_and_charges_deterministically_without_ptr_eq() {
         err.exceeded().unwrap().id().name(),
         LimitField::Nodes.name()
     );
+}
+
+/// Test-only nested payload with an explicit-stack destructor, clone, and
+/// comparison, plus atomic counters recording every `atom_storage()` hook
+/// invocation and depth traversal step.
+#[derive(Debug)]
+struct CountedDepthNode {
+    tag: u64,
+    child: Option<Box<CountedDepthNode>>,
+}
+
+impl Drop for CountedDepthNode {
+    fn drop(&mut self) {
+        let mut cursor = self.child.take();
+        while let Some(mut node) = cursor {
+            cursor = node.child.take();
+        }
+    }
+}
+
+#[derive(Debug)]
+struct CountedDepthPayload {
+    root: CountedDepthNode,
+    storage_calls: Arc<AtomicUsize>,
+    storage_steps: Arc<AtomicUsize>,
+}
+
+impl CountedDepthPayload {
+    fn build(
+        depth: usize,
+        storage_calls: Arc<AtomicUsize>,
+        storage_steps: Arc<AtomicUsize>,
+    ) -> Self {
+        let mut node = CountedDepthNode {
+            tag: 0,
+            child: None,
+        };
+        for level in 1..=depth {
+            node = CountedDepthNode {
+                tag: level as u64,
+                child: Some(Box::new(node)),
+            };
+        }
+        Self {
+            root: node,
+            storage_calls,
+            storage_steps,
+        }
+    }
+
+    fn clone_node(root: &CountedDepthNode) -> CountedDepthNode {
+        let mut tags = Vec::new();
+        let mut cursor = Some(root);
+        while let Some(node) = cursor {
+            tags.push(node.tag);
+            cursor = node.child.as_deref();
+        }
+        let mut built: Option<Box<CountedDepthNode>> = None;
+        while let Some(tag) = tags.pop() {
+            built = Some(Box::new(CountedDepthNode { tag, child: built }));
+        }
+        *built.expect("non-empty depth chain")
+    }
+}
+
+impl Clone for CountedDepthPayload {
+    fn clone(&self) -> Self {
+        Self {
+            root: Self::clone_node(&self.root),
+            storage_calls: Arc::clone(&self.storage_calls),
+            storage_steps: Arc::clone(&self.storage_steps),
+        }
+    }
+}
+
+impl AtomPayload for CountedDepthPayload {
+    fn atom_storage(&self) -> Storage {
+        self.storage_calls.fetch_add(1, Ordering::SeqCst);
+        let mut nodes = 0_u64;
+        let mut cursor = Some(&self.root);
+        while let Some(node) = cursor {
+            self.storage_steps.fetch_add(1, Ordering::SeqCst);
+            nodes += 1;
+            cursor = node.child.as_deref();
+        }
+        Storage::new(nodes, nodes.saturating_mul(8))
+    }
+
+    fn clone_box(&self) -> Box<dyn AtomPayload> {
+        Box::new(self.clone())
+    }
+
+    fn stored_eq(&self, other: &dyn AtomPayload, context: &mut Context) -> crate::Result<bool> {
+        let Some(rhs) = other.as_any().downcast_ref::<Self>() else {
+            return Ok(false);
+        };
+        let mut left = Some(&self.root);
+        let mut right = Some(&rhs.root);
+        while let (Some(l), Some(r)) = (left, right) {
+            context.charge(1)?;
+            if l.tag != r.tag {
+                return Ok(false);
+            }
+            left = l.child.as_deref();
+            right = r.child.as_deref();
+        }
+        Ok(left.is_none() && right.is_none())
+    }
+
+    fn value_equal(&self, other: &dyn AtomPayload, context: &mut Context) -> crate::Result<Truth> {
+        Ok(truth_from_bool(self.stored_eq(other, context)?))
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+#[test]
+fn cached_storage_cost_is_o1_and_independent_of_value_depth() {
+    let custom = KindDescriptor::extension("test-depth-chain", 0x65, false).unwrap();
+    let repeats = 50_usize;
+    let mut call_counts_during_admission = Vec::new();
+    let mut call_counts_during_ops = Vec::new();
+    let mut clone_work_per_depth = Vec::new();
+
+    for depth in [4_usize, 64_usize, 256_usize] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let steps = Arc::new(AtomicUsize::new(0));
+        let payload = CountedDepthPayload::build(depth, Arc::clone(&calls), Arc::clone(&steps));
+        let mut ctx = make_context(Limits::new().with_max_work(1_000_000));
+
+        // Construction invokes `atom_storage()` exactly once and caches the result.
+        let value = Value::from_atom(custom, payload, &mut ctx).unwrap();
+        let expected_nodes = (depth + 1) as u64;
+        assert_eq!(
+            value.storage(),
+            Storage::new(expected_nodes, expected_nodes * 8)
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "depth={depth}");
+        assert_eq!(steps.load(Ordering::SeqCst), depth + 1, "depth={depth}");
+        call_counts_during_admission.push(calls.load(Ordering::SeqCst));
+
+        // Reset counters and perform k clones, bindings, storage queries, and comparisons.
+        calls.store(0, Ordering::SeqCst);
+        steps.store(0, Ordering::SeqCst);
+        let mut bindings: Vec<(String, Value)> = Vec::with_capacity(repeats);
+        let mut clone_ctx = make_context(Limits::new().with_max_work(1_000_000));
+        for idx in 0..repeats {
+            let cloned = value.clone_checked(&mut clone_ctx).unwrap();
+            assert_eq!(
+                cloned.storage(),
+                Storage::new(expected_nodes, expected_nodes * 8)
+            );
+            let name = format!("v_{idx}");
+            bindings.push((name, cloned));
+            let bound = &bindings[idx].1;
+            assert_eq!(bound.storage(), value.storage());
+            assert_eq!(value.equal(bound, &mut ctx).unwrap(), Truth::True);
+            assert!(value.stored_eq(bound, &mut ctx).unwrap());
+        }
+
+        // Neither `storage()`, `clone_checked()`, binding, nor equality ever
+        // re-invokes `atom_storage()`, strictly independent of depth `d`.
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "depth={depth}");
+        assert_eq!(steps.load(Ordering::SeqCst), 0, "depth={depth}");
+        call_counts_during_ops.push(calls.load(Ordering::SeqCst));
+        clone_work_per_depth.push(clone_ctx.work_used());
+    }
+
+    assert_eq!(call_counts_during_admission, [1, 1, 1]);
+    assert_eq!(call_counts_during_ops, [0, 0, 0]);
+    // Cloning work is strictly O(1) per clone, identical across d = 4, 64, 256.
+    assert_eq!(
+        clone_work_per_depth,
+        [repeats as u64, repeats as u64, repeats as u64]
+    );
+}
+
+#[test]
+fn binary64_value_bit_pattern_equality_distinguishes_signed_zeros() {
+    let mut ctx = make_context(Limits::new());
+    let pos_zero = Binary64Value::from_bits(0x0000_0000_0000_0000, &mut ctx).unwrap();
+    let neg_zero = Binary64Value::from_bits(0x8000_0000_0000_0000, &mut ctx).unwrap();
+    let pos_zero_from_scalar =
+        Binary64Value::from_scalar(Binary64::from_bits(0x0000_0000_0000_0000), &mut ctx).unwrap();
+    let one_half = Binary64Value::from_bits(0x3ff8_0000_0000_0000, &mut ctx).unwrap();
+
+    assert_eq!(pos_zero.to_bits(), 0x0000_0000_0000_0000);
+    assert_eq!(neg_zero.to_bits(), 0x8000_0000_0000_0000);
+    assert_eq!(pos_zero.to_scalar().to_bits(), 0x0000_0000_0000_0000);
+    assert_eq!(pos_zero.storage(), BINARY64_STORAGE);
+    assert_eq!(BINARY64_STORAGE, Storage::new(1, 8));
+
+    // Bit-pattern equality distinguishes +0.0 and -0.0.
+    assert_eq!(pos_zero, pos_zero_from_scalar);
+    assert_ne!(pos_zero, neg_zero);
+    assert!(pos_zero.equals(&pos_zero_from_scalar, &mut ctx).unwrap());
+    assert!(!pos_zero.equals(&neg_zero, &mut ctx).unwrap());
+    assert!(!neg_zero.equals(&pos_zero, &mut ctx).unwrap());
+    assert!(neg_zero.equals(&neg_zero, &mut ctx).unwrap());
+    assert!(!pos_zero.equals(&one_half, &mut ctx).unwrap());
+
+    // Wrapped in Value: descriptor, storage, downcasts, and charged equality.
+    let v_pos = Value::from_binary64(pos_zero, &mut ctx).unwrap();
+    let v_neg = Value::from_binary64(neg_zero, &mut ctx).unwrap();
+    let v_pos_2 = Value::from_binary64(pos_zero_from_scalar, &mut ctx).unwrap();
+    let v_truth = Value::from_truth(Truth::False, &mut ctx).unwrap();
+
+    assert_eq!(v_pos.descriptor(), KIND_BINARY64);
+    assert_eq!(v_pos.kind_name(), "binary64");
+    assert_eq!(v_pos.kind_tag(), 0x4C);
+    assert_eq!(v_pos.storage(), BINARY64_STORAGE);
+    assert_eq!(v_pos.as_binary64(), Some(pos_zero));
+    assert_eq!(v_neg.as_binary64(), Some(neg_zero));
+    assert!(v_pos.as_truth().is_none());
+    assert!(v_pos.as_term().is_none());
+    assert!(v_pos.as_polynomial().is_none());
+
+    assert_eq!(v_pos.equal(&v_pos_2, &mut ctx).unwrap(), Truth::True);
+    assert!(v_pos.stored_eq(&v_pos_2, &mut ctx).unwrap());
+    assert_eq!(v_pos.equal(&v_neg, &mut ctx).unwrap(), Truth::False);
+    assert!(!v_pos.stored_eq(&v_neg, &mut ctx).unwrap());
+    assert_eq!(v_pos.equal(&v_truth, &mut ctx).unwrap(), Truth::False);
+    assert!(!v_pos.stored_eq(&v_truth, &mut ctx).unwrap());
+}
+
+#[test]
+fn binary64_value_rejects_nan_positive_infinity_and_negative_infinity() {
+    let mut ctx = make_context(Limits::new());
+
+    // Positive infinity (+inf)
+    let pos_inf = 0x7FF0_0000_0000_0000_u64;
+    assert!(!is_finite_bits(pos_inf));
+    assert_eq!(
+        Binary64Value::from_bits(pos_inf, &mut ctx)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Fault(FaultKind::InvalidEncoding)
+    );
+    assert_eq!(
+        Binary64Value::from_scalar(Binary64::from_bits(pos_inf), &mut ctx)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Fault(FaultKind::InvalidEncoding)
+    );
+
+    // Negative infinity (-inf)
+    let neg_inf = 0xFFF0_0000_0000_0000_u64;
+    assert!(!is_finite_bits(neg_inf));
+    assert_eq!(
+        Binary64Value::from_bits(neg_inf, &mut ctx)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Fault(FaultKind::InvalidEncoding)
+    );
+    assert_eq!(
+        Binary64Value::from_scalar(Binary64::from_bits(neg_inf), &mut ctx)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Fault(FaultKind::InvalidEncoding)
+    );
+
+    // NaNs: quiet NaN, signaling NaN, negative quiet NaN, max-payload NaN
+    for nan_bits in [
+        0x7FF8_0000_0000_0000_u64,
+        0x7FF0_0000_0000_0001_u64,
+        0xFFF8_0000_0000_0000_u64,
+        0xFFFF_FFFF_FFFF_FFFF_u64,
+    ] {
+        assert!(!is_finite_bits(nan_bits), "{nan_bits:#018x}");
+        assert_eq!(
+            Binary64Value::from_bits(nan_bits, &mut ctx)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Fault(FaultKind::InvalidEncoding),
+            "{nan_bits:#018x}"
+        );
+        assert_eq!(
+            Binary64Value::from_scalar(Binary64::from_bits(nan_bits), &mut ctx)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Fault(FaultKind::InvalidEncoding),
+            "{nan_bits:#018x}"
+        );
+    }
+
+    // Largest finite positive/negative values and subnormals succeed.
+    for finite_bits in [
+        0x0000_0000_0000_0000_u64,
+        0x8000_0000_0000_0000_u64,
+        0x0000_0000_0000_0001_u64,
+        0x7FEF_FFFF_FFFF_FFFF_u64,
+        0xFFEF_FFFF_FFFF_FFFF_u64,
+    ] {
+        assert!(is_finite_bits(finite_bits), "{finite_bits:#018x}");
+        let v = Binary64Value::from_bits(finite_bits, &mut ctx).unwrap();
+        assert_eq!(v.to_bits(), finite_bits);
+    }
+}
+
+#[test]
+fn binary64_value_p0_pure_int_display_is_28_bytes_deterministic_and_zero_partial_output() {
+    let cases: [(u64, &str); 6] = [
+        (0x0000_0000_0000_0000, "binary64(0x0000000000000000)"),
+        (0x8000_0000_0000_0000, "binary64(0x8000000000000000)"),
+        (0x3ff8_0000_0000_0000, "binary64(0x3ff8000000000000)"),
+        (0x3fb9_9999_9999_999a, "binary64(0x3fb999999999999a)"),
+        (0x0000_0000_0000_0001, "binary64(0x0000000000000001)"),
+        (0xffef_ffff_ffff_ffff, "binary64(0xffefffffffffffff)"),
+    ];
+
+    for (bits, expected) in cases {
+        assert_eq!(expected.len(), BINARY64_DISPLAY_BYTES);
+        assert_eq!(BINARY64_DISPLAY_BYTES, 28);
+
+        let mut ctx_a = make_context(Limits::new());
+        let val_a = Binary64Value::from_bits(bits, &mut ctx_a).unwrap();
+        let mut ctx_b = make_context(Limits::new());
+        let val_b = Binary64Value::from_scalar(Binary64::from_bits(bits), &mut ctx_b).unwrap();
+
+        assert_eq!(val_a.display_bytes(), expected.as_bytes());
+        let disp_a = val_a.display(&mut ctx_a).unwrap();
+        let disp_b = val_b.display(&mut ctx_b).unwrap();
+        assert_eq!(disp_a, expected);
+        assert_eq!(disp_b, expected);
+        assert!(disp_a.is_ascii());
+        assert_eq!(ctx_a.output_used(), 28);
+        assert_eq!(ctx_b.output_used(), 28);
+
+        // Exact max_output_bytes = 28 succeeds.
+        let mut exact_ctx = make_context(Limits::new().with_max_output_bytes(28));
+        assert_eq!(val_a.display(&mut exact_ctx).unwrap(), expected);
+        assert_eq!(exact_ctx.output_used(), 28);
+
+        // Below 28 fails with ResourceLimit(OutputBytes) and emits 0 partial output.
+        for cap in [0_u64, 14, 27] {
+            let mut tight = make_context(Limits::new().with_max_output_bytes(cap));
+            let err = val_a.display(&mut tight).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+            assert_eq!(
+                err.exceeded().unwrap().id(),
+                &LimitId::Field(LimitField::OutputBytes)
+            );
+            assert_eq!(tight.output_used(), 0);
+
+            let mut buf = String::new();
+            let mut tight_buf = make_context(Limits::new().with_max_output_bytes(cap));
+            let err_buf = val_a.write_display(&mut buf, &mut tight_buf).unwrap_err();
+            assert_eq!(err_buf.kind(), ErrorKind::ResourceLimit);
+            assert_eq!(
+                err_buf.exceeded().unwrap().id(),
+                &LimitId::Field(LimitField::OutputBytes)
+            );
+            assert!(buf.is_empty(), "zero partial output on cap={cap}");
+            assert_eq!(tight_buf.output_used(), 0);
+        }
+    }
+}
+
+#[test]
+fn binary64_value_source_contains_zero_float_formatting() {
+    let forbidden_tokens = [
+        "f64",
+        "f32",
+        "ryu",
+        "dtoa",
+        "dragonbox",
+        "format!",
+        "format_args!",
+        "write!",
+        "writeln!",
+        "to_string",
+        "std::fmt",
+        "core::fmt",
+        "LowerExp",
+        "UpperExp",
+        "from_f64",
+        "to_f64",
+        "primitive",
+    ];
+    for forbidden in forbidden_tokens {
+        assert!(
+            !BINARY64_VALUE_SRC.contains(forbidden),
+            "src/value/binary64.rs must not contain forbidden float/formatting token {forbidden:?}"
+        );
+    }
 }
