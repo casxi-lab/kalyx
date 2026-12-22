@@ -57,7 +57,7 @@ mod positive_compare_tests;
 use std::cmp::Ordering;
 use std::fmt;
 
-use num_bigint::BigInt;
+use num_bigint::{BigInt, BigUint};
 use num_traits::{One, Signed, ToPrimitive, Zero};
 
 use crate::context::{Storage, StorageCost};
@@ -293,6 +293,24 @@ impl Integer {
     pub(crate) fn to_decimal_scratch(&self, context: &mut Context) -> Result<String> {
         context.charge(words(self.bits()))?;
         Ok(self.0.to_string())
+    }
+
+    /// The base-255 digits of the absolute value, least significant first and
+    /// without a zero as the last one; none for zero. Callers check the bits
+    /// and charge the context first.
+    pub(crate) fn to_base255_digits(&self) -> Vec<u8> {
+        if self.is_zero() {
+            return Vec::new();
+        }
+        self.0.magnitude().to_radix_le(255)
+    }
+
+    /// The natural number of the base-255 `digits`, least significant first,
+    /// or `None` when one of them is 255. Callers bound the number of digits
+    /// and charge the context first.
+    pub(crate) fn from_base255_digits(digits: &[u8]) -> Option<Self> {
+        let magnitude = BigUint::from_radix_le(digits, 255)?;
+        Some(Self(BigInt::from(magnitude)))
     }
 }
 
