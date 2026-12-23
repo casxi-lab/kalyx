@@ -22,7 +22,10 @@ mod atom;
 mod binary64;
 mod collection;
 mod kind;
+#[cfg(test)]
+pub(crate) mod payload_tests;
 mod polynomial;
+mod results;
 #[cfg(test)]
 mod tests;
 
