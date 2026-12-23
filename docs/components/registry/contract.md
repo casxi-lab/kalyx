@@ -454,15 +454,18 @@ The other slots of the group:
 - **Regular-point method.** How the truncated power series of a call is
   computed from the series of its operand at a regular point, one whose
   constant term $u_0$ is in the domain of the call and, for a record with a
-  cut, off the cut: that is the validity condition of every method.
-  `ExponentialRecurrence`: the recurrence
-  $n f_n = \sum_k k u_k f_{n-k}$ of $f' = u' f$. `SineRecurrence` and
-  `CosineRecurrence`: the coupled recurrences of $s' = u' c$ and
+  cut, off the cut. Every method needs that condition, and `ArcsineIntegral`,
+  `ArccosineIntegral`, `ArctangentIntegral` and `ModulusSign` need more, which
+  their sentences state: `asin` has no series at 1 and `abs` none at 0,
+  although both are points of the domain. `ExponentialRecurrence`: the
+  recurrence $n f_n = \sum_k k u_k f_{n-k}$ of $f' = u' f$. `SineRecurrence`
+  and `CosineRecurrence`: the coupled recurrences of $s' = u' c$ and
   $c' = -u' s$, giving $s$ or $c$. `LogarithmIntegral`: the value at $u_0$
-  plus the integral of $u'/u$. `TangentQuotient`: the quotient of the sine
-  and the cosine series. `RootComposition`: $\exp(\log(u)/n)$ for the degree
-  $n$ of the call. `ArcsineIntegral`: the value at $u_0$ plus the formal
-  termwise integral of $u' / \sqrt{1 - u^2}$, along real paths with
+  plus the integral of $u'/u$. `TangentQuotient`: the quotient of the sine and
+  the cosine series. `RootComposition`: $\exp(\log(u)/n)$ for the degree $n$
+  of the call, and at degree 1, where there is no cut, the series of $u$
+  itself, also for $u_0 = 0$. `ArcsineIntegral`: the value at $u_0$ plus the
+  formal termwise integral of $u' / \sqrt{1 - u^2}$, along real paths with
   $u_0 \in (-1, 1)$. `ArccosineIntegral`: the value at $u_0$ plus the formal
   termwise integral of $-u' / \sqrt{1 - u^2}$, along real paths with
   $u_0 \in (-1, 1)$. `ArctangentIntegral`: the value at $u_0$ plus the formal
@@ -471,7 +474,8 @@ The other slots of the group:
   $-u$ for one proved negative, along real paths.
 - **Expansion at a pole.** `TangentQuotient`: the Laurent series of `tan` at
   a constant term where the cosine vanishes, the quotient of the sine and
-  the cosine series. `NoPoles`: the record has no pole.
+  the cosine series, for an operand that is not constant, since the cosine
+  series of a constant one is 0. `NoPoles`: the record has no pole.
 - The expansion at a branch point and the behaviour at $+\infty$ and
   $-\infty$ are in the [exemption list](#exemption-list).
 
