@@ -19,11 +19,8 @@
 //! value takes its fields as they are, without rounding them again, and is kept
 //! only when a constructor could have given it.
 //!
-//! The encoding covers the kinds `number` and `binary64`, the terms and their
-//! shapes, the results made of terms, the algebraic numbers, the number fields
-//! and their elements, the numerical values, `polynomial`, `truth` and
-//! `evidence`; every other registered kind fails with
-//! [`FaultKind::Unsupported`] in both directions.
+//! The encoding covers every kind of value but the collections and the
+//! iterators, which fail with [`FaultKind::Unsupported`] in both directions.
 //! The byte format, the table that maps the formal specification to these
 //! functions, and the error mapping are stated in the component contract,
 //! `docs/components/encoding/contract.md`.
@@ -265,10 +262,11 @@ fn covered_kind(kind: KindDescriptor) -> Result<CoveredKind> {
 /// The content of `value` after the checks that the decoder will make, in the
 /// order in which it makes them, so that what is encoded under some limits is
 /// decoded under them too, as far as `max_input_bytes`, `max_work` and the
-/// limits of validating the value again allow. Charges nothing for a `number`
-/// and a `binary64`, and one unit per term for a `polynomial`; for the other
-/// kinds, the charges of writing the payload and one unit per byte for reading
-/// it once.
+/// limits of validating the value again allow. Charges nothing for a `number`,
+/// a `binary64`, a `truth` and an `evidence`, and one unit per term that is
+/// written for a `polynomial`, also for those of its ring and its coefficients;
+/// for the other kinds, the charges of writing the payload and one unit per byte
+/// for reading it once.
 fn admitted_payload<'a>(value: &'a Value, context: &mut Context) -> Result<Payload<'a>> {
     let payload = match covered_kind(value.descriptor())? {
         CoveredKind::Number => Payload::Number(admitted_number(value, context)?),

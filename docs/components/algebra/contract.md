@@ -1176,6 +1176,4 @@ For command-entry dispatch, slice replay, resource boundaries, cancellation,
 
 ## Current deviations
 
-None: the code and the tests follow every rule above. The
-[storage costs of stored results](#storage-cost-of-a-stored-result) other than
-those of `divrem` and `gcdex` are planned with the encoding of their kinds.
+None: the code and the tests follow every rule above.
