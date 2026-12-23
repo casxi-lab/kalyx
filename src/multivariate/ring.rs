@@ -2,6 +2,7 @@
 //! multivariate polynomials.
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::convert::Infallible;
 
 use crate::coefficient::{CoefficientRing, ZeroTest};
@@ -46,16 +47,18 @@ pub(super) fn validate_ring_inputs(
 
 /// Validates each variable name in order (syntax/reserved name before
 /// duplicate check), checks `max_input_bytes`, and charges `name.len() + 1`
-/// per variable.
+/// per variable. The sorted set of the earlier names finds a duplicate with a
+/// number of comparisons logarithmic in their count.
 fn validate_variables(variables: &[&str], context: &mut Context) -> Result<()> {
     let mut total_bytes: Option<u64> = Some(0);
+    let mut earlier: BTreeSet<&str> = BTreeSet::new();
     let mut index = 0;
     while index < variables.len() {
         let name = variables[index];
         total_bytes = add_option(total_bytes, name.len() as u64);
         context.check_bound_at(LimitField::InputBytes, total_bytes, None)?;
         check_name(name)?;
-        if has_duplicate(variables, index) {
+        if !earlier.insert(name) {
             return Err(Error::new(
                 FaultKind::Syntax,
                 None,
@@ -66,19 +69,6 @@ fn validate_variables(variables: &[&str], context: &mut Context) -> Result<()> {
         index += 1;
     }
     Ok(())
-}
-
-/// Whether `variables[index]` equals any earlier entry in `variables[0..index]`.
-fn has_duplicate(variables: &[&str], index: usize) -> bool {
-    let target = variables[index].as_bytes();
-    let mut earlier = 0;
-    while earlier < index {
-        if same_name(variables[earlier].as_bytes(), target) {
-            return true;
-        }
-        earlier += 1;
-    }
-    false
 }
 
 /// Whether two byte strings are identical.

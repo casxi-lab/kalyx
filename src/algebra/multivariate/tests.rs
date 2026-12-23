@@ -1,13 +1,15 @@
-use crate::algebra::factorization::foundation_counters;
+use crate::algebra::factorization::{FACTOR_MAX_PRIMES, foundation_counters};
 use crate::coefficient::Rationals;
 use crate::context::{CancelFlag, Storage};
 use crate::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRing};
 use crate::number::{Integer, Rational};
-use crate::{Context, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, Limits, parse};
+use crate::{
+    Context, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, Limits, MathState, parse,
+};
 
 use super::display::{format_multivariate_polynomial, format_multivariate_ring};
 use super::division::exact_divide;
-use super::factor::{MultivariateFactor, finalize_factorization};
+use super::factor::{MultivariateFactor, factor_multivariate_with_limits, finalize_factorization};
 use super::gcd::{
     MULTIVARIATE_GCD_MAX_PRIME_MODULUS, MULTIVARIATE_GCD_MAX_PRIMES, multivariate_gcd_with_limits,
 };
@@ -752,6 +754,31 @@ fn finalize_factorization_rejects_mismatched_recomposition_with_internal_fault()
     .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Internal));
     assert_eq!(ctx.retained(), Storage::ZERO);
+}
+
+#[test]
+fn an_abandoned_univariate_factorization_settles_the_multivariate_one() {
+    let mut ctx = roomy_ctx();
+    let ring = MultivariateRing::new(Rationals, &["x", "y"], MonomialOrder::Lex, &mut ctx).unwrap();
+    // x^5 - 2 needs the prime 11, the fifth one, to be proven irreducible: alone,
+    // as the content in `x` of a product, and as the Kronecker image of the third
+    // polynomial, in which x^4 and x*y have the same image.
+    for source in ["x^5 - 2", "(x^5 - 2)*(x + y)", "x^4 + x^2*y - x*y - 2"] {
+        let polynomial = expand_poly(&ring, source, &mut ctx);
+        let retained = ctx.retained();
+        let settled = factor_multivariate_with_limits(&ring, &polynomial, 4, &mut ctx).unwrap();
+        assert_eq!(settled.state(), Some(MathState::NotApplicable), "{source}");
+        assert_eq!(ctx.retained(), retained, "{source}");
+        let settled =
+            factor_multivariate_with_limits(&ring, &polynomial, FACTOR_MAX_PRIMES, &mut ctx)
+                .unwrap();
+        let factorization = settled.into_value().unwrap();
+        assert_poly_eq(
+            &factorization.recompose(&mut ctx).unwrap(),
+            &polynomial,
+            source,
+        );
+    }
 }
 
 #[test]
