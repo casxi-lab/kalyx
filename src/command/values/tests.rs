@@ -1,0 +1,87 @@
+//! Unit tests of the copy of a payload: nothing is copied before the check of
+//! its storage and its charge have succeeded.
+
+use std::cell::Cell;
+
+use crate::context::{CancelFlag, Storage};
+use crate::{Context, ErrorKind, LimitAmount, LimitField, LimitId, LimitScope, Limits};
+
+use super::copied;
+
+/// A payload that counts its clones.
+struct Counted<'a>(&'a Cell<u64>);
+
+impl Clone for Counted<'_> {
+    fn clone(&self) -> Self {
+        self.0.set(self.0.get() + 1);
+        Self(self.0)
+    }
+}
+
+/// The cost of the payload, of which each node and each byte is one unit.
+const COST: Storage = Storage::new(3, 5);
+const UNITS: u64 = 3 + 5;
+
+#[test]
+fn a_payload_is_copied_after_its_check_and_its_charge() {
+    let clones = Cell::new(0);
+    let payload = Counted(&clones);
+    let exact = Limits::new()
+        .with_max_nodes(COST.nodes)
+        .with_max_storage_bytes(COST.bytes)
+        .with_max_work(UNITS);
+    let c = &mut Context::new(exact, CancelFlag::new());
+    assert!(copied(&payload, COST, c).is_ok());
+    assert_eq!((clones.get(), c.work_used()), (1, UNITS));
+
+    // The storage is checked before the work, so it is the storage that fails
+    // when neither fits, and no failure charges anything.
+    clones.set(0);
+    let value = Some(LimitScope::Value);
+    for (limits, field, scope, required) in [
+        (
+            exact.with_max_nodes(2).with_max_work(0),
+            LimitField::Nodes,
+            value,
+            3,
+        ),
+        (
+            exact.with_max_storage_bytes(4).with_max_work(0),
+            LimitField::StorageBytes,
+            value,
+            5,
+        ),
+        (
+            exact.with_max_work(UNITS - 1),
+            LimitField::Work,
+            None,
+            UNITS,
+        ),
+    ] {
+        let c = &mut Context::new(limits, CancelFlag::new());
+        let Err(error) = copied(&payload, COST, c) else {
+            panic!("{field:?}: copied");
+        };
+        let exceeded = error.exceeded().unwrap();
+        assert_eq!(exceeded.id(), &LimitId::Field(field));
+        assert_eq!(exceeded.scope(), scope, "{field:?}");
+        assert_eq!(exceeded.amount(), LimitAmount::Required(required));
+        assert_eq!((clones.get(), c.work_used()), (0, 0), "{field:?}");
+    }
+
+    let cancelled = CancelFlag::new();
+    cancelled.cancel();
+    for (mut c, kind) in [
+        (Context::new(exact, cancelled), ErrorKind::Cancelled),
+        (
+            Context::new(exact, CancelFlag::new()).with_deadline(0),
+            ErrorKind::DeadlineExceeded,
+        ),
+    ] {
+        let Err(error) = copied(&payload, COST, &mut c) else {
+            panic!("{kind:?}: copied");
+        };
+        assert_eq!(error.kind(), kind);
+        assert_eq!((clones.get(), c.work_used()), (0, 0), "{kind:?}");
+    }
+}

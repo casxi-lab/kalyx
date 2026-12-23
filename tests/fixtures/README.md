@@ -116,14 +116,19 @@ code (see [Sources](#sources)):
   `real_relations_fixture_288_rows_match_expected` in `tests/real_sets.rs`
   verifies every row's exact solution set, domain set, and
   `Completeness::Complete` through `kalyx::real_sets::solve_condition`.
+- `environment.tsv` holds 320 steps of one session: assignments, failed
+  assignments, evaluations, reads, removals and clearings of rational values,
+  each with its result and the version after it. The test
+  `sequential_operations_match_an_independent_fraction_state_model` in
+  `tests/session.rs` runs them in their order in one `Session`.
 
 ## Format
 
 Most files are plain TSV: UTF-8 text with tab-separated columns, a header row on
 line 1, no comment lines, and no empty lines, so that any TSV reader, including
 the file view on GitHub, takes the first line as the header. The exceptions are
-`calculus_rational.tsv`, `real_algebraic.tsv`, `complex_roots.tsv`, and
-`real_relations.tsv`, which
+`calculus_rational.tsv`, `real_algebraic.tsv`, `complex_roots.tsv`,
+`real_relations.tsv`, and `environment.tsv`, which
 are copied byte for byte from the source and retain their single neutral
 leading `# ...` comment line verbatim before their tab-separated data rows,
 with no other comment or empty lines.
@@ -465,6 +470,28 @@ Each of the 288 following lines has five tab-separated columns:
 verbatim, rejects any other comment or empty line or any row without five
 columns, and checks all `288` rows via `kalyx::real_sets::solve_condition`.
 
+### `environment.tsv`
+
+Line 1 retains the source's single neutral leading comment line verbatim:
+
+```text
+# action	name	source	result	version; independent Fraction state model; seed 0xCA53105
+```
+
+Each of the 320 following lines is one step in five tab-separated columns:
+
+| Column | Meaning |
+| --- | --- |
+| `action` | `define` binds a name (179 rows), `define_error` is an assignment that fails (37), `eval` evaluates an expression (45), `query` reads a name (27), `remove` removes a name (24) and `clear` removes every name (8). |
+| `name` | The name of the step; one of no meaning for `eval` and `clear`. |
+| `source` | The expression of `define`, `define_error` and `eval` over rational numbers and the names bound so far. |
+| `result` | The value, the kind of the error, `true` or `false` of a removal, or the number of names that a clearing removed. |
+| `version` | The version of the session after the step in the earlier implementation, where a removal or a clearing of nothing did not count. |
+
+kalyx commits every removal and clearing, also one of nothing, so the test adds
+to the version of a row the number of such rows up to it, 6 in the whole file:
+the last row has the version 205 here and 211 in kalyx.
+
 ## Sources
 
 The 518 rows of `integer_paths.tsv` come from
@@ -534,9 +561,10 @@ that of `fixtures/partial_fractions.tsv` is
 that of `fixtures/multivariate_factors.tsv` is
 `ea27fdcbf294ee324a802936d8845d9975567a0539922fbedd707c4f3d2dd995`.
 
-Five further fixtures are copied byte for byte without modification (zero frozen
+Six further fixtures are copied byte for byte without modification (zero frozen
 Rust source files were ported for symbolic/rational differentiation, real
-algebraic numbers, complex algebraic numbers, or real sets and inequalities):
+algebraic numbers, complex algebraic numbers, real sets and inequalities, or
+sessions):
 
 - `functions.tsv` (96 data rows below its `source\torder\tderivative_at_zero`
   header row) is a byte-for-byte copy of
@@ -570,6 +598,14 @@ algebraic numbers, complex algebraic numbers, or real sets and inequalities):
   with exact file SHA-256
   `7fee3267ee0923742644e53a4efa6cf2de8ef180872ef3b296c1aa732f1102ac` (288 data
   rows SHA-256 `f3e146bede8caba7936bf36140505b3bb63bd7961891b6f60ec08ca36ab8b7c2`).
+- `environment.tsv` (320 data rows below its single neutral leading comment
+  line, kept verbatim) is a byte-for-byte copy of
+  `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:fixtures/environment.tsv`
+  with exact file SHA-256
+  `6916bb2a37ccaf05f7eea9fe3727273bf0b09de2dcd1b613645b394a4d407acd` (320 data
+  rows SHA-256 `febeb1040efa0c71eae1b4578941c41b21d45473c986373c6e1f9a4c41da2f87`).
+  Its answers come from an independent model of the session over exact
+  fractions; the generator is not public.
 
 Two further fixtures are ported with neutral plain TSV headers replacing their
 generator comment lines while keeping every data row byte for byte identical:

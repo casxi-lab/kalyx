@@ -245,6 +245,46 @@ pub struct Factorization {
 }
 
 impl Factorization {
+    /// The factorization in `ring` with the constant `leading` and `factors`,
+    /// monic polynomials of degree at least 1, each with one of the
+    /// `multiplicities`, all at least 1, or `None` when there is none: the
+    /// factors are not in strictly ascending canonical order or one of them is
+    /// reducible. Every factor is factored with at most `max_primes` primes,
+    /// which gives its certificate.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`factor_univariate`].
+    pub(crate) fn from_factors(
+        ring: &PolynomialRing<Rationals>,
+        leading: Rational,
+        multiplicities: &[u64],
+        factors: &[Polynomial<Rationals>],
+        max_primes: u64,
+        context: &mut Context,
+    ) -> Result<Option<Self>> {
+        let mut certified: Vec<IrreducibleFactor> = Vec::with_capacity(factors.len());
+        for (factor, &multiplicity) in factors.iter().zip(multiplicities) {
+            if let Some(last) = certified.last()
+                && compare_canonical_polynomial(last.factor(), factor, context)? != Ordering::Less
+            {
+                return Ok(None);
+            }
+            let Some(only) = irreducible_factorization(ring, factor, max_primes, context)? else {
+                return Ok(None);
+            };
+            certified.extend(only.factors.into_iter().map(|entry| IrreducibleFactor {
+                multiplicity,
+                ..entry
+            }));
+        }
+        Ok(Some(Self {
+            variable: Box::from(ring.variable()),
+            leading,
+            factors: certified,
+        }))
+    }
+
     /// The variable name of the polynomial ring in which this factorization
     /// was computed.
     #[must_use]
@@ -410,6 +450,28 @@ pub fn factor_univariate(
     )
 }
 
+/// The factorization of the monic `polynomial` when it is irreducible, so that
+/// its only factor is the polynomial itself. A factorization that gives up after
+/// `max_primes` primes does not show that it is.
+pub(crate) fn irreducible_factorization(
+    ring: &PolynomialRing<Rationals>,
+    polynomial: &Polynomial<Rationals>,
+    max_primes: u64,
+    context: &mut Context,
+) -> Result<Option<Factorization>> {
+    let modulus = FACTOR_MAX_PRIME_MODULUS;
+    let settled = factor_univariate_with_limits(ring, polynomial, max_primes, modulus, context)?;
+    let Settled::Value(factorization) = settled else {
+        return Ok(None);
+    };
+    match factorization.factors() {
+        [only] if only.multiplicity() == 1 && only.factor().degree() == polynomial.degree() => {
+            Ok(Some(factorization))
+        }
+        _ => Ok(None),
+    }
+}
+
 /// Crate-internal entry point for [`factor_univariate`] with explicit prime
 /// caps, surfacing [`FactorizationFailure::MethodAbandoned`] as
 /// `Ok(Settled::State(MathState::NotApplicable))` and
@@ -433,7 +495,7 @@ pub(crate) fn factor_univariate_with_limits(
         let leading = Rational::from(0_i64);
         context.check(LimitField::IntegerBits, 1)?;
         context.charge(1)?;
-        context.check_storage(leading.storage(), LimitScope::Value)?;
+        check_factorization_storage(ring, &leading, &[], context)?;
         return Ok(Settled::Value(Factorization {
             variable,
             leading,
@@ -451,7 +513,7 @@ pub(crate) fn factor_univariate_with_limits(
         };
         check_rational_bits(&leading, context)?;
         context.charge(1)?;
-        context.check_storage(leading.storage(), LimitScope::Value)?;
+        check_factorization_storage(ring, &leading, &[], context)?;
         return Ok(Settled::Value(Factorization {
             variable,
             leading,
@@ -880,6 +942,7 @@ pub(super) fn check_poly_coeff_bits(
 }
 
 /// Checks the aggregate storage cost of a [`Factorization`] at `LimitScope::Value`.
+/// Without a factor, the name of the variable is counted by itself.
 fn check_factorization_storage(
     ring: &PolynomialRing<Rationals>,
     leading: &Rational,
@@ -889,6 +952,9 @@ fn check_factorization_storage(
     let lead_storage = leading.storage();
     let mut nodes = Some(lead_storage.nodes);
     let mut bytes = Some(lead_storage.bytes);
+    if factors.is_empty() {
+        bytes = bytes.and_then(|b| b.checked_add(ring.variable().len() as u64));
+    }
 
     for entry in factors {
         let factor_storage = ring.storage(entry.factor());

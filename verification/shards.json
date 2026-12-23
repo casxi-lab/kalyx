@@ -56,6 +56,30 @@
       "cgroup_memory_peak": 3412893696,
       "run_id": "51375697207",
       "commit": "dab0d6ce188cf85059afc4ba4c4abcdb95312a78"
+    },
+    {
+      "part": "target/binary64-eft/1",
+      "disk_peak": 1393303552,
+      "seconds": 283.293,
+      "cgroup_memory_peak": 6818148352,
+      "run_id": "51399923113",
+      "commit": "382e28a754569292e1877daa3ecde198ec7db316"
+    },
+    {
+      "part": "target/binary64-positive-normalization/1",
+      "disk_peak": 404033536,
+      "seconds": 114.87,
+      "cgroup_memory_peak": 5288566784,
+      "run_id": "51399923113",
+      "commit": "382e28a754569292e1877daa3ecde198ec7db316"
+    },
+    {
+      "part": "lane/binary64",
+      "disk_peak": 298639360,
+      "seconds": 558.672,
+      "cgroup_memory_peak": 3534897152,
+      "run_id": "51399923113",
+      "commit": "382e28a754569292e1877daa3ecde198ec7db316"
     }
   ]
 }

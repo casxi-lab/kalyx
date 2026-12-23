@@ -1,12 +1,20 @@
 //! Unit tests of the session environment: its entries, the check of the
 //! version, the order and the storage of a commit, the rules of the names,
-//! the replacement of bound names in operands, and what a read costs.
+//! the replacement of bound names in operands, the values of every kind, what a
+//! read costs, and the failure of representative and random requests at every
+//! charge.
 //!
-//! They stand beside the module because they set the version of a session and
-//! count the bindings that a read looks at.
+//! They stand beside the module because they set the version of a session,
+//! count the bindings that a read looks at and read the storage pool.
+
+use std::collections::BTreeSet;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::command::{Answer, serialize};
-use crate::context::{CancelFlag, Storage, StorageCost};
+use crate::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
+use crate::value::{List, Text, Value, find_kind};
 use crate::{
     Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, LimitScope, Limits,
     MathState, Outcome, Request, Result, Settled, execute,
@@ -15,8 +23,7 @@ use crate::{
 use super::Session;
 use super::bindings::visits;
 
-/// The operations of this release that need a session, and the one that a
-/// later change adds.
+/// The operations that need a session.
 const SESSION_ONLY: [&str; 4] = [
     "session-set",
     "session-clear",
@@ -40,6 +47,20 @@ fn fresh() -> Context {
 /// version of `session`.
 fn at(session: &Session, operation: &str, input: &str) -> Request {
     Request::new(operation, "x", input).with_context_version(session.version())
+}
+
+/// The operation, the input and the operands by role of a request.
+type RequestTexts<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
+
+/// The request of `texts` in the variable `x`, for the present version of
+/// `session`.
+fn request(session: &Session, texts: RequestTexts) -> Request {
+    let (operation, input, operands) = texts;
+    let mut request = at(session, operation, input);
+    for (role, text) in operands {
+        request = request.with_operand(role, text);
+    }
+    request
 }
 
 /// Binds `name` to the value of `operation` on `input`, which succeeds.
@@ -110,7 +131,7 @@ fn state(session: &Session) -> (u64, Storage, Vec<(String, String, Storage)>) {
     let mut bindings = Vec::new();
     for name in session.list_names(session.version(), c).unwrap() {
         let value = session.get(&name, session.version(), c).unwrap().unwrap();
-        let text = value.as_term().unwrap().display(c).unwrap();
+        let text = value.display(c).unwrap();
         bindings.push((name, text, value.storage()));
     }
     (session.version(), session.bindings.total(), bindings)
@@ -273,6 +294,81 @@ fn session_clear_refuses_an_invalid_name() {
         let request = at(&session, "session-clear", "").with_operand("name", name);
         let found = error(session.execute(&request, &mut fresh()));
         assert_fault(&found, kind, &[("session-clear", 1)]);
+    }
+    assert_eq!(state(&session), before);
+}
+
+#[test]
+fn session_vars_lists_names_in_byte_order() {
+    let mut session = Session::new();
+    // The operation reads neither the input nor the variable.
+    let request = Request::new("session-vars", "2 +", "(");
+    let empty = session.execute(&request, &mut fresh());
+    assert_eq!(empty.committed_context_version(), None);
+    assert_eq!(line(&empty), "answer\t0\t0\t0\tlist\tlist()\t-\t-");
+    for name in ["b", "B", "_", "a1", "a"] {
+        bind(&mut session, name, "eval", "1");
+    }
+    let before = state(&session);
+    let outcome = session.execute(&request.with_context_version(5), &mut fresh());
+    assert_eq!(outcome.committed_context_version(), None);
+    assert_eq!(
+        line(&outcome),
+        "answer\t0\t5\t0\tlist\tlist(\"B\", \"_\", \"a\", \"a1\", \"b\")\t-\t-"
+    );
+    assert_eq!(state(&session), before);
+}
+
+#[test]
+fn session_vars_reads_no_role() {
+    let mut session = Session::new();
+    for role in ["name", "operation", "other"] {
+        let request = Request::new("session-vars", "", "").with_operand(role, "a");
+        let found = error(session.execute(&request, &mut fresh()));
+        assert_fault(&found, FaultKind::Unsupported, &[("session-vars", 1)]);
+    }
+    assert_eq!(session.version(), 0);
+}
+
+// The storage of the whole list is checked after the one charge of the names
+// and before the first of them is copied: under the storage of the bindings
+// alone the amount is that of all the names.
+#[test]
+fn session_vars_checks_storage_before_it_builds_the_list() {
+    let mut session = Session::new();
+    for name in ["ab", "c", "def"] {
+        bind(&mut session, name, "eval", "1");
+    }
+    let held = session.bindings.total();
+    let before = state(&session);
+    let request = at(&session, "session-vars", "");
+    // The list costs one node and 8 bytes, and so does each text, with its
+    // bytes.
+    for (limits, field, required) in [
+        (
+            Limits::new().with_max_nodes(held.nodes),
+            LimitField::Nodes,
+            held.nodes + 1 + 3,
+        ),
+        (
+            Limits::new().with_max_storage_bytes(held.bytes),
+            LimitField::StorageBytes,
+            held.bytes + 8 + 3 * 8 + 6,
+        ),
+    ] {
+        let c = &mut context(limits);
+        let found = error(session.execute(&request, c));
+        assert_eq!(
+            exceeded(&found),
+            (
+                field,
+                Some(LimitScope::Value),
+                LimitAmount::Required(required)
+            )
+        );
+        assert_eq!(frames(&found), [("session-vars", 0)]);
+        assert_eq!(c.work_used(), 1 + 3, "the version and the three names");
+        assert_eq!(c.retained(), Storage::ZERO);
     }
     assert_eq!(state(&session), before);
 }
@@ -550,6 +646,30 @@ fn a_committed_term_has_nine_fields() {
 }
 
 #[test]
+fn a_committed_ball_has_ten_fields() {
+    let real = [("real_lower", "1"), ("real_upper", "2")];
+    let complex = [
+        ("real_lower", "1"),
+        ("real_upper", "2"),
+        ("imag_lower", "0"),
+        ("imag_upper", "0"),
+    ];
+    for (kind, operands) in [("real-ball", &real[..]), ("complex-ball", &complex)] {
+        let mut session = Session::new();
+        let request = request(&session, ("ball", "16", operands));
+        let plain = run(&mut session, &request);
+        let committed = line(&session.define("a", &request, &mut fresh()));
+        let fields: Vec<&str> = committed.split('\t').collect();
+        assert_eq!(fields.len(), 10, "{committed}");
+        assert_eq!(fields[..6], ["committed", "0", "0", "0", "1", kind]);
+        // The fields after the versions are those of the line without a commit.
+        let plain: Vec<&str> = plain.split('\t').collect();
+        assert_eq!(plain[0], "answer");
+        assert_eq!(fields[5..], plain[4..]);
+    }
+}
+
+#[test]
 fn a_line_that_does_not_fit_leaves_the_commit() {
     let mut session = Session::new();
     let whole = "committed\t0\t0\t0\t1\tterm\t1/3\t-\t-\n";
@@ -568,6 +688,7 @@ fn a_line_that_does_not_fit_leaves_the_commit() {
 
 #[test]
 fn stateless_execute_refuses_session_operations() {
+    let mut messages = BTreeSet::new();
     for name in SESSION_ONLY {
         let request = Request::new(name, "x", "1")
             .with_operand("name", "a")
@@ -578,7 +699,9 @@ fn stateless_execute_refuses_session_operations() {
         let found = error(outcome);
         assert_fault(&found, FaultKind::Unsupported, &[]);
         assert!(!found.message().contains(name), "{}", found.message());
+        messages.insert(String::from(found.message()));
     }
+    assert_eq!(messages.len(), 1, "one message for every operation");
 }
 
 #[test]
@@ -794,13 +917,24 @@ fn a_missing_operation_is_reported_before_the_roles_it_would_read() {
 }
 
 #[test]
-fn a_value_that_is_not_an_expression_is_not_bound() {
+fn session_set_reads_its_input_as_the_wrapped_operation_does() {
     let mut session = Session::new();
-    for (operation, input) in [("roots", "x^2 - 2"), ("set", "Ioo(0, 1)")] {
-        let found = error(session.define("a", &at(&session, operation, input), &mut fresh()));
-        assert_fault(&found, FaultKind::Unsupported, &[("session-set", 0)]);
-    }
-    assert_eq!((session.version(), session.len()), (0, 0));
+    // Only the start symbol of `set` reads an interval.
+    let request = at(&session, "set", "Ioo(0, 1)");
+    let outcome = session.define("s", &request, &mut fresh());
+    assert_eq!(
+        line(&outcome),
+        "committed\t0\t0\t0\t1\treal-set\tIoo(0, 1)\t-\t-"
+    );
+    assert_eq!(session.bindings.get("s").unwrap().kind_name(), "real-set");
+    let before = state(&session);
+    let request = at(&session, "eval", "Ioo(0, 1)");
+    let found = error(session.define("t", &request, &mut fresh()));
+    assert_eq!(found.frames()[0].operand_index(), 0);
+    let request = at(&session, "set", "(0, 1)");
+    let found = error(session.define("t", &request, &mut fresh()));
+    assert_eq!(found.kind(), ErrorKind::Fault(FaultKind::Syntax));
+    assert_eq!(state(&session), before);
 }
 
 #[test]
@@ -890,9 +1024,6 @@ fn list_and_tuple_are_names_of_bindings() {
     assert_eq!(value(&mut session, "eval", "list + 1"), "4");
     assert_eq!(value(&mut session, "eval", "tuple*list"), "15");
 }
-
-/// The operation, the input and the operands by role of a request.
-type RequestTexts<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
 
 #[test]
 fn every_operand_that_reads_an_expression_reads_the_bindings() {
@@ -1031,6 +1162,24 @@ fn every_operand_that_reads_an_expression_reads_the_bindings() {
         assert_eq!(tail(&found), tail(&expected), "{operation}");
         assert_eq!(found.split('\t').next(), expected.split('\t').next());
     }
+}
+
+#[test]
+fn a_binding_that_is_no_term_is_not_an_operand() {
+    let mut session = Session::new();
+    let request = at(&session, "divrem", "x^2").with_operand("divisor", "x - 1");
+    let outcome = session.define("p", &request, &mut fresh());
+    assert_eq!(outcome.committed_context_version(), Some(1));
+    let before = state(&session);
+    let request = at(&session, "eval", "p + 1");
+    let found = error(session.execute(&request, &mut fresh()));
+    assert_fault(&found, FaultKind::Unsupported, &[("eval", 0)]);
+    let request = at(&session, "gcd", "x").with_operand("right", "p");
+    let found = error(session.define("q", &request, &mut fresh()));
+    assert_fault(&found, FaultKind::Unsupported, &[("session-set", 3)]);
+    assert_eq!(state(&session), before);
+    // An operand that does not name it reads as in any session.
+    assert_eq!(value(&mut session, "eval", "1 + 1"), "2");
 }
 
 #[test]
@@ -1558,14 +1707,28 @@ fn nested_assignments_stop_at_max_depth() {
                 let outcome = session.define("a", &request, &mut context(limits()));
                 if outcome.committed_context_version().is_some() {
                     commits += 1;
-                    assert!(commits < 128, "each step nests at least one level");
+                    let depth = session
+                        .bindings
+                        .get("a")
+                        .unwrap()
+                        .as_term()
+                        .unwrap()
+                        .depth();
+                    assert!(depth <= 128, "{commits}: {depth}");
                     continue;
                 }
                 assert_eq!(state(&session), before);
                 break error(outcome);
             };
-            assert_eq!(exceeded(&found).0, LimitField::Depth, "{found:?}");
-            assert!(commits > 32, "{commits}");
+            // No assignment fails before the one whose value is too deep: each
+            // nests two levels more, a power and a sum.
+            let (field, scope, amount) = exceeded(&found);
+            assert_eq!((field, scope), (LimitField::Depth, None), "{found:?}");
+            let LimitAmount::Required(depth) = amount else {
+                panic!("an exact depth: {found:?}");
+            };
+            assert!(depth > 128, "{depth}");
+            assert_eq!(commits, 63);
             // The deepest value is read, written and dropped.
             let request = at(&session, "session-get", "").with_operand("name", "a");
             let c = &mut context(limits());
@@ -1581,4 +1744,1084 @@ fn nested_assignments_stop_at_max_depth() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// The values of every kind
+
+/// For each value kind but `term` and `list` a request whose value has it.
+const TYPED_VALUES: [(&str, RequestTexts); 26] = [
+    ("divrem", ("divrem", "x^3 - 1", &[("divisor", "x - 1")])),
+    ("gcdex", ("gcdex", "x^2 - 1", &[("right", "x - 1")])),
+    ("squarefree", ("squarefree", "x^2", &[])),
+    ("roots", ("roots", "x^2 - 2", &[])),
+    ("root-count", ("count-roots", "x - 1", &[])),
+    ("function-value", ("fexpr", "log(x)", &[])),
+    ("factorization", ("factor", "x^2 - 1", &[])),
+    ("partial-fractions", ("apart", "1/(x^2 - 1)", &[])),
+    ("rational-function", ("rat-diff", "1/(x - 1)", &[])),
+    ("query", ("ask", "x", &[("property", "positive")])),
+    (
+        "multivariate-ring",
+        (
+            "poly-ring",
+            "",
+            &[("variables", "x, y"), ("monomial_order", "lex")],
+        ),
+    ),
+    (
+        "multivariate-polynomial",
+        (
+            "mpoly",
+            "x + y",
+            &[("variables", "x, y"), ("monomial_order", "lex")],
+        ),
+    ),
+    (
+        "multivariate-division",
+        (
+            "mdiv",
+            "x^2 - y^2",
+            &[
+                ("variables", "x, y"),
+                ("monomial_order", "lex"),
+                ("divisor", "x - y"),
+            ],
+        ),
+    ),
+    (
+        "multivariate-factorization",
+        (
+            "mfactor",
+            "x^2 - y^2",
+            &[("variables", "x, y"), ("monomial_order", "lex")],
+        ),
+    ),
+    (
+        "series",
+        ("f-series", "sin(x)", &[("center", "0"), ("order", "4")]),
+    ),
+    ("real-algebraic", ("alg", "root(x^2 - 2, 1)", &[])),
+    ("complex-algebraic", ("complex", "1 + i", &[])),
+    ("complex-roots", ("complex-roots", "x^2 + 1", &[])),
+    ("real-set", ("set", "Ico(0, 1)", &[])),
+    ("relation", ("ineq", "x > 0", &[])),
+    (
+        "number-field",
+        ("number-field", "x^2 + 1", &[("embedding", "i")]),
+    ),
+    (
+        "field-element",
+        ("field-element", "a^(-1)", &[("field", "field(x^2 + 1, 1)")]),
+    ),
+    ("precision", ("precision", "53", &[("rounding", "nearest")])),
+    (
+        "real-ball",
+        ("ball", "16", &[("real_lower", "1"), ("real_upper", "2")]),
+    ),
+    (
+        "complex-ball",
+        (
+            "ball",
+            "16",
+            &[
+                ("real_lower", "1"),
+                ("real_upper", "2"),
+                ("imag_lower", "0"),
+                ("imag_upper", "0"),
+            ],
+        ),
+    ),
+    (
+        "rounded-real",
+        ("round", "7/4", &[("bits", "2"), ("rounding", "nearest")]),
+    ),
+];
+
+// A value of each kind of an answer is bound, read back by both entries and
+// counted at the cost of its kind.
+#[test]
+fn typed_values_are_stored_at_their_own_cost() {
+    let mut kinds = BTreeSet::from(["term"]);
+    for (kind, texts) in TYPED_VALUES {
+        assert!(kinds.insert(kind), "{kind}");
+        let mut session = Session::new();
+        let plain = {
+            let request = request(&session, texts);
+            run(&mut session, &request)
+        };
+        let fields = plain
+            .strip_prefix("answer\t0\t0\t0\t")
+            .unwrap_or_else(|| panic!("{kind}: {plain}"));
+        assert!(fields.starts_with(&format!("{kind}\t")), "{plain}");
+        let request = request(&session, texts);
+        let outcome = session.define("v", &request, &mut fresh());
+        assert_eq!(line(&outcome), format!("committed\t0\t0\t0\t1\t{fields}"));
+
+        let read = at(&session, "session-get", "").with_operand("name", "v");
+        assert_eq!(
+            run(&mut session, &read),
+            format!("answer\t0\t1\t0\t{fields}")
+        );
+        let value = session.get("v", 1, &mut fresh()).unwrap().unwrap();
+        assert_eq!(value.kind_name(), kind);
+        assert_total(&session, &["v"]);
+        assert!(value.storage().nodes >= 1, "{kind}");
+
+        // A second binding of the same request holds an equal value, which is
+        // another copy of the payload, at the same cost.
+        let request = session_version(request, &session);
+        let outcome = session.define("w", &request, &mut fresh());
+        assert_eq!(outcome.committed_context_version(), Some(2), "{kind}");
+        let other = session.get("w", 2, &mut fresh()).unwrap().unwrap();
+        assert!(value.stored_eq(&other, &mut fresh()).unwrap(), "{kind}");
+        assert_eq!(value.storage(), other.storage(), "{kind}");
+        assert_total(&session, &["v", "w"]);
+    }
+    assert_eq!(kinds.len(), 27);
+
+    let mut session = Session::new();
+    bind(&mut session, "t", "simplify", "x + 1");
+    let read = at(&session, "session-get", "").with_operand("name", "t");
+    assert_eq!(run(&mut session, &read), "value\t0\t1\t0\t1 + x");
+    assert_eq!(session.bindings.get("t").unwrap().kind_name(), "term");
+
+    // The costs by the formulas of the kinds: a constant without factors
+    // counts the name of its variable once, a truth value and its evidence one
+    // node and one byte beside the 8 bytes of an empty scope, and a division
+    // what its two terms cost.
+    let cost = |texts: RequestTexts| {
+        let mut session = Session::new();
+        let request = request(&session, texts);
+        let outcome = session.define("v", &request, &mut fresh());
+        assert!(outcome.result().is_ok(), "{outcome:?}");
+        storage_of(&session, "v")
+    };
+    assert_eq!(cost(("squarefree", "6", &[])), Storage::new(1, 7 + 1));
+    let query = cost(("ask", "1", &[("property", "positive")]));
+    assert_eq!(query, Storage::new(2, 1 + 8));
+    let pair = cost(("divrem", "x^3 - 1", &[("divisor", "x - 1")]));
+    let quotient = cost(("simplify", "x^2 + x + 1", &[]));
+    let remainder = cost(("simplify", "0", &[]));
+    assert_eq!(pair, quotient.saturating_add(remainder));
+}
+
+/// `request` for the present version of `session`.
+fn session_version(request: Request, session: &Session) -> Request {
+    request.with_context_version(session.version())
+}
+
+// `Session::get` gives values of the value model: the one that its
+// constructors make of the payload of the answer, with the same kind and the
+// same cost.
+#[test]
+fn session_values_are_values_of_the_value_model() {
+    let c = &mut fresh();
+    let mut session = Session::new();
+    let request = at(&session, "factor", "x^2 - 1");
+    let outcome = session.define("f", &request, c);
+    let Ok(Settled::Value(Answer::Factorization(answer))) = outcome.result() else {
+        panic!("{outcome:?}");
+    };
+    let kind = find_kind("factorization").unwrap();
+    let made = Value::from_atom(kind, answer.clone(), c).unwrap();
+    let read = session.get("f", 1, c).unwrap().unwrap();
+    assert_eq!(
+        (read.kind_id(), read.kind_tag()),
+        (made.kind_id(), made.kind_tag())
+    );
+    assert_eq!(read.storage(), made.storage());
+    assert!(read.stored_eq(&made, c).unwrap());
+    assert!(
+        read.downcast_atom::<crate::algebra::Factorization>()
+            .is_some()
+    );
+
+    let request = at(&session, "simplify", "x + 1");
+    let outcome = session.define("t", &request, c);
+    let Ok(Settled::Value(Answer::Term(term))) = outcome.result() else {
+        panic!("{outcome:?}");
+    };
+    let made = Value::from_term(term.clone(), c).unwrap();
+    let read = session.get("t", 2, c).unwrap().unwrap();
+    assert_eq!((read.kind_name(), read.storage()), ("term", made.storage()));
+    assert!(read.stored_eq(&made, c).unwrap());
+}
+
+/// A list of the number 3, the text `ab` and an empty list.
+fn small_list() -> Value {
+    let c = &mut fresh();
+    let mut session = Session::new();
+    bind(&mut session, "n", "eval", "3");
+    let number = session.bindings.get("n").unwrap().clone();
+    let text = Value::from_text(Text::new("ab", c).unwrap(), c).unwrap();
+    let empty = Value::from_list(List::from_values(&[], c).unwrap(), c).unwrap();
+    let list = List::from_values(&[number, text, empty], c).unwrap();
+    Value::from_list(list, c).unwrap()
+}
+
+// No operation of this release computes a list of other values than the
+// names, and `session-vars` is not one that `session-set` runs, so this test
+// commits its list as step 9 does.
+#[test]
+fn collection_values_are_stored_whole() {
+    let list = small_list();
+    // The list and the text cost 8 bytes besides their contents, and so does
+    // the empty list; the number 3 costs 6.
+    assert_eq!(list.storage(), Storage::new(4, 8 + 6 + 10 + 8));
+    let bind = |limits: Limits| {
+        let mut session = Session::new();
+        let change = super::Change::Bind(String::from("l"), small_list());
+        let committed = session.commit(change, &context(limits));
+        (session, committed)
+    };
+    // The name costs one byte more.
+    for (exact, less, field, required) in [
+        (
+            Limits::new().with_max_storage_bytes(33),
+            Limits::new().with_max_storage_bytes(32),
+            LimitField::StorageBytes,
+            33,
+        ),
+        (
+            Limits::new().with_max_nodes(4),
+            Limits::new().with_max_nodes(3),
+            LimitField::Nodes,
+            4,
+        ),
+    ] {
+        let (session, committed) = bind(less);
+        assert_eq!(
+            exceeded(&committed.unwrap_err()),
+            (
+                field,
+                Some(LimitScope::Value),
+                LimitAmount::Required(required)
+            )
+        );
+        assert_eq!((session.version(), session.len()), (0, 0));
+        let (session, committed) = bind(exact);
+        assert_eq!(committed.unwrap(), 1);
+        assert_total(&session, &["l"]);
+    }
+    let (mut session, _) = bind(Limits::new());
+    let read = at(&session, "session-get", "").with_operand("name", "l");
+    assert_eq!(
+        run(&mut session, &read),
+        "answer\t0\t1\t0\tlist\tlist(3, \"ab\", list())\t-\t-"
+    );
+    let value = session.get("l", 1, &mut fresh()).unwrap().unwrap();
+    assert!(value.stored_eq(&list, &mut fresh()).unwrap());
+    // A list is no expression.
+    let request = at(&session, "eval", "l + 1");
+    let found = error(session.execute(&request, &mut fresh()));
+    assert_fault(&found, FaultKind::Unsupported, &[("eval", 0)]);
+}
+
+// The nodes and bytes of a value of another kind than `term` are charged in
+// one charge before the value is copied, when it is bound and when
+// `session-get` reads it back, and a term is shared at no such charge. That the
+// payload is not copied when the check or the charge fails is tested with a
+// payload that counts its clones, in `src/command/values/tests.rs`.
+#[test]
+fn a_copy_is_charged_before_it_is_made() {
+    let mut session = Session::new();
+    let request = at(&session, "factor", "x^2 - 1");
+    let c = &mut fresh();
+    let outcome = session.define("f", &request, c);
+    assert_eq!(outcome.committed_context_version(), Some(1));
+    let bound = c.work_used();
+    let cost = storage_of(&session, "f");
+    let cost = cost.nodes + cost.bytes;
+    let mut empty = Session::new();
+    // The charge of the copy, then the unit of the value that holds it.
+    for (budget, used) in [(bound - 1, bound - 1), (bound - 2, bound - 1 - cost)] {
+        let c = &mut context(Limits::new().with_max_work(budget));
+        let found = error(empty.define("f", &request, c));
+        assert_eq!(exceeded(&found).0, LimitField::Work);
+        assert_eq!(frames(&found), [("session-set", 0)]);
+        assert_eq!(c.work_used(), used);
+        assert_eq!(c.retained(), Storage::ZERO);
+        assert_eq!((empty.version(), empty.len()), (0, 0));
+    }
+
+    let read = at(&session, "session-get", "").with_operand("name", "f");
+    let before = state(&session);
+    let c = &mut fresh();
+    assert!(session.execute(&read, c).result().is_ok());
+    let total = c.work_used();
+    let c = &mut context(Limits::new().with_max_work(total - 1));
+    let found = error(session.execute(&read, c));
+    assert_eq!(exceeded(&found).0, LimitField::Work);
+    assert_eq!(frames(&found), [("session-get", 1)], "the entry `name`");
+    assert_eq!(c.work_used(), total - cost);
+    assert_eq!(state(&session), before);
+    // `Session::get` shares the value: the units of the version, of the name
+    // and of the value.
+    let c = &mut fresh();
+    session.get("f", 1, c).unwrap().unwrap();
+    assert_eq!(c.work_used(), 1 + 2 + 1);
+
+    // The same request on a term costs less by the copy.
+    bind(&mut session, "f", "eval", "1/3");
+    let read = session_version(read, &session);
+    let c = &mut fresh();
+    assert!(session.execute(&read, c).result().is_ok());
+    assert_eq!(c.work_used(), total - cost);
+}
+
+// ---------------------------------------------------------------------------
+// Failures at every charge
+
+/// A probe that counts its polls and reports cancellation from the poll
+/// after the first `cancel_after` polls on.
+#[derive(Clone)]
+struct CountingProbe {
+    polls: Arc<AtomicU64>,
+    cancel_after: u64,
+}
+
+impl CountingProbe {
+    fn after(cancel_after: u64) -> Self {
+        Self {
+            polls: Arc::new(AtomicU64::new(0)),
+            cancel_after,
+        }
+    }
+
+    fn polls(&self) -> u64 {
+        self.polls.load(Ordering::SeqCst)
+    }
+}
+
+impl CancelProbe for CountingProbe {
+    fn is_cancelled(&mut self) -> bool {
+        let poll = self.polls.fetch_add(1, Ordering::SeqCst) + 1;
+        poll > self.cancel_after
+    }
+
+    fn fork(&self) -> Box<dyn CancelProbe> {
+        Box::new(self.clone())
+    }
+}
+
+/// A clock that counts its readings and stands at 0 for the first
+/// `expire_after` of them and at 1 from then on.
+#[derive(Clone)]
+struct CountingClock {
+    readings: Arc<AtomicU64>,
+    expire_after: u64,
+}
+
+impl CountingClock {
+    fn after(expire_after: u64) -> Self {
+        Self {
+            readings: Arc::new(AtomicU64::new(0)),
+            expire_after,
+        }
+    }
+
+    fn readings(&self) -> u64 {
+        self.readings.load(Ordering::SeqCst)
+    }
+}
+
+impl Clock for CountingClock {
+    fn now(&mut self) -> u64 {
+        let reading = self.readings.fetch_add(1, Ordering::SeqCst) + 1;
+        u64::from(reading > self.expire_after)
+    }
+
+    fn fork(&self) -> Box<dyn Clock> {
+        Box::new(self.clone())
+    }
+}
+
+/// A context under `limits` that polls `probe` and reads `clock`, whose
+/// deadline is the time 1.
+fn observed(limits: Limits, probe: &CountingProbe, clock: &CountingClock) -> Context {
+    Context::with_observers(limits, Box::new(clock.clone()), Box::new(probe.clone()))
+        .with_deadline(1)
+}
+
+/// A context that is cancelled at the poll after the first `polls`.
+fn cancelled_after(polls: u64) -> (Context, CountingProbe) {
+    let probe = CountingProbe::after(polls);
+    let c = observed(Limits::new(), &probe, &CountingClock::after(u64::MAX));
+    (c, probe)
+}
+
+/// A session and one call on it that succeeds under the default limits.
+struct Representative {
+    id: &'static str,
+    build: fn() -> Session,
+    call: fn(&mut Session, &mut Context) -> Result<()>,
+    /// The charge points of the call.
+    points: u64,
+    /// The least `max_nodes` and `max_storage_bytes` under which it succeeds.
+    least: (u64, u64),
+}
+
+/// A session that binds `a`, `b` and `c` to 1/3, 2 and a division.
+fn three_bindings() -> Session {
+    let mut session = Session::new();
+    bind(&mut session, "a", "eval", "1/3");
+    bind(&mut session, "b", "eval", "2");
+    let request = request(&session, ("divrem", "x^2", &[("divisor", "x - 1")]));
+    let outcome = session.define("c", &request, &mut fresh());
+    assert!(outcome.result().is_ok(), "{outcome:?}");
+    session
+}
+
+/// Executes the request of `texts` in `session`.
+fn call(session: &mut Session, texts: RequestTexts, c: &mut Context) -> Result<()> {
+    let request = request(session, texts);
+    session.execute(&request, c).into_result().map(|_| ())
+}
+
+const REPRESENTATIVES: [Representative; 13] = [
+    Representative {
+        id: "B01",
+        build: Session::new,
+        call: |session, c| {
+            let operands = &[("name", "a"), ("operation", "eval")];
+            call(session, ("session-set", "1/3", operands), c)
+        },
+        points: 29,
+        least: (3, 7),
+    },
+    Representative {
+        id: "B02",
+        build: || {
+            let mut session = Session::new();
+            bind(&mut session, "a", "eval", "2");
+            session
+        },
+        call: |session, c| {
+            let operands = &[("name", "a"), ("operation", "simplify")];
+            call(session, ("session-set", "(a + 1)^3", operands), c)
+        },
+        points: 62,
+        least: (6, 27),
+    },
+    Representative {
+        id: "B03",
+        build: Session::new,
+        call: |session, c| {
+            let operands = &[("name", "p"), ("operation", "divrem"), ("divisor", "x - 1")];
+            call(session, ("session-set", "x^3 - 1", operands), c)
+        },
+        points: 173,
+        least: (11, 43),
+    },
+    Representative {
+        id: "B04",
+        build: Session::new,
+        call: |session, c| {
+            let operands = &[
+                ("name", "r"),
+                ("operation", "approx"),
+                ("precision", "30"),
+                ("scope", "-"),
+            ];
+            call(session, ("session-set", "sqrt(2)", operands), c)
+        },
+        points: 225,
+        least: (6, 194),
+    },
+    Representative {
+        id: "B05",
+        build: three_bindings,
+        call: |session, c| call(session, ("session-clear", "", &[("name", "b")]), c),
+        points: 4,
+        least: (5, 28),
+    },
+    Representative {
+        id: "B06",
+        build: three_bindings,
+        call: |session, c| call(session, ("session-clear", "", &[]), c),
+        points: 2,
+        least: (1, 6),
+    },
+    Representative {
+        id: "B07",
+        build: || {
+            let mut session = Session::new();
+            bind(&mut session, "a", "eval", "1/3");
+            session
+        },
+        call: |session, c| call(session, ("session-get", "", &[("name", "a")]), c),
+        points: 5,
+        least: (2, 13),
+    },
+    Representative {
+        id: "B08",
+        build: three_bindings,
+        call: |session, c| call(session, ("session-vars", "", &[]), c),
+        points: 20,
+        least: (9, 65),
+    },
+    Representative {
+        id: "B09",
+        build: three_bindings,
+        call: |session, c| call(session, ("eval", "a*b + 1", &[]), c),
+        points: 79,
+        least: (10, 45),
+    },
+    Representative {
+        id: "B10 get",
+        build: three_bindings,
+        call: |session, c| session.get("c", 3, c).map(|_| ()),
+        points: 3,
+        least: (3, 15),
+    },
+    Representative {
+        id: "B10 list_names",
+        build: three_bindings,
+        call: |session, c| session.list_names(3, c).map(|_| ()),
+        points: 3,
+        least: (3, 3),
+    },
+    Representative {
+        id: "B10 remove",
+        build: three_bindings,
+        call: |session, c| session.remove("b", 3, c).map(|_| ()),
+        points: 2,
+        least: (0, 0),
+    },
+    Representative {
+        id: "B10 clear",
+        build: three_bindings,
+        call: |session, c| session.clear(3, c).map(|_| ()),
+        points: 1,
+        least: (0, 0),
+    },
+];
+
+/// The least value of the storage limit that `limits` sets under which the
+/// call of `case` succeeds: each failure names the amount that it needed.
+fn least_storage(case: &Representative, field: LimitField, limits: fn(u64) -> Limits) -> u64 {
+    let mut session = (case.build)();
+    let mut value = 0;
+    loop {
+        let before = state(&session);
+        let c = &mut context(limits(value));
+        let Err(found) = (case.call)(&mut session, c) else {
+            return value;
+        };
+        let (found_field, _, amount) = exceeded(&found);
+        assert_eq!(found_field, field, "{}: {found:?}", case.id);
+        assert!(amount.value() > value, "{}: {found:?}", case.id);
+        assert_eq!(c.retained(), Storage::ZERO, "{}", case.id);
+        assert_eq!(state(&session), before, "{}", case.id);
+        value = amount.value();
+    }
+}
+
+// Every representative call commits or returns its whole result under exactly
+// the work and the storage that it needs, and fails under one unit less, at a
+// cancellation at each of its charge points and at an expiry at each reading
+// of the clock. Every failure leaves the bindings, the version and the
+// retained storage as they were.
+#[test]
+fn representative_requests_roll_back() {
+    let mut measured = Vec::new();
+    for case in &REPRESENTATIVES {
+        let id = case.id;
+        let fresh_session = case.build;
+        let mut session = fresh_session();
+        let before = state(&session);
+        let unchanged = |session: &Session, c: &Context| {
+            assert_eq!(state(session), before, "{id}");
+            assert_eq!(c.retained(), Storage::ZERO, "{id}");
+        };
+        let probe = CountingProbe::after(u64::MAX);
+        let clock = CountingClock::after(u64::MAX);
+        let c = &mut observed(Limits::new(), &probe, &clock);
+        (case.call)(&mut session, c).unwrap();
+        let (work, points, readings) = (c.work_used(), probe.polls(), clock.readings());
+        assert_eq!(c.retained(), Storage::ZERO, "{id}");
+        let after = state(&session);
+        let succeeds = |limits: Limits| {
+            let mut session = fresh_session();
+            let c = &mut context(limits);
+            (case.call)(&mut session, c).unwrap_or_else(|found| panic!("{id}: {found:?}"));
+            assert_eq!(state(&session), after, "{id}");
+            assert_eq!(c.retained(), Storage::ZERO, "{id}");
+        };
+
+        let mut session = fresh_session();
+        succeeds(Limits::new().with_max_work(work));
+        let c = &mut context(Limits::new().with_max_work(work - 1));
+        let found = (case.call)(&mut session, c).unwrap_err();
+        assert_eq!(exceeded(&found).0, LimitField::Work, "{id}");
+        unchanged(&session, c);
+
+        let nodes: fn(u64) -> Limits = |value| Limits::new().with_max_nodes(value);
+        let bytes: fn(u64) -> Limits = |value| Limits::new().with_max_storage_bytes(value);
+        let mut least = Vec::new();
+        for (field, limits) in [
+            (LimitField::Nodes, nodes),
+            (LimitField::StorageBytes, bytes),
+        ] {
+            let needed = least_storage(case, field, limits);
+            succeeds(limits(needed));
+            if let Some(less) = needed.checked_sub(1) {
+                let c = &mut context(limits(less));
+                let found = (case.call)(&mut session, c).unwrap_err();
+                assert_eq!(
+                    exceeded(&found),
+                    (
+                        field,
+                        Some(LimitScope::Value),
+                        LimitAmount::Required(needed)
+                    ),
+                    "{id}"
+                );
+                unchanged(&session, c);
+            }
+            least.push(needed);
+        }
+
+        for point in 0..points {
+            let (mut c, probe) = cancelled_after(point);
+            let found = (case.call)(&mut session, &mut c).unwrap_err();
+            assert_eq!(found.kind(), ErrorKind::Cancelled, "{id}: {point}");
+            assert_eq!(probe.polls(), point + 1, "{id}");
+            unchanged(&session, &c);
+        }
+        for reading in 0..readings {
+            let probe = CountingProbe::after(u64::MAX);
+            let clock = CountingClock::after(reading);
+            let c = &mut observed(Limits::new(), &probe, &clock);
+            let found = (case.call)(&mut session, c).unwrap_err();
+            assert_eq!(found.kind(), ErrorKind::DeadlineExceeded, "{id}: {reading}");
+            unchanged(&session, c);
+        }
+        measured.push((id, points, (least[0], least[1])));
+    }
+    let expected: Vec<_> = REPRESENTATIVES
+        .iter()
+        .map(|case| (case.id, case.points, case.least))
+        .collect();
+    assert_eq!(measured, expected);
+}
+
+// A line of a commit is whole or not there at all, and a cancellation while
+// it is written leaves the commit as it is.
+#[test]
+fn a_cancelled_committed_line_leaves_the_commit() {
+    let cases: [(RequestTexts, u64); 3] = [
+        (("eval", "1/3", &[]), 12),
+        (("divrem", "x^3 - 1", &[("divisor", "x - 1")]), 27),
+        (
+            ("ball", "16", &[("real_lower", "1"), ("real_upper", "2")]),
+            79,
+        ),
+    ];
+    let mut measured = Vec::new();
+    for (texts, _) in cases {
+        let mut session = Session::new();
+        let request = request(&session, texts);
+        let outcome = session.define("a", &request, &mut fresh());
+        assert_eq!(outcome.committed_context_version(), Some(1));
+        let before = state(&session);
+        let (mut c, probe) = cancelled_after(u64::MAX);
+        let whole = serialize(&outcome, &mut c).unwrap();
+        let points = probe.polls();
+        for point in 0..points {
+            let (mut c, probe) = cancelled_after(point);
+            let found = serialize(&outcome, &mut c).unwrap_err();
+            assert_eq!(found.kind(), ErrorKind::Cancelled);
+            assert_eq!(probe.polls(), point + 1);
+            assert!(c.output_used() < whole.len() as u64);
+            assert_eq!(c.retained(), Storage::ZERO);
+            assert_eq!(state(&session), before);
+        }
+        let (mut c, _) = cancelled_after(points);
+        assert_eq!(serialize(&outcome, &mut c).unwrap(), whole);
+        measured.push((texts, points));
+    }
+    assert_eq!(measured, cases);
+}
+
+/// The frames of `error` as pairs of a name and an operand index.
+fn frames(error: &Error) -> Vec<(&str, u64)> {
+    error
+        .frames()
+        .iter()
+        .map(|frame| (frame.name(), frame.operand_index()))
+        .collect()
+}
+
+// The operation that `session-set` runs enters its nested category under the
+// entry frame of `session-set`, whose index counts the entries of the whole
+// table: `name` and `operation` are 1 and 2.
+#[test]
+fn session_set_enters_the_nested_categories_of_the_operation_it_runs() {
+    let point = ("point", "root(x^2 - 2, 1)");
+    let faults: [(RequestTexts, FaultKind, u64, &str); 5] = [
+        (
+            ("alg-at", "0/(x^2 - 2)", &[point]),
+            FaultKind::OutsideDomain,
+            0,
+            "algebraic-evaluation",
+        ),
+        (
+            ("rel-and", "1/0 > 0", &[("right", "x > 0")]),
+            FaultKind::DivisionByZero,
+            0,
+            "ineq",
+        ),
+        (
+            ("rel-and", "x > 0", &[("right", "x < y")]),
+            FaultKind::UnknownSymbol,
+            3,
+            "ineq",
+        ),
+        (
+            ("rel-or", "x > 0", &[("right", "x < y")]),
+            FaultKind::UnknownSymbol,
+            3,
+            "ineq",
+        ),
+        (
+            ("rel-not", "1/0 > 0", &[]),
+            FaultKind::DivisionByZero,
+            0,
+            "ineq",
+        ),
+    ];
+    for (texts, kind, index, category) in faults {
+        let mut session = Session::new();
+        let request = request(&session, texts);
+        let outcome = session.define("a", &request, &mut fresh());
+        let text = line(&outcome);
+        let found = error(outcome);
+        assert_eq!(found.kind(), ErrorKind::Fault(kind), "{texts:?}");
+        assert_eq!(frames(&found), [("session-set", index), (category, 0)]);
+        assert!(text.starts_with("error-at\t"), "{text}");
+        assert!(text.ends_with(&format!("\t{index}>{category}#0")), "{text}");
+        assert_eq!((session.version(), session.len()), (0, 0));
+    }
+
+    // The two others fail there only by the limits and the interruption, here
+    // by a cancellation at each of the last charge points of the request, at
+    // most 64 of them, which reach into both categories. The nested frame of
+    // `complex-embedding` names the entry of `field`, the third here.
+    let field = ("field", "field(x^2 - 2, 1)");
+    let interrupted: [(RequestTexts, &str, u64); 2] = [
+        (
+            ("contains", "Ico(0, 3)", &[("point", "1")]),
+            "membership",
+            0,
+        ),
+        (("field-value", "1 + 2*a", &[field]), "complex-embedding", 3),
+    ];
+    for (texts, category, index) in interrupted {
+        let mut session = Session::new();
+        let request = request(&session, texts);
+        let (mut c, probe) = cancelled_after(u64::MAX);
+        let outcome = session.define("a", &request, &mut c);
+        assert_eq!(outcome.committed_context_version(), Some(1), "{outcome:?}");
+        let mut session = Session::new();
+        let mut entered = 0;
+        let points = probe.polls();
+        for point in points.saturating_sub(64)..points {
+            let (mut c, _) = cancelled_after(point);
+            let found = error(session.define("a", &request, &mut c));
+            assert_eq!(found.kind(), ErrorKind::Cancelled);
+            if found.frames().len() > 1 {
+                assert_eq!(frames(&found), [("session-set", 0), (category, index)]);
+                entered += 1;
+            }
+        }
+        assert!(entered > 0, "{category}");
+        assert_eq!((session.version(), session.len()), (0, 0));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Random sessions
+
+/// The seed of the random sessions; session `i` has the seed `SEED + i`.
+const SEED: u64 = 0x5EED_0000_0000_0305;
+
+/// The random sessions, and the requests of each.
+const SESSIONS: u64 = 256;
+const REQUESTS: u64 = 40;
+
+/// SplitMix64, a fixed-seed generator written here; the tests use no
+/// external generator.
+struct SplitMix64(u64);
+
+impl SplitMix64 {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, bound: u64) -> u64 {
+        self.next() % bound
+    }
+
+    fn pick<T: Copy>(&mut self, items: &[T]) -> T {
+        items[self.below(items.len() as u64) as usize]
+    }
+}
+
+/// A request of a random session with its context, and whether it is made to
+/// fail.
+struct Drawn {
+    request: Request,
+    context: Context,
+    fails: bool,
+}
+
+/// A session with the bindings and the version of `session`.
+fn copy_of(session: &Session) -> Session {
+    let mut copy = Session::new();
+    for name in session.bindings.names() {
+        let value = session.bindings.get(name).unwrap().clone();
+        let change = super::Change::Bind(String::from(name), value);
+        copy.bindings.apply(change);
+    }
+    copy.version = session.version;
+    copy
+}
+
+/// The operations without a session that a random session runs, by themselves
+/// or in `session-set`: `eval` and `simplify`, two on expressions in `x`, and
+/// one for each nested category. Each comes with the names that `session-set`
+/// binds its value to: `a` and `b` hold numbers, `c` a term in `x`, and `p` and
+/// `q` values of other kinds.
+fn draw_stateless(rng: &mut SplitMix64) -> (RequestTexts<'static>, &'static [&'static str]) {
+    const NUMBERS: [&str; 6] = ["1/3", "a + 1", "a*b", "a - b/2", "1/(b^2 + 1)", "2"];
+    const TERMS: [&str; 6] = ["x^2 - 1", "b*x", "(x + a)^3", "c/2 + x", "a - x", "c"];
+    const NUMBER: &[&str] = &["a", "b"];
+    const TERM: &[&str] = &["c"];
+    const OTHER: &[&str] = &["p", "q"];
+    match rng.below(11) {
+        0..3 => {
+            // One in 24 names a value that is no expression.
+            let named = rng.below(24) == 0;
+            let input = if named { "p + 1" } else { rng.pick(&NUMBERS) };
+            (("eval", input, &[]), NUMBER)
+        }
+        3 | 4 => (("simplify", rng.pick(&TERMS), &[]), TERM),
+        5 => (("diff", rng.pick(&TERMS), &[]), TERM),
+        6 => {
+            let operands: &[_] = rng.pick(&[
+                &[("divisor", "x - 1")],
+                &[("divisor", "x + a")],
+                &[("divisor", "b")],
+            ]);
+            (("divrem", rng.pick(&TERMS), operands), OTHER)
+        }
+        7 => {
+            let input = rng.pick(&["x^2 + 1", "x + a", "a*x", "0/(x^2 - 2)"]);
+            (("alg-at", input, &[("point", "root(t^2 - 2, 1)")]), OTHER)
+        }
+        8 => {
+            let input = rng.pick(&["1 + 2*a", "a^2", "a^(-1)"]);
+            (
+                ("field-value", input, &[("field", "field(t^2 - 2, 1)")]),
+                OTHER,
+            )
+        }
+        9 => {
+            let input = rng.pick(&["Ico(0, 3)", "Icc(0, root(t^2 - 2, 1))", "Ioo(-1, 4)"]);
+            let operands: &[_] = rng.pick(&[
+                &[("point", "a")],
+                &[("point", "1")],
+                &[("point", "root(t^2 - 2, 1)")],
+            ]);
+            (("contains", input, operands), OTHER)
+        }
+        _ => {
+            let input = rng.pick(&["x > 0", "x < a", "x^2 < 2", "1/0 > 0"]);
+            let operands: &[_] = rng.pick(&[&[("right", "x < 2")], &[("right", "x > b")]]);
+            (("rel-and", input, operands), OTHER)
+        }
+    }
+}
+
+/// The request of index `index` of a random session, for `session` as it is:
+/// three in eight assign, the first two always, to `a` and `b`, and a quarter
+/// carry an error on purpose, besides those of the names and the expressions
+/// themselves.
+fn draw(rng: &mut SplitMix64, index: u64, session: &Session) -> Drawn {
+    const NAMES: [&str; 5] = ["a", "b", "c", "p", "q"];
+    let set = |name: &str, (operation, input, operands): RequestTexts| {
+        let mut request = Request::new("session-set", "x", input)
+            .with_operand("name", name)
+            .with_operand("operation", operation);
+        for (role, text) in operands {
+            request = request.with_operand(role, text);
+        }
+        request
+    };
+    let mut request = match (index, rng.below(16)) {
+        (0, _) => set("a", ("eval", "1/3", &[])),
+        (1, _) => set("b", ("eval", "2", &[])),
+        (_, 0..6) => {
+            let (texts, names) = draw_stateless(rng);
+            // One in 32 has a name that shadows the variable or is no name.
+            let name = if rng.below(32) == 0 {
+                rng.pick(&["x", "2a", "pi"])
+            } else {
+                rng.pick(names)
+            };
+            set(name, texts)
+        }
+        (_, 6..8) => Request::new("session-get", "x", "").with_operand("name", rng.pick(&NAMES)),
+        (_, 8) => Request::new("session-vars", "x", ""),
+        (_, 9) => {
+            let request = Request::new("session-clear", "x", "");
+            if rng.below(16) == 0 {
+                request
+            } else {
+                request.with_operand("name", rng.pick(&NAMES))
+            }
+        }
+        _ => {
+            let ((operation, input, operands), _) = draw_stateless(rng);
+            let mut request = Request::new(operation, "x", input);
+            for (role, text) in operands {
+                request = request.with_operand(role, text);
+            }
+            request
+        }
+    }
+    .with_context_version(session.version());
+    let limits = Limits::new()
+        .with_max_work(100_000)
+        .with_max_nodes(2_000)
+        .with_max_exponent(64);
+    let mut context = context(limits);
+    let fails = rng.below(4) == 0;
+    if fails {
+        match rng.below(8) {
+            0 => {
+                let version = session.version() + 1 + rng.below(3);
+                request = request.with_context_version(version);
+            }
+            1 => request = request.with_operand("other", "1"),
+            2 => context = self::context(limits.with_max_work(rng.below(2))),
+            3 => request.operation = String::from("solve"),
+            4 => context = context.with_deadline(0),
+            _ => {
+                // Cancelled at one of the charge points that the request has in
+                // this session, half of the time at one of the last eight.
+                let clock = CountingClock::after(u64::MAX);
+                let probe = CountingProbe::after(u64::MAX);
+                let _ = copy_of(session).execute(&request, &mut observed(limits, &probe, &clock));
+                let points = probe.polls();
+                let polls = if rng.below(2) == 0 {
+                    rng.below(points)
+                } else {
+                    points - 1 - rng.below(points.min(8))
+                };
+                context = observed(limits, &CountingProbe::after(polls), &clock);
+            }
+        }
+    }
+    Drawn {
+        request,
+        context,
+        fails,
+    }
+}
+
+/// What a request of a random session did: its work, its outcome, its line and
+/// the version after it.
+type Trace = (u64, String, String, u64);
+
+/// Runs `requests` random requests from `seed` in a new session, and checks
+/// after each that the version counts the commits and that a request without
+/// one left the session as it was. The names of the nested frames that an
+/// assignment entered go to `entered`.
+fn random_session(seed: u64, requests: u64, entered: &mut BTreeSet<String>) -> Vec<Trace> {
+    let mut rng = SplitMix64(seed);
+    let mut session = Session::new();
+    let mut before = state(&session);
+    let mut traces = Vec::new();
+    for index in 0..requests {
+        let Drawn {
+            request,
+            mut context,
+            fails,
+        } = draw(&mut rng, index, &session);
+        let outcome = session.execute(&request, &mut context);
+        let label = format!("request {index}: {request:?}: {outcome:?}");
+        assert_eq!(context.retained(), Storage::ZERO, "{label}");
+        assert!(!fails || outcome.result().is_err(), "{label}");
+        let after = state(&session);
+        match outcome.committed_context_version() {
+            Some(version) => {
+                assert_eq!(version, before.0 + 1, "{label}");
+                assert_eq!(after.0, version, "{label}");
+                assert!(outcome.result().is_ok(), "{label}");
+            }
+            None => assert_eq!(after, before, "{label}"),
+        }
+        if let (Err(found), "session-set") = (outcome.result(), request.operation.as_str()) {
+            for frame in found.frames().iter().skip(1) {
+                entered.insert(String::from(frame.name()));
+            }
+        }
+        let text = line(&outcome);
+        let committed = text.starts_with("committed\t");
+        assert_eq!(committed, after.0 > before.0, "{label}");
+        traces.push((context.work_used(), format!("{outcome:?}"), text, after.0));
+        before = after;
+    }
+    traces
+}
+
+#[test]
+fn random_sessions_do_not_panic() {
+    let mut entered = BTreeSet::new();
+    let (mut errors, mut commits) = (0, 0);
+    for index in 0..SESSIONS {
+        let seed = SEED + index;
+        let run = AssertUnwindSafe(|| random_session(seed, REQUESTS, &mut entered));
+        let traces = catch_unwind(run)
+            .unwrap_or_else(|_| panic!("the random session {index} with the seed {seed:#x}"));
+        for (_, _, text, _) in &traces {
+            errors += u64::from(text.starts_with("error"));
+            commits += u64::from(text.starts_with("committed\t"));
+        }
+    }
+    // Assignments enter every nested category.
+    let categories = [
+        "algebraic-evaluation",
+        "complex-embedding",
+        "ineq",
+        "membership",
+    ];
+    assert!(entered.iter().eq(&categories), "{entered:?}");
+    // A quarter to a half of the requests fail, and at least a quarter commit.
+    let requests = SESSIONS * REQUESTS;
+    let quarter = requests / 4;
+    assert!((quarter..2 * quarter).contains(&errors), "{errors} errors");
+    assert!(commits >= quarter, "{commits} commits");
+}
+
+#[test]
+fn the_same_requests_give_the_same_lines() {
+    let run = || random_session(SEED, REQUESTS, &mut BTreeSet::new());
+    let first = run();
+    assert_eq!(first.len(), 40);
+    assert_eq!(first, run());
+    // The 40 requests have values, commits and errors among them.
+    for head in ["value\t", "committed\t", "error"] {
+        assert!(
+            first.iter().any(|(_, _, text, _)| text.starts_with(head)),
+            "{head}"
+        );
+    }
 }

@@ -26,8 +26,17 @@ interface) shipping IEEE 754 bit-pattern data and integer bit operations
 exact-rational conversions (`src/binary64/conversion.rs`), the six scalar
 fixture files (`1,053` data rows in `tests/fixtures/`), the exact-rational
 oracle in `src/test_support/binary64.rs`, unit/property tests across
-`src/binary64/`, and public integration tests in `tests/binary64.rs`. All
-reproducibility and fixture replay assertions established by this contract
+`src/binary64/`, and public integration tests in `tests/binary64.rs`. The
+component as a whole is at tier A1 (tested with a written contract). Only these
+10 functions are at tier A3 (implementation proved), under two formal targets of
+`verification/targets.json`: `two_sum`, `two_product`, `Binary64::from_bits`,
+`Binary64::to_bits`, `classify`, `abs`, `less_or_equal`, `equal` and `identical`
+under `binary64-eft`, and `normalize_positive` under
+`binary64-positive-normalization`. What is proved of `two_sum` and `two_product`
+rests on the behaviour of the primitives that they call (`add` and `sub`, `mul`
+and `fma`), which is
+[assumed, not proved](#formal-primitive-assumptions-and-ieee-754-fault-coverage).
+All reproducibility and fixture replay assertions established by this contract
 claim **host bit-exactness only**; target device verdicts are deferred to
 downstream system verification.
 
@@ -231,9 +240,18 @@ These rules cover the positive finite normalization core of **FP-R11**
 - **Bounded loop and module boundary.** Normal inputs return directly without
   looping. Subnormal inputs shift the 52-bit fraction left by one bit and
   decrement `e` starting from `-1022` in a single `while` loop that executes at
-  most 52 iterations. Separating `normalize_positive` into
-  `src/binary64/normalize.rs` isolates a pure integer proof target with zero
-  floating-point primitives or elementary lookup tables.
+  most 52 iterations: each iteration lowers `e` by one, so a subnormal input
+  takes exactly `-1022 - e` iterations for the returned `e`, which is at least
+  `-1074`. The proved statement `NormalizePositiveRefines` says that the
+  function returns for every positive finite datum, with the result of the
+  specification and the postcondition above; the number of iterations of the
+  code is read off the returned exponent and is not a theorem of its own. The
+  proved statement `PositiveNormalization` bounds the shifts of the loop of the
+  specification, at least 1 and at most 52 for a subnormal pattern, and no
+  registered statement connects them with the iterations of the code.
+  Separating `normalize_positive` into `src/binary64/normalize.rs` isolates a
+  pure integer proof target with zero floating-point primitives or elementary
+  lookup tables.
 
 ## Outward-rounded intervals
 
@@ -658,14 +676,43 @@ all operands, and its result decodes to the datum that a provider meeting
 `Kalyx.Spec.Binary64.Primitives.Refines` gives. For `add`, `sub`, `mul` and
 `fma`, which the error-free transformations call,
 `Kalyx.Statements.Binary64.EftCode` states these hypotheses. They constrain
-decoded values only, never the bit pattern of a NaN result.
+decoded values only, never the bit pattern of a NaN result. The behaviour of
+these four primitives is therefore a premise of the formal target
+`binary64-eft`: it is not proved, and it is not a trusted axiom either.
 
 ### Formal primitive assumptions and IEEE 754 fault coverage
 
 Every formal specification and refinement statement over the binary64 scalar
-path enters hardware floating-point behaviour solely through the explicit
-hypothesis `Kalyx.Spec.Binary64.Primitives.Refines` (zero Lean axioms), which
-states three primitive assumptions:
+path enters hardware floating-point behaviour solely through explicit
+hypotheses (zero Lean axioms), in two layers:
+
+- **The specification.** A statement that speaks of the primitive operations
+  takes a provider of the six operations on 64-bit patterns and assumes nothing
+  of it beyond `Kalyx.Spec.Binary64.Primitives.Refines`.
+- **Code that calls primitives.** A statement about such code assumes in
+  addition, for each operation that the code calls, `DeliversAdd`,
+  `DeliversSub`, `DeliversMul` or `DeliversFma` of
+  `Kalyx.Statements.Binary64.EftCode`: the operation returns for all operands,
+  and its result decodes to the same datum as the result of the provider, which
+  meets `Primitives.Refines`, on the same operands. Only the statements about
+  `two_sum` (`add` and `sub`) and `two_product` (`mul` and `fma`) have these
+  premises: `TwoSumRefines`, `TwoProductRefines`, the clauses of
+  `TwoSumExactHolds` and `TwoProductExactHolds` about the code, and the 4
+  vectors of the two functions in `EftVectorWitnesses`. The refinement
+  statements about the bit operations, the comparisons, the neighbours and the
+  normalization have no premise on a primitive. `PremisesSatisfiable` proves
+  that such premises can be met together.
+
+The generated code declares the four primitives as constants without a body
+(in Lean an `axiom` whose type is that of a function), so the axiom audit lists
+those that the code calls among the axioms of each theorem about `two_sum` or
+`two_product`. These declarations assert no property. Since they have the form
+of functions, equal operands give equal bits, which Rust does not promise for a
+NaN result; no statement speaks of the bits of a NaN that a primitive returns.
+Everything else that is assumed about the behaviour of the primitives is a
+hypothesis.
+
+`Primitives.Refines` states three primitive assumptions:
 
 1. **Round-to-nearest ties-to-even (`RN`), gradual underflow, and special
    values.** Each primitive arithmetic operation (`add`, `sub`, `mul`, `div`,
@@ -736,7 +783,13 @@ pattern of `NeighbourSteps` and `DirectedPairs`, and unbounded sides by the
 statements on intervals.
 
 Statements about sums take the exactness of `two_sum`, the proposition
-`Format.TwoSumExact`, as a hypothesis. That the double-double algorithms satisfy
+`Format.TwoSumExact`, as a hypothesis. `TwoSumExactHolds` proves this
+proposition for every format; the statements of the specification keep the
+hypothesis. `TwoProductExactHolds` proves the counterpart for products,
+`Format.TwoProductExact`, for every format: whenever the two results of
+TwoProduct on operands with the values $x$ and $y$ are both finite and
+$\lvert x y \rvert \ge 2^{e_{\min} + p}$, which is $2^{-969}$ for binary64,
+their sum is exactly $x y$. That the double-double algorithms satisfy
 `DDAddBound`, `DDSubBound` and `DDMulBound` with the constants of FP-R09 is not
 part of the specification; it belongs to the refinement of the code.
 
@@ -767,8 +820,15 @@ kalyx divides it into two targets, so that each has at most 30 mutants:
 
 A source mutant is one edit of the source that a proof of its target must
 reject. Neither target is registered in `verification/targets.json` yet: the
-tables below state what each target is to hold, no function in them is proved,
-and no mutant has been run on the code of kalyx.
+tables below state what each target is to hold, and none of the mutants in them
+has been run on the code of kalyx. The 9 functions of `src/binary64.rs` in the
+first table are already proved to agree with the specification: they are covered
+by `BitOperationsRefine`, `ComparisonsRefine` and `NeighboursRefine`, whose
+theorems belong to the formal target `binary64-eft`. That target lists them as
+`unclosed`, so they are not among the 10 functions at tier A3: closing them in
+the inventory, with their mutants in the second table, is left to
+`binary64-directed`. Two other mutants, one of `next_up` and one of `next_down`,
+already belong to `binary64-eft`. No other function in the tables is proved.
 
 Functions of `binary64-directed`:
 
@@ -880,7 +940,7 @@ Three of these mutants make the same edit as an earlier one of the table:
 | Public `RealBall` bridge exposure (`Binary64Interval::{from_real_ball, to_real_ball}`, `DoubleDouble::to_real_ball`) | 0.3 | Remains `pub(crate)` in `src/binary64/conversion.rs` until `RealBall` is exposed publicly. |
 | Double-double division and square root | 0.6 | Outside the release 0.3 double-double core (`add`, `sub`, `mul`); planned for release 0.6. |
 | Binary64 matrices, numerical linear algebra, and the a-posteriori verification bridge | 0.6 | Planned for release 0.6. |
-| A3 refinement targets for the four scalar cores, of which directed rounding and intervals form [two targets](#planned-refinement-targets-for-directed-rounding-and-intervals) | 0.3 | Follow the specification. |
+| A3 refinement targets for directed rounding and intervals, which form [two targets](#planned-refinement-targets-for-directed-rounding-and-intervals), and for double-double arithmetic | 0.3 | Follow the specification. |
 
 ## Current deviations
 

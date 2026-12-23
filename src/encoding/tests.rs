@@ -11,8 +11,7 @@ use crate::context::{CancelFlag, Storage};
 use crate::digest::call_counter::sha256_calls;
 use crate::number::Integer;
 use crate::numerical::Rounding;
-use crate::value::payload_tests::examples;
-use crate::value::{IteratorValue, RESERVED_SLOTS, VALUE_KINDS, find_kind_by_tag};
+use crate::value::{IteratorValue, List, RESERVED_SLOTS, Text, VALUE_KINDS, find_kind_by_tag};
 use crate::{
     Completeness, ErrorKind, Evidence, Guarantee, LimitId, Limits, MathState, Truth, parse,
 };
@@ -407,13 +406,18 @@ fn binary64_decodes_with_integer_operations_only_and_so_on_every_host() {
     // pattern with integer operations; the scan covers the encoding.
     let sources = [
         include_str!("../encoding.rs"),
+        include_str!("algebra.rs"),
+        include_str!("answers.rs"),
         include_str!("codes.rs"),
         include_str!("fields.rs"),
+        include_str!("multivariate.rs"),
         include_str!("numerics.rs"),
         include_str!("payload.rs"),
         include_str!("polynomials.rs"),
         include_str!("reader.rs"),
         include_str!("results.rs"),
+        include_str!("root_lists.rs"),
+        include_str!("sets.rs"),
         include_str!("terms.rs"),
         include_str!("writer.rs"),
     ];
@@ -445,14 +449,14 @@ fn decoded_values_cost_what_constructed_ones_do() {
 fn is_covered(tag: u8) -> bool {
     matches!(
         tag,
-        0x00..=0x02 | 0x06 | 0x0A | 0x0F..=0x11 | 0x15..=0x24 | 0x40..=0x43 | 0x4C | 0x4E
+        0x00..=0x24 | 0x40..=0x43 | 0x4C | 0x4E
     )
 }
 
 #[test]
 fn kinds_without_an_encoding_are_unsupported_in_both_directions() {
     let covered = VALUE_KINDS.iter().filter(|kind| is_covered(kind.tag()));
-    assert_eq!(covered.count(), 30);
+    assert_eq!(covered.count(), 43);
     for kind in VALUE_KINDS {
         if !is_covered(kind.tag()) {
             assert_header_rejected(&[0x01, kind.tag()], FaultKind::Unsupported);
@@ -460,16 +464,20 @@ fn kinds_without_an_encoding_are_unsupported_in_both_directions() {
     }
     let context = &mut default_context();
     let extension = KindDescriptor::extension("test-extension", 0x60, false).unwrap();
-    let relation = find_kind_by_tag(0x14).unwrap();
-    for kind in [extension, relation] {
-        let value = Value::from_atom(kind, Truth::True, context).unwrap();
+    let number = number(1, 2);
+    let list = List::from_values(std::slice::from_ref(&number), context).unwrap();
+    for value in [
+        Value::from_atom(extension, Truth::True, context).unwrap(),
+        Value::from_text(Text::new("text", context).unwrap(), context).unwrap(),
+        Value::from_list(list, context).unwrap(),
+    ] {
         let result = encode_value(&value, &mut context_with(uniform(0)));
         assert_eq!(fault(result), FaultKind::Unsupported, "{value:?}");
     }
 }
 
 /// The 44 kinds of one value, which are all but the five collections: each has
-/// a payload that a [`Value`] holds and displays; 30 of them have an encoding.
+/// a payload that a [`Value`] holds and displays; 43 of them have an encoding.
 #[test]
 fn every_kind_of_one_value_can_be_stored_and_the_others_are_unsupported() {
     let mut values = vec![
@@ -478,8 +486,6 @@ fn every_kind_of_one_value_can_be_stored_and_the_others_are_unsupported() {
     ];
     values.extend(KINDS.map(|name| (name, built(name, false))));
     let encoded_kinds: Vec<_> = values.iter().map(|(name, _)| *name).collect();
-    let others = examples().into_iter();
-    values.extend(others.filter(|(name, _)| !encoded_kinds.contains(name)));
     let context = &mut default_context();
     let [start, end, step] = [0_i64, 5, 1].map(Integer::from);
     let range = IteratorValue::range(start, end, step, context).unwrap();
@@ -492,7 +498,7 @@ fn every_kind_of_one_value_can_be_stored_and_the_others_are_unsupported() {
     let mut expected: Vec<_> = kinds.filter(|name| !collections.contains(name)).collect();
     expected.sort_unstable();
     assert_eq!(names, expected);
-    assert_eq!((values.len(), encoded_kinds.len()), (44, 30));
+    assert_eq!((values.len(), encoded_kinds.len()), (44, 43));
 
     for (name, value) in values {
         assert_eq!(value.descriptor().name(), name);
@@ -908,7 +914,7 @@ fn malformed_stored_values_are_rejected_before_verification() {
         assert_eq!(read(bytes), FaultKind::InvalidEncoding, "{bytes:02X?}");
     }
     assert_eq!(read(&[0x01, 0xD0, 0xC0]), FaultKind::Unsupported);
-    assert_eq!(read(&[0x01, 0xD1, 0x14]), FaultKind::Unsupported);
+    assert_eq!(read(&[0x01, 0xD1, 0x47]), FaultKind::Unsupported);
     assert_eq!(verdict.asked, 0);
 }
 

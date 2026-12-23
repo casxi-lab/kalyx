@@ -504,3 +504,47 @@ fn isolating_rectangles_and_their_cost_do_not_depend_on_the_integer_limit() {
         assert_eq!(root.isolating_rectangle().2, &q(1, 8), "{bits}");
     }
 }
+
+#[test]
+fn the_separation_of_equal_real_parts_does_not_depend_on_the_integer_limit() {
+    use super::complex::isolate_complex_roots;
+    use super::complex::test_support::equal_real_part_bits;
+
+    // The bound on the bits of $S^8$ for a sum $S$ of 5 to 516 bits, exact and
+    // rounded up. `wide` is 8 times the bits of $S$.
+    let mut c = ctx(Limits::new());
+    let ring = PolynomialRing::new(Rationals, "x", &mut c).unwrap();
+    for (left, right, left_is_real, wide, expected) in [
+        ("x^3 - 2", "x^3 - 2", true, 40, 110),
+        ("x^4 - 2*x^2 + 9", "x^4 + 16", false, 48, 1501),
+        ("x^2 - 71459", "x^2 + 4", true, 144, 123),
+        ("x^2 - 2^509", "x^2 + 2^510", true, 4096, 3584),
+        ("x^2 - 2^511", "x^2 + 2^509", true, 4104, 3589),
+    ] {
+        let (left_poly, right_poly) = (poly(&ring, left, &mut c), poly(&ring, right, &mut c));
+        let mut works = Vec::new();
+        for bits in [wide - 1, wide, 4096] {
+            let context = &mut ctx(Limits::new().with_max_integer_bits(bits));
+            let threshold = equal_real_part_bits(&left_poly, &right_poly, left_is_real, context);
+            assert_eq!(threshold.unwrap(), expected, "{left}, {right}: {bits}");
+            works.push(context.work_used());
+        }
+        assert_eq!(works, [works[0]; 3], "{left}, {right}");
+    }
+
+    // A whole isolation that needs fewer bits than $S^8$ has.
+    let product = poly(&ring, "(x^2 - 1000)*(x^2 + 1000)", &mut c);
+    let mut outcomes = Vec::new();
+    for bits in [95, 96, 4096] {
+        let context = &mut ctx(Limits::new().with_max_integer_bits(bits));
+        let roots = isolate_complex_roots(&ring, &product, context).unwrap();
+        let rectangles: Vec<_> = roots
+            .roots()
+            .iter()
+            .map(|root| format!("{:?}", root.value().isolating_rectangle()))
+            .collect();
+        outcomes.push((rectangles, roots.storage(), context.work_used()));
+    }
+    assert_eq!(outcomes[0], outcomes[2]);
+    assert_eq!(outcomes[1], outcomes[2]);
+}
