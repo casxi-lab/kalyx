@@ -831,16 +831,18 @@ predicate.
     the iterator and the list of the elements are given up.
 
   An enumeration makes its tuple first and then moves its positions, and the copy
-  on which it moves $w$ of them, `(1, 8w)`, is counted beside both. The range from 0 to 2 in steps of 1 costs `(5, 40)`; after its first step
-  it costs `(5, 41)` and the 0 that it yields costs `(1, 4)`, so the step needs
-  `(6, 45)`. These limits hold whatever `max_work` allows
+  on which it moves $w$ of them, `(1, 8w)`, is counted beside both. The range from
+  0 to 2 in steps of 1 costs `(5, 40)`; after its first step it costs `(5, 41)`
+  and the 0 that it yields costs `(1, 4)`, so the step needs `(6, 45)`
+  (`existing_iterator_measurement_does_not_recount_frames_but_copy_reserves_pending`).
+  These limits hold whatever `max_work` allows
   (`storage_limits_hold_without_a_work_limit`).
 
 The path of a step runs from the root through the side that each `zip` asks to
-the stage that answers. The own cost of a stage is the first two rows of its
-parts in the [cost formulas](#storage-cost-formulas): its node, its forecast, its
-integers and its positions, without the stages and values that it holds. A step
-adds up these charges, and
+the stage that answers. The own cost of a stage is what the
+[cost formulas](#storage-cost-formulas) give for the stage and for the integers in
+it: its node, its forecast, its integers and its positions, without the stages
+and values that it holds. A step adds up these charges, and
 `iterators_are_built_and_stepped_within_their_exact_bounds` states their sums for
 steps and lists of six iterators each, worked out by hand:
 

@@ -1509,10 +1509,15 @@ fn existing_iterator_measurement_does_not_recount_frames_but_copy_reserves_pendi
             assert_eq!(context.open_frames(), frames);
         }
     }
-    // The step needs six nodes: the iterator and the integer that it yields.
-    let mut context = tight(roomy().with_max_nodes(96 + 6));
+    // The step needs (6, 45): the iterator after it, whose next integer has one
+    // bit more, and the integer that it yields.
+    let mut context = tight(limits.with_max_nodes(96 + 6));
     let _ = context.reserve(Storage::new(96, 8)).unwrap();
-    assert_eq!(shown(&step(&iterator, &mut context).unwrap().outcome), "0");
+    let advance = step(&iterator, &mut context).unwrap();
+    assert_eq!(shown(&advance.outcome), "0");
+    assert_eq!(advance.next.storage(), Storage::new(5, 41));
+    let run = |c: &mut Context| step(&iterator, c);
+    needs_storage("a range", Storage::new(6, 45), run);
 }
 
 /// The limits stop the collection also when the work has none, element by
