@@ -4,9 +4,8 @@
 //! errors come in reading order. Whitespace (space, tab, line feed, form feed
 //! and carriage return) separates tokens and is otherwise skipped. A token is
 //! one of the operators `+ - * / ^`, a comparison operator `== != < <= > >=`,
-//! a binding sign `=`, a comma `,`, a parenthesis `( )`, a colon `:` (only in
-//! assumption scopes), an identifier, a number literal or the end of the
-//! input:
+//! a binding sign `=`, a comma `,`, a parenthesis `( )`, an identifier, a
+//! number literal or the end of the input:
 //!
 //! - an identifier follows the rule of symbol names of the term core: an
 //!   ASCII letter or `_`, then ASCII letters, digits and `_`;
@@ -19,6 +18,13 @@
 //! - two-byte operators (`==`, `!=`, `<=`, `>=`) are scanned greedily; a bare
 //!   `!` not followed by `=` starts no token.
 //!
+//! Which characters start a token depends on the [`LexMode`] of the start
+//! symbol: the colon is a token of assumption scopes and of literals, and the
+//! brackets `[ ] { }`, `:=`, `;` and the string literals of the [`string`]
+//! module are tokens of literals alone.
+//!
+//! [`string`]: super::string
+//!
 //! Every other character starts no token and is a syntax error with the span
 //! of the whole character. Each token charges one work unit per byte that it
 //! reads, its leading whitespace included, and the end of the input one unit
@@ -27,7 +33,21 @@
 use crate::term::{character_length, continues_name, is_digit, starts_name};
 use crate::{Context, Error, FaultKind, Result};
 
+use super::string::string_end;
 use super::tree::SyntaxRange;
+
+/// The set of tokens that a start symbol reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LexMode {
+    /// The tokens of expressions, conditions, bindings, real sets, number
+    /// fields and field elements.
+    Core,
+    /// The tokens of `Core` and `:`, for assumption scopes.
+    Scope,
+    /// The tokens of `Core`, `[`, `]`, `{`, `}`, `:`, `:=`, `;` and string
+    /// literals, for collection and string literals.
+    Extended,
+}
 
 /// The kind of a token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,8 +86,22 @@ pub(super) enum SyntaxTokenKind {
     Greater,
     /// `>=`.
     GreaterEqual,
-    /// `:` (recognized only in assumption scopes).
+    /// `:` (not in [`LexMode::Core`]).
     Colon,
+    /// `:=` (only in [`LexMode::Extended`], like the tokens below).
+    Define,
+    /// `;`.
+    Semicolon,
+    /// `[`.
+    OpenBracket,
+    /// `]`.
+    CloseBracket,
+    /// `{`.
+    OpenBrace,
+    /// `}`.
+    CloseBrace,
+    /// A string literal, with its quotes.
+    Text,
     /// The end of the input, with an empty range at its end.
     End,
 }
@@ -82,25 +116,25 @@ pub(super) struct SyntaxToken {
 /// Reads the token that follows byte `*position` of `source`, after the
 /// whitespace before it, and moves `*position` to the end of the token.
 ///
-/// Recognizes `:` only when `allow_colon` is `true` (assumption scopes);
-/// outside a scope, `:` fails as an unknown character without charging.
-/// Scans the token, then charges one unit per byte from `*position` to the
-/// end of the token, and one more at the end of the input.
+/// Recognizes the tokens of `mode`; a character that starts none of them, such
+/// as `:` in [`LexMode::Core`], fails without charging. Scans the token, then
+/// charges one unit per byte from `*position` to the end of the token, and one
+/// more at the end of the input.
 ///
 /// # Errors
 ///
 /// `Fault(Syntax)` for a character that starts no token, with the span of
-/// the character; the request failures of the charge, with the span of the
-/// token.
+/// the character, and for a malformed string literal; the request failures of
+/// the charge, with the span of the token.
 pub(super) fn next_token(
     source: &str,
     position: &mut usize,
-    allow_colon: bool,
+    mode: LexMode,
     context: &mut Context,
 ) -> Result<SyntaxToken> {
     let bytes = source.as_bytes();
     let start = skip_whitespace(bytes, *position);
-    let token = token_at(bytes, start, allow_colon)?;
+    let token = token_at(source, start, mode)?;
     let read = token.range.end.saturating_sub(*position) as u64;
     let charge = if is_end(token.kind) {
         read.saturating_add(1)
@@ -129,7 +163,8 @@ fn skip_whitespace(bytes: &[u8], start: usize) -> usize {
 
 /// The token that starts at byte `start`, which is not whitespace and starts
 /// a character.
-fn token_at(bytes: &[u8], start: usize, allow_colon: bool) -> Result<SyntaxToken> {
+fn token_at(source: &str, start: usize, mode: LexMode) -> Result<SyntaxToken> {
+    let bytes = source.as_bytes();
     let byte = match bytes.get(start) {
         Some(byte) => *byte,
         None => return Ok(token(SyntaxTokenKind::End, start, start)),
@@ -143,13 +178,17 @@ fn token_at(bytes: &[u8], start: usize, allow_colon: bool) -> Result<SyntaxToken
         b'(' => Ok(single(SyntaxTokenKind::Open, start)),
         b')' => Ok(single(SyntaxTokenKind::Close, start)),
         b',' => Ok(single(SyntaxTokenKind::Comma, start)),
-        b':' => {
-            if allow_colon {
-                Ok(single(SyntaxTokenKind::Colon, start))
-            } else {
-                Err(unknown_character(start, byte))
+        b':' => match mode {
+            LexMode::Core => Err(unknown_character(start, byte)),
+            LexMode::Scope => Ok(single(SyntaxTokenKind::Colon, start)),
+            LexMode::Extended => {
+                if next_is_equal(bytes, start) {
+                    Ok(double(SyntaxTokenKind::Define, start))
+                } else {
+                    Ok(single(SyntaxTokenKind::Colon, start))
+                }
             }
-        }
+        },
         b'=' => {
             if next_is_equal(bytes, start) {
                 Ok(double(SyntaxTokenKind::Equal, start))
@@ -178,7 +217,27 @@ fn token_at(bytes: &[u8], start: usize, allow_colon: bool) -> Result<SyntaxToken
                 Ok(single(SyntaxTokenKind::Greater, start))
             }
         }
-        _ => run_at(bytes, start, byte),
+        _ => match mode {
+            LexMode::Core | LexMode::Scope => run_at(bytes, start, byte),
+            LexMode::Extended => extended_at(source, start, byte),
+        },
+    }
+}
+
+/// The token that starts with `byte` at `start` in [`LexMode::Extended`]: one
+/// of its own, or a literal or identifier as in the other modes.
+fn extended_at(source: &str, start: usize, byte: u8) -> Result<SyntaxToken> {
+    match byte {
+        b';' => Ok(single(SyntaxTokenKind::Semicolon, start)),
+        b'[' => Ok(single(SyntaxTokenKind::OpenBracket, start)),
+        b']' => Ok(single(SyntaxTokenKind::CloseBracket, start)),
+        b'{' => Ok(single(SyntaxTokenKind::OpenBrace, start)),
+        b'}' => Ok(single(SyntaxTokenKind::CloseBrace, start)),
+        b'"' => {
+            let end = string_end(source, start)?;
+            Ok(token(SyntaxTokenKind::Text, start, end))
+        }
+        _ => run_at(source.as_bytes(), start, byte),
     }
 }
 
@@ -212,7 +271,7 @@ fn run_at(bytes: &[u8], start: usize, byte: u8) -> Result<SyntaxToken> {
 /// The syntax error of a character starting with `byte` at `start` that
 /// starts no token.
 fn unknown_character(start: usize, byte: u8) -> Error {
-    // Every byte before `start` that the lexer passed is ASCII, so `start`
+    // The lexer passed whole tokens and whitespace before `start`, so `start`
     // starts a character, and `byte` gives its length.
     let range = SyntaxRange::new(start, start.saturating_add(character_length(byte)));
     Error::new(

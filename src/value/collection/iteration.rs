@@ -11,10 +11,15 @@
 //! the limits of the context, charges it, and only then allocates the result.
 //! It computes no element.
 //!
+//! An iterator can hold iterators, in its stages and in the values that these
+//! retain, so its equality and its release walk what it holds with one explicit
+//! worklist each, in `graph`. Its display writes the root stage only.
+//!
 //! The rules of this module are stated in the component contract,
 //! `docs/components/value/contract.md`.
 
 mod enumeration;
+mod graph;
 #[cfg(test)]
 mod tests;
 
@@ -26,7 +31,10 @@ use crate::context::{Storage, StorageCost};
 use crate::number::Integer;
 use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result};
 
+use super::display::write_integer;
+use super::tree::container;
 use super::{List, Value, charge_copy, grow};
+use crate::value::polynomial::push_charged;
 use enumeration::{EnumerationKind, count_bytes, position_bytes};
 
 /// The cost of an iterator beside its stages, one node and eight bytes.
@@ -38,14 +46,11 @@ const STAGE: Storage = Storage::new(1, 16);
 
 /// How many elements an iterator has left.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) enum IteratorForecast {
+#[non_exhaustive]
+pub enum IteratorForecast {
     /// Every run that ends without an error yields exactly this many.
     Exact(Integer),
     /// The number is not known, and there may be none.
-    #[expect(
-        dead_code,
-        reason = "the first iterators of an unknown length select elements by a function"
-    )]
     Unknown,
     /// No run ends, though a step may fail.
     Never,
@@ -53,18 +58,35 @@ pub(super) enum IteratorForecast {
 
 /// A lazy sequence of values: a state from which the next element follows.
 ///
-/// The value is immutable, and stepping it gives a new iterator. Its storage
-/// cost counts everything that it retains, such as the whole list that it
-/// goes through.
-pub(super) struct IteratorValue {
+/// An iterator is immutable. It is made by one of its checked constructors and
+/// becomes a value by [`Value::from_iterator`]. Its storage cost counts
+/// everything that it retains, such as the whole list that it goes through, and
+/// a copy takes constant time and shares it. The operations that yield the
+/// elements are not implemented yet.
+///
+/// ```
+/// use kalyx::context::CancelFlag;
+/// use kalyx::number::Integer;
+/// use kalyx::value::{IteratorForecast, IteratorValue, Value};
+/// use kalyx::{Context, Limits};
+///
+/// let mut context = Context::new(Limits::new(), CancelFlag::new());
+/// let integer = |n: i64| Integer::from(n);
+/// let range = IteratorValue::range(integer(0), integer(5), integer(2), &mut context)?;
+/// assert_eq!(range.forecast(), &IteratorForecast::Exact(integer(3)));
+/// let value = Value::from_iterator(range, &mut context)?;
+/// assert_eq!(
+///     value.display(&mut context)?,
+///     "iterator(range, next=0, end=5, step=2)"
+/// );
+/// # Ok::<(), kalyx::Error>(())
+/// ```
+#[derive(Clone)]
+pub struct IteratorValue {
     root: Rc<Node>,
 }
 
 /// One stage with what follows from it.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the driver of iterators reads the nodes")
-)]
 struct Node {
     stage: Stage,
     /// The cost of the stage and of the stages and values below it.
@@ -72,14 +94,29 @@ struct Node {
     forecast: IteratorForecast,
 }
 
+impl Node {
+    /// Moves the stage out of a node that is being dropped, and leaves one that
+    /// holds nothing.
+    fn take_stage(&mut self) -> Stage {
+        let nothing = Stage::Count {
+            next: Integer::from(0_u64),
+            step: Integer::from(0_u64),
+        };
+        std::mem::replace(&mut self.stage, nothing)
+    }
+}
+
+impl Drop for Node {
+    /// Releases what the node holds without native recursion.
+    fn drop(&mut self) {
+        graph::release(self.take_stage());
+    }
+}
+
 /// What an iterator goes through, and the state that it has reached.
 ///
 /// A finished iterator keeps its stage: whether it has finished follows from
 /// the state, and there is no stage for it.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the driver of iterators reads the stages")
-)]
 enum Stage {
     /// The integers from `next` in steps of `step`, which is not zero, up to
     /// but excluding `end`.
@@ -98,10 +135,6 @@ enum Stage {
     /// Pairs of the elements of two iterators, up to the end of the first one
     /// that ends. A step asks one side only, so `pending` keeps an element of
     /// the left side until the right side has answered.
-    #[cfg_attr(
-        test,
-        expect(dead_code, reason = "the constructor of pairs makes this stage")
-    )]
     Zip {
         left: Rc<Node>,
         right: Rc<Node>,
@@ -131,11 +164,7 @@ impl IteratorValue {
     /// `ResourceLimit` naming `max_integer_bits` when an argument has more
     /// bits, and after that `Fault(InvalidInterval)` when `step` is zero;
     /// otherwise as [`Text::new`](super::Text::new).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the value of an iterator is made of it")
-    )]
-    pub(super) fn range(
+    pub fn range(
         start: Integer,
         end: Integer,
         step: Integer,
@@ -166,11 +195,7 @@ impl IteratorValue {
     /// # Errors
     ///
     /// As [`range`](Self::range).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the value of an iterator is made of it")
-    )]
-    pub(super) fn counter(start: Integer, step: Integer, context: &mut Context) -> Result<Self> {
+    pub fn counter(start: Integer, step: Integer, context: &mut Context) -> Result<Self> {
         context.charge(1)?;
         context.check(LimitField::IntegerBits, start.bits())?;
         check_step(&step, context)?;
@@ -186,11 +211,7 @@ impl IteratorValue {
     /// # Errors
     ///
     /// As [`Text::new`](super::Text::new).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the value of an iterator is made of it")
-    )]
-    pub(super) fn repeat(value: &Value, context: &mut Context) -> Result<Self> {
+    pub fn repeat(value: &Value, context: &mut Context) -> Result<Self> {
         context.charge(1)?;
         let forecast = IteratorForecast::Never;
         let cost = admit_stage(&forecast, value.storage(), context)?;
@@ -203,7 +224,7 @@ impl IteratorValue {
     ///
     /// `Fault(Unsupported)` when `value` is no list; otherwise as
     /// [`Text::new`](super::Text::new).
-    pub(super) fn list(value: &Value, context: &mut Context) -> Result<Self> {
+    pub fn list(value: &Value, context: &mut Context) -> Result<Self> {
         context.charge(1)?;
         let length = list_length(value)?;
         let forecast = IteratorForecast::Exact(Integer::from(length as u64));
@@ -211,6 +232,25 @@ impl IteratorValue {
         let stage = Stage::List {
             source: value.clone(),
             position: 0,
+        };
+        Ok(Self::new(stage, cost, forecast))
+    }
+
+    /// Pairs, as tuples, of the elements of `self` and of `other`, up to the end
+    /// of the first of the two that ends. The two are shared and not copied.
+    ///
+    /// # Errors
+    ///
+    /// As [`Text::new`](super::Text::new).
+    pub fn zip(&self, other: &Self, context: &mut Context) -> Result<Self> {
+        context.charge(1)?;
+        let held = grow(self.root.cost, other.root.cost, context)?;
+        let forecast = zip_forecast(self.forecast(), other.forecast(), false, context)?;
+        let cost = admit_stage(&forecast, held, context)?;
+        let stage = Stage::Zip {
+            left: Rc::clone(&self.root),
+            right: Rc::clone(&other.root),
+            pending: None,
         };
         Ok(Self::new(stage, cost, forecast))
     }
@@ -223,11 +263,7 @@ impl IteratorValue {
     ///
     /// `Fault(Unsupported)` when a source is no list; otherwise as
     /// [`Text::new`](super::Text::new).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the value of an iterator is made of it")
-    )]
-    pub(super) fn product(sources: &[Value], context: &mut Context) -> Result<Self> {
+    pub fn product(sources: &[Value], context: &mut Context) -> Result<Self> {
         Self::enumerate(EnumerationKind::Product, sources, 0, context)
     }
 
@@ -239,11 +275,7 @@ impl IteratorValue {
     ///
     /// `Fault(Unsupported)` when `source` is no list; otherwise as
     /// [`Text::new`](super::Text::new).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the value of an iterator is made of it")
-    )]
-    pub(super) fn permutations(source: &Value, k: usize, context: &mut Context) -> Result<Self> {
+    pub fn permutations(source: &Value, k: usize, context: &mut Context) -> Result<Self> {
         let sources = std::slice::from_ref(source);
         Self::enumerate(EnumerationKind::Permutation, sources, k, context)
     }
@@ -256,11 +288,7 @@ impl IteratorValue {
     /// # Errors
     ///
     /// As [`permutations`](Self::permutations).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the value of an iterator is made of it")
-    )]
-    pub(super) fn combinations(source: &Value, k: usize, context: &mut Context) -> Result<Self> {
+    pub fn combinations(source: &Value, k: usize, context: &mut Context) -> Result<Self> {
         let sources = std::slice::from_ref(source);
         Self::enumerate(EnumerationKind::Combination, sources, k, context)
     }
@@ -328,13 +356,58 @@ impl IteratorValue {
         }
     }
 
-    /// How many elements the iterator has left.
+    /// How many elements the iterator has left. Reading it charges nothing.
+    #[must_use]
+    pub fn forecast(&self) -> &IteratorForecast {
+        &self.root.forecast
+    }
+
+    /// Refuses to materialize an iterator whose list of elements cannot fit
+    /// under the limits, before any element is computed; charges and changes
+    /// nothing. The list costs at least its own node and bytes and one node for
+    /// every element that is certain to come, beside what the context retains.
+    ///
+    /// # Errors
+    ///
+    /// `ResourceLimit` naming `max_nodes`, also for an iterator that never
+    /// ends, or else `max_storage_bytes`.
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "the driver of iterators asks for it before a run")
+        expect(dead_code, reason = "the materialization of iterators asks it first")
     )]
-    pub(super) fn forecast(&self) -> &IteratorForecast {
-        &self.root.forecast
+    fn preflight(&self, context: &Context) -> Result<()> {
+        let elements = match self.forecast() {
+            IteratorForecast::Exact(count) => count.magnitude_u64(),
+            IteratorForecast::Unknown => Some(0),
+            IteratorForecast::Never => None,
+        };
+        // A number beyond u64::MAX exceeds every limit.
+        let nodes = elements.and_then(|count| count.checked_add(container().nodes));
+        context.check_bound_at(LimitField::Nodes, nodes, None)?;
+        context.check(LimitField::StorageBytes, container().bytes)
+    }
+
+    /// Whether two iterators have equal stored forms: the same stages in the
+    /// same states over values of equal stored forms.
+    pub(in crate::value) fn equals(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        graph::stored_equal(&self.root, &other.root, context)
+    }
+
+    /// The display text, which names the root stage and its state. A value that
+    /// the stage holds is written as the name of its kind, and the sides of a
+    /// zip are left out, so the text neither walks nor shows what is nested.
+    pub(in crate::value) fn format_display(&self, context: &mut Context) -> Result<String> {
+        let mut out = String::new();
+        write_stage(&self.root.stage, &mut out, context)?;
+        Ok(out)
+    }
+}
+
+impl StorageCost for IteratorValue {
+    /// The cost of the iterator with all that it retains, in constant time.
+    fn storage(&self) -> Storage {
+        // Exact: the sum was checked when the iterator was made.
+        self.root.cost.saturating_add(ITERATOR)
     }
 }
 
@@ -384,6 +457,43 @@ fn range_count(
     let last = distance.sub_scratch(&Integer::from(1_u64), context)?;
     let (steps, _) = last.div_rem_scratch(&step.abs_scratch(context)?, context)?;
     Ok(steps.increment())
+}
+
+/// The forecast of the pairs of two sides: the smaller of `left` and `right`,
+/// since the pairs end with the side that ends first. An element of the left
+/// side that is `pending` is no longer in `left` but still has a pair to come,
+/// so it counts there.
+fn zip_forecast(
+    left: &IteratorForecast,
+    right: &IteratorForecast,
+    pending: bool,
+    context: &mut Context,
+) -> Result<IteratorForecast> {
+    let waiting;
+    let left = match left {
+        IteratorForecast::Exact(count) if pending => {
+            let one = Integer::from(1_u64);
+            waiting = IteratorForecast::Exact(count.add_scratch(&one, context)?);
+            &waiting
+        }
+        _ => left,
+    };
+    let smaller = match (left, right) {
+        (IteratorForecast::Exact(a), IteratorForecast::Exact(b)) => {
+            if a.cmp_scratch(b, context)? == Ordering::Greater {
+                right
+            } else {
+                left
+            }
+        }
+        (IteratorForecast::Exact(_) | IteratorForecast::Never, IteratorForecast::Never) => left,
+        (IteratorForecast::Never, IteratorForecast::Exact(_)) => right,
+        (IteratorForecast::Exact(count), IteratorForecast::Unknown) if count.is_zero() => left,
+        (IteratorForecast::Unknown, IteratorForecast::Exact(count)) if count.is_zero() => right,
+        _ => &IteratorForecast::Unknown,
+    };
+    context.charge(forecast_bytes(smaller))?;
+    Ok(smaller.clone())
 }
 
 /// The bytes of a forecast in the cost of its stage: those of the number of
@@ -476,4 +586,76 @@ fn copy_sources(sources: &[Value], context: &mut Context) -> Result<Vec<Value>> 
         index += 1;
     }
     Ok(copies)
+}
+
+/// Appends the display of `stage` to `out`: its name, and its state by the
+/// names of its fields.
+fn write_stage(stage: &Stage, out: &mut String, context: &mut Context) -> Result<()> {
+    match stage {
+        Stage::Range { next, end, step } => {
+            push_charged(out, "iterator(range, next=", context)?;
+            write_integer(next, out, context)?;
+            push_charged(out, ", end=", context)?;
+            write_integer(end, out, context)?;
+            push_charged(out, ", step=", context)?;
+            write_integer(step, out, context)?;
+        }
+        Stage::Count { next, step } => {
+            push_charged(out, "iterator(count, next=", context)?;
+            write_integer(next, out, context)?;
+            push_charged(out, ", step=", context)?;
+            write_integer(step, out, context)?;
+        }
+        Stage::Repeat(value) => {
+            push_charged(out, "iterator(repeat, value=", context)?;
+            push_charged(out, value.kind_name(), context)?;
+        }
+        Stage::List { source, position } => {
+            push_charged(out, "iterator(list, position=", context)?;
+            push_charged(out, &position.to_string(), context)?;
+            push_charged(out, ", length=", context)?;
+            push_charged(out, &list_length(source)?.to_string(), context)?;
+        }
+        Stage::Zip { pending, .. } => {
+            let pending = match pending {
+                Some(value) => value.kind_name(),
+                None => "none",
+            };
+            push_charged(out, "iterator(zip, pending=", context)?;
+            push_charged(out, pending, context)?;
+        }
+        Stage::Enumeration {
+            kind,
+            lengths,
+            positions,
+            done,
+            ..
+        } => {
+            push_charged(out, "iterator(enumeration, kind=", context)?;
+            push_charged(out, kind.name(), context)?;
+            push_charged(out, ", lengths=", context)?;
+            write_indices(lengths, out, context)?;
+            push_charged(out, ", positions=", context)?;
+            write_indices(positions, out, context)?;
+            push_charged(out, ", done=", context)?;
+            push_charged(out, if *done { "true" } else { "false" }, context)?;
+        }
+    }
+    push_charged(out, ")", context)
+}
+
+/// Appends lengths or positions as `[2, 3]`, charging one unit for each beside
+/// its output.
+fn write_indices(indices: &[usize], out: &mut String, context: &mut Context) -> Result<()> {
+    push_charged(out, "[", context)?;
+    let mut index = 0;
+    while index < indices.len() {
+        context.charge(1)?;
+        if index > 0 {
+            push_charged(out, ", ", context)?;
+        }
+        push_charged(out, &indices[index].to_string(), context)?;
+        index += 1;
+    }
+    push_charged(out, "]", context)
 }

@@ -42,6 +42,7 @@ fn outcome(result: Result<Settled<Answer>>) -> Outcome {
         input_version: 1,
         context_version: 2,
         settings_version: 3,
+        committed_context_version: None,
         result,
     }
 }
@@ -85,7 +86,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
         .collect()
 }
 
-// The dispatch table holds the fifty-one operations of this release, each
+// The dispatch table holds the operations of this release, each
 // once, and a lookup finds each by its name, byte for byte, and nothing else.
 // The operation index of the contract names the same operations in the same
 // order: the table is the one place that registers an operation, by name.
@@ -93,7 +94,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
 // its order, and no other name after the first of them, so it changes with
 // the table.
 #[test]
-fn the_dispatch_table_holds_all_sixty_nine_operations() {
+fn the_dispatch_table_holds_all_seventy_two_operations() {
     assert_eq!(
         OPERATIONS,
         [
@@ -166,6 +167,9 @@ fn the_dispatch_table_holds_all_sixty_nine_operations() {
             ("ball", CommandOperation::Ball),
             ("round", CommandOperation::Round),
             ("approx", CommandOperation::Approx),
+            ("session-set", CommandOperation::SessionSet),
+            ("session-get", CommandOperation::SessionGet),
+            ("session-clear", CommandOperation::SessionClear),
         ]
     );
     for (name, operation) in OPERATIONS {
@@ -334,13 +338,16 @@ precision | v0.3.0 | input | rounding required rounding, abs_tolerance optional 
 ball | v0.3.0 | input | real_lower required input, real_upper required input, imag_lower optional input, imag_upper optional input
 round | v0.3.0 | input | bits required u32, rounding required rounding
 approx | v0.3.0 | input | precision required precision, scope required scope_input, binding repeatable binding
+session-set | v0.3.0 | variable input | name required symbol, operation required operation
+session-get | v0.3.0 | - | name required symbol
+session-clear | v0.3.0 | - | name optional symbol
 ";
 
 // The metadata has one entry for each operation of the dispatch table, in its
 // order, with the roles of its signature, and gives what the table above and
-// the operation index of the contract state. No operation of this release
-// needs a session, so none of the session-only operations that the contract
-// names is there.
+// the operation index of the contract state. The index tags the operations
+// that need a session, and the session-only operations that the contract names
+// for a later change are not there.
 #[test]
 fn the_metadata_matches_the_dispatch_table() {
     let index = table_rows(
@@ -410,18 +417,21 @@ fn the_metadata_matches_the_dispatch_table() {
         assert!(!summary.is_empty() && !summary.ends_with('.'), "{name}");
         assert!(!summary.contains(['\n', '\t']), "{name}");
         assert!(summaries.insert(summary), "{name}: {summary}");
-        assert!(!meta.requires_session(), "{name}");
+        let needs_session = matches!(name, "session-set" | "session-get" | "session-clear");
+        assert_eq!(meta.requires_session(), needs_session, "{name}");
+        assert_eq!(text.contains("`session only`"), needs_session, "{name}");
+        let mutates = matches!(name, "session-set" | "session-clear");
+        assert_eq!(text.contains("`mutating`"), mutates, "{name}");
+        // `session-set` takes the roles of the operation that it runs beside
+        // its own, so no other operation has a role of these names.
+        for role in meta.roles() {
+            assert!(
+                needs_session || !matches!(role.name(), "name" | "operation"),
+                "{name}"
+            );
+        }
     }
-    for name in [
-        "session-set",
-        "session-clear",
-        "assume",
-        "fn",
-        "session-get",
-        "session-vars",
-        "assumptions",
-        "call",
-    ] {
+    for name in ["assume", "fn", "session-vars", "assumptions", "call"] {
         assert!(CONTRACT.contains(&format!("`{name}`")), "{name}");
         assert!(operation(name).is_none(), "{name}");
     }
@@ -965,6 +975,7 @@ fn plain(result: Result<Settled<Answer>>) -> Outcome {
         input_version: 0,
         context_version: 0,
         settings_version: 0,
+        committed_context_version: None,
         result,
     }
 }
@@ -1496,7 +1507,7 @@ fn every_nested_category_writes_its_frame_in_the_location() {
 /// $B = 181 + K + Q + M + 20 + d \cdot (N + 22)$.
 const K: u64 = 24;
 const Q: u64 = 24;
-const M: u64 = 716;
+const M: u64 = 757;
 const N: u64 = 20;
 const B: u64 = 181 + K + Q + M + 20 + (NESTED_FRAMES as u64) * (N + 22);
 
@@ -1528,6 +1539,7 @@ fn longest_fallback_lines() -> Vec<Outcome> {
             input_version: u64::MAX,
             context_version: u64::MAX,
             settings_version: u64::MAX,
+            committed_context_version: None,
             result: Err(framed(error, &frames)),
         })
         .collect()
@@ -1843,6 +1855,118 @@ fn library_literals() -> Vec<String> {
     literals
 }
 
+/// The functions of the library that read a text by the grammar.
+const READERS: [&str; 9] = [
+    "parse",
+    "parse_binding",
+    "parse_condition",
+    "parse_field_element",
+    "parse_number_field",
+    "parse_real_set",
+    "parse_scope",
+    "read_tree",
+    "build_from_syntax_tree",
+];
+
+/// The places of the Rust source `source` that name a function of
+/// [`READERS`] or the module `syntax`, each as the words that name it. A
+/// method call such as `text.parse::<u32>()` and the definition of a function
+/// are no such place.
+fn grammar_uses(source: &str) -> Vec<String> {
+    let tokens = rust_tokens(source);
+    let mut found = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        let Token::Word(word) = token else {
+            continue;
+        };
+        let before = index.checked_sub(1).map(|before| &tokens[before]);
+        if before == Some(&Token::Punct('.')) || before == Some(&Token::Word("fn".to_owned())) {
+            continue;
+        }
+        let named = before == Some(&Token::Punct(':'))
+            || matches!(tokens.get(index + 1), Some(Token::Punct('(')))
+            || tokens.get(index + 1) == Some(&Token::Word("as".to_owned()));
+        if word == "syntax" || (named && READERS.contains(&word.as_str())) {
+            found.push(word.clone());
+        }
+    }
+    found
+}
+
+/// The Rust files of the command entry and of the session outside their
+/// tests, with their paths below `src/`.
+fn entry_sources() -> Vec<(String, String)> {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = vec!["command.rs".to_owned(), "session.rs".to_owned()];
+    for directory in ["command", "session"] {
+        for entry in std::fs::read_dir(src.join(directory)).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            if name != "tests.rs" {
+                files.push(format!("{directory}/{name}"));
+            }
+        }
+    }
+    files.sort();
+    files
+        .into_iter()
+        .map(|file| {
+            let source = std::fs::read_to_string(src.join(&file)).unwrap();
+            (file, source)
+        })
+        .collect()
+}
+
+/// The files of `sources` other than `command/operands.rs` that read a text
+/// by the grammar.
+fn other_readers(sources: &[(String, String)]) -> Vec<&str> {
+    sources
+        .iter()
+        .filter(|(file, source)| file != "command/operands.rs" && !grammar_uses(source).is_empty())
+        .map(|(file, _)| file.as_str())
+        .collect()
+}
+
+// Every operand is read in `src/command/operands.rs`, which replaces the
+// names that a session binds, so no operation can read an operand past them.
+#[test]
+fn operands_are_read_in_one_place() {
+    let sources = entry_sources();
+    assert!(sources.len() >= 10, "{}", sources.len());
+    assert_eq!(other_readers(&sources), Vec::<&str>::new());
+    let (_, operands) = sources
+        .iter()
+        .find(|(file, _)| file == "command/operands.rs")
+        .unwrap();
+    let uses = grammar_uses(operands);
+    for reader in READERS {
+        let read_there = !matches!(reader, "parse_binding" | "parse_field_element");
+        assert_eq!(uses.contains(&reader.to_owned()), read_there, "{reader}");
+    }
+}
+
+// The check finds a second place, however it names the reader.
+#[test]
+fn a_second_place_that_reads_operands_is_found() {
+    for call in [
+        "let term = crate::syntax::parse(text, context)?;",
+        "let term = crate::parse(text, context)?;",
+        "let term = parse(text, context)?;",
+        "use crate::parse as read;",
+        "let value = FunctionValue::parse(text, scope, context)?;",
+        "let set = parse_real_set(text, context)?;",
+        "use crate::syntax;",
+    ] {
+        let mut sources = entry_sources();
+        let (_, source) = sources
+            .iter_mut()
+            .find(|(file, _)| file == "command/dispatch.rs")
+            .unwrap();
+        source.push_str(&format!("\nfn second() {{ {call} }}\n"));
+        assert_eq!(other_readers(&sources), ["command/dispatch.rs"], "{call}");
+    }
+    assert!(grammar_uses("let bits = text.parse::<u32>();").is_empty());
+}
+
 /// The bytes of the longest escaped message that an error of the library can
 /// have, read from its sources. Every message is a string literal of the
 /// code of the library, or adds a name of the library to one: the message
@@ -1895,10 +2019,10 @@ fn longest_message() -> u64 {
 // operation; the contract states these values and $B$.
 #[test]
 fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
-    assert_eq!(B, 1_007);
+    assert_eq!(B, 1_048);
     const { assert!(B <= 65_536) };
     assert_eq!(longest_message(), M, "the longest message of the sources");
-    assert!(CONTRACT.contains("$B = 1007$"), "the contract states B");
+    assert!(CONTRACT.contains("$B = 1048$"), "the contract states B");
     let d = NESTED_FRAMES as u64;
     for (quantity, value) in [("K", K), ("Q", Q), ("M", M), ("d", d), ("N", N)] {
         let stated = format!("${quantity} = {value}$");
@@ -2477,12 +2601,13 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         "every TermKind has at least one row"
     );
     const SUB_VALUE_KINDS: [&str; 2] = ["truth", "evidence"];
-    const VALUE_MODEL_KINDS: [&str; 7] = [
+    const VALUE_MODEL_KINDS: [&str; 8] = [
         "text",
         "list",
         "tuple",
         "record",
         "map",
+        "iterator",
         "binary64",
         "polynomial",
     ];
@@ -2642,6 +2767,10 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
                 "a value-model collection value, `Map`".to_owned(),
                 PLANNED,
             ),
+            "`iterator`" => (
+                "a value-model iterator, `IteratorValue`".to_owned(),
+                "a display grammar reads it back",
+            ),
             "`binary64`" => (
                 "a value-model scalar, `Binary64Value`".to_owned(),
                 "a display grammar reads it back",
@@ -2687,7 +2816,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
 // command-contract completeness wording invariants together.
 #[test]
 fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
-    the_dispatch_table_holds_all_sixty_nine_operations();
+    the_dispatch_table_holds_all_seventy_two_operations();
     the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape();
     assert!(
         CONTRACT.contains("An answer whose completeness is partial or unsolved,"),
@@ -2710,7 +2839,7 @@ fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
     assert!(listed_roots.contains(&"numerical"));
     assert!(listed_roots.contains(&"value"));
     assert!(listed_roots.contains(&"Guarantee"));
-    assert_eq!(listed_roots.len(), 40);
+    assert_eq!(listed_roots.len(), 41);
     let enums_list = include_str!("../../api/public-enums.txt");
     assert!(
         enums_list
@@ -2739,8 +2868,8 @@ fn value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass() {
     a_fallback_line_with_d_nested_frames_fits_its_bound();
 }
 
-// Checks the 48 value kinds, all 69 registered operations, updated
-// fallback-line bounds (M = 716, B = 1,007 <= 65,536), and public API lists.
+// Checks the 49 value kinds, all 72 registered operations, updated
+// fallback-line bounds (M = 757, B = 1,048 <= 65,536), and public API lists.
 #[test]
 fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
     value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass();
@@ -2748,13 +2877,13 @@ fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
         SEMANTICS,
         "| Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |",
     );
-    assert_eq!(rows.len(), 48);
-    assert_eq!(OPERATIONS.len(), 69);
-    assert_eq!((M, B), (716, 1_007));
+    assert_eq!(rows.len(), 49);
+    assert_eq!(OPERATIONS.len(), 72);
+    assert_eq!((M, B), (757, 1_048));
 }
 
-// Verifies the 69-operation dispatch table, 48 value kinds, fallback-line
-// bounds (M = 716, B = 1,007 <= 65,536), nested category invariants (`ineq` in
+// Verifies the 72-operation dispatch table, 49 value kinds, fallback-line
+// bounds (M = 757, B = 1,048 <= 65,536), nested category invariants (`ineq` in
 // `OPERATIONS`, `CATEGORY_NAMES` disjoint), and public API lists (`real_sets`,
 // `Endpoint`).
 #[test]

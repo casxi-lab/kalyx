@@ -7,7 +7,10 @@
 //! construct except `piecewise` evaluates its children from left to right
 //! before building its node. `piecewise` evaluates its condition first; when
 //! that condition canonicalizes to `true` or `false`, the unselected branch is
-//! skipped completely without building or charging any of its nodes.
+//! skipped completely without building or charging any of its nodes. The truth
+//! values, strings and collections of a literal are no terms: [`SyntaxTerms`]
+//! gives them out as they were read, and an expression that evaluates one
+//! fails.
 //!
 //! Each evaluated syntax node charges one unit before the builder calls the
 //! term core or assumptions module for it, and an error without a span gets
@@ -26,8 +29,9 @@ use crate::{Context, Error, ErrorKind, FaultKind, LimitField, Result};
 
 use super::tree::{
     SyntaxBindingNode, SyntaxBindingTree, SyntaxFact, SyntaxFieldElementTree, SyntaxFieldNode,
-    SyntaxFieldTree, SyntaxIntervalKind, SyntaxIntervalNode, SyntaxNode, SyntaxOperand,
-    SyntaxOperator, SyntaxRange, SyntaxSetShape, SyntaxSetTree, SyntaxShape, SyntaxTree, text_at,
+    SyntaxFieldTree, SyntaxIntervalKind, SyntaxIntervalNode, SyntaxLiteral, SyntaxNode,
+    SyntaxOperand, SyntaxOperator, SyntaxRange, SyntaxSetShape, SyntaxSetTree, SyntaxShape,
+    SyntaxTree, text_at,
 };
 
 /// The work units charged for each syntax node, before its term or scope fact
@@ -75,15 +79,105 @@ enum SyntaxBuildStep {
 /// `LimitField::Exponent` for an exponent that is not an integer within the
 /// limits; and `Fault(Internal)` when the tree is not in postorder.
 pub(super) fn build(source: &str, tree: SyntaxTree, context: &mut Context) -> Result<Term> {
-    let whole = SyntaxRange::new(0, source.len());
     let count = tree.nodes.len();
     if count == 0 {
-        return Err(no_root(whole));
+        return Err(no_root(SyntaxRange::new(0, source.len())));
     }
-    let root_index = count - 1;
-    let nodes = into_slots(tree.nodes);
-    let terms = empty_terms(count);
-    run_build(source, whole, root_index, nodes, terms, context)
+    SyntaxTerms::new(tree).term(source, count - 1, context)
+}
+
+/// A syntax tree whose terms are built one at a time, each from the index of
+/// its root node.
+///
+/// Every node is held by one other node or is the root of the tree, so it is
+/// built at most once: building a term takes its nodes out of the tree, and a
+/// second use of any of them fails with `Fault(Internal)`.
+pub(crate) struct SyntaxTerms {
+    nodes: Vec<Option<SyntaxNode>>,
+    terms: Vec<Option<Term>>,
+}
+
+/// A node of a literal, taken out of its [`SyntaxTerms`] with its range.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the literal entry point of release 0.3 reads it")
+)]
+#[derive(Debug)]
+pub(crate) enum SyntaxElement {
+    /// A truth value, a string or a collection, whose elements and values are
+    /// still in the tree.
+    Literal(SyntaxLiteral, SyntaxRange),
+    /// The canonical term of any other node.
+    Term(Term, SyntaxRange),
+}
+
+impl SyntaxTerms {
+    /// The nodes of `tree`, with none of their terms built.
+    pub(crate) fn new(tree: SyntaxTree) -> Self {
+        let count = tree.nodes.len();
+        Self {
+            nodes: into_slots(tree.nodes),
+            terms: empty_terms(count),
+        }
+    }
+
+    /// The canonical term of the node at `index` of the tree of `source`, with
+    /// the charges and the errors that the same expression has as the whole
+    /// input.
+    ///
+    /// # Errors
+    ///
+    /// As [`build`], and `Fault(Unsupported)` at a truth value, a string or a
+    /// collection that the term reaches: none of them is a term, so none is an
+    /// operand or an argument of one.
+    pub(crate) fn term(
+        &mut self,
+        source: &str,
+        index: usize,
+        context: &mut Context,
+    ) -> Result<Term> {
+        let whole = SyntaxRange::new(0, source.len());
+        run_build_into(
+            source,
+            whole,
+            index,
+            &mut self.nodes,
+            &mut self.terms,
+            context,
+        )
+    }
+
+    /// The node at `index` of the tree of `source` as an element of a literal:
+    /// a truth value, a string or a collection as it was read, without a
+    /// charge, and the [term](SyntaxTerms::term) of any other node.
+    ///
+    /// # Errors
+    ///
+    /// As [`SyntaxTerms::term`].
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the literal entry point of release 0.3 calls it")
+    )]
+    pub(crate) fn element(
+        &mut self,
+        source: &str,
+        index: usize,
+        context: &mut Context,
+    ) -> Result<SyntaxElement> {
+        let whole = SyntaxRange::new(0, source.len());
+        let (range, literal) = match self.nodes.get(index) {
+            Some(Some(node)) => (node.range, matches!(node.shape, SyntaxShape::Literal(_))),
+            _ => return Err(missing_node(whole)),
+        };
+        if !literal {
+            let term = self.term(source, index, context)?;
+            return Ok(SyntaxElement::Term(term, range));
+        }
+        match take_node(&mut self.nodes, index, whole)?.shape {
+            SyntaxShape::Literal(literal) => Ok(SyntaxElement::Literal(literal, range)),
+            _ => Err(missing_node(range)),
+        }
+    }
 }
 
 /// The `(name, term)` pair of the parsed binding `binding` of `source`.
@@ -429,18 +523,6 @@ fn empty_terms(count: usize) -> Vec<Option<Term>> {
     terms
 }
 
-/// Drives the explicit heap stack of the builder until the root term is built.
-fn run_build(
-    source: &str,
-    whole: SyntaxRange,
-    root_index: usize,
-    mut nodes: Vec<Option<SyntaxNode>>,
-    mut terms: Vec<Option<Term>>,
-    context: &mut Context,
-) -> Result<Term> {
-    run_build_into(source, whole, root_index, &mut nodes, &mut terms, context)
-}
-
 /// Drives the explicit heap stack of the builder over borrowed node and term
 /// slices until `root_index` is built.
 fn run_build_into(
@@ -545,6 +627,7 @@ fn eval_node(
                 then_branch,
                 else_branch,
             } => Some(Some((node.range, *condition, *then_branch, *else_branch))),
+            SyntaxShape::Literal(_) => return Err(not_a_term(node.range, context)),
             _ => None,
         },
         _ => return Err(missing_node(whole)),
@@ -615,6 +698,20 @@ fn build_leaf(source: &str, node: SyntaxNode, context: &mut Context) -> Result<T
     }
 }
 
+/// The error of the literal at `range`, which a term reaches as an operand or
+/// an argument: the failure of the charge of its node, as `undefined` has, or
+/// `Fault(Unsupported)`.
+fn not_a_term(range: SyntaxRange, context: &mut Context) -> Error {
+    match context.charge_at(BUILD_CHARGE, range.span()) {
+        Ok(()) => Error::new(
+            FaultKind::Unsupported,
+            range.span(),
+            "a truth value, a string or a collection is no operand of an expression",
+        ),
+        Err(error) => error,
+    }
+}
+
 /// Pushes child `Eval` steps in reverse order onto `stack` so they evaluate
 /// from left to right.
 fn push_children(node: &SyntaxNode, parent: usize, stack: &mut Vec<SyntaxBuildStep>) -> Result<()> {
@@ -675,7 +772,8 @@ fn push_children(node: &SyntaxNode, parent: usize, stack: &mut Vec<SyntaxBuildSt
         | SyntaxShape::Undefined
         | SyntaxShape::Symbol
         | SyntaxShape::Truth(_)
-        | SyntaxShape::Piecewise { .. } => Err(missing_node(range)),
+        | SyntaxShape::Piecewise { .. }
+        | SyntaxShape::Literal(_) => Err(missing_node(range)),
     }
 }
 
@@ -904,7 +1002,8 @@ fn finish_node(
         | SyntaxShape::Undefined
         | SyntaxShape::Symbol
         | SyntaxShape::Truth(_)
-        | SyntaxShape::Piecewise { .. } => Err(missing_node(range)),
+        | SyntaxShape::Piecewise { .. }
+        | SyntaxShape::Literal(_) => Err(missing_node(range)),
     }
 }
 

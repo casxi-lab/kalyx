@@ -1,6 +1,7 @@
 //! Extensible value model: static value-kind registry, reserved slots,
 //! erased univariate polynomials, finite `binary64` scalar values, collection
-//! values, unified three-valued truth, and cached $O(1)$ logical storage cost.
+//! values, iterators, unified three-valued truth, and cached $O(1)$ logical
+//! storage cost.
 //!
 //! A [`Value`] pairs a [`KindDescriptor`], a cached exact logical [`Storage`]
 //! cost so [`StorageCost::storage`] runs in $O(1)$ time without traversing
@@ -22,7 +23,10 @@ mod atom;
 mod binary64;
 mod collection;
 mod kind;
+#[cfg(test)]
+pub(crate) mod payload_tests;
 mod polynomial;
+mod results;
 #[cfg(test)]
 mod tests;
 
@@ -38,12 +42,13 @@ use collection::Collection;
 
 pub use atom::AtomPayload;
 pub use binary64::{BINARY64_DISPLAY_BYTES, BINARY64_STORAGE, Binary64Value, is_finite_bits};
-pub use collection::{List, Map, MapKey, Record, Text, Tuple};
+pub use collection::{IteratorForecast, IteratorValue, List, Map, MapKey, Record, Text, Tuple};
 pub use kind::{
-    KIND_BINARY64, KIND_LIST, KIND_MAP, KIND_POLYNOMIAL, KIND_RECORD, KIND_TERM, KIND_TEXT,
-    KIND_TRUTH, KIND_TUPLE, KindDescriptor, KindId, KindOrigin, KindRegistry, RESERVED_SLOTS,
-    ReservedSlot, TagClass, VALUE_KINDS, classify_tag, find_kind, find_kind_by_tag, find_reserved,
-    find_reserved_by_tag, is_kind_name, resolve_constructible_name, resolve_constructible_tag,
+    KIND_BINARY64, KIND_ITERATOR, KIND_LIST, KIND_MAP, KIND_POLYNOMIAL, KIND_RECORD, KIND_TERM,
+    KIND_TEXT, KIND_TRUTH, KIND_TUPLE, KindDescriptor, KindId, KindOrigin, KindRegistry,
+    RESERVED_SLOTS, ReservedSlot, TagClass, VALUE_KINDS, classify_tag, find_kind, find_kind_by_tag,
+    find_reserved, find_reserved_by_tag, is_kind_name, resolve_constructible_name,
+    resolve_constructible_tag,
 };
 pub use polynomial::{BaseScalarRing, ErasedPolynomial};
 
@@ -223,6 +228,16 @@ impl Value {
         Self::from_collection(KIND_MAP, map, context)
     }
 
+    /// Constructs a `Value` of the `iterator` kind (`0x49`), whose cost the
+    /// iterator holds already.
+    ///
+    /// # Errors
+    ///
+    /// As [`from_truth`](Self::from_truth).
+    pub fn from_iterator(iterator: IteratorValue, context: &mut Context) -> Result<Self> {
+        Self::from_payload(KIND_ITERATOR, iterator, context)
+    }
+
     /// A value of a collection kind, whose cost is computed once here.
     fn from_collection<C: Collection>(
         descriptor: KindDescriptor,
@@ -238,9 +253,10 @@ impl Value {
     ///
     /// # Errors
     ///
-    /// Returns `Fault(Unsupported)` if `descriptor` names a reserved slot or
-    /// one of the collection kinds `0x44..=0x48`, whose values are made only
-    /// from their own payloads, as by [`from_list`](Self::from_list);
+    /// Returns `Fault(Unsupported)` if `descriptor` names a reserved slot, one
+    /// of the collection kinds `0x44..=0x48` or the kind `iterator` (`0x49`),
+    /// whose values are made only from their own payloads, as by
+    /// [`from_list`](Self::from_list);
     /// `Fault(InvalidEncoding)` if its tag lies outside `0x00..=0xBF`;
     /// `Fault(Internal)` if `payload.atom_storage().nodes == 0`;
     /// `ResourceLimit` when storage or work limits are exceeded; and
@@ -266,11 +282,11 @@ impl Value {
                 "value-kind tag lies outside the constructible data partition",
             ));
         }
-        if (KIND_TEXT.tag()..=KIND_MAP.tag()).contains(&descriptor.tag()) {
+        if (KIND_TEXT.tag()..=KIND_ITERATOR.tag()).contains(&descriptor.tag()) {
             return Err(Error::new(
                 FaultKind::Unsupported,
                 None,
-                "a collection value is not constructible from an atom payload",
+                "a collection value or an iterator is not constructible from an atom payload",
             ));
         }
         Self::from_payload(descriptor, payload, context)
@@ -404,6 +420,16 @@ impl Value {
         self.as_collection(KIND_MAP)
     }
 
+    /// Borrows the underlying [`IteratorValue`] when this value has kind
+    /// `iterator`.
+    #[must_use]
+    pub fn as_iterator(&self) -> Option<&IteratorValue> {
+        if self.0.descriptor.tag() != KIND_ITERATOR.tag() {
+            return None;
+        }
+        self.0.payload.downcast_ref::<IteratorValue>()
+    }
+
     /// The collection payload `C` when this value has the kind `descriptor`.
     fn as_collection<C: Collection>(&self, descriptor: KindDescriptor) -> Option<&C> {
         if self.0.descriptor.tag() != descriptor.tag() {
@@ -429,7 +455,8 @@ impl Value {
     /// `equal(Truth::True, Truth::True)` is `Truth::True` and any operand
     /// `Truth::Unknown` yields `Truth::Unknown`. Two terms of different stored
     /// form are `Truth::False` only when both are numbers, and otherwise
-    /// `Truth::Unknown`.
+    /// `Truth::Unknown`. Two iterators of different stored form are always
+    /// `Truth::Unknown`, since they can yield the same sequence.
     ///
     /// # Errors
     ///

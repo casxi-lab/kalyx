@@ -22,6 +22,26 @@ fn integer(n: i64) -> Rational {
     Rational::from(n)
 }
 
+/// The integer `n`.
+fn natural(n: u64) -> Integer {
+    Integer::from(n)
+}
+
+/// The rational `n / 1`.
+fn whole(n: Integer) -> Rational {
+    Rational::from(n)
+}
+
+/// The rational 1/2.
+fn half() -> Rational {
+    Rational::dyadic_unchecked(Integer::from(1_i64), 1)
+}
+
+/// The rational `n / d`, checked and charged as by `Rational::new`.
+fn fraction(n: i64, d: i64, context: &mut Context) -> Result<Rational> {
+    Rational::new(Integer::from(n), Integer::from(d), context)
+}
+
 fn point(q: &Rational, bits: u32, context: &mut Context) -> Result<RealBall> {
     RealBall::from_rational(q, bits, context)
 }
@@ -37,7 +57,7 @@ fn widen(x: &RealBall, radius: &Rational, bits: u32, context: &mut Context) -> R
 }
 
 fn outside(message: &str) -> Error {
-    Error::new(FaultKind::OutsideDomain, None, message)
+    fault(FaultKind::OutsideDomain, message)
 }
 
 /// Settles an internal computation whose value is itself a [`Settled`]
@@ -59,9 +79,8 @@ fn divide_positive(
 ) -> Result<RealBall> {
     match numerator.divide(denominator, bits, context)? {
         Settled::Value(value) => Ok(value),
-        Settled::State(_) => Err(Error::new(
+        Settled::State(_) => Err(fault(
             FaultKind::Internal,
-            None,
             "positive divisor enclosure contained zero",
         )),
     }
@@ -71,9 +90,8 @@ fn divide_positive(
 fn reciprocal_positive(value: &RealBall, bits: u32, context: &mut Context) -> Result<RealBall> {
     match value.reciprocal(bits, context)? {
         Settled::Value(inverse) => Ok(inverse),
-        Settled::State(_) => Err(Error::new(
+        Settled::State(_) => Err(fault(
             FaultKind::Internal,
-            None,
             "positive enclosure contained zero",
         )),
     }
@@ -126,10 +144,10 @@ fn check_unit_domain(ball: &RealBall, message: &str) -> Result<bool> {
 /// Positive integer `index + 1` as a point enclosure, without `i64` overflow.
 fn step_plus_one(index: usize, bits: u32, context: &mut Context) -> Result<RealBall> {
     let n = match (index as u64).checked_add(1) {
-        Some(value) => Integer::from(value),
-        None => Integer::from(u64::MAX).increment(),
+        Some(value) => natural(value),
+        None => natural(u64::MAX).increment(),
     };
-    point(&Rational::from(n), bits, context)
+    point(&whole(n), bits, context)
 }
 
 /// Positive odd integer `2 * index + 1` as a point enclosure, without
@@ -137,12 +155,12 @@ fn step_plus_one(index: usize, bits: u32, context: &mut Context) -> Result<RealB
 fn step_odd(index: usize, bits: u32, context: &mut Context) -> Result<RealBall> {
     let n = match (index as u64).checked_mul(2) {
         Some(twice) => match twice.checked_add(1) {
-            Some(value) => Integer::from(value),
-            None => Integer::from(index as u64).shl_bits(1).increment(),
+            Some(value) => natural(value),
+            None => natural(index as u64).shl_bits(1).increment(),
         },
-        None => Integer::from(index as u64).shl_bits(1).increment(),
+        None => natural(index as u64).shl_bits(1).increment(),
     };
-    point(&Rational::from(n), bits, context)
+    point(&whole(n), bits, context)
 }
 
 /// Positive integer `order * (order - 1)` for `order = 2 * index + (2 or 3)`
@@ -290,7 +308,7 @@ struct ExpSeries {
     term: RealBall,
 }
 
-impl Series for ExpSeries {
+impl Series<RealBall, Rational, Context> for ExpSeries {
     fn term(&mut self, index: usize, bits: u32, context: &mut Context) -> Run<RealBall> {
         context.charge(1)?;
         let product = self.term.multiply(&self.x, bits, context)?;
@@ -334,7 +352,7 @@ struct LogSeries {
     term: RealBall,
 }
 
-impl Series for LogSeries {
+impl Series<RealBall, Rational, Context> for LogSeries {
     fn term(&mut self, index: usize, bits: u32, context: &mut Context) -> Run<RealBall> {
         let divisor = step_odd(index, bits, context)?;
         Ok(divide_positive(&self.term, &divisor, bits, context)?)
@@ -377,7 +395,7 @@ struct AtanSeries {
     term: RealBall,
 }
 
-impl Series for AtanSeries {
+impl Series<RealBall, Rational, Context> for AtanSeries {
     fn term(&mut self, index: usize, bits: u32, context: &mut Context) -> Run<RealBall> {
         let divisor = step_odd(index, bits, context)?;
         Ok(divide_positive(&self.term, &divisor, bits, context)?)
@@ -425,7 +443,7 @@ struct TrigSeries {
     bound_term: RealBall,
 }
 
-impl Series for TrigSeries {
+impl Series<RealBall, Rational, Context> for TrigSeries {
     fn term(&mut self, index: usize, bits: u32, context: &mut Context) -> Run<RealBall> {
         let divisor = trig_divisor(index, self.cosine, bits, context)?;
         let next_term = divide_positive(
@@ -488,7 +506,7 @@ fn above(x: &Rational, bound: &Rational, context: &mut Context) -> Result<bool> 
 /// bound that `exp_point` checks first bounds their number.
 fn halve(q: &Rational, context: &mut Context) -> Result<(Rational, u32)> {
     let mut x = q.abs_unchecked();
-    let half = Rational::dyadic_unchecked(Integer::from(1_i64), 1);
+    let half = half();
     let two = integer(2);
     let mut squares = 0_u32;
     while above(&x, &half, context)? {
@@ -518,7 +536,7 @@ fn exp_point(q: &Rational, bits: u32, maximum: usize, context: &mut Context) -> 
         return Ok(int(1, bits, context)?);
     }
     let abs_q = q.abs_unchecked();
-    let limit = Rational::from(Integer::from(context.limits().max_integer_bits));
+    let limit = whole(natural(context.limits().max_integer_bits));
     if above(&abs_q, &limit, context)? {
         let (quot, rem) = abs_q.numerator().div_rem_rounded(abs_q.denominator())?;
         let needed = if rem.is_zero() {
@@ -527,9 +545,8 @@ fn exp_point(q: &Rational, bits: u32, maximum: usize, context: &mut Context) -> 
             quot.increment()
         };
         context.check_bound_at(LimitField::IntegerBits, needed.magnitude_u64(), None)?;
-        return Err(Error::new(
+        return Err(fault(
             FaultKind::Internal,
-            None,
             "numeric exponential magnitude check did not reject oversized argument",
         )
         .into());
@@ -588,7 +605,7 @@ fn log_point(q: &Rational, bits: u32, maximum: usize, context: &mut Context) -> 
     if exponent == 0 {
         return Ok(result);
     }
-    let third = Rational::new(Integer::from(1_i64), Integer::from(3_i64), context)?;
+    let third = fraction(1, 3, context)?;
     let log_two = log_series(&third, bits, maximum, context)?;
     let scaled = log_two.multiply(&int(exponent, bits, context)?, bits, context)?;
     Ok(result.add(&scaled, bits, context)?)
@@ -643,7 +660,7 @@ fn atan_unit(
 
 /// Evaluates `atan(q)` for `q >= 0`.
 fn atan_positive(q: &Rational, bits: u32, maximum: usize, context: &mut Context) -> Run<RealBall> {
-    let half = Rational::dyadic_unchecked(Integer::from(1_i64), 1);
+    let half = half();
     let one = integer(1);
     if above(q, &one, context)? {
         let half_pi = divide_positive(
@@ -730,8 +747,8 @@ impl RealBall {
 
     pub(crate) fn pi_run(bits: u32, maximum: usize, context: &mut Context) -> Run<Self> {
         precision_bits(bits, context)?;
-        let fifth = Rational::new(Integer::from(1_i64), Integer::from(5_i64), context)?;
-        let inv_239 = Rational::new(Integer::from(1_i64), Integer::from(239_i64), context)?;
+        let fifth = fraction(1, 5, context)?;
+        let inv_239 = fraction(1, 239, context)?;
         let a = atan_series(&fifth, bits, maximum, context)?;
         let b = atan_series(&inv_239, bits, maximum, context)?;
         let left = a.multiply(&int(16, bits, context)?, bits, context)?;

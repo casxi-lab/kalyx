@@ -266,6 +266,10 @@ pub const KIND_RECORD: KindDescriptor =
 pub const KIND_MAP: KindDescriptor =
     KindDescriptor::builtin("map", 0x48, KindOrigin::Release03, true);
 
+/// Canonical descriptor for the `iterator` value kind (`0x49`).
+pub const KIND_ITERATOR: KindDescriptor =
+    KindDescriptor::builtin("iterator", 0x49, KindOrigin::Release03, false);
+
 /// Canonical descriptor for the finite `binary64` scalar value kind
 /// (`0x4C`).
 pub const KIND_BINARY64: KindDescriptor =
@@ -279,12 +283,12 @@ pub const KIND_POLYNOMIAL: KindDescriptor =
 /// Static table of built-in constructible value kinds currently implemented in
 /// kalyx: all 37 existing kinds from releases 0.1 and 0.2 (`0x00..=0x24`), the
 /// 4 merged release 0.3 numerical kinds (`0x40..=0x43`), the 5 collection kinds
-/// (`0x44..=0x48`), `binary64` (`0x4C`), and `polynomial` (`0x4E`). The grammar of
-/// the collection literals lands later in release 0.3.
+/// (`0x44..=0x48`), `iterator` (`0x49`), `binary64` (`0x4C`), and `polynomial`
+/// (`0x4E`). The grammar of the collection literals lands later in release 0.3.
 ///
 /// There is no separate `boolean` kind: booleans are unified into `truth`
 /// (`0x23`).
-pub const VALUE_KINDS: [KindDescriptor; 48] = [
+pub const VALUE_KINDS: [KindDescriptor; 49] = [
     KIND_TERM,
     KindDescriptor::builtin("divrem", 0x01, KindOrigin::Existing0102, false),
     KindDescriptor::builtin("gcdex", 0x02, KindOrigin::Existing0102, false),
@@ -351,6 +355,7 @@ pub const VALUE_KINDS: [KindDescriptor; 48] = [
     KIND_TUPLE,
     KIND_RECORD,
     KIND_MAP,
+    KIND_ITERATOR,
     KIND_BINARY64,
     KIND_POLYNOMIAL,
 ];

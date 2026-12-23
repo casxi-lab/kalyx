@@ -909,13 +909,22 @@ fn find_fn_body<'a>(tokens: &'a [Tok], fn_name: &str) -> Option<&'a [Tok]> {
     None
 }
 
+/// The loop keywords in `tokens`.
+fn count_loops(tokens: &[Tok]) -> usize {
+    let is_loop =
+        |tok: &&Tok| matches!(tok, Tok::Ident(kw) if kw == "loop" || kw == "while" || kw == "for");
+    tokens.iter().filter(is_loop).count()
+}
+
 /// Mechanical structural check (single precision-escalation loop):
 /// 1. `fn escalate_precision` is defined strictly once across all non-test
 ///    files under `src/` (in `src/numerical/driver.rs`).
 /// 2. Its body contains strictly 1 loop (`loop`, `while`, or `for`).
 /// 3. No other non-test module outside `src/numerical.rs` (`Precision`
 ///    definition) and `src/numerical/driver.rs` reads `initial_guard_bits` or
-///    `max_guard_bits`, proving no second precision-escalation loop exists.
+///    `max_guard_bits`, except `src/encoding/numerics.rs`, which writes the
+///    fields of a stored `Precision` and contains no loop, proving no second
+///    precision-escalation loop exists.
 #[test]
 fn crate_contains_exactly_one_precision_escalation_loop() {
     let files = load_production_src_tokens();
@@ -930,7 +939,9 @@ fn crate_contains_exactly_one_precision_escalation_loop() {
                 driver_defs.push(rel.clone());
             }
         }
-        if rel != "src/numerical.rs" && rel != "src/numerical/driver.rs" {
+        if rel == "src/encoding/numerics.rs" {
+            assert_eq!(count_loops(tokens), 0, "the encoder of the guards loops");
+        } else if rel != "src/numerical.rs" && rel != "src/numerical/driver.rs" {
             for tok in tokens {
                 if matches!(
                     tok,
@@ -950,7 +961,7 @@ fn crate_contains_exactly_one_precision_escalation_loop() {
     );
     assert!(
         stray_guard_uses.is_empty(),
-        "guard-bit escalation fields must not be read outside src/numerical.rs and src/numerical/driver.rs: {stray_guard_uses:?}"
+        "guard-bit escalation fields must not be read outside src/numerical.rs, src/numerical/driver.rs and src/encoding/numerics.rs: {stray_guard_uses:?}"
     );
 
     let (_, driver_tokens) = files
@@ -959,15 +970,7 @@ fn crate_contains_exactly_one_precision_escalation_loop() {
         .unwrap();
     let body =
         find_fn_body(driver_tokens, "escalate_precision").expect("escalate_precision body found");
-    let loop_count = body
-        .iter()
-        .filter(|tok| {
-            matches!(
-                tok,
-                Tok::Ident(kw) if kw == "loop" || kw == "while" || kw == "for"
-            )
-        })
-        .count();
+    let loop_count = count_loops(body);
     assert_eq!(
         loop_count, 1,
         "escalate_precision must contain strictly 1 loop, found {loop_count}"

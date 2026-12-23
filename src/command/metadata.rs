@@ -7,7 +7,7 @@
 //! no wildcard, so an operation cannot join the table without its metadata.
 //! The table is built at compile time: reading it allocates nothing.
 
-use super::dispatch::{CommandOperation, OPERATIONS, signature};
+use super::dispatch::{self, CommandOperation, OPERATIONS, signature};
 
 /// How often a role may appear in the operand table of a request.
 ///
@@ -101,7 +101,9 @@ impl RoleMeta {
     /// - `u32` and `usize`: the decimal digits of a number of that type;
     /// - `rounding`: `nearest`, `down`, `up`, `zero` or `away`;
     /// - `precision`: a number of bits, or the display text of a
-    ///   [`Precision`](crate::numerical::Precision).
+    ///   [`Precision`](crate::numerical::Precision);
+    /// - `symbol`: one symbol name, without white space;
+    /// - `operation`: the name of an operation that needs no session.
     ///
     /// The role `scope` of `approx` is read with `scope_input` and takes `-`
     /// for the empty scope as well.
@@ -119,6 +121,7 @@ pub struct OperationMeta {
     roles: &'static [RoleMeta],
     summary: &'static str,
     since: &'static str,
+    requires_session: bool,
 }
 
 impl OperationMeta {
@@ -131,6 +134,7 @@ impl OperationMeta {
             roles: signature(operation).roles,
             summary,
             since,
+            requires_session: dispatch::requires_session(operation),
         }
     }
 
@@ -154,18 +158,19 @@ impl OperationMeta {
     }
 
     /// The roles of the operand table that the operation reads, in the
-    /// order of its signature.
+    /// order of its signature. The table of a `session-set` request also holds
+    /// the roles of the operation that its role `operation` names.
     #[must_use]
     pub fn roles(&self) -> &'static [RoleMeta] {
         self.roles
     }
 
-    /// Whether the operation runs in a session only: never, since this
-    /// release has no session, and [`execute`](super::execute) runs every
-    /// operation of the table.
+    /// Whether the operation runs in a session only, through
+    /// [`Session::execute`](crate::session::Session::execute); the stateless
+    /// [`execute`](super::execute) fails with `Unsupported` for it.
     #[must_use]
     pub fn requires_session(&self) -> bool {
-        false
+        self.requires_session
     }
 
     /// One line on what the operation computes, without a period at its end.
@@ -512,6 +517,17 @@ const fn describe(operation: CommandOperation) -> (Reads, &'static str, &'static
             Input,
             V0_3,
             "certified numerical enclosure of a function expression",
+        ),
+        Op::SessionSet => (
+            VariableAndInput,
+            V0_3,
+            "value of another operation, bound to a name of the session",
+        ),
+        Op::SessionGet => (RolesOnly, V0_3, "value bound to a name of the session"),
+        Op::SessionClear => (
+            RolesOnly,
+            V0_3,
+            "number of bindings removed from the session, one or all",
         ),
     }
 }
