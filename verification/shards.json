@@ -40,6 +40,22 @@
       "cgroup_memory_peak": 2977820672,
       "run_id": "50396935367",
       "commit": "9a99347d4a64afe80d99245eda5312d9c2f92fa3"
+    },
+    {
+      "part": "target/result-states/1",
+      "disk_peak": 626683904,
+      "seconds": 164.62,
+      "cgroup_memory_peak": 5574463488,
+      "run_id": "51375697207",
+      "commit": "dab0d6ce188cf85059afc4ba4c4abcdb95312a78"
+    },
+    {
+      "part": "lane/result-states",
+      "disk_peak": 147402752,
+      "seconds": 333.396,
+      "cgroup_memory_peak": 3412893696,
+      "run_id": "51375697207",
+      "commit": "dab0d6ce188cf85059afc4ba4c4abcdb95312a78"
     }
   ]
 }
