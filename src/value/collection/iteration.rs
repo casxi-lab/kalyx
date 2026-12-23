@@ -103,8 +103,8 @@ struct Node {
 }
 
 impl Node {
-    /// Moves the stage out of a node that is being dropped, and leaves one that
-    /// holds nothing.
+    /// Moves the stage out of a node that is being dropped or that a step has
+    /// opened, and leaves one that holds nothing.
     fn take_stage(&mut self) -> Stage {
         let nothing = Stage::Count {
             next: Integer::from(0_u64),
