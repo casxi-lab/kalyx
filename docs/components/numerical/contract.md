@@ -10,7 +10,8 @@ types, and single precision-escalation driver (`src/numerical/framework.rs`,
 `src/numerical/result.rs`, and `src/numerical/driver.rs`). The
 [architecture](../../architecture.md#later-foundations) places the numerical
 kernel in release 0.3 at tier A2 for inclusion (with a planned tier A3 upgrade
-for the series summer) and the evaluation framework at tier A1, the
+for the series summer and the series kernels) and the evaluation framework at
+tier A1, the
 [context contract](../context/contract.md) states limits, storage accounting,
 and charging, the [errors contract](../errors/contract.md) states `Settled`,
 `MathState`, `Cap`, `Halt`, and `Run`, and the
@@ -102,6 +103,16 @@ decimal approximation for `precision`, `real-ball`, `complex-ball`, and
     (`src/numerical/summer/tests.rs`)
   - `iteration_limit_stop_restores_reservations_for_subsequent_reserve`
     (`src/numerical/rb_tests.rs`)
+- **Argument reduction and internal faults.** `exp_point` rejects a magnitude
+  above `max_integer_bits` with a resource error, halves the magnitude of
+  another nonzero argument the least number of times that makes it at most
+  $1/2$, at most 65 times, and squares the result as often. Where the kernels
+  divide by an enclosure that is positive by construction (`divide_positive`,
+  `reciprocal_positive`), an enclosure that contains zero without being the
+  point zero is `FaultKind::Internal`; the point zero is `DivisionByZero`, as
+  in every division. A magnitude above `max_integer_bits` that the resource
+  check does not reject is `FaultKind::Internal` too. Neither internal fault is
+  reachable unless another function of the kernel is wrong.
 - **Structured limits.** Every resource limit in the numerical kernel reports a
   field of `LimitField` (`IntegerBits`, `Exponent`, `Nodes`, `StorageBytes`,
   `Work`) with zero `LimitId::Parameter` checks. Machine-width bounds report
@@ -492,7 +503,7 @@ releases without ambiguity:
 
 | Earlier open item | Target release | Disposition |
 | --- | --- | --- |
-| Nine uncovered obligations `(1)`-`(9)` | `0.3` / `0.5` / `0.6` | `(1)` `round_rational`/comparison rounding and `DyadicAt`, `(2)` `exp`/`log`/`atan` series and alternating preconditions, `(3)` `sin`/`cos` `2*pi` reduction, `[-1, 1]` clamping, and `tan` undecidedness, `(4)` complex reciprocal and complex branch enclosures, `(5)` two-component complex assessment and `correct_rounding`, and `(8)` elementary-kernel charging and bit clamping belong to release **0.3** (A2 inclusion specification, `series-summation` A3 refinement, and A1 evaluation tests). `(6)` `no_bracket` and root brackets belong to release **0.6** (`iterations`/`working_bits` echo is tested at tier A1 in 0.3). `(7)` binary-splitting budgets, `(8)` hypergeometric charging instantiations, and `(9)` hypergeometric/dispatch/shortcut clauses belong to release **0.5**. |
+| Nine uncovered obligations `(1)`-`(9)` | `0.3` / `0.5` / `0.6` | `(1)` `round_rational`/comparison rounding and `DyadicAt`, `(2)` `exp`/`log`/`atan` series and alternating preconditions, `(3)` `sin`/`cos` `2*pi` reduction, `[-1, 1]` clamping, and `tan` undecidedness, `(4)` complex reciprocal and complex branch enclosures, `(5)` two-component complex assessment and `correct_rounding`, and `(8)` elementary-kernel charging and bit clamping belong to release **0.3** (A2 inclusion specification, `series-summer` and `series-kernels` A3 refinement, and A1 evaluation tests). `(6)` `no_bracket` and root brackets belong to release **0.6** (`iterations`/`working_bits` echo is tested at tier A1 in 0.3). `(7)` binary-splitting budgets, `(8)` hypergeometric charging instantiations, and `(9)` hypergeometric/dispatch/shortcut clauses belong to release **0.5**. |
 | Hypergeometric witness starting point (`N = 0`) and over-strong starting-point quantification | `0.5` | Deferred to the next specification revision when hypergeometric evaluation is ported; release 0.3 does not introduce hypergeometric specification modules. |
 | Hypergeometric evaluator model charging and final outward rounding | `0.5` | Modeled together with zero deviations when the hypergeometric evaluator is ported in release 0.5. |
 | Three framework-level mutants (`insufficient-precision-as-error`, `negative-tolerance-accepted`, `guard-sequence-not-increasing`) | `0.3` (tier A1) | Explicitly removed from the `series-summation` A3 mutant list (they belong to assessment, `Precision::with_tolerances`, and the guard-bit loop) and covered by three explicit tier A1 negative tests in the release 0.3 evaluation framework; re-attached to a proof target only if the framework is ever upgraded to tier A3. |
@@ -685,9 +696,11 @@ The release 0.3 tier A2 inclusion specification lives under
 `enclosures`, budget 900 s in `verification/lanes.json`), covering 14
 registered `Prop` statements in `verification/statements.json` and executable
 `#guard` specification tests in `Kalyx.SpecTests.Enclosures.Tests`. All
-statement-side files (`Spec`, `Statements`, `SpecTests`) are `sorry`-free and
-make no reference to `num-bigint`, `num-rational`, or machine floating-point
-types.
+statement-side files of this specification (`Spec`, `Statements`, `SpecTests`)
+are `sorry`-free and make no reference to `num-bigint`, `num-rational`, or
+machine floating-point types. The statements about the extracted code are in
+the [next section](#refinement-of-the-series-summer-and-the-series-kernels);
+those of the series kernels name the generated type of `num_bigint::BigInt`.
 
 | Requirement | Release 0.3 A2 coverage | Registered statement(s) / disposition |
 | --- | --- | --- |
@@ -704,14 +717,168 @@ types.
 | `NUM-R11` | Full | `EvaluatorErrorBounds`, `SeriesAndAccountingWitnesses` (premise-form geometric, ratio, alternating, bracketing, continued-fraction, and backward/forward recurrence error bounds). |
 | `NUM-R12`-`NUM-R17` | Excluded (release 0.5) | Hypergeometric series, start search, method regions/dispatch, and cancellation/method-echo specifications are deferred to release 0.5. |
 
-For downstream tier A3 refinement of the `series-summation` target (`ExpSeries`,
-`LogSeries`, `AtanSeries`, `exp`/`log`/`atan` kernels, `small`, and
+For the tier A3 refinement of the targets `series-summer` and `series-kernels`
+(`ExpSeries`, `LogSeries`, `AtanSeries`, `exp`/`log`/`atan` kernels, `small`, and
 `sum_series`), `ElementarySeriesContracts` and `ValuationContract` formulate
 the stop-rule equivalence, tail multipliers (`2`, `3`, `2`), remainder shapes,
 argument reductions, and Machin's `pi` identity over an abstract rational
 valuation without importing `num-bigint` or `num-rational` library models. The
 structural `interval-arithmetic` target from the earlier implementation is not
 ported.
+
+### Refinement of the series summer and the series kernels
+
+The tier A3 refinement of the series kernels is registered as two proof targets
+in `verification/targets.json`, both planned: their statements are registered,
+and no proof of them exists yet. The earlier implementation had one target,
+`series-summation`, for both parts.
+
+- `series-summer` covers `sum_series` and `sum_series_steps` of
+  `src/numerical/summer.rs` for every series, enclosure, bound and context that
+  implement the traits `Series` and `SummationContext`. Its extraction cuts
+  nothing and takes no hypothesis about cut code.
+- `series-kernels` covers the hooks of `ExpSeries`, `LogSeries` and
+  `AtanSeries`, the point kernels, the four functions `RealBall::{exp_run,
+  log_run, atan_run, pi_run}`, and what they call in `src/numerical.rs` and
+  `src/numerical/summer.rs`: `small`, `power_two`, `floor_log2`, `compare`,
+  `magnitude`, `check_precision_bits`, `precision_bits` and the implementation
+  of `SummationContext` for `Context`. Its extraction cuts 40 functions and the
+  type `Context`, and leaves `num_bigint::BigInt` without a definition.
+
+The two extractions are separate, so no Lean theorem joins them: `sum_series` of
+`series-kernels`, at the types of the kernels, and the generic `sum_series` of
+`series-summer` are two generated definitions of the same source text. What a
+kernel inherits from the summer follows from statements of both targets read
+together. The statements, the tests and the proofs of both are in the
+directories `SeriesSummer` and `SeriesKernels` of each layer of
+`verification/Kalyx/`, in the lane `series` (budget 900 s).
+
+Every statement says that the function returns normally, for valid arguments,
+which excludes a panic, an overflow and a loop. The one exception is `halve`,
+whose `u32` count overflows for an argument that needs $2^{32}$ halvings;
+`exp_point` passes none that needs more than 65. The statement about
+`floor_log2` is for a positive argument, which a debug assertion of the function
+checks. The statements give the result as the chain of its calls: which function
+is called, in which order, with which arguments and in which context, and that an
+error of a call is returned unchanged with the context that the call returned.
+
+| Statement | Hypotheses | Content |
+| --- | --- | --- |
+| `SummerLoopRefines` | The results of the hooks and the stop rule along a run; the stop rule compares values | The steps follow `summation` and `sumSeries` of `Kalyx.Spec.Enclosures`: the sum that a stop at step $n$ returns holds $n$ candidates, with the tail bound of step $n$. Every sequence of answers of the stop rule is that of some tail values |
+| `SummerHaltsPassThrough` | The results of the hooks up to the failing call | A halt of `term`, `tail`, the stop rule, `accumulate` or `advance` is returned unchanged with its context, and no later hook is called |
+| `SummerRollbackRefines` | `mark`, `restore` and the summation return normally | `sum_series` restores the mark of its entry after every halt and only then |
+| `SummerBoundVerbatim` | none | With `maximum = 0` no hook is called; for every `maximum`, a run whose hooks succeed and that never stops takes exactly `maximum` steps and ends with `IterationLimit` |
+| `SummerVectorWitnesses` | none | 14 vectors on an implementation over the rational numbers |
+| `StopRuleRefines` | `NumberDelivers`, `ContextReturns`, `WidthBounded` | `small` compares the tail bound with `threshold bits` and stops at equality; `mark`, `restore` and `stops` of `Context` are its own methods and `small` |
+| `PowerTwoRefines` | `NumberDelivers`, `ContextReturns`, `WidthBounded` | The size check, the check of the width of `usize`, the charge of $\lvert e \rvert + 1$, and then $2^{e}$ |
+| `ExpHooksRefine` | `NumberDelivers`, `BallReturns`, `ContextReturns`, `FaultReturns` | The four hooks of `ExpSeries`, with the charge of 1 in `term`, the divisor $i + 1$, exact for every `usize`, and the tail multiplier 2 |
+| `LogHooksRefine` | `NumberDelivers`, `BallReturns`, `FaultReturns` | The four hooks of `LogSeries`, with the divisor $2i + 1$, exact for every `usize`, and the tail multiplier 3 |
+| `AtanHooksRefine` | `NumberDelivers`, `BallReturns`, `FaultReturns` | The four hooks of `AtanSeries`, with the divisor $2i + 1$, exact for every `usize`, the tail multiplier 2 and the alternation of signs |
+| `EncloseRefines` | `NumberDelivers`, `BallReturns` | The nonnegative and the symmetric remainder, rounded outward once |
+| `ReductionLoopsRefine` | `NumberDelivers`, `BallReturns` | `above`; the number of halvings of `halve`, with the overflow of its `u32` count at $2^{32}$ halvings; and the number of squarings of `square_repeatedly` |
+| `ExpPointRefines` | `NumberDelivers`, `BallReturns`, `ContextReturns`, `FaultReturns` | `exp_point`: the bound on the argument, the reduction, the series, the squarings and the reciprocal for a negative argument |
+| `LogKernelsRefine` | `NumberDelivers`, `BallReturns`, `ContextReturns`, `FaultReturns`, `WidthBounded` | `log_series`, `floor_log2` and `log_point`: the exponent, the reduced argument and the multiple of $\log 2$ |
+| `AtanKernelsRefine` | `NumberDelivers`, `BallReturns`, `ContextReturns`, `FaultReturns` | `atan_series`, `atan_unit`, `atan_positive` and `atan_point`: the cases at 0, $1/2$ and 1 |
+| `PiRunRefines` | `NumberDelivers`, `BallReturns`, `ContextReturns`, `FaultReturns` | Machin's identity, with the series at $1/5$ before that at $1/239$ |
+| `KernelRunsRefine` | `NumberDelivers`, `BallReturns`, `ContextReturns`, `FaultReturns`, `WidthBounded` | `exp_run`, `log_run` and `atan_run`: the order of the precision check, the domain error, `storage_cost`, the charge and the two endpoints |
+| `KernelInclusion` | `NumberDelivers`, `BallDelivers`, `WidthBounded` | A successful result of each kernel contains the true value |
+| `KernelPremisesSatisfiable` | none | The five groups hold together in a model, and each excludes a wrong function |
+| `KernelVectorWitnesses` | `NumberDelivers`, `BallReturns`, `ContextReturns`, `FaultReturns`, `WidthBounded` | 48 vectors on the extracted code |
+
+The statements fix each charge that the code of the target makes itself, with
+its amount and its place among the calls. They do not say what a cut function
+charges, nor when `Context::charge` polls for cancellation, since both happen
+inside cut functions.
+
+#### Hypotheses about the cut functions
+
+`Kalyx.Statements.SeriesKernels.Premises` states the hypotheses in five groups
+for any types of integers, rationals, enclosures and contexts, and
+`codeOps` applies them to the declarations of the extraction. They are
+hypotheses of the statements that name them, not axioms, and they are not
+proved: the reasons below come from reading the source. The value of an integer
+is given by an arbitrary function `read` from the generated `BigInt` to the
+integers, and that of a rational by the values of its numerator and denominator.
+
+- An integer *fits* when its bit length is less than $2^{64}$.
+- A rational is *valid* when its denominator is positive, its numerator and
+  denominator are coprime, and both fit.
+- An enclosure is *valid* when its endpoints are valid and the lower one is at
+  most the upper one.
+
+| Group | Functions | Content |
+| --- | --- | --- |
+| `NumberDelivers` | 22 of `Integer`, `Rational` and the constructors of `src/numerical/elementary.rs` | Normal return; a success is a valid number with the exact value; comparisons and sign tests are true; a successful division shows a nonzero divisor |
+| `BallDelivers` | 10 of `RealBall` | `BallReturns`: normal return, valid results, and a state from `divide` and `reciprocal` only when the divisor contains zero. `BallEncloses`: a success contains the true value |
+| `ContextReturns` | 7 of `Context` | Normal return; whether the call succeeds is not said |
+| `FaultReturns` | `fault` | Normal return of an error of the given kind without a span |
+| `WidthBounded` | `Context::check_width_at` again | When it admits an amount for `IntegerBits`, the amount is at most the given width |
+
+Normal return is assumed for all arguments. What a function returns is said only
+for valid arguments, except that the integer functions `is_zero`,
+`magnitude_u64`, `shl_bits` and `increment` and the values of `whole` and
+`power_of_two_unchecked` are exact for all arguments, and that a state from
+`divide` is explained for any dividend.
+Three things are outside the hypotheses:
+
+- **Exhausted memory**, which ends the process, is not modeled. This includes
+  integers of more than $2^{64} - 64$ bits, which need $2^{61}$ bytes: for them
+  `BigInt::bits` overflows, although a bit length below $2^{64}$ fits.
+- **Injected observers.** Every function that charges returns normally only if
+  the `Clock` and the `CancelProbe` of the context do. `MonotonicClock` and
+  `CancelFlag` do; kalyx cannot guarantee it for another implementation.
+- **The generated constants.** `KernelPremisesSatisfiable` states that some
+  types and 40 functions on them meet all five groups at once, in a model that
+  returns at least 1, 1/3, their sum and comparison, and their enclosures with
+  the sum of these, and that each group excludes a wrong function. The
+  generated `BigInt` and `Context` are types without a definition, so for the 40
+  declarations over them the hypotheses remain assumptions, and Lean cannot
+  prove them.
+
+| Function | Group | Hypothesis | Why the code satisfies it |
+| --- | --- | --- | --- |
+| `Integer::bits` | `NumberDelivers` | The bit length, for an integer that fits | `BigInt::bits` counts the digits of a magnitude without leading zero digits |
+| `Integer::is_zero` | `NumberDelivers` | Whether the value is 0 | `BigInt` keeps a separate sign for zero |
+| `Integer::magnitude_u64` | `NumberDelivers` | The absolute value when it is below $2^{64}$, otherwise `None` | `BigUint::to_u64` of the magnitude |
+| `Integer::shl_bits` | `NumberDelivers` | The value times $2^s$ | The shift of `BigInt`; the function checks no bound |
+| `Integer::increment` | `NumberDelivers` | The value plus 1 | The addition of `BigInt` |
+| `Integer::div_rem_rounded` | `NumberDelivers` | For a nonzero divisor and operands that fit, always a success: the quotient truncated toward zero and its remainder | Only a zero divisor is rejected; the division of `BigInt` truncates, and the shift path takes nonnegative operands only |
+| `Rational::clone` | `NumberDelivers` | A valid number of the same value | The derived `Clone` |
+| `Rational::is_zero` | `NumberDelivers` | Whether the value is 0 | The numerator decides, since the denominator is positive |
+| `Rational::is_positive` | `NumberDelivers` | Whether the value is positive | As above |
+| `Rational::is_negative` | `NumberDelivers` | Whether the value is negative | As above |
+| `Rational::add` | `NumberDelivers` | A success is the exact sum | Every path of `src/number/arithmetic.rs` builds the canonical fraction, whose size `validated` checks |
+| `Rational::subtract` | `NumberDelivers` | A success is the exact difference | As for `add` |
+| `Rational::multiply` | `NumberDelivers` | A success is the exact product | As for `add` |
+| `Rational::divide` | `NumberDelivers` | A success is the exact quotient, and the divisor is not 0 | A zero divisor is `DivisionByZero` before any other step; then as for `multiply` |
+| `Rational::compare` | `NumberDelivers` | A success is the order of the values | Each path of the [exact comparison](../numbers/contract.md) decides the order exactly |
+| `Rational::abs_unchecked` | `NumberDelivers` | A valid number, the absolute value | Only the sign of the numerator changes |
+| `Rational::power_of_two_unchecked` | `NumberDelivers` | $2^{s}$ or $2^{-s}$, valid when $s + 1 \lt 2^{64}$ | One part is a shifted 1 and the other is 1 |
+| `integer` | `NumberDelivers` | A valid number, the value of the `i64` | The conversion of `Rational`, with denominator 1 |
+| `natural` | `NumberDelivers` | The value of the `u64` | The conversion of `Integer` |
+| `whole` | `NumberDelivers` | The value of the integer, valid when it fits | The conversion of `Rational`, with denominator 1 |
+| `half` | `NumberDelivers` | A valid number, $1/2$ | `Rational::dyadic_unchecked` of 1 and 1 |
+| `fraction` | `NumberDelivers` | A success is the exact quotient, and the denominator is not 0 | `Rational::new` rejects a zero denominator and reduces the fraction |
+| `RealBall::from_rational` | `BallDelivers` | A success contains the number | `from_bounds` at two equal endpoints |
+| `RealBall::from_bounds` | `BallDelivers` | A success contains both endpoints, which are in order | Reversed endpoints are `InvalidInterval`; the lower endpoint is rounded down and the upper one up |
+| `RealBall::add` | `BallDelivers` | A success contains every sum | The endpoints are added exactly and rounded outward once |
+| `RealBall::subtract` | `BallDelivers` | A success contains every difference | The lower endpoint minus the upper one and the converse, rounded outward |
+| `RealBall::multiply` | `BallDelivers` | A success contains every product | The least and the greatest of the four products of endpoints, rounded outward |
+| `RealBall::divide` | `BallDelivers` | A value contains every quotient, and the divisor excludes 0; a state only when the divisor contains 0 | The reciprocal of the divisor is the only source of a state, and the product follows |
+| `RealBall::reciprocal` | `BallDelivers` | A value contains every reciprocal, and the operand excludes 0; a state only when it contains 0 | The point 0 is `DivisionByZero`, another interval that contains 0 is `Undecided`, and otherwise the reciprocal is monotone |
+| `RealBall::square` | `BallDelivers` | A success contains every square | The squares of the endpoints, with the lower endpoint 0 when the interval contains 0 |
+| `RealBall::negate` | `BallDelivers` | A success contains every negated number | The endpoints are negated and exchanged without rounding |
+| `RealBall::storage_cost` | `BallDelivers` | Normal return only | Saturating sums over two endpoints |
+| `Context::limits` | `ContextReturns` | Normal return only | It reads a field |
+| `Context::charge` | `ContextReturns` | Normal return only | Checked additions; it calls the observers, as stated above |
+| `Context::check` | `ContextReturns` | Normal return only | Comparisons with the limits |
+| `Context::check_bound_at` | `ContextReturns` | Normal return only | As for `check` |
+| `Context::check_width_at` | `ContextReturns`, `WidthBounded` | Normal return, and an admitted amount for `IntegerBits` is at most the width | An amount is admitted only up to the smaller of the width and the limit |
+| `Context::mark` | `ContextReturns` | Normal return only | It reads three fields |
+| `Context::restore` | `ContextReturns` | Normal return only | A bounded loop over the open frames, with saturating subtractions |
+| `fault` | `FaultReturns` | An error of the given kind without a span | `Error::new` with these arguments |
+| `Context` (type) | none | No hypothesis; it occurs only in the types of the functions above | The type holds the injected observers, which the extraction cannot translate |
+| `num_bigint::BigInt` (type) | none | No hypothesis; `read` is an arbitrary function on it | A type of a library that the extraction does not translate |
 
 ## Not yet
 
