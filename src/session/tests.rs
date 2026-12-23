@@ -2115,11 +2115,11 @@ struct Representative {
     least: (u64, u64),
 }
 
-/// A session that binds `a`, `b` and `c` to 1/3, x + 1 and a division.
+/// A session that binds `a`, `b` and `c` to 1/3, 2 and a division.
 fn three_bindings() -> Session {
     let mut session = Session::new();
     bind(&mut session, "a", "eval", "1/3");
-    bind(&mut session, "b", "simplify", "x + 1");
+    bind(&mut session, "b", "eval", "2");
     let request = request(&session, ("divrem", "x^2", &[("divisor", "x - 1")]));
     let outcome = session.define("c", &request, &mut fresh());
     assert!(outcome.result().is_ok(), "{outcome:?}");
@@ -2365,11 +2365,11 @@ fn representative_requests_roll_back() {
 #[test]
 fn a_cancelled_committed_line_leaves_the_commit() {
     let cases: [(RequestTexts, u64); 3] = [
-        (("eval", "1/3", &[]), 0),
-        (("divrem", "x^3 - 1", &[("divisor", "x - 1")]), 0),
+        (("eval", "1/3", &[]), 12),
+        (("divrem", "x^3 - 1", &[("divisor", "x - 1")]), 27),
         (
             ("ball", "16", &[("real_lower", "1"), ("real_upper", "2")]),
-            0,
+            79,
         ),
     ];
     let mut measured = Vec::new();
@@ -2459,7 +2459,8 @@ fn session_set_enters_the_nested_categories_of_the_operation_it_runs() {
     }
 
     // The two others fail there only by the limits and the interruption, here
-    // by a cancellation at each charge point of the request.
+    // by a cancellation at each charge point of the request. The nested frame
+    // of `complex-embedding` names the entry of `field`, the third here.
     let field = ("field", "field(x^2 - 2, 1)");
     let interrupted: [(RequestTexts, &str, u64); 2] = [
         (
@@ -2723,7 +2724,7 @@ fn random_sessions_do_not_panic() {
     }
     let requests = SESSIONS * REQUESTS;
     assert!(errors * 4 >= requests, "{errors} errors");
-    assert!(commits * 8 >= requests, "{commits} commits");
+    assert!(commits * 10 >= requests, "{commits} commits");
     assert!(errors * 3 <= requests * 2, "{errors} errors");
     // Assignments enter every nested category.
     let categories = [

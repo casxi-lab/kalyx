@@ -2621,9 +2621,21 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         "every TermKind has at least one row"
     );
     const SUB_VALUE_KINDS: [&str; 2] = ["truth", "evidence"];
-    const VALUE_MODEL_KINDS: [&str; 6] =
-        ["text", "tuple", "record", "map", "binary64", "polynomial"];
-    let mut expected: Vec<&str> = answers.iter().map(answer_kind).collect();
+    const VALUE_MODEL_KINDS: [&str; 7] = [
+        "text",
+        "list",
+        "tuple",
+        "record",
+        "map",
+        "binary64",
+        "polynomial",
+    ];
+    // A list is an answer too, and its row stands with the collection kinds.
+    let mut expected: Vec<&str> = answers
+        .iter()
+        .map(answer_kind)
+        .filter(|kind| !VALUE_MODEL_KINDS.contains(kind))
+        .collect();
     expected.extend(
         shapes
             .into_iter()
