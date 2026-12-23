@@ -11,7 +11,7 @@
 use super::codes::TERMINATOR;
 use super::invalid;
 use crate::number::{Integer, Rational};
-use crate::term::{continues_name, starts_name};
+use crate::term::{EXPONENT_WIDTH, continues_name, starts_name};
 use crate::{Context, Error, LimitField, Result};
 
 /// The radix of a varint.
@@ -191,6 +191,16 @@ impl<'a> Reader<'a> {
         Err(invalid("an amount is above its limit"))
     }
 
+    /// A degree or the index of a root, which `max_exponent` and the largest
+    /// `i64` limit.
+    ///
+    /// # Errors
+    ///
+    /// As [`bounded_size`](Reader::bounded_size), for `LimitField::Exponent`.
+    pub(super) fn degree(&mut self, context: &Context) -> Result<u64> {
+        self.bounded_size(LimitField::Exponent, EXPONENT_WIDTH, context)
+    }
+
     /// An exponent: a sign byte and its magnitude, which `max_exponent` and
     /// `width`, at most the largest `i64`, limit.
     ///
@@ -214,13 +224,24 @@ impl<'a> Reader<'a> {
     /// `Fault(InvalidEncoding)` for a truncated or non-canonical varint, and
     /// `ResourceLimit` with `LimitField::IntegerBits` for a larger number.
     pub(super) fn natural(&mut self, context: &Context) -> Result<Integer> {
-        let cap = digit_cap(context.limits().max_integer_bits);
-        let digits = self.digits(cap, LimitField::IntegerBits, u64::MAX, context)?;
+        self.bounded_natural(u64::MAX, context)
+    }
+
+    /// A natural number whose bits both `max_integer_bits` and `width` limit.
+    ///
+    /// # Errors
+    ///
+    /// As [`natural`](Reader::natural), for the smaller of the two.
+    pub(super) fn bounded_natural(&mut self, width: u64, context: &Context) -> Result<Integer> {
+        let field = LimitField::IntegerBits;
+        let given = context.limits().max_integer_bits;
+        let cap = digit_cap(if width < given { width } else { given });
+        let digits = self.digits(cap, field, width, context)?;
         let value = match Integer::from_base255_digits(digits) {
             Some(value) => value,
             None => return Err(invalid("a varint has a digit outside its radix")),
         };
-        context.check(LimitField::IntegerBits, value.bits())?;
+        context.check_width_at(field, width, Some(value.bits()), None)?;
         Ok(value)
     }
 

@@ -37,7 +37,7 @@ pub use complex::eval::{
     evaluate_complex_polynomial, evaluate_complex_rational_function, evaluate_complex_term,
 };
 pub use complex::{ComplexAlgebraic, ComplexRoot, ComplexRoots, isolate_complex_roots};
-pub(crate) use identity::RootIdentity;
+pub(crate) use identity::{RootIdentity, decoded_number_field};
 pub(crate) use number_field::number_field_text;
 pub use number_field::{
     FieldElement, evaluate_field_element, format_number_field, number_field_embedding,

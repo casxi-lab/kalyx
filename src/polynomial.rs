@@ -82,6 +82,7 @@ use crate::{Context, Result};
 use terms::PolynomialTerms;
 
 pub use results::{PolynomialBezout, PolynomialDivision};
+pub(crate) use terms::{ZERO_COST, added_cost};
 
 /// The work units charged for a new ring, besides one per byte of the name
 /// of its variable.

@@ -256,6 +256,11 @@ fn check_payload(name: &str, text: &str, different: Truth) {
 
 macro_rules! payload_tests {
     ($($test:ident: $kind:literal, $text:expr, $different:expr;)*) => {
+        /// An example of each kind of this module.
+        pub(crate) fn examples() -> Vec<(&'static str, Value)> {
+            vec![$(($kind, example($kind, false))),*]
+        }
+
         $(
         #[test]
         fn $test() {

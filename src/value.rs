@@ -23,7 +23,7 @@ mod binary64;
 mod collection;
 mod kind;
 #[cfg(test)]
-mod payload_tests;
+pub(crate) mod payload_tests;
 mod polynomial;
 mod results;
 #[cfg(test)]

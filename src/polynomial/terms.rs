@@ -27,6 +27,8 @@ use crate::coefficient::CoefficientRing;
 use crate::context::Storage;
 use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result};
 
+use super::saturated;
+
 /// The largest degree of a polynomial: the largest `i64`, the width of the
 /// exponents of the term core, so that every degree is the exponent of a
 /// term. It is the machine width that bounds `max_exponent` for degrees.
@@ -34,7 +36,7 @@ pub(super) const DEGREE_WIDTH: u64 = i64::MAX as u64;
 
 /// The cost of the zero polynomial: the cost of the number 0, one node and
 /// $\lvert 0 \rvert + \lvert 1 \rvert + 3 = 4$ bytes.
-const ZERO_COST: Storage = Storage::new(1, 4);
+pub(crate) const ZERO_COST: Storage = Storage::new(1, 4);
 
 /// The nodes and bytes that a term of degree 1 adds to its coefficient,
 /// besides the variable name: the symbol and the product, and the operator
@@ -80,11 +82,7 @@ impl<E> PolynomialTerms<E> {
         Self {
             degrees: Vec::new(),
             coefficients: Vec::new(),
-            measure: PolynomialMeasure {
-                nodes: Some(0),
-                bytes: Some(0),
-                named: 0,
-            },
+            measure: PolynomialMeasure::NONE,
         }
     }
 
@@ -93,11 +91,7 @@ impl<E> PolynomialTerms<E> {
         Self {
             degrees: Vec::with_capacity(capacity),
             coefficients: Vec::with_capacity(capacity),
-            measure: PolynomialMeasure {
-                nodes: Some(0),
-                bytes: Some(0),
-                named: 0,
-            },
+            measure: PolynomialMeasure::NONE,
         }
     }
 
@@ -226,6 +220,13 @@ impl<E> PolynomialTerms<E> {
 }
 
 impl PolynomialMeasure {
+    /// The measure of no terms.
+    const NONE: Self = Self {
+        nodes: Some(0),
+        bytes: Some(0),
+        named: 0,
+    };
+
     /// The measure with one more term of `degree`, whose coefficient costs
     /// `element`; `joined` when the term is added to earlier terms.
     fn with_term(self, degree: u64, element: Storage, joined: bool) -> Self {
@@ -249,6 +250,26 @@ impl PolynomialMeasure {
             named,
         }
     }
+}
+
+/// What a term of `degree` whose coefficient costs `element` adds to the
+/// storage cost of a polynomial whose variable name has `variable_length`
+/// bytes, together with the addition that joins it to earlier terms when
+/// `joined` says that there are some; stops at `u64::MAX`. The name that a
+/// constant writes is not a part of its term. For a decoder, which compares
+/// the cost of the terms with the limits before it has a ring to measure them.
+pub(crate) fn added_cost(
+    degree: u64,
+    element: Storage,
+    joined: bool,
+    variable_length: u64,
+) -> Storage {
+    let added = PolynomialMeasure::NONE.with_term(degree, element, joined);
+    let names = added.named.saturating_mul(variable_length);
+    Storage::new(
+        saturated(added.nodes),
+        saturated(added.bytes).saturating_add(names),
+    )
 }
 
 /// The cost of a term of `degree` whose coefficient costs `element`, without

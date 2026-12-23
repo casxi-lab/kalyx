@@ -2,10 +2,11 @@
 //! for each kind, one encoding whatever the order of construction and a round
 //! trip; the byte examples of the component contract; and the rejection of the
 //! payloads that no value has. The tests for each kind cover the numerical
-//! values too, whose other tests are in [`numeric_tests`](super::numeric_tests).
-//! The limits are tested in [`term_boundary_tests`](super::term_boundary_tests).
+//! values, the polynomials and the number fields too, whose other tests are in
+//! [`numeric_tests`](super::numeric_tests) and
+//! [`polynomial_tests`](super::polynomial_tests). The limits are tested in
+//! [`term_boundary_tests`](super::term_boundary_tests).
 
-use super::numeric_tests;
 use super::payload::read_leaf;
 use super::terms::read_identity;
 use super::tests::{
@@ -13,6 +14,7 @@ use super::tests::{
     fault,
 };
 use super::*;
+use super::{numeric_tests, polynomial_tests};
 use crate::assumptions::{Assumptions, Property};
 use crate::coefficient::Rationals;
 use crate::command::{DivremAnswer, GcdexAnswer, QueryAnswer};
@@ -205,6 +207,7 @@ pub(super) fn built(name: &str, reversed: bool) -> Value {
         "truth" => Value::from_truth(truth_from_bool(true), context).unwrap(),
         "evidence" => value_of(name, Evidence::NumericEvidence),
         "term" | "sum" => value_of(name, inner),
+        "polynomial" | "number-field" | "field-element" => polynomial_tests::built(name, reversed),
         _ => numeric_tests::built(name, reversed),
     }
 }
@@ -226,7 +229,7 @@ pub(super) fn check_round_trip(value: &Value) {
 macro_rules! kind_tests {
     ($($module:ident = $name:literal,)*) => {
         /// The kinds of this module.
-        pub(super) const KINDS: [&str; 25] = [$($name),*];
+        pub(super) const KINDS: [&str; 28] = [$($name),*];
 
         $(
         mod $module {
@@ -274,6 +277,9 @@ kind_tests! {
     real_ball = "real-ball",
     complex_ball = "complex-ball",
     rounded_real = "rounded-real",
+    polynomial_kind = "polynomial",
+    number_field = "number-field",
+    field_element = "field-element",
 }
 
 /// A value, its encoding, and its cost in nodes and bytes where it does not

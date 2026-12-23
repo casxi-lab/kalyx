@@ -5,11 +5,13 @@
 
 use super::codes::*;
 use super::numeric_tests::METHODS;
+use super::term_tests::{KINDS, built};
 use super::*;
 use crate::context::{CancelFlag, Storage};
 use crate::digest::call_counter::sha256_calls;
 use crate::number::Integer;
 use crate::numerical::Rounding;
+use crate::value::payload_tests::examples;
 use crate::value::{RESERVED_SLOTS, VALUE_KINDS, find_kind_by_tag};
 use crate::{
     Completeness, ErrorKind, Evidence, Guarantee, LimitId, Limits, MathState, Truth, parse,
@@ -406,8 +408,10 @@ fn binary64_decodes_with_integer_operations_only_and_so_on_every_host() {
     let sources = [
         include_str!("../encoding.rs"),
         include_str!("codes.rs"),
+        include_str!("fields.rs"),
         include_str!("numerics.rs"),
         include_str!("payload.rs"),
+        include_str!("polynomials.rs"),
         include_str!("reader.rs"),
         include_str!("results.rs"),
         include_str!("terms.rs"),
@@ -441,14 +445,14 @@ fn decoded_values_cost_what_constructed_ones_do() {
 fn is_covered(tag: u8) -> bool {
     matches!(
         tag,
-        0x00..=0x02 | 0x06 | 0x0A | 0x0F..=0x11 | 0x17..=0x24 | 0x40..=0x43 | 0x4C
+        0x00..=0x02 | 0x06 | 0x0A | 0x0F..=0x11 | 0x15..=0x24 | 0x40..=0x43 | 0x4C | 0x4E
     )
 }
 
 #[test]
 fn kinds_without_an_encoding_are_unsupported_in_both_directions() {
     let covered = VALUE_KINDS.iter().filter(|kind| is_covered(kind.tag()));
-    assert_eq!(covered.count(), 27);
+    assert_eq!(covered.count(), 30);
     for kind in VALUE_KINDS {
         if !is_covered(kind.tag()) {
             assert_header_rejected(&[0x01, kind.tag()], FaultKind::Unsupported);
@@ -461,6 +465,43 @@ fn kinds_without_an_encoding_are_unsupported_in_both_directions() {
         let value = Value::from_atom(kind, Truth::True, context).unwrap();
         let result = encode_value(&value, &mut context_with(uniform(0)));
         assert_eq!(fault(result), FaultKind::Unsupported, "{value:?}");
+    }
+}
+
+/// The 43 kinds of one value, which are all but the five collections: each has
+/// a payload that a [`Value`] holds and displays; 30 of them have an encoding.
+#[test]
+fn every_kind_of_one_value_can_be_stored_and_the_others_are_unsupported() {
+    let mut values = vec![
+        ("number", number(1, 2)),
+        ("binary64", binary64(ONE_AND_A_HALF)),
+    ];
+    values.extend(KINDS.map(|name| (name, built(name, false))));
+    let encoded_kinds: Vec<_> = values.iter().map(|(name, _)| *name).collect();
+    let others = examples().into_iter();
+    values.extend(others.filter(|(name, _)| !encoded_kinds.contains(name)));
+
+    let mut names: Vec<_> = values.iter().map(|(name, _)| *name).collect();
+    names.sort_unstable();
+    let collections = ["text", "list", "tuple", "record", "map"];
+    let kinds = VALUE_KINDS.iter().map(|kind| kind.name());
+    let mut expected: Vec<_> = kinds.filter(|name| !collections.contains(name)).collect();
+    expected.sort_unstable();
+    assert_eq!(names, expected);
+    assert_eq!((values.len(), encoded_kinds.len()), (43, 30));
+
+    let context = &mut default_context();
+    for (name, value) in values {
+        assert_eq!(value.descriptor().name(), name);
+        assert!(!value.display(context).unwrap().is_empty());
+        assert!(value.stored_eq(&value.clone(), context).unwrap(), "{name}");
+        let result = encode_value(&value, context);
+        if encoded_kinds.contains(&name) {
+            assert!(is_covered(value.descriptor().tag()), "{name}");
+            assert_same(&decoded(&result.unwrap()), &value);
+        } else {
+            assert_eq!(fault(result), FaultKind::Unsupported, "{name}");
+        }
     }
 }
 
