@@ -4,7 +4,6 @@ public import Kalyx.Statements.Binary64.Directed
 import Kalyx.Proofs.Binary64.Format
 import Kalyx.Proofs.Binary64.Operations
 import Kalyx.Proofs.Binary64.Bits
-import Kalyx.Proofs.Binary64.Eft
 import Kalyx.Proofs.Binary64.Neighbours
 import Mathlib.Util.CountHeartbeats
 
@@ -24,7 +23,6 @@ open Kalyx.Spec.Binary64
 open Kalyx.Proofs.Binary64.Format
 open Kalyx.Proofs.Binary64.Operations
 open Kalyx.Proofs.Binary64.Bits
-open Kalyx.Proofs.Binary64.Eft
 open Kalyx.Proofs.Binary64.Neighbours
 
 /-! ## Below the smallest positive value -/
@@ -151,30 +149,33 @@ public theorem round_nearest_negative (F : Format) (x : Real) :
 
 /-! ## The directed roundings from the rounding to nearest -/
 
-/-- A finite rounding to nearest bounds the rounded real away from the overflow
-threshold. -/
-private theorem abs_lt_threshold (F : Format) {x s : Real}
-    (h : (F.round .nearestEven x).toReal = some s) : -F.threshold < x /\ x < F.threshold := by
-  by_cases h0 : x = 0
-  . have hthr := (maxFinite_pos F).trans (maxFinite_lt_threshold F)
-    rw [h0]
-    exact And.intro (by linarith) hthr
-  simp only [Format.round, ite_eq_right h0] at h
-  split_ifs at h with h1 h2
-  . simp [Fp.toReal] at h
-  . simp [Fp.toReal] at h
-  . exact And.intro (not_le.1 h2) (not_le.1 h1)
+/-- A nonzero real below the overflow threshold rounds to the datum of its nearest
+representable value, with its own sign. -/
+public theorem round_nearest_eq (F : Format) {x : Real} (h0 : Ne x 0) (h : |x| < F.threshold) :
+    F.round .nearestEven x = F.ofValue (open Classical in decide (x < 0)) (F.nearest x) := by
+  have hx := abs_lt.1 h
+  simp only [Format.round, ite_eq_right h0, ite_eq_right (not_le.2 hx.1),
+    ite_eq_right (not_le.2 hx.2)]
 
-public theorem round_nearest_finite (F : Format) {x : Real} (h : |x| <= F.maxFinite) :
+public theorem round_nearest_finite (F : Format) {x : Real} (h : |x| < F.threshold) :
     (F.round .nearestEven x).toReal = some (F.nearest x) := by
-  have hthr := maxFinite_lt_threshold F
-  have hx := abs_le.1 h
   by_cases h0 : x = 0
   . rw [h0, nearest_self F (zero_mem F)]
     simp [Format.round, Fp.toReal]
-  simp only [Format.round, ite_eq_right h0, ite_eq_right (show Not (F.threshold <= x) by linarith),
-    ite_eq_right (show Not (x <= -F.threshold) by linarith)]
-  exact ofValue_toReal F (nearest_mem F x) _
+  . rw [round_nearest_eq F h0 h]
+    exact ofValue_toReal F (nearest_mem F x) _
+
+/-- A real with a finite rounding to nearest is below the overflow threshold. -/
+public theorem abs_lt_threshold (F : Format) {x s : Real}
+    (h : (F.round .nearestEven x).toReal = some s) : |x| < F.threshold := by
+  by_contra hc
+  rcases le_abs.1 (not_lt.1 hc) with h1 | h1
+  . rw [(round_nearest_overflow F h1).1] at h
+    cases h
+  . have h2 := (round_nearest_overflow F h1).2
+    rw [_root_.neg_neg] at h2
+    rw [h2] at h
+    cases h
 
 private theorem down_eq_nearest (F : Format) {x : Real} (h1 : -F.maxFinite <= x)
     (h : F.nearest x <= x) : F.down x = F.nearest x := by
@@ -207,12 +208,8 @@ private theorem round_down_of_nearest (F : Format) {x s : Real} (h0 : Ne x 0)
     (hs : (F.round .nearestEven x).toReal = some s) :
     (x < s -> F.round .down x = (F.round .nearestEven x).pred) /\
       (s <= x -> F.round .down x = F.round .nearestEven x) := by
-  have hb := abs_lt_threshold F hs
   have hsv := round_nearest_toReal F hs
-  have hr : F.round .nearestEven x =
-      F.ofValue (open Classical in decide (x < 0)) (F.nearest x) := by
-    simp only [Format.round, ite_eq_right h0, ite_eq_right (not_le.2 hb.1),
-      ite_eq_right (not_le.2 hb.2)]
+  have hr := round_nearest_eq F h0 (abs_lt_threshold F hs)
   constructor
   . intro h
     by_cases hm : x < -F.maxFinite
@@ -277,11 +274,7 @@ public theorem round_overflow (F : Format) (x : Real) :
       . have := (round_nearest_overflow F (x := -y) (by linarith)).2
         rw [_root_.neg_neg, h] at this
         cases this
-      . have hf : (F.round .nearestEven y).toReal = some (F.nearest y) := by
-          by_cases h0 : y = 0
-          . exact round_nearest_finite F (by rw [h0, abs_zero]; exact hpos.le)
-          . simp only [Format.round, ite_eq_right h0, ite_eq_right hc, ite_eq_right hc']
-            exact ofValue_toReal F (nearest_mem F y) _
+      . have hf := round_nearest_finite F (abs_lt.2 (And.intro (not_le.1 hc') (not_le.1 hc)))
         rw [h] at hf
         cases hf
     have hm : F.maxFinite < y := by linarith
@@ -370,13 +363,19 @@ public theorem deliver_num_ne_nan (F : Format) (mode : Mode) (n : Bool) (v : Rea
   . simp
   . exact round_ne_nan F mode v
 
-public theorem deliver_nearest_finite (F : Format) (n : Bool) {v : Real} (h : |v| <= F.maxFinite) :
+public theorem deliver_nearest_finite (F : Format) (n : Bool) {v : Real} (h : |v| < F.threshold) :
     (F.deliver .nearestEven (.num n v)).toReal = some (F.nearest v) := by
   simp only [Format.deliver]
   split_ifs with h0
   . rw [h0, nearest_self F (zero_mem F)]
     rfl
   . exact round_nearest_finite F h
+
+public theorem add_nearest_finite (F : Format) {a b : Fp F} {x y : Real} (ha : a.toReal = some x)
+    (hb : b.toReal = some y) (h : |x + y| < F.threshold) :
+    (F.add .nearestEven a b).toReal = some (F.nearest (x + y)) := by
+  rw [Format.add, exact_of_toReal ha, exact_of_toReal hb]
+  exact deliver_nearest_finite F _ h
 
 private theorem deliver_nearest_negative (F : Format) (n : Bool) (v : Real) :
     (F.deliver .nearestEven (.num n v)).negative =

@@ -2,10 +2,10 @@ module
 
 public import Kalyx.Statements.Binary64.Interval
 import Kalyx.Proofs.Binary64.Bits
+import Kalyx.Proofs.Binary64.Eft
 import Kalyx.Proofs.Binary64.EndpointReadings
 import Kalyx.Proofs.Binary64.ExtendedIntervals
 import Kalyx.Proofs.Binary64.ExtendedReals
-import Kalyx.Proofs.Binary64.Format
 import Kalyx.Proofs.Binary64.Interval
 import Mathlib.Util.CountHeartbeats
 
@@ -25,10 +25,10 @@ namespace Kalyx.Proofs.Binary64.IntervalBits
 open Kalyx.Spec.Binary64
 open Kalyx.Statements.Binary64
 open Kalyx.Proofs.Binary64.Bits
+open Kalyx.Proofs.Binary64.Eft
 open Kalyx.Proofs.Binary64.EndpointReadings
 open Kalyx.Proofs.Binary64.ExtendedIntervals
 open Kalyx.Proofs.Binary64.ExtendedReals
-open Kalyx.Proofs.Binary64.Format
 
 /-! ## The representation -/
 
@@ -142,7 +142,7 @@ private theorem newInterval_outcomes (l u : BitVec 64) :
           (ofBits a = .inf s <-> w = if s then (Bot.bot : EReal) else Top.top) := by
         intro a w s ha
         rw [<- eq_infBits_iff ha]
-        have h2 : ofBits (infBits s) = .inf s := (ofBits_inf_iff _ s).2 (by cases s <;> decide)
+        have h2 := ofBits_infBits s
         refine Iff.intro (fun h3 => ofBits_injective_of_ne_nan (h3.trans h2.symm) (by simp [h2]))
           fun h3 => by rw [h3, h2]
       have hle : (ofBits l).le (ofBits u) <-> x <= y := by simp [Fp.le, hl, hu]

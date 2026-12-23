@@ -6,6 +6,8 @@ import Kalyx.Proofs.Binary64.Operations
 import Kalyx.Proofs.Binary64.Eft
 import Kalyx.Proofs.Binary64.Neighbours
 import Kalyx.Proofs.Binary64.Directed
+import Kalyx.Proofs.Binary64.DirectedRounding
+import Kalyx.Proofs.Binary64.PatternReadings
 import Kalyx.Proofs.Binary64.DoubleDoubleParts
 import Mathlib.Util.CountHeartbeats
 
@@ -24,6 +26,9 @@ open Kalyx.Spec.Binary64
 open Kalyx.Statements.Binary64
 open Kalyx.Proofs.Binary64.Format
 open Kalyx.Proofs.Binary64.Operations
+open Kalyx.Proofs.Binary64.Eft
+open Kalyx.Proofs.Binary64.DirectedRounding
+open Kalyx.Proofs.Binary64.PatternReadings
 open Kalyx.Proofs.Binary64.DoubleDoubleParts
 
 /-! ## The low part of the normal form -/
@@ -118,7 +123,7 @@ private theorem ddNormalize_standard {P : Primitives} (hP : P.Refines)
   obtain ⟨h1, h2, rfl⟩ := ddNormalize_eq_some.1 hd
   obtain ⟨s, hs⟩ := reading_of_finite h1
   obtain ⟨t, ht⟩ := reading_of_finite h2
-  have hr := Eft.primitiveRefinementBoundary.2.2 P hP
+  have hr := primitiveRefinementBoundary.2.2 P hP
   have hts := hr.2.2.2.2.2.2.2 h l
   have hs' : (binary64.twoSum (ofBits h) (ofBits l)).1.toReal = some s := by rw [<- hts.1, hs]
   have ht' : (binary64.twoSum (ofBits h) (ofBits l)).2.toReal = some t := by rw [<- hts.2.1, ht]
@@ -148,7 +153,8 @@ private theorem ddNormalize_isSome {P : Primitives} (hP : P.Refines) {h l : BitV
     {x y : Real} (hx : (ofBits h).toReal = some x) (hy : (ofBits l).toReal = some y)
     (hb : |x| + |y| <= (2 : Real) ^ (1022 : Int)) :
     exists d : DoubleDoubleBits, P.ddNormalize h l = some d := by
-  have hr := add_reading binary64 hx hy (((abs_add_le x y).trans hb).trans_lt domain_lt_threshold)
+  have hr := add_nearest_finite binary64 hx hy
+    (((abs_add_le x y).trans hb).trans_lt domain_lt_threshold)
   rw [<- hP.1] at hr
   have h1 : isFiniteBits (P.add h l) = true := finite_of_reading hr
   have hc := (Directed.directedPairs P hP).2.2.2.2.2.2 h l x y hx hy hb
@@ -220,7 +226,7 @@ private theorem zero_standard :
 
 private theorem one_standard :
     (DoubleDoubleBits.mk 0x3ff0000000000000#64 0x0000000000000000#64).Standard (DD.mk 1 0) :=
-  standard_single one_reading
+  standard_single ofBits_one_toReal
 
 /-- `(2^k, 0)` for a pattern of `2^k`. -/
 private theorem pow_standard {w : BitVec 64} {k : Int}
@@ -234,7 +240,7 @@ private theorem one_low_standard :
     (DoubleDoubleBits.mk 0x3ff0000000000000#64 0x3c30000000000000#64).Standard
       (DD.mk 1 ((2 : Real) ^ (-60 : Int))) := by
   have hl := pow_reading (w := 0x3c30000000000000#64) (k := -60) (by decide)
-  refine standard_of_normalized ?_ one_reading hl (two_zpow_pos _).ne'
+  refine standard_of_normalized ?_ ofBits_one_toReal hl (two_zpow_pos _).ne'
   simpa using normalized_pow_add (k := 0) (by norm_num) (by norm_num) (toReal_mem hl)
     (two_zpow_pos _) (by norm_num)
 
@@ -397,7 +403,7 @@ private theorem mul_accuracy_end
     simp only [DD.value, add_zero] at hb
     rw [<- thresholds.2.2, abs_of_pos h0] at hb
     have hb := hb (Or.inr le_rfl)
-    rw [RelErrorBound, hi_eq_of_standard hz one_reading, lo_eq_of_standard hz zero_reading,
+    rw [RelErrorBound, hi_eq_of_standard hz ofBits_one_toReal, lo_eq_of_standard hz zero_reading,
       abs_of_pos h0] at hb
     have ht : (2 : Real) ^ (-916 : Int) <= (2 : Real) ^ (-2 : Int) :=
       two_zpow_le_two_zpow (by norm_num)
@@ -461,10 +467,10 @@ private theorem reject_constant_methods (eps : Real) :
   . simpa [DD.value, hp] using (h _ _ _ _ hz hz).2
   . simpa [DD.value, hp] using (h _ _ _ _ hz hz).2
   . obtain ⟨z, h1, h2⟩ := (h _ _ _ _ hz hz).1 _ rfl
-    rw [value_of_standard h1 one_reading zero_reading] at h2
+    rw [value_of_standard h1 ofBits_one_toReal zero_reading] at h2
     norm_num [RelErrorBound, DD.value] at h2
   . obtain ⟨z, h1, h2⟩ := (h _ _ _ _ hz hz).1 _ rfl
-    rw [value_of_standard h1 one_reading zero_reading] at h2
+    rw [value_of_standard h1 ofBits_one_toReal zero_reading] at h2
     norm_num [RelErrorBound, DD.value] at h2
 
 /-- The constant zero meets the obligations with the constant `1`, but not with
@@ -503,7 +509,7 @@ private theorem reject_high_parts {P : Primitives} (hP : P.Refines) :
     have hs : (ofBits (P.add 0x3ff0000000000000#64 0x3ff0000000000000#64)).toReal =
         some (1 + 1) := by
       rw [hP.1]
-      refine add_toReal binary64 _ one_reading one_reading ?_
+      refine add_toReal binary64 _ ofBits_one_toReal ofBits_one_toReal ?_
       exact_mod_cast int_mem binary64 (1 + 1) (by norm_num [binary64])
     rw [value_of_standard h1 hs zero_reading, hc1] at h2
     norm_num [RelErrorBound, DD.value, abs_of_nonneg, abs_of_nonpos] at h2
@@ -511,7 +517,8 @@ private theorem reject_high_parts {P : Primitives} (hP : P.Refines) :
     have hs : (ofBits (P.mul 0x3ff0000000000000#64 0x3ff0000000000000#64)).toReal =
         some (1 * 1) := by
       rw [hP.2.2.1]
-      exact mul_toReal binary64 _ one_reading one_reading (by rw [one_mul]; exact one_mem binary64)
+      exact mul_toReal binary64 _ ofBits_one_toReal ofBits_one_toReal
+        (by rw [one_mul]; exact one_mem binary64)
     have h2 := h2 (Or.inr (by
       simp only [DD.value, add_zero, mul_one]
       exact accuracy_end_le_one.trans (by norm_num)))

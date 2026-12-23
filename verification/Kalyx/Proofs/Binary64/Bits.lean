@@ -142,7 +142,7 @@ public theorem fracField_lt (w : BitVec 64) : fracField w < 2 ^ 52 := by
   unfold fracField
   omega
 
-private theorem signBit_iff (w : BitVec 64) : signBit w = true <-> 2 ^ 63 <= w.toNat := by
+public theorem signBit_iff (w : BitVec 64) : signBit w = true <-> 2 ^ 63 <= w.toNat := by
   unfold signBit
   rw [Nat.testBit_eq_decide_div_mod_eq]
   have := w.isLt

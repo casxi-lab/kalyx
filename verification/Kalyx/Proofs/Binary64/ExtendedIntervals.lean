@@ -1,6 +1,7 @@
 module
 
 public import Kalyx.Statements.Binary64.Interval
+import Kalyx.Proofs.Binary64.Bits
 import Kalyx.Proofs.Binary64.ExtendedReals
 import Kalyx.Proofs.Binary64.Format
 import Kalyx.Proofs.Binary64.Operations
@@ -18,6 +19,7 @@ operations on extended endpoints over to real ones.
 namespace Kalyx.Proofs.Binary64.ExtendedIntervals
 
 open Kalyx.Spec.Binary64
+open Kalyx.Proofs.Binary64.Bits
 open Kalyx.Proofs.Binary64.ExtendedReals
 open Kalyx.Proofs.Binary64.Format
 open Kalyx.Proofs.Binary64.Operations
@@ -61,21 +63,16 @@ public theorem outward_contains (hR : R.Outward F) {Z : XInterval} {x : Real} (h
 public theorem round_toEReal (F : Format) (x : Real) :
     (F.round .down x).toEReal = some (XInterval.rd F F.directed (x : EReal)) /\
       (F.round .up x).toEReal = some (XInterval.ru F F.directed (x : EReal)) := by
-  have hread : forall (a : Fp F) (y : Real), a.toReal = some y -> a.toEReal = some (y : EReal) := by
-    intro a y h
-    cases a <;> simp_all [Fp.toReal, Fp.toEReal]
-    rw [<- h]
-    rfl
   have h0 := maxFinite_pos F
   constructor
   . by_cases h : x < -F.maxFinite
     . simp [Format.round, XInterval.rd, h, (h.trans (neg_neg_of_pos h0)).ne, Fp.toEReal]
     . rw [rd_coe (not_lt.1 h)]
-      exact hread _ _ (round_down_toReal F (not_lt.1 h))
+      exact toEReal_of_toReal (round_down_toReal F (not_lt.1 h))
   . by_cases h : F.maxFinite < x
     . simp [Format.round, XInterval.ru, h, (h0.trans h).ne', Fp.toEReal]
     . rw [ru_coe (not_lt.1 h)]
-      exact hread _ _ (round_up_toReal F (not_lt.1 h))
+      exact toEReal_of_toReal (round_up_toReal F (not_lt.1 h))
 
 /-! ## Negation and the zero test -/
 

@@ -23,7 +23,7 @@ open Kalyx.Proofs.Binary64.Bits
 
 /-! ## Concrete pattern readings for primitive fault rejection -/
 
-private theorem ofBits_one_toReal : (ofBits 0x3ff0000000000000#64).toReal = some 1 := by
+public theorem ofBits_one_toReal : (ofBits 0x3ff0000000000000#64).toReal = some 1 := by
   rw [ofBits_toReal _ (by decide)]
   have e1 : expField 0x3ff0000000000000#64 = 1023 := by decide
   have e2 : fracField 0x3ff0000000000000#64 = 0 := by decide
@@ -49,7 +49,7 @@ private theorem ofBits_two_pow_53_toReal :
   rw [e1, e2, e3]
   norm_num [fieldValue]
 
-private theorem ofBits_infBits (s : Bool) : ofBits (infBits s) = .inf s := by
+public theorem ofBits_infBits (s : Bool) : ofBits (infBits s) = .inf s := by
   cases s
   . exact (ofBits_inf_iff _ false).2 (by decide)
   . exact (ofBits_inf_iff _ true).2 (by decide)

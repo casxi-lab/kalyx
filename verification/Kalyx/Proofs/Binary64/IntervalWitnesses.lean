@@ -3,12 +3,15 @@ module
 public import Kalyx.Statements.Binary64.IntervalWitnesses
 import Kalyx.Proofs.Binary64.Bits
 import Kalyx.Proofs.Binary64.Directed
+import Kalyx.Proofs.Binary64.DirectedRounding
+import Kalyx.Proofs.Binary64.Eft
 import Kalyx.Proofs.Binary64.ExtendedIntervals
 import Kalyx.Proofs.Binary64.ExtendedReals
 import Kalyx.Proofs.Binary64.Format
 import Kalyx.Proofs.Binary64.Interval
 import Kalyx.Proofs.Binary64.Neighbours
 import Kalyx.Proofs.Binary64.Operations
+import Kalyx.Proofs.Binary64.PatternReadings
 import Mathlib.Util.CountHeartbeats
 
 /-!
@@ -25,46 +28,23 @@ namespace Kalyx.Proofs.Binary64.IntervalWitnesses
 open Kalyx.Spec.Binary64
 open Kalyx.Statements.Binary64
 open Kalyx.Proofs.Binary64.Bits
+open Kalyx.Proofs.Binary64.DirectedRounding
+open Kalyx.Proofs.Binary64.Eft
 open Kalyx.Proofs.Binary64.ExtendedIntervals
 open Kalyx.Proofs.Binary64.ExtendedReals
 open Kalyx.Proofs.Binary64.Format
 open Kalyx.Proofs.Binary64.Operations
+open Kalyx.Proofs.Binary64.PatternReadings
 
 /-! ## Values of patterns -/
 
-/-- The value of a normal pattern from its fields. -/
-private theorem normal_reading (w : BitVec 64) (s : Bool) (e f : Nat) (hs : signBit w = s)
-    (he : expField w = e) (hf : fracField w = f) (h1 : e < 2047) (h2 : Ne e 0) :
-    (ofBits w).toReal = some ((if s then -1 else 1) *
-      (((2 ^ 52 + f : Nat) : Real) * (2 : Real) ^ ((e : Int) - 1075))) := by
-  rw [ofBits_toReal w (he ▸ h1), hs, he, hf]
-  cases s <;> simp [fieldValue, h2]
-
-private theorem one_reading : (ofBits 0x3ff0000000000000#64).toReal = some 1 := by
-  rw [normal_reading _ false 1023 0 (by decide) (by decide) (by decide) (by decide) (by decide)]
-  norm_num
-
 private theorem one_datum : ofBits 0x3ff0000000000000#64 = .finite 1 (one_mem _) one_ne_zero :=
-  eq_of_toReal one_reading rfl one_ne_zero
+  eq_of_toReal ofBits_one_toReal rfl one_ne_zero
 
 private theorem below_one_reading :
     (ofBits 0x3fefffffffffffff#64).toReal = some (1 - (2 : Real) ^ (-53 : Int)) := by
-  rw [normal_reading _ false 1022 (2 ^ 52 - 1) (by decide) (by decide) (by decide) (by decide)
-    (by decide)]
+  rw [normal_reading (e := 1022) (f := 2 ^ 52 - 1) (by decide)]
   norm_num
-
-private theorem tiny_reading (s : Bool) :
-    (ofBits (if s then 0x8000000000000001#64 else 0x0000000000000001#64)).toReal =
-      some ((if s then -1 else 1) * (2 : Real) ^ (-1074 : Int)) := by
-  cases s
-  . rw [ofBits_toReal _ (by decide), show expField (if false then _ else _) = 0 by decide,
-      show fracField (if false then _ else _) = 1 by decide,
-      show signBit (if false then _ else _) = false by decide]
-    simp [fieldValue]
-  . rw [ofBits_toReal _ (by decide), show expField (if true then _ else _) = 0 by decide,
-      show fracField (if true then _ else _) = 1 by decide,
-      show signBit (if true then _ else _) = true by decide]
-    simp [fieldValue]
 
 /-- The scale of the largest binade: `maxFinite` and the threshold of rounding to
 nearest, as multiples of `2 ^ 970`. -/
@@ -98,65 +78,46 @@ private theorem corner_readings :
   have h1 : (2 : Real) ^ (970 : Int) = (2 : Real) ^ (919 : Int) * 2 ^ 51 := by
     rw [show (970 : Int) = 919 + 51 by norm_num, two_zpow_add]
     norm_num
-  have h2 : forall (w : BitVec 64) (f : Nat), signBit w = false -> expField w = 2046 ->
-      fracField w = f -> (ofBits w).toReal = some
-        (2 * ((2 ^ 52 + f : Nat) : Real) * (2 : Real) ^ (970 : Int)) := by
-    intro w f hs he hf
-    rw [normal_reading w false 2046 f hs he hf (by norm_num) (by norm_num)]
+  have h2 : forall {w : BitVec 64} {f : Nat},
+      signBit w = false /\ expField w = 2046 /\ fracField w = f /\ Ne 2046 0 /\ 2046 < 2047 ->
+      (ofBits w).toReal =
+        some (2 * ((2 ^ 52 + f : Nat) : Real) * (2 : Real) ^ (970 : Int)) := by
+    intro w f h
+    rw [normal_reading h, show ((2046 : Nat) : Int) - 1075 = 971 by norm_num, scale.1]
     refine congrArg some ?_
-    have h3 : ((2046 : Nat) : Int) - 1075 = 971 := by norm_num
-    rw [h3, scale.1]
-    simp only [Bool.false_eq_true, ite_false]
     ring
   refine And.intro ?_ (And.intro ?_ (And.intro ?_ ?_))
-  . rw [normal_reading _ true 1994 (2 ^ 51) (by decide) (by decide) (by decide) (by decide)
-      (by decide), h1]
+  . rw [neg_reading (v := 0x7ca8000000000000#64)
+      (normal_reading (e := 1994) (f := 2 ^ 51) (by decide)) (by decide),
+      show ((1994 : Nat) : Int) - 1075 = 919 by norm_num, h1]
     refine congrArg some ?_
-    have h3 : ((1994 : Nat) : Int) - 1075 = 919 := by norm_num
-    rw [h3]
-    simp only [ite_true]
     push_cast
     ring
-  . rw [h2 _ (2 ^ 52 - 1) (by decide) (by decide) (by decide)]
+  . rw [h2 (f := 2 ^ 52 - 1) (by decide)]
     norm_num
-  . rw [h2 _ (2 ^ 52 - 2) (by decide) (by decide) (by decide)]
+  . rw [h2 (f := 2 ^ 52 - 2) (by decide)]
     norm_num
-  . rw [h2 _ (2 ^ 52 - 3) (by decide) (by decide) (by decide)]
+  . rw [h2 (f := 2 ^ 52 - 3) (by decide)]
     norm_num
 
 /-! ## Rounded results as patterns -/
 
-/-- The datum of a finite rounding to nearest. -/
-private theorem round_nearest_eq {x : Real} (h0 : Ne x 0) (h1 : -binary64.threshold < x)
-    (h2 : x < binary64.threshold) :
-    binary64.round .nearestEven x =
-      binary64.ofValue (open Classical in decide (x < 0)) (binary64.nearest x) := by
-  simp only [Format.round, h0, not_le.2 h1, not_le.2 h2, ite_false]
-
 /-- The pattern of a finite rounding to nearest that is not zero. -/
 private theorem round_nearest_pattern {w : BitVec 64} {x v : Real} (h1 : -binary64.threshold < x)
-    (h2 : x < binary64.threshold) (hx : Ne x 0) (h : binary64.nearest x = v)
-    (hw : (ofBits w).toReal = some v) (hv : Ne v 0) : binary64.round .nearestEven x = ofBits w := by
-  refine eq_of_toReal ?_ hw hv
-  rw [round_nearest_eq hx h1 h2, <- h]
-  exact ofValue_toReal binary64 (nearest_mem binary64 x) _
+    (h2 : x < binary64.threshold) (h : binary64.nearest x = v)
+    (hw : (ofBits w).toReal = some v) (hv : Ne v 0) : binary64.round .nearestEven x = ofBits w :=
+  eq_of_toReal ((round_nearest_finite binary64 (abs_lt.2 (And.intro h1 h2))).trans
+    (congrArg some h)) hw hv
 
 /-- A rounding to nearest that underflows keeps the sign of the real. -/
 private theorem round_nearest_zero {x : Real} (h1 : -binary64.threshold < x)
     (h2 : x < binary64.threshold) (hx : Ne x 0) (h : binary64.nearest x = 0) :
     binary64.round .nearestEven x = .zero (open Classical in decide (x < 0)) := by
-  rw [round_nearest_eq hx h1 h2, h, Format.ofValue, dite_eq_left (zero_mem binary64),
-    dite_eq_left rfl]
+  rw [round_nearest_eq binary64 hx (abs_lt.2 (And.intro h1 h2)), h, Neighbours.ofValue_zero]
 
 private theorem eq_pattern {v w : BitVec 64} {d : Fp binary64} (hv : ofBits v = d)
     (hw : ofBits w = d) (hd : Ne d .nan) : v = w :=
   ofBits_injective_of_ne_nan (hv.trans hw.symm) (hw ▸ hd)
-
-private theorem zero_pattern (s : Bool) : ofBits (zeroBits s) = .zero s :=
-  (ofBits_zero_iff _ s).2 (by cases s <;> decide)
-
-private theorem inf_pattern (s : Bool) : ofBits (infBits s) = .inf s :=
-  (ofBits_inf_iff _ s).2 (by cases s <;> decide)
 
 /-! ## A product residual that underflows -/
 
@@ -173,12 +134,9 @@ private theorem product_witness {P : Primitives} (hP : P.Refines) :
       P.directedMul 0x3fefffffffffffff#64 0x0000000000000001#64 =
         (zeroBits false, 0x0000000000000001#64) := by
   have ha := below_one_reading
-  have hb : (ofBits 0x0000000000000001#64).toReal = some ((2 : Real) ^ (-1074 : Int)) := by
-    simpa using tiny_reading false
-  have hc : (ofBits 0x8000000000000001#64).toReal = some (-(2 : Real) ^ (-1074 : Int)) := by
-    simpa using tiny_reading true
-  have hd := toReal_neg ha
-  rw [<- ofBits_neg] at hd
+  have hb := least_reading
+  have hc := neg_reading (w := 0x8000000000000001#64) least_reading (by decide)
+  have hd := neg_reading ha rfl
   have hq : (0 : Real) < (2 : Real) ^ (-1074 : Int) := zpow_pos (by norm_num) _
   have hq1 : (2 : Real) ^ (-1074 : Int) < 1 :=
     (two_zpow_le_two_zpow (show (-1074 : Int) <= -1 by norm_num)).trans_lt (by norm_num)
@@ -193,20 +151,20 @@ private theorem product_witness {P : Primitives} (hP : P.Refines) :
   have h1 : P.mul 0x3fefffffffffffff#64 0x0000000000000001#64 = 0x0000000000000001#64 := by
     refine ofBits_injective_of_ne_nan ?_ (fun h => by simp [h, Fp.toReal] at hb)
     rw [hP.2.2.1, mul_eq_round binary64 .nearestEven ha hb (by linarith)]
-    exact round_nearest_pattern (by linarith) (by linarith) (by linarith)
+    exact round_nearest_pattern (by linarith) (by linarith)
       ((hn _ (by linarith) (by linarith)).2 (by linarith)) hb hq.ne'
   have h2 : binary64.nearest (1 / 9007199254740992 * q) = 0 :=
     (hn _ (by linarith) (by linarith)).1 (by linarith)
   have h3 : P.fma 0x3fefffffffffffff#64 0x0000000000000001#64 0x8000000000000001#64 =
       zeroBits true := by
-    refine eq_pattern ?_ (zero_pattern true) (by simp)
+    refine eq_pattern ?_ (ofBits_zeroBits true) (by simp)
     have h4 : (1 - 1 / 9007199254740992) * q + -q = -(1 / 9007199254740992 * q) := by ring
     rw [hP.2.2.2.2.2, fma_eq_round binary64 .nearestEven ha hb hc (by linarith), h4,
       round_nearest_zero (by linarith) (by linarith) (by linarith)
         (by rw [nearest_neg, h2, neg_zero]), decide_eq_true (by linarith)]
   have h4 : P.fma (negateBits 0x3fefffffffffffff#64) 0x0000000000000001#64 0x0000000000000001#64 =
       zeroBits false := by
-    refine eq_pattern ?_ (zero_pattern false) (by simp)
+    refine eq_pattern ?_ (ofBits_zeroBits false) (by simp)
     have h5 : -(1 - 1 / 9007199254740992) * q + q = 1 / 9007199254740992 * q := by ring
     rw [hP.2.2.2.2.2, fma_eq_round binary64 .nearestEven hd hb hb (by linarith), h5,
       round_nearest_zero (by linarith) (by linarith) (by linarith) h2,
@@ -224,17 +182,17 @@ private theorem excluded_witness {P : Primitives} (hP : P.Refines) :
         (0x7fefffffffffffff#64, infBits false) /\
       binary64.div .down (ofBits 0x3ff0000000000000#64) (.zero false) = .inf false := by
   have h1 : P.sqrt (zeroBits true) = zeroBits true := by
-    refine eq_pattern ?_ (zero_pattern true) (by simp)
-    rw [hP.2.2.2.2.1, zero_pattern]
+    refine eq_pattern ?_ (ofBits_zeroBits true) (by simp)
+    rw [hP.2.2.2.2.1, ofBits_zeroBits]
     simp [Format.sqrt, Fp.exact, Exact.sqrt, Format.deliver]
   have h2 : P.fma (negateBits (zeroBits true)) (zeroBits true) (zeroBits true) = zeroBits true := by
-    refine eq_pattern ?_ (zero_pattern true) (by simp)
-    rw [hP.2.2.2.2.2, ofBits_neg, zero_pattern]
+    refine eq_pattern ?_ (ofBits_zeroBits true) (by simp)
+    rw [hP.2.2.2.2.2, ofBits_neg, ofBits_zeroBits]
     simp [Format.fma, Fp.neg, Fp.exact, Exact.mul, Exact.add, Exact.zeroSign, Format.deliver]
   have h3 : P.fma (zeroBits true) (zeroBits true) (negateBits (zeroBits true)) =
       zeroBits false := by
-    refine eq_pattern ?_ (zero_pattern false) (by simp)
-    rw [hP.2.2.2.2.2, ofBits_neg, zero_pattern]
+    refine eq_pattern ?_ (ofBits_zeroBits false) (by simp)
+    rw [hP.2.2.2.2.2, ofBits_neg, ofBits_zeroBits]
     simp [Format.fma, Fp.neg, Fp.exact, Exact.mul, Exact.add, Exact.zeroSign, Format.deliver]
   have h4 : forall m : Mode, binary64.div m (ofBits 0x3ff0000000000000#64) (.zero false) =
       .inf false := by
@@ -242,8 +200,8 @@ private theorem excluded_witness {P : Primitives} (hP : P.Refines) :
     rw [one_datum]
     simp [Format.div, Fp.exact, Exact.div, Format.deliver]
   have h5 : P.div 0x3ff0000000000000#64 (zeroBits false) = infBits false := by
-    refine eq_pattern ?_ (inf_pattern false) (by simp)
-    rw [hP.2.2.2.1, zero_pattern, h4]
+    refine eq_pattern ?_ (ofBits_infBits false) (by simp)
+    rw [hP.2.2.2.1, ofBits_zeroBits, h4]
   refine And.intro ?_ (And.intro ?_ (h4 .down))
   . unfold Primitives.directedSqrt
     simp only [h1, h2, h3]
@@ -346,20 +304,20 @@ private theorem corner_witness {P : Primitives} (hP : P.Refines) :
   have h2 : P.add 0xfca8000000000000#64 0x7fefffffffffffff#64 = 0x7feffffffffffffe#64 := by
     refine ofBits_injective_of_ne_nan ?_ (fun h => by simp [h, Fp.toReal] at hr)
     rw [hP.1, h1]
-    exact hnear _ _ (by linarith only [ht]) (by linarith only [ht]) (by linarith only [ht]) hn
-      hr.2.2.1 (by linarith only [ht])
+    exact hnear _ _ (by linarith only [ht]) (by linarith only [ht]) hn hr.2.2.1
+      (by linarith only [ht])
   have h3 : P.sub 0x7feffffffffffffe#64 0xfca8000000000000#64 = infBits false := by
-    refine eq_pattern ?_ (inf_pattern false) (by simp)
+    refine eq_pattern ?_ (ofBits_infBits false) (by simp)
     have h4 : (2 ^ 54 - 4) * t + -(-3 * t) = (2 ^ 54 - 1) * t := by ring
     rw [hP.2.1, Format.sub, add_eq_round binary64 .nearestEven hr.2.2.1 (toReal_neg hr.1)
       (by rw [h4]; linarith only [ht]), h4, hover.1]
   have h4 : forall (w : BitVec 64) (x : Real) (n : Bool), (ofBits w).toReal = some x ->
       P.sub w (infBits n) = infBits !n := by
     intro w x n hw
-    refine eq_pattern ?_ (inf_pattern !n) (by simp)
-    rw [hP.2.1, inf_pattern, sub_inf hw]
+    refine eq_pattern ?_ (ofBits_infBits !n) (by simp)
+    rw [hP.2.1, ofBits_infBits, sub_inf hw]
   have h5 : isFiniteBits (P.add (infBits false) (infBits true)) = false := by
-    rw [<- Bool.not_eq_true, isFiniteBits_iff, hP.1, inf_pattern, inf_pattern]
+    rw [<- Bool.not_eq_true, isFiniteBits_iff, hP.1, ofBits_infBits, ofBits_infBits]
     simp [Format.add, Fp.exact, Exact.add, Format.deliver, Fp.toReal]
   have h6 : P.twoSum 0xfca8000000000000#64 0x7fefffffffffffff#64 =
       (0x7feffffffffffffe#64, P.add (infBits false) (infBits true)) := by
@@ -383,11 +341,8 @@ private theorem corner_witness {P : Primitives} (hP : P.Refines) :
 
 /-! ## Roundings, neighbours and the public boundary -/
 
-private theorem small_mem (n : Int) (h : |n| <= 2 ^ 53 - 1) : binary64.repr (n : Real) :=
-  int_mem binary64 n h
-
 private theorem four_le_maxFinite : 4 <= binary64.maxFinite := by
-  exact_mod_cast le_maxFinite binary64 (small_mem 4 (by norm_num))
+  exact_mod_cast le_maxFinite binary64 (int_mem binary64 4 (by norm_num [binary64]))
 
 private theorem maxFinite_lt_1024 : binary64.maxFinite < (2 : Real) ^ (1024 : Int) :=
   maxFinite_lt binary64
@@ -427,9 +382,9 @@ private theorem neighbour_witness :
   have h : forall v w : BitVec 64, nextUpBits v = w -> (ofBits v).succ = ofBits w :=
     fun v w hw => hw ▸ (Neighbours.neighbourSteps.2.2.2.2.2.2.2.2 v).1.symm
   refine And.intro (h _ _ (by decide)) (And.intro ?_ (And.intro
-    ((h _ (zeroBits true) (by decide)).trans (zero_pattern true))
-    ((h _ (infBits false) (by decide)).trans (inf_pattern false))))
-  rw [normal_reading _ false 1023 1 (by decide) (by decide) (by decide) (by decide) (by decide)]
+    ((h _ (zeroBits true) (by decide)).trans (ofBits_zeroBits true))
+    ((h _ (infBits false) (by decide)).trans (ofBits_infBits false))))
+  rw [normal_reading (e := 1023) (f := 1) (by decide)]
   norm_num
 
 private theorem public_witness :
@@ -452,7 +407,7 @@ private theorem public_witness :
   have h4 : (binary64.add .nearestEven (binary64.ofValue false 1)
       (binary64.ofValue false 1)).toReal = some 2 := by
     rw [add_toReal binary64 .nearestEven h1 h1
-      (by exact_mod_cast small_mem 2 (by norm_num)), one_add_one_eq_two]
+      (by exact_mod_cast int_mem binary64 2 (by norm_num [binary64])), one_add_one_eq_two]
   refine And.intro rfl (And.intro ?_ ?_)
   . simp only [Format.publicApply, Format.publicInput, hM, Format.publicResult,
       add_eq_round binary64 .nearestEven hM hM h3, (round_nearest_overflow binary64 h2).1]
@@ -502,8 +457,8 @@ private theorem bounded_witness :
           (Interval.mk ((2 : Real) ^ (-1074 : Int)) ((2 : Real) ^ (-1074 : Int))) =
         .value (Interval.mk binary64.maxFinite 0) := by
   have hout := Interval.boundedIntervalOperations.2.2.2.2.1 binary64.directed
-  have h4 : binary64.repr 4 := by exact_mod_cast small_mem 4 (by norm_num)
-  have h6 : binary64.repr 6 := by exact_mod_cast small_mem 6 (by norm_num)
+  have h4 : binary64.repr 4 := by exact_mod_cast int_mem binary64 4 (by norm_num [binary64])
+  have h6 : binary64.repr 6 := by exact_mod_cast int_mem binary64 6 (by norm_num [binary64])
   refine And.intro ?_ (And.intro ?_ (And.intro ?_ (And.intro (fun K hK => ?_) ?_)))
   . simp only [Interval.add, Format.directed]
     rw [show (1 : Real) + 3 = 4 by norm_num, show (2 : Real) + 4 = 6 by norm_num,
@@ -572,7 +527,7 @@ private theorem extended_witness :
     exact And.intro (congrArg _ (down_large hx.le)) (by simp [XInterval.ru, hx, top])
   have hone := hself 1 (one_mem _)
   have hzero := hself 0 (zero_mem _)
-  have htwo := hself 2 (by exact_mod_cast small_mem 2 (by norm_num))
+  have htwo := hself 2 (by exact_mod_cast int_mem binary64 2 (by norm_num [binary64]))
   have htop : XInterval.ru binary64 R top = top := by simp [XInterval.ru, top]
   rw [EReal.coe_one] at hone
   rw [EReal.coe_zero] at hzero

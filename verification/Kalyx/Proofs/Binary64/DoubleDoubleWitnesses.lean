@@ -5,6 +5,8 @@ import Kalyx.Proofs.Binary64.Format
 import Kalyx.Proofs.Binary64.Operations
 import Kalyx.Proofs.Binary64.Bits
 import Kalyx.Proofs.Binary64.Eft
+import Kalyx.Proofs.Binary64.DirectedRounding
+import Kalyx.Proofs.Binary64.PatternReadings
 import Kalyx.Proofs.Binary64.DoubleDoubleParts
 import Mathlib.Util.CountHeartbeats
 
@@ -24,6 +26,9 @@ open Kalyx.Statements.Binary64
 open Kalyx.Proofs.Binary64.Format
 open Kalyx.Proofs.Binary64.Operations
 open Kalyx.Proofs.Binary64.Bits
+open Kalyx.Proofs.Binary64.Eft
+open Kalyx.Proofs.Binary64.DirectedRounding
+open Kalyx.Proofs.Binary64.PatternReadings
 open Kalyx.Proofs.Binary64.DoubleDoubleParts
 
 /-! ## The normal form -/
@@ -68,15 +73,15 @@ private theorem ddNormalize_exact {P : Primitives} (hP : P.Refines) {h l w : Bit
     {x y : Real} (hx : (ofBits h).toReal = some x) (hy : (ofBits l).toReal = some y)
     (hw : (ofBits w).toReal = some (x + y)) (h0 : Ne (x + y) 0) :
     P.ddNormalize h l = some (.mk w 0x0000000000000000#64) := by
-  have hr := (Eft.primitiveRefinementBoundary.2.2 P hP).2.2.2.2.2.2.2 h l
+  have hr := (primitiveRefinementBoundary.2.2 P hP).2.2.2.2.2.2.2 h l
   obtain ⟨h1, h2, h3⟩ :=
-    Eft.errorFreeTransformations.2.2.1 binary64 (ofBits h) (ofBits l) x y hx hy (toReal_mem hw)
+    errorFreeTransformations.2.2.1 binary64 (ofBits h) (ofBits l) x y hx hy (toReal_mem hw)
   rw [<- hr.1] at h1
   rw [<- hr.2.1] at h2 h3
-  have hz : ofBits (zeroBits false) = .zero false := (ofBits_zero_iff _ false).2 (by decide)
   have e1 : (P.twoSum h l).1 = w := eq_of_reading h1 hw h0
   have e2 : (P.twoSum h l).2 = zeroBits false :=
-    ofBits_injective_of_ne_nan (h3.trans hz.symm) (by rw [hz]; simp)
+    ofBits_injective_of_ne_nan (h3.trans (ofBits_zeroBits false).symm)
+      (by rw [ofBits_zeroBits]; simp)
   refine ddNormalize_eq_some.2 ⟨finite_of_reading h1, finite_of_reading h2, ?_⟩
   rw [e1, e2]
   rfl
@@ -96,7 +101,7 @@ private theorem ddNormalize_apart {P : Primitives} (hP : P.Refines) {h l : BitVe
     exact sub_toReal binary64 _ hv hw hc
   have hz := zero_mem binary64
   have hs : (ofBits (P.add h l)).toReal = some x := by
-    rw [hP.1, add_reading binary64 hx hy hn.2.2.1]
+    rw [hP.1, add_nearest_finite binary64 hx hy hn.2.2.1]
     exact congrArg some hn.2.2.2
   have hbb := hsub hs hx (sub_self x) hz
   have har := hsub hx (hsub hs hbb (sub_zero x) (toReal_mem hx)) (sub_self x) hz
@@ -144,7 +149,8 @@ private theorem kept_low_parts {P : Primitives} (hP : P.Refines) :
   constructor
   . have hs : P.ddNormalize 0x3ff0000000000000#64 0x3ff0000000000000#64 =
         some (.mk 0x4000000000000000#64 0x0000000000000000#64) :=
-      ddNormalize_exact hP one_reading one_reading (by rw [two_reading]; norm_num) (by norm_num)
+      ddNormalize_exact hP ofBits_one_toReal ofBits_one_toReal (by rw [two_reading]; norm_num)
+        (by norm_num)
     have ht : P.ddNormalize 0x3c30000000000000#64 0x3c30000000000000#64 =
         some (.mk 0x3c40000000000000#64 0x0000000000000000#64) := by
       refine ddNormalize_exact hP h60 h60 ?_ ?_ <;> rw [<- two_mul, <- hd]
@@ -158,16 +164,17 @@ private theorem kept_low_parts {P : Primitives} (hP : P.Refines) :
       rintro u v w a b c d hu hv hw rfl hd
       rw [hP.2.2.2.2.2]
       exact fma_toReal binary64 _ hu hv hw hd
-    have hmul := mul_toReal binary64 .nearestEven one_reading two_reading
+    have hmul := mul_toReal binary64 .nearestEven ofBits_one_toReal two_reading
       (by rw [one_mul]; exact h2)
     rw [<- hP.2.2.1, one_mul] at hmul
     have hm : P.mul 0x3ff0000000000000#64 0x4000000000000000#64 = 0x4000000000000000#64 :=
       eq_of_reading hmul two_reading two_ne_zero
     have h0 := zero_mem binary64
-    have hc := hfma one_reading two_reading (neg_reading two_reading rfl) (d := 0) (by ring) h0
+    have hc := hfma ofBits_one_toReal two_reading (neg_reading two_reading rfl) (d := 0)
+      (by ring) h0
     have ht := mul_toReal binary64 .nearestEven h60 hz (by rw [mul_zero]; exact h0)
     rw [<- hP.2.2.1, mul_zero] at ht
-    have ht1 := hfma one_reading hz ht (d := 0) (by ring) h0
+    have ht1 := hfma ofBits_one_toReal hz ht (d := 0) (by ring) h0
     have ht2 := hfma h60 two_reading ht1 (by rw [hd]; ring) (toReal_mem h59)
     have e2 := eq_of_reading ht2 h59 hp.ne'
     simp only [Primitives.ddMul, Primitives.twoProduct, hm, finiteBits_of_reading two_reading,

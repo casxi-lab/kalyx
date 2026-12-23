@@ -510,10 +510,7 @@ public theorem succ_pred {F : Format} {a : Fp F} (h1 : Ne a (.zero false))
 /-! ## Steps on patterns -/
 
 private theorem signBit_eq (w : BitVec 64) : signBit w = decide (2 ^ 63 <= w.toNat) := by
-  unfold signBit
-  rw [Nat.testBit_eq_decide_div_mod_eq, decide_eq_decide]
-  have := w.isLt
-  omega
+  rw [Bool.eq_iff_iff, signBit_iff, decide_eq_true_iff]
 
 private theorem negateBits_toNat (w : BitVec 64) :
     (negateBits w).toNat = if 2 ^ 63 <= w.toNat then w.toNat - 2 ^ 63 else w.toNat + 2 ^ 63 := by
@@ -606,8 +603,7 @@ public theorem ofBits_nextUp (w : BitVec 64) : ofBits (nextUpBits w) = (ofBits w
     rfl
   by_cases hi : w = infBits false
   . subst hi
-    rw [show nextUpBits (infBits false) = infBits false by decide,
-      (ofBits_inf_iff (infBits false) false).2 (by decide)]
+    rw [show nextUpBits (infBits false) = infBits false by decide, ofBits_infBits]
     rfl
   by_cases hz : w = 0x8000000000000001#64
   . subst hz

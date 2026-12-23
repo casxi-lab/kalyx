@@ -3,6 +3,7 @@ module
 public import Kalyx.Statements.Binary64.Interval
 import Kalyx.Proofs.Binary64.Bits
 import Kalyx.Proofs.Binary64.Directed
+import Kalyx.Proofs.Binary64.Eft
 import Kalyx.Proofs.Binary64.ExtendedIntervals
 import Kalyx.Proofs.Binary64.ExtendedReals
 import Kalyx.Proofs.Binary64.Format
@@ -26,6 +27,7 @@ namespace Kalyx.Proofs.Binary64.EndpointReadings
 
 open Kalyx.Spec.Binary64
 open Kalyx.Proofs.Binary64.Bits
+open Kalyx.Proofs.Binary64.Eft
 open Kalyx.Proofs.Binary64.ExtendedIntervals
 open Kalyx.Proofs.Binary64.ExtendedReals
 open Kalyx.Proofs.Binary64.Format
@@ -270,20 +272,16 @@ public theorem isInfiniteBits_eq (ha : (ofBits a).toEReal = some u) :
   | inf s => rw [h] at ha; cases Option.some.inj ha; cases s <;> simp
 
 public theorem zeroBits_reading (s : Bool) : (ofBits (zeroBits s)).toEReal = some 0 := by
-  rw [(ofBits_zero_iff (zeroBits s) s).2 (by cases s <;> decide)]
+  rw [ofBits_zeroBits]
   rfl
 
 private theorem infBits_reading (s : Bool) :
     (ofBits (infBits s)).toEReal = some (if s then (Bot.bot : EReal) else Top.top) := by
-  rw [(ofBits_inf_iff (infBits s) s).2 (by cases s <;> decide)]
+  rw [ofBits_infBits]
   rfl
 
-public theorem one_reading : (ofBits 0x3ff0000000000000#64).toEReal = some 1 := by
-  refine toEReal_of_toReal (x := 1) ?_
-  rw [ofBits_toReal _ (by decide), show expField 0x3ff0000000000000#64 = 1023 by decide,
-    show fracField 0x3ff0000000000000#64 = 0 by decide,
-    show signBit 0x3ff0000000000000#64 = false by decide]
-  norm_num [fieldValue]
+public theorem one_reading : (ofBits 0x3ff0000000000000#64).toEReal = some 1 :=
+  toEReal_of_toReal ofBits_one_toReal
 
 /-- An endpoint is an infinity exactly when its pattern is the one of it. -/
 public theorem eq_infBits_iff (ha : (ofBits a).toEReal = some u) (s : Bool) :
@@ -293,9 +291,8 @@ public theorem eq_infBits_iff (ha : (ofBits a).toEReal = some u) (s : Bool) :
     rw [h, infBits_reading] at ha
     exact (Option.some.inj ha).symm
   . intro h
-    have h1 : ofBits (infBits s) = .inf s := (ofBits_inf_iff _ s).2 (by cases s <;> decide)
-    refine ofBits_injective_of_ne_nan ?_ (by simp [h1])
-    rw [h1]
+    refine ofBits_injective_of_ne_nan ?_ (by simp [ofBits_infBits])
+    rw [ofBits_infBits]
     cases h2 : ofBits a with
     | nan => simp [h2, Fp.toEReal] at ha
     | zero t => rw [h2] at ha; cases Option.some.inj ha; cases s <;> simp at h
@@ -328,13 +325,11 @@ public theorem positiveZeroBits_self (h : Ne a (zeroBits true)) : positiveZeroBi
   split_ifs with h1
   . match (isZeroBits_iff a).1 h1 with
     | Exists.intro s hs =>
-      have h2 : forall s : Bool, ofBits a = .zero s -> a = zeroBits s := by
-        intro s hs
-        have h3 : ofBits (zeroBits s) = .zero s := (ofBits_zero_iff _ s).2 (by cases s <;> decide)
-        exact ofBits_injective_of_ne_nan (hs.trans h3.symm) (by simp [h3])
+      have h2 : a = zeroBits s :=
+        ofBits_injective_of_ne_nan (hs.trans (ofBits_zeroBits s).symm) (by simp [ofBits_zeroBits])
       cases s with
-      | false => exact (h2 false hs).symm
-      | true => exact absurd (h2 true hs) h
+      | false => exact h2.symm
+      | true => exact absurd h2 h
   . rfl
 
 /-- The outward pair of an exact result `u` on patterns. -/
