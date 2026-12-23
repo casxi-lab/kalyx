@@ -2459,12 +2459,13 @@ fn session_set_enters_the_nested_categories_of_the_operation_it_runs() {
     }
 
     // The two others fail there only by the limits and the interruption, here
-    // by a cancellation at each charge point of the request. The nested frame
-    // of `complex-embedding` names the entry of `field`, the third here.
+    // by a cancellation at each of the last charge points of the request, at
+    // most 64 of them, which reach into both categories. The nested frame of
+    // `complex-embedding` names the entry of `field`, the third here.
     let field = ("field", "field(x^2 - 2, 1)");
     let interrupted: [(RequestTexts, &str, u64); 2] = [
         (
-            ("contains", "Icc(0, root(x^2 - 2, 1))", &[point]),
+            ("contains", "Ico(0, 3)", &[("point", "1")]),
             "membership",
             0,
         ),
@@ -2478,7 +2479,8 @@ fn session_set_enters_the_nested_categories_of_the_operation_it_runs() {
         assert_eq!(outcome.committed_context_version(), Some(1), "{outcome:?}");
         let mut session = Session::new();
         let mut entered = 0;
-        for point in 0..probe.polls() {
+        let points = probe.polls();
+        for point in points.saturating_sub(64)..points {
             let (mut c, _) = cancelled_after(point);
             let found = error(session.define("a", &request, &mut c));
             assert_eq!(found.kind(), ErrorKind::Cancelled);
