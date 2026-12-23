@@ -256,9 +256,9 @@ implemented yet, and sessions only in part;
   table, versions and settings; the entries `execute` and
   `Session::execute`, step 2b context-version verification with
   `FaultKind::StaleEnvironment`, version overflow before commit, and the
-  order of the checks of a request; the dispatch table with `eval`,
-  `expand` and `diff`, their signatures, the operation index, and the
-  closed set of session-only and mutating operations; the outcome, which
+  order of the checks of a request; the dispatch table with the signatures
+  of its operations, the operation index, and the closed set of
+  session-only and mutating operations; the outcome, which
   echoes the versions of its request, reports
   `committed_context_version()` on atomic session commits, and holds its
   answer, state or error, with the entry frame of an error; `serialize`,
@@ -271,20 +271,22 @@ implemented yet, and sessions only in part;
   mode, line mode and the REPL; the list of the public names of the crate
   root with its test; and the allocation check of repeated requests.
 - **Excluded, with their owners.**
-  - What `eval` reads, its steps and its result: the
-    [term core](../terms/contract.md#evaluation-of-a-request); and those of
-    `expand` and `diff`: the
-    [polynomials](../polynomials/contract.md#expansion-and-differentiation-of-a-request).
+  - What each operation reads, its steps, its result and the order of its
+    errors: the contract of its component, which its row of the
+    [operation index](#the-dispatch-table) links, such as the
+    [term core](../terms/contract.md#evaluation-of-a-request) for `eval` and
+    the
+    [polynomials](../polynomials/contract.md#expansion-and-differentiation-of-a-request)
+    for `expand` and `diff`.
   - Arguments, standard streams, line mode and REPL line handling: the
     command-line program, `src/main.rs`, and the standalone REPL
     executable, which build requests, call `execute` or `Session::execute`
     and `serialize`, and choose their process exit code by the
     [unified exit code table](#unified-exit-codes)
     ([the command-line program](../../semantics.md#the-command-line-program)).
-  - The operations beyond the three of this release, with the roles of their
-    signatures and the start symbols that read them, and the steps by which
-    they enter the nested categories of the
-    [fallback step](#the-fallback-line): the releases that add them.
+  - The operations that the dispatch table does not hold yet, with the roles
+    of their signatures and the start symbols that read them: the releases
+    that add them.
   - Session binding storage, session-scoped assumptions, user-function
     evaluation, nested commands and the individual session operations: the
     session and program layer, release 0.3 (whose entry signature, step 2b
@@ -445,15 +447,16 @@ the outcome holds the `Result<Settled<Answer>>` of
 `Session` take the context last
 ([convention 1](../../conventions/public-api.md#1-request-context-last)), and
 none creates one. The component uses public interfaces of the other
-components, `parse`, `PolynomialRing` over `Rationals`, the accessors and
-`display` of `Term`, `charge` and `charge_output` of the context, the
-accessors `limits()` and `output_used()` of the context and `Limits::get`,
-which the estimate of the size of a line reads, and the accessors of
-`Error` and `LimitExceeded`, and three crate-internal ones:
-`CauseFrame::new` and `Error::with_outer_frame` of the errors, which build
-and add the entry frame of an error, and the check of the context for an
+components, such as `parse`, `PolynomialRing` over `Rationals`, the
+accessors and `display` of `Term`, `charge` and `charge_output` of the
+context, the accessors `limits()` and `output_used()` of the context and
+`Limits::get`, which the estimate of the size of a line reads, and the
+accessors of `Error` and `LimitExceeded`. It also uses crate-internal ones,
+such as `CauseFrame::new` and `Error::with_outer_frame` of the errors, which
+build and add the entry frame of an error, the check of the context for an
 amount that may not fit in a `u64`, which checks the byte sum of the
-operands.
+operands, `read_tree` of the syntax, `check_name` of the terms and
+`format_multivariate_ring` of the algebra.
 
 ## Rules
 
@@ -655,15 +658,16 @@ contract of its component states it.
 The table names each operation once, by its name, and a `match` on the
 operation that the name gives runs it. An operation is registered only by
 its name in this one table: no other place of the library registers an
-operation or looks one up by its name, and no request reaches an operation
-that the table does not hold. The message of an unknown operation lists the
-operations of the table. The operation index below has one row for each
-operation of the table, in its order: the name, the contract of its
-component, its signature, which gives its roles and so its number of
-operands, the variant of `Answer` that it returns and the version in which
-it first appears. What the operation reads, its steps, its result and the
-order of its errors are stated in the contract that the row links, and the
-test `the_dispatch_table_holds_all_seventy_two_operations` in
+operation, every lookup by a name, that of `kalyx::command::operation`
+included, reads this table or the metadata built from it, and no request
+reaches an operation that the table does not hold. The message of an unknown
+operation lists the operations of the table. The operation index below has
+one row for each operation of the table, in its order: the name, the
+contract of its component, its signature, which gives its roles and so its
+number of operands, the variant of `Answer` that it returns and the version
+in which it first appears. What the operation reads, its steps, its result
+and the order of its errors are stated in the contract that the row links,
+and the test `the_dispatch_table_holds_all_seventy_two_operations` in
 `src/command/tests.rs` checks that the names of the index and of the
 message of an unknown operation are those of the table.
 
@@ -793,9 +797,10 @@ and `approx` may return `Settled::State` with `MathState::NotConverged`,
 enclosure evaluation does not converge.
 `execute` does not follow
 [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
-for the exponent 0: every operation reads its input with `parse`, so `eval`
-of `0^0` is 1 and `expand` of `x^0` is 1, which only the documentation
-states, and neither the outcome nor its line names the convention.
+for the exponent 0: `eval` and `expand` read their input with `parse`, so
+`eval` of `0^0` is 1 and `expand` of `x^0` is 1, which only the
+documentation states, and neither the outcome nor its line names the
+convention.
 
 ### The outcome
 
@@ -1554,8 +1559,9 @@ observed across processed lines (`0 < 1 < 2 < 3`), stopping at once with
 `api/root-names.txt` lists the public names of the crate root, one per line
 in byte order: the public modules, the context and its limits, the errors
 and result states with `CauseFrame`, the shared result types, `parse`, and
-`Request`, `Outcome` and `execute`. `Operand`, `Answer`, `Settings` and
-`serialize` are reached through `kalyx::command` and are not in the list.
+`Request`, `Outcome` and `execute`. The other public items of
+`kalyx::command`, such as `Operand`, `Answer`, `Settings`, `serialize` and
+`operations`, are reached through that module and are not in the list.
 The test
 `the_crate_root_has_exactly_the_listed_public_names` in
 `tests/root_names.rs` derives the public names of the crate root from the
@@ -1627,9 +1633,10 @@ The command layer of the earlier implementation had no requirement
 identifiers, so the requirements of this component are numbered here,
 `CMD-R01` to `CMD-R18`, a prefix that no other component uses; a number is
 never changed or reused. Tests are in `tests/command.rs` unless the entry
-names `src/command/tests.rs`, `src/error.rs`, `tests/root_names.rs`,
-`tests/host_fixtures.rs`, `tests/random_requests.rs`, `tests/cli.rs`, a
-documentation test, the allocation check or `xtask`.
+names `src/command/tests.rs`, `src/session/tests.rs`, `src/error.rs`,
+`tests/root_names.rs`, `tests/host_fixtures.rs`,
+`tests/random_requests.rs`, `tests/cli.rs`, a documentation test, the
+allocation check or `xtask`.
 
 ### CMD-R01
 
@@ -1661,11 +1668,15 @@ without a required role of the table takes the steps of release 0.1 with
 their charges, except that a session-only operation fails at step 2.
 
 - **Implemented here.** `result_of` in `src/command.rs`, `run` and the
-  operations in `src/command/dispatch.rs`, and `check_table`,
-  `check_input_bytes` and `read` in `src/command/operands.rs`.
+  operations in `src/command/dispatch.rs`, `src/command/multivariate.rs` and
+  `src/command/numerical.rs`, `check_set_table` in
+  `src/command/session.rs`, and `check_table`, `start` and `read` in
+  `src/command/operands.rs`; steps 2b and 9 in `src/session.rs`.
 - **Evidence.** `operands_are_read_in_the_order_of_the_signature` in
   `src/command/tests.rs`, which also checks the order of the entries, the
   required roles, the byte sum and the reading;
+  `a_missing_operation_is_reported_before_the_roles_it_would_read` in
+  `src/session/tests.rs`, for the table of `session-set`;
   `an_unknown_role_is_unsupported_at_its_index`, whose table comes before a
   malformed variable; and, for the steps of release 0.1 and their charges,
   `one_context_accumulates_the_work_of_every_step`,
@@ -1745,12 +1756,15 @@ with `Syntax` and the empty span at its end, for every operation that reads
 without a location; and no operation gives a value without an operand that
 it requires or falls back to another operation.
 
-- **Implemented here.** The operations in `src/command/dispatch.rs`, which
-  give every input to `parse`, and step 4 in `check_table` in
-  `src/command/operands.rs`.
+- **Implemented here.** The readers of the text of an operand in
+  `src/command/operands.rs` and, for the input of `precision` and `ball`,
+  `parse_u32_operand` in `src/command/numerical.rs`; and step 4 in
+  `check_required` in `src/command/operands.rs`.
 - **Evidence.** `a_missing_operand_is_a_syntax_error_at_the_end_of_the_input`
-  and `an_operation_without_an_operand_never_falls_back_to_a_result`, one
-  case for each operation, the defect of the earlier implementation; and
+  and `an_operation_without_an_operand_never_falls_back_to_a_result`, the
+  defect of the earlier implementation, both for `eval`, `expand` and
+  `diff`; `an_operation_that_reads_no_input_takes_none` in `tests/cli.rs`,
+  for `poly-ring`; and
   `a_missing_required_role_is_a_syntax_error_without_a_location` in
   `src/command/tests.rs`, with a signature of that test.
 
@@ -1898,7 +1912,7 @@ limits.
   wildcard, and that the lines of the three request failures and of every
   fault kind have those names, that $Q$ is the longest limit of the
   fields of `LimitField::ALL`, and that $M$ is the longest escaped message
-  that the sources give, which the message of a malformed variable has: of
+  that the sources give, which the message of an unknown operation has: of
   the string literals of the code of the library outside its tests and
   attributes, which the test reads from `src/lib.rs` through the
   declarations of its modules, and of the messages of a limit and of a
@@ -2032,8 +2046,9 @@ baseline.
   `a_run_publishes_the_fallback_line_of_an_error` in
   `checks/allocation/src/main.rs`. In
   `xtask`,
-  `the_allocation_step_checks_and_runs_the_allocation_crate` and
-  `an_allocation_failure_stops_the_check` in `xtask/src/check.rs`, and
+  `the_allocation_step_checks_and_runs_the_allocation_crate` in
+  `xtask/src/check.rs`, `an_allocation_failure_stops_the_check` in
+  `xtask/src/check/lanes.rs`, and
   `the_lock_file_of_a_check_crate_holds_only_listed_packages`,
   `a_check_crate_without_its_lock_file_is_a_finding`,
   `scans_the_rust_files_of_the_package_outside_src` and
@@ -2049,8 +2064,9 @@ baseline.
   and otherwise read the whole line as an expression to simplify
   (`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/command.rs:316`),
   so the line `eval` succeeded with the symbol `eval`. Here an operation
-  without an operand fails with `Syntax`, and an unknown operation with
-  `Unsupported` (`an_operation_without_an_operand_never_falls_back_to_a_result`).
+  without an operand that it requires fails with `Syntax`, and an unknown
+  operation with `Unsupported`
+  (`an_operation_without_an_operand_never_falls_back_to_a_result`).
 
 ## Testing obligations
 
@@ -2066,11 +2082,10 @@ baseline.
    record with its default, on a record with a field, and the positive case
    and the `compile_fail` documentation test show that the default is the
    only value that callers can build. The first setting brings a
-   request-level negative case. The operations of this release read no role
-   of the table, so the cases of repeated and missing roles and of the byte
-   sum run the steps of the entry with signatures of the unit tests, which
-   the dispatch table does not hold; the first operation with roles of the
-   table brings their request-level cases.
+   request-level negative case. The cases of unknown, repeated and missing
+   roles and of the byte sum run requests of the operations that read roles
+   of the table, and the unit tests run the steps of the entry with
+   signatures of their own as well, which the dispatch table does not hold.
 3. **Lines.** One negative case over `max_output_bytes`, the property test
    of determinism from a fixed seed, with at least 1,000 cases, and for each
    kind of line a case of its fields.

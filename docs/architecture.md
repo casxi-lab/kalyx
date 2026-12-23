@@ -1584,8 +1584,8 @@ interval   = ( "Icc" | "Ico" | "Ioc" | "Ioo" ) ,
   nine fields: orders, degrees and root indices on `max_exponent`; the
   entries of the operand table and the checks of required roles on
   `max_work`; the sum of the bytes of the text operands on
-  `max_input_bytes`; scopes on `max_storage_bytes`; and nested operations
-  on `max_frames`.
+  `max_input_bytes`; scopes on `max_storage_bytes`; and the frames that
+  operations open on `max_frames`.
 - **The command-line program** of 0.2 reaches only the operations that read
   no more than the variable and the input.
 
