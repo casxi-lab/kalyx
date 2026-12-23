@@ -1107,8 +1107,9 @@ The program `kalyx` runs requests of the command entry and writes the
 [output line](#output-lines) of each to standard output, through
 `kalyx::command::serialize` only. Its arguments and the fields of its
 input lines are not part of the grammar of expressions: the program splits
-them into the operation, the variable, the input and the limits of a
-request, and the input is read by the grammar alone.
+them into the operation, the variable, the input, the operands by role and
+the limits of a request, and only the texts of the input and the operands
+are read as each operation states.
 
 **Forms.** The arguments after the program name take one of these forms,
 where `[OPTS]` stands for zero or more pre-operation options
@@ -1121,10 +1122,11 @@ of the forms and rules of this section are not implemented yet:
 | --- | --- |
 | none | Line mode: one stateless request per line of standard input. |
 | `--version` | Writes `kalyx` and the version of the package, such as `kalyx 0.3.0`, and a line feed. |
-| `--help` or `-h` | Writes the usage text. |
+| `--help` or `-h` | Writes the usage text and, from the dispatch table, each operation with its operands and one line on what it computes. |
 | `[--limits LIMITS] [--work N] [--deadline DURATION] repl` | Interactive REPL: dispatches to the companion `kalyx-repl` executable (using Unix `exec` image replacement), running stateful requests through `Session::execute` with the given per-request default limits and deadline. Rejects `--var`, `--operand` and trailing positional arguments as usage errors. |
 | `[OPTS] OPERATION INPUT` | Argument mode: the request of `OPERATION` on `INPUT` (with the variable from `--var`, or empty if omitted). |
 | `[OPTS] OPERATION VARIABLE INPUT` | Argument mode: the request of `OPERATION` on `INPUT` in `VARIABLE`, such as `expand x '(x+1)^2'`. |
+| `[OPTS] OPERATION` | Argument mode for an operation that reads no input, which is `poly-ring` only: its request, with the empty input. |
 
 `LIMITS` has the format of the `limits` column of the
 [answer vectors](../vectors/README.md#format): `-` for the default limits,
@@ -1154,7 +1156,8 @@ Options are read only before the operation (or `repl`): every argument
 after the operation is an operand, so `kalyx eval -2` evaluates $-2$. Here
 a "recognized command" means an operation name in the single dispatch
 table, and a "required operand" means positional `INPUT` (when required by
-the operation's signature) or any role marked `required` in its signature.
+the operation's signature) or any role marked `required` in its signature,
+also one that may be repeated, such as `binding` of `subs`.
 Starting argument mode or a REPL line with a recognized command name while
 omitting a required operand is a usage error (status `2`); note that this
 changes release 0.2 argument-mode behavior, where passing a recognized

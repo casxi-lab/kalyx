@@ -7,7 +7,7 @@ conflict rules, explicit-unit deadlines over injected clocks, repeatable role
 operands, the optional fifth field of line mode, `kalyx repl` subcommand
 dispatch, three-entry `serialize` byte parity, whole-line diagnostic span
 boundaries, missing-operand usage error scope, and zero-allocation command
-introspection ahead of the release 0.3 implementation.
+introspection.
 
 The [architecture](../../architecture.md#release-01) places the command-line
 program (`src/main.rs`) at the top level of the repository (tier A0), and
@@ -34,28 +34,30 @@ literal that is `-h`, starts with `-h=`, or, without white space, is exactly
 of the program; the head of that file states which parsers the check does not
 see. A second test there,
 `main_alone_reads_the_arguments_of_the_process`, checks that only `main` reads
-the arguments of the process. The other extensions specified in this contract
-have no implementation yet and are planned for release 0.3: the fifth line-mode
-field `OPERANDS`, `kalyx repl` subcommand dispatch, the usage error for a
-missing required role, the help generated from the dispatch table, and the
-read-only `kalyx::command` metadata API.
+the arguments of the process. The
+[metadata API](#read-only-dispatch-table-metadata-api) is implemented in
+`src/command/metadata.rs`; the program writes its help from it and checks by it
+that argument mode has every required operand. The fifth line-mode field
+`OPERANDS`, the whole-line spans in diagnostics and the `kalyx repl` subcommand
+have no implementation yet and are planned for release 0.3;
+[current deviations](#current-deviations) says what the program does today.
 
 ## Scope
 
-- **Included in release 0.3 (planned).**
+- **Included in release 0.3.**
   - A single pre-operation option-parsing function in `src/main.rs` handling
     `--limits`, `--work`, `--var`, `--deadline`, and repeatable `--operand`
     with strict conflict errors (exit `2`) and one unified invalid `--work`
     diagnostic.
   - The `kalyx [OPTS] repl` subcommand dispatching to the companion
     `kalyx-repl` binary via Unix `exec` image replacement (with non-Unix
-    fallback).
+    fallback; planned).
   - Backward-compatible stateless line mode extending the four tab-separated
     fields of release 0.2 with an optional fifth field `OPERANDS` carrying
-    escaped `ROLE=TEXT` entries.
-  - Three-entry byte-identical stdout output through `kalyx::command::serialize`,
-    whole-line diagnostic spans confined to stderr and REPL prompts, and
-    missing-operand usage error rules for argument mode and the REPL.
+    escaped `ROLE=TEXT` entries (planned).
+  - Three-entry byte-identical stdout output through `kalyx::command::serialize`
+    and missing-operand usage error rules for argument mode and the REPL.
+  - Whole-line diagnostic spans confined to stderr and REPL prompts (planned).
   - Public, static, zero-allocation read-only dispatch-table metadata API in
     `kalyx::command` (`OperationMeta`, `RoleMeta`, `RolePresence`,
     `operations`, `operation`).
@@ -82,7 +84,7 @@ operands such as `kalyx eval -2` evaluate `-2` unambiguously without needing a
 | Option | Format and rules | Conflict and error behavior (exit `2`) |
 | --- | --- | --- |
 | `--limits SPEC` | `-` or empty for `Limits::new()`, or `;`-separated `field=value` over the nine `Limits` fields plus `work` as an alias for `max_work` (`value` is unsigned decimal `u64` without sign). No field may be set twice, and `work=` and `max_work=` may not both appear in one `SPEC`. | Unknown field, duplicate field, simultaneous `work=` and `max_work=`, invalid number, or repeated `--limits` fails with exit `2`. |
-| `--work N` | Shorthand for `max_work=N` (`N` is unsigned decimal `u64` without sign). | Combining `--work` with `--limits` setting `work=` or `max_work=` in either order fails with exit `2` (never silent last-wins override). Every invalid `--work` value (missing, empty, signed, non-decimal, overflow) reports one unified usage error message with exit `2`. |
+| `--work N` | Shorthand for `max_work=N` (`N` is unsigned decimal `u64` without sign). | Combining `--work` with `--limits` setting `work=` or `max_work=` in either order fails with exit `2` (never silent last-wins override). Every invalid `--work` value (missing, empty, signed, non-decimal, overflow) reports one unified usage error message with exit `2`. A repeated `--work` fails with exit `2`. |
 | `--var NAME` | Supplies `Request::variable` in argument mode. | Combining `--var NAME` with a positional `VARIABLE` (`[OPTS] OPERATION VARIABLE INPUT`) or repeating `--var` fails with exit `2`. Rejected before `repl`. |
 | `--deadline DURATION` | Explicit `<u64>(ns\|us\|ms\|s)` per [convention 17](../../conventions/public-api.md#17-no-implicit-conventions). Converted to nanoseconds and applied to each request via an injected `Clock`/`MonotonicClock` and `Context::with_observers(...).with_timeout(nanos)`; never reads `SystemTime`. | Bare integer without a unit suffix, unknown unit, signed/empty value, overflow beyond `u64` nanoseconds, or repeated `--deadline` fails with exit `2`. |
 | `--operand ROLE=TEXT` | Repeatable. Splits at the first `=` and appends `Operand::new(role, text)` to `Request::operands` in command-line order, supporting all role-bearing operations. | Missing `=`, empty `ROLE`, or use before `repl` fails with exit `2`. |
@@ -100,6 +102,9 @@ operands such as `kalyx eval -2` evaluate `-2` unambiguously without needing a
   One-shot stateless argument mode executing through `kalyx::execute` with all
   request versions set to `0` and writing stdout solely via
   `kalyx::command::serialize`.
+- **`[OPTS] OPERATION`:** The same with an empty `INPUT`, only for an
+  operation of the dispatch table that reads no input (`poly-ring`). An `INPUT`
+  that such an operation is given is ignored.
 - Any unknown option, non-UTF-8 argument, or form with more than two positional
   operands after `OPERATION` is a usage error (exit `2`).
 
@@ -181,8 +186,10 @@ OPERATION\tVARIABLE\tINPUT\tLIMITS[\tOPERANDS]
   with a recognized command (an operation present in
   `kalyx::command::operations()`) while omitting a required operand (positional
   `INPUT` when `reads_input()` is `true`, or any role with
-  `RolePresence::Required`) fails before execution as a usage error (status `2`,
-  stderr diagnostic, zero fallback to another operation).
+  `RolePresence::Required` or `RolePresence::RequiredRepeatable`) fails before
+  execution as a usage error (status `2`, stderr diagnostic, zero fallback to
+  another operation). The diagnostic names the missing roles. An operand whose
+  text is empty is not missing: the command entry reads it.
   - **Release 0.2 to 0.3 argument-mode change.** In release 0.2, invoking a
     recognized command in argument mode with `INPUT` present while omitting a
     required role forwarded the request to `execute`, which failed at step 4
@@ -217,6 +224,7 @@ pub enum RolePresence {
     Required,
     Optional,
     Repeatable,
+    RequiredRepeatable,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -246,17 +254,46 @@ pub fn operation(name: &str) -> Option<&'static OperationMeta>;
 ```
 
 - `RolePresence` is `#[non_exhaustive]` and registered in
-  `api/public-enums.txt`.
+  `api/public-enums.txt`. `Required` is exactly one operand of the role,
+  `Optional` at most one, `Repeatable` any number, zero included, and
+  `RequiredRepeatable` one or more, as the role `binding` of `subs` takes them.
+  They are the presences that the signatures of the dispatch table use.
+- `RoleMeta::start_symbol()` names how the text of the role is read. For a text
+  that the grammar reads, it is the
+  [start symbol](../../semantics.md#grammar) (`input`, `scope_input`,
+  `condition_input`, `set_input` or `field_input`). For any other text it is one
+  of eight names, which are not start symbols:
+
+  | Name | What the text is |
+  | --- | --- |
+  | `property` | the keyword of an assumption property, such as `positive` |
+  | `symbols` | distinct symbol names separated by commas, or none |
+  | `monomial_order` | `lex`, `grlex` or `grevlex` |
+  | `binding` | `NAME = VALUE`, where `VALUE` is an expression or, for `approx`, also a ball literal |
+  | `u32`, `usize` | the decimal digits of a number of that Rust type, without a sign |
+  | `rounding` | `nearest`, `down`, `up`, `zero` or `away` |
+  | `precision` | a number of bits, or the display text of a `precision` value |
+
+  The role `scope` of `approx` is `scope_input` and takes `-` for the empty
+  scope as well.
+- `requires_session()` is `false` for every operation of the table today: no
+  [session-only operation](../command/contract.md#the-dispatch-table) is
+  implemented yet.
 - `operations()` returns one entry per operation in the single dispatch table
   in canonical dispatch-table order, with zero heap allocation and zero global
   mutable state.
+- The metadata of an operation comes from its entry in the dispatch table and
+  from its signature, and an operation without its variable, input, version and
+  summary does not compile, so there is no second table to keep in step.
 - `operation(name)` performs an exact byte-for-byte lookup (no trimming, case
   folding, or prefix matching) and returns `None` for any unknown name.
 
-## Testing obligations (planned)
+## Testing obligations
 
-When the release 0.3 CLI and metadata extensions land, their test suites must
-cover:
+The unit tests of `src/main.rs`, `tests/cli.rs`, `tests/root_names.rs`,
+`tests/slices.rs` and `src/command/tests.rs` cover the items below, but for the
+parts marked planned, which the changes that implement the fifth line-mode
+field, the whole-line spans and `kalyx repl` cover:
 
 1. **Single option parser and conflict matrix.** Mechanical check that
    `src/main.rs` has exactly one option-parsing function; tests for negative
@@ -266,27 +303,51 @@ cover:
    four units (`ns`, `us`, `ms`, `s`) under an injected fake clock plus
    rejection of bare integers, and repeatable `--operand ROLE=TEXT`.
 2. **Line mode fifth field and backward compatibility.** All 58 cases of
-   `vectors/r02.tsv` unchanged byte for byte; positive and negative tests for
-   `OPERANDS` escaping (`\\`, `\;`, `\t`, `\n`, `\r`), repeatable roles, empty
-   entries, invalid roles, unknown escapes, and lines with more than 5 fields.
+   `vectors/r02.tsv` unchanged byte for byte; and, planned, positive and
+   negative tests for `OPERANDS` escaping (`\\`, `\;`, `\t`, `\n`, `\r`),
+   repeatable roles, empty entries, invalid roles, unknown escapes, and lines
+   with more than 5 fields; and, planned, a comparison that whole-line spans
+   in diagnostics leave the bytes of the result lines unchanged.
 3. **Missing-operand scope and exit codes.** Argument-mode missing `INPUT` and
-   missing required role returning exit `2`, unrecognized operation with 1 or 2
+   missing required role returning exit `2` for every operation that has one,
+   unrecognized operation with 1 or 2
    operands returning exit `1` (`Unsupported`), unrecognized operation with 0
    or 3 operands returning exit `2`, and line-mode `< 4` fields unchanged.
-4. **`kalyx repl` dispatch and metadata API.** Forwarding `--limits`, `--work`,
-   and `--deadline` to `kalyx-repl`, rejecting `--var`/`--operand`/extra
-   arguments (exit `2`), missing `kalyx-repl` returning exit `3` with
-   actionable stderr guidance, and exact parity between
-   `kalyx::command::operations()` and the single dispatch table plus
-   `compile_fail,E0004` on `RolePresence`.
+4. **Metadata API and help.** Exact parity between
+   `kalyx::command::operations()`, the single dispatch table and the operation
+   index of the command entry, `compile_fail,E0004` on `RolePresence`, and a
+   help that lists every operation, with a negative test for each that is left
+   out.
+5. **`kalyx repl` dispatch (planned).** Forwarding `--limits`, `--work`, and
+   `--deadline` to `kalyx-repl`, rejecting `--var`/`--operand`/extra arguments
+   (exit `2`), and missing `kalyx-repl` returning exit `3` with actionable
+   stderr guidance.
+6. **The rows of the earlier program.** The command-line cases of the
+   [full vectors](../../../vectors/README.md#rows-that-run-through-the-program)
+   about usage errors, options and the help, with the reason of each
+   difference.
 
 ## Extractability
 
 `src/main.rs` is a top-level command-line binary at tier A0 with no A3 upgrade
-planned, and the read-only metadata API in `kalyx::command` is planned for tier
-A1 alongside [command entry](../command/contract.md#extractability). This
+planned, and the read-only metadata API in `kalyx::command` is at tier A1
+alongside [command entry](../command/contract.md#extractability). This
 contract has no `paths` block.
 
 ## Current deviations
 
-None.
+Three parts of this contract are not implemented yet:
+
+- **The fifth field of line mode.** The program reads up to four fields. A line
+  with a fifth field, also an empty one, is not a request: it has a diagnostic
+  and status `2`. An operation that requires a role therefore runs in argument
+  mode or through the library only.
+- **Whole-line spans in diagnostics.** A diagnostic states the problem and, in
+  line mode, the number of the line, without a span. The only span that the
+  program writes is the one in the result line of an error, in bytes of the
+  operand.
+- **`kalyx repl`.** The dispatch table holds no operation `repl`, so
+  `kalyx repl` is an operation without an input, a usage error with status `2`,
+  and `kalyx repl INPUT` a request that fails with `Fault(Unsupported)`. The
+  help does not list it. There is no REPL yet, so no program follows what this
+  contract states for it.
