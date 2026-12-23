@@ -476,8 +476,16 @@ fn help_writes_the_usage_to_standard_output() {
         assert!(text.contains(option), "{option}");
     }
     for operation in operations() {
-        let line = format!("\n  {} ", operation.name());
-        assert!(text.contains(&line), "{}", operation.name());
+        // `session-vars` reads neither an input nor a role, so its line of the
+        // list is its name alone.
+        let line = format!("\n  {}", operation.name());
+        assert!(
+            [' ', '\n']
+                .iter()
+                .any(|end| text.contains(&format!("{line}{end}"))),
+            "{}",
+            operation.name()
+        );
     }
     let short = run(&["-h"], b"");
     assert_eq!(status(&short), 0);
