@@ -450,22 +450,24 @@ Aeneas translate them from `src/error.rs`:
 | --- | --- |
 | `SettleRefines`, `EvaluationStopRefines` | The two boundaries return normally on every run, for every type of its values, with the outcome that the specification gives |
 | `HaltFromRefines` | `From<Error> for Halt` returns normally for every error, with the halt that holds the same error |
-| `CapMessageRefines` | The text that `Cap::message` passes to `String::from` is the fixed text of the cap |
-| `ErrorAbstractionFaithful` | The reading of the extracted types as types of the specification keeps the five parts of an error, the five states and the caps apart |
+| `CapMessageRefines` | `Cap::message` passes the fixed text of the cap to `String::from` and does nothing else; whether that call returns, and with which text, is not stated |
+| `ErrorAbstractionFaithful` | The reading of the extracted types as types of the specification keeps the five parts of an error and the five states apart |
 | `FrozenVectorWitnesses` | The four functions on 13 written-out inputs |
 
 The extraction leaves `String::from` without a definition, and nothing is
-assumed about it, so that it returns the text that it is given is trusted, not
-proved. That `?` runs nothing after a halt is stated about the specification
-alone, since it concerns no function of the core. `verification/statements.json`
-registers all statements with their theorems, which are in
+assumed about it, so that it returns normally, with the text that it is given,
+is trusted, not proved. That `?` runs nothing after a halt is stated about the
+specification alone, since it concerns no function of the core.
+`verification/statements.json` registers all statements with their theorems,
+which are in
 [`verification/Kalyx/Proofs/ResultStates/`](../../../verification/Kalyx/Proofs/ResultStates),
 and records the state of each: those about the specification are proved, and
 those of the refinement are planned, so the four functions stay
 [open obligations](#open-obligations). The modules of
 [`verification/Kalyx/SpecTests/ResultStates/`](../../../verification/Kalyx/SpecTests/ResultStates)
-hold 26 tests of the specification and check the extracted functions on the 13
-inputs of the witnesses, all when they are built.
+hold 26 tests of the specification, check the extracted functions on the 13
+inputs of the witnesses, and compare the constructors of the extracted types
+with those of the specification by name, all when they are built.
 
 ## Kinds of the earlier implementation
 

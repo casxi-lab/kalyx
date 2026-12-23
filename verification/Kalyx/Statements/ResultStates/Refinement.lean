@@ -57,16 +57,19 @@ difference:
   they agree in the field that holds that part, and in all five parts, which is
   what "the same error" means (`SameErrorHasFiveParts`), exactly when they are
   the same error;
-* the five states and the caps stay apart, and each state and each cap of the
-  specification is one of the code;
+* the five states stay apart, and each state and each cap of the specification
+  is one of the code; two caps would have to stay apart as well, but there is
+  only one so far;
 * halts, runs and results that differ stand for halts, runs and results that
   differ, for every type of their values.
 
 It rejects a representation that leaves out a part of an error, such as its span
-or the scope of an exceeded limit, that shortens the cause frames, that sends
-two states to one or that forgets at which cap a run stopped. Under such a
-representation the statements below would hold for functions that lose the same
-part. -/
+or the scope of an exceeded limit, that shortens the cause frames or that sends
+two states to one. Under such a representation the statements below would hold
+for functions that lose the same part. It allows one that exchanges two
+constructors, such as two fault kinds, and loses nothing: the vectors below and
+the checks of `Kalyx.SpecTests.ResultStates.Vectors` compare the constructors by
+name. -/
 def ErrorAbstractionFaithful : Prop :=
   (forall e1 e2 : error.Error,
     ((errorOf e1).kind = (errorOf e2).kind /\ (errorOf e1).exceeded = (errorOf e2).exceeded <->

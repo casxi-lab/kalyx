@@ -18,6 +18,9 @@ is compared by its five parts, each written out.
 `Cap::message` cannot be run, since `String::from`, which it calls, is an
 external function without a definition. The kernel checks instead which text it
 passes to `String::from`, by unfolding `Cap::message`.
+
+The vectors meet only some of the constructors of the extracted types, so the
+last section compares the others by name.
 -/
 
 namespace Kalyx.SpecTests.ResultStates.Vectors
@@ -141,5 +144,44 @@ private meta def exhaustedByValue : error.Error :=
 #guard partsOf (errorOf { zeroDivision with frames := Slice.new _ }) != zeroDivisionParts
 #guard partsOf (errorOf exhaustedByValue) != exhaustedParts
 #guard partsOf (errorOf { zeroDivision with message := "" }) != zeroDivisionParts
+
+/-! ## Each constructor stands for the one of its name
+
+A representation that exchanges two names loses nothing, so
+`ErrorAbstractionFaithful` allows it, and a vector finds it only in the
+constructors that it meets. The checks below read constructors of the extracted
+types, whose names begin with a capital letter, and compare each with the one of
+the specification written out for it. They take every constructor that no vector
+meets, and list the enumerations in full. -/
+
+/-- The values `code` stand under `of` for the values `spec`, in that order. -/
+private meta def named {A B : Type} [BEq B] (of : A -> B) (code : List A) (spec : List B) : Bool :=
+  code.map of == spec
+
+-- The 16 fault kinds.
+#guard named faultKindOf
+  [.Syntax, .UnknownSymbol, .DivisionByZero, .NonIntegerExponent, .NotPolynomial, .Unsupported,
+    .Internal, .OutsideDomain, .VariableMismatch, .InvalidInterval, .ContradictoryAssumptions,
+    .InvalidBinding, .StaleEnvironment, .DimensionMismatch, .InvalidEncoding, .VerificationFailure]
+  [.syntax, .unknownSymbol, .divisionByZero, .nonIntegerExponent, .notPolynomial, .unsupported,
+    .internal, .outsideDomain, .variableMismatch, .invalidInterval, .contradictoryAssumptions,
+    .invalidBinding, .staleEnvironment, .dimensionMismatch, .invalidEncoding, .verificationFailure]
+
+-- The 9 fields of the limits.
+#guard named limitFieldOf
+  [.Work, .InputBytes, .OutputBytes, .Depth, .Nodes, .StorageBytes, .IntegerBits, .Exponent,
+    .Frames]
+  [.work, .inputBytes, .outputBytes, .depth, .nodes, .storageBytes, .integerBits, .exponent,
+    .frames]
+
+-- The 2 forms of a limit, the 3 scopes and the 3 forms of an amount.
+#guard named limitIdOf [.Field .Work, .Parameter "terms"] [.field .work, .parameter "terms"]
+#guard named limitScopeOf [.Value, .Frame, .Temporary] [.value, .frame, .temporary]
+#guard named limitAmountOf [.Used 1#u64, .Required 2#u64, .Bound 3#u64]
+  [.used 1, .required 2, .bound 3]
+
+-- The 2 request failures without an exceeded limit.
+#guard named causeOf [.Cancelled, .DeadlineExceeded]
+  [.request .cancelled, .request .deadlineExceeded]
 
 end Kalyx.SpecTests.ResultStates.Vectors
