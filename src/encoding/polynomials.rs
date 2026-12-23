@@ -461,7 +461,11 @@ impl WirePolynomial {
 }
 
 /// Rejects a degree that is not above the one before it.
-fn check_ascending_degree(previous: Option<u64>, degree: u64) -> Result<()> {
+///
+/// # Errors
+///
+/// `Fault(InvalidEncoding)`.
+pub(super) fn check_ascending_degree(previous: Option<u64>, degree: u64) -> Result<()> {
     match previous {
         Some(previous) if degree <= previous => {
             Err(invalid("the degrees of a polynomial are not ascending"))

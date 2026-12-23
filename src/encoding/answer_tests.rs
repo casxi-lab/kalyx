@@ -5,6 +5,7 @@
 //! [`term_tests`](super::term_tests) and those of the limits in
 //! [`term_boundary_tests`](super::term_boundary_tests) cover these kinds too.
 
+use super::algebra::FactorizationFields;
 use super::answers::read_fields;
 use super::root_lists::ComplexRootFields;
 use super::term_tests::{check_round_trip, hex, value_of};
@@ -12,12 +13,13 @@ use super::tests::{
     assert_rejected, context_with, decoded, default_context, encoded, exceeded_field, fault,
 };
 use super::*;
+use crate::algebra::{FACTOR_MAX_PRIMES, Factorization, factor_univariate};
 use crate::coefficient::Rationals;
 use crate::context::Storage;
 use crate::polynomial::{Polynomial, PolynomialRing};
 use crate::real_roots::isolate_complex_roots;
 use crate::test_support::Sequence;
-use crate::{Limits, parse};
+use crate::{Limits, Settled, parse};
 
 // ---------------------------------------------------------------------------
 // Values
@@ -60,6 +62,22 @@ pub(super) fn complex_roots(source: &str) -> Value {
     complex_roots_of(&expand(source))
 }
 
+fn settled<T>(result: Result<Settled<T>>) -> T {
+    let Settled::Value(value) = result.unwrap() else {
+        panic!("the search gave up");
+    };
+    value
+}
+
+fn factorization_of(polynomial: &Polynomial<Rationals>) -> Value {
+    let factors = factor_univariate(&line(), polynomial, &mut default_context());
+    value_of("factorization", settled(factors))
+}
+
+fn factorization(source: &str) -> Value {
+    factorization_of(&expand(source))
+}
+
 /// A value of the kind `name` that is built in one of two orders. The value is
 /// the same for both.
 pub(super) fn built(name: &str, reversed: bool) -> Value {
@@ -69,6 +87,10 @@ pub(super) fn built(name: &str, reversed: bool) -> Value {
             false,
             reversed,
         )),
+        "factorization" => {
+            let factors = ["3", "x - 1", "x - 1", "x^2 + 1"];
+            factorization_of(&combined(&factors, true, reversed))
+        }
         _ => panic!("no value of the kind {name}"),
     }
 }
@@ -76,7 +98,7 @@ pub(super) fn built(name: &str, reversed: bool) -> Value {
 /// Values without the parts that the values of [`built`] have: lists and sets
 /// without an entry, and polynomials that are 0 or constant.
 pub(super) fn edges() -> Vec<Value> {
-    vec![complex_roots("3")]
+    vec![complex_roots("3"), factorization("0"), factorization("3")]
 }
 
 /// A random value of the kind `name`.
@@ -85,6 +107,7 @@ pub(super) fn random_value(name: &str, random: &mut Sequence) -> Value {
     let positive = b.abs() + 1;
     match name {
         "complex-roots" => complex_roots(&format!("(x - {positive})*(x^2 + ({a})*x + 15 + ({c}))")),
+        "factorization" => factorization(&format!("{positive}*(x + ({a}))^2*(x^2 + ({c}))")),
         _ => panic!("no value of the kind {name}"),
     }
 }
@@ -140,6 +163,26 @@ fn complex_list(entries: &[(u64, Vec<u8>)]) -> Vec<u8> {
     message(&[0x12], &fields)
 }
 
+/// A polynomial with these `(degree, coefficient)` pairs.
+fn terms(pairs: &[(u64, i64)]) -> Vec<u8> {
+    let mut bytes = uint(pairs.len() as u64);
+    for (degree, coefficient) in pairs {
+        bytes.extend(uint(*degree));
+        bytes.extend(whole(*coefficient));
+    }
+    bytes
+}
+
+/// The factors with these multiplicities and pairs of a polynomial in `x`, in a
+/// payload of the kind `tag`.
+fn factor_list(tag: u8, leading: i64, factors: &[(u64, &[(u64, i64)])]) -> Vec<u8> {
+    let mut fields = vec![name("x"), whole(leading), uint(factors.len() as u64)];
+    for (multiplicity, pairs) in factors {
+        fields.extend([uint(*multiplicity), terms(pairs)]);
+    }
+    message(&[tag], &fields)
+}
+
 /// Reads the fields of `bytes`, the encoding of one of the kinds of this module,
 /// and does not validate them again.
 fn read_only(bytes: &[u8], context: &mut Context) -> Result<()> {
@@ -147,6 +190,7 @@ fn read_only(bytes: &[u8], context: &mut Context) -> Result<()> {
     let length = reader.size(LimitField::InputBytes, context)?;
     let payload = reader.take(length)?;
     match bytes[1] {
+        0x07 => read_fields::<FactorizationFields>(payload, context).map(drop),
         0x12 => read_fields::<ComplexRootFields>(payload, context).map(drop),
         tag => panic!("the tag {tag:02X} is of another module"),
     }
@@ -159,6 +203,15 @@ fn assert_rejected_last(inputs: &[(&str, Vec<u8>)]) {
         assert!(read.is_ok(), "{reason}: {read:?}");
         let result = decode_value(bytes, &mut default_context());
         assert_eq!(fault(result), FaultKind::InvalidEncoding, "{reason}");
+    }
+}
+
+/// Checks that every input has a field that is rejected where it is read.
+fn assert_rejected_while_reading(inputs: &[(&str, Vec<u8>)]) {
+    for (reason, bytes) in inputs {
+        let read = read_only(bytes, &mut default_context());
+        assert_eq!(fault(read), FaultKind::InvalidEncoding, "{reason}");
+        assert_rejected(bytes, FaultKind::InvalidEncoding);
     }
 }
 
@@ -178,12 +231,20 @@ fn assert_accepted(bytes: &[u8]) -> Value {
 type Example = (Value, &'static str, Option<(u64, u64)>);
 
 fn examples() -> Vec<Example> {
-    vec![(
-        complex_roots("x^2*(x^2 + 1)"),
-        "01 12 26 FF 01 FF 78 03 FF 01 FF 02 FF 01 FF FF 00 01 FF 01 FF FF 02 FF 01 FF FF FF \
+    vec![
+        (
+            factorization("3*(x - 1)^2*(x + 1)"),
+            "01 07 2C FF 01 FF 78 00 03 FF 01 FF 02 FF 02 FF 02 FF FF 01 01 FF 01 FF 01 FF 00 01 \
+             FF 01 FF 01 FF 02 FF FF 00 01 FF 01 FF 01 FF 00 01 FF 01 FF",
+            Some((13, 55)),
+        ),
+        (
+            complex_roots("x^2*(x^2 + 1)"),
+            "01 12 26 FF 01 FF 78 03 FF 01 FF 02 FF 01 FF FF 00 01 FF 01 FF FF 02 FF 01 FF FF FF \
              01 FF 02 FF 01 FF FF 00 01 FF 01 FF 01 FF",
-        None,
-    )]
+            None,
+        ),
+    ]
 }
 
 #[test]
@@ -223,6 +284,18 @@ fn rejected_examples() -> Vec<RejectedExample> {
     let no_frame = defaults.with_max_frames(0);
     vec![
         (
+            "01 07 1B FF 01 FF 78 00 01 FF 01 FF 01 FF 01 FF 02 FF FF 01 01 FF 01 FF 02 FF 00 01 \
+             FF 01 FF",
+            defaults,
+            None,
+        ),
+        (
+            "01 07 1B FF 01 FF 78 00 01 FF 01 FF 01 FF 01 FF 02 FF FF 01 01 FF 01 FF 02 FF 00 01 \
+             FF 01 FF",
+            no_frame,
+            Some(LimitField::Frames),
+        ),
+        (
             "01 12 13 FF 01 FF 78 01 FF 01 FF 02 FF 01 FF FF 00 01 FF 01 FF 01 FF",
             defaults,
             None,
@@ -252,17 +325,29 @@ fn a_reserved_name_is_rejected_before_anything_is_factored() {
     let square = number(2, &[(0, 1)], 0);
     let root = number(2, &[(0, 1)], 1);
     let inputs = |name: Vec<u8>| {
-        vec![message(
-            &[0x12],
-            &[
-                name.clone(),
-                uint(2),
-                uint(1),
-                square.clone(),
-                uint(1),
-                root.clone(),
-            ],
-        )]
+        vec![
+            message(
+                &[0x12],
+                &[
+                    name.clone(),
+                    uint(2),
+                    uint(1),
+                    square.clone(),
+                    uint(1),
+                    root.clone(),
+                ],
+            ),
+            message(
+                &[0x07],
+                &[
+                    name.clone(),
+                    whole(1),
+                    uint(1),
+                    uint(1),
+                    terms(&[(0, 1), (2, 1)]),
+                ],
+            ),
+        ]
     };
     for (bytes, reserved) in inputs(name("ab")).iter().zip(inputs(name("pi"))) {
         assert_accepted(bytes);
@@ -371,4 +456,68 @@ fn a_list_of_equal_real_parts_costs_the_same_on_both_sides_of_the_integer_limit(
         (value.storage(), context.work_used())
     });
     assert_eq!(outcomes, [outcomes[2]; 3]);
+}
+
+// ---------------------------------------------------------------------------
+// Factorizations and square-free decompositions
+
+const X: &[(u64, i64)] = &[(1, 1)];
+const X_PLUS_1: &[(u64, i64)] = &[(0, 1), (1, 1)];
+
+#[test]
+fn a_factorization_without_a_factor_counts_the_name_of_its_variable() {
+    for (source, leading) in [("0", 0), ("3", 3)] {
+        for (tag, value) in [(0x07, factorization(source))] {
+            assert_eq!(encoded(&value), factor_list(tag, leading, &[]));
+            let number = Rational::from(leading).storage();
+            let cost = Storage::new(number.nodes, number.bytes + 1);
+            assert_eq!(value.storage(), cost);
+            check_round_trip(&value);
+        }
+    }
+}
+
+#[test]
+fn factors_that_are_not_canonical_or_not_irreducible_are_rejected() {
+    let list = |factors| factor_list(0x07, 1, factors);
+    assert_accepted(&list(&[(2, X), (1, X_PLUS_1)]));
+    let inputs = [
+        ("factors out of order", list(&[(1, X_PLUS_1), (2, X)])),
+        ("a factor twice", list(&[(1, X), (1, X)])),
+        ("the square of a factor", list(&[(1, &[(2, 1)])])),
+        (
+            "the product of two quadratic factors",
+            list(&[(1, &[(0, 4), (4, 1)])]),
+        ),
+    ];
+    assert_rejected_last(&inputs);
+}
+
+#[test]
+fn a_factor_that_is_not_monic_or_constant_is_rejected_where_it_is_read() {
+    for tag in [0x07] {
+        let list = |factors| factor_list(tag, 1, factors);
+        assert_rejected_while_reading(&[
+            ("the multiplicity 0", list(&[(0, X)])),
+            ("the leading coefficient 2", list(&[(1, &[(0, 1), (1, 2)])])),
+            ("the factor 1", list(&[(1, &[(0, 1)])])),
+            ("the factor 0", list(&[(1, &[])])),
+            ("degrees out of order", list(&[(1, &[(1, 1), (0, 1)])])),
+            ("a factor of 0", factor_list(tag, 0, &[(1, X)])),
+        ]);
+    }
+}
+
+#[test]
+fn a_factor_whose_factorization_gives_up_is_not_known_to_be_irreducible() {
+    // $x^5 - 2$ needs the fifth prime.
+    let (ring, factor) = (line(), expand("x^5 - 2"));
+    let built = |max_primes| {
+        let (leading, context) = (Rational::from(1_i64), &mut default_context());
+        let factors = std::slice::from_ref(&factor);
+        Factorization::from_factors(&ring, leading, &[1], factors, max_primes, context).unwrap()
+    };
+    assert!(built(4).is_none());
+    assert!(built(FACTOR_MAX_PRIMES).is_some());
+    check_round_trip(&factorization("x^5 - 2"));
 }

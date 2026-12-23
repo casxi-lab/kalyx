@@ -245,6 +245,46 @@ pub struct Factorization {
 }
 
 impl Factorization {
+    /// The factorization in `ring` with the constant `leading` and `factors`,
+    /// monic polynomials of degree at least 1, each with one of the
+    /// `multiplicities`, all at least 1, or `None` when there is none: the
+    /// factors are not in strictly ascending canonical order or one of them is
+    /// reducible. Every factor is factored with at most `max_primes` primes,
+    /// which gives its certificate.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`factor_univariate`].
+    pub(crate) fn from_factors(
+        ring: &PolynomialRing<Rationals>,
+        leading: Rational,
+        multiplicities: &[u64],
+        factors: &[Polynomial<Rationals>],
+        max_primes: u64,
+        context: &mut Context,
+    ) -> Result<Option<Self>> {
+        let mut certified: Vec<IrreducibleFactor> = Vec::with_capacity(factors.len());
+        for (factor, &multiplicity) in factors.iter().zip(multiplicities) {
+            if let Some(last) = certified.last()
+                && compare_canonical_polynomial(last.factor(), factor, context)? != Ordering::Less
+            {
+                return Ok(None);
+            }
+            let Some(only) = irreducible_factorization(ring, factor, max_primes, context)? else {
+                return Ok(None);
+            };
+            certified.extend(only.factors.into_iter().map(|entry| IrreducibleFactor {
+                multiplicity,
+                ..entry
+            }));
+        }
+        Ok(Some(Self {
+            variable: Box::from(ring.variable()),
+            leading,
+            factors: certified,
+        }))
+    }
+
     /// The variable name of the polynomial ring in which this factorization
     /// was computed.
     #[must_use]
