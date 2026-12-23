@@ -83,7 +83,7 @@
 //! ```
 
 mod build;
-pub(crate) use build::{build_complex_root, build_real_root};
+pub(crate) use build::{SyntaxElement, SyntaxTerms, build_complex_root, build_real_root};
 mod lexer;
 #[cfg(test)]
 mod literal_tests;
@@ -100,6 +100,7 @@ use crate::coefficient::NumberField;
 use crate::real_roots::FieldElement;
 use crate::real_sets::RealSet;
 use crate::term::Term;
+use crate::value::Value;
 use crate::{Context, Result};
 
 /// The canonical value term of the expression `source`.
@@ -184,7 +185,7 @@ pub fn parse_binding(source: &str, context: &mut Context) -> Result<(String, Ter
 /// `source` is read in the `scope_input` grammar of `docs/semantics.md`: one
 /// or more comma-separated facts `identifier: property`, where each property
 /// is one of the nine mathematical property names of [`crate::assumptions::Property`].
-/// `:` is accepted only in this entry point.
+/// Only this grammar and that of [`parse_literal`] have `:`.
 ///
 /// # Errors
 ///
@@ -325,6 +326,50 @@ pub fn parse_field_element(source: &str, context: &mut Context) -> Result<FieldE
 fn parse_field_element_inner(source: &str, context: &mut Context) -> Result<FieldElement> {
     let element_tree = parser::read_field_element(source, context)?;
     build::build_field_element(source, element_tree, context)
+}
+
+/// The value of the literal `source`.
+///
+/// `source` is read in the `literal_input` grammar of `docs/semantics.md`: a
+/// list `[a, b]` or `list(a, b)`, a tuple `(a, b)`, `(a,)`, `()` or
+/// `tuple(a, b)`, a record `{name: a}` or `record(name: a)`, a map `{1: a}`,
+/// `{}` or `map(1: a)`, a string `"text"`, a truth value `true` or `false`, or
+/// an expression, and the same inside each container. An expression is a value
+/// of the kind `term`, in which every other name is a symbol. The two ways of
+/// writing a container give the same value.
+///
+/// Reading and building remain strictly separated: every syntax error, every
+/// repeated key and every limit of the parser fails during reading, before any
+/// element is built. The elements are then built from left to right, each
+/// before the container that holds it, and the first error is returned.
+///
+/// # Errors
+///
+/// - `Fault(Syntax)` for input outside `literal_input`, including malformed
+///   strings, tokens that are no key where a key stands, and trailing commas
+///   other than that of `(a,)`;
+/// - `Fault(InvalidBinding)` for a key that the same record or map has
+///   already;
+/// - `Fault(Unsupported)` for a truth value, a string or a collection that is
+///   an operand or an argument of an expression, and for a reserved name in a
+///   symbol-name slot;
+/// - the faults of building an expression, as [`parse`] returns them;
+/// - `ResourceLimit` with `max_depth` when the containers around an expression
+///   and the depth of its term together exceed it, with `max_nodes` or
+///   `max_storage_bytes` when the cost of the value does, and with the limits
+///   that the parser and the term core check;
+/// - `Cancelled`, `DeadlineExceeded`, and `Fault(Internal)`.
+pub fn parse_literal(source: &str, context: &mut Context) -> Result<Value> {
+    let mark = context.mark();
+    let result = parse_literal_inner(source, context);
+    context.restore(mark);
+    result
+}
+
+/// Runs Stage 1 reading and Stage 2 building for [`parse_literal`].
+fn parse_literal_inner(source: &str, context: &mut Context) -> Result<Value> {
+    let tree = parser::read_literal(source, context)?;
+    Value::from_literal(source, tree, context)
 }
 
 /// Parses `source` under `input` into a postorder syntax tree without building terms.
