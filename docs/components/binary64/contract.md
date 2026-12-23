@@ -744,11 +744,12 @@ embedded directly in `Primitives.Refines` (`PrimitiveRefinementBoundary`):
   `zero_add_zero` (`SpecialValueRules`) and by the signed-zero addition rule
   under `Primitives.Refines`.
 
-Because `src/binary64/primitive.rs` is cut during extraction and carries zero
-source mutants, hardware conformance to these three assumptions and rejection
-of these three faults are verified by the exact-rational oracle tests, explicit
-negative tests in `src/binary64/tests.rs` and `tests/binary64.rs`, and the
-`kalyx-symbols` compiled-artifact check.
+Because extraction cuts the functions of `src/binary64/primitive.rs`, no proof
+can reject an edit of their bodies, and no target registers a mutant there.
+Hardware conformance to these three assumptions and rejection of these three
+faults are verified by the exact-rational oracle tests, explicit negative tests
+in `src/binary64/tests.rs` and `tests/binary64.rs`, and the `kalyx-symbols`
+compiled-artifact check.
 
 ### Formal specification of neighbours, directed rounding, intervals and double-double numbers
 
@@ -807,6 +808,46 @@ src/binary64/interval.rs
 src/binary64/double_double.rs
 ```
 
+### Generated source mutants of the formal targets
+
+Besides the mutants that a target registers, `cargo xtask formal mutants` makes
+small edits of its own, such as another operator or another literal, in every
+function that the target lists in `proves` or `unclosed`. The lists in
+`verification/mutants/` record the hosted run `51445578337` on commit
+`740037bdc6e1df81d70ae6f50a7ad234eb01b7fd`:
+
+| Target | Generated | Rejected | Listed as survivors | Not translated |
+| --- | --- | --- | --- | --- |
+| `binary64-eft` | 71 | 47 | 23 | 1 |
+| `binary64-positive-normalization` | 21 | 21 | 0 | 0 |
+
+For `binary64-eft`, 33 more edits were not generated, because no text around
+them on their line occurs only once in the file. The one that was not translated
+puts `||` for `&&` in `less`, and the Lean code generated from it does not type
+check.
+
+Only 3 of the 23 listed survivors survive the proofs:
+
+- **3 edits are not rejected**, one each in `add`, `sub` and `mul` of
+  `src/binary64/primitive.rs`. Extraction cuts these functions, so the build
+  passes. Their behaviour is an
+  [assumption](#formal-primitive-assumptions-and-ieee-754-fault-coverage), which
+  no theorem can cover.
+- **20 edits are rejected by the proofs, although the list has them as
+  survivors.** They are in `sign_bit`, `is_nan`, `is_infinite`, `is_finite`,
+  `is_zero`, `negate` and `less`. Each build exits with 1, with its errors in a
+  helper lemma about the function, which the proof of `BitOperationsRefine` or
+  `ComparisonsRefine` uses. The tool counts an edit as rejected only when an
+  error falls inside the theorem of an obligation itself.
+
+All 23 are in functions that `binary64-eft` lists as `unclosed`, and for those
+the registry allows only the class `no-theorem`. `cargo xtask formal check`
+therefore names these functions as ones with "survivors that no theorem covers".
+For the 7 functions of `src/binary64.rs` that is not accurate:
+`BitOperationsRefine` and `ComparisonsRefine` prove that they agree with the
+specification. The reason of each of the 20 entries names the lemma that failed
+and a theorem of an obligation that uses it.
+
 ### Planned refinement targets for directed rounding and intervals
 
 The earlier implementation has one target for directed rounding and the
@@ -821,7 +862,7 @@ kalyx divides it into two targets, so that each has at most 30 mutants:
 A source mutant is one edit of the source that a proof of its target must
 reject. Neither target is registered in `verification/targets.json` yet: the
 tables below state what each target is to hold, and none of the mutants in them
-has been run on the code of kalyx. The 9 functions of `src/binary64.rs` in the
+has been run as a mutant of its target. The 9 functions of `src/binary64.rs` in the
 first table are already proved to agree with the specification: they are covered
 by `BitOperationsRefine`, `ComparisonsRefine` and `NeighboursRefine`, whose
 theorems belong to the formal target `binary64-eft`. That target lists them as

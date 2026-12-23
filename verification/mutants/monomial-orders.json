@@ -1,0 +1,43 @@
+{
+  "schema": 3,
+  "target": "monomial-orders",
+  "commit": "740037bdc6e1df81d70ae6f50a7ad234eb01b7fd",
+  "operators": [
+    "ordering",
+    "equality",
+    "arithmetic",
+    "bitwise",
+    "logical",
+    "negation",
+    "literal",
+    "condition",
+    "method"
+  ],
+  "runs": [
+    {
+      "run": "1798064381-7-0",
+      "run_id": "51445578337",
+      "operators": [
+        "ordering",
+        "equality",
+        "arithmetic",
+        "bitwise",
+        "logical",
+        "negation",
+        "literal",
+        "condition",
+        "method"
+      ],
+      "part": null,
+      "generated": 22,
+      "receipt_sha256": "ebb9fe7d989c770398792c435ea2ca9f98feac318d6e35ec9a91264f5dea776a",
+      "qualification_sha256": "beb3ea9cba91b171bf9c893dda5002fcc1c342c667127b5b21ff50249c1da69d"
+    }
+  ],
+  "generated": 22,
+  "killed": 22,
+  "unbuildable": 0,
+  "not_unique": 18,
+  "survivors": [],
+  "untranslated": []
+}
