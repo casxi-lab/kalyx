@@ -623,7 +623,7 @@
     },
     {
       "name": "binary64-eft",
-      "state": "planned",
+      "state": "formal",
       "budget": 1800,
       "module": "Binary64Eft",
       "feature": null,
@@ -927,7 +927,7 @@
     },
     {
       "name": "binary64-positive-normalization",
-      "state": "planned",
+      "state": "formal",
       "budget": 1800,
       "module": "Binary64Normalization",
       "feature": null,
