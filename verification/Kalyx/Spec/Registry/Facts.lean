@@ -8,19 +8,21 @@ public import Mathlib.Analysis.SpecialFunctions.Pow.Real
 # Function registry: what a label states
 
 A2 specification of the meaning of the labels of the function registry
-(`docs/components/registry/contract.md`, "Domain, cuts and branch" to "Output
-names, dimensions and analyticity"). `Label.Holds key label` is what the label
-states when the record `key` holds it.
+(`docs/components/registry/contract.md`, "Node, domain and branch cuts" to
+"Other fields"). `Label.Holds key label` is what the label states when the
+record `key` holds it.
 
 The meaning of a fact follows from that fact alone: a label that speaks of the
 cut, the domain or the derivative of its record reads them from the function
 of the record (`Kalyx.Spec.Registry.Semantics`), never from another slot. A
-statement about a record is made at every degree `n ≥ 1` (`Key.Every`), and
-operands are complex numbers. A set, such as the zeros, the poles, the jumps,
-the values of the principal branch or a region, is stated as an equality, so a
-label with a larger or a smaller set is false. Where a label would hold of a
-record for want of an instance, such as a value on a cut where there is no cut,
-its meaning asks for one.
+label is read at every degree `n ≥ 1` (`Key.Every`), where only `NoParity` and
+the existence of a jump speak of some degree, and operands are complex numbers.
+The jumps and the cut, the values of the principal branch, the periods, the
+zeros, the poles and the holomorphic region are stated as equalities, so a label
+with a larger or a smaller set is false; the undefined points are only some of
+the points outside the domain. Where a label would hold of a record for want of
+an instance, such as a value on a cut where there is no cut, its meaning asks
+for one.
 
 A label that states nothing (`Table.silent`) means `True` here and is in no
 verified set; `Label.empty`, and the methods of the series at a regular point,
@@ -34,7 +36,7 @@ namespace Kalyx.Spec.Registry
 open Complex Filter Topology
 open Kalyx.Spec.Terms (Constant zpowMeaning)
 
-/-! ## Domain, cuts and branch -/
+/-! ## Node, domain and branch cuts -/
 
 /-- The condition of a domain label on the arguments of a call. -/
 def Domain.Condition : Domain → List ℂ → Prop
@@ -59,7 +61,11 @@ def Support.Holds (key : Key) : Support → Prop
 /-- The degrees that the call constructor rejects by their class: 0 and the
 negative integers, the rationals that are not integers, `π`, `i`, and the
 algebraic constants. A canonical term holds an algebraic constant only for a
-number without a closed form, and the number is never rational. -/
+number without a closed form, a root of an irreducible polynomial of degree at
+least 2, so never a rational. The constructor builds the call for a degree of
+any other form, such as `-i`, `2 π` or a zero witness, a product with the
+coefficient 0, and the call has no value there. These forms are not listed,
+although the value 0 of a witness is. -/
 def ExcludedDegree (d : ℂ) : Prop :=
   (∃ m : ℤ, m ≤ 0 ∧ d = m) ∨ (∃ q : ℚ, ¬q.isInt ∧ d = q) ∨ d = Real.pi ∨ d = I ∨
     (∃ id, (Constant.real id).Valid ∧ (Constant.real id).hasClosedForm = false ∧
@@ -281,15 +287,6 @@ def ZerosAndPoles.Holds (key : Key) (x : ZerosAndPoles) : Prop :=
     {u | f u = some 0} = x.zeros ∧ {p | IsPole f p} = x.poles ∧
       ∀ p, IsPole f p → f p = none ∧ HasSimpleLimit f p
 
-/-- `NoPoles`: no pole. `TangentQuotient`: there is a pole, and near every pole
-the record is `sin z / cos z`, where the cosine vanishes at the pole and the
-sine does not. -/
-def PoleExpansion.Holds (key : Key) : PoleExpansion → Prop
-  | .noPoles => key.Every fun f => ∀ p, ¬IsPole f p
-  | .tangentQuotient => key.Every fun f =>
-    (∃ p, IsPole f p) ∧ ∀ p, IsPole f p →
-      cos p = 0 ∧ sin p ≠ 0 ∧ ∀ᶠ z in 𝓝[≠] p, f z = some (sin z / cos z)
-
 /-! ## Derivatives -/
 
 /-- The derivative formula of a label at the operand `u` of a call of the
@@ -343,6 +340,17 @@ def Region.Holds (key : Key) (x : Region) : Prop :=
     IsOpen (x.complex f) ∧ IsOpen (x.real f) ∧ x.complex f = complexSet f ∧
       x.real f ⊆ realSet f ∧ ∀ t ∈ realSet f, t ∈ x.real f ∨ (t : ℂ) ∈ x.complex f
 
+/-! ## Series -/
+
+/-- `NoPoles`: no pole. `TangentQuotient`: there is a pole, and near every pole
+the record is `sin z / cos z`, where the cosine vanishes at the pole and the
+sine does not. -/
+def PoleExpansion.Holds (key : Key) : PoleExpansion → Prop
+  | .noPoles => key.Every fun f => ∀ p, ¬IsPole f p
+  | .tangentQuotient => key.Every fun f =>
+    (∃ p, IsPole f p) ∧ ∀ p, IsPole f p →
+      cos p = 0 ∧ sin p ≠ 0 ∧ ∀ᶠ z in 𝓝[≠] p, f z = some (sin z / cos z)
+
 /-! ## Numerical evaluation -/
 
 /-- The record whose function an enclosure kernel encloses. -/
@@ -370,9 +378,8 @@ def Key.HasRuleIn (key : Key) (keys : List Key) : Prop :=
     ((∃ k ∈ keys, g = k.fn n) ∨ ∃ m : ℤ, g = (zpowMeaning · m)) ∧
       ∀ x : ℝ, (key.fn n x).isSome → ∃ d, HasRealDeriv (key.fn n) x d ∧ (g x).map (c * ·) = some d
 
-/-- `Eligible`: the record belongs to a list of records that is closed under
-this rule, so that all its derivatives stay in it. `NotEligible` states
-nothing. -/
+/-- `Eligible`: the record belongs to a list of records each of which has such a
+rule within the list. `NotEligible` states nothing. -/
 def TaylorModel.Holds (key : Key) : TaylorModel → Prop
   | .notEligible => True
   | .eligible => ∃ keys : List Key, key ∈ keys ∧ ∀ k ∈ keys, k.HasRuleIn keys
@@ -389,7 +396,7 @@ value are real, `PrincipalRoot` at the degree of the call. -/
 def Binary64.Holds (key : Key) (x : Binary64) : Prop :=
   ∀ n, 1 ≤ n → ∀ u v : ℝ, key.fn n u = some (v : ℂ) ↔ x.key.fn n u = some (v : ℂ)
 
-/-! ## Analyticity and inference -/
+/-! ## Other fields -/
 
 /-- `Entire`: a complex derivative everywhere, and real at the reals.
 `Meromorphic`: the domain is open and not the whole plane, the record has a
@@ -397,8 +404,9 @@ complex derivative on all of it and a pole at every point outside it, and it
 is real at the reals. `RealAnalyticOnOpenUnitInterval` and
 `RealAnalyticOnReals`: no complex domain, and real-analytic exactly on
 `(-1, 1)`, not at the ends `-1` and 1 of the domain, or on the real line.
-`OffCut`: there is a jump, the points with a complex derivative are the domain
-off the cut, and the record is real at the positive reals. `NotAnalytic`:
+`OffCut`: there is a jump at some degree, the points with a complex derivative
+are the domain off the cut, and the record is real at the positive reals; of the
+negative reals nothing is stated. `NotAnalytic`:
 holomorphic on no nonempty open set, and defined but not real-analytic at 0. -/
 def Analyticity.Holds (key : Key) : Analyticity → Prop
   | .entire => key.Every fun f => complexSet f = Set.univ ∧ RealOnReals f

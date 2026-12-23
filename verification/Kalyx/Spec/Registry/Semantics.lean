@@ -13,7 +13,7 @@ public import Mathlib.Analysis.SpecialFunctions.Pow.Complex
 
 A2 specification of the partial functions that the records of the function
 registry denote (`docs/components/registry/contract.md`, "Normative source"
-and "Domain, cuts and branch"; the conventions of DLMF chapter 4 with the
+and "Node, domain and branch cuts"; the conventions of DLMF chapter 4 with the
 deviations that the contract lists), and of the notions of analysis in which
 the labels are read.
 
@@ -21,8 +21,8 @@ A function is total or not in the sense of `Option`: outside its domain it has
 no value, where Mathlib gives a conventional one, such as `Complex.log 0 = 0`.
 `asin`, `acos` and `atan` take real arguments only, `log` has no value at 0,
 and the roots are defined at 0. A record is read as a function of its operand
-at a degree (`Key.fn`), which only `rootn` uses, so that what a label states of
-a record is stated at every degree `n ≥ 1`.
+at a degree (`Key.fn`), which only `rootn` uses, so that a label can be read at
+every degree `n ≥ 1`.
 
 Every notion below, the jumps and the cut, the derivatives and their sets, the
 poles and the real-analytic points, is defined from such a partial function

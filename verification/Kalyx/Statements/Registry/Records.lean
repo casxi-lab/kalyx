@@ -11,7 +11,7 @@ a call, by the requirements of the registry contract
 
 | Requirement | Statement |
 | --- | --- |
-| FUN-R01, FUN-R02, the identity fields | `RecordsFollowKeys` |
+| FUN-R01, FUN-R02, "Identity fields" | `RecordsFollowKeys` |
 | FUN-R01, one name per record; "Lookup and the entry" | `LookupFindsNames` |
 | FUN-R02, the order of the errors of a call | `CallErrorOrder` |
 

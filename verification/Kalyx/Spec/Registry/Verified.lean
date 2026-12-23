@@ -101,7 +101,7 @@ of `rootn` at degree 1; `sqrt` differentiable at 0; `cos π = 1`; the period
 `π` of `exp`; `tan` defined at its poles; `log` as its own derivative; an odd
 `cos`; the rule `√u = -u` for `u ≤ 0`; a quarter turn of `tan` left out; `log`
 holomorphic on its whole domain; a complex derivative of `abs`; no period of
-`sin`; no parity of `abs`; and `exp (log u) = u` without a condition. -/
+`sin`; no parity of `abs`; and `exp (log u) = u` at every `u`, 0 included. -/
 def falseFacts : List Fact :=
   [.cell .log (.atZero .zero),
     .cell .asin (.region .domain),

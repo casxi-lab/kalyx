@@ -80,23 +80,21 @@ def IdentityId.functions : IdentityId → List Key
   | .tanAtan => [.tan, .atan]
 
 /-- What a class states of the sides `l` and `r` under the condition `c`.
-`Unconditional`: at every operand both sides are undefined, or both are defined
-with the same value. `UnderAssumption`: where the condition holds, both sides
-are defined and equal, and where it does not, the identity fails.
+`Unconditional`: at every operand, whatever the condition, both sides are
+undefined, or both are defined with the same value. `UnderAssumption`: where the
+condition holds, both sides are defined and equal; nothing is stated elsewhere.
 `KeepsLeftDomain`: the left side is defined exactly where the condition holds,
 the right side everywhere, and they are equal where the left side is defined. -/
 def IdentityClass.Holds (c : ℂ → Prop) (l r : ℂ → Option ℂ) : IdentityClass → Prop
   | .unconditional => ∀ u, l u = r u
-  | .underAssumption => ∀ u, (c u → (l u).isSome ∧ l u = r u) ∧ (¬c u → l u ≠ r u)
+  | .underAssumption => ∀ u, c u → (l u).isSome ∧ l u = r u
   | .keepsLeftDomain => ∀ u, ((l u).isSome ↔ c u) ∧ (r u).isSome ∧ (c u → l u = r u)
 
-/-- What an entry states: its class holds of its two sides, it has no condition
-exactly when it is unconditional, and its first `count` records are those of
-the calls of its sides, with the first record repeated in the positions after
-them. -/
+/-- What an entry states: its class holds of its two sides, and its first
+`count` records are those of the calls of its sides, with the first record
+repeated in the positions after them. -/
 def IdentityEntry.Holds (entry : IdentityEntry) : Prop :=
   (∀ l r, Sides entry.id l r → entry.cls.Holds entry.condition.At l r) ∧
-    (entry.cls = .unconditional ↔ entry.condition = .noCondition) ∧
     entry.count = entry.id.functions.length ∧
     entry.records = (entry.id.functions ++ entry.id.functions.take 1).take 2
 

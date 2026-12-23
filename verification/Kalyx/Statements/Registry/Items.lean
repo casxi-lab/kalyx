@@ -11,14 +11,14 @@ Registered A2 statements about the items of the records and the identity list
 
 | Requirement | Statement |
 | --- | --- |
-| FUN-R05, domains | `DomainsExact` |
+| FUN-R05, domains; FUN-R03, undefined points | `DomainsExact` |
 | FUN-R05, cuts and the values on them | `CutsExact` |
 | FUN-R05, principal ranges | `PrincipalRanges` |
 | FUN-R03, special values | `PointValues` |
-| FUN-R03, symmetries | `Symmetries` |
-| FUN-R03, zeros and poles | `ZerosAndPoles` |
+| FUN-R03, "Special values and symmetries" | `Symmetries` |
+| FUN-R04, poles; "Special values and symmetries", "Series" | `ZerosAndPoles` |
 | FUN-R04, derivatives and their regions | `DerivativesOnRegions` |
-| "Output names, dimensions and analyticity" | `AnalyticityHolds`, `InferenceHolds` |
+| "Other fields" | `AnalyticityHolds`, `InferenceHolds` |
 | "Numerical evaluation" | `NumericalSlots` |
 | FUN-R06, identities | `IdentitiesHold` |
 | "Exemption list" | `ExemptSlotsEmpty` |
@@ -28,9 +28,10 @@ A statement reads the label of a record in a slot from the table (`Table.label`)
 and asserts what the label states of the function of the record (`Label.Holds`),
 which `Kalyx.Spec.Registry.Facts` defines without the table. Together the
 statements from `DomainsExact` to `IdentitiesHold` cover the verified set. Each
-docstring says what the clauses mean and names wrong registries that they
-reject; a wrong label that happens to be true of its record is left to the test
-that compares the whole table with the contract.
+docstring says what the clauses mean and names what they reject: wrong labels,
+and wrong readings of the functions behind them. A wrong label that happens to
+be true of its record is left to the test that compares the whole table with the
+contract.
 -/
 
 @[expose] public section
@@ -44,7 +45,8 @@ open Kalyx.Spec.Registry
 * a record with the support `Real` has real arguments and real values only, and
   one with the support `Complex` has a value at every argument that is not real;
 * the listed undefined points are outside the domain, and a record that lists
-  none has a value everywhere. The excluded degrees are 0, the negative
+  none has a value at any arguments of the right number. A list need not hold
+  every point outside the domain. The excluded degrees are 0, the negative
   integers, the rationals that are not integers, `π`, `i`, and the algebraic
   constants.
 
@@ -59,11 +61,13 @@ def DomainsExact : Prop :=
   domain, are exactly those of its cut label, and the cut is their closure: the
   negative reals and `(-∞, 0]` for `log`, `sqrt` and `rootn` from degree 2, and
   none for the other records and for `rootn` of degree 1. The branch point 0 is
-  outside the domain of `log`; the roots are 0 and continuous there, so both of
-  their one-sided limits are 0;
-* on the cut the value is the limit from the closed upper half-plane, and at
-  every jump the limit from below exists and is another;
-* the value at a jump `u` is `ln |u| + π i`, or `|u| ^ (1/n) e ^ (i π / n)`.
+  outside the domain of `log`; `sqrt`, and `rootn` from degree 2, are 0 and
+  continuous there, so both of their one-sided limits are 0;
+* at a point of the cut that is in the domain the value is the limit from the
+  closed upper half-plane, and at every jump the limit from below exists and is
+  another;
+* the value at a jump `u`, so at a negative real, is `ln |u| + π i` for `log` and
+  `|u| ^ (1/n) e ^ (i π / n)` for a root of the degree `n`.
 
 It rejects `log` without a cut or with the cut of a root, a cut of `sin`, a cut
 of `rootn` at degree 1, a jump at 0, a cut of `tan` through its poles, and a
@@ -111,7 +115,8 @@ def PointValues : Prop :=
 * it has the registered parity or reflection formula, and for `NoParity` it has
   no formula `f(-u) = s f(u) + c` with any numbers `s` and `c`, where a formula
   counts only when the record has one at every degree;
-* `|x| = x` for a real `x ≥ 0` and `|x| = -x` for a real `x ≤ 0`;
+* `|x| = x` for a real `x ≥ 0` and `|x| = -x` for a real `x ≤ 0`, the rules of
+  `abs`; the label `NoSignRule` of the other records states nothing;
 * it commutes with conjugation at every operand, or for `OffCut` at every
   operand off its cut and at no jump.
 
@@ -140,12 +145,13 @@ def ZerosAndPoles : Prop :=
   complex plane or along the real line, the registered formula is defined and is
   that derivative;
 * both regions are open. The holomorphic region is exactly the set of the points
-  with a complex derivative, so it holds no point of a cut, no real point of the
-  real-only records and no point at all for `abs`. The record has a derivative
-  along the real line at every point of the real region, and at no real point
-  outside both regions.
+  with a complex derivative, so it holds no point of a cut, it is empty for the
+  real-only records and for `abs`, and it is the whole plane for `rootn` of
+  degree 1. The record has a derivative along the real line at every point of
+  the real region, and at no real point outside both regions.
 
-So the formula is the derivative on both regions and nowhere else is there one.
+So the formula is the derivative on both regions, and outside them the record has
+none.
 It rejects the region `[-1, 1]` for `asin`, a region of `log` or of a root that
 holds a negative real in the complex plane, a real region of `sqrt` with 0, a
 complex region of `abs`, a region of `atan` that is only `(-1, 1)`, `log` as its
@@ -153,13 +159,19 @@ own derivative, and a missing sign in the derivative of `acos`. -/
 def DerivativesOnRegions : Prop :=
   ∀ key, (registry.label key .derivative).Holds key ∧ (registry.label key .region).Holds key
 
-/-- For every record, at every degree, it is analytic where its label says and
-nowhere else, and it is real at the reals that the label covers: all reals for
-`sin`, `cos` and `exp`, those of the domain for `tan`, and the positive reals
-for `log` and the roots, which are not real at the negative reals. `asin` and
-`acos` are real-analytic exactly on `(-1, 1)`, and at no end of their domain
-even from inside; `atan` on the real line; and `abs` is holomorphic on no
-nonempty open set, and not real-analytic at 0.
+/-- For every record, at every degree:
+* `sin`, `cos` and `exp` have a complex derivative everywhere and are real at the
+  reals;
+* `tan` has one exactly on its domain, which is open and not the whole plane,
+  has a pole at every other point, and is real at the reals of its domain;
+* `log`, `sqrt` and `rootn` have one exactly at the points of the domain off the
+  cut, so `rootn` of degree 1 on the whole plane, and are real at the positive
+  reals. This clause states nothing of the values at the negative reals;
+* `asin` and `acos` have the reals of `[-1, 1]` as their domain and are
+  real-analytic exactly on `(-1, 1)`, so at neither end, even from inside the
+  domain; `atan` has a real domain and is real-analytic on the whole real line;
+* `abs` is holomorphic on no nonempty open set, and it is defined at 0 and not
+  real-analytic there.
 
 It rejects `tan` or `log` as an entire function, `asin` real-analytic at 1, and
 an analytic `abs`. -/
@@ -222,24 +234,32 @@ def NumericalSlots : Prop :=
 /-- The identity list has the ten entries of the contract, in its order, and
 each of them holds:
 * an `Unconditional` entry at every operand, with both sides undefined together;
-* an entry `UnderAssumption` where its condition holds, with both sides defined,
-  and not where it does not hold;
+* an entry `UnderAssumption` where its condition holds, with both sides defined;
 * an entry that `KeepsLeftDomain` where its left side is defined, which is
   exactly where its condition holds, while its right side is defined everywhere.
 
-The condition of `log(exp u) = u` is the strip `-π < Im u ≤ π`, not only the real
+Of the entries of this list, not of the classes, it also states that an entry has
+no condition exactly when it is `Unconditional`, and that an entry
+`UnderAssumption` has both sides defined at every operand and fails wherever its
+condition does not hold. So an entry whose left side is undefined somewhere is
+not one of them. The condition of `log(exp u) = u` is the strip `-π < Im u ≤ π`, not only the real
 line, and the power of a root holds for every degree `n ≥ 1` and every exponent
 `k ≥ 1`. An entry names the records of the calls of its two sides, and every
 record is named by at least one entry.
 
-It rejects `exp(log u) = u` without a condition, `log(exp u) = u` for every `u`,
-`√(u²) = |u|` for a complex `u`, and an entry that names a record that is not in
-it. -/
+It rejects `exp(log u) = u` as `Unconditional` or `UnderAssumption`,
+`log(exp u) = u` for every `u` or only for a real one, `√(u²) = |u|` for a
+complex `u`, and an entry that names a record that is not in it. -/
 def IdentitiesHold : Prop :=
   registry.identities.map (·.id) =
     [.sqrtEqRootn, .rootnOne, .absAbs, .rootPow, .sqrtSq, .logExp, .expLog, .sinAsin, .cosAcos,
       .tanAtan] ∧
     (∀ entry ∈ registry.identities, entry.Holds) ∧
+    (∀ entry ∈ registry.identities,
+      entry.cls = .unconditional ↔ entry.condition = .noCondition) ∧
+    (∀ entry ∈ registry.identities, entry.cls = .underAssumption →
+      ∀ l r, Sides entry.id l r → ∀ u,
+        (l u).isSome ∧ (r u).isSome ∧ (¬entry.condition.At u → l u ≠ r u)) ∧
     ∀ key, ∃ entry ∈ registry.identities, key ∈ entry.records.take entry.count
 
 /-- Each record has one label for each of the 39 slots. The label is `Empty`
@@ -265,7 +285,7 @@ def ExemptSlotsEmpty : Prop :=
   verified set, and so is each identity.
 
 It rejects a registered fact that is false, an empty verified set, and a cell
-that leaves the set without a change of these numbers. -/
+that leaves the set unnoticed, since these numbers then change. -/
 def VerifiedFacts : Prop :=
   (∀ fact ∈ registry.facts, fact.Holds) ∧ registry.facts.length = 247 ∧ registry.facts.Nodup ∧
     registry.identities.length = 10 ∧ cells.length = 308 ∧
@@ -278,9 +298,9 @@ def VerifiedFacts : Prop :=
         .cell key (table.label key slot) ∈ table.facts) ∧
       ∀ entry ∈ table.identities, .identity entry ∈ table.facts
 
-/-- Nineteen wrong registries, each with one false fact in the place of a true
-one, are rejected: the false fact is in the verified set of the changed table
-and not in that of the registry, and what it states is false.
+/-- Nineteen wrong registries, each with one changed label or entry, are
+rejected: the changed fact is in the verified set of the changed table and not
+in that of the registry, and what it states is false.
 
 It rejects a meaning of a label that holds of every record, and a verified set
 that loses a changed cell, such as a quarter turn of `tan` left out. -/
