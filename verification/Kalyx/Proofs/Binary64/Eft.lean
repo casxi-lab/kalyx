@@ -54,7 +54,7 @@ private theorem ofBits_infBits (s : Bool) : ofBits (infBits s) = .inf s := by
   . exact (ofBits_inf_iff _ false).2 (by decide)
   . exact (ofBits_inf_iff _ true).2 (by decide)
 
-private theorem ofBits_zeroBits (s : Bool) : ofBits (zeroBits s) = .zero s := by
+public theorem ofBits_zeroBits (s : Bool) : ofBits (zeroBits s) = .zero s := by
   cases s
   . exact (ofBits_zero_iff _ false).2 (by decide)
   . exact (ofBits_zero_iff _ true).2 (by decide)

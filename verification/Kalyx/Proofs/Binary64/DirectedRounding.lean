@@ -258,10 +258,8 @@ public theorem round_directed_of_nearest (F : Format) {x s : Real} (h0 : Ne x 0)
   have h := round_down_of_nearest F (neg_ne_zero.2 h0) hs'
   rw [hn.1, hn.2, pred_neg] at h
   refine And.intro (fun hlt => ?_) (fun hle => ?_)
-  . have := congrArg Fp.neg (h.1 (by linarith))
-    rwa [neg_neg, neg_neg] at this
-  . have := congrArg Fp.neg (h.2 (by linarith))
-    rwa [neg_neg, neg_neg] at this
+  . rw [eq_neg_of_neg_eq (h.1 (by linarith)), neg_neg]
+  . rw [eq_neg_of_neg_eq (h.2 (by linarith)), neg_neg]
 
 public theorem round_overflow (F : Format) (x : Real) :
     (F.round .nearestEven x = .inf false ->

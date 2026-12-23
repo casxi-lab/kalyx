@@ -77,11 +77,6 @@ private theorem isInfiniteBits_of_toReal {w : BitVec 64} {x : Real}
     rw [hn] at h
     cases h
 
-private theorem ofBits_zeroBits (n : Bool) : ofBits (zeroBits n) = .zero n := by
-  cases n
-  . exact (ofBits_zero_iff _ false).2 (by decide)
-  . exact (ofBits_zero_iff _ true).2 (by decide)
-
 /-- The sign bit of a pattern that is not NaN is the sign of its datum. -/
 private theorem signBit_eq_negative {w : BitVec 64} (h : Ne (ofBits w) .nan) :
     signBit w = (ofBits w).negative := by
@@ -278,7 +273,8 @@ private theorem directedDiv_eq {P : Primitives} (hP : P.Refines) (a b : BitVec 6
       rw [h0] at hy
       rw [(isZeroBits_iff b).2 (zero_of_toReal hy)] at hb
       cases hb
-    exact And.intro h0 ((signBit_eq_negative (ne_nan_of_toReal hy)).trans (negative_of_toReal hy h0))
+    exact And.intro h0
+      ((signBit_eq_negative (ne_nan_of_toReal hy)).trans (negative_of_toReal hy h0))
   cases hs : signBit b with
   | false =>
     unfold Primitives.directedDiv
@@ -385,7 +381,8 @@ private theorem directedAdd_zero {P : Primitives} (hP : P.Refines) {a b : BitVec
     exact zero_mem binary64)
   have h1 : (ofBits (P.twoSum a b).1).toReal = some (x + y) := by rw [hr.1]; exact ht.1
   have h2 : ofBits (P.twoSum a b).2 = .zero false := hr.2.trans ht.2.2
-  have hf2 : isFiniteBits (P.twoSum a b).2 = true := isFiniteBits_of_toReal (x := 0) (by rw [h2]; rfl)
+  have hf2 : isFiniteBits (P.twoSum a b).2 = true :=
+    isFiniteBits_of_toReal (x := 0) (by rw [h2]; rfl)
   refine And.intro (by simp [Primitives.sumCorner, hf2]) ?_
   have hz2 : isZeroBits (P.twoSum a b).2 = true := (isZeroBits_iff _).2 (Exists.intro _ h2)
   have hs2 : signBit (P.twoSum a b).2 = false := ((ofBits_zero_iff _ false).1 h2).2.2
@@ -471,7 +468,8 @@ private theorem directedAdd_eq {P : Primitives} (hP : P.Refines) (hex : binary64
       exact directedAdd_nonzero hP hex hx hy (h x y hx hy) hc
   . have hn : (!isFiniteBits a || !isFiniteBits b) = true := by
       cases ha : isFiniteBits a <;> cases hb : isFiniteBits b <;> simp_all
-    have hm := fun m => (mode_of_nonfinite binary64 .nearestEven m (a := ofBits a) (b := ofBits b) (by
+    have hm := fun m => (mode_of_nonfinite binary64 .nearestEven m
+        (a := ofBits a) (b := ofBits b) (by
       cases ha : isFiniteBits a with
       | false => exact Or.inl (toReal_none_of_isFiniteBits ha)
       | true =>

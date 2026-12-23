@@ -4,6 +4,7 @@ public import Kalyx.Statements.Binary64.Directed
 import Kalyx.Proofs.Binary64.Format
 import Kalyx.Proofs.Binary64.Operations
 import Kalyx.Proofs.Binary64.Bits
+import Kalyx.Proofs.Binary64.Eft
 import Mathlib.Util.CountHeartbeats
 
 /-!
@@ -23,6 +24,7 @@ open Kalyx.Statements.Binary64
 open Kalyx.Proofs.Binary64.Format
 open Kalyx.Proofs.Binary64.Operations
 open Kalyx.Proofs.Binary64.Bits
+open Kalyx.Proofs.Binary64.Eft
 
 /-! ## Neighbours on the reals -/
 
@@ -270,6 +272,9 @@ public theorem ofValue_neg (F : Format) (n : Bool) (v : Real) :
 public theorem neg_neg {F : Format} (a : Fp F) : a.neg.neg = a := by
   cases a <;> simp [Fp.neg]
 
+public theorem eq_neg_of_neg_eq {F : Format} {a b : Fp F} (h : a.neg = b) : a = b.neg := by
+  rw [<- h, neg_neg]
+
 public theorem succ_toReal {F : Format} {a : Fp F} {x : Real} (ha : a.toReal = some x)
     (h : x < F.maxFinite) : a.succ.toReal = some (F.succVal x) := by
   cases a with
@@ -322,10 +327,8 @@ public theorem succ_neg {F : Format} (a : Fp F) : a.neg.succ = a.pred.neg := by
     . rfl
   | nan => rfl
 
-public theorem pred_neg {F : Format} (a : Fp F) : a.neg.pred = a.succ.neg := by
-  have := succ_neg a.neg
-  rw [neg_neg] at this
-  rw [this, neg_neg]
+public theorem pred_neg {F : Format} (a : Fp F) : a.neg.pred = a.succ.neg :=
+  eq_neg_of_neg_eq (by rw [<- succ_neg, neg_neg])
 
 public theorem pred_toReal {F : Format} {a : Fp F} {x : Real} (ha : a.toReal = some x)
     (h : -F.maxFinite < x) : a.pred.toReal = some (F.predVal x) := by
@@ -336,8 +339,7 @@ public theorem pred_bot {F : Format} {a : Fp F} {x : Real} (ha : a.toReal = some
     (h : x <= -F.maxFinite) : a.pred = .inf true := by
   have hs := succ_top (toReal_neg ha) (by linarith)
   rw [succ_neg] at hs
-  have := congrArg Fp.neg hs
-  rwa [neg_neg] at this
+  exact eq_neg_of_neg_eq hs
 
 public theorem succ_inf_true (F : Format) :
     (Fp.inf true : Fp F).succ.toReal = some (-F.maxFinite) :=
@@ -367,8 +369,7 @@ private theorem pred_pos_zero {F : Format} {a : Fp F} {x : Real} (ha : a.toReal 
   have hs := succ_neg_zero (toReal_neg ha) (by linarith)
     (by rw [succVal_neg F (by linarith [maxFinite_pos F]), hp, neg_zero])
   rw [succ_neg] at hs
-  have := congrArg Fp.neg hs
-  rwa [neg_neg] at this
+  exact eq_neg_of_neg_eq hs
 
 /-- A datum is NaN, an infinity, or has a real value. -/
 public theorem datum_cases {F : Format} (a : Fp F) :
@@ -411,18 +412,29 @@ public theorem lt_succ {F : Format} {a : Fp F} (h1 : Ne a .nan) (h2 : Ne a (.inf
 public theorem pred_lt {F : Format} {a : Fp F} (h1 : Ne a .nan) (h2 : Ne a (.inf true)) :
     a.pred.lt a := by
   have h := lt_succ (a := a.neg)
-    (fun h => h1 (by have := congrArg Fp.neg h; rwa [neg_neg] at this))
-    (fun h => h2 (by have := congrArg Fp.neg h; rwa [neg_neg] at this))
+    (fun h => h1 (eq_neg_of_neg_eq h)) (fun h => h2 (eq_neg_of_neg_eq h))
   rw [succ_neg] at h
   exact neg_lt_neg_iff.1 h
 
+/-- What lies below a datum is neither NaN nor `+inf`. -/
+private theorem ne_of_lt {F : Format} {a b : Fp F} (h : a.lt b) :
+    Ne a .nan /\ Ne a (.inf false) := by
+  match h with
+  | Exists.intro u (Exists.intro v (And.intro hu (And.intro _ huv))) =>
+    refine And.intro (fun ha => ?_) (fun ha => ?_) <;> rw [ha] at hu
+    . cases hu
+    . simp only [Fp.toEReal, Bool.false_eq_true, ite_false, Option.some.injEq] at hu
+      rw [<- hu] at huv
+      exact absurd huv not_top_lt
+
 /-- No datum lies strictly between a datum and its successor. -/
 public theorem succ_le_of_lt {F : Format} {a b : Fp F} (h : a.lt b) : a.succ.le b := by
+  have hne := ne_of_lt h
   match h with
   | Exists.intro u (Exists.intro v (And.intro hu (And.intro hv huv))) =>
     rcases datum_cases b with hb | hb | hb
     . rw [hb] at hv
-      simp [Fp.toEReal] at hv
+      cases hv
     . match hb with
       | Exists.intro true hn =>
         rw [hn] at hv
@@ -430,50 +442,24 @@ public theorem succ_le_of_lt {F : Format} {a b : Fp F} (h : a.lt b) : a.succ.le 
         rw [<- hv] at huv
         exact absurd huv not_lt_bot
       | Exists.intro false hn =>
-        have hne : Ne a.succ .nan := by
-          intro hc
-          rcases datum_cases a with ha | ha | ha
-          . rw [ha] at hu
-            simp [Fp.toEReal] at hu
-          . match ha with
-            | Exists.intro false ha' => rw [ha'] at hc; cases hc
-            | Exists.intro true ha' =>
-              have := succ_inf_true F
-              rw [<- ha', hc] at this
-              cases this
-          . match ha with
-            | Exists.intro x hx =>
-              by_cases hm : x < F.maxFinite
-              . have := succ_toReal hx hm
-                rw [hc] at this
-                cases this
-              . rw [succ_top hx (not_lt.1 hm)] at hc
-                cases hc
-        match Option.isSome_iff_exists.1 (toEReal_isSome hne) with
-        | Exists.intro w hw =>
+        match lt_succ hne.1 hne.2 with
+        | Exists.intro _ (Exists.intro w (And.intro _ (And.intro hw _))) =>
           exact Exists.intro w (Exists.intro _ (And.intro hw (And.intro (by rw [hn]; rfl) le_top)))
     . match hb with
       | Exists.intro y hy =>
-        have hyM := le_maxFinite F (toReal_mem hy)
-        rw [toEReal_of_toReal hy] at hv
-        rw [<- Option.some.inj hv] at huv
+        have hyr := toReal_mem hy
         rcases datum_cases a with ha | ha | ha
-        . rw [ha] at hu
-          simp [Fp.toEReal] at hu
+        . exact absurd ha hne.1
         . match ha with
-          | Exists.intro false ha' =>
-            rw [ha'] at hu
-            simp only [Fp.toEReal, Bool.false_eq_true, ite_false, Option.some.injEq] at hu
-            rw [<- hu] at huv
-            exact absurd huv not_top_lt
+          | Exists.intro false ha' => exact absurd ha' hne.2
           | Exists.intro true ha' =>
             rw [ha']
-            exact (le_iff_toReal (succ_inf_true F) hy).2 (neg_maxFinite_le F (toReal_mem hy))
+            exact (le_iff_toReal (succ_inf_true F) hy).2 (neg_maxFinite_le F hyr)
         . match ha with
           | Exists.intro x hx =>
             have hxy := (lt_iff_toReal hx hy).1 h
-            exact (le_iff_toReal (succ_toReal hx (hxy.trans_le hyM)) hy).2
-              (succVal_le F (toReal_mem hy) hxy)
+            exact (le_iff_toReal (succ_toReal hx (hxy.trans_le (le_maxFinite F hyr))) hy).2
+              (succVal_le F hyr hxy)
 
 public theorem le_pred_of_lt {F : Format} {a b : Fp F} (h : a.lt b) : a.le b.pred := by
   have := succ_le_of_lt (neg_lt_neg_iff.2 h)
@@ -517,11 +503,9 @@ public theorem pred_succ {F : Format} {a : Fp F} (h1 : Ne a (.zero true))
 public theorem succ_pred {F : Format} {a : Fp F} (h1 : Ne a (.zero false))
     (h2 : Ne a (.inf true)) : a.pred.succ = a := by
   have h := pred_succ (a := a.neg)
-    (fun h => h1 (by have := congrArg Fp.neg h; rwa [neg_neg] at this))
-    (fun h => h2 (by have := congrArg Fp.neg h; rwa [neg_neg] at this))
+    (fun h => h1 (eq_neg_of_neg_eq h)) (fun h => h2 (eq_neg_of_neg_eq h))
   rw [succ_neg, pred_neg] at h
-  have := congrArg Fp.neg h
-  rwa [neg_neg, neg_neg] at this
+  rw [eq_neg_of_neg_eq h, neg_neg]
 
 /-! ## Steps on patterns -/
 
@@ -592,19 +576,7 @@ private theorem ofBits_of_key_succ {w c : BitVec 64} (hw : magField w <= infMag)
       (lessBits_iff w c).1 ((lessBits_iff_key w c).2 (And.intro hw (And.intro hc (by omega))))
     have hvc := succ_le_of_lt hwc
     rw [<- hv, <- lessOrEqualBits_iff, lessOrEqualBits_iff_key] at hvc
-    have hne1 : Ne (ofBits w) .nan := by
-      intro h
-      rw [h] at hwc
-      exact (nan_unordered (ofBits c)).2.1 hwc
-    have hne2 : Ne (ofBits w) (.inf false) := by
-      intro h
-      rw [h] at hwc
-      match hwc with
-      | Exists.intro u (Exists.intro v (And.intro hu (And.intro _ huv))) =>
-        simp only [Fp.toEReal, Bool.false_eq_true, ite_false, Option.some.injEq] at hu
-        rw [<- hu] at huv
-        exact absurd huv not_top_lt
-    have hwv := lt_succ hne1 hne2
+    have hwv := lt_succ (ne_of_lt hwc).1 (ne_of_lt hwc).2
     rw [<- hv, <- lessBits_iff, lessBits_iff_key] at hwv
     have hkey : stepKey c = stepKey v := by omega
     have : c = v := by
@@ -614,11 +586,6 @@ private theorem ofBits_of_key_succ {w c : BitVec 64} (hw : magField w <= infMag)
       unfold stepKey at hkey h0
       split_ifs at hkey h0 <;> omega
     rw [this, hv]
-
-private theorem ofBits_zeroBits (s : Bool) : ofBits (zeroBits s) = .zero s := by
-  cases s
-  . exact (ofBits_zero_iff _ false).2 (by decide)
-  . exact (ofBits_zero_iff _ true).2 (by decide)
 
 /-- The largest negative pattern steps to `-0`. -/
 private theorem ofBits_succ_largest_negative :
