@@ -3,13 +3,14 @@
 //! The program runs requests of the command entry, for every operation of
 //! its dispatch table. Given an operation in its arguments, it runs that one
 //! request (argument mode); given no argument, it reads one request from
-//! each line of its standard input (line mode), whose format has no field
-//! for the operand table yet. For every request it creates a fresh context
+//! each line of its standard input (line mode), whose optional fifth field
+//! holds the operand table. For every request it creates a fresh context
 //! with the limits of the request, a cancellation flag of its own and, when
 //! `--deadline` gives one, a deadline on the monotonic clock, runs
 //! [`execute`], and writes the line of the outcome that [`serialize`] gives,
 //! whole, to standard output. It writes results in no other form.
-//! Diagnostics go to standard error, and the exit status says how the run
+//! Diagnostics go to standard error; only there, a place in a line of line
+//! mode is given in bytes of the whole line. The exit status says how the run
 //! went. The help lists the operations by the metadata of the dispatch
 //! table, [`operations`], and argument mode checks by it that a request has
 //! every operand that its operation requires.
@@ -24,7 +25,7 @@ use std::process::ExitCode;
 
 use kalyx::command::{OperationMeta, RolePresence, operation, operations, serialize};
 use kalyx::context::{CancelFlag, Clock, MonotonicClock};
-use kalyx::{Context, Limits, Outcome, Request, execute};
+use kalyx::{Context, Error, Limits, Outcome, Request, Span, execute};
 
 /// The exit status when every request gave a value or a state, or when the
 /// version or the usage text was written as asked.
@@ -41,6 +42,18 @@ const USAGE: u8 = 2;
 /// The exit status when reading standard input or writing standard output
 /// fails, as when the reader of a pipe has closed it.
 const STREAM_FAILED: u8 = 3;
+
+/// The most fields of a line of line mode.
+const LINE_FIELDS: usize = 5;
+
+/// The index of INPUT among the fields of a line.
+const INPUT_FIELD: usize = 2;
+
+/// The index of LIMITS among the fields of a line.
+const LIMITS_FIELD: usize = 3;
+
+/// The index of OPERANDS among the fields of a line.
+const OPERANDS_FIELD: usize = 4;
 
 /// The number of the fields of `Limits`, which the limits of a request may
 /// set.
@@ -60,9 +73,11 @@ Usage: kalyx [OPTIONS] OPERATION [VARIABLE] INPUT
 With an operation, such as eval INPUT or diff VARIABLE INPUT, runs that one
 request; kalyx --help lists the operations. Without arguments, reads one
 request from each line of standard input: OPERATION, VARIABLE, INPUT and
-optionally LIMITS, separated by tabs. LIMITS is - or field=value settings
-separated by ;, such as max_work=1000;max_depth=32, with work as another name
-of max_work. Writes one result line per request to standard output.
+optionally LIMITS and OPERANDS, separated by tabs. LIMITS is - or field=value
+settings separated by ;, such as max_work=1000;max_depth=32, with work as
+another name of max_work. OPERANDS is ROLE=TEXT entries separated by ;, where
+TEXT writes a backslash, a ;, a tab, a line feed and a carriage return as \\\\,
+\\;, \\t, \\n and \\r. Writes one result line per request to standard output.
 
 Options, all before the operation; every argument after it is an operand:
   --limits LIMITS      the limits of the request
@@ -72,16 +87,16 @@ Options, all before the operation; every argument after it is an operand:
   --var NAME           the variable, in place of VARIABLE
   --operand ROLE=TEXT  an operand by its role; may be repeated
 
-Exit status: 0 every request gave a value, 1 a request failed, 2 usage
-error, 3 reading standard input or writing standard output failed.
+Exit status: 0 every request gave a value or a state, 1 a request failed,
+2 usage error, 3 reading standard input or writing standard output failed.
 ";
 
 /// The start of the list of the operations in the help.
 const OPERATIONS_TEXT: &str = "
 Operations, each with its operands: VARIABLE and INPUT follow the name, and a
 name in lower case is a role, given with --operand ROLE=TEXT before the
-operation. [role] may be left out, role... is given once or more, and
-[role]... any number of times.
+operation, or in the field OPERANDS of a line. [role] may be left out, role...
+is given once or more, and [role]... any number of times.
 ";
 
 /// The usage problem of every invalid value of `--work`, a missing one
@@ -120,6 +135,49 @@ enum Reply {
     Unwritten,
     /// Writing the line failed.
     WriteFailed,
+}
+
+/// A problem in a line of line mode and its place: the bytes `start..end` of
+/// the line, without its line feed, counted from 0.
+#[derive(Debug, PartialEq, Eq)]
+struct LineProblem<'a> {
+    /// What is wrong.
+    problem: &'a str,
+    /// The first byte of the place.
+    start: usize,
+    /// The byte after the place, `start` for an empty one.
+    end: usize,
+}
+
+impl<'a> LineProblem<'a> {
+    fn new(problem: &'a str, start: usize, end: usize) -> Self {
+        Self {
+            problem,
+            start,
+            end,
+        }
+    }
+
+    /// The problem with its place `offset` bytes further on, for a place that
+    /// was counted from the start of a field.
+    fn shifted(self, offset: usize) -> Self {
+        Self::new(
+            self.problem,
+            self.start.saturating_add(offset),
+            self.end.saturating_add(offset),
+        )
+    }
+
+    /// The diagnostic of the problem in line `number`, without the name of the
+    /// program.
+    fn diagnostic(&self, number: u64) -> String {
+        let Self {
+            problem,
+            start,
+            end,
+        } = self;
+        format!("line {number}: bytes {start}..{end}: {problem}")
+    }
 }
 
 /// The result of reading one line of standard input.
@@ -413,7 +471,8 @@ fn run_lines() -> u8 {
     if input.is_terminal() {
         report(
             "reading requests from the terminal, one per line: \
-             OPERATION<tab>VARIABLE<tab>INPUT[<tab>LIMITS]; end the input with Ctrl-D",
+             OPERATION<tab>VARIABLE<tab>INPUT[<tab>LIMITS[<tab>OPERANDS]]; \
+             end the input with Ctrl-D",
         );
     }
     let mut reader = input.lock();
@@ -441,16 +500,25 @@ fn run_lines() -> u8 {
 
 /// Runs the request of `line`, the line `number` of line mode, writes its
 /// line to `out` and returns its exit status. Line mode takes no option, so
-/// its requests have no deadline.
+/// its requests have no deadline. A line that is not a request has a
+/// diagnostic instead; after the line of an error, once it is written, comes
+/// the diagnostic of its [place](error_place), if it has one.
 fn run_line<W: Write>(line: &[u8], number: u64, out: &mut W) -> u8 {
     match request_of_line(line) {
         Ok((request, limits)) => {
             let mut context = context_of(limits, None, Box::new(MonotonicClock::new()));
-            let reply = respond(&request, &mut context, out);
+            let outcome = execute(&request, &mut context);
+            let reply = write_outcome(&outcome, &mut context, out);
+            if reply == Reply::Failed
+                && let Err(error) = outcome.result()
+                && let Some(place) = error_place(line, error)
+            {
+                report(&place.diagnostic(number));
+            }
             status_of(&reply, Some(number))
         }
         Err(problem) => {
-            report_line(number, problem);
+            report(&problem.diagnostic(number));
             USAGE
         }
     }
@@ -478,7 +546,14 @@ fn status_of(reply: &Reply, number: Option<u64>) -> u8 {
     }
 }
 
-/// Runs `request` under `context` and writes the line of its outcome to
+/// Runs `request` under `context` and [writes](write_outcome) its line to
+/// `out`.
+fn respond<W: Write>(request: &Request, context: &mut Context, out: &mut W) -> Reply {
+    let outcome = execute(request, context);
+    write_outcome(&outcome, context, out)
+}
+
+/// Writes the line of `outcome`, whose request ran under `context`, to
 /// `out`, whole, with one `write!`, then flushes `out`.
 ///
 /// The line is complete before any byte of it is written: the line under
@@ -487,9 +562,8 @@ fn status_of(reply: &Reply, number: Option<u64>) -> u8 {
 /// deadline, the fallback step of the contract of the command entry. A
 /// value or a state whose line fails under `context` is never written, so a
 /// cancellation, a limit or a deadline leaves the whole line or nothing.
-fn respond<W: Write>(request: &Request, context: &mut Context, out: &mut W) -> Reply {
-    let outcome = execute(request, context);
-    let Some(line) = line_of(&outcome, context) else {
+fn write_outcome<W: Write>(outcome: &Outcome, context: &mut Context, out: &mut W) -> Reply {
+    let Some(line) = line_of(outcome, context) else {
         return Reply::Unwritten;
     };
     if !write_line(out, &line) {
@@ -588,52 +662,206 @@ fn take_line_bytes(buffer: &[u8], line: &mut Vec<u8>) -> (usize, bool) {
     (buffer.len(), false)
 }
 
-/// The request and the limits of `bytes`, a line of line mode without its
-/// line feed: up to four fields separated by tabs, the operation, the
-/// variable, the input and the limits, of which the missing ones are empty;
-/// one carriage return at the end of the line is dropped.
+/// The request and the limits of `line`, a line of line mode without its
+/// line feed: up to five fields separated by tabs, the operation, the
+/// variable, the input, the limits and the operands by role, of which the
+/// missing ones are empty.
 ///
 /// # Errors
 ///
-/// The problem of a line that is not a request: it is not UTF-8, has more
-/// than four fields, or its limits are not valid.
-fn request_of_line(bytes: &[u8]) -> Result<(Request, Limits), &'static str> {
-    let bytes = match bytes {
+/// The first problem of a line that is not a request: it is not UTF-8, has
+/// more than five fields, its limits are not valid, or, from left to right,
+/// its operands are not.
+fn request_of_line(line: &[u8]) -> Result<(Request, Limits), LineProblem<'static>> {
+    let fields = line_fields(line)?;
+    let field = |index: usize| fields.get(index).copied().unwrap_or("");
+    let (limits, _) = limits_of(field(LIMITS_FIELD)).map_err(|problem| {
+        LineProblem::new(problem, 0, field(LIMITS_FIELD).len())
+            .shifted(field_start(&fields, LIMITS_FIELD))
+    })?;
+    let request = Request::new(field(0), field(1), field(INPUT_FIELD));
+    let request = with_operands(request, field(OPERANDS_FIELD))
+        .map_err(|problem| problem.shifted(field_start(&fields, OPERANDS_FIELD)))?;
+    Ok((request, limits))
+}
+
+/// The fields of `line`, one to five, separated by tabs; one carriage return
+/// at the end of the line is dropped.
+///
+/// # Errors
+///
+/// The problem of a line that is not UTF-8, at its first invalid bytes, or
+/// that has more fields, from the sixth on.
+fn line_fields(line: &[u8]) -> Result<Vec<&str>, LineProblem<'static>> {
+    let bytes = match line {
         [rest @ .., b'\r'] => rest,
-        _ => bytes,
+        _ => line,
     };
-    let Ok(text) = std::str::from_utf8(bytes) else {
-        return Err("the line is not UTF-8");
-    };
-    match fields(text).as_slice() {
-        [operation] => Ok((Request::new(operation, "", ""), Limits::new())),
-        [operation, variable] => Ok((Request::new(operation, variable, ""), Limits::new())),
-        [operation, variable, input] => {
-            Ok((Request::new(operation, variable, input), Limits::new()))
-        }
-        [operation, variable, input, spec] => {
-            let (limits, _) = limits_of(spec)?;
-            Ok((Request::new(operation, variable, input), limits))
-        }
-        _ => Err("the line has more than four fields"),
+    let text = std::str::from_utf8(bytes).map_err(|error| {
+        let start = error.valid_up_to();
+        let end = match error.error_len() {
+            Some(length) => start.saturating_add(length),
+            None => bytes.len(),
+        };
+        LineProblem::new("the line is not UTF-8", start, end)
+    })?;
+    // The part after the fifth tab, if there is one, is not split further.
+    let fields: Vec<&str> = text.splitn(LINE_FIELDS + 1, '\t').collect();
+    match fields.get(LINE_FIELDS) {
+        Some(rest) => Err(LineProblem::new(
+            "the line has more than five fields",
+            text.len() - rest.len(),
+            text.len(),
+        )),
+        None => Ok(fields),
     }
 }
 
-/// The fields of `text`, separated by tabs.
-fn fields(text: &str) -> Vec<&str> {
-    let bytes = text.as_bytes();
-    let mut fields = Vec::new();
-    let mut start = 0;
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'\t' {
-            fields.push(&text[start..index]);
-            start = index + 1;
-        }
-        index += 1;
+/// The byte of the line at which its field `index` starts, where `fields`
+/// are the fields of the line.
+fn field_start(fields: &[&str], index: usize) -> usize {
+    let before = fields.iter().take(index);
+    before.map(|field| field.len().saturating_add(1)).sum()
+}
+
+/// `request` with the operands of `field`, the fifth field of a line: none
+/// when it is empty, otherwise the entries `ROLE=TEXT` separated by `;`, in
+/// their order.
+///
+/// # Errors
+///
+/// The first problem of the field, with its place in the field: that of
+/// [`entry_role`] or of [`text_character`].
+fn with_operands(mut request: Request, field: &str) -> Result<Request, LineProblem<'static>> {
+    if field.is_empty() {
+        return Ok(request);
     }
-    fields.push(&text[start..]);
-    fields
+    let mut at = 0;
+    loop {
+        let (role, mut end) = entry_role(field, at)?;
+        let mut text = String::new();
+        while let Some((character, after)) = text_character(field, end)? {
+            text.push(character);
+            end = after;
+        }
+        request = request.with_operand(role, &text);
+        if end == field.len() {
+            return Ok(request);
+        }
+        // `end` is the byte of the `;` that ends the entry.
+        at = end.saturating_add(1);
+    }
+}
+
+/// The role of the entry of `field` at the byte `at`, up to its first `=`,
+/// and the byte after that `=`, at which its text starts.
+///
+/// # Errors
+///
+/// The problem of an entry that is empty or has no `=`, at the entry, of an
+/// empty role, at the `=` before which it is missing, or of a role with a
+/// `\`, at that byte.
+fn entry_role(field: &str, at: usize) -> Result<(&str, usize), LineProblem<'static>> {
+    let rest = &field[at..];
+    let length = rest.find(['=', ';', '\\']).unwrap_or(rest.len());
+    let end = at.saturating_add(length);
+    let after = end.saturating_add(1);
+    match rest.as_bytes().get(length) {
+        Some(b'=') if length == 0 => Err(LineProblem::new("an operand has an empty role", at, at)),
+        Some(b'=') => Ok((&rest[..length], after)),
+        Some(b'\\') => Err(LineProblem::new(
+            "the role of an operand holds a backslash",
+            end,
+            after,
+        )),
+        _ if length == 0 => Err(LineProblem::new("an operand is empty", at, at)),
+        _ => Err(LineProblem::new("an operand has no `=`", at, end)),
+    }
+}
+
+/// The character of a text that `field` writes at the byte `at`, with the
+/// byte after it, or `None` at the end of the text, a `;` or the end of the
+/// field.
+///
+/// # Errors
+///
+/// The problem of a `\` that ends the field or that starts none of the five
+/// escapes, at the `\` and the character after it.
+fn text_character(field: &str, at: usize) -> Result<Option<(char, usize)>, LineProblem<'static>> {
+    let mut rest = field[at..].chars();
+    let Some(first) = rest.next().filter(|first| *first != ';') else {
+        return Ok(None);
+    };
+    let after = at.saturating_add(first.len_utf8());
+    if first != '\\' {
+        return Ok(Some((first, after)));
+    }
+    let Some(escaped) = rest.next() else {
+        return Err(LineProblem::new("a backslash ends the operands", at, after));
+    };
+    let after = after.saturating_add(escaped.len_utf8());
+    let character = match escaped {
+        '\\' | ';' => escaped,
+        't' => '\t',
+        'n' => '\n',
+        'r' => '\r',
+        _ => return Err(LineProblem::new("an unknown escape", at, after)),
+    };
+    Ok(Some((character, after)))
+}
+
+/// The message of `error`, the error of the request of `line`, with the bytes
+/// of the line that its span stands for; `None` when the error has no span or
+/// the line has no fifth field.
+///
+/// The span counts bytes of the operand that the entry frame of the error
+/// names. That holds for an error with a nested frame too: only those of
+/// `ineq` have a span, and the text that `ineq` reads there is that whole
+/// operand.
+fn error_place<'a>(line: &[u8], error: &'a Error) -> Option<LineProblem<'a>> {
+    let span = error.span()?;
+    let fields = line_fields(line).ok()?;
+    let operands = fields.get(OPERANDS_FIELD)?;
+    let operand = error
+        .frames()
+        .first()
+        .map_or(0, |entry| entry.operand_index());
+    let (field, start, end) = if operand == 0 {
+        (INPUT_FIELD, span.start(), span.end())
+    } else {
+        let (start, end) = operand_place(operands, operand, span)?;
+        (OPERANDS_FIELD, start, end)
+    };
+    Some(LineProblem::new(error.message(), start, end).shifted(field_start(&fields, field)))
+}
+
+/// The bytes of `field`, the fifth field of a line, that write the bytes
+/// `span` of the text of its entry `operand`, counted from 1.
+fn operand_place(field: &str, operand: u64, span: Span) -> Option<(usize, usize)> {
+    let (_, mut text) = entry_role(field, 0).ok()?;
+    for _ in 1..operand {
+        // The end of the text is the `;` before the next entry.
+        let end = text_place(field, text, usize::MAX)?;
+        (_, text) = entry_role(field, end.saturating_add(1)).ok()?;
+    }
+    Some((
+        text_place(field, text, span.start())?,
+        text_place(field, text, span.end())?,
+    ))
+}
+
+/// The byte of `field` at which it writes the byte `offset` of the text that
+/// starts at its byte `text`, or at which that text ends when it is shorter.
+fn text_place(field: &str, text: usize, offset: usize) -> Option<usize> {
+    let mut place = text;
+    let mut read = 0;
+    while read < offset
+        && let Some((character, after)) = text_character(field, place).ok()?
+    {
+        read = read.saturating_add(character.len_utf8());
+        place = after;
+    }
+    Some(place)
 }
 
 /// The limits that `spec` gives, and whether it sets `max_work`: the
