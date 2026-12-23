@@ -364,8 +364,272 @@ private theorem directedSqrt_eq {P : Primitives} (hP : P.Refines) (a : BitVec 64
             rfl
           . exact hs
 
+/-! ## Sums and differences -/
+
+private theorem twoSum_decodes {P : Primitives} (hP : P.Refines) (a b : BitVec 64) :
+    ofBits (P.twoSum a b).1 = binary64.add .nearestEven (ofBits a) (ofBits b) /\
+      ofBits (P.twoSum a b).2 = (binary64.twoSum (ofBits a) (ofBits b)).2 := by
+  have h := (primitiveRefinementBoundary.2.2 P hP).2.2.2.2.2.2.2 a b
+  exact And.intro h.1 h.2.1
+
+/-- Where the exact sum is zero, `TwoSum` returns that zero and the error `+0`,
+and neither endpoint moves. -/
+private theorem directedAdd_zero {P : Primitives} (hP : P.Refines) {a b : BitVec 64} {x y : Real}
+    (hx : (ofBits a).toReal = some x) (hy : (ofBits b).toReal = some y) (h0 : x + y = 0) :
+    P.sumCorner a b = false /\ ofBits (P.directedAdd a b).1 =
+        binary64.add .nearestEven (ofBits a) (ofBits b) /\
+      ofBits (P.directedAdd a b).2 = binary64.add .nearestEven (ofBits a) (ofBits b) := by
+  have hr := twoSum_decodes hP a b
+  have ht := errorFreeTransformations.2.2.1 binary64 _ _ x y hx hy (by
+    rw [h0]
+    exact zero_mem binary64)
+  have h1 : (ofBits (P.twoSum a b).1).toReal = some (x + y) := by rw [hr.1]; exact ht.1
+  have h2 : ofBits (P.twoSum a b).2 = .zero false := hr.2.trans ht.2.2
+  have hf2 : isFiniteBits (P.twoSum a b).2 = true := isFiniteBits_of_toReal (x := 0) (by rw [h2]; rfl)
+  refine And.intro (by simp [Primitives.sumCorner, hf2]) ?_
+  have hz2 : isZeroBits (P.twoSum a b).2 = true := (isZeroBits_iff _).2 (Exists.intro _ h2)
+  have hs2 : signBit (P.twoSum a b).2 = false := ((ofBits_zero_iff _ false).1 h2).2.2
+  simp only [Primitives.directedAdd, isFiniteBits_of_toReal hx, isFiniteBits_of_toReal hy,
+    isInfiniteBits_of_toReal h1, hf2, hz2, hs2, Bool.not_true, Bool.or_self, Bool.false_eq_true,
+    ite_false, Bool.and_false]
+  exact And.intro hr.1 hr.1
+
+private theorem add_eq_deliver {a b : Fp binary64} {x y : Real} (mode : Mode)
+    (hx : a.toReal = some x) (hy : b.toReal = some y) (h0 : Ne (x + y) 0) :
+    binary64.add mode a b = binary64.deliver mode (.num false (x + y)) := by
+  rw [add_eq_round binary64 mode hx hy h0]
+  simp only [Format.deliver, ite_eq_right h0]
+
+private theorem directedAdd_nonzero {P : Primitives} (hP : P.Refines) (hex : binary64.TwoSumExact)
+    {a b : BitVec 64} {x y : Real} (hx : (ofBits a).toReal = some x)
+    (hy : (ofBits b).toReal = some y) (h0 : Ne (x + y) 0) (hc : P.sumCorner a b = false) :
+    ofBits (P.directedAdd a b).1 = binary64.add .down (ofBits a) (ofBits b) /\
+      ofBits (P.directedAdd a b).2 = binary64.add .up (ofBits a) (ofBits b) := by
+  have hr := twoSum_decodes hP a b
+  have hs := hr.1.trans (add_eq_deliver .nearestEven hx hy h0)
+  rw [add_eq_deliver _ hx hy h0, add_eq_deliver _ hx hy h0]
+  simp only [Primitives.directedAdd, isFiniteBits_of_toReal hx, isFiniteBits_of_toReal hy,
+    Bool.not_true, Bool.or_self, Bool.false_eq_true, ite_false]
+  by_cases hi : isInfiniteBits (P.twoSum a b).1 = true
+  . rw [ite_eq_left hi]
+    exact pair_of_overflow hs hi
+  rw [ite_eq_right hi]
+  rcases datum_cases (ofBits (P.twoSum a b).1) with hd | hd | hd
+  . rw [hs] at hd
+    exact absurd hd (deliver_num_ne_nan binary64 _ _ _)
+  . exact absurd ((isInfiniteBits_iff _).2 hd) hi
+  match hd with
+  | Exists.intro s hs1 =>
+    have hf2 : isFiniteBits (P.twoSum a b).2 = true := by
+      have hf1 : isFiniteBits (P.add a b) = true := isFiniteBits_of_toReal hs1
+      simpa [Primitives.sumCorner, hf1] using hc
+    match toReal_of_isFiniteBits hf2 with
+    | Exists.intro t ht =>
+      have hs1' : (binary64.twoSum (ofBits a) (ofBits b)).1.toReal = some s := by
+        rw [<- hs1, hr.1]
+        rfl
+      have ht' : (binary64.twoSum (ofBits a) (ofBits b)).2.toReal = some t := by rw [<- hr.2, ht]
+      have hside := twoSum_error_sign binary64 hex hx hy hs1' ht'
+      have hsign : (signBit (P.twoSum a b).2 = true <-> t < 0) /\
+          ((!signBit (P.twoSum a b).2 && !isZeroBits (P.twoSum a b).2) = true <-> 0 < t) := by
+        by_cases ht0 : t = 0
+        . have hsum : s = x + y := by linarith [hex _ _ x y s t hx hy hs1' ht']
+          have hz := (errorFreeTransformations.2.2.1 binary64 _ _ x y hx hy (by
+            rw [<- hsum]
+            exact toReal_mem hs1)).2.2
+          rw [<- hr.2] at hz
+          rw [((ofBits_zero_iff _ false).1 hz).2.2, (isZeroBits_iff _).2 (Exists.intro _ hz), ht0]
+          simp
+        . have hz : isZeroBits (P.twoSum a b).2 = false := by
+            rw [Bool.eq_false_iff, Ne, isZeroBits_iff]
+            intro hz
+            match hz with
+            | Exists.intro n hn =>
+              rw [hn] at ht
+              exact ht0 (Option.some.inj ht).symm
+          rw [signBit_eq_negative (ne_nan_of_toReal ht), negative_of_toReal ht ht0, hz]
+          rcases lt_or_gt_of_ne ht0 with h | h
+          . simp [h, h.le]
+          . simp [h, h.le]
+      simp only [hf2, Bool.not_true, Bool.false_eq_true, ite_false]
+      exact pair_of_nearest hs hs1 (hsign.1.trans hside.1) (hsign.2.trans hside.2)
+
+private theorem directedAdd_eq {P : Primitives} (hP : P.Refines) (hex : binary64.TwoSumExact)
+    (a b : BitVec 64) (hc : P.sumCorner a b = false) :
+    ((forall x y : Real, (ofBits a).toReal = some x -> (ofBits b).toReal = some y ->
+        Ne (x + y) 0) ->
+      ofBits (P.directedAdd a b).1 = binary64.add .down (ofBits a) (ofBits b) /\
+      ofBits (P.directedAdd a b).2 = binary64.add .up (ofBits a) (ofBits b)) /\
+    (forall x y : Real, (ofBits a).toReal = some x -> (ofBits b).toReal = some y ->
+      x + y = 0 ->
+      ofBits (P.directedAdd a b).1 = binary64.add .nearestEven (ofBits a) (ofBits b) /\
+      ofBits (P.directedAdd a b).2 = binary64.add .nearestEven (ofBits a) (ofBits b)) := by
+  refine And.intro (fun h => ?_) (fun x y hx hy h0 => (directedAdd_zero hP hx hy h0).2)
+  by_cases hab : isFiniteBits a = true /\ isFiniteBits b = true
+  . match toReal_of_isFiniteBits hab.1, toReal_of_isFiniteBits hab.2 with
+    | Exists.intro x hx, Exists.intro y hy =>
+      exact directedAdd_nonzero hP hex hx hy (h x y hx hy) hc
+  . have hn : (!isFiniteBits a || !isFiniteBits b) = true := by
+      cases ha : isFiniteBits a <;> cases hb : isFiniteBits b <;> simp_all
+    have hm := fun m => (mode_of_nonfinite binary64 .nearestEven m (a := ofBits a) (b := ofBits b) (by
+      cases ha : isFiniteBits a with
+      | false => exact Or.inl (toReal_none_of_isFiniteBits ha)
+      | true =>
+        exact Or.inr (toReal_none_of_isFiniteBits (by simpa [ha] using hab)))).1
+    unfold Primitives.directedAdd
+    rw [ite_eq_left hn]
+    exact And.intro ((hP.1 a b).trans (hm _)) ((hP.1 a b).trans (hm _))
+
+private theorem directedAdd_encloses {P : Primitives} (hP : P.Refines)
+    (hex : binary64.TwoSumExact) {a b : BitVec 64} {x y : Real}
+    (hx : (ofBits a).toReal = some x) (hy : (ofBits b).toReal = some y) :
+    exists u v : EReal,
+      (ofBits (P.directedAdd a b).1).toEReal = some u /\
+      (ofBits (P.directedAdd a b).2).toEReal = some v /\
+      u <= ((x + y : Real) : EReal) /\ ((x + y : Real) : EReal) <= v := by
+  suffices h : (exists u : EReal, (ofBits (P.directedAdd a b).1).toEReal = some u /\
+        u <= ((x + y : Real) : EReal)) /\
+      (exists v : EReal, (ofBits (P.directedAdd a b).2).toEReal = some v /\
+        ((x + y : Real) : EReal) <= v) by
+    match h.1, h.2 with
+    | Exists.intro u hu, Exists.intro v hv =>
+      exact Exists.intro u (Exists.intro v
+        (And.intro hu.1 (And.intro hv.1 (And.intro hu.2 hv.2))))
+  by_cases h0 : x + y = 0
+  . have hz := (directedAdd_zero hP hx hy h0).2
+    have hr := toEReal_of_toReal (add_toReal binary64 .nearestEven hx hy (by
+      rw [h0]
+      exact zero_mem binary64))
+    rw [hz.1, hz.2]
+    exact And.intro (Exists.intro _ (And.intro hr le_rfl)) (Exists.intro _ (And.intro hr le_rfl))
+  cases hc : P.sumCorner a b with
+  | false =>
+    have h := directedAdd_nonzero hP hex hx hy h0 hc
+    rw [h.1, h.2, add_eq_round binary64 _ hx hy h0, add_eq_round binary64 _ hx hy h0]
+    exact round_encloses binary64 (x + y)
+  | true =>
+    unfold Primitives.sumCorner at hc
+    rw [Bool.and_eq_true] at hc
+    match toReal_of_isFiniteBits hc.1 with
+    | Exists.intro s hs =>
+      have hinf : isInfiniteBits (P.twoSum a b).1 = false := isInfiniteBits_of_toReal hs
+      simp only [Primitives.directedAdd, isFiniteBits_of_toReal hx, isFiniteBits_of_toReal hy,
+        hinf, hc.2, Bool.not_true, Bool.or_self, Bool.false_eq_true, ite_false, ite_true]
+      rw [ofBits_nextDown, ofBits_nextUp, (twoSum_decodes hP a b).1,
+        add_eq_round binary64 _ hx hy h0]
+      apply nearest_steps_enclose binary64 (s := s)
+      rw [<- add_eq_round binary64 _ hx hy h0, <- hP.1]
+      exact hs
+
+/-! ## The corner needs large operands
+
+The bounds are stated for a unit `M` whose small multiples are representable, so
+that the linear arithmetic never evaluates `2 ^ 1022`. -/
+
+private theorem small_multiple_mem (k : Int) (hk : |k| <= 3) :
+    binary64.repr ((k : Real) * (2 : Real) ^ (1022 : Int)) := by
+  refine (mem_repr_iff binary64).2 (Exists.intro (k * 2 ^ 51) (Exists.intro 971
+    (And.intro ?_ (And.intro (by decide) (And.intro (by decide) ?_)))))
+  . have := abs_le.1 hk
+    have hp : binary64.p = 53 := rfl
+    rw [hp, abs_le]
+    constructor <;> omega
+  . rw [show (1022 : Int) = 51 + 971 by norm_num, two_zpow_add, <- mul_assoc]
+    push_cast
+    congr 1
+    norm_num
+
+private theorem three_mul_le {M : Real}
+    (hmem : forall k : Int, |k| <= 3 -> binary64.repr ((k : Real) * M)) :
+    3 * M <= binary64.maxFinite := by
+  have := le_maxFinite binary64 (hmem 3 (by norm_num))
+  push_cast at this
+  exact this
+
+/-- Rounding to nearest moves a real of magnitude at most `2 M` by at most half
+of `M`. -/
+private theorem nearest_error_le {M v : Real} (hpos : 0 < M)
+    (hmem : forall k : Int, |k| <= 3 -> binary64.repr ((k : Real) * M))
+    (h1 : -(2 * M) <= v) (h2 : v <= 2 * M) : |v - binary64.nearest v| <= M / 2 := by
+  have hm := three_mul_le hmem
+  have key : forall k : Int, |k| <= 3 -> -(M / 2) <= v - (k : Real) * M ->
+      v - (k : Real) * M <= M / 2 -> |v - binary64.nearest v| <= M / 2 := fun k hk l u =>
+    (nearest_best binary64 (by linarith) (by linarith) (hmem k hk)).trans
+      (abs_le.2 (And.intro l u))
+  by_cases c1 : v < -(3 / 2) * M
+  . exact key (-2) (by norm_num) (by push_cast; linarith) (by push_cast; linarith)
+  by_cases c2 : v < -(1 / 2) * M
+  . exact key (-1) (by norm_num) (by push_cast; linarith) (by push_cast; linarith)
+  by_cases c3 : v < 1 / 2 * M
+  . exact key 0 (by norm_num) (by push_cast; linarith) (by push_cast; linarith)
+  by_cases c4 : v < 3 / 2 * M
+  . exact key 1 (by norm_num) (by push_cast; linarith) (by push_cast; linarith)
+  . exact key 2 (by norm_num) (by push_cast; linarith) (by push_cast; linarith)
+
+/-- One rounded sum of a chain: it is finite and near the exact sum. -/
+private theorem add_step {M : Real} (hpos : 0 < M)
+    (hmem : forall k : Int, |k| <= 3 -> binary64.repr ((k : Real) * M))
+    {a b : Fp binary64} {x y : Real} (hx : a.toReal = some x) (hy : b.toReal = some y)
+    (h1 : -(2 * M) <= x + y) (h2 : x + y <= 2 * M) :
+    exists r : Real, (binary64.add .nearestEven a b).toReal = some r /\
+      -(M / 2) <= x + y - r /\ x + y - r <= M / 2 := by
+  refine Exists.intro (binary64.nearest (x + y))
+    (And.intro ?_ (abs_le.1 (nearest_error_le hpos hmem h1 h2)))
+  rw [Format.add, exact_of_toReal hx, exact_of_toReal hy]
+  have hm := three_mul_le hmem
+  exact deliver_nearest_finite binary64 _
+    (abs_le.2 (And.intro (by linarith) (by linarith)))
+
+/-- Each of the six rounded operations of `TwoSum` moves its result by at most
+half of `M`, so none of them leaves the finite range. -/
+private theorem twoSum_error_finite {M : Real} (hpos : 0 < M)
+    (hmem : forall k : Int, |k| <= 3 -> binary64.repr ((k : Real) * M))
+    {a b : Fp binary64} {x y : Real} (hx : a.toReal = some x) (hy : b.toReal = some y)
+    (h : |x| + |y| <= M) : exists t : Real, (binary64.twoSum a b).2.toReal = some t := by
+  have hx1 := neg_abs_le x
+  have hx2 := le_abs_self x
+  have hy1 := neg_abs_le y
+  have hy2 := le_abs_self y
+  match add_step hpos hmem hx hy (by linarith) (by linarith) with
+  | Exists.intro s (And.intro hs (And.intro l1 u1)) =>
+  match add_step hpos hmem hs (toReal_neg hx) (by linarith) (by linarith) with
+  | Exists.intro c (And.intro hc (And.intro l2 u2)) =>
+  match add_step hpos hmem hs (toReal_neg hc) (by linarith) (by linarith) with
+  | Exists.intro d (And.intro hd (And.intro l3 u3)) =>
+  match add_step hpos hmem hx (toReal_neg hd) (by linarith) (by linarith) with
+  | Exists.intro e (And.intro he (And.intro l4 u4)) =>
+  match add_step hpos hmem hy (toReal_neg hc) (by linarith) (by linarith) with
+  | Exists.intro f (And.intro hf (And.intro l5 u5)) =>
+  match add_step hpos hmem he hf (by linarith) (by linarith) with
+  | Exists.intro t (And.intro ht _) => exact Exists.intro t ht
+
+private theorem sumCorner_of_small {P : Primitives} (hP : P.Refines) {a b : BitVec 64} {x y : Real}
+    (hx : (ofBits a).toReal = some x) (hy : (ofBits b).toReal = some y)
+    (h : |x| + |y| <= (2 : Real) ^ (1022 : Int)) : P.sumCorner a b = false := by
+  match twoSum_error_finite (zpow_pos (by norm_num) _) small_multiple_mem hx hy h with
+  | Exists.intro t ht =>
+    have hf : isFiniteBits (P.twoSum a b).2 = true :=
+      isFiniteBits_of_toReal (by rw [(twoSum_decodes hP a b).2]; exact ht)
+    simp [Primitives.sumCorner, hf]
+
 /-- Proves `DirectedPairs`. -/
 public theorem directedPairs : DirectedPairs := by
-  sorry
+  intro P hP
+  refine And.intro (directedMul_eq hP) (And.intro (directedDiv_eq hP)
+    (And.intro (directedSqrt_eq hP) (And.intro (directedAdd_eq hP)
+    (And.intro ?_ (And.intro ?_ (fun _ _ _ _ => sumCorner_of_small hP))))))
+  . intro hex a b hc
+    have h := directedAdd_eq hP hex a (negateBits b) hc
+    rw [ofBits_neg] at h
+    refine And.intro (fun h0 => h.1 (fun x y hx hy => ?_)) (fun x y hx hy h0 =>
+      h.2 x (-y) hx (toReal_neg hy) (by linarith))
+    have hy' := toReal_neg hy
+    rw [neg_neg] at hy'
+    have := h0 x (-y) hx hy'
+    rwa [sub_neg_eq_add] at this
+  . intro hex a b x y hx hy
+    refine And.intro (directedAdd_encloses hP hex hx hy) ?_
+    rw [sub_eq_add_neg]
+    exact directedAdd_encloses hP hex hx (by rw [ofBits_neg]; exact toReal_neg hy)
 
 end Kalyx.Proofs.Binary64.Directed
