@@ -96,7 +96,7 @@ impl Script {
     }
 }
 
-impl Series for Script {
+impl Series<RealBall, Rational, Context> for Script {
     fn term(&mut self, index: usize, _bits: u32, context: &mut Context) -> Run<RealBall> {
         self.record(Call::Term(index))?;
         if let Some(cost) = self.reserve_on_term {

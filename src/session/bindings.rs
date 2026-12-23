@@ -1,0 +1,130 @@
+//! The named values of a session with their storage.
+
+use std::collections::BTreeMap;
+
+use crate::context::{Storage, StorageCost};
+use crate::value::Value;
+
+/// The bindings of a session: its values by name, in the byte order of the
+/// names, and the storage of all of them.
+///
+/// The total is kept beside the values and changed with them, so reading it
+/// visits no binding.
+#[derive(Debug, Default)]
+pub(crate) struct Bindings {
+    values: BTreeMap<String, Value>,
+    // Invariant: the sum of `binding_storage` over `values`.
+    total: Storage,
+}
+
+/// A change of the bindings that a request computed and that step 9 of its
+/// order commits.
+#[derive(Debug)]
+pub(crate) enum Change {
+    /// Binds the name to the value, in place of a value that it had.
+    Bind(String, Value),
+    /// Removes the binding of the name, if there is one.
+    Remove(String),
+    /// Removes every binding.
+    Clear,
+}
+
+/// What the binding of `name` to `value` retains: the storage of the value,
+/// which has at least one node, and the bytes of the name.
+fn binding_storage(name: &str, value: &Value) -> Storage {
+    // `usize` is 64 bits wide on every target of the library.
+    value
+        .storage()
+        .saturating_add(Storage::new(0, name.len() as u64))
+}
+
+impl Bindings {
+    /// The number of bindings.
+    pub(crate) fn len(&self) -> usize {
+        self.values.len()
+    }
+
+    /// Whether there is no binding.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    /// The storage of all bindings.
+    pub(crate) const fn total(&self) -> Storage {
+        self.total
+    }
+
+    /// The value bound to `name`, found with a number of comparisons that is
+    /// logarithmic in the number of bindings; no other binding is looked at.
+    pub(crate) fn get(&self, name: &str) -> Option<&Value> {
+        #[cfg(test)]
+        visits::record();
+        self.values.get(name)
+    }
+
+    /// The bound names, in their byte order.
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+        self.values.keys().map(|name| {
+            #[cfg(test)]
+            visits::record();
+            name.as_str()
+        })
+    }
+
+    /// The storage of all bindings once `change` is applied, where a binding
+    /// that is replaced or removed no longer counts.
+    pub(crate) fn total_after(&self, change: &Change) -> Storage {
+        match change {
+            Change::Bind(name, value) => self
+                .total_without(name)
+                .saturating_add(binding_storage(name, value)),
+            Change::Remove(name) => self.total_without(name),
+            Change::Clear => Storage::ZERO,
+        }
+    }
+
+    /// The storage of all bindings but the one of `name`.
+    fn total_without(&self, name: &str) -> Storage {
+        match self.get(name) {
+            Some(value) => self.total.saturating_sub(binding_storage(name, value)),
+            None => self.total,
+        }
+    }
+
+    /// Applies `change`, and returns the number of bindings that it removed.
+    pub(super) fn apply(&mut self, change: Change) -> usize {
+        self.total = self.total_after(&change);
+        match change {
+            Change::Bind(name, value) => {
+                self.values.insert(name, value);
+                0
+            }
+            Change::Remove(name) => usize::from(self.values.remove(&name).is_some()),
+            Change::Clear => {
+                let removed = self.values.len();
+                self.values.clear();
+                removed
+            }
+        }
+    }
+}
+
+/// The count of the bindings that a computation looked at, for the test of
+/// what a read costs.
+#[cfg(test)]
+pub(super) mod visits {
+    use std::cell::Cell;
+
+    thread_local! {
+        static COUNT: Cell<u64> = const { Cell::new(0) };
+    }
+
+    pub(super) fn record() {
+        COUNT.with(|count| count.set(count.get().saturating_add(1)));
+    }
+
+    /// The bindings looked at since the last call.
+    pub(in crate::session) fn take() -> u64 {
+        COUNT.with(|count| count.replace(0))
+    }
+}

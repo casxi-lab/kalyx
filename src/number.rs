@@ -173,16 +173,6 @@ impl Integer {
         Ok((Self(quotient), Self(remainder)))
     }
 
-    /// General truncated quotient and remainder by a positive `divisor`,
-    /// without the power-of-two shift fast path, for differential tests.
-    #[cfg(test)]
-    pub(crate) fn div_rem_general(&self, divisor: &Self) -> Result<(Self, Self)> {
-        if divisor.is_zero() {
-            return Err(arithmetic::internal(None, "zero rounding denominator"));
-        }
-        Ok((Self(&self.0 / &divisor.0), Self(&self.0 % &divisor.0)))
-    }
-
     /// The exact value as an `i64`, or `None` when it does not fit in `i64`.
     pub(crate) fn to_i64(&self) -> Option<i64> {
         ToPrimitive::to_i64(&self.0)

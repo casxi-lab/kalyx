@@ -481,7 +481,7 @@ struct ReservingSeries {
     tokens: Vec<Reserved>,
 }
 
-impl Series for ReservingSeries {
+impl Series<RealBall, Rational, Context> for ReservingSeries {
     fn term(&mut self, _index: usize, bits: u32, context: &mut Context) -> Run<RealBall> {
         let token = context.reserve(self.step_cost)?;
         self.tokens.push(token);

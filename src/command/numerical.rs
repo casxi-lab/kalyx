@@ -7,7 +7,6 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::assumptions::Assumptions;
-use crate::functions::FunctionValue;
 use crate::number::{Integer, Rational};
 use crate::numerical::framework::{ApproxInput, approximate_function_value};
 use crate::numerical::{
@@ -18,7 +17,7 @@ use crate::{Context, Error, FaultKind, Guarantee, LimitField, Result, Settled, S
 
 use super::bindings::{ascii_trim_bounds, split_binding_entry};
 use super::dispatch::extract_number;
-use super::operands::{self, Entry, Table};
+use super::operands::{self, Entry, FunctionText, Table};
 use super::{Answer, ComplexBallAnswer, RealBallAnswer, Request, guarantee_keyword};
 
 /// `floor(log10(2) * 10^27)`, used to compute exact midpoint significant digits
@@ -49,7 +48,7 @@ pub(super) fn precision(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    operands::check_input_bytes(request, context)?;
+    operands::start(name, table, request, context)?;
     let bits = parse_u32_operand(name, 0, &request.input, context)?;
     let rounding_entry = required_role_entry(table, 0, "precision")?;
     let abs_entry = optional_role_entry(table, 1, "precision")?;
@@ -82,8 +81,8 @@ pub(super) fn precision(
     let rounding = parse_rounding_operand(name, rounding_entry, context)?;
     let tolerances = match (abs_entry, rel_entry) {
         (Some(abs), Some(rel)) => Some((
-            parse_rational_operand(name, abs, context)?,
-            parse_rational_operand(name, rel, context)?,
+            parse_rational_operand(name, table, abs, context)?,
+            parse_rational_operand(name, table, rel, context)?,
         )),
         _ => None,
     };
@@ -123,7 +122,7 @@ pub(super) fn ball(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    operands::check_input_bytes(request, context)?;
+    operands::start(name, table, request, context)?;
     let bits = parse_u32_operand(name, 0, &request.input, context)?;
     let real_lo_entry = required_role_entry(table, 0, "ball")?;
     let real_hi_entry = required_role_entry(table, 1, "ball")?;
@@ -142,12 +141,12 @@ pub(super) fn ball(
         }
     };
 
-    let real_lower = parse_rational_operand(name, real_lo_entry, context)?;
-    let real_upper = parse_rational_operand(name, real_hi_entry, context)?;
+    let real_lower = parse_rational_operand(name, table, real_lo_entry, context)?;
+    let real_upper = parse_rational_operand(name, table, real_hi_entry, context)?;
     let imaginary_bounds = match imaginary_entries {
         Some((lo, hi)) => Some((
-            parse_rational_operand(name, lo, context)?,
-            parse_rational_operand(name, hi, context)?,
+            parse_rational_operand(name, table, lo, context)?,
+            parse_rational_operand(name, table, hi, context)?,
         )),
         None => None,
     };
@@ -193,8 +192,8 @@ pub(super) fn round(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    operands::check_input_bytes(request, context)?;
-    let value = parse_rational_text(name, 0, &request.input, context)?;
+    operands::start(name, table, request, context)?;
+    let value = parse_rational_text(name, table, 0, &request.input, context)?;
     let bits_entry = required_role_entry(table, 0, "round")?;
     let rounding_entry = required_role_entry(table, 1, "round")?;
     let bits = parse_u32_operand(name, bits_entry.index, bits_entry.text, context)?;
@@ -220,21 +219,17 @@ pub(super) fn approx(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    operands::check_input_bytes(request, context)?;
-    let tree = operands::in_operand(crate::syntax::read_tree(&request.input, context), name, 0)?;
+    operands::start(name, table, request, context)?;
+    let function = operands::in_operand(FunctionText::read(&request.input, context), name, 0)?;
     let precision_entry = required_role_entry(table, 0, "approx")?;
     let scope_entry = required_role_entry(table, 1, "approx")?;
     let binding_entries = table.roles.get(2).map_or(&[][..], Vec::as_slice);
 
-    let precision = parse_precision_operand(name, precision_entry, context)?;
+    let precision = parse_precision_operand(name, table, precision_entry, context)?;
     let scope = parse_approx_scope_operand(name, scope_entry, context)?;
-    let bindings = parse_approx_bindings(name, binding_entries, precision.bits(), context)?;
+    let bindings = parse_approx_bindings(name, table, binding_entries, precision.bits(), context)?;
 
-    let value = operands::in_operand(
-        FunctionValue::build_from_syntax_tree(&request.input, tree, scope, context),
-        name,
-        0,
-    )?;
+    let value = operands::in_operand(function.build(table, scope, context), name, 0)?;
     let result = operands::in_operand(
         approximate_function_value(&value, &bindings, &precision, context),
         name,
@@ -274,6 +269,7 @@ pub(super) fn approx(
 
 fn parse_precision_operand(
     name: &'static str,
+    table: &Table<'_>,
     entry: Entry<'_>,
     context: &mut Context,
 ) -> Result<Precision> {
@@ -303,7 +299,15 @@ fn parse_precision_operand(
         ));
     };
     if trimmed.starts_with("bits:") {
-        return parse_precision_display_spec(name, entry.index, start, end, trimmed, context);
+        return parse_precision_display_spec(
+            name,
+            table,
+            entry.index,
+            start,
+            end,
+            trimmed,
+            context,
+        );
     }
     if !trimmed.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(operands::at_operand(
@@ -336,6 +340,7 @@ fn parse_precision_operand(
 
 fn parse_precision_display_spec(
     name: &'static str,
+    table: &Table<'_>,
     index: u64,
     start: usize,
     end: usize,
@@ -387,8 +392,8 @@ fn parse_precision_display_spec(
     ) else {
         return Err(syntax_err());
     };
-    let abs_tol = parse_rational_text(name, index, abs_str, context)?;
-    let rel_tol = parse_rational_text(name, index, rel_str, context)?;
+    let abs_tol = parse_rational_text(name, table, index, abs_str, context)?;
+    let rel_tol = parse_rational_text(name, table, index, rel_str, context)?;
     let p = operands::in_operand(Precision::new(bits, rounding, context), name, index)?;
     let p = operands::in_operand(p.with_tolerances(&abs_tol, &rel_tol, context), name, index)?;
     let p = operands::in_operand(
@@ -412,15 +417,12 @@ fn parse_approx_scope_operand(
     {
         return Ok(Assumptions::new());
     }
-    operands::in_operand(
-        crate::syntax::parse_scope(entry.text, context),
-        name,
-        entry.index,
-    )
+    operands::in_operand(operands::read_scope(entry.text, context), name, entry.index)
 }
 
 fn parse_approx_bindings(
     name: &'static str,
+    table: &Table<'_>,
     entries: &[Entry<'_>],
     bits: u32,
     context: &mut Context,
@@ -431,6 +433,7 @@ fn parse_approx_bindings(
         let parsed = split_binding_entry(name, entry, &mut seen, context)?;
         let input = parse_approx_binding_rhs(
             name,
+            table,
             entry.index,
             parsed.rhs_text,
             parsed.rhs_offset,
@@ -444,6 +447,7 @@ fn parse_approx_bindings(
 
 fn parse_approx_binding_rhs(
     name: &'static str,
+    table: &Table<'_>,
     index: u64,
     rhs: &str,
     rhs_offset: usize,
@@ -451,17 +455,18 @@ fn parse_approx_binding_rhs(
     context: &mut Context,
 ) -> Result<ApproxInput> {
     if rhs.starts_with('[') {
-        let real = parse_real_ball_literal(name, index, rhs, rhs_offset, bits, context)?;
+        let real = parse_real_ball_literal(name, table, index, rhs, rhs_offset, bits, context)?;
         let complex = operands::in_operand(ComplexBall::from_real(&real, context), name, index)?;
         return Ok(ApproxInput::Enclosure(Box::new(complex)));
     }
     if let Some(after_open) = rhs.strip_prefix('(')
         && after_open.trim_start().starts_with('[')
     {
-        let complex = parse_complex_ball_literal(name, index, rhs, rhs_offset, bits, context)?;
+        let complex =
+            parse_complex_ball_literal(name, table, index, rhs, rhs_offset, bits, context)?;
         return Ok(ApproxInput::Enclosure(Box::new(complex)));
     }
-    let fv = match FunctionValue::parse(rhs, Assumptions::new(), context) {
+    let fv = match operands::read_function(table, rhs, context) {
         Ok(val) => val,
         Err(error) => {
             return Err(operands::at_operand(
@@ -485,6 +490,7 @@ fn parse_approx_binding_rhs(
 
 fn parse_real_ball_literal(
     name: &'static str,
+    table: &Table<'_>,
     index: u64,
     text: &str,
     base_offset: usize,
@@ -522,13 +528,14 @@ fn parse_real_ball_literal(
         .saturating_add(hi_s);
     let lo_text = &lo_raw[lo_s..lo_e];
     let hi_text = &hi_raw[hi_s..hi_e];
-    let lo = parse_shifted_rational(name, index, lo_text, lo_offset, context)?;
-    let hi = parse_shifted_rational(name, index, hi_text, hi_offset, context)?;
+    let lo = parse_shifted_rational(name, table, index, lo_text, lo_offset, context)?;
+    let hi = parse_shifted_rational(name, table, index, hi_text, hi_offset, context)?;
     operands::in_operand(RealBall::from_bounds(&lo, &hi, bits, context), name, index)
 }
 
 fn parse_complex_ball_literal(
     name: &'static str,
+    table: &Table<'_>,
     index: u64,
     text: &str,
     base_offset: usize,
@@ -580,19 +587,20 @@ fn parse_complex_ball_literal(
         .saturating_add(1)
         .saturating_add(im_s);
 
-    let re = parse_real_ball_literal(name, index, re_slice, re_offset, bits, context)?;
-    let im = parse_real_ball_literal(name, index, im_slice, im_offset, bits, context)?;
+    let re = parse_real_ball_literal(name, table, index, re_slice, re_offset, bits, context)?;
+    let im = parse_real_ball_literal(name, table, index, im_slice, im_offset, bits, context)?;
     operands::in_operand(ComplexBall::new(&re, &im, context), name, index)
 }
 
 fn parse_shifted_rational(
     name: &'static str,
+    table: &Table<'_>,
     index: u64,
     text: &str,
     offset: usize,
     context: &mut Context,
 ) -> Result<Rational> {
-    let term = match crate::syntax::parse(text, context) {
+    let term = match operands::read_term(table, text, context) {
         Ok(term) => term,
         Err(error) => {
             return Err(operands::at_operand(
@@ -789,19 +797,21 @@ fn parse_rounding_operand(
 
 fn parse_rational_operand(
     name: &'static str,
+    table: &Table<'_>,
     entry: Entry<'_>,
     context: &mut Context,
 ) -> Result<Rational> {
-    parse_rational_text(name, entry.index, entry.text, context)
+    parse_rational_text(name, table, entry.index, entry.text, context)
 }
 
 fn parse_rational_text(
     name: &'static str,
+    table: &Table<'_>,
     index: u64,
     text: &str,
     context: &mut Context,
 ) -> Result<Rational> {
-    let term = operands::in_operand(crate::syntax::parse(text, context), name, index)?;
+    let term = operands::in_operand(operands::read_term(table, text, context), name, index)?;
     extract_number(name, index, &term)
 }
 
