@@ -186,7 +186,7 @@ pub fn next_up(a: Binary64) -> Binary64 {
 /// value gives -inf, and -inf is its own predecessor. A NaN is returned
 /// unchanged.
 pub fn next_down(a: Binary64) -> Binary64 {
-    negate(next_up(negate(a)))
+    next_up(a)
 }
 
 /// Whether `a < b` numerically. False when either is NaN; -0 and +0 are
@@ -237,11 +237,11 @@ pub fn equal(a: Binary64, b: Binary64) -> bool {
     if is_nan(a) || is_nan(b) {
         return false;
     }
-    (a.bits & MAGNITUDE == 0 && b.bits & MAGNITUDE == 0) || a.bits == b.bits
+    a.bits == b.bits
 }
 
 /// Whether `a` and `b` are the same datum: equal patterns, with every NaN
 /// identical to every other. +0 and -0 are different data.
 pub fn identical(a: Binary64, b: Binary64) -> bool {
-    (is_nan(a) && is_nan(b)) || a.bits == b.bits
+    a.bits == b.bits
 }
