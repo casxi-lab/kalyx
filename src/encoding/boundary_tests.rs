@@ -19,7 +19,7 @@ use crate::test_support::{Sequence, case};
 use crate::{ErrorKind, Limits};
 
 /// What the caller holds while an entry runs.
-const HELD: Storage = Storage::new(1, 8);
+pub(super) const HELD: Storage = Storage::new(1, 8);
 
 /// A clock that always reads the same time.
 #[derive(Clone, Copy)]
@@ -78,7 +78,10 @@ fn negative_zero() -> Value {
 
 /// Runs `operation` in `context` while the caller holds [`HELD`], and checks
 /// that it retains nothing, and that a failure charged no output.
-fn run<T>(context: &mut Context, operation: &impl Fn(&mut Context) -> Result<T>) -> Result<T> {
+pub(super) fn run<T>(
+    context: &mut Context,
+    operation: &impl Fn(&mut Context) -> Result<T>,
+) -> Result<T> {
     let held = context.reserve(HELD).unwrap();
     let result = operation(context);
     assert_eq!(context.retained(), HELD);
@@ -89,7 +92,7 @@ fn run<T>(context: &mut Context, operation: &impl Fn(&mut Context) -> Result<T>)
     result
 }
 
-fn with_limit(limits: Limits, field: LimitField, amount: u64) -> Limits {
+pub(super) fn with_limit(limits: Limits, field: LimitField, amount: u64) -> Limits {
     match field {
         LimitField::Work => limits.with_max_work(amount),
         LimitField::InputBytes => limits.with_max_input_bytes(amount),
@@ -106,7 +109,10 @@ fn with_limit(limits: Limits, field: LimitField, amount: u64) -> Limits {
 /// Checks `operation`, which needs `needs` besides its work: it succeeds with
 /// exactly that and the work it charges, exceeds the field that has one less,
 /// and is cancelled at every charge point.
-fn check_boundaries<T>(needs: &[(LimitField, u64)], operation: impl Fn(&mut Context) -> Result<T>) {
+pub(super) fn check_boundaries<T>(
+    needs: &[(LimitField, u64)],
+    operation: impl Fn(&mut Context) -> Result<T>,
+) {
     let clock = || Box::new(FixedClock(0));
     let probe = CountingProbe::new(u64::MAX);
     let mut ample = Context::with_observers(Limits::new(), clock(), Box::new(probe.clone()));
@@ -115,7 +121,7 @@ fn check_boundaries<T>(needs: &[(LimitField, u64)], operation: impl Fn(&mut Cont
     let charges = probe.polls.load(Ordering::Relaxed);
     assert!(work > 0 && charges > 0);
 
-    let mut exact = Limits::new().with_max_work(work).with_max_depth(1);
+    let mut exact = Limits::new().with_max_work(work);
     for (field, amount) in needs {
         exact = with_limit(exact, *field, *amount);
     }
@@ -150,14 +156,16 @@ fn storage_needs(value: &Value) -> [(LimitField, u64); 2] {
     ]
 }
 
-/// Checks every entry on `value`, whose integers have at most `bits` bits,
-/// and that `value` is the same afterwards.
+/// Checks every entry on `value` and that `value` is the same afterwards.
+/// `bits` are the most bits of the integers of a number, which has the depth 1.
 fn check_entries(value: &Value, bits: Option<u64>) {
     let bytes = encoded(value);
     let length = bytes.len() as u64;
     let digest = sha256(&bytes);
     let mut common = storage_needs(value).to_vec();
-    common.extend(bits.map(|bits| (LimitField::IntegerBits, bits)));
+    if let Some(bits) = bits {
+        common.extend([(LimitField::IntegerBits, bits), (LimitField::Depth, 1)]);
+    }
     let and = |field, amount| [&common[..], &[(field, amount)]].concat();
 
     let output = and(LimitField::OutputBytes, length);
@@ -318,7 +326,7 @@ fn random_byte(random: &mut Sequence) -> u8 {
 
 /// `bytes` after one of six mutations: a flipped bit, a truncation, more
 /// bytes, another version or tag, a long varint, or a part of `other`.
-fn mutated(bytes: &[u8], other: &[u8], random: &mut Sequence) -> Vec<u8> {
+pub(super) fn mutated(bytes: &[u8], other: &[u8], random: &mut Sequence) -> Vec<u8> {
     let mut bytes = bytes.to_vec();
     let at = random.index(bytes.len());
     match random.next_in(0, 5) {
@@ -368,21 +376,23 @@ fn check_outcome(bytes: &[u8], result: &Result<Value>) {
 }
 
 /// Limits of which one or none is tight, and which leave room for [`HELD`].
-fn random_limits(random: &mut Sequence) -> Limits {
+pub(super) fn random_limits(random: &mut Sequence) -> Limits {
     let amount = random.next_in(0, 700) as u64;
-    match random.next_in(0, 5) {
+    match random.next_in(0, 7) {
         0 => Limits::new().with_max_work(amount),
         1 => Limits::new().with_max_input_bytes(amount),
-        2 => Limits::new().with_max_nodes(HELD.nodes + amount % 3),
+        2 => Limits::new().with_max_nodes(HELD.nodes + amount % 9),
         3 => Limits::new().with_max_storage_bytes(HELD.bytes + amount),
         4 => Limits::new().with_max_integer_bits(amount),
+        5 => Limits::new().with_max_depth(amount % 6),
+        6 => Limits::new().with_max_exponent(amount % 9),
         _ => Limits::new(),
     }
 }
 
 /// Decodes `bytes` under `limits` and under the default ones, and checks that
 /// the outcome is the same unless a limit was exceeded.
-fn check_decoding(bytes: &[u8], limits: Limits) {
+pub(super) fn check_decoding(bytes: &[u8], limits: Limits) {
     let ample = run(&mut default_context(), &|c: &mut Context| {
         decode_value(bytes, c)
     });

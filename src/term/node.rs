@@ -74,7 +74,7 @@ pub(super) enum ConstantShape {
 /// constant changes no existing order.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum NamedConstant {
+pub(crate) enum NamedConstant {
     /// The imaginary unit $i$, with $i^2 = -1$.
     ImaginaryUnit,
     /// $\pi$.
@@ -453,7 +453,7 @@ fn shape_bytes(shape: &TermShape, children: usize) -> Option<u64> {
         TermShape::Number(value) => Some(value.storage().bytes),
         TermShape::Constant(constant) => constant_bytes(constant),
         TermShape::Symbol(name) => Some(name.len() as u64),
-        TermShape::Call(head) => call_bytes(head, children),
+        TermShape::Call(head) => call_bytes(&head.name, children),
         TermShape::Power(exponent) => Some(exponent::rendered_bytes(*exponent).saturating_add(4)),
         TermShape::Product(coefficient) => product_bytes(coefficient, children),
         TermShape::Sum(constant, coefficients) => sum_bytes(constant, coefficients),
@@ -495,7 +495,7 @@ pub(super) fn algebraic_bytes(
 }
 
 /// The logical bytes of a condition node besides those of its children.
-fn condition_bytes(condition: &CondShape, children: usize) -> Option<u64> {
+pub(super) fn condition_bytes(condition: &CondShape, children: usize) -> Option<u64> {
     match condition {
         CondShape::Truth(true) => Some(4),
         CondShape::Truth(false) => Some(5),
@@ -514,10 +514,10 @@ fn condition_bytes(condition: &CondShape, children: usize) -> Option<u64> {
     }
 }
 
-/// The bytes of a call: its head name and 4 per argument.
-fn call_bytes(head: &CallHead, arguments: usize) -> Option<u64> {
+/// The bytes of a call: its head name `head` and 4 per argument.
+pub(super) fn call_bytes(head: &str, arguments: usize) -> Option<u64> {
     match (arguments as u64).checked_mul(4) {
-        Some(operators) => operators.checked_add(head.name.len() as u64),
+        Some(operators) => operators.checked_add(head.len() as u64),
         None => None,
     }
 }
@@ -525,7 +525,7 @@ fn call_bytes(head: &CallHead, arguments: usize) -> Option<u64> {
 /// The bytes of a product with `factors` factors besides those of the
 /// factors: its coefficient when it is not 1, written as one more factor,
 /// and 4 per operator between the operands.
-fn product_bytes(coefficient: &Rational, factors: usize) -> Option<u64> {
+pub(super) fn product_bytes(coefficient: &Rational, factors: usize) -> Option<u64> {
     let operands = factors as u64;
     if is_one(coefficient) {
         return operators(operands);
@@ -540,7 +540,7 @@ fn product_bytes(coefficient: &Rational, factors: usize) -> Option<u64> {
 /// constant when it is not 0, written as one more summand; the coefficient of
 /// every monomial whose coefficient is not 1, written as a product with its
 /// core; and 4 per operator between the summands.
-fn sum_bytes(constant: &Rational, coefficients: &[Rational]) -> Option<u64> {
+pub(super) fn sum_bytes(constant: &Rational, coefficients: &[Rational]) -> Option<u64> {
     let monomials = coefficients.len() as u64;
     let scaled = scaled_monomial_bytes(coefficients);
     if constant.is_zero() {

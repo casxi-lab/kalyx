@@ -86,6 +86,31 @@ where
     Ok(Polynomial { terms })
 }
 
+/// The polynomial of the terms with these `degrees`, strictly ascending, and
+/// `coefficients`, none 0: one unit per term for the copy, then admitted.
+pub(super) fn sparse_polynomial<K>(
+    ring: &PolynomialRing<K>,
+    degrees: &[u64],
+    coefficients: &[K::Element],
+    context: &mut Context,
+) -> Result<Polynomial<K>>
+where
+    K: CoefficientRing,
+{
+    let mut terms = PolynomialTerms::with_capacity(degrees.len());
+    let mut index = 0;
+    while index < degrees.len() && index < coefficients.len() {
+        context.charge(STEP_CHARGE)?;
+        terms.push(
+            &ring.coefficients,
+            degrees[index],
+            coefficients[index].clone(),
+        )?;
+        index += 1;
+    }
+    admit(ring, terms, context)
+}
+
 /// The monomial `coefficient` $x^{\mathrm{degree}}$: the zero polynomial when
 /// the zero test finds `coefficient` zero, then admitted.
 pub(super) fn monomial<K>(

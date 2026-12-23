@@ -415,6 +415,14 @@ do not follow
 their canonical `(minpoly, index)` identity in `(Re, Im)` order and fixed `"x"`
 display variable convention.
 
+The [encoding of values](../encoding/contract.md#erased-polynomials-0x4e-and-algebraic-numbers)
+writes the identity without the isolating data. The crate-internal `RootIdentity`
+holds it: the nonzero coefficients of $m$ and an index. The two `from_identity`
+functions build the number again; they return no number for a reducible polynomial
+or an index without a root. `ComplexAlgebraic::index_among_all_roots` gives the index
+among all roots of $m$ also for a real value, whose own index counts the real roots;
+for an irrational one it isolates all roots of $m$.
+
 ### RLR-R12
 
 **Complex root isolation (`isolate_complex_roots`, `ComplexRoot`, `ComplexRoots`).**
@@ -425,7 +433,9 @@ factors over $\mathbb{Q}$ via `kalyx::algebra::factor_univariate`. Real roots
 of each factor come from `isolate_real_roots`; upper-half-plane non-real roots
 are isolated inside $[-B, B] \times [c_0, B]$ (where $B = 2^m$ is a strict
 Cauchy root bound and $c_0 = 2^{-k}$ is a Mahler–Landau separation band with
-$3 \cdot 4^k \ge 4 d^{d+2} \|f\|_2^{2(d-1)}$) by iterative quadtree subdivision
+$3 \cdot 4^k \ge 4 d^{d+2} \|f\|_2^{2(d-1)}$, with the least such $k$ under
+every limit, so that the rectangles and their storage cost depend on the
+polynomial alone) by iterative quadtree subdivision
 using Eisermann's algebraic winding number computed from signed subresultant
 Sturm sequences along each edge, with root-on-line detection via $\gcd(A, B)$
 and deterministic dyadic split-line shifting (`mid`, `mid +/- w/4`, ...).
@@ -864,6 +874,9 @@ The crate-internal unit tests in `src/real_roots/tests.rs` exercise:
 - `roots_passes_through_completeness_and_yun_squarefree`: calls through
   `isolate_real_roots` and `count_real_roots` increment the `yun_squarefree`
   test counter and return `Completeness::Complete`.
+- `isolating_rectangles_and_their_cost_do_not_depend_on_the_integer_limit`: under
+  every `max_integer_bits` the separation band and the rectangles are the same, or
+  the isolation fails with `ResourceLimit`.
 - `infinity_signs_and_homogeneous_horner_match_exact_values` and
   `integer_power_prechecks_max_integer_bits_before_growth`: sign evaluation at
   $\pm\infty$, zero, fractional points, and bit-limit pre-checks.
