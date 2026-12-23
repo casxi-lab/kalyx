@@ -710,6 +710,21 @@ public theorem decodeAt_encodeBody (M : Reval) (W : WireLimits) (v : DataValue) 
   | iterator root ih =>
     exact readsBack_iterator root hv fun v h => ih v h (on_stageValues hv v h)
 
+/-- `readStages_row_reads` with the round trip of the values inside the row. -/
+public theorem readStages_row (M : Reval) (W : WireLimits) (stack : List (Stage DataValue))
+    (row : StageRow DataValue) (hrow : PlainRow row) (d : Nat) (hd : d <= W.maxDepth)
+    (b : Storage) (rest : List Byte) :
+    let r := readStages M W (DataValue.decodeAt M W d) (d + 1) 1 stack b (rowBytes row ++ rest)
+    match pushRow stack row with
+    | some (root :: below) =>
+      ReadsPart r (root.rootLegal = true /\ forall v, v ∈ row.held .list -> Good v)
+        (ChecksRow M W row) ((DataValue.iterator root).depth M <= d + 1) (root :: below)
+        (storageAdd (heldCost M row) root.own) b rest
+    | _ => forall x, Reads r False (ChecksRow M W row /\ BudgetLe (heldCost M row) b)
+        (forall v, v ∈ row.held .list -> v.depth M <= d) x :=
+  readStages_row_reads stack row hrow
+    (fun v h d hd b rest => decodeAt_encodeBody M W v (hrow.2 v h) d hd b rest) d hd b rest
+
 /-! ## One spelling -/
 
 /-- Whatever `read` reads meets `good` and stands in front of what is left as the encoding of
@@ -1017,14 +1032,14 @@ private theorem decodeAt_spells (M : Reval) (W : WireLimits) (d : Nat) :
         exact ⟨(on_atom _ a).mpr h.1, by rw [encodeBody_atom]; exact h.2.2.2.2.2⟩
 
 /-- Whatever is read is plain and stands in front of what is left as its encoding. -/
-public theorem decodeAt_spelling (M : Reval) (W : WireLimits) (d : Nat) (b b' : Storage)
+private theorem decodeAt_spelling (M : Reval) (W : WireLimits) (d : Nat) (b b' : Storage)
     (bs rest : List Byte) (v : DataValue)
     (h : DataValue.decodeAt M W d b bs = .ok (v, b', rest)) :
     Plain v /\ bs = v.encodeBody ++ rest :=
   decodeAt_spells M W d h
 
 /-- Everything that success says: `decodeAt_spelling` with `decodeAt_encodeBody`. -/
-public theorem decodeAt_sound (M : Reval) (W : WireLimits) (d : Nat) (hd : d <= W.maxDepth)
+private theorem decodeAt_sound (M : Reval) (W : WireLimits) (d : Nat) (hd : d <= W.maxDepth)
     (b b' : Storage) (bs rest : List Byte) (v : DataValue)
     (h : DataValue.decodeAt M W d b bs = .ok (v, b', rest)) :
     Plain v /\ Good v /\ Checks M W v /\ v.depth M <= d /\ BudgetLe (v.cost M) b /\
@@ -1074,7 +1089,7 @@ public theorem decode_encodeBody (M : Reval) (L : Limits) (v : DataValue) (hv : 
     · rw [need_neg h]; rfl
 
 /-- `Fits` in the terms of `decode_encodeBody`. -/
-public theorem fits_iff (M : Reval) (L : Limits) (v : DataValue) :
+private theorem fits_iff (M : Reval) (L : Limits) (v : DataValue) :
     v.Fits M L <-> (Checks M (wireLimits L) v /\
       BudgetLe (v.cost M) (Storage.mk L.maxNodes L.maxStorageBytes) /\
         v.encodeBody.length + 1 <= L.maxInputBytes) /\ v.depth M <= L.maxDepth := by
@@ -1083,7 +1098,7 @@ public theorem fits_iff (M : Reval) (L : Limits) (v : DataValue) :
 
 /-- A plain and good value within the limits is accepted exactly when the library can hold
 it. -/
-public theorem decode_good (M : Reval) (L : Limits) {v : DataValue} (hv : Plain v) (hg : Good v)
+private theorem decode_good (M : Reval) (L : Limits) {v : DataValue} (hv : Plain v) (hg : Good v)
     (hf : v.Fits M L) : DataValue.decode M L (version :: v.encodeBody) =
       (need (v.Accepted M) .invalid).map fun _ => v := by
   obtain ⟨r, hr, he⟩ := decode_encodeBody M L v hv
@@ -1104,7 +1119,7 @@ public theorem decode_refused (M : Reval) (L : Limits) {v : DataValue}
   rfl
 
 /-- Everything that success of `decode` says. -/
-public theorem decode_spelling (M : Reval) (L : Limits) {bs : List Byte} {v : DataValue}
+private theorem decode_spelling (M : Reval) (L : Limits) {bs : List Byte} {v : DataValue}
     (h : DataValue.decode M L bs = .ok v) :
     Plain v /\ Good v /\ v.Accepted M /\ v.Fits M L /\ bs = version :: v.encodeBody := by
   match bs, h with
@@ -1196,7 +1211,7 @@ private theorem checkClassFits_eventual (v : DataValue) :
 /-- Some limits are wide enough for all the given values under the permissive parameter.
 These are any `WireLimits`, since the fixed widths of `wireLimits` leave some values
 out. -/
-public theorem exists_wide (vs : List DataValue) :
+private theorem exists_wide (vs : List DataValue) :
     exists W : WireLimits, forall v, v ∈ vs ->
       Checks .permissive W v /\ v.depth .permissive <= W.maxDepth := by
   obtain ⟨n, h⟩ := eventual_list
