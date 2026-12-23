@@ -55,7 +55,7 @@ public theorem zero_reading : (ofBits (zeroBits false)).toReal = some 0 := by
   rw [(ofBits_zero_iff _ false).2 (by decide)]
   rfl
 
-/-- `1` in `[1, 2)` with a zero fraction. -/
+/-- The pattern of `1`. -/
 public theorem one_reading : (ofBits 0x3ff0000000000000#64).toReal = some 1 := by
   simpa using pow_reading (w := 0x3ff0000000000000#64) (k := 0) (by decide)
 
@@ -143,7 +143,8 @@ public theorem normalized_iff_round (F : Format) (d : DD) :
 public theorem normalized_of_mem (F : Format) {x : Real} (hx : F.repr x) :
     (DD.mk x 0).Normalized F := by
   refine ⟨hx, zero_mem F, ?_, ?_⟩ <;> simp only [DD.value, add_zero]
-  . exact (abs_le.2 ⟨neg_maxFinite_le F hx, le_maxFinite F hx⟩).trans_lt (maxFinite_lt_threshold F)
+  . exact (abs_le.2 ⟨neg_maxFinite_le F hx, le_maxFinite F hx⟩).trans_lt
+      (maxFinite_lt_threshold F)
   . exact nearest_self F hx
 
 /-- Negation negates the value. -/
@@ -167,6 +168,33 @@ public theorem lo_eq_zero_of_hi {F : Format} {d : DD} (h : d.Normalized F) (h0 :
   obtain ⟨-, hlo, -, hn⟩ := h
   rwa [DD.value, h0, zero_add, nearest_self F hlo] at hn
 
+/-- A power of two in the normal range with a positive low part below half an
+ulp is normalized: the next representable value is one ulp away. -/
+public theorem normalized_pow_add {k : Int} {y : Real} (hk : -1022 <= k) (hk' : k <= 1023)
+    (hy : binary64.repr y) (h0 : 0 < y) (h : 2 * y < (2 : Real) ^ (k - 52)) :
+    (DD.mk ((2 : Real) ^ k) y).Normalized binary64 := by
+  have hq : k - ((binary64.p : Int) - 1) = k - 52 := rfl
+  have e : ((2 ^ 52 : Int) : Real) * (2 : Real) ^ (k - 52) = (2 : Real) ^ k := by
+    rw [show (2 : Real) ^ k = (2 : Real) ^ (52 + (k - 52)) by congr 1; ring, two_zpow_add]
+    norm_num
+  have hmem : forall m : Int, |m| <= 2 ^ 53 - 1 -> binary64.repr ((m : Real) * 2 ^ (k - 52)) :=
+    fun m hm => (mem_repr_iff binary64).2 ⟨m, k - 52, hm,
+      show (-1022 : Int) - (((53 : Nat) : Int) - 1) <= k - 52 by omega,
+      show k - 52 <= (1023 : Int) - (((53 : Nat) : Int) - 1) by omega, rfl⟩
+  have hd := hmem (2 ^ 52) (by norm_num)
+  have hu := hmem (2 ^ 52 + 1) (by norm_num)
+  rw [Int.cast_add, Int.cast_one] at hu
+  have hb := nearest_of_between binary64 (x := (2 : Real) ^ k + y) (k := k) (N := 2 ^ 52)
+    (by rw [hq, e]) (by rwa [hq]) (by rwa [hq]) (by rw [hq, e]; linarith)
+    (by rw [hq, add_mul, e, one_mul]; linarith)
+  rw [hq, add_mul, e, one_mul] at hb
+  rw [add_mul, e, one_mul] at hu
+  have hpos : (0 : Real) < (2 : Real) ^ k := zpow_pos (by norm_num) k
+  refine ⟨by rwa [e] at hd, hy, ?_, ?_⟩ <;> simp only [DD.value]
+  . rw [abs_of_pos (add_pos hpos h0)]
+    linarith [le_maxFinite binary64 hu, maxFinite_lt_threshold binary64]
+  . rw [hb.2.2, Format.choose, ite_eq_left (by linarith)]
+
 /-! ## Stored numbers -/
 
 /-- A finite datum with the low part `+0` is a stored number. -/
@@ -183,6 +211,13 @@ public theorem hi_eq_of_standard {d : DoubleDoubleBits} {z : DD} {x : Real} (h :
 public theorem lo_eq_of_standard {d : DoubleDoubleBits} {z : DD} {x : Real} (h : d.Standard z)
     (hx : (ofBits d.lo).toReal = some x) : z.lo = x :=
   Option.some.inj (h.1.2.symm.trans hx)
+
+/-- A normalized pair with a nonzero low part is stored by any patterns of its
+parts. -/
+public theorem standard_of_normalized {h l : BitVec 64} {z : DD} (hn : z.Normalized binary64)
+    (hh : (ofBits h).toReal = some z.hi) (hl : (ofBits l).toReal = some z.lo) (h0 : Ne z.lo 0) :
+    (DoubleDoubleBits.mk h l).Standard z :=
+  ⟨⟨hh, hl⟩, hn, fun hc => absurd hc h0⟩
 
 /-- The stored low part has the reading of the low part, and a zero is `+0`. -/
 public theorem canonicalLow_reading {w : BitVec 64} {x : Real} (h : (ofBits w).toReal = some x) :
