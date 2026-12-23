@@ -91,7 +91,7 @@ and unclosed.
 | Univariate polynomials (`polynomial`) | A2 (specification checked; 58 proved statements in `Kalyx.Proofs.Polynomials.*`) for univariate polynomials and the polynomial ring as a coefficient ring; A1 for the rest | None (no A3 target) |
 | Multivariate polynomials and monomial orders (`multivariate`) | A2 (specification checked; 30 proved statements in `Kalyx.Proofs.Multivariate.*`) | A3 planned for monomial orders: 1 open entry at `0.3` ([multivariate contract](components/multivariate/contract.md#open-obligations)) |
 | Numerical kernel and evaluation framework (`numerical`) | Kernel implemented (`src/numerical.rs`, `src/numerical/`, checked by `subset`); evaluation framework planned | Target tiers in release `0.3`: A2 for inclusion, A1 for the framework, A3 for the series summer (not yet registered in `targets.json` or `inventory::RATCHET`; [numerical contract](components/numerical/contract.md)) |
-| binary64 scalars (`binary64`) | Core modules implemented (`src/binary64.rs`, `error_free.rs`, `directed.rs`, `normalize.rs` checked by `subset`; `primitive.rs` excluded from extraction); remaining scalar operations and public API planned | Target tiers in release `0.3`: A1 overall with A3 upgrades for four scalar cores in five targets (`binary64-eft`, `binary64-positive-normalization`, `binary64-directed`, `binary64-interval`, `binary64-double-double`; not yet registered; [binary64 contract](components/binary64/contract.md)) |
+| binary64 scalars (`binary64`) | Core modules implemented (`src/binary64.rs`, `error_free.rs`, `directed.rs`, `normalize.rs` and `primitive.rs`, checked by `subset`; a proof target cuts the functions of `primitive.rs` that its code calls); remaining scalar operations and public API planned | Target tiers in release `0.3`: A1 overall with A3 upgrades for four scalar cores in five targets (`binary64-eft` and `binary64-positive-normalization`, registered as planned; `binary64-directed`, `binary64-interval` and `binary64-double-double`, not yet registered; [binary64 contract](components/binary64/contract.md)) |
 | Value model, collection values and controlled iteration (`value`) | Value model, collection values with their operations and display, and the first part of controlled iteration implemented (`src/value.rs`, `src/value/`); the literals of collection values and the rest of controlled iteration planned | Target tiers in release `0.3`: A2 for the value model, A1 overall with A3 upgrade for the collection tree and text core (not yet registered; [value contract](components/value/contract.md)) |
 | Stable value encoding and digests (`encoding`) | Internal SHA-256 wrapper (`src/digest.rs`) and the encoding framework with the kinds `number` and `binary64` (`src/encoding.rs`, `src/encoding/`, checked by `subset`) implemented; the other value kinds planned | Target tier in release `0.3`: A2 ([encoding contract](components/encoding/contract.md)) |
 | Reproducible random streams (`random-stream`) | Planned for release `0.3` (no Rust module yet) | Target tier in release `0.3`: A1 for generator/sampling, with wire encoding specified at A2 alongside `encoding` ([random-stream contract](components/random-stream/contract.md)) |
@@ -120,10 +120,12 @@ check` reports `8 files, 100 functions, 264 derived, 67 open; 0 problems`):
   and `0.4` carriers matching the synchronized gate; the remaining three
   contracts (`errors`, `multivariate`, `registry`) retain their 6 entries at
   stage `0.3` until their respective proof targets are registered.
-- The newly planned release `0.3` A3 targets (series summer, four `binary64`
-  scalar cores, and collection tree/text) are not yet registered in
-  `verification/targets.json` or `inventory::RATCHET` and therefore have no
-  entries in `verification/open.json` yet.
+- Of the newly planned release `0.3` A3 targets, `binary64-eft` and
+  `binary64-positive-normalization` are registered as planned in
+  `verification/targets.json`, whose `proves` and `unclosed` lists account for
+  all their functions. The others (series summer, the other three `binary64`
+  targets, and collection tree/text) are not yet registered there. None of
+  these targets has entries in `verification/open.json`.
 
 ### Sharded proof gate status
 
