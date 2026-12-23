@@ -65,7 +65,9 @@ use kalyx::numerical::{
     dispatch_complex, dispatch_complex_power, dispatch_real, dispatch_real_pi,
 };
 use kalyx::polynomial::PolynomialRing;
-use kalyx::value::{Binary64Value, ErasedPolynomial, Value, truth_from_bool};
+use kalyx::value::{
+    Binary64Value, ErasedPolynomial, List, Map, MapKey, Record, Text, Tuple, Value, truth_from_bool,
+};
 use kalyx::{
     Context, ErrorKind, FaultKind, Guarantee, Limits, MathState, Outcome, Request, Settled, Truth,
     execute, parse,
@@ -908,7 +910,97 @@ fn value_limit_and_rollback(context: &mut Context) -> (&'static str, Option<Vec<
     ("ok", Some(text.into_bytes()))
 }
 
-fn value_model_cases() -> [NumericCase; 4] {
+/// The elements of the collection cases: a truth value, a string and a list
+/// of both.
+fn collection_elements(context: &mut Context) -> kalyx::Result<[Value; 3]> {
+    let truth = Value::from_truth(Truth::True, context)?;
+    let text = Value::from_text(Text::new("aé中😀b", context)?, context)?;
+    let list = List::from_values(&[truth.clone(), text.clone()], context)?;
+    let list = Value::from_list(list, context)?;
+    Ok([truth, text, list])
+}
+
+fn text_value(context: &mut Context) -> kalyx::Result<Value> {
+    Value::from_text(Text::new("aé中😀b", context)?, context)
+}
+
+fn list_value(context: &mut Context) -> kalyx::Result<Value> {
+    let list = List::from_values(&collection_elements(context)?, context)?;
+    Value::from_list(list, context)
+}
+
+fn tuple_value(context: &mut Context) -> kalyx::Result<Value> {
+    let tuple = Tuple::from_values(&collection_elements(context)?, context)?;
+    Value::from_tuple(tuple, context)
+}
+
+fn record_value(context: &mut Context) -> kalyx::Result<Value> {
+    let [truth, text, list] = collection_elements(context)?;
+    let entries = [("c", list), ("a", truth), ("b", text)];
+    let entries = entries.map(|(name, value)| (name.to_owned(), value));
+    Value::from_record(Record::from_entries(&entries, context)?, context)
+}
+
+fn map_value(context: &mut Context) -> kalyx::Result<Value> {
+    let [truth, text, list] = collection_elements(context)?;
+    let entries = [
+        (MapKey::Text("c".to_owned()), list),
+        (MapKey::Integer(Integer::from(2_i64)), text),
+        (MapKey::Bool(true), truth),
+    ];
+    Value::from_map(Map::from_entries(&entries, context)?, context)
+}
+
+/// Copies of the values inside a collection value; a string has none.
+fn collection_parts(value: &Value, context: &mut Context) -> kalyx::Result<Vec<Value>> {
+    if let Some(list) = value.as_list() {
+        return Ok(list.iter(context)?.collect());
+    }
+    if let Some(tuple) = value.as_tuple() {
+        return Ok(tuple.iter(context)?.collect());
+    }
+    if let Some(record) = value.as_record() {
+        return record.values(context);
+    }
+    if let Some(map) = value.as_map() {
+        return map.values(context);
+    }
+    Ok(Vec::new())
+}
+
+/// Constructs a collection value twice, copies it, compares the values, reads
+/// their parts, lets one construction fail at a limit, and releases all.
+fn collection_case(
+    context: &mut Context,
+    construct: fn(&mut Context) -> kalyx::Result<Value>,
+) -> (&'static str, Option<Vec<u8>>) {
+    let steps = |context: &mut Context| -> kalyx::Result<(bool, String)> {
+        let value = construct(context)?;
+        let other = construct(context)?;
+        let copy = value.clone_checked(context)?;
+        let same =
+            copy.equal(&other, context)? == Truth::True && copy.stored_eq(&other, context)?;
+        let parts = collection_parts(&copy, context)?;
+        let cost = value.storage();
+        let nodes = Limits::new().with_max_nodes(cost.nodes - 1);
+        let refused = construct(&mut Context::new(nodes, CancelFlag::new())).is_err();
+        let summary = format!(
+            "{}:{}:{}:{}",
+            value.kind_name(),
+            cost.nodes,
+            cost.bytes,
+            parts.len()
+        );
+        Ok((same && refused, summary))
+    };
+    match steps(context) {
+        Ok((true, summary)) => ("ok", Some(summary.into_bytes())),
+        Ok((false, _)) => ("mismatch", None),
+        Err(_) => ("error", None),
+    }
+}
+
+fn value_model_cases() -> [NumericCase; 9] {
     let limits = Limits::new().with_max_work(5_000_000);
     [
         NumericCase {
@@ -934,6 +1026,36 @@ fn value_model_cases() -> [NumericCase; 4] {
             expected: "ok",
             limits,
             job: value_limit_and_rollback,
+        },
+        NumericCase {
+            id: "value_text",
+            expected: "ok",
+            limits,
+            job: |context| collection_case(context, text_value),
+        },
+        NumericCase {
+            id: "value_list",
+            expected: "ok",
+            limits,
+            job: |context| collection_case(context, list_value),
+        },
+        NumericCase {
+            id: "value_tuple",
+            expected: "ok",
+            limits,
+            job: |context| collection_case(context, tuple_value),
+        },
+        NumericCase {
+            id: "value_record",
+            expected: "ok",
+            limits,
+            job: |context| collection_case(context, record_value),
+        },
+        NumericCase {
+            id: "value_map",
+            expected: "ok",
+            limits,
+            job: |context| collection_case(context, map_value),
         },
     ]
 }
@@ -2173,8 +2295,9 @@ mod tests {
     }
 
     // Verifies the value-model cases (`Value`, `Binary64Value`,
-    // `ErasedPolynomial`, `Truth`) produce deterministic summaries (zero-leak
-    // accounting runs in the single-threaded `kalyx-allocation-check` binary).
+    // `ErasedPolynomial`, `Truth`, the five collection kinds) produce
+    // deterministic summaries (zero-leak accounting runs in the
+    // single-threaded `kalyx-allocation-check` binary).
     #[test]
     fn checks_allocation_value_model_cases_are_deterministic() {
         for case in super::value_model_cases() {

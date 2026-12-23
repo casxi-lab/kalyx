@@ -36,11 +36,12 @@ cached $O(1)$ `Storage` accounting on `Value`, and zero-leak coverage in
 `checks/allocation`. The core of [collection values](#collection-values)
 (`src/value/collection.rs` with `src/value/collection/key.rs`,
 `src/value/collection/tree.rs` and `src/value/collection/text.rs`) is
-implemented: the five payloads, their construction, equalities, copies and
-storage costs. The element accessors, the collection operations, their
-display, literals and wire encoding, and controlled iteration remain planned
-for release 0.3. Existing `Answer` variants (23 release
-0.1--0.2 variants plus 4 numerical variants) and `Outcome` accessors in the
+implemented at tier A1 (tested with this contract): the five payloads, their
+checked construction, their accessors, equalities, copies and storage costs.
+The collection operations, the display, the literals and the wire encoding of
+collection values, and controlled iteration remain planned for release 0.3.
+Existing `Answer` variants (23 release 0.1--0.2 variants plus 4 numerical
+variants) and `Outcome` accessors in the
 [command entry](../command/contract.md) remain unchanged. The requirement IDs
 `COL-R01` through `COL-R20` are carried from the reference collection contract
 at
@@ -68,12 +69,14 @@ and are never renumbered or reused.
     typed map keys (`MapKey`), explicit-stack traversals without native
     recursion, and controlled lazy iterators with lower-bound materialization
     forecasts and canonical wire encoding.
-  - Exact mapping of the 21 resource-limit names from the reference collection
+  - Exact mapping of the 22 resource-limit names from the reference collection
     subset onto the existing 9-field `Limits` record without adding a tenth
     field.
 - **Deferred to later releases.**
   - Multidimensional arrays and matrix-array conversions (`COL-R07`,
     `array cost`): release 0.5.
+  - Explicit conversions of the indexed fields of specialized results to lists
+    (`COL-R15`): release 0.6.
   - Typed columns, independent missingness bitmaps, and ordered data tables
     (`COL-R16` through `COL-R20`): release 0.6.
   - Constructible `distribution` values: release 0.6.
@@ -270,17 +273,52 @@ and are never renumbered or reused.
   `Context::check_storage`, with no separate binding-count field and no hidden
   proportional sub-caps. Every binding accounts for at least 1 node plus its
   name bytes.
-- **Mapping of reference resource names.** The 21 unique resource-limit names
-  (39 check sites) in the reference collection subset
+- **Mapping of reference resource names.** The 22 unique resource-limit names
+  (42 check sites) in the reference collection subset
   (`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78`) map to `LimitField`
-  by four rules:
+  by five rules:
 
-| Rule | Target `LimitField` | Reference resource names (21 names, 39 sites) |
+| Rule | Target `LimitField` | Reference resource names (22 names, 42 sites) |
 | --- | --- | --- |
 | Rule 1: input and literal byte length | `InputBytes` (`max_input_bytes`) | `literal bytes` (1) |
 | Rule 2: work, stepping, and cardinality work overflow | `Work` (`max_work`) | `iterator cardinality work` (1), `iterator positional work` (1) |
 | Rule 3: node/element counts and infinite materialization forecast | `Nodes` (`max_nodes`) | `collection value nodes` (2), `iterator prediction nodes` (2), `cannot materialize a never-finishing iterator` (1, fails before step 0) |
 | Rule 4: logical storage bytes, metadata, allocations, key cost, and two-component `(nodes, bytes)` checked-addition overflow (reports `Nodes` if node sum overflows, else `StorageBytes`) | `StorageBytes` (`max_storage_bytes`) or `Nodes` on node-sum overflow | Pure byte/metadata/allocation (8 names, 9 sites): `collection value bytes` (2), `iterator prediction bytes` (1), `iterator cardinality bytes` (1), `iterator metadata bytes` (1), `iterator number bytes` (1), `iterator positional bytes` (1), `iterator positional allocation` (1), `iterator key cost` (1). Two-component cost overflow (6 names, 20 sites): `collection cost` (11), `iterator cost` (3), `enumeration metadata` (3), `iterator metadata` (1), `enumeration element cost` (1), `iterator element cost` (1). Deferred to release 0.5 with arrays (1 name, 2 sites): `array cost` (2, follows Rule 4 when restored). |
+| Rule 5: nesting of literals | `Depth` (`max_depth`) | `literal nesting` (3) |
+
+Each check site of the reference, by the lines of its file under
+`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/`, goes
+to the part of kalyx that takes over its code. The sites of `collection.rs`
+are in the collection core that is implemented; every other site is planned
+with its part.
+
+| Reference file | Lines | Resource name | `LimitField` | Goes to |
+| --- | --- | --- | --- | --- |
+| `collection.rs` | 69, 109, 111, 113, 150, 152, 154, 258, 728 | `collection cost` | `Nodes` or `StorageBytes` | the overflow of a cost in a constructor or in `Value::from_*` (implemented) |
+| `collection.rs` | 268, 720 | `collection value nodes` | `Nodes` | the admission of a cost (implemented) |
+| `collection.rs` | 271, 721 | `collection value bytes` | `StorageBytes` | the admission of a cost (implemented) |
+| `collection/operation.rs` | 172 | `collection cost` | `Nodes` or `StorageBytes` | collection operations, 0.3 |
+| `collection/literal.rs` | 183 | `collection cost` | `Nodes` or `StorageBytes` | collection literals, 0.3 |
+| `collection/literal.rs` | 485, 622 | `literal nesting` | `Depth` | collection literals, 0.3 |
+| `collection/literal.rs` | 533 | `literal bytes` | `InputBytes` | collection literals, 0.3 |
+| `collection/literal.rs` | 596 | `literal nesting` | `Depth` | array literals, 0.5 |
+| `collection/iteration/mod.rs` | 381, 385, 922 | `iterator cost` | `Nodes` or `StorageBytes` | controlled iteration, 0.3 |
+| `collection/iteration/mod.rs` | 563 | `iterator metadata` | `Nodes` or `StorageBytes` | controlled iteration, 0.3 |
+| `collection/iteration/mod.rs` | 620 | `cannot materialize a never-finishing iterator` | `Nodes` | controlled iteration, 0.3 |
+| `collection/iteration/mod.rs` | 629, 644 | `iterator prediction nodes` | `Nodes` | controlled iteration, 0.3 |
+| `collection/iteration/mod.rs` | 652 | `iterator prediction bytes` | `StorageBytes` | controlled iteration, 0.3 |
+| `collection/iteration/mod.rs` | 893 | `iterator element cost` | `Nodes` or `StorageBytes` | controlled iteration, 0.3 |
+| `collection/iteration/mod.rs` | 975, 978, 994 | `enumeration metadata` | `Nodes` or `StorageBytes` | controlled iteration, 0.3 |
+| `collection/iteration/mod.rs` | 1046 | `enumeration element cost` | `Nodes` or `StorageBytes` | controlled iteration, 0.3 |
+| `collection/iteration/graph.rs` | 126, 164 | `array cost` | `Nodes` or `StorageBytes` | arrays, 0.5 |
+| `collection/iteration/graph.rs` | 221 | `iterator key cost` | `StorageBytes` | controlled iteration, 0.3 |
+| `collection/iteration/graph.rs` | 268 | `iterator number bytes` | `StorageBytes` | controlled iteration, 0.3 |
+| `collection/iteration/enumeration.rs` | 173 | `iterator metadata bytes` | `StorageBytes` | controlled iteration, 0.3 |
+| `collection/iteration/enumeration.rs` | 183 | `iterator cardinality bytes` | `StorageBytes` | controlled iteration, 0.3 |
+| `collection/iteration/enumeration.rs` | 195 | `iterator cardinality work` | `Work` | controlled iteration, 0.3 |
+| `collection/iteration/enumeration.rs` | 282 | `iterator positional bytes` | `StorageBytes` | controlled iteration, 0.3 |
+| `collection/iteration/enumeration.rs` | 290 | `iterator positional work` | `Work` | controlled iteration, 0.3 |
+| `collection/iteration/enumeration.rs` | 305 | `iterator positional allocation` | `StorageBytes` | controlled iteration, 0.3 |
 
 ### Map key total order (`MapKey`)
 
@@ -296,6 +334,13 @@ and are never renumbered or reused.
   - `Bool`: `false < true`;
   - `Integer`: mathematical integer order;
   - `Text`: UTF-8 byte order (identical to Unicode scalar value order).
+
+  The order is reflexive, antisymmetric and transitive. Three tests of
+  `src/value/collection/tests.rs` check one law each on 256 groups of keys of
+  all three kinds, generated from a fixed seed, and that the check refuses a
+  faulty order: `key_order::the_order_of_map_keys_is_reflexive`,
+  `key_order::the_order_of_map_keys_is_antisymmetric` and
+  `key_order::the_order_of_map_keys_is_transitive`.
 - **Strict uniqueness and canonical order.** Map entries are stored in strictly
   ascending `MapKey` order. Record keys are valid identifier strings stored in
   strictly ascending UTF-8 byte order. Duplicate keys and non-identifier record
@@ -333,8 +378,51 @@ and are never renumbered or reused.
   traversal of the stored form. The accessors `Value::as_text`, `as_list`,
   `as_tuple`, `as_record` and `as_map` borrow a payload; `downcast_atom` does
   not reach it, since the payload is stored together with its cost.
-- **Failure without a partial result.** A failed constructor returns no value,
-  and dropping partly built trees takes no native recursion.
+- **Reads are copies.** An element of a container is a part of its tree and
+  not a `Value`, so the accessors that return elements, values or entries copy
+  them and take the context. A read of one element computes the cost of the
+  element, checks it at `LimitScope::Value` and charges it before the copy is
+  made; `iter` and `values` first check the cost of all that they return, and
+  return only when every copy is made, so a failure yields no element. A copy
+  has the cost and the stored form of the value that it was made from.
+- **Positions and keys.** Positions count from zero. A position that is not
+  below the length and a key that no entry has fail with
+  `FaultKind::Unsupported`; an accessor never answers with a default value. A
+  key is found only by an equal key of its own kind.
+- **Failure without a partial result.** A failed constructor or read returns no
+  value and leaves its inputs and `Context::retained()` as they were, and
+  dropping partly built trees takes no native recursion.
+
+#### Constructors and accessors
+
+These are all the public functions that make a collection value or a key and
+all that read one. Every function that takes a context can also fail with
+`ResourceLimit` naming `max_work`, with `Cancelled` and with
+`DeadlineExceeded`, and every one that makes or copies a value with
+`ResourceLimit` naming `max_nodes` or `max_storage_bytes`. The tests are in
+`src/value/collection/tests.rs`.
+
+| Constructor | Result | Fault | Tests |
+| --- | --- | --- | --- |
+| `Text::new` | a string, without normalization | none | `resources::a_string_is_constructed_within_its_exact_bounds` |
+| `List::from_values`, `Tuple::from_values` | copies of the values, in their order | none | `budgets::the_value_budget_is_max_nodes_and_max_storage_bytes`, `resources::deep_sequences_are_constructed_within_their_exact_bounds` |
+| `Record::from_entries` | copies of the entries, in the order of their keys | `InvalidBinding` for a key that is no identifier or repeats | `values::entries_are_stored_in_key_order_and_repeated_keys_are_refused`, `resources::wide_keyed_containers_are_constructed_within_their_exact_bounds` |
+| `Map::from_entries` | copies of the entries, in the order of their keys | `InvalidBinding` for a repeated key | the two tests of `Record::from_entries` |
+| `MapKey::from_truth` | the key `MapKey::Bool` of a definite truth value | `Unsupported` for `Truth::Unknown` | `keys::an_unknown_truth_value_is_not_a_key` |
+| `MapKey::Integer`, `MapKey::Text` | the key of any integer or any text | none; the variants take every value of their types | `keys::map_keys_are_ordered_by_kind_and_then_by_value` |
+| `Value::from_text`, `from_list`, `from_tuple`, `from_record`, `from_map` | the value of a payload, with its cost | none | `values::each_limit_of_the_value_budget_is_exact`, the construction tests of `resources::` |
+
+| Accessor | Result | Fault | Tests |
+| --- | --- | --- | --- |
+| `Text::as_str` | the characters, borrowed | none | `accessors::a_payload_is_borrowed_by_the_accessor_of_its_kind_only` |
+| `len`, `is_empty` of `List`, `Tuple`, `Record`, `Map` | the number of elements or entries, and whether it is zero | none | `values::the_witness_costs_four_nodes_and_thirty_one_bytes`, `accessors::empty_containers_yield_nothing` |
+| `keys` of `Record`, `Map` | the keys in their order, borrowed | none | `values::entries_are_stored_in_key_order_and_repeated_keys_are_refused` |
+| `get` of `List`, `Tuple` | a copy of the element at a position | `Unsupported` for a position out of range | `accessors::elements_are_read_by_positions_counted_from_zero`, `resources::elements_are_read_within_their_exact_bounds` |
+| `get` of `Record`, `Map` | a copy of the value of a key | `Unsupported` for a key that is not there | `accessors::values_are_read_by_their_keys`, `resources::values_of_keys_are_read_within_their_exact_bounds` |
+| `iter` of `List`, `Tuple` | copies of the elements, in their order | none | `accessors::iteration_follows_the_stored_order`, `accessors::copies_are_admitted_under_the_receiving_limits` |
+| `iter` of `Record`, `Map` | copies of the entries, in the order of their keys | none | the two tests of `iter` of `List` |
+| `values` of `Record`, `Map` | copies of the values, in the order of their keys | none | the two tests of `iter` of `List` |
+| `Value::as_text`, `as_list`, `as_tuple`, `as_record`, `as_map` | the payload, borrowed, or `None` for a value of another kind | none | `accessors::a_payload_is_borrowed_by_the_accessor_of_its_kind_only` |
 
 #### Storage cost formulas
 
@@ -378,6 +466,9 @@ one before it reads them, and a copy charges the nodes and bytes of its result.
 | `Value::equal`, `Value::stored_eq` | $O(N + b)$ for the smaller value; no cost is computed again | `depth_independence::copies_and_comparisons_of_deep_lists_compute_no_cost`, `equality::strings_are_charged_by_the_shorter_length_before_comparing` |
 | Sort of the keys in `Record::from_entries` and `Map::from_entries` | at most $n \lceil \log_2 n \rceil$ comparisons | `keys::doubling_the_keys_multiplies_the_comparisons_by_at_most_two_and_a_half` |
 | Constructors, beside the sort | $O(N + b)$ | `values::constructors_charge_their_parts_their_cost_and_their_steps`, `copies::copies_every_kind_and_charges_one_unit_per_step` |
+| `get` of `List`, `Tuple` | $O(N + b)$ of the element, whatever else the container holds | `accessors::reads_charge_the_values_that_they_copy` |
+| `get` of `Record`, `Map` | at most $\lfloor \log_2 n \rfloor + 1$ comparisons of keys and $O(N + b)$ of the value | `keys::the_search_finds_every_key_in_logarithmic_comparisons`, `accessors::reads_charge_the_values_that_they_copy` |
+| `iter` and `values` | $O(N + b)$ of the container | `accessors::reads_charge_the_values_that_they_copy` |
 | `Value::from_text`, `from_list`, `from_tuple`, `from_record`, `from_map` | $O(N)$, one traversal | `values::constructors_charge_their_parts_their_cost_and_their_steps`, `costs::agree_with_the_cost_formula` |
 
 ### Canonical display of `binary64` values
@@ -527,9 +618,9 @@ formal specification in `verification/Kalyx/Spec/Value/` (`Kinds.lean`,
 | `Value::as_truth`, `Value::as_term`, `Value::as_polynomial`, `Value::as_binary64`, `Value::downcast_atom` | `Kinds.lean`: `ErasedPoly.downcast` (for `ErasedPolynomial`); runtime `TypeId` downcast for atoms | Checked concrete-type recovery returning `None` on kind or type mismatch. |
 | `Value::as_text`, `Value::as_list`, `Value::as_tuple`, `Value::as_record`, `Value::as_map` | `Collections.lean`: the constructors of `Val` | Borrow the payload of a collection kind, or `None` for another kind. |
 | `Text` (`new`, `as_str`) | `Collections.lean`: `Val.text`; `Cost.lean`: `stringCost` | A string as UTF-8 bytes without normalization. |
-| `List` (`from_values`, `len`, `is_empty`), `Tuple` (`from_values`, `len`, `is_empty`) | `Collections.lean`: `Val.list`, `Val.tuple`, `length`; `TreeText.lean`: `Tree`, `copyItems` | Sequences that store copies of their elements in order. |
-| `Record` (`from_entries`, `len`, `is_empty`, `keys`) | `Collections.lean`: `recordOfEntries`, `isIdentifier`, `RecordFieldsWF` | Entries in any order; keys that are no identifiers or repeat fail with `FaultKind::InvalidBinding`. |
-| `Map` (`from_entries`, `len`, `is_empty`, `keys`) | `Collections.lean`: `mapOfEntries`, `MapEntriesWF` | Entries in any order; repeated keys fail with `FaultKind::InvalidBinding`. |
+| `List`, `Tuple` (`from_values`, `len`, `is_empty`, `get`, `iter`) | `Collections.lean`: `Val.list`, `Val.tuple`, `length`, `index`; `TreeText.lean`: `Tree`, `copyItems` | Sequences that store copies of their elements in order; a position out of range fails with `FaultKind::Unsupported`. |
+| `Record` (`from_entries`, `len`, `is_empty`, `keys`, `values`, `get`, `iter`) | `Collections.lean`: `recordOfEntries`, `isIdentifier`, `RecordFieldsWF`, `field` | Entries in any order; keys that are no identifiers or repeat fail with `FaultKind::InvalidBinding`, and a missing key with `FaultKind::Unsupported`. |
+| `Map` (`from_entries`, `len`, `is_empty`, `keys`, `values`, `get`, `iter`) | `Collections.lean`: `mapOfEntries`, `MapEntriesWF`, `lookup` | Entries in any order; repeated keys fail with `FaultKind::InvalidBinding`, and a missing key with `FaultKind::Unsupported`. |
 | `MapKey`, `MapKey::from_truth` | `Truth.lean`: `MapKey`, `MapKey.cmp`, `MapKey.ofTruth`; `Cost.lean`: `Costing.mapKeyBytes` | `Ord` is the total order of the keys; `Truth::Unknown` fails with `FaultKind::Unsupported`. |
 | `Value::equal` | `Collections.lean`: `equal`; `Truth.lean`: `Truth.equal` | Charged user-level three-valued equality without `Rc::ptr_eq` shortcuts; distinct kinds return `Truth::False`, and terms that are not both numbers return `Truth::True` or `Truth::Unknown`. |
 | `Value::stored_eq` | `Collections.lean`: `storedEq`; `Truth.lean`: `Truth.storedEq` | Charged total two-valued stored-form equality (`Truth::Unknown` equals `Truth::Unknown`). |
@@ -678,6 +769,29 @@ $O(\mathrm{storage})$, while the bare release 0.2 `PolynomialRing::storage` in
 | 103 | `RankFactorization` | Deferred (exact rank factorization) | -- | 0.4 |
 | 104 | `Division` | Active: `divrem` | `0x01` | 0.2 |
 
+### Branches cut from the reference collection modules
+
+The code of
+`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/collection.rs`
+and of its submodule `tree.rs` names other parts of the reference on 177
+lines, which the collection core of kalyx does not have; the submodule
+`text.rs` names none. The variants of `Value` on these lines have the
+destinations of the table above, and each group of lines goes to the release
+and part below.
+
+| Cut references | Lines in `collection.rs` | Lines in `tree.rs` | Goes to |
+| --- | --- | --- | --- |
+| Matrices: the variants `Matrix`, `AlgebraicMatrix`, `FunctionMatrix`, `ParameterMatrix`, `SparseMatrix`, `NumericMatrix`, `NumericMatrixResult`, `MatrixEstimate`, `BallMatrix`, `MatrixOdeSolution` and their leaf comparison | 24 | 0 | the kind of each matrix, in its release above; its payload then compares itself by `AtomPayload` |
+| Arrays: the variant `Array`, the tree of an array, its extents and their cost | 26 | 20 | release 0.5 |
+| Data: the variants `Column` and `DataTable`, their trees and the module of data operations | 22 | 23 | release 0.6 |
+| Conversions of specialized results | 1 | 0 | release 0.6 |
+| Environment: the cost pair and the four budgets of a value | 14 | 9 | `Storage` and `Context::check_storage` (implemented) |
+| Environment: the cost of a binding, and the error of an unbound name | 4 | 0 | the [session environment](../session/contract.md) and the collection commands, 0.3 |
+| User functions: the variant `Callable` and the comparison of functions and captures; one of the lines also imports the binding of the environment | 21 | 0 | [user functions and programs](../program/contract.md), 0.3 |
+| Iteration: the variant `Iterator` and the module of iterators | 8 | 0 | controlled iteration, 0.3 |
+| Collection operations | 3 | 0 | collection operations, 0.3 |
+| Display and literals: their modules | 2 | 0 | display and literals of collection values, 0.3 |
+
 ## Requirements disposition (`COL-R01` through `COL-R20`)
 
 Every requirement identifier from
@@ -688,24 +802,70 @@ is accounted for below without renumbering or reuse.
 | --- | --- | --- | --- |
 | `COL-R01` | Structural three-valued equality | Active (adapted) | Covers atoms, `text`, `list`, `tuple`, `record`, `map`; unifies `Boolean` into `Truth` and folds with `Truth::and`. Array equality deferred to 0.5; typed columns/tables to 0.6. |
 | `COL-R02` | Well-formedness and construction | Active (adapted) | Enforces strictly ascending UTF-8 identifier keys for `record` and strictly ascending `MapKey` order (`0x00 Bool < 0x01 Integer < 0x02 Text`, rejecting `Truth::Unknown`) for `map`. Array shape invariant deferred to 0.5. |
-| `COL-R03` | Element access | Active | Zero-based indexing for `text` (one-character string), `list`, and `tuple`; out-of-range and type mismatches report `FaultKind::Unsupported`. |
+| `COL-R03` | Element access | Active | Zero-based indexing for `text` (one-character string), `list`, and `tuple`; out-of-range and type mismatches report `FaultKind::Unsupported`. `List::get` and `Tuple::get` are implemented; the operation on values of every kind is planned. |
 | `COL-R04` | Slices | Active | Half-open `[lo, hi)` slicing for `text`, `list`, and `tuple`; `hi > len` reports `FaultKind::Unsupported`, `lo > hi` reports `FaultKind::InvalidInterval`. |
 | `COL-R05` | Length and concatenation | Active | Length for `text`, `list`, `tuple`, `record`, `map`; same-kind concatenation for `text`, `list`, `tuple`. |
-| `COL-R06` | Record fields and map lookup | Active (adapted) | Present key/field returns its value; missing key/field fails with `FaultKind::Unsupported`. Map lookup uses `MapKey` and rejects `Truth::Unknown` with `FaultKind::Unsupported`. |
+| `COL-R06` | Record fields and map lookup | Active (adapted) | Present key/field returns its value; missing key/field fails with `FaultKind::Unsupported`. Map lookup uses `MapKey` and rejects `Truth::Unknown` with `FaultKind::Unsupported`. `Record::get` and `Map::get` are implemented; the operations on values are planned. |
 | `COL-R07` | Arrays and matrices | Deferred (release 0.5) | Multidimensional arrays and matrix-array conversion are not implemented in release 0.3. |
 | `COL-R08` | Exact logical storage costs | Active (adapted) | Exact `(nodes, bytes)` `Storage` cached in $O(1)$ per `Value`. Array and typed-table cost formulas deferred to 0.5 and 0.6. |
 | `COL-R09` | Check before allocating | Active (adapted) | Checks precomputed result `Storage` via `Context::check_storage` against the unified 9-field `Limits` (`max_nodes`, `max_storage_bytes`) including open frames and reserved temporaries. |
-| `COL-R10` | Atomic assignment | Active (session layer) | Enforced by session environment assignment using the unified `max_nodes`/`max_storage_bytes` pool with replacement credit and atomic rollback on failure. |
-| `COL-R11` | Charges of operations | Active | Every operation charges work monotonically through `Context::charge`, respects deadlines and cancellation, and never modifies `Limits`. |
-| `COL-R12` | Loops | Active (execution layer) | Step-by-step charging, bounded frame costs, and uncatchable request failures in user-program loop execution. |
-| `COL-R13` | Iterators and generators | Active (adapted) | Covers `CollectionCursor`, `Range`, `Count`, `Zip`, `Enumeration`, `Map`, and `Filter`. `filter` predicate returning `Truth::Unknown` settles to `Settled::State(MathState::Undecided)`; non-`Truth` fails with `FaultKind::Unsupported`. Clears the earlier deviation: iterators have a canonical wire encoding. |
+| `COL-R10` | Atomic assignment | Active (session layer, planned) | [Restated](#requirements-restated-for-kalyx): one pool of `max_nodes` and `max_storage_bytes`; an overflow of the version is `FaultKind::Internal`. |
+| `COL-R11` | Charges of operations | Active | Every operation charges work monotonically through `Context::charge`, respects deadlines and cancellation, and never modifies `Limits`. The planned proof of the tree and text core covers the charges of the copy and equality traversals, for `COL-R01` and for this requirement. |
+| `COL-R12` | Loops | Active (execution layer, planned) | [Restated](#requirements-restated-for-kalyx): the one pool of `Limits`; a loop cannot catch a request failure. |
+| `COL-R13` | Iterators and generators | Active (adapted, planned) | [Restated](#requirements-restated-for-kalyx): an undecided `filter` predicate settles to `MathState::Undecided`; the one pool of `Limits`. Covers `CollectionCursor`, `Range`, `Count`, `Zip`, `Enumeration`, `Map`, and `Filter`. Clears the earlier deviation: iterators have a canonical wire encoding. |
 | `COL-R14` | Materialization with a prediction | Active | Checks lower-bound forecast before stepping; known-infinite iterators fail with `ResourceLimit(LimitField::Nodes)` before step 0. Forecast is derived and recomputed on wire decode. |
-| `COL-R15` | Explicit specialized conversion | Active | Explicitly converts finite indexed fields of specialized answers to a `list` in member order (with two-index rows as `tuple` elements); deferred answer kinds adopt this rule when introduced. |
+| `COL-R15` | Explicit specialized conversion | Deferred (release 0.6) | The conversion of a finite indexed field of a specialized answer to a `list` in member order (with two-index rows as `tuple` elements) is planned for release 0.6, with typed columns and data tables. |
 | `COL-R16` | Typed column classes | Deferred (release 0.6) | Typed column values are planned for release 0.6. |
 | `COL-R17` | Independent missingness and access | Deferred (release 0.6) | Packed LSB-first missingness bitmaps and missing-aware cell access are planned for release 0.6. |
 | `COL-R18` | Ordered data tables and equality | Deferred (release 0.6) | Ordered data tables are planned for release 0.6. |
 | `COL-R19` | Complete storage cost and admission | Deferred (release 0.6) | Typed column and data-table storage accounting is planned for release 0.6. |
 | `COL-R20` | Public composition and failure order | Deferred (release 0.6) | Public data-table command and library operation family is planned for release 0.6. |
+
+### Requirements restated for kalyx
+
+Three requirements read differently in kalyx, since it has one pool of limits
+in place of separate budgets of values, frames and the environment, and keeps
+[request failures apart from result states](../../conventions/public-api.md#2-errors-separate-from-result-states).
+The rest of each requirement is as in the reference.
+
+- **`COL-R10`, atomic assignment.** An assignment into the session environment
+  either binds the name to the new value, leaves every other binding as it is
+  and advances the version by exactly one, or changes neither the bindings nor
+  the version. The bindings after the assignment, with the replaced one
+  counted once, share `max_nodes` and `max_storage_bytes` with everything else
+  that the request retains; an excess is `ResourceLimit` naming that field,
+  and there is no separate limit on the number of bindings. An assignment at the
+  version `u64::MAX` fails with `FaultKind::Internal`, where the reference
+  reports `ResourceLimit`: no field of `Limits` governs the version, so no
+  larger limit would help
+  ([no hidden caps](../../conventions/public-api.md#6-no-hidden-caps)). The
+  [session environment](../session/contract.md#execution-versioning-and-atomic-commit)
+  fixes the order of the checks. `Env.assignChecked` in `Cost.lean` still has
+  the order and the `ResourceLimit` of the reference; the session contract
+  governs until the specification is revised.
+- **`COL-R12`, loops.** A loop charges every step of its iterator and of its
+  body against `max_work` before the step is made, and the bindings of its
+  frame count toward `max_nodes` and `max_storage_bytes` with everything else
+  that the request retains, where the reference has separate totals of the
+  environment. A request failure (`Fault`, `ResourceLimit`, `Cancelled` or
+  `DeadlineExceeded`) ends the loop and the program with that failure. The
+  body cannot catch, observe, retry or replace it, and the work charged before
+  it stays charged. An undecided condition or predicate, in the body or in a
+  step of the iterator, ends the loop in
+  `Settled::State(MathState::Undecided)`, where the reference reports an error;
+  this is a result state and not a request failure.
+  [Programs](../program/contract.md#program-blocks-and-control-flow) state the
+  statement `for` and the conditions of its body.
+- **`COL-R13`, iterators and generators.** A `filter` whose predicate answers
+  `Truth::Unknown` ends the step or the materialization in
+  `Settled::State(MathState::Undecided)`, where the reference reports an error;
+  a predicate that answers no truth value fails with `FaultKind::Unsupported`
+  (`filterDecision` in `Truth.lean`). The limits that stop an iterator are
+  fields of the one `Limits`, by the rules of the
+  [mapping above](#nine-field-limits-mapping-and-unified-session-pool). `zip`
+  ends with the shorter of its two inputs. Release 0.3 has no other operation
+  that takes several lists element by element, so no operation compares their
+  lengths first.
 
 ## Testing obligations
 
@@ -730,8 +890,9 @@ The value-model test suites (`src/value/tests.rs`,
    equality tables; `Truth::Unknown` rejected as a `MapKey` with
    `FaultKind::Unsupported`, `filter` settling `Truth::Unknown` to
    `Settled::State(MathState::Undecided)` (when iteration lands), and
-   reflexivity/antisymmetry/transitivity of `MapKey` ordering across
-   `Bool < Integer < Text`.
+   reflexivity, antisymmetry and transitivity of the `MapKey` order across
+   `Bool < Integer < Text`, by the three tests of `key_order::` on 256 groups
+   each.
 4. **Cached $O(1)$ storage, limits, cancellation, deadlines, and deep nesting.**
    - Cached $O(1)$ `(nodes, bytes)` depth-independence counting test:
      `src/value/tests.rs::cached_storage_cost_is_o1_and_independent_of_value_depth`,
@@ -745,8 +906,21 @@ The value-model test suites (`src/value/tests.rs`,
      point `1..=K`, rollback and `Context::retained()` invariance, fake-clock
      deadlines, 2 MiB stack safety for deep wrapped values, and 256 seeded
      random inputs with zero panics (`tests/value.rs`).
+   - The same for the construction, element access, slices and concatenation
+     of the five collection kinds (`resources::`), with 256 seeded random
+     requests compared with plain vectors
+     (`resources::random_requests_end_with_their_value_or_a_listed_error`).
+     Cancellation is injected at every charge of a request of at most 4,096
+     charges and at 192 charges, the first and last 64 included, of the
+     constructions of 8,191 levels and 4,000 entries; the same constructions
+     of 64 levels and 40 entries are cancelled at every charge. Two ignored
+     tests, `resources::the_deepest_sequences_are_cancelled_at_every_charge`
+     and `resources::wide_keyed_containers_are_cancelled_at_every_charge`,
+     cancel the long constructions at every charge too; a default run leaves
+     them out because their work is quadratic.
    - Zero leaked bytes across 100 repeated runs per case under the counting
-     allocator (`checks/allocation/src/main.rs`).
+     allocator (`checks/allocation/src/main.rs`), with one case for each of
+     the five collection kinds.
    - Construction, copies, comparisons and release of lists nested 8,191 and
      100,000 deep on a 64 KiB stack.
    - `max_depth` at parse and encode boundaries only, and 2 MiB debug stack
@@ -767,9 +941,10 @@ The implemented value-model core modules follow the
 index loops with at most one loop per helper, no closures or iterator
 combinators, no interior mutability, no `static mut`, and no `cfg` attributes
 outside `#[cfg(test)]` modules, apart from the lint expectations named below)
-and are checked by the `subset` step of
-`cargo xtask check` at tier A2 (specification checked; not part of the tier A3
-coverage ratchet):
+and are checked by the `subset` step of `cargo xtask check`. The four files of
+the collection core are at tier A1 (tested with this contract) and the others
+at tier A2 (specification checked); none is part of the tier A3 coverage
+ratchet:
 
 ```paths
 src/value.rs
@@ -795,6 +970,10 @@ src/value/polynomial.rs
   `#[cfg_attr(not(test), expect(dead_code, ..))]` with their reason, which
   changes a lint and not the code: each function is the same in every build.
 
+No proof target covers the collection values yet. Which functions a target
+proves or leaves open is read from `verification/targets.json` and
+`verification/open.json`, and this contract keeps no list of its own.
+
 ## Current deviations
 
 None. The earlier deviation in
@@ -802,3 +981,16 @@ None. The earlier deviation in
 stating that iterators have no stable encoding is explicitly cleared: iterators
 have a canonical wire representation defined in
 [stable value encoding and digests](../encoding/contract.md#composite-iterators-user-functions-and-programs).
+
+The reference pages of the collection values disagree with their code or with
+each other in five more places. kalyx takes none of them over. The paths are
+those of `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78`; a page without
+a directory is in `docs/domains/cross-cutting/collections/`.
+
+| Reference page | Disagreement | In kalyx |
+| --- | --- | --- |
+| `contract.md`, lines 67 and 348--350 | They say that typed columns and data tables are not implemented, while `src/environment/collection/data.rs` defines `Column` and `DataTable`. | Both are [deferred](#scope) to release 0.6, and no code of kalyx has them. |
+| `contract.md`, line 918 | It counts 101 variants of `Value`; `src/environment.rs` has 104. | The [table of the variants](#reference-value-variants-mapping-104-variants) has all 104. |
+| `requirements.md`, lines 456--458 | The proof path of `COL-R11` omits the obligation on the charges of the traversals, which `proof.md` assigns to `COL-R01` and `COL-R11`. | The row of `COL-R11` in the [requirements](#requirements-disposition-col-r01-through-col-r20) names it. |
+| `docs/domains/language-workflow/README.md`, lines 229--231 and 306--308 | It requires an element-wise operation that compares the lengths of its lists first; the only operation on several lists, `zip` of `contract.md`, lines 757--764, ends with the shorter one. | [`COL-R13`](#requirements-restated-for-kalyx) says that `zip` ends with the shorter input and that release 0.3 has no other such operation. |
+| `proof.md`, lines 117--124, 152--156 and 240 | Its lists of the functions without a proof omit `clone_keys`, `copy_keys` and `same_keys` for the target `collection-values` and `key_cost` and `compare_keys` for `collection-costs`, which `verification/targets.json` has. Line 240 calls the statement of `compare_keys`, which a registered target proves, a candidate. | The [contract](#extractability) refers to the registered targets and keeps no list. |
