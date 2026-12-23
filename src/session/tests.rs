@@ -330,6 +330,49 @@ fn session_vars_reads_no_role() {
     assert_eq!(session.version(), 0);
 }
 
+// The storage of the whole list is checked after the one charge of the names
+// and before the first of them is copied: under the storage of the bindings
+// alone the amount is that of all the names.
+#[test]
+fn session_vars_checks_storage_before_it_builds_the_list() {
+    let mut session = Session::new();
+    for name in ["ab", "c", "def"] {
+        bind(&mut session, name, "eval", "1");
+    }
+    let held = session.bindings.total();
+    let before = state(&session);
+    let request = at(&session, "session-vars", "");
+    // The list costs one node and 8 bytes, and so does each text, with its
+    // bytes.
+    for (limits, field, required) in [
+        (
+            Limits::new().with_max_nodes(held.nodes),
+            LimitField::Nodes,
+            held.nodes + 1 + 3,
+        ),
+        (
+            Limits::new().with_max_storage_bytes(held.bytes),
+            LimitField::StorageBytes,
+            held.bytes + 8 + 3 * 8 + 6,
+        ),
+    ] {
+        let c = &mut context(limits);
+        let found = error(session.execute(&request, c));
+        assert_eq!(
+            exceeded(&found),
+            (
+                field,
+                Some(LimitScope::Value),
+                LimitAmount::Required(required)
+            )
+        );
+        assert_eq!(frames(&found), [("session-vars", 0)]);
+        assert_eq!(c.work_used(), 1 + 3, "the version and the three names");
+        assert_eq!(c.retained(), Storage::ZERO);
+    }
+    assert_eq!(state(&session), before);
+}
+
 #[test]
 fn get_returns_a_copy_of_the_value() {
     let mut session = Session::new();
@@ -1977,7 +2020,9 @@ fn collection_values_are_stored_whole() {
 
 // The nodes and bytes of a value of another kind than `term` are charged in
 // one charge before the value is copied, when it is bound and when
-// `session-get` reads it back, and a term is shared at no such charge.
+// `session-get` reads it back, and a term is shared at no such charge. That the
+// payload is not copied when the check or the charge fails is tested with a
+// payload that counts its clones, in `src/command/values/tests.rs`.
 #[test]
 fn a_copy_is_charged_before_it_is_made() {
     let mut session = Session::new();
@@ -1994,6 +2039,7 @@ fn a_copy_is_charged_before_it_is_made() {
         let c = &mut context(Limits::new().with_max_work(budget));
         let found = error(empty.define("f", &request, c));
         assert_eq!(exceeded(&found).0, LimitField::Work);
+        assert_eq!(frames(&found), [("session-set", 0)]);
         assert_eq!(c.work_used(), used);
         assert_eq!(c.retained(), Storage::ZERO);
         assert_eq!((empty.version(), empty.len()), (0, 0));
@@ -2007,6 +2053,7 @@ fn a_copy_is_charged_before_it_is_made() {
     let c = &mut context(Limits::new().with_max_work(total - 1));
     let found = error(session.execute(&read, c));
     assert_eq!(exceeded(&found).0, LimitField::Work);
+    assert_eq!(frames(&found), [("session-get", 1)], "the entry `name`");
     assert_eq!(c.work_used(), total - cost);
     assert_eq!(state(&session), before);
     // `Session::get` shares the value: the units of the version, of the name

@@ -6,6 +6,9 @@
 //! storage with the source. The payload of every other kind is copied, and the
 //! nodes and bytes of its cost are charged before the copy is made.
 
+#[cfg(test)]
+mod tests;
+
 use crate::algebra::{
     Factorization, MultivariateDivision, MultivariateFactorization, PartialFractions,
     RationalFunction, SquarefreeDecomposition,

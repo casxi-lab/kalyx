@@ -21,6 +21,7 @@ mod session_replay;
 
 use std::collections::BTreeSet;
 
+use kalyx::algebra::RationalFunction;
 use kalyx::command::Answer;
 use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
 use kalyx::session::Session;
@@ -612,11 +613,20 @@ fn aggregate_quota_boundaries_include_all_bindings_and_replacement_credit() {
 fn unused_polynomial_and_domain_conditions_are_revalidated() {
     // The earlier implementation checked every binding again at every read.
     // kalyx does not, so a read of `1` succeeds under limits that the binding
-    // that it does not name exceeds.
-    for (operation, input) in [("expand", "x^8"), ("rat-diff", "x^8/x^8")] {
+    // that it does not name exceeds: a term with the exponent 8, and the
+    // rational function 0 whose one condition has the degree 8.
+    for (operation, input) in [("expand", "x^8"), ("rat-diff", "(x^8 - 1)/(x^8 - 1)")] {
         let mut session = Session::new();
         let request = at(&session, operation, input);
-        commit(&mut session, "a", &request);
+        let committed = commit(&mut session, "a", &request);
+        let value = session.get("a", 1, &mut fresh()).unwrap().unwrap();
+        if let Some(function) = value.downcast_atom::<RationalFunction>() {
+            assert!(function.numerator().is_zero());
+            let degrees: Vec<_> = function.conditions().iter().map(|c| c.degree()).collect();
+            assert_eq!(degrees, [Some(8)]);
+        } else {
+            assert_eq!((operation, committed.as_str()), ("expand", "x^8"));
+        }
         let limits = Limits::new().with_max_exponent(7);
         let refused = Session::new().define("a", &request, &mut context(limits));
         assert_limit(&error(refused), LimitField::Exponent);
