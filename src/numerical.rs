@@ -323,13 +323,17 @@ impl fmt::Display for Precision {
     }
 }
 
+/// The fault `kind` with the text `message` and no span.
+fn fault(kind: FaultKind, message: &str) -> Error {
+    Error::new(kind, None, message)
+}
+
 /// Validates that `bits` is positive and within `max_integer_bits`, without
 /// charging work.
 pub(crate) fn check_precision_bits(bits: u32, context: &Context) -> Result<()> {
     if bits == 0 {
-        return Err(Error::new(
+        return Err(fault(
             FaultKind::OutsideDomain,
-            None,
             "numeric precision must be positive",
         ));
     }
