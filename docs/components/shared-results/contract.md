@@ -193,8 +193,9 @@ the reason `std::convert::Infallible`.
 `std::fmt::Display`. When formatted in command output lines through
 `kalyx::command` (`QueryAnswer::format_display` for `Truth` and `Evidence`,
 `RealRelation::format_display` for `Completeness`, and the crate-internal
-`guarantee_keyword` mapping in `src/command.rs` for `Guarantee`), each variant
-maps to a fixed lowercase ASCII keyword:
+`guarantee_keyword` mapping in `src/command.rs` for `Guarantee`), or through
+`kalyx::value` (`Value::display` for a `Truth` or an `Evidence` stored as a
+value), each variant maps to a fixed lowercase ASCII keyword:
 
 - `Truth`: `true` (`Truth::True`), `false` (`Truth::False`), and `unknown`
   (`Truth::Unknown`).

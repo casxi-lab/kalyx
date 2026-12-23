@@ -19,10 +19,11 @@ use crate::{
     Context, ErrorKind, Evidence, FaultKind, LimitField, LimitId, Limits, Settled, Truth, parse,
 };
 
+use super::polynomial::push_charged;
 use super::{
     AtomPayload, BINARY64_DISPLAY_BYTES, BINARY64_STORAGE, BaseScalarRing, Binary64Value,
     ErasedPolynomial, KIND_BINARY64, KIND_LIST, KIND_MAP, KIND_POLYNOMIAL, KIND_RECORD, KIND_TERM,
-    KIND_TEXT, KIND_TRUTH, KIND_TUPLE, KindDescriptor, KindId, KindOrigin, KindRegistry,
+    KIND_TEXT, KIND_TRUTH, KIND_TUPLE, KindDescriptor, KindId, KindOrigin, KindRegistry, List,
     RESERVED_SLOTS, TRUTH_STORAGE, TagClass, VALUE_KINDS, Value, classify_tag, find_kind,
     find_kind_by_tag, find_reserved, find_reserved_by_tag, is_finite_bits, is_kind_name,
     resolve_constructible_name, resolve_constructible_tag, truth_equal, truth_from_bool,
@@ -199,6 +200,10 @@ struct TestWidget {
 }
 
 impl AtomPayload for TestWidget {
+    fn write_display(&self, out: &mut String, context: &mut Context) -> crate::Result<()> {
+        push_charged(out, &format!("widget({})", self.code), context)
+    }
+
     fn atom_storage(&self) -> Storage {
         Storage::new(1, 8)
     }
@@ -304,6 +309,15 @@ fn test_only_kind_registers_and_constructs_without_central_enum_change() {
     let cloned = a.clone_checked(&mut ctx).unwrap();
     assert_eq!(cloned.storage(), a.storage());
     assert_eq!(cloned.equal(&a, &mut ctx).unwrap(), Truth::True);
+
+    // The payload writes its own display, alone and inside a container.
+    assert_eq!(a.display(&mut ctx).unwrap(), "widget(42)");
+    let list = List::from_values(&[a, t, c], &mut ctx).unwrap();
+    let list = Value::from_list(list, &mut ctx).unwrap();
+    assert_eq!(
+        list.display(&mut ctx).unwrap(),
+        "list(widget(42), true, widget(99))"
+    );
 }
 
 #[test]
@@ -995,6 +1009,82 @@ fn algebraic_numbers_and_results_are_equal_by_their_stored_forms() {
     }
 }
 
+// The texts are those of the display sections of the contracts of the
+// components, the same as the text field of an answer line. Each one is written
+// within its exact length, refused with one byte less, and the same as an
+// element of a list.
+#[test]
+fn algebraic_numbers_and_results_display_as_in_their_answers() {
+    let ctx = &mut make_context(Limits::new());
+    let ring = PolynomialRing::new(Rationals, "x", ctx).unwrap();
+    let square = ring.power(&ring.generator(ctx).unwrap(), 2, ctx).unwrap();
+    let one = ring.one(ctx).unwrap();
+    let two = ring.add(&one, &one, ctx).unwrap();
+    let real = ring.subtract(&square, &two, ctx).unwrap();
+    let real = RealAlgebraic::from_root(&real, 1, ctx).unwrap();
+    let imaginary = ring.add(&square, &one, ctx).unwrap();
+    let imaginary = ComplexAlgebraic::from_root(&imaginary, 1, ctx).unwrap();
+    let on_the_line = ComplexAlgebraic::from_real(&real, ctx).unwrap();
+    let half = Rational::new(Integer::from(1_i64), Integer::from(2_i64), ctx).unwrap();
+    let half = RealAlgebraic::from_rational(&half, ctx).unwrap();
+    let function = FunctionValue::from_term(&term_of("log(x)"), Assumptions::new(), ctx).unwrap();
+    let series = function.series("x", &term_of("1"), 2, ctx).unwrap();
+    let divrem = DivremAnswer::from_parts(term_of("x + 1"), term_of("-2"));
+    let gcdex = GcdexAnswer::from_parts(term_of("0"), term_of("1"), term_of("x"));
+    let scope = scope_of(&["x"], Property::Real);
+    let query = QueryAnswer::new(
+        Truth::Unknown,
+        Evidence::NumericEvidence,
+        Some(nonzero("x")),
+        scope,
+    );
+
+    for (value, text) in [
+        (atom_of("real-algebraic", real), "root(-2 + x^2, 1)"),
+        (atom_of("real-algebraic", half), "1/2"),
+        (atom_of("complex-algebraic", imaginary), "croot(1 + x^2, 1)"),
+        (
+            atom_of("complex-algebraic", on_the_line),
+            "root(-2 + x^2, 1)",
+        ),
+        (atom_of("evidence", Evidence::Proved), "proved"),
+        (atom_of("evidence", Evidence::Refuted), "refuted"),
+        (
+            atom_of("evidence", Evidence::NumericEvidence),
+            "numeric-evidence",
+        ),
+        (atom_of("evidence", Evidence::Unknown), "unknown"),
+        (atom_of("function-value", function), "log(x)"),
+        (
+            atom_of("series", series),
+            "series(x, center: 1, order: 2; coefficients: [1: 1]; O((x-(1))^2))",
+        ),
+        (atom_of("divrem", divrem), "quotient: 1 + x; remainder: -2"),
+        (atom_of("gcdex", gcdex), "left: 0; right: 1; gcd: x"),
+        (
+            atom_of("query", query.unwrap()),
+            "unknown; evidence: numeric-evidence",
+        ),
+    ] {
+        let length = text.len() as u64;
+        let mut exact = make_context(Limits::new().with_max_output_bytes(length));
+        assert_eq!(value.display(&mut exact).unwrap(), text);
+        assert_eq!(exact.output_used(), length);
+
+        let mut tight = make_context(Limits::new().with_max_output_bytes(length - 1));
+        let error = value.display(&mut tight).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ResourceLimit);
+        assert_eq!(
+            error.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::OutputBytes)
+        );
+
+        let list = List::from_values(&[value], ctx).unwrap();
+        let list = Value::from_list(list, ctx).unwrap();
+        assert_eq!(list.display(ctx).unwrap(), format!("list({text})"));
+    }
+}
+
 /// Checks that `copy` is equal to `first` and that `other`, of the same kind,
 /// is another stored form, for which the equality of values is `different`.
 fn check_equality(first: &Value, copy: &Value, other: &Value, different: Truth) {
@@ -1114,6 +1204,10 @@ impl Clone for CountedDepthPayload {
 }
 
 impl AtomPayload for CountedDepthPayload {
+    fn write_display(&self, out: &mut String, context: &mut Context) -> crate::Result<()> {
+        push_charged(out, "depth-chain", context)
+    }
+
     fn atom_storage(&self) -> Storage {
         self.storage_calls.fetch_add(1, Ordering::SeqCst);
         let mut nodes = 0_u64;

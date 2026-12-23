@@ -12,7 +12,7 @@
 use core::any::{Any, TypeId};
 use std::fmt;
 
-use crate::command::{DivremAnswer, GcdexAnswer, QueryAnswer};
+use crate::command::{DivremAnswer, GcdexAnswer, QueryAnswer, evidence_keyword};
 use crate::context::{Storage, StorageCost};
 use crate::functions::{FunctionValue, SeriesExpansion};
 use crate::real_roots::{ComplexAlgebraic, RealAlgebraic};
@@ -21,7 +21,7 @@ use crate::{Context, Evidence, Result, Truth};
 
 use super::binary64::Binary64Value;
 use super::collection::{self, Collection};
-use super::polynomial::ErasedPolynomial;
+use super::polynomial::{ErasedPolynomial, push_charged};
 use super::{TRUTH_STORAGE, truth_equal, truth_from_bool, truth_stored_eq};
 
 /// Type-erased atom payload stored inside a [`Value`](super::Value).
@@ -55,6 +55,20 @@ pub trait AtomPayload: fmt::Debug + 'static {
     ///
     /// Returns any request failure or limit error observed on `context`.
     fn value_equal(&self, other: &dyn AtomPayload, context: &mut Context) -> Result<Truth>;
+
+    /// Appends the canonical display text of this payload to `out`, charging
+    /// every piece of it with [`Context::charge_output`] before it is written.
+    ///
+    /// The text depends only on the stored form. It is the text of the payload
+    /// alone, also inside a container: an implementation never calls
+    /// [`Value::display`](super::Value::display), whose native stack would grow
+    /// with the nesting. After a failure `out` may hold a part of the text, and
+    /// the caller drops it.
+    ///
+    /// # Errors
+    ///
+    /// Returns any request failure or limit error observed on `context`.
+    fn write_display(&self, out: &mut String, context: &mut Context) -> Result<()>;
 
     /// Upcasts this payload to `&dyn Any` for safe concrete-type downcasting.
     fn as_any(&self) -> &dyn Any;
@@ -98,6 +112,11 @@ impl AtomBox {
         }
         self.inner.value_equal(other.inner.as_ref(), context)
     }
+
+    /// Appends the display text of the boxed atom payload to `out`.
+    pub(crate) fn write_display(&self, out: &mut String, context: &mut Context) -> Result<()> {
+        self.inner.write_display(out, context)
+    }
 }
 
 impl Clone for AtomBox {
@@ -137,6 +156,15 @@ impl AtomPayload for Truth {
         }
     }
 
+    fn write_display(&self, out: &mut String, context: &mut Context) -> Result<()> {
+        let keyword = match self {
+            Truth::True => "true",
+            Truth::False => "false",
+            Truth::Unknown => "unknown",
+        };
+        push_charged(out, keyword, context)
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -174,6 +202,11 @@ impl AtomPayload for Term {
         }
     }
 
+    fn write_display(&self, out: &mut String, context: &mut Context) -> Result<()> {
+        out.push_str(&self.display(context)?);
+        Ok(())
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -200,6 +233,11 @@ impl AtomPayload for ErasedPolynomial {
             Some(rhs) => Ok(truth_from_bool(self.equals(rhs, context)?)),
             None => Ok(Truth::False),
         }
+    }
+
+    fn write_display(&self, out: &mut String, context: &mut Context) -> Result<()> {
+        out.push_str(&self.display(context)?);
+        Ok(())
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -230,16 +268,21 @@ impl AtomPayload for Binary64Value {
         }
     }
 
+    fn write_display(&self, out: &mut String, context: &mut Context) -> Result<()> {
+        Self::write_display(self, out, context)
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
 }
 
 /// Implements [`AtomPayload`] for a payload type with a [`StorageCost`].
-/// `$same` compares two stored forms, charged to the context, and `$different`
-/// is the truth value that two different stored forms decide.
+/// `$same` compares two stored forms, charged to the context, `$different` is
+/// the truth value that two different stored forms decide, and `$display` gives
+/// the display text, charged as output.
 macro_rules! atom_payload {
-    ($payload:ty, $same:path, $different:expr) => {
+    ($payload:ty, $same:path, $different:expr, $display:path) => {
         impl AtomPayload for $payload {
             fn atom_storage(&self) -> Storage {
                 StorageCost::storage(self)
@@ -269,6 +312,11 @@ macro_rules! atom_payload {
                 }
             }
 
+            fn write_display(&self, out: &mut String, context: &mut Context) -> Result<()> {
+                out.push_str(&$display(self, context)?);
+                Ok(())
+            }
+
             fn as_any(&self) -> &dyn Any {
                 self
             }
@@ -277,16 +325,51 @@ macro_rules! atom_payload {
 }
 
 // A minimal polynomial with an index, and an evidence, each decide the value.
-atom_payload!(RealAlgebraic, RealAlgebraic::equals, Truth::False);
-atom_payload!(ComplexAlgebraic, same_complex, Truth::False);
-atom_payload!(Evidence, same_evidence, Truth::False);
+atom_payload!(
+    RealAlgebraic,
+    RealAlgebraic::equals,
+    Truth::False,
+    RealAlgebraic::format_display
+);
+atom_payload!(
+    ComplexAlgebraic,
+    same_complex,
+    Truth::False,
+    ComplexAlgebraic::format_display
+);
+atom_payload!(Evidence, same_evidence, Truth::False, evidence_text);
 
 // The others hold terms, and different terms can have equal values.
-atom_payload!(FunctionValue, FunctionValue::equals, Truth::Unknown);
-atom_payload!(SeriesExpansion, SeriesExpansion::equals, Truth::Unknown);
-atom_payload!(DivremAnswer, DivremAnswer::same_parts, Truth::Unknown);
-atom_payload!(GcdexAnswer, GcdexAnswer::same_parts, Truth::Unknown);
-atom_payload!(QueryAnswer, QueryAnswer::same_parts, Truth::Unknown);
+atom_payload!(
+    FunctionValue,
+    FunctionValue::equals,
+    Truth::Unknown,
+    FunctionValue::display
+);
+atom_payload!(
+    SeriesExpansion,
+    SeriesExpansion::equals,
+    Truth::Unknown,
+    SeriesExpansion::display
+);
+atom_payload!(
+    DivremAnswer,
+    DivremAnswer::same_parts,
+    Truth::Unknown,
+    DivremAnswer::format_display
+);
+atom_payload!(
+    GcdexAnswer,
+    GcdexAnswer::same_parts,
+    Truth::Unknown,
+    GcdexAnswer::format_display
+);
+atom_payload!(
+    QueryAnswer,
+    QueryAnswer::same_parts,
+    Truth::Unknown,
+    QueryAnswer::format_display
+);
 
 /// Whether two complex algebraic numbers are equal, which always decides.
 fn same_complex(
@@ -301,6 +384,13 @@ fn same_complex(
 fn same_evidence(left: &Evidence, right: &Evidence, context: &mut Context) -> Result<bool> {
     context.charge(1)?;
     Ok(left == right)
+}
+
+/// The keyword of an evidence, charged as output.
+fn evidence_text(evidence: &Evidence, context: &mut Context) -> Result<String> {
+    let mut text = String::new();
+    push_charged(&mut text, evidence_keyword(*evidence), context)?;
+    Ok(text)
 }
 
 /// A collection payload with the storage cost computed from its stored form
@@ -349,6 +439,10 @@ impl<C: Collection> AtomPayload for Costed<C> {
             Some(rhs) => self.collection.equal(&rhs.collection, context),
             None => Ok(Truth::False),
         }
+    }
+
+    fn write_display(&self, out: &mut String, context: &mut Context) -> Result<()> {
+        self.collection.write_display(out, context)
     }
 
     fn as_any(&self) -> &dyn Any {

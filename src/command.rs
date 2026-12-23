@@ -809,7 +809,7 @@ const fn truth_keyword(truth: Truth) -> &'static str {
 }
 
 /// The lowercase ASCII keyword of `evidence`.
-const fn evidence_keyword(evidence: Evidence) -> &'static str {
+pub(crate) const fn evidence_keyword(evidence: Evidence) -> &'static str {
     match evidence {
         Evidence::Proved => "proved",
         Evidence::Refuted => "refuted",

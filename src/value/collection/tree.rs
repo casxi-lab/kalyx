@@ -220,10 +220,6 @@ pub(super) fn copy_items<A: Atom>(
 
 /// A copy of the elements from `lo` up to but excluding `hi`, one element at a
 /// time; the caller has checked that `lo <= hi <= items.len()`.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the slice operation of release 0.3 calls it")
-)]
 pub(super) fn copy_range<A: Atom>(
     items: &[Tree<A>],
     lo: usize,
@@ -527,10 +523,6 @@ pub(super) fn cost_items<A: Atom>(items: &[Tree<A>], context: &mut Context) -> R
 
 /// The cost of the elements from `lo` up to but excluding `hi`, one element at
 /// a time; the caller has checked that `lo <= hi <= items.len()`.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the slice operation of release 0.3 calls it")
-)]
 pub(super) fn cost_range<A: Atom>(
     items: &[Tree<A>],
     lo: usize,
@@ -559,7 +551,7 @@ pub(super) fn cost_range<A: Atom>(
     not(test),
     expect(
         dead_code,
-        reason = "the collection operations of release 0.3 revalidate their operands with it"
+        reason = "the session environment of release 0.3 revalidates its bindings with it"
     )
 )]
 pub(super) fn check_items<A: Atom>(items: &[Tree<A>], context: &mut Context) -> Result<()> {
@@ -584,10 +576,6 @@ pub(super) fn check_items<A: Atom>(items: &[Tree<A>], context: &mut Context) -> 
 
 /// Where the range from `lo` up to but excluding `hi` lies in a value of
 /// length `length`: an end beyond the length before a start after the end.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the slice operation of release 0.3 calls it")
-)]
 pub(super) fn slice_bounds(length: usize, lo: usize, hi: usize) -> SliceBounds {
     if hi > length {
         SliceBounds::EndBeyond
@@ -599,13 +587,6 @@ pub(super) fn slice_bounds(length: usize, lo: usize, hi: usize) -> SliceBounds {
 }
 
 /// The copies of `left` followed by the copies of `right`.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the concatenation operation of release 0.3 calls it"
-    )
-)]
 pub(super) fn concat_items<A: Atom>(
     left: &[Tree<A>],
     right: &[Tree<A>],
