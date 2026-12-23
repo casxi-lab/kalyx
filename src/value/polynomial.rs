@@ -338,7 +338,7 @@ fn compare_residue_polys(
 
 /// Appends `text` to `out` after charging `text.len()` output bytes on
 /// `context`.
-fn push_charged(out: &mut String, text: &str, context: &mut Context) -> Result<()> {
+pub(super) fn push_charged(out: &mut String, text: &str, context: &mut Context) -> Result<()> {
     context.charge_output(text.len() as u64)?;
     out.push_str(text);
     Ok(())

@@ -285,6 +285,23 @@ where
         arithmetic::admit(self, PolynomialTerms::new(), context)
     }
 
+    /// The polynomial with these terms: `degrees` is strictly ascending and
+    /// `coefficients` holds the nonzero coefficient of each degree. Charges one
+    /// unit per term.
+    ///
+    /// # Errors
+    ///
+    /// As [`zero`](PolynomialRing::zero), and `Fault(Internal)` for degrees that
+    /// do not ascend.
+    pub(crate) fn sparse_polynomial(
+        &self,
+        degrees: &[u64],
+        coefficients: &[K::Element],
+        context: &mut Context,
+    ) -> Result<Polynomial<K>> {
+        arithmetic::sparse_polynomial(self, degrees, coefficients, context)
+    }
+
     /// The polynomial 1: the one of the coefficient ring as a constant.
     ///
     /// # Errors

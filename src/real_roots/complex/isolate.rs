@@ -226,65 +226,45 @@ pub(super) fn poly_rect_winding_number(
 /// primitive integer polynomial `poly` of degree $d \ge 2$, satisfying
 /// $3 \cdot 4^k \ge 4 d^{d+2} \|f\|_2^{2(d-1)}$ so every non-real root $\alpha$
 /// satisfies $|\mathrm{Im}(\alpha)| > c_0$.
+///
+/// The band is a function of `poly` alone: $k$ is the least such exponent under
+/// every limit, and a `max_integer_bits` that is too small for the numbers of
+/// the inequality is a `ResourceLimit`, never another band. The isolating
+/// rectangles start from it, so they and their storage cost do not depend on
+/// the limits either.
 pub(super) fn mahler_landau_band(poly: &IntegerPoly, context: &mut Context) -> Result<Rational> {
     let d = poly.degree()?;
     if d < 2 {
         return Err(internal("mahler_landau_band requires degree >= 2"));
     }
     let d_int = Integer::from(d);
-    let d_bits = d_int.bits();
 
-    // Compute bit-length upper bound for N = ||f||_2^2 = sum a_j^2.
-    let mut max_coeff_bits = 0_u64;
+    // Exact N = ||f||_2^2 = sum a_j^2.
+    let mut norm_sq = Integer::from(0_i64);
     for (_, coeff) in &poly.terms {
         context.charge(1)?;
-        let b = coeff.bits();
-        if b > max_coeff_bits {
-            max_coeff_bits = b;
-        }
+        let sq = coeff.multiply(coeff, context)?;
+        norm_sq = norm_sq.add(&sq, context)?;
     }
-    let term_count_bits = super::super::sturm::bit_length(poly.terms.len() as u64);
-    let n_bits_upper = max_coeff_bits
-        .saturating_mul(2)
-        .saturating_add(term_count_bits);
+    let d_pow = integer_power(&d_int, d + 2, context)?;
+    let n_pow = integer_power(&norm_sq, d - 1, context)?;
+    let rhs = Integer::from(4_i64)
+        .multiply(&d_pow, context)?
+        .multiply(&n_pow, context)?;
 
-    // Check whether exact rhs = 4 * d^(d+2) * N^(d-1) fits comfortably in max_integer_bits.
-    let rhs_bits_upper = 2_u64
-        .saturating_add(d.saturating_add(2).saturating_mul(d_bits))
-        .saturating_add(d.saturating_sub(1).saturating_mul(n_bits_upper));
-
-    let k = if rhs_bits_upper.saturating_add(4) <= context.limits().max_integer_bits {
-        // Compute exact N = sum a_j^2 and exact least k with 3 * 4^k >= 4 * d^(d+2) * N^(d-1).
-        let mut norm_sq = Integer::from(0_i64);
-        for (_, coeff) in &poly.terms {
-            context.charge(1)?;
-            let sq = coeff.multiply(coeff, context)?;
-            norm_sq = norm_sq.add(&sq, context)?;
-        }
-        let d_pow = integer_power(&d_int, d + 2, context)?;
-        let n_pow = integer_power(&norm_sq, d - 1, context)?;
-        let rhs = Integer::from(4_i64)
-            .multiply(&d_pow, context)?
-            .multiply(&n_pow, context)?;
-
-        let three = Integer::from(3_i64);
-        let four = Integer::from(4_i64);
-        // Initial guess from bit length of rhs.
-        let mut k_cand = rhs.bits().saturating_sub(2) / 2;
-        let mut lhs = three.multiply(&integer_power(&four, k_cand, context)?, context)?;
-        while lhs < rhs {
-            context.charge(1)?;
-            k_cand = k_cand
-                .checked_add(1)
-                .ok_or_else(|| internal("Mahler-Landau exponent overflow"))?;
-            lhs = lhs.multiply(&four, context)?;
-        }
-        k_cand
-    } else {
-        // Sound bit-length bound without constructing the huge integer:
-        // 4 * d^(d+2) * N^(d-1) < 2^rhs_bits_upper <= 3 * 4^k for k = ceil(rhs_bits_upper / 2).
-        rhs_bits_upper.div_ceil(2)
-    };
+    // The least k with 3 * 4^k >= 4 * d^(d+2) * N^(d-1), from a first guess
+    // below it by the bit length of the right side.
+    let three = Integer::from(3_i64);
+    let four = Integer::from(4_i64);
+    let mut k = rhs.bits().saturating_sub(2) / 2;
+    let mut lhs = three.multiply(&integer_power(&four, k, context)?, context)?;
+    while lhs < rhs {
+        context.charge(1)?;
+        k = k
+            .checked_add(1)
+            .ok_or_else(|| internal("Mahler-Landau exponent overflow"))?;
+        lhs = lhs.multiply(&four, context)?;
+    }
 
     context.check(LimitField::IntegerBits, k.saturating_add(1))?;
     let den = integer_power(&Integer::from(2_i64), k, context)?;
