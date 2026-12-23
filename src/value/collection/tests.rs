@@ -1,6 +1,6 @@
 //! Tests of the collection core: the trees and their traversals, the strings,
 //! the cost formulas, the sort and the order of the keys, the collection
-//! values and their accessors.
+//! values, their accessors, their operations and their display.
 
 use std::cell::Cell;
 use std::cmp::Ordering;
@@ -22,7 +22,7 @@ use crate::number::{Integer, Rational};
 use crate::polynomial::PolynomialRing;
 use crate::term::Term;
 use crate::test_support::{Sequence, case};
-use crate::value::{ErasedPolynomial, KIND_LIST, KindDescriptor, Value};
+use crate::value::{Binary64Value, ErasedPolynomial, KIND_LIST, KindDescriptor, Value};
 use crate::{
     Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitScope, Limits, Result,
     Truth, parse,
@@ -1309,7 +1309,7 @@ mod values {
         Value::from_term(term, &mut context).unwrap()
     }
 
-    fn symbol(name: &str) -> Value {
+    pub(super) fn symbol(name: &str) -> Value {
         let mut context = wide();
         let term = Term::symbol(name, &mut context).unwrap();
         Value::from_term(term, &mut context).unwrap()
@@ -1349,8 +1349,12 @@ mod values {
         Value::from_map(map, &mut context).unwrap()
     }
 
+    pub(super) fn display(value: &Value) -> String {
+        value.display(&mut wide()).unwrap()
+    }
+
     /// The list of 5, 7 and the one-character string `a`.
-    fn witness() -> Value {
+    pub(super) fn witness() -> Value {
         list(&[number(5), number(7), string("a")])
     }
 
@@ -1431,6 +1435,12 @@ mod values {
         let expanded = ring.expand(&term, &mut context).unwrap();
         let erased = ErasedPolynomial::from_rationals(ring, expanded, &mut context).unwrap();
         Value::from_polynomial(erased, &mut context).unwrap()
+    }
+
+    fn binary64(bits: u64) -> Value {
+        let mut context = wide();
+        let value = Binary64Value::from_bits(bits, &mut context).unwrap();
+        Value::from_binary64(value, &mut context).unwrap()
     }
 
     #[test]
@@ -1518,6 +1528,79 @@ mod values {
         let text = MapKey::Text("a".to_owned());
         different(&record(&[("a", number(5))]), &map(&[(text, number(5))]));
         different(&record(&[("a", number(5))]), &record(&[("b", number(5))]));
+    }
+
+    #[test]
+    fn displays_determine_the_kind() {
+        let one = |n: i64| [number(n)];
+        for (value, text) in [
+            (witness(), "list(5, 7, \"a\")"),
+            (list(&[]), "list()"),
+            (tuple(&[]), "tuple()"),
+            (tuple(&one(5)), "tuple(5)"),
+            (
+                list(&[list(&[number(1), number(2)]), list(&[number(3), number(4)])]),
+                "list(list(1, 2), list(3, 4))",
+            ),
+            (
+                tuple(&[tuple(&[]), list(&[string("")])]),
+                "tuple(tuple(), list(\"\"))",
+            ),
+            (string("aé"), "\"aé\""),
+            (
+                string("q\"b\\n\nr\rt\tc\u{1}d\u{7f}e\u{85}"),
+                "\"q\\\"b\\\\n\\nr\\rt\\tc\\u{1}d\\u{7f}e\\u{85}\"",
+            ),
+            (
+                record(&[("b", number(2)), ("a", list(&one(1)))]),
+                "record(a: list(1), b: 2)",
+            ),
+            (
+                map(&[
+                    (MapKey::Text("b".to_owned()), number(2)),
+                    (MapKey::Integer(Integer::from(-1_i64)), record(&[])),
+                    (MapKey::Bool(false), map(&[])),
+                ]),
+                "map(false: map(), -1: record(), \"b\": 2)",
+            ),
+            // The other kinds display as they do on their own.
+            (
+                list(&[
+                    truth(Truth::Unknown),
+                    symbol("x"),
+                    polynomial("x + 1/2"),
+                    binary64(0x3ff8_0000_0000_0000),
+                ]),
+                "list(unknown, x, Q:x:(0,1/2),(1,1), binary64(0x3ff8000000000000))",
+            ),
+        ] {
+            assert_eq!(display(&value), text);
+        }
+    }
+
+    // The debug forms name the kind and count the elements; they never show an
+    // element, so they do not walk the nesting.
+    #[test]
+    fn debug_output_names_every_kind() {
+        let nested = tuple(&[list(&[])]);
+        let value = list(&[number(5), string("a"), nested.clone()]);
+        assert_eq!(
+            format!("{value:?}"),
+            format!(
+                "Value {{ kind: \"list\", tag: 69, storage: {:?}, .. }}",
+                value.storage()
+            )
+        );
+        let list = format!("{:?}", value.as_list().unwrap());
+        assert_eq!(list, "List { len: 3, .. }");
+        let tuple = format!("{:?}", nested.as_tuple().unwrap());
+        assert_eq!(tuple, "Tuple { len: 1, .. }");
+        let text = format!("{:?}", string("a\"").as_text().unwrap());
+        assert_eq!(text, "Text(\"a\\\"\")");
+        let record = format!("{:?}", record(&[]).as_record().unwrap());
+        assert_eq!(record, "Record { len: 0, .. }");
+        let map = format!("{:?}", map(&[]).as_map().unwrap());
+        assert_eq!(map, "Map { len: 0, .. }");
     }
 
     #[test]
@@ -1618,6 +1701,400 @@ mod values {
                 Limits::new()
                     .with_max_nodes(200_000)
                     .with_max_storage_bytes(1_000_000)
+                    .with_max_work(100_000_000),
+            );
+        });
+    }
+}
+
+/// The operations of `Value` on collection values, and the display of their
+/// results.
+mod operations {
+    use super::incremental::generate_value;
+    use super::values::{
+        display, list, map, number, record, string, symbol, truth, tuple, wide, witness,
+    };
+    use super::*;
+
+    /// Whether two values have equal stored forms and costs.
+    fn same(a: &Value, b: &Value) -> bool {
+        a.storage() == b.storage() && a.stored_eq(b, &mut wide()).unwrap()
+    }
+
+    fn element(value: &Value, position: usize) -> Result<Value> {
+        value.element(position, &mut wide())
+    }
+
+    fn slice(value: &Value, start: usize, end: usize) -> Result<Value> {
+        value.slice(start, end, &mut wide())
+    }
+
+    #[test]
+    fn ex1_list_length_element_and_slice() {
+        let items = [number(5), number(7), string("a")];
+        for (value, sliced) in [
+            (witness(), "list(7, \"a\")"),
+            (tuple(&items), "tuple(7, \"a\")"),
+        ] {
+            assert_eq!(value.length(&mut wide()).unwrap(), 3);
+            assert!(same(&element(&value, 1).unwrap(), &number(7)));
+            assert_eq!(display(&slice(&value, 1, 3).unwrap()), sliced);
+            assert!(same(&slice(&value, 0, 3).unwrap(), &value));
+            for at in 0..=3 {
+                let empty = slice(&value, at, at).unwrap();
+                assert_eq!(empty.length(&mut wide()).unwrap(), 0);
+            }
+        }
+        let fields = record(&[("x", number(1)), ("y", number(2))]);
+        assert_eq!(fields.length(&mut wide()).unwrap(), 2);
+        let entry = map(&[(MapKey::Bool(true), number(1))]);
+        assert_eq!(entry.length(&mut wide()).unwrap(), 1);
+    }
+
+    #[test]
+    fn ex2_strings_count_characters() {
+        let value = string("aé");
+        assert_eq!(value.length(&mut wide()).unwrap(), 2);
+        for (found, expected) in [
+            (element(&value, 1), "é"),
+            (element(&value, 0), "a"),
+            (slice(&value, 1, 2), "é"),
+            (slice(&value, 0, 2), "aé"),
+            (slice(&value, 1, 1), ""),
+        ] {
+            assert!(same(&found.unwrap(), &string(expected)), "{expected}");
+        }
+    }
+
+    #[test]
+    fn ex3_concatenation_and_display() {
+        for (left, right, text) in [
+            (list(&[]), list(&[number(1)]), "list(1)"),
+            (tuple(&[number(5)]), tuple(&[]), "tuple(5)"),
+            (string("a"), string("é"), "\"aé\""),
+            (
+                witness(),
+                list(&[list(&[number(8)])]),
+                "list(5, 7, \"a\", list(8))",
+            ),
+        ] {
+            let joined = left.concatenate(&right, &mut wide()).unwrap();
+            assert_eq!(display(&joined), text);
+        }
+        let half = parse("1/2", &mut wide()).unwrap();
+        let half = Value::from_term(half, &mut wide()).unwrap();
+        let value = list(&[witness(), tuple(&[number(5)]), string("a"), half]);
+        assert_eq!(
+            display(&value),
+            "list(list(5, 7, \"a\"), tuple(5), \"a\", 1/2)"
+        );
+        assert_eq!(display(&tuple(&[number(1)])), "tuple(1)");
+    }
+
+    #[test]
+    fn ex7_equality_is_three_valued() {
+        let one = |value: Value| list(&[value]);
+        for (left, right, answer) in [
+            (witness(), witness(), Truth::True),
+            (one(number(5)), tuple(&[number(5)]), Truth::False),
+            (one(number(5)), list(&[number(5), number(7)]), Truth::False),
+            (one(number(5)), one(number(7)), Truth::False),
+            (one(symbol("k")), one(number(2)), Truth::Unknown),
+            (
+                list(&[symbol("k"), number(1)]),
+                list(&[number(2), number(2)]),
+                Truth::False,
+            ),
+            (string("é"), string("e\u{301}"), Truth::False),
+            (string("é"), string("aé"), Truth::False),
+            (list(&[]), number(1), Truth::False),
+            (string("1"), number(1), Truth::False),
+            (number(1), number(1), Truth::True),
+            (number(1), number(2), Truth::False),
+            (symbol("k"), number(2), Truth::Unknown),
+        ] {
+            let found = left.equal(&right, &mut wide()).unwrap();
+            assert_eq!(found, answer, "{} and {}", display(&left), display(&right));
+        }
+    }
+
+    // The kind comes before the position or the key, and an end beyond the
+    // length before a start after the end; a start beyond the length with an
+    // end within it is a start after the end.
+    #[test]
+    fn errors_name_the_operation_and_keep_their_order() {
+        let c = &mut wide();
+        let unsupported = FaultKind::Unsupported;
+        let fields = record(&[("a", number(1))]);
+        let entry = map(&[(MapKey::Integer(Integer::from(2_i64)), number(1))]);
+        let key = |text: &str| MapKey::Text(text.to_owned());
+        let not_a_sequence = "element access: the value is not a string, a list or a tuple";
+        let not_sliceable = "slice: the value is not a string, a list or a tuple";
+        let not_joinable = "concatenation: the values are not two strings, two lists or two tuples";
+        let position = "the position is out of range";
+        let end = "slice: the end is out of range";
+        let start = "slice: the start is after the end";
+        let interval = FaultKind::InvalidInterval;
+        let fails = |found: Result<Value>, kind: FaultKind, message: &str| {
+            let error = found.unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Fault(kind), "{message}");
+            assert_eq!(error.message(), message);
+        };
+        for value in [number(1), truth(Truth::True), fields.clone(), entry.clone()] {
+            fails(value.element(99, c), unsupported, not_a_sequence);
+            fails(value.slice(2, 1, c), unsupported, not_sliceable);
+            fails(value.concatenate(&value, c), unsupported, not_joinable);
+        }
+        for value in [
+            witness(),
+            string("aé中"),
+            tuple(&[number(1), number(2), number(3)]),
+        ] {
+            fails(value.element(3, c), unsupported, position);
+            fails(value.element(usize::MAX, c), unsupported, position);
+            fails(value.slice(0, 4, c), unsupported, end);
+            fails(value.slice(7, 5, c), unsupported, end);
+            fails(value.slice(2, 1, c), interval, start);
+            fails(value.slice(5, 1, c), interval, start);
+        }
+        for (left, right) in [
+            (list(&[number(1)]), tuple(&[number(1)])),
+            (string("a"), list(&[])),
+            (list(&[]), number(1)),
+        ] {
+            fails(left.concatenate(&right, c), unsupported, not_joinable);
+            fails(right.concatenate(&left, c), unsupported, not_joinable);
+        }
+        let missing = "no entry has this key";
+        fails(fields.field("z", c), unsupported, missing);
+        fails(fields.field("1z", c), unsupported, missing);
+        fails(entry.lookup(&key("q"), c), unsupported, missing);
+        // The text `2` is not the integer 2.
+        fails(entry.lookup(&key("2"), c), unsupported, missing);
+        let not_a_record = "field access: the value is not a record";
+        fails(entry.field("a", c), unsupported, not_a_record);
+        let not_a_map = "lookup: the value is not a map";
+        fails(fields.lookup(&key("a"), c), unsupported, not_a_map);
+        let test = |value: &Value, c: &mut Context| {
+            let found = value.contains_key(&key("a"), c)?;
+            Ok(truth(crate::value::truth_from_bool(found)))
+        };
+        let not_a_map = "membership: the value is not a map";
+        fails(test(&witness(), c), unsupported, not_a_map);
+        assert!(same(&test(&entry, c).unwrap(), &truth(Truth::False)));
+        let length = |value: &Value, c: &mut Context| Ok(number(value.length(c)? as i64));
+        let not_a_collection = "length: the value is not a collection value";
+        fails(length(&number(1), c), unsupported, not_a_collection);
+    }
+
+    #[test]
+    fn a_type_mismatch_comes_before_the_cost_of_the_result() {
+        // Under this limit the list and the tuple fit, and their sum does not.
+        let limits = Limits::new().with_max_storage_bytes(40);
+        let mut context = Context::new(limits, CancelFlag::new());
+        let items = [number(5), number(7), string("a")];
+        let error = witness().concatenate(&tuple(&items), &mut context);
+        let kind = ErrorKind::Fault(FaultKind::Unsupported);
+        assert_eq!(error.unwrap_err().kind(), kind);
+        assert_eq!(context.work_used(), 0);
+        let error = witness().concatenate(&witness(), &mut context);
+        assert_eq!(limit_of(&error.unwrap_err()), LimitField::StorageBytes);
+    }
+
+    #[test]
+    fn slices_and_concatenations_of_generated_values() {
+        let mut sequence = Sequence::new(0x51_1CE5);
+        for index in 0..100 {
+            let width = sequence.index(6);
+            let items: Vec<Value> = (0..width)
+                .map(|_| generate_value(&mut sequence, 2))
+                .collect();
+            let mut ends = [0; 3];
+            for end in &mut ends {
+                *end = sequence.index(width + 1);
+            }
+            ends.sort_unstable();
+            let [a, b, c] = ends;
+            case(format!("list {index}, {ends:?}"), || {
+                let value = list(&items);
+                assert!(same(&slice(&value, 0, width).unwrap(), &value));
+                let (left, right) = (slice(&value, a, b).unwrap(), slice(&value, b, c).unwrap());
+                let joined = left.concatenate(&right, &mut wide()).unwrap();
+                assert!(same(&joined, &slice(&value, a, c).unwrap()));
+                assert_eq!(joined.length(&mut wide()).unwrap(), c - a);
+                let sum = add_cost(left.storage(), right.storage()).unwrap();
+                assert_eq!(joined.storage(), sum.saturating_sub(container()));
+                // Element k of a slice is element a + k of the source.
+                for k in 0..b - a {
+                    let found = element(&left, k).unwrap();
+                    assert!(same(&found, &element(&value, a + k).unwrap()));
+                    assert!(same(&found, &items[a + k]));
+                }
+            });
+        }
+        for index in 0..100 {
+            let characters: Vec<char> = (0..sequence.index(9))
+                .map(|_| *sequence.pick(&['a', '"', '\n', 'é', '€', '中', '😀']))
+                .collect();
+            let x = sequence.index(characters.len() + 1);
+            let y = sequence.index(characters.len() + 1);
+            let (lo, hi) = (x.min(y), x.max(y));
+            case(format!("string {index}, {lo}..{hi}"), || {
+                let value = string(&characters.iter().collect::<String>());
+                let expected: String = characters[lo..hi].iter().collect();
+                assert!(same(&slice(&value, lo, hi).unwrap(), &string(&expected)));
+            });
+        }
+    }
+
+    #[test]
+    fn results_cost_exactly_what_was_admitted() {
+        let tail = list(&[string("bc")]);
+        let join = |limits: Limits| {
+            let mut context = Context::new(limits, CancelFlag::new());
+            witness().concatenate(&tail, &mut context)
+        };
+        let cost = join(Limits::new()).unwrap().storage();
+        assert_eq!(cost, Storage::new(5, 41));
+        type With = fn(Limits, u64) -> Limits;
+        let cases: [(With, u64, LimitField); 2] = [
+            (Limits::with_max_nodes, cost.nodes, LimitField::Nodes),
+            (
+                Limits::with_max_storage_bytes,
+                cost.bytes,
+                LimitField::StorageBytes,
+            ),
+        ];
+        for (with, exact, field) in cases {
+            join(with(Limits::new(), exact)).unwrap();
+            let error = join(with(Limits::new(), exact - 1)).unwrap_err();
+            assert_eq!(limit_of(&error), field);
+        }
+    }
+
+    // The answer of every operation, and of the display, by its text.
+    #[test]
+    fn every_operation_needs_its_exact_work() {
+        type Run = fn(&Value, &mut Context) -> Result<String>;
+        fn shown(value: &Value) -> String {
+            value.display(&mut wide()).unwrap()
+        }
+        let runs: [(&str, Run); 9] = [
+            ("length", |_, c| Ok(string("aé").length(c)?.to_string())),
+            ("element", |value, c| Ok(shown(&value.element(2, c)?))),
+            ("slice", |value, c| Ok(shown(&value.slice(1, 3, c)?))),
+            ("concatenation", |value, c| {
+                Ok(shown(&value.concatenate(value, c)?))
+            }),
+            ("equality", |value, c| {
+                Ok(format!("{:?}", value.equal(&witness(), c)?))
+            }),
+            ("field", |value, c| {
+                Ok(shown(&record(&[("a", value.clone())]).field("a", c)?))
+            }),
+            ("lookup", |value, c| {
+                let key = MapKey::Bool(true);
+                Ok(shown(
+                    &map(&[(key.clone(), value.clone())]).lookup(&key, c)?,
+                ))
+            }),
+            ("membership", |value, c| {
+                let key = MapKey::Bool(true);
+                let value = map(&[(key.clone(), value.clone())]);
+                Ok(value.contains_key(&key, c)?.to_string())
+            }),
+            ("display", |value, c| value.display(c)),
+        ];
+        let value = witness();
+        for (label, run) in runs {
+            let mut measured = wide();
+            let expected = run(&value, &mut measured).unwrap();
+            let work = measured.work_used();
+            assert!(work > 0, "{label}");
+            let at = |budget| Context::new(Limits::new().with_max_work(budget), CancelFlag::new());
+            for budget in 0..work {
+                let mut context = at(budget);
+                let error = run(&value, &mut context).unwrap_err();
+                assert_eq!(limit_of(&error), LimitField::Work, "{label} at {budget}");
+                assert!(context.work_used() <= budget, "{label} at {budget}");
+            }
+            for budget in [work, work + 1, 10 * work] {
+                let mut context = at(budget);
+                assert_eq!(run(&value, &mut context).unwrap(), expected, "{label}");
+                assert_eq!(context.work_used(), work, "{label}");
+            }
+        }
+    }
+
+    #[test]
+    fn copies_are_charged_their_cost_and_leave_operands_unchanged() {
+        let value = witness();
+        let mut context = wide();
+        let copy = list(&[witness()]).element(0, &mut context).unwrap();
+        assert!(same(&copy, &value));
+        // The copy of the four nodes and 31 bytes of the witness.
+        assert!(context.work_used() >= 35);
+        let mut tight = Context::new(Limits::new().with_max_work(20), CancelFlag::new());
+        let error = value.concatenate(&value, &mut tight).unwrap_err();
+        assert_eq!(limit_of(&error), LimitField::Work);
+        assert!(same(&value, &witness()));
+    }
+
+    /// A list nested `depth` deep around the number 1, built directly.
+    fn nested(depth: usize) -> Value {
+        let mut tree = Tree::Atom(number(1));
+        for _ in 1..depth {
+            tree = Tree::List(vec![tree]);
+        }
+        Value::from_list(List(vec![tree]), &mut wide()).unwrap()
+    }
+
+    /// Operates on a value nested `depth` deep, at least two, under `limits`,
+    /// displays it, and drops every result on this thread. Texts are compared
+    /// with `assert!`, so a failure does not print them.
+    fn operate_on_deep_value(depth: usize, limits: Limits) {
+        let value = nested(depth);
+        let c = &mut Context::new(limits, CancelFlag::new());
+        assert!(same(&value.element(0, c).unwrap(), &nested(depth - 1)));
+        assert!(same(&value.slice(0, 1, c).unwrap(), &value));
+        let joined = value.concatenate(&list(&[]), c).unwrap();
+        assert!(same(&joined, &value));
+        assert_eq!(value.equal(&joined, c).unwrap(), Truth::True);
+        assert_eq!(value.length(c).unwrap(), 1);
+        assert!(value.as_term().is_none());
+        let text = value.display(c).unwrap();
+        let expected = format!("{}1{}", "list(".repeat(depth), ")".repeat(depth));
+        assert!(text == expected, "the display of {depth} nested lists");
+        assert_eq!(c.output_used(), 6 * depth as u64 + 1);
+        // The debug form shows the outermost level only.
+        assert!(format!("{value:?}").len() < 100);
+        let list = value.as_list().unwrap();
+        assert_eq!(format!("{list:?}"), "List { len: 1, .. }");
+        // A slice that fails at the last charge of its copy discards the part
+        // that it has copied.
+        let mut measured = wide();
+        drop(value.slice(0, 1, &mut measured).unwrap());
+        // The last charges make the value of the copy: its cost, two steps for
+        // every list, and one unit.
+        let work = measured.work_used() - 2 * depth as u64 - 1;
+        let limits = wide().limits().with_max_work(work - 1);
+        let error = value.slice(0, 1, &mut Context::new(limits, CancelFlag::new()));
+        assert_eq!(limit_of(&error.unwrap_err()), LimitField::Work);
+    }
+
+    #[test]
+    fn deep_values_are_operated_on_without_native_recursion() {
+        on_small_stack(|| {
+            operate_on_deep_value(2, Limits::new());
+            // The default node budget admits 8,191 nested lists around one
+            // atom.
+            operate_on_deep_value(8_191, Limits::new().with_max_work(10_000_000));
+            operate_on_deep_value(
+                100_000,
+                Limits::new()
+                    .with_max_nodes(200_000)
+                    .with_max_storage_bytes(1_000_000)
+                    .with_max_output_bytes(1_000_000)
                     .with_max_work(100_000_000),
             );
         });
@@ -2213,6 +2690,10 @@ mod incremental {
     struct Weight(Storage);
 
     impl crate::value::AtomPayload for Weight {
+        fn write_display(&self, out: &mut String, context: &mut Context) -> Result<()> {
+            crate::value::polynomial::push_charged(out, "weight", context)
+        }
+
         fn atom_storage(&self) -> Storage {
             self.0
         }
@@ -2245,28 +2726,30 @@ mod incremental {
         }
     }
 
+    fn unlimited() -> Context {
+        Context::new(
+            Limits::new()
+                .with_max_nodes(u64::MAX)
+                .with_max_storage_bytes(u64::MAX)
+                .with_max_work(u64::MAX),
+            CancelFlag::new(),
+        )
+    }
+
+    fn weight(nodes: u64, bytes: u64) -> Value {
+        let kind = KindDescriptor::extension("test-weight", 0x66, false).unwrap();
+        let payload = Weight(Storage::new(nodes, bytes));
+        Value::from_atom(kind, payload, &mut unlimited()).unwrap()
+    }
+
+    fn overflows(error: &Error, field: LimitField) {
+        assert_eq!(limit_of(error), field);
+        let amount = error.exceeded().unwrap().amount();
+        assert_eq!(amount, LimitAmount::Bound(u64::MAX));
+    }
+
     #[test]
     fn a_sum_beyond_u64_exceeds_every_limit() {
-        let unlimited = || {
-            Context::new(
-                Limits::new()
-                    .with_max_nodes(u64::MAX)
-                    .with_max_storage_bytes(u64::MAX)
-                    .with_max_work(u64::MAX),
-                CancelFlag::new(),
-            )
-        };
-        let kind = KindDescriptor::extension("test-weight", 0x66, false).unwrap();
-        let weight = |nodes, bytes| {
-            let payload = Weight(Storage::new(nodes, bytes));
-            Value::from_atom(kind, payload, &mut unlimited()).unwrap()
-        };
-        let overflows = |error: &Error, field: LimitField| {
-            assert_eq!(limit_of(error), field);
-            let amount = error.exceeded().unwrap().amount();
-            assert_eq!(amount, LimitAmount::Bound(u64::MAX));
-        };
-
         // The last sum that fits, and the first one that does not.
         let fits = [weight(1, u64::MAX - 8)];
         assert_eq!(
@@ -2307,6 +2790,32 @@ mod incremental {
             overflows(&error, field);
         }
     }
+
+    // A list or tuple around one atom of these costs is made from its stored
+    // form, which charges its steps and not its cost.
+    #[test]
+    fn a_concatenation_beyond_u64_exceeds_every_limit() {
+        let around = |nodes, bytes| [Tree::Atom(weight(nodes, bytes))].into();
+        for (nodes, bytes, field) in [
+            (u64::MAX - 1, 1, LimitField::Nodes),
+            (1, u64::MAX - 8, LimitField::StorageBytes),
+        ] {
+            let small = Value::from_list(List(around(1, 1)), &mut unlimited()).unwrap();
+            let large = Value::from_list(List(around(nodes, bytes)), &mut unlimited()).unwrap();
+            for (left, right) in [(&large, &small), (&small, &large)] {
+                let error = left.concatenate(right, &mut unlimited()).unwrap_err();
+                overflows(&error, field);
+            }
+            let small = Value::from_tuple(Tuple(around(1, 1)), &mut unlimited()).unwrap();
+            let large = Value::from_tuple(Tuple(around(nodes, bytes)), &mut unlimited()).unwrap();
+            let error = large.concatenate(&small, &mut unlimited()).unwrap_err();
+            overflows(&error, field);
+            // The overhead of one container is subtracted before the sum, so
+            // the cost of this concatenation fits, and its charge does not.
+            let error = large.concatenate(&tuple(&[]), &mut unlimited());
+            assert_eq!(limit_of(&error.unwrap_err()), LimitField::Work);
+        }
+    }
 }
 
 /// The cost of a value is computed when it is made and never again.
@@ -2333,6 +2842,10 @@ mod depth_independence {
 
         fn stored_equal(&self, other: &Self, context: &mut Context) -> Result<bool> {
             self.list.stored_equal(&other.list, context)
+        }
+
+        fn write_display(&self, out: &mut String, context: &mut Context) -> Result<()> {
+            self.list.write_display(out, context)
         }
     }
 
@@ -2471,31 +2984,43 @@ mod interruption {
     }
 }
 
-/// The resource bounds of the constructions, reads, slices and concatenations
-/// of collection values: exact limits, interruption at the charges, deadlines,
-/// unchanged inputs, deep nesting and random requests. Slices and
-/// concatenations have no public operation yet and are composed here of the
-/// functions of the trees and strings that they are planned to call.
+/// The resource bounds of the constructions, reads, operations and displays of
+/// collection values: exact limits, interruption at the charges, deadlines,
+/// unchanged inputs, deep nesting and random requests.
 mod resources {
     use super::incremental::generate_value;
     use super::interruption::{CancelAt, Ticks};
-    use super::values::{list, map, number, record, string, truth, tuple, wide};
+    use super::values::{display, list, map, number, record, string, truth, tuple, wide};
     use super::*;
-    use crate::value::collection::{admitted, charge_copy, text, tree};
+    use crate::value::truth_from_bool;
 
     /// The temporary that every request below finds reserved.
     const HELD: Storage = Storage::new(2, 16);
 
-    /// The operation of a request, over inputs that it borrows.
+    /// The operation of a request, over inputs that it borrows. An answer that
+    /// is no value, such as a length or a display text, becomes a value outside
+    /// the context of the request.
     type Run<'a> = &'a dyn Fn(&mut Context) -> Result<Value>;
 
     /// The value or the fault that a request ends with.
     type Expected = std::result::Result<Value, FaultKind>;
 
+    /// The limit, beside the work, that the answer of a request has to meet.
+    #[derive(Clone, Copy)]
+    enum Bound {
+        /// The nodes and bytes of the value.
+        Storage,
+        /// The bytes of the display text.
+        Output,
+        /// None, for a length, a truth value or a test.
+        Free,
+    }
+
     /// One request, with its inputs and independent copies of them.
     struct Request<'a> {
         label: String,
         run: Run<'a>,
+        bound: Bound,
         expected: Expected,
         inputs: Vec<(Value, Value)>,
     }
@@ -2581,7 +3106,18 @@ mod resources {
             self.ends_as_expected(&beside(self.run, &mut exact));
             assert_eq!(exact.work_used(), work, "{label}");
             self.is_limited(roomy().with_max_work(work - 1), LimitField::Work);
-            if let Ok(value) = &self.expected {
+            if let (Bound::Output, Ok(value)) = (self.bound, &self.expected) {
+                let bytes = value.as_text().unwrap().as_str().len() as u64;
+                let limits = roomy().with_max_output_bytes(bytes);
+                let mut exact = Context::new(limits, CancelFlag::new());
+                self.ends_as_expected(&beside(self.run, &mut exact));
+                assert_eq!(exact.output_used(), bytes, "{label}");
+                self.is_limited(
+                    limits.with_max_output_bytes(bytes - 1),
+                    LimitField::OutputBytes,
+                );
+            }
+            if let (Bound::Storage, Ok(value)) = (self.bound, &self.expected) {
                 let nodes = value.storage().nodes + HELD.nodes;
                 let bytes = value.storage().bytes + HELD.bytes;
                 let limits = roomy().with_max_nodes(nodes).with_max_storage_bytes(bytes);
@@ -2650,6 +3186,24 @@ mod resources {
         check_at(interrupted, label, inputs, expected, run);
     }
 
+    /// Checks a request whose answer is no value, at every one of its charges.
+    fn check_answer(
+        bound: Bound,
+        label: impl Into<String>,
+        inputs: Vec<(Value, Value)>,
+        expected: Expected,
+        run: Run<'_>,
+    ) {
+        let request = Request {
+            label: label.into(),
+            run,
+            bound,
+            expected,
+            inputs,
+        };
+        request.check(every_charge);
+    }
+
     fn check_at(
         points: fn(u64) -> Vec<u64>,
         label: impl Into<String>,
@@ -2660,100 +3214,11 @@ mod resources {
         let request = Request {
             label: label.into(),
             run,
+            bound: Bound::Storage,
             expected,
             inputs,
         };
         request.check(points);
-    }
-
-    fn fault(kind: FaultKind, message: &'static str) -> Error {
-        Error::new(kind, None, message)
-    }
-
-    /// Whether the range `lo..hi` lies within a value of `length` elements.
-    fn within(length: usize, lo: usize, hi: usize) -> Result<()> {
-        match slice_bounds(length, lo, hi) {
-            SliceBounds::Within => Ok(()),
-            SliceBounds::EndBeyond => Err(fault(FaultKind::Unsupported, "the end is out of range")),
-            SliceBounds::StartAfterEnd => Err(fault(
-                FaultKind::InvalidInterval,
-                "the start is after the end",
-            )),
-        }
-    }
-
-    /// The elements `lo..hi`, after their cost with a container is admitted and
-    /// charged.
-    fn slice_items(
-        items: &[Tree<Value>],
-        lo: usize,
-        hi: usize,
-        context: &mut Context,
-    ) -> Result<Vec<Tree<Value>>> {
-        context.charge(1)?;
-        within(items.len(), lo, hi)?;
-        let cost = cost_range(items, lo, hi, context)?.and_then(|cost| add_cost(container(), cost));
-        let cost = admitted(cost, context)?;
-        charge_copy(cost, context)?;
-        copy_range(items, lo, hi, context)
-    }
-
-    /// The characters `lo..hi` of `source` as a value.
-    fn slice_text(source: &str, lo: usize, hi: usize, context: &mut Context) -> Result<Value> {
-        context.charge(1)?;
-        within(char_count(source, context)?, lo, hi)?;
-        let start = char_offset(source, lo, context)?;
-        let end = char_offset(source, hi, context)?;
-        let cost = admitted(tree::text_cost(&source[start..end]), context)?;
-        charge_copy(cost, context)?;
-        let slice = text::text_slice(source, lo, hi, context)?;
-        Value::from_text(Text(slice), context)
-    }
-
-    /// The elements of `left` and then those of `right`, after their cost with a
-    /// container is admitted and charged.
-    fn join_items(
-        left: &[Tree<Value>],
-        right: &[Tree<Value>],
-        context: &mut Context,
-    ) -> Result<Vec<Tree<Value>>> {
-        let tail = cost_items(right, context)?;
-        let cost = cost_items(left, context)?
-            .and_then(|cost| add_cost(container(), cost))
-            .and_then(|cost| add_cost(cost, tail?));
-        let cost = admitted(cost, context)?;
-        charge_copy(cost, context)?;
-        concat_items(left, right, context)
-    }
-
-    fn join_text(left: &str, right: &str, context: &mut Context) -> Result<Value> {
-        let cost = tree::text_cost(left)
-            .and_then(|cost| add_cost(cost, Storage::new(0, right.len() as u64)));
-        let cost = admitted(cost, context)?;
-        charge_copy(cost, context)?;
-        Value::from_text(Text(concat_text(left, right, context)?), context)
-    }
-
-    fn slice(value: &Value, lo: usize, hi: usize, context: &mut Context) -> Result<Value> {
-        if let Some(text) = value.as_text() {
-            return slice_text(text.as_str(), lo, hi, context);
-        }
-        if let Some(list) = value.as_list() {
-            return Value::from_list(List(slice_items(&list.0, lo, hi, context)?), context);
-        }
-        let items = &value.as_tuple().unwrap().0;
-        Value::from_tuple(Tuple(slice_items(items, lo, hi, context)?), context)
-    }
-
-    fn join(left: &Value, right: &Value, context: &mut Context) -> Result<Value> {
-        if let (Some(left), Some(right)) = (left.as_text(), right.as_text()) {
-            return join_text(left.as_str(), right.as_str(), context);
-        }
-        if let (Some(left), Some(right)) = (left.as_list(), right.as_list()) {
-            return Value::from_list(List(join_items(&left.0, &right.0, context)?), context);
-        }
-        let (left, right) = (left.as_tuple().unwrap(), right.as_tuple().unwrap());
-        Value::from_tuple(Tuple(join_items(&left.0, &right.0, context)?), context)
     }
 
     fn construct_text(source: &str, context: &mut Context) -> Result<Value> {
@@ -2796,7 +3261,7 @@ mod resources {
 
     #[test]
     fn a_string_is_constructed_within_its_exact_bounds() {
-        let source = "aé中😀b";
+        let source = MIXED;
         assert_eq!((source.chars().count(), source.len()), (5, 11));
         check("a string", Vec::new(), Ok(string(source)), &|c| {
             construct_text(source, c)
@@ -2928,34 +3393,26 @@ mod resources {
 
     #[test]
     fn values_of_keys_are_read_within_their_exact_bounds() {
-        let build = || record(&[("a", number(1)), ("b", string("é")), ("c", nested_pair())]);
-        let value = build();
+        let value = sample_record();
         for (name, expected) in [
             ("a", Ok(number(1))),
             ("c", Ok(nested_pair())),
             ("d", Err(FaultKind::Unsupported)),
         ] {
-            let inputs = vec![(value.clone(), build())];
+            let inputs = vec![(value.clone(), sample_record())];
             check(format!("field {name}"), inputs, expected, &|c| {
                 value.as_record().unwrap().get(name, c)
             });
         }
 
         let text = || MapKey::Text("c".to_owned());
-        let build = || {
-            map(&[
-                (MapKey::Bool(true), number(1)),
-                (MapKey::Integer(Integer::from(2_i64)), string("é")),
-                (text(), nested_pair()),
-            ])
-        };
-        let value = build();
+        let value = sample_map();
         for (key, expected) in [
             (MapKey::Bool(true), Ok(number(1))),
             (text(), Ok(nested_pair())),
             (MapKey::Bool(false), Err(FaultKind::Unsupported)),
         ] {
-            let inputs = vec![(value.clone(), build())];
+            let inputs = vec![(value.clone(), sample_map())];
             check(format!("key {key:?}"), inputs, expected, &|c| {
                 value.as_map().unwrap().get(&key, c)
             });
@@ -3038,6 +3495,7 @@ mod resources {
                 let request = Request {
                     label: format!("{label}, {others} more"),
                     run: &|c| read(&values[at], c),
+                    bound: Bound::Storage,
                     expected: Ok(copies[if of_values { 0 } else { at }].clone()),
                     inputs: vec![(values[at].clone(), copies[at].clone())],
                 };
@@ -3117,17 +3575,130 @@ mod resources {
         ]);
     }
 
+    /// A string of characters of one to four bytes.
+    const MIXED: &str = "aé中😀b";
+
+    fn five() -> [Value; 5] {
+        [number(1), string("é"), nested_pair(), number(4), number(5)]
+    }
+
+    fn sample_record() -> Value {
+        record(&[("a", number(1)), ("b", string("é")), ("c", nested_pair())])
+    }
+
+    fn sample_map() -> Value {
+        map(&[
+            (MapKey::Bool(true), number(1)),
+            (MapKey::Integer(Integer::from(2_i64)), string("é")),
+            (MapKey::Text("c".to_owned()), nested_pair()),
+        ])
+    }
+
+    /// A list that holds a value of every collection kind.
+    fn every_kind() -> Value {
+        let pair = tuple(&[number(1), truth(Truth::True)]);
+        list(&[string(MIXED), pair, sample_record(), sample_map()])
+    }
+
+    #[test]
+    fn lengths_are_counted_within_their_exact_bounds() {
+        for (build, length) in [((|| string(MIXED)) as fn() -> Value, 5), (sample_map, 3)] {
+            let value = build();
+            let inputs = vec![(value.clone(), build())];
+            let expected = Ok(number(length));
+            check_answer(Bound::Free, "a length", inputs, expected, &|c| {
+                Ok(number(value.length(c)? as i64))
+            });
+        }
+    }
+
+    #[test]
+    fn elements_of_values_are_read_within_their_exact_bounds() {
+        for (build, expected) in [
+            ((|| string(MIXED)) as fn() -> Value, string("中")),
+            (|| list(&five()), nested_pair()),
+            (|| tuple(&five()), nested_pair()),
+        ] {
+            let value = build();
+            for (position, expected) in [(2, Ok(expected)), (5, Err(FaultKind::Unsupported))] {
+                let label = format!("element {position} of {}", value.kind_name());
+                let inputs = vec![(value.clone(), build())];
+                check(label, inputs, expected, &|c| value.element(position, c));
+            }
+        }
+    }
+
+    #[test]
+    fn nested_values_are_compared_within_their_exact_bounds() {
+        let (value, copy) = (every_kind(), every_kind());
+        let inputs = vec![(value.clone(), every_kind()), (copy.clone(), every_kind())];
+        let expected = Ok(truth(Truth::True));
+        check_answer(Bound::Free, "an equality", inputs, expected, &|c| {
+            Ok(truth(value.equal(&copy, c)?))
+        });
+    }
+
+    #[test]
+    fn fields_and_entries_are_found_within_their_exact_bounds() {
+        let missing = || Err(FaultKind::Unsupported);
+        let (fields, entries) = (sample_record(), sample_map());
+        for (name, expected) in [("c", Ok(nested_pair())), ("d", missing())] {
+            let inputs = vec![(fields.clone(), sample_record())];
+            check(format!("field {name}"), inputs, expected, &|c| {
+                fields.field(name, c)
+            });
+        }
+        let text = MapKey::Text("c".to_owned());
+        for (key, expected) in [(text, Ok(nested_pair())), (MapKey::Bool(false), missing())] {
+            let inputs = vec![(entries.clone(), sample_map())];
+            check(format!("lookup of {key:?}"), inputs, expected, &|c| {
+                entries.lookup(&key, c)
+            });
+        }
+        let three = MapKey::Integer(Integer::from(3_i64));
+        for (key, present) in [(MapKey::Bool(true), true), (three, false)] {
+            let label = format!("membership of {key:?}");
+            let inputs = vec![(entries.clone(), sample_map())];
+            let expected = Ok(truth(truth_from_bool(present)));
+            check_answer(Bound::Free, label, inputs, expected, &|c| {
+                Ok(truth(truth_from_bool(entries.contains_key(&key, c)?)))
+            });
+        }
+    }
+
+    // A failed display returns the error alone, so no part of the text.
+    #[test]
+    fn displays_are_written_within_their_exact_bounds() {
+        let escapes = || string("q\"b\\n\nr\rt\tc\u{1}d\u{7f}e\u{85}é😀");
+        for (build, bytes) in [
+            (escapes as fn() -> Value, 43),
+            (|| list(&five()), 31),
+            (|| tuple(&five()), 32),
+            (sample_record, 36),
+            (sample_map, 38),
+            (every_kind, 113),
+        ] {
+            let value = build();
+            let text = display(&value);
+            assert_eq!(text.len(), bytes, "{text}");
+            let inputs = vec![(value.clone(), build())];
+            let expected = Ok(string(&text));
+            check_answer(Bound::Output, text, inputs, expected, &|c| {
+                Ok(string(&value.display(c)?))
+            });
+        }
+    }
+
     #[test]
     fn slices_are_made_within_their_exact_bounds() {
-        let items = || [number(1), string("é"), nested_pair(), number(4), number(5)];
         for (label, build, expected) in [
             (
                 "a string",
-                (&|| string("aé中😀b")) as &dyn Fn() -> Value,
+                (&|| string(MIXED)) as &dyn Fn() -> Value,
                 string("é中😀"),
             ),
-            ("a list", &|| list(&items()), list(&items()[1..4])),
-            ("a tuple", &|| tuple(&items()), tuple(&items()[1..4])),
+            ("a list", &|| list(&five()), list(&five()[1..4])),
+            ("a tuple", &|| tuple(&five()), tuple(&five()[1..4])),
         ] {
             let value = build();
             for (lo, hi, expected) in [
@@ -3137,7 +3708,7 @@ mod resources {
             ] {
                 let inputs = vec![(value.clone(), build())];
                 check(format!("{lo}..{hi} of {label}"), inputs, expected, &|c| {
-                    slice(&value, lo, hi, c)
+                    value.slice(lo, hi, c)
                 });
             }
         }
@@ -3165,7 +3736,7 @@ mod resources {
             let (a, b) = build();
             let (first, second) = build();
             let inputs = vec![(a.clone(), first), (b.clone(), second)];
-            check(label, inputs, Ok(expected), &|c| join(&a, &b, c));
+            check(label, inputs, Ok(expected), &|c| a.concatenate(&b, c));
         }
     }
 
@@ -3272,7 +3843,7 @@ mod resources {
                     None if strings => Ok(string(&characters[lo..hi].iter().collect::<String>())),
                     None => Ok(build(&parts[lo..hi])),
                 };
-                run("a slice", expected, &|c| slice(&value, lo, hi, c));
+                run("a slice", expected, &|c| value.slice(lo, hi, c));
             }
             5 => {
                 let source: String = (0..length)
@@ -3298,7 +3869,7 @@ mod resources {
                 let at = sequence.index(length + 1);
                 let (left, right) = (build(&parts[..at]), build(&parts[at..]));
                 run("a concatenation", Ok(build(&parts)), &|c| {
-                    join(&left, &right, c)
+                    left.concatenate(&right, c)
                 });
             }
         }
@@ -3310,20 +3881,23 @@ mod resources {
     // room again, where its unchanged inputs give the same result. Finds a panic,
     // a result that depends on the limits, a limit or an interruption that is
     // reported as another error, and a failure that changes its inputs.
-    #[test]
-    fn random_requests_end_with_their_value_or_a_listed_error() {
-        let mut sequence = Sequence::new(0xC011_0013);
+    fn check_random_requests(
+        seed: u64,
+        request: fn(&mut Sequence, &mut dyn FnMut(&str, Expected, Run<'_>)),
+    ) {
+        let mut sequence = Sequence::new(seed);
         let mut ends = [0_u32; 4];
         for index in 0..256 {
             let mut draws = [0_i64; 4];
             for draw in &mut draws {
                 *draw = sequence.next_in(0, 99);
             }
-            random_request(&mut sequence, &mut |label, expected, run| {
+            request(&mut sequence, &mut |label, expected, run| {
                 case(format!("request {index}, {label}"), || {
                     let request = Request {
                         label: format!("request {index}, {label}"),
                         run,
+                        bound: Bound::Free,
                         expected,
                         inputs: Vec::new(),
                     };
@@ -3338,7 +3912,8 @@ mod resources {
                     let tight = Limits::new()
                         .with_max_work(part(context.work_used(), draws[0]))
                         .with_max_nodes(HELD.nodes + part(cost.nodes, 25 + draws[1]))
-                        .with_max_storage_bytes(HELD.bytes + part(cost.bytes, 25 + draws[2]));
+                        .with_max_storage_bytes(HELD.bytes + part(cost.bytes, 25 + draws[2]))
+                        .with_max_output_bytes(part(context.output_used(), 25 + draws[1]));
                     let (mut context, _) = cancelling(tight, 1 + part(charges, draws[3]));
                     let result = beside(run, &mut context);
                     match result.as_ref().map_err(Error::kind) {
@@ -3346,7 +3921,10 @@ mod resources {
                             ends[0] += 1;
                             assert!(matches!(
                                 limit_of(result.as_ref().unwrap_err()),
-                                LimitField::Work | LimitField::Nodes | LimitField::StorageBytes
+                                LimitField::Work
+                                    | LimitField::Nodes
+                                    | LimitField::StorageBytes
+                                    | LimitField::OutputBytes
                             ));
                         }
                         Err(ErrorKind::Cancelled) => ends[1] += 1,
@@ -3365,5 +3943,255 @@ mod resources {
             });
         }
         assert!(ends.iter().all(|count| *count >= 10), "{ends:?}");
+    }
+
+    #[test]
+    fn random_requests_end_with_their_value_or_a_listed_error() {
+        check_random_requests(0xC011_0013, random_request);
+    }
+
+    /// An independent model of a value, with the entries of records and maps in
+    /// the order of their keys. Its functions recurse: the values are shallow.
+    #[derive(Clone, Debug, PartialEq)]
+    enum Plain {
+        Number(i64),
+        Text(Vec<char>),
+        List(Vec<Plain>),
+        Tuple(Vec<Plain>),
+        Record(Vec<(&'static str, Plain)>),
+        Map(Vec<(MapKey, Plain)>),
+    }
+
+    const FIELDS: [&str; 4] = ["_c", "a", "b", "b1"];
+
+    /// Keys of the three kinds in increasing order, with their display.
+    fn plain_keys() -> [(MapKey, &'static str); 5] {
+        let text = |text: &str| MapKey::Text(text.to_owned());
+        [
+            (MapKey::Bool(false), "false"),
+            (MapKey::Bool(true), "true"),
+            (MapKey::Integer(Integer::from(-7_i64)), "-7"),
+            (text("\t"), "\"\\t\""),
+            (text("é"), "\"é\""),
+        ]
+    }
+
+    impl Plain {
+        /// A value of the kind that `kind` counts, from a number to a map.
+        fn generate(sequence: &mut Sequence, kind: usize, depth: u32) -> Self {
+            const CHARACTERS: [char; 8] = ['a', '"', '\\', '\n', '\u{1}', '\u{85}', 'é', '😀'];
+            let length = sequence.index(5);
+            if kind == 0 {
+                return Plain::Number(sequence.next_in(-3, 3));
+            }
+            if kind == 1 {
+                return Plain::Text((0..length).map(|_| *sequence.pick(&CHARACTERS)).collect());
+            }
+            let kinds = if depth == 0 { 2 } else { 6 };
+            let mut part = || {
+                let kind = sequence.index(kinds);
+                Plain::generate(sequence, kind, depth.saturating_sub(1))
+            };
+            match kind {
+                2 => Plain::List((0..length).map(|_| part()).collect()),
+                3 => Plain::Tuple((0..length).map(|_| part()).collect()),
+                4 => Plain::Record(
+                    FIELDS[..length]
+                        .iter()
+                        .map(|name| (*name, part()))
+                        .collect(),
+                ),
+                _ => {
+                    let keys = plain_keys().into_iter().take(length);
+                    Plain::Map(keys.map(|(key, _)| (key, part())).collect())
+                }
+            }
+        }
+
+        fn value(&self) -> Value {
+            let values = |parts: &[Plain]| parts.iter().map(Plain::value).collect::<Vec<_>>();
+            match self {
+                Plain::Number(n) => number(*n),
+                Plain::Text(text) => string(&text.iter().collect::<String>()),
+                Plain::List(parts) => list(&values(parts)),
+                Plain::Tuple(parts) => tuple(&values(parts)),
+                Plain::Record(fields) => {
+                    let fields = fields.iter().map(|(name, part)| (*name, part.value()));
+                    record(&fields.collect::<Vec<_>>())
+                }
+                Plain::Map(entries) => {
+                    let entries = entries
+                        .iter()
+                        .map(|(key, part)| (key.clone(), part.value()));
+                    map(&entries.collect::<Vec<_>>())
+                }
+            }
+        }
+
+        fn show(&self) -> String {
+            let shown = |parts: &[Plain]| {
+                let parts: Vec<String> = parts.iter().map(Plain::show).collect();
+                parts.join(", ")
+            };
+            match self {
+                Plain::Number(n) => n.to_string(),
+                Plain::Text(text) => {
+                    let text: String = text.iter().collect();
+                    let text = text.replace('\\', "\\\\").replace('"', "\\\"");
+                    let text = text.replace('\n', "\\n").replace('\u{1}', "\\u{1}");
+                    format!("\"{}\"", text.replace('\u{85}', "\\u{85}"))
+                }
+                Plain::List(parts) => format!("list({})", shown(parts)),
+                Plain::Tuple(parts) => format!("tuple({})", shown(parts)),
+                Plain::Record(fields) => {
+                    let show = |(name, part): &(&str, Plain)| format!("{name}: {}", part.show());
+                    let fields: Vec<String> = fields.iter().map(show).collect();
+                    format!("record({})", fields.join(", "))
+                }
+                Plain::Map(entries) => {
+                    let show = |(key, part): &(MapKey, Plain)| {
+                        let keys = plain_keys();
+                        let (_, name) = keys.iter().find(|(other, _)| other == key).unwrap();
+                        format!("{name}: {}", part.show())
+                    };
+                    let entries: Vec<String> = entries.iter().map(show).collect();
+                    format!("map({})", entries.join(", "))
+                }
+            }
+        }
+
+        /// The number of parts, or `None` for a number.
+        fn length(&self) -> Option<usize> {
+            match self {
+                Plain::Number(_) => None,
+                Plain::Text(text) => Some(text.len()),
+                Plain::List(parts) | Plain::Tuple(parts) => Some(parts.len()),
+                Plain::Record(fields) => Some(fields.len()),
+                Plain::Map(entries) => Some(entries.len()),
+            }
+        }
+
+        /// The part of a string, list or tuple at the positions `lo..hi`.
+        fn range(&self, lo: usize, hi: usize) -> std::result::Result<Plain, FaultKind> {
+            let length = match self {
+                Plain::Text(_) | Plain::List(_) | Plain::Tuple(_) => self.length().unwrap(),
+                _ => return Err(FaultKind::Unsupported),
+            };
+            if hi > length {
+                return Err(FaultKind::Unsupported);
+            }
+            if lo > hi {
+                return Err(FaultKind::InvalidInterval);
+            }
+            Ok(match self {
+                Plain::Text(text) => Plain::Text(text[lo..hi].to_vec()),
+                Plain::List(parts) => Plain::List(parts[lo..hi].to_vec()),
+                Plain::Tuple(parts) => Plain::Tuple(parts[lo..hi].to_vec()),
+                other => other.clone(),
+            })
+        }
+    }
+
+    /// One of the eight operations or the display, on generated operands of a
+    /// kind that it takes or, one time in eight, of any kind, and the answer or
+    /// the fault that the model gives for it.
+    fn random_operation(sequence: &mut Sequence, run: &mut dyn FnMut(&str, Expected, Run<'_>)) {
+        let choice = sequence.index(9);
+        let taken: &[usize] = match choice {
+            1..=3 => &[1, 2, 3],
+            5 => &[4],
+            6 | 7 => &[5],
+            _ => &[0, 1, 2, 3, 4, 5],
+        };
+        let any = sequence.index(8) == 0;
+        let kind = *sequence.pick(if any { &[0, 1, 2, 3, 4, 5] } else { taken });
+        let plain = Plain::generate(sequence, kind, 2);
+        let value = plain.value();
+        let positions = plain.length().unwrap_or(0) + 2;
+        let (lo, hi) = (sequence.index(positions), sequence.index(positions));
+        let answer = |plain: Plain| plain.value();
+        match choice {
+            0 => {
+                let length = plain.length().map(|length| number(length as i64));
+                run("a length", length.ok_or(FaultKind::Unsupported), &|c| {
+                    Ok(number(value.length(c)? as i64))
+                });
+            }
+            1 => {
+                let element = match plain.range(lo, lo + 1) {
+                    Ok(Plain::List(parts) | Plain::Tuple(parts)) => Ok(parts[0].value()),
+                    other => other.map(answer),
+                };
+                run("an element", element, &|c| value.element(lo, c));
+            }
+            2 => run("a slice", plain.range(lo, hi).map(answer), &|c| {
+                value.slice(lo, hi, c)
+            }),
+            3 => {
+                let kind = if any { sequence.index(6) } else { kind };
+                let other = Plain::generate(sequence, kind, 1);
+                let right = other.value();
+                let joined = match (plain, other) {
+                    (Plain::Text(a), Plain::Text(b)) => Ok(Plain::Text([a, b].concat())),
+                    (Plain::List(a), Plain::List(b)) => Ok(Plain::List([a, b].concat())),
+                    (Plain::Tuple(a), Plain::Tuple(b)) => Ok(Plain::Tuple([a, b].concat())),
+                    _ => Err(FaultKind::Unsupported),
+                };
+                run("a concatenation", joined.map(answer), &|c| {
+                    value.concatenate(&right, c)
+                });
+            }
+            4 => {
+                let other = if any {
+                    Plain::generate(sequence, kind, 1)
+                } else {
+                    plain.clone()
+                };
+                let right = other.value();
+                let equal = truth(truth_from_bool(plain == other));
+                run("an equality", Ok(equal), &|c| {
+                    Ok(truth(value.equal(&right, c)?))
+                });
+            }
+            5 => {
+                let name = *sequence.pick(&FIELDS);
+                let field = match &plain {
+                    Plain::Record(fields) => fields.iter().find(|(other, _)| *other == name),
+                    _ => None,
+                };
+                let field = field.map(|(_, part)| part.value());
+                run("a field", field.ok_or(FaultKind::Unsupported), &|c| {
+                    value.field(name, c)
+                });
+            }
+            6 | 7 => {
+                let (key, _) = sequence.pick(&plain_keys()).clone();
+                let found = match &plain {
+                    Plain::Map(entries) => Ok(entries.iter().find(|(other, _)| *other == key)),
+                    _ => Err(FaultKind::Unsupported),
+                };
+                if choice == 6 {
+                    let part = found.and_then(|entry| entry.ok_or(FaultKind::Unsupported));
+                    run("a lookup", part.map(|(_, part)| part.value()), &|c| {
+                        value.lookup(&key, c)
+                    });
+                } else {
+                    let present = found.map(|entry| truth(truth_from_bool(entry.is_some())));
+                    run("a membership", present, &|c| {
+                        Ok(truth(truth_from_bool(value.contains_key(&key, c)?)))
+                    });
+                }
+            }
+            _ => run("a display", Ok(string(&plain.show())), &|c| {
+                Ok(string(&value.display(c)?))
+            }),
+        }
+    }
+
+    // The operations through the methods of `Value`, checked as above against a
+    // model that shares no code with them.
+    #[test]
+    fn random_operations_agree_with_a_plain_model() {
+        check_random_requests(0xC011_0014, random_operation);
     }
 }
