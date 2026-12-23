@@ -33,9 +33,10 @@ assumption scopes.
 Multivariate polynomial substitution (`msubs`) in the command entry returns
 `InvalidBinding` for a malformed or duplicate binding.
 The value model (`kalyx::value`) returns `InvalidEncoding` for a binary64 bit
-pattern that is not finite, for an unassigned wire tag that it resolves and
-for an extension kind whose wire tag is outside `0x60..=0xBF`; for a reserved
-wire tag (`0xC0..=0xC3`) it returns `Unsupported` instead.
+pattern that is not finite, for an unassigned wire tag that it resolves, for
+an extension kind whose wire tag is outside `0x60..=0xBF` and for registering
+a kind that is not an extension as one; for a reserved wire tag
+(`0xC0..=0xC3`) it returns `Unsupported` instead.
 The [value encoding](../encoding/contract.md), which no public operation calls
 yet, returns `InvalidEncoding` for bytes that are not canonical and
 `VerificationFailure` for a decoded value that fails a check of its receiver.

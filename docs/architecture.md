@@ -137,12 +137,13 @@ exceptions are listed here:
   public operation calls yet, returns `FaultKind::DimensionMismatch` from the
   check of the positions of an enumeration; the value model returns
   `FaultKind::InvalidEncoding` for a binary64 bit pattern that is not finite,
-  for an unassigned wire tag and for an extension kind whose wire tag is
-  outside `0x60..=0xBF`, and the value encoding, which no public operation
-  calls yet either, for bytes that are not canonical; the value encoding
-  returns `FaultKind::VerificationFailure` for a decoded value that fails a
-  check of its receiver; and the results of the numerical kernel and the
-  answers of `ball` and `approx` carry a `Guarantee`.
+  for an unassigned wire tag, for an extension kind whose wire tag is outside
+  `0x60..=0xBF` and for registering a kind that is not an extension as one,
+  and the value encoding, which no public operation calls yet either, for
+  bytes that are not canonical; the value encoding returns
+  `FaultKind::VerificationFailure` for a decoded value that fails a check of
+  its receiver; and the results of the numerical kernel and the answers of
+  `ball` and `approx` carry a `Guarantee`.
 - **The Taylor-model eligibility slot lands with the release-0.3 numerical
   registry slots.** `FunctionTaylorModel` (`Eligible` for `sin`, `cos`, `exp`
   and `log`, `NotEligible` for the remaining seven records) is filled in
