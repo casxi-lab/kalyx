@@ -92,7 +92,7 @@ enum Invocation {
     Lines,
     /// An operation: argument mode, one request under its limits and, when
     /// `--deadline` gives one, within its time in nanoseconds.
-    Single(Request, Limits, Option<u64>),
+    Single(Box<Request>, Limits, Option<u64>),
 }
 
 /// How the line of one request went.
@@ -242,7 +242,7 @@ fn invocation(arguments: Vec<OsString>) -> Result<Invocation, &'static str> {
         limits = limits.with_max_work(units);
     }
     let request = single(rest, variable, &operands)?;
-    Ok(Invocation::Single(request, limits, timeout))
+    Ok(Invocation::Single(Box::new(request), limits, timeout))
 }
 
 /// Stores `value`, the value of an option that may be given once, in `slot`.
@@ -1114,6 +1114,15 @@ mod tests {
         texts.iter().map(OsString::from).collect()
     }
 
+    /// The invocation of argument mode that runs `request`.
+    fn single_request(
+        request: Request,
+        limits: Limits,
+        timeout: Option<u64>,
+    ) -> Result<Invocation, &'static str> {
+        Ok(Invocation::Single(Box::new(request), limits, timeout))
+    }
+
     /// The problem of the arguments `texts`, `None` when they have none.
     fn problem_of(texts: &[&str]) -> Option<&'static str> {
         invocation(arguments(texts)).err()
@@ -1130,11 +1139,7 @@ mod tests {
         assert_eq!(invocation(arguments(&["-h"])), Ok(Invocation::Help));
         assert_eq!(
             invocation(arguments(&["eval", "-2"])),
-            Ok(Invocation::Single(
-                Request::new("eval", "", "-2"),
-                Limits::new(),
-                None
-            ))
+            single_request(Request::new("eval", "", "-2"), Limits::new(), None)
         );
         assert_eq!(
             invocation(arguments(&[
@@ -1144,20 +1149,16 @@ mod tests {
                 "x",
                 "x^2"
             ])),
-            Ok(Invocation::Single(
+            single_request(
                 Request::new("diff", "x", "x^2"),
                 Limits::new().with_max_exponent(3),
                 None
-            ))
+            )
         );
         // An unknown operation is a request, which the command entry rejects.
         assert_eq!(
             invocation(arguments(&["simplify", "x"])),
-            Ok(Invocation::Single(
-                Request::new("simplify", "", "x"),
-                Limits::new(),
-                None
-            ))
+            single_request(Request::new("simplify", "", "x"), Limits::new(), None)
         );
         // Repeatable `--operand ROLE=TEXT` attaches role operands in order.
         assert_eq!(
@@ -1171,31 +1172,23 @@ mod tests {
                 "round",
                 "7/4",
             ])),
-            Ok(Invocation::Single(
+            single_request(
                 Request::new("round", "", "7/4")
                     .with_operand("bits", "2")
                     .with_operand("rounding", "nearest"),
                 Limits::new().with_max_work(50_000),
-                None,
-            ))
+                None
+            )
         );
         // Every argument after the operation is an operand, also one that
         // reads like an option.
         assert_eq!(
             invocation(arguments(&["eval", "--work", "5"])),
-            Ok(Invocation::Single(
-                Request::new("eval", "--work", "5"),
-                Limits::new(),
-                None
-            ))
+            single_request(Request::new("eval", "--work", "5"), Limits::new(), None)
         );
         assert_eq!(
             invocation(arguments(&["factor", "x", "--var"])),
-            Ok(Invocation::Single(
-                Request::new("factor", "x", "--var"),
-                Limits::new(),
-                None
-            ))
+            single_request(Request::new("factor", "x", "--var"), Limits::new(), None)
         );
     }
 
@@ -1231,7 +1224,7 @@ mod tests {
             let texts = [options, &["eval", "1"]].concat();
             assert_eq!(
                 invocation(arguments(&texts)),
-                Ok(Invocation::Single(request(), limits, None)),
+                single_request(request(), limits, None),
                 "{options:?}"
             );
         }
@@ -1288,11 +1281,7 @@ mod tests {
             );
             assert_eq!(
                 by_option,
-                Ok(Invocation::Single(
-                    Request::new(operation, name, "t^2"),
-                    Limits::new(),
-                    None
-                ))
+                single_request(Request::new(operation, name, "t^2"), Limits::new(), None)
             );
         }
     }
@@ -1325,11 +1314,7 @@ mod tests {
         ] {
             assert_eq!(
                 invocation(arguments(&["--deadline", duration, "eval", "1"])),
-                Ok(Invocation::Single(
-                    Request::new("eval", "", "1"),
-                    Limits::new(),
-                    Some(nanos)
-                )),
+                single_request(Request::new("eval", "", "1"), Limits::new(), Some(nanos)),
                 "{duration}"
             );
         }
