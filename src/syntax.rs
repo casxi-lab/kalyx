@@ -23,15 +23,16 @@
 //! Reading and building are two separate stages: the parser first reads the
 //! whole input into a private syntax tree, set tree, field/element tree, or
 //! fact list, with an explicit stack and without evaluating anything, so every
-//! syntax error, unknown call head, arity mismatch, duplicate binding and
-//! parser limit is reported before any term, scope, real set, number field,
-//! field element, or value is built; the builder then turns the tree into a
-//! canonical term (lazily skipping the unselected branch of a `piecewise` whose
-//! condition reduces to `true` or `false`), builds the assumption scope,
-//! evaluates exact real algebraic endpoints into a canonical real set, expands
-//! and certifies an embedded number field and reduces its field element, or
-//! builds the elements of a literal into its value. Neither stage recurses
-//! natively, so native stack use does not grow with input nesting.
+//! syntax error, unknown call head, arity mismatch, duplicate binding, repeated
+//! key and parser limit is reported before any term, scope, real set, number
+//! field, field element, or value is built; the builder then turns the tree
+//! into a canonical term (lazily skipping the unselected branch of a
+//! `piecewise` whose condition reduces to `true` or `false`), builds the
+//! assumption scope, evaluates exact real algebraic endpoints into a canonical
+//! real set, expands and certifies an embedded number field and reduces its
+//! field element, or builds the elements of a literal into its value. Neither
+//! stage recurses natively, so native stack use does not grow with input
+//! nesting.
 //!
 //! The grammar, with its precedence and associativity, the lexical rules of
 //! numbers and identifiers, the reserved names and the mapping to the term
@@ -345,14 +346,27 @@ fn parse_field_element_inner(source: &str, context: &mut Context) -> Result<Fiel
 /// list `[a, b]` or `list(a, b)`, a tuple `(a, b)`, `(a,)`, `()` or
 /// `tuple(a, b)`, a record `{name: a}` or `record(name: a)`, a map `{1: a}`,
 /// `{}` or `map(1: a)`, a string `"text"`, a truth value `true` or `false`, or
-/// an expression, and the same inside each container. An expression is a value
-/// of the kind `term`, in which every other name is a symbol. The two ways of
-/// writing a container give the same value.
+/// an expression, and the same inside each container. The two ways of writing
+/// a container give the same value. The first key between braces decides
+/// between a record and a map, and `true` and `false` are keys of a map there:
+/// a record with a field of such a name is written `record(true: a)`, and the
+/// empty record `record()`.
+///
+/// An expression gives a value of the kind `term`, built by the rules of
+/// [`parse`]: `pi` and `i` are constants, and `undefined` fails when it is
+/// evaluated. Apart from these three and from `true` and `false`, every name
+/// in it that is no head of a call is a symbol, whatever is bound to it
+/// elsewhere.
 ///
 /// Reading and building remain strictly separated: every syntax error, every
 /// repeated key and every limit of the parser fails during reading, before any
-/// element is built. The elements are then built from left to right, each
-/// before the container that holds it, and the first error is returned.
+/// element is built. The elements are then built from left to right, and the
+/// first error is returned. The cost of a container itself is checked when it
+/// opens, before its elements are built.
+///
+/// Every error carries the byte span of the text that caused it, such as the
+/// second of two equal keys, or `[1, 2]` in `[1, 2] + 1`. The section "Spans"
+/// of `docs/components/syntax/contract.md` states the place of each error.
 ///
 /// # Errors
 ///
@@ -364,11 +378,23 @@ fn parse_field_element_inner(source: &str, context: &mut Context) -> Result<Fiel
 /// - `Fault(Unsupported)` for a truth value, a string or a collection that is
 ///   an operand or an argument of an expression, and for a reserved name in a
 ///   symbol-name slot;
-/// - the faults of building an expression, as [`parse`] returns them;
-/// - `ResourceLimit` with `max_depth` when the containers around an expression
-///   and the depth of its term together exceed it, with `max_nodes` or
-///   `max_storage_bytes` when the cost of the value does, and with the limits
-///   that the parser and the term core check;
+/// - `Fault(OutsideDomain)` when `undefined` is evaluated, for an exact
+///   argument outside a function's domain, for a `derivative` order that is no
+///   non-negative integer, and for `root` or `croot` when the first argument is
+///   no polynomial of positive degree with rational coefficients or the index
+///   is not that of a root;
+/// - `Fault(UnknownSymbol)` when the first argument of `root` or `croot` has
+///   more than one symbol;
+/// - `Fault(NonIntegerExponent)` for an exponent that is not an integer
+///   constant, and `Fault(DivisionByZero)` for a division by zero or a
+///   negative power of zero;
+/// - `ResourceLimit` naming `max_input_bytes` for the length of `source`,
+///   `max_depth` for its nesting, for a term, and for the containers around a
+///   term and the depth of the term together, `max_nodes` for its syntax nodes,
+///   `max_nodes` and `max_storage_bytes` for a term and for the cost of the
+///   value, `max_integer_bits` for an integer, `max_exponent` for an exponent,
+///   a degree, an order or an index, `max_frames` for factoring the polynomial
+///   of `root` or `croot`, and `max_work` for the charges;
 /// - `Cancelled`, `DeadlineExceeded`, and `Fault(Internal)`.
 pub fn parse_literal(source: &str, context: &mut Context) -> Result<Value> {
     let mark = context.mark();

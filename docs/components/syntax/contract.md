@@ -128,13 +128,18 @@ of the function registry; `Error::with_default_span` of the errors; and
 `charge_at`, `check_at` and `check_storage_at` of the context, which put the
 parser's span on their errors. The value of a literal is built by
 `Value::from_literal`, crate-internal, in the module of the collection values,
-where the stored form of a container is visible. Public items used include the constructors and
+`src/value/collection/literal.rs`, where the stored form of a container is
+visible. In turn, that module uses these crate-internal items of the parser:
+`SyntaxTree`, the tree that it is given; `SyntaxTerms` and `SyntaxElement`,
+which give it each element as a term or as a literal; and `SyntaxLiteral`,
+`SyntaxEntry` and `SyntaxRange`, the literals of the tree, their entries and
+their places. Public items used include the constructors and
 `CondShape`/`Relation` types of `kalyx::term`, `MapKey` of `kalyx::value` for
-the keys of map and record literals, `Assumptions`/`Property` of `kalyx::assumptions`, `NumberField`/`Rationals` of
-`kalyx::coefficient`, `PolynomialRing` of `kalyx::polynomial`, `RealAlgebraic`,
-`ComplexAlgebraic`, `FieldElement`, `evaluate_algebraic_term` and
-`number_field_from_polynomial` of `kalyx::real_roots`, and `RealSet`/`Endpoint`
-of `kalyx::real_sets`.
+the keys of map and record literals, `Assumptions`/`Property` of
+`kalyx::assumptions`, `NumberField`/`Rationals` of `kalyx::coefficient`,
+`PolynomialRing` of `kalyx::polynomial`, `RealAlgebraic`, `ComplexAlgebraic`,
+`FieldElement`, `evaluate_algebraic_term` and `number_field_from_polynomial` of
+`kalyx::real_roots`, and `RealSet`/`Endpoint` of `kalyx::real_sets`.
 
 ## Rules
 
@@ -476,7 +481,11 @@ list holds for the eight entry points:
   `number_field_from_polynomial`, `FieldElement::from_term`, or root isolation
   in `root(p, k)` or `croot(p, k)` (which may report `LimitScope::Temporary`),
   the same three in `parse_literal` for the value of the literal, `max_nodes`
-  and `max_storage_bytes` with the scope `Value`, and `max_work`;
+  and `max_storage_bytes` with the scope `Value`, `max_frames` from a greatest
+  common divisor of polynomials, which opens one frame at a time, when
+  `root(p, k)`, `croot(p, k)`, `evaluate_algebraic_term` or
+  `number_field_from_polynomial` isolates the roots of a polynomial of degree 2
+  or more or factors it, and `max_work`;
 - `Cancelled` and `DeadlineExceeded`, the request failures of the charges;
 - `Fault(Internal)`, only when an internal invariant is broken.
 
@@ -681,12 +690,14 @@ does not select is not reached.
 
 `parse_literal` returns a value of the kind `term` for an expression, of the
 kind `truth` for `true` and `false`, of the kind `text` for a string, and of
-the kinds `list`, `tuple`, `record` and `map` for the collections. Every name
-in an expression is a symbol, whatever is bound to it elsewhere. Both ways of
-writing a container give the same value, with the same stored form and the same
-storage cost, although they charge different work: `[1, 2]` and `list(1, 2)`,
-`(1, 2)` and `tuple(1, 2)`, `{b: 1, a: 2}` and `record(a: 2, b: 1)`, and
-`{1: 2}` and `map(1: 2)`. It is the value that the
+the kinds `list`, `tuple`, `record` and `map` for the collections. In an
+expression, `pi` and `i` are the named constants, and `undefined` fails when it
+is evaluated. Apart from these three and from `true` and `false`, every name in
+it that is no head of a call is a symbol, whatever is bound to it elsewhere.
+Both ways of writing a container give the same value, with the same stored form
+and the same storage cost, although they charge different work: `[1, 2]` and
+`list(1, 2)`, `(1, 2)` and `tuple(1, 2)`, `{b: 1, a: 2}` and
+`record(a: 2, b: 1)`, and `{1: 2}` and `map(1: 2)`. It is the value that the
 [constructors](../value/contract.md#constructors-and-accessors) of the value
 model give for the same elements, by these rules:
 
@@ -1467,9 +1478,10 @@ a rewrite; none of its code has been extracted.
   `SyntaxIntervalKind`, `SyntaxSetShape`, `SyntaxChainKind`,
   `SyntaxCallKind`, `SyntaxHead`, `SyntaxCollectionKind`,
   `SyntaxCollectionForm`, `SyntaxArgRole`, `SyntaxFrame`, `SyntaxBuildStep`
-  and `SyntaxElement` (R6). The name of `SyntaxStep` is not unique:
-  `src/functions/build.rs` has a private enumeration of the same name. No
-  proof target extracts either of the two.
+  and `SyntaxElement`, and, in `src/value/collection/literal.rs`,
+  `LiteralContent` and `LiteralStep` (R6). The name of `SyntaxStep` is not
+  unique: `src/functions/build.rs` has a private enumeration of the same name.
+  No proof target extracts either of the two.
   R7 concerns Lean code, which the component does not have.
 - **Loop shapes.** A function has at most one loop, at the top level of its
   body, and no function with a loop returns early before the loop while
