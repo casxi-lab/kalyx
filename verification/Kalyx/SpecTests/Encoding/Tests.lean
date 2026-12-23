@@ -613,6 +613,19 @@ meta def rounded (f : RawFraction) (mode : RoundingMode) (r : Ordering) : Part1V
     encodeChecked strict (v.cost strict) L v == .error (.resourceLimit .storageBytes) &&
     exceedsLimit L v .storageBytes
 
+/-! ## Assumption scopes with several entries -/
+
+-- The names of an assumption scope stand in strictly ascending order on the wire: two
+-- entries round-trip, and the same two exchanged, or one name twice, do not decode.
+#guard
+  let entry (x : Ident) (mask : Byte) : List Byte := encodeIdent x ++ [mask]
+  let scope (es : List (List Byte)) := version :: 0x4F :: encodeNat es.length ++ es.flatten
+  let v := Part1Value.assumptionScope
+    [(idAbc, PropertyMask.mk 1 (by decide)), (idX, PropertyMask.mk 2 (by decide))] (by decide)
+  roundTrips lim v && encode v == scope [entry idAbc 1, entry idX 2] &&
+    [[entry idX 2, entry idAbc 1], [entry idAbc 1, entry idAbc 2]].all fun es =>
+      decode strict lim (scope es) == .error .invalid
+
 /-! ## All 44 Part 1 constructible kinds round-trip -/
 
 meta def part1Samples : List Part1Value :=
