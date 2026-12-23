@@ -61,7 +61,7 @@ def normalizePositive (w : BitVec 64) : Prod (BitVec 64) Int :=
   if field != 0 then
     (packMantissa fraction, (field : Int) - 1023)
   else
-    let res := shiftLoop 52 fraction (-1022)
+    let res := shiftLoop 52 fraction (-1021)
     (packMantissa res.1, res.2)
 
 end Kalyx.Spec.Binary64
