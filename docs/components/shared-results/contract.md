@@ -28,13 +28,12 @@ algebraic zero tests, complex equality, root lists, `RealSet` and
 entries return `Guarantee` rather than `Evidence`; the first public producer
 of numerical evidence is planned for release 0.6 (numerical evidence sources),
 and until then `Evidence::NumericEvidence` is constructed only by combining
-existing numerical evidence and in unit tests. `Guarantee` lands in
-`src/shared.rs` at tier A1 ahead of its first production caller (`approx`,
-planned for release 0.3; see [Components](../../architecture.md#components)):
-approximate entries return `Guarantee` rather than `Evidence`. The unit tests
-of `src/shared.rs` and `src/command/tests.rs` and the tests in
-`tests/shared_results.rs` exercise every variant, ordering, combination and
-display keyword.
+existing numerical evidence and in unit tests. `Guarantee`, at tier A1 as well,
+has its production callers in release 0.3: the results of the
+[numerical kernel](../numerical/contract.md) and the answers of `ball` and
+`approx` carry it. The unit tests of `src/shared.rs` and
+`src/command/tests.rs` and the tests in `tests/shared_results.rs` exercise
+every variant, ordering, combination and display keyword.
 
 ## Interface
 
@@ -212,10 +211,10 @@ maps to a fixed lowercase ASCII keyword:
 `QueryAnswer::format_display` formats a query pair as
 `<truth>; evidence: <evidence>` and charges every output byte through
 `Context::charge_output` before allocating. Approximate entries that emit
-`Guarantee` in output lines will format the keyword through
-`guarantee_keyword` and charge every output byte before allocating. None of
-these sub-values has an independent input syntax in this release; stable
-value encoding is planned for release 0.3.
+`Guarantee` in output lines format the keyword through `guarantee_keyword`
+and charge every output byte before allocating. None of these sub-values has
+an independent input syntax in this release; stable value encoding is planned
+for release 0.3.
 
 ## Requirements
 

@@ -135,12 +135,12 @@ exceptions are listed here:
   yet; their first producers come later in the release (session environment
   receiver re-validation and the iteration enumeration position check). The
   others have producers: the value model returns `FaultKind::InvalidEncoding`
-  for a binary64 bit pattern that is not finite and for an unassigned wire
-  tag, and the value encoding, which no public operation calls yet, for bytes
-  that are not canonical; the value encoding returns
-  `FaultKind::VerificationFailure` for a decoded value that fails a check of
-  its receiver; and the results of the numerical kernel and the answers of
-  `ball` and `approx` carry a `Guarantee`.
+  for a binary64 bit pattern that is not finite, for an unassigned wire tag and
+  for an extension kind whose wire tag is outside `0x60..=0xBF`, and the value
+  encoding, which no public operation calls yet, for bytes that are not
+  canonical; the value encoding returns `FaultKind::VerificationFailure` for a
+  decoded value that fails a check of its receiver; and the results of the
+  numerical kernel and the answers of `ball` and `approx` carry a `Guarantee`.
 - **The Taylor-model eligibility slot lands with the release-0.3 numerical
   registry slots.** `FunctionTaylorModel` (`Eligible` for `sin`, `cos`, `exp`
   and `log`, `NotEligible` for the remaining seven records) is filled in
@@ -2181,9 +2181,9 @@ entry adds.
   `InvalidInterval`, the assumption system `ContradictoryAssumptions`, and
   multivariate polynomial substitution (`msubs`) `InvalidBinding`. In 0.3,
   `StaleEnvironment`, `DimensionMismatch`, `InvalidEncoding` and
-  `VerificationFailure` are appended ahead of their first producers (see
-  [Components](#components)); `InvalidMatrix` and `SingularMatrix` remain
-  planned for 0.4.
+  `VerificationFailure` were appended together; the first two are still ahead of
+  their first producers (see [Components](#components)). `InvalidMatrix` and
+  `SingularMatrix` remain planned for 0.4.
 - Both enums are `#[non_exhaustive]`, and `class()` sorts every kind into
   one of three classes: `Context` for the request failures, `Input` and
   `Internal`.

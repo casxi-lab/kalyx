@@ -242,13 +242,14 @@ requirement.
   refinement width, the assumption system added `ContradictoryAssumptions`,
   inconsistent facts or conflicting scopes for a symbol, and multivariate
   polynomial substitution (`msubs`) added `InvalidBinding`, a malformed or
-  duplicate binding in a substitution request. In release 0.3,
-  `StaleEnvironment` (a request's context version does not match the current
-  session environment), `DimensionMismatch` (mismatched dimensions, shapes or
-  iteration positions), `InvalidEncoding` (malformed or non-canonical encoded
-  bytes) and `VerificationFailure` (a decoded value failed structural or
-  certificate verification) are appended ahead of their first producers (see
-  the [table below](#kinds-of-the-earlier-implementation)). `ErrorKind` and
+  duplicate binding in a substitution request. Release 0.3 appended four kinds
+  together: `StaleEnvironment` (a request's context version does not match the
+  current session environment), `DimensionMismatch` (mismatched dimensions,
+  shapes or iteration positions), `InvalidEncoding` (malformed or non-canonical
+  encoded bytes) and `VerificationFailure` (a decoded value failed structural or
+  certificate verification). The last two have producers, the value model and
+  the value encoding; the first two are still ahead of theirs (see the
+  [table below](#kinds-of-the-earlier-implementation)). `ErrorKind` and
   `FaultKind` are `#[non_exhaustive]`, so code outside the library matches
   them with a wildcard arm.
 - `class()` sorts every kind into one of three classes: `Context` for the
