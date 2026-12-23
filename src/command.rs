@@ -173,7 +173,17 @@
 //! - `approx` evaluates `input` to a certified enclosure under required
 //!   `precision`, required `scope`, and repeatable `binding` operands
 //!   (arity >= 3), returning [`Answer::RealBall`], [`Answer::ComplexBall`], or
-//!   [`Settled::State`].
+//!   [`Settled::State`];
+//! - `session-set` runs the operation that the required role `operation` names,
+//!   with that operation's own roles, and binds its value to the required
+//!   `name` of the session, returning that value;
+//! - `session-get` returns the value bound to the required `name`;
+//! - `session-clear` removes the binding of the optional `name`, or every
+//!   binding, and returns the number removed as [`Answer::Term`].
+//!
+//! The last three need a session and run only through
+//! [`Session::execute`](crate::session::Session::execute), which also reads
+//! the operands of the other operations with the names that its session binds.
 //!
 //! [`operations`] lists these operations with what each reads of a request,
 //! and [`operation`] finds one by its name.
@@ -215,12 +225,14 @@ mod metadata;
 mod multivariate;
 mod numerical;
 mod operands;
+mod session;
 #[cfg(test)]
 mod tests;
 
 pub use line::serialize;
 pub use metadata::{OperationMeta, RoleMeta, RolePresence, operation, operations};
 pub(crate) use numerical::{format_precision, format_rounded_real};
+pub(crate) use session::run as run_in_session;
 
 use crate::algebra::{
     Factorization, MultivariateDivision, MultivariateFactorization, PartialFractions,
@@ -353,8 +365,9 @@ pub struct Request {
     /// cell; echoed by the outcome.
     pub input_version: u64,
     /// The version of the computation context that the input refers to, such
-    /// as a document or a session; echoed by the outcome. This release has
-    /// no session and does not check it.
+    /// as a document or a session; echoed by the outcome. [`execute`] does not
+    /// check it, and [`Session::execute`](crate::session::Session::execute)
+    /// requires the version of its session.
     pub context_version: u64,
     /// The settings of the request.
     pub settings: Settings,
@@ -1305,17 +1318,35 @@ pub enum Answer {
 /// it. Operations that may abandon a bounded verification method (`factor`
 /// and `apart`) can return [`Settled::State`] with
 /// [`MathState::NotApplicable`](crate::MathState::NotApplicable). Only
-/// [`execute`] builds an outcome, and [`serialize`] writes it as a line.
+/// [`execute`] and [`Session::execute`](crate::session::Session::execute)
+/// build an outcome, and [`serialize`] writes it as a line.
 #[derive(Clone, Debug)]
 #[must_use = "an outcome holds the result or the error of its request"]
 pub struct Outcome {
     input_version: u64,
     context_version: u64,
     settings_version: u64,
+    committed_context_version: Option<u64>,
     result: Result<Settled<Answer>>,
 }
 
 impl Outcome {
+    /// The outcome of `request`: its result with the version of the session that
+    /// it committed, if it did.
+    pub(crate) fn of(request: &Request, result: Result<(Settled<Answer>, Option<u64>)>) -> Self {
+        let (result, committed_context_version) = match result {
+            Ok((settled, committed)) => (Ok(settled), committed),
+            Err(error) => (Err(error), None),
+        };
+        Self {
+            input_version: request.input_version,
+            context_version: request.context_version,
+            settings_version: request.settings_version,
+            committed_context_version,
+            result,
+        }
+    }
+
     /// The input version of the request.
     #[must_use]
     pub const fn input_version(&self) -> u64 {
@@ -1332,6 +1363,16 @@ impl Outcome {
     #[must_use]
     pub const fn settings_version(&self) -> u64 {
         self.settings_version
+    }
+
+    /// The version of the session after the commit of this request, one more
+    /// than its [context version](Outcome::context_version), or `None` when
+    /// the request committed nothing: every request of the stateless
+    /// [`execute`], and in a session every request that only reads, fails or
+    /// ends in a state.
+    #[must_use]
+    pub const fn committed_context_version(&self) -> Option<u64> {
+        self.committed_context_version
     }
 
     /// The result: an answer or a state, or the error that ended the
@@ -1495,7 +1536,8 @@ impl Outcome {
 /// The outcome holds the error that ended the request:
 ///
 /// - `Fault(Unsupported)`, without a span and without a frame, for settings
-///   other than the default and for an unknown operation;
+///   other than the default, for an unknown operation and for an operation
+///   that needs a session;
 /// - `Fault(Unsupported)`, without a span, for an entry of the operand table
 ///   whose role the operation does not read, with the frame of the operation
 ///   at the index of the entry;
@@ -1524,20 +1566,42 @@ impl Outcome {
 /// operation at the index 0, the input, and the request failures of a charge
 /// have the frame of the step that charged, if that step has one.
 pub fn execute(request: &Request, context: &mut Context) -> Outcome {
-    Outcome {
-        input_version: request.input_version,
-        context_version: request.context_version,
-        settings_version: request.settings_version,
-        result: result_of(request, context),
+    Outcome::of(request, result_of(request, context))
+}
+
+/// The result of `request` outside a session, which commits nothing: steps 1
+/// and 2 of its order, then the steps of the operation. An operation that
+/// needs a session fails at step 2, before any charge.
+fn result_of(request: &Request, context: &mut Context) -> Result<(Settled<Answer>, Option<u64>)> {
+    let Found { name, operation } = find(request)?;
+    if dispatch::requires_session(operation) {
+        return Err(dispatch::session_required());
+    }
+    let settled = dispatch::run(name, operation, request, None, context)?;
+    Ok((settled, None))
+}
+
+/// The operation of a request, as the dispatch table holds it.
+#[derive(Clone, Copy)]
+pub(crate) struct Found {
+    name: &'static str,
+    operation: dispatch::CommandOperation,
+}
+
+impl Found {
+    /// Whether the operation is `session-clear`, the one operation that
+    /// removes bindings.
+    pub(crate) const fn is_clear(self) -> bool {
+        matches!(self.operation, dispatch::CommandOperation::SessionClear)
     }
 }
 
-/// The result of `request`: steps 1 and 2 of its order, the settings and
-/// the operation, then the steps of the operation.
-fn result_of(request: &Request, context: &mut Context) -> Result<Settled<Answer>> {
+/// Steps 1 and 2 of the order of `request`: checks its settings, then finds
+/// its operation in the dispatch table; charges nothing.
+pub(crate) fn find(request: &Request) -> Result<Found> {
     check_default(&request.settings)?;
     let (name, operation) = dispatch::lookup(&request.operation)?;
-    dispatch::run(name, operation, request, context)
+    Ok(Found { name, operation })
 }
 
 /// Checks that `settings` is the default, the only settings that this
