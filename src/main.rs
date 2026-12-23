@@ -1371,9 +1371,15 @@ mod tests {
         assert!(request_of_line(b"eval\tx\t1\twork=1;max_work=1").is_err());
     }
 
+    /// The operands by role of a request, each its role and its text.
+    type Operands = &'static [(&'static str, &'static str)];
+
+    /// A place in a line or in an operand: its first byte and the byte after it.
+    type Place = (usize, usize);
+
     /// Lines that are requests, each with the exit status of its request and
     /// the operands by role that it holds.
-    const READ_LINES: [(&[u8], u8, &[(&str, &str)]); 13] = [
+    const READ_LINES: [(&[u8], u8, Operands); 13] = [
         (b"gcd\tx\tx^2 - 1\t\tright=x - 1", 0, &[("right", "x - 1")]),
         (b"gcd\tx\tx^2 - 1\t-\tright=x - 1", 0, &[("right", "x - 1")]),
         (
@@ -1418,7 +1424,7 @@ mod tests {
     ];
 
     /// Lines that are not requests, each with its problem and the place of it.
-    const MALFORMED_LINES: [(&[u8], &str, (usize, usize)); 23] = [
+    const MALFORMED_LINES: [(&[u8], &str, Place); 23] = [
         (b"gcd\tx\tx^2 - 1\t\t;", "an operand is empty", (15, 15)),
         (
             b"gcd\tx\tx^2 - 1\t\t;right=x",
@@ -1531,7 +1537,7 @@ mod tests {
     /// Lines whose requests end with an error that has a place in the line, each
     /// with the operand that the error is in, the span of the error in that
     /// operand and the place in the line.
-    const PLACED_LINES: [(&[u8], u64, (usize, usize), (usize, usize)); 14] = [
+    const PLACED_LINES: [(&[u8], u64, Place, Place); 14] = [
 (b"gcd\tx\tx^2 - 1\t\tright=x \\\\ 2",1,(2, 3),(23, 25)),
 (b"gcd\tx\tx^2 - 1\t\tright=x + \xc3\xa9",1,(4, 6),(25, 27)),
 (b"gcd\tx\tx^2 - 1\t\tright=",1,(0, 0),(21, 21)),

@@ -2781,10 +2781,13 @@ fn a_deep_input_has_no_more_than_d_nested_frames() {
     assert_eq!(checked, 68);
 }
 
+/// The operands by role of a request, each its role and its text.
+type Operands = &'static [(&'static str, &'static str)];
+
 /// Requests, each with its operation, its variable, its input, its operands by
 /// role and the most frames that are open at one time while it runs. The last
 /// four enter the four nested categories and open none.
-const FRAMES: [(&str, &str, &str, &[(&str, &str)], u64); 11] = [
+const FRAMES: [(&str, &str, &str, Operands, u64); 11] = [
     ("gcd", "x", "x^2 - 1", &[("right", "x^2 - 2*x + 1")], 1),
     (
         "mgcd",
