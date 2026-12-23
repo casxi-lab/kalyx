@@ -51,10 +51,10 @@ replays the hand-written Lean: today the qualification proofs and the
 definitions that they use, and the specifications of the coefficient fields, of
 the term core, of the polynomials and of the multivariate polynomials with
 their statements, replays and the theorems of their statements, whose state
-`verification/statements.json` records (289 proved statements and 15 planned
+`verification/statements.json` records (289 proved statements and 32 planned
 ones: 3 about the costs of collection values and about iterators in the value
-encoding and 12 about the error-free transformations, the bit patterns and the
-normalization of binary64 numbers).
+encoding, 12 about the error-free transformations, the bit patterns and the
+normalization of binary64 numbers and 17 about the function registry).
 `verification/open.json` holds 57 open obligations, in the
 contracts of four of the five carried A3 target components (35 targeted at
 release `0.3` and 22 deferred to release `0.4`); `cargo xtask formal check`
@@ -78,9 +78,9 @@ The code proved at tier A3 is that of the three formal targets of
 `src/coefficient/prime.rs`) and `result-states` (4 functions of `src/error.rs`,
 one of which calls `String::from`, whose result is trusted). Its other targets
 are planned, and their functions do not count as proved.
-`verification/statements.json` registers 289 proved statements and 15 planned
-statements (`sorry` count 3, statement hash
-`4b8ad97013bcc31f354a53b24ae6125c78b94716`) across the registered
+`verification/statements.json` registers 289 proved statements and 32 planned
+statements (`sorry` count 20, statement hash
+`26177d783c75fbf2d0ad47b0a153a48484bd5bc6`) across the registered
 specifications. The `sorry` count is 12 less than the number of planned
 statements, because the 12 about binary64 numbers have complete proofs and are
 not yet registered as proved. An A2 component is described as "specification
@@ -95,7 +95,7 @@ remain unassigned and unclosed.
 | Parser (`syntax`), command entry and output serialization (`command`), integer kernel (`number`), exact polynomial algebra over $\mathbb{Q}$ (`algebra`), elimination skeleton (`elimination`), assumption system (`assumptions`), shared result types (`shared`, including `Guarantee`), function values (`functions`), real root isolation and algebraic numbers (`real_roots`), real sets and inequalities (`real_sets`) | A1 (tested with a written contract) | None (no A3 target; Chinese remaindering in `number` is planned for A2 in release `0.4`) |
 | Errors and result states (`error`) | A3 (implementation proved) for the result-state core: 4 functions under the formal target `result-states`, with 13 proved statements in `Kalyx.Proofs.ResultStates.*` (7 about the specification, 6 of the refinement); A1 (tested with a written contract) for the rest | None (no open obligation; [errors contract](components/errors/contract.md#open-obligations)) |
 | Context and limits (`context`) | A1 (tested with a written contract) | A3 planned for the accounting core: 48 open entries (33 at `0.3`, 15 deferred to `0.4`; [context contract](components/context/contract.md#open-obligations)) |
-| Function registry (`registry`) | A1 (tested with a written contract) | A3 planned for the registry core: 1 open entry at `0.3` ([registry contract](components/registry/contract.md#open-obligations)) |
+| Function registry (`registry`) | A1 (tested with a written contract) | A3 planned for the registry core (targets `function-registry-lookup` and `function-registry-items`, registered as planned): 1 open entry at `0.3` ([registry contract](components/registry/contract.md#open-obligations)) |
 | Coefficient-field interface and fields (`coefficient`) | A2 (specification checked; 28 proved statements in `Kalyx.Proofs.Fields`); A3 (implementation proved) for the 6 functions of the `u32` prime-field core, under the formal target `prime-field` | 7 open entries for the rest of the prime fields, all deferred to `0.4` ([numbers contract](components/numbers/contract.md#open-obligations)) |
 | Term core and canonical forms (`term`) | A2 (specification checked; 42 proved statements in `Kalyx.Proofs.Terms.*`) for canonical forms; A1 for the rest | None (no A3 target) |
 | Univariate polynomials (`polynomial`) | A2 (specification checked; 58 proved statements in `Kalyx.Proofs.Polynomials.*`) for univariate polynomials and the polynomial ring as a coefficient ring; A1 for the rest | None (no A3 target) |
@@ -130,8 +130,10 @@ of the five carried A3 target components (`cargo xtask formal check` reports
   and `0.4` carriers matching the synchronized gate. The contracts of
   `multivariate` and `registry` keep one entry each at stage `0.3`:
   `MonomialOrder::fmt`, which is outside the comparison core of the formal
-  target `monomial-orders`, and `src/registry.rs`, until a proof target of the
-  function registry is registered. The `errors` contract has none left.
+  target `monomial-orders`, and `src/registry.rs`, whose two proof targets,
+  `function-registry-lookup` and `function-registry-items`, are registered as
+  planned; the entry stays until they become formal. The `errors` contract has
+  none left.
 - Of the newly planned release `0.3` A3 targets, `binary64-eft` and
   `binary64-positive-normalization` are registered as planned in
   `verification/targets.json`, whose `proves` and `unclosed` lists account for
@@ -249,7 +251,7 @@ and expanded open-obligation counts are in
 | `verification/lanes.json` | Schema-1 lane partition of the hand-written Lean into four component lanes (`fields`, `terms`, `polynomials`, `multivariate`, with each lane holding its own two-segment `Statements`, `SpecTests` and (for `fields`) `Proofs` modules), budgeted at 600 s, 900 s, 840 s and 780 s respectively from hosted run `50396935367` (`9a99347d4a64afe80d99245eda5312d9c2f92fa3`) |
 | `verification/shards.json` | Schema-1 shard measurement record, with an entry for each measured part of the gate (the qualification, a component lane or a part of a proof target): its wall time, disk peak and cgroup memory peak, and the hosted run and the commit they come from |
 | `verification/waivers.json` | Schema-1 registry of time-bounded target waivers; empty (0 entries) |
-| `verification/statements.json` | The statement hash (`4b8ad97013bcc31f354a53b24ae6125c78b94716`) and the 289 proved and 15 planned statements of the registered specifications ([statements and proofs](#statements-and-proofs)) |
+| `verification/statements.json` | The statement hash (`26177d783c75fbf2d0ad47b0a153a48484bd5bc6`) and the 289 proved and 32 planned statements of the registered specifications ([statements and proofs](#statements-and-proofs)) |
 | `verification/open.json` | The 57 open obligations (35 at stage `0.3`, 22 at stage `0.4`) that the contracts of four of the five carried A3 target components list, generated by `cargo xtask formal check --write` ([module list](#module-list)) |
 | `xtask/src/formal/` | The commands of `cargo xtask formal` |
 | `xtask/src/subset.rs` | The `subset` step of `cargo xtask check` |
