@@ -4,14 +4,20 @@
 //! tested in [`boundary_tests`](super::boundary_tests).
 
 use super::codes::*;
+use super::numeric_tests::METHODS;
+use super::term_tests::{KINDS, built};
 use super::*;
 use crate::context::{CancelFlag, Storage};
 use crate::digest::call_counter::sha256_calls;
 use crate::number::Integer;
-use crate::value::{RESERVED_SLOTS, VALUE_KINDS, find_kind_by_tag};
+use crate::numerical::Rounding;
+use crate::value::payload_tests::examples;
+use crate::value::{IteratorValue, RESERVED_SLOTS, VALUE_KINDS, find_kind_by_tag};
 use crate::{
     Completeness, ErrorKind, Evidence, Guarantee, LimitId, Limits, MathState, Truth, parse,
 };
+
+use std::cmp::Ordering;
 
 /// The encoding of 1/2 in the examples of the specification.
 const HALF: [u8; 7] = [0x01, 0x17, 0x00, 0x01, 0xFF, 0x02, 0xFF];
@@ -367,6 +373,16 @@ fn equal_numbers_have_equal_encodings_however_they_were_built() {
 }
 
 #[test]
+fn a_binary64_value_from_its_bits_and_from_a_scalar_has_one_encoding() {
+    let context = &mut default_context();
+    let scalar = crate::binary64::Binary64::from_bits(ONE_AND_A_HALF);
+    let scalar = Binary64Value::from_scalar(scalar, context).unwrap();
+    let value = Value::from_binary64(scalar, context).unwrap();
+    assert_same(&value, &binary64(ONE_AND_A_HALF));
+    assert_eq!(encoded(&value), encoded(&binary64(ONE_AND_A_HALF)));
+}
+
+#[test]
 fn binary64_values_have_the_bytes_of_the_specification() {
     let positive_zero = [0x01, 0x4C, 0, 0, 0, 0, 0, 0, 0, 0];
     let negative_zero = [0x01, 0x4C, 0x80, 0, 0, 0, 0, 0, 0, 0];
@@ -392,7 +408,10 @@ fn binary64_decodes_with_integer_operations_only_and_so_on_every_host() {
     let sources = [
         include_str!("../encoding.rs"),
         include_str!("codes.rs"),
+        include_str!("fields.rs"),
+        include_str!("numerics.rs"),
         include_str!("payload.rs"),
+        include_str!("polynomials.rs"),
         include_str!("reader.rs"),
         include_str!("results.rs"),
         include_str!("terms.rs"),
@@ -424,13 +443,16 @@ fn decoded_values_cost_what_constructed_ones_do() {
 
 /// Whether the encoding covers the kind of `tag`.
 fn is_covered(tag: u8) -> bool {
-    matches!(tag, 0x00..=0x02 | 0x06 | 0x0A | 0x0F..=0x11 | 0x17..=0x24 | 0x4C)
+    matches!(
+        tag,
+        0x00..=0x02 | 0x06 | 0x0A | 0x0F..=0x11 | 0x15..=0x24 | 0x40..=0x43 | 0x4C | 0x4E
+    )
 }
 
 #[test]
 fn kinds_without_an_encoding_are_unsupported_in_both_directions() {
     let covered = VALUE_KINDS.iter().filter(|kind| is_covered(kind.tag()));
-    assert_eq!(covered.count(), 23);
+    assert_eq!(covered.count(), 30);
     for kind in VALUE_KINDS {
         if !is_covered(kind.tag()) {
             assert_header_rejected(&[0x01, kind.tag()], FaultKind::Unsupported);
@@ -443,6 +465,46 @@ fn kinds_without_an_encoding_are_unsupported_in_both_directions() {
         let value = Value::from_atom(kind, Truth::True, context).unwrap();
         let result = encode_value(&value, &mut context_with(uniform(0)));
         assert_eq!(fault(result), FaultKind::Unsupported, "{value:?}");
+    }
+}
+
+/// The 44 kinds of one value, which are all but the five collections: each has
+/// a payload that a [`Value`] holds and displays; 30 of them have an encoding.
+#[test]
+fn every_kind_of_one_value_can_be_stored_and_the_others_are_unsupported() {
+    let mut values = vec![
+        ("number", number(1, 2)),
+        ("binary64", binary64(ONE_AND_A_HALF)),
+    ];
+    values.extend(KINDS.map(|name| (name, built(name, false))));
+    let encoded_kinds: Vec<_> = values.iter().map(|(name, _)| *name).collect();
+    let others = examples().into_iter();
+    values.extend(others.filter(|(name, _)| !encoded_kinds.contains(name)));
+    let context = &mut default_context();
+    let [start, end, step] = [0_i64, 5, 1].map(Integer::from);
+    let range = IteratorValue::range(start, end, step, context).unwrap();
+    values.push(("iterator", Value::from_iterator(range, context).unwrap()));
+
+    let mut names: Vec<_> = values.iter().map(|(name, _)| *name).collect();
+    names.sort_unstable();
+    let collections = ["text", "list", "tuple", "record", "map"];
+    let kinds = VALUE_KINDS.iter().map(|kind| kind.name());
+    let mut expected: Vec<_> = kinds.filter(|name| !collections.contains(name)).collect();
+    expected.sort_unstable();
+    assert_eq!(names, expected);
+    assert_eq!((values.len(), encoded_kinds.len()), (44, 30));
+
+    for (name, value) in values {
+        assert_eq!(value.descriptor().name(), name);
+        assert!(!value.display(context).unwrap().is_empty());
+        assert!(value.stored_eq(&value.clone(), context).unwrap(), "{name}");
+        let result = encode_value(&value, context);
+        if encoded_kinds.contains(&name) {
+            assert!(is_covered(value.descriptor().tag()), "{name}");
+            assert_same(&decoded(&result.unwrap()), &value);
+        } else {
+            assert_eq!(fault(result), FaultKind::Unsupported, "{name}");
+        }
     }
 }
 
@@ -747,6 +809,26 @@ fn the_codes_of_guarantees_are_fixed() {
         (Guarantee::Heuristic, 0x43),
     ];
     assert_codes(&table, guarantee_code, guarantee_from_code);
+}
+
+#[test]
+fn the_codes_of_the_fields_of_numerical_values_are_fixed() {
+    let roundings = [
+        (Rounding::NearestEven, 0x00),
+        (Rounding::Up, 0x01),
+        (Rounding::Down, 0x02),
+        (Rounding::TowardZero, 0x03),
+        (Rounding::AwayFromZero, 0x04),
+    ];
+    assert_codes(&roundings, rounding_code, rounding_from_code);
+    let relations = [
+        (Ordering::Less, 0x00),
+        (Ordering::Equal, 0x01),
+        (Ordering::Greater, 0x02),
+    ];
+    assert_codes(&relations, ordering_code, ordering_from_code);
+    let methods: Vec<_> = METHODS.into_iter().zip(0..).collect();
+    assert_codes(&methods, method_code, method_from_code);
 }
 
 #[test]

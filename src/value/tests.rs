@@ -33,7 +33,7 @@ use super::{
 const SEMANTICS_DOC: &str = include_str!("../../docs/semantics.md");
 const BINARY64_VALUE_SRC: &str = include_str!("binary64.rs");
 
-fn make_context(limits: Limits) -> Context {
+pub(super) fn make_context(limits: Limits) -> Context {
     Context::new(limits, CancelFlag::new())
 }
 
@@ -880,13 +880,13 @@ fn unified_truth_equality_negative_and_full_table() {
 }
 
 /// The term of the expression `source`.
-fn term_of(source: &str) -> Term {
+pub(super) fn term_of(source: &str) -> Term {
     let ctx = &mut make_context(Limits::new());
     parse(source, ctx).unwrap()
 }
 
 /// The value of the kind `name` with the payload `payload`.
-fn atom_of<P: AtomPayload>(name: &str, payload: P) -> Value {
+pub(super) fn atom_of<P: AtomPayload>(name: &str, payload: P) -> Value {
     let kind = find_kind(name).unwrap();
     Value::from_atom(kind, payload, &mut make_context(Limits::new())).unwrap()
 }
@@ -1098,7 +1098,7 @@ fn algebraic_numbers_and_results_display_as_in_their_answers() {
 
 /// Checks that `copy` is equal to `first` and that `other`, of the same kind,
 /// is another stored form, for which the equality of values is `different`.
-fn check_equality(first: &Value, copy: &Value, other: &Value, different: Truth) {
+pub(super) fn check_equality(first: &Value, copy: &Value, other: &Value, different: Truth) {
     let ctx = &mut make_context(Limits::new());
     let work = ctx.work_used();
     assert!(first.stored_eq(copy, ctx).unwrap());

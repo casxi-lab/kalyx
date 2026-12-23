@@ -82,6 +82,7 @@ use crate::{Context, Result};
 use terms::PolynomialTerms;
 
 pub use results::{PolynomialBezout, PolynomialDivision};
+pub(crate) use terms::{ZERO_COST, added_cost};
 
 /// The work units charged for a new ring, besides one per byte of the name
 /// of its variable.
@@ -229,7 +230,15 @@ impl<K: CoefficientRing> PolynomialRing<K> {
     /// cost of its terms, and stops at `u64::MAX`.
     #[must_use]
     pub fn storage(&self, polynomial: &Polynomial<K>) -> Storage {
-        let (nodes, bytes) = polynomial.terms.cost(self.variable.len() as u64);
+        polynomial.storage_in(self.variable.len() as u64)
+    }
+}
+
+impl<K: CoefficientRing> Polynomial<K> {
+    /// The cost [`PolynomialRing::storage`] of this polynomial in a ring whose
+    /// variable has a name of `length` bytes.
+    pub(crate) fn storage_in(&self, length: u64) -> Storage {
+        let (nodes, bytes) = self.terms.cost(length);
         Storage::new(saturated(nodes), saturated(bytes))
     }
 }

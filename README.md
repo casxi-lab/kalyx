@@ -238,9 +238,11 @@ numerical evaluation on top of them. Its limits are:
 - **Inequality scope.** `ineq` solves univariate rational inequalities;
   transcendental atoms return `PartialWithResidual` or `Unsolved`
   `Completeness`.
-- **Sessions, REPL and operands in line mode.** There is no REPL, session,
-  user-defined function or public value encoding yet, and line mode answers
-  each request independently.
+- **Sessions, REPL and operands in line mode.** The library has a session
+  (`kalyx::session::Session`), which binds names to expressions and to no other
+  kind of value yet. There is no REPL, user-defined function or public value
+  encoding yet, and the command-line program answers each request
+  independently.
   A line has no field for operands by role, so an operation that requires one
   runs in argument mode with `--operand`, or in the library with
   `Request::with_operand`.

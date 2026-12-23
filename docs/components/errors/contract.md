@@ -48,10 +48,9 @@ public operation calls yet, returns `DimensionMismatch` for lengths and
 positions that do not match. The constructors of iterators make no such
 enumeration, so `DimensionMismatch` comes only from the check itself, called on
 such a state.
-`StaleEnvironment` is also defined in `FaultKind` (class `Input`) ahead of its
-first producer in release 0.3 (see
-[Components](../../architecture.md#components)); no operation of the library
-produces it yet.
+The [session environment](../session/contract.md) returns `StaleEnvironment`
+for a request, or a call of one of its typed methods, that names another
+version of the session.
 The rings that are not fields and the maps return an outcome of their own
 inside `Ok`, such as `Inexact`, `NonUnit` or `NotInDomain`: an enum of the
 answer that refines a `MathState` for one operation, not a `Settled` value.
@@ -258,9 +257,9 @@ requirement.
   session environment), `DimensionMismatch` (mismatched dimensions, shapes or
   iteration positions), `InvalidEncoding` (malformed or non-canonical encoded
   bytes) and `VerificationFailure` (a decoded value failed structural or
-  certificate verification). All but `StaleEnvironment` have producers now:
-  controlled iteration, the value model and the value encoding (see the
-  [table below](#kinds-of-the-earlier-implementation)). `ErrorKind` and
+  certificate verification). All four have producers now: the session
+  environment, controlled iteration, the value model and the value encoding
+  (see the [table below](#kinds-of-the-earlier-implementation)). `ErrorKind` and
   `FaultKind` are `#[non_exhaustive]`, so code outside the library matches
   them with a wildcard arm.
 - `class()` sorts every kind into one of three classes: `Context` for the
@@ -499,7 +498,7 @@ column, for their first producer:
 | `ContradictoryAssumptions` | `FaultKind::ContradictoryAssumptions`, a feature kind appended under the same name | the assumption system (`kalyx::assumptions`), 0.2 |
 | `InvalidBinding` | `FaultKind::InvalidBinding`, a feature kind appended under the same name | multivariate polynomial substitution (`msubs`), 0.2 |
 | `InvalidInterval` | `FaultKind::InvalidInterval`, a feature kind appended under the same name | real root isolation, and real sets and inequalities, 0.2; the slices and the iterators of the value model, 0.3 |
-| `StaleEnvironment` | `FaultKind::StaleEnvironment`, appended under the same name (class `Input`; no producer implemented yet) | session environment receiver re-validation, 0.3 |
+| `StaleEnvironment` | `FaultKind::StaleEnvironment`, appended under the same name (class `Input`) | the check of the version in the session environment, 0.3 (implemented; `src/session/tests.rs::an_old_context_version_is_stale`) |
 | `DimensionMismatch` | `FaultKind::DimensionMismatch`, appended under the same name (class `Input`) | the check of the positions of an enumeration in controlled iteration, 0.3 (implemented; `src/value/collection/iteration/enumeration.rs::tests::malformed_enumeration_states_are_refused`) |
 | — (new in kalyx) | `FaultKind::InvalidEncoding`, appended for malformed or non-canonical encoded bytes (class `Input`) | the value model (binary64 bit patterns and wire tags), 0.3 (implemented) |
 | — (new in kalyx) | `FaultKind::VerificationFailure`, appended for decoded values failing structural or certificate verification (class `Input`) | value encoding decoding, 0.3 (implemented) |
