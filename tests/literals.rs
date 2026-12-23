@@ -452,7 +452,8 @@ fn the_containers_and_the_term_inside_share_max_depth() {
     // element.
     assert_eq!(fails(&nested(128, "1"), Limits::new()), too_deep(127, 128));
     assert_eq!(fails(&nested(128, ""), Limits::new()), too_deep(127, 128));
-    // The levels of the input are 127, and the value would have the depth 129.
+    // The deepest level of the input is 128, that of `y`, and the value would
+    // have the depth 129.
     assert_eq!(
         fails(&nested(126, "x/y"), Limits::new()),
         too_deep(126, 129)
@@ -503,32 +504,77 @@ fn literals_are_bounded_by_the_parser_limits() {
 fn every_growth_step_is_admitted_against_the_value_budget() {
     let source = r#"list(5, 7, "a")"#;
     assert!(request(source, &mut context(exactly(Limits::new(), 4, 31))).is_ok());
-    let (stop, _, _) = fails(source, exactly(Limits::new(), 3, 31));
-    assert_eq!(stop, Stop::Limit(LimitField::Nodes));
-    let (stop, _, _) = fails(source, exactly(Limits::new(), 4, 30));
-    assert_eq!(stop, Stop::Limit(LimitField::StorageBytes));
+    assert_eq!(
+        fails(source, exactly(Limits::new(), 3, 31)),
+        (Stop::Limit(LimitField::Nodes), 0, 15)
+    );
+    assert_eq!(
+        fails(source, exactly(Limits::new(), 4, 30)),
+        (Stop::Limit(LimitField::StorageBytes), 11, 14)
+    );
 
     // The bytes that the value has when each part is added, and the place of
-    // the part: a container and a value at their entry, a key at itself, and
-    // an element of a list at itself.
-    let source = r#"record(ab: "cd", e: [true])"#;
-    let parts = [
-        (8, 0, 27),
-        (10, 7, 9),
-        (20, 7, 15),
-        (21, 17, 18),
-        (29, 17, 26),
-        (30, 21, 25),
+    // the part: a value of any kind at its entry, a key at itself, and an
+    // element of a list at itself.
+    let literals: [(&str, &[(u64, usize, usize)]); 2] = [
+        (
+            r#"record(ab: "cd", e: [true])"#,
+            &[
+                (8, 0, 27),
+                (10, 7, 9),
+                (20, 7, 15),
+                (21, 17, 18),
+                (29, 17, 26),
+                (30, 21, 25),
+            ],
+        ),
+        (
+            "{a: x, b: true}",
+            &[(8, 0, 15), (9, 1, 2), (10, 1, 5), (11, 7, 8), (12, 7, 14)],
+        ),
     ];
-    for bytes in 0..30 {
-        let (_, start, end) = parts.iter().find(|part| part.0 > bytes).unwrap();
-        assert_eq!(
-            fails(source, exactly(Limits::new(), 100, bytes)),
-            (Stop::Limit(LimitField::StorageBytes), *start, *end),
-            "{bytes}"
-        );
+    for (source, parts) in literals {
+        let (whole, _, _) = parts[parts.len() - 1];
+        for bytes in 0..whole {
+            let (_, start, end) = parts.iter().find(|part| part.0 > bytes).unwrap();
+            assert_eq!(
+                fails(source, exactly(Limits::new(), 100, bytes)),
+                (Stop::Limit(LimitField::StorageBytes), *start, *end),
+                "{source}: {bytes}"
+            );
+        }
+        assert!(request(source, &mut context(exactly(Limits::new(), 100, whole))).is_ok());
     }
-    assert!(request(source, &mut context(exactly(Limits::new(), 100, 30))).is_ok());
+}
+
+// A division is one syntax node, and in the value the power -1 of the divisor
+// in a product, so a quotient can have more nodes than its syntax: `x/y` has
+// three syntax nodes and the four nodes of `x*y^(-1)`. The reading then admits
+// what the value exceeds.
+#[test]
+fn a_quotient_that_the_reading_admits_can_exceed_max_nodes_in_the_value() {
+    for (source, syntax, nodes, start, end) in [
+        ("[x/y]", 4, 5, 1, 4),
+        ("[1, x/y/z/w]", 9, 10, 4, 11),
+        ("[x/y, true]", 5, 6, 6, 10),
+    ] {
+        let bytes = read(source).storage().bytes;
+        let limited = |nodes, bytes| request(source, &mut context(exactly(wide(), nodes, bytes)));
+        assert_eq!(limited(nodes, bytes).unwrap().storage().nodes, nodes);
+        // One syntax node less stops at the last of them, the list, and without
+        // bytes the building stops at its first step, so the reading is done.
+        let no_nodes = |start, end| (Stop::Limit(LimitField::Nodes), start, end);
+        let whole = source.len();
+        assert_eq!(limited(syntax - 1, bytes).unwrap_err(), no_nodes(0, whole));
+        let no_bytes = (Stop::Limit(LimitField::StorageBytes), 0, whole);
+        assert_eq!(limited(syntax, 0).unwrap_err(), no_bytes);
+        // The nodes are checked before the bytes, so they are named when the
+        // part exceeds both.
+        for bytes in [bytes, bytes - 1] {
+            let error = limited(syntax, bytes).unwrap_err();
+            assert_eq!(error, no_nodes(start, end), "{source}: {bytes}");
+        }
+    }
 }
 
 #[test]
@@ -718,14 +764,17 @@ fn exact_limits_admit_a_literal_and_one_less_names_the_limit() {
         let (nodes, bytes, work) = (literal.nodes, literal.cost.1, literal.work);
         let value = request(source, &mut context(limits(nodes, bytes, work))).unwrap();
         assert!(same(&value, &read(source)), "{source}");
+        // The last syntax node is the literal, and the last charge finishes its
+        // value, so both are at the whole source.
         for (limits, field) in [
             (limits(nodes - 1, bytes, work), LimitField::Nodes),
-            (limits(nodes, bytes - 1, work), LimitField::StorageBytes),
             (limits(nodes, bytes, work - 1), LimitField::Work),
         ] {
-            let (stop, _, _) = fails(source, limits);
-            assert_eq!(stop, Stop::Limit(field), "{source}");
+            let whole = (Stop::Limit(field), 0, source.len());
+            assert_eq!(fails(source, limits), whole, "{source}");
         }
+        let (stop, _, _) = fails(source, limits(nodes, bytes - 1, work));
+        assert_eq!(stop, Stop::Limit(LimitField::StorageBytes), "{source}");
     }
 }
 
@@ -759,8 +808,11 @@ fn a_deadline_ends_the_reading_and_the_building() {
     };
     for literal in &REPRESENTATIVES {
         let source = literal.source;
+        // The place is that of the first charge, as for a cancellation.
+        let (_, start, end) = probed(source, Limits::new(), 1).0.unwrap_err();
         let (result, work) = timed(source, 7, 0, 7);
-        assert_eq!((result.unwrap_err().0, work), (Stop::Expired, 0));
+        let expired = (Stop::Expired, start, end);
+        assert_eq!((result.unwrap_err(), work), (expired, 0));
         let (result, work) = timed(source, 6, 0, 7);
         assert!(result.is_ok());
         assert_eq!(work, literal.work, "{source}");
@@ -773,8 +825,84 @@ fn a_deadline_ends_the_reading_and_the_building() {
     request(&source, &mut reading).unwrap_err();
     let windows = charges / u64::from(POLL_WINDOW);
     let (result, work) = timed(&source, 0, 1, windows * 3 / 4);
-    assert_eq!(result.unwrap_err().0, Stop::Expired);
+    let (stop, start, end) = result.unwrap_err();
+    assert_eq!((stop, &source[start..end]), (Stop::Expired, "1"));
     assert!(work > reading.work_used(), "{work}");
+}
+
+// Each step is the work done when it ends, from the amounts of the table
+// "Charges" of the contract, and its place, from the table "Spans". The first
+// starts where the reading ends, and the last ends with the request.
+#[test]
+fn a_failed_charge_of_the_building_names_the_place_of_its_step() {
+    let literals: [(&str, u64, &[(u64, usize, usize)]); 2] = [
+        (
+            r#"{ab: [1, "c"], d: x/y, e: true}"#,
+            54,
+            &[
+                // The record opens, and the key `ab` is taken.
+                (64, 0, 31),
+                (67, 1, 3),
+                // The list opens, as the value of its entry; its two elements
+                // are taken, and it closes.
+                (77, 1, 13),
+                (87, 6, 7),
+                (98, 9, 12),
+                (99, 5, 13),
+                // The key `d`; `x`, `y` and their quotient are built, and the
+                // quotient is taken as the value of its entry.
+                (101, 15, 16),
+                (104, 18, 19),
+                (107, 20, 21),
+                (128, 18, 21),
+                (149, 15, 21),
+                // The key `e` and its value.
+                (151, 23, 24),
+                (155, 23, 30),
+                // The record closes, and its constructor walks the value.
+                (u64::MAX, 0, 31),
+            ],
+        ),
+        (
+            "  [ (1) ]  ",
+            15,
+            &[
+                (25, 2, 9),
+                // The element is without its parentheses.
+                (35, 5, 6),
+                // The list closes at itself, and is finished at the source.
+                (36, 2, 9),
+                (u64::MAX, 0, 11),
+            ],
+        ),
+    ];
+    for (source, reading, steps) in literals {
+        let mut whole = context(Limits::new());
+        request(source, &mut whole).unwrap();
+        let place = |work: u64| {
+            let (stop, start, end) = fails(source, Limits::new().with_max_work(work));
+            assert_eq!(stop, Stop::Limit(LimitField::Work), "{source}: {work}");
+            (start, end)
+        };
+        for work in reading..whole.work_used() {
+            let (_, start, end) = steps.iter().find(|step| step.0 > work).unwrap();
+            assert_eq!(place(work), (*start, *end), "{source}: {work}");
+        }
+        // A cancellation is reported where the work runs out at the same
+        // charge, from the first token on.
+        let mut by_work: Vec<_> = (0..whole.work_used()).map(place).collect();
+        by_work.dedup();
+        let (_, charges) = probed(source, Limits::new(), u64::MAX);
+        let mut by_cancelling: Vec<_> = (1..=charges)
+            .map(|at| {
+                let (stop, start, end) = probed(source, Limits::new(), at).0.unwrap_err();
+                assert_eq!(stop, Stop::Cancelled, "{source}: {at}");
+                (start, end)
+            })
+            .collect();
+        by_cancelling.dedup();
+        assert_eq!(by_cancelling, by_work, "{source}");
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -1,7 +1,7 @@
-//! Unit tests of the building of literals from syntax trees that no input
-//! gives: trees whose value has more nodes than the limits admit after the
-//! reading, and trees that break what the parser ensures. The comparisons of
-//! the keys are counted here too. Everything that an input shows is tested in
+//! Unit tests of the building of literals from syntax trees that are made here
+//! without a reading: one under limits that the reading would exceed first, and
+//! trees that break what the parser ensures. The comparisons of the keys are
+//! counted here too. Everything that an input shows is tested in
 //! `tests/literals.rs`.
 
 use std::sync::Arc;
@@ -55,8 +55,10 @@ fn place(error: &Error) -> (usize, usize) {
     (span.start(), span.end())
 }
 
-// The parser has more syntax nodes than the value has nodes for every input
-// known so far, so only a tree without a reading meets this limit here.
+// This tree has as many syntax nodes as its value has nodes, so from an input
+// the reading would exceed these limits of the nodes first. An input reaches
+// the check when it holds a quotient, whose value can have more nodes than its
+// syntax: `tests/literals.rs` has `[x/y]`. Here the limits stop at each part.
 #[test]
 fn the_nodes_of_the_value_are_checked_before_its_bytes() {
     let build = |nodes, bytes| {
