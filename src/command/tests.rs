@@ -1905,11 +1905,15 @@ fn grammar_uses(source: &str) -> Vec<String> {
 fn entry_sources() -> Vec<(String, String)> {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = vec!["command.rs".to_owned(), "session.rs".to_owned()];
-    for directory in ["command", "session"] {
-        for entry in std::fs::read_dir(src.join(directory)).unwrap() {
-            let name = entry.unwrap().file_name().into_string().unwrap();
-            if name != "tests.rs" {
-                files.push(format!("{directory}/{name}"));
+    let mut directories = vec!["command".to_owned(), "session".to_owned()];
+    while let Some(directory) = directories.pop() {
+        for entry in std::fs::read_dir(src.join(&directory)).unwrap() {
+            let entry = entry.unwrap();
+            let path = format!("{directory}/{}", entry.file_name().into_string().unwrap());
+            if entry.file_type().unwrap().is_dir() {
+                directories.push(path);
+            } else if !path.ends_with("/tests.rs") {
+                files.push(path);
             }
         }
     }
