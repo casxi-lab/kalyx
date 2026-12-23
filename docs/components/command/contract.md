@@ -204,18 +204,36 @@ differentiation of `expand` and `diff` to the
 and the table of value kinds are stated in
 [the input syntax and semantics](../../semantics.md#output-lines).
 
-**Status.** Implemented in `src/command.rs` and `src/command/`, at tier A1
-(tested with a written contract). The command entry is written anew for kalyx
-after the design rules of the architecture: no code and no test is taken
-over from the earlier implementation, which served as a reference, so
-[PORTING](../../../PORTING.md) has no row for it. Its first callers are the
-command-line program, `src/main.rs`, and the calculator job of krepi,
-built from a pinned commit of the library. The operations of this release
-read no role of the operand table, so every entry of a table is an unknown
-role, and no answer of this release is written as an `answer` line; the
-signatures with roles, the check of required and repeated roles, the byte
-sum of the operands, the `answer` line and the nested frames are reached by
-the unit tests of `src/command/tests.rs`.
+**Status.** Implemented in `src/command.rs` and `src/command/`, with `Session`
+in `src/session.rs` and `src/session/`, at tier A1 (tested with a written
+contract). The command entry is written anew for kalyx after the design rules
+of the architecture: no code and no test is taken over from the earlier
+implementation, which served as a reference, so [PORTING](../../../PORTING.md)
+has no row for it. Its first callers are the command-line program,
+`src/main.rs`, and the calculator job of krepi, built from a pinned commit of
+the library.
+
+The dispatch table holds 72 operations, and its
+[index](#the-dispatch-table) gives the roles and the result of each:
+
+- 48 operations read roles of the operand table. 42 of them require at least
+  one role; `count-roots`, `fexpr`, `f-refine`, `f-diff`, `f-subs` and
+  `session-clear` read only roles that a request may leave out. The other 24
+  operations read no role, so every entry of their table is an unknown role.
+- 17 operations return only terms, which are written as `value` lines, or as
+  `committed` lines when the request commits. The other 55 return values of
+  other kinds, written as `answer` lines. `factor`, `apart` and `approx` may
+  also return a state, written as a `state` line, and so may `session-set`
+  when it runs one of them.
+- `alg-at`, `contains`, `field-value`, `rel-and`, `rel-or` and `rel-not`
+  enter a nested category of [the fallback line](#the-fallback-line), and so
+  does `session-set` when it runs one of them.
+- `session-set`, `session-get` and `session-clear` run only through
+  `Session::execute`.
+
+User functions, the fifth field of line mode and the interactive REPL are not
+implemented yet, and sessions only in part;
+[current deviations](#current-deviations) states what the code does today.
 
 ## Scope
 
@@ -276,8 +294,12 @@ The module `kalyx::command` holds the component, and the crate root
 re-exports `Request`, `Outcome` and `execute`. `Operand`, `Answer`,
 `DivremAnswer`, `GcdexAnswer`, `QueryAnswer`, `MultivariatePolynomialAnswer`,
 `RealBallAnswer`, `ComplexBallAnswer`, `Settings` and `serialize` are
-reached through `kalyx::command` and are not in the crate root. `CauseFrame`, the record of a cause frame, belongs to the
-[errors](../errors/contract.md), whose public items the crate root
+reached through `kalyx::command` and are not in the crate root. So are the
+types `OperationMeta`, `RoleMeta` and `RolePresence` and the functions
+`operations` and `operation`, which read the dispatch table; the
+[metadata API](../cli/contract.md#read-only-dispatch-table-metadata-api)
+states what they give. `CauseFrame`, the record of a cause frame, belongs to
+the [errors](../errors/contract.md), whose public items the crate root
 re-exports.
 
 - `Request`, a `#[non_exhaustive]` record with `Clone`, `Debug`, `PartialEq`
@@ -562,7 +584,7 @@ component, its signature, which gives its roles and so its number of
 operands, the variant of `Answer` that it returns and the version in which
 it first appears. What the operation reads, its steps, its result and the
 order of its errors are stated in the contract that the row links, and the
-test `the_dispatch_table_holds_all_sixty_nine_operations` in
+test `the_dispatch_table_holds_all_seventy_two_operations` in
 `src/command/tests.rs` checks that the names of the index and of the
 message of an unknown operation are those of the table.
 
@@ -637,6 +659,9 @@ message of an unknown operation are those of the table.
 | `ball` | [numerical kernel and evaluation framework](../numerical/contract.md#command-interface) | roles `real_lower` and `real_upper`, required, read with `input`; optional paired roles `imag_lower` and `imag_upper`, read with `input` (arities 3, 5); `input`, required (`bits`) | `Answer::RealBall` or `Answer::ComplexBall` | `v0.3.0` |
 | `round` | [numerical kernel and evaluation framework](../numerical/contract.md#command-interface) | role `bits`, required; role `rounding`, required (`nearest`, `down`, `up`, `zero`, or `away`); `input`, required, read with `input` (arity 3) | `Answer::RoundedReal` | `v0.3.0` |
 | `approx` | [numerical kernel and evaluation framework](../numerical/contract.md#command-interface) | role `precision`, required (`bits` or `precision` display grammar); role `scope`, required (`-` or `scope_input`); role `binding`, repeatable (`NAME = EXPR` or ball literal); `input`, required, read with `input` (arity >= 3) | `Answer::RealBall`, `Answer::ComplexBall`, or `Settled::State` | `v0.3.0` |
+| `session-set` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `name`, required, a symbol name; role `operation`, required, the name of an operation that needs no session; the roles of that operation; `input`, required, read as that operation reads it; the typed field `variable`, for an operation that reads it; `session only`, `mutating` | `Answer::Term` | `v0.3.0` |
+| `session-get` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `name`, required, a symbol name; `session only` | `Answer::Term` | `v0.3.0` |
+| `session-clear` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `name`, optional, a symbol name; `session only`, `mutating` | `Answer::Term` | `v0.3.0` |
 
 **Session-only and mutating operations (release 0.3).** Every release 0.3
 session-only operation is registered in the single dispatch table and added
@@ -1017,9 +1042,9 @@ sets:
    library added, $K$, $Q$ and $M$ are constants of the library. Their
    current values are $K = 24$, `ContradictoryAssumptions`; $Q = 24$,
    `Field(max_storage_bytes)`, since the list of parameter names is empty;
-   $M = 716$, the message of an unknown operation; $d = 1$;
+   $M = 757$, the message of an unknown operation; $d = 1$;
    and $N = 20$, `algebraic-evaluation`, the longest frame name. So
-   $B = 1007$, and $B \le$ 65,536, the default `max_output_bytes`. An error
+   $B = 1048$, and $B \le$ 65,536, the default `max_output_bytes`. An error
    line holds no display text and the fallback line charges one work unit
    per byte, so a line of at most $B \le$ 65,536 bytes also fits the default
    `max_work` of 100,000 units, and under a fresh flag without a deadline
@@ -1569,7 +1594,7 @@ with `Unsupported` before any work.
   and `deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack` in
   `tests/command.rs`, `function_derivatives_slice_replays_3144_rows_without_pending`
   in `tests/slices.rs`,
-  `the_dispatch_table_holds_all_sixty_nine_operations` in `src/command/tests.rs`
+  `the_dispatch_table_holds_all_seventy_two_operations` in `src/command/tests.rs`
   (which checks the table, the operation index, and the message of an unknown
   operation), `f_diff_command_entry_exercises_registry_derivative_slots` in
   `src/command/tests.rs` (which checks registry derivative-slot dispatch and
@@ -1963,18 +1988,274 @@ baseline.
 
 The component is at tier A1 with no upgrade to A3 planned, so the provable
 subset of Rust is not required of it. It is written in that style where the
-style costs nothing: the lookup of an operation and of a role, the checks of
-the operand table, the byte sum, the reading of the operands, the location
-and the escaping are index loops, `match` takes the place of combinators
-with closures, no function item is passed as a value and no closure as a
-callback (R1 to R4), the enumeration of the operations has the name
-`CommandOperation`, unique in kalyx, and no public enumeration is named
-`Kind`, `State` or `Outcome` (R6); `Outcome` is a structure. The lines are
-built with `Vec<u8>`, `String` and the decimal formatting of `u64`, and the
-request holds `String` fields and a `Vec<Operand>`, which a proof target
-would need models of; no proof target is registered, and none of its code
-has been extracted.
+style costs nothing: the lookup of the operation of a request and of a role,
+the checks of the operand table but the one of `session-set`, the byte sum,
+`read` in `src/command/operands.rs`, the location and the escaping are index
+loops without closures. Other parts of the component pass closures and function
+items as values, which R1 and R4 of the subset exclude: the writers of the
+`answer` lines in `src/command/line.rs` take the formatters of a text, a
+condition and a decimal approximation as closures, and the lookup of the
+metadata, the readers of single operands and some operations give closures or
+function items to methods of iterators, options and results. The component
+calls neither `Iterator::any` nor `Iterator::flatten` (R2 and R3), the
+enumeration of the operations has the name `CommandOperation`, unique in kalyx,
+and no public enumeration is named `Kind`, `State` or `Outcome` (R6); `Outcome`
+is a structure. The lines are built with `Vec<u8>`, `String` and the decimal
+formatting of `u64`, and the request holds `String` fields and a
+`Vec<Operand>`, which a proof target would need models of; no proof target is
+registered, and none of its code has been extracted.
 
 ## Current deviations
 
-None: the code and the tests follow every rule above.
+The first three groups below change what a caller sees: the parts that are not
+implemented yet, the rules that do not say what the code does, and the span in
+the display text of a precision. The groups after them do not.
+
+Four parts of this contract are planned for release 0.3 and not implemented
+yet, the first of them only in part:
+
+- **Sessions.** `kalyx::session::Session` has all its methods, and steps 2b and
+  9 of [the request and its order](#the-request-and-its-order),
+  `committed_context_version()` and the `committed` line are implemented, for
+  bindings that hold a term. Three things are missing:
+  - `session-vars`, `assume`, `assumptions`, `fn` and `call`, five of the eight
+    session-only operations of [the dispatch table](#the-dispatch-table). A
+    request that names one, through either entry, fails at step 2 as every
+    unknown operation does, with `Fault(Unsupported)` and, through `execute`,
+    the message that lists the operations of the table instead of the fixed
+    text of step 2.
+  - Bindings of the other kinds of values. `session-set` of an operation that
+    gives another kind fails with `Fault(Unsupported)` at the operand 0 and
+    commits nothing, so every `committed` line has the kind `term` and 9
+    fields, and none has the 10 fields of a `real-ball` or `complex-ball`.
+  - Session-scoped assumptions. A session holds none, so only its bindings
+    count against `max_nodes` and `max_storage_bytes` and are checked in
+    step 9.
+- **User functions.** [The fallback line](#the-fallback-line) and
+  [Table 2](#table-2-the-limits-and-who-enforces-them) state how their calls
+  use `max_frames`. No operation defines or calls one.
+- **The fifth field of line mode.** [Unified exit codes](#unified-exit-codes)
+  gives a line of up to five fields to the program, which reads up to four. A
+  line with a fifth field, also an empty one, is not a request and has the
+  status `2`.
+- **The interactive REPL.** [Unified exit codes](#unified-exit-codes) states
+  the statuses of the REPL and of a `kalyx repl` that does not find
+  `kalyx-repl`. Neither exists yet: `kalyx repl` is an operation without
+  an input, a usage error with the status `2`, and `kalyx repl INPUT` a
+  request for an unknown operation, with the status `1`.
+
+Six rules do not say what the code does. The code stands, and a later change
+corrects the rules:
+
+- **`max_frames`.** [Table 2](#table-2-the-limits-and-who-enforces-them) says
+  that the operations of releases 0.1 and 0.2 open no frame. They open frames
+  with `enter_frame` in the greatest common divisor of polynomials, for the
+  map of a polynomial into a prime field and, with several variables, for each
+  level of the recursion, and in the factorization in several variables. A
+  request that reaches one of these steps while `max_frames` frames are open
+  fails with `ResourceLimit` naming `Field(max_frames)`. Two kinds of requests
+  reach them:
+  - Requests of `gcd`, `squarefree`, `factor`, `apart`, `rat-diff` and `at`;
+    `roots`, `count-roots` and `refine`; `mgcd` and `mfactor`; `alg`,
+    `alg-root`, `radical`, `alg-compare`, `minpoly` and `alg-at`; `complex`,
+    `complex-roots`, `complex-root`, `conjugate`, `norm2`, `principal-root`,
+    `complex-minpoly`, `complex-at`, `complex-equal`, `complex-real` and
+    `complex-imag`; `ineq`, `rel-and`, `rel-or` and `rel-not`; `interval`,
+    `set`, `set-union`, `set-intersect`, `set-difference`, `set-complement`
+    and `contains`; and `number-field`. Whether a request of these 40
+    operations reaches them depends on its operands: `gcd` of `x` and `x`
+    does, and `gcd` of `x` and `3` does not.
+  - Requests of every operation but `poly-ring`, `session-get` and
+    `session-clear`, `eval`, `expand` and `diff` included, when an operand
+    holds a literal `root(p, k)`, `croot(p, k)` or `field(p, k)` with a
+    polynomial `p` of degree 2 or more, which the parser isolates and factors
+    as it reads it. In a session, `approx` also reaches them without a literal,
+    when a name of its operands is bound to a term that holds a root without a
+    closed form, which it isolates again.
+
+  `session-set` reaches them when the operation that it runs does. `mgcd` and
+  `mfactor` nest these frames, also inside `session-set`; every other request
+  has at most one open at a time, so `max_frames` of 1 is enough for it. The
+  paragraph after that table also counts nested operations against
+  `max_frames`, but entering a nested category opens no frame.
+- **An empty input.** [Step 4](#the-request-and-its-order) says that the parser
+  reports an empty input in step 7, and [a missing operand](#a-missing-operand)
+  and [CMD-R06](#cmd-r06) say that an input that is empty or holds only
+  whitespace fails for every operation. `poly-ring`, `session-get` and
+  `session-clear` read their roles and not their input, as their rows of the
+  index state, so an empty input does not fail them; and with an empty table,
+  `session-clear` does not check the length of its input, which step 6 leaves
+  to the parser. Every other operation fails as the rule says, `session-set`
+  when the operation that it runs does.
+  [The dispatch table](#the-dispatch-table) and CMD-R06 also say that every
+  operation reads its input with `parse`. Twenty others use another reader:
+  `interval`, `set`, `set-union`, `set-intersect`, `set-difference`,
+  `set-complement` and `contains`; `ineq`, `rel-and`, `rel-or` and `rel-not`;
+  `fexpr`, `f-refine`, `f-ask`, `f-diff`, `f-series`, `f-subs` and `approx`;
+  and `precision` and `ball`, whose input is a number in decimal digits, so
+  that `1+1` fails with `Syntax`. `session-set` reads its input as the
+  operation that it runs.
+- **The first charge point.** The first row of the table of
+  [the deadline and cancellation](#the-deadline-and-cancellation) lists the
+  failures that come before the first charge point of a request with an empty
+  operand table and a signature without a required role. The row is about
+  `execute`, so `session-clear` is not in it. Its operations are of two kinds,
+  and the list is exact for neither:
+  - `eval`, `simplify`, `fexpr`, `f-refine`, `f-subs`, `alg`, `complex`,
+    `conjugate`, `norm2`, `complex-real`, `complex-imag`, `interval`, `set`
+    and `set-complement` do not read the variable, so the first charge is that
+    of the first token of the input. Two more failures come before it, as the
+    [limits](../syntax/contract.md#limits-and-their-measures) and the
+    [charges](../syntax/contract.md#charges) of the parser state. `max_depth`
+    of 0 fails with `ResourceLimit` naming `Field(max_depth)`, for an empty
+    input too, and an input whose first character after the whitespace starts
+    no token, such as `@`, fails with `Fault(Syntax)`. Under a cancelled flag,
+    or after the deadline, such a request returns that error and not
+    `Cancelled` or `DeadlineExceeded`.
+  - The other operations of that row, `expand` and `diff` among them, read the
+    variable and charge it before the parser checks the length of the input,
+    as [step 6](#the-request-and-its-order) states. So an input over
+    `max_input_bytes`, which the row lists for them as well, fails after the
+    first charge point, and a cancellation comes first.
+- **The order of reading.** [Step 7](#the-request-and-its-order) says that the
+  operands are read in the order of the signature, `input` being the operand
+  0, step 8 that the operation itself comes after them, and
+  [CMD-R02](#cmd-r02) repeats both. Some operations take another order, which
+  decides the error of a request with several errors, and `session-set` runs
+  each of them in the order of that operation:
+  - `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs` and `mdiff` read
+    `variables` and `monomial_order` and build the ring before they read
+    `input`, and `mdiff` then looks for its variable in the ring, also before
+    `input`, as
+    [their contract](../algebra/contract.md#command-entry-operations) states.
+    Every other operation that reads its input reads it first, except that
+    `session-set` checks `name` before that.
+  - `session-set` also takes the entries of its table in another order than
+    steps 3 and 4, as
+    [its contract](../session/contract.md#roles-of-the-implemented-operations)
+    states. An entry before `operation` with a role that is not its own is
+    charged in its place and judged only when `operation` is read, so without
+    `operation` the missing role is reported and not an unknown one. The name
+    of an operation in `operation` is looked up in step 3, where a name that
+    `session-set` does not run fails with `Fault(Unsupported)` at its index.
+  - `mdiv`, `mgcd`, `mp-at` and `msubs` expand `input` in the ring before they
+    read the operands after it, as that contract states, and `rel-and` and
+    `rel-or` solve the condition of `input` before they read `right`, as the
+    contract of [real sets](../real-sets/contract.md#command-interface)
+    states. `mgcd` of `sin(x)` with `right` of `(1` fails with `NotPolynomial`
+    at the operand 0; `gcd` of the same two operands fails with `Syntax` at
+    the operand 1.
+  - `mdiv`, `mp-at`, `msubs`, `f-series`, `precision`, `ball`, `round` and
+    `approx` check the value of an operand, such as that it is a number,
+    before they read the next one.
+  - `precision` and `ball` check, after they read `input` and before they
+    read a role, that the optional roles of the request are one of the sets
+    that [their contract](../numerical/contract.md#command-interface) allows.
+    No step names this check. It fails with `Fault(Syntax)`, without a span
+    and without a location, as a missing role does.
+  - `rel-and`, `rel-or` and `rel-not` read a condition inside the nested
+    category `ineq`, so an error of the reading has a nested frame, as in the
+    location `0>ineq#0`. [The fallback line](#the-fallback-line) says that the
+    entry frame names the operand of such an error and that no category does.
+- **A limit that a larger value lifts.**
+  [Table 1](#table-1-outcomes-and-the-terminal-states-of-a-job) says that a
+  larger value of the field that a `ResourceLimit` names lifts the limit. A
+  fixed bound of the library names a field too, and no value of the field lifts
+  it. An exponent, a degree or the index of a root has the
+  [bound of a machine width](../errors/contract.md#bounds-set-by-a-machine-width)
+  beside `max_exponent`, and the order of
+  [`f-series`](../functions/contract.md#f-series) a smaller one. The caps on
+  the primes of [`gcd`](../algebra/contract.md#alg-r02),
+  [`factor`](../algebra/contract.md#alg-r08) and
+  [`mgcd`](../algebra/contract.md#alg-r12) name `max_work`. The bits of a
+  precision and its maximum of guard bits are together at most $2^{32} - 1$ in
+  `precision` and `approx`, and the bit widths and shifts of the
+  [numerical kernel](../numerical/contract.md#core-rules), which `ball`,
+  `round` and `approx` use, have bounds of a machine width; both name
+  `max_integer_bits`. The allowed value of such an error is the fixed bound and
+  not the value of the field.
+- **The bindings of a session in `session-clear`.**
+  [Table 2](#table-2-the-limits-and-who-enforces-them) says that the bindings
+  of a session count against `max_nodes` and `max_storage_bytes` in every
+  request that runs through `Session::execute`. In `session-clear` only the
+  bindings that it keeps count, and before step 9 not even these when they
+  alone exceed the limits, as
+  [its contract](../session/contract.md#unified-storage-pool-and-dependency-closure-boundary)
+  states. So a session that exceeds the limits of a request can be cleared by
+  it.
+
+One rule is not followed everywhere by the code:
+
+- **The span in the display text of a precision.** [The outcome](#the-outcome)
+  and [CMD-R10](#cmd-r10) say that a span counts the bytes of the text of an
+  operand. The role `precision` of `approx` also takes the display text of a
+  precision, and an error that the parser finds in the number after `abs:` or
+  `rel:` has a span that counts from the start of that number. In
+  `bits: 53; rounding: nearest; abs: 1/0; rel: 0; guards: 8..16; iterations: 9`
+  the division by zero has the span `0..3` and not `34..37`.
+
+Seven other statements are not exact, without an effect on a result, on a
+charge or on a line. A later change corrects them as well:
+
+- [Interface](#interface) names three crate-internal interfaces of other
+  components that this one uses. It uses more, such as `read_tree` of the
+  syntax, `check_name` of the terms and `format_multivariate_ring` of the
+  algebra.
+- [The dispatch table](#the-dispatch-table) says that no other place of the
+  library looks an operation up by its name. `kalyx::command::operation` does,
+  in the metadata that are built from the table.
+- [Step 5](#the-request-and-its-order) and
+  [charging](#charging-and-bounded-output) say that the ring charges the
+  variable. `f-diff`, `f-series` and `mdiff` charge the same amount
+  themselves.
+- [The outcome](#the-outcome) and [the output lines](#output-lines) say that
+  text comes only from `serialize`. The types of the answers also have public
+  methods that return the text of one value, such as `Term::display` and
+  `QueryAnswer::format_display`, and the `Display` of `Precision` and of
+  `RoundedReal` gives the text of their value without a context.
+- [Charging and bounded output](#charging-and-bounded-output) says that the
+  estimate of a line leaves out only the display text and the decimal
+  approximation. It also leaves out the condition and the assumptions of the
+  kinds of values that can have them.
+- [The fallback line](#the-fallback-line) says that a message holds no more
+  than a fixed text, the name of a limit and the name of a missing role. Three
+  messages of `Internal` in `src/command/numerical.rs` hold the name of the
+  operation, also a name of the library. They report a table that does not
+  match its signature, which no request reaches.
+- The list of nested categories in [the fallback line](#the-fallback-line)
+  gives the operations from which each is entered. `session-set` enters the
+  category of the operation that it runs as well, with its own name in the
+  entry frame. No category enters another, so $d$ stays as it is.
+
+The same change brings the descriptions up to date that still know only
+`eval`, `expand` and `diff`: the [scope](#scope),
+[step 4](#the-request-and-its-order), and the second
+[testing obligation](#testing-obligations), which says that no operation
+reads a role.
+
+Two rules are not followed everywhere by the tests:
+
+- **The wording of messages.**
+  [The answer vectors](#the-answer-vectors-across-releases) and the ninth
+  [testing obligation](#testing-obligations) say that no test asserts the
+  wording of a message of the library. Tests of the division in several
+  variables, in `tests/multivariate_algebra.rs` and
+  `src/algebra/multivariate/tests.rs`, and of the collection values, in
+  `src/value/collection/tests.rs`, compare messages with fixed texts, and a
+  test in `tests/command.rs` checks that a phrase is not in a message. The
+  obligation also counts three tests that check what a rule asks of a message.
+  The tests of the sessions, in `src/session/tests.rs`, add others: that the
+  message of a session-only operation through `execute` does not hold its name,
+  and that the message of `StaleEnvironment` holds no version number.
+- **The `committed` line.** [CMD-R11](#cmd-r11) and the fourth
+  [testing obligation](#testing-obligations) ask for a cancellation at every
+  charge point of each kind of line. The test covers the five other kinds. The
+  tests of the sessions check the fields of a `committed` line and a line that
+  does not fit its limits, and none cancels one.
+
+The deviations that [the fallback line](#the-fallback-line) asks for here are
+the examples and the generated requests that an operation entering a listed
+category lacks. `session-set`, which enters the categories through the six
+operations of the list, lacks both, and they are due before the tag `v0.3.0`,
+as that section states. For the six operations themselves, the answer is None:
+each of them has both.
