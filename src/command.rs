@@ -220,6 +220,7 @@ mod tests;
 
 pub use line::serialize;
 pub use metadata::{OperationMeta, RoleMeta, RolePresence, operation, operations};
+pub(crate) use numerical::{format_precision, format_rounded_real};
 
 use crate::algebra::{
     Factorization, MultivariateDivision, MultivariateFactorization, PartialFractions,
@@ -968,6 +969,17 @@ pub struct RealBallAnswer {
 }
 
 impl RealBallAnswer {
+    /// Whether `self` and `other` hold the same enclosure and metadata, for one
+    /// unit and one more per endpoint.
+    pub(crate) fn same_parts(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        context.charge(1)?;
+        Ok(self.ball.same_fields(&other.ball, context)?
+            && self.guarantee == other.guarantee
+            && self.bits == other.bits
+            && self.working_bits == other.working_bits
+            && self.method == other.method)
+    }
+
     /// Builds a [`RealBallAnswer`] from a validated enclosure and metadata.
     pub(crate) const fn new(
         ball: RealBall,
@@ -1043,6 +1055,14 @@ impl RealBallAnswer {
     }
 }
 
+impl StorageCost for RealBallAnswer {
+    /// One node and one byte for the metadata, whose fields have a fixed width,
+    /// and the cost of the ball.
+    fn storage(&self) -> Storage {
+        Storage::new(1, 1).saturating_add(self.ball.storage())
+    }
+}
+
 /// A complex rectangular rational-endpoint enclosure paired with its
 /// [`Guarantee`], requested and working bit precisions, and producing
 /// [`NumericMethod`], returned by `ball` (arity 5) and numerical evaluation
@@ -1086,6 +1106,17 @@ pub struct ComplexBallAnswer {
 }
 
 impl ComplexBallAnswer {
+    /// Whether `self` and `other` hold the same enclosure and metadata, for one
+    /// unit and one more per endpoint.
+    pub(crate) fn same_parts(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        context.charge(1)?;
+        Ok(self.ball.same_fields(&other.ball, context)?
+            && self.guarantee == other.guarantee
+            && self.bits == other.bits
+            && self.working_bits == other.working_bits
+            && self.method == other.method)
+    }
+
     /// Builds a [`ComplexBallAnswer`] from a validated enclosure and metadata.
     pub(crate) const fn new(
         ball: ComplexBall,
@@ -1159,6 +1190,14 @@ impl ComplexBallAnswer {
     /// interruption, returning no partial output.
     pub fn format_decimal_approx(&self, context: &mut Context) -> Result<String> {
         numerical::format_complex_ball_decimal(self, context)
+    }
+}
+
+impl StorageCost for ComplexBallAnswer {
+    /// One node and one byte for the metadata, whose fields have a fixed width,
+    /// and the cost of the ball.
+    fn storage(&self) -> Storage {
+        Storage::new(1, 1).saturating_add(self.ball.storage())
     }
 }
 

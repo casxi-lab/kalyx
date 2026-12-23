@@ -93,6 +93,13 @@ pub struct RoundedReal {
 }
 
 impl RoundedReal {
+    /// Whether `self` and `other` hold the same fields, for one unit and one for
+    /// the value.
+    pub(crate) fn same_fields(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        context.charge(2)?;
+        Ok(self == other)
+    }
+
     pub fn value(&self) -> &Rational {
         &self.value
     }
@@ -171,6 +178,13 @@ pub struct Precision {
 }
 
 impl Precision {
+    /// Whether `self` and `other` hold the same fields, for one unit and one per
+    /// tolerance.
+    pub(crate) fn same_fields(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        context.charge(3)?;
+        Ok(self == other)
+    }
+
     pub fn new(bits: u32, rounding: Rounding, context: &mut Context) -> Result<Self> {
         precision_bits(bits, context)?;
         let tolerance = power_two(1 - (bits as i64), context)?;

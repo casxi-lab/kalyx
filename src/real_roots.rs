@@ -32,11 +32,13 @@ pub use algebraic::RealAlgebraic;
 pub use algebraic::eval::{
     evaluate_algebraic_term, evaluate_polynomial, evaluate_rational_function,
 };
+pub(crate) use comparison::same_polynomial_terms;
 pub use complex::eval::{
     evaluate_complex_polynomial, evaluate_complex_rational_function, evaluate_complex_term,
 };
 pub use complex::{ComplexAlgebraic, ComplexRoot, ComplexRoots, isolate_complex_roots};
 pub(crate) use identity::RootIdentity;
+pub(crate) use number_field::number_field_text;
 pub use number_field::{
     FieldElement, evaluate_field_element, format_number_field, number_field_embedding,
     number_field_from_embedding, number_field_from_polynomial, resolve_number_field_embedding,

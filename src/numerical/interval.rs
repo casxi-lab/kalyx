@@ -22,6 +22,13 @@ pub struct RealBall {
 }
 
 impl RealBall {
+    /// Whether `self` and `other` have the same endpoints and bits, for one unit
+    /// per endpoint.
+    pub(crate) fn same_fields(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        context.charge(2)?;
+        Ok(self.lower == other.lower && self.upper == other.upper && self.bits == other.bits)
+    }
+
     pub fn from_bounds(
         lower: &Rational,
         upper: &Rational,
@@ -334,6 +341,13 @@ pub struct ComplexBall {
 }
 
 impl ComplexBall {
+    /// Whether `self` and `other` have the same parts, for one unit per
+    /// endpoint that is compared.
+    pub(crate) fn same_fields(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        Ok(self.real.same_fields(&other.real, context)?
+            && self.imaginary.same_fields(&other.imaginary, context)?)
+    }
+
     pub fn new(real: &RealBall, imaginary: &RealBall, context: &mut Context) -> Result<Self> {
         let result = Self {
             real: real.clone(),
