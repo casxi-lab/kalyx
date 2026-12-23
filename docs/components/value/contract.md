@@ -25,11 +25,11 @@ and canonical wire serialization and digests to
 `src/value/polynomial.rs`, `src/value/binary64.rs`, and the isolated private
 atom adapter `src/value/atom.rs`) is implemented at tier A2 (specification
 checked against `verification/Kalyx/Spec/Value/*`) for the extensible
-value-kind registry (48 active built-in kinds matching all 48 rows of
+value-kind registry (49 active built-in kinds matching all 49 rows of
 `docs/semantics.md#value-kinds`: the 37 existing release 0.1--0.2 kinds, the 4
-numerical kinds, the 5 collection kinds `0x44..=0x48`, `binary64` `0x4C`, and
-`polynomial` `0x4E`, together with the 4 reserved non-constructible slots in
-`RESERVED_SLOTS` for 52 slots total),
+numerical kinds, the 5 collection kinds `0x44..=0x48`, `iterator` `0x49`,
+`binary64` `0x4C`, and `polynomial` `0x4E`, together with the 4 reserved
+non-constructible slots in `RESERVED_SLOTS` for 53 slots total),
 closed five-ring `ErasedPolynomial` (including canonical display), finite
 `Binary64Value` with pure-integer 28-byte display, unified `Truth` helpers,
 cached $O(1)$ `Storage` accounting on `Value`, and zero-leak coverage in
@@ -41,16 +41,19 @@ cached $O(1)$ `Storage` accounting on `Value`, and zero-leak coverage in
 are implemented at tier A1 (tested with this contract): the five payloads,
 their checked construction, their accessors, equalities, copies and storage
 costs, the seven operations beside equality, and `Value::display` for values of
-every kind. The first part of controlled iteration
-(`src/value/collection/iteration.rs` with
-`src/value/collection/iteration/enumeration.rs`) is implemented at tier A1 and
-crate-internal: the stages of iterators without a function, the checked
-constructors of all of them but `zip`, and the counts and positions of
-enumerations. No value holds an iterator yet.
-The values of collection literals, whose
+every kind. The other 44 active kinds each have a payload type, so an answer of
+every kind can be held in a `Value`, inside a collection too.
+[Iterators](#iterators) (`src/value/collection/iteration.rs` with
+`src/value/collection/iteration/enumeration.rs` and
+`src/value/collection/iteration/graph.rs`) are implemented as values at tier
+A1: the stages without a function with their checked constructors, their
+forecasts, storage costs, equalities, release and
+[display](#display-of-iterators). No operation yields the elements of an
+iterator yet. Those operations, the iterators over user functions, the values
+of collection literals, whose
 [grammar](../syntax/contract.md#collection-and-string-literals) the parser
-has, the wire encoding of collection values, and the rest of controlled
-iteration remain planned for release 0.3.
+has, and the wire encoding of collection values and iterators remain planned
+for release 0.3.
 Existing `Answer` variants (23 release 0.1--0.2 variants plus 4 numerical
 variants) and `Outcome` accessors in the
 [command entry](../command/contract.md) remain unchanged. The requirement IDs
@@ -131,7 +134,9 @@ and are never renumbered or reused.
 - **Isolated non-subset atom adapter.** Non-collection atom payloads that
   require type erasure (`Box<dyn AtomPayload>` with `core::any::{Any, TypeId}`
   downcasting) are confined to the single private module `src/value/atom.rs`,
-  which is explicitly excluded from the provable subset module list.
+  which is explicitly excluded from the provable subset module list. The costs
+  and the comparisons of the results that it erases are in `src/value/results.rs`,
+  which is not in the list either.
 - **Reserved future slots.** Four slots are pre-registered in `RESERVED_SLOTS`
   as non-constructible in release 0.3 with no constructor entry point:
   `quantity` (`0xC0`, target release 0.7), `date` (`0xC1`, target release 0.7),
@@ -235,17 +240,9 @@ and are never renumbered or reused.
     following [three-valued equality](../shared-results/contract.md#combinations).
   - Two atoms of one kind other than `truth` with equal stored forms are
     `Truth::True`. With different stored forms they are `Truth::False` only
-    where the canonical stored form decides the value: two terms that are both
-    numbers, two `polynomial` values, each with its ring and variable, two
-    `binary64` values, two `real-algebraic` or two `complex-algebraic` values,
-    whose minimal polynomial and root index name one number, and two
-    `evidence` values. Any other two terms are `Truth::Unknown`: symbols,
-    named and algebraic constants, calls, conditions and compound terms never
-    answer `Truth::False`, also not against a number. Two `divrem`, `gcdex`,
-    `function-value`, `query` or `series` values with different stored forms are
-    `Truth::Unknown` for the same reason, since they hold terms. An extension kind
-    decides by the `AtomPayload::value_equal` of its payload, under the same
-    rule.
+    where the canonical stored form decides the value, as the
+    [table](#equality-of-atoms) says for each kind. An extension kind decides by
+    the `AtomPayload::value_equal` of its payload, under the same rule.
   - Within `Truth`: `equal(Truth::True, Truth::True)` is `Truth::True`,
     `equal(Truth::False, Truth::False)` is `Truth::True`,
     `equal(Truth::True, Truth::False)` and `equal(Truth::False, Truth::True)`
@@ -256,6 +253,38 @@ and are never renumbered or reused.
   `Truth::Unknown` ends the step or materialization as
   `Settled::State(MathState::Undecided)` (never an error variant); any
   non-`Truth` return value fails with `FaultKind::Unsupported`.
+
+#### Equality of atoms
+
+Two atoms of one kind have equal stored forms when the fields of the second column
+are equal. The comparison reads them, charges at least one unit, and never looks at
+the identity of a pointer. The last column is the answer of `Value::equal` for two
+different stored forms.
+
+| Kinds | What is compared | Different forms |
+| --- | --- | --- |
+| `number` | the number | `False` |
+| `term` and the kinds of its shapes | the canonical term | `False` when both terms are numbers, otherwise `Unknown`: symbols, named and algebraic constants, calls, conditions and compound terms may have equal values, also against a number |
+| `polynomial`, `binary64`, `evidence` | the ring with its variable and the terms; the bit pattern; the evidence | `False` |
+| `real-algebraic`, `complex-algebraic` | the number, which its minimal polynomial and its root index name; not the isolating data | `False` |
+| `precision`, `rounded-real` | every field | `False` |
+| `number-field` | the minimal polynomial and the optional embedding | `False` |
+| `field-element` | its field and its remainder | `False`: the field is a part of the value, so an element of another field is another value, also when the embeddings send both to the same number |
+| `squarefree`, `factorization`, `partial-fractions`, `rational-function` | the name of the variable and every number, polynomial, multiplicity, power and condition | `False`: two quotients that differ only in their conditions are two values |
+| `multivariate-ring`, `multivariate-polynomial`, `multivariate-division`, `multivariate-factorization` | the ring, which is the names of its variables in their order and the monomial order, and every number, polynomial and multiplicity | `False` |
+| `root-count` | the two counts | `False` |
+| `complex-roots` | the name of the variable, the completeness, and each root as a `complex-algebraic` with its multiplicity | `False` |
+| `real-set` | the canonical intervals | `False` |
+| `roots` | the name of the variable, the completeness, and for each root its isolating interval, defining polynomial and multiplicity | `Unknown`: the same roots have other intervals after `RealRoots::refine` |
+| `real-ball`, `complex-ball` | the endpoints and bits of the ball, the guarantee, both precisions and the method | `Unknown`: an enclosure does not decide the number that it holds |
+| `divrem`, `gcdex`, `function-value`, `query`, `series`, `relation` | every part, with its scope where there is one | `Unknown`, since they hold terms |
+| `iterator` | the stages in their states, down to the stored forms of the values that they hold | `Unknown`: iterators in different states can yield the same elements |
+
+`src/value/tests.rs::algebraic_numbers_and_results_are_equal_by_their_stored_forms`
+tests the rows of the algebraic numbers, `evidence` and the results made of terms,
+`src/value/collection/iteration/tests.rs::equal_iterators_compare_by_their_stored_forms`
+the row of `iterator`, and `src/value/payload_tests.rs` has one test for each kind of
+the other rows and `a_comparison_reads_every_part_of_a_result`.
 
 ### Depth enforcement and explicit-stack traversals
 
@@ -325,9 +354,9 @@ implemented.
 | `collection/iteration/mod.rs` | 381, 385 | `iterator cost` | `Nodes` or `StorageBytes` | the iterators over user functions, 0.3 |
 | `collection/iteration/mod.rs` | 922 | `iterator cost` | `Nodes` or `StorageBytes` | the sum of the cost of an iterator in its constructor (implemented) |
 | `collection/iteration/mod.rs` | 563 | `iterator metadata` | `Nodes` or `StorageBytes` | the sum of the cost of an enumeration in its constructor (implemented) |
-| `collection/iteration/mod.rs` | 620 | `cannot materialize a never-finishing iterator` | `Nodes` | controlled iteration, 0.3 |
-| `collection/iteration/mod.rs` | 629, 644 | `iterator prediction nodes` | `Nodes` | controlled iteration, 0.3 |
-| `collection/iteration/mod.rs` | 652 | `iterator prediction bytes` | `StorageBytes` | controlled iteration, 0.3 |
+| `collection/iteration/mod.rs` | 620 | `cannot materialize a never-finishing iterator` | `Nodes` | the check of a forecast (implemented) |
+| `collection/iteration/mod.rs` | 629, 644 | `iterator prediction nodes` | `Nodes` | the check of a forecast (implemented) |
+| `collection/iteration/mod.rs` | 652 | `iterator prediction bytes` | `StorageBytes` | the check of a forecast (implemented) |
 | `collection/iteration/mod.rs` | 893 | `iterator element cost` | `Nodes` or `StorageBytes` | controlled iteration, 0.3 |
 | `collection/iteration/mod.rs` | 975, 978, 994 | `enumeration metadata` | `Nodes` or `StorageBytes` | the lengths and the sources of an enumeration in its constructor (implemented) |
 | `collection/iteration/mod.rs` | 1046 | `enumeration element cost` | `Nodes` or `StorageBytes` | controlled iteration, 0.3 |
@@ -379,8 +408,9 @@ implemented.
   collection value: a collection that becomes an element is copied into the
   tree of its container, so every collection value has exactly one stored form
   and no traversal recurses. `Value::from_atom` refuses the descriptors of the
-  five collection kinds with `FaultKind::Unsupported`. Atoms are shared by
-  reference counting, which no charge depends on.
+  five collection kinds and of `iterator` with `FaultKind::Unsupported`. Atoms
+  are shared by reference counting, which no charge depends on. An
+  [iterator](#iterators) in a collection value is an atom of its tree.
 - **Construction order.** A constructor checks its keys, computes the cost of
   its result from the cached costs of its parts, checks the cost by the rules of
   `Context::check_storage` at `LimitScope::Value` after every addition,
@@ -514,8 +544,13 @@ its name, so the symbol `true` and the truth value display alike, and so do the
 symbol `unknown`, `Truth::Unknown` and `Evidence::Unknown`; the display of a
 kind of an answer is the text field of its
 [answer line](../../semantics.md#output-lines), so that of a `function-value`,
-`query` or `series` leaves out its condition and its scope; and the display of
-an atom may hold a comma, as that of a polynomial does.
+`query` or `series` leaves out its condition and its scope, and that of a
+`rational-function` or `partial-fractions` its conditions; and the display of
+an atom may hold a comma, as that of a polynomial or of an
+[iterator](#display-of-iterators) does. A `number-field` without an embedding, which
+no answer holds, displays as `field(p)` with the minimal polynomial `p`, without an
+index, and so does the field of a `field-element`
+(`payload_tests::a_number_field_without_an_embedding_has_a_text`).
 
 Every step of the walk over the containers charges one unit, and every piece of
 text is charged by `Context::charge_output` before it is written. A failure
@@ -534,12 +569,16 @@ its debug form shows the whole string, without a charge
 
 The tests are
 `src/value/tests.rs::algebraic_numbers_and_results_display_as_in_their_answers`
-for the payloads of algebraic numbers, evidence and results made of terms, and
+for the payloads of algebraic numbers, evidence and results made of terms, one test
+for each of the 19 kinds of `src/value/payload_tests.rs` for the numerical values,
+the number fields and the other results, and
 `values::displays_determine_the_kind`,
 `resources::displays_are_written_within_their_exact_bounds` and
 `operations::deep_values_are_operated_on_without_native_recursion` in
 `src/value/collection/tests.rs`, and one test for each kind in `tests/value.rs`,
-`<kind>_value_display_determinism_and_output_bounds`.
+`<kind>_value_display_determinism_and_output_bounds`; for `iterator` they are
+`iterator_display_determinism_and_output_bounds` and
+`iterator_display_grammar_parses_back`.
 
 #### Storage cost formulas
 
@@ -549,7 +588,8 @@ sums are checked: a sum beyond `u64::MAX` exceeds every limit and is reported
 with `LimitAmount::Bound(u64::MAX)`; the first addition that overflows is
 reported as `LimitField::Nodes` when its nodes overflow and as
 `LimitField::StorageBytes` otherwise. The tests are in
-`src/value/collection/tests.rs`.
+`src/value/collection/tests.rs`, and that of an iterator in
+`src/value/collection/iteration/tests.rs`.
 
 | Part | Cost | Test |
 | --- | --- | --- |
@@ -559,6 +599,17 @@ reported as `LimitField::Nodes` when its nodes overflow and as
 | Map key `MapKey::Text` of $b$ UTF-8 bytes | `(0, b)` | `formulas::a_text_map_key_adds_its_utf8_bytes` |
 | Map key `MapKey::Integer` of bit length $\ell$ | `(0, l + 4)`, the bytes of the integer as a value | `formulas::an_integer_map_key_adds_its_bit_length_plus_four_bytes` |
 | Map key `MapKey::Bool` | `(0, 1)`, the bytes of a truth value | `formulas::a_truth_map_key_adds_one_byte` |
+| Iterator, beside its stages | `(1, 8)` | `iterator_costs_follow_the_formula_and_each_limit_is_exact` |
+| Stage of an iterator whose forecast has $f$ bytes | `(1, 16 + f)`, and 8 bytes more for every position and every source of an enumeration | `iterator_costs_follow_the_formula_and_each_limit_is_exact` |
+| Integer of bit length $\ell$ in a stage | `(1, l + 4)`, the cost of the integer | `iterator_costs_follow_the_formula_and_each_limit_is_exact` |
+| Value in a stage, also the element that waits in a `zip` and a source of an enumeration | its cached cost | `iterator_costs_follow_the_formula_and_each_limit_is_exact` |
+
+The forecast of a stage has $f = \lceil \ell / 8 \rceil$ bytes when it is a
+number of bit length $\ell$, so none for the number zero, and $f = 0$ when it is
+not. An iterator adds the costs of all its stages, those of the two sides of a
+`zip` included, and `(1, 8)` once. The range from 0 to 2 in steps of 1 costs
+`(5, 40)`: `(1, 8)` for the iterator, `(1, 17)` for its stage, whose forecast 2
+has one byte, and `(1, 4)`, `(1, 6)` and `(1, 5)` for the integers 0, 2 and 1.
 
 The cached cost equals the cost computed from the stored form after every
 construction, insertion, deletion, replacement, slice and concatenation
@@ -593,6 +644,157 @@ one before it reads them, and a copy charges the nodes and bytes of its result.
 | `Value::display` of a collection value | one unit for every element, entry and container, the output bytes, and the work of the display of every atom | `operations::work_follows_the_parts_that_are_read_or_copied` |
 | `iter` and `values` | $O(N + b)$ of the container | `accessors::reads_charge_the_values_that_they_copy` |
 | `Value::from_text`, `from_list`, `from_tuple`, `from_record`, `from_map` | $O(N)$, one traversal | `values::constructors_charge_their_parts_their_cost_and_their_steps`, `costs::agree_with_the_cost_formula` |
+
+### Iterators
+
+An iterator, `IteratorValue`, is a state from which a sequence of values
+follows, one element after another. Its value has the kind `iterator` and is an
+atom of the collection values that hold it. No operation yields its elements
+yet: the operations that make a step and that collect the elements in a list
+are planned for release 0.3, and so are the stages `map` and `filter` over
+[user functions](../program/contract.md).
+
+- **Stages.** An iterator holds one of six root stages: a range, a count
+  without end, one value again and again, a list, a `zip` of two iterators, or
+  an enumeration, which is a product, the permutations or the combinations. A
+  finished iterator keeps its stage; there is no stage of its own for it, and
+  the empty iterator that some constructors return goes through an empty list.
+- **Conventions.** A range includes its start and excludes its end; it goes up
+  for a positive step and down for a negative one, and a step of zero fails with
+  `FaultKind::InvalidInterval`. The positions of a list and of an enumeration
+  count from zero. An enumeration chooses positions and not values, so equal
+  elements at two positions are two choices, and it yields its choices in the
+  lexicographic order of their positions: the last position moves first. The
+  constructors state these rules only in their documentation, so they do not
+  follow
+  [convention 17](../../conventions/public-api.md#17-no-implicit-conventions).
+- **Sharing.** Every stage is a node behind a reference count and never changes.
+  A copy of an iterator shares its root, and a `zip` shares the stages of its two
+  sides. The storage cost and every charge count a shared part once for each
+  holder, as if it were a copy.
+- **Construction order.** A constructor checks its arguments, computes the cost
+  of its result from the cached costs of its parts, checks the cost by the rules
+  of `Context::check_storage` at `LimitScope::Value`, charges it, and only then
+  allocates the result. The error names the limit of the first addition that
+  exceeds one, the nodes before the bytes. A constructor computes no element. A
+  failure returns no iterator and leaves the arguments and `Context::retained()`
+  as they were.
+- **Forecast.** `IteratorValue::forecast` answers how many elements are left:
+  `Exact(n)`, `Unknown` or `Never`, where `Never` means that no run ends. The
+  number of a range is $\lceil \lvert e - s \rvert / \lvert d \rvert \rceil$
+  for the start $s$, the end $e$ and the step $d$ when the step leads towards the
+  end, and zero otherwise. That of a `zip` is the smaller of the forecasts of its
+  sides, where `Never` is larger than every number; an element of the left side
+  that waits for its partner still counts to the left side. When one side is
+  `Unknown`, so is the forecast of the `zip`, unless the other side has no element
+  left. No stage without a function is `Unknown` by itself; the planned `filter`
+  is. A forecast follows from the state of the stage and is not a part of the
+  stored form.
+- **Check of a forecast.** The elements can be collected in a list only when the
+  list fits the limits beside what the request retains. It costs at least one node
+  and eight bytes and one node for every element of an exact forecast. A
+  crate-internal check compares these bounds with `max_nodes` and then with
+  `max_storage_bytes`, refuses an iterator that never ends with `ResourceLimit`
+  naming `max_nodes`, and charges nothing and changes nothing
+  (`the_forecast_is_checked_without_a_charge`). The planned operation that
+  collects the elements calls it before the first step.
+- **Equality.** Two iterators have equal stored forms when they have the same
+  stages in the same states over values of equal stored forms. `Value::equal`
+  answers `Truth::True` for them and `Truth::Unknown` for any other two iterators,
+  never `Truth::False`: the ranges from 0 to 3 and from 0 to 4 in steps of 2 yield
+  the same elements. The comparison walks the stages, the iterators inside the
+  values that they hold and the containers around them with one explicit worklist.
+  Every step of the walk charges one unit, and that both sides share a node does
+  not shorten it.
+- **Release.** Dropping the last holder of an iterator releases what it holds
+  with an explicit worklist too, through the sides of a `zip`, the iterators that
+  a stage holds as a value, and the containers that hold iterators. A part with
+  another holder only loses a reference. The worklists of both walks have at most
+  a few entries for every level of the nesting, however many elements the
+  containers have
+  (`iterator_worklists_follow_depth_instead_of_sibling_width`,
+  `iterator_worklists_bound_deep_shared_and_final_owner_paths`). An entry of the
+  release, unlike one of the comparison, holds a reference to every iterator in
+  the values that one stage held, so the memory of the release also grows with
+  the number of iterators side by side.
+
+The tables follow the rules of the tables of the
+[collection values](#constructors-and-accessors). Their tests are in
+`src/value/collection/iteration/tests.rs`;
+`constructors_store_the_first_state_with_its_forecast_and_cost` and
+`iterators_are_built_within_their_exact_bounds` cover every constructor of
+`IteratorValue`, the latter with exactly the work, nodes and bytes that it needs
+and with one unit less of each, cancelled at every charge and with an expired
+deadline.
+
+| Constructor | Result | Fault | Tests |
+| --- | --- | --- | --- |
+| `IteratorValue::range` | the integers from a start in steps, up to but excluding an end | `InvalidInterval` for a step of zero | `ranges_forecast_the_integers_before_their_end`, `zero_steps_and_values_that_are_no_list_are_refused` |
+| `IteratorValue::counter` | the integers from a start in steps, without end | `InvalidInterval` for a step of zero | `zero_steps_and_values_that_are_no_list_are_refused` |
+| `IteratorValue::repeat` | one value, again and again | none | `iterators_are_built_within_their_exact_bounds` |
+| `IteratorValue::list` | the elements of a list, in their order | `Unsupported` for a value that is no list | `zero_steps_and_values_that_are_no_list_are_refused` |
+| `IteratorValue::zip` | the pairs, as tuples, of the elements of two iterators, up to the end of the first one that ends | none | `a_zip_forecasts_the_side_that_ends_first`, `a_zip_names_the_first_limit_that_its_cost_exceeds` |
+| `IteratorValue::product` | the tuples of one element of each list, and the empty tuple alone for no list | `Unsupported` for a source that is no list | `choices_of_no_positions_are_the_product_without_factors`, `enumerations_without_a_choice_are_the_empty_list`, `zero_steps_and_values_that_are_no_list_are_refused` |
+| `IteratorValue::permutations`, `combinations` | the tuples of $k$ elements of a list at distinct positions, or at increasing ones; the empty tuple alone for $k = 0$, and none for a $k$ beyond the length | `Unsupported` for a source that is no list | `choices_of_no_positions_are_the_product_without_factors`, `enumerations_without_a_choice_are_the_empty_list`, `zero_steps_and_values_that_are_no_list_are_refused` |
+| `Value::from_iterator` | the value of an iterator, with its cost | none | `iterator_costs_follow_the_formula_and_each_limit_is_exact` |
+
+| Accessor | Result | Fault | Tests |
+| --- | --- | --- | --- |
+| `IteratorValue::forecast` | the forecast, borrowed, without a charge | none | `constructors_store_the_first_state_with_its_forecast_and_cost` |
+| `Value::as_iterator` | the iterator, borrowed, or `None` for a value of another kind | none | `accessors::a_payload_is_borrowed_by_the_accessor_of_its_kind_only` in `src/value/collection/tests.rs` |
+
+`zip` is a method of its left side. The work of the operations is below, with
+$N$ and $b$ as in the [table above](#work-and-complexity).
+
+| Operation | Work | Test |
+| --- | --- | --- |
+| Constructors of `IteratorValue` | the nodes and bytes of the cost of the result, the arithmetic of the forecast, and a constant number of units for every source and position of an enumeration | `iterators_are_built_within_their_exact_bounds` |
+| `Value::from_iterator` | one unit | `iterator_costs_follow_the_formula_and_each_limit_is_exact` |
+| `Value::equal`, `Value::stored_eq` | $O(N + b)$ for the smaller value | `iterators_are_compared_within_their_exact_bounds` |
+| `Value::display` | the output bytes, and one unit for every length and every position of an enumeration | `iterators_are_displayed_within_their_exact_bounds` |
+
+The other tests of iterators as values are
+`equal_iterators_compare_by_their_stored_forms`,
+`parts_held_twice_are_released_with_their_last_holder`,
+`iterator_leaf_fallback_matches_independent_pair_classes` and
+`iterator_leaf_fallback_keeps_deep_mixed_captures_on_a_fixed_stack`.
+
+#### Display of iterators
+
+The display of an iterator names its root stage and the state that the stage has
+reached, and computes no element:
+
+- a range: `iterator(range, next=0, end=5, step=1)`;
+- a count without end: `iterator(count, next=0, step=1)`;
+- one value again and again: `iterator(repeat, value=list)`, with the name of the
+  kind of the value;
+- a list: `iterator(list, position=0, length=3)`;
+- a `zip`: `iterator(zip, pending=none)`, or the name of the kind of the element
+  of the left side that waits, as in `pending=term`;
+- an enumeration:
+  `iterator(enumeration, kind=product, lengths=[2, 3], positions=[0, 0], done=false)`,
+  where the kind is `product`, `permutation` or `combination`, the lengths are
+  those of its sources, and `done` is `true` once its last choice, whose positions
+  stay, has been yielded. A product without sources shows `lengths=[]` and
+  `positions=[]`.
+
+`next` is the integer that the next step yields, and `position` the position of
+the element that it yields, if there is one: a range without a further element
+has a `next` at or past its `end`, and a list a `position` equal to its
+`length`. The text of a range or a count shows the whole state. The others leave
+out the values that they hold and the sides of a `zip`, so iterators of
+different stored forms can display alike, and the length of the text does not
+depend on what is nested.
+
+The bits of an integer are checked against `max_integer_bits` before its
+conversion to decimal, and every piece of text is charged by
+`Context::charge_output` before it is written. A failure returns no part of the
+text. The debug form of an iterator shows its forecast only.
+
+The tests are the two of `tests/value.rs` that
+[the display of collection values](#display-of-collection-values) names, and
+`iterators_are_displayed_within_their_exact_bounds` in
+`src/value/collection/iteration/tests.rs`.
 
 ### Canonical display of `binary64` values
 
@@ -660,12 +862,12 @@ Release 0.3 freezes 53 constructible value kinds (37 existing kinds from
 releases 0.1 and 0.2 plus 16 new kinds for release 0.3) and 4 reserved
 non-constructible slots, totaling 57 registered slots. Rows for the 16 new
 kinds are added to [the table of value kinds](../../semantics.md#value-kinds)
-as their implementing modules land; that table currently lists 48 constructible
-kinds (the 37 existing kinds from releases 0.1 and 0.2 plus the 11 implemented
+as their implementing modules land; that table currently lists 49 constructible
+kinds (the 37 existing kinds from releases 0.1 and 0.2 plus the 12 implemented
 release 0.3 kinds: `precision`, `real-ball`, `complex-ball`, `rounded-real`,
-`text`, `list`, `tuple`, `record`, `map`, `binary64`, and `polynomial`),
-matching the 48 active built-in entries in `VALUE_KINDS` alongside the 4
-reserved non-constructible slots in `RESERVED_SLOTS` (52 slots total). The
+`text`, `list`, `tuple`, `record`, `map`, `iterator`, `binary64`, and
+`polynomial`), matching the 49 active built-in entries in `VALUE_KINDS` alongside
+the 4 reserved non-constructible slots in `RESERVED_SLOTS` (53 slots total). The
 input syntax of the five collection kinds in the table below is the plan of
 release 0.3; until it lands, the kinds are built through the library only.
 
@@ -724,7 +926,7 @@ release 0.3; until it lands, the kinds are built through the library only.
 | 44 | `tuple` | Collection values | `0x46` | Yes | Unambiguous tuple display distinct from parenthesized expressions, explicit stack |
 | 45 | `record` | Collection values | `0x47` | Yes | Identifier-keyed record display in strictly ascending UTF-8 key order, distinct from `map` |
 | 46 | `map` | Collection values | `0x48` | Yes | Typed-key map display in strictly ascending `MapKey` order, distinct from `record` |
-| 47 | `iterator` | Controlled iteration | `0x49` | No (`iter-*` commands) | Deterministic root-stage and cursor descriptor (never materialized on display, explicit stack) |
+| 47 | `iterator` | Controlled iteration | `0x49` | No (`iter-*` commands) | [Root stage with its state](#display-of-iterators), without the values that it holds; no element is computed |
 | 48 | `user-function` | User functions and programs | `0x4A` | Yes (`fn ...`) | Canonical signature `fn <name>(<params>)`, mode (`=` or `:=`), canonical body, and UTF-8 sorted captures |
 | 49 | `program` | User functions and programs | `0x4B` | Yes (`program { ... }`) | Compiled canonical statement-block AST `program { <stmts> }` |
 | 50 | `binary64` | Value model / scalar float | `0x4C` | No (library API / wire decode) | `binary64(0x<16-hex>)` (fixed 28 bytes, pure integer bit shifts, distinguishes `+0.0` and `-0.0`) |
@@ -746,26 +948,30 @@ release 0.3; until it lands, the kinds are built through the library only.
 Every public type, constant, and function of the implemented value-model core
 (`src/value.rs`, `src/value/kind.rs`, `src/value/atom.rs`,
 `src/value/polynomial.rs`, and `src/value/binary64.rs`) and of the collection
-values (`src/value/collection.rs`, `src/value/collection/key.rs` and
-`src/value/collection/operation.rs`) maps to the
+values and iterators (`src/value/collection.rs`,
+`src/value/collection/key.rs`, `src/value/collection/operation.rs` and
+`src/value/collection/iteration.rs`) maps to the
 formal specification in `verification/Kalyx/Spec/Value/` (`Kinds.lean`,
 `Truth.lean`, `Collections.lean`, `TreeText.lean`, and `Cost.lean`) as follows:
 
 | Rust item (`src/value*`) | Formal specification counterpart (`verification/Kalyx/Spec/Value/`) | Notes |
 | --- | --- | --- |
 | `Value` (`src/value.rs`) | `Cost.lean`: `CachedValue A` | Runtime envelope caching `(KindDescriptor, Storage, AtomBox)` so `StorageCost::storage` is $O(1)$ (`CachedValue.Consistent`). |
-| `Value::from_truth`, `Value::from_term`, `Value::from_polynomial`, `Value::from_binary64`, `Value::from_atom` | `Cost.lean`: `CachedValue.mk`, `checkStorage`, `Costing.nodes_pos`; `Kinds.lean`: `resolveConstructibleTag` | Rejects reserved slots and, in `from_atom`, the collection kinds `0x44..=0x48` (`FaultKind::Unsupported`), tags `> 0xBF` (`FaultKind::InvalidEncoding`), and zero-node payloads (`FaultKind::Internal`); checks `LimitScope::Value` and charges 1 work unit. |
+| `Value::from_truth`, `Value::from_term`, `Value::from_polynomial`, `Value::from_binary64`, `Value::from_atom` | `Cost.lean`: `CachedValue.mk`, `checkStorage`, `Costing.nodes_pos`; `Kinds.lean`: `resolveConstructibleTag` | Rejects reserved slots and, in `from_atom`, the collection kinds and `iterator`, `0x44..=0x49` (`FaultKind::Unsupported`), tags `> 0xBF` (`FaultKind::InvalidEncoding`), and zero-node payloads (`FaultKind::Internal`); checks `LimitScope::Value` and charges 1 work unit. |
 | `Value::from_text`, `Value::from_list`, `Value::from_tuple`, `Value::from_record`, `Value::from_map` | `Cost.lean`: `cost`, `CachedValue.Consistent`, `checkStorage` | Compute the cost of the stored form once, cache it, and admit it as `from_atom` does. |
+| `Value::from_iterator` | `Cost.lean`: `CachedValue.mk`, `checkStorage` | Admits the cost that the iterator caches, as `from_atom` does. |
 | `Value::clone_checked` | `Cost.lean`: `checkStorage` | $O(1)$ reference-counted clone checking cached `Storage` and charging 1 work unit. |
 | `Value::descriptor`, `Value::kind_id`, `Value::kind_name`, `Value::kind_tag` | `Cost.lean`: `CachedValue.kind`; `Kinds.lean`: `ValueKind.descriptor` | Accessors over cached static descriptor metadata. |
 | `Value::as_truth`, `Value::as_term`, `Value::as_polynomial`, `Value::as_binary64`, `Value::downcast_atom` | `Kinds.lean`: `ErasedPoly.downcast` (for `ErasedPolynomial`); runtime `TypeId` downcast for atoms | Checked concrete-type recovery returning `None` on kind or type mismatch. |
 | `Value::as_text`, `Value::as_list`, `Value::as_tuple`, `Value::as_record`, `Value::as_map` | `Collections.lean`: the constructors of `Val` | Borrow the payload of a collection kind, or `None` for another kind. |
+| `Value::as_iterator` | Runtime `TypeId` downcast | Borrows the iterator, or `None` for another kind. |
 | `Text` (`new`, `as_str`) | `Collections.lean`: `Val.text`; `Cost.lean`: `stringCost` | A string as UTF-8 bytes without normalization. |
 | `List`, `Tuple` (`from_values`, `len`, `is_empty`, `get`, `iter`) | `Collections.lean`: `Val.list`, `Val.tuple`, `length`, `index`; `TreeText.lean`: `Tree`, `copyItems` | Sequences that store copies of their elements in order; a position out of range fails with `FaultKind::Unsupported`. |
 | `Record` (`from_entries`, `len`, `is_empty`, `keys`, `values`, `get`, `iter`) | `Collections.lean`: `recordOfEntries`, `isIdentifier`, `RecordFieldsWF`, `field` | Entries in any order; keys that are no identifiers or repeat fail with `FaultKind::InvalidBinding`, and a missing key with `FaultKind::Unsupported`. |
 | `Map` (`from_entries`, `len`, `is_empty`, `keys`, `values`, `get`, `iter`) | `Collections.lean`: `mapOfEntries`, `MapEntriesWF`, `lookup` | Entries in any order; repeated keys fail with `FaultKind::InvalidBinding`, and a missing key with `FaultKind::Unsupported`. |
+| `IteratorValue` (`range`, `counter`, `repeat`, `list`, `zip`, `product`, `permutations`, `combinations`, `forecast`, `StorageCost`), `IteratorForecast` | No counterpart in `Spec/Value/`; the encoding specifies the stages and their forecasts and costs (`verification/Kalyx/Spec/Encoding/Stages.lean`: `Stage`, `Forecast`, `stageCost`) | The [iterators](#iterators) without a function; a step of zero fails with `FaultKind::InvalidInterval`, a source that is no list with `FaultKind::Unsupported`. |
 | `MapKey`, `MapKey::from_truth` | `Truth.lean`: `MapKey`, `MapKey.cmp`, `MapKey.ofTruth`; `Cost.lean`: `Costing.mapKeyBytes` | `Ord` is the total order of the keys; `Truth::Unknown` fails with `FaultKind::Unsupported`. |
-| `Value::equal` | `Collections.lean`: `equal`; `Truth.lean`: `Truth.equal` | Charged user-level three-valued equality without `Rc::ptr_eq` shortcuts; distinct kinds return `Truth::False`, and terms that are not both numbers return `Truth::True` or `Truth::Unknown`. |
+| `Value::equal` | `Collections.lean`: `equal`; `Truth.lean`: `Truth.equal` | Charged user-level three-valued equality without `Rc::ptr_eq` shortcuts; distinct kinds return `Truth::False`, and terms that are not both numbers and iterators return `Truth::True` or `Truth::Unknown`. |
 | `Value::stored_eq` | `Collections.lean`: `storedEq`; `Truth.lean`: `Truth.storedEq` | Charged total two-valued stored-form equality (`Truth::Unknown` equals `Truth::Unknown`). |
 | `Value::length`, `Value::element`, `Value::slice`, `Value::concatenate`, `Value::field`, `Value::lookup`, `Value::contains_key` | `Collections.lean`: `length`, `index`, `slice`, `concat`, `field`, `lookup`, `contains` | The operations on values of every kind; a wrong kind, a position or end out of range and a missing key fail with `FaultKind::Unsupported`, a start after the end with `FaultKind::InvalidInterval`. |
 | `Value::display` | `Kinds.lean`: `binary64Display` (for `binary64`); the display of the other kinds has no counterpart | Charged canonical text without partial output; dispatches to `AtomPayload::write_display`. |
@@ -780,12 +986,12 @@ formal specification in `verification/Kalyx/Spec/Value/` (`Kinds.lean`,
 | `KindDescriptor`, `KindDescriptor::extension`, `id`, `name`, `tag`, `origin`, `has_input_syntax` | `Kinds.lean`: `KindDescriptor`, `ValueKind.descriptor` | Static descriptor entry; `extension` validates `0x60..=0xBF` without enum churn. |
 | `ReservedSlot`, `RESERVED_SLOTS`, `name`, `tag`, `target_release` | `Kinds.lean`: `reservedSlotTags` (`[0xC0, 0xC1, 0xC2, 0xC3]`) | Four reserved non-constructible future slots (`quantity`, `date`, `distribution`, `geometry`). |
 | `TagClass`, `classify_tag` | `Kinds.lean`: `TagClass`, `classifyTag` | Partitions 1-byte tags into `Active`, `Reserved`, or `Unassigned`. |
-| `KIND_TERM`, `KIND_TRUTH`, `KIND_TEXT`, `KIND_LIST`, `KIND_TUPLE`, `KIND_RECORD`, `KIND_MAP`, `KIND_BINARY64`, `KIND_POLYNOMIAL`, `VALUE_KINDS` | `Kinds.lean`: `ValueKind.all`, `ValueKind.descriptor`, `totalRegisteredSlots` | Active built-in descriptor constants and table (48 active built-ins + 4 reserved = 52 slots; reaches 53 + 4 = 57 as remaining release 0.3 kinds land). |
+| `KIND_TERM`, `KIND_TRUTH`, `KIND_TEXT`, `KIND_LIST`, `KIND_TUPLE`, `KIND_RECORD`, `KIND_MAP`, `KIND_ITERATOR`, `KIND_BINARY64`, `KIND_POLYNOMIAL`, `VALUE_KINDS` | `Kinds.lean`: `ValueKind.all`, `ValueKind.descriptor`, `totalRegisteredSlots` | Active built-in descriptor constants and table (49 active built-ins + 4 reserved = 53 slots; reaches 53 + 4 = 57 as remaining release 0.3 kinds land). |
 | `is_kind_name` | `Kinds.lean`: `isKindName`, `isAsciiLower`, `isAsciiDigit` | Canonical lowercase ASCII kind-name syntax predicate. |
 | `find_kind`, `find_kind_by_tag`, `find_reserved`, `find_reserved_by_tag` | `Kinds.lean`: `ValueKind.ofTag?`, `reservedSlotTags` | Total table lookup helpers on `VALUE_KINDS` and `RESERVED_SLOTS`. |
 | `resolve_constructible_tag`, `resolve_constructible_name` | `Kinds.lean`: `resolveConstructibleTag` | Construction/decode boundary: active succeeds, reserved fails `Unsupported`, unassigned tag fails `InvalidEncoding`. |
 | `KindRegistry` (`new`, `register_extension`, `active_count`, `find_kind`, `find_kind_by_tag`, `classify_tag`, `resolve_constructible_tag`, `resolve_constructible_name`) | `Kinds.lean`: `ValueKind.all`, `classifyTag`, `resolveConstructibleTag` | Local, non-global extension registry layering caller-supplied `0x60..=0xBF` descriptors over `VALUE_KINDS` without mutable globals. |
-| `AtomPayload` (`src/value/atom.rs`) | Runtime type-erasure boundary (intentionally outside `verification/Kalyx/Spec/Value/`) | Isolated `Box<dyn AtomPayload>` / `TypeId` adapter excluded from the provable subset; delegates storage, the two equalities and display (`write_display`) to typed payloads. Implemented for the payloads of terms, `truth`, `evidence`, `binary64`, `polynomial`, the collection kinds, the algebraic numbers, and the results made of terms (`divrem`, `gcdex`, `function-value`, `query`, `series`). |
+| `AtomPayload` (`src/value/atom.rs`) | Runtime type-erasure boundary (intentionally outside `verification/Kalyx/Spec/Value/`) | Isolated `Box<dyn AtomPayload>` / `TypeId` adapter excluded from the provable subset; delegates storage, the two equalities and display (`write_display`) to typed payloads. Implemented for the payload of every active kind. `src/value/results.rs`, outside the subset too, holds the storage costs and the comparisons of the results of the algebra and root operations. |
 | `BaseScalarRing`, `BaseScalarRing::ALL` (`src/value/polynomial.rs`) | `Kinds.lean`: `BaseScalarRing`, `BaseScalarRing.all` | Closed five base scalar coefficient rings (`Rationals`, `PrimeField`, `NumberField`, `Integers`, `ResidueRing`). |
 | `ErasedPolynomial` (`from_*`, `base_ring`, `variable`, `is_zero`, `degree`, `term_count`, `as_*`, `into_*`, `same_parent`, `check_same_parent`, `equals`, `negate`, `add`, `subtract`, `multiply`, `display`, `StorageCost`) | `Kinds.lean`: `ErasedPoly`, `ErasedPoly.downcast`, `ErasedPoly.checkPair`; `Cost.lean`: `checkStorage` | Closed five-ring dispatch enum rejecting mismatched ring/parent pairs with `FaultKind::VariableMismatch`; zero-polynomial storage `(1, 4 + l)` plus ring header keeps wire length $O(\mathrm{storage})$ while bare `PolynomialRing::storage` stays `(1, 4)`. |
 | `BINARY64_STORAGE`, `BINARY64_DISPLAY_BYTES` (`src/value/binary64.rs`) | `Cost.lean`: `Costing.atomCost` (`Storage.mk 1 8`); `Kinds.lean`: `binary64Display` (28 ASCII bytes) | Fixed `(1, 8)` logical storage and fixed 28-byte display length. |
@@ -830,7 +1036,7 @@ $O(\mathrm{storage})$, while the bare release 0.2 `PolynomialRing::storage` in
 | 19 | `NonlinearOptions` | Deferred (nonlinear solver options) | -- | 0.6+ |
 | 20 | `RootResult` | Deferred (nonlinear root finding) | -- | 0.6+ |
 | 21 | `Callable` | Active (planned in 0.3): `user-function` | `0x4A` | 0.3 |
-| 22 | `Iterator` | Active (planned in 0.3): `iterator` | `0x49` | 0.3 |
+| 22 | `Iterator` | Active: `iterator` | `0x49` | 0.3 |
 | 23 | `Array` | Deferred (multidimensional arrays, `COL-R07`) | -- | 0.5 |
 | 24 | `Column` | Deferred (typed columns, `COL-R16`--`COL-R20`) | -- | 0.6 |
 | 25 | `DataTable` | Deferred (ordered data tables, `COL-R18`--`COL-R20`) | -- | 0.6 |
@@ -934,7 +1140,7 @@ lists the line numbers of every group.
 | Environment: the cost pair and the four budgets of a value | 14 | 9 | `Storage` and `Context::check_storage` (implemented) |
 | Environment: the cost of a binding, and the error of an unbound name | 4 | 0 | the [session environment](../session/contract.md) and the collection commands, 0.3 |
 | User functions: the variant `Callable` and the comparison of functions and captures; one of the lines also imports the binding of the environment | 21 | 0 | [user functions and programs](../program/contract.md), 0.3 |
-| Iteration: the variant `Iterator` and the module of iterators | 8 | 0 | controlled iteration, 0.3 |
+| Iteration: the variant `Iterator` and the module of iterators | 8 | 0 | the [iterators](#iterators) (implemented) |
 | Collection operations | 3 | 0 | the [operations](#operations) (implemented) |
 | Display and literals: their modules | 2 | 0 | the [display](#display-of-collection-values) (implemented); the literals of collection values, 0.3 |
 
@@ -971,7 +1177,7 @@ is accounted for below without renumbering or reuse.
 
 | Requirement | Summary | Release 0.3 status | Notes and disposition |
 | --- | --- | --- | --- |
-| `COL-R01` | Structural three-valued equality | Active (adapted) | Covers atoms, `text`, `list`, `tuple`, `record`, `map`; unifies `Boolean` into `Truth` and folds with `Truth::and`. Array equality deferred to 0.5; typed columns/tables to 0.6. |
+| `COL-R01` | Structural three-valued equality | Active (adapted) | Covers atoms, iterators included, `text`, `list`, `tuple`, `record`, `map`; unifies `Boolean` into `Truth` and folds with `Truth::and`. Array equality deferred to 0.5; typed columns/tables to 0.6. |
 | `COL-R02` | Well-formedness and construction | Active (adapted) | Enforces strictly ascending UTF-8 identifier keys for `record` and strictly ascending `MapKey` order (`0x00 Bool < 0x01 Integer < 0x02 Text`, rejecting `Truth::Unknown`) for `map`. Array shape invariant deferred to 0.5. |
 | `COL-R03` | Element access | Active | Zero-based indexing for `text` (one-character string), `list`, and `tuple`; out-of-range and type mismatches report `FaultKind::Unsupported`. Implemented by `Value::element`, `List::get` and `Tuple::get`. |
 | `COL-R04` | Slices | Active | Half-open `[lo, hi)` slicing for `text`, `list`, and `tuple`; `hi > len` reports `FaultKind::Unsupported`, `lo > hi` reports `FaultKind::InvalidInterval`. Implemented by `Value::slice`. |
@@ -983,8 +1189,8 @@ is accounted for below without renumbering or reuse.
 | `COL-R10` | Atomic assignment | Active (session layer, planned) | [Restated](#requirements-restated-for-kalyx): one pool of `max_nodes` and `max_storage_bytes`; an overflow of the version is `FaultKind::Internal`. |
 | `COL-R11` | Charges of operations | Active | Every operation charges work monotonically through `Context::charge`, respects deadlines and cancellation, and never modifies `Limits`. The planned proof of the tree and text core covers the charges of the copy and equality traversals, for `COL-R01` and for this requirement. |
 | `COL-R12` | Loops | Active (execution layer, planned) | [Restated](#requirements-restated-for-kalyx): the one pool of `Limits`; a loop cannot catch a request failure. |
-| `COL-R13` | Iterators and generators | Active (adapted, planned) | [Restated](#requirements-restated-for-kalyx): an undecided `filter` predicate settles to `MathState::Undecided`; the one pool of `Limits`. Covers `CollectionCursor`, `Range`, `Count`, `Repeat`, `Zip`, `Enumeration`, `Map`, and `Filter`; the constructors of the first four and of `Enumeration` are implemented. Clears the earlier deviation: iterators have a canonical wire encoding. |
-| `COL-R14` | Materialization with a prediction | Active | Checks lower-bound forecast before stepping; known-infinite iterators fail with `ResourceLimit(LimitField::Nodes)` before step 0. Forecast is derived and recomputed on wire decode. |
+| `COL-R13` | Iterators and generators | Active (adapted, planned) | [Restated](#requirements-restated-for-kalyx): an undecided `filter` predicate settles to `MathState::Undecided`; the one pool of `Limits`. Covers `CollectionCursor`, `Range`, `Count`, `Repeat`, `Zip`, `Enumeration`, `Map`, and `Filter`; the constructors of all but `Map` and `Filter` are implemented, and the steps are planned. Clears the earlier deviation: iterators have a canonical wire encoding. |
+| `COL-R14` | Materialization with a prediction | Active (planned) | Checks lower-bound forecast before stepping; known-infinite iterators fail with `ResourceLimit(LimitField::Nodes)` before step 0. The [check](#iterators) is implemented, and the materialization that calls it is planned. Forecast is derived and recomputed on wire decode. |
 | `COL-R15` | Explicit specialized conversion | Deferred (release 0.6) | The conversion of a finite indexed field of a specialized answer to a `list` in member order (with two-index rows as `tuple` elements) is planned for release 0.6, with typed columns and data tables. |
 | `COL-R16` | Typed column classes | Deferred (release 0.6) | Typed column values are planned for release 0.6. |
 | `COL-R17` | Independent missingness and access | Deferred (release 0.6) | Packed LSB-first missingness bitmaps and missing-aware cell access are planned for release 0.6. |
@@ -1045,10 +1251,14 @@ The value-model test suites (`src/value/tests.rs`,
 
 1. **Extensible kind registration.** Adding a test-only value kind via the
    descriptor table and isolated atom adapter without modifying a central enum;
-   verifying all implemented constructible kinds (currently 48 in `VALUE_KINDS`
+   verifying all implemented constructible kinds (currently 49 in `VALUE_KINDS`
    and `docs/semantics.md#value-kinds`, growing to 53 as remaining release 0.3
    kinds land) are registered and all 4 reserved slots reject construction and
-   decoding with `FaultKind::Unsupported`.
+   decoding with `FaultKind::Unsupported`. One value of each kind other than the
+   collections is stored, displayed and compared
+   (`src/encoding/tests.rs::every_kind_of_one_value_can_be_stored_and_the_others_are_unsupported`),
+   and the storage costs of the results are summed by hand from their formulas
+   (`src/value/payload_tests.rs`).
 2. **Heterogeneous polynomials.** Storing `ErasedPolynomial` values over all
    five base scalar rings in one collection, exact downcasting, direct
    `Value::equal` / `Value::stored_eq` wrapper checks, canonical display and
@@ -1059,7 +1269,7 @@ The value-model test suites (`src/value/tests.rs`,
    Truth::True` (never `Truth::Unknown`), full 3x3 three-valued and stored
    equality tables; `Truth::Unknown` rejected as a `MapKey` with
    `FaultKind::Unsupported`, `filter` settling `Truth::Unknown` to
-   `Settled::State(MathState::Undecided)` (when iteration lands), and
+   `Settled::State(MathState::Undecided)` (when `filter` lands), and
    reflexivity, antisymmetry and transitivity of the `MapKey` order across
    `Bool < Integer < Text`, by the three tests of `key_order::` on 256 groups
    each.
@@ -1091,20 +1301,26 @@ The value-model test suites (`src/value/tests.rs`,
      and `resources::wide_keyed_containers_are_cancelled_at_every_charge`,
      cancel the long constructions at every charge too; a default run leaves
      them out because their work is quadratic.
-   - The same for the constructors of iterators, cancelled at every charge
-     (`iterators_are_built_within_their_exact_bounds`), and every amount of
+   - The same for the constructors, the comparison and the display of
+     [iterators](#iterators), cancelled at every charge
+     (`iterators_are_built_within_their_exact_bounds`,
+     `iterators_are_compared_within_their_exact_bounds` and
+     `iterators_are_displayed_within_their_exact_bounds`), and every amount of
      work up to the one needed for the count, the first positions and the next
      positions of enumerations
      (`every_budget_prefix_preserves_errors_work_and_borrowed_positions`). The
-     amount needed is stated in both tests and not read from the run.
+     amount needed is stated in all four tests and not read from the run.
    - Zero leaked bytes across 100 repeated runs per case under the counting
      allocator (`checks/allocation/src/main.rs`), with one case for each of
      the five collection kinds.
    - Construction, copies, comparisons, operations, display and release of
      lists nested 8,191 and 100,000 deep, and reads of such lists as the field
      of a record and the entry of a map, on a 64 KiB stack.
+   - Construction, comparison and release of iterators nested 5,000 deep,
+     through the sides of `zip`, through values that repeat iterators and
+     through lists, on a 256 KiB stack.
    - `max_depth` at parse and encode boundaries only, and 2 MiB debug stack
-     tests for 100,000-deep iterator chains (when iteration lands).
+     tests for 100,000-deep iterator chains (when the steps of iterators land).
 5. **Canonical `binary64` display and zero float formatting.** Exact 28-byte
    integer-formatted output for `+0.0`, `-0.0`, normal, and subnormal values,
    bit-pattern equality distinguishing `+0.0` from `-0.0`, rejection of NaN and
@@ -1142,8 +1358,9 @@ src/value/polynomial.rs
   and lies outside the provable subset because it isolates
   `Box<dyn AtomPayload>` and `core::any::{Any, TypeId}` downcasting, which the
   pinned Charon and Aeneas extraction pipeline does not translate.
-- `src/value/collection/iteration.rs` and
-  `src/value/collection/iteration/enumeration.rs` are not in the block either:
+- `src/value/collection/iteration.rs`,
+  `src/value/collection/iteration/enumeration.rs` and
+  `src/value/collection/iteration/graph.rs` are not in the block either:
   controlled iteration is at tier A1, and no proof target is planned for it.
 - The `dyn`-free collection tree and text core
   (`src/value/collection/tree.rs` and `src/value/collection/text.rs`) is

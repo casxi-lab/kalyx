@@ -7,15 +7,18 @@
 //! a value of the kind, so the encoder writes nothing that the decoder rejects.
 
 use crate::assumptions::Assumptions;
+use crate::coefficient::NumberField;
 use crate::command::{DivremAnswer, GcdexAnswer, QueryAnswer};
 use crate::functions::{FunctionValue, SeriesExpansion};
 use crate::number::Rational;
-use crate::real_roots::{ComplexAlgebraic, RealAlgebraic, RootIdentity};
+use crate::real_roots::{ComplexAlgebraic, FieldElement, RealAlgebraic, RootIdentity};
 use crate::term::{CondShape, Term};
 use crate::value::{KindDescriptor, Value};
 use crate::{Context, Evidence, LimitScope, Result, Truth};
 
 use super::codes::{evidence_code, evidence_from_code, truth_code, truth_from_code};
+use super::fields::{FieldParts, SparseTerms};
+use super::invalid;
 use super::payload::{PlainFields, StructuredKind, WireNode, broken, read_leaf, rebuild, settled};
 use super::reader::Reader;
 use super::terms::{read_identity, write_identity, write_shape};
@@ -77,11 +80,30 @@ pub(super) fn split_structured(
             }
         }
         StructuredKind::Series => split_series(value.downcast_atom()?, &mut fields),
+        StructuredKind::NumberField => {
+            fields.field = Some(split_field(value.downcast_atom::<NumberField>()?));
+            Vec::new()
+        }
+        StructuredKind::FieldElement => {
+            let element = value.downcast_atom::<FieldElement>()?;
+            let remainder = element.element().as_polynomial();
+            fields.field = Some(split_field(element.field()));
+            fields.element = Some(SparseTerms::of_polynomial(remainder));
+            Vec::new()
+        }
     };
     if is_acceptable(kind, &fields, &terms) {
         Some((fields, terms))
     } else {
         None
+    }
+}
+
+/// The minimal polynomial and the embedding of `field`.
+fn split_field(field: &NumberField) -> FieldParts {
+    FieldParts {
+        minimal: SparseTerms::of_polynomial(field.minimal_polynomial()),
+        embedding: field.embedding(),
     }
 }
 
@@ -180,7 +202,29 @@ fn join_parts(
             )?;
             Value::from_atom(descriptor, series, context)
         }
+        (StructuredKind::NumberField, []) => {
+            Value::from_atom(descriptor, valid_field(fields.valid_field)?, context)
+        }
+        (StructuredKind::FieldElement, []) => {
+            let field = valid_field(fields.valid_field)?;
+            let element = match &fields.element {
+                Some(terms) => {
+                    field.sparse_element(&terms.degrees, &terms.coefficients, context)?
+                }
+                None => return Err(broken("an element without its remainder")),
+            };
+            let paired = FieldElement::new(field, element, context)?;
+            Value::from_atom(descriptor, paired, context)
+        }
         _ => Err(broken("a payload with the wrong number of terms")),
+    }
+}
+
+/// The number field of a payload, or the fault of one that does not exist.
+fn valid_field(field: Option<NumberField>) -> Result<NumberField> {
+    match field {
+        Some(field) => Ok(field),
+        None => Err(invalid("the number field does not exist")),
     }
 }
 
@@ -218,7 +262,9 @@ fn is_acceptable(kind: StructuredKind, fields: &PlainFields, terms: &[Term]) -> 
         StructuredKind::AnyShape
         | StructuredKind::OneShape(_)
         | StructuredKind::FunctionValue
-        | StructuredKind::Series => true,
+        | StructuredKind::Series
+        | StructuredKind::NumberField
+        | StructuredKind::FieldElement => true,
         StructuredKind::Divrem => share_variable(terms),
         StructuredKind::Gcdex => {
             let gcd = match terms.last() {

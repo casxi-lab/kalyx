@@ -27,18 +27,21 @@ specified in
 **Status.** Implemented, inside the crate only (`src/encoding.rs` and
 `src/encoding/`): the carrier primitives, the version byte, the tag dispatch,
 the five shared enum code tables, the framing of the three stored classes, the
-content digest, and 23 value kinds: `number` (`0x17`), `binary64` (`0x4C`) and
-the 21 kinds of
-[terms, algebraic numbers and term results](#payload-layouts-of-terms-algebraic-numbers-and-term-results)
-(`0x00` to `0x02`, `0x06`, `0x0A`, `0x0F` to `0x11`, `0x18` to `0x24`).
-Every other kind of the
-[value-kind registry](../value/contract.md#value-kind-registry-table) fails
-with `FaultKind::Unsupported` in both directions until its payload is
-implemented. No public entry point calls these functions yet. The internal
-SHA-256 wrapper (`src/digest.rs`, exposing crate-internal `sha256` and
-`Sha256Hasher`) is implemented and verified against NIST CAVP test vectors.
-The requirement IDs `ENC-R01` through `ENC-R12` are
-carried from the reference stable-encoding contract at
+content digest, and 30 value kinds: `number` (`0x17`), `binary64` (`0x4C`), the
+four [numerical values](#numerical-values-0x40-to-0x43) (`0x40` to `0x43`),
+[`polynomial`](#erased-polynomials-0x4e-and-algebraic-numbers) (`0x4E`), and 23
+kinds of
+[terms, algebra, roots and sets](#payload-layouts-of-terms-algebra-roots-and-sets)
+(`0x00` to `0x02`, `0x06`, `0x0A`, `0x0F` to `0x11`, `0x15`, `0x16`, `0x18` to
+`0x24`). The other kinds of the
+[value-kind registry](../value/contract.md#value-kind-registry-table), 13 of the
+[first part](#formal-specification-partition), the five collections and `iterator`,
+fail with `FaultKind::Unsupported` in both directions until their payloads are
+implemented. No public entry point calls these functions yet. The internal SHA-256
+wrapper (`src/digest.rs`, exposing crate-internal `sha256` and `Sha256Hasher`) is
+implemented and verified against NIST CAVP test vectors. The requirement IDs
+`ENC-R01` through `ENC-R12` are carried from the reference stable-encoding
+contract at
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/stable-encoding/requirements.md`
 and are never renumbered or reused.
 
@@ -146,7 +149,7 @@ variants follow the assigned ones, and any unassigned code fails with
 | Relation of a rounded value to its exact value (`0x43`) | `0x00` less, `0x01` equal, `0x02` greater |
 | Numerical method (`0x41`, `0x42`), in the declaration order of `NumericMethod` | `0x00 Ball`, `0x01 Interval`, `0x02 Evaluation`, `0x03 IntegerRoot`, `0x04 MachinSeries`, `0x05 ExpSeries`, `0x06 LogSeries`, `0x07 AtanSeries`, `0x08 AsinAtan`, `0x09 AcosAtan`, `0x0A TrigSeries`, `0x0B TanQuotient`, `0x0C ComplexExp`, `0x0D ComplexArg`, `0x0E ComplexLog`, `0x0F ComplexRoot`, `0x10 ComplexTrig`, `0x11 ComplexTan`, `0x12 ComplexPower` |
 | Coefficient ring (`0x4E`) | `0x00 Rationals`, `0x01 PrimeField`, `0x02 NumberField`, `0x03 Integers`, `0x04 ResidueRing` |
-| Embedding of a number field (`0x4E`) | `0x00` for none, `0x01` followed by the root index |
+| Embedding of a number field (`0x15`, `0x16`, `0x4E`) | `0x00` for none, `0x01` followed by the root index |
 | Kind of an enumeration (stage `0x04` of `0x49`) | `0x00` product, `0x01` permutation, `0x02` combination |
 | Pending value of a `Zip` (stage `0x03` of `0x49`) | `0x00` for none, `0x01` followed by the value body |
 | `done` of an enumeration (stage `0x04` of `0x49`) | `0x00` false, `0x01` true |
@@ -311,7 +314,8 @@ fraction is a signed numerator followed by its denominator, in lowest terms:
 - **Conditions checked while the fields are read.** The bits of a `precision` and
   of a `rounded-real` and the requested bits of a ball are positive. The lower
   endpoint of a ball, in each part of a `complex-ball`, is at most the upper one,
-  and its working bits are at least its requested bits.
+  where a `complex-ball` reads all four endpoints before it compares those of a
+  part, and its working bits are at least its requested bits.
 - **Conditions checked last.** The tolerances of a `precision` are not negative and
   not both zero, and its initial guard is at most its maximum guard. The bits of a
   ball are positive and its endpoints are representable in them. A `rounded-real` is
@@ -320,6 +324,15 @@ fraction is a signed numerator followed by its denominator, in lowest terms:
   never gives a greater value and `Up` never a smaller one; `TowardZero` never
   moves away from zero and `AwayFromZero` never towards it; `NearestEven` allows
   every relation.
+- **Read and not rounded.** Decoding takes the fields as they are: it rounds no
+  endpoint and gives no option a default first, as the public constructors of these
+  types do. Whether a number is representable in $b$ bits follows from its parts:
+  the denominator is a power of two, and the numerator without the zero bits at its
+  end has at most $b$ bits. Comparing two endpoints multiplies them, which is
+  charged as work and has no limit on the bits of the products. So decoding needs no
+  wider integers and no more storage than the value has: a ball of 64 bits with the
+  endpoints $\frac12$ and 1 decodes under a `max_integer_bits` of 64, and a
+  `precision` with the tolerances 0 and $\frac12$ needs its own cost, $(3, 11)$.
 
 ### Assumption scopes (`0x4F`)
 
@@ -342,8 +355,14 @@ fraction is a signed numerator followed by its denominator, in lowest terms:
   - **Ring headers.** The rationals and the integers write nothing after the ring
     code. A prime field and a residue ring write the modulus, which is at least 1
     for a residue ring; modulo 1 only the zero polynomial exists. A number field
-    writes its minimal polynomial and its optional embedding. The name of its
-    generator is always `a` and is not written.
+    writes its minimal polynomial and its optional embedding, the fields of
+    [`number-field`](#fields-of-the-kinds). The name of its generator is always `a`
+    and is not written.
+  - **Coefficients.** A rational coefficient is a `frac` and an integer one an
+    `int`. A residue modulo $m$ is written as its least nonnegative representative,
+    an unsigned integer below $m$. An element of a number field is written as its
+    canonical remainder: a count and its `(degree, coefficient)` pairs in the
+    generator, as in [`field-element`](#fields-of-the-kinds).
   - **Variable-name storage accounting for erased polynomials.** In the value
     layer and wire decoder (`0x4E`), an `ErasedPolynomial` charges the variable
     name UTF-8 byte length `l` for both zero polynomials (`(1, 4 + l)` plus
@@ -378,17 +397,18 @@ fraction is a signed numerator followed by its denominator, in lowest terms:
   every real root of a binomial $x^n + c$, and the principal root of a binomial
   with positive $c$ (index $n - 1$).
 
-### Payload layouts of terms, algebraic numbers and term results
+### Payload layouts of terms, algebra, roots and sets
 
-This section fixes the payload bytes of 21 kinds: `term` (`0x00`) and the forms
+This section fixes the payload bytes of 23 kinds: `term` (`0x00`) and the forms
 of a term other than a number (`0x18` to `0x22`), the results made of terms
 (`0x01`, `0x02`, `0x06`, `0x0A`, `0x0F`), the algebraic numbers (`0x10`,
-`0x11`), and `truth` and `evidence` (`0x23`, `0x24`). The
-[common rules](#common-rules-of-the-payloads) also bind the kinds of
-[part 1](#formal-specification-partition) whose fields are not written out yet. They
-do not bind the containers and iterators of part 2: a value inside one of these is
-written with its tag and, when its kind has one, its length, but without the version
-byte.
+`0x11`), the number fields and their elements (`0x15`, `0x16`), and `truth` and
+`evidence` (`0x23`, `0x24`). The [common rules](#common-rules-of-the-payloads)
+also bind the kinds of [part 1](#formal-specification-partition) whose fields are
+not written out yet: the other results of the algebra, the lists of roots, the
+real sets and the relations. They do not bind the containers and iterators of
+part 2: a value inside one of these is written with its tag and, when its kind
+has one, its length, but without the version byte.
 
 Below, `uint` is an unsigned integer, `int` a signed one, `frac` a signed
 numerator followed by its denominator in lowest terms, and `name` an identifier,
@@ -438,13 +458,16 @@ is a count and then that many names. `[...]` marks an
    polynomial in several shared names writes the exponents of a term as pairs of
    a variable index and a positive exponent.
 7. **Nothing that follows from other fields is written**: no storage cost, no
-   depth, no isolating data, no second copy of a scope. Three fields are
-   exceptions: the truth value of a `query`, which its evidence fixes; the
-   number of arguments of a `call`, which the registry fixes for every function;
-   and the option byte of the residual of a `relation`, which its completeness
-   fixes. The specification puts the first in front of the length; the other two
-   let a payload be read without the registry and without the codes in front of
-   its length. Whether such a field agrees with the others is
+   depth, no isolating data, no second copy of a scope. **A field with only one
+   possible value is not written** either, such as the name of the generator of a
+   number field, which is always `a`. A field that other fields fix only in special
+   cases is always written, such as the index 0 of a rational `real-algebraic`.
+   Three fields are exceptions: the truth value of a `query`, which its evidence
+   fixes; the number of arguments of a `call`, which the registry fixes for every
+   function; and the option byte of the residual of a `relation`, which its
+   completeness fixes. The specification puts the first in front of the length; the
+   other two let a payload be read without the registry and without the codes in
+   front of its length. Whether such a field agrees with the others is
    [checked last](#checks-of-these-payloads). The endpoints of `roots` do not
    follow from its other fields and are written.
 8. **A nested algebraic number** has the fields of `real-algebraic` or
@@ -554,6 +577,8 @@ a payload cannot grow in this way.
 | `series` (`0x0F`) | length, `name` of the variable, `order: uint`, the three fields of the source `function-value`, center (`value`), `[n: uint, n x (exponent: int, coefficient (value))]`, condition (`cond`) |
 | `real-algebraic` (`0x10`) | the own data of `0x19` |
 | `complex-algebraic` (`0x11`) | the own data of `0x1A` |
+| `number-field` (`0x15`) | length, `degree: uint`, `n: uint`, `n x (degree: uint, coefficient: frac)`, embedding code, `index: uint` after the code `0x01` |
+| `field-element` (`0x16`) | length, the fields of `number-field`, `n: uint`, `n x (degree: uint, coefficient: frac)` |
 | `constant` (`0x18`), `algebraic-constant` (`0x19`), `complex-algebraic-constant` (`0x1A`), `symbol` (`0x1B`) | the own data of the shape with this byte |
 | `call` (`0x1C`), `piecewise` (`0x1D`), `formal-call` (`0x1E`), `power` (`0x1F`), `product` (`0x20`), `sum` (`0x21`), `condition` (`0x22`) | length, the own data and the child nodes of the shape with this byte |
 | `truth` (`0x23`), `evidence` (`0x24`) | the code of the [shared range](#shared-result-enum-code-ranges) |
@@ -572,6 +597,18 @@ a payload cannot grow in this way.
 - **Root index.** The index of `0x10` and `0x19` counts the real roots, that of
   `0x11` and `0x1A` all roots, as stated for the
   [algebraic numbers](#erased-polynomials-0x4e-and-algebraic-numbers).
+- **Number fields.** The fields of `number-field` are those of the header of a
+  [`polynomial`](#erased-polynomials-0x4e-and-algebraic-numbers) over a number
+  field: the monic minimal polynomial, whose leading coefficient 1 is not
+  written, as in `0x19`, and the embedding, whose index counts all roots of the
+  polynomial in ascending `(Re, Im)` order. A field may have no embedding. The
+  generator is called `a` whatever the variable was in which the polynomial was
+  factored (see "Fixed generator and canonical remainder convention" under
+  [number fields](../numbers/contract.md#number-fields)). The name is not
+  written, so two fields that were made from the same polynomial in variables of
+  different names have the same encoding. The second table of a `field-element` is
+  its canonical remainder, a polynomial in `a` of a degree below that of the
+  field; the element 0 has the count 0.
 - **Rational values.** In `0x10` and `0x11` a rational number $q$ is the root of
   $x - q$ with the index 0: `01 10 01 FF 01 FF FF 01 01 FF 02 FF FF` is
   $\frac{1}{2}$, and `01 10 01 FF FF FF` is 0, whose polynomial $x$ has no lower
@@ -601,7 +638,13 @@ add their cost in step 6 only.
    and $(1, 16)$ after the exponent of each coefficient has been read and compared
    with the order and with the exponent before it. A query adds $(1, 1)$ at its
    start. The scope that a series does not repeat is added again after the last
-   field. Costs come from the formulas of the component contracts.
+   field. Costs come from the formulas of the component contracts. A number field
+   adds the cost of its leading term after the degree, that of each lower term and
+   of the addition that joins it after the pair, and $(1, \lvert j \rvert + 4)$
+   after an embedding index $j$. A `field-element` adds $(1, 4)$ at its start, then
+   the field, then each term of the element after its pair; the element 0 adds
+   $(1, 4)$ after its count, and an element that is a nonzero constant adds the one
+   byte of the name `a` after its pair.
 4. Bytes that are left in the payload after its last field fail with
    `InvalidEncoding`.
 5. The value is [validated again](#receiving-checks-limits-and-error-mapping).
@@ -610,9 +653,12 @@ add their cost in step 6 only.
    is rebuilt, and before the next term of the payload begins, the term is compared
    with the fields that were read. A canonical term consists of canonical terms, so
    this one pass over the term finds a difference at any node. The minimal
-   polynomial of an algebraic number is factored, and then the root is isolated.
-   This can need more than the value itself: rebuilding $x + y$ needs a
-   `max_exponent` of at least 1 ([TRM-R02](../terms/contract.md#trm-r02)).
+   polynomial of an algebraic number is factored when its degree is at least 2, and
+   then the root is isolated. That of a number field is factored whatever its degree,
+   and no root is isolated: an embedding index only has to be below the degree. A
+   polynomial of degree 1 is irreducible and opens no frame. Validating can need more
+   than the value itself: rebuilding $x + y$ needs a `max_exponent` of at least 1
+   ([TRM-R02](../terms/contract.md#trm-r02)).
    - The bytes alone decide which nodes are rebuilt and compared and in which
      order, and the first step that fails decides the outcome. So a larger limit
      never turns a rejected input into one that exceeds a limit.
@@ -622,10 +668,10 @@ add their cost in step 6 only.
      step. So is `FaultKind::Internal`: it reports a defect of the library,
      which no input is meant to reach, and is not turned into `InvalidEncoding`.
    - Any other fault of a constructor, a term that differs from the one that was
-     read, a reducible polynomial and an index that names no root end step 5.
-     Nothing else is validated again, and step 7 reports the failure. A limit that
-     only the skipped rest would exceed is not reached; one that a node of the
-     differing term exceeds is.
+     read, a reducible polynomial, an index that names no root and an embedding
+     index that is not below the degree end step 5. Nothing else is validated
+     again, and step 7 reports the failure. A limit that only the skipped rest
+     would exceed is not reached; one that a node of the differing term exceeds is.
    - Comparing every node as soon as it is built would read its children again at
      each level above them, since a charge must not depend on [pointer
      identity](../../conventions/public-api.md#8-determinism). Comparing whole terms
@@ -644,18 +690,20 @@ needs the length of the payload before it writes the payload.
 A field is read by its primitive, which checks the spelling and the limit, and
 only then the conditions on it are checked, such as its least value, its order
 among other fields or the form of a name. The numerator and the denominator of a
-fraction are two such fields.
+fraction are two such fields. Each condition that is checked while reading is
+checked as soon as the last field that it needs has been read, after the limits of
+this field and before the cost that the field completes is added.
 
 | Field | Bound | `LimitField` |
 | --- | --- | --- |
 | Numerators and denominators | `max_integer_bits` bits | `IntegerBits` |
-| Degree and root index of an algebraic number, degrees of its lower coefficients | `min(max_exponent, 2^63 - 1)` | `Exponent` |
+| Degree and root index of an algebraic number, degree and embedding index of a number field, degrees of their lower coefficients and of an element | `min(max_exponent, 2^63 - 1)` | `Exponent` |
 | Magnitude of the exponent of a power, order of a derivative | `min(max_exponent, 2^63 - 1)` | `Exponent` |
 | Order of a derivative, after the row above: its bits, since it is a number node | `max_integer_bits` | `IntegerBits` |
 | Order of a series, magnitude of the exponents of its coefficients | `min(max_exponent, floor((2^63 - 1) / 8))` | `Exponent` |
 | Bytes of a name | `max_input_bytes` | `InputBytes` |
 | Count of lower coefficients of `0x19` and `0x1A`, nested or not | `max_input_bytes` | `InputBytes` |
-| Count of lower coefficients of `0x10` and `0x11`; every other count | the nodes that `max_nodes` leaves after the cost added so far | `Nodes` |
+| Count of lower coefficients of `0x10`, `0x11`, `0x15` and `0x16`; every other count | the nodes that `max_nodes` leaves after the cost added so far | `Nodes` |
 
 - Every counted item other than a coefficient of `0x19` or `0x1A` costs at least
   one node, so a count beyond the nodes that are left could not succeed. It is
@@ -669,8 +717,8 @@ fraction are two such fields.
 - **Depth.** A number, a constant and a symbol have depth 1 and every other node
   one more than its deepest child, the symbol and number nodes of a formal call
   included. The depth of a value with several terms is the largest of theirs; a
-  scope adds none. `truth`, `evidence`, `real-algebraic` and `complex-algebraic`
-  have depth 0.
+  scope adds none. `truth`, `evidence`, `real-algebraic`, `complex-algebraic`,
+  `number-field` and `field-element` have depth 0.
 
 **Checked where the field is read**, with `InvalidEncoding`: the spelling of
 every primitive; unassigned codes; a shape byte outside the table or of the
@@ -679,9 +727,13 @@ names of a scope or a substitution, of the degrees of a minimal polynomial, and
 of the exponents of a series; a minimal polynomial of degree 0, and in it a lower
 degree that is not below the degree or a lower coefficient of 0, which is
 rejected when its numerator has been read, without reading the denominator; a mask
-that is none of the 26; the order 0 of a derivative; and an exponent of a series
-that is not less than its order. The coefficients of a product and of a sum may
-be 0, as in the canonical term $0 \cdot x^{-1}$.
+that is none of the 26; the order 0 of a derivative; an exponent of a series
+that is not less than its order; an embedding code other than `0x00` and `0x01`;
+and in the element of a number field a degree that is not above the one before it
+or not below the degree of the field, which is compared with its limit first, and a
+coefficient 0, which is rejected when its numerator has been read, without reading
+the denominator. The coefficients of a product and of a sum may be 0, as in the
+canonical term $0 \cdot x^{-1}$.
 
 **Checked last**, after every limit that decoding reaches (step 5 says where it
 stops), also with `InvalidEncoding`:
@@ -696,8 +748,9 @@ stops), also with `InvalidEncoding`:
   `undefined`, also in the scope of a `function-value`, a `query` or a `series`;
 - a function name that the registry does not hold, a wrong number of arguments,
   and arguments that the constructor of the call rejects;
-- a reducible minimal polynomial, an index that names no root of the kind, and
-  an algebraic constant that the library writes in closed form;
+- a reducible minimal polynomial, also of a number field, an index that names no
+  root of the kind, an embedding index that is not below the degree of the field,
+  and an algebraic constant that the library writes in closed form;
 - a part of a `divrem` or a `gcdex` that is neither a number nor an expanded
   polynomial, two parts in different variables, and a gcd that is neither monic
   nor 0;
@@ -780,6 +833,11 @@ rational $q = n/d$ costs.
   fields of `0x10` and `0x11` take at most 3 times the cost of the number, since
   every pair is a term of the minimal polynomial and the index is less than the
   degree.
+- The fields of `0x15` take at most the cost of the field, and those of `0x16` at
+  most twice the cost of the element: a pair takes at most
+  $\lvert k \rvert + 1 + \mathrm{rb}(c)$ bytes, which the cost of its term
+  covers, and the cost of the additions and of the leading term covers the
+  degree, the counts and the embedding.
 
 The version, the tag and the length take at most 12 bytes, the length being
 below $2^{64}$. **Every encoding of this section therefore has at most
@@ -801,6 +859,9 @@ Every line is a complete encoding; $(N, B)$ is the storage cost, which for
 | `series` | `exp(x)` at 0 to order 2: $1 + x$, condition `true` | `01 0F 2F FF 01 FF 78 02 FF 1C 03 FF 65 78 70 01 FF 1B 01 FF 78 22 01 FF 17 00 FF 01 FF 01 02 FF 00 FF 17 00 01 FF 01 FF 00 01 FF 17 00 01 FF 01 FF 22 01` | $(11, 79)$ |
 | `real-algebraic` | $\sqrt{2}$: $x^2 - 2$, index 1 | `01 10 02 FF 01 FF FF 01 02 FF 01 FF 01 FF` | - |
 | `complex-algebraic` | the real root of $x^3 - 2$, index 2 of all roots | `01 11 03 FF 01 FF FF 01 02 FF 01 FF 02 FF` | - |
+| `number-field` | $\mathbb{Q}(\sqrt 2)$: $x^2 - 2$ with the embedding 1, the root $\sqrt 2$ | `01 15 0D FF 02 FF 01 FF FF 01 02 FF 01 FF 01 01 FF` | $(8, 35)$ |
+| `number-field` | $x^2 + 1$ without an embedding | `01 15 0B FF 02 FF 01 FF FF 00 01 FF 01 FF 00` | $(7, 29)$ |
+| `field-element` | $1 + a$ in $\mathbb{Q}(\sqrt 2)$ as above | `01 16 1C FF 02 FF 01 FF FF 01 02 FF 01 FF 01 01 FF 02 FF FF 00 01 FF 01 FF 01 FF 00 01 FF 01 FF` | $(14, 58)$ |
 | `constant` | $\pi$ | `01 18 00` | $(1, 2)$ |
 | `algebraic-constant` | the real root of $x^3 - x - 1$ | `01 19 03 FF 02 FF FF 01 01 FF 01 FF 01 FF 01 01 FF 01 FF FF` | $(1, 43)$ |
 | `complex-algebraic-constant` | root 1 of $x^3 - x - 1$ | `01 1A 03 FF 02 FF FF 01 01 FF 01 FF 01 FF 01 01 FF 01 FF 01 FF` | $(1, 45)$ |
@@ -823,6 +884,11 @@ The payload of the `sum` reads as follows: `00 03 FF 01 FF` is the constant 3;
 can still be read, but the constructor returns the cores in the order $x$, $y$
 again, so the input fails with `InvalidEncoding`.
 
+In the first row of `number-field` and in that of `field-element` the minimal
+polynomial $x^2 - 2$ costs $(1, 6)$ for $-2$, $(5, 20)$ for $x^2$ and
+$(1, 4)$ for the addition, the embedding $(1, 5)$; the element costs $(5, 19)$ and
+the pair of the two $(1, 4)$.
+
 #### Rejected inputs
 
 The limits are the default ones unless the table names another. The fields of
@@ -838,12 +904,19 @@ the first four rows can be read, so these inputs are rejected last.
 | `01 1B 01 FF 31` | `max_depth` 0 | `InvalidEncoding` | the name `1` is read before the depth is checked |
 | `01 18 00` | `max_depth` 0 | `ResourceLimit(Depth)` | $\pi$ has depth 1 |
 | `01 10 02 FF 01 FF 9B 13 FF 01 02 FF 01 FF FF` | - | `ResourceLimit(Exponent)` | the degree 5000 of a lower coefficient exceeds 4096 before it is compared with the degree 2 |
+| `01 15 0B FF 02 FF 01 FF FF 01 01 FF 01 FF 00` | - | `InvalidEncoding` | $x^2 - 1$ is reducible, rejected last |
+| `01 15 0B FF 02 FF 01 FF FF 01 01 FF 01 FF 00` | `max_frames` 0 | `ResourceLimit(Frames)` | the same input: the polynomial is factored before the value is judged |
+| `01 15 0D FF 02 FF 01 FF FF 01 02 FF 01 FF 01 02 FF` | - | `InvalidEncoding` | the embedding 2 in a field of degree 2, rejected last |
+| `01 15 0E FF 02 FF 01 FF FF 01 02 FF 01 FF 01 9B 13 FF` | - | `ResourceLimit(Exponent)` | the embedding 5000 exceeds 4096 before it is compared with the degree |
+| `01 15 0B FF 02 FF 01 FF FF 01 02 FF 01 FF 02` | - | `InvalidEncoding` | `0x02` is no embedding code |
+| `01 16 16 FF 02 FF 01 FF FF 01 02 FF 01 FF 01 01 FF 01 FF 02 FF 00 01 FF 01 FF` | - | `InvalidEncoding` | the element $a^2$ in a field of degree 2, rejected when its degree is read |
+| `01 16 14 FF 02 FF 01 FF FF 01 02 FF 01 FF 01 01 FF 01 FF FF 00 FF 04 FF` | `max_integer_bits` 2 | `InvalidEncoding` | the element has the coefficient 0, rejected before the 3 bits of its denominator 4 are read |
 | `01 00 19 FF 21 00 FF 01 FF 02 FF 00 01 FF 01 FF 00 01 FF 01 FF 1B 01 FF 78 1B 01 FF 79` | `max_nodes` 2, `max_exponent` 0 | `ResourceLimit(Nodes)` | $x + y$ costs $(3, 6)$, which is checked before it is rebuilt |
 
 ### Wire length and storage cost
 
 The wire length of a value is at most a constant times its storage cost plus a
-constant for its fields of fixed width; for the kinds of terms the constants are
+constant for its fields of fixed width; for the payload layouts the constants are
 [3 and 12](#length-of-these-encodings). Two rules of the payloads make this hold:
 
 - The multivariate kinds (`0x0C`, `0x0D`, `0x0E`) write the exponents of a term
@@ -1022,7 +1095,7 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
 
   | Integer | Bound | `LimitField` |
   | --- | --- | --- |
-  | Degree, root index, exponent of a power, order of a derivative | `min(max_exponent, 2^63 - 1)` | `Exponent` |
+  | Degree, root index, embedding index, exponent of a power, order of a derivative | `min(max_exponent, 2^63 - 1)` | `Exponent` |
   | Order of a series and the exponents of its coefficients | `min(max_exponent, floor((2^63 - 1) / 8))` | `Exponent` |
   | Modulus of a prime field | `min(max_integer_bits, 32)` bits | `IntegerBits` |
   | Requested, working and ball bits; the bits of a `precision` plus its maximum guard | `min(max_integer_bits, 2^32 - 1)` | `IntegerBits` |
@@ -1107,10 +1180,13 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
     a limit and otherwise only breaks a
     [condition checked after every limit](#values-that-the-library-can-hold) fails
     with `ResourceLimit`. Validating one value of the [first
-    part](#formal-specification-partition) again stops at the first term or number
-    that the library cannot hold. A limit that only the rest of this value would
-    exceed is not reached, so an input with this value alone fails with
-    `InvalidEncoding`, under every larger limit too.
+    part](#formal-specification-partition) again stops at the first term, number or
+    number field that the library cannot hold. A limit that only the rest of this
+    value would exceed is not reached, so an input with this value alone fails with
+    `InvalidEncoding`, under every larger limit too. A `polynomial` validates its
+    ring before it reads the variable and the terms, and a composite modulus or a
+    number field that does not exist does not stop reading them: a term beyond a
+    limit is still reported.
 - **Exact error mapping.** Decoder rejections map strictly to four library
   error outcomes (never panicking and never returning `FaultKind::Internal`):
   - `ErrorKind::ResourceLimit` (with the corresponding `LimitField`): declared
@@ -1160,24 +1236,56 @@ the [order for every kind](#receiving-checks-limits-and-error-mapping):
   - A `binary64` reads its eight bytes, rejects a non-finite pattern, and
     checks the storage $(1, 8)$, for one unit in `Binary64Value::from_bits`
     and one in `Value::from_binary64`.
-  - A kind of [terms, algebraic numbers and term results](#checks-of-these-payloads)
-    follows the steps listed there. Reading its fields charges one unit for the
+  - A [numerical value](#numerical-values-0x40-to-0x43) reads its fields, for one
+    unit for the reduction of each fraction and the work of comparing the endpoints
+    of a ball. `Value::from_atom` then checks its storage, for one unit.
+  - A `polynomial` reads its fields in the
+    [order stated above](#receiving-checks-limits-and-error-mapping), for one unit
+    for the reduction of each fraction, the primality test of a prime modulus and the
+    validation of a number field, whose charges are listed below. After the last byte
+    the constructors of the coefficients, of the ring and of the polynomial build the
+    value, with their own charges.
+  - A kind of the [payload layouts](#checks-of-these-payloads) follows the steps
+    listed there. Reading its fields charges one unit for the
     reduction of each fraction. Validating charges one unit per node, the charges of
     the constructor of the node, and, for comparing each term with the bytes when it
-    is complete, those of writing it. A scope charges one unit per entry. An
-    algebraic number or constant charges the factorization of its polynomial and the
-    isolation of its root.
+    is complete, those of writing it. A scope charges one unit per entry. A
+    `field-element` adds one unit per term of its remainder and one for each of its
+    two constructors.
+  - **Minimal polynomials.** The minimal polynomial of a number field, and that of an
+    algebraic number or constant when its degree is at least 2, is built before it is
+    factored: two units for its ring, one per term with the leading one, and one for
+    the polynomial. Then its factorization charges.
+    - A number field that exists adds the same amount again for its constructor: two
+      units for the ring of the generator, one per term and one for the field.
+    - An algebraic number or constant adds the isolation of the roots, when the
+      polynomial is irreducible, and one unit for comparing the endpoints of a real
+      root or two for the box of a non-real one.
+    - The polynomial of an algebraic number or constant of degree 1 is neither built
+      nor factored, and no root is isolated: its rational charges one unit for the
+      negation of the lower coefficient, none when the number is 0, one for the real
+      number, and one more when the kind is a complex one.
 
   Then bytes after the payload are rejected. The last step compares a given
   digest, for one more unit per byte, or verifies a verifiable result; an error
   of the verifier, such as a request failure, is returned as it is.
 - **Encoding** makes the checks of the bits, the depth and the storage first.
-  For a kind of terms, algebraic numbers or term results it writes the payload into
-  a buffer of its own, which `max_input_bytes` bounds when the payload has a length,
-  and reads the fields once as the decoder does, so both sides make the same checks
-  in the same order. Writing charges one unit per node, per entry of a scope and per
-  term of the minimal polynomial of an algebraic number, and $W(x)$, stated below,
-  for each integer; reading charges one unit per byte and one per fraction.
+  For a kind of the payload layouts and for a numerical value it writes the payload
+  into a buffer of its own, which `max_input_bytes` bounds when the payload has a
+  length, and reads the fields once as the decoder does, so both sides make the same
+  checks in the same order. A `complex-algebraic` is the exception: its fields are
+  written and read twice, with the charges of both passes, and between the two a real
+  irrational one isolates all roots of its polynomial to find the index of the wire,
+  for two units for the ring and the charges of the isolation. Writing charges one
+  unit per node and per entry of a scope, and $W(x)$, stated below, for each integer.
+  Taking the minimal polynomial out of an irrational algebraic number charges one unit
+  per term with the leading one; a rational one charges one unit for a negation, and
+  none when it is 0. Reading charges one unit per byte and what the decoder charges
+  for the fractions and the endpoints.
+  A `polynomial` is not written twice: each field is compared with its limit in the
+  order of the wire, for one unit per written term, also in a minimal polynomial and
+  in a coefficient over a number field. Encoding validates no modulus and no minimal
+  polynomial again.
 
   Encoding then writes into a buffer that never grows beyond the output that is
   left. Before it converts an integer $x$, it checks that the
@@ -1207,19 +1315,20 @@ the [order for every kind](#receiving-checks-limits-and-error-mapping):
 
 The definitions of `verification/Kalyx/Spec/Encoding/` for
 [part 1](#formal-specification-partition) correspond to the functions of
-`src/encoding.rs` and `src/encoding/`; the code does not cover part 2 yet:
+`src/encoding.rs` and `src/encoding/`; the code covers 30 of the 44 kinds of part 1
+and nothing of part 2 yet:
 
 | Specification | Rust | Notes |
 | --- | --- | --- |
 | `Rejection.invalid`, `.unverified`, `.unsupported`, `.resourceLimit` | `FaultKind::InvalidEncoding`, `VerificationFailure`, `Unsupported`; `ErrorKind::ResourceLimit` with its `LimitField` | |
-| `charge` | `Context::check_storage` in `Term::number`, `Binary64Value::from_bits`, `Value::from_atom` and `PayloadReader::add`, at the start of `read_payload`, and in `rejected_number` and `join_leaf` | The nodes are reported before the bytes. `read_payload` starts with the least cost of a value, and `PayloadReader::add` compares the sum of what was read. The last two serve a leaf that no value has. |
+| `charge` | `Context::check_storage` in `Term::number`, `Binary64Value::from_bits`, `Value::from_atom` and `CostMeter::add`, at the start of `read_payload`, and in `rejected_number` and `join_leaf` | The nodes are reported before the bytes. `read_payload` starts with the least cost of a value, and `CostMeter::add` compares the sum of what was read, in a payload and in a `polynomial`. The last two serve a leaf that no value has. |
 | `sentinel`, `digitBase` | `TERMINATOR`, `RADIX` | |
 | `encodeNat` | `Writer::natural`, `Writer::size`, `Integer::to_base255_digits` | |
 | `digitCount`, `bitCap` | `digit_count`, `digit_cap` | |
 | `readDigits`, `readCapped` | `scan_digits`, `Reader::digits` | |
 | `readField`, `readSize` | `Reader::size`, `Reader::bounded_size`, `Reader::count` | `bounded_size` adds a fixed width, and `count` leaves out the nodes that are in use. |
-| `readNatBits` | `Reader::natural`, `Integer::from_base255_digits` | |
-| `encodeInt`, `decodeInt` | `Writer::integer`, `Reader::integer`, `Reader::coefficient` | `coefficient` reads the numerator with the flag `nonzero`, for a minimal polynomial. |
+| `readNatBits` | `Reader::natural`, `Reader::bounded_natural`, `Integer::from_base255_digits` | `bounded_natural` adds the 32 bits of a prime modulus. |
+| `encodeInt`, `decodeInt` | `Writer::integer`, `Reader::integer`, `Reader::coefficient` | `coefficient` reads the numerator with the flag `nonzero`, for a minimal polynomial, an element of a number field and a `polynomial`. |
 | `encodeFraction`, `decodeFraction`, `RawFraction.reduce` | `Writer::rational`, `Reader::rational`, `Rational::new` | A `Rational` is always reduced. |
 | `encodeU64BE`, `decodeU64BE`, `readBytes` | `Writer::u64_big_endian`, `Reader::u64_big_endian`, `Reader::take` | |
 | `validIdent`, `encodeIdent`, `decodeIdent` | `is_identifier`, `Writer::identifier`, `Reader::identifier` | The reserved names are left to the kinds that hold a name. |
@@ -1228,17 +1337,23 @@ The definitions of `verification/Kalyx/Spec/Encoding/` for
 | `encodeMathState`, `decodeMathStateByte`, and the pairs of `Truth`, `Evidence`, `Completeness` and `Guarantee` | `math_state_code`, `math_state_from_code`, and the pairs `truth_*`, `evidence_*`, `completeness_*` and `guarantee_*` | |
 | `StoredKind.byte`, `StoredKind.ofByte` | `StoredClass::code`, `stored_class_from_code` | |
 | `ReservedSlot.ofTag?`, `isPart1DataTag`, `classifyTopTag` | `resolve_constructible_tag`, `covered_kind` | `0x4F` (`assumption-scope`) is a tag of the specification that the Rust registry does not hold until the session environment registers it; until then it is unassigned, `FaultKind::InvalidEncoding`. |
-| `Part1Value.checkClassFits`, `Part1Value.FitsBody` | `admitted_payload`, `admitted_number`, `write_payload`, `write_leaf`; in decoding `Reader::natural`, `Term::number`, `read_payload` and `read_leaf` | Both sides check the bits and the depth. A `number` has depth 1, so it needs `max_depth` $\ge 1$; a `binary64` has depth 0. For the kinds of terms and algebraic numbers both sides run the same functions. |
-| `wireLimits` | `Reader::bounded_size`, `Reader::exponent` with `EXPONENT_WIDTH` and `MAX_SERIES_POWER` | The [fixed widths](#receiving-checks-limits-and-error-mapping) of the bits, the guards and the iterations come with the kinds that hold such an integer. |
-| `Reval.accept` | `rebuild`, `is_acceptable` and the constructors that `join_structured` calls | The [parameter](#parameter-for-the-parts-outside-the-specification) has no part in `number` and `binary64`. |
+| `Part1Value.checkClassFits`, `Part1Value.FitsBody` | `admitted_payload`, `admitted_number`, `write_payload`, `write_leaf`; in decoding `Reader::natural`, `Term::number`, `read_payload` and `read_leaf` | Both sides check the bits and the depth. A `number` has depth 1, so it needs `max_depth` $\ge 1$; a `binary64` has depth 0. For the kinds of the payload layouts and the numerical values both sides run the same functions. For a `polynomial`, `check_polynomial` compares its fields in the order in which `read_polynomial` reads them. |
+| `wireLimits` | `Reader::bounded_size`, `Reader::amount`, `Reader::degree`, `Reader::exponent` with `EXPONENT_WIDTH` and `MAX_SERIES_POWER`; `BITS_WIDTH`, `PRIME_WIDTH` | The [fixed widths](#receiving-checks-limits-and-error-mapping). The maximum guard of a `precision` counts on top of its bits. |
+| `readPrecision`, `readRealBall`, `readComplexBall`, `readRoundedReal`, `readBits` | `read_precision`, `read_real_ball`, `read_complex_ball`, `read_rounded_real`, `read_bits`, `read_positive_bits` | |
+| `RawFraction.representable`, `RoundingMode.allows` | `Rational::is_dyadic_within`, `Rounding::allows` | |
+| `RoundingMode.ofByte`, `NumericMethod.ofByte`, `decodeRelationByte` and their encoders | `rounding_from_code`, `method_from_code`, `ordering_from_code`, and the functions `*_code` | |
+| `encodeErasedPoly`, `encodePolyTerms` | `write_polynomial`, `write_pairs` | |
+| `decodeErasedPoly`, `decodePolyTail`, `decodePolyTerms`, `decodeModCoeff`, `decodeNfCoeff` | `read_polynomial`, `read_ring`, `WirePolynomial::read_pairs`, `WirePolynomial::read_coefficient` | The cost is compared after the header, after each term and after the name of a variable that no term has charged. |
+| `encodeAlgMinPoly`, `decodeAlgMinPoly`, `decodeNfTerms`, `encodeEmbedding`, `decodeEmbedding` | `write_monic`, `write_terms`, `write_embedding`, `read_field`, `read_terms` | Shared by `polynomial`, `number-field` and `field-element`; the algebraic numbers use the first two and `read_terms`. |
+| `Reval.accept` | `rebuild`, `PlainFields::validate`, `is_acceptable` and the constructors that `join_structured` calls | The [parameter](#parameter-for-the-parts-outside-the-specification) has no part in `number` and `binary64`. |
 | `Reval.cost`, `Reval.depth` | `TermPart::cost`, `TermPart::levels`, `PayloadReader` | Sums of the node formulas of the terms while the payload is read. They equal `Value::storage` and the depth of the value. |
 | `Reval.over` | `read_payload` | The first limit that a field, a depth or a cost exceeds. |
-| `Reval.recheck` | `rebuild`, `RealAlgebraic::from_identity`, `ComplexAlgebraic::from_identity` | The prime modulus and the minimal polynomial of a number field come with `polynomial`. |
-| `Reval.irreducible`, `Reval.root` | `RootIdentity::irreducible_polynomial`; the two `from_identity` | `None` for a reducible polynomial and for an index without a root. |
+| `Reval.recheck` | `rebuild`, `RealAlgebraic::from_identity`, `ComplexAlgebraic::from_identity`, `decoded_number_field`, `PrimeField::new` | The last two for the header of a `polynomial`, and `decoded_number_field` also for `number-field` and `field-element`. |
+| `Reval.irreducible`, `Reval.root` | `RootIdentity::irreducible_polynomial`, `decoded_number_field`; the two `from_identity` | `None` for a reducible polynomial, for an index without a root and for an embedding index that is not below the degree. |
 | `Reval.isolate` | `isolate_real_roots`, `isolate_irreducible_complex_roots` | The endpoints that they find are charged by `RealAlgebraic::storage` and `ComplexAlgebraic::storage`. |
 | `Part1Value.checkRecheck`, `Part1Value.RecheckFits` | `rebuild`, `read_leaf_value` | Nothing of a `number` or a `binary64` is validated again. |
-| `Accepted` | `accepted`, `settled` | It holds for every `number` and every `binary64`. A part that no value has is kept as `None` until the limits have been checked. |
-| `Part1Value.cost`, `ratCost`, `algMinPolyCost` | `StorageCost` of `Rational`, `Term`, `Binary64Value` and `Value`; `RootIdentity::storage` | `RootIdentity::storage` is the cost without isolating data, for a number that is rejected. |
+| `Accepted` | `accepted`, `settled`, `NumericAtom::is_acceptable`, `WirePolynomial::join` | It holds for every `number` and every `binary64`. A part that no value has is kept as `None` until the limits have been checked. |
+| `Part1Value.cost`, `ratCost`, `algMinPolyCost` | `StorageCost` of `Rational`, `Term`, `Binary64Value`, of the numerical types, of `ErasedPolynomial`, `NumberField` and `FieldElement`, and of `Value`; `RootIdentity::storage`; `added_cost` while terms are read | `RootIdentity::storage` is the cost without isolating data, for a number that is rejected. |
 | `encodeBody`, `encode`, `encodeChecked`, `encodeIn` | `write_content`, `write_encoding`, `encode_value` | The parameter `held`, the storage cost of the value at hand, is `Value::storage`. |
 | `encodeStored`, `encodeStoredChecked`, `encodeStoredIn` | `write_encoding`, `encode_stored` | The parameter `held` is `Value::storage` of the payload. |
 | `decodeValue`, `decodeBody`, `decode`, `decodeIn` | `read_version`, `read_value`, `read_structured`, `decode_value` | |
@@ -1272,22 +1387,31 @@ The unit tests in `src/encoding/tests.rs` and
 `src/encoding/boundary_tests.rs` cover what is implemented: the byte examples
 of `verification/Kalyx/SpecTests/Encoding/Tests.lean` for the primitives,
 `number`, `binary64` and stored values; one test per rejected spelling; the
-five code tables; and, for a `number` of 4,000 bits and the `binary64` value
+five shared code tables and those of the numerical fields; one value of each of the
+44 kinds other than the collections, of which 30 round trip and 14 are
+`Unsupported`; and, for a `number` of 4,000 bits and the `binary64` value
 $-0.0$, the exact limits and one less, cancellation at every charge, a passed
 deadline, the state after a failure, and 256 fixed-seed random values with
 mutated encodings.
 
-`src/encoding/term_tests.rs` covers the kinds of terms, algebraic numbers and term
-results: for each of the 21 kinds two orders of construction with one encoding and
-a round trip, every example and every rejected input of
-[their layouts](#payload-layouts-of-terms-algebraic-numbers-and-term-results), and
-one test per condition that is checked last.
+`src/encoding/term_tests.rs` covers the kinds of the payload layouts, the numerical
+values and `polynomial`: for each of these 28 kinds two orders of construction with
+one encoding and a round trip. For the terms, the algebraic numbers and the results
+made of terms it has every example and every rejected input of
+[their layouts](#payload-layouts-of-terms-algebra-roots-and-sets), and
+one test per condition that is checked last. `src/encoding/numeric_tests.rs` and
+`src/encoding/polynomial_tests.rs` do the same for the numerical values, and for
+polynomials over each of the five rings, number fields and their elements, and add
+the [order of the checks](#receiving-checks-limits-and-error-mapping).
 `src/encoding/term_boundary_tests.rs` holds the boundaries of a term with every
-compound shape, of a sum of the largest depth, of a real and a complex root and of
-a series; the [laws of `Reval`](#parameter-for-the-parts-outside-the-specification);
-inputs with a term that is not canonical under every amount of work;
-decoding while a frame is open; and 256 fixed-seed random values of these kinds with
-mutated encodings.
+compound shape, of a sum of the largest depth, of a real and a complex root, of
+a series, of a polynomial of three terms over $\mathbb{Q}(\sqrt 2)$, of a complex
+enclosure and of an element of a number field; the storage cost that the encoder,
+the decoder and the value model share for the numerical values, the number fields
+and polynomials with and without terms; the
+[laws of `Reval`](#parameter-for-the-parts-outside-the-specification); inputs with a
+term that is not canonical under every amount of work; decoding while a frame is
+open; and 256 fixed-seed random values of these kinds with mutated encodings.
 
 When all value kinds are implemented, the test suites must cover:
 
@@ -1361,8 +1485,8 @@ The statements quantify over every such parameter. An implementation of the
 encoding supplies one and shows the laws for it, by proof or by test, with the
 cost formulas that the component contracts give for the 28 kinds.
 
-For the kinds of
-[terms, algebraic numbers and term results](#payload-layouts-of-terms-algebraic-numbers-and-term-results)
+For the kinds of the
+[payload layouts](#payload-layouts-of-terms-algebra-roots-and-sets)
 the code supplies it, and tests in `src/encoding/term_boundary_tests.rs` show the
 laws on one value of each kind and on rejected inputs:
 
@@ -1400,7 +1524,8 @@ Part 1 registers 15 statements in `verification/statements.json` under the
 ### Registered Part 2 statements
 
 Part 2 registers 12 statements in `verification/statements.json` under the same lane.
-All 12 are planned. Like those of Part 1 they hold for every
+Nine are proved; `CompositeCostAgreement`, `IteratorCanonicalStages` and
+`IteratorResumption` are planned. Like those of Part 1 they hold for every
 [parameter](#parameter-for-the-parts-outside-the-specification) `Reval`:
 
 | Statement of `Kalyx.Statements.Encoding` | Content |
@@ -1439,13 +1564,7 @@ error-kind monotonicity.
 
 ## Current deviations
 
-- **Formulas ahead of the code.** Every value kind has an exact storage cost
-  formula in its component contract, so the storage-cost constant deviation of
-  `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/stable-encoding/contract.md`
-  does not apply to kalyx. For 10 kinds the library has no `StorageCost` yet, and
-  the contract fixes the formula first: six
-  [results of the algebra](../algebra/contract.md#storage-cost-of-a-stored-result)
-  (`0x03`, `0x07`, `0x08`, `0x09`, `0x0D`, `0x0E`), a
-  [multivariate ring and polynomial](../multivariate/contract.md#rules) (`0x0B`,
-  `0x0C`), and the [two balls](../numerical/contract.md#charging-formulas) (`0x41`,
-  `0x42`).
+None. Every value kind has an exact storage cost formula in its component contract,
+so the storage-cost constant deviation of
+`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/stable-encoding/contract.md`
+does not apply to kalyx.

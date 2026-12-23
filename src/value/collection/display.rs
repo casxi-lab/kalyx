@@ -100,7 +100,11 @@ fn write_name(
 
 /// Appends the decimal text of an integer, after checking its bits against
 /// `max_integer_bits`, which bounds the work of the conversion.
-fn write_integer(integer: &Integer, out: &mut String, context: &mut Context) -> Result<()> {
+pub(super) fn write_integer(
+    integer: &Integer,
+    out: &mut String,
+    context: &mut Context,
+) -> Result<()> {
     context.check(LimitField::IntegerBits, integer.bits())?;
     push_charged(out, &integer.to_string(), context)
 }

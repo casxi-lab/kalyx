@@ -133,8 +133,9 @@ pub enum FaultKind {
     /// element; the methods of a coefficient field assume that their
     /// elements belong to the receiver and do not report it.
     VariableMismatch,
-    /// An interval with reversed endpoints (`lower > upper`) or a
-    /// non-positive refinement width (`max_width <= 0`).
+    /// An interval with reversed endpoints (`lower > upper`), a slice whose
+    /// start lies after its end, a non-positive refinement width
+    /// (`max_width <= 0`) or an iteration in steps of zero.
     InvalidInterval,
     /// Facts about a symbol are inconsistent, or two assumption scopes
     /// disagree on a symbol.

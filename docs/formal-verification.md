@@ -48,11 +48,11 @@ hand-written Lean: today the qualification proofs and the definitions that
 they use, and the specifications of the coefficient fields, of the term core,
 of the polynomials and of the multivariate polynomials with their statements,
 replays and the theorems of their statements, whose state
-`verification/statements.json` records (273 proved statements and 31 planned
-ones: 12 about collection values and iterators in the value encoding, 1 about
-the unified limits and the session assignment in the value model, 6 about
-the refinement of the result-state core and 12 about the error-free
-transformations, the bit patterns and the normalization of binary64 numbers).
+`verification/statements.json` records (283 proved statements and 21 planned
+ones: 3 about the costs of collection values and about iterators in the value
+encoding, 6 about the refinement of the result-state core and 12 about the
+error-free transformations, the bit patterns and the normalization of binary64
+numbers).
 `verification/open.json` holds 67 open obligations across the five carried A3
 target components (45 targeted at release `0.3` and 22 deferred to release
 `0.4`); `cargo xtask formal check` checks those tables, `open.json` (up to
@@ -71,8 +71,8 @@ Release 0.3 synchronizes the proof tooling, closes the sharded proof gate, and
 updates the carried open obligations to function-level `0.3` and `0.4` stages.
 No Rust implementation code is proved at tier A3 yet
 (`verification/targets.json` is empty, with 0 registered proof targets).
-`verification/statements.json` registers 273 proved statements and
-31 planned statements (`sorry` count 31, statement hash
+`verification/statements.json` registers 283 proved statements and
+21 planned statements (`sorry` count 15, statement hash
 `4b8ad97013bcc31f354a53b24ae6125c78b94716`) across the registered
 specifications. An A2 component is described as "specification checked", never
 as "verified". Composition and linking theorems (tier A4) remain unassigned
@@ -93,8 +93,8 @@ and unclosed.
 | Multivariate polynomials and monomial orders (`multivariate`) | A2 (specification checked; 30 proved statements in `Kalyx.Proofs.Multivariate.*`) | A3 planned for monomial orders: 1 open entry at `0.3` ([multivariate contract](components/multivariate/contract.md#open-obligations)) |
 | Numerical kernel and evaluation framework (`numerical`) | Kernel implemented (`src/numerical.rs`, `src/numerical/`, checked by `subset`); evaluation framework planned | Target tiers in release `0.3`: A2 for inclusion, A1 for the framework, A3 for the series summer (not yet registered in `targets.json` or `inventory::RATCHET`; [numerical contract](components/numerical/contract.md)) |
 | binary64 scalars (`binary64`) | Core modules implemented (`src/binary64.rs`, `error_free.rs`, `directed.rs`, `normalize.rs` and `primitive.rs`, checked by `subset`; a proof target cuts the functions of `primitive.rs` that its code calls); remaining scalar operations and public API planned | Target tiers in release `0.3`: A1 overall with A3 upgrades for four scalar cores in five targets (`binary64-eft` and `binary64-positive-normalization`, registered as planned; `binary64-directed`, `binary64-interval` and `binary64-double-double`, not yet registered; [binary64 contract](components/binary64/contract.md)) |
-| Value model, collection values and controlled iteration (`value`) | Value model, collection values with their operations and display, and the first part of controlled iteration implemented (`src/value.rs`, `src/value/`); the values of collection literals and the rest of controlled iteration planned | Target tiers in release `0.3`: A2 for the value model, A1 overall with A3 upgrade for the collection tree and text core (not yet registered; [value contract](components/value/contract.md)) |
-| Stable value encoding and digests (`encoding`) | Internal SHA-256 wrapper (`src/digest.rs`) and the encoding framework with the kinds `number` and `binary64` (`src/encoding.rs`, `src/encoding/`, checked by `subset`) implemented; the other value kinds planned | Target tier in release `0.3`: A2 ([encoding contract](components/encoding/contract.md)) |
+| Value model, collection values and controlled iteration (`value`) | Value model, collection values with their operations and display, and iterators without a function as values implemented (`src/value.rs`, `src/value/`); the values of collection literals and the steps of iterators planned | Target tiers in release `0.3`: A2 for the value model, A1 overall with A3 upgrade for the collection tree and text core (not yet registered; [value contract](components/value/contract.md)) |
+| Stable value encoding and digests (`encoding`) | Internal SHA-256 wrapper (`src/digest.rs`) and the encoding framework with the 30 value kinds that the **Status** paragraph of the contract lists (`src/encoding.rs`, `src/encoding/`, checked by `subset`) implemented; the other value kinds planned | Target tier in release `0.3`: A2 ([encoding contract](components/encoding/contract.md)) |
 | Reproducible random streams (`random-stream`) | Planned for release `0.3` (no Rust module yet) | Target tier in release `0.3`: A1 for generator/sampling, with wire encoding specified at A2 alongside `encoding` ([random-stream contract](components/random-stream/contract.md)) |
 
 See [architecture](architecture.md#components) for first production callers
@@ -239,7 +239,7 @@ and expanded open-obligation counts are in
 | `verification/lanes.json` | Schema-1 lane partition of the hand-written Lean into four component lanes (`fields`, `terms`, `polynomials`, `multivariate`, with each lane holding its own two-segment `Statements`, `SpecTests` and (for `fields`) `Proofs` modules), budgeted at 600 s, 900 s, 840 s and 780 s respectively from hosted run `50396935367` (`9a99347d4a64afe80d99245eda5312d9c2f92fa3`) |
 | `verification/shards.json` | Schema-1 shard measurement record holding `qualification` and all four component lanes (`lane/fields`, `lane/terms`, `lane/polynomials`, `lane/multivariate`), populated from hosted run `50396935367` (commit `9a99347d4a64afe80d99245eda5312d9c2f92fa3`) |
 | `verification/waivers.json` | Schema-1 registry of time-bounded target waivers; empty (0 entries) |
-| `verification/statements.json` | The statement hash (`4b8ad97013bcc31f354a53b24ae6125c78b94716`) and the 273 proved and 31 planned statements of the registered specifications ([statements and proofs](#statements-and-proofs)) |
+| `verification/statements.json` | The statement hash (`4b8ad97013bcc31f354a53b24ae6125c78b94716`) and the 283 proved and 21 planned statements of the registered specifications ([statements and proofs](#statements-and-proofs)) |
 | `verification/open.json` | The 67 open obligations (45 at stage `0.3`, 22 at stage `0.4`) that the contracts of the five carried A3 target components list, generated by `cargo xtask formal check --write` ([module list](#module-list)) |
 | `xtask/src/formal/` | The commands of `cargo xtask formal` |
 | `xtask/src/subset.rs` | The `subset` step of `cargo xtask check` |

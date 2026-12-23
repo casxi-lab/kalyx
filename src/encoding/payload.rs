@@ -11,15 +11,26 @@
 //! with the bytes before it begins the next one. The encoder writes the fields
 //! with [`write_payload`] and reads them once with [`read_payload`], so both
 //! sides make the same checks in the same order.
+//!
+//! A number field and its elements have no nodes: their fields are read by
+//! [`fields`](super::fields), and [`PlainFields::validate`] factors the minimal
+//! polynomial again.
 
 use crate::assumptions::Assumptions;
+use crate::coefficient::NumberField;
 use crate::context::Storage;
 use crate::functions::MAX_SERIES_POWER;
+use crate::polynomial::ZERO_COST;
+use crate::real_roots::decoded_number_field;
 use crate::term::{CondShape, Term, TermPart};
 use crate::{
     Context, Error, ErrorKind, Evidence, FaultKind, LimitField, LimitScope, Result, Truth,
 };
 
+use super::fields::{
+    CostMeter, FieldParts, SparseTerms, add_constant_name, read_field, read_terms, write_embedding,
+    write_monic, write_terms,
+};
 use super::invalid;
 use super::reader::Reader;
 use super::terms::{
@@ -43,6 +54,10 @@ const SCOPE_COST: Storage = Storage::new(1, 8);
 /// The storage cost of a coefficient of a series besides its term.
 const COEFFICIENT_COST: Storage = Storage::new(1, 16);
 
+/// The storage cost of an element of a number field besides its field and its
+/// remainder.
+const PAIR_COST: Storage = Storage::new(1, 4);
+
 /// A kind whose payload begins with its length.
 #[derive(Clone, Copy)]
 pub(super) enum StructuredKind {
@@ -55,6 +70,8 @@ pub(super) enum StructuredKind {
     FunctionValue,
     Query,
     Series,
+    NumberField,
+    FieldElement,
 }
 
 /// One field of a payload.
@@ -76,6 +93,12 @@ enum PayloadField {
     DecisionCost,
     /// No bytes: the cost of the scope, which the value holds twice.
     SecondScopeCost,
+    /// The minimal polynomial and the embedding of a number field.
+    FieldFields,
+    /// The remainder of an element of the number field before it.
+    Remainder,
+    /// No bytes: the cost of the pair of a number field and its element.
+    PairCost,
 }
 
 /// The class of a node.
@@ -122,6 +145,12 @@ const fn payload_fields(kind: StructuredKind) -> &'static [PayloadField] {
             PayloadField::Node(Condition),
             PayloadField::SecondScopeCost,
         ],
+        StructuredKind::NumberField => &[PayloadField::FieldFields],
+        StructuredKind::FieldElement => &[
+            PayloadField::PairCost,
+            PayloadField::FieldFields,
+            PayloadField::Remainder,
+        ],
     }
 }
 
@@ -141,6 +170,12 @@ pub(super) struct PlainFields {
     /// The exponents of the coefficients of an evaluated series, in strictly
     /// ascending order.
     pub(super) exponents: Option<Vec<i64>>,
+    /// The minimal polynomial and the embedding of a number field.
+    pub(super) field: Option<FieldParts>,
+    /// The number field of `field`, once it was validated and when it exists.
+    pub(super) valid_field: Option<NumberField>,
+    /// The remainder of an element of the number field.
+    pub(super) element: Option<SparseTerms>,
 }
 
 impl PlainFields {
@@ -153,7 +188,31 @@ impl PlainFields {
             variable: String::new(),
             order: 0,
             exponents: None,
+            field: None,
+            valid_field: None,
+            element: None,
         }
+    }
+
+    /// Validates again the parts that are no terms: the minimal polynomial of a
+    /// number field is factored. A field that does not exist stays without its
+    /// `valid_field`.
+    ///
+    /// # Errors
+    ///
+    /// `ResourceLimit` when the factorization exceeds a limit; `Fault(Internal)`
+    /// for a broken invariant; and the request failures of the charges.
+    pub(super) fn validate(&mut self, context: &mut Context) -> Result<()> {
+        if let Some(parts) = &self.field {
+            let minimal = &parts.minimal;
+            self.valid_field = decoded_number_field(
+                &minimal.degrees,
+                &minimal.coefficients,
+                parts.embedding,
+                context,
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -248,7 +307,20 @@ fn write_field(
                 write_coefficients(exponents, terms, writer, context)
             }
         },
-        PayloadField::DecisionCost | PayloadField::SecondScopeCost => Ok(()),
+        PayloadField::DecisionCost | PayloadField::SecondScopeCost | PayloadField::PairCost => {
+            Ok(())
+        }
+        PayloadField::FieldFields => match &fields.field {
+            Some(FieldParts { minimal, embedding }) => {
+                write_monic(&minimal.degrees, &minimal.coefficients, writer, context)?;
+                write_embedding(*embedding, writer, context)
+            }
+            None => Err(broken("a payload without its number field")),
+        },
+        PayloadField::Remainder => match &fields.element {
+            Some(element) => write_terms(&element.degrees, &element.coefficients, writer, context),
+            None => Err(broken("a payload without its element")),
+        },
     }
 }
 
@@ -314,9 +386,9 @@ struct NodeRun {
 /// The state of the reading of one payload.
 struct PayloadReader<'a> {
     reader: Reader<'a>,
-    /// The storage cost of what was read, saturating at `u64::MAX`.
-    cost: Storage,
-    /// The part of `cost` that the scope added.
+    /// The storage cost of what was read.
+    meter: CostMeter,
+    /// The part of the cost that the scope added.
     scope_cost: Storage,
     /// The nodes still to come, the next ones last.
     pending: Vec<NodeRun>,
@@ -341,7 +413,7 @@ pub(super) fn read_payload(
     context.check_storage(LEAST_COST, LimitScope::Value)?;
     let mut state = PayloadReader {
         reader: Reader::new(payload),
-        cost: Storage::ZERO,
+        meter: CostMeter::comparing(),
         scope_cost: Storage::ZERO,
         pending: Vec::new(),
         nodes: Vec::new(),
@@ -362,8 +434,7 @@ pub(super) fn read_payload(
 impl PayloadReader<'_> {
     /// Adds `cost` and checks the sum, the nodes before the bytes.
     fn add(&mut self, cost: Storage, context: &Context) -> Result<()> {
-        self.cost = self.cost.saturating_add(cost);
-        context.check_storage(self.cost, LimitScope::Value)
+        self.meter.add(cost, context)
     }
 
     /// Reads the fields of `schema` in their order.
@@ -388,11 +459,11 @@ impl PayloadReader<'_> {
                 }
             }
             PayloadField::Scope => {
-                let before = self.cost;
-                let count = self.reader.count(self.cost.nodes, context)?;
+                let before = self.meter.cost();
+                let count = self.reader.count(before.nodes, context)?;
                 self.add(SCOPE_COST, context)?;
                 self.read_scope_entries(count, context)?;
-                self.scope_cost = self.cost.saturating_sub(before);
+                self.scope_cost = self.meter.cost().saturating_sub(before);
                 Ok(())
             }
             PayloadField::Variable => {
@@ -409,7 +480,7 @@ impl PayloadReader<'_> {
             }
             PayloadField::Coefficients => {
                 if self.read_option()? {
-                    let count = self.reader.count(self.cost.nodes, context)?;
+                    let count = self.reader.count(self.meter.used_nodes(), context)?;
                     let exponents = self.read_coefficients(count, context)?;
                     self.fields.exponents = Some(exponents);
                 }
@@ -417,7 +488,32 @@ impl PayloadReader<'_> {
             }
             PayloadField::DecisionCost => self.add(LEAST_COST, context),
             PayloadField::SecondScopeCost => self.add(self.scope_cost, context),
+            PayloadField::FieldFields => {
+                let field = read_field(&mut self.meter, &mut self.reader, context)?;
+                self.fields.field = Some(field);
+                Ok(())
+            }
+            PayloadField::Remainder => self.read_remainder(context),
+            PayloadField::PairCost => self.add(PAIR_COST, context),
         }
+    }
+
+    /// Reads the element of the number field that was read before it: the count
+    /// and the terms, each below the degree of the field.
+    fn read_remainder(&mut self, context: &mut Context) -> Result<()> {
+        let degree = match &self.fields.field {
+            Some(field) => field.degree(),
+            None => return Err(broken("an element without its number field")),
+        };
+        let count = self.reader.count(self.meter.used_nodes(), context)? as u64;
+        if count == 0 {
+            self.add(ZERO_COST, context)?;
+        }
+        let (meter, reader) = (&mut self.meter, &mut self.reader);
+        let element = read_terms(count, degree, false, meter, reader, context)?;
+        add_constant_name(&element, meter, context)?;
+        self.fields.element = Some(element);
+        Ok(())
     }
 
     /// Reads an option byte: whether the field follows.
@@ -520,7 +616,7 @@ impl PayloadReader<'_> {
     /// symbols and the order of a formal call lie one level below it.
     fn read_node(&mut self, shape: u8, level: u64, context: &mut Context) -> Result<()> {
         let start = self.reader.position();
-        let part = read_part(shape, self.cost, &mut self.reader, context)?;
+        let part = read_part(shape, self.meter.cost(), &mut self.reader, context)?;
         context.check(
             LimitField::Depth,
             level.saturating_add(part.levels()).saturating_sub(1),
