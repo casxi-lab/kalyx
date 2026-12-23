@@ -458,6 +458,41 @@ impl Value {
         }
         self.0.payload.stored_eq(&other.0.payload, context)
     }
+
+    /// The canonical display text of this value, in the form that
+    /// `docs/semantics.md` states for its kind.
+    ///
+    /// The text depends only on the stored form, so it is the same for every
+    /// way of building the value and in every run. Every piece of it is charged
+    /// as output before it is written, and a failure returns no text.
+    ///
+    /// ```
+    /// use kalyx::context::CancelFlag;
+    /// use kalyx::value::{List, Text, Tuple, Value};
+    /// use kalyx::{Context, Limits, Truth};
+    ///
+    /// let mut context = Context::new(Limits::new(), CancelFlag::new());
+    /// let text = Value::from_text(Text::new("a\n", &mut context)?, &mut context)?;
+    /// let truth = Value::from_truth(Truth::True, &mut context)?;
+    /// let tuple = Tuple::from_values(&[truth], &mut context)?;
+    /// let tuple = Value::from_tuple(tuple, &mut context)?;
+    /// let list = List::from_values(&[text, tuple], &mut context)?;
+    /// let list = Value::from_list(list, &mut context)?;
+    /// assert_eq!(list.display(&mut context)?, r#"list("a\n", tuple(true))"#);
+    /// # Ok::<(), kalyx::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// `ResourceLimit` naming `max_output_bytes`, `max_work`, or
+    /// `max_integer_bits` for a number or integer key of more bits;
+    /// `Cancelled` or `DeadlineExceeded` on interruption; and the other errors
+    /// of the display of the payload.
+    pub fn display(&self, context: &mut Context) -> Result<String> {
+        let mut text = String::new();
+        self.0.payload.write_display(&mut text, context)?;
+        Ok(text)
+    }
 }
 
 impl StorageCost for Value {

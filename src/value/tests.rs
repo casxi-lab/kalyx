@@ -13,10 +13,11 @@ use crate::polynomial::PolynomialRing;
 use crate::term::Term;
 use crate::{Context, ErrorKind, FaultKind, LimitField, LimitId, Limits, Settled, Truth, parse};
 
+use super::polynomial::push_charged;
 use super::{
     AtomPayload, BINARY64_DISPLAY_BYTES, BINARY64_STORAGE, BaseScalarRing, Binary64Value,
     ErasedPolynomial, KIND_BINARY64, KIND_LIST, KIND_MAP, KIND_POLYNOMIAL, KIND_RECORD, KIND_TERM,
-    KIND_TEXT, KIND_TRUTH, KIND_TUPLE, KindDescriptor, KindId, KindOrigin, KindRegistry,
+    KIND_TEXT, KIND_TRUTH, KIND_TUPLE, KindDescriptor, KindId, KindOrigin, KindRegistry, List,
     RESERVED_SLOTS, TRUTH_STORAGE, TagClass, VALUE_KINDS, Value, classify_tag, find_kind,
     find_kind_by_tag, find_reserved, find_reserved_by_tag, is_finite_bits, is_kind_name,
     resolve_constructible_name, resolve_constructible_tag, truth_equal, truth_from_bool,
@@ -193,6 +194,10 @@ struct TestWidget {
 }
 
 impl AtomPayload for TestWidget {
+    fn write_display(&self, out: &mut String, context: &mut Context) -> crate::Result<()> {
+        push_charged(out, &format!("widget({})", self.code), context)
+    }
+
     fn atom_storage(&self) -> Storage {
         Storage::new(1, 8)
     }
@@ -298,6 +303,15 @@ fn test_only_kind_registers_and_constructs_without_central_enum_change() {
     let cloned = a.clone_checked(&mut ctx).unwrap();
     assert_eq!(cloned.storage(), a.storage());
     assert_eq!(cloned.equal(&a, &mut ctx).unwrap(), Truth::True);
+
+    // The payload writes its own display, alone and inside a container.
+    assert_eq!(a.display(&mut ctx).unwrap(), "widget(42)");
+    let list = List::from_values(&[a, t, c], &mut ctx).unwrap();
+    let list = Value::from_list(list, &mut ctx).unwrap();
+    assert_eq!(
+        list.display(&mut ctx).unwrap(),
+        "list(widget(42), true, widget(99))"
+    );
 }
 
 #[test]
@@ -954,6 +968,10 @@ impl Clone for CountedDepthPayload {
 }
 
 impl AtomPayload for CountedDepthPayload {
+    fn write_display(&self, out: &mut String, context: &mut Context) -> crate::Result<()> {
+        push_charged(out, "depth-chain", context)
+    }
+
     fn atom_storage(&self) -> Storage {
         self.storage_calls.fetch_add(1, Ordering::SeqCst);
         let mut nodes = 0_u64;
