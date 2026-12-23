@@ -290,9 +290,13 @@ installation.
 After a change of the pin is merged, a pull request runs the workflow of its
 merge with `main`, and so the new image, while the gate compares that image
 with the pin of the pull request's head. On a pull request that does not yet
-contain the change, the gate stops as a tool failure, `image: the snapshot
-pins no image or another than the job's`, until the pull request is updated
-from `main`.
+contain the change, the gate stops as a tool failure, whose message ends with
+`the snapshot pins no image or another than the job's`. When the tool manifest
+changed together with the pin, as it does for a new Aeneas patch, the message
+first lists each entry of `versions.json` that differs from the manifest of
+the pull request's head. Update the pull request from `main`, then remove the
+label `full-check` and add it again: the update alone does not run the gate
+([CI job](#ci-job)).
 
 `cargo xtask formal toolchain-check --aeneas DIR --charon DIR` checks
 checkouts of Aeneas and Charon and the Aeneas patch against the manifest:

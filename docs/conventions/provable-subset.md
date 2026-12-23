@@ -19,22 +19,26 @@ states what several proof targets may have in common:
 
 - **Enumerations.** Two targets may each define an enumeration of the same
   name, and two targets may extract the same enumeration: a Lean module can
-  import the generated definitions of both. The reviewed patch of the pinned
-  Aeneas names the `Discriminant` instance of every enumeration
+  import the generated definitions of both, as long as the two share no
+  external item. The reviewed patch of the pinned Aeneas names the
+  `Discriminant` instance of every enumeration
   `<enumeration>.instDiscriminant`, inside the generated namespace of its
   target.
-- **External items.** Two targets may not both reach one external item: an
-  item of the standard library that the Aeneas library does not model, or a
-  local one that the target cuts. Each target declares it at the root under
-  its Rust path, so a Lean module that imports both declarations fails, and
-  the merge of the gate reports the two declarations even when no proof
-  imports both.
+- **External items.** Two targets may not both reach one external item, that
+  is, a function or a type that the generated Lean of a target declares
+  without a definition: an item of the standard library that the Aeneas
+  library does not model, a function of a dependency, a type of a dependency
+  with private fields, such as `num_bigint::BigInt`, or an item of kalyx that
+  the target cuts. Each target declares it at the root, under a name that
+  does not depend on the target, so a Lean module that imports both
+  declarations fails, and the merge of the gate reports the two declarations
+  even when no proof imports both.
 
 kalyx keeps one rule of its own, which is stricter than R6: two different
 enumerations that proof targets extract have different names, that is,
-different last components of their paths. One enumeration that several targets
-extract is no exception to it, and the rule does not cover enumerations that
-no proof target extracts. Review checks this rule; the `subset` step does not.
+different last components of their paths. The rule allows several targets to
+extract the same enumeration, and it does not cover enumerations that no proof
+target extracts. Review checks this rule; the `subset` step does not.
 
 ## Mechanical checks
 
