@@ -79,6 +79,15 @@ def records : List Record := Key.all.map record
 /-- The name of a record: the first `length` of its stored bytes. -/
 def Record.bytes (r : Record) : List UInt8 := r.name.take r.length
 
+/-- Whether a byte is an ASCII letter. -/
+def isLetter (b : UInt8) : Bool := (65 ≤ b && b ≤ 90) || (97 ≤ b && b ≤ 122)
+
+/-- The form of a registered name: an ASCII letter, and then ASCII letters,
+digits and `_`. -/
+def nameForm : List UInt8 -> Bool
+  | [] => false
+  | b :: rest => isLetter b && rest.all fun c => isLetter c || (48 ≤ c && c ≤ 57) || c == 95
+
 /-! ## Reserved words -/
 
 /-- The words that the architecture reserves by position ("Reserved names"),
