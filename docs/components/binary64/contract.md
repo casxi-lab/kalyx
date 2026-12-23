@@ -369,10 +369,10 @@ These rules specify **FP-R09** (`src/binary64/double_double.rs`,
   `from_rational_nearest`) confirms the release 0.3 decision on the three
   primitive faults (ties-to-odd rounding, $\infty \cdot 0 = \infty$, and
   $(+0) + (-0) = -0$): `src/binary64/primitive.rs` remains cut during
-  extraction and carries no refinement mutants, so all three primitive faults
-  remain guarded by the exact-rational oracle tests and explicit negative tests
-  in `src/binary64/tests.rs`, while `src/binary64/conversion.rs` additionally
-  rejects `ties-to-odd` at tier A1 via
+  extraction and no target registers a mutant there, so all three primitive
+  faults remain guarded by the exact-rational oracle tests and explicit negative
+  tests in `src/binary64/tests.rs`, while `src/binary64/conversion.rs`
+  additionally rejects `ties-to-odd` at tier A1 via
   `rational_to_binary64_nearest_rejects_ties_to_odd` in `tests/binary64.rs`.
 
 ## Public library API surface
@@ -811,10 +811,13 @@ src/binary64/double_double.rs
 ### Generated source mutants of the formal targets
 
 Besides the mutants that a target registers, `cargo xtask formal mutants` makes
-small edits of its own, such as another operator or another literal, in every
-function that the target lists in `proves` or `unclosed`. The lists in
-`verification/mutants/` record the hosted run `51445578337` on commit
-`740037bdc6e1df81d70ae6f50a7ad234eb01b7fd`:
+small edits of its own, such as another operator or another literal, in the
+functions that the target lists in `proves` or `unclosed`. A function whose body
+holds nothing that the tool edits gets none. In `binary64-eft` these are
+`two_sum`, `two_product`, `Binary64::from_bits`, `Binary64::to_bits`,
+`next_down` and `fma`, and in `binary64-positive-normalization` it is
+`Binary64::from_bits`. The lists in `verification/mutants/` record the hosted
+run `51445578337` on commit `740037bdc6e1df81d70ae6f50a7ad234eb01b7fd`:
 
 | Target | Generated | Rejected | Listed as survivors | Not translated |
 | --- | --- | --- | --- | --- |
@@ -835,18 +838,21 @@ Only 3 of the 23 listed survivors survive the proofs:
   no theorem can cover.
 - **20 edits are rejected by the proofs, although the list has them as
   survivors.** They are in `sign_bit`, `is_nan`, `is_infinite`, `is_finite`,
-  `is_zero`, `negate` and `less`. Each build exits with 1, with its errors in a
-  helper lemma about the function, which the proof of `BitOperationsRefine` or
-  `ComparisonsRefine` uses. The tool counts an edit as rejected only when an
-  error falls inside the theorem of an obligation itself.
+  `is_zero`, `negate` and `less`. Each build exits with 1, with an error in a
+  helper lemma about the function that the proof of `BitOperationsRefine` or
+  `ComparisonsRefine` uses and none inside the theorem of an obligation. The
+  build for `negate` has a second error, in a lemma that the proof of
+  `TwoProductRefines` uses. These helper lemmas are not among the theorems that
+  the obligations of the target list in `verification/targets.json`, and an edit
+  counts as rejected only when an error falls inside one of those.
 
 All 23 are in functions that `binary64-eft` lists as `unclosed`, and for those
-the registry allows only the class `no-theorem`. `cargo xtask formal check`
-therefore names these functions as ones with "survivors that no theorem covers".
-For the 7 functions of `src/binary64.rs` that is not accurate:
-`BitOperationsRefine` and `ComparisonsRefine` prove that they agree with the
-specification. The reason of each of the 20 entries names the lemma that failed
-and a theorem of an obligation that uses it.
+`cargo xtask formal check` accepts only the class `no-theorem`. Its summary
+therefore lists these functions after "survivors that no theorem covers in". For
+the 7 functions of `src/binary64.rs` that is not accurate: `BitOperationsRefine`
+and `ComparisonsRefine` prove that they agree with the specification. The reason
+of each of the 20 entries names the lemma that failed and a theorem of an
+obligation that uses it.
 
 ### Planned refinement targets for directed rounding and intervals
 
@@ -859,17 +865,18 @@ kalyx divides it into two targets, so that each has at most 30 mutants:
   the directed helpers, with 16 functions and 21 mutants;
 - `binary64-interval`: the stored intervals, with 16 functions and 24 mutants.
 
-A source mutant is one edit of the source that a proof of its target must
-reject. Neither target is registered in `verification/targets.json` yet: the
-tables below state what each target is to hold, and none of the mutants in them
-has been run as a mutant of its target. The 9 functions of `src/binary64.rs` in the
-first table are already proved to agree with the specification: they are covered
-by `BitOperationsRefine`, `ComparisonsRefine` and `NeighboursRefine`, whose
-theorems belong to the formal target `binary64-eft`. That target lists them as
-`unclosed`, so they are not among the 10 functions at tier A3: closing them in
-the inventory, with their mutants in the second table, is left to
-`binary64-directed`. Two other mutants, one of `next_up` and one of `next_down`,
-already belong to `binary64-eft`. No other function in the tables is proved.
+Each mutant in the tables below is one edit of the source that a proof of its
+target must reject. Neither target is registered in `verification/targets.json`
+yet: the tables below state what each target is to hold, and none of the mutants
+in them has been run as a mutant of its target. The 9 functions of
+`src/binary64.rs` in the first table are already proved to agree with the
+specification: they are covered by `BitOperationsRefine`, `ComparisonsRefine`
+and `NeighboursRefine`, whose theorems belong to the formal target
+`binary64-eft`. That target lists them as `unclosed`, so they are not among the
+10 functions at tier A3: closing them in the inventory, with their mutants in
+the second table, is left to `binary64-directed`. Two other mutants, one of
+`next_up` and one of `next_down`, already belong to `binary64-eft`. No other
+function in the tables is proved.
 
 Functions of `binary64-directed`:
 
