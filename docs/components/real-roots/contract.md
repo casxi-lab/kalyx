@@ -102,7 +102,8 @@ syntax, and command-entry integration via `Answer::ComplexAlgebraic`,
 
 The module `kalyx::real_roots` exports:
 
-- `RootCount`, deriving `Clone`, `Copy`, `Debug`, `PartialEq`, and `Eq`, with:
+- `RootCount`, deriving `Clone`, `Copy`, `Debug`, `PartialEq`, and `Eq`, and
+  implementing `StorageCost`, with:
   - `distinct(&self) -> usize`
   - `with_multiplicity(&self) -> usize`
   - `format_display(&self, context: &mut Context) -> Result<String>`
@@ -116,8 +117,8 @@ The module `kalyx::real_roots` exports:
   - `refine(&self, max_width: &Rational, context: &mut Context) -> Result<Self>`
   - `from_rational(value: &Rational, context: &mut Context) -> Result<Self>`
   - `compare(&self, other: &Self, context: &mut Context) -> Result<Ordering>`
-- `RealRoots`, deriving `Clone` and `Debug` (without `PartialEq` or `Eq`),
-  with:
+- `RealRoots`, deriving `Clone` and `Debug` (without `PartialEq` or `Eq`,
+  implementing `StorageCost`), with:
   - `variable(&self) -> &str`
   - `roots(&self) -> &[RealRoot]`
   - `count(&self) -> RootCount`
@@ -186,8 +187,8 @@ The module `kalyx::real_roots` exports:
   - `value(&self) -> &ComplexAlgebraic`
   - `multiplicity(&self) -> u64`
   - `storage(&self) -> Storage`
-- `ComplexRoots`, deriving `Clone` and `Debug` (without `PartialEq` or `Eq`),
-  with:
+- `ComplexRoots`, deriving `Clone` and `Debug` (without `PartialEq` or `Eq`,
+  implementing `StorageCost`), with:
   - `variable(&self) -> &str`
   - `roots(&self) -> &[ComplexRoot]`
   - `count(&self) -> RootCount`

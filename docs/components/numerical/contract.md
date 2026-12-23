@@ -152,8 +152,7 @@ width and are not charged. `Precision` costs $(1, 1)$ plus its two tolerances, a
 `RoundedReal` $(1, 1)$ plus its value. The answers of the numerical commands stored
 as values cost $(1, 1)$ plus their ball, as `NumericResult` does: a `real-ball`
 (wire tag `0x41`) $(2, 2)$ plus two endpoints and a `complex-ball` (`0x42`) $(3, 3)$
-plus four endpoints. The formulas of these two are fixed ahead of the encoding of
-values; the answer types have no `StorageCost` yet.
+plus four endpoints. All of these types implement `StorageCost`.
 
 ## Evaluation framework and result types
 
