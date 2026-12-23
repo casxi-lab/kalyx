@@ -1417,31 +1417,42 @@ that.
 The assumptions say that comparing and copying always return, so the result
 alone does not show that a function charges before it compares or copies, as the
 [work of the operations](#work-and-complexity) requires. Other clauses show it
-and take no assumption on comparing or copying: if a charge fails, the function
-returns that error and the context after it, whatever comparing and copying do.
+and take no assumption on comparing or copying, so they hold whatever comparing
+and copying do. If a charge fails, the function returns that error and the
+context after it; where a function charges nothing itself, all that it does is
+said:
 
 - The first clause of `CompareKeysRefines` is the equation of the whole of
   `compare_keys`, which charges before it calls `order`.
 - By `SameKeysRefines` an error of `compare_keys` on the first pair of keys ends
-  `same_keys`, and one on any pair ends its loop.
+  `same_keys`, and one on any pair ends its loop; on two lists of different
+  lengths `same_keys` returns `false` and the context as it was.
 - By `CopyItemsRefines` a charge that fails ends `copy_items` at its first step
   and its loop at every step, and ends `copy_keys` at every key; an error of
   `copy_keys` ends the loop of `copy_items`.
 - By `EqualWalkRefines` a charge that fails ends `equal_walk` at its first step
   and its loop at every step, the charge for two strings included; an error of
-  `same_keys` ends the loop. `equal_items` compares the two lengths, charges
-  nothing for it and calls `equal_walk`, so its statement needs no such clause.
+  `same_keys` ends the loop.
+- The first clause of `EqualItemsRefines` is the equation of the whole of
+  `equal_items`: on two lists of the same length it is `equal_walk`, and on
+  others it returns `False` and the context as it was. So a charge that fails
+  ends it as it ends `equal_walk`.
 
 The clauses about a loop hold from every state of it, so they speak of every step
-and not only of the first. Three questions of order stay open:
+and not only of the first. Three things stay open:
 
-- What a step does once its last charge has succeeded is fixed by the result
-  alone. A step that then also read the strings or keys of the next step, whose
-  charge is still to come, would meet the statements. The code does not: a step
-  reads only the entry, or the pair of entries, at its own position.
-- Whether `copy_items` copies the keys of a container before its entries: every
-  charge of the copy is of one unit and the copies are the same, so the result
-  is the same in either order. This contract asks for neither.
+- What follows the last charge that a step makes itself, once it has succeeded,
+  until the next step begins or the function returns, is fixed by the result
+  alone. A string or a key that is read or copied there without a charge does not
+  show: one of the next step, one of a pair that need not be compared, such as
+  the keys of two records with different numbers of entries, or one of the step
+  itself, a second time. The code has no such reading or copy.
+- The order of copying is fixed only in part. A `copy_items` that copied the
+  entries of a container before it called `copy_keys` would not meet its
+  statement. One that charged for all keys, then copied the entries and then the
+  keys would meet it, and so would one that copied a container of atoms and
+  strings from its end and reversed the copies: every charge of the copy is of
+  one unit and the copies are the same. This contract asks for no order.
 - Whether `char_count` and `char_offset` read a byte before its charge: reading
   a byte of a slice calls no declared function and always succeeds, so the
   translated code does not show it. This contract asks for one unit for each byte.
@@ -1465,7 +1476,7 @@ take for granted that the allocation succeeds.
 | `Ord::cmp` of `String` | `StringCmp`: it returns `compareString` of the specification | `order` of `Key` for `String`, for record keys | The documentation of the standard library: strings are ordered by their bytes. `compareString` compares characters; that it gives the order of the UTF-8 bytes is a part of the proved statement `Kalyx.Statements.Encoding.MapKeyTagAndCanonicalOrder` |
 | `Clone::clone` of `String` | `StringClone`: it returns the same string | `copy_items` for texts, `copy` of `Key` for `String` for record keys | The documentation of the standard library |
 | `str::as_bytes` | `BytesOf`: it returns some list of bytes, of which the statement then speaks | `char_count`, `char_offset` | The documentation of the standard library. That the list is the UTF-8 encoding of the text is trusted and not stated |
-| `charge` of `tree.rs` | `ChargeRefines`: on every context that the statement speaks of it returns, and a charge function of the specification gives its success or error, and the context after it in both cases | `char_count`, `char_offset`, `compare_keys`, `copy_items`, `copy_keys`, `equal_walk` | It only calls `Context::charge`, whose own code has no panicking path; that the clock and the probe of the caller return is assumed. See the remark on the clock below |
+| `charge` of `tree.rs` | `ChargeRefines`: on every context that the statement speaks of it returns, and a charge function of the specification gives its success or error, and the context after it in both cases | `char_count`, `char_offset`, `compare_keys`, `copy_items`, `copy_keys`, `equal_walk` | It only calls `Context::charge`, whose own code has no panicking path; that the clock and the probe of the caller return is assumed. See the remarks on the clock and on the payloads below |
 | `logical_bytes` of `Key` for `MapKey` | `MapKeyCompares`: for a key whose text has at most `isize::MAX` bytes it returns a number less than `u64::MAX` that depends only on the value of the key | `equal_walk`, for map keys | One byte for a truth value, the bytes of a text, and four bytes more than the bits of an integer, added with saturation. An integer that reaches the bound does not fit in memory |
 | `order` of `Key` for `MapKey` | `MapKeyCompares`: it returns `MapKey.cmp` of the specification: truth values, then integers, then texts | `equal_walk`, for map keys | It is the derived order of `MapKey`, whose variants are declared in that order |
 | `copy` of `Key` for `MapKey` | `MapKeyCopies`: it returns the same key | `copy_items`, for map keys | It is the derived `clone` |
@@ -1498,16 +1509,30 @@ integers included, and this is what `TreeAbstractionFaithful` says.
   increases the work of the context, and at the first charge that fails the
   function returns and charges nothing more. Between two charges `same` of an atom
   also holds the context. No operation of `Context` makes its work smaller,
-  `Context::restore` included, and the `same` of a `Value` does not put another
-  context in its place, so the work still never falls. That `same` charges the
-  context itself, and its outcome is a function of the context and the two atoms
-  for the same reason. So some function gives the outcomes of the run. This is an
-  argument about one run and no theorem, and it does not say that two runs of a
-  request end alike.
+  `Context::restore` included, so the work never falls as long as `same` leaves
+  the context of the request in its place, which is a condition on the payloads
+  below. The `same` of a `Value` charges the context itself, and its outcome is a
+  function of the context and the two atoms for the same reason. So some function
+  gives the outcomes of the run. This is an argument about one run and no theorem,
+  and it does not say that two runs of a request end alike.
+- **The payloads of values.** Outside the tests `Value` alone implements `Atom`,
+  and a `Value` may hold a payload that the caller implements (`AtomPayload`,
+  `Value::from_atom`), also inside a collection. Its `value_equal`, which `same`
+  calls, and its `as_any`, which finds the type of the payload before that, have
+  to return without a panic. Its `value_equal` may charge the context that it is
+  given but must not put another context in its place, since the work could then
+  fall. A payload that does not keep to this is outside the statements. The
+  payloads of kalyx are all in `src/value/atom.rs`: those of truth values,
+  terms, polynomials and binary64 numbers, those that the macro `atom_payload!`
+  writes, and `Costed` for the collections. None of them puts another context in
+  the place of the one that it is given. That their comparisons return is
+  assumed with `AtomCompares` and not proved here. Copying a `Value` counts one
+  more reference and calls no function of its payload.
 - **Conditions on the caller.** `AtomReturns` asks of the implementation of `Atom`
   that `duplicate` returns (`AtomDuplicates`, for `copy_items`) and that `same`
   returns with an outcome that the context and the two atoms determine
-  (`AtomCompares`, for the comparisons). `KeyImplements` asks that the keys in the
+  (`AtomCompares`, for the comparisons); for the atoms of the crate this is the
+  condition on the payloads above. `KeyImplements` asks that the keys in the
   statement have a length less than `u64::MAX` and are measured and compared as
   the specification says; that `Key` for `String` does so is the third clause of
   `CompareKeysRefines`. `StackFits` asks that a traversal has at most `usize::MAX`
