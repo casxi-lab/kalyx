@@ -25,12 +25,16 @@ evaluation to [real root isolation and real algebraic numbers](../real-roots/con
 and canonical interval sets to [real sets](../real-sets/contract.md).
 
 **Status.** Implemented in `src/syntax.rs` and `src/syntax/`, at tier A1
-(tested with a written contract). The parser is written anew for kalyx: no
-code of the parser is taken over from the earlier implementation, which
-served as a reference; cases of `tests/syntax.rs` are adapted from its parser
-tests, as [PORTING](../../../PORTING.md) records. Its first caller in the
+(tested with a written contract). The parser is written anew for kalyx; from
+the earlier implementation, which served as a reference, only the rules of the
+characters and the escapes of string literals are taken over, in
+`src/syntax/string.rs`. Cases of `tests/syntax.rs` and
+`src/syntax/literal_tests.rs` are adapted from its tests, as
+[PORTING](../../../PORTING.md) records. The first caller of the parser in the
 library is the [command entry](../command/contract.md), which gives it the
-input of every request.
+input of every request. The grammar of
+[collection and string literals](#collection-and-string-literals) is
+implemented as well, and has no entry point yet.
 
 ## Scope
 
@@ -42,7 +46,9 @@ input of every request.
   charges of reading and building; the spans of every error; the faults of
   syntax, unknown call or set heads, arity mismatches, duplicate bindings,
   reserved names in symbol slots, and evaluated `undefined`; lazy branch
-  selection in `piecewise`; exact algebraic endpoint evaluation and canonical
+  selection in `piecewise`; the grammar, the syntax tree and the terms of the
+  elements of [collection and string literals](#collection-and-string-literals);
+  exact algebraic endpoint evaluation and canonical
   interval assembly for `parse_real_set`; univariate polynomial expansion,
   irreducibility certification, and generator-`a` reduction for
   `parse_number_field` and `parse_field_element`; and the reading of exponents as
@@ -65,12 +71,14 @@ input of every request.
     split a request into its operation, variable, input and limits before
     the input reaches the parser, and are not part of the grammar:
     [the command-line program](../../semantics.md#the-command-line-program).
+  - The values that literals stand for, their construction, storage cost and
+    order of keys: the [value model](../value/contract.md#collection-values).
   - Canonical interval representation, `InvalidInterval` validation, set
     algebra and real-set display: [real sets](../real-sets/contract.md).
   - Later extensions of the grammar, which come with their first user:
-    extended assumption scopes (`&` and unary `!`), collection and string
-    literals, and user-function and program syntax, planned for release 0.3
-    (specified in
+    extended assumption scopes (`&` and unary `!`), the entry point of
+    collection and string literals, and user-function and program syntax,
+    planned for release 0.3 (specified in
     [planned release 0.3 grammar extensions](#planned-release-03-grammar-extensions);
     dot field access `r.field` is explicitly excluded in release 0.3); linear
     matrix and vector syntax, deferred to release 0.4; and the number literals
@@ -110,7 +118,8 @@ Crate-internal items of other components that the parser uses:
 `is_reserved` and `integer_exponent` of the term core; `lookup` and `record`
 of the function registry; `Error::with_default_span` of the errors; and
 `charge_at`, `check_at` and `check_storage_at` of the context, which put the
-parser's span on their errors. Public items used include the constructors and
+parser's span on their errors. The keys of a map or record literal are the
+`MapKey` of `kalyx::value`. Public items used include the constructors and
 `CondShape`/`Relation` types of `kalyx::term`, `Assumptions`/`Property` of `kalyx::assumptions`, `NumberField`/`Rationals` of
 `kalyx::coefficient`, `PolynomialRing` of `kalyx::polynomial`, `RealAlgebraic`,
 `ComplexAlgebraic`, `FieldElement`, `evaluate_algebraic_term` and
@@ -149,7 +158,8 @@ Every entry point works in two stages:
    arguments, and `field_element(field(p, k), e)` requires head `field_element`
    with `field(...)` as argument 0 and a `Value` expression `e` as argument 1.
    `substitute` validates unique binding variable names during reading before
-   emitting its node. The lexer accepts `:` only inside `parse_scope`. The
+   emitting its node. The lexer reads the tokens of the
+   [lexical mode](#lexical-modes) that the start symbol chooses. The
    parser evaluates nothing during reading, so every syntax error, unknown
    call or set head, arity mismatch, duplicate binding, reserved symbol-slot
    name and parser limit is reported before any term, scope, real set, number
@@ -186,6 +196,23 @@ Every entry point works in two stages:
    builds the embedded `NumberField` from `field(p, k)`, builds `e`, charges
    the `field_element` node, and calls `FieldElement::from_term`.
 
+### Lexical modes
+
+The start symbol chooses one of three modes of the lexer, `LexMode`:
+
+| Mode | Tokens | Read by |
+| --- | --- | --- |
+| `Core` | identifiers, number literals, `+`, `-`, `*`, `/`, `^`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `=`, `,`, `(` and `)` | `parse`, `parse_condition`, `parse_binding`, `parse_real_set`, `parse_number_field` and `parse_field_element` |
+| `Scope` | those of `Core`, and `:` | `parse_scope` |
+| `Extended` | those of `Core`, and `:`, `:=`, `;`, `[`, `]`, `{`, `}` and [string literals](#string-literals) | `literal_input`, the start symbol of [collection and string literals](#collection-and-string-literals) |
+
+A character that starts no token of the mode fails with `Syntax`, so the
+tokens of `Extended` change nothing that the seven entry points read. In
+`Extended`, `:=` is one token and `: =` are two; `Scope` reads both as two.
+`:=` and `;` are tokens of `Extended` that no production of a literal uses: in
+a literal, each fails with `Syntax` at its own range. `|`, `&` and a bare `!`
+start no token in any mode.
+
 ### Limits and their measures
 
 The parser checks three limits, each through a field of `Limits` and the
@@ -215,6 +242,9 @@ place.
   has depth 3; in `set_input`, every `(` opens one level deeper, so `reals()`,
   `union()` and `Icc(0, 1)` have depth 2 while `union(Icc(0, 1))` has depth 3;
   similarly `field(x, 0)` has depth 2 and `field_element(field(x, 0), a)` has depth 3;
+  in `literal_input`, the opening bracket of a collection opens one level, that
+  of its elements and values, whatever their number, and a key opens none, so
+  `[]`, `[1, 2, 3]` and `{-1: 2}` have depth 2 and `[[1]]` has depth 3;
   and 127 nested parentheses around a number have depth 128,
   while 128 fail under the default `max_depth` of 128 at their 128th `(`.
 - **Syntax nodes.** The syntax nodes are: numbers, named constants (`pi`,
@@ -225,9 +255,13 @@ place.
   `substitute`), comparisons, scope facts (one per `name: property` fact
   in `scope_input`), set and interval constructors (`reals()`, `union(...)`,
   and each interval call in `set_input`), and `field(...)` and
-  `field_element(...)` constructors in `field_input` and `element_input`. Parentheses add none, so `((x))` has
+  `field_element(...)` constructors in `field_input` and `element_input`, and,
+  in `literal_input`, truth values, strings, collections, the keys of records
+  and maps, and their entries `key: value`, so that a key, with the `-` of a
+  negative integer, is one node and an entry one more than its key and its
+  value. Parentheses add none, so `((x))` has
   one node, `-x` two, `Icc(0, 1)` three, `union(Icc(0, 1))` four, `field(x, 0)` three,
-  `field_element(field(x, 0), a)` five, and
+  `field_element(field(x, 0), a)` five, `[1, "a", [2, 3]]` six, `{a: 1}` four, and
   `1+1+1+1` seven. When a node is complete, the count of syntax nodes so
   far, this one included, is checked with
   `check_storage(Storage::new(count, 0), LimitScope::Value)`: a syntax node
@@ -266,6 +300,7 @@ same work under every limits that admit it.
 | A number literal | as `Rational::literal_at`: the check of 4 bits per digit against `max_integer_bits`, then 1 per digit |
 | A syntax node (reading) | 1, after its node check |
 | Checking `substitute` binding uniqueness | 1 per binding when `)` closes `substitute`, at the binding variable's span |
+| Comparing a key of a record or map literal with the keys before it | 1, and 1 per byte of a name or of the text that a string stands for, after the node of the key and at its span |
 | Building a syntax node | 1, before the term core, assumption system, real-set, or number-field constructor is called for it: a `-` or a `/` when its operand is negated or inverted, a `+` or a `*` when the chain takes its operand, a leaf or composite node when evaluated (unselected branches of a reduced `piecewise` are skipped without charge), a top-level binding after its value is built, each scope fact before `Assumptions::with`, `reals()` or empty `union()` before `RealSet::reals`/`RealSet::empty`, each interval constructor before `RealSet::interval`, non-empty `union(...)` after folding its intervals, `field(p, k)` before `number_field_from_polynomial`, and `field_element(field(p, k), e)` before `FieldElement::from_term` |
 | The terms, scopes, real sets, and number fields | the charges of the constructors of the term core, `Assumptions::with`, `evaluate_algebraic_term`, `RealSet::reals`, `RealSet::empty`, `RealSet::interval`, `RealSet::union`, `PolynomialRing::expand`, `number_field_from_polynomial`, and `FieldElement::from_term` |
 
@@ -275,7 +310,8 @@ bytes and end, 6 for its 3 syntax nodes, 4 for the two symbols and 17 for
 their sum). A node that its node check rejects is not charged, so `x` under
 `max_nodes` 0 charges 2, for its token and the end of the input; neither is a
 character that starts no token (including bare `!` and `:` outside
-`scope_input`), nor the whitespace before it. Every other token is charged
+`scope_input`), nor a malformed string literal, nor the whitespace before
+either. Every other token is charged
 when it is read, before it is used, even when a check then rejects it: the
 token that opens a level beyond `max_depth`, an unknown call head and its
 `(`, and a literal that its form or `max_integer_bits` rejects (which is not
@@ -297,6 +333,9 @@ span does not name its unit.
 | A character that starts no token (incl. bare `!`, or `:` outside `scope_input`) | the whole character |
 | A malformed number literal | its first character outside the form `1` or `1.5`, or an empty span at its end when a digit is missing after the point |
 | A literal beyond `max_integer_bits` | the whole literal |
+| A string literal without its closing quote | from the opening quote to the end of the source |
+| A control character in a string literal | the character |
+| A malformed escape in a string literal | from its `\` to the end of the first character that it does not admit, as `\q`; only `\u` when no `{` follows it; `\u{}` whole; up to the seventh digit when there are more than six; and whole when its digits name no Unicode scalar value |
 | A missing operand, condition, binding or scope fact | the token found instead, or the empty span at the end of the input |
 | An operand after an operand, without an operator | the first token of the second operand |
 | A `)` without its `(` | the `)` |
@@ -304,7 +343,10 @@ span does not name its unit.
 | An unknown call head (value or condition position), invalid `is_*` predicate head, unknown set/interval head, or non-interval head inside `union(...)` | the head identifier alone (not including `(`) |
 | An unexpected token after `reals(` | that token, or the empty span at the end of the input if unclosed |
 | An empty argument list `sin()` or `Icc()`, or wrong argument count on a known call or interval constructor | the whole call from the start of the head to the end of `)` |
-| A trailing comma in a call, `union(...)` or scope | the `)` (in a call or `union(...)`) or the empty span at the end (in a scope) |
+| A trailing comma in a call, `union(...)`, scope or literal | the closing bracket (in a call, `union(...)` or a literal) or the empty span at the end (in a scope) |
+| A closing bracket other than the one that the open collection or call needs | the bracket |
+| A token that starts no key of its record or map literal, or that follows a key in place of its `:` | the token; after the `-` of an integer key, the token after the `-` |
+| A key that a record or map literal has already | the second key, with its sign |
 | A duplicate binding variable in `substitute` | the duplicate variable identifier |
 | A reserved name (`pi`, `i`, `undefined`) in a symbol-name slot (`derivative` variable, binding name, scope symbol) | the name |
 | An unknown property name in `scope_input` | the property identifier |
@@ -313,6 +355,7 @@ span does not name its unit.
 | A syntax node beyond `max_nodes` | the node |
 | A request failure of a charge | the token or the node that charged |
 | An evaluated `undefined` | `undefined` (without enclosing parentheses) |
+| A truth value, string or collection that a term reaches | the literal (without enclosing parentheses) |
 | An exponent that is not an integer, or beyond `max_exponent` | the exponent, with its parentheses |
 | A negation of the operand of a subtraction, or the power $-1$ of a divisor, that fails | the operation: from the start of the chain to the end of that operand |
 | An endpoint evaluation error from `evaluate_algebraic_term` in `parse_real_set` | the endpoint expression, with its parentheses |
@@ -330,6 +373,9 @@ its base to the end of its exponent, a chain from the start of its first
 operand to the end of its last, a call from the start of its head to the end
 of its `)`, a comparison from the start of its left operand to the end of its
 right operand, a binding from the start of its name to the end of its value,
+a truth value or a string is its token, with the quotes, a collection runs
+from its opening bracket or the start of its head to the end of its closing
+bracket, an entry from the start of its key to the end of its value,
 and a scope fact from the start of its symbol to the end of its property. An
 operand in parentheses includes them in its enclosing operation's span, so
 the division in `0*(1/0)` is at bytes 3 to 6, and the one in `(1)/0` at bytes
@@ -436,8 +482,8 @@ rules apply to the same text, reading order decides:
 
 - **No native recursion.** The lexer reads one token per call with index
   loops over the bytes; the parser is one loop over its steps, with all open
-  constructs (parentheses, unary minus signs, powers, chains, calls, bindings
-  and comparisons) on an explicit stack on the heap whose frames hold copied
+  constructs (parentheses, unary minus signs, powers, chains, calls, bindings,
+  comparisons and collection literals) on an explicit stack on the heap whose frames hold copied
   scalars and owned vectors, never borrowed references; scope reading is one
   loop over facts; and the builder is one loop over an explicit heap stack of
   build steps (with postorder child-index validation `child < parent`). No
@@ -451,10 +497,172 @@ rules apply to the same text, reading order decides:
   parser frame stack and the builder step stack live on the heap and grow at
   most linearly with the size of the input.
 
+## Collection and string literals
+
+The start symbol `literal_input` reads an expression whose operands may also
+be the literals of values that are no terms: truth values, strings, lists,
+tuples, records and maps. The parser reads it into the same syntax tree as an
+expression, and the builder builds the terms in it. No entry point uses it
+yet: `parse_literal`, which will build the [value](../value/contract.md) of a
+literal, is [planned](#planned-entry-points-and-usercalltable) for release
+0.3.
+
+### Grammar of literals
+
+The 18 productions of literals use `number`, `identifier` and `digit` of
+[the input syntax](../../semantics.md#grammar):
+
+```text
+literal_input   = lit_expr ;
+lit_expr        = lit_term , { ( "+" | "-" ) , lit_term } ;
+lit_term        = lit_unary , { ( "*" | "/" ) , lit_unary } ;
+lit_unary       = "-" , lit_unary | lit_power ;
+lit_power       = lit_primary , [ "^" , lit_unary ] ;
+lit_primary     = number | string_lit | truth_lit
+                | list_lit | tuple_lit | record_lit | map_lit
+                | lit_call | identifier | "(" , lit_expr , ")" ;
+lit_call        = identifier , "(" , [ lit_expr , { "," , lit_expr } ] , ")" ;
+truth_lit       = "true" | "false" ;
+integer_lit     = digit , { digit } ;
+string_lit      = ? double-quoted UTF-8 string token with fixed escape set ? ;
+list_lit        = "[" , [ lit_expr , { "," , lit_expr } ] , "]"
+                | "list" , "(" , [ lit_expr , { "," , lit_expr } ] , ")" ;
+tuple_lit       = "(" , ")"
+                | "(" , lit_expr , "," , [ lit_expr , { "," , lit_expr } ] , ")"
+                | "tuple" , "(" , [ lit_expr , { "," , lit_expr } ] , ")" ;
+record_lit      = "{" , record_entry , { "," , record_entry } , "}"
+                | "record" , "(" , [ record_entry , { "," , record_entry } ] , ")" ;
+record_entry    = record_key , ":" , lit_expr ;
+record_key      = identifier ;
+map_lit         = "{" , "}"
+                | "{" , map_entry , { "," , map_entry } , "}"
+                | "map" , "(" , [ map_entry , { "," , map_entry } ] , ")" ;
+map_entry       = map_key , ":" , lit_expr ;
+map_key         = truth_lit | [ "-" ] , integer_lit | string_lit ;
+```
+
+- **As in `input`.** Operators, their precedence and associativity, numbers,
+  names and constants are read as in `input`. An input without `true`,
+  `false` and the tokens that `Extended` adds gives the same tree or error,
+  with the same charges, as `input` gives it. `unknown` has no literal and is
+  a symbol.
+- **Calls.** A name before `(` is, in this order, a registered function, a
+  special form, `root` or `croot`, and one of the constructors `list`,
+  `tuple`, `record` and `map`; any other fails with `Syntax` at the name. A
+  constructor's name that no `(` follows is a symbol. The production
+  `lit_call` writes every argument as an expression, but the special forms
+  keep the roles of their arguments from `input`: the first argument of
+  `piecewise` is a condition, the second of `derivative` a variable, and
+  those of `substitute` from the second on are bindings. Every operand in
+  them may be a literal, as in `piecewise([1] == [1], 1, 2)` and
+  `substitute(x, x = "a")`. At the start of a condition, `true` and `false`
+  are its truth literals, as in `condition_input`, so
+  `piecewise(true == x, 1, 2)` fails at `==`.
+- **Parentheses.** `(e)` groups `e`, whatever `e` is, `()` is the empty tuple
+  and `(e,)` the tuple of one element.
+- **Braces.** `{}` is the empty map, and the empty record is `record()`. The
+  first key between braces decides the kind: a name other than `true` and
+  `false` starts a record, and any other key a map. A key of the other kind
+  later in the same braces fails with `Syntax`.
+- **Commas.** Only the tuple `(e,)` has a trailing comma. Everywhere else, a
+  comma before the closing bracket fails with `Syntax` at the bracket.
+- **Keys of records.** The key of a record is any identifier, also a reserved
+  name such as `pi`; between braces it is not `true` or `false`, which
+  `record(...)` accepts.
+- **Keys of maps.** The key of a map is a truth value, an integer or a string
+  written as such, and no expression. An integer is its digits with at most
+  one `-` in front, and whitespace may stand between them, so `01` and `1` are
+  the same key, and so are `-0` and `0`; `1.0`, `--2` and `(1)` are no keys.
+- **Repeated keys.** Each key is compared with the keys before it as soon as
+  it is read, before its `:`, by the value that it stands for: `"a"` and
+  `"\u{61}"` are the same key, and `1`, `"1"` and `true` are three keys. A
+  repeated key fails with `Fault(InvalidBinding)`. The tree keeps the entries
+  in the order of the source; the value model
+  [orders the keys](../value/contract.md#map-key-total-order-mapkey) of a
+  value.
+
+The [limits](#limits-and-their-measures), the [charges](#charges) and the
+[spans](#spans) of literals are in the tables and lists of the parser, and an
+input that breaks more than one rule fails with the first failure in reading
+order, as [errors](#errors) state for the entry points. Every failure of
+reading, a malformed string and a repeated key among them, comes before any
+term is built.
+
+### String literals
+
+A string literal is the token between two `"`, so nothing in it is read as
+syntax, neither a bracket nor a `;` or `|`. Its characters stand for
+themselves, without normalization, except these:
+
+- A control character (`char::is_control`) fails with `Syntax`; it is written
+  as an escape.
+- The escapes are `\"`, `\\`, `\n`, `\r`, `\t` and `\u{H}`, where `H` is one
+  to six hexadecimal digits, in either case, of a Unicode scalar value. Any
+  other escape fails with `Syntax`, among them `\0`, `\x41`, `\u41`, `\u{}`,
+  `\u{d800}` and `\u{110000}`.
+- A string without its closing quote fails with `Syntax`; a malformed
+  character or escape before the end of the source is reported first.
+
+The lexer checks the whole token before it charges its bytes, quotes and
+escapes included, so a malformed string charges nothing.
+
+### Terms in literals
+
+`SyntaxTerms`, crate-internal, holds the tree of an input and builds the term
+of one node by its index. The term of an element or of the value of an entry
+is the term of the same text as the whole input of `parse`, with the same
+charges of building and the same errors at their places in the source. A
+truth value, a string or a collection that is itself an element is given out
+as it was read, without a charge. Each node is given out or built at most
+once.
+
+A truth value, a string and a collection are no terms, so none of them is an
+operand of an expression, an argument of a call, a side of a comparison or
+the value of a binding: such an input is read, and building fails with
+`Fault(Unsupported)` at the literal when the term reaches it, as in
+`[1, 2] + 1`, `sin("a")` and `2^true`. The builder reaches the operands from
+left to right, and the literal itself before any of its elements, so
+`[1/0] + 1` fails at `[1/0]` with `Unsupported`, and `1/0 + "a"` with
+`DivisionByZero`. A literal in a branch that `piecewise` does not select is
+not reached.
+
+### Examples of the productions of literals
+
+Every production of literals has at least two positive and two negative
+examples, 44 and 42 together, and each negative example names its error kind:
+
+| Production | Positive examples | Negative examples |
+| --- | --- | --- |
+| `literal_input` | (1) `[1, "ok", true]`; (2) `map("k": 2)` | (1) `let x = 1` (`Syntax`: program statement in literal input); (2) `[1, 2` (`Syntax`: unclosed list) |
+| `lit_expr` | (1) `1 + 2 - 3`; (2) `x + 1` | (1) `+1` (`Syntax`: unary plus rejected); (2) `1 +` (`Syntax`: missing right operand) |
+| `lit_term` | (1) `2 * 3 / 4`; (2) `x * y` | (1) `2 *` (`Syntax`: missing right operand); (2) `2 * / 3` (`Syntax`: unexpected `/`) |
+| `lit_unary` | (1) `-x`; (2) `--2` | (1) `-` (`Syntax`: missing operand); (2) `-(1 + )` (`Syntax`: missing operand inside parentheses) |
+| `lit_power` | (1) `2^3^2`; (2) `x^-2` | (1) `2^` (`Syntax`: missing exponent); (2) `2**3` (`Syntax`: `**` operator not in grammar) |
+| `lit_primary` | (1) `(1 + 2)`; (2) `"abc"`; (3) `[1, 2]` | (1) `r.field` (`Syntax`: dot field access not accepted); (2) `1 2` (`Syntax`: juxtaposition rejected) |
+| `lit_call` | (1) `sin(x)`; (2) `f(1, 2)` (with `f -> 2` in `UserCallTable`) | (1) `sin()` (`Syntax`: wrong arity for registered function); (2) `nope(1)` (`Syntax`: unknown call head) |
+| `truth_lit` | (1) `true`; (2) `false` | (1) `map(unknown: 1)` (`Syntax`: `unknown` is not a truth literal); (2) `map(TRUE: 1)` (`Syntax`: truth literals are lowercase) |
+| `integer_lit` | (1) `0`; (2) `42` | (1) `map(1.5: 0)` (`Syntax`: fractional decimal is not an integer key); (2) `map(1_000: 0)` (`Syntax`: underscores rejected in numeric literals) |
+| `string_lit` | (1) `"hello"`; (2) `"tab\there\u{1}\u{1f600}"` | (1) `"unterminated` (`Syntax`: missing closing quote); (2) `"a\qb"` (`Syntax`: unknown escape `\q`); (3) `"\u{d800}"` (`Syntax`: surrogate scalar rejected); (4) `"\0"` (`Syntax`: `\0` not in escape set) |
+| `list_lit` | (1) `[]`; (2) `[1, 2, 3]`; (3) `list(1, [2, 3])` | (1) `[1, 2; 3, 4]` (`Syntax`: semicolon rejected inside list); (2) `[1, 2,]` (`Syntax`: trailing comma); (3) `list(1,)` (`Syntax`: trailing comma) |
+| `tuple_lit` | (1) `()`; (2) `(1,)`; (3) `(1, 2)`; (4) `tuple(1)` | (1) `(1, 2,)` (`Syntax`: trailing comma on multi-element tuple); (2) `tuple(1,)` (`Syntax`: trailing comma in constructor) |
+| `record_lit` | (1) `{a: 1, b: 2}`; (2) `record()`; (3) `record(true: 1)` | (1) `{a: 1, a: 2}` (`InvalidBinding`: duplicate record field); (2) `{a: 1, "b": 2}` (`Syntax`: mixed record and map keys); (3) `{a: 1,}` (`Syntax`: trailing comma) |
+| `record_entry` | (1) `a: 1`; (2) `name: "kalyx"` | (1) `record(a = 1)` (`Syntax`: `=` instead of `:`); (2) `record(a:)` (`Syntax`: missing entry value) |
+| `record_key` | (1) `alpha`; (2) `field_1` | (1) `record(1a: 1)` (`Syntax`: invalid identifier key); (2) `record("a": 1)` (`Syntax`: string key rejected in `record(...)`) |
+| `map_lit` | (1) `{}`; (2) `{true: 1, -2: "a", "k": 3}`; (3) `map()`; (4) `map(1: 2)` | (1) `{0: 1, -0: 2}` (`InvalidBinding`: duplicate canonical integer key `0`); (2) `map(unknown: 1)` (`Syntax`: `unknown` rejected as map key); (3) `map(1: 2,)` (`Syntax`: trailing comma) |
+| `map_entry` | (1) `"k": 1`; (2) `-1: true` | (1) `{"k" => 1}` (`Syntax`: `=>` not in grammar); (2) `{"k":}` (`Syntax`: missing entry value) |
+| `map_key` | (1) `true`; (2) `-7`; (3) `"key"` | (1) `map(unknown: 1)` (`Syntax`: `unknown` rejected); (2) `map(1.5: 1)` (`Syntax`: non-integer numeric key); (3) `map(x: 1)` (`Syntax`: bare symbol key) |
+
+The second positive example of `lit_call` needs the planned `UserCallTable`;
+without it, `f` is an unknown head, and `f(1, 2)` fails with `Syntax` at `f`.
+The positive examples of entries and keys are the contents of a constructor,
+`record(...)` or `map(...)`, and those of keys have a value after them there.
+
 ## Planned release 0.3 grammar extensions
 
 This section specifies the additive release 0.3 grammar extensions ahead of
-their implementation in `src/syntax/`. None of the release 0.1 or 0.2
+their implementation in `src/syntax/`, but for the grammar of
+[collection and string literals](#collection-and-string-literals), which is
+implemented and which these extensions use. None of the release 0.1 or 0.2
 productions, entry-point signatures, or canonical forms are changed; the six
 non-scope entry points (`parse`, `parse_condition`, `parse_binding`,
 `parse_real_set`, `parse_number_field`, and `parse_field_element`) preserve
@@ -485,11 +693,12 @@ pub fn parse_with_calls(source: &str, user_calls: &UserCallTable, context: &mut 
   checked first: the 11 functions of `crate::registry`, the 5 special forms
   and algebraic heads (`piecewise`, `derivative`, `substitute`, `root`,
   `croot`), the 4 collection constructors (`list`, `tuple`, `record`, `map` in
-  `LexMode::Extended`), and condition heads in condition position. Only if no
-  built-in head matches does the parser consult `UserCallTable`. A call whose
-  argument count does not match `UserCallTable` fails during reading with
-  `Fault(Syntax)` spanning the whole call from the start of the head to the
-  end of `)`.
+  `LexMode::Extended`), and condition heads in condition position. One
+  function of the parser, `value_head`, decides the heads in value position.
+  Only if no built-in head matches does the parser consult `UserCallTable`. A
+  call whose argument count does not match `UserCallTable` fails during
+  reading with `Fault(Syntax)` spanning the whole call from the start of the
+  head to the end of `)`.
 - **Built-in shadowing prohibitions at `fn NAME(...)` definition time.** Defining
   a user function rejects all five categories of built-in names during reading:
   1. Reserved names (`pi`, `i`, `undefined`): fails with `Fault(Unsupported)`.
@@ -511,19 +720,19 @@ pub fn parse_with_calls(source: &str, user_calls: &UserCallTable, context: &mut 
 
 ### Lexical modes and token domains
 
-The lexer separates token recognition into three explicit modes:
+The planned entry points use the three implemented
+[lexical modes](#lexical-modes):
 
-- `LexMode::Core`: `parse`, `parse_condition`, `parse_binding`,
-  `parse_real_set`, `parse_number_field`, `parse_field_element`, and
-  `parse_with_calls`. Exact release 0.1 and 0.2 token set.
-- `LexMode::Scope`: `parse_scope`. Release 0.2 scope tokens (`:`) plus `&` and
-  unary `!` for property-mask conjunction and negation. Does not enable `:=`,
-  `[`, `]`, `{`, `}`, `"`, `;`, or `|`.
+- `LexMode::Core`: also `parse_with_calls`. Its token set stays that of
+  releases 0.1 and 0.2.
+- `LexMode::Scope`: `parse_scope`, with `&` and unary `!` added to its tokens
+  for property-mask conjunction and negation. It does not enable `:=`, `[`,
+  `]`, `{`, `}`, `"`, `;`, or `|`.
 - `LexMode::Extended`: `parse_literal`, `parse_user_function`,
-  `parse_program`, and `parse_call`. Enables `[`, `]`, `{`, `}`, `"`, `:`
-  (key-value separator), `:=` (delayed function definition only), and `;`
-  (sole program-block statement separator; rejected inside `[...]`). Does not
-  enable `&`, bare `!`, or `|`.
+  `parse_program`, and `parse_call`, with no further token. Its `:` separates
+  the keys and values of literals, its `:=` belongs to delayed function
+  definitions only, and its `;` is the sole separator of statements in program
+  blocks, still rejected inside `[...]`.
 
 The reserved token allocation and positional keyword rules are normative in
 [lexical domains and reserved tokens](../../semantics.md#lexical-domains-and-reserved-tokens)
@@ -537,10 +746,10 @@ and [positional keyword rules](../../semantics.md#positional-keyword-rules):
   `fn ... :=`, `then`, `else`, and `do`.
 - `|` is rejected in every mode in release 0.3 and stays reserved for future
   set-builder and pattern-alternation syntax.
-- `true` and `false` parse as `Truth::True` and `Truth::False` only in
-  `condition_input`, `literal_input`, and `program_input`. `unknown` has no
-  input literal and is always an ordinary symbol. In `input`, `true` and
-  `false` remain `Term::symbol`.
+- `true` and `false` parse as `Truth::True` and `Truth::False` in
+  `program_input`, as they do in `condition_input` and `literal_input`, and
+  nowhere else. `unknown` has no input literal and is always an ordinary
+  symbol. In `input`, `true` and `false` remain `Term::symbol`.
 
 #### Explicit non-acceptance of `r.field` and dot disambiguation
 
@@ -593,8 +802,9 @@ conflict-free additive paths remain open for release 0.4:
 
 ### Extended and new productions (ISO EBNF)
 
-The 38 productions below (2 extended productions and 36 new productions)
-extend the release 0.1 and 0.2 grammar additively:
+The 20 productions below (2 extended productions and 18 new productions)
+extend the release 0.1 and 0.2 grammar and the
+[grammar of literals](#grammar-of-literals) additively:
 
 ```text
 (* Extended scope productions *)
@@ -604,7 +814,6 @@ prop_conj       = prop_lit , { "&" , prop_lit } ;
 prop_lit        = [ "!" ] , property_name ;
 
 (* New start symbols *)
-literal_input   = lit_expr ;
 fn_input        = fn_def ;
 program_input   = [ "program" ] , block ;
 call_input      = call_form ;
@@ -612,33 +821,6 @@ call_input      = call_form ;
 (* Additive call alternative for parse_with_calls *)
 user_call       = ? a function name held by the caller's UserCallTable ?
                 , "(" , [ expression , { "," , expression } ] , ")" ;
-
-(* Collection and string literals *)
-lit_expr        = lit_term , { ( "+" | "-" ) , lit_term } ;
-lit_term        = lit_unary , { ( "*" | "/" ) , lit_unary } ;
-lit_unary       = "-" , lit_unary | lit_power ;
-lit_power       = lit_primary , [ "^" , lit_unary ] ;
-lit_primary     = number | string_lit | truth_lit
-                | list_lit | tuple_lit | record_lit | map_lit
-                | lit_call | identifier | "(" , lit_expr , ")" ;
-lit_call        = identifier , "(" , [ lit_expr , { "," , lit_expr } ] , ")" ;
-truth_lit       = "true" | "false" ;
-integer_lit     = digit , { digit } ;
-string_lit      = ? double-quoted UTF-8 string token with fixed escape set ? ;
-list_lit        = "[" , [ lit_expr , { "," , lit_expr } ] , "]"
-                | "list" , "(" , [ lit_expr , { "," , lit_expr } ] , ")" ;
-tuple_lit       = "(" , ")"
-                | "(" , lit_expr , "," , [ lit_expr , { "," , lit_expr } ] , ")"
-                | "tuple" , "(" , [ lit_expr , { "," , lit_expr } ] , ")" ;
-record_lit      = "{" , record_entry , { "," , record_entry } , "}"
-                | "record" , "(" , [ record_entry , { "," , record_entry } ] , ")" ;
-record_entry    = record_key , ":" , lit_expr ;
-record_key      = identifier ;
-map_lit         = "{" , "}"
-                | "{" , map_entry , { "," , map_entry } , "}"
-                | "map" , "(" , [ map_entry , { "," , map_entry } ] , ")" ;
-map_entry       = map_key , ":" , lit_expr ;
-map_key         = truth_lit | [ "-" ] , integer_lit | string_lit ;
 
 (* User functions and programs *)
 fn_def          = "fn" , identifier , "(" , [ param_list ] , ")"
@@ -660,7 +842,7 @@ lit_condition   = truth_lit
                 | lit_expr , relation , lit_expr ;
 ```
 
-### Literal, string, scope, and program rules
+### Scope, display, and program rules
 
 - **Extended `scope_input`.** Each `prop_lit` in `prop_conj` is applied left
   to right via `Assumptions::with(name, property, holds, context)` where
@@ -673,46 +855,12 @@ lit_condition   = truth_lit
   32 formatted as `x: !real` and also parsed from `x: complex&!real`),
   eliminating `Fault(Internal)` in `format_scope` and completing canonical text
   round-trip for `assumption-scope`.
-- **Collection literals and canonical display.**
-  - Both bracket shorthand (`[]`, `()`, `(e,)`, `(e1, e2)`, `{a: 1}`, `{}`,
-    `{"k": 1}`) and explicit constructors (`list(...)`, `tuple(...)`,
-    `record(...)`, `map(...)`) are accepted and build identical canonical
-    values.
-  - `(e)` remains a grouping parenthesis expression, never a 1-tuple.
-  - Empty `{}` is the empty map `map()`. An empty record must be written
-    `record()`.
-  - In brace syntax, `{true: v}` and `{false: v}` parse as `Bool`-keyed maps,
-    while `{ident: v}` for any other identifier (including `{unknown: v}`)
-    parses as a record. Inside `record(...)`, any valid identifier including
-    `record(true: v)` is accepted as a record key. Mixing record and map keys
-    inside one `{...}` literal fails with `Fault(Syntax)`.
-  - `map_key` accepts only `Bool` (`true`, `false`), `Integer` (`[ "-" ] ,
-    integer_lit`), and `Text` (`string_lit`). `unknown` is never a truth
-    literal or map key. Keys are sorted canonically in ascending
-    `Bool < Integer < Text` order per the
-    [value model contract](../value/contract.md). Duplicate map keys (including
-    `-0` colliding with `0`) and duplicate record field names fail during
-    reading with `Fault(InvalidBinding)` at the duplicate key span.
-  - Canonical text display always emits constructor forms `list(...)`,
-    `tuple(...)`, `record(...)`, `map(...)`, and `"..."`.
-- **String literals (`string_lit`).**
-  - Delimited by ASCII `"` and scanned as a single token in
-    `LexMode::Extended` so internal `;`, `|`, `{`, `}`, `then`, or CLI option
-    text are pure character data.
-  - Unterminated strings fail with `Fault(Syntax)` spanning
-    `open_quote..source.len()`.
-  - Any raw Unicode control character (`char::is_control()`) fails with
-    `Fault(Syntax)` at the byte range of that character.
-  - Exact escape set: `\"`, `\\`, `\n`, `\r`, `\t`, and `\u{H...}` where
-    `H...` is 1 to 6 ASCII hex digits representing a valid Unicode scalar value
-    (rejecting empty `\u{}`, more than 6 hex digits, surrogates `D800..=DFFF`,
-    and values `> 10FFFF`). Any other `\X` (including `\0` and `\xHH`) fails
-    with `Fault(Syntax)` spanning the escape sequence.
-  - Valid non-control UTF-8 scalars are stored verbatim with no NFC or NFD
-    normalization.
-  - Canonical text display escapes `"`, `\`, `\n`, `\r`, `\t` with their short
-    escapes and every other `char::is_control()` scalar as lowercase
-    `\u{<hex>}` without leading zeros.
+- **Canonical display of collections and strings.** Display is planned with
+  the operations on collection values. It always emits the constructor forms
+  `list(...)`, `tuple(...)`, `record(...)` and `map(...)`, never the brackets,
+  and `"..."` for a string, with the short escapes for `"`, `\`, `\n`, `\r`
+  and `\t` and lowercase `\u{<hex>}` without leading zeros for every other
+  `char::is_control()` scalar.
 - **User functions and programs.**
   - `fn_def` uses `=` for an immediate expression body (`expression`) and `:=`
     for a delayed block body (`block`).
@@ -753,30 +901,25 @@ ProgCond         := Cond(LitCondition) | Expr(ProgExpr)
 
 - **Explicit heap stack.** All five new entry points follow the two-stage
   explicit-stack architecture with zero native recursion and iterative drop.
-- **Flat depth charging for containers and blocks.** Opening a container
-  (`[`, `(`, `{`, `list(`, `tuple(`, `record(`, `map(`) or a program block
-  (`{`) increments syntax depth by 1 (`container_level + 1`). Every `,` in a
-  container and every `;` in a block resets the level back to
-  `container_level + 1`. Consequently, a 1,000-element list or a
-  1,000-statement block has syntax depth 2. Exceeding `max_depth` fails with
-  `ResourceLimit` naming `LimitField::Depth` at the opening token's span.
-- **Node and byte charging.** Every syntax node (collection literal, entry,
-  key, string literal, truth literal, statement, function definition, call
-  form) is checked via `check_storage(Storage::new(count, 0), LimitScope::Value)`
-  against `max_nodes` and charges 1 work unit. A string token charges 1 work
-  unit per raw source byte (including quotes, escapes, and leading whitespace)
-  under the standard token byte-charge rule.
-- **Reading-order validation and spans.** Duplicate record fields, duplicate
-  map keys (including `-0` and `0`), duplicate or self-named function
+- **Flat depth charging for blocks.** Opening a program block (`{`)
+  increments syntax depth by 1, as opening a collection does. Every `;` in a
+  block resets the level back to `block_level + 1`. Consequently, a
+  1,000-statement block has syntax depth 2, like a 1,000-element list.
+  Exceeding `max_depth` fails with `ResourceLimit` naming `LimitField::Depth`
+  at the opening token's span.
+- **Node charging.** Every statement, function definition and call form is a
+  syntax node like those of literals: it is checked via
+  `check_storage(Storage::new(count, 0), LimitScope::Value)` against
+  `max_nodes` and charges 1 work unit.
+- **Reading-order validation and spans.** Duplicate or self-named function
   parameters, reserved or built-in function-name conflicts (all five
-  categories), non-tail `return`/`if`, call-site arity mismatches against
-  `UserCallTable`, malformed escapes, raw control characters, and unterminated
-  strings all fail during reading before any value, function, or program is
-  built or evaluated.
+  categories), non-tail `return`/`if`, and call-site arity mismatches against
+  `UserCallTable` all fail during reading, as the errors of literals do,
+  before any value, function, or program is built or evaluated.
 
 ### Per-production positive and negative examples
 
-Every new and extended release 0.3 production is paired below with at least
+Every planned release 0.3 production is paired below with at least
 one positive example and at least one negative example (with its expected
 rejection kind). Downstream implementation tasks freeze their parser test
 denominators from this table.
@@ -787,28 +930,10 @@ denominators from this table.
 | `fact` | extended | (1) `x: positive&!integer`; (2) `z: !real` | (1) `pi: real` (`Unsupported`: reserved symbol name); (2) `x: real: positive` (`Syntax`: second colon in fact) |
 | `prop_conj` | new | (1) `complex&!real`; (2) `integer&positive` | (1) `real&` (`Syntax`: trailing ampersand); (2) `&real` (`Syntax`: leading ampersand) |
 | `prop_lit` | new | (1) `!real`; (2) `nonnegative` | (1) `!!real` (`Syntax`: double negation rejected); (2) `!` (`Syntax`: missing property name); (3) `!prime` (`Syntax`: unknown property name) |
-| `literal_input` | new | (1) `[1, "ok", true]`; (2) `map("k": 2)` | (1) `let x = 1` (`Syntax`: program statement in literal input); (2) `[1, 2` (`Syntax`: unclosed list) |
 | `fn_input` | new | (1) `fn sq(x) = x^2`; (2) `fn step(x) := { return x + 1 }` | (1) `fn sin(x) = x` (`InvalidBinding`: shadows registered function); (2) `fn pi(x) = x` (`Unsupported`: reserved function name) |
 | `program_input` | new | (1) `program { let x = 1; return x + 2 }`; (2) `{ return 42 }` | (1) `{}` (`Syntax`: empty program block); (2) `program 1` (`Syntax`: missing block braces) |
 | `call_input` | new | (1) `call sq(3)`; (2) `call mix(1, call sq(2))` | (1) `call sq; 3` (`Syntax`: semicolon call form rejected); (2) `call sq(3,)` (`Syntax`: trailing comma) |
 | `user_call` | new | (1) `f(x, 1)` (with `f -> 2` in `UserCallTable`); (2) `c()` (with `c -> 0` in `UserCallTable`) | (1) `f(x)` (`Syntax`: arity mismatch against `f -> 2` in `UserCallTable`); (2) `unknown_fn(1)` (`Syntax`: absent from registry and `UserCallTable`) |
-| `lit_expr` | new | (1) `1 + 2 - 3`; (2) `x + 1` | (1) `+1` (`Syntax`: unary plus rejected); (2) `1 +` (`Syntax`: missing right operand) |
-| `lit_term` | new | (1) `2 * 3 / 4`; (2) `x * y` | (1) `2 *` (`Syntax`: missing right operand); (2) `2 * / 3` (`Syntax`: unexpected `/`) |
-| `lit_unary` | new | (1) `-x`; (2) `--2` | (1) `-` (`Syntax`: missing operand); (2) `-(1 + )` (`Syntax`: missing operand inside parentheses) |
-| `lit_power` | new | (1) `2^3^2`; (2) `x^-2` | (1) `2^` (`Syntax`: missing exponent); (2) `2**3` (`Syntax`: `**` operator not in grammar) |
-| `lit_primary` | new | (1) `(1 + 2)`; (2) `"abc"`; (3) `[1, 2]` | (1) `r.field` (`Syntax`: dot field access not accepted); (2) `1 2` (`Syntax`: juxtaposition rejected) |
-| `lit_call` | new | (1) `sin(x)`; (2) `f(1, 2)` (with `f -> 2` in `UserCallTable`) | (1) `sin()` (`Syntax`: wrong arity for registered function); (2) `nope(1)` (`Syntax`: unknown call head) |
-| `truth_lit` | new | (1) `true`; (2) `false` | (1) `map(unknown: 1)` (`Syntax`: `unknown` is not a truth literal); (2) `map(TRUE: 1)` (`Syntax`: truth literals are lowercase) |
-| `integer_lit` | new | (1) `0`; (2) `42` | (1) `map(1.5: 0)` (`Syntax`: fractional decimal is not an integer key); (2) `map(1_000: 0)` (`Syntax`: underscores rejected in numeric literals) |
-| `string_lit` | new | (1) `"hello"`; (2) `"tab\there\u{1}\u{1f600}"` | (1) `"unterminated` (`Syntax`: missing closing quote); (2) `"a\qb"` (`Syntax`: unknown escape `\q`); (3) `"\u{d800}"` (`Syntax`: surrogate scalar rejected); (4) `"\0"` (`Syntax`: `\0` not in escape set) |
-| `list_lit` | new | (1) `[]`; (2) `[1, 2, 3]`; (3) `list(1, [2, 3])` | (1) `[1, 2; 3, 4]` (`Syntax`: semicolon rejected inside list); (2) `[1, 2,]` (`Syntax`: trailing comma); (3) `list(1,)` (`Syntax`: trailing comma) |
-| `tuple_lit` | new | (1) `()`; (2) `(1,)`; (3) `(1, 2)`; (4) `tuple(1)` | (1) `(1, 2,)` (`Syntax`: trailing comma on multi-element tuple); (2) `tuple(1,)` (`Syntax`: trailing comma in constructor) |
-| `record_lit` | new | (1) `{a: 1, b: 2}`; (2) `record()`; (3) `record(true: 1)` | (1) `{a: 1, a: 2}` (`InvalidBinding`: duplicate record field); (2) `{a: 1, "b": 2}` (`Syntax`: mixed record and map keys); (3) `{a: 1,}` (`Syntax`: trailing comma) |
-| `record_entry` | new | (1) `a: 1`; (2) `name: "kalyx"` | (1) `record(a = 1)` (`Syntax`: `=` instead of `:`); (2) `record(a:)` (`Syntax`: missing entry value) |
-| `record_key` | new | (1) `alpha`; (2) `field_1` | (1) `record(1a: 1)` (`Syntax`: invalid identifier key); (2) `record("a": 1)` (`Syntax`: string key rejected in `record(...)`) |
-| `map_lit` | new | (1) `{}`; (2) `{true: 1, -2: "a", "k": 3}`; (3) `map()`; (4) `map(1: 2)` | (1) `{0: 1, -0: 2}` (`InvalidBinding`: duplicate canonical integer key `0`); (2) `map(unknown: 1)` (`Syntax`: `unknown` rejected as map key); (3) `map(1: 2,)` (`Syntax`: trailing comma) |
-| `map_entry` | new | (1) `"k": 1`; (2) `-1: true` | (1) `{"k" => 1}` (`Syntax`: `=>` not in grammar); (2) `{"k":}` (`Syntax`: missing entry value) |
-| `map_key` | new | (1) `true`; (2) `-7`; (3) `"key"` | (1) `map(unknown: 1)` (`Syntax`: `unknown` rejected); (2) `map(1.5: 1)` (`Syntax`: non-integer numeric key); (3) `map(x: 1)` (`Syntax`: bare symbol key) |
 | `fn_def` | new | (1) `fn f(x) = x + 1`; (2) `fn g() := { return 0 }`; (3) `fn h(x, y) := { let z = x + y; return z }` | (1) `fn f(x) = { return x }` (`Syntax`: block after `=`); (2) `fn f(x) := x + 1` (`Syntax`: non-block after `:=`); (3) `fn root(x) = x` (`InvalidBinding`: shadows special or algebraic head); (4) `fn list(x) = x` (`InvalidBinding`: shadows collection constructor); (5) `fn not(x) = x` (`InvalidBinding`: shadows condition head) |
 | `param_list` | new | (1) `x`; (2) `x, y, z` | (1) `fn f(x, x) = x` (`InvalidBinding`: duplicate parameter); (2) `fn f(x,) = x` (`Syntax`: trailing comma); (3) `fn f(pi) = 1` (`Unsupported`: reserved parameter name); (4) `fn f(f) = f` (`InvalidBinding`: parameter matches function name) |
 | `block` | new | (1) `{ 1 }`; (2) `{ let x = 2; return x * x }` | (1) `{}` (`Syntax`: empty block); (2) `{ 1; }` (`Syntax`: trailing semicolon); (3) `{ 1;; 2 }` (`Syntax`: empty statement); (4) `{ 1 \| 2 }` (`Syntax`: `\|` reserved) |
@@ -822,14 +947,15 @@ denominators from this table.
 | `prog_cond` | new | (1) `x == 0`; (2) `and(x > 0, is_integer(x))`; (3) `call pred(x)` | (1) `{ if (x == 0) then { 1 } else { 2 } }` (`Syntax`: parenthesized condition); (2) `{ if 0 < x < 1 then { 1 } else { 2 } }` (`Syntax`: chained comparison) |
 | `lit_condition` | new | (1) `true`; (2) `not(x == 0)`; (3) `defined("a")`; (4) `[1, 2] == list(1, 2)` | (1) `{ if (x == 0) then { 1 } else { 2 } }` (`Syntax`: parenthesized condition); (2) `{ if is_prime(x) then { 1 } else { 2 } }` (`Syntax`: invalid property predicate); (3) `{ if and(true) then { 1 } else { 2 } }` (`Syntax`: `and` requires at least 2 arguments) |
 
-Total planned release 0.3 coverage: 38 new and extended productions (2 extended, 36 new), 90 positive examples, and 95 negative examples, with every production carrying at least 2 positive examples and at least 2 negative examples.
+Total planned release 0.3 coverage, beside the [productions of literals](#examples-of-the-productions-of-literals): 20 new and extended productions (2 extended, 18 new), 46 positive examples, and 53 negative examples, with every production carrying at least 2 positive examples and at least 2 negative examples.
 
 ## Requirements
 
 The earlier implementation has no requirement identifiers for its parser, so
 the requirements of this component are named after what they state. Tests
 are in `tests/syntax.rs` unless the entry names `src/syntax/tests.rs`,
-`src/error.rs`, `src/term/exponent.rs` or `tests/syntax_properties.rs`.
+`src/syntax/literal_tests.rs`, `src/error.rs`, `src/term/exponent.rs`,
+`tests/syntax_corpus.rs` or `tests/syntax_properties.rs`.
 
 ### The single grammar
 
@@ -860,7 +986,46 @@ and the returned term does not name the grammar.
   `the_tree_is_in_postorder_with_the_root_last`,
   `parenthesized_undefined_in_piecewise_keeps_undefined_shape`,
   `real_set_stage_one_tree_tracks_shapes_and_ranges` and
-  `number_field_and_element_stage_one_trees_track_ranges`.
+  `number_field_and_element_stage_one_trees_track_ranges`. In
+  `tests/syntax_corpus.rs`, five tests, one for each source of operands and
+  named `the_outcomes_of_the_<source>_are_unchanged`, pin the display text or
+  the error with its span, and the work, of 28,971 operands that the tests and
+  fixtures of the repository give to five of the entry points, so that an
+  extension of the grammar changes none of them.
+
+### Literals of collections and strings
+
+`literal_input` reads the grammar of
+[collection and string literals](#collection-and-string-literals), and the
+builder builds the terms in it.
+
+- **Implemented here.** `read_literal` and `value_head` in
+  `src/syntax/parser.rs`, `src/syntax/parser/collection.rs`,
+  `src/syntax/string.rs`, the tokens of `LexMode::Extended` in
+  `src/syntax/lexer.rs`, and `SyntaxTerms` in `src/syntax/build.rs`.
+- **Evidence.** In `src/syntax/literal_tests.rs`: the examples of every
+  production, by the nodes with their ranges or by the kind and the span of
+  the error, in `the_positive_examples_of_the_contract_have_their_trees`,
+  `the_negative_examples_of_the_contract_fail_at_their_spans` and
+  `every_production_has_two_examples_of_each_sort`; the tokens and the
+  strings in `the_extended_mode_adds_its_tokens_and_no_other_mode_has_them`,
+  `strings_end_after_their_closing_quote`,
+  `unterminated_strings_are_syntax_errors_with_their_span`,
+  `malformed_text_is_a_syntax_error_with_its_span` and
+  `a_string_literal_stands_for_its_decoded_text`; the rules in
+  `tokens_and_brackets_out_of_place_are_syntax_errors`,
+  `parentheses_group_and_names_stay_symbols`,
+  `special_forms_read_their_arguments_in_their_roles`,
+  `an_expression_reads_as_in_input`,
+  `keys_are_names_of_records_and_typed_values_of_maps` and
+  `a_repeated_key_fails_at_its_second_place`; the limits and the charges in
+  `reading_charges_tokens_digits_nodes_and_keys`,
+  `keys_and_entries_are_checked_as_they_are_completed`,
+  `every_open_literal_is_one_level` and
+  `deep_literals_are_read_on_a_2_mib_stack`; and the terms in
+  `the_terms_of_the_elements_are_those_of_their_text`,
+  `a_literal_is_no_operand_of_a_term` and
+  `a_node_is_taken_out_of_the_tree_once`.
 
 ### Number literals
 
@@ -925,8 +1090,8 @@ in a symbol-name slot fails with `Unsupported`; command words are ordinary
 symbols.
 
 - **Implemented here.** `identifier`, `condition_identifier`, `condition_call`,
-  `value_call_kind`, `call_variable_arg`, `start_binding` and `read_one_fact`
-  in `src/syntax/parser.rs`, `build_real_root` and `build_complex_root` in
+  `value_head`, `value_call_kind`, `call_variable_arg`, `start_binding` and
+  `read_one_fact` in `src/syntax/parser.rs`, `build_real_root` and `build_complex_root` in
   `src/syntax/build.rs`, with
   `registry::lookup`/`record` and `is_reserved` of the term core.
 - **Evidence.** `function_call_syntax_is_unsupported`,
@@ -1034,8 +1199,9 @@ Every step is charged as [charges](#charges) state, and the charges do not
 depend on the limits.
 
 - **Implemented here.** `next_token` in `src/syntax/lexer.rs`,
-  `SyntaxParser::complete` and `read_one_fact` in `src/syntax/parser.rs`, and
-  the charges of `src/syntax/build.rs`.
+  `SyntaxParser::complete` and `read_one_fact` in `src/syntax/parser.rs`,
+  `entry_key` in `src/syntax/parser/collection.rs`, and the charges of
+  `src/syntax/build.rs`.
 - **Evidence.** `charges_follow_the_charge_table`, the charge of a rejected
   node in `syntax_nodes_are_checked_against_max_nodes`,
   `extended_entry_points_enforce_exact_resource_bounds`,
@@ -1115,6 +1281,15 @@ list, and never a panic.
      the original field and element (`same_parent` / `FieldElement::equals`).
 9. **No message text.** No test asserts the message of an error; tests
    compare the kind, the span and the exceeded limit.
+10. **Literals.** Every example of the
+    [productions of literals](#examples-of-the-productions-of-literals) gives
+    its nodes and ranges, or its error kind and span; strings, keys, repeated
+    keys, limits, charges at every charge point, and the terms of elements
+    have cases of their own; and an expression reads in `literal_input` as in
+    `input`.
+11. **Unchanged input.** An extension of the grammar changes no outcome and no
+    work of the 28,971 operands of `tests/syntax_corpus.rs`; the pinned
+    constants of that file never change.
 
 ## Extractability
 
@@ -1128,16 +1303,18 @@ a rewrite; none of its code has been extracted.
   is given to a combinator, an adapter or a parameter (R4): `match` takes the
   place of combinators, and scans are index loops over bytes or slices. No
   mutable borrow of an element is held across a write to another value (R5).
-  The enumerations have names that are unique in kalyx: `SyntaxTokenKind`,
-  `SyntaxOperator`, `SyntaxShape`, `SyntaxIntervalKind`, `SyntaxSetShape`,
-  `SyntaxChainKind`, `SyntaxCallKind`, `SyntaxArgRole`, `SyntaxFrame`,
-  `SyntaxStep` and `SyntaxBuildStep` (R6).
+  The enumerations have names that are unique in kalyx: `LexMode`,
+  `SyntaxTokenKind`, `SyntaxOperator`, `SyntaxShape`, `SyntaxLiteral`,
+  `SyntaxIntervalKind`, `SyntaxSetShape`, `SyntaxChainKind`,
+  `SyntaxCallKind`, `SyntaxHead`, `SyntaxCollectionKind`,
+  `SyntaxCollectionForm`, `SyntaxArgRole`, `SyntaxFrame`, `SyntaxStep`,
+  `SyntaxBuildStep` and `SyntaxElement` (R6).
   R7 concerns Lean code, which the component does not have.
 - **Loop shapes.** A function has at most one loop, at the top level of its
   body, and no function with a loop returns early before the loop while
   owning drop values; byte slices, operand lists, binding lists and fact
-  lists are walked by index loops, the builder slots by `while let` over
-  `Vec::pop`, the builder steps by `while let` over `stack.pop()`, scope
+  lists are walked by index loops, the characters of a string by `while let`
+  over a step function, the builder slots by `while let` over `Vec::pop`, the builder steps by `while let` over `stack.pop()`, scope
   facts by `while more`, and the parser steps by `while let` over a step
   function called with `?`; no loop condition is a macro.
 - **Frames and state.** The frames of the parser and the steps of the builder
@@ -1162,7 +1339,8 @@ a rewrite; none of its code has been extracted.
   levels, syntax node counts and source ranges are explicit fields (5). Every
   syntax type is private to the component, so no compile-time guard is needed
   (6). There is no `Cell`, no `RefCell` and no `cfg` other than the test
-  module (7, 8), and the library forbids `unsafe` code (9).
+  modules and, until the entry point of literals exists, the expectation that
+  its parts are unused outside tests (7, 8), and the library forbids `unsafe` code (9).
 - **External declarations.** No code has been extracted, so this list follows
   the records that the [term core](../terms/contract.md#extractability)
   cites. Recorded as external: `Vec::pop`, `str::len` and `str::as_bytes`.
@@ -1171,12 +1349,15 @@ a rewrite; none of its code has been extracted.
   `Vec::is_empty`, `Vec::reverse`, the `vec!` macro, `slice::get`, `slice::get_mut`,
   `slice::last`, `str::get` with a range, `str::strip_prefix`, `str::parse`
   for `Property`, `Result::is_ok`, `BTreeSet::new` and `BTreeSet::insert` (for duplicate
-  binding checks in `substitute`), `Option::take`, `Option::is_none` in
-  `Error::with_default_span`, `String::from`, and `saturating_add` and
+  binding checks in `substitute` and for the keys of literals, `MapKey`),
+  `Option::take`, `Option::is_none` in `Error::with_default_span`,
+  `String::from`, `String::new`, `String::push`, `str::chars` with `next`,
+  `slice::contains`, `char::len_utf8`, `char::is_control`, `char::to_digit`,
+  `char::from_u32`, `char::from` for a byte, and `saturating_add` and
   `saturating_sub` on `usize` and `u64`. An extraction also needs the
   operations of `Rational` and `Integer` (`is_integer`, `numerator`,
-  `Rational::literal_at`, `Integer::magnitude_u64`), the context methods
-  (`check_at`, `check_storage_at`, `charge_at`, `check_width_at`, `mark`,
+  `Rational::literal_at`, `Integer::magnitude_u64`, `Integer::negated`), the
+  context methods (`check_at`, `check_storage_at`, `charge_at`, `check_width_at`, `mark`,
   `restore`, `Storage::new`), the public constructors and accessors of `Term`
   and the shared helpers (`integer_exponent`, `is_reserved`, `starts_name`,
   `continues_name`, `is_digit`, `character_length`), `registry::lookup` and
