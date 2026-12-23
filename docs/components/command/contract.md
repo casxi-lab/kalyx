@@ -649,13 +649,15 @@ request with several errors has. These operations take another order, and
     is in the ring and expands its expression there.
   - `f-series` checks that `center` has no free symbol, and `f-diff` and
     `f-series` check that `order` is a nonnegative integer within its limit.
-  - `approx` checks the whole of `precision`, its limits included, and that
-    the end points of a ball in a `binding` are numbers, the lower one not
-    above the upper one.
+  - `approx` checks the whole of `precision`, its limits included, and builds
+    each ball in a `binding`: the end points are numbers, the lower one is
+    not above the upper one, and rounding them to the bits of `precision`
+    stays within the limits, such as `max_integer_bits`.
   - `round` checks that `input` is a number, and `precision` and `ball` that
     each tolerance and each bound is one. They leave to step 8 whether a
-    number of bits is positive and within `max_integer_bits`, whether a
-    tolerance is negative and whether a lower bound is above its upper one.
+    number of bits, which they read as a `u32`, is positive and within
+    `max_integer_bits`, whether a tolerance is negative and whether a lower
+    bound is above its upper one.
 
   So `precision` of `0` with `rounding` of `bad` fails with `Syntax` at the
   operand 1, and with `rounding` of `nearest` with `OutsideDomain` at the
