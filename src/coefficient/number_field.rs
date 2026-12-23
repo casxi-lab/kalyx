@@ -454,6 +454,33 @@ impl NumberField {
         })
     }
 
+    /// The element whose remainder has these terms: `degrees` is strictly
+    /// ascending and below the degree of the field, and `coefficients` holds the
+    /// nonzero coefficient of each degree. Nothing is reduced; charges as
+    /// [`PolynomialRing::sparse_polynomial`].
+    ///
+    /// # Errors
+    ///
+    /// As [`from_polynomial`](Self::from_polynomial), and `Fault(Internal)` for
+    /// degrees that do not ascend or reach the degree of the field.
+    pub(crate) fn sparse_element(
+        &self,
+        degrees: &[u64],
+        coefficients: &[Rational],
+        context: &mut Context,
+    ) -> Result<NumberFieldElement> {
+        let polynomial = self
+            .0
+            .ring
+            .sparse_polynomial(degrees, coefficients, context)?;
+        match polynomial.degree() {
+            Some(degree) if degree >= self.0.degree => Err(invariant_fault(
+                "number field element degree is not below the degree of the field",
+            )),
+            _ => Ok(NumberFieldElement { polynomial }),
+        }
+    }
+
     /// Embeds a rational `value` as the constant polynomial $\mathit{value} \cdot 1$
     /// in this number field after checking its bit length against
     /// `max_integer_bits`.

@@ -590,8 +590,10 @@ polynomial inspectors, perform pure bounded reads and omit `context`.
   the ring with its order. A polynomial stored together with its ring
   (`multivariate-polynomial`, `0x0C`) costs
   $(n, \sum_{i=1}^n \mathrm{len}(x_i))$ for the names plus
-  `MultivariateRing::storage` of the polynomial. Both formulas are fixed ahead of
-  the encoding of values; neither type has a `StorageCost` yet.
+  `MultivariateRing::storage` of the polynomial. `MultivariateRing<Rationals>` and
+  `MultivariatePolynomialAnswer` implement `StorageCost` with these formulas; the
+  trait method of the ring gives the cost of the ring, and its own method `storage`
+  that of a polynomial.
 - **Powers, evaluation and parent checks.** `power` sets $a^0 = 1$ for every
   polynomial $a$, including $0^0 = 1$, and $0^k = 0$ for $k \ge 1$;
   `evaluate` sets $c^0 = 1$ for every coefficient element $c$, including
