@@ -1,26 +1,29 @@
 module
 
 public import Kalyx.Statements.Binary64.RoundingBounds
+import Kalyx.Proofs.Binary64.Format
+import Kalyx.Proofs.Binary64.HalfUlpBounds
 import Mathlib.Util.CountHeartbeats
 
 /-!
-# Error bounds of rounding to nearest: planned proof
+# Error bounds of rounding to nearest
 
-The theorem of the registered statement of
-`Kalyx.Statements.Binary64.RoundingBounds`, whose type is exactly that statement.
-
-The theorem is planned: its proof is `sorry` until a proof pull request
-proves it, and `verification/statements.json` registers it as `planned`.
-Mathlib is imported so that the gate counts the heartbeats of each theorem.
-This module depends on no generated code, and neither may its proof.
+Proves the registered statement of `Kalyx.Statements.Binary64.RoundingBounds`. The
+half-ulp bound of `HalfUlpBounds` holds up to the overflow threshold, which lies above
+`maxFinite`, and the relative bound follows from it. The proof depends on no generated
+code.
 -/
 
 namespace Kalyx.Proofs.Binary64.RoundingBounds
 
 open Kalyx.Statements.Binary64
+open Kalyx.Proofs.Binary64.Format
+open Kalyx.Proofs.Binary64.HalfUlpBounds
 
 /-- Proves `RoundingBounds`. -/
 public theorem roundingBounds : RoundingBounds := by
-  sorry
+  intro F
+  have h : F.HalfUlpBound := fun _ hx => half_ulp F (hx.trans_lt (maxFinite_lt_threshold F))
+  exact And.intro h (relative_of_halfUlp F h)
 
 end Kalyx.Proofs.Binary64.RoundingBounds
