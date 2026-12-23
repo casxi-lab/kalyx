@@ -2140,8 +2140,8 @@ const REPRESENTATIVES: [Representative; 13] = [
             let operands = &[("name", "a"), ("operation", "eval")];
             call(session, ("session-set", "1/3", operands), c)
         },
-        points: 0,
-        least: (0, 0),
+        points: 29,
+        least: (3, 7),
     },
     Representative {
         id: "B02",
@@ -2154,8 +2154,8 @@ const REPRESENTATIVES: [Representative; 13] = [
             let operands = &[("name", "a"), ("operation", "simplify")];
             call(session, ("session-set", "(a + 1)^3", operands), c)
         },
-        points: 0,
-        least: (0, 0),
+        points: 62,
+        least: (6, 27),
     },
     Representative {
         id: "B03",
@@ -2164,8 +2164,8 @@ const REPRESENTATIVES: [Representative; 13] = [
             let operands = &[("name", "p"), ("operation", "divrem"), ("divisor", "x - 1")];
             call(session, ("session-set", "x^3 - 1", operands), c)
         },
-        points: 0,
-        least: (0, 0),
+        points: 173,
+        least: (11, 43),
     },
     Representative {
         id: "B04",
@@ -2179,22 +2179,22 @@ const REPRESENTATIVES: [Representative; 13] = [
             ];
             call(session, ("session-set", "sqrt(2)", operands), c)
         },
-        points: 0,
-        least: (0, 0),
+        points: 225,
+        least: (6, 194),
     },
     Representative {
         id: "B05",
         build: three_bindings,
         call: |session, c| call(session, ("session-clear", "", &[("name", "b")]), c),
-        points: 0,
-        least: (0, 0),
+        points: 4,
+        least: (5, 28),
     },
     Representative {
         id: "B06",
         build: three_bindings,
         call: |session, c| call(session, ("session-clear", "", &[]), c),
-        points: 0,
-        least: (0, 0),
+        points: 2,
+        least: (1, 6),
     },
     Representative {
         id: "B07",
@@ -2204,49 +2204,49 @@ const REPRESENTATIVES: [Representative; 13] = [
             session
         },
         call: |session, c| call(session, ("session-get", "", &[("name", "a")]), c),
-        points: 0,
-        least: (0, 0),
+        points: 5,
+        least: (2, 13),
     },
     Representative {
         id: "B08",
         build: three_bindings,
         call: |session, c| call(session, ("session-vars", "", &[]), c),
-        points: 0,
-        least: (0, 0),
+        points: 20,
+        least: (9, 65),
     },
     Representative {
         id: "B09",
         build: three_bindings,
         call: |session, c| call(session, ("eval", "a*b + 1", &[]), c),
-        points: 0,
-        least: (0, 0),
+        points: 79,
+        least: (10, 45),
     },
     Representative {
         id: "B10 get",
         build: three_bindings,
         call: |session, c| session.get("c", 3, c).map(|_| ()),
-        points: 0,
-        least: (0, 0),
+        points: 3,
+        least: (3, 15),
     },
     Representative {
         id: "B10 list_names",
         build: three_bindings,
         call: |session, c| session.list_names(3, c).map(|_| ()),
-        points: 0,
-        least: (0, 0),
+        points: 3,
+        least: (3, 3),
     },
     Representative {
         id: "B10 remove",
         build: three_bindings,
         call: |session, c| session.remove("b", 3, c).map(|_| ()),
-        points: 0,
+        points: 2,
         least: (0, 0),
     },
     Representative {
         id: "B10 clear",
         build: three_bindings,
         call: |session, c| session.clear(3, c).map(|_| ()),
-        points: 0,
+        points: 1,
         least: (0, 0),
     },
 ];
@@ -2532,97 +2532,102 @@ struct Drawn {
     fails: bool,
 }
 
-/// The eight operations without a session that a random session runs, by
-/// themselves or in `session-set`: four in one or two expressions, and one for
-/// each nested category.
-fn draw_stateless(
-    rng: &mut SplitMix64,
-) -> (
-    &'static str,
-    &'static str,
-    Vec<(&'static str, &'static str)>,
-) {
-    const EXPRESSIONS: [&str; 10] = [
-        "1/3",
-        "a + 1",
-        "a*b",
-        "x^2 - 1",
-        "b^2 + x",
-        "(x + a)^3",
-        "c/2 + x",
-        "a - a",
-        "1/(a - 2)",
-        "2",
-    ];
-    let operation = rng.pick(&[
-        "eval",
-        "simplify",
-        "diff",
-        "divrem",
-        "alg-at",
-        "field-value",
-        "contains",
-        "rel-and",
-    ]);
-    match operation {
-        "divrem" => {
-            let divisor = rng.pick(&["x - 1", "x + a", "b", "x^2"]);
+/// The operations without a session that a random session runs, by themselves
+/// or in `session-set`: `eval` and `simplify`, two on expressions in `x`, and
+/// one for each nested category. Each comes with the names that `session-set`
+/// binds its value to: `a` and `b` hold numbers, `c` a term in `x`, and `p` and
+/// `q` values of other kinds.
+fn draw_stateless(rng: &mut SplitMix64) -> (RequestTexts<'static>, &'static [&'static str]) {
+    const NUMBERS: [&str; 6] = ["1/3", "a + 1", "a*b", "a - b/2", "1/(b^2 + 1)", "2"];
+    const TERMS: [&str; 6] = ["x^2 - 1", "b*x", "(x + a)^3", "c/2 + x", "a - x", "c"];
+    const NUMBER: &[&str] = &["a", "b"];
+    const TERM: &[&str] = &["c"];
+    const OTHER: &[&str] = &["p", "q"];
+    match rng.below(10) {
+        0..3 => {
+            // One in 24 names a value that is no expression.
+            let named = rng.below(24) == 0;
+            let input = if named { "p + 1" } else { rng.pick(&NUMBERS) };
+            (("eval", input, &[]), NUMBER)
+        }
+        3 | 4 => (("simplify", rng.pick(&TERMS), &[]), TERM),
+        5 => (("diff", rng.pick(&TERMS), &[]), TERM),
+        6 => {
+            let operands: &[_] = rng.pick(&[
+                &[("divisor", "x - 1")],
+                &[("divisor", "x + a")],
+                &[("divisor", "b")],
+            ]);
+            (("divrem", rng.pick(&TERMS), operands), OTHER)
+        }
+        7 => {
+            let input = rng.pick(&["x^2 + 1", "x + a", "a*x", "0/(x^2 - 2)"]);
+            (("alg-at", input, &[("point", "root(t^2 - 2, 1)")]), OTHER)
+        }
+        8 => {
+            let input = rng.pick(&["1 + 2*a", "a^2", "a^(-1)"]);
             (
-                operation,
-                rng.pick(&EXPRESSIONS),
-                vec![("divisor", divisor)],
+                ("field-value", input, &[("field", "field(t^2 - 2, 1)")]),
+                OTHER,
             )
         }
-        "alg-at" => {
-            let input = rng.pick(&["x^2 + a", "x + 1", "1/(x^2 - 2)", "0/(x^2 - 2)"]);
-            (operation, input, vec![("point", "root(t^2 - 2, 1)")])
+        _ => {
+            if rng.below(2) == 0 {
+                let input = rng.pick(&["Ico(0, 3)", "Icc(0, root(t^2 - 2, 1))", "Ioo(-1, 4)"]);
+                let operands: &[_] = rng.pick(&[
+                    &[("point", "a")],
+                    &[("point", "1")],
+                    &[("point", "root(t^2 - 2, 1)")],
+                ]);
+                return (("contains", input, operands), OTHER);
+            }
+            let input = rng.pick(&["x > 0", "x < a", "x^2 < 2", "1/0 > 0"]);
+            let operands: &[_] = rng.pick(&[&[("right", "x < 2")], &[("right", "x > b")]]);
+            (("rel-and", input, operands), OTHER)
         }
-        "field-value" => {
-            let input = rng.pick(&["1 + 2*a", "a^2", "c"]);
-            (operation, input, vec![("field", "field(t^2 - 2, 1)")])
-        }
-        "contains" => {
-            let input = rng.pick(&["Ico(0, 3)", "Icc(0, root(t^2 - 2, 1))", "Ioo(0, b)"]);
-            let point = rng.pick(&["1", "a", "root(t^2 - 2, 1)"]);
-            (operation, input, vec![("point", point)])
-        }
-        "rel-and" => {
-            let input = rng.pick(&["x > 0", "x < a", "1/0 > 0", "x^2 < 2"]);
-            let right = rng.pick(&["x < 2", "x > b", "x < y"]);
-            (operation, input, vec![("right", right)])
-        }
-        _ => (operation, rng.pick(&EXPRESSIONS), Vec::new()),
     }
 }
 
-/// The next request of a random session at `version`: three in eight assign,
-/// and about a quarter carry an error on purpose, besides those of the names
-/// and the expressions themselves.
-fn draw(rng: &mut SplitMix64, version: u64) -> Drawn {
-    const NAMES: [&str; 8] = ["a", "b", "c", "x", "a", "b", "2a", "pi"];
-    let mut request = match rng.below(16) {
-        0..6 => {
-            let (operation, input, operands) = draw_stateless(rng);
-            let mut request = Request::new("session-set", "x", input)
-                .with_operand("name", rng.pick(&NAMES))
-                .with_operand("operation", operation);
-            for (role, text) in operands {
-                request = request.with_operand(role, text);
-            }
-            request
+/// The request of index `index` of a random session at `version`: three in
+/// eight assign, the first two always, to `a` and `b`, and about a quarter
+/// carry an error on purpose, besides those of the names and the expressions
+/// themselves.
+fn draw(rng: &mut SplitMix64, index: u64, version: u64) -> Drawn {
+    const NAMES: [&str; 5] = ["a", "b", "c", "p", "q"];
+    let set = |name: &str, (operation, input, operands): RequestTexts| {
+        let mut request = Request::new("session-set", "x", input)
+            .with_operand("name", name)
+            .with_operand("operation", operation);
+        for (role, text) in operands {
+            request = request.with_operand(role, text);
         }
-        6..8 => Request::new("session-get", "x", "").with_operand("name", rng.pick(&NAMES)),
-        8 => Request::new("session-vars", "x", ""),
-        9 => {
+        request
+    };
+    let mut request = match (index, rng.below(16)) {
+        (0, _) => set("a", ("eval", "1/3", &[])),
+        (1, _) => set("b", ("eval", "2", &[])),
+        (_, 0..6) => {
+            let (texts, names) = draw_stateless(rng);
+            // One in 32 has a name that shadows the variable or is no name.
+            let name = if rng.below(32) == 0 {
+                rng.pick(&["x", "2a", "pi"])
+            } else {
+                rng.pick(names)
+            };
+            set(name, texts)
+        }
+        (_, 6..8) => Request::new("session-get", "x", "").with_operand("name", rng.pick(&NAMES)),
+        (_, 8) => Request::new("session-vars", "x", ""),
+        (_, 9) => {
             let request = Request::new("session-clear", "x", "");
-            if rng.below(8) == 0 {
+            if rng.below(16) == 0 {
                 request
             } else {
                 request.with_operand("name", rng.pick(&NAMES))
             }
         }
         _ => {
-            let (operation, input, operands) = draw_stateless(rng);
+            let ((operation, input, operands), _) = draw_stateless(rng);
             let mut request = Request::new(operation, "x", input);
             for (role, text) in operands {
                 request = request.with_operand(role, text);
@@ -2680,7 +2685,7 @@ fn random_session(seed: u64, requests: u64, entered: &mut BTreeSet<String>) -> V
             request,
             mut context,
             fails,
-        } = draw(&mut rng, session.version());
+        } = draw(&mut rng, index, session.version());
         let outcome = session.execute(&request, &mut context);
         let label = format!("request {index}: {request:?}: {outcome:?}");
         assert_eq!(context.retained(), Storage::ZERO, "{label}");
@@ -2722,10 +2727,6 @@ fn random_sessions_do_not_panic() {
             commits += u64::from(text.starts_with("committed\t"));
         }
     }
-    let requests = SESSIONS * REQUESTS;
-    assert!(errors * 4 >= requests, "{errors} errors");
-    assert!(commits * 10 >= requests, "{commits} commits");
-    assert!(errors * 3 <= requests * 2, "{errors} errors");
     // Assignments enter every nested category.
     let categories = [
         "algebraic-evaluation",
@@ -2733,10 +2734,12 @@ fn random_sessions_do_not_panic() {
         "ineq",
         "membership",
     ];
-    assert_eq!(
-        entered.iter().map(String::as_str).collect::<Vec<_>>(),
-        categories
-    );
+    assert!(entered.iter().eq(&categories), "{entered:?}");
+    // A quarter to a half of the requests fail, and at least a quarter commit.
+    let requests = SESSIONS * REQUESTS;
+    let quarter = requests / 4;
+    assert!((quarter..2 * quarter).contains(&errors), "{errors} errors");
+    assert!(commits >= quarter, "{commits} commits");
 }
 
 #[test]
