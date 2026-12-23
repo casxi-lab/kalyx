@@ -109,15 +109,19 @@ def AtanVector (read : Integer -> Int) (argument : Rat) (inverse reduced : Optio
   check.
 - V62: pi, with the values of its two arguments.
 
-It uses every premise that the statements of these functions use. It rejects a
-wrong number, branch or order of calls only where a vector writes it out, at the
-arguments given. A function that a chain only names, such as `log_series` at a
-nonzero argument, `square_repeatedly` or the hooks inside `sum_series`, is fixed
-by its own statement and not here; so are `exp_run`, `atan_run` and the width
-check of `power_two`. -/
+It uses the premises `NumberDelivers`, `BallReturns`, `ContextReturns` and
+`FaultReturns`. It does not need `WidthBounded`: where a vector states a power or
+an exponent, the shifts and the bit lengths are small, or a `usize` of 64 bits is
+assumed, and of the stop rule inside `sum_series` it states only that it returns.
+
+It rejects a wrong number, branch or order of calls only where a vector writes it
+out, at the arguments given. A function that a chain only names, such as
+`log_series` at a nonzero argument, `square_repeatedly` or the hooks inside
+`sum_series`, is fixed by its own statement and not here; so are `exp_run`,
+`atan_run` and the width check of `power_two`. -/
 def KernelVectorWitnesses : Prop :=
   forall read, NumberDelivers codeOps read -> BallReturns codeOps read ->
-    ContextReturns codeOps -> FaultReturns codeOps -> WidthBounded codeOps ->
+    ContextReturns codeOps -> FaultReturns codeOps ->
     -- V15 to V17
     StopVector read 1#u32 6#u64 (1 / 32) /\
     StopVector read 53#u32 58#u64 (1 / 2 ^ 57) /\

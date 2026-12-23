@@ -753,14 +753,17 @@ together. The statements, the tests and the proofs of both are in the
 directories `SeriesSummer` and `SeriesKernels` of each layer of
 `verification/Kalyx/`, in the lane `series` (budget 900 s).
 
-Every statement says that the function returns normally, for valid arguments,
-which excludes a panic, an overflow and a loop. The one exception is `halve`,
-whose `u32` count overflows for an argument that needs $2^{32}$ halvings;
-`exp_point` passes none that needs more than 65. The statement about
-`floor_log2` is for a positive argument, which a debug assertion of the function
-checks. The statements give the result as the chain of its calls: which function
-is called, in which order, with which arguments and in which context, and that an
-error of a call is returned unchanged with the context that the call returned.
+Every statement but two says that its functions return normally, for valid
+arguments, which excludes a panic, an overflow and a loop. The one function with
+an exception is `halve`, whose `u32` count overflows for an argument that needs
+$2^{32}$ halvings; `exp_point` passes none that needs more than 65. The statement
+about `floor_log2` is for a positive argument, which a debug assertion of the
+function checks. These statements give the result as the chain of its calls:
+which function is called, in which order, with which arguments and in which
+context, and that an error of a call is returned unchanged with the context that
+the call returned. The other two are `KernelInclusion`, which speaks only of
+results that were returned and says that they contain the true value, and
+`KernelPremisesSatisfiable`, which is not about the code.
 
 | Statement | Hypotheses | Content |
 | --- | --- | --- |
@@ -783,7 +786,7 @@ error of a call is returned unchanged with the context that the call returned.
 | `KernelRunsRefine` | `NumberDelivers`, `BallReturns`, `ContextReturns`, `FaultReturns`, `WidthBounded` | `exp_run`, `log_run` and `atan_run`: the order of the precision check, the domain error, `storage_cost`, the charge and the two endpoints |
 | `KernelInclusion` | `NumberDelivers`, `BallDelivers`, `WidthBounded` | A successful result of each kernel contains the true value |
 | `KernelPremisesSatisfiable` | none | The five groups hold together in a model, and each excludes a wrong function |
-| `KernelVectorWitnesses` | `NumberDelivers`, `BallReturns`, `ContextReturns`, `FaultReturns`, `WidthBounded` | 48 vectors on the extracted code |
+| `KernelVectorWitnesses` | `NumberDelivers`, `BallReturns`, `ContextReturns`, `FaultReturns` | 48 vectors on the extracted code |
 
 The statements fix each charge that the code of the target makes itself, with
 its amount and its place among the calls. They do not say what a cut function
@@ -860,7 +863,7 @@ Three things are outside the hypotheses:
 | `half` | `NumberDelivers` | A valid number, $1/2$ | `Rational::dyadic_unchecked` of 1 and 1 |
 | `fraction` | `NumberDelivers` | A success is the exact quotient, and the denominator is not 0 | `Rational::new` rejects a zero denominator and reduces the fraction |
 | `RealBall::from_rational` | `BallDelivers` | A success contains the number | `from_bounds` at two equal endpoints |
-| `RealBall::from_bounds` | `BallDelivers` | A success contains both endpoints, which are in order | Reversed endpoints are `InvalidInterval`; the lower endpoint is rounded down and the upper one up |
+| `RealBall::from_bounds` | `BallDelivers` | A success is a valid enclosure whose lower endpoint is at most the first argument and whose upper endpoint is at least the second | Reversed endpoints are `InvalidInterval`; the lower endpoint is rounded down and the upper one up |
 | `RealBall::add` | `BallDelivers` | A success contains every sum | The endpoints are added exactly and rounded outward once |
 | `RealBall::subtract` | `BallDelivers` | A success contains every difference | The lower endpoint minus the upper one and the converse, rounded outward |
 | `RealBall::multiply` | `BallDelivers` | A success contains every product | The least and the greatest of the four products of endpoints, rounded outward |
@@ -876,7 +879,7 @@ Three things are outside the hypotheses:
 | `Context::check_width_at` | `ContextReturns`, `WidthBounded` | Normal return, and an admitted amount for `IntegerBits` is at most the width | An amount is admitted only up to the smaller of the width and the limit |
 | `Context::mark` | `ContextReturns` | Normal return only | It reads three fields |
 | `Context::restore` | `ContextReturns` | Normal return only | A bounded loop over the open frames, with saturating subtractions |
-| `fault` | `FaultReturns` | An error of the given kind without a span | `Error::new` with these arguments |
+| `fault` | `FaultReturns` | An error of the given kind without a span; nothing on its text | `Error::new` with these arguments |
 | `Context` (type) | none | No hypothesis; it occurs only in the types of the functions above | The type holds the injected observers, which the extraction cannot translate |
 | `num_bigint::BigInt` (type) | none | No hypothesis; `read` is an arbitrary function on it | A type of a library that the extraction does not translate |
 

@@ -196,7 +196,9 @@ def ballOf (ops : Ops I Q B C) (read : I -> Int) (b : B) (h : ValidBall ops read
 def Encloses (ops : Ops I Q B C) (read : I -> Int) (b : B) (x : Real) : Prop :=
   exists h : ValidBall ops read b, (ballOf ops read b h).Mem x
 
-/-- The interval of `b` contains zero. -/
+/-- The interval of `b` contains zero. The meaning is that of `Ball.containsZero`
+of the specification, which cannot be used here, since it needs a proof that the
+endpoints are in order. -/
 def ContainsZero (ops : Ops I Q B C) (read : I -> Int) (b : B) : Prop :=
   value ops read (ops.lower b) <= 0 /\ 0 <= value ops read (ops.upper b)
 

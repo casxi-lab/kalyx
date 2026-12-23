@@ -59,6 +59,10 @@ meta def shown (s : Script) (bits : U32) (maximum : Usize) (c : Log := {}) :
 #guard [error.MathState.NotConverged, .Unevaluated, .NotApplicable, .Undecided,
     .IterationLimit].map stateName ==
   ["NotConverged", "Unevaluated", "NotApplicable", "Undecided", "IterationLimit"]
+#guard [error.ErrorCause.ResourceLimit
+      { id := .Field .Work, scope := none, allowed := 0#u64, amount := .Used 1#u64 },
+    .Cancelled, .DeadlineExceeded, .Fault .Internal].map causeName ==
+  ["ResourceLimit", "Cancelled", "DeadlineExceeded", "Fault"]
 
 /-- An error. -/
 meta def cancelled : error.Halt :=

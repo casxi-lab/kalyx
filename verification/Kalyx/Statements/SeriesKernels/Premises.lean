@@ -21,9 +21,12 @@ groups below as hypotheses, and none of them is an axiom:
 
 Each group except `WidthBounded` says of each of its functions that it returns
 normally for all arguments, so these groups exclude a panic and a loop; that
-`check_width_at` returns is in `ContextReturns`. The premises do not model
-exhausted memory, which ends the process in Rust. They also assume that the
-clock and the cancellation probe injected into the context return normally.
+`check_width_at` returns is in `ContextReturns`. Two exceptions remain. The
+premises do not model exhausted memory, which ends the process in Rust. This
+covers an integer of more than `2 ^ 64 - 64` bits, which takes `2 ^ 61` bytes:
+`BigInt::bits` overflows on it, although `Fits` holds for a bit length up to
+`2 ^ 64 - 1`. And the premises assume that the clock and the cancellation probe
+injected into the context return normally.
 
 They say what a function returns only for valid arguments, with these
 exceptions: `is_zero` of an integer, `magnitude_u64`, `shl_bits` and `increment`
@@ -214,8 +217,10 @@ that always succeeds.
 
 The model is one over general types. It says nothing about the 40 declarations
 of the generated code, over the generated types `BigInt` and `Context`: that
-these meet the premises stays an assumption of every statement that names it,
-and Lean cannot prove it, because the declarations have no bodies.
+these meet the premises, but for the two exceptions named at the top of this
+file, exhausted memory and the injected clock and cancellation probe, stays an
+assumption of every statement that names them, and Lean cannot prove it, because
+the declarations have no bodies.
 
 It rejects premises that contradict each other, such as a `bits` that is exact
 for every integer beside a `shl_bits` that never fails. -/

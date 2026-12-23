@@ -47,9 +47,10 @@ the context of the call, before anything is charged, and an error of the charge
 with the context that the charge returned.
 
 `NumberDelivers` gives the power, `ContextReturns` the return of the checks and
-of the charge, and `WidthBounded` that a shift past the width check fits the
-`usize` it is converted to. It rejects a charge before the check of the bits, a
-charge whose error is ignored or replaced, and a shift that is truncated. -/
+of the charge, and `WidthBounded` that the width check rejects every shift that
+does not fit the `usize`, so no shift is cut off. It rejects a charge before the
+check of the bits, a charge whose error is ignored or replaced, and a shift that
+is truncated. -/
 def PowerTwoRefines : Prop :=
   forall read, NumberDelivers codeOps read -> ContextReturns codeOps -> WidthBounded codeOps ->
     forall (exponent : I64) (c : Context), exists shift amount width : U64,
@@ -74,10 +75,10 @@ The `SummationContext` instance of the request context adds nothing: for such a
 
 `NumberDelivers` gives the value of the power and the truth of the comparison,
 `ContextReturns` the return of the checks and of the charge in `power_two`, and
-that of `mark` and `restore`, and `WidthBounded` that a shift past the width
-check fits the `usize` it is converted to, so that the power is the threshold. It
-rejects a threshold with fewer guard bits, a rule that goes on at equality, and
-an error of the comparison that is read as an answer. -/
+that of `mark` and `restore`, and `WidthBounded` that the width check rejects
+every shift that does not fit the `usize`, so no shift is cut off and the power
+is the threshold. It rejects a threshold with fewer guard bits, a rule that goes
+on at equality, and an error of the comparison that is read as an answer. -/
 def StopRuleRefines : Prop :=
   forall read, NumberDelivers codeOps read -> ContextReturns codeOps -> WidthBounded codeOps ->
     (forall (q : Rational) (bits : U32) (c : Context), ValidRational codeOps read q ->
