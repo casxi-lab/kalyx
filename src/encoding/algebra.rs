@@ -6,7 +6,7 @@
 
 use crate::algebra::{
     FACTOR_MAX_PRIMES, Factorization, IrreducibleFactor, PartialFractionTerm, PartialFractions,
-    SquarefreeDecomposition, SquarefreeFactor,
+    RationalFunction, SquarefreeDecomposition, SquarefreeFactor,
 };
 use crate::coefficient::Rationals;
 use crate::context::{Storage, StorageCost};
@@ -27,6 +27,8 @@ pub(super) enum PolynomialForm {
     Any,
     /// A polynomial other than 0.
     Nonzero,
+    /// The polynomial 1.
+    One,
     /// A monic polynomial of at least this degree.
     Monic(u64),
 }
@@ -41,6 +43,7 @@ impl PolynomialForm {
     fn admits(self, degree: u64, coefficient: &Rational) -> bool {
         match self {
             Self::Any | Self::Nonzero => true,
+            Self::One => degree == 0 && *coefficient == Rational::from(1_i64),
             Self::Monic(least) => degree >= least && *coefficient == Rational::from(1_i64),
         }
     }
@@ -449,6 +452,53 @@ fn fraction_terms(
         index += 1;
     }
     Ok(terms)
+}
+
+/// The fields of a rational function.
+pub(super) struct QuotientFields {
+    variable: String,
+    numerator: SparseTerms,
+    denominator: SparseTerms,
+    conditions: Vec<SparseTerms>,
+}
+
+impl AnswerFields for QuotientFields {
+    type Answer = RationalFunction;
+
+    fn write(answer: &RationalFunction, writer: &mut Writer, context: &mut Context) -> Result<()> {
+        writer.identifier(answer.variable(), context)?;
+        write_poly(answer.numerator(), writer, context)?;
+        write_poly(answer.denominator(), writer, context)?;
+        write_conditions(answer.conditions(), writer, context)
+    }
+
+    /// The denominator is 1 when the numerator is 0.
+    fn read(state: &mut FieldReader<'_>, context: &mut Context) -> Result<Self> {
+        let variable = read_name(&mut state.reader, context)?;
+        let length = variable.len() as u64;
+        let numerator = read_poly(PolynomialForm::Any, length, state, context)?;
+        let form = if numerator.degrees.is_empty() {
+            PolynomialForm::One
+        } else {
+            PolynomialForm::Monic(0)
+        };
+        let denominator = read_poly(form, length, state, context)?;
+        let count = state.count(context)?;
+        Ok(Self {
+            variable,
+            numerator,
+            denominator,
+            conditions: read_conditions(count, length, state, context)?,
+        })
+    }
+
+    fn join(&self, context: &mut Context) -> Result<Option<RationalFunction>> {
+        let ring = PolynomialRing::new(Rationals, &self.variable, context)?;
+        let numerator = polynomial_of(&ring, &self.numerator, context)?;
+        let denominator = polynomial_of(&ring, &self.denominator, context)?;
+        let conditions = polynomials_of(&ring, &self.conditions, context)?;
+        RationalFunction::from_parts(&ring, numerator, denominator, conditions, context)
+    }
 }
 
 /// Writes the number of `conditions` and each of them.

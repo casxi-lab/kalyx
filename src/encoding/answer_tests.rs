@@ -5,7 +5,7 @@
 //! [`term_tests`](super::term_tests) and those of the limits in
 //! [`term_boundary_tests`](super::term_boundary_tests) cover these kinds too.
 
-use super::algebra::{FactorizationFields, FractionFields, SquarefreeFields};
+use super::algebra::{FactorizationFields, FractionFields, QuotientFields, SquarefreeFields};
 use super::answers::read_fields;
 use super::multivariate::FlatFactorFields;
 use super::root_lists::ComplexRootFields;
@@ -168,6 +168,14 @@ pub(super) fn built(name: &str, reversed: bool) -> Value {
             let denominator = combined(&["x - 1", "x - 1", "x^2 + 1"], true, reversed);
             fractions_of(&quotient_of(&expand("x^5 + 2"), &denominator, &[]))
         }
+        "rational-function" => {
+            // The second one has both parts multiplied by the constant 3.
+            let (numerator, denominator) = match reversed {
+                false => (expand("x^2 + 1"), expand("2*x^2 - 2")),
+                true => (expand("3*x^2 + 3"), expand("6*x^2 - 6")),
+            };
+            value_of(name, quotient_of(&numerator, &denominator, &["x"]))
+        }
         _ => panic!("no value of the kind {name}"),
     }
 }
@@ -185,6 +193,14 @@ pub(super) fn edges() -> Vec<Value> {
         squarefree_of(&expand("3")),
         fractions_of(&quotient_of(&expand("0"), &expand("1"), &[])),
         fractions_of(&quotient_of(&expand("3"), &expand("1"), &[])),
+        value_of(
+            "rational-function",
+            quotient_of(&expand("0"), &expand("1"), &[]),
+        ),
+        value_of(
+            "rational-function",
+            quotient_of(&expand("3"), &expand("1"), &["x"]),
+        ),
     ]
 }
 
@@ -203,6 +219,11 @@ pub(super) fn random_value(name: &str, random: &mut Sequence) -> Value {
             let numerator = expand(&format!("({c})*x^3 + ({a})"));
             let denominator = expand(&format!("(x - {positive})^2*(x^2 + 1)"));
             fractions_of(&quotient_of(&numerator, &denominator, &["x + 7"]))
+        }
+        "rational-function" => {
+            let numerator = expand(&format!("({c})*x + ({a})"));
+            let denominator = expand(&format!("x^2 - {positive}"));
+            value_of(name, quotient_of(&numerator, &denominator, &["x + 7"]))
         }
         _ => panic!("no value of the kind {name}"),
     }
@@ -327,6 +348,7 @@ fn read_only(bytes: &[u8], context: &mut Context) -> Result<()> {
         0x03 => read_fields::<SquarefreeFields>(payload, context).map(drop),
         0x07 => read_fields::<FactorizationFields>(payload, context).map(drop),
         0x08 => read_fields::<FractionFields>(payload, context).map(drop),
+        0x09 => read_fields::<QuotientFields>(payload, context).map(drop),
         0x0E => read_fields::<FlatFactorFields>(payload, context).map(drop),
         0x12 => read_fields::<ComplexRootFields>(payload, context).map(drop),
         tag => panic!("the tag {tag:02X} is of another module"),
@@ -389,6 +411,23 @@ fn examples() -> Vec<Example> {
             Some((15, 60)),
         ),
         (
+            value_of(
+                "rational-function",
+                quotient_of(&expand("x^2 - 1"), &expand("x - 1"), &[]),
+            ),
+            "01 09 2B FF 01 FF 78 02 FF FF 00 01 FF 01 FF 01 FF 00 01 FF 01 FF 01 FF FF 00 01 FF \
+             01 FF 01 FF 02 FF FF 01 01 FF 01 FF 01 FF 00 01 FF 01 FF",
+            Some((11, 44)),
+        ),
+        (
+            value_of(
+                "rational-function",
+                quotient_of(&expand("0"), &expand("1"), &[]),
+            ),
+            "01 09 0D FF 01 FF 78 FF 01 FF FF 00 01 FF 01 FF FF",
+            Some((2, 10)),
+        ),
+        (
             flat_factorization("2*x^2*(x + y)"),
             "01 0E 37 FF 02 FF 01 FF 78 01 FF 79 00 00 02 FF 01 FF 02 FF 02 FF 01 FF 01 FF FF 01 \
              FF 00 01 FF 01 FF 01 FF 02 FF 01 FF 01 FF 01 FF 00 01 FF 01 FF 01 FF FF 01 FF 00 01 \
@@ -439,6 +478,7 @@ type RejectedExample = (&'static str, Limits, Option<LimitField>);
 fn rejected_examples() -> Vec<RejectedExample> {
     let defaults = Limits::new();
     let one_node = defaults.with_max_nodes(1);
+    let two_bits = defaults.with_max_integer_bits(2);
     let no_frame = defaults.with_max_frames(0);
     vec![
         (
@@ -473,6 +513,23 @@ fn rejected_examples() -> Vec<RejectedExample> {
             "01 08 20 FF 01 FF 78 FF 01 FF 01 FF 01 FF FF 00 01 FF 01 FF 02 FF FF 01 01 FF 01 FF \
              01 FF 00 01 FF 01 FF FF",
             defaults,
+            None,
+        ),
+        (
+            "01 09 20 FF 01 FF 78 01 FF 01 FF 00 01 FF 01 FF 01 FF 01 FF 00 01 FF 01 FF 01 FF 01 \
+             FF 01 FF 00 01 FF 01 FF",
+            defaults,
+            None,
+        ),
+        (
+            "01 09 15 FF 01 FF 78 01 FF FF 00 01 FF 01 FF 01 FF 01 FF 00 01 FF 01 FF FF",
+            defaults,
+            None,
+        ),
+        ("01 09 06 FF 01 FF 78 FF FF FF", one_node, None),
+        (
+            "01 09 13 FF 01 FF 78 01 FF FF 00 FF 04 FF 01 FF FF 00 01 FF 01 FF FF",
+            two_bits,
             None,
         ),
         (
@@ -561,6 +618,16 @@ fn a_reserved_name_is_rejected_before_anything_is_factored() {
                     uint(1),
                     uint(1),
                     terms(&[(0, 1)]),
+                    terms(&[(0, 1), (2, 1)]),
+                    uint(1),
+                    terms(&[(0, 1), (2, 1)]),
+                ],
+            ),
+            message(
+                &[0x09],
+                &[
+                    name.clone(),
+                    terms(&[(1, 1)]),
                     terms(&[(0, 1), (2, 1)]),
                     uint(1),
                     terms(&[(0, 1), (2, 1)]),
@@ -947,5 +1014,58 @@ fn partial_fractions_that_are_not_canonical_are_rejected() {
             "a condition that is not monic",
             fraction_list(&[], &[&[(1, 2)]]),
         ),
+    ]);
+}
+
+/// A rational function in `x` with these parts.
+fn quotient(
+    numerator: &[(u64, i64)],
+    denominator: &[(u64, i64)],
+    conditions: &[&[(u64, i64)]],
+) -> Vec<u8> {
+    let mut fields = vec![name("x"), terms(numerator), terms(denominator)];
+    fields.push(uint(conditions.len() as u64));
+    fields.extend(conditions.iter().map(|condition| terms(condition)));
+    message(&[0x09], &fields)
+}
+
+#[test]
+fn a_rational_function_that_is_not_canonical_is_rejected() {
+    // The derivative of 1/(x - 1) has the denominator (x - 1)^2 and the
+    // condition x - 1.
+    let line: &[(u64, i64)] = &[(0, -1), (1, 1)];
+    let square: &[(u64, i64)] = &[(0, 1), (1, -2), (2, 1)];
+    let derivative = value_of("rational-function", derivative_of("1/(x - 1)"));
+    let bytes = quotient(&[(0, -1)], square, &[line]);
+    assert_eq!(encoded(&derivative), bytes);
+    assert_accepted(&bytes);
+    // Two conditions that only together have every root of the denominator, one
+    // that it does not need, and none for a polynomial.
+    let both: &[(u64, i64)] = &[(1, 1), (2, 1)];
+    assert_accepted(&quotient(ONE, both, &[X, X_PLUS_1]));
+    assert_accepted(&quotient(ONE, X, &[X, X_PLUS_1]));
+    assert_accepted(&quotient(X, ONE, &[]));
+
+    assert_rejected_last(&[
+        ("a common factor", quotient(line, square, &[line])),
+        (
+            "a common factor of both parts",
+            quotient(X, both, &[X, X_PLUS_1]),
+        ),
+        (
+            "conditions out of order",
+            quotient(ONE, both, &[X_PLUS_1, X]),
+        ),
+        ("a condition twice", quotient(ONE, X, &[X, X])),
+        ("a pole without a condition", quotient(ONE, both, &[X])),
+    ]);
+    assert_rejected_while_reading(&[
+        (
+            "the leading coefficient 2 of a denominator",
+            quotient(ONE, &[(0, 1), (1, 2)], &[X]),
+        ),
+        ("the constant denominator 2", quotient(ONE, &[(0, 2)], &[])),
+        ("0 over x", quotient(&[], X, &[X])),
+        ("a constant condition", quotient(ONE, ONE, &[ONE])),
     ]);
 }

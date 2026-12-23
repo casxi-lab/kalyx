@@ -72,6 +72,54 @@ pub struct RationalFunction {
 }
 
 impl RationalFunction {
+    /// The rational function in `ring` with these fields, or `None` when there
+    /// is none: `numerator` and `denominator` have a common factor, the
+    /// `conditions` are not in strictly ascending canonical order, or a root of
+    /// the denominator is a root of none of them. The denominator is monic, and
+    /// 1 when the numerator is 0; every condition is monic and of degree at
+    /// least 1.
+    ///
+    /// A condition need not be the denominator itself, as in the derivative of
+    /// $\frac{1}{x - 1}$, so [`from_polynomials`](Self::from_polynomials), which
+    /// adds the denominator, does not build every such value.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`multimodular_gcd`] and of the divisions.
+    pub(crate) fn from_parts(
+        ring: &PolynomialRing<Rationals>,
+        numerator: Polynomial<Rationals>,
+        denominator: Polynomial<Rationals>,
+        conditions: Vec<Polynomial<Rationals>>,
+        context: &mut Context,
+    ) -> Result<Option<Self>> {
+        if multimodular_gcd(ring, &numerator, &denominator, context)?.degree() != Some(0)
+            || !are_ascending(&conditions, context)?
+        {
+            return Ok(None);
+        }
+        let mut uncovered = denominator.clone();
+        for condition in &conditions {
+            loop {
+                context.charge(1)?;
+                let common = multimodular_gcd(ring, &uncovered, condition, context)?;
+                if common.degree() == Some(0) {
+                    break;
+                }
+                uncovered = divide_exact_rational(ring, &uncovered, &common, context)?;
+            }
+        }
+        if uncovered.degree() != Some(0) {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            variable: Box::from(ring.variable()),
+            numerator,
+            denominator,
+            conditions,
+        }))
+    }
+
     /// Builds a reduced [`RationalFunction`] from `numerator`, `denominator`,
     /// and additional non-zero polynomial `conditions` in `ring`.
     ///
