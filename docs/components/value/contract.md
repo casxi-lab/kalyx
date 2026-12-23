@@ -400,28 +400,33 @@ all that read one. Every function that takes a context can also fail with
 `ResourceLimit` naming `max_work`, with `Cancelled` and with
 `DeadlineExceeded`, and every one that makes or copies a value with
 `ResourceLimit` naming `max_nodes` or `max_storage_bytes`. The tests are in
-`src/value/collection/tests.rs`.
+`src/value/collection/tests.rs`, and every test named in a row covers each
+function of the row. Those of `resources::` run the function with exactly the
+work, nodes and bytes that it needs and with one unit less of each, cancel it
+at its charges and expire its deadline; every failure returns the error alone
+and leaves the input and the retained storage as they were. A function that
+takes no context and has no fault cannot fail, so it has no failing test.
 
 | Constructor | Result | Fault | Tests |
 | --- | --- | --- | --- |
 | `Text::new` | a string, without normalization | none | `resources::a_string_is_constructed_within_its_exact_bounds` |
-| `List::from_values`, `Tuple::from_values` | copies of the values, in their order | none | `budgets::the_value_budget_is_max_nodes_and_max_storage_bytes`, `resources::deep_sequences_are_constructed_within_their_exact_bounds` |
+| `List::from_values`, `Tuple::from_values` | copies of the values, in their order | none | `accessors::iteration_follows_the_stored_order`, `resources::deep_sequences_are_constructed_within_their_exact_bounds` |
 | `Record::from_entries` | copies of the entries, in the order of their keys | `InvalidBinding` for a key that is no identifier or repeats | `values::entries_are_stored_in_key_order_and_repeated_keys_are_refused`, `resources::wide_keyed_containers_are_constructed_within_their_exact_bounds` |
-| `Map::from_entries` | copies of the entries, in the order of their keys | `InvalidBinding` for a repeated key | the two tests of `Record::from_entries` |
+| `Map::from_entries` | copies of the entries, in the order of their keys | `InvalidBinding` for a repeated key | `values::entries_are_stored_in_key_order_and_repeated_keys_are_refused`, `resources::wide_keyed_containers_are_constructed_within_their_exact_bounds` |
 | `MapKey::from_truth` | the key `MapKey::Bool` of a definite truth value | `Unsupported` for `Truth::Unknown` | `keys::an_unknown_truth_value_is_not_a_key` |
 | `MapKey::Integer`, `MapKey::Text` | the key of any integer or any text | none; the variants take every value of their types | `keys::map_keys_are_ordered_by_kind_and_then_by_value` |
-| `Value::from_text`, `from_list`, `from_tuple`, `from_record`, `from_map` | the value of a payload, with its cost | none | `values::each_limit_of_the_value_budget_is_exact`, the construction tests of `resources::` |
+| `Value::from_text`, `from_list`, `from_tuple`, `from_record`, `from_map` | the value of a payload, with its cost | none | `resources::payloads_become_values_within_their_exact_bounds` |
 
 | Accessor | Result | Fault | Tests |
 | --- | --- | --- | --- |
 | `Text::as_str` | the characters, borrowed | none | `accessors::a_payload_is_borrowed_by_the_accessor_of_its_kind_only` |
-| `len`, `is_empty` of `List`, `Tuple`, `Record`, `Map` | the number of elements or entries, and whether it is zero | none | `values::the_witness_costs_four_nodes_and_thirty_one_bytes`, `accessors::empty_containers_yield_nothing` |
+| `len`, `is_empty` of `List`, `Tuple`, `Record`, `Map` | the number of elements or entries, and whether it is zero | none | `accessors::iteration_follows_the_stored_order`, `accessors::empty_containers_yield_nothing` |
 | `keys` of `Record`, `Map` | the keys in their order, borrowed | none | `values::entries_are_stored_in_key_order_and_repeated_keys_are_refused` |
 | `get` of `List`, `Tuple` | a copy of the element at a position | `Unsupported` for a position out of range | `accessors::elements_are_read_by_positions_counted_from_zero`, `resources::elements_are_read_within_their_exact_bounds` |
 | `get` of `Record`, `Map` | a copy of the value of a key | `Unsupported` for a key that is not there | `accessors::values_are_read_by_their_keys`, `resources::values_of_keys_are_read_within_their_exact_bounds` |
-| `iter` of `List`, `Tuple` | copies of the elements, in their order | none | `accessors::iteration_follows_the_stored_order`, `accessors::copies_are_admitted_under_the_receiving_limits` |
-| `iter` of `Record`, `Map` | copies of the entries, in the order of their keys | none | the two tests of `iter` of `List` |
-| `values` of `Record`, `Map` | copies of the values, in the order of their keys | none | the two tests of `iter` of `List` |
+| `iter` of `List`, `Tuple` | copies of the elements, in their order | none | `accessors::iteration_follows_the_stored_order`, `resources::containers_are_read_within_their_exact_bounds` |
+| `iter` of `Record`, `Map` | copies of the entries, in the order of their keys | none | `accessors::iteration_follows_the_stored_order`, `resources::containers_are_read_within_their_exact_bounds` |
+| `values` of `Record`, `Map` | copies of the values, in the order of their keys | none | `accessors::iteration_follows_the_stored_order`, `resources::containers_are_read_within_their_exact_bounds` |
 | `Value::as_text`, `as_list`, `as_tuple`, `as_record`, `as_map` | the payload, borrowed, or `None` for a value of another kind | none | `accessors::a_payload_is_borrowed_by_the_accessor_of_its_kind_only` |
 
 #### Storage cost formulas
@@ -777,7 +782,8 @@ and of its submodule `tree.rs` names other parts of the reference on 177
 lines, which the collection core of kalyx does not have; the submodule
 `text.rs` names none. The variants of `Value` on these lines have the
 destinations of the table above, and each group of lines goes to the release
-and part below.
+and part below. The [porting record](../../../PORTING.md#lines-cut-from-the-reference-collection-modules)
+lists the line numbers of every group.
 
 | Cut references | Lines in `collection.rs` | Lines in `tree.rs` | Goes to |
 | --- | --- | --- | --- |
@@ -906,9 +912,10 @@ The value-model test suites (`src/value/tests.rs`,
      point `1..=K`, rollback and `Context::retained()` invariance, fake-clock
      deadlines, 2 MiB stack safety for deep wrapped values, and 256 seeded
      random inputs with zero panics (`tests/value.rs`).
-   - The same for the construction, element access, slices and concatenation
-     of the five collection kinds (`resources::`), with 256 seeded random
-     requests compared with plain vectors
+   - The same for the construction, element access, iteration, slices and
+     concatenation of the five collection kinds (`resources::`), with a
+     deadline at every reading of the clock for iteration, and 256 seeded
+     random requests compared with plain vectors
      (`resources::random_requests_end_with_their_value_or_a_listed_error`).
      Cancellation is injected at every charge of a request of at most 4,096
      charges and at 192 charges, the first and last 64 included, of the
