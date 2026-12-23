@@ -409,10 +409,10 @@ takes no context and has no fault cannot fail, so it has no failing test.
 
 | Constructor | Result | Fault | Tests |
 | --- | --- | --- | --- |
-| `Text::new` | a string, without normalization | none | `resources::a_string_is_constructed_within_its_exact_bounds` |
-| `List::from_values`, `Tuple::from_values` | copies of the values, in their order | none | `accessors::iteration_follows_the_stored_order`, `resources::deep_sequences_are_constructed_within_their_exact_bounds` |
-| `Record::from_entries` | copies of the entries, in the order of their keys | `InvalidBinding` for a key that is no identifier or repeats | `values::entries_are_stored_in_key_order_and_repeated_keys_are_refused`, `resources::wide_keyed_containers_are_constructed_within_their_exact_bounds` |
-| `Map::from_entries` | copies of the entries, in the order of their keys | `InvalidBinding` for a repeated key | `values::entries_are_stored_in_key_order_and_repeated_keys_are_refused`, `resources::wide_keyed_containers_are_constructed_within_their_exact_bounds` |
+| `Text::new` | a string, without normalization | none | `resources::payloads_are_constructed_within_their_exact_bounds` |
+| `List::from_values`, `Tuple::from_values` | copies of the values, in their order | none | `accessors::iteration_follows_the_stored_order`, `resources::payloads_are_constructed_within_their_exact_bounds` |
+| `Record::from_entries` | copies of the entries, in the order of their keys | `InvalidBinding` for a key that is no identifier or repeats | `values::entries_are_stored_in_key_order_and_repeated_keys_are_refused`, `resources::payloads_are_constructed_within_their_exact_bounds` |
+| `Map::from_entries` | copies of the entries, in the order of their keys | `InvalidBinding` for a repeated key | `values::entries_are_stored_in_key_order_and_repeated_keys_are_refused`, `resources::payloads_are_constructed_within_their_exact_bounds` |
 | `MapKey::from_truth` | the key `MapKey::Bool` of a definite truth value | `Unsupported` for `Truth::Unknown` | `keys::an_unknown_truth_value_is_not_a_key` |
 | `MapKey::Integer`, `MapKey::Text` | the key of any integer or any text | none; the variants take every value of their types | `keys::map_keys_are_ordered_by_kind_and_then_by_value` |
 | `Value::from_text`, `from_list`, `from_tuple`, `from_record`, `from_map` | the value of a payload, with its cost | none | `resources::payloads_become_values_within_their_exact_bounds` |

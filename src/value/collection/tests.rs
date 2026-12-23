@@ -3047,11 +3047,58 @@ mod resources {
         }
     }
 
+    /// Checks one constructor each for a string, a list, a tuple, a record and a
+    /// map. It is given a value of that kind and makes an equal one.
+    fn constructors(cases: [(&str, Whole); 5]) {
+        let build = || {
+            let [list, tuple, record, map] = containers(0);
+            [string("é"), list, tuple, record, map]
+        };
+        for (((label, construct), value), copy) in cases.into_iter().zip(build()).zip(build()) {
+            let inputs = vec![(value.clone(), copy.clone())];
+            check(label, inputs, Ok(copy), &|c| construct(&value, c));
+        }
+    }
+
+    // The parts are read and the payload becomes a value outside the context of
+    // the request, so the limits and the interruptions meet only the
+    // construction of the payload. With one unit of work less, `construct_text`
+    // and its like fail only when the payload becomes a value.
+    #[test]
+    fn payloads_are_constructed_within_their_exact_bounds() {
+        constructors([
+            ("Text::new", |value, c| {
+                let text = Text::new(value.as_text().unwrap().as_str(), c)?;
+                Value::from_text(text, &mut wide())
+            }),
+            ("List::from_values", |value, c| {
+                let items = value.as_list().unwrap().iter(&mut wide())?;
+                let list = List::from_values(&items.collect::<Vec<_>>(), c)?;
+                Value::from_list(list, &mut wide())
+            }),
+            ("Tuple::from_values", |value, c| {
+                let items = value.as_tuple().unwrap().iter(&mut wide())?;
+                let tuple = Tuple::from_values(&items.collect::<Vec<_>>(), c)?;
+                Value::from_tuple(tuple, &mut wide())
+            }),
+            ("Record::from_entries", |value, c| {
+                let entries = value.as_record().unwrap().iter(&mut wide())?;
+                let record = Record::from_entries(&entries.collect::<Vec<_>>(), c)?;
+                Value::from_record(record, &mut wide())
+            }),
+            ("Map::from_entries", |value, c| {
+                let entries = value.as_map().unwrap().iter(&mut wide())?;
+                let map = Map::from_entries(&entries.collect::<Vec<_>>(), c)?;
+                Value::from_map(map, &mut wide())
+            }),
+        ]);
+    }
+
     // The payload is made outside the context of the request, so the limits and
     // the interruptions meet only the construction of the value.
     #[test]
     fn payloads_become_values_within_their_exact_bounds() {
-        const CONSTRUCTORS: [(&str, Whole); 5] = [
+        constructors([
             ("from_text", |value, c| {
                 Value::from_text(value.as_text().unwrap().clone(), c)
             }),
@@ -3067,17 +3114,7 @@ mod resources {
             ("from_map", |value, c| {
                 Value::from_map(value.as_map().unwrap().clone(), c)
             }),
-        ];
-        let build = || {
-            let [list, tuple, record, map] = containers(0);
-            [string("é"), list, tuple, record, map]
-        };
-        for (((label, construct), value), copy) in
-            CONSTRUCTORS.into_iter().zip(build()).zip(build())
-        {
-            let inputs = vec![(value.clone(), copy.clone())];
-            check(label, inputs, Ok(copy), &|c| construct(&value, c));
-        }
+        ]);
     }
 
     #[test]
