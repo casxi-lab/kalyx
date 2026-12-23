@@ -228,10 +228,14 @@ and are never renumbered or reused.
   - Two atoms of one kind other than `truth` with equal stored forms are
     `Truth::True`. With different stored forms they are `Truth::False` only
     where the canonical stored form decides the value: two terms that are both
-    numbers, two `polynomial` values, each with its ring and variable, and two
-    `binary64` values. Any other two terms are `Truth::Unknown`: symbols,
+    numbers, two `polynomial` values, each with its ring and variable, two
+    `binary64` values, two `real-algebraic` or two `complex-algebraic` values,
+    whose minimal polynomial and root index name one number, and two
+    `evidence` values. Any other two terms are `Truth::Unknown`: symbols,
     named and algebraic constants, calls, conditions and compound terms never
-    answer `Truth::False`, also not against a number. An extension kind
+    answer `Truth::False`, also not against a number. Two `divrem`, `gcdex`,
+    `function-value`, `query` or `series` values with different stored forms are
+    `Truth::Unknown` for the same reason, since they hold terms. An extension kind
     decides by the `AtomPayload::value_equal` of its payload, under the same
     rule.
   - Within `Truth`: `equal(Truth::True, Truth::True)` is `Truth::True`,
@@ -497,8 +501,11 @@ An element displays as the value does on its own. The text depends only on the
 stored form, so it does not depend on the way in which the value was built. The
 display is for reading, and the wire encoding for identity: a symbol displays as
 its name, so the symbol `true` and the truth value display alike, and so do the
-symbol `unknown` and `Truth::Unknown`; and the display of an atom may hold a
-comma, as that of a polynomial does.
+symbol `unknown`, `Truth::Unknown` and `Evidence::Unknown`; the display of a
+kind of an answer is the text field of its
+[answer line](../../semantics.md#output-lines), so that of a `function-value`,
+`query` or `series` leaves out its condition and its scope; and the display of
+an atom may hold a comma, as that of a polynomial does.
 
 Every step of the walk over the containers charges one unit, and every piece of
 text is charged by `Context::charge_output` before it is written. A failure
@@ -515,7 +522,10 @@ entries and none of them. The exception is `Text`, which holds no other value:
 its debug form shows the whole string, without a charge
 (`values::debug_output_names_every_kind`).
 
-The tests are `values::displays_determine_the_kind`,
+The tests are
+`src/value/tests.rs::algebraic_numbers_and_results_display_as_in_their_answers`
+for the payloads of algebraic numbers, evidence and results made of terms, and
+`values::displays_determine_the_kind`,
 `resources::displays_are_written_within_their_exact_bounds` and
 `operations::deep_values_are_operated_on_without_native_recursion` in
 `src/value/collection/tests.rs`, and one test for each kind in `tests/value.rs`,
@@ -745,7 +755,7 @@ formal specification in `verification/Kalyx/Spec/Value/` (`Kinds.lean`,
 | `find_kind`, `find_kind_by_tag`, `find_reserved`, `find_reserved_by_tag` | `Kinds.lean`: `ValueKind.ofTag?`, `reservedSlotTags` | Total table lookup helpers on `VALUE_KINDS` and `RESERVED_SLOTS`. |
 | `resolve_constructible_tag`, `resolve_constructible_name` | `Kinds.lean`: `resolveConstructibleTag` | Construction/decode boundary: active succeeds, reserved fails `Unsupported`, unassigned tag fails `InvalidEncoding`. |
 | `KindRegistry` (`new`, `register_extension`, `active_count`, `find_kind`, `find_kind_by_tag`, `classify_tag`, `resolve_constructible_tag`, `resolve_constructible_name`) | `Kinds.lean`: `ValueKind.all`, `classifyTag`, `resolveConstructibleTag` | Local, non-global extension registry layering caller-supplied `0x60..=0xBF` descriptors over `VALUE_KINDS` without mutable globals. |
-| `AtomPayload` (`src/value/atom.rs`) | Runtime type-erasure boundary (intentionally outside `verification/Kalyx/Spec/Value/`) | Isolated `Box<dyn AtomPayload>` / `TypeId` adapter excluded from the provable subset; delegates storage, the two equalities and display (`write_display`) to typed payloads. |
+| `AtomPayload` (`src/value/atom.rs`) | Runtime type-erasure boundary (intentionally outside `verification/Kalyx/Spec/Value/`) | Isolated `Box<dyn AtomPayload>` / `TypeId` adapter excluded from the provable subset; delegates storage, the two equalities and display (`write_display`) to typed payloads. Implemented for the payloads of terms, `truth`, `evidence`, `binary64`, `polynomial`, the collection kinds, the algebraic numbers, and the results made of terms (`divrem`, `gcdex`, `function-value`, `query`, `series`). |
 | `BaseScalarRing`, `BaseScalarRing::ALL` (`src/value/polynomial.rs`) | `Kinds.lean`: `BaseScalarRing`, `BaseScalarRing.all` | Closed five base scalar coefficient rings (`Rationals`, `PrimeField`, `NumberField`, `Integers`, `ResidueRing`). |
 | `ErasedPolynomial` (`from_*`, `base_ring`, `variable`, `is_zero`, `degree`, `term_count`, `as_*`, `into_*`, `same_parent`, `check_same_parent`, `equals`, `negate`, `add`, `subtract`, `multiply`, `display`, `StorageCost`) | `Kinds.lean`: `ErasedPoly`, `ErasedPoly.downcast`, `ErasedPoly.checkPair`; `Cost.lean`: `checkStorage` | Closed five-ring dispatch enum rejecting mismatched ring/parent pairs with `FaultKind::VariableMismatch`; zero-polynomial storage `(1, 4 + l)` plus ring header keeps wire length $O(\mathrm{storage})$ while bare `PolynomialRing::storage` stays `(1, 4)`. |
 | `BINARY64_STORAGE`, `BINARY64_DISPLAY_BYTES` (`src/value/binary64.rs`) | `Cost.lean`: `Costing.atomCost` (`Storage.mk 1 8`); `Kinds.lean`: `binary64Display` (28 ASCII bytes) | Fixed `(1, 8)` logical storage and fixed 28-byte display length. |

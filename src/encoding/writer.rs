@@ -2,7 +2,9 @@
 //!
 //! A [`Writer`] collects one encoding in a buffer of its own and gives it out
 //! only after the whole of it was charged as output, so a failure leaves no
-//! partial output. The buffer never grows beyond the output that is left.
+//! partial output. The buffer never grows beyond the output that is left. A
+//! payload whose length comes before it is collected first, in a writer whose
+//! bytes are not output: [`Writer::payload`] and [`Writer::scratch`].
 
 use super::codes::TERMINATOR;
 use super::reader::{is_identifier, not_an_identifier};
@@ -12,12 +14,42 @@ use crate::{Context, LimitField, Result};
 /// The encoding written so far.
 pub(super) struct Writer {
     bytes: Vec<u8>,
+    room: WriterRoom,
+}
+
+/// What limits the bytes of a writer.
+#[derive(Clone, Copy)]
+enum WriterRoom {
+    /// The output that is left.
+    Output,
+    /// `max_input_bytes`, which the length of a payload must meet.
+    Payload,
+    /// Nothing but the value, whose storage cost bounds the size of its bytes.
+    Unbounded,
 }
 
 impl Writer {
     /// An empty encoding.
     pub(super) const fn new() -> Self {
-        Self { bytes: Vec::new() }
+        Self::with_room(WriterRoom::Output)
+    }
+
+    /// An empty payload whose length `max_input_bytes` limits.
+    pub(super) const fn payload() -> Self {
+        Self::with_room(WriterRoom::Payload)
+    }
+
+    /// An empty payload without a limit of its own.
+    pub(super) const fn scratch() -> Self {
+        Self::with_room(WriterRoom::Unbounded)
+    }
+
+    /// An empty writer with this room.
+    const fn with_room(room: WriterRoom) -> Self {
+        Self {
+            bytes: Vec::new(),
+            room,
+        }
     }
 
     /// Charges the encoding as output and returns it.
@@ -36,16 +68,27 @@ impl Writer {
         self.bytes
     }
 
-    /// Checks that the encoding with `more` more bytes fits in
-    /// `max_output_bytes` together with the output charged so far.
+    /// Checks that `more` more bytes fit: an encoding in `max_output_bytes`
+    /// together with the output charged so far, and a payload in
+    /// `max_input_bytes`.
     fn check_room(&self, more: u64, context: &Context) -> Result<()> {
         let written = (self.bytes.len() as u64).saturating_add(more);
-        let total = context.output_used().saturating_add(written);
-        context.check(LimitField::OutputBytes, total)
+        match self.room {
+            WriterRoom::Output => {
+                let total = context.output_used().saturating_add(written);
+                context.check(LimitField::OutputBytes, total)
+            }
+            WriterRoom::Payload => context.check(LimitField::InputBytes, written),
+            WriterRoom::Unbounded => Ok(()),
+        }
     }
 
     /// Appends `more` after checking that there is room for it.
-    fn append(&mut self, more: &[u8], context: &Context) -> Result<()> {
+    ///
+    /// # Errors
+    ///
+    /// `ResourceLimit` naming the limit of the writer when it does not fit.
+    pub(super) fn append(&mut self, more: &[u8], context: &Context) -> Result<()> {
         self.check_room(more.len() as u64, context)?;
         self.bytes.extend_from_slice(more);
         Ok(())
@@ -55,7 +98,7 @@ impl Writer {
     ///
     /// # Errors
     ///
-    /// `ResourceLimit` with `LimitField::OutputBytes` when it does not fit.
+    /// As [`append`](Writer::append).
     pub(super) fn byte(&mut self, byte: u8, context: &Context) -> Result<()> {
         self.append(&[byte], context)
     }
@@ -105,6 +148,15 @@ impl Writer {
     pub(super) fn rational(&mut self, value: &Rational, context: &mut Context) -> Result<()> {
         self.integer(value.numerator(), context)?;
         self.natural(value.denominator(), context)
+    }
+
+    /// An exponent: the sign byte and the magnitude.
+    ///
+    /// # Errors
+    ///
+    /// As [`natural`](Writer::natural).
+    pub(super) fn exponent(&mut self, value: i64, context: &mut Context) -> Result<()> {
+        self.integer(&Integer::from(value), context)
     }
 
     /// The eight bytes of `value`, the most significant first.

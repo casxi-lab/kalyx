@@ -97,6 +97,56 @@ pub struct SeriesExpansion {
 }
 
 impl SeriesExpansion {
+    /// The expansion with these parts, whose scope is that of `source`. The
+    /// caller passes a condition as `condition` and coefficients with strictly
+    /// ascending exponents below `order`. Whether the coefficients are those of
+    /// `source` is not checked.
+    ///
+    /// # Errors
+    ///
+    /// The faults of a variable that is not a symbol name;
+    /// `Fault(UnknownSymbol)` for a center with a free symbol;
+    /// `Fault(OutsideDomain)` for a coefficient 0 or $0 \cdot u$ and for the
+    /// condition `false`; `ResourceLimit` when the expansion does not fit; and
+    /// the request failures of the charges.
+    pub(crate) fn from_parts(
+        source: FunctionValue,
+        variable: String,
+        center: Term,
+        order: u64,
+        coefficients: Option<Vec<(i64, Term)>>,
+        condition: Term,
+        context: &mut Context,
+    ) -> Result<Self> {
+        let rejected = |kind, message| Err(Error::new(kind, None, message));
+        context.charge(SERIES_CHARGE)?;
+        crate::term::check_name(&variable)?;
+        if center.has_free_symbol(context)? {
+            return rejected(FaultKind::UnknownSymbol, "a series center has a symbol");
+        }
+        for (_, coefficient) in coefficients.iter().flatten() {
+            context.charge(SERIES_CHARGE)?;
+            if is_exact_zero(coefficient) {
+                return rejected(FaultKind::OutsideDomain, "a series holds no coefficient 0");
+            }
+        }
+        if domain::is_truth(&condition) == Some(false) {
+            return rejected(FaultKind::OutsideDomain, "a series condition is false");
+        }
+        let assumptions = source.assumptions().clone();
+        let result = Self {
+            source,
+            variable,
+            center,
+            order,
+            coefficients,
+            condition,
+            assumptions,
+        };
+        context.check_storage(result.storage(), LimitScope::Value)?;
+        Ok(result)
+    }
+
     /// The expansion variable name.
     #[must_use]
     pub fn variable(&self) -> &str {

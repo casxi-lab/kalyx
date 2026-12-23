@@ -172,7 +172,11 @@ and, for the [parser](../syntax/contract.md), the rule of symbol names
 under the same check, so the parser and the term core cannot disagree on a
 name or an exponent; and, for the [polynomials](../polynomials/contract.md),
 `check_name`, the check of a whole name that `Term::symbol` makes, with
-which a polynomial ring checks its variable.
+which a polynomial ring checks its variable; and, for the
+[encoding of values](../encoding/contract.md#term-nodes), `TermPart`, the own data
+of a node: `TermPart::split` takes a node apart, `TermPart::cost` gives what the
+node adds to the [storage cost](#size-depth-and-storage), and `TermPart::join`
+calls the constructor of its shape with the children.
 
 The crate root re-exports nothing of the component.
 
@@ -1868,7 +1872,7 @@ constructs R1 to R7, the provable design rules 1 to 9 and the loop shapes.
   (R5). The enumerations have names that are unique in kalyx:
   `TermKind`, `CallClass`, `Relation`, `CondShape`, `TermShape`,
   `ConstantShape`, `NamedConstant`, `TermOrderStep`, `TermDisplayStep`,
-  `TermDisplayToken`, `SumOperand`, `ProductRound` and `FreeStep`
+  `TermDisplayToken`, `SumOperand`, `ProductRound`, `FreeStep` and `TermPart`
   (R6). R7 concerns Lean
   code, which the component does not have.
 - **Loop shapes.** A function has at most one loop, at the top level of its
