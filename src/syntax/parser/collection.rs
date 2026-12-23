@@ -14,6 +14,7 @@
 use std::collections::BTreeSet;
 
 use crate::number::{Integer, Rational};
+use crate::term::is_digit;
 use crate::value::MapKey;
 use crate::{Context, Error, FaultKind, Result};
 
@@ -415,18 +416,42 @@ fn map_key(
     }
 }
 
-/// The integer that the digits `token` write. A number literal with a point is
-/// no integer key, whatever its value.
+/// The integer that the digits `token` write.
+///
+/// The form of the key comes before its value: a number with a point, such as
+/// `1.0`, is no integer key whatever it is worth, so its digits are neither
+/// checked against `max_integer_bits` nor charged. Text that is no number
+/// literal at all fails as it does in an operand, where it charges no digits
+/// either.
 fn integer_key(source: &str, token: SyntaxToken, context: &mut Context) -> Result<Integer> {
     if !matches!(token.kind, SyntaxTokenKind::Number) {
         return Err(not_a_map_key(token.range));
     }
     let text = text_at(source, token.range)?;
-    let value = Rational::literal_at(text, token.range.start, context)?;
-    if text.as_bytes().contains(&b'.') {
+    if has_fraction(text) {
         return Err(not_a_map_key(token.range));
     }
+    let value = Rational::literal_at(text, token.range.start, context)?;
     Ok(value.numerator().clone())
+}
+
+/// Whether `text` is a number literal with a point: digits on both sides of
+/// one point.
+fn has_fraction(text: &str) -> bool {
+    match text.split_once('.') {
+        Some((integer, fraction)) => is_digits(integer) && is_digits(fraction),
+        None => false,
+    }
+}
+
+/// Whether `text` is one or more digits.
+fn is_digits(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() && is_digit(bytes[index]) {
+        index += 1;
+    }
+    index > 0 && index == bytes.len()
 }
 
 /// The bytes of the text of `key`, none for a truth value or an integer.
