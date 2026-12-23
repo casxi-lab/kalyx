@@ -14,7 +14,7 @@ use super::fields::{AnswerFields, CostMeter, FieldReader};
 use super::multivariate::{DivisionFields, FlatFactorFields, FlatPolynomialFields};
 use super::payload::{LEAST_COST, settled};
 use super::reader::Reader;
-use super::root_lists::ComplexRootFields;
+use super::root_lists::{ComplexRootFields, RealRootFields};
 use super::writer::Writer;
 
 /// One of the results of the algebra, the lists of roots, the sets and the
@@ -22,6 +22,7 @@ use super::writer::Writer;
 #[derive(Clone, Copy)]
 pub(super) enum AnswerKind {
     Squarefree,
+    RealRoots,
     Factorization,
     PartialFractions,
     RationalFunction,
@@ -51,6 +52,7 @@ pub(super) fn write_answer(
 ) -> Result<Option<Vec<u8>>> {
     match kind {
         AnswerKind::Squarefree => payload_of::<SquarefreeFields>(value, context),
+        AnswerKind::RealRoots => payload_of::<RealRootFields>(value, context),
         AnswerKind::Factorization => payload_of::<FactorizationFields>(value, context),
         AnswerKind::PartialFractions => payload_of::<FractionFields>(value, context),
         AnswerKind::RationalFunction => payload_of::<QuotientFields>(value, context),
@@ -96,6 +98,7 @@ pub(super) fn read_answer(
     let payload = reader.take(length)?;
     match kind {
         AnswerKind::Squarefree => read_value::<SquarefreeFields>(payload, descriptor, context),
+        AnswerKind::RealRoots => read_value::<RealRootFields>(payload, descriptor, context),
         AnswerKind::Factorization => {
             read_value::<FactorizationFields>(payload, descriptor, context)
         }

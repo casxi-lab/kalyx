@@ -9,10 +9,13 @@
 //! [`decoded_number_field`] does the same for a number field, whose encoding
 //! holds its minimal polynomial and the index of its embedding, and
 //! [`ComplexRoots::from_identities`] for a complete list of complex roots.
+//! [`RealRoots::from_roots`] validates a complete list of real roots, whose
+//! encoding holds the isolating intervals themselves.
 
 use std::boxed::Box;
 use std::cmp::Ordering;
 
+use crate::algebra::multimodular_gcd;
 use crate::algebra::{
     FACTOR_MAX_PRIMES, Factorization, compare_canonical_polynomial, irreducible_factorization,
 };
@@ -23,12 +26,16 @@ use crate::polynomial::{Polynomial, PolynomialRing};
 use crate::{Completeness, Context, Result};
 
 use super::algebraic::{RealAlgebraic, RealAlgebraicRepr};
+use super::comparison::same_polynomial_terms;
 use super::complex::{
     ComplexAlgebraic, ComplexRoot, ComplexRoots, isolate_factor_entries,
     isolate_irreducible_complex_roots,
 };
 use super::isolate_real_roots;
+use super::sign::evaluate_rational_poly_sign;
+use super::sturm::Sturm;
 use super::sturm::{bit_length, internal, sparse_storage_no_var};
+use super::{RealRoot, RealRoots};
 
 /// A monic polynomial over $\mathbb{Q}$ and the index of one of its roots.
 ///
@@ -267,6 +274,127 @@ impl ComplexAlgebraic {
             Ok(Some(number.clone()))
         })
     }
+}
+
+impl RealRoot {
+    /// The root with these fields, which [`RealRoots::from_roots`] validates.
+    pub(crate) fn from_parts(
+        polynomial: Option<Polynomial<Rationals>>,
+        interval: (Rational, Rational),
+        multiplicity: u64,
+    ) -> Self {
+        Self {
+            polynomial,
+            lower: interval.0,
+            upper: interval.1,
+            multiplicity,
+        }
+    }
+}
+
+impl RealRoots {
+    /// The complete list of these `roots`, whose polynomials are in `ring`, or
+    /// `None` when it is that of no polynomial: a defining polynomial has a
+    /// repeated factor, an interval does not isolate one of its roots, or a real
+    /// root of one of them is missing.
+    ///
+    /// The roots are in ascending order and their intervals are disjoint; the
+    /// endpoints are equal for a root without a defining polynomial and otherwise
+    /// in ascending order, and every defining polynomial is monic and of degree
+    /// at least 2. Whether the roots of one polynomial have equal multiplicities
+    /// is left to the caller.
+    ///
+    /// # Errors
+    ///
+    /// `ResourceLimit` when a polynomial or a Sturm sequence exceeds a limit; the
+    /// request failures of the charges; and `Fault(Internal)` for a broken
+    /// invariant.
+    pub(crate) fn from_roots(
+        ring: &PolynomialRing<Rationals>,
+        roots: Vec<RealRoot>,
+        context: &mut Context,
+    ) -> Result<Option<Self>> {
+        let mut different: Vec<&Polynomial<Rationals>> = Vec::new();
+        let mut is_tested = vec![false; roots.len()];
+        for first in 0..roots.len() {
+            let (false, Some(polynomial)) = (is_tested[first], &roots[first].polynomial) else {
+                continue;
+            };
+            let sturm = Sturm::new(polynomial, context)?;
+            if !sturm.is_square_free()? {
+                return Ok(None);
+            }
+            for (position, root) in roots.iter().enumerate().skip(first) {
+                context.charge(1)?;
+                match &root.polynomial {
+                    Some(other) if !is_tested[position] => {
+                        if !same_polynomial_terms(polynomial, other, context)? {
+                            continue;
+                        }
+                    }
+                    _ => continue,
+                }
+                is_tested[position] = true;
+                if !isolates_one_root(&sturm, root, context)? {
+                    return Ok(None);
+                }
+            }
+            different.push(polynomial);
+        }
+        if !holds_every_root(ring, &different, &roots, context)? {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            variable: Box::from(ring.variable()),
+            roots,
+            completeness: Completeness::Complete,
+        }))
+    }
+}
+
+/// Whether the interval of `root` holds exactly one root of the square-free
+/// polynomial of `sturm` and neither of its endpoints is one.
+fn isolates_one_root(sturm: &Sturm, root: &RealRoot, context: &mut Context) -> Result<bool> {
+    for endpoint in [&root.lower, &root.upper] {
+        if sturm.evaluate_base_sign(endpoint, context)? == Ordering::Equal {
+            return Ok(false);
+        }
+    }
+    let count = sturm.closed_count(Some(&root.lower), Some(&root.upper), context)?;
+    Ok(count == 1)
+}
+
+/// Whether `roots` holds every real root of the square-free polynomials
+/// `different`, each of which has only roots of the list in its intervals. The
+/// roots of the least common multiple of them and of $x - r$ for every rational
+/// root $r$ are then as many as the entries.
+fn holds_every_root(
+    ring: &PolynomialRing<Rationals>,
+    different: &[&Polynomial<Rationals>],
+    roots: &[RealRoot],
+    context: &mut Context,
+) -> Result<bool> {
+    let Some((first, others)) = different.split_first() else {
+        return Ok(true);
+    };
+    let mut multiple = (*first).clone();
+    for polynomial in others {
+        let common = multimodular_gcd(ring, &multiple, polynomial, context)?;
+        let division = ring.divide_with_remainder(polynomial, &common, context)?;
+        multiple = ring.multiply(&multiple, division.quotient(), context)?;
+    }
+    for root in roots {
+        let Some(value) = root.rational() else {
+            continue;
+        };
+        if evaluate_rational_poly_sign(&multiple, value, context)? != Ordering::Equal {
+            let line = RootIdentity::of_rational(value, context)?;
+            let line = ring.sparse_polynomial(&line.degrees, &line.coefficients, context)?;
+            multiple = ring.multiply(&multiple, &line, context)?;
+        }
+    }
+    let count = Sturm::new(&multiple, context)?.closed_count(None, None, context)?;
+    Ok(count == roots.len())
 }
 
 impl ComplexRoots {

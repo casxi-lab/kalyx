@@ -156,7 +156,11 @@ fn polynomials_of(
 }
 
 /// The polynomial with these terms in `ring`.
-fn polynomial_of(
+///
+/// # Errors
+///
+/// As [`PolynomialRing::sparse_polynomial`].
+pub(super) fn polynomial_of(
     ring: &PolynomialRing<Rationals>,
     terms: &SparseTerms,
     context: &mut Context,

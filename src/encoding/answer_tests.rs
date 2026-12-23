@@ -8,10 +8,11 @@
 use super::algebra::{FactorizationFields, FractionFields, QuotientFields, SquarefreeFields};
 use super::answers::read_fields;
 use super::multivariate::{DivisionFields, FlatFactorFields, FlatPolynomialFields};
-use super::root_lists::ComplexRootFields;
+use super::root_lists::{ComplexRootFields, RealRootFields};
 use super::term_tests::{check_round_trip, hex, value_of};
 use super::tests::{
-    assert_rejected, context_with, decoded, default_context, encoded, exceeded_field, fault,
+    assert_rejected, assert_same, context_with, decoded, default_context, encoded, exceeded_field,
+    fault,
 };
 use super::*;
 use crate::algebra::{
@@ -24,7 +25,7 @@ use crate::command::MultivariatePolynomialAnswer;
 use crate::context::Storage;
 use crate::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRing};
 use crate::polynomial::{Polynomial, PolynomialRing};
-use crate::real_roots::isolate_complex_roots;
+use crate::real_roots::{isolate_complex_roots, isolate_real_roots};
 use crate::test_support::Sequence;
 use crate::{Limits, Settled, parse};
 
@@ -164,6 +165,11 @@ fn division(dividend: &MultivariatePolynomial<Rationals>, divisors: &[&str]) -> 
     value_of("multivariate-division", division)
 }
 
+fn real_roots(source: &str) -> Value {
+    let roots = isolate_real_roots(&line(), &expand(source), &mut default_context());
+    value_of("roots", roots.unwrap())
+}
+
 /// A value of the kind `name` that is built in one of two orders. The value is
 /// the same for both.
 pub(super) fn built(name: &str, reversed: bool) -> Value {
@@ -215,6 +221,11 @@ pub(super) fn built(name: &str, reversed: bool) -> Value {
             };
             division(&dividend.unwrap(), &["x*y - 1", "y^2 - 1"])
         }
+        "roots" => {
+            let polynomial = combined(&["x^4", "-2*x^3", "-x^2", "4*x", "-2"], false, reversed);
+            let roots = isolate_real_roots(&line(), &polynomial, &mut default_context());
+            value_of(name, roots.unwrap())
+        }
         _ => panic!("no value of the kind {name}"),
     }
 }
@@ -244,6 +255,7 @@ pub(super) fn edges() -> Vec<Value> {
         flat_answer(MonomialOrder::Lex, &[([0, 0], 3)], false),
         division(&flat("0"), &[]),
         division(&flat("3"), &["x"]),
+        real_roots("3"),
     ]
 }
 
@@ -283,6 +295,7 @@ pub(super) fn random_value(name: &str, random: &mut Sequence) -> Value {
             let divisor = format!("x*y - {positive}");
             division(&dividend, &[divisor.as_str(), "y^2 - 1"])
         }
+        "roots" => real_roots(&format!("(x - ({a}))^2*(x^2 - {positive})")),
         _ => panic!("no value of the kind {name}"),
     }
 }
@@ -404,6 +417,7 @@ fn read_only(bytes: &[u8], context: &mut Context) -> Result<()> {
     let payload = reader.take(length)?;
     match bytes[1] {
         0x03 => read_fields::<SquarefreeFields>(payload, context).map(drop),
+        0x04 => read_fields::<RealRootFields>(payload, context).map(drop),
         0x07 => read_fields::<FactorizationFields>(payload, context).map(drop),
         0x08 => read_fields::<FractionFields>(payload, context).map(drop),
         0x09 => read_fields::<QuotientFields>(payload, context).map(drop),
@@ -456,6 +470,13 @@ fn examples() -> Vec<Example> {
             "01 03 26 FF 01 FF 78 00 02 FF 01 FF 02 FF 01 FF 02 FF FF 00 01 FF 01 FF 01 FF 00 01 \
              FF 01 FF 02 FF 01 FF 01 FF 00 01 FF 01 FF",
             Some((11, 46)),
+        ),
+        (
+            real_roots("x^2*(x^2 - 2)"),
+            "01 04 45 FF 01 FF 78 03 FF 01 FF 01 02 FF 01 FF 01 01 FF 01 FF 02 FF FF 01 02 FF 01 \
+             FF 02 FF 00 01 FF 01 FF 02 FF 00 FF 01 FF 00 FF 01 FF 01 FF 00 01 FF 01 FF 00 02 FF \
+             01 FF 02 FF FF 01 02 FF 01 FF 02 FF 00 01 FF 01 FF",
+            Some((24, 105)),
         ),
         (
             factorization("3*(x - 1)^2*(x + 1)"),
@@ -626,6 +647,18 @@ fn rejected_examples() -> Vec<RejectedExample> {
         ),
         (
             "01 0E 1E FF 02 FF 01 FF 78 01 FF 79 00 00 01 FF 01 FF 01 FF 01 FF 01 FF 01 FF FF 02 \
+             FF 00 01 FF 01 FF",
+            defaults,
+            None,
+        ),
+        (
+            "01 04 20 FF 01 FF 78 01 FF 01 FF 00 01 FF 01 FF 00 02 FF 01 FF 02 FF FF 01 02 FF 01 \
+             FF 02 FF 00 01 FF 01 FF",
+            defaults,
+            None,
+        ),
+        (
+            "01 04 1E FF 01 FF 78 01 FF 01 FF 00 FF 01 FF 00 FF 01 FF 02 FF FF 01 02 FF 01 FF 02 \
              FF 00 01 FF 01 FF",
             defaults,
             None,
@@ -1253,4 +1286,112 @@ fn a_division_without_divisors_or_with_a_quotient_of_zero_round_trips() {
     // The divisors are no fields, so a remainder that one of them would divide is
     // not rejected.
     assert_accepted(&bytes(&[&[]], FLAT_X));
+}
+
+// ---------------------------------------------------------------------------
+// Lists and counts of real roots
+
+/// A list of real roots in `x` with these multiplicities, endpoints and, unless
+/// these are equal, polynomials.
+fn real_list(entries: &[(u64, &str, &str, &[(u64, i64)])]) -> Vec<u8> {
+    let mut fields = vec![name("x"), uint(entries.len() as u64)];
+    for (multiplicity, lower, upper, polynomial) in entries {
+        fields.push(uint(*multiplicity));
+        for endpoint in [lower, upper] {
+            let value = expand(endpoint);
+            let value = value.coefficients().first().cloned();
+            let value = value.unwrap_or_else(|| Rational::from(0));
+            let mut writer = Writer::payload();
+            writer.rational(&value, &mut default_context()).unwrap();
+            fields.push(writer.into_bytes());
+        }
+        if lower != upper {
+            fields.push(terms(polynomial));
+        }
+    }
+    message(&[0x04], &fields)
+}
+
+const X2_MINUS_2: &[(u64, i64)] = &[(0, -2), (2, 1)];
+const X2_MINUS_3: &[(u64, i64)] = &[(0, -3), (2, 1)];
+
+#[test]
+fn intervals_that_are_not_those_of_a_complete_list_are_rejected() {
+    let both =
+        |lower, upper| real_list(&[(1, "-3", "-1", X2_MINUS_2), (1, lower, upper, X2_MINUS_2)]);
+    assert_accepted(&both("1", "3"));
+    assert_rejected_last(&[
+        ("an interval without a root", both("2", "3")),
+        (
+            "an interval with two roots",
+            real_list(&[(1, "-2", "2", X2_MINUS_2)]),
+        ),
+        (
+            "an endpoint that is a root",
+            real_list(&[(1, "0", "1", &[(0, -1), (2, 1)])]),
+        ),
+        ("a repeated factor", real_list(&[(1, "-1", "1", &[(2, 1)])])),
+        ("a root missing", real_list(&[(1, "-3", "-1", X2_MINUS_2)])),
+        (
+            "a root of the second polynomial missing",
+            real_list(&[
+                (1, "-3/2", "-1", X2_MINUS_2),
+                (1, "1", "3/2", X2_MINUS_2),
+                (1, "8/5", "2", X2_MINUS_3),
+            ]),
+        ),
+    ]);
+    assert_rejected_while_reading(&[
+        ("an interval that ends before it begins", both("3", "1")),
+        ("an interval that touches the one before", both("-1", "3")),
+        ("an interval below the one before", both("-9", "-8")),
+        (
+            "a polynomial of degree 1",
+            real_list(&[(1, "0", "2", &[(0, -1), (1, 1)])]),
+        ),
+        (
+            "a polynomial that is not monic",
+            real_list(&[(1, "0", "2", &[(0, -1), (2, 2)])]),
+        ),
+        ("the multiplicity 0", real_list(&[(0, "1", "1", &[])])),
+    ]);
+}
+
+#[test]
+fn the_roots_of_several_polynomials_may_alternate() {
+    let bytes = real_list(&[
+        (1, "-2", "-8/5", X2_MINUS_3),
+        (2, "-3/2", "-1", X2_MINUS_2),
+        (5, "0", "0", &[]),
+        (2, "1", "3/2", X2_MINUS_2),
+        (1, "8/5", "2", X2_MINUS_3),
+    ]);
+    assert_accepted(&bytes);
+    // A polynomial may have a rational root, which another entry then lists.
+    let cubic: &[(u64, i64)] = &[(1, -2), (3, 1)];
+    let with_zero = [
+        (1, "-2", "-1", cubic),
+        (1, "0", "0", &[]),
+        (1, "1", "2", cubic),
+    ];
+    assert_accepted(&real_list(&with_zero));
+    assert_rejected_last(&[(
+        "the rational root missing",
+        real_list(&[with_zero[0], with_zero[2]]),
+    )]);
+    let none = real_roots("x^2 + 1");
+    assert_eq!(encoded(&none), real_list(&[]));
+    check_round_trip(&none);
+}
+
+#[test]
+fn a_refined_list_of_real_roots_keeps_its_intervals() {
+    let context = &mut default_context();
+    let roots = isolate_real_roots(&line(), &expand("(x - 1)^2*(x^2 - 2)"), context).unwrap();
+    let width = Rational::new(1_i64.into(), 1000_i64.into(), context).unwrap();
+    let refined = value_of("roots", roots.refine(&width, context).unwrap());
+    let roots = value_of("roots", roots);
+    assert_ne!(encoded(&refined), encoded(&roots));
+    assert_same(&decoded(&encoded(&refined)), &refined);
+    check_round_trip(&refined);
 }
