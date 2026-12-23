@@ -2468,7 +2468,7 @@ fn session_set_enters_the_nested_categories_of_the_operation_it_runs() {
             "membership",
             0,
         ),
-        (("field-value", "1 + 2*a", &[field]), "complex-embedding", 1),
+        (("field-value", "1 + 2*a", &[field]), "complex-embedding", 3),
     ];
     for (texts, category, index) in interrupted {
         let mut session = Session::new();

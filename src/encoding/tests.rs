@@ -12,7 +12,7 @@ use crate::digest::call_counter::sha256_calls;
 use crate::number::Integer;
 use crate::numerical::Rounding;
 use crate::value::payload_tests::examples;
-use crate::value::{RESERVED_SLOTS, VALUE_KINDS, find_kind_by_tag};
+use crate::value::{IteratorValue, RESERVED_SLOTS, VALUE_KINDS, find_kind_by_tag};
 use crate::{
     Completeness, ErrorKind, Evidence, Guarantee, LimitId, Limits, MathState, Truth, parse,
 };
@@ -468,7 +468,7 @@ fn kinds_without_an_encoding_are_unsupported_in_both_directions() {
     }
 }
 
-/// The 43 kinds of one value, which are all but the five collections: each has
+/// The 44 kinds of one value, which are all but the five collections: each has
 /// a payload that a [`Value`] holds and displays; 30 of them have an encoding.
 #[test]
 fn every_kind_of_one_value_can_be_stored_and_the_others_are_unsupported() {
@@ -480,6 +480,10 @@ fn every_kind_of_one_value_can_be_stored_and_the_others_are_unsupported() {
     let encoded_kinds: Vec<_> = values.iter().map(|(name, _)| *name).collect();
     let others = examples().into_iter();
     values.extend(others.filter(|(name, _)| !encoded_kinds.contains(name)));
+    let context = &mut default_context();
+    let [start, end, step] = [0_i64, 5, 1].map(Integer::from);
+    let range = IteratorValue::range(start, end, step, context).unwrap();
+    values.push(("iterator", Value::from_iterator(range, context).unwrap()));
 
     let mut names: Vec<_> = values.iter().map(|(name, _)| *name).collect();
     names.sort_unstable();
@@ -488,9 +492,8 @@ fn every_kind_of_one_value_can_be_stored_and_the_others_are_unsupported() {
     let mut expected: Vec<_> = kinds.filter(|name| !collections.contains(name)).collect();
     expected.sort_unstable();
     assert_eq!(names, expected);
-    assert_eq!((values.len(), encoded_kinds.len()), (43, 30));
+    assert_eq!((values.len(), encoded_kinds.len()), (44, 30));
 
-    let context = &mut default_context();
     for (name, value) in values {
         assert_eq!(value.descriptor().name(), name);
         assert!(!value.display(context).unwrap().is_empty());

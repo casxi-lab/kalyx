@@ -2621,12 +2621,13 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         "every TermKind has at least one row"
     );
     const SUB_VALUE_KINDS: [&str; 2] = ["truth", "evidence"];
-    const VALUE_MODEL_KINDS: [&str; 7] = [
+    const VALUE_MODEL_KINDS: [&str; 8] = [
         "text",
         "list",
         "tuple",
         "record",
         "map",
+        "iterator",
         "binary64",
         "polynomial",
     ];
@@ -2791,6 +2792,10 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
                 "a value-model collection value, `Map`".to_owned(),
                 PLANNED,
             ),
+            "`iterator`" => (
+                "a value-model iterator, `IteratorValue`".to_owned(),
+                "a display grammar reads it back",
+            ),
             "`binary64`" => (
                 "a value-model scalar, `Binary64Value`".to_owned(),
                 "a display grammar reads it back",
@@ -2888,7 +2893,7 @@ fn value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass() {
     a_fallback_line_with_d_nested_frames_fits_its_bound();
 }
 
-// Checks the 48 value kinds, all 73 registered operations, updated
+// Checks the 49 value kinds, all 73 registered operations, updated
 // fallback-line bounds (M = 771, B = 1,062 <= 65,536), and public API lists.
 #[test]
 fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
@@ -2897,12 +2902,12 @@ fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
         SEMANTICS,
         "| Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |",
     );
-    assert_eq!(rows.len(), 48);
+    assert_eq!(rows.len(), 49);
     assert_eq!(OPERATIONS.len(), 73);
     assert_eq!((M, B), (771, 1_062));
 }
 
-// Verifies the 73-operation dispatch table, 48 value kinds, fallback-line
+// Verifies the 73-operation dispatch table, 49 value kinds, fallback-line
 // bounds (M = 771, B = 1,062 <= 65,536), nested category invariants (`ineq` in
 // `OPERATIONS`, `CATEGORY_NAMES` disjoint), and public API lists (`real_sets`,
 // `Endpoint`).

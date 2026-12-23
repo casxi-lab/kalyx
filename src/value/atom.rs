@@ -34,7 +34,7 @@ use crate::term::Term;
 use crate::{Context, Evidence, Result, Truth};
 
 use super::binary64::Binary64Value;
-use super::collection::{self, Collection};
+use super::collection::{self, Collection, IteratorValue};
 use super::polynomial::{ErasedPolynomial, push_charged};
 use super::{TRUTH_STORAGE, truth_equal, truth_from_bool, truth_stored_eq};
 
@@ -420,7 +420,7 @@ atom_payload!(RealRoots, Truth::Unknown);
 atom_payload!(RealBallAnswer, Truth::Unknown);
 atom_payload!(ComplexBallAnswer, Truth::Unknown);
 
-// The others hold terms, and different terms can have equal values.
+// The next six hold terms, and different terms can have equal values.
 atom_payload!(
     RealRelation,
     RealRelation::equals,
@@ -442,6 +442,14 @@ atom_payload!(
 atom_payload!(DivremAnswer, Truth::Unknown);
 atom_payload!(GcdexAnswer, Truth::Unknown);
 atom_payload!(QueryAnswer, Truth::Unknown);
+
+// Two iterators in different states can yield the same sequence.
+atom_payload!(
+    IteratorValue,
+    IteratorValue::equals,
+    Truth::Unknown,
+    IteratorValue::format_display
+);
 
 /// Whether two complex algebraic numbers are equal, which always decides.
 fn same_complex(
