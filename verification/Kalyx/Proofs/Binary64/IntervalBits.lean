@@ -215,10 +215,12 @@ private theorem min_max_encloses {r s : Prod (BitVec 64) (BitVec 64)} {u v : ERe
   rw [lessBits_eq hr.1 hs.1, lessBits_eq hr.2 hs.2, (rd_mono binary64).map_min,
     (ru_mono binary64).map_max]
   constructor
-  . by_cases h : XInterval.rd binary64 binary64.directed u < XInterval.rd binary64 binary64.directed v
+  . by_cases h : XInterval.rd binary64 binary64.directed u <
+        XInterval.rd binary64 binary64.directed v
     . simp [h, hr.1, h.le]
     . simp [h, hs.1, not_lt.1 h]
-  . by_cases h : XInterval.ru binary64 binary64.directed u < XInterval.ru binary64 binary64.directed v
+  . by_cases h : XInterval.ru binary64 binary64.directed u <
+        XInterval.ru binary64 binary64.directed v
     . simp [h, hs.2, h.le]
     . simp [h, hr.2, not_lt.1 h]
 

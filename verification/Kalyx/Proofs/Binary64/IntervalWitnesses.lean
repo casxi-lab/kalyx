@@ -35,8 +35,8 @@ open Kalyx.Proofs.Binary64.Operations
 /-- The value of a normal pattern from its fields. -/
 private theorem normal_reading (w : BitVec 64) (s : Bool) (e f : Nat) (hs : signBit w = s)
     (he : expField w = e) (hf : fracField w = f) (h1 : e < 2047) (h2 : Ne e 0) :
-    (ofBits w).toReal = some
-      ((if s then -1 else 1) * (((2 ^ 52 + f : Nat) : Real) * (2 : Real) ^ ((e : Int) - 1075))) := by
+    (ofBits w).toReal = some ((if s then -1 else 1) *
+      (((2 ^ 52 + f : Nat) : Real) * (2 : Real) ^ ((e : Int) - 1075))) := by
   rw [ofBits_toReal w (he ▸ h1), hs, he, hf]
   cases s <;> simp [fieldValue, h2]
 
@@ -231,7 +231,8 @@ private theorem excluded_witness {P : Primitives} (hP : P.Refines) :
     refine eq_pattern ?_ (zero_pattern true) (by simp)
     rw [hP.2.2.2.2.2, ofBits_neg, zero_pattern]
     simp [Format.fma, Fp.neg, Fp.exact, Exact.mul, Exact.add, Exact.zeroSign, Format.deliver]
-  have h3 : P.fma (zeroBits true) (zeroBits true) (negateBits (zeroBits true)) = zeroBits false := by
+  have h3 : P.fma (zeroBits true) (zeroBits true) (negateBits (zeroBits true)) =
+      zeroBits false := by
     refine eq_pattern ?_ (zero_pattern false) (by simp)
     rw [hP.2.2.2.2.2, ofBits_neg, zero_pattern]
     simp [Format.fma, Fp.neg, Fp.exact, Exact.mul, Exact.add, Exact.zeroSign, Format.deliver]
@@ -294,7 +295,8 @@ private theorem corner_rounding :
   refine And.intro h3.1 (And.intro h3.2.1 (h3.2.2.trans ?_))
   have hpos : 0 < (2 ^ 54 - 5) * t := by linarith only [ht]
   have h4 : binary64.ulp ((2 ^ 54 - 5) * t) = 2 * t := by
-    rw [Format.ulp, hexp hpos.ne', abs_of_pos hpos, hlog (by linarith only [ht]) (by linarith only [ht]), hulp]
+    rw [Format.ulp, hexp hpos.ne', abs_of_pos hpos, hlog (by linarith only [ht])
+      (by linarith only [ht]), hulp]
   have h5 : Int.floor ((2 ^ 54 - 5) * t / binary64.ulp ((2 ^ 54 - 5) * t)) = 2 ^ 53 - 3 := by
     have h6 : (2 ^ 54 - 5) * t / (2 * t) = (2 ^ 54 - 5) / 2 := by
       have h7 : Ne t 0 := by linarith only [ht]
@@ -303,7 +305,8 @@ private theorem corner_rounding :
     push_cast
     norm_num
   unfold Format.choose
-  rw [ite_eq_right (by linarith only [ht]), ite_eq_right (by linarith only [ht]), h5, ite_eq_right (by decide)]
+  rw [ite_eq_right (by linarith only [ht]), ite_eq_right (by linarith only [ht]), h5,
+    ite_eq_right (by decide)]
 
 /-- A finite datum less an infinity. -/
 private theorem sub_inf {a : Fp binary64} {x : Real} (ha : a.toReal = some x) (n : Bool) :
@@ -343,7 +346,8 @@ private theorem corner_witness {P : Primitives} (hP : P.Refines) :
   have h2 : P.add 0xfca8000000000000#64 0x7fefffffffffffff#64 = 0x7feffffffffffffe#64 := by
     refine ofBits_injective_of_ne_nan ?_ (fun h => by simp [h, Fp.toReal] at hr)
     rw [hP.1, h1]
-    exact hnear _ _ (by linarith only [ht]) (by linarith only [ht]) (by linarith only [ht]) hn hr.2.2.1 (by linarith only [ht])
+    exact hnear _ _ (by linarith only [ht]) (by linarith only [ht]) (by linarith only [ht]) hn
+      hr.2.2.1 (by linarith only [ht])
   have h3 : P.sub 0x7feffffffffffffe#64 0xfca8000000000000#64 = infBits false := by
     refine eq_pattern ?_ (inf_pattern false) (by simp)
     have h4 : (2 ^ 54 - 4) * t + -(-3 * t) = (2 ^ 54 - 1) * t := by ring
@@ -372,8 +376,10 @@ private theorem corner_witness {P : Primitives} (hP : P.Refines) :
       show isInfiniteBits 0x7feffffffffffffe#64 = false by decide, Bool.not_true, Bool.or_self,
       Bool.false_eq_true, Bool.not_false, ite_false, ite_true]
     decide
-  . exact (h1 .down).trans (eq_of_toReal (hdn (by linarith only [ht])) hr.2.2.2 (by linarith only [ht]))
-  . exact (h1 .up).trans (eq_of_toReal (hup (by linarith only [ht])) hr.2.2.1 (by linarith only [ht]))
+  . exact (h1 .down).trans (eq_of_toReal (hdn (by linarith only [ht])) hr.2.2.2
+      (by linarith only [ht]))
+  . exact (h1 .up).trans (eq_of_toReal (hup (by linarith only [ht])) hr.2.2.1
+      (by linarith only [ht]))
 
 /-! ## Roundings, neighbours and the public boundary -/
 

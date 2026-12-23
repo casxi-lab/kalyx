@@ -69,12 +69,14 @@ private theorem isZero_outcomes (I : Interval) :
 
 variable {F : Format} {R : RoundingPair} {I J K : Interval}
 
-private theorem add_ofInterval (h1 : -F.maxFinite <= I.lo + J.lo) (h2 : I.hi + J.hi <= F.maxFinite) :
+private theorem add_ofInterval (h1 : -F.maxFinite <= I.lo + J.lo)
+    (h2 : I.hi + J.hi <= F.maxFinite) :
     XInterval.add F R (XInterval.ofInterval I) (XInterval.ofInterval J) =
       XInterval.ofInterval (Interval.add R I J) :=
   outward_ofInterval (I := Interval.mk (I.lo + J.lo) (I.hi + J.hi)) h1 h2
 
-private theorem sub_ofInterval (h1 : -F.maxFinite <= I.lo - J.hi) (h2 : I.hi - J.lo <= F.maxFinite) :
+private theorem sub_ofInterval (h1 : -F.maxFinite <= I.lo - J.hi)
+    (h2 : I.hi - J.lo <= F.maxFinite) :
     XInterval.sub F R (XInterval.ofInterval I) (XInterval.ofInterval J) =
       XInterval.ofInterval (Interval.sub R I J) :=
   outward_ofInterval (I := Interval.mk (I.lo - J.hi) (I.hi - J.lo)) h1 h2
@@ -173,7 +175,8 @@ public theorem boundedIntervalOperations : BoundedIntervalOperations := by
   refine And.intro directed_outward (And.intro ?_ (And.intro ?_ (And.intro ?_
     (And.intro (fun R I J K => ?_) (And.intro sqrt_outcomes isZero_outcomes)))))
   . intro F R hR I J x y hx hy
-    have h := extended_inclusion hR ((ofInterval_contains I x).2 hx) ((ofInterval_contains J y).2 hy)
+    have h := extended_inclusion hR ((ofInterval_contains I x).2 hx)
+      ((ofInterval_contains J y).2 hy)
     refine And.intro (fun h1 h2 => ?_) (And.intro (fun h1 h2 => ?_) (And.intro (fun h1 h2 => ?_)
       (And.intro (fun K hK h1 h2 => ?_) (And.intro (fun K hK h1 h2 => ?_) (fun K hK h2 => ?_)))))
     all_goals refine (ofInterval_contains _ _).1 ?_

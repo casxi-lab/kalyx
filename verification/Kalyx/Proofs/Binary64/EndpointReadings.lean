@@ -42,7 +42,7 @@ private theorem rd_special (F : Format) (R : RoundingPair) :
       XInterval.ru F R Top.top = Top.top /\ XInterval.ru F R Bot.bot = Bot.bot := by
   simp [XInterval.rd, XInterval.ru]
 
-public theorem rd_zero (F : Format) :
+private theorem rd_zero (F : Format) :
     XInterval.rd F F.directed 0 = 0 /\ XInterval.ru F F.directed 0 = 0 := by
   have h := round_toEReal F 0
   simp only [Format.round, ite_true, Fp.toEReal, Option.some.injEq, EReal.coe_zero] at h
@@ -156,7 +156,8 @@ private theorem mul_delivers {a b : Fp F} {u v : EReal} (ha : a.toEReal = some u
       exact delivers_inf F _ (inf_mul_real s hy)
 
 private theorem add_delivers {a b : Fp F} {u v : EReal} (ha : a.toEReal = some u)
-    (hb : b.toEReal = some v) (h : (Ne u Top.top /\ Ne v Top.top) \/ (Ne u Bot.bot /\ Ne v Bot.bot)) :
+    (hb : b.toEReal = some v)
+    (h : (Ne u Top.top /\ Ne v Top.top) \/ (Ne u Bot.bot /\ Ne v Bot.bot)) :
     Delivers F (fun mode => F.add mode a b) (u + v) := by
   unfold Format.add
   cases a with
@@ -250,7 +251,7 @@ public theorem lessBits_eq (ha : (ofBits a).toEReal = some u) (hb : (ofBits b).t
   rw [ha, hb]
   simp
 
-public theorem isZeroBits_eq (ha : (ofBits a).toEReal = some u) :
+private theorem isZeroBits_eq (ha : (ofBits a).toEReal = some u) :
     isZeroBits a = (open Classical in decide (u = 0)) := by
   rw [Bool.eq_iff_iff, isZeroBits_iff, decide_eq_true_iff]
   cases h : ofBits a with
@@ -272,7 +273,7 @@ public theorem zeroBits_reading (s : Bool) : (ofBits (zeroBits s)).toEReal = som
   rw [(ofBits_zero_iff (zeroBits s) s).2 (by cases s <;> decide)]
   rfl
 
-public theorem infBits_reading (s : Bool) :
+private theorem infBits_reading (s : Bool) :
     (ofBits (infBits s)).toEReal = some (if s then (Bot.bot : EReal) else Top.top) := by
   rw [(ofBits_inf_iff (infBits s) s).2 (by cases s <;> decide)]
   rfl

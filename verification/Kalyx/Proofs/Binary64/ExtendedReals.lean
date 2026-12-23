@@ -24,20 +24,20 @@ open Kalyx.Spec.Binary64
 
 /-! ## Products of ordered factors -/
 
-public theorem mul_anti_left {a b c : EReal} (h : a <= b) (hc : c <= 0) : c * b <= c * a := by
+private theorem mul_anti_left {a b c : EReal} (h : a <= b) (hc : c <= 0) : c * b <= c * a := by
   have h1 := mul_le_mul_of_nonneg_left h (by simpa using EReal.neg_le_neg_iff.2 hc : 0 <= -c)
   rwa [EReal.neg_mul, EReal.neg_mul, EReal.neg_le_neg_iff] at h1
 
-public theorem mul_anti_right {a b c : EReal} (h : a <= b) (hc : c <= 0) : b * c <= a * c := by
+private theorem mul_anti_right {a b c : EReal} (h : a <= b) (hc : c <= 0) : b * c <= a * c := by
   rw [mul_comm b, mul_comm a]
   exact mul_anti_left h hc
 
-public theorem min_row_nonneg {c d e : EReal} (h : c <= d) (he : 0 <= e) :
+private theorem row_nonneg {c d e : EReal} (h : c <= d) (he : 0 <= e) :
     min (e * c) (e * d) = e * c /\ max (e * c) (e * d) = e * d :=
   And.intro (min_eq_left (mul_le_mul_of_nonneg_left h he))
     (max_eq_right (mul_le_mul_of_nonneg_left h he))
 
-public theorem min_row_nonpos {c d e : EReal} (h : c <= d) (he : e <= 0) :
+private theorem row_nonpos {c d e : EReal} (h : c <= d) (he : e <= 0) :
     min (e * c) (e * d) = e * d /\ max (e * c) (e * d) = e * c :=
   And.intro (min_eq_right (mul_anti_left h he)) (max_eq_left (mul_anti_left h he))
 
@@ -53,9 +53,9 @@ private theorem mul_nonneg_both {a c : EReal} (ha : a <= 0) (hc : c <= 0) : 0 <=
 private theorem row_bounds {c d y : EReal} (hc : c <= y) (hd : y <= d) (e : EReal) :
     min (e * c) (e * d) <= e * y /\ e * y <= max (e * c) (e * d) := by
   rcases le_total 0 e with he | he
-  . rw [(min_row_nonneg (hc.trans hd) he).1, (min_row_nonneg (hc.trans hd) he).2]
+  . rw [(row_nonneg (hc.trans hd) he).1, (row_nonneg (hc.trans hd) he).2]
     exact And.intro (mul_le_mul_of_nonneg_left hc he) (mul_le_mul_of_nonneg_left hd he)
-  . rw [(min_row_nonpos (hc.trans hd) he).1, (min_row_nonpos (hc.trans hd) he).2]
+  . rw [(row_nonpos (hc.trans hd) he).1, (row_nonpos (hc.trans hd) he).2]
     exact And.intro (mul_anti_left hd he) (mul_anti_left hc he)
 
 /-- A product of two enclosed factors lies between the extreme endpoint
@@ -76,34 +76,34 @@ public theorem mulSelected_eq {X Y : XInterval} (hX : X.lo <= X.hi) (hY : Y.lo <
   unfold XInterval.mulSelected XInterval.mulRange
   split_ifs with h1 h2 h3 h4 h5 h6 h7 h8
   . have hb := h1.trans hX
-    rw [(min_row_nonneg hY h1).1, (min_row_nonneg hY h1).2, (min_row_nonneg hY hb).1,
-      (min_row_nonneg hY hb).2, min_eq_left (mul_le_mul_of_nonneg_right hX h2),
+    rw [(row_nonneg hY h1).1, (row_nonneg hY h1).2, (row_nonneg hY hb).1,
+      (row_nonneg hY hb).2, min_eq_left (mul_le_mul_of_nonneg_right hX h2),
       max_eq_right (mul_le_mul_of_nonneg_right hX (h2.trans hY))]
   . have hb := h1.trans hX
-    rw [(min_row_nonneg hY h1).1, (min_row_nonneg hY h1).2, (min_row_nonneg hY hb).1,
-      (min_row_nonneg hY hb).2, min_eq_right (mul_anti_right hX (hY.trans h3)),
+    rw [(row_nonneg hY h1).1, (row_nonneg hY h1).2, (row_nonneg hY hb).1,
+      (row_nonneg hY hb).2, min_eq_right (mul_anti_right hX (hY.trans h3)),
       max_eq_left (mul_anti_right hX h3)]
   . have hb := h1.trans hX
-    rw [(min_row_nonneg hY h1).1, (min_row_nonneg hY h1).2, (min_row_nonneg hY hb).1,
-      (min_row_nonneg hY hb).2, min_eq_right (mul_anti_right hX (not_le.1 h2).le),
+    rw [(row_nonneg hY h1).1, (row_nonneg hY h1).2, (row_nonneg hY hb).1,
+      (row_nonneg hY hb).2, min_eq_right (mul_anti_right hX (not_le.1 h2).le),
       max_eq_right (mul_le_mul_of_nonneg_right hX (not_le.1 h3).le)]
   . have ha := hX.trans h4
-    rw [(min_row_nonpos hY ha).1, (min_row_nonpos hY ha).2, (min_row_nonpos hY h4).1,
-      (min_row_nonpos hY h4).2, min_eq_left (mul_le_mul_of_nonneg_right hX (h5.trans hY)),
+    rw [(row_nonpos hY ha).1, (row_nonpos hY ha).2, (row_nonpos hY h4).1,
+      (row_nonpos hY h4).2, min_eq_left (mul_le_mul_of_nonneg_right hX (h5.trans hY)),
       max_eq_right (mul_le_mul_of_nonneg_right hX h5)]
   . have ha := hX.trans h4
-    rw [(min_row_nonpos hY ha).1, (min_row_nonpos hY ha).2, (min_row_nonpos hY h4).1,
-      (min_row_nonpos hY h4).2, min_eq_right (mul_anti_right hX h6),
+    rw [(row_nonpos hY ha).1, (row_nonpos hY ha).2, (row_nonpos hY h4).1,
+      (row_nonpos hY h4).2, min_eq_right (mul_anti_right hX h6),
       max_eq_left (mul_anti_right hX (hY.trans h6))]
   . have ha := hX.trans h4
-    rw [(min_row_nonpos hY ha).1, (min_row_nonpos hY ha).2, (min_row_nonpos hY h4).1,
-      (min_row_nonpos hY h4).2, min_eq_left (mul_le_mul_of_nonneg_right hX (not_le.1 h6).le),
+    rw [(row_nonpos hY ha).1, (row_nonpos hY ha).2, (row_nonpos hY h4).1,
+      (row_nonpos hY h4).2, min_eq_left (mul_le_mul_of_nonneg_right hX (not_le.1 h6).le),
       max_eq_left (mul_anti_right hX (not_le.1 h5).le)]
   all_goals
     have ha := (not_le.1 h1).le
     have hb := (not_le.1 h4).le
-    rw [(min_row_nonpos hY ha).1, (min_row_nonpos hY ha).2, (min_row_nonneg hY hb).1,
-      (min_row_nonneg hY hb).2]
+    rw [(row_nonpos hY ha).1, (row_nonpos hY ha).2, (row_nonneg hY hb).1,
+      (row_nonneg hY hb).2]
   . rw [min_eq_left ((mul_nonpos_right ha (h7.trans hY)).trans (mul_nonneg hb h7)),
       max_eq_right ((mul_nonpos_right ha h7).trans (mul_nonneg hb (h7.trans hY)))]
   . rw [min_eq_right ((mul_nonpos_left hb (hY.trans h8)).trans (mul_nonneg_both ha h8)),
@@ -111,7 +111,7 @@ public theorem mulSelected_eq {X Y : XInterval} (hX : X.lo <= X.hi) (hY : Y.lo <
 
 /-! ## Division by an interval that excludes zero -/
 
-public theorem inv_anti {a b : EReal} (ha : 0 < a) (h : a <= b) : b⁻¹ <= a⁻¹ :=
+private theorem inv_anti {a b : EReal} (ha : 0 < a) (h : a <= b) : b⁻¹ <= a⁻¹ :=
   EReal.inv_strictAntiOn.antitoneOn ha (ha.trans_le h) h
 
 /-- The interval of the inverses of the reals that an interval excluding zero
@@ -124,7 +124,7 @@ public theorem divRange_eq (X Y : XInterval) :
   simp only [XInterval.divRange, XInterval.mulRange, inverse, div_eq_mul_inv,
     min_comm (_ * (Y.lo)⁻¹), max_comm (_ * (Y.lo)⁻¹)]
 
-public theorem divRange_neg (X Y : XInterval) :
+private theorem divRange_neg (X Y : XInterval) :
     XInterval.divRange X.neg Y.neg = XInterval.divRange X Y := by
   simp only [XInterval.divRange, XInterval.neg, div_eq_mul_inv, EReal.inv_neg, neg_mul_neg]
   rw [min_comm (min _ _), max_comm (max _ _), min_comm (X.lo * _), min_comm (X.hi * _),
@@ -179,7 +179,7 @@ private theorem isHull_of_limits {Z : XInterval} {S : Real -> Prop}
     cases hu with
     | intro x hx => rw [hx.2]; exact (hb x hx.1).2
 
-public theorem hull_contains {Z : XInterval} {S : Real -> Prop} (h : Z.IsHull S) {x : Real}
+private theorem hull_contains {Z : XInterval} {S : Real -> Prop} (h : Z.IsHull S) {x : Real}
     (hx : S x) : Z.Contains x :=
   And.intro (h.1.1 (Exists.intro x (And.intro hx rfl))) (h.2.1 (Exists.intro x (And.intro hx rfl)))
 
@@ -246,7 +246,8 @@ public theorem isHull_self {X : XInterval} (h : X.Valid) : X.IsHull X.Contains :
 where the operation is continuous. -/
 private theorem limit_of_continuousAt {A B : Real -> Prop} {G : Prod EReal EReal -> EReal}
     {g : Real -> Real -> Real} (hG : forall x y : Real, G (x, y) = (g x y : EReal)) {u v : EReal}
-    (hu : u ∈ closure (extended A)) (hv : v ∈ closure (extended B)) (hc : ContinuousAt G (u, v)) :
+    (hu : u ∈ closure (extended A)) (hv : v ∈ closure (extended B))
+    (hc : ContinuousAt G (u, v)) :
     G (u, v) ∈ closure (extended fun z => exists x y : Real, A x /\ B y /\ z = g x y) := by
   have h1 : (u, v) ∈ closure (Set.prod (extended A) (extended B)) := by
     have h2 := closure_prod_eq (s := extended A) (t := extended B)
@@ -408,12 +409,6 @@ public theorem sqrtEndpoint_coe (x : Real) :
 public theorem sqrtEndpoint_top : XInterval.sqrtEndpoint Top.top = Top.top := by
   simp [XInterval.sqrtEndpoint]
 
-public theorem sqrtEndpoint_nonneg (u : EReal) : 0 <= XInterval.sqrtEndpoint u := by
-  unfold XInterval.sqrtEndpoint
-  split_ifs
-  . exact le_top
-  . exact EReal.coe_nonneg.2 (Real.sqrt_nonneg _)
-
 /-- The square root of an enclosed real lies between those of the endpoints. -/
 public theorem sqrt_contains {X : XInterval} {x : Real} (h : 0 <= X.lo) (hx : X.Contains x) :
     (XInterval.mk (XInterval.sqrtEndpoint X.lo) (XInterval.sqrtEndpoint X.hi)).Contains
@@ -450,8 +445,8 @@ public theorem isHull_sqrt {X : XInterval} (hX : X.Valid) (h : 0 <= X.lo) :
       rw [h5]
       exact And.intro h3 h4
     . rw [<- sqrtEndpoint_coe, h5]
-  refine isHull_of_limits ?_ (hatt X.lo hX.2.1 (ne_bot_of_le_ne_bot EReal.zero_ne_bot h) le_rfl hX.1)
-    ?_
+  refine isHull_of_limits ?_
+    (hatt X.lo hX.2.1 (ne_bot_of_le_ne_bot EReal.zero_ne_bot h) le_rfl hX.1) ?_
   . intro z hz
     match hz with
     | Exists.intro x hx => rw [hx.2]; exact sqrt_contains h hx.1
