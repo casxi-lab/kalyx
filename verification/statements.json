@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "hash": "50141606d20fa9a254e17a457fb2fa73a8287382",
+  "hash": "4b8ad97013bcc31f354a53b24ae6125c78b94716",
   "statements": [
     {
       "name": "Kalyx.Statements.Fields.RingAxioms",
@@ -1164,7 +1164,7 @@
       "name": "Kalyx.Statements.Value.UnifiedLimitsAdmission",
       "theorem": "Kalyx.Proofs.Value.Cost.unifiedLimitsAdmission",
       "module": "Kalyx.Proofs.Value.Cost",
-      "state": "proved"
+      "state": "planned"
     },
     {
       "name": "Kalyx.Statements.Value.TextScanAndSliceBounds",
@@ -1429,6 +1429,78 @@
       "theorem": "Kalyx.Proofs.Binary64.DoubleDoubleWitnesses.doubleDoubleWitnesses",
       "module": "Kalyx.Proofs.Binary64.DoubleDoubleWitnesses",
       "state": "proved"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.PremisesSatisfiable",
+      "theorem": "Kalyx.Proofs.Binary64.EftRefinement.premisesSatisfiable",
+      "module": "Kalyx.Proofs.Binary64.EftRefinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.TwoSumRefines",
+      "theorem": "Kalyx.Proofs.Binary64.EftRefinement.twoSumRefines",
+      "module": "Kalyx.Proofs.Binary64.EftRefinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.TwoProductRefines",
+      "theorem": "Kalyx.Proofs.Binary64.EftRefinement.twoProductRefines",
+      "module": "Kalyx.Proofs.Binary64.EftRefinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.TwoSumExactHolds",
+      "theorem": "Kalyx.Proofs.Binary64.EftRefinement.twoSumExactHolds",
+      "module": "Kalyx.Proofs.Binary64.EftRefinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.TwoProductExactHolds",
+      "theorem": "Kalyx.Proofs.Binary64.EftRefinement.twoProductExactHolds",
+      "module": "Kalyx.Proofs.Binary64.EftRefinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.RoundingBounds",
+      "theorem": "Kalyx.Proofs.Binary64.RoundingBounds.roundingBounds",
+      "module": "Kalyx.Proofs.Binary64.RoundingBounds",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.BitOperationsRefine",
+      "theorem": "Kalyx.Proofs.Binary64.BitsRefinement.bitOperationsRefine",
+      "module": "Kalyx.Proofs.Binary64.BitsRefinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.ComparisonsRefine",
+      "theorem": "Kalyx.Proofs.Binary64.BitsRefinement.comparisonsRefine",
+      "module": "Kalyx.Proofs.Binary64.BitsRefinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.NeighboursRefine",
+      "theorem": "Kalyx.Proofs.Binary64.BitsRefinement.neighboursRefine",
+      "module": "Kalyx.Proofs.Binary64.BitsRefinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.EftVectorWitnesses",
+      "theorem": "Kalyx.Proofs.Binary64.EftVectors.eftVectorWitnesses",
+      "module": "Kalyx.Proofs.Binary64.EftVectors",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.NormalizePositiveRefines",
+      "theorem": "Kalyx.Proofs.Binary64.NormalizeRefinement.normalizePositiveRefines",
+      "module": "Kalyx.Proofs.Binary64.NormalizeRefinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.NormalizationVectorWitnesses",
+      "theorem": "Kalyx.Proofs.Binary64.NormalizeRefinement.normalizationVectorWitnesses",
+      "module": "Kalyx.Proofs.Binary64.NormalizeRefinement",
+      "state": "planned"
     },
     {
       "name": "Kalyx.Statements.Encoding.Base255VarintCodec",
@@ -1717,6 +1789,42 @@
       "theorem": "Kalyx.Proofs.ResultStates.Core.capTextAndState",
       "module": "Kalyx.Proofs.ResultStates.Core",
       "state": "proved"
+    },
+    {
+      "name": "Kalyx.Statements.ResultStates.ErrorAbstractionFaithful",
+      "theorem": "Kalyx.Proofs.ResultStates.Refinement.errorAbstractionFaithful",
+      "module": "Kalyx.Proofs.ResultStates.Refinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ResultStates.SettleRefines",
+      "theorem": "Kalyx.Proofs.ResultStates.Refinement.settleRefines",
+      "module": "Kalyx.Proofs.ResultStates.Refinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ResultStates.EvaluationStopRefines",
+      "theorem": "Kalyx.Proofs.ResultStates.Refinement.evaluationStopRefines",
+      "module": "Kalyx.Proofs.ResultStates.Refinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ResultStates.HaltFromRefines",
+      "theorem": "Kalyx.Proofs.ResultStates.Refinement.haltFromRefines",
+      "module": "Kalyx.Proofs.ResultStates.Refinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ResultStates.CapMessageRefines",
+      "theorem": "Kalyx.Proofs.ResultStates.Refinement.capMessageRefines",
+      "module": "Kalyx.Proofs.ResultStates.Refinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ResultStates.FrozenVectorWitnesses",
+      "theorem": "Kalyx.Proofs.ResultStates.Refinement.frozenVectorWitnesses",
+      "module": "Kalyx.Proofs.ResultStates.Refinement",
+      "state": "planned"
     }
   ]
 }

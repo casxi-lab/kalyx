@@ -1,10 +1,10 @@
 # Value model and collection values
 
-This contract specifies the planned value model, extensible value-kind
+This contract specifies the value model, extensible value-kind
 registry, erased polynomial wrapper, unified truth system, collection values,
 and controlled iteration for release 0.3 of kalyx. It establishes the normative
 interface shapes, resource accounting rules, key ordering, and requirement
-mapping ahead of the formal specification and implementation modules.
+mapping; the status below states which parts are implemented.
 
 The [architecture](../../architecture.md#later-foundations) places the value
 model (tier A2) and collection values and controlled iteration (tier A3 for the
@@ -41,7 +41,13 @@ cached $O(1)$ `Storage` accounting on `Value`, and zero-leak coverage in
 are implemented at tier A1 (tested with this contract): the five payloads,
 their checked construction, their accessors, equalities, copies and storage
 costs, the seven operations beside equality, and `Value::display` for values of
-every kind. The literals and the wire encoding of collection values, and
+every kind. The first part of controlled iteration
+(`src/value/collection/iteration.rs` with
+`src/value/collection/iteration/enumeration.rs`) is implemented at tier A1 and
+crate-internal: the stages of iterators without a function, the checked
+constructors of all of them but `zip`, and the counts and positions of
+enumerations. No value holds an iterator yet.
+The literals and the wire encoding of collection values, and the rest of
 controlled iteration remain planned for release 0.3.
 Existing `Answer` variants (23 release 0.1--0.2 variants plus 4 numerical
 variants) and `Outcome` accessors in the
@@ -254,7 +260,7 @@ and are never renumbered or reused.
 - **Boundary enforcement of `max_depth`.** Literal parsing and wire encoding
   and decoding ([stable value encoding](../encoding/contract.md#receiving-checks-limits-and-error-mapping))
   enforce `Limits::max_depth` (default `128`). Each nested collection
-  container, iterator stage link, or closure capture layer increments the
+  container, iterator stage, or closure capture layer increments the
   nesting depth by 1; exceeding `max_depth` fails with
   `ErrorKind::ResourceLimit` naming `LimitField::Depth`.
 - **Runtime exemption bounded by storage and work.** Runtime construction and
@@ -301,7 +307,8 @@ Each check site of the reference, by the lines of its file under
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/`, goes
 to the part of kalyx that takes over its code. The sites of `collection.rs`
 and `collection/operation.rs` are in the parts that are implemented; every
-other site is planned with its part.
+other site is planned with its part, unless its row says that it is
+implemented.
 
 | Reference file | Lines | Resource name | `LimitField` | Goes to |
 | --- | --- | --- | --- | --- |
@@ -313,23 +320,24 @@ other site is planned with its part.
 | `collection/literal.rs` | 485, 622 | `literal nesting` | `Depth` | collection literals, 0.3 |
 | `collection/literal.rs` | 533 | `literal bytes` | `InputBytes` | collection literals, 0.3 |
 | `collection/literal.rs` | 596 | `literal nesting` | `Depth` | array literals, 0.5 |
-| `collection/iteration/mod.rs` | 381, 385, 922 | `iterator cost` | `Nodes` or `StorageBytes` | controlled iteration, 0.3 |
-| `collection/iteration/mod.rs` | 563 | `iterator metadata` | `Nodes` or `StorageBytes` | controlled iteration, 0.3 |
+| `collection/iteration/mod.rs` | 381, 385 | `iterator cost` | `Nodes` or `StorageBytes` | the iterators over user functions, 0.3 |
+| `collection/iteration/mod.rs` | 922 | `iterator cost` | `Nodes` or `StorageBytes` | the sum of the cost of an iterator in its constructor (implemented) |
+| `collection/iteration/mod.rs` | 563 | `iterator metadata` | `Nodes` or `StorageBytes` | the sum of the cost of an enumeration in its constructor (implemented) |
 | `collection/iteration/mod.rs` | 620 | `cannot materialize a never-finishing iterator` | `Nodes` | controlled iteration, 0.3 |
 | `collection/iteration/mod.rs` | 629, 644 | `iterator prediction nodes` | `Nodes` | controlled iteration, 0.3 |
 | `collection/iteration/mod.rs` | 652 | `iterator prediction bytes` | `StorageBytes` | controlled iteration, 0.3 |
 | `collection/iteration/mod.rs` | 893 | `iterator element cost` | `Nodes` or `StorageBytes` | controlled iteration, 0.3 |
-| `collection/iteration/mod.rs` | 975, 978, 994 | `enumeration metadata` | `Nodes` or `StorageBytes` | controlled iteration, 0.3 |
+| `collection/iteration/mod.rs` | 975, 978, 994 | `enumeration metadata` | `Nodes` or `StorageBytes` | the lengths and the sources of an enumeration in its constructor (implemented) |
 | `collection/iteration/mod.rs` | 1046 | `enumeration element cost` | `Nodes` or `StorageBytes` | controlled iteration, 0.3 |
 | `collection/iteration/graph.rs` | 126, 164 | `array cost` | `Nodes` or `StorageBytes` | arrays, 0.5 |
-| `collection/iteration/graph.rs` | 221 | `iterator key cost` | `StorageBytes` | controlled iteration, 0.3 |
-| `collection/iteration/graph.rs` | 268 | `iterator number bytes` | `StorageBytes` | controlled iteration, 0.3 |
-| `collection/iteration/enumeration.rs` | 173 | `iterator metadata bytes` | `StorageBytes` | controlled iteration, 0.3 |
-| `collection/iteration/enumeration.rs` | 183 | `iterator cardinality bytes` | `StorageBytes` | controlled iteration, 0.3 |
-| `collection/iteration/enumeration.rs` | 195 | `iterator cardinality work` | `Work` | controlled iteration, 0.3 |
-| `collection/iteration/enumeration.rs` | 282 | `iterator positional bytes` | `StorageBytes` | controlled iteration, 0.3 |
-| `collection/iteration/enumeration.rs` | 290 | `iterator positional work` | `Work` | controlled iteration, 0.3 |
-| `collection/iteration/enumeration.rs` | 305 | `iterator positional allocation` | `StorageBytes` | controlled iteration, 0.3 |
+| `collection/iteration/graph.rs` | 221 | `iterator key cost` | `StorageBytes` | the cost of the keys in the collection core (implemented) |
+| `collection/iteration/graph.rs` | 268 | `iterator number bytes` | `StorageBytes` | the integers of a range or a counter in its constructor (implemented) |
+| `collection/iteration/enumeration.rs` | 173 | `iterator metadata bytes` | `StorageBytes` | the bytes of a count or of positions (implemented) |
+| `collection/iteration/enumeration.rs` | 183 | `iterator cardinality bytes` | `StorageBytes` | the bytes of a count (implemented) |
+| `collection/iteration/enumeration.rs` | 195 | `iterator cardinality work` | `Work` | the charge of the arithmetic of a count (implemented) |
+| `collection/iteration/enumeration.rs` | 282 | `iterator positional bytes` | `StorageBytes` | the bytes of positions (implemented) |
+| `collection/iteration/enumeration.rs` | 290 | `iterator positional work` | `Work` | the charge of a copy of positions (implemented) |
+| `collection/iteration/enumeration.rs` | 305 | `iterator positional allocation` | `StorageBytes` | the allocation of positions (implemented) |
 
 ### Map key total order (`MapKey`)
 
@@ -616,8 +624,28 @@ one before it reads them, and a copy charges the nodes and bytes of its result.
   a pruned rooted stage tree linearized in deterministic left-before-right
   depth-first post-order with cursor state and without the derived `forecast`
   (recomputed on decode), covering finite and infinite iterators alike
-  (`CollectionCursor`, `Range`, `Count`, `Zip` with optional pending left item,
-  `Enumeration`, and higher-order `Map` and `Filter`).
+  (`CollectionCursor`, `Range`, `Count`, `Repeat`, `Zip` with optional pending
+  left item, `Enumeration`, and higher-order `Map` and `Filter`).
+- **One stored form of each enumeration.** A product stores $k = 0$. A
+  permutation or a combination stores a $k$ of at least one and at most the
+  length of its source: for $k = 0$ the constructor checks that the source is a
+  list and stores the product without factors, whose one element is the empty
+  tuple and which retains no source, and for a $k$ beyond the length it stores
+  the cursor of an empty list, as it does for a product with an empty factor
+  (`choices_of_no_positions_are_the_product_without_factors` and
+  `enumerations_without_a_choice_are_the_empty_list` in
+  `src/value/collection/iteration/tests.rs`).
+- **Positions of an enumeration.** The move to the next positions fails with
+  `FaultKind::DimensionMismatch`, with the positions unchanged, when a
+  permutation or a combination has not exactly one length, the number of
+  positions is wrong, a position is not below the length of its source, a
+  permutation repeats a position or the positions of a combination do not
+  increase. An enumeration without a choice, by a $k$ beyond the length or by
+  an empty factor, answers that there are no next positions before the
+  positions are checked, so for it the rules on positions do not apply. The
+  constructors make no state that fails, so the tests give one to the move
+  itself (`malformed_enumeration_states_are_refused` in
+  `src/value/collection/iteration/enumeration.rs`).
 - **User functions and programs.** User functions represent `(name, mode,
   distinct parameter list, compiled canonical body AST, frozen value captures
   in strictly ascending UTF-8 key order)` without raw source text or
@@ -953,7 +981,7 @@ is accounted for below without renumbering or reuse.
 | `COL-R10` | Atomic assignment | Active (session layer, planned) | [Restated](#requirements-restated-for-kalyx): one pool of `max_nodes` and `max_storage_bytes`; an overflow of the version is `FaultKind::Internal`. |
 | `COL-R11` | Charges of operations | Active | Every operation charges work monotonically through `Context::charge`, respects deadlines and cancellation, and never modifies `Limits`. The planned proof of the tree and text core covers the charges of the copy and equality traversals, for `COL-R01` and for this requirement. |
 | `COL-R12` | Loops | Active (execution layer, planned) | [Restated](#requirements-restated-for-kalyx): the one pool of `Limits`; a loop cannot catch a request failure. |
-| `COL-R13` | Iterators and generators | Active (adapted, planned) | [Restated](#requirements-restated-for-kalyx): an undecided `filter` predicate settles to `MathState::Undecided`; the one pool of `Limits`. Covers `CollectionCursor`, `Range`, `Count`, `Zip`, `Enumeration`, `Map`, and `Filter`. Clears the earlier deviation: iterators have a canonical wire encoding. |
+| `COL-R13` | Iterators and generators | Active (adapted, planned) | [Restated](#requirements-restated-for-kalyx): an undecided `filter` predicate settles to `MathState::Undecided`; the one pool of `Limits`. Covers `CollectionCursor`, `Range`, `Count`, `Repeat`, `Zip`, `Enumeration`, `Map`, and `Filter`; the constructors of the first four and of `Enumeration` are implemented. Clears the earlier deviation: iterators have a canonical wire encoding. |
 | `COL-R14` | Materialization with a prediction | Active | Checks lower-bound forecast before stepping; known-infinite iterators fail with `ResourceLimit(LimitField::Nodes)` before step 0. Forecast is derived and recomputed on wire decode. |
 | `COL-R15` | Explicit specialized conversion | Deferred (release 0.6) | The conversion of a finite indexed field of a specialized answer to a `list` in member order (with two-index rows as `tuple` elements) is planned for release 0.6, with typed columns and data tables. |
 | `COL-R16` | Typed column classes | Deferred (release 0.6) | Typed column values are planned for release 0.6. |
@@ -981,9 +1009,7 @@ The rest of each requirement is as in the reference.
   larger limit would help
   ([no hidden caps](../../conventions/public-api.md#6-no-hidden-caps)). The
   [session environment](../session/contract.md#execution-versioning-and-atomic-commit)
-  fixes the order of the checks. `Env.assignChecked` in `Cost.lean` still has
-  the order and the `ResourceLimit` of the reference; the session contract
-  governs until the specification is revised.
+  fixes the order of the checks.
 - **`COL-R12`, loops.** A loop charges every step of its iterator and of its
   body against `max_work` before the step is made, and the bindings of its
   frame count toward `max_nodes` and `max_storage_bytes` with everything else
@@ -1011,7 +1037,8 @@ The rest of each requirement is as in the reference.
 ## Testing obligations
 
 The value-model test suites (`src/value/tests.rs`,
-`src/value/collection/tests.rs`, `tests/value.rs`, and
+`src/value/collection/tests.rs`, `src/value/collection/iteration/tests.rs`,
+`src/value/collection/iteration/enumeration.rs`, `tests/value.rs`, and
 `checks/allocation/src/main.rs`) cover:
 
 1. **Extensible kind registration.** Adding a test-only value kind via the
@@ -1062,6 +1089,12 @@ The value-model test suites (`src/value/tests.rs`,
      and `resources::wide_keyed_containers_are_cancelled_at_every_charge`,
      cancel the long constructions at every charge too; a default run leaves
      them out because their work is quadratic.
+   - The same for the constructors of iterators, cancelled at every charge
+     (`iterators_are_built_within_their_exact_bounds`), and every amount of
+     work up to the one needed for the count, the first positions and the next
+     positions of enumerations
+     (`every_budget_prefix_preserves_errors_work_and_borrowed_positions`). The
+     amount needed is stated in both tests and not read from the run.
    - Zero leaked bytes across 100 repeated runs per case under the counting
      allocator (`checks/allocation/src/main.rs`), with one case for each of
      the five collection kinds.
@@ -1107,6 +1140,9 @@ src/value/polynomial.rs
   and lies outside the provable subset because it isolates
   `Box<dyn AtomPayload>` and `core::any::{Any, TypeId}` downcasting, which the
   pinned Charon and Aeneas extraction pipeline does not translate.
+- `src/value/collection/iteration.rs` and
+  `src/value/collection/iteration/enumeration.rs` are not in the block either:
+  controlled iteration is at tier A1, and no proof target is planned for it.
 - The `dyn`-free collection tree and text core
   (`src/value/collection/tree.rs` and `src/value/collection/text.rs`) is
   planned for tier A3 (implementation proved). Its functions reach atoms and
