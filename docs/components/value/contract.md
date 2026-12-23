@@ -471,8 +471,9 @@ implemented.
 #### Constructors and accessors
 
 These are all the public functions that make a collection value or a key and
-all that read one, beside the [operations](#operations) on values and
-[`parse_literal`](../syntax/contract.md#the-values-of-literals). Every
+all that read one, beside the [operations](#operations) on values, the
+[steps and the list of all elements](#steps-and-materialization) of iterators
+and [`parse_literal`](../syntax/contract.md#the-values-of-literals). Every
 function that takes a context can also fail with
 `ResourceLimit` naming `max_work`, with `Cancelled` and with
 `DeadlineExceeded`, and every one that makes or copies a value with
