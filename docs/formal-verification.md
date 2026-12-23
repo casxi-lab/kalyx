@@ -72,7 +72,7 @@ updates the carried open obligations to function-level `0.3` and `0.4` stages.
 No Rust implementation code is proved at tier A3 yet
 (`verification/targets.json` is empty, with 0 registered proof targets).
 `verification/statements.json` registers 283 proved statements and
-21 planned statements (`sorry` count 3, statement hash
+21 planned statements (`sorry` count 15, statement hash
 `4b8ad97013bcc31f354a53b24ae6125c78b94716`) across the registered
 specifications. An A2 component is described as "specification checked", never
 as "verified". Composition and linking theorems (tier A4) remain unassigned
