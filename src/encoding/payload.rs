@@ -28,8 +28,8 @@ use crate::{
 };
 
 use super::fields::{
-    CostMeter, FieldParts, SparseTerms, add_constant_name, read_field, read_terms, write_embedding,
-    write_monic, write_terms,
+    CostMeter, FieldParts, FieldReader, SparseTerms, add_constant_name, read_field, read_terms,
+    write_embedding, write_monic, write_terms,
 };
 use super::invalid;
 use super::reader::Reader;
@@ -46,7 +46,7 @@ const PRESENT: u8 = 0x01;
 
 /// The least storage cost of a value, and that of the truth value and the
 /// evidence of a query.
-const LEAST_COST: Storage = Storage::new(1, 1);
+pub(super) const LEAST_COST: Storage = Storage::new(1, 1);
 
 /// The storage cost of a scope besides its entries.
 const SCOPE_COST: Storage = Storage::new(1, 8);
@@ -288,11 +288,7 @@ fn write_field(
     match field {
         PayloadField::Node(_) => write_term(next_term(terms)?, writer, context),
         // The condition of a query is its only term.
-        PayloadField::OptionalCondition if terms.is_empty() => writer.byte(ABSENT, context),
-        PayloadField::OptionalCondition => {
-            writer.byte(PRESENT, context)?;
-            write_term(next_term(terms)?, writer, context)
-        }
+        PayloadField::OptionalCondition => write_optional_condition(terms.pop(), writer, context),
         PayloadField::Scope => {
             writer.size(fields.scope.len() as u64, context)?;
             write_scope_entries(&fields.scope, writer, context)
@@ -321,6 +317,25 @@ fn write_field(
             Some(element) => write_terms(&element.degrees, &element.coefficients, writer, context),
             None => Err(broken("a payload without its element")),
         },
+    }
+}
+
+/// Writes an option byte and `condition` when there is one.
+///
+/// # Errors
+///
+/// As [`Writer::natural`].
+pub(super) fn write_optional_condition(
+    condition: Option<Term>,
+    writer: &mut Writer,
+    context: &mut Context,
+) -> Result<()> {
+    match condition {
+        Some(condition) => {
+            writer.byte(PRESENT, context)?;
+            write_term(condition, writer, context)
+        }
+        None => writer.byte(ABSENT, context),
     }
 }
 
@@ -411,14 +426,10 @@ pub(super) fn read_payload(
     context: &mut Context,
 ) -> Result<ReadPayload> {
     context.check_storage(LEAST_COST, LimitScope::Value)?;
-    let mut state = PayloadReader {
+    let mut state = PayloadReader::new(FieldReader {
         reader: Reader::new(payload),
         meter: CostMeter::comparing(),
-        scope_cost: Storage::ZERO,
-        pending: Vec::new(),
-        nodes: Vec::new(),
-        fields: PlainFields::new(),
-    };
+    });
     if let StructuredKind::OneShape(shape) = kind {
         state.read_node(shape, 1, context)?;
         state.read_pending(context)?;
@@ -429,6 +440,36 @@ pub(super) fn read_payload(
         nodes: state.nodes,
         fields: state.fields,
     })
+}
+
+/// Reads an option byte and, when it says so, a condition, which end the payload
+/// of `state`; gives the nodes of the condition, none without one.
+///
+/// # Errors
+///
+/// As [`read_payload`].
+pub(super) fn read_optional_condition(
+    state: FieldReader<'_>,
+    context: &mut Context,
+) -> Result<Vec<WireNode>> {
+    let mut state = PayloadReader::new(state);
+    state.read_field(PayloadField::OptionalCondition, context)?;
+    state.reader.finish()?;
+    Ok(state.nodes)
+}
+
+impl<'a> PayloadReader<'a> {
+    /// The reading that goes on after what `state` has read.
+    const fn new(state: FieldReader<'a>) -> Self {
+        Self {
+            reader: state.reader,
+            meter: state.meter,
+            scope_cost: Storage::ZERO,
+            pending: Vec::new(),
+            nodes: Vec::new(),
+            fields: PlainFields::new(),
+        }
+    }
 }
 
 impl PayloadReader<'_> {

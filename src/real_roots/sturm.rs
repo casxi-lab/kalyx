@@ -98,6 +98,16 @@ impl Sturm {
         Ok(Self { sequence })
     }
 
+    /// Whether the polynomial has no repeated factor: the last member of the
+    /// sequence, a greatest common divisor of the polynomial and its derivative,
+    /// is a constant.
+    pub(super) fn is_square_free(&self) -> Result<bool> {
+        match self.sequence.last() {
+            Some(last) => Ok(last.degree()? == 0),
+            None => Err(internal("empty Sturm sequence")),
+        }
+    }
+
     /// Evaluates the sign of the base polynomial ($P_0$) at `point`.
     pub(super) fn evaluate_base_sign(
         &self,

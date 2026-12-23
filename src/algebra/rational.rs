@@ -28,7 +28,7 @@ use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result, Settled};
 use super::factorization::{
     FACTOR_MAX_PRIME_MODULUS, FACTOR_MAX_PRIMES, bit_length, check_poly_coeff_bits,
     check_rational_bits, compare_canonical_polynomial, decimal_digits,
-    factor_univariate_with_limits, rational_polys_equal,
+    factor_univariate_with_limits, irreducible_factorization, rational_polys_equal,
 };
 use super::gcd::multimodular_gcd;
 use super::primitive::{check_polynomial, internal};
@@ -72,6 +72,54 @@ pub struct RationalFunction {
 }
 
 impl RationalFunction {
+    /// The rational function in `ring` with these fields, or `None` when there
+    /// is none: `numerator` and `denominator` have a common factor, the
+    /// `conditions` are not in strictly ascending canonical order, or a root of
+    /// the denominator is a root of none of them. The denominator is monic, and
+    /// 1 when the numerator is 0; every condition is monic and of degree at
+    /// least 1.
+    ///
+    /// A condition need not be the denominator itself, as in the derivative of
+    /// $\frac{1}{x - 1}$, so [`from_polynomials`](Self::from_polynomials), which
+    /// adds the denominator, does not build every such value.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`multimodular_gcd`] and of the divisions.
+    pub(crate) fn from_parts(
+        ring: &PolynomialRing<Rationals>,
+        numerator: Polynomial<Rationals>,
+        denominator: Polynomial<Rationals>,
+        conditions: Vec<Polynomial<Rationals>>,
+        context: &mut Context,
+    ) -> Result<Option<Self>> {
+        if multimodular_gcd(ring, &numerator, &denominator, context)?.degree() != Some(0)
+            || !are_ascending(&conditions, context)?
+        {
+            return Ok(None);
+        }
+        let mut uncovered = denominator.clone();
+        for condition in &conditions {
+            loop {
+                context.charge(1)?;
+                let common = multimodular_gcd(ring, &uncovered, condition, context)?;
+                if common.degree() == Some(0) {
+                    break;
+                }
+                uncovered = divide_exact_rational(ring, &uncovered, &common, context)?;
+            }
+        }
+        if uncovered.degree() != Some(0) {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            variable: Box::from(ring.variable()),
+            numerator,
+            denominator,
+            conditions,
+        }))
+    }
+
     /// Builds a reduced [`RationalFunction`] from `numerator`, `denominator`,
     /// and additional non-zero polynomial `conditions` in `ring`.
     ///
@@ -431,6 +479,20 @@ pub struct PartialFractionTerm {
 }
 
 impl PartialFractionTerm {
+    /// The fraction with these fields, which
+    /// [`PartialFractions::from_parts`] validates.
+    pub(crate) const fn from_parts(
+        numerator: Polynomial<Rationals>,
+        denominator_base: Polynomial<Rationals>,
+        power: u64,
+    ) -> Self {
+        Self {
+            numerator,
+            denominator_base,
+            power,
+        }
+    }
+
     /// The nonzero proper numerator polynomial ($\deg n \lt \deg b$).
     #[must_use]
     pub const fn numerator(&self) -> &Polynomial<Rationals> {
@@ -469,6 +531,61 @@ pub struct PartialFractions {
 }
 
 impl PartialFractions {
+    /// The decomposition in `ring` with these fields, or `None` when there is
+    /// none: the `terms` are not in canonical order, a base is reducible, the
+    /// `conditions` are not in strictly ascending canonical order, or a base
+    /// divides none of them. Every numerator is not 0 and of a smaller degree
+    /// than its base; every power is at least 1; every base and every condition
+    /// is monic and of degree at least 1.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`factor_univariate`](super::factor_univariate) and of the
+    /// divisions.
+    pub(crate) fn from_parts(
+        ring: &PolynomialRing<Rationals>,
+        polynomial: Polynomial<Rationals>,
+        terms: Vec<PartialFractionTerm>,
+        conditions: Vec<Polynomial<Rationals>>,
+        context: &mut Context,
+    ) -> Result<Option<Self>> {
+        let mut bases: Vec<&Polynomial<Rationals>> = Vec::new();
+        let mut previous_power = 0;
+        for term in &terms {
+            let base = &term.denominator_base;
+            let order = match bases.last() {
+                Some(previous) => compare_canonical_polynomial(previous, base, context)?,
+                None => Ordering::Less,
+            };
+            match order {
+                Ordering::Less => {
+                    if irreducible_factorization(ring, base, FACTOR_MAX_PRIMES, context)?.is_none()
+                    {
+                        return Ok(None);
+                    }
+                    bases.push(base);
+                }
+                Ordering::Equal if term.power > previous_power => {}
+                Ordering::Equal | Ordering::Greater => return Ok(None),
+            }
+            previous_power = term.power;
+        }
+        if !are_ascending(&conditions, context)? {
+            return Ok(None);
+        }
+        for base in bases {
+            if !divides_one(ring, base, &conditions, context)? {
+                return Ok(None);
+            }
+        }
+        Ok(Some(Self {
+            variable: Box::from(ring.variable()),
+            polynomial,
+            terms,
+            conditions,
+        }))
+    }
+
     /// The variable name of the polynomial ring over which this decomposition
     /// was computed.
     #[must_use]
@@ -1423,6 +1540,31 @@ fn add_condition(
     Ok(())
 }
 
+/// Whether `conditions` are in strictly ascending canonical order.
+fn are_ascending(conditions: &[Polynomial<Rationals>], context: &mut Context) -> Result<bool> {
+    for pair in conditions.windows(2) {
+        if compare_canonical_polynomial(&pair[0], &pair[1], context)? != Ordering::Less {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether `base` divides one of `conditions`.
+fn divides_one(
+    ring: &PolynomialRing<Rationals>,
+    base: &Polynomial<Rationals>,
+    conditions: &[Polynomial<Rationals>],
+    context: &mut Context,
+) -> Result<bool> {
+    for condition in conditions {
+        if ring.remainder(condition, base, context)?.is_zero() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Merges two canonically sorted, deduplicated lists of monic positive-degree
 /// conditions in linear time.
 fn merge_conditions(
@@ -1550,6 +1692,7 @@ fn check_rational_function_storage(
 }
 
 /// Checks aggregate storage of a [`PartialFractions`] at `LimitScope::Value`.
+/// When every part is empty, the name of the variable is counted by itself.
 fn check_partial_fractions_storage(
     ring: &PolynomialRing<Rationals>,
     polynomial: &Polynomial<Rationals>,
@@ -1560,6 +1703,9 @@ fn check_partial_fractions_storage(
     let poly_s = ring.storage(polynomial);
     let mut nodes = Some(poly_s.nodes);
     let mut bytes = Some(poly_s.bytes);
+    if polynomial.is_zero() && terms.is_empty() && conditions.is_empty() {
+        bytes = bytes.and_then(|b| b.checked_add(ring.variable().len() as u64));
+    }
 
     for entry in terms {
         let num_s = ring.storage(&entry.numerator);
@@ -1604,7 +1750,7 @@ fn check_aggregate_storage(
 #[cfg(test)]
 mod tests {
     use crate::coefficient::Rationals;
-    use crate::context::CancelFlag;
+    use crate::context::{CancelFlag, StorageCost};
     use crate::number::Rational;
     use crate::polynomial::PolynomialRing;
     use crate::term::Term;
@@ -1613,12 +1759,34 @@ mod tests {
     };
 
     use super::{
-        FACTOR_MAX_PRIME_MODULUS, PartialFractions, RationalFunction, partial_fractions,
-        partial_fractions_with_limits, rational_polys_equal,
+        FACTOR_MAX_PRIME_MODULUS, PartialFractions, RationalFunction,
+        check_partial_fractions_storage, partial_fractions, partial_fractions_with_limits,
+        rational_polys_equal,
     };
 
     fn default_ctx() -> Context {
         Context::new(Limits::new(), CancelFlag::new())
+    }
+
+    #[test]
+    fn partial_fractions_without_any_part_count_the_name() {
+        let mut ctx = default_ctx();
+        let ring = PolynomialRing::new(Rationals, "abc", &mut ctx).unwrap();
+        let zero = ring.zero(&mut ctx).unwrap();
+        let rational =
+            RationalFunction::from_term(&ring, &parse("0", &mut ctx).unwrap(), &mut ctx).unwrap();
+        let fractions = partial_fractions(&rational, &mut ctx)
+            .unwrap()
+            .into_value()
+            .unwrap();
+        let cost = StorageCost::storage(&fractions);
+        assert_eq!((cost.nodes, cost.bytes), (1, 4 + 3));
+        for (bytes, accepted) in [(cost.bytes, true), (cost.bytes - 1, false)] {
+            let limits = Limits::new().with_max_storage_bytes(bytes);
+            let context = Context::new(limits, CancelFlag::new());
+            let checked = check_partial_fractions_storage(&ring, &zero, &[], &[], &context);
+            assert_eq!(checked.is_ok(), accepted, "{bytes}");
+        }
     }
 
     fn expand_poly(

@@ -83,10 +83,6 @@ pub(crate) struct SyntaxBindingNode {
 
 /// A literal that is no term: a truth value, a string or a collection, which
 /// only `literal_input` has.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the literal entry point of release 0.3 reads it")
-)]
 #[derive(Debug)]
 pub(crate) enum SyntaxLiteral {
     /// `true` or `false` in value position.
@@ -105,10 +101,6 @@ pub(crate) enum SyntaxLiteral {
 
 /// One entry `key: value` of a record or map literal. The keys of a literal
 /// are distinct.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the literal entry point of release 0.3 reads it")
-)]
 #[derive(Debug)]
 pub(crate) struct SyntaxEntry {
     /// The key; that of a record is its name as a text key.
