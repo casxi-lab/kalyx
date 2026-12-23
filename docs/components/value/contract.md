@@ -1443,10 +1443,12 @@ and not only of the first. Three things stay open:
 
 - What follows the last charge that a step makes itself, once it has succeeded,
   until the next step begins or the function returns, is fixed by the result
-  alone. A string or a key that is read or copied there without a charge does not
-  show: one of the next step, one of a pair that need not be compared, such as
-  the keys of two records with different numbers of entries, or one of the step
-  itself, a second time. The code has no such reading or copy.
+  alone, except that the clauses above fix what the step does before it calls
+  `copy_keys` or `same_keys`. A string or a key that is read or copied elsewhere
+  there without a charge does not show: one of the next step, one of a pair that
+  need not be compared, such as the keys of two records with different numbers of
+  entries, or one of the step itself, a second time. The code has no such reading
+  or copy.
 - The order of copying is fixed only in part. A `copy_items` that copied the
   entries of a container before it called `copy_keys` would not meet its
   statement. One that charged for all keys, then copied the entries and then the
@@ -1517,11 +1519,13 @@ integers included, and this is what `TreeAbstractionFaithful` says.
   and it does not say that two runs of a request end alike.
 - **The payloads of values.** Outside the tests `Value` alone implements `Atom`,
   and a `Value` may hold a payload that the caller implements (`AtomPayload`,
-  `Value::from_atom`), also inside a collection. Its `value_equal`, which `same`
-  calls, and its `as_any`, which finds the type of the payload before that, have
-  to return without a panic. Its `value_equal` may charge the context that it is
-  given but must not put another context in its place, since the work could then
-  fall. A payload that does not keep to this is outside the statements. The
+  `Value::from_atom`), also inside a collection or an iterator. Comparing two
+  values reaches three of its methods: `value_equal`, which `same` calls;
+  `stored_eq`, which `same` calls for a value that an iterator holds; and
+  `as_any`, which finds the type of the payload for both. They have to return
+  without a panic. `value_equal` and `stored_eq` may charge the context that they
+  are given but must not put another context in its place, since the work could
+  then fall. A payload that does not keep to this is outside the statements. The
   payloads of kalyx are all in `src/value/atom.rs`: those of truth values,
   terms, polynomials and binary64 numbers, those that the macro `atom_payload!`
   writes, and `Costed` for the collections. None of them puts another context in
