@@ -88,7 +88,8 @@ polynomial systems in release 0.4.
     `FaultKind::OutsideDomain` (for `Block { first > n }`, wrong exponent
     vector lengths, `generator` indices $\ge n$, and `evaluate` value counts
     $\ne n$, to be followed by subsequent command-entry callers), and
-    `DimensionMismatch` stays scheduled for release 0.3 as the
+    `DimensionMismatch`, new in release 0.3, is returned by controlled
+    iteration, as the
     [errors and result states](../errors/contract.md#kinds-of-the-earlier-implementation)
     list.
   - The faults of an exponent that is not a constant or not an integer: the
