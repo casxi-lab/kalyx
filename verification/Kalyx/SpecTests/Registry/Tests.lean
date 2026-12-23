@@ -283,13 +283,26 @@ private meta def unverifiedSlots : Bool :=
 
 #guard unverifiedSlots
 
-/-- Each of the 19 and 18 changed registries has a verified set with the changed
-fact, which is not in the verified set of the registry, and the changed labels
-lie in all 27 slots of the verified set. -/
+/-- Each of the 19 and 21 changed registries has a verified set with the changed
+fact, which is not in the verified set of the registry. It has no other changed
+label or entry and the ten names of the identities. The changed labels lie in all
+27 slots of the verified set, and the changed entries in all three classes. -/
 private meta def falseFactsAreNew : Bool :=
   let all := falseFacts ++ otherFalseFacts
-  falseFacts.length = 19 && otherFalseFacts.length = 18 && all.eraseDups.length = 37 &&
+  falseFacts.length = 19 && otherFalseFacts.length = 21 && all.eraseDups.length = 40 &&
     (all.all fun fact => fact ∈ (registry.replace fact).facts && fact ∉ registry.facts) &&
+    (all.all fun fact =>
+      let table := registry.replace fact
+      (Key.all.all fun key => Slot.all.all fun slot =>
+        table.label key slot = registry.label key slot ||
+          fact = .cell key (table.label key slot)) &&
+        table.identities.map (·.id) =
+          [.sqrtEqRootn, .rootnOne, .absAbs, .rootPow, .sqrtSq, .logExp, .expLog, .sinAsin,
+            .cosAcos, .tanAtan] &&
+        table.identities.all fun entry =>
+          entry ∈ registry.identities || fact = .identity entry) &&
+    ([IdentityClass.unconditional, .underAssumption, .keepsLeftDomain].all fun cls =>
+      all.any fun | .cell .. => false | .identity entry => entry.cls = cls) &&
     [Slot.domain, .support, .cut, .closedSide, .cutValue, .principalRange, .atZero, .atOne,
       .atMinusOne, .atUnit, .family, .quarterTurns, .undefinedPoints, .period, .parity, .signRule,
       .conjugation, .zerosAndPoles, .derivative, .region, .poleExpansion, .kernel, .requirement,

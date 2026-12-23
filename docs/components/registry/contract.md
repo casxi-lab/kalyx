@@ -822,10 +822,12 @@ only with its proof.
   holds, and that in every table the only labels of the other 27 slots left
   out are those that state nothing; it lists these by name and does not read
   them from the function that computes the set. The statement
-  `FalseFactsRejected` says that 37 false facts, each a change of one label or
-  entry, enter the set of the changed table and do not hold: 19 that mutants
-  of the code make, and 18 more, one label in each slot that the 19 leave
-  unchanged, so that each of the 27 slots has a false label.
+  `FalseFactsRejected` says that 40 false facts, each a change of one label or
+  entry and of no other, enter the set of the changed table and do not hold:
+  19 that mutants of the code make, and 21 more. Of these, 18 are one label in
+  each slot that the 19 leave unchanged, one is a second label at $i$, and two
+  are entries of the two identity classes that the 19 leave out. So each of
+  the 27 slots has a false label, and each of the three classes a false entry.
 - **Evidence.** The specification tests `verifiedFactCount`,
   `verifiedFactPartition`, `unverifiedSlots` and `falseFactsAreNew`, in
   [`verification/Kalyx/SpecTests/Registry/Tests.lean`](../../../verification/Kalyx/SpecTests/Registry/Tests.lean).
@@ -859,7 +861,7 @@ are its registered statements. 13 of them check requirements:
 | [FUN-R05](#fun-r05) | `PrincipalRanges` | The principal ranges |
 | [FUN-R06](#fun-r06) | `IdentitiesHold` | The ten entries, each by its class |
 | [FUN-R07](#fun-r07) | `VerifiedFacts` | Every fact of the verified set, the number of its facts, and the labels left out of it |
-| [FUN-R07](#fun-r07) | `FalseFactsRejected` | The 37 false facts, with one label or more in each slot of the set |
+| [FUN-R07](#fun-r07) | `FalseFactsRejected` | The 40 false facts, with a label or more in each slot of the set and an entry of each identity class |
 
 The texts of FUN-R03 and FUN-R04 do not name all that two of these state.
 `Symmetries` is listed under FUN-R03, whose evidence has the tests of the

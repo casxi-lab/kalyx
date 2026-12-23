@@ -16,7 +16,8 @@ function (`Table.silent`) and the slots that no statement verifies yet
 a changed cell that states a false fact cannot leave the set. `falseFacts` holds
 the changes that the statements must reject, one for each registered mutant of
 the code that changes one value of the items or of the identity list, and
-`otherFalseFacts` one more for each slot of the set in which those have none.
+`otherFalseFacts` one more for each slot of the set and each class of identities
+in which those have none, with a second one at the point `i`.
 -/
 
 @[expose] public section
@@ -124,16 +125,21 @@ def falseFacts : List Fact :=
     .cell .abs (.parity .noParity),
     .identity ⟨.expLog, .unconditional, .nonzero, [.exp, .log], 2⟩]
 
-/-- A false label in each of the 18 slots of the verified set in which
-`falseFacts` changes none, so that no slot can state something that holds of
-every record: `asin` with complex arguments; `log` without a side of its cut;
-the value of `log` on the cut of `sqrt`; the range of `asin` for `acos`;
-`acos 1 = π/2`; `atan (-1) = π/4`; `|i| = i`; quarter turns of `exp`; `log` with
-a value at every argument; `log` commuting with conjugation at -1; `acos 0 = 0`;
-no pole of `tan`; the kernel and the binary64 entry of `cos` for `sin`; `asin`
-without the real enclosure; an eligible `tan`, whose derivative is a power of a
-call and not of the operand; `log` as an entire function; and real values of
-`log` at the negative reals. -/
+/-- 21 more false facts. The first 18 are a false label in each slot of the
+verified set in which `falseFacts` changes none, so that no slot can state
+something that holds of every record: `asin` with complex arguments; `log`
+without a side of its cut; the value of `log` on the cut of `sqrt`; the range of
+`asin` for `acos`; `acos 1 = π/2`; `atan (-1) = π/4`; `|i| = i`; quarter turns
+of `exp`; `log` with a value at every argument; `log` commuting with conjugation
+at -1; `acos 0 = 0`; no pole of `tan`; the kernel and the binary64 entry of
+`cos` for `sin`; `asin` without the real enclosure; an eligible `tan`, whose
+derivative is a power of a call and not of the operand; `log` as an entire
+function; and real values of `log` at the negative reals. Then the value of
+`asin` at -1 given as its value at `i`, where it has none: the value of `abs` is
+1 at both points, so `|i| = i` alone would not tell them apart. The last two are
+false identities of the two classes that `falseFacts` leaves out:
+`log (exp u) = u` under no condition, and `exp (log u) = u` with a left side that
+is defined at every `u`. -/
 def otherFalseFacts : List Fact :=
   [.cell .asin (.support .complex),
     .cell .log (.closedSide .noCut),
@@ -152,7 +158,10 @@ def otherFalseFacts : List Fact :=
     .cell .tan (.taylorModel .eligible),
     .cell .sin (.binary64 .cosine),
     .cell .log (.analyticity .entire),
-    .cell .log (.inference .realOnReals)]
+    .cell .log (.inference .realOnReals),
+    .cell .asin (.atUnit .minusHalfPi),
+    .identity ⟨.logExp, .underAssumption, .noCondition, [.log, .exp], 2⟩,
+    .identity ⟨.expLog, .keepsLeftDomain, .noCondition, [.exp, .log], 2⟩]
 
 end Kalyx.Spec.Registry
 

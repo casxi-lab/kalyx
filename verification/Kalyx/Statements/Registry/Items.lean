@@ -310,19 +310,30 @@ def VerifiedFacts : Prop :=
         .cell key (table.label key slot) ∈ table.facts) ∧
       ∀ entry ∈ table.identities, .identity entry ∈ table.facts
 
-/-- 37 wrong registries, each with one changed label or entry, are rejected: the
+/-- 40 wrong registries, each with one changed label or entry, are rejected: the
 changed fact is in the verified set of the changed table and not in that of the
-registry, and what it states is false. The 19 of `falseFacts` are changes that
-registered mutants of the code make, and the 18 of `otherFalseFacts` lie in the
-other slots, so that every slot of the verified set has a false label among them.
+registry, and what it states is false. The changed table has the label of the
+registry in every other cell and, under the same names in the same order, every
+other entry of the identity list. The 19 of `falseFacts` are changes that
+registered mutants of the code make. Of the 21 of `otherFalseFacts`, 18 lie in
+the other slots, one is a second label at `i`, and two are entries of the other
+two classes. So every slot of the verified set has a false label among the 40,
+and every class of identities a false entry.
 
-It rejects a slot whose labels all hold, whatever the record, or identities that
-all hold, and a verified set that loses a changed cell, such as a quarter turn of
-`tan` left out. -/
+It rejects a slot whose labels all hold, whatever the record; a class whose
+entries all hold; the values at `i` read at 1 or -1; a verified set that loses a
+changed cell, such as a quarter turn of `tan` left out; and a change of a table
+that reaches a second cell or entry, or drops one. -/
 def FalseFactsRejected : Prop :=
-  falseFacts.length = 19 ∧ otherFalseFacts.length = 18 ∧ (falseFacts ++ otherFalseFacts).Nodup ∧
+  falseFacts.length = 19 ∧ otherFalseFacts.length = 21 ∧ (falseFacts ++ otherFalseFacts).Nodup ∧
     (∀ fact ∈ falseFacts ++ otherFalseFacts,
       fact ∈ (registry.replace fact).facts ∧ fact ∉ registry.facts ∧ ¬fact.Holds) ∧
+    (∀ fact ∈ falseFacts ++ otherFalseFacts,
+      (∀ key slot, (registry.replace fact).label key slot = registry.label key slot ∨
+        fact = .cell key ((registry.replace fact).label key slot)) ∧
+      (registry.replace fact).identities.map (·.id) = registry.identities.map (·.id) ∧
+      ∀ entry ∈ (registry.replace fact).identities,
+        entry ∈ registry.identities ∨ fact = .identity entry) ∧
     ∀ slot, slot ∉ exemptSlots → slot ≠ .expansion →
       ∃ key label, .cell key label ∈ falseFacts ++ otherFalseFacts ∧ label.slot = slot
 
