@@ -270,10 +270,7 @@ in release 0.3.
 
 The crate contains strictly one precision-escalation loop, implemented in
 `src/numerical/driver.rs` and verified mechanically by
-`crate_contains_exactly_one_precision_escalation_loop` (`tests/numerical.rs`).
-Outside `src/numerical.rs` and the driver only `src/encoding/numerics.rs`, which
-writes the fields of a stored `Precision`, reads the guard bits, and it contains no
-loop:
+`crate_contains_exactly_one_precision_escalation_loop` (`tests/numerical.rs`):
 
 ```rust
 /// Result of one working-precision attempt inside the single precision driver.
@@ -324,6 +321,9 @@ pub(crate) fn escalate_precision<T, F>(
 where
     F: FnMut(u32, usize, &mut Context) -> Result<AttemptOutcome<T>>;
 ```
+
+Outside `src/numerical.rs` and the driver only `src/encoding/numerics.rs` reads the
+guard bits, to write the fields of a stored `Precision`; it contains no loop.
 
 Driver invariants:
 

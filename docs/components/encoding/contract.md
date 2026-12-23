@@ -1251,7 +1251,8 @@ the [order for every kind](#receiving-checks-limits-and-error-mapping):
     is complete, those of writing it. A scope charges one unit per entry. An
     algebraic number or constant charges the factorization of its polynomial and the
     isolation of its root. A number field charges the factorization of its minimal
-    polynomial and its constructor.
+    polynomial and its constructor. A `field-element` adds one unit per term of its
+    remainder and one for each of its two constructors.
 
   Then bytes after the payload are rejected. The last step compares a given
   digest, for one more unit per byte, or verifies a verifiable result; an error
@@ -1261,11 +1262,11 @@ the [order for every kind](#receiving-checks-limits-and-error-mapping):
   into a buffer of its own, which `max_input_bytes` bounds when the payload has a
   length, and reads the fields once as the decoder does, so both sides make the same
   checks in the same order. Writing charges one unit per node, per entry of a scope
-  and per term of a minimal polynomial or of an element of a number field, and
-  $W(x)$, stated below, for each integer; reading charges one unit per byte and what
-  the decoder charges for the fractions and the endpoints. A `polynomial` is not
-  written twice: each field is compared with its limit in the order of the wire, for
-  one unit per term, also of a minimal polynomial and of a coefficient over a number
+  and per term of the minimal polynomial of an algebraic number, and $W(x)$, stated
+  below, for each integer; reading charges one unit per byte and what the decoder
+  charges for the fractions and the endpoints. A `polynomial` is not written twice:
+  each field is compared with its limit in the order of the wire, for one unit per
+  written term, also in a minimal polynomial and in a coefficient over a number
   field. Encoding validates no modulus and no minimal polynomial again.
 
   Encoding then writes into a buffer that never grows beyond the output that is
