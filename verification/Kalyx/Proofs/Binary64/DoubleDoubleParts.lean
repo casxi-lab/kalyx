@@ -22,18 +22,34 @@ open Kalyx.Proofs.Binary64.Format
 open Kalyx.Proofs.Binary64.Operations
 open Kalyx.Proofs.Binary64.Bits
 
+/-! ## Powers of two -/
+
+public theorem two_zpow_pos (k : Int) : (0 : Real) < (2 : Real) ^ k := zpow_pos (by norm_num) k
+
+public theorem two_zpow_succ (k : Int) : (2 : Real) ^ (k + 1) = 2 * (2 : Real) ^ k := by
+  rw [two_zpow_add, zpow_one, mul_comm]
+
 /-! ## Readings of patterns -/
 
-/-- A pattern with a zero fraction and a normal exponent reads as a power of
-two. The premise is decidable for a concrete pattern. -/
+/-- The reading of a normal pattern with a clear sign bit. The premise is
+decidable for a concrete pattern. -/
+public theorem normal_reading {w : BitVec 64} {e f : Nat}
+    (h : signBit w = false /\ expField w = e /\ fracField w = f /\ Ne e 0 /\ e < 2047) :
+    (ofBits w).toReal = some (((2 ^ 52 + f : Nat) : Real) * (2 : Real) ^ ((e : Int) - 1075)) := by
+  obtain ⟨hs, rfl, rfl, h0, h1⟩ := h
+  rw [ofBits_toReal w h1, hs]
+  simp only [fieldValue, ite_eq_right (fun hc => absurd hc h0)]
+  rfl
+
+/-- A normal pattern with a clear sign bit and a zero fraction reads as a power
+of two. -/
 public theorem pow_reading {w : BitVec 64} {k : Int}
     (h : signBit w = false /\ fracField w = 0 /\ Ne (expField w) 0 /\ expField w < 2047 /\
       (expField w : Int) - 1023 = k) :
     (ofBits w).toReal = some ((2 : Real) ^ k) := by
   obtain ⟨hs, hf, h0, h1, rfl⟩ := h
-  rw [ofBits_toReal w h1, hs, hf,
+  rw [normal_reading ⟨hs, rfl, hf, h0, h1⟩,
     show (expField w : Int) - 1023 = 52 + ((expField w : Int) - 1075) by ring, two_zpow_add]
-  simp only [fieldValue, ite_eq_right (fun hc => absurd hc h0)]
   norm_num
 
 /-- The pattern with the other sign bit reads as the negated value. -/
@@ -168,6 +184,20 @@ public theorem lo_eq_zero_of_hi {F : Format} {d : DD} (h : d.Normalized F) (h0 :
   obtain ⟨-, hlo, -, hn⟩ := h
   rwa [DD.value, h0, zero_add, nearest_self F hlo] at hn
 
+/-- A power of two in units of its last place. -/
+public theorem two_zpow_binade (k : Int) :
+    (2 : Real) ^ k = 2 ^ 52 * (2 : Real) ^ (k - 52) := by
+  rw [show (2 : Real) ^ k = (2 : Real) ^ (52 + (k - 52)) by congr 1; ring, two_zpow_add]
+  norm_num
+
+/-- The multiples of a unit in the last place by a significand of 53 bits are
+representable. -/
+public theorem grid_mem {k m : Int} (hk : -1022 <= k) (hk' : k <= 1023)
+    (hm : |m| <= 2 ^ 53 - 1) : binary64.repr ((m : Real) * (2 : Real) ^ (k - 52)) :=
+  (mem_repr_iff binary64).2 ⟨m, k - 52, hm,
+    show (-1022 : Int) - (((53 : Nat) : Int) - 1) <= k - 52 by omega,
+    show k - 52 <= (1023 : Int) - (((53 : Nat) : Int) - 1) by omega, rfl⟩
+
 /-- A power of two in the normal range with a positive low part below half an
 ulp is normalized: the next representable value is one ulp away. -/
 public theorem normalized_pow_add {k : Int} {y : Real} (hk : -1022 <= k) (hk' : k <= 1023)
@@ -175,21 +205,17 @@ public theorem normalized_pow_add {k : Int} {y : Real} (hk : -1022 <= k) (hk' : 
     (DD.mk ((2 : Real) ^ k) y).Normalized binary64 := by
   have hq : k - ((binary64.p : Int) - 1) = k - 52 := rfl
   have e : ((2 ^ 52 : Int) : Real) * (2 : Real) ^ (k - 52) = (2 : Real) ^ k := by
-    rw [show (2 : Real) ^ k = (2 : Real) ^ (52 + (k - 52)) by congr 1; ring, two_zpow_add]
+    rw [two_zpow_binade k]
     norm_num
-  have hmem : forall m : Int, |m| <= 2 ^ 53 - 1 -> binary64.repr ((m : Real) * 2 ^ (k - 52)) :=
-    fun m hm => (mem_repr_iff binary64).2 ⟨m, k - 52, hm,
-      show (-1022 : Int) - (((53 : Nat) : Int) - 1) <= k - 52 by omega,
-      show k - 52 <= (1023 : Int) - (((53 : Nat) : Int) - 1) by omega, rfl⟩
-  have hd := hmem (2 ^ 52) (by norm_num)
-  have hu := hmem (2 ^ 52 + 1) (by norm_num)
+  have hd := grid_mem (m := 2 ^ 52) hk hk' (by norm_num)
+  have hu := grid_mem (m := 2 ^ 52 + 1) hk hk' (by norm_num)
   rw [Int.cast_add, Int.cast_one] at hu
   have hb := nearest_of_between binary64 (x := (2 : Real) ^ k + y) (k := k) (N := 2 ^ 52)
     (by rw [hq, e]) (by rwa [hq]) (by rwa [hq]) (by rw [hq, e]; linarith)
     (by rw [hq, add_mul, e, one_mul]; linarith)
   rw [hq, add_mul, e, one_mul] at hb
   rw [add_mul, e, one_mul] at hu
-  have hpos : (0 : Real) < (2 : Real) ^ k := zpow_pos (by norm_num) k
+  have hpos := two_zpow_pos k
   refine ⟨by rwa [e] at hd, hy, ?_, ?_⟩ <;> simp only [DD.value]
   . rw [abs_of_pos (add_pos hpos h0)]
     linarith [le_maxFinite binary64 hu, maxFinite_lt_threshold binary64]

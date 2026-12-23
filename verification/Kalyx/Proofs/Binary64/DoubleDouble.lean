@@ -210,11 +210,6 @@ public theorem doubleDoubleNormalization : DoubleDoubleNormalization := by
 
 /-! ## Operands of the error domains -/
 
-private theorem two_zpow_succ (k : Int) : (2 : Real) ^ (k + 1) = 2 * (2 : Real) ^ k := by
-  rw [two_zpow_add, zpow_one, mul_comm]
-
-private theorem two_zpow_pos (k : Int) : (0 : Real) < (2 : Real) ^ k := zpow_pos (by norm_num) k
-
 /-- The value of a stored number is the sum of the readings of its patterns. -/
 private theorem value_of_standard {d : DoubleDoubleBits} {z : DD} {x y : Real} (h : d.Standard z)
     (hx : (ofBits d.hi).toReal = some x) (hy : (ofBits d.lo).toReal = some y) :
