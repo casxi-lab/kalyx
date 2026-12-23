@@ -127,20 +127,22 @@ exceptions are listed here:
   while its first production caller is ideals and polynomial systems in
   release 0.4; `MonomialOrder` and `Block` are `#[non_exhaustive]` so general
   within-block orders can follow there.
-- **Two shared release-0.3 fault kinds land ahead of their first producers.**
-  Four fault kinds and `Guarantee` were delivered together in `src/error.rs`
-  and `src/shared.rs`, so downstream components build against fixed shared
-  fault and guarantee types from the start of release 0.3. No operation
-  produces `FaultKind::StaleEnvironment` or `FaultKind::DimensionMismatch`
-  yet; their first producers come later in the release (session environment
-  receiver re-validation and the iteration enumeration position check). The
-  others have producers: the value model returns `FaultKind::InvalidEncoding`
-  for a binary64 bit pattern that is not finite, for an unassigned wire tag and
-  for an extension kind whose wire tag is outside `0x60..=0xBF`, and the value
-  encoding, which no public operation calls yet, for bytes that are not
-  canonical; the value encoding returns `FaultKind::VerificationFailure` for a
-  decoded value that fails a check of its receiver; and the results of the
-  numerical kernel and the answers of `ball` and `approx` carry a `Guarantee`.
+- **One shared release-0.3 fault kind lands ahead of its first producer.** Four
+  fault kinds and `Guarantee` were delivered together in `src/error.rs` and
+  `src/shared.rs`, ahead of their first producers, so downstream components
+  build against fixed shared fault and guarantee types from the start of
+  release 0.3. No operation produces `FaultKind::StaleEnvironment` yet; its
+  first producer, the session environment receiver re-validation, comes later
+  in the release. The others have producers: controlled iteration, which no
+  public operation calls yet, returns `FaultKind::DimensionMismatch` from the
+  check of the positions of an enumeration; the value model returns
+  `FaultKind::InvalidEncoding` for a binary64 bit pattern that is not finite,
+  for an unassigned wire tag and for an extension kind whose wire tag is
+  outside `0x60..=0xBF`, and the value encoding, which no public operation
+  calls yet either, for bytes that are not canonical; the value encoding
+  returns `FaultKind::VerificationFailure` for a decoded value that fails a
+  check of its receiver; and the results of the numerical kernel and the
+  answers of `ball` and `approx` carry a `Guarantee`.
 - **The Taylor-model eligibility slot lands with the release-0.3 numerical
   registry slots.** `FunctionTaylorModel` (`Eligible` for `sin`, `cos`, `exp`
   and `log`, `NotEligible` for the remaining seven records) is filled in
@@ -185,7 +187,7 @@ when each release is planned, except where the plan already fixes them.
 | Real root isolation and algebraic numbers (`real_roots`; implemented, [contract](components/real-roots/contract.md)) | 0.2 | A1; no A3 upgrade | real and complex algebraic numbers (implemented in `real_roots` and the command entry), real sets and inequalities (implemented in `real_sets` and the command entry, [contract](components/real-sets/contract.md)), 0.2 |
 | Assumption system (`assumptions`; implemented, [contract](components/assumptions/contract.md)) | 0.2 | A1; no A3 upgrade | the local normalization and assumption queries of function expressions (implemented in `functions` and `f-refine`/`ask`/`f-ask`), 0.2 |
 | Numerical kernel and evaluation framework: rational-endpoint intervals, complex balls, summation, elementary kernels, evaluation target trait, numeric result types, and one precision driver (`numerical`; implemented, [contract](components/numerical/contract.md)) | 0.3 | A2 for inclusion (kernel); A1 for the evaluation framework; A3 upgrade in 0.3 for the series summer | the numerical evaluation entries `precision`, `ball`, `round` and `approx`, 0.3 |
-| Collection values and controlled iteration: strings, lists, tuples, records and maps with typed keys, their checked construction, accessors, equalities, storage costs, operations and display (`value`; implemented, [contract](components/value/contract.md#collection-values)); the literals of collection values and controlled iteration (planned) | 0.3 | A1; A3 upgrade in 0.3 for the collection tree and text | the collection commands, 0.3 |
+| Collection values and controlled iteration: strings, lists, tuples, records and maps with typed keys, their checked construction, accessors, equalities, storage costs, operations and display, and the first part of controlled iteration (crate-internal; the stages of iterators without a function, their constructors but `zip`, and the counts and positions of enumerations) (`value`; implemented, [contract](components/value/contract.md#collection-values)); the literals of collection values and the rest of controlled iteration (planned) | 0.3 | A1; A3 upgrade in 0.3 for the collection tree and text | the collection commands, 0.3 |
 | Value model: extensible value-kind registry, reserved future slots, closed five-ring erased polynomials, unified truth helpers, finite binary64 scalar values, and cached-cost runtime values (`value`; implemented, [contract](components/value/contract.md)) | 0.3 | A2 (specification checked); no A3 upgrade | every value kind of 0.1 to 0.3, 0.3 |
 | binary64 scalars: format and bit operations, error-free transformations, directed rounding, positive normalization, outward-rounded intervals, double-double arithmetic, reproducible elementary functions, and rational conversions (`binary64`; implemented, [contract](components/binary64/contract.md)) | 0.3 | A1 (A3 upgrades in 0.3 for four scalar cores: format/EFT, directed/interval, double-double, and positive normalization; A1 for reproducible elementary functions and rational conversions) | the calculator job of krepi, built from the 0.3 release, which runs bit-exact scalar fixtures |
 | Stable value encoding and digests: canonical binary carrier, strict decoder, stored-value framing, shared enum codes and SHA-256 content digests (`encoding`, `digest`, crate-internal; implemented for the kinds `number` and `binary64`, the terms and their shapes, the results made of terms, the algebraic numbers, `truth` and `evidence`, the other kinds planned, [contract](components/encoding/contract.md)) | 0.3 | A2 | typed session values and the cache key of the command layer, 0.3 |
@@ -2181,9 +2183,10 @@ entry adds.
   `InvalidInterval`, the assumption system `ContradictoryAssumptions`, and
   multivariate polynomial substitution (`msubs`) `InvalidBinding`. In 0.3,
   `StaleEnvironment`, `DimensionMismatch`, `InvalidEncoding` and
-  `VerificationFailure` were appended together; the first two are still ahead of
-  their first producers (see [Components](#components)). `InvalidMatrix` and
-  `SingularMatrix` remain planned for 0.4.
+  `VerificationFailure` were appended together, ahead of their first producers
+  (see [Components](#components)), which are implemented but for that of
+  `StaleEnvironment`. `InvalidMatrix` and `SingularMatrix` remain planned for
+  0.4.
 - Both enums are `#[non_exhaustive]`, and `class()` sorts every kind into
   one of three classes: `Context` for the request failures, `Input` and
   `Internal`.

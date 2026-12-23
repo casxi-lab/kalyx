@@ -29,9 +29,10 @@ entries return `Guarantee` rather than `Evidence`; the first public producer
 of numerical evidence is planned for release 0.6 (numerical evidence sources),
 and until then `Evidence::NumericEvidence` is constructed only by combining
 existing numerical evidence and in unit tests. `Guarantee`, at tier A1 as well,
-has its production callers in release 0.3: the results of the
-[numerical kernel](../numerical/contract.md) and the answers of `ball` and
-`approx` carry it. The unit tests of `src/shared.rs` and
+landed ahead of its first production callers (see
+[Components](../../architecture.md#components)), which are implemented: the
+results of the [numerical kernel](../numerical/contract.md) and the answers of
+`ball` and `approx` carry it. The unit tests of `src/shared.rs` and
 `src/command/tests.rs` and the tests in `tests/shared_results.rs` exercise
 every variant, ordering, combination and display keyword.
 

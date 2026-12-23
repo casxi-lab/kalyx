@@ -39,10 +39,15 @@ wire tag (`0xC0..=0xC3`) it returns `Unsupported` instead.
 The [value encoding](../encoding/contract.md), which no public operation calls
 yet, returns `InvalidEncoding` for bytes that are not canonical and
 `VerificationFailure` for a decoded value that fails a check of its receiver.
-`StaleEnvironment` and `DimensionMismatch` are also
-defined in `FaultKind` (class `Input`) ahead of their first producers in
-release 0.3 (see [Components](../../architecture.md#components)); no operation
-of the library produces them yet.
+Controlled iteration, a part of the [value model](../value/contract.md) that
+no public operation calls yet, returns `InvalidInterval` for a step of zero
+and `DimensionMismatch` for an enumeration whose lengths and positions do not
+match. Its constructors make no such enumeration, so `DimensionMismatch` comes
+only from the check itself, called on such a state.
+`StaleEnvironment` is also defined in `FaultKind` (class `Input`) ahead of its
+first producer in release 0.3 (see
+[Components](../../architecture.md#components)); no operation of the library
+produces it yet.
 The rings that are not fields and the maps return an outcome of their own
 inside `Ok`, such as `Inexact`, `NonUnit` or `NotInDomain`: an enum of the
 answer that refines a `MathState` for one operation, not a `Settled` value.
@@ -243,12 +248,13 @@ requirement.
   inconsistent facts or conflicting scopes for a symbol, and multivariate
   polynomial substitution (`msubs`) added `InvalidBinding`, a malformed or
   duplicate binding in a substitution request. Release 0.3 appended four kinds
-  together: `StaleEnvironment` (a request's context version does not match the
-  current session environment), `DimensionMismatch` (mismatched dimensions,
-  shapes or iteration positions), `InvalidEncoding` (malformed or non-canonical
-  encoded bytes) and `VerificationFailure` (a decoded value failed structural or
-  certificate verification). The last two have producers, the value model and
-  the value encoding; the first two are still ahead of theirs (see the
+  together, ahead of their first producers: `StaleEnvironment` (a request's
+  context version does not match the current session environment),
+  `DimensionMismatch` (mismatched dimensions, shapes or iteration positions),
+  `InvalidEncoding` (malformed or non-canonical encoded bytes) and
+  `VerificationFailure` (a decoded value failed structural or certificate
+  verification). All but `StaleEnvironment` have producers now: controlled
+  iteration, the value model and the value encoding (see the
   [table below](#kinds-of-the-earlier-implementation)). `ErrorKind` and
   `FaultKind` are `#[non_exhaustive]`, so code outside the library matches
   them with a wildcard arm.
@@ -489,9 +495,9 @@ column, for their first producer:
 | `InvalidBinding` | `FaultKind::InvalidBinding`, a feature kind appended under the same name | multivariate polynomial substitution (`msubs`), 0.2 |
 | `InvalidInterval` | `FaultKind::InvalidInterval`, a feature kind appended under the same name | real root isolation, and real sets and inequalities, 0.2 |
 | `StaleEnvironment` | `FaultKind::StaleEnvironment`, appended under the same name (class `Input`; no producer implemented yet) | session environment receiver re-validation, 0.3 |
-| `DimensionMismatch` | `FaultKind::DimensionMismatch`, appended under the same name (class `Input`; no producer implemented yet) | iteration enumeration position check, 0.3 |
-| — (new in kalyx) | `FaultKind::InvalidEncoding`, appended for malformed or non-canonical encoded bytes (class `Input`) | the value model (binary64 bit patterns and wire tags), 0.3 |
-| — (new in kalyx) | `FaultKind::VerificationFailure`, appended for decoded values failing structural or certificate verification (class `Input`) | value encoding decoding, 0.3 |
+| `DimensionMismatch` | `FaultKind::DimensionMismatch`, appended under the same name (class `Input`) | the check of the positions of an enumeration in controlled iteration, 0.3 (implemented; `src/value/collection/iteration/enumeration.rs::tests::malformed_enumeration_states_are_refused`) |
+| — (new in kalyx) | `FaultKind::InvalidEncoding`, appended for malformed or non-canonical encoded bytes (class `Input`) | the value model (binary64 bit patterns and wire tags), 0.3 (implemented) |
+| — (new in kalyx) | `FaultKind::VerificationFailure`, appended for decoded values failing structural or certificate verification (class `Input`) | value encoding decoding, 0.3 (implemented) |
 | `InvalidMatrix`, `SingularMatrix` | feature kinds, appended under the same names | exact rational matrices and linear systems, 0.4 |
 | `FactorizationFailure`, `RootIsolationFailure` | `FaultKind::Internal` when a self-check fails; `MathState::NotApplicable` when the method legitimately gives up | polynomial factorization and real root isolation, 0.2 |
 | `InfiniteRoots` | `OutsideDomain`; the shared result type `Completeness` has no variant for "everything" | real root isolation, 0.2 |
