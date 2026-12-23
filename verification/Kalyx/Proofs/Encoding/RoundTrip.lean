@@ -100,7 +100,7 @@ public theorem charge_fitsOrLimit (c b : Storage) :
 
 /-! ## Byte bounds `< 256` -/
 
-private theorem mem_append_lt {xs ys : List Byte}
+public theorem mem_append_lt {xs ys : List Byte}
     (hx : forall c, List.Mem c xs -> c < 256) (hy : forall c, List.Mem c ys -> c < 256)
     (b : Byte) (hb : List.Mem b (xs ++ ys)) : b < 256 := by
   have hb' : Membership.mem (xs ++ ys) b := hb
@@ -121,11 +121,11 @@ private theorem encodeAlgMinPoly_lt_256 (p : AlgMinPoly) (b : Byte)
   mem_append_lt (encodeNat_lt_256 p.deg)
     (encodePolyTerms_lt_256 encodeFraction encodeFraction_lt_256 p.lower) b hb
 
-private theorem singleton_lt_256 {x : Byte} (hx : x < 256) (c : Byte) (hc : List.Mem c [x]) :
+public theorem singleton_lt_256 {x : Byte} (hx : x < 256) (c : Byte) (hc : List.Mem c [x]) :
     c < 256 := by
   cases hc with | head => exact hx | tail _ h => cases h
 
-private theorem cons_lt_256 {x : Byte} {xs : List Byte} (hx : x < 256)
+public theorem cons_lt_256 {x : Byte} {xs : List Byte} (hx : x < 256)
     (hxs : forall c, List.Mem c xs -> c < 256) (b : Byte) (hb : List.Mem b (x :: xs)) :
     b < 256 := by
   cases hb with | head => exact hx | tail _ h => exact hxs b h
@@ -165,7 +165,7 @@ private theorem encodeScopeEntries_lt_256 (es : List (Prod Ident PropertyMask)) 
   exact mem_append_lt (encodeIdent_lt_256 e.1)
     (singleton_lt_256 (hm _ (List.contains_iff_mem.mp e.2.valid))) c he
 
-private theorem encodeBody_lt_256 (v : Part1Value) :
+public theorem encodeBody_lt_256 (v : Part1Value) :
     forall b, List.Mem b (encodeBody v) -> b < 256 := by
   refine cons_lt_256 (part1Value_tag_lt_256 v) ?_
   cases v with

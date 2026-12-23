@@ -46,18 +46,18 @@ public theorem stateDecMono_refl {A : Type}
   And.intro (fun _ b _ h => Exists.intro b (And.intro h (budgetLe_refl b)))
     (And.intro id (And.intro id id))
 
-private theorem decMono_rl {A : Type} {f : LimitField} {r' : Dec A} :
+public theorem decMono_rl {A : Type} {f : LimitField} {r' : Dec A} :
     DecMono (.error (.resourceLimit f)) r' :=
   And.intro (fun _ h => by cases h) (And.intro (fun h => by cases h)
     (And.intro (fun h => by cases h) (fun h => by cases h)))
 
-private theorem stateDecMono_rl {A : Type} {f : LimitField}
+public theorem stateDecMono_rl {A : Type} {f : LimitField}
     {r' : Dec (Prod A (Prod Storage (List Byte)))} :
     StateDecMono (.error (.resourceLimit f)) r' :=
   And.intro (fun _ _ _ h => by cases h) (And.intro (fun h => by cases h)
     (And.intro (fun h => by cases h) (fun h => by cases h)))
 
-private theorem stateDecMono_ok {A : Type} (a : A) {b b' : Storage} (hb : BudgetLe b b')
+public theorem stateDecMono_ok {A : Type} (a : A) {b b' : Storage} (hb : BudgetLe b b')
     (rem : List Byte) : StateDecMono (.ok (a, b, rem)) (.ok (a, b', rem)) :=
   And.intro (fun _ _ _ h => by
     simp only [Except.ok.injEq, Prod.mk.injEq] at h
@@ -173,7 +173,7 @@ public theorem charge_map_state_mono {A : Type} (c : Storage) (a : A) (rem : Lis
     exact stateDecMono_ok a hsub rem }
   { cases charge_of_not_le hle with | intro _ hfail => rw [hfail]; exact stateDecMono_rl }
 
-private theorem need_resourceLimit_mono {P Q : Prop} [Decidable P] [Decidable Q]
+public theorem need_resourceLimit_mono {P Q : Prop} [Decidable P] [Decidable Q]
     (h : P -> Q) (field : LimitField) :
     DecMono (need P (.resourceLimit field)) (need Q (.resourceLimit field)) := by
   by_cases hp : P

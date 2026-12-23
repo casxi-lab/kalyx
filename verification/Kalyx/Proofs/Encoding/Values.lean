@@ -753,10 +753,10 @@ public theorem classFits_eq_true_iff (M : Reval) (W : WireLimits) (v : Part1Valu
   Option.isNone_iff_eq_none
 
 /-- A check that every large enough limit passes. -/
-private def Eventual (check : Nat -> Option LimitField) : Prop :=
+@[expose] public def Eventual (check : Nat -> Option LimitField) : Prop :=
   exists n0, forall n, n0 <= n -> check n = none
 
-private theorem eventual_none : Eventual (fun _ => none) :=
+public theorem eventual_none : Eventual (fun _ => none) :=
   Exists.intro 0 (fun _ _ => rfl)
 
 private theorem eventual_ite (f : LimitField) (k : Nat) {check : Nat -> Option LimitField}
@@ -765,7 +765,7 @@ private theorem eventual_ite (f : LimitField) (k : Nat) {check : Nat -> Option L
     simp only [show Not (n < k) by omega, ite_false]
     exact hn n (by omega)
 
-private theorem eventual_exceeds (f : LimitField) (k : Nat) :
+public theorem eventual_exceeds (f : LimitField) (k : Nat) :
     Eventual (fun n => exceeds f n k) :=
   eventual_ite f k eventual_none
 
@@ -783,13 +783,13 @@ private theorem eventual_first {check next : Nat -> Option LimitField} (h1 : Eve
       (match_check_none _ _).mpr (And.intro (hn1 _ (Nat.le_trans (Nat.le_max_left _ _) hle))
         (hn2 _ (Nat.le_trans (Nat.le_max_right _ _) hle)))
 
-private theorem eventual_cons {check : Nat -> Option LimitField}
+public theorem eventual_cons {check : Nat -> Option LimitField}
     {checks : Nat -> List (Option LimitField)} (h1 : Eventual check)
     (h2 : Eventual (fun n => firstExceeded (checks n))) :
     Eventual (fun n => firstExceeded (check n :: checks n)) :=
   eventual_first h1 h2
 
-private theorem eventual_list {A : Type} (check : Nat -> A -> Option LimitField) (xs : List A)
+public theorem eventual_list {A : Type} (check : Nat -> A -> Option LimitField) (xs : List A)
     (h : forall x, List.Mem x xs -> Eventual (fun n => check n x)) :
     Eventual (fun n => firstLimitFailure (check n) xs) := by
   induction xs with
@@ -802,7 +802,7 @@ private theorem eventual_minPoly (p : AlgMinPoly) :
   eventual_ite _ _ (eventual_list _ _ fun _ _ => eventual_ite _ _ (eventual_frac _))
 
 /-- Every bound of the wire limits set to `n`. -/
-private def wireGenerous (n : Nat) : WireLimits where
+@[expose] public def wireGenerous (n : Nat) : WireLimits where
   toLimits := limitsGenerous n
   degree := n
   bitCount := n
@@ -826,7 +826,7 @@ private theorem erasedPoly_eventual (p : ErasedPoly) :
     cases emb <;> dsimp only [ErasedPoly.checkClassFits, Option.bind] <;> eventually
   | _ => dsimp only [ErasedPoly.checkClassFits]; eventually
 
-private theorem part1Value_eventual (v : Part1Value) :
+public theorem part1Value_eventual (v : Part1Value) :
     Eventual (fun n => v.checkFields .permissive (wireGenerous n)) := by
   cases v with
   | polynomial p => exact erasedPoly_eventual p
