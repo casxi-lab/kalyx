@@ -662,11 +662,12 @@ multivariate ring.
 
 The added $(0, \ell)$ and $(n, \sum \ell_i)$ charge the variable names once when
 nothing else does, so that the length of an [encoding](../encoding/contract.md)
-stays within a constant times the cost. The formulas are fixed ahead of the
-encoding of values: the results have no `StorageCost` yet, and the totals that
-their constructors check at `LimitScope::Value` leave out the added $(0, \ell)$ and
-the names of a multivariate division, so a result at the edge of a limit may be
-constructed and still be too large to store as a value.
+stays within a constant times the cost. `DivremAnswer` and `GcdexAnswer`
+implement `StorageCost` with their formulas. The other formulas are fixed ahead of
+the encoding of their kinds: these results have no `StorageCost` yet, and the
+totals that their constructors check at `LimitScope::Value` leave out the added
+$(0, \ell)$ and the names of a multivariate division, so a result at the edge of a
+limit may be constructed and still be too large to store as a value.
 
 ## Display
 
@@ -1178,5 +1179,5 @@ For command-entry dispatch, slice replay, resource boundaries, cancellation,
 ## Current deviations
 
 None: the code and the tests follow every rule above. The
-[storage costs of stored results](#storage-cost-of-a-stored-result) are planned
-with the encoding of values.
+[storage costs of stored results](#storage-cost-of-a-stored-result) other than
+those of `divrem` and `gcdex` are planned with the encoding of their kinds.

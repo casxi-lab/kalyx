@@ -459,3 +459,48 @@ fn representation_isolation_equality_and_order_never_call_projection() {
     let _n2 = z.norm2(&mut c).unwrap();
     assert_eq!(projection_call_count(), 3);
 }
+
+#[test]
+fn isolating_rectangles_and_their_cost_do_not_depend_on_the_integer_limit() {
+    use super::complex::ComplexAlgebraic;
+
+    let mut c = ctx(Limits::new());
+    let ring = PolynomialRing::new(Rationals, "x", &mut c).unwrap();
+    for (source, index) in [
+        ("x^2 + 1", 1),
+        ("x^2 + x + 1", 0),
+        ("x^3 - 2", 1),
+        ("x^4 + 1", 3),
+    ] {
+        let p = poly(&ring, source, &mut c);
+        let ample = ComplexAlgebraic::from_root(&p, index, &mut c).unwrap();
+        let mut least = None;
+        for bits in 0..=512 {
+            let limits = Limits::new().with_max_integer_bits(bits);
+            match ComplexAlgebraic::from_root(&p, index, &mut ctx(limits)) {
+                Ok(root) => {
+                    let rectangle = root.isolating_rectangle();
+                    assert_eq!(rectangle, ample.isolating_rectangle(), "{source}: {bits}");
+                    assert_eq!(root.storage(), ample.storage(), "{source}: {bits}");
+                    least = least.or(Some(bits));
+                }
+                Err(error) => {
+                    let exceeded = error.exceeded().map(|limit| limit.id());
+                    let field = LimitId::Field(LimitField::IntegerBits);
+                    assert_eq!(exceeded, Some(&field), "{source}: {bits}");
+                    assert_eq!(least, None, "{source}: {bits} after a smaller limit passed");
+                }
+            }
+        }
+        assert!(least.is_some(), "{source}");
+    }
+
+    // The band below the root i of x^2 + 1 is 1/8 on both sides of the 18 bits
+    // that a bound on the size of the inequality would need.
+    let p = poly(&ring, "x^2 + 1", &mut c);
+    for bits in [17, 18, 19, 4096] {
+        let limits = Limits::new().with_max_integer_bits(bits);
+        let root = ComplexAlgebraic::from_root(&p, 1, &mut ctx(limits)).unwrap();
+        assert_eq!(root.isolating_rectangle().2, &q(1, 8), "{bits}");
+    }
+}

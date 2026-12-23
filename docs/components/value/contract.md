@@ -35,11 +35,14 @@ closed five-ring `ErasedPolynomial` (including canonical display), finite
 cached $O(1)$ `Storage` accounting on `Value`, and zero-leak coverage in
 `checks/allocation`. The core of [collection values](#collection-values)
 (`src/value/collection.rs` with `src/value/collection/key.rs`,
-`src/value/collection/tree.rs` and `src/value/collection/text.rs`) is
-implemented at tier A1 (tested with this contract): the five payloads, their
-checked construction, their accessors, equalities, copies and storage costs.
-The collection operations, the display, the literals and the wire encoding of
-collection values, and controlled iteration remain planned for release 0.3.
+`src/value/collection/tree.rs` and `src/value/collection/text.rs`), their
+[operations](#operations) (`src/value/collection/operation.rs`) and their
+[display](#display-of-collection-values) (`src/value/collection/display.rs`)
+are implemented at tier A1 (tested with this contract): the five payloads,
+their checked construction, their accessors, equalities, copies and storage
+costs, the seven operations beside equality, and `Value::display` for values of
+every kind. The literals and the wire encoding of collection values, and
+controlled iteration remain planned for release 0.3.
 Existing `Answer` variants (23 release 0.1--0.2 variants plus 4 numerical
 variants) and `Outcome` accessors in the
 [command entry](../command/contract.md) remain unchanged. The requirement IDs
@@ -100,11 +103,15 @@ and are never renumbered or reused.
   - `ValuePayload` separates the generic collection core `Tree<Atom>` from
     non-collection atoms.
 - **Static descriptor table.** Every registered value kind has a static
-  `KindDescriptor` entry holding its canonical registry name (lowercase ASCII
-  letters and `-`, never renamed or reused), its canonical wire tag (shared
-  with [stable value encoding and digests](../encoding/contract.md#tag-space)),
-  whether the slot is reserved (non-constructible), and its hooks for display,
-  structural equality, and canonical wire encoding.
+  `KindDescriptor` entry holding four static items: its canonical registry
+  name (lowercase ASCII letters and `-`, never renamed or reused), its
+  canonical wire tag (shared with
+  [stable value encoding and digests](../encoding/contract.md#tag-space)), its
+  release origin, and whether the input grammar has a syntax for it. The
+  descriptor holds no function: display and the two equalities are required
+  methods of the payload, `AtomPayload`, so a kind without them does not
+  compile, and the encoder dispatches on the wire tag. Reserved slots are not
+  descriptors but entries of the table `RESERVED_SLOTS`.
 - **Zero central-enum churn and zero global mutable state.** Adding a new value
   kind (including `#[cfg(test)]` test-only kinds) registers a descriptor and
   uses the isolated atom adapter without modifying a central enum of all value
@@ -221,10 +228,14 @@ and are never renumbered or reused.
   - Two atoms of one kind other than `truth` with equal stored forms are
     `Truth::True`. With different stored forms they are `Truth::False` only
     where the canonical stored form decides the value: two terms that are both
-    numbers, two `polynomial` values, each with its ring and variable, and two
-    `binary64` values. Any other two terms are `Truth::Unknown`: symbols,
+    numbers, two `polynomial` values, each with its ring and variable, two
+    `binary64` values, two `real-algebraic` or two `complex-algebraic` values,
+    whose minimal polynomial and root index name one number, and two
+    `evidence` values. Any other two terms are `Truth::Unknown`: symbols,
     named and algebraic constants, calls, conditions and compound terms never
-    answer `Truth::False`, also not against a number. An extension kind
+    answer `Truth::False`, also not against a number. Two `divrem`, `gcdex`,
+    `function-value`, `query` or `series` values with different stored forms are
+    `Truth::Unknown` for the same reason, since they hold terms. An extension kind
     decides by the `AtomPayload::value_equal` of its payload, under the same
     rule.
   - Within `Truth`: `equal(Truth::True, Truth::True)` is `Truth::True`,
@@ -289,15 +300,15 @@ and are never renumbered or reused.
 Each check site of the reference, by the lines of its file under
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/`, goes
 to the part of kalyx that takes over its code. The sites of `collection.rs`
-are in the collection core that is implemented; every other site is planned
-with its part.
+and `collection/operation.rs` are in the parts that are implemented; every
+other site is planned with its part.
 
 | Reference file | Lines | Resource name | `LimitField` | Goes to |
 | --- | --- | --- | --- | --- |
 | `collection.rs` | 69, 109, 111, 113, 150, 152, 154, 258, 728 | `collection cost` | `Nodes` or `StorageBytes` | the overflow of a cost in a constructor or in `Value::from_*` (implemented) |
 | `collection.rs` | 268, 720 | `collection value nodes` | `Nodes` | the admission of a cost (implemented) |
 | `collection.rs` | 271, 721 | `collection value bytes` | `StorageBytes` | the admission of a cost (implemented) |
-| `collection/operation.rs` | 172 | `collection cost` | `Nodes` or `StorageBytes` | collection operations, 0.3 |
+| `collection/operation.rs` | 172 | `collection cost` | `Nodes` or `StorageBytes` | the overflow of the cost of a slice or concatenation in `Value::slice` or `Value::concatenate` (implemented) |
 | `collection/literal.rs` | 183 | `collection cost` | `Nodes` or `StorageBytes` | collection literals, 0.3 |
 | `collection/literal.rs` | 485, 622 | `literal nesting` | `Depth` | collection literals, 0.3 |
 | `collection/literal.rs` | 533 | `literal bytes` | `InputBytes` | collection literals, 0.3 |
@@ -396,7 +407,8 @@ with its part.
 #### Constructors and accessors
 
 These are all the public functions that make a collection value or a key and
-all that read one. Every function that takes a context can also fail with
+all that read one, beside the [operations](#operations) on values. Every
+function that takes a context can also fail with
 `ResourceLimit` naming `max_work`, with `Cancelled` and with
 `DeadlineExceeded`, and every one that makes or copies a value with
 `ResourceLimit` naming `max_nodes` or `max_storage_bytes`. The tests are in
@@ -428,6 +440,96 @@ takes no context and has no fault cannot fail, so it has no failing test.
 | `iter` of `Record`, `Map` | copies of the entries, in the order of their keys | none | `accessors::iteration_follows_the_stored_order`, `resources::containers_are_read_within_their_exact_bounds` |
 | `values` of `Record`, `Map` | copies of the values, in the order of their keys | none | `accessors::iteration_follows_the_stored_order`, `resources::containers_are_read_within_their_exact_bounds` |
 | `Value::as_text`, `as_list`, `as_tuple`, `as_record`, `as_map` | the payload, borrowed, or `None` for a value of another kind | none | `accessors::a_payload_is_borrowed_by_the_accessor_of_its_kind_only` |
+
+#### Operations
+
+The operations are methods of `Value`, so a caller that holds a value of any
+kind needs no accessor first. An operation other than equality checks the kinds
+of its operands before it charges anything, then the position, the range or the
+key, and then the cost of its result. It takes positions as `usize` and keys as
+`MapKey`; turning the text or the value of an operand into one is left to the
+planned collection commands. A slice includes its start and excludes its end.
+The positions and the length of a string count its characters, the Unicode
+scalar values, and not its bytes.
+
+`Value::element`, `field` and `lookup` read through the same functions as `get`
+of the payloads, with the same charges, errors and results. The cost of a slice
+is computed from the stored form of its elements, and the cost of a
+concatenation from the cached costs of the operands: their sum less one
+container or string, `(1, 8)`, taken from the first operand before the sum is
+checked. The cost of an operand is not checked again under the limits of the
+request: it was admitted when the operand was made, and only the result counts.
+
+The table follows the rules of the tables above. The tests are in
+`src/value/collection/tests.rs`; `operations::errors_name_the_operation_and_keep_their_order`
+covers the faults, their order and that a wrong kind is refused before any
+charge, for every row but equality,
+`operations::every_operation_needs_its_exact_work` the work of every row, and
+`resources::random_operations_agree_with_a_plain_model` runs 256 seeded random
+requests over all rows and the display.
+
+| Operation | Kinds | Result | Faults, in the order of the checks | Tests |
+| --- | --- | --- | --- | --- |
+| `Value::length` | `text`, `list`, `tuple`, `record`, `map` | the number of characters, elements or entries | `Unsupported` for another kind | `operations::ex1_list_length_element_and_slice`, `operations::ex2_strings_count_characters`, `resources::lengths_are_counted_within_their_exact_bounds` |
+| `Value::element` | `text`, `list`, `tuple` | the character at a position, as a string, or a copy of the element | `Unsupported` for another kind, then for a position out of range | `operations::ex1_list_length_element_and_slice`, `operations::ex2_strings_count_characters`, `resources::elements_of_values_are_read_within_their_exact_bounds` |
+| `Value::slice` | `text`, `list`, `tuple` | the part of a range, as a value of the same kind | `Unsupported` for another kind, then for an end beyond the length; then `InvalidInterval` for a start after the end | `operations::slices_and_concatenations_of_generated_values`, `resources::slices_are_made_within_their_exact_bounds` |
+| `Value::concatenate` | two of `text`, two of `list` or two of `tuple` | the contents of the first value and then of the second | `Unsupported` for two values of any other kinds | `operations::ex3_concatenation_and_display`, `operations::a_type_mismatch_comes_before_the_cost_of_the_result`, `resources::concatenations_are_made_within_their_exact_bounds`, `incremental::a_concatenation_beyond_u64_exceeds_every_limit` |
+| `Value::equal` | every kind | the [three-valued equality](#unified-truth-system) | none; two kinds are `Truth::False` | `operations::ex7_equality_is_three_valued`, `resources::nested_values_are_compared_within_their_exact_bounds` |
+| `Value::field` | `record` | a copy of the value of a field | `Unsupported` for another kind, then for a missing field | `resources::fields_and_entries_are_found_within_their_exact_bounds` |
+| `Value::lookup` | `map` | a copy of the value of a key | `Unsupported` for another kind, then for a missing key | `resources::fields_and_entries_are_found_within_their_exact_bounds` |
+| `Value::contains_key` | `map` | whether an entry has a key | `Unsupported` for another kind; a missing key is the answer `false` | `resources::fields_and_entries_are_found_within_their_exact_bounds` |
+
+#### Display of collection values
+
+`Value::display` returns the canonical text of a value of any kind. A
+collection value displays in the constructor forms of the
+[input grammar](../../semantics.md#extended-scope-masks-literals-strings-and-programs):
+
+- `text`: the characters between double quotes, with `\"`, `\\`, `\n`, `\r`
+  and `\t` for the quote, the backslash, the line feed, the carriage return and
+  the tab, and `\u{...}` in lowercase hexadecimal without leading zeros for
+  every other control character;
+- `list` and `tuple`: `list(e1, e2)` and `tuple(e1, e2)`, with `tuple(e1)` for
+  one element and `list()` and `tuple()` for none;
+- `record`: `record(a: v, b: w)` with the keys as they are, in their order, and
+  `record()`;
+- `map`: `map(true: v, 2: w, "c": u)` in the order of the keys, with truth keys
+  as `true` and `false`, integer keys in decimal and text keys as `text`, and
+  `map()`.
+
+An element displays as the value does on its own. The text depends only on the
+stored form, so it does not depend on the way in which the value was built. The
+display is for reading, and the wire encoding for identity: a symbol displays as
+its name, so the symbol `true` and the truth value display alike, and so do the
+symbol `unknown`, `Truth::Unknown` and `Evidence::Unknown`; the display of a
+kind of an answer is the text field of its
+[answer line](../../semantics.md#output-lines), so that of a `function-value`,
+`query` or `series` leaves out its condition and its scope; and the display of
+an atom may hold a comma, as that of a polynomial does.
+
+Every step of the walk over the containers charges one unit, and every piece of
+text is charged by `Context::charge_output` before it is written. A failure
+returns the error alone and no part of the text. The bits of an integer key and
+of a number are checked against `max_integer_bits` before their conversion to
+decimal. The walk holds the open containers on one explicit stack, and
+`AtomPayload::write_display`, which writes an atom, never calls
+`Value::display`, so nesting takes no native recursion.
+
+The forms of `fmt::Debug` walk no nesting, since a debug form has no context to
+charge a walk over the elements to. A value shows its kind, tag and cost, and
+`List`, `Tuple`, `Record` and `Map` show the number of their elements or
+entries and none of them. The exception is `Text`, which holds no other value:
+its debug form shows the whole string, without a charge
+(`values::debug_output_names_every_kind`).
+
+The tests are
+`src/value/tests.rs::algebraic_numbers_and_results_display_as_in_their_answers`
+for the payloads of algebraic numbers, evidence and results made of terms, and
+`values::displays_determine_the_kind`,
+`resources::displays_are_written_within_their_exact_bounds` and
+`operations::deep_values_are_operated_on_without_native_recursion` in
+`src/value/collection/tests.rs`, and one test for each kind in `tests/value.rs`,
+`<kind>_value_display_determinism_and_output_bounds`.
 
 #### Storage cost formulas
 
@@ -473,6 +575,12 @@ one before it reads them, and a copy charges the nodes and bytes of its result.
 | Constructors, beside the sort | $O(N + b)$ | `values::constructors_charge_their_parts_their_cost_and_their_steps`, `copies::copies_every_kind_and_charges_one_unit_per_step` |
 | `get` of `List`, `Tuple` | $O(N + b)$ of the element, whatever else the container holds | `accessors::reads_charge_the_values_that_they_copy` |
 | `get` of `Record`, `Map` | at most $\lfloor \log_2 n \rfloor + 1$ comparisons of keys and $O(N + b)$ of the value | `keys::the_search_finds_every_key_in_logarithmic_comparisons`, `accessors::reads_charge_the_values_that_they_copy` |
+| `Value::length` | one unit; for a string, one for every byte | `operations::work_follows_the_parts_that_are_read_or_copied` |
+| `Value::element` | as `get`; for a string, $O(b)$ of the string | `accessors::reads_charge_the_values_that_they_copy`, `operations::work_of_strings_follows_the_bytes_that_are_read_or_copied` |
+| `Value::slice` | $O(N + b)$ of the result, whatever else the value holds; for a string, $O(b)$ of the string | `operations::work_follows_the_parts_that_are_read_or_copied`, `operations::work_of_strings_follows_the_bytes_that_are_read_or_copied` |
+| `Value::concatenate` | $O(N + b)$ of the result | `operations::work_follows_the_parts_that_are_read_or_copied`, `operations::work_of_strings_follows_the_bytes_that_are_read_or_copied` |
+| `Value::field`, `Value::lookup`, `Value::contains_key` | as `get`; `contains_key` without the copy of the value | `keys::the_search_finds_every_key_in_logarithmic_comparisons`, `operations::work_follows_the_parts_that_are_read_or_copied`, `resources::fields_and_entries_are_found_within_their_exact_bounds` |
+| `Value::display` of a collection value | one unit for every element, entry and container, the output bytes, and the work of the display of every atom | `operations::work_follows_the_parts_that_are_read_or_copied` |
 | `iter` and `values` | $O(N + b)$ of the container | `accessors::reads_charge_the_values_that_they_copy` |
 | `Value::from_text`, `from_list`, `from_tuple`, `from_record`, `from_map` | $O(N)$, one traversal | `values::constructors_charge_their_parts_their_cost_and_their_steps`, `costs::agree_with_the_cost_formula` |
 
@@ -528,9 +636,8 @@ release 0.3 kinds: `precision`, `real-ball`, `complex-ball`, `rounded-real`,
 `text`, `list`, `tuple`, `record`, `map`, `binary64`, and `polynomial`),
 matching the 48 active built-in entries in `VALUE_KINDS` alongside the 4
 reserved non-constructible slots in `RESERVED_SLOTS` (52 slots total). The
-input syntax and the display of the five collection kinds in the table below
-are the plan of release 0.3; until they land, the kinds are built through the
-library only.
+input syntax of the five collection kinds in the table below is the plan of
+release 0.3; until it lands, the kinds are built through the library only.
 
 ### Existing kinds from releases 0.1 and 0.2 (37 kinds, tags `0x00..=0x24`)
 
@@ -609,7 +716,8 @@ library only.
 Every public type, constant, and function of the implemented value-model core
 (`src/value.rs`, `src/value/kind.rs`, `src/value/atom.rs`,
 `src/value/polynomial.rs`, and `src/value/binary64.rs`) and of the collection
-core (`src/value/collection.rs` and `src/value/collection/key.rs`) maps to the
+values (`src/value/collection.rs`, `src/value/collection/key.rs` and
+`src/value/collection/operation.rs`) maps to the
 formal specification in `verification/Kalyx/Spec/Value/` (`Kinds.lean`,
 `Truth.lean`, `Collections.lean`, `TreeText.lean`, and `Cost.lean`) as follows:
 
@@ -629,6 +737,8 @@ formal specification in `verification/Kalyx/Spec/Value/` (`Kinds.lean`,
 | `MapKey`, `MapKey::from_truth` | `Truth.lean`: `MapKey`, `MapKey.cmp`, `MapKey.ofTruth`; `Cost.lean`: `Costing.mapKeyBytes` | `Ord` is the total order of the keys; `Truth::Unknown` fails with `FaultKind::Unsupported`. |
 | `Value::equal` | `Collections.lean`: `equal`; `Truth.lean`: `Truth.equal` | Charged user-level three-valued equality without `Rc::ptr_eq` shortcuts; distinct kinds return `Truth::False`, and terms that are not both numbers return `Truth::True` or `Truth::Unknown`. |
 | `Value::stored_eq` | `Collections.lean`: `storedEq`; `Truth.lean`: `Truth.storedEq` | Charged total two-valued stored-form equality (`Truth::Unknown` equals `Truth::Unknown`). |
+| `Value::length`, `Value::element`, `Value::slice`, `Value::concatenate`, `Value::field`, `Value::lookup`, `Value::contains_key` | `Collections.lean`: `length`, `index`, `slice`, `concat`, `field`, `lookup`, `contains` | The operations on values of every kind; a wrong kind, a position or end out of range and a missing key fail with `FaultKind::Unsupported`, a start after the end with `FaultKind::InvalidInterval`. |
+| `Value::display` | `Kinds.lean`: `binary64Display` (for `binary64`); the display of the other kinds has no counterpart | Charged canonical text without partial output; dispatches to `AtomPayload::write_display`. |
 | `StorageCost for Value` | `Cost.lean`: `CachedValue.cached` (`CachedValue.Consistent`) | Returns cached `(nodes, bytes)` in $O(1)$ time. |
 | `TRUTH_STORAGE` | `Cost.lean`: `Costing.atomCost` / `nodes_pos` (`Storage.mk 1 1`) | Fixed `(1, 1)` storage cost for unified `Truth` atoms. |
 | `truth_from_bool` | `Truth.lean`: `Truth.ofBool` | Embeds `bool` into unified `Truth`. |
@@ -645,7 +755,7 @@ formal specification in `verification/Kalyx/Spec/Value/` (`Kinds.lean`,
 | `find_kind`, `find_kind_by_tag`, `find_reserved`, `find_reserved_by_tag` | `Kinds.lean`: `ValueKind.ofTag?`, `reservedSlotTags` | Total table lookup helpers on `VALUE_KINDS` and `RESERVED_SLOTS`. |
 | `resolve_constructible_tag`, `resolve_constructible_name` | `Kinds.lean`: `resolveConstructibleTag` | Construction/decode boundary: active succeeds, reserved fails `Unsupported`, unassigned tag fails `InvalidEncoding`. |
 | `KindRegistry` (`new`, `register_extension`, `active_count`, `find_kind`, `find_kind_by_tag`, `classify_tag`, `resolve_constructible_tag`, `resolve_constructible_name`) | `Kinds.lean`: `ValueKind.all`, `classifyTag`, `resolveConstructibleTag` | Local, non-global extension registry layering caller-supplied `0x60..=0xBF` descriptors over `VALUE_KINDS` without mutable globals. |
-| `AtomPayload` (`src/value/atom.rs`) | Runtime type-erasure boundary (intentionally outside `verification/Kalyx/Spec/Value/`) | Isolated `Box<dyn AtomPayload>` / `TypeId` adapter excluded from the provable subset; delegates storage and equality to typed payloads. |
+| `AtomPayload` (`src/value/atom.rs`) | Runtime type-erasure boundary (intentionally outside `verification/Kalyx/Spec/Value/`) | Isolated `Box<dyn AtomPayload>` / `TypeId` adapter excluded from the provable subset; delegates storage, the two equalities and display (`write_display`) to typed payloads. Implemented for the payloads of terms, `truth`, `evidence`, `binary64`, `polynomial`, the collection kinds, the algebraic numbers, and the results made of terms (`divrem`, `gcdex`, `function-value`, `query`, `series`). |
 | `BaseScalarRing`, `BaseScalarRing::ALL` (`src/value/polynomial.rs`) | `Kinds.lean`: `BaseScalarRing`, `BaseScalarRing.all` | Closed five base scalar coefficient rings (`Rationals`, `PrimeField`, `NumberField`, `Integers`, `ResidueRing`). |
 | `ErasedPolynomial` (`from_*`, `base_ring`, `variable`, `is_zero`, `degree`, `term_count`, `as_*`, `into_*`, `same_parent`, `check_same_parent`, `equals`, `negate`, `add`, `subtract`, `multiply`, `display`, `StorageCost`) | `Kinds.lean`: `ErasedPoly`, `ErasedPoly.downcast`, `ErasedPoly.checkPair`; `Cost.lean`: `checkStorage` | Closed five-ring dispatch enum rejecting mismatched ring/parent pairs with `FaultKind::VariableMismatch`; zero-polynomial storage `(1, 4 + l)` plus ring header keeps wire length $O(\mathrm{storage})$ while bare `PolynomialRing::storage` stays `(1, 4)`. |
 | `BINARY64_STORAGE`, `BINARY64_DISPLAY_BYTES` (`src/value/binary64.rs`) | `Cost.lean`: `Costing.atomCost` (`Storage.mk 1 8`); `Kinds.lean`: `binary64Display` (28 ASCII bytes) | Fixed `(1, 8)` logical storage and fixed 28-byte display length. |
@@ -795,8 +905,33 @@ lists the line numbers of every group.
 | Environment: the cost of a binding, and the error of an unbound name | 4 | 0 | the [session environment](../session/contract.md) and the collection commands, 0.3 |
 | User functions: the variant `Callable` and the comparison of functions and captures; one of the lines also imports the binding of the environment | 21 | 0 | [user functions and programs](../program/contract.md), 0.3 |
 | Iteration: the variant `Iterator` and the module of iterators | 8 | 0 | controlled iteration, 0.3 |
-| Collection operations | 3 | 0 | collection operations, 0.3 |
-| Display and literals: their modules | 2 | 0 | display and literals of collection values, 0.3 |
+| Collection operations | 3 | 0 | the [operations](#operations) (implemented) |
+| Display and literals: their modules | 2 | 0 | the [display](#display-of-collection-values) (implemented); the literals of collection values, 0.3 |
+
+The submodules
+`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/collection/operation.rs`
+and
+`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/collection/display.rs`
+name such parts on 177 and 47 lines. A line that names several parts counts in
+each of its groups below, and the
+[porting record](../../../PORTING.md#lines-cut-from-the-reference-collection-modules)
+lists the lines.
+
+| Cut references | Lines in `operation.rs` | Lines in `display.rs` | Goes to |
+| --- | --- | --- | --- |
+| Operands by value, name or literal text, and the enumeration of the operations | 113 | 0 | the collection commands, 0.3 |
+| Positions as exact numbers and their messages | 11 | 0 | the collection commands, 0.3; the operations take `usize` |
+| Evaluation of the text of a position | 4 | 0 | the collection commands, 0.3 |
+| The environment and its bindings | 9 | 0 | the [session environment](../session/contract.md) and the collection commands, 0.3 |
+| The cost pair of an operand | 6 | 0 | `Storage` and the cached cost of a value (implemented) |
+| Construction from operands | 29 | 0 | the checked constructors above (implemented) |
+| Reading of literal text | 2 | 0 | the literals of collection values, 0.3 |
+| The answer as a Boolean value | 1 | 0 | the `bool` of `Value::contains_key` (implemented) |
+| Debug forms that show every element | 0 | 27 | not taken over; the debug forms stay [shallow](#display-of-collection-values) |
+| Arrays | 26 | 17 | release 0.5 |
+| Conversions between arrays and matrices | 6 | 0 | release 0.5 |
+| Typed columns and data tables | 2 | 4 | release 0.6 |
+| Conversions of specialized results | 5 | 0 | release 0.6 |
 
 ## Requirements disposition (`COL-R01` through `COL-R20`)
 
@@ -808,10 +943,10 @@ is accounted for below without renumbering or reuse.
 | --- | --- | --- | --- |
 | `COL-R01` | Structural three-valued equality | Active (adapted) | Covers atoms, `text`, `list`, `tuple`, `record`, `map`; unifies `Boolean` into `Truth` and folds with `Truth::and`. Array equality deferred to 0.5; typed columns/tables to 0.6. |
 | `COL-R02` | Well-formedness and construction | Active (adapted) | Enforces strictly ascending UTF-8 identifier keys for `record` and strictly ascending `MapKey` order (`0x00 Bool < 0x01 Integer < 0x02 Text`, rejecting `Truth::Unknown`) for `map`. Array shape invariant deferred to 0.5. |
-| `COL-R03` | Element access | Active | Zero-based indexing for `text` (one-character string), `list`, and `tuple`; out-of-range and type mismatches report `FaultKind::Unsupported`. `List::get` and `Tuple::get` are implemented; the operation on values of every kind is planned. |
-| `COL-R04` | Slices | Active | Half-open `[lo, hi)` slicing for `text`, `list`, and `tuple`; `hi > len` reports `FaultKind::Unsupported`, `lo > hi` reports `FaultKind::InvalidInterval`. |
-| `COL-R05` | Length and concatenation | Active | Length for `text`, `list`, `tuple`, `record`, `map`; same-kind concatenation for `text`, `list`, `tuple`. |
-| `COL-R06` | Record fields and map lookup | Active (adapted) | Present key/field returns its value; missing key/field fails with `FaultKind::Unsupported`. Map lookup uses `MapKey` and rejects `Truth::Unknown` with `FaultKind::Unsupported`. `Record::get` and `Map::get` are implemented; the operations on values are planned. |
+| `COL-R03` | Element access | Active | Zero-based indexing for `text` (one-character string), `list`, and `tuple`; out-of-range and type mismatches report `FaultKind::Unsupported`. Implemented by `Value::element`, `List::get` and `Tuple::get`. |
+| `COL-R04` | Slices | Active | Half-open `[lo, hi)` slicing for `text`, `list`, and `tuple`; `hi > len` reports `FaultKind::Unsupported`, `lo > hi` reports `FaultKind::InvalidInterval`. Implemented by `Value::slice`. |
+| `COL-R05` | Length and concatenation | Active | Length for `text`, `list`, `tuple`, `record`, `map`; same-kind concatenation for `text`, `list`, `tuple`. Implemented by `Value::length` and `Value::concatenate`. |
+| `COL-R06` | Record fields and map lookup | Active (adapted) | Present key/field returns its value; missing key/field fails with `FaultKind::Unsupported`. Map lookup uses `MapKey` and rejects `Truth::Unknown` with `FaultKind::Unsupported`. Implemented by `Value::field`, `Value::lookup`, `Record::get` and `Map::get`; `Value::contains_key` answers whether a key is present. |
 | `COL-R07` | Arrays and matrices | Deferred (release 0.5) | Multidimensional arrays and matrix-array conversion are not implemented in release 0.3. |
 | `COL-R08` | Exact logical storage costs | Active (adapted) | Exact `(nodes, bytes)` `Storage` cached in $O(1)$ per `Value`. Array and typed-table cost formulas deferred to 0.5 and 0.6. |
 | `COL-R09` | Check before allocating | Active (adapted) | Checks precomputed result `Storage` via `Context::check_storage` against the unified 9-field `Limits` (`max_nodes`, `max_storage_bytes`) including open frames and reserved temporaries. |
@@ -912,11 +1047,13 @@ The value-model test suites (`src/value/tests.rs`,
      point `1..=K`, rollback and `Context::retained()` invariance, fake-clock
      deadlines, 2 MiB stack safety for deep wrapped values, and 256 seeded
      random inputs with zero panics (`tests/value.rs`).
-   - The same for the construction, element access, iteration, slices and
-     concatenation of the five collection kinds (`resources::`), with a
-     deadline at every reading of the clock for iteration, and 256 seeded
-     random requests compared with plain vectors
-     (`resources::random_requests_end_with_their_value_or_a_listed_error`).
+   - The same for the construction, the accessors, the
+     [operations](#operations) and the display of the five collection kinds
+     (`resources::`), with a deadline at every reading of the clock for
+     iteration, and twice 256 seeded random requests compared with plain
+     vectors
+     (`resources::random_requests_end_with_their_value_or_a_listed_error`,
+     `resources::random_operations_agree_with_a_plain_model`).
      Cancellation is injected at every charge of a request of at most 4,096
      charges and at 192 charges, the first and last 64 included, of the
      constructions of 8,191 levels and 4,000 entries; the same constructions
@@ -928,11 +1065,11 @@ The value-model test suites (`src/value/tests.rs`,
    - Zero leaked bytes across 100 repeated runs per case under the counting
      allocator (`checks/allocation/src/main.rs`), with one case for each of
      the five collection kinds.
-   - Construction, copies, comparisons and release of lists nested 8,191 and
-     100,000 deep on a 64 KiB stack.
+   - Construction, copies, comparisons, operations, display and release of
+     lists nested 8,191 and 100,000 deep, and reads of such lists as the field
+     of a record and the entry of a map, on a 64 KiB stack.
    - `max_depth` at parse and encode boundaries only, and 2 MiB debug stack
-     tests for the display of deep lists and for 100,000-deep iterator chains
-     (when display and iteration land).
+     tests for 100,000-deep iterator chains (when iteration lands).
 5. **Canonical `binary64` display and zero float formatting.** Exact 28-byte
    integer-formatted output for `+0.0`, `-0.0`, normal, and subnormal values,
    bit-pattern equality distinguishing `+0.0` from `-0.0`, rejection of NaN and
@@ -948,8 +1085,8 @@ The implemented value-model core modules follow the
 index loops with at most one loop per helper, no closures or iterator
 combinators, no interior mutability, no `static mut`, and no `cfg` attributes
 outside `#[cfg(test)]` modules, apart from the lint expectations named below)
-and are checked by the `subset` step of `cargo xtask check`. The four files of
-the collection core are at tier A1 (tested with this contract) and the others
+and are checked by the `subset` step of `cargo xtask check`. The six files of
+the collection values are at tier A1 (tested with this contract) and the others
 at tier A2 (specification checked); none is part of the tier A3 coverage
 ratchet:
 
@@ -957,7 +1094,9 @@ ratchet:
 src/value.rs
 src/value/binary64.rs
 src/value/collection.rs
+src/value/collection/display.rs
 src/value/collection/key.rs
+src/value/collection/operation.rs
 src/value/collection/text.rs
 src/value/collection/tree.rs
 src/value/kind.rs
@@ -972,10 +1111,10 @@ src/value/polynomial.rs
   (`src/value/collection/tree.rs` and `src/value/collection/text.rs`) is
   planned for tier A3 (implementation proved). Its functions reach atoms and
   keys only through two crate-internal traits, so they contain neither type
-  erasure nor integer arithmetic of keys. The functions of these two files
-  that only the planned collection operations will call carry
-  `#[cfg_attr(not(test), expect(dead_code, ..))]` with their reason, which
-  changes a lint and not the code: each function is the same in every build.
+  erasure nor integer arithmetic of keys. The function `check_items`, which
+  only the planned session environment will call, carries
+  `#[cfg_attr(not(test), expect(dead_code, ..))]` with its reason, which
+  changes a lint and not the code: the function is the same in every build.
 
 No proof target covers the collection values yet. Which functions a target
 proves or leaves open is read from `verification/targets.json` and

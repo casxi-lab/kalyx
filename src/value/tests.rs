@@ -3,20 +3,27 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::algebra::factor_univariate;
+use crate::assumptions::{Assumptions, Property};
 use crate::binary64::Binary64;
 use crate::coefficient::{
     CoefficientRing, Integers, NumberField, PrimeField, Rationals, ResidueRing,
 };
+use crate::command::{DivremAnswer, GcdexAnswer, QueryAnswer};
 use crate::context::{CancelFlag, Storage, StorageCost};
+use crate::functions::FunctionValue;
 use crate::number::{Integer, Rational};
 use crate::polynomial::PolynomialRing;
-use crate::term::Term;
-use crate::{Context, ErrorKind, FaultKind, LimitField, LimitId, Limits, Settled, Truth, parse};
+use crate::real_roots::{ComplexAlgebraic, RealAlgebraic};
+use crate::term::{Relation, Term};
+use crate::{
+    Context, ErrorKind, Evidence, FaultKind, LimitField, LimitId, Limits, Settled, Truth, parse,
+};
 
+use super::polynomial::push_charged;
 use super::{
     AtomPayload, BINARY64_DISPLAY_BYTES, BINARY64_STORAGE, BaseScalarRing, Binary64Value,
     ErasedPolynomial, KIND_BINARY64, KIND_LIST, KIND_MAP, KIND_POLYNOMIAL, KIND_RECORD, KIND_TERM,
-    KIND_TEXT, KIND_TRUTH, KIND_TUPLE, KindDescriptor, KindId, KindOrigin, KindRegistry,
+    KIND_TEXT, KIND_TRUTH, KIND_TUPLE, KindDescriptor, KindId, KindOrigin, KindRegistry, List,
     RESERVED_SLOTS, TRUTH_STORAGE, TagClass, VALUE_KINDS, Value, classify_tag, find_kind,
     find_kind_by_tag, find_reserved, find_reserved_by_tag, is_finite_bits, is_kind_name,
     resolve_constructible_name, resolve_constructible_tag, truth_equal, truth_from_bool,
@@ -193,6 +200,10 @@ struct TestWidget {
 }
 
 impl AtomPayload for TestWidget {
+    fn write_display(&self, out: &mut String, context: &mut Context) -> crate::Result<()> {
+        push_charged(out, &format!("widget({})", self.code), context)
+    }
+
     fn atom_storage(&self) -> Storage {
         Storage::new(1, 8)
     }
@@ -298,6 +309,15 @@ fn test_only_kind_registers_and_constructs_without_central_enum_change() {
     let cloned = a.clone_checked(&mut ctx).unwrap();
     assert_eq!(cloned.storage(), a.storage());
     assert_eq!(cloned.equal(&a, &mut ctx).unwrap(), Truth::True);
+
+    // The payload writes its own display, alone and inside a container.
+    assert_eq!(a.display(&mut ctx).unwrap(), "widget(42)");
+    let list = List::from_values(&[a, t, c], &mut ctx).unwrap();
+    let list = Value::from_list(list, &mut ctx).unwrap();
+    assert_eq!(
+        list.display(&mut ctx).unwrap(),
+        "list(widget(42), true, widget(99))"
+    );
 }
 
 #[test]
@@ -848,6 +868,236 @@ fn unified_truth_equality_negative_and_full_table() {
     assert!(!v_true.stored_eq(&one, &mut ctx).unwrap());
 }
 
+/// The term of the expression `source`.
+fn term_of(source: &str) -> Term {
+    let ctx = &mut make_context(Limits::new());
+    parse(source, ctx).unwrap()
+}
+
+/// The value of the kind `name` with the payload `payload`.
+fn atom_of<P: AtomPayload>(name: &str, payload: P) -> Value {
+    let kind = find_kind(name).unwrap();
+    Value::from_atom(kind, payload, &mut make_context(Limits::new())).unwrap()
+}
+
+/// The condition `name != 0`.
+fn nonzero(name: &str) -> Term {
+    let ctx = &mut make_context(Limits::new());
+    Term::comparison(Relation::Ne, &term_of(name), &term_of("0"), ctx).unwrap()
+}
+
+/// The scope that assumes `property` of every one of `names`.
+fn scope_of(names: &[&str], property: Property) -> Assumptions {
+    let ctx = &mut make_context(Limits::new());
+    names.iter().fold(Assumptions::new(), |scope, name| {
+        scope.with(name, property, true, ctx).unwrap()
+    })
+}
+
+// The formulas are those of the contracts of the algebra, of the assumptions
+// and of the shared results, summed by hand: a symbol costs its name, the
+// number 0 four bytes, a relation one node with the bytes of its operator, and
+// a scope one node and eight bytes with one node and the name and a byte per
+// entry.
+#[test]
+fn results_made_of_terms_cost_the_sum_of_their_parts() {
+    let sum = |parts: &[Storage]| {
+        parts.iter().fold(Storage::ZERO, |sum, part| {
+            Storage::new(sum.nodes + part.nodes, sum.bytes + part.bytes)
+        })
+    };
+    let (left, right, gcd) = (term_of("x^2 - 1/2"), term_of("3"), term_of("x + 1"));
+    let divrem = DivremAnswer::from_parts(left.clone(), right.clone());
+    assert_eq!(divrem.storage(), sum(&[left.storage(), right.storage()]));
+    let symbols = DivremAnswer::from_parts(term_of("alpha"), term_of("alpha"));
+    assert_eq!(symbols.storage(), Storage::new(2, 10));
+
+    let gcdex = GcdexAnswer::from_parts(left.clone(), right.clone(), gcd.clone());
+    let parts = [left.storage(), right.storage(), gcd.storage()];
+    assert_eq!(gcdex.storage(), sum(&parts));
+    let symbols = GcdexAnswer::from_parts(term_of("x"), term_of("x"), term_of("x"));
+    assert_eq!(symbols.storage(), Storage::new(3, 3));
+
+    let scope = scope_of(&["alpha", "x"], Property::Real);
+    let entries = Storage::new(3, 8 + (5 + 1) + (1 + 1));
+    let query = |condition, scope| {
+        QueryAnswer::new(Truth::True, Evidence::Proved, condition, scope).unwrap()
+    };
+    let own = Storage::new(1, 1);
+    assert_eq!(
+        query(None, Assumptions::new()).storage(),
+        Storage::new(2, 9)
+    );
+    assert_eq!(query(None, scope.clone()).storage(), sum(&[own, entries]));
+    let condition = nonzero("x");
+    let parts = [own, entries, condition.storage()];
+    assert_eq!(query(Some(condition), scope).storage(), sum(&parts));
+
+    for evidence in [
+        Evidence::Proved,
+        Evidence::Refuted,
+        Evidence::NumericEvidence,
+        Evidence::Unknown,
+    ] {
+        assert_eq!(evidence.storage(), own);
+        assert_eq!(atom_of("evidence", evidence).storage(), own);
+    }
+}
+
+// A minimal polynomial with an index decides a number, and an evidence is what
+// it is, so two different ones are not equal. A result that holds terms is
+// equal when its parts are; different parts decide nothing, as for terms.
+#[test]
+fn algebraic_numbers_and_results_are_equal_by_their_stored_forms() {
+    let ctx = &mut make_context(Limits::new());
+    let ring = PolynomialRing::new(Rationals, "x", ctx).unwrap();
+    let square = ring.power(&ring.generator(ctx).unwrap(), 2, ctx).unwrap();
+    let two = ring.constant(&Rational::from(2_i64), ctx).unwrap();
+    let polynomial = ring.subtract(&square, &two, ctx).unwrap();
+    let mut real = |index| RealAlgebraic::from_root(&polynomial, index, ctx).unwrap();
+    let reals = [real(0), real(0), real(1)];
+    let mut complex = |index| ComplexAlgebraic::from_root(&polynomial, index, ctx).unwrap();
+    let complexes = [complex(0), complex(0), complex(1)];
+
+    let mut function =
+        |source: &str| FunctionValue::from_term(&term_of(source), Assumptions::new(), ctx).unwrap();
+    let functions = [function("log(x)"), function("log(x)"), function("log(y)")];
+    let mut series = |order| functions[0].series("x", &term_of("1"), order, ctx).unwrap();
+    let expansions = [series(2), series(2), series(3)];
+    let divrem = |left: &str| DivremAnswer::from_parts(term_of(left), term_of("1"));
+    let gcdex = |gcd: &str| GcdexAnswer::from_parts(term_of("0"), term_of("1"), term_of(gcd));
+    let query = |condition, property| {
+        let scope = scope_of(&["x"], property);
+        QueryAnswer::new(Truth::True, Evidence::Proved, condition, scope).unwrap()
+    };
+
+    let [first, copy, other] = reals.map(|number| atom_of("real-algebraic", number));
+    check_equality(&first, &copy, &other, Truth::False);
+    let [first, copy, other] = complexes.map(|number| atom_of("complex-algebraic", number));
+    check_equality(&first, &copy, &other, Truth::False);
+    let [first, copy, other] = [Evidence::Proved, Evidence::Proved, Evidence::Unknown]
+        .map(|evidence| atom_of("evidence", evidence));
+    check_equality(&first, &copy, &other, Truth::False);
+    let [first, copy, other] = functions.map(|function| atom_of("function-value", function));
+    check_equality(&first, &copy, &other, Truth::Unknown);
+    let [first, copy, other] = expansions.map(|expansion| atom_of("series", expansion));
+    check_equality(&first, &copy, &other, Truth::Unknown);
+    let [first, copy, other] = ["x", "x", "x^2"].map(|left| atom_of("divrem", divrem(left)));
+    check_equality(&first, &copy, &other, Truth::Unknown);
+    let [first, copy, other] = ["x", "x", "x^2"].map(|gcd| atom_of("gcdex", gcdex(gcd)));
+    check_equality(&first, &copy, &other, Truth::Unknown);
+
+    let real = Property::Real;
+    let [first, copy, other] = ["x", "x", "y"].map(|name| query(Some(nonzero(name)), real));
+    let answer = |answer| atom_of("query", answer);
+    check_equality(
+        &answer(first.clone()),
+        &answer(copy),
+        &answer(other),
+        Truth::Unknown,
+    );
+    for other in [
+        query(None, real),
+        query(Some(nonzero("x")), Property::Integer),
+    ] {
+        check_equality(
+            &answer(first.clone()),
+            &answer(first.clone()),
+            &answer(other),
+            Truth::Unknown,
+        );
+    }
+}
+
+// The texts are those of the display sections of the contracts of the
+// components, the same as the text field of an answer line. Each one is written
+// within its exact length, refused with one byte less, and the same as an
+// element of a list.
+#[test]
+fn algebraic_numbers_and_results_display_as_in_their_answers() {
+    let ctx = &mut make_context(Limits::new());
+    let ring = PolynomialRing::new(Rationals, "x", ctx).unwrap();
+    let square = ring.power(&ring.generator(ctx).unwrap(), 2, ctx).unwrap();
+    let one = ring.one(ctx).unwrap();
+    let two = ring.add(&one, &one, ctx).unwrap();
+    let real = ring.subtract(&square, &two, ctx).unwrap();
+    let real = RealAlgebraic::from_root(&real, 1, ctx).unwrap();
+    let imaginary = ring.add(&square, &one, ctx).unwrap();
+    let imaginary = ComplexAlgebraic::from_root(&imaginary, 1, ctx).unwrap();
+    let on_the_line = ComplexAlgebraic::from_real(&real, ctx).unwrap();
+    let half = Rational::new(Integer::from(1_i64), Integer::from(2_i64), ctx).unwrap();
+    let half = RealAlgebraic::from_rational(&half, ctx).unwrap();
+    let function = FunctionValue::from_term(&term_of("log(x)"), Assumptions::new(), ctx).unwrap();
+    let series = function.series("x", &term_of("1"), 2, ctx).unwrap();
+    let divrem = DivremAnswer::from_parts(term_of("x + 1"), term_of("-2"));
+    let gcdex = GcdexAnswer::from_parts(term_of("0"), term_of("1"), term_of("x"));
+    let scope = scope_of(&["x"], Property::Real);
+    let query = QueryAnswer::new(
+        Truth::Unknown,
+        Evidence::NumericEvidence,
+        Some(nonzero("x")),
+        scope,
+    );
+
+    for (value, text) in [
+        (atom_of("real-algebraic", real), "root(-2 + x^2, 1)"),
+        (atom_of("real-algebraic", half), "1/2"),
+        (atom_of("complex-algebraic", imaginary), "croot(1 + x^2, 1)"),
+        (
+            atom_of("complex-algebraic", on_the_line),
+            "root(-2 + x^2, 1)",
+        ),
+        (atom_of("evidence", Evidence::Proved), "proved"),
+        (atom_of("evidence", Evidence::Refuted), "refuted"),
+        (
+            atom_of("evidence", Evidence::NumericEvidence),
+            "numeric-evidence",
+        ),
+        (atom_of("evidence", Evidence::Unknown), "unknown"),
+        (atom_of("function-value", function), "log(x)"),
+        (
+            atom_of("series", series),
+            "series(x, center: 1, order: 2; coefficients: [1: 1]; O((x-(1))^2))",
+        ),
+        (atom_of("divrem", divrem), "quotient: 1 + x; remainder: -2"),
+        (atom_of("gcdex", gcdex), "left: 0; right: 1; gcd: x"),
+        (
+            atom_of("query", query.unwrap()),
+            "unknown; evidence: numeric-evidence",
+        ),
+    ] {
+        let length = text.len() as u64;
+        let mut exact = make_context(Limits::new().with_max_output_bytes(length));
+        assert_eq!(value.display(&mut exact).unwrap(), text);
+        assert_eq!(exact.output_used(), length);
+
+        let mut tight = make_context(Limits::new().with_max_output_bytes(length - 1));
+        let error = value.display(&mut tight).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ResourceLimit);
+        assert_eq!(
+            error.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::OutputBytes)
+        );
+
+        let list = List::from_values(&[value], ctx).unwrap();
+        let list = Value::from_list(list, ctx).unwrap();
+        assert_eq!(list.display(ctx).unwrap(), format!("list({text})"));
+    }
+}
+
+/// Checks that `copy` is equal to `first` and that `other`, of the same kind,
+/// is another stored form, for which the equality of values is `different`.
+fn check_equality(first: &Value, copy: &Value, other: &Value, different: Truth) {
+    let ctx = &mut make_context(Limits::new());
+    let work = ctx.work_used();
+    assert!(first.stored_eq(copy, ctx).unwrap());
+    assert_eq!(first.equal(copy, ctx).unwrap(), Truth::True);
+    assert!(!first.stored_eq(other, ctx).unwrap());
+    assert_eq!(first.equal(other, ctx).unwrap(), different);
+    assert_eq!(other.equal(first, ctx).unwrap(), different);
+    assert!(ctx.work_used() > work, "a comparison is charged");
+}
+
 #[test]
 fn value_caches_storage_and_charges_deterministically_without_ptr_eq() {
     let mut ctx = make_context(Limits::new());
@@ -954,6 +1204,10 @@ impl Clone for CountedDepthPayload {
 }
 
 impl AtomPayload for CountedDepthPayload {
+    fn write_display(&self, out: &mut String, context: &mut Context) -> crate::Result<()> {
+        push_charged(out, "depth-chain", context)
+    }
+
     fn atom_storage(&self) -> Storage {
         self.storage_calls.fetch_add(1, Ordering::SeqCst);
         let mut nodes = 0_u64;

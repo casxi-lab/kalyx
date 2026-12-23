@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "hash": "c1a99279e8781b82c4646f93023088e9f8c8ea8d",
+  "hash": "6f1c4cd350ccc5b518e042072e43ab2d06a1d167",
   "statements": [
     {
       "name": "Kalyx.Statements.Fields.RingAxioms",
@@ -1591,6 +1591,78 @@
       "theorem": "Kalyx.Proofs.Encoding.Witnesses.rejectionStoredAndLimitEdgeWitnesses",
       "module": "Kalyx.Proofs.Encoding.Witnesses",
       "state": "proved"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.CompositeCanonicalization",
+      "theorem": "Kalyx.Proofs.Encoding.Collections.compositeCanonicalization",
+      "module": "Kalyx.Proofs.Encoding.Collections",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.CompositeRoundTripAndSoundness",
+      "theorem": "Kalyx.Proofs.Encoding.Collections.compositeRoundTripAndSoundness",
+      "module": "Kalyx.Proofs.Encoding.Collections",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.CompositeInjectivityAndDigests",
+      "theorem": "Kalyx.Proofs.Encoding.Collections.compositeInjectivityAndDigests",
+      "module": "Kalyx.Proofs.Encoding.Collections",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.CompositeStrictRejection",
+      "theorem": "Kalyx.Proofs.Encoding.Collections.compositeStrictRejection",
+      "module": "Kalyx.Proofs.Encoding.Collections",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.MapKeyTagAndCanonicalOrder",
+      "theorem": "Kalyx.Proofs.Encoding.Collections.mapKeyTagAndCanonicalOrder",
+      "module": "Kalyx.Proofs.Encoding.Collections",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.CompositeLimitMonotonicity",
+      "theorem": "Kalyx.Proofs.Encoding.Collections.compositeLimitMonotonicity",
+      "module": "Kalyx.Proofs.Encoding.Collections",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.CompositeDepthBoundary",
+      "theorem": "Kalyx.Proofs.Encoding.Collections.compositeDepthBoundary",
+      "module": "Kalyx.Proofs.Encoding.Collections",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.CompositeExtendsPartOne",
+      "theorem": "Kalyx.Proofs.Encoding.Collections.compositeExtendsPartOne",
+      "module": "Kalyx.Proofs.Encoding.Collections",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.CompositeCostAgreement",
+      "theorem": "Kalyx.Proofs.Encoding.Collections.compositeCostAgreement",
+      "module": "Kalyx.Proofs.Encoding.Collections",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.IteratorCanonicalStages",
+      "theorem": "Kalyx.Proofs.Encoding.Iterators.iteratorCanonicalStages",
+      "module": "Kalyx.Proofs.Encoding.Iterators",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.IteratorResumption",
+      "theorem": "Kalyx.Proofs.Encoding.Iterators.iteratorResumption",
+      "module": "Kalyx.Proofs.Encoding.Iterators",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.CompositeWitnesses",
+      "theorem": "Kalyx.Proofs.Encoding.CollectionWitnesses.compositeWitnesses",
+      "module": "Kalyx.Proofs.Encoding.CollectionWitnesses",
+      "state": "planned"
     },
     {
       "name": "Kalyx.Statements.Enclosures.RealEnclosuresAndRounding",

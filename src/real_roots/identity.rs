@@ -1,0 +1,255 @@
+//! The identity of an algebraic number: its minimal polynomial and the index
+//! of the root, without isolating data.
+//!
+//! Two numbers are equal exactly when their identities are, and the isolating
+//! data follow from the identity, so a [`RootIdentity`] is what an encoding of
+//! the number holds. [`RealAlgebraic::from_identity`] and
+//! [`ComplexAlgebraic::from_identity`] build the number again: they factor the
+//! polynomial to see that it is irreducible and isolate the root.
+
+use crate::algebra::factor_univariate;
+use crate::coefficient::Rationals;
+use crate::context::{Storage, StorageCost};
+use crate::number::Rational;
+use crate::polynomial::{Polynomial, PolynomialRing};
+use crate::{Context, Result, Settled};
+
+use super::algebraic::{RealAlgebraic, RealAlgebraicRepr};
+use super::complex::{ComplexAlgebraic, isolate_irreducible_complex_roots};
+use super::isolate_real_roots;
+use super::sturm::{bit_length, internal, sparse_storage_no_var};
+
+/// A monic polynomial over $\mathbb{Q}$ and the index of one of its roots.
+///
+/// In the identity of a number the polynomial is the minimal polynomial. The
+/// fields that an input declares are held in the same form before
+/// `from_identity` decides whether they name a number.
+#[derive(Clone, Debug)]
+pub(crate) struct RootIdentity {
+    /// The degrees of the nonzero coefficients in strictly ascending order;
+    /// the last one, at least 1, is the degree of the polynomial.
+    pub(crate) degrees: Vec<u64>,
+    /// The coefficient of each degree, none of them 0; the last one is 1.
+    pub(crate) coefficients: Vec<Rational>,
+    /// The index of the root, from 0.
+    pub(crate) index: u64,
+}
+
+impl RootIdentity {
+    /// The degree of the polynomial.
+    pub(crate) fn degree(&self) -> u64 {
+        self.degrees.last().copied().unwrap_or(0)
+    }
+
+    /// The identity of the rational `value`: the root of $x - q$.
+    fn of_rational(value: &Rational, context: &mut Context) -> Result<Self> {
+        let one = Rational::from(1_i64);
+        let (degrees, coefficients) = if value.is_zero() {
+            (vec![1], vec![one])
+        } else {
+            (vec![0, 1], vec![value.negate(context)?, one])
+        };
+        Ok(Self {
+            degrees,
+            coefficients,
+            index: 0,
+        })
+    }
+
+    /// The identity of the root `index` of `minpoly`, for one unit per term.
+    fn of_polynomial(
+        minpoly: &Polynomial<Rationals>,
+        index: usize,
+        context: &mut Context,
+    ) -> Result<Self> {
+        context.charge(minpoly.degrees().len() as u64)?;
+        Ok(Self {
+            degrees: minpoly.degrees().to_vec(),
+            coefficients: minpoly.coefficients().to_vec(),
+            index: index as u64,
+        })
+    }
+
+    /// The rational of an identity of degree 1, whose only index is 0.
+    fn rational(&self, context: &mut Context) -> Result<Option<Rational>> {
+        if self.index != 0 {
+            return Ok(None);
+        }
+        match self.coefficients.first() {
+            Some(constant) if self.coefficients.len() > 1 => Ok(Some(constant.negate(context)?)),
+            _ => Ok(Some(Rational::from(0_i64))),
+        }
+    }
+
+    /// The polynomial, of degree at least 2, in `ring` when it is irreducible.
+    /// A factorization that gives up does not show that it is.
+    fn irreducible_polynomial(
+        &self,
+        ring: &PolynomialRing<Rationals>,
+        context: &mut Context,
+    ) -> Result<Option<Polynomial<Rationals>>> {
+        let polynomial = ring.sparse_polynomial(&self.degrees, &self.coefficients, context)?;
+        let factorization = match factor_univariate(ring, &polynomial, context)? {
+            Settled::Value(factorization) => factorization,
+            Settled::State(_) => return Ok(None),
+        };
+        match factorization.factors() {
+            [only] if only.multiplicity() == 1 && only.factor().degree() == polynomial.degree() => {
+                Ok(Some(polynomial))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// The storage cost of a number with this identity apart from its isolating
+    /// data: $(1, 4)$ and the rational for degree 1, and otherwise the index
+    /// and the polynomial. A rational has no isolating data.
+    pub(crate) fn storage(&self) -> Storage {
+        if self.degree() < 2 {
+            let value = match self.coefficients.first() {
+                Some(constant) if self.coefficients.len() > 1 => constant.storage(),
+                _ => Rational::from(0_i64).storage(),
+            };
+            return Storage::new(1, 4).saturating_add(value);
+        }
+        Storage::new(1, bit_length(self.index).saturating_add(4))
+            .saturating_add(sparse_storage_no_var(&self.degrees, &self.coefficients))
+    }
+}
+
+impl RealAlgebraic {
+    /// The minimal polynomial and the index among its real roots.
+    pub(crate) fn identity(&self, context: &mut Context) -> Result<RootIdentity> {
+        match &self.repr {
+            RealAlgebraicRepr::Rational(value) => RootIdentity::of_rational(value, context),
+            RealAlgebraicRepr::Irrational { minpoly, index, .. } => {
+                RootIdentity::of_polynomial(minpoly, *index, context)
+            }
+        }
+    }
+
+    /// The number with this identity, whose index counts the real roots, or
+    /// `None` when the polynomial is reducible or has no such root.
+    ///
+    /// # Errors
+    ///
+    /// `ResourceLimit` when the factorization, the isolation or the number
+    /// exceeds a limit; the request failures of the charges; and
+    /// `Fault(Internal)` for a broken invariant.
+    pub(crate) fn from_identity(
+        identity: &RootIdentity,
+        context: &mut Context,
+    ) -> Result<Option<Self>> {
+        if identity.degree() < 2 {
+            return match identity.rational(context)? {
+                Some(value) => Ok(Some(Self::from_rational(&value, context)?)),
+                None => Ok(None),
+            };
+        }
+        restoring(context, |context| {
+            let ring = PolynomialRing::new(Rationals, "x", context)?;
+            let Some(minpoly) = identity.irreducible_polynomial(&ring, context)? else {
+                return Ok(None);
+            };
+            let isolated = isolate_real_roots(&ring, &minpoly, context)?;
+            let Some((index, root)) = selected(isolated.roots(), identity.index) else {
+                return Ok(None);
+            };
+            let (lower, upper) = root.interval();
+            let number = Self::from_repr(RealAlgebraicRepr::Irrational {
+                minpoly,
+                index,
+                interval: (lower.clone(), upper.clone()),
+            });
+            number.check(context)?;
+            Ok(Some(number))
+        })
+    }
+}
+
+impl ComplexAlgebraic {
+    /// The minimal polynomial and the stored index: that among the real roots
+    /// for a real number and that among all roots otherwise. The index among
+    /// all roots of every number is
+    /// [`index_among_all_roots`](ComplexAlgebraic::index_among_all_roots).
+    pub(crate) fn identity(&self, context: &mut Context) -> Result<RootIdentity> {
+        match (self.as_real(), self.nonreal_minpoly()) {
+            (Some(real), _) => real.identity(context),
+            (None, Some(minpoly)) => {
+                RootIdentity::of_polynomial(minpoly, self.root_index(), context)
+            }
+            (None, None) => Err(internal("a complex number without a representation")),
+        }
+    }
+
+    /// The index among all roots of the minimal polynomial, ordered by real
+    /// and then imaginary part. The number holds it unless it is real and
+    /// irrational; then all roots of the polynomial are isolated to find it.
+    ///
+    /// # Errors
+    ///
+    /// `ResourceLimit` when the isolation exceeds a limit; the request
+    /// failures of the charges; and `Fault(Internal)` for a broken invariant.
+    pub(crate) fn index_among_all_roots(&self, context: &mut Context) -> Result<u64> {
+        let Some(minpoly) = self.as_real().and_then(RealAlgebraic::irrational_minpoly) else {
+            return Ok(self.root_index() as u64);
+        };
+        restoring(context, |context| {
+            let ring = PolynomialRing::new(Rationals, "x", context)?;
+            let roots = isolate_irreducible_complex_roots(&ring, minpoly, context)?;
+            roots
+                .iter()
+                .position(|root| root.as_real().is_some() && root.root_index() == self.root_index())
+                .map(|position| position as u64)
+                .ok_or_else(|| internal("a real root is missing from the list of all roots"))
+        })
+    }
+
+    /// The number with this identity, whose index counts all roots, or `None`
+    /// when the polynomial is reducible or has no such root.
+    ///
+    /// # Errors
+    ///
+    /// As [`RealAlgebraic::from_identity`].
+    pub(crate) fn from_identity(
+        identity: &RootIdentity,
+        context: &mut Context,
+    ) -> Result<Option<Self>> {
+        if identity.degree() < 2 {
+            return match RealAlgebraic::from_identity(identity, context)? {
+                Some(real) => Ok(Some(Self::from_real(&real, context)?)),
+                None => Ok(None),
+            };
+        }
+        restoring(context, |context| {
+            let ring = PolynomialRing::new(Rationals, "x", context)?;
+            let Some(minpoly) = identity.irreducible_polynomial(&ring, context)? else {
+                return Ok(None);
+            };
+            let roots = isolate_irreducible_complex_roots(&ring, &minpoly, context)?;
+            let Some((_, number)) = selected(&roots, identity.index) else {
+                return Ok(None);
+            };
+            number.check(context)?;
+            Ok(Some(number.clone()))
+        })
+    }
+}
+
+/// The result of `operation`, after which the context retains what it did
+/// before.
+fn restoring<T>(
+    context: &mut Context,
+    operation: impl FnOnce(&mut Context) -> Result<T>,
+) -> Result<T> {
+    let mark = context.mark();
+    let result = operation(context);
+    context.restore(mark);
+    result
+}
+
+/// The root of `roots` at `index` with its position, or `None` past the last.
+fn selected<R>(roots: &[R], index: u64) -> Option<(usize, &R)> {
+    let position = usize::try_from(index).ok()?;
+    roots.get(position).map(|root| (position, root))
+}

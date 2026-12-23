@@ -40,6 +40,16 @@ impl<'a> Reader<'a> {
         Self { bytes, position: 0 }
     }
 
+    /// The whole input, read or not.
+    pub(super) const fn input(&self) -> &'a [u8] {
+        self.bytes
+    }
+
+    /// The number of bytes read so far.
+    pub(super) const fn position(&self) -> usize {
+        self.position
+    }
+
     /// The length of the whole input, read or not.
     pub(super) const fn input_length(&self) -> u64 {
         self.bytes.len() as u64
@@ -89,9 +99,15 @@ impl<'a> Reader<'a> {
     }
 
     /// The digits of a varint of at most `cap` digits, least significant
-    /// first. More digits exceed `field`, whose limit no number of `cap + 1`
-    /// digits meets.
-    fn digits(&mut self, cap: u64, field: LimitField, context: &Context) -> Result<&'a [u8]> {
+    /// first. More digits exceed the smaller of `field` and `width`, which no
+    /// number of `cap + 1` digits meets.
+    fn digits(
+        &mut self,
+        cap: u64,
+        field: LimitField,
+        width: u64,
+        context: &Context,
+    ) -> Result<&'a [u8]> {
         let rest = &self.bytes[self.position..];
         let length = match scan_digits(rest, cap) {
             DigitScan::Ended(length) => length,
@@ -99,7 +115,7 @@ impl<'a> Reader<'a> {
             DigitScan::BeyondCap => {
                 // The amount is unknown, since reading stopped: this check
                 // reports it as unbounded and always fails.
-                context.check_bound_at(field, None, None)?;
+                context.check_width_at(field, width, None, None)?;
                 return Err(invalid("a varint has too many digits"));
             }
         };
@@ -110,22 +126,81 @@ impl<'a> Reader<'a> {
         Ok(&rest[..length])
     }
 
-    /// A size, a count or an exponent that `field` limits.
+    /// A size or a count that `field` limits.
     ///
     /// # Errors
     ///
     /// `Fault(InvalidEncoding)` for a truncated or non-canonical varint, and
     /// `ResourceLimit` naming `field` for a number above its limit.
     pub(super) fn size(&mut self, field: LimitField, context: &Context) -> Result<u64> {
-        let limit = context.limits().get(field);
-        let digits = self.digits(digit_count(limit), field, context)?;
+        self.bounded_size(field, u64::MAX, context)
+    }
+
+    /// A size that both `field` and the machine width `width` limit.
+    ///
+    /// # Errors
+    ///
+    /// As [`size`](Reader::size), for a number above the smaller of the two.
+    pub(super) fn bounded_size(
+        &mut self,
+        field: LimitField,
+        width: u64,
+        context: &Context,
+    ) -> Result<u64> {
+        let given = context.limits().get(field);
+        let limit = if width < given { width } else { given };
+        self.amount(limit, 0, field, width, context)
+    }
+
+    /// A count of items that cost at least one node each: at most the nodes
+    /// that `max_nodes` leaves besides the open frames, the temporaries and
+    /// `used` nodes of the value.
+    ///
+    /// # Errors
+    ///
+    /// As [`size`](Reader::size), for `LimitField::Nodes`.
+    pub(super) fn count(&mut self, used: u64, context: &Context) -> Result<usize> {
+        let held = context.retained().nodes.saturating_add(used);
+        let left = context.limits().max_nodes.saturating_sub(held);
+        let count = self.amount(left, used, LimitField::Nodes, u64::MAX, context)?;
+        Ok(count as usize)
+    }
+
+    /// An amount of at most `limit`. A larger one, with the `used` that comes
+    /// on top of it, exceeds the smaller of `field` and `width`.
+    fn amount(
+        &mut self,
+        limit: u64,
+        used: u64,
+        field: LimitField,
+        width: u64,
+        context: &Context,
+    ) -> Result<u64> {
+        let digits = self.digits(digit_count(limit), field, width, context)?;
         let value = digits_value(digits);
         if value <= u128::from(limit) {
             return Ok(value as u64);
         }
-        // The value is above the limit, so this check always fails.
-        context.check_bound_at(field, narrow(value), None)?;
-        Err(invalid("a size is above its limit"))
+        // The sum is above the limit of the field, so this check always fails.
+        let total = narrow(value.saturating_add(u128::from(used)));
+        context.check_width_at(field, width, total, None)?;
+        Err(invalid("an amount is above its limit"))
+    }
+
+    /// An exponent: a sign byte and its magnitude, which `max_exponent` and
+    /// `width`, at most the largest `i64`, limit.
+    ///
+    /// # Errors
+    ///
+    /// As [`integer`](Reader::integer) for the sign, and as
+    /// [`bounded_size`](Reader::bounded_size) for the magnitude.
+    pub(super) fn exponent(&mut self, width: u64, context: &Context) -> Result<i64> {
+        let negative = self.sign()?;
+        let magnitude = self.bounded_size(LimitField::Exponent, width, context)?;
+        check_sign(negative, magnitude == 0)?;
+        // At most the largest i64, so the cast and the negation are exact.
+        let magnitude = magnitude as i64;
+        Ok(if negative { -magnitude } else { magnitude })
     }
 
     /// A natural number of at most `max_integer_bits` bits.
@@ -136,7 +211,7 @@ impl<'a> Reader<'a> {
     /// `ResourceLimit` with `LimitField::IntegerBits` for a larger number.
     pub(super) fn natural(&mut self, context: &Context) -> Result<Integer> {
         let cap = digit_cap(context.limits().max_integer_bits);
-        let digits = self.digits(cap, LimitField::IntegerBits, context)?;
+        let digits = self.digits(cap, LimitField::IntegerBits, u64::MAX, context)?;
         let value = match Integer::from_base255_digits(digits) {
             Some(value) => value,
             None => return Err(invalid("a varint has a digit outside its radix")),
@@ -152,18 +227,23 @@ impl<'a> Reader<'a> {
     /// As [`natural`](Reader::natural), and `Fault(InvalidEncoding)` for a
     /// sign byte other than `0x00` and `0x01` and for a negative zero.
     pub(super) fn integer(&mut self, context: &Context) -> Result<Integer> {
-        let sign = self.byte()?;
-        if sign > 1 {
-            return Err(invalid("a sign byte is neither 0x00 nor 0x01"));
-        }
+        let negative = self.sign()?;
         let magnitude = self.natural(context)?;
-        if sign == 0 {
-            return Ok(magnitude);
+        check_sign(negative, magnitude.is_zero())?;
+        if negative {
+            Ok(magnitude.negated())
+        } else {
+            Ok(magnitude)
         }
-        if magnitude.is_zero() {
-            return Err(invalid("a zero has a negative sign"));
+    }
+
+    /// A sign byte: whether it is that of a negative number.
+    fn sign(&mut self) -> Result<bool> {
+        match self.byte()? {
+            0x00 => Ok(false),
+            0x01 => Ok(true),
+            _ => Err(invalid("a sign byte is neither 0x00 nor 0x01")),
         }
-        Ok(magnitude.negated())
     }
 
     /// A rational in lowest terms: the numerator and the denominator.
@@ -175,6 +255,25 @@ impl<'a> Reader<'a> {
     /// failures of the charge of the reduction.
     pub(super) fn rational(&mut self, context: &mut Context) -> Result<Rational> {
         let numerator = self.integer(context)?;
+        self.fraction(numerator, context)
+    }
+
+    /// A coefficient of a polynomial: a rational that is not 0.
+    ///
+    /// # Errors
+    ///
+    /// As [`rational`](Reader::rational), and `Fault(InvalidEncoding)` for the
+    /// numerator 0, before the denominator is read.
+    pub(super) fn coefficient(&mut self, context: &mut Context) -> Result<Rational> {
+        let numerator = self.integer(context)?;
+        if numerator.is_zero() {
+            return Err(invalid("a coefficient of a polynomial is 0"));
+        }
+        self.fraction(numerator, context)
+    }
+
+    /// The rational with `numerator`, whose denominator is read here.
+    fn fraction(&mut self, numerator: Integer, context: &mut Context) -> Result<Rational> {
         let denominator = self.natural(context)?;
         if denominator.is_zero() {
             return Err(invalid("a fraction has a zero denominator"));
@@ -224,6 +323,15 @@ impl<'a> Reader<'a> {
 /// The fault of an input that ends too early.
 fn truncated() -> Error {
     invalid("the encoded value is truncated")
+}
+
+/// Rejects a zero with the sign byte of a negative number.
+fn check_sign(negative: bool, zero: bool) -> Result<()> {
+    if negative && zero {
+        Err(invalid("a zero has a negative sign"))
+    } else {
+        Ok(())
+    }
 }
 
 /// The fault of a name that is not an identifier.

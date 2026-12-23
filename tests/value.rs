@@ -31,7 +31,8 @@ use kalyx::polynomial::PolynomialRing;
 use kalyx::term::Term;
 use kalyx::value::{
     AtomPayload, BINARY64_DISPLAY_BYTES, BINARY64_STORAGE, Binary64Value, ErasedPolynomial,
-    KIND_BINARY64, KIND_POLYNOMIAL, KindDescriptor, Value, is_finite_bits, truth_from_bool,
+    KIND_BINARY64, KIND_POLYNOMIAL, KindDescriptor, List, Map, MapKey, Record, Text, Tuple, Value,
+    is_finite_bits, truth_from_bool,
 };
 use kalyx::{
     Context, ErrorKind, FaultKind, LimitField, LimitId, LimitScope, Limits, Settled, Truth, parse,
@@ -169,6 +170,13 @@ impl Clone for DeepChainAtom {
 }
 
 impl AtomPayload for DeepChainAtom {
+    fn write_display(&self, out: &mut String, context: &mut Context) -> kalyx::Result<()> {
+        let text = format!("chain({})", self.depth);
+        context.charge_output(text.len() as u64)?;
+        out.push_str(&text);
+        Ok(())
+    }
+
     fn atom_storage(&self) -> Storage {
         let nodes = (self.depth + 1) as u64;
         Storage::new(nodes, nodes.saturating_mul(8))
@@ -297,6 +305,162 @@ fn binary64_value_display_grammar_parses_back() {
     assert!(parse_binary64_display("binary64(0x7ff8000000000000)", &mut c).is_none());
     assert!(parse_binary64_display("binary64(0x3FF8000000000000)", &mut c).is_none());
     assert!(parse_binary64_display("binary64(0x0)", &mut c).is_none());
+}
+
+/// Checks the display of one value built in two ways: the same bytes in two
+/// runs and for both, output charged by the byte, and no text when the output
+/// is one byte or half of it too long.
+fn check_value_display(first: &Value, second: &Value, expected: &str) {
+    let length = expected.len() as u64;
+    for value in [first, first, second] {
+        let mut context = ctx(Limits::new());
+        assert_eq!(value.display(&mut context).unwrap(), expected);
+        assert_eq!(context.output_used(), length);
+        let mut exact = ctx(Limits::new().with_max_output_bytes(length));
+        assert_eq!(value.display(&mut exact).unwrap(), expected);
+        for cap in [0, length / 2, length - 1] {
+            let mut tight = ctx(Limits::new().with_max_output_bytes(cap));
+            let error = value.display(&mut tight).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::ResourceLimit);
+            assert_eq!(
+                error.exceeded().unwrap().id(),
+                &LimitId::Field(LimitField::OutputBytes)
+            );
+            assert!(tight.output_used() <= cap);
+        }
+    }
+}
+
+fn integer_value(n: i64, context: &mut Context) -> Value {
+    let term = Term::number(Rational::from(n), context).unwrap();
+    Value::from_term(term, context).unwrap()
+}
+
+fn text_value(text: &str, context: &mut Context) -> Value {
+    let text = Text::new(text, context).unwrap();
+    Value::from_text(text, context).unwrap()
+}
+
+#[test]
+fn text_value_display_determinism_and_output_bounds() {
+    let c = &mut ctx(Limits::new());
+    let source = "q\"b\\n\nr\rt\tc\u{1}d\u{7f}e\u{85}é😀";
+    let whole = text_value(source, c);
+    // The same string as a slice of a longer one and as a concatenation.
+    let sliced = text_value(&format!("é{source}é"), c);
+    let count = sliced.length(c).unwrap();
+    let sliced = sliced.slice(1, count - 1, c).unwrap();
+    let left = whole.slice(0, 5, c).unwrap();
+    let right = whole.slice(5, count - 2, c).unwrap();
+    let joined = left.concatenate(&right, c).unwrap();
+    let expected = r#""q\"b\\n\nr\rt\tc\u{1}d\u{7f}e\u{85}é😀""#;
+    assert_eq!(expected.len(), 43);
+    check_value_display(&whole, &sliced, expected);
+    check_value_display(&whole, &joined, expected);
+    let empty = text_value("", c);
+    check_value_display(&empty, &whole.slice(3, 3, c).unwrap(), "\"\"");
+}
+
+/// The values `1`, `"é"` and `list(2, 3)`.
+fn display_parts(context: &mut Context) -> [Value; 3] {
+    let inner = [integer_value(2, context), integer_value(3, context)];
+    let inner = List::from_values(&inner, context).unwrap();
+    [
+        integer_value(1, context),
+        text_value("é", context),
+        Value::from_list(inner, context).unwrap(),
+    ]
+}
+
+#[test]
+fn list_value_display_determinism_and_output_bounds() {
+    let c = &mut ctx(Limits::new());
+    let parts = display_parts(c);
+    let make = |parts: &[Value], c: &mut Context| {
+        let list = List::from_values(parts, c).unwrap();
+        Value::from_list(list, c).unwrap()
+    };
+    let whole = make(&parts, c);
+    let (left, right) = (make(&parts[..1], c), make(&parts[1..], c));
+    let joined = left.concatenate(&right, c).unwrap();
+    check_value_display(&whole, &joined, "list(1, \"é\", list(2, 3))");
+    let empty = whole.slice(2, 2, c).unwrap();
+    check_value_display(&make(&[], c), &empty, "list()");
+}
+
+#[test]
+fn tuple_value_display_determinism_and_output_bounds() {
+    let c = &mut ctx(Limits::new());
+    let parts = display_parts(c);
+    let make = |parts: &[Value], c: &mut Context| {
+        let tuple = Tuple::from_values(parts, c).unwrap();
+        Value::from_tuple(tuple, c).unwrap()
+    };
+    let whole = make(&parts, c);
+    let (left, right) = (make(&parts[..2], c), make(&parts[2..], c));
+    let joined = left.concatenate(&right, c).unwrap();
+    check_value_display(&whole, &joined, "tuple(1, \"é\", list(2, 3))");
+    check_value_display(
+        &left.slice(0, 1, c).unwrap(),
+        &make(&parts[..1], c),
+        "tuple(1)",
+    );
+    let empty = whole.slice(0, 0, c).unwrap();
+    check_value_display(&make(&[], c), &empty, "tuple()");
+}
+
+#[test]
+fn record_value_display_determinism_and_output_bounds() {
+    let c = &mut ctx(Limits::new());
+    let mut entries: Vec<(String, Value)> = ["_x", "a", "true"]
+        .map(str::to_owned)
+        .into_iter()
+        .zip(display_parts(c))
+        .collect();
+    let make = |entries: &[(String, Value)], c: &mut Context| {
+        let record = Record::from_entries(entries, c).unwrap();
+        Value::from_record(record, c).unwrap()
+    };
+    let ascending = make(&entries, c);
+    entries.rotate_left(1);
+    let rotated = make(&entries, c);
+    let expected = "record(_x: 1, a: \"é\", true: list(2, 3))";
+    check_value_display(&ascending, &rotated, expected);
+    let empty = make(&[], c);
+    check_value_display(&empty, &empty, "record()");
+}
+
+#[test]
+fn map_value_display_determinism_and_output_bounds() {
+    let c = &mut ctx(Limits::new());
+    let [one, text, list] = display_parts(c);
+    let integer = |n: i64| MapKey::Integer(Integer::from(n));
+    let mut entries = vec![
+        (MapKey::Bool(false), one.clone()),
+        (MapKey::Bool(true), text),
+        (integer(-12), one.clone()),
+        (integer(2), list),
+        (MapKey::Text("2\n".to_owned()), one),
+    ];
+    let make = |entries: &[(MapKey, Value)], c: &mut Context| {
+        let map = Map::from_entries(entries, c).unwrap();
+        Value::from_map(map, c).unwrap()
+    };
+    let ascending = make(&entries, c);
+    entries.reverse();
+    let descending = make(&entries, c);
+    let expected = r#"map(false: 1, true: "é", -12: 1, 2: list(2, 3), "2\n": 1)"#;
+    check_value_display(&ascending, &descending, expected);
+    let empty = make(&[], c);
+    check_value_display(&empty, &empty, "map()");
+
+    // The bits of an integer key are checked before its decimal conversion.
+    let mut narrow = ctx(Limits::new().with_max_integer_bits(3));
+    let error = ascending.display(&mut narrow).unwrap_err();
+    assert_eq!(
+        error.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::IntegerBits)
+    );
 }
 
 fn build_five_ring_polynomials(context: &mut Context) -> [ErasedPolynomial; 5] {
