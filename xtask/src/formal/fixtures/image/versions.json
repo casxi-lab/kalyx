@@ -2,9 +2,9 @@
   "schema": 1,
   "base_image": "ubuntu:noble-20261024.1@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852",
   "aeneas": {
-    "version": "aeneas 4acbb6d+patch-9656c257",
+    "version": "aeneas 4acbb6d+patch-75929e7b",
     "commit": "4acbb6d73abe9082e45cf49ba6d6229a2c7d5836",
-    "patch_sha256": "9656c257a42a96af3b7f1660315b2f3c27212b86bb3fc1a332f127b068d04456",
+    "patch_sha256": "75929e7b9b72bf633028e3bfefa789499727380bbef536ec078dfe6fe06865d0",
     "lake_manifest_sha256": "14e04fb0abf42c95fabccc050f11715f9cb7e86316a26a55a87c89b95a72a5a3",
     "mathlib_commit": "56a005855ea17e0b0958f73ec801ae140b0a1679"
   },
@@ -17,7 +17,7 @@
   },
   "apt": {
     "bubblewrap": "0.9.0-1ubuntu0.3",
-    "git": "1:2.43.0-1ubuntu7.4"
+    "git": "1:2.43.0-1ubuntu7.5"
   },
   "charon": {
     "commit": "6cc2b5f80b7edc2383cba3dab1f1e3b4059aebe2",

@@ -1,6 +1,6 @@
 {
   "schema": 1,
   "repository": "ghcr.io/casxi-lab/krepi-formal",
-  "digest": "sha256:cd3bd69b780538593e4cfe247c45145d82a0c351048bcc21882062537300f013",
-  "revision": "08316d310722d8277604a38e2608d4c9497866fe"
+  "digest": "sha256:a8a4b903a5a388407a4c04b9fc8ba87fe16c67607a4e70c5971c28d5548b01fb",
+  "revision": "a7007e677b34849b25997dc9927bc647cc4fac05"
 }
