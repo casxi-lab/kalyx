@@ -15,7 +15,8 @@ function (`Table.silent`) and the slots that no statement verifies yet
 (`unverifiedSlots`). So the same function gives the set of a changed table, and
 a changed cell that states a false fact cannot leave the set. `falseFacts` holds
 the changes that the statements must reject, one for each registered mutant of
-the code that changes one value of the items or of the identity list.
+the code that changes one value of the items or of the identity list, and
+`otherFalseFacts` one more for each slot of the set in which those have none.
 -/
 
 @[expose] public section
@@ -122,6 +123,36 @@ def falseFacts : List Fact :=
     .cell .sin (.period .noPeriod),
     .cell .abs (.parity .noParity),
     .identity ⟨.expLog, .unconditional, .nonzero, [.exp, .log], 2⟩]
+
+/-- A false label in each of the 18 slots of the verified set in which
+`falseFacts` changes none, so that no slot can state something that holds of
+every record: `asin` with complex arguments; `log` without a side of its cut;
+the value of `log` on the cut of `sqrt`; the range of `asin` for `acos`;
+`acos 1 = π/2`; `atan (-1) = π/4`; `|i| = i`; quarter turns of `exp`; `log` with
+a value at every argument; `log` commuting with conjugation at -1; `acos 0 = 0`;
+no pole of `tan`; the kernel and the binary64 entry of `cos` for `sin`; `asin`
+without the real enclosure; an eligible `tan`, whose derivative is a power of a
+call and not of the operand; `log` as an entire function; and real values of
+`log` at the negative reals. -/
+def otherFalseFacts : List Fact :=
+  [.cell .asin (.support .complex),
+    .cell .log (.closedSide .noCut),
+    .cell .sqrt (.cutValue .logarithm),
+    .cell .acos (.principalRange .closedHalfPi),
+    .cell .acos (.atOne .halfPi),
+    .cell .atan (.atMinusOne .quarterPi),
+    .cell .abs (.atUnit .argument),
+    .cell .exp (.family .quarterTurns),
+    .cell .log (.undefinedPoints .noPoints),
+    .cell .log (.conjugation .onDomain),
+    .cell .acos (.zerosAndPoles .zeroAtOrigin),
+    .cell .tan (.poleExpansion .noPoles),
+    .cell .sin (.kernel .cosine),
+    .cell .asin (.requirement .noRequirement),
+    .cell .tan (.taylorModel .eligible),
+    .cell .sin (.binary64 .cosine),
+    .cell .log (.analyticity .entire),
+    .cell .log (.inference .realOnReals)]
 
 end Kalyx.Spec.Registry
 

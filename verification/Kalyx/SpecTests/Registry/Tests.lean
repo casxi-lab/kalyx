@@ -283,11 +283,18 @@ private meta def unverifiedSlots : Bool :=
 
 #guard unverifiedSlots
 
-/-- Each of the 19 changed registries has a verified set with the changed fact,
-which is not in the verified set of the registry. -/
+/-- Each of the 19 and 18 changed registries has a verified set with the changed
+fact, which is not in the verified set of the registry, and the changed labels
+lie in all 27 slots of the verified set. -/
 private meta def falseFactsAreNew : Bool :=
-  falseFacts.length = 19 &&
-    falseFacts.all fun fact => fact ∈ (registry.replace fact).facts && fact ∉ registry.facts
+  let all := falseFacts ++ otherFalseFacts
+  falseFacts.length = 19 && otherFalseFacts.length = 18 && all.eraseDups.length = 37 &&
+    (all.all fun fact => fact ∈ (registry.replace fact).facts && fact ∉ registry.facts) &&
+    [Slot.domain, .support, .cut, .closedSide, .cutValue, .principalRange, .atZero, .atOne,
+      .atMinusOne, .atUnit, .family, .quarterTurns, .undefinedPoints, .period, .parity, .signRule,
+      .conjugation, .zerosAndPoles, .derivative, .region, .poleExpansion, .kernel, .requirement,
+      .taylorModel, .binary64, .analyticity, .inference].all fun slot =>
+        all.any fun | .cell _ label => label.slot = slot | .identity _ => false
 
 #guard falseFactsAreNew
 

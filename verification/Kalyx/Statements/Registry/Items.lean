@@ -281,11 +281,16 @@ def ExemptSlotsEmpty : Prop :=
   nothing and 11 that no statement verifies, which are those of the slot
   `expansion` and no others;
 * the set follows the table: in every table, not only this one, each label of a
-  filled slot that is neither silent nor in an unverified slot is a fact of the
-  verified set, and so is each identity.
+  filled slot other than `expansion` is a fact of the verified set, and so is
+  each identity. The labels that state nothing are left out, and they are
+  written out here and not read from the function that computes the set:
+  `NoValue` at the four points, `NoFamily`, `NoSignRule`, `SingleValued`,
+  `NotEligible`, and four `NoQuarterTurns` in a record without the family
+  `QuarterTurns`.
 
-It rejects a registered fact that is false, an empty verified set, and a cell
-that leaves the set unnoticed, since these numbers then change. -/
+It rejects a registered fact that is false, an empty verified set, and a set
+that leaves out a label that states a fact, also when a label that states nothing
+takes its place and the numbers stay the same. -/
 def VerifiedFacts : Prop :=
   (∀ fact ∈ registry.facts, fact.Holds) ∧ registry.facts.length = 247 ∧ registry.facts.Nodup ∧
     registry.identities.length = 10 ∧ cells.length = 308 ∧
@@ -294,20 +299,32 @@ def VerifiedFacts : Prop :=
     (registry.cellsOf .unverified).length = 11 ∧
     (∀ key slot, (key, slot) ∈ registry.cellsOf .unverified ↔ slot = .expansion) ∧
     ∀ table : Table,
-      (∀ key slot, slot ∉ exemptSlots → slot ≠ .expansion → table.silent key slot = false →
+      (∀ key slot, slot ∉ exemptSlots → slot ≠ .expansion →
+        table.label key slot ∉
+          [.atZero .noValue, .atOne .noValue, .atMinusOne .noValue, .atUnit .noValue,
+            .family .noFamily, .signRule .noSignRule, .principalRange .singleValued,
+            .taylorModel .notEligible] →
+        ¬(table.label key slot = .quarterTurns
+            ⟨.noQuarterTurns, .noQuarterTurns, .noQuarterTurns, .noQuarterTurns⟩ ∧
+          table.label key .family ≠ .family .quarterTurns) →
         .cell key (table.label key slot) ∈ table.facts) ∧
       ∀ entry ∈ table.identities, .identity entry ∈ table.facts
 
-/-- Nineteen wrong registries, each with one changed label or entry, are
-rejected: the changed fact is in the verified set of the changed table and not
-in that of the registry, and what it states is false.
+/-- 37 wrong registries, each with one changed label or entry, are rejected: the
+changed fact is in the verified set of the changed table and not in that of the
+registry, and what it states is false. The 19 of `falseFacts` are changes that
+registered mutants of the code make, and the 18 of `otherFalseFacts` lie in the
+other slots, so that every slot of the verified set has a false label among them.
 
-It rejects a meaning of a label that holds of every record, and a verified set
-that loses a changed cell, such as a quarter turn of `tan` left out. -/
+It rejects a slot whose labels all hold, whatever the record, or identities that
+all hold, and a verified set that loses a changed cell, such as a quarter turn of
+`tan` left out. -/
 def FalseFactsRejected : Prop :=
-  falseFacts.length = 19 ∧ falseFacts.Nodup ∧
-    ∀ fact ∈ falseFacts,
-      fact ∈ (registry.replace fact).facts ∧ fact ∉ registry.facts ∧ ¬fact.Holds
+  falseFacts.length = 19 ∧ otherFalseFacts.length = 18 ∧ (falseFacts ++ otherFalseFacts).Nodup ∧
+    (∀ fact ∈ falseFacts ++ otherFalseFacts,
+      fact ∈ (registry.replace fact).facts ∧ fact ∉ registry.facts ∧ ¬fact.Holds) ∧
+    ∀ slot, slot ∉ exemptSlots → slot ≠ .expansion →
+      ∃ key label, .cell key label ∈ falseFacts ++ otherFalseFacts ∧ label.slot = slot
 
 end Kalyx.Statements.Registry
 
