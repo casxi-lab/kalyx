@@ -4,11 +4,11 @@
 //! A [`Session`] runs requests as the stateless [`execute`](crate::execute)
 //! does, and keeps the values that `session-set` binds. A symbol of an operand
 //! that the session binds is replaced by its stored term when the operand is
-//! read. The request names the version of the session that it was written
-//! for, and a request for another version fails before it computes anything.
-//! A request computes its whole result on the bindings as they are and only
-//! then commits: a request that fails, is cancelled or ends in a mathematical
-//! state leaves the session as it was.
+//! read. A request names the version of the session that it was written for,
+//! and fails before it computes anything when the session has another. It
+//! computes its whole result on the bindings as they are and only then
+//! commits, so one that fails, is cancelled or ends in a mathematical state
+//! leaves the session as it was.
 //!
 //! ```
 //! use kalyx::command::serialize;
@@ -50,9 +50,6 @@ use crate::{
     Context, Error, FaultKind, LimitAmount, LimitExceeded, LimitField, LimitId, LimitScope,
     Outcome, Request, Result, Settled,
 };
-
-/// The operation that [`Session::define`] runs.
-const SET: &str = "session-set";
 
 /// Named values and the version that counts their changes.
 ///
@@ -99,17 +96,15 @@ impl Session {
         self.bindings.is_empty()
     }
 
-    /// Runs `request` in this session and returns its outcome, whose context
-    /// version must be the [`version`](Session::version) of the session.
+    /// Runs `request`, whose context version must be the
+    /// [`version`](Session::version) of the session.
     ///
     /// The steps are those of the stateless [`execute`](crate::execute) with
-    /// two more: after the operation is found, the entry charges one unit and
-    /// compares the versions, and a mutating operation (`session-set`,
-    /// `session-clear`) that ends in a value is committed at the end, which
-    /// advances the version by one. The committed version is in
-    /// [`Outcome::committed_context_version`]. The commit is done when this
-    /// method returns, and nothing undoes it when the line of the outcome
-    /// does not fit its limits.
+    /// two more: after the operation is found, one unit is charged and the
+    /// versions are compared, and `session-set` and `session-clear` commit a
+    /// value at the end, which advances the version by one and gives the
+    /// outcome its [committed version](Outcome::committed_context_version).
+    /// A commit stays when the line of the outcome does not fit its limits.
     ///
     /// While the request runs, the storage of the bindings counts against
     /// `max_nodes` and `max_storage_bytes`; `session-clear` counts only the
@@ -126,8 +121,7 @@ impl Session {
     /// - `ResourceLimit` naming `max_nodes` or `max_storage_bytes`, at the
     ///   scope `Value`, when the bindings after the commit do not fit.
     pub fn execute(&mut self, request: &Request, context: &mut Context) -> Outcome {
-        let result = self.run(request, context);
-        Outcome::of_session(request, result)
+        Outcome::of(request, self.run(request, context))
     }
 
     /// Binds `name` to the value of `request`: the outcome of
@@ -137,12 +131,10 @@ impl Session {
     ///
     /// # Errors
     ///
-    /// As [`execute`](Session::execute); among them, for the operand of
-    /// index 1, `Fault(Unsupported)` for the reserved names `pi`, `i` and
-    /// `undefined` and `Fault(InvalidBinding)` for a name that is no symbol
-    /// name.
+    /// As [`execute`](Session::execute), and those of `name`, the operand of
+    /// index 1, for a name that [`get`](Session::get) rejects.
     pub fn define(&mut self, name: &str, request: &Request, context: &mut Context) -> Outcome {
-        let mut set = Request::new(SET, &request.variable, &request.input)
+        let mut set = Request::new("session-set", &request.variable, &request.input)
             .with_operand("name", name)
             .with_operand("operation", &request.operation)
             .with_input_version(request.input_version)
@@ -159,13 +151,12 @@ impl Session {
     ///
     /// # Errors
     ///
-    /// The request failures of the charges, first of all that of the one unit
-    /// charged before the version is compared; `Fault(StaleEnvironment)` when
-    /// `expected_version` is not the version of the session; the errors of a
-    /// name that cannot be bound, `Fault(Unsupported)` for a reserved name and
-    /// `Fault(InvalidBinding)` for any other; and `ResourceLimit` for a name
-    /// longer than `max_input_bytes` or a value that exceeds `max_nodes` or
-    /// `max_storage_bytes`.
+    /// The request failures of the unit charged first;
+    /// `Fault(StaleEnvironment)` when `expected_version` is not the version of
+    /// the session; `ResourceLimit` for a name longer than `max_input_bytes`;
+    /// `Fault(Unsupported)` for a reserved name and `Fault(InvalidBinding)` for
+    /// any other name that cannot be bound; and `ResourceLimit` for a value
+    /// that exceeds `max_nodes` or `max_storage_bytes`.
     pub fn get(
         &self,
         name: &str,
@@ -186,11 +177,9 @@ impl Session {
     ///
     /// # Errors
     ///
-    /// The request failures of the charges, first of all that of the one unit
-    /// charged before the version is compared; `Fault(StaleEnvironment)` when
-    /// `expected_version` is not the version of the session; and
-    /// `ResourceLimit` when the list exceeds `max_nodes` or
-    /// `max_storage_bytes`.
+    /// The request failures of the charge and the version in the order of
+    /// [`get`](Session::get), and `ResourceLimit` when the list exceeds
+    /// `max_nodes` or `max_storage_bytes`.
     pub fn list_names(&self, expected_version: u64, context: &mut Context) -> Result<Vec<String>> {
         self.check_version(expected_version, context)?;
         let count = self.bindings.len();
@@ -216,9 +205,8 @@ impl Session {
     /// # Errors
     ///
     /// The errors of the charge, the version and the name in the order of
-    /// [`get`](Session::get), and then `Fault(Internal)`, without a span and
-    /// without a frame, on a session whose version is `u64::MAX`. The session
-    /// stays unchanged.
+    /// [`get`](Session::get), then `Fault(Internal)` on a session whose version
+    /// is `u64::MAX`; the session stays unchanged.
     pub fn remove(
         &mut self,
         name: &str,
@@ -315,16 +303,11 @@ impl Session {
     }
 }
 
-/// Checks that `name` is a name that a session binds: a symbol name that is
-/// not reserved. Checks its length and charges its bytes and one unit more
-/// before it reads them.
-///
-/// # Errors
-///
-/// All without a span: `ResourceLimit` naming `max_input_bytes`, the request
-/// failures of the charge, `Fault(Unsupported)` for the reserved names `pi`,
-/// `i` and `undefined`, and `Fault(InvalidBinding)` for a text that is no
-/// symbol name.
+/// Checks that `name` is a name that a session binds: `Fault(Unsupported)` for
+/// the reserved names `pi`, `i` and `undefined`, and `Fault(InvalidBinding)`
+/// for a text that is no symbol name, both without a span. Checks its length
+/// against `max_input_bytes` and charges its bytes and one unit more before it
+/// reads them.
 pub(crate) fn check_name(name: &str, context: &mut Context) -> Result<()> {
     // `usize` is 64 bits wide on every target of the library.
     let bytes = name.len() as u64;
@@ -348,11 +331,9 @@ pub(crate) fn check_name(name: &str, context: &mut Context) -> Result<()> {
 }
 
 /// Reserves `total`, the storage of the bindings, in `context`, as far as the
-/// limits have room for it, and returns the rest that has none. A session may
-/// hold more than the limits of a later request allow, and the reservation of
-/// all the room makes the first check of storage in that request fail.
-///
-/// The caller restores a mark that it took before, so the token is dropped.
+/// limits have room for it, and returns the rest that has none: a session may
+/// hold more than the limits of a later request allow. The caller restores a
+/// mark that it took before, so the token is dropped.
 fn hold(total: Storage, context: &mut Context) -> Storage {
     let retained = context.retained();
     let limits = context.limits();
@@ -370,9 +351,8 @@ fn hold(total: Storage, context: &mut Context) -> Storage {
 }
 
 /// `error` with the storage `unheld` that [`hold`] found no room for added to
-/// the amount that it reports as required: the sum that the request needs
-/// with all the bindings. A sum that does not fit in a `u64` is reported as
-/// `Bound(u64::MAX)`, as the context does. Any other error stays as it is.
+/// the storage that it reports as required, or `Bound(u64::MAX)` for a sum
+/// that does not fit in a `u64`. Any other error stays as it is.
 fn with_unheld(error: Error, unheld: Storage) -> Error {
     let Some(exceeded) = error.exceeded() else {
         return error;

@@ -141,11 +141,7 @@ pub(super) fn mdiv(
     let divisor_entries = role_entries(table, 2, "missing divisor role table")?;
     let mut divisors = Vec::with_capacity(divisor_entries.len());
     for &entry in divisor_entries {
-        let term = operands::in_operand(
-            operands::read_term(table, entry.text, context),
-            name,
-            entry.index,
-        )?;
+        let term = operands::read_entry(name, table, entry, context)?;
         let poly = operands::in_operand(ring.expand(&term, context), name, entry.index)?;
         divisors.push(poly);
     }
@@ -168,11 +164,7 @@ pub(super) fn mgcd(
     let ring = read_multivariate_ring(name, table, request, context)?;
     let left = read_and_expand_input(name, table, &ring, &request.input, context)?;
     let right_entry = required_entry(table, 2, "missing required right operand")?;
-    let right_term = operands::in_operand(
-        operands::read_term(table, right_entry.text, context),
-        name,
-        right_entry.index,
-    )?;
+    let right_term = operands::read_entry(name, table, right_entry, context)?;
     let right = operands::in_operand(ring.expand(&right_term, context), name, right_entry.index)?;
     let gcd = operands::in_operand(
         algebra::multivariate_gcd(&ring, &left, &right, context),
@@ -211,11 +203,7 @@ pub(super) fn mp_at(
     let value_entries = role_entries(table, 2, "missing value role table")?;
     let mut values = Vec::with_capacity(value_entries.len());
     for &entry in value_entries {
-        let term = operands::in_operand(
-            operands::read_term(table, entry.text, context),
-            name,
-            entry.index,
-        )?;
+        let term = operands::read_entry(name, table, entry, context)?;
         values.push(extract_number(name, entry.index, &term)?);
     }
     let evaluated = operands::in_operand(ring.evaluate(&poly, &values, context), name, 0)?;

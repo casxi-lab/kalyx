@@ -1832,11 +1832,7 @@ fn contains(
         ));
     };
     let set = operands::in_operand(operands::read_set(&request.input, context), name, 0)?;
-    let point_term = operands::in_operand(
-        operands::read_term(table, point_entry.text, context),
-        name,
-        point_entry.index,
-    )?;
+    let point_term = operands::read_entry(name, table, *point_entry, context)?;
     let point = operands::in_operand(
         real_roots::evaluate_algebraic_term(&point_term, context),
         name,
@@ -2249,11 +2245,7 @@ fn read_required_center(
             "missing required center operand",
         ));
     };
-    let center = operands::in_operand(
-        operands::read_term(table, entry.text, context),
-        name,
-        entry.index,
-    )?;
+    let center = operands::read_entry(name, table, *entry, context)?;
     if operands::in_operand(center.has_free_symbol(context), name, entry.index)? {
         return Err(operands::at_operand(
             Error::new(
@@ -2291,11 +2283,7 @@ fn read_required_series_order(
             "missing required order operand",
         ));
     };
-    let term = operands::in_operand(
-        operands::read_term(table, entry.text, context),
-        name,
-        entry.index,
-    )?;
+    let term = operands::read_entry(name, table, *entry, context)?;
     let Some(rat) = term.as_number() else {
         return Err(operands::at_operand(
             Error::new(
@@ -2362,11 +2350,7 @@ fn read_optional_order(
     let Some(entry) = entries.first() else {
         return Ok(1);
     };
-    let term = operands::in_operand(
-        operands::read_term(table, entry.text, context),
-        name,
-        entry.index,
-    )?;
+    let term = operands::read_entry(name, table, *entry, context)?;
     let Some(rat) = term.as_number() else {
         return Err(operands::at_operand(
             Error::new(

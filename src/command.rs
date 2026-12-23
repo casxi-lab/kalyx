@@ -1213,12 +1213,9 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    /// The outcome of `request` run in a session: its result with the version
-    /// that it committed, if it did.
-    pub(crate) fn of_session(
-        request: &Request,
-        result: Result<(Settled<Answer>, Option<u64>)>,
-    ) -> Self {
+    /// The outcome of `request`: its result with the version of the session that
+    /// it committed, if it did.
+    pub(crate) fn of(request: &Request, result: Result<(Settled<Answer>, Option<u64>)>) -> Self {
         let (result, committed_context_version) = match result {
             Ok((settled, committed)) => (Ok(settled), committed),
             Err(error) => (Err(error), None),
@@ -1451,24 +1448,19 @@ impl Outcome {
 /// operation at the index 0, the input, and the request failures of a charge
 /// have the frame of the step that charged, if that step has one.
 pub fn execute(request: &Request, context: &mut Context) -> Outcome {
-    Outcome {
-        input_version: request.input_version,
-        context_version: request.context_version,
-        settings_version: request.settings_version,
-        committed_context_version: None,
-        result: result_of(request, context),
-    }
+    Outcome::of(request, result_of(request, context))
 }
 
-/// The result of `request` outside a session: steps 1 and 2 of its order,
-/// the settings and the operation, then the steps of the operation. An
-/// operation that needs a session fails at step 2, before any charge.
-fn result_of(request: &Request, context: &mut Context) -> Result<Settled<Answer>> {
+/// The result of `request` outside a session, which commits nothing: steps 1
+/// and 2 of its order, then the steps of the operation. An operation that
+/// needs a session fails at step 2, before any charge.
+fn result_of(request: &Request, context: &mut Context) -> Result<(Settled<Answer>, Option<u64>)> {
     let Found { name, operation } = find(request)?;
     if dispatch::requires_session(operation) {
         return Err(dispatch::session_required());
     }
-    dispatch::run(name, operation, request, None, context)
+    let settled = dispatch::run(name, operation, request, None, context)?;
+    Ok((settled, None))
 }
 
 /// The operation of a request, as the dispatch table holds it.
@@ -1488,11 +1480,6 @@ impl Found {
 
 /// Steps 1 and 2 of the order of `request`: checks its settings, then finds
 /// its operation in the dispatch table; charges nothing.
-///
-/// # Errors
-///
-/// `Fault(Unsupported)`, without a span and without a frame, for settings
-/// other than the default and for an unknown operation.
 pub(crate) fn find(request: &Request) -> Result<Found> {
     check_default(&request.settings)?;
     let (name, operation) = dispatch::lookup(&request.operation)?;

@@ -44,8 +44,8 @@ pub(super) const CLEAR_SIGNATURE: Signature = Signature {
 /// the dispatch table. The change is there exactly when a mutating operation
 /// ended in a value.
 ///
-/// The caller restores a mark of the context that it took before the call:
-/// `session-clear` reserves what the session keeps and does not release it.
+/// The caller restores a mark that it took before the call, which gives back
+/// what `session-clear` reserves.
 pub(crate) fn run(
     found: Found,
     request: &Request,
@@ -68,10 +68,8 @@ pub(crate) fn run(
 }
 
 /// `session-set`: the value of the operation that the role `operation`
-/// names, bound to the name of the role `name`. The operation reads the
-/// variable, the input and its own roles from this request, and its errors
-/// carry the entry frame of `session-set`, since that is the operation of the
-/// request.
+/// names, bound to the name of the role `name`. The errors of the operation
+/// carry the entry frame of `session-set`, the operation of the request.
 fn set(
     name: &'static str,
     request: &Request,
@@ -100,11 +98,9 @@ fn set(
 }
 
 /// Steps 3 and 4 of `session-set`: the name to bind, the operation to run
-/// and the table of the roles of that operation, with that name as the one
-/// that is checked before the first operand is read.
+/// and the table of the roles of that operation.
 ///
-/// The position of an entry does not decide which operation reads it, so an
-/// entry before `operation` whose role is not one of `session-set` is kept
+/// An entry before `operation` whose role is not one of `session-set` is kept
 /// and judged when `operation` is read, in the order of the table and with
 /// its own operand index. Without `operation`, that role is reported missing
 /// and the kept entries are not judged.
@@ -156,13 +152,8 @@ fn check_set_table<'a>(
     Ok((target.text, operation, table))
 }
 
-/// The operation named `text` that `session-set` runs: any operation of the
-/// dispatch table that needs no session.
-///
-/// # Errors
-///
-/// `Fault(Unsupported)`, without a span, for a name that the table does not
-/// hold and for an operation that needs a session.
+/// The operation named `text` that `session-set` runs, any operation of the
+/// dispatch table that needs no session; every other name is `Unsupported`.
 fn wrapped_operation(text: &str) -> Result<CommandOperation> {
     let (_, operation) = dispatch::lookup(text)?;
     if dispatch::requires_session(operation) {
@@ -184,12 +175,12 @@ fn get(
     bindings: &Bindings,
     context: &mut Context,
 ) -> Result<Answer> {
-    let table = operands::check_table(name, &GET_SIGNATURE, &request.operands, context)?;
+    let mut table = operands::check_table(name, &GET_SIGNATURE, &request.operands, context)?;
     let Some(&entry) = table.roles[NAME].first() else {
         return Err(missing_entry());
     };
-    operands::check_input_bytes(request, context)?;
-    operands::check_bound_name(name, entry, context)?;
+    table.bound_name = Some(entry);
+    operands::start(name, &table, request, context)?;
     let Some(value) = bindings.get(entry.text) else {
         return Err(operands::at_operand(
             Error::new(
@@ -222,26 +213,22 @@ fn get(
 /// same, as [`Session::remove`](crate::session::Session::remove) does.
 ///
 /// Only what the session keeps is held against the limits while the answer
-/// is built, so a session over the limits of a request can be cleared by it.
-/// When even that does not fit, nothing is held, and the check of step 9
-/// reports it.
+/// is built, and nothing when even that does not fit, which step 9 reports.
+/// So a session over the limits of a request can be cleared by it.
 fn clear(
     name: &'static str,
     request: &Request,
     bindings: &Bindings,
     context: &mut Context,
 ) -> Result<(Settled<Answer>, Option<Change>)> {
-    let table = operands::check_table(name, &CLEAR_SIGNATURE, &request.operands, context)?;
-    operands::check_input_bytes(request, context)?;
-    let (removed, change) = match table.roles[NAME].first() {
-        Some(&entry @ Entry { text, .. }) => {
-            operands::check_bound_name(name, entry, context)?;
-            let removed = match bindings.get(text) {
-                Some(_) => 1,
-                None => 0,
-            };
-            (removed, Change::Remove(String::from(text)))
-        }
+    let mut table = operands::check_table(name, &CLEAR_SIGNATURE, &request.operands, context)?;
+    table.bound_name = table.roles[NAME].first().copied();
+    operands::start(name, &table, request, context)?;
+    let (removed, change) = match table.bound_name {
+        Some(Entry { text, .. }) => (
+            u64::from(bindings.get(text).is_some()),
+            Change::Remove(String::from(text)),
+        ),
         None => (bindings.len() as u64, Change::Clear),
     };
     // The caller gives the reservation back when it restores its mark.

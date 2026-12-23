@@ -18,16 +18,12 @@
 //! roles.
 //!
 //! This module is the one place of the command entry that reads the text of
-//! an operand with the grammar: every operation reads its operands with
-//! [`read`], [`read_term`], [`read_condition`], [`read_function`],
-//! [`FunctionText`], [`read_unbound_term`], [`read_set`], [`read_field`] and
-//! [`read_scope`]. In a session, the first five replace each free symbol that
-//! the session binds by its stored term, once and all at the same time; the
-//! others read names or sets, which no binding enters. A [`Table`] carries
-//! the bindings of the session, and no bindings outside a session, where
-//! these functions do and charge what the parser does and charges. Whatever
-//! else a session brings to the reading of an operand, such as its user
-//! functions, belongs here and in the table.
+//! an operand with the grammar. In a session, the functions that take the
+//! [`Table`], which carries the bindings, replace each free symbol that the
+//! session binds by its stored term, once and all at the same time; no binding
+//! enters what the others read. Outside a session they do and charge what the
+//! parser does and charges. What else a session brings to the reading of an
+//! operand, such as its user functions, belongs here and in the table.
 
 use crate::assumptions::Assumptions;
 use crate::coefficient::NumberField;
@@ -81,8 +77,8 @@ pub(super) struct Table<'a> {
     /// The bindings of the session that runs the request, or `None` for the
     /// stateless entry.
     pub(super) bindings: Option<&'a Bindings>,
-    /// The entry with the name that `session-set` binds, checked by
-    /// [`start`] before the first operand is read.
+    /// The entry with the name of a session operation, which [`start`] checks
+    /// before the first operand is read.
     pub(super) bound_name: Option<Entry<'a>>,
 }
 
@@ -166,10 +162,6 @@ pub(super) fn empty_roles<'a>(signature: &Signature) -> Vec<Vec<Entry<'a>>> {
 
 /// The first part of step 3 for the entry at the position `entry` of the
 /// operand table: charges its unit and returns its operand index.
-///
-/// # Errors
-///
-/// The request failures of the charge, with the entry frame of the entry.
 pub(super) fn charge_entry(name: &'static str, entry: usize, context: &mut Context) -> Result<u64> {
     // `usize` is 64 bits wide on every target of the library.
     let index = (entry as u64).saturating_add(1);
@@ -178,12 +170,8 @@ pub(super) fn charge_entry(name: &'static str, entry: usize, context: &mut Conte
 }
 
 /// The second part of step 3 for the entry `operand` of the operand index
-/// `index`: adds it to the entries `roles` of the role of `signature` that it
-/// names; charges nothing.
-///
-/// # Errors
-///
-/// The faults of step 3, as [`check_table`].
+/// `index`, with its faults: adds it to the entries `roles` of the role of
+/// `signature` that it names; charges nothing.
 pub(super) fn take_entry<'a>(
     name: &'static str,
     signature: &Signature,
@@ -225,12 +213,8 @@ pub(super) fn take_entry<'a>(
     Ok(())
 }
 
-/// Step 4 for the required roles of `signature`, in its order, against their
+/// Step 4, with its errors, for the required roles of `signature` and their
 /// entries `roles`.
-///
-/// # Errors
-///
-/// As step 4 of [`check_table`].
 pub(super) fn check_required(
     signature: &Signature,
     roles: &[Vec<Entry<'_>>],
@@ -317,13 +301,9 @@ fn byte_sum(lengths: &[u64]) -> Option<u64> {
 }
 
 /// Step 6 of the order of a request, [`check_input_bytes`], and the start of
-/// step 7: the check of the name that `session-set` binds. Every operation
-/// that reads an operand calls it before the first one, so that name is
-/// checked before anything is computed.
-///
-/// # Errors
-///
-/// The error of the byte sum, and the errors of [`check_bound_name`].
+/// step 7: the check of the name of a session operation, whose errors carry
+/// the entry frame of `name` at the entry of that name. Every operation calls
+/// it before it reads its first operand, so nothing is computed before.
 pub(super) fn start(
     name: &'static str,
     table: &Table<'_>,
@@ -331,30 +311,21 @@ pub(super) fn start(
     context: &mut Context,
 ) -> Result<()> {
     check_input_bytes(request, context)?;
-    match table.bound_name {
-        Some(entry) => check_bound_name(name, entry, context),
-        None => Ok(()),
-    }
+    let Some(Entry { index, text }) = table.bound_name else {
+        return Ok(());
+    };
+    in_operand(crate::session::check_name(text, context), name, index)
 }
 
-/// Checks that the text of `entry` is a name that a session binds; charges
-/// its bytes and one unit more first.
-///
-/// # Errors
-///
-/// The errors of [`crate::session::check_name`] and the request failures of
-/// the charge, each with the entry frame of the operation `name` at the index
-/// of the entry.
-pub(super) fn check_bound_name(
+/// [`read_term`] for the text of `entry`, with the entry frame of the
+/// operation `name` at the index of the entry on an error.
+pub(super) fn read_entry(
     name: &'static str,
+    table: &Table<'_>,
     entry: Entry<'_>,
     context: &mut Context,
-) -> Result<()> {
-    in_operand(
-        crate::session::check_name(entry.text, context),
-        name,
-        entry.index,
-    )
+) -> Result<Term> {
+    in_operand(read_term(table, entry.text, context), name, entry.index)
 }
 
 /// Reads `text` as an expression with the start symbol `input`, then replaces
@@ -372,11 +343,8 @@ pub(super) fn read_term(table: &Table<'_>, text: &str, context: &mut Context) ->
 }
 
 /// Reads `text` as a condition with the start symbol `condition_input`, then
-/// replaces the symbols that the session of `table` binds.
-///
-/// # Errors
-///
-/// As [`read_term`], with the errors of `parse_condition`.
+/// replaces the symbols that the session of `table` binds, with the errors of
+/// `parse_condition` and of the replacement, as [`read_term`].
 pub(super) fn read_condition(table: &Table<'_>, text: &str, context: &mut Context) -> Result<Term> {
     let condition = syntax::parse_condition(text, context)?;
     replace_bound(table, condition, context)
@@ -384,40 +352,23 @@ pub(super) fn read_condition(table: &Table<'_>, text: &str, context: &mut Contex
 
 /// Reads `text` as an expression in which the names are not those of the
 /// session, such as the generator `a` of a number field.
-///
-/// # Errors
-///
-/// The errors of `parse`.
 pub(super) fn read_unbound_term(text: &str, context: &mut Context) -> Result<Term> {
     syntax::parse(text, context)
 }
 
-/// Reads `text` as a real set with the start symbol `set_input`, whose end
-/// points the parser evaluates, so a name in them is not replaced.
-///
-/// # Errors
-///
-/// The errors of `parse_real_set`.
+/// Reads `text` as a real set, whose end points the parser evaluates, so a
+/// name in them is not replaced.
 pub(super) fn read_set(text: &str, context: &mut Context) -> Result<RealSet> {
     syntax::parse_real_set(text, context)
 }
 
-/// Reads `text` as a number field with the start symbol `field_input`, whose
-/// only name is its own variable.
-///
-/// # Errors
-///
-/// The errors of `parse_number_field`.
+/// Reads `text` as a number field, whose only name is its own variable.
 pub(super) fn read_field(text: &str, context: &mut Context) -> Result<NumberField> {
     syntax::parse_number_field(text, context)
 }
 
-/// Reads `text` as assumptions with the start symbol `scope_input`, whose
-/// names are the symbols that the facts are about.
-///
-/// # Errors
-///
-/// The errors of `parse_scope`.
+/// Reads `text` as the assumptions of a scope, whose names are the symbols
+/// that the facts are about.
 pub(super) fn read_scope(text: &str, context: &mut Context) -> Result<Assumptions> {
     syntax::parse_scope(text, context)
 }
@@ -432,29 +383,20 @@ pub(super) struct FunctionText<'a> {
 impl<'a> FunctionText<'a> {
     /// Reads `text` as an expression with the start symbol `input`, without
     /// building a value.
-    ///
-    /// # Errors
-    ///
-    /// The errors of the parser, each with its span into `text`.
     pub(super) fn read(text: &'a str, context: &mut Context) -> Result<Self> {
         let tree = syntax::read_tree(text, context)?;
         Ok(Self { text, tree })
     }
 
-    /// The function value of the text under the assumptions `scope`, in which
-    /// the symbols that the session of `table` binds are replaced by their
-    /// stored terms.
+    /// The function value of the text under the assumptions `scope`, with the
+    /// symbols that the session of `table` binds replaced by their stored terms.
     ///
     /// The value is built from the text first, so a part of the text that
     /// cancels keeps its domain condition, and the stored terms then enter
     /// both the term and the condition. The assumptions are about the symbols
-    /// of the value after the replacement and stay as they are given.
-    ///
-    /// # Errors
-    ///
-    /// The errors of [`FunctionValue::parse`] and of
-    /// [`FunctionValue::substitute`], and `Fault(Unsupported)`, without a
-    /// span, for a name bound to a value that is no term.
+    /// of the value after the replacement and stay as they are given. The
+    /// errors are those of [`FunctionValue::parse`], then of [`bound_terms`] and
+    /// [`FunctionValue::substitute`], the latter without a span.
     pub(super) fn build(
         self,
         table: &Table<'_>,
@@ -494,10 +436,6 @@ impl<'a> FunctionText<'a> {
 
 /// Reads `text` as a function value without assumptions: both steps of
 /// [`FunctionText`] at once.
-///
-/// # Errors
-///
-/// As the steps of [`FunctionText`].
 pub(super) fn read_function(
     table: &Table<'_>,
     text: &str,
@@ -519,13 +457,9 @@ fn replace_bound(table: &Table<'_>, term: Term, context: &mut Context) -> Result
 }
 
 /// The free symbols of `term` that the session of `table` binds, with their
-/// stored terms, in the byte order of the names. Charges the walk of `term`
-/// and, for each free symbol, its bytes and one unit before it is looked up.
-///
-/// # Errors
-///
-/// `Fault(Unsupported)`, without a span, for a name bound to a value that is
-/// no term, and the request failures of the charges.
+/// stored terms, in the byte order of the names; `Fault(Unsupported)` for a
+/// name bound to a value that is no term. Charges the walk of `term` and, for
+/// each free symbol, its bytes and one unit before it is looked up.
 fn bound_terms(
     table: &Table<'_>,
     term: &Term,
@@ -580,8 +514,7 @@ pub(super) fn read(
         let mut terms = Vec::with_capacity(entries.len());
         let mut entry = 0;
         while entry < entries.len() {
-            let Entry { index, text } = entries[entry];
-            terms.push(in_operand(read_term(table, text, context), name, index)?);
+            terms.push(read_entry(name, table, entries[entry], context)?);
             entry += 1;
         }
         roles.push(terms);
