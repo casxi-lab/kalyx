@@ -210,12 +210,24 @@ after the design rules of the architecture: no code and no test is taken
 over from the earlier implementation, which served as a reference, so
 [PORTING](../../../PORTING.md) has no row for it. Its first callers are the
 command-line program, `src/main.rs`, and the calculator job of krepi,
-built from a pinned commit of the library. The operations of this release
-read no role of the operand table, so every entry of a table is an unknown
-role, and no answer of this release is written as an `answer` line; the
-signatures with roles, the check of required and repeated roles, the byte
-sum of the operands, the `answer` line and the nested frames are reached by
-the unit tests of `src/command/tests.rs`.
+built from a pinned commit of the library.
+
+The dispatch table holds 69 operations, and its
+[index](#the-dispatch-table) gives the roles and the result of each:
+
+- 45 operations read roles of the operand table. 40 of them require at least
+  one role; `count-roots`, `fexpr`, `f-refine`, `f-diff` and `f-subs` read
+  only roles that a request may leave out. The other 24 operations read no
+  role, so every entry of their table is an unknown role.
+- 14 operations return only terms, which are written as `value` lines. The
+  other 55 return values of other kinds, written as `answer` lines. `factor`,
+  `apart` and `approx` may also return a state, written as a `state` line.
+- `alg-at`, `contains`, `field-value`, `rel-and`, `rel-or` and `rel-not`
+  enter a nested category of [the fallback line](#the-fallback-line).
+
+Sessions, user functions, the fifth field of line mode and the interactive
+REPL are not implemented yet; [current deviations](#current-deviations)
+states what the code does today.
 
 ## Scope
 
@@ -276,8 +288,12 @@ The module `kalyx::command` holds the component, and the crate root
 re-exports `Request`, `Outcome` and `execute`. `Operand`, `Answer`,
 `DivremAnswer`, `GcdexAnswer`, `QueryAnswer`, `MultivariatePolynomialAnswer`,
 `RealBallAnswer`, `ComplexBallAnswer`, `Settings` and `serialize` are
-reached through `kalyx::command` and are not in the crate root. `CauseFrame`, the record of a cause frame, belongs to the
-[errors](../errors/contract.md), whose public items the crate root
+reached through `kalyx::command` and are not in the crate root. So are the
+types `OperationMeta`, `RoleMeta` and `RolePresence` and the functions
+`operations` and `operation`, which read the dispatch table; the
+[metadata API](../cli/contract.md#read-only-dispatch-table-metadata-api)
+states what they give. `CauseFrame`, the record of a cause frame, belongs to
+the [errors](../errors/contract.md), whose public items the crate root
 re-exports.
 
 - `Request`, a `#[non_exhaustive]` record with `Clone`, `Debug`, `PartialEq`
@@ -1963,11 +1979,16 @@ baseline.
 
 The component is at tier A1 with no upgrade to A3 planned, so the provable
 subset of Rust is not required of it. It is written in that style where the
-style costs nothing: the lookup of an operation and of a role, the checks of
-the operand table, the byte sum, the reading of the operands, the location
-and the escaping are index loops, `match` takes the place of combinators
-with closures, no function item is passed as a value and no closure as a
-callback (R1 to R4), the enumeration of the operations has the name
+style costs nothing: the lookup of the operation of a request and of a role,
+the checks of the operand table, the byte sum, the reading of the operands
+that `parse` reads, the location and the escaping are index loops without
+closures. Other parts of the component pass closures and function items as
+values, which R1 and R4 of the subset exclude: the writers of the `answer`
+lines in `src/command/line.rs` take the formatters of a text, a condition
+and a decimal approximation as closures, and the lookup of the metadata and
+the readers of single operands give them to methods of iterators, strings and
+options. The component calls neither `Iterator::any` nor `Iterator::flatten`
+(R2 and R3), the enumeration of the operations has the name
 `CommandOperation`, unique in kalyx, and no public enumeration is named
 `Kind`, `State` or `Outcome` (R6); `Outcome` is a structure. The lines are
 built with `Vec<u8>`, `String` and the decimal formatting of `u64`, and the
@@ -1977,4 +1998,74 @@ has been extracted.
 
 ## Current deviations
 
-None: the code and the tests follow every rule above.
+Four parts of this contract are planned for release 0.3 and not implemented
+yet:
+
+- **Sessions.** [Interface](#interface),
+  [the request and its order](#the-request-and-its-order),
+  [the dispatch table](#the-dispatch-table), [the outcome](#the-outcome),
+  [the output lines](#output-lines) and the sections after them that name
+  `Session::execute` state the rules. The library has no module
+  `kalyx::session`, so it has no `Session`, no `Session::execute` and none of
+  its other methods. Every request runs through `execute`, without step 2b and
+  step 9: nothing is committed, no error has the kind `StaleEnvironment`, and
+  no binding or assumption of a session counts against `max_nodes` or
+  `max_storage_bytes`. `Outcome` has no accessor
+  `committed_context_version()`, and `serialize` writes the five other kinds
+  of lines and no `committed` line, so the test of
+  [CMD-R11](#cmd-r11) for the kinds of lines covers those five. The
+  dispatch table holds none of the eight session-only operations, `assume`,
+  `assumptions`, `call`, `fn`, `session-clear`, `session-get`, `session-set`
+  and `session-vars`: a request that names one fails at step 2 as every
+  unknown operation does, with `Fault(Unsupported)` and the message that lists
+  the operations of the table instead of the fixed text of step 2.
+- **User functions.** [The fallback line](#the-fallback-line) and
+  [Table 2](#table-2-the-limits-and-who-enforces-them) state how their calls
+  use `max_frames`. No operation defines or calls one.
+- **The fifth field of line mode.** [Unified exit codes](#unified-exit-codes)
+  gives a line of up to five fields to the program, which reads up to four. A
+  line with a fifth field, also an empty one, is not a request and has the
+  status `2`.
+- **The interactive REPL.** [Unified exit codes](#unified-exit-codes) states
+  the statuses of the REPL and of a `kalyx repl` that does not find
+  `kalyx-repl`. Neither exists yet: `kalyx repl` is an operation without
+  an input, a usage error with the status `2`, and `kalyx repl INPUT` a
+  request for an unknown operation, with the status `1`.
+
+Two rules do not say what the code does. The code stands, and a later change
+corrects the rules:
+
+- **`max_frames`.** [Table 2](#table-2-the-limits-and-who-enforces-them) says
+  that the operations of releases 0.1 and 0.2 open no frame. They open frames
+  with `enter_frame` in the greatest common divisor of polynomials, for the
+  map of a polynomial into a prime field and, with several variables, for each
+  level of the recursion, and in the factorization in several variables. A
+  request that reaches one of these steps while `max_frames` frames are open
+  fails with `ResourceLimit` naming `Field(max_frames)`. Two kinds of requests
+  reach them:
+  - Requests of `gcd`, `squarefree`, `factor`, `apart`, `rat-diff` and `at`;
+    `roots`, `count-roots` and `refine`; `mgcd` and `mfactor`; `alg`,
+    `alg-root`, `radical`, `alg-compare`, `minpoly` and `alg-at`; `complex`,
+    `complex-roots`, `complex-root`, `conjugate`, `norm2`, `principal-root`,
+    `complex-minpoly`, `complex-at`, `complex-equal`, `complex-real` and
+    `complex-imag`; `ineq`, `rel-and`, `rel-or` and `rel-not`; `interval`,
+    `set`, `set-union`, `set-intersect`, `set-difference`, `set-complement`
+    and `contains`; and `number-field`. Whether a request of these 40
+    operations reaches them depends on its operands: `gcd` of `x` and `x`
+    does, and `gcd` of `x` and `3` does not.
+  - Requests of every operation but `poly-ring`, `eval`, `expand` and `diff`
+    included, when an operand holds a literal `root(p, k)`, `croot(p, k)` or
+    `field(p, k)` with a polynomial `p` of degree 2 or more, which the parser
+    isolates and factors as it reads it.
+
+  `mgcd` and `mfactor` nest these frames; every other request has at most one
+  open at a time, so `max_frames` of 1 is enough for it.
+- **An empty input.** [A missing operand](#a-missing-operand) and
+  [CMD-R06](#cmd-r06) say that an empty input fails for every operation.
+  `poly-ring` reads its two roles and not its input, as its row of the index
+  states, so it returns its ring with an empty input too. Every other
+  operation follows the rule.
+
+The deviations that [the fallback line](#the-fallback-line) asks for here are
+the examples and the generated requests that a nested category lacks. None:
+every operation of the four categories has both.
