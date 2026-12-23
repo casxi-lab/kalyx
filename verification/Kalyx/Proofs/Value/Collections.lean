@@ -99,27 +99,27 @@ private theorem compareChars_lt_trans :
             simp only [hde, hed, ite_false]
             exact compareChars_lt_trans cs ds es h1 h2
 
-private theorem compareString_swap (a b : String) :
+public theorem compareString_swap (a b : String) :
     (compareString a b).swap = compareString b a :=
   compareChars_swap a.toList b.toList
 
-private theorem compareString_eq_iff (a b : String) :
+public theorem compareString_eq_iff (a b : String) :
     compareString a b = .eq <-> a = b := by
   rw [compareString, compareChars_eq_iff]
   exact Iff.intro String.ext (congrArg String.toList)
 
-private theorem compareString_lt_trans {a b c : String}
+public theorem compareString_lt_trans {a b c : String}
     (h1 : compareString a b = .lt) (h2 : compareString b c = .lt) :
     compareString a c = .lt :=
   compareChars_lt_trans a.toList b.toList c.toList h1 h2
 
-private theorem stringLt_irrefl (a : String) : Not (stringLt a a) := by
+public theorem stringLt_irrefl (a : String) : Not (stringLt a a) := by
   intro h
   have heq : compareString a a = .eq := (compareString_eq_iff a a).mpr rfl
   rw [stringLt, heq] at h
   cases h
 
-private theorem stringLeDec_total (a b : String) :
+public theorem stringLeDec_total (a b : String) :
     (stringLeDec a b || stringLeDec b a) = true := by
   simp only [stringLeDec]
   cases h : compareString a b
@@ -128,7 +128,7 @@ private theorem stringLeDec_total (a b : String) :
   . rw [<- compareString_swap a b, h]
     simp
 
-private theorem stringLeDec_trans {a b c : String}
+public theorem stringLeDec_trans {a b c : String}
     (h1 : stringLeDec a b = true) (h2 : stringLeDec b c = true) :
     stringLeDec a c = true := by
   simp only [stringLeDec, bne_iff_ne, ne_eq] at h1 h2
@@ -166,11 +166,11 @@ private theorem int_compare_eq_iff (a b : Int) : compare a b = .eq <-> a = b := 
   simp only [compare, compareOfLessAndEq]
   split_ifs <;> simp <;> omega
 
-private theorem int_compare_lt_iff (a b : Int) : compare a b = .lt <-> a < b := by
+public theorem int_compare_lt_iff (a b : Int) : compare a b = .lt <-> a < b := by
   simp only [compare, compareOfLessAndEq]
   split_ifs <;> simp <;> omega
 
-private theorem mapKey_cmp_swap (a b : MapKey) : (MapKey.cmp a b).swap = MapKey.cmp b a := by
+public theorem mapKey_cmp_swap (a b : MapKey) : (MapKey.cmp a b).swap = MapKey.cmp b a := by
   cases a <;> cases b
   . exact compareBool_swap _ _
   . rfl
@@ -182,7 +182,7 @@ private theorem mapKey_cmp_swap (a b : MapKey) : (MapKey.cmp a b).swap = MapKey.
   . rfl
   . exact compareString_swap _ _
 
-private theorem mapKey_cmp_eq_iff (a b : MapKey) : MapKey.cmp a b = .eq <-> a = b := by
+public theorem mapKey_cmp_eq_iff (a b : MapKey) : MapKey.cmp a b = .eq <-> a = b := by
   cases a <;> cases b
   . simp [MapKey.cmp, compareBool_eq_iff]
   . simp [MapKey.cmp, MapKey.tag, compare, compareOfLessAndEq]
@@ -194,7 +194,7 @@ private theorem mapKey_cmp_eq_iff (a b : MapKey) : MapKey.cmp a b = .eq <-> a = 
   . simp [MapKey.cmp, MapKey.tag, compare, compareOfLessAndEq]
   . simp [MapKey.cmp, compareString_eq_iff]
 
-private theorem mapKey_lt_trans {a b c : MapKey}
+public theorem mapKey_lt_trans {a b c : MapKey}
     (h1 : MapKey.lt a b) (h2 : MapKey.lt b c) : MapKey.lt a c := by
   simp only [MapKey.lt] at h1 h2
   simp only [MapKey.lt]
@@ -229,13 +229,13 @@ private theorem mapKey_lt_trans {a b c : MapKey}
   . simp [MapKey.cmp, MapKey.tag, compare, compareOfLessAndEq] at h2
   . exact compareString_lt_trans h1 h2
 
-private theorem mapKey_lt_irrefl (a : MapKey) : Not (MapKey.lt a a) := by
+public theorem mapKey_lt_irrefl (a : MapKey) : Not (MapKey.lt a a) := by
   intro h
   have heq : MapKey.cmp a a = .eq := (mapKey_cmp_eq_iff a a).mpr rfl
   rw [MapKey.lt, heq] at h
   cases h
 
-private theorem mapKey_leDec_total (a b : MapKey) :
+public theorem mapKey_leDec_total (a b : MapKey) :
     (MapKey.leDec a b || MapKey.leDec b a) = true := by
   simp only [MapKey.leDec]
   cases h : MapKey.cmp a b
@@ -244,7 +244,7 @@ private theorem mapKey_leDec_total (a b : MapKey) :
   . rw [<- mapKey_cmp_swap a b, h]
     simp
 
-private theorem mapKey_leDec_trans {a b c : MapKey}
+public theorem mapKey_leDec_trans {a b c : MapKey}
     (h1 : MapKey.leDec a b = true) (h2 : MapKey.leDec b c = true) :
     MapKey.leDec a c = true := by
   simp only [MapKey.leDec, bne_iff_ne, ne_eq] at h1 h2
@@ -293,7 +293,7 @@ private theorem pairwise_strict_of_le_nodup {K : Type} {cmp : K -> K -> Ordering
     . exact absurd ((heq k x).mp hc) hne
     . exact absurd hc h1
 
-private theorem eq_of_perm_pairwise_strict {E K : Type} (key : E -> K)
+public theorem eq_of_perm_pairwise_strict {E K : Type} (key : E -> K)
     (lt : K -> K -> Prop)
     (hirrefl : forall k, Not (lt k k))
     (htrans : forall a b c, lt a b -> lt b c -> lt a c) :
