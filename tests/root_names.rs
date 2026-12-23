@@ -26,14 +26,22 @@
 //!
 //! Two last checks hold the reading of the command-line options in one
 //! function of `src/main.rs`. The first reads the same files with their
-//! string literals: a literal that is the name of an option or starts with one
-//! and `=`, as in `--work=`, stands in no other item under `src/`, and neither
-//! does one that is exactly `--`, which a parser strips from an argument or
-//! puts before a name, or that starts with `--{`, a format that builds a name.
-//! A parser that removes the dashes in another way, such as
-//! `trim_start_matches('-')` or a slice from the third byte, is not seen, nor
-//! is an option name put together from other parts or written with escapes. The
-//! second looks for `args_os` and `args` of `std::env` by name: only `main`
+//! string literals. A literal without white space that is exactly `--`, or
+//! starts with `--` and a letter or `{`, is taken for the name of an option,
+//! whether or not the program has that option: `--work`, `--work=`, `--wor`, the
+//! `--` that a parser strips from an argument or puts before a name, and the
+//! format `--{name}`. So is `-h`, alone or before `=`. No other item under
+//! `src/` holds such a literal, and the names that the function holds are
+//! exactly those that `OPTIONS` lists, so an option is added to both or the
+//! check fails. A message or a usage text has white space and does not count.
+//!
+//! The first check does not see a parser that removes the dashes without a
+//! literal `--`, by the character as in `trim_start_matches('-')`, by one dash
+//! at a time or by a slice of the bytes from the third on; a name written with
+//! escapes, put together from parts without `--` or handed over by the caller;
+//! a name inside a text with white space; or a short option other than `-h`.
+//!
+//! The second looks for `args_os` and `args` of `std::env` by name: only `main`
 //! reads the arguments of the process, so another function gets them only when
 //! it is handed them. It sees the glob `env::*` but not one in braces or
 //! through another name of the module. Neither check follows the arguments
@@ -61,7 +69,7 @@ const ENUMS: &str = include_str!("../api/public-enums.txt");
 /// convention 3 of the public API conventions lists with their reasons.
 const EXCEPTIONS: [&str; 1] = ["ZeroTest"];
 
-/// The names of the options of the command-line program.
+/// The names of the options of the command-line program, in byte order.
 const OPTIONS: [&str; 8] = [
     "--deadline",
     "--help",
@@ -770,22 +778,23 @@ fn items(source: &str) -> Result<Vec<(String, Vec<Token>)>, String> {
     Ok(items)
 }
 
-/// Whether the string literal `text` names an option or serves to take a name
-/// apart or to build one: it is exactly the name, starts with the name and `=`,
-/// is exactly `--`, or starts with `--{`, as in `format!("--{name}")`. A message
-/// or a usage text that mentions an option inside a longer text does not count.
+/// Whether the string literal `text` names an option, of the program or not,
+/// or serves to take a name apart or to build one: it has no white space and
+/// is exactly `--` or starts with `--` and a letter or `{`, or it is `-h`, alone
+/// or before `=`. A message or a usage text that mentions an option has white
+/// space and does not count.
 fn names_option(text: &str) -> bool {
-    text == "--"
-        || text.starts_with("--{")
-        || OPTIONS.iter().any(|option| {
-            text.strip_prefix(option)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
-        })
+    let long = text.strip_prefix("--").is_some_and(|rest| {
+        rest.is_empty() || rest.starts_with(|first: char| first == '{' || first.is_alphabetic())
+    });
+    (long && !text.contains(char::is_whitespace)) || text == "-h" || text.starts_with("-h=")
 }
 
-/// Checks that one function of `src/main.rs` holds every option name, and
-/// that no other item of `files` holds a literal that names an option; returns
-/// the name of the function.
+/// Checks that one function of `src/main.rs` holds the option names, that they
+/// are exactly those of `OPTIONS`, and that no other item of `files` holds a
+/// literal that names an option; returns the name of the function. Of the
+/// literals of the function, `--` and those with `=` or `{` are no names of
+/// their own and are not compared.
 fn option_function(files: &[(String, String)]) -> Result<String, String> {
     let mut places = Vec::new();
     for (file, source) in files {
@@ -807,7 +816,7 @@ fn option_function(files: &[(String, String)]) -> Result<String, String> {
     };
     let names = options
         .iter()
-        .filter(|text| OPTIONS.contains(&text.as_str()));
+        .filter(|text| *text != "--" && !text.contains(['=', '{']));
     match item.strip_prefix("fn ") {
         Some(name) if *file == "src/main.rs" && names.eq(OPTIONS) => Ok(name.to_owned()),
         _ => Err(format!("option names in the wrong place: {places:?}")),
@@ -1200,9 +1209,10 @@ fn one_function_of_the_program_reads_the_options() {
 
 // A second place with an option name fails the check, in the program or in
 // the library and whatever item it is in, and so does an option that the
-// function no longer names. A name with `=` after it, the prefix of a parser of
-// `--work=5`, counts as the name, and so do `--` alone and a format that starts
-// with it and a placeholder. Test code, comments and longer texts, such as
+// function no longer names or that `OPTIONS` does not list. A name with `=` after
+// it, the prefix of a parser of `--work=5`, counts as the name, and so do an
+// option that the program does not have, `--` alone and a format that starts with
+// it and a placeholder. Test code, comments and texts with white space, such as
 // messages and usage texts, do not count.
 #[test]
 fn a_second_place_with_an_option_name_fails_the_check() {
@@ -1233,6 +1243,9 @@ fn a_second_place_with_an_option_name_fails_the_check() {
         "\nfn second(text: &str) -> bool { text == concat!(\"--\", \"work\") }\n",
         "\nfn second(text: &str, name: &str) -> bool { text == format!(\"--{name}\") }\n",
         "\nfn second(text: &str, name: &str) -> bool { text == format!(\"--{}\", name) }\n",
+        "\nfn second(text: &str) -> bool { text == \"--seed\" }\n",
+        "\nfn second(text: &str) -> bool { text.starts_with(\"--seed=\") }\n",
+        "\nfn second(text: &str) -> bool { text.starts_with(\"--wor\") }\n",
     ] {
         for file in ["src/main.rs", "src/command.rs"] {
             let error = with(file, addition).unwrap_err();
@@ -1259,6 +1272,8 @@ fn a_second_place_with_an_option_name_fails_the_check() {
         "\n#[cfg(test)]\nfn second() -> &'static str { \"--work=\" }\n",
         "\n#[cfg(test)]\nfn second() -> &'static str { \"--\" }\n",
         "\nfn second(name: &str) -> String { format!(\"write --{name}, not -- alone\") }\n",
+        "\nfn second(n: &str) -> String { format!(\"--{n} needs a value\") }\n",
+        "\nconst RULES: [&str; 3] = [\"-\", \"---\", \"-- \"];\n",
     ] {
         assert_eq!(
             with("src/main.rs", addition).unwrap(),
@@ -1267,15 +1282,32 @@ fn a_second_place_with_an_option_name_fails_the_check() {
         );
     }
 
+    let replaced = |from: &str, to: &str| -> Result<String, String> {
+        let mut changed = files.clone();
+        let (_, source) = changed
+            .iter_mut()
+            .find(|(path, _)| path == "src/main.rs")
+            .unwrap();
+        assert_eq!(source.matches(from).count(), 1, "{from}");
+        *source = source.replace(from, to);
+        option_function(&changed)
+    };
     // The same function may read more forms of an option.
-    let mut extended = files.clone();
-    let (_, source) = extended
-        .iter_mut()
-        .find(|(path, _)| path == "src/main.rs")
-        .unwrap();
-    assert_eq!(source.matches("\"--work\" =>").count(), 1);
-    *source = source.replace("\"--work\" =>", "\"--work\" | \"--work=\" =>");
-    assert_eq!(option_function(&extended).unwrap(), "invocation");
+    assert_eq!(
+        replaced("\"--work\" =>", "\"--work\" | \"--work=\" =>").unwrap(),
+        "invocation"
+    );
+    // An option that it reads without `OPTIONS` listing it fails the check.
+    let error = replaced("\"--work\" =>", "\"--seed\" => {}\n\"--work\" =>").unwrap_err();
+    assert!(error.contains("--seed"), "{error}");
+    // So does an option that the caller of the function reads.
+    let error = replaced(
+        "match invocation(arguments) {",
+        "if arguments.first().is_some_and(|a| a == \"--seed\") { return 0; }\n\
+         match invocation(arguments) {",
+    )
+    .unwrap_err();
+    assert!(error.contains("fn run"), "{error}");
 
     let mut renamed = files.clone();
     let (_, source) = renamed
