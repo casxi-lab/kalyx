@@ -280,9 +280,9 @@ pub fn operation(name: &str) -> Option<&'static OperationMeta>;
   scope as well.
 - `requires_session()` is `true` exactly for the
   [session-only operations](../command/contract.md#the-dispatch-table) of the
-  table, today `session-set`, `session-get` and `session-clear`. The roles of
-  `session-set` are its own, `name` and `operation`; its table also holds the
-  roles of the operation that it runs.
+  table, today `session-set`, `session-get`, `session-vars` and
+  `session-clear`. The roles of `session-set` are its own, `name` and
+  `operation`; its table also holds the roles of the operation that it runs.
 - `operations()` returns one entry per operation in the single dispatch table
   in canonical dispatch-table order, with zero heap allocation and zero global
   mutable state.

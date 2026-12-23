@@ -524,6 +524,7 @@ const fn describe(operation: CommandOperation) -> (Reads, &'static str, &'static
             "value of another operation, bound to a name of the session",
         ),
         Op::SessionGet => (RolesOnly, V0_3, "value bound to a name of the session"),
+        Op::SessionVars => (RolesOnly, V0_3, "names that the session binds"),
         Op::SessionClear => (
             RolesOnly,
             V0_3,

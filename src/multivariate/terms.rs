@@ -16,11 +16,11 @@ use super::order::MonomialOrder;
 
 /// The largest exponent or total degree of a multivariate polynomial: the
 /// width of `u32`, which bounds `max_exponent` for multivariate polynomials.
-pub(super) const EXPONENT_WIDTH: u64 = u32::MAX as u64;
+pub(crate) const EXPONENT_WIDTH: u64 = u32::MAX as u64;
 
 /// The cost of the zero polynomial: the cost of the number 0, one node and
 /// $\lvert 0 \rvert + \lvert 1 \rvert + 3 = 4$ bytes.
-const ZERO_COST: Storage = Storage::new(1, 4);
+pub(crate) const ZERO_COST: Storage = Storage::new(1, 4);
 
 /// The nodes and bytes that a variable with exponent 1 adds to a term,
 /// besides the bytes of its name: the symbol and the product, and the
@@ -34,7 +34,7 @@ const LINEAR_EXTRA: Storage = Storage::new(2, 4);
 const POWER_EXTRA: Storage = Storage::new(4, 12);
 
 /// The cost of one addition between two terms.
-const ADDITION_COST: Storage = Storage::new(1, 4);
+pub(crate) const ADDITION_COST: Storage = Storage::new(1, 4);
 
 /// The terms of a multivariate polynomial in strictly increasing order under
 /// the ring's monomial order, none with the coefficient zero, and the measure
@@ -310,22 +310,27 @@ fn term_cost(variables: &[String], powers: &[u32], element: Storage) -> (Option<
     let mut bytes = Some(element.bytes);
     let mut index = 0;
     while index < powers.len() {
-        let exponent = powers[index];
-        let name_len = variables[index].len() as u64;
-        if exponent == 1 {
-            nodes = add_option(nodes, LINEAR_EXTRA.nodes);
-            bytes = add_options(bytes, name_len.checked_add(LINEAR_EXTRA.bytes));
-        } else if exponent >= 2 {
-            nodes = add_option(nodes, POWER_EXTRA.nodes);
-            let var_bytes = add_option(
-                name_len.checked_add(bit_length(exponent as u64)),
-                POWER_EXTRA.bytes,
-            );
-            bytes = add_options(bytes, var_bytes);
+        if powers[index] > 0 {
+            let own = power_cost(variables[index].len() as u64, powers[index] as u64);
+            nodes = add_option(nodes, own.nodes);
+            bytes = add_option(bytes, own.bytes);
         }
         index += 1;
     }
     (nodes, bytes)
+}
+
+/// What a variable whose name has `name_length` bytes adds to a term that has it
+/// with the exponent `exponent`, at least 1.
+pub(crate) const fn power_cost(name_length: u64, exponent: u64) -> Storage {
+    if exponent == 1 {
+        let bytes = name_length.saturating_add(LINEAR_EXTRA.bytes);
+        return Storage::new(LINEAR_EXTRA.nodes, bytes);
+    }
+    let bytes = name_length
+        .saturating_add(bit_length(exponent))
+        .saturating_add(POWER_EXTRA.bytes);
+    Storage::new(POWER_EXTRA.nodes, bytes)
 }
 
 /// The sum of the byte lengths of all variable names.

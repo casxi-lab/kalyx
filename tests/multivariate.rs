@@ -535,6 +535,21 @@ fn multivariate_ring_and_dimension_faults_report_expected_kinds() {
     assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Unsupported));
     assert_eq!(err.span(), Span::new(0, 2));
 
+    // Among many names, one repeated at the end is found, after the charges of
+    // the names before it: one unit for each name and one for each of its bytes.
+    let mut names: Vec<String> = (0..5_000).map(|index| format!("x{index:04}")).collect();
+    let distinct: Vec<&str> = names.iter().map(String::as_str).collect();
+    let work_before = c.work_used();
+    MultivariateRing::new(Rationals, &distinct, MonomialOrder::Lex, &mut c).unwrap();
+    assert_eq!(c.work_used() - work_before, 1 + 6 * 5_000);
+    names.push("x0000".to_owned());
+    let repeated: Vec<&str> = names.iter().map(String::as_str).collect();
+    let work_before = c.work_used();
+    let err = MultivariateRing::new(Rationals, &repeated, MonomialOrder::Lex, &mut c).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Syntax));
+    assert_eq!(err.span(), None);
+    assert_eq!(c.work_used() - work_before, 6 * 5_000);
+
     // Variable names are case-sensitive.
     let case_ring =
         MultivariateRing::new(Rationals, &["x", "X"], MonomialOrder::Lex, &mut c).unwrap();
