@@ -766,9 +766,7 @@ from the canonical spelling that every value has.
 ### Registered Part 1 statements
 
 Part 1 registers 15 statements in `verification/statements.json` under the
-`encoding` lane in `verification/lanes.json`. Statements 1, 2, 3 and 5 are proved;
-the other 11 are planned, since the types and rules above replaced those that
-their earlier proofs were about:
+`encoding` lane in `verification/lanes.json`. All 15 are proved:
 
 1. `Kalyx.Statements.Encoding.Base255VarintCodec`
 2. `Kalyx.Statements.Encoding.SignedIntAndFractionCodec`
@@ -819,5 +817,3 @@ error-kind monotonicity.
   [multivariate ring and polynomial](../multivariate/contract.md#rules) (`0x0B`,
   `0x0C`), [evidence](../shared-results/contract.md#values) (`0x24`), and the
   [two balls](../numerical/contract.md#charging-formulas) (`0x41`, `0x42`).
-- **Specification ahead of its proofs.** The 11 planned statements of Part 1 have
-  no proof at present.

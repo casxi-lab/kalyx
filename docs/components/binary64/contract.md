@@ -704,7 +704,8 @@ The Lean modules `Neighbours`, `Directed`, `Interval`, `IntervalBits`,
 `PublicBoundary` and `DoubleDouble` of `Kalyx.Spec.Binary64` model these parts
 of the path, the algorithms on 64-bit patterns over a provider of the six
 primitives and their meaning over the reals and the extended reals. The
-registered statements of `Kalyx.Statements.Binary64` cover the requirements:
+registered statements of `Kalyx.Statements.Binary64`, which the modules of
+`Kalyx.Proofs.Binary64` prove, cover the requirements:
 
 | Statement | Requirement and content |
 | --- | --- |
@@ -746,6 +747,125 @@ src/binary64/interval.rs
 src/binary64/double_double.rs
 ```
 
+### Planned refinement targets for directed rounding and intervals
+
+The earlier implementation has one target for directed rounding and the
+intervals, `binary64-interval`, with 45 source mutants
+(`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:verification/targets.json`).
+kalyx divides it into two targets, so that each has at most 30 mutants:
+
+- `binary64-directed`: the bit operations and the neighbours that both use, and
+  the directed helpers, with 16 functions and 21 mutants;
+- `binary64-interval`: the stored intervals, with 16 functions and 24 mutants.
+
+A source mutant is one edit of the source that a proof of its target must
+reject. Neither target is registered in `verification/targets.json` yet: the
+tables below state what each target is to hold, no function in them is proved,
+and no mutant has been run on the code of kalyx.
+
+Functions of `binary64-directed`:
+
+| Function | File |
+| --- | --- |
+| `sign_bit` | `src/binary64.rs` |
+| `is_nan` | `src/binary64.rs` |
+| `is_infinite` | `src/binary64.rs` |
+| `is_finite` | `src/binary64.rs` |
+| `is_zero` | `src/binary64.rs` |
+| `negate` | `src/binary64.rs` |
+| `less` | `src/binary64.rs` |
+| `next_up` | `src/binary64.rs` |
+| `next_down` | `src/binary64.rs` |
+| `overflow` | `src/binary64/directed.rs` |
+| `residuals` | `src/binary64/directed.rs` |
+| `add` | `src/binary64/directed.rs` |
+| `sub` | `src/binary64/directed.rs` |
+| `mul` | `src/binary64/directed.rs` |
+| `div` | `src/binary64/directed.rs` |
+| `sqrt` | `src/binary64/directed.rs` |
+
+Mutants of `binary64-directed`:
+
+| Mutant | File | Function |
+| --- | --- | --- |
+| `residual-sign-by-comparison` | `src/binary64/directed.rs` | `residuals` |
+| `negative-overflow-wrong-neighbour` | `src/binary64/directed.rs` | `overflow` |
+| `sqrt-residual-unnegated` | `src/binary64/directed.rs` | `sqrt` |
+| `product-residual-split-fma` | `src/binary64/directed.rs` | `mul` |
+| `negative-divisor-does-not-negate-numerator` | `src/binary64/directed.rs` | `div` |
+| `bits-nan-includes-infinity` | `src/binary64.rs` | `is_nan` |
+| `bits-infinity-includes-nan` | `src/binary64.rs` | `is_infinite` |
+| `bits-finite-includes-infinity` | `src/binary64.rs` | `is_finite` |
+| `bits-zero-distinguishes-negative-zero` | `src/binary64.rs` | `is_zero` |
+| `bits-sign-uses-magnitude` | `src/binary64.rs` | `sign_bit` |
+| `bits-negation-clears-sign` | `src/binary64.rs` | `negate` |
+| `bits-less-reverses-negative-order` | `src/binary64.rs` | `less` |
+| `bits-less-orders-signed-zeros` | `src/binary64.rs` | `less` |
+| `neighbour-positive-infinity-not-fixed` | `src/binary64.rs` | `next_up` |
+| `neighbour-zero-remains-zero` | `src/binary64.rs` | `next_up` |
+| `neighbour-negative-steps-away` | `src/binary64.rs` | `next_up` |
+| `neighbour-positive-skips-one` | `src/binary64.rs` | `next_up` |
+| `neighbour-down-misses-final-negation` | `src/binary64.rs` | `next_down` |
+| `directed-add-negative-residual-upper-neighbour` | `src/binary64/directed.rs` | `add` |
+| `directed-add-zero-residual-widens-upper` | `src/binary64/directed.rs` | `add` |
+| `directed-add-nonfinite-residual-not-enclosed` | `src/binary64/directed.rs` | `add` |
+
+Functions of `binary64-interval`:
+
+| Function | File |
+| --- | --- |
+| `positive_zero` | `src/binary64/interval.rs` |
+| `minimum` | `src/binary64/interval.rs` |
+| `maximum` | `src/binary64/interval.rs` |
+| `product` | `src/binary64/interval.rs` |
+| `Binary64Interval::new` | `src/binary64/interval.rs` |
+| `Binary64Interval::endpoints` | `src/binary64/interval.rs` |
+| `Binary64Interval::lower` | `src/binary64/interval.rs` |
+| `Binary64Interval::upper` | `src/binary64/interval.rs` |
+| `Binary64Interval::is_zero` | `src/binary64/interval.rs` |
+| `Binary64Interval::negate` | `src/binary64/interval.rs` |
+| `Binary64Interval::add` | `src/binary64/interval.rs` |
+| `Binary64Interval::subtract` | `src/binary64/interval.rs` |
+| `Binary64Interval::multiply` | `src/binary64/interval.rs` |
+| `Binary64Interval::reciprocal` | `src/binary64/interval.rs` |
+| `Binary64Interval::divide` | `src/binary64/interval.rs` |
+| `Binary64Interval::sqrt` | `src/binary64/interval.rs` |
+
+Mutants of `binary64-interval`, with the methods of `Binary64Interval` named
+without the type:
+
+| Mutant | File | Function |
+| --- | --- | --- |
+| `zero-endpoint-sign-kept` | `src/binary64/interval.rs` | `positive_zero` |
+| `endpoints-swapped` | `src/binary64/interval.rs` | `endpoints` |
+| `sum-upper-rounded-down` | `src/binary64/interval.rs` | `add` |
+| `difference-wrong-lower-pair` | `src/binary64/interval.rs` | `subtract` |
+| `product-positive-wrong-lower-pair` | `src/binary64/interval.rs` | `multiply` |
+| `product-crossing-lower-max` | `src/binary64/interval.rs` | `multiply` |
+| `zero-times-infinity-not-zero` | `src/binary64/interval.rs` | `product` |
+| `zero-reciprocal-is-undecided` | `src/binary64/interval.rs` | `reciprocal` |
+| `reciprocal-zero-wrong-kind` | `src/binary64/interval.rs` | `reciprocal` |
+| `straddling-reciprocal-gives-value` | `src/binary64/interval.rs` | `reciprocal` |
+| `straddling-divisor-gives-value` | `src/binary64/interval.rs` | `divide` |
+| `crossing-sqrt-gives-value` | `src/binary64/interval.rs` | `sqrt` |
+| `negative-sqrt-is-undecided` | `src/binary64/interval.rs` | `sqrt` |
+| `quotient-by-rounded-reciprocal` | `src/binary64/interval.rs` | `divide` |
+| `outcome-reciprocal-zero-undecided` | `src/binary64/interval.rs` | `reciprocal` |
+| `outcome-reciprocal-crossing-value` | `src/binary64/interval.rs` | `reciprocal` |
+| `outcome-division-zero-undecided` | `src/binary64/interval.rs` | `divide` |
+| `outcome-division-crossing-error` | `src/binary64/interval.rs` | `divide` |
+| `outcome-sqrt-crossing-error` | `src/binary64/interval.rs` | `sqrt` |
+| `outcome-sqrt-negative-undecided` | `src/binary64/interval.rs` | `sqrt` |
+| `reversed-pair-accepted` | `src/binary64/interval.rs` | `new` |
+| `reciprocal-lower-rounded-up` | `src/binary64/interval.rs` | `reciprocal` |
+| `division-upper-rounded-down` | `src/binary64/interval.rs` | `divide` |
+| `sqrt-upper-rounded-down` | `src/binary64/interval.rs` | `sqrt` |
+
+Three of these mutants make the same edit as an earlier one of the table:
+`outcome-reciprocal-zero-undecided` as `zero-reciprocal-is-undecided`,
+`outcome-reciprocal-crossing-value` as `straddling-reciprocal-gives-value`, and
+`outcome-sqrt-negative-undecided` as `negative-sqrt-is-undecided`.
+
 ## Not yet
 
 | Capability | Planned release | Notes |
@@ -753,8 +873,7 @@ src/binary64/double_double.rs
 | Public `RealBall` bridge exposure (`Binary64Interval::{from_real_ball, to_real_ball}`, `DoubleDouble::to_real_ball`) | 0.3 | Remains `pub(crate)` in `src/binary64/conversion.rs` until `RealBall` is exposed publicly. |
 | Double-double division and square root | 0.6 | Outside the release 0.3 double-double core (`add`, `sub`, `mul`); planned for release 0.6. |
 | Binary64 matrices, numerical linear algebra, and the a-posteriori verification bridge | 0.6 | Planned for release 0.6. |
-| Proofs of the [statements on directed rounding, intervals and double-double numbers](#formal-specification-of-neighbours-directed-rounding-intervals-and-double-double-numbers) | 0.3 | The statements are registered as planned. |
-| A3 refinement targets for the four scalar cores | 0.3 | Follow the specification. |
+| A3 refinement targets for the four scalar cores, of which directed rounding and intervals form [two targets](#planned-refinement-targets-for-directed-rounding-and-intervals) | 0.3 | Follow the specification. |
 
 ## Current deviations
 

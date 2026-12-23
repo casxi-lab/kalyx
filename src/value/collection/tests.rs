@@ -1729,9 +1729,11 @@ mod accessors {
         let list = List::from_values(&expected, &mut wide()).unwrap();
         let found: Vec<Value> = list.iter(&mut wide()).unwrap().collect();
         assert!(all_equal(&found, &expected));
+        assert_eq!((list.len(), list.is_empty()), (3, false));
         let tuple = Tuple::from_values(&expected, &mut wide()).unwrap();
         let found: Vec<Value> = tuple.iter(&mut wide()).unwrap().collect();
         assert!(all_equal(&found, &expected));
+        assert_eq!((tuple.len(), tuple.is_empty()), (3, false));
 
         let [one, text, nested] = elements();
         let value = record(&[
@@ -1744,6 +1746,7 @@ mod accessors {
         let (names, found): (Vec<String>, Vec<Value>) = stored.iter(&mut wide()).unwrap().unzip();
         assert_eq!(names, ["a", "b", "c"]);
         assert!(all_equal(&found, &expected));
+        assert_eq!((stored.len(), stored.is_empty()), (3, false));
 
         let value = map(&[
             (key("1"), nested),
@@ -1757,6 +1760,7 @@ mod accessors {
         let (keys, found): (Vec<MapKey>, Vec<Value>) = entries.into_iter().unzip();
         assert_eq!(keys, stored.keys());
         assert!(all_equal(&found, &expected));
+        assert_eq!((stored.len(), stored.is_empty()), (3, false));
     }
 
     #[test]
@@ -1767,10 +1771,12 @@ mod accessors {
         assert!(tuple.is_empty() && tuple.iter(&mut wide()).unwrap().next().is_none());
         let record = Record::from_entries(&[], &mut wide()).unwrap();
         assert!(record.is_empty() && record.keys().is_empty());
+        assert_eq!((list.len(), tuple.len(), record.len()), (0, 0, 0));
         assert!(record.values(&mut wide()).unwrap().is_empty());
         assert!(record.iter(&mut wide()).unwrap().next().is_none());
         let map = Map::from_entries(&[], &mut wide()).unwrap();
         assert!(map.is_empty() && map.keys().is_empty());
+        assert_eq!(map.len(), 0);
         assert!(map.values(&mut wide()).unwrap().is_empty());
         assert!(map.iter(&mut wide()).unwrap().next().is_none());
     }
@@ -2466,10 +2472,10 @@ mod interruption {
 }
 
 /// The resource bounds of the constructions, reads, slices and concatenations
-/// of collection values: exact limits, interruption at the charges, unchanged
-/// inputs, deep nesting and random requests. Slices and concatenations have no
-/// public operation yet and are composed here of the functions of the trees
-/// and strings that they are planned to call.
+/// of collection values: exact limits, interruption at the charges, deadlines,
+/// unchanged inputs, deep nesting and random requests. Slices and
+/// concatenations have no public operation yet and are composed here of the
+/// functions of the trees and strings that they are planned to call.
 mod resources {
     use super::incremental::generate_value;
     use super::interruption::{CancelAt, Ticks};
@@ -2602,6 +2608,28 @@ mod resources {
 
             for (input, snapshot) in &self.inputs {
                 assert!(stored_equal(input, snapshot), "{label}: an input changed");
+            }
+        }
+
+        /// Ends the request at every reading of the clock in turn, each time as
+        /// `DeadlineExceeded`, and returns the number of the readings.
+        fn expire(&self) -> u64 {
+            let mut readings = 0;
+            loop {
+                let cancel = Box::new(CancelFlag::new());
+                let mut context = Context::with_observers(roomy(), Box::new(Ticks(0)), cancel)
+                    .with_deadline(readings + 1);
+                match beside(self.run, &mut context) {
+                    Err(error) => {
+                        let label = &self.label;
+                        assert_eq!(error.kind(), ErrorKind::DeadlineExceeded, "{label}");
+                        readings += 1;
+                    }
+                    found => {
+                        self.ends_as_expected(&found);
+                        return readings;
+                    }
+                }
             }
         }
 
@@ -2932,6 +2960,161 @@ mod resources {
                 value.as_map().unwrap().get(&key, c)
             });
         }
+    }
+
+    /// An operation on all of a collection value.
+    type Whole = fn(&Value, &mut Context) -> Result<Value>;
+
+    /// A value of every kind of stored form, and `others` truth values.
+    fn parts(others: usize) -> Vec<Value> {
+        let mut parts = vec![
+            number(1),
+            string("é"),
+            nested_pair(),
+            tuple(&[number(4)]),
+            record(&[("a", number(5))]),
+            map(&[(MapKey::Bool(true), number(6))]),
+        ];
+        parts.resize(parts.len() + others, truth(Truth::True));
+        parts
+    }
+
+    /// The list, the tuple, the record and the map of `parts(others)`.
+    fn containers(others: usize) -> [Value; 4] {
+        let parts = parts(others);
+        let named = |(n, value): (usize, &Value)| (format!("k{n:03}"), value.clone());
+        let fields: Vec<(String, Value)> = parts.iter().enumerate().map(named).collect();
+        let keyed = |(n, value): (usize, &Value)| {
+            let key = MapKey::Integer(Integer::from(n as i64));
+            (key, value.clone())
+        };
+        let entries: Vec<(MapKey, Value)> = parts.iter().enumerate().map(keyed).collect();
+        [
+            list(&parts),
+            tuple(&parts),
+            construct_record(&fields, &mut wide()).unwrap(),
+            map(&entries),
+        ]
+    }
+
+    // What a read returns becomes a value outside the context of the request.
+    // The read admits the cost of that value: of the container for `iter`, and
+    // of a list, without the keys, for `values`. Rejects a read that admits
+    // another cost or one element at a time, that returns the elements copied
+    // before a failure, or that reports a limit or an interruption as another
+    // error. The keys and the elements are traversed once each, at one unit for
+    // every step, before the first copy, which takes at most 7 readings of the
+    // clock with 200 more elements; the later deadlines pass between the copies.
+    #[test]
+    fn containers_are_read_within_their_exact_bounds() {
+        const READS: [(&str, usize, Whole); 6] = [
+            ("iter of a list", 0, |value, c| {
+                let items: Vec<Value> = value.as_list().unwrap().iter(c)?.collect();
+                Ok(list(&items))
+            }),
+            ("iter of a tuple", 1, |value, c| {
+                let items: Vec<Value> = value.as_tuple().unwrap().iter(c)?.collect();
+                Ok(tuple(&items))
+            }),
+            ("iter of a record", 2, |value, c| {
+                let fields: Vec<(String, Value)> = value.as_record().unwrap().iter(c)?.collect();
+                construct_record(&fields, &mut wide())
+            }),
+            ("iter of a map", 3, |value, c| {
+                let entries: Vec<(MapKey, Value)> = value.as_map().unwrap().iter(c)?.collect();
+                Ok(map(&entries))
+            }),
+            ("values of a record", 2, |value, c| {
+                Ok(list(&value.as_record().unwrap().values(c)?))
+            }),
+            ("values of a map", 3, |value, c| {
+                Ok(list(&value.as_map().unwrap().values(c)?))
+            }),
+        ];
+        for others in [0, 200] {
+            let (values, copies) = (containers(others), containers(others));
+            for (label, at, read) in READS {
+                let of_values = label.starts_with("values");
+                let request = Request {
+                    label: format!("{label}, {others} more"),
+                    run: &|c| read(&values[at], c),
+                    expected: Ok(copies[if of_values { 0 } else { at }].clone()),
+                    inputs: vec![(values[at].clone(), copies[at].clone())],
+                };
+                assert!(request.expire() > others as u64 / 20, "{label}");
+                request.check(interrupted);
+            }
+        }
+    }
+
+    /// Checks one constructor each for a string, a list, a tuple, a record and a
+    /// map. It is given a value of that kind and makes an equal one.
+    fn constructors(cases: [(&str, Whole); 5]) {
+        let build = || {
+            let [list, tuple, record, map] = containers(0);
+            [string("é"), list, tuple, record, map]
+        };
+        for (((label, construct), value), copy) in cases.into_iter().zip(build()).zip(build()) {
+            let inputs = vec![(value.clone(), copy.clone())];
+            check(label, inputs, Ok(copy), &|c| construct(&value, c));
+        }
+    }
+
+    // The parts are read and the payload becomes a value outside the context of
+    // the request, so the limits and the interruptions meet only the
+    // construction of the payload. With one unit of work less, `construct_text`
+    // and its like fail only when the payload becomes a value.
+    #[test]
+    fn payloads_are_constructed_within_their_exact_bounds() {
+        constructors([
+            ("Text::new", |value, c| {
+                let text = Text::new(value.as_text().unwrap().as_str(), c)?;
+                Value::from_text(text, &mut wide())
+            }),
+            ("List::from_values", |value, c| {
+                let items = value.as_list().unwrap().iter(&mut wide())?;
+                let list = List::from_values(&items.collect::<Vec<_>>(), c)?;
+                Value::from_list(list, &mut wide())
+            }),
+            ("Tuple::from_values", |value, c| {
+                let items = value.as_tuple().unwrap().iter(&mut wide())?;
+                let tuple = Tuple::from_values(&items.collect::<Vec<_>>(), c)?;
+                Value::from_tuple(tuple, &mut wide())
+            }),
+            ("Record::from_entries", |value, c| {
+                let entries = value.as_record().unwrap().iter(&mut wide())?;
+                let record = Record::from_entries(&entries.collect::<Vec<_>>(), c)?;
+                Value::from_record(record, &mut wide())
+            }),
+            ("Map::from_entries", |value, c| {
+                let entries = value.as_map().unwrap().iter(&mut wide())?;
+                let map = Map::from_entries(&entries.collect::<Vec<_>>(), c)?;
+                Value::from_map(map, &mut wide())
+            }),
+        ]);
+    }
+
+    // The payload is made outside the context of the request, so the limits and
+    // the interruptions meet only the construction of the value.
+    #[test]
+    fn payloads_become_values_within_their_exact_bounds() {
+        constructors([
+            ("from_text", |value, c| {
+                Value::from_text(value.as_text().unwrap().clone(), c)
+            }),
+            ("from_list", |value, c| {
+                Value::from_list(value.as_list().unwrap().clone(), c)
+            }),
+            ("from_tuple", |value, c| {
+                Value::from_tuple(value.as_tuple().unwrap().clone(), c)
+            }),
+            ("from_record", |value, c| {
+                Value::from_record(value.as_record().unwrap().clone(), c)
+            }),
+            ("from_map", |value, c| {
+                Value::from_map(value.as_map().unwrap().clone(), c)
+            }),
+        ]);
     }
 
     #[test]
