@@ -22,7 +22,7 @@ that the caller gives.
 
 namespace Kalyx.Spec.Registry
 
-open Kalyx.Spec.ResultStates (Error Span)
+open Kalyx.Spec.ResultStates (Error FaultKind Span)
 
 /-! ## Keys and records -/
 
@@ -119,6 +119,12 @@ def resolve (name : List UInt8) (span : Option Span) : Except Error Key :=
   | some key => .ok key
   | none =>
     .error { cause := .fault .syntax, span := span, frames := [], message := "unknown function" }
+
+/-- The fault of a call of a record with `count` arguments that is found before
+the domain: a syntax error for a number other than the arity, and none for the
+arity. -/
+def arityFault (key : Key) (count : Nat) : Option FaultKind :=
+  if count = (record key).arity then none else some .syntax
 
 end Kalyx.Spec.Registry
 
