@@ -34,8 +34,7 @@ use super::super::tree::{self, container};
 use super::super::{List, Tuple, admitted, charge_copy, element, grow, to_tree};
 use super::enumeration::{self, EnumerationKind};
 use super::{
-    ITERATOR, IteratorForecast, IteratorValue, Node, STAGE, Stage, forecast_bytes, list_of,
-    zip_forecast,
+    IteratorForecast, IteratorValue, Node, STAGE, Stage, forecast_bytes, list_of, zip_forecast,
 };
 use crate::context::{Mark, Storage, StorageCost};
 use crate::number::{Integer, Rational};
