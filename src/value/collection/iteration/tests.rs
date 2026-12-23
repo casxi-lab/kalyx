@@ -104,14 +104,18 @@ fn exactly(count: u64) -> IteratorForecast {
 /// A constructor with fixed arguments.
 type Construct = Box<dyn Fn(&mut Context) -> Result<IteratorValue>>;
 
-/// One input of each constructor, with the stage that it stores, its forecast
-/// and the cost of the whole iterator.
+/// One input of each constructor, and a range whose forecast takes two bytes,
+/// with the stage that it stores, its forecast, the cost of the whole iterator
+/// and the work of its construction. The work is worked out by hand: one unit
+/// for the call, the nodes and the bytes of the iterator, and what the comment
+/// at the row adds.
 fn inputs() -> Vec<(
     &'static str,
     Construct,
     &'static str,
     IteratorForecast,
     Storage,
+    u64,
 )> {
     // The sources are made here, so that a request pays for its iterator only.
     // A number from 1 to 5 costs one node and five to seven bytes, and a list
@@ -128,6 +132,16 @@ fn inputs() -> Vec<(
             "range -5 5 4",
             exactly(3),
             Storage::new(5, 24 + 1 + 3 * 7),
+            // A comparison, two differences, two absolute values, a quotient.
+            1 + 6 + (5 + 46),
+        ),
+        (
+            "range(0, 256, 1)",
+            Box::new(|c| IteratorValue::range(integer(0), integer(256), integer(1), c)),
+            "range 0 256 1",
+            exactly(256),
+            Storage::new(5, 24 + 2 + 4 + 13 + 5),
+            1 + 6 + (5 + 48),
         ),
         (
             "counter(0, 1)",
@@ -135,6 +149,7 @@ fn inputs() -> Vec<(
             "count 0 1",
             IteratorForecast::Never,
             Storage::new(4, 24 + 4 + 5),
+            1 + (4 + 33),
         ),
         (
             "repeat(list(1, 2))",
@@ -142,6 +157,7 @@ fn inputs() -> Vec<(
             "repeat (1 2)",
             IteratorForecast::Never,
             Storage::new(2 + 3, 24 + 8 + 5 + 6),
+            1 + (5 + 43),
         ),
         (
             "list(list(1, 2, 3))",
@@ -149,6 +165,7 @@ fn inputs() -> Vec<(
             "list (1 2 3) at 0",
             exactly(3),
             Storage::new(2 + 4, 24 + 1 + 8 + 5 + 6 + 6),
+            1 + (6 + 50),
         ),
         (
             "product(2 elements, 3 elements)",
@@ -156,6 +173,10 @@ fn inputs() -> Vec<(
             "product [(1 2) (1 2 3)] [2, 3], 0 at [0, 0], false",
             exactly(6),
             Storage::new(2 + 3 + 4, 24 + 1 + 4 * 8 + 19 + 25),
+            // Two sources in each of four loops, which look for an empty one,
+            // read the lengths, add the costs and copy the sources; the count
+            // and the first positions as in `enumeration`.
+            1 + 4 * 2 + (1 + 3 + 3 + 2) + (1 + 3 + 18 + 3) + (9 + 101),
         ),
         (
             "permutations(4 elements, 2)",
@@ -163,6 +184,8 @@ fn inputs() -> Vec<(
             "permutation [(1 2 3 4)] [4], 2 at [0, 1], false",
             exactly(12),
             Storage::new(2 + 5, 24 + 1 + 3 * 8 + 25 + 7),
+            // One source in three loops, the count and the first positions.
+            1 + 3 + (1 + 3 + 2) + (1 + 18 + 3) + (7 + 81),
         ),
         (
             "combinations(5 elements, 2)",
@@ -170,6 +193,9 @@ fn inputs() -> Vec<(
             "combination [(1 2 3 4 5)] [5], 2 at [0, 1], false",
             exactly(10),
             Storage::new(2 + 6, 24 + 1 + 3 * 8 + 25 + 7 + 7),
+            // As for the permutations, with two steps of the greatest common
+            // divisor, a quotient and a product for each factor of the count.
+            1 + 3 + (1 + 3 + 2 * 4) + (1 + 18 + 3) + (8 + 88),
         ),
     ]
 }
@@ -182,7 +208,7 @@ fn cost(iterator: &IteratorValue) -> Storage {
 
 #[test]
 fn constructors_store_the_first_state_with_its_forecast_and_cost() {
-    for (label, construct, stage, forecast, storage) in inputs() {
+    for (label, construct, stage, forecast, storage, _) in inputs() {
         let iterator = construct(&mut wide()).unwrap();
         assert_eq!(stored(&iterator), stage, "{label}");
         assert_eq!(iterator.forecast(), &forecast, "{label}");
@@ -377,13 +403,13 @@ fn beside(construct: &Construct, context: &mut Context) -> Result<IteratorValue>
     result
 }
 
-/// Every constructor passes with exactly the work and the storage that it
-/// needs and names the limit when it has one unit less; cancelled at any of
-/// its charges, or past its deadline, it returns the error alone. A failure
-/// leaves the arguments as they were, so the last run stores the same stage.
+/// Every constructor passes with exactly the work and the storage of its row
+/// and names the limit when it has one unit less; cancelled at any of its
+/// charges, or past its deadline, it returns the error alone. A failure leaves
+/// the arguments as they were, so the last run stores the same stage.
 #[test]
 fn iterators_are_built_within_their_exact_bounds() {
-    for (label, construct, stage, _, storage) in inputs() {
+    for (label, construct, stage, _, storage, work) in inputs() {
         let limited = |limits, field| {
             let error = beside(&construct, &mut tight(limits)).unwrap_err();
             assert_eq!(limit_of(&error), field, "{label}");
@@ -399,8 +425,7 @@ fn iterators_are_built_within_their_exact_bounds() {
         let mut whole = cancelling(u64::MAX);
         beside(&construct, &mut whole).unwrap();
         let charges = readings.swap(0, Ordering::Relaxed);
-        let work = whole.work_used();
-        assert!(charges > 0 && work >= charges, "{label}");
+        assert_eq!(whole.work_used(), work, "{label}");
 
         let mut exact = tight(roomy().with_max_work(work));
         beside(&construct, &mut exact).unwrap();

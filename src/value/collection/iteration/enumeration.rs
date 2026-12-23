@@ -95,14 +95,17 @@ pub(super) fn first(
 
 /// Moves `positions` to the lexicographically next ones, and answers whether
 /// there are any; otherwise, and on every error, `positions` stays as it is.
-/// No positions have no successor.
+/// No positions have no successor. An enumeration without a choice, by a `k`
+/// beyond the length of its source or by an empty factor of a product, has no
+/// next positions either, whatever `positions` holds.
 ///
 /// # Errors
 ///
-/// `Fault(DimensionMismatch)` when `positions` and `lengths` are no state of
-/// the enumeration: the wrong number of either, a position that is not below
-/// the length of its source, a permutation that repeats a position, or a
-/// combination whose positions do not increase.
+/// `Fault(DimensionMismatch)` when a permutation or a combination has not
+/// exactly one length, and, for an enumeration that has a choice, when
+/// `positions` is no state of it: the wrong number of positions, a position
+/// that is not below the length of its source, a permutation that repeats a
+/// position, or a combination whose positions do not increase.
 #[cfg_attr(
     not(test),
     expect(
@@ -465,7 +468,9 @@ mod tests {
     use super::{EnumerationKind, advance, count, first};
     use crate::context::CancelFlag;
     use crate::number::Integer;
-    use crate::{Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, Result};
+    use crate::{
+        Context, Error, ErrorKind, FaultKind, LimitField, LimitId, LimitScope, Limits, Result,
+    };
 
     fn context() -> Context {
         Context::new(Limits::new(), CancelFlag::new())
@@ -683,17 +688,48 @@ mod tests {
         }
     }
 
-    /// Runs `run` with every amount of work up to the one that it needs,
-    /// after 17 units of earlier work. `run` gives what it computed and the
-    /// positions as it leaves them, which a failure must leave at `initial`.
+    /// The copies of three positions take 24 bytes, and with one byte less
+    /// neither function makes one.
+    #[test]
+    fn copies_of_positions_are_checked_against_the_storage_limit() {
+        use EnumerationKind::{Combination, Permutation, Product};
+        let limited = |bytes| {
+            let limits = Limits::new().with_max_storage_bytes(bytes);
+            Context::new(limits, CancelFlag::new())
+        };
+        let refused = |error: Error| {
+            assert_eq!(limit_of(&error), LimitField::StorageBytes);
+            let exceeded = error.exceeded().expect("a limit error");
+            assert_eq!(exceeded.scope(), Some(LimitScope::Temporary));
+        };
+        for (kind, lengths, start, next) in [
+            (Product, &[2, 2, 2][..], [0, 0, 0], [0, 0, 1]),
+            (Permutation, &[4], [0, 1, 2], [0, 1, 3]),
+            (Combination, &[4], [0, 1, 2], [0, 1, 3]),
+        ] {
+            let mut positions = first(kind, lengths, 3, &mut limited(24)).unwrap().unwrap();
+            assert_eq!(positions, start);
+            refused(first(kind, lengths, 3, &mut limited(23)).unwrap_err());
+            refused(advance(kind, lengths, 3, &mut positions, &mut limited(23)).unwrap_err());
+            assert_eq!(positions, start);
+            assert!(advance(kind, lengths, 3, &mut positions, &mut limited(24)).unwrap());
+            assert_eq!(positions, next);
+        }
+    }
+
+    /// Runs `run` with every amount of work up to `work`, which is the one
+    /// that it needs, after 17 units of earlier work. `run` gives what it
+    /// computed and the positions as it leaves them, which a failure must
+    /// leave at `initial`.
     fn budget_prefixes<T: std::fmt::Debug + PartialEq>(
         initial: &[usize],
+        work: u64,
         run: impl Fn(&mut [usize], &mut Context) -> Result<T>,
     ) {
         let mut baseline = context();
         let mut positions = initial.to_vec();
         let expected = run(&mut positions, &mut baseline).unwrap();
-        let work = baseline.work_used();
+        assert_eq!(baseline.work_used(), work);
         for budget in 0..=work {
             let limits = Limits::new().with_max_work(17 + budget);
             let mut context = Context::new(limits, CancelFlag::new());
@@ -712,34 +748,55 @@ mod tests {
         }
     }
 
+    /// The amounts of work are worked out by hand: one unit for the call, one
+    /// for every step of a loop and one for its end, one for a product or a
+    /// quotient of a count of one word, and nine for every position of a copy.
     #[test]
     fn every_budget_prefix_preserves_errors_work_and_borrowed_positions() {
         use EnumerationKind::{Combination, Permutation, Product};
-        let counted = |kind, lengths: &[usize], k| {
-            budget_prefixes(&[], |_, context| count(kind, lengths, k, context));
+        let counted = |kind, lengths: &[usize], k, work| {
+            budget_prefixes(&[], work, |_, context| count(kind, lengths, k, context));
         };
-        counted(Product, &[2, 3, 2], 0);
-        counted(Permutation, &[5], 3);
-        counted(Combination, &[5], 2);
-        counted(Product, &[], 0);
-        let started = |kind, lengths: &[usize], k| {
-            budget_prefixes(&[], |_, context| first(kind, lengths, k, context));
+        // The call, the search for an empty factor, the loop, the products.
+        counted(Product, &[2, 3, 2], 0, 1 + 4 + 4 + 3);
+        counted(Product, &[], 0, 1 + 1 + 1);
+        // The call, the loop and the products.
+        counted(Permutation, &[5], 3, 1 + 4 + 3);
+        // The call, the loop, and twice the two steps of the greatest common
+        // divisor, a quotient and a product.
+        counted(Combination, &[5], 2, 1 + 3 + 2 * (2 + 1 + 1));
+        let started = |kind, lengths: &[usize], k, work| {
+            budget_prefixes(&[], work, |_, context| first(kind, lengths, k, context));
         };
-        started(Product, &[2, 3], 0);
-        started(Permutation, &[4], 3);
-        started(Combination, &[4], 3);
-        started(Product, &[], 0);
-        let advanced = |kind, lengths: &[usize], initial: &[usize]| {
-            budget_prefixes(initial, |positions, context| {
+        // The call, the search for an empty factor, the copy and the loop.
+        started(Product, &[2, 3], 0, 1 + 3 + 18 + 3);
+        started(Product, &[], 0, 1 + 1 + 1);
+        started(Permutation, &[4], 3, 1 + 27 + 4);
+        started(Combination, &[4], 3, 1 + 27 + 4);
+        let advanced = |kind, lengths: &[usize], initial: &[usize], work| {
+            budget_prefixes(initial, work, |positions, context| {
                 advance(kind, lengths, initial.len(), positions, context)
             });
         };
-        advanced(Product, &[2, 3], &[0, 2]);
-        advanced(Permutation, &[4], &[0, 3, 2]);
-        advanced(Combination, &[5], &[0, 3, 4]);
-        advanced(Product, &[2, 3], &[1, 2]);
-        advanced(Permutation, &[3], &[2, 1]);
-        advanced(Combination, &[4], &[2, 3]);
+        // The call, the search for an empty factor, the check of the
+        // positions, their copy, the successor and the copy back, which an
+        // enumeration at its end does not make.
+        advanced(Product, &[2, 3], &[0, 2], 1 + 3 + 3 + 18 + 2 + 18);
+        advanced(Product, &[2, 3], &[1, 2], 1 + 3 + 3 + 18 + 3);
+        // The check compares each position with those before it. For the last
+        // position the successor tries 3 and the end, for the middle one the
+        // end and for the first one 1; it fills the others, the middle one at
+        // the candidate 0 and the last one after 0 and 1 at 2, and ends.
+        let check = 4 + (1 + 2 + 3);
+        let search = (1 + 3 + 1) + (1 + 1) + (1 + 2);
+        let fill = (1 + 3) + (1 + 3 + 2 + 4) + 1;
+        let work = 1 + check + 27 + (search + fill) + 27;
+        advanced(Permutation, &[4], &[0, 3, 2], work);
+        let search = (1 + 2 + 1) + (1 + 1) + 1;
+        advanced(Permutation, &[3], &[2, 1], 1 + (3 + 1 + 2) + 18 + search);
+        // The successor moves the first position and fills the others.
+        advanced(Combination, &[5], &[0, 3, 4], 1 + 4 + 27 + (3 + 3) + 27);
+        advanced(Combination, &[4], &[2, 3], 1 + 3 + 18 + 3);
     }
 
     #[test]

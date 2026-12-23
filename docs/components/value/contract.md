@@ -526,13 +526,16 @@ one before it reads them, and a copy charges the nodes and bytes of its result.
   (`choices_of_no_positions_are_the_product_without_factors` and
   `enumerations_without_a_choice_are_the_empty_list` in
   `src/value/collection/iteration/tests.rs`).
-- **Positions of an enumeration.** The move to the next positions first checks
-  that the lengths and the positions belong together. It fails with
-  `FaultKind::DimensionMismatch`, with the positions unchanged, when their
-  numbers are wrong, a position is not below the length of its source, a
+- **Positions of an enumeration.** The move to the next positions fails with
+  `FaultKind::DimensionMismatch`, with the positions unchanged, when a
+  permutation or a combination has not exactly one length, the number of
+  positions is wrong, a position is not below the length of its source, a
   permutation repeats a position or the positions of a combination do not
-  increase. The constructors make no such state, so the tests give one to the
-  move itself (`malformed_enumeration_states_are_refused` in
+  increase. An enumeration without a choice, by a $k$ beyond the length or by
+  an empty factor, answers that there are no next positions before the
+  positions are checked, so for it the rules on positions do not apply. The
+  constructors make no state that fails, so the tests give one to the move
+  itself (`malformed_enumeration_states_are_refused` in
   `src/value/collection/iteration/enumeration.rs`).
 - **User functions and programs.** User functions represent `(name, mode,
   distinct parameter list, compiled canonical body AST, frozen value captures
@@ -954,7 +957,8 @@ The value-model test suites (`src/value/tests.rs`,
      (`iterators_are_built_within_their_exact_bounds`), and every amount of
      work up to the one needed for the count, the first positions and the next
      positions of enumerations
-     (`every_budget_prefix_preserves_errors_work_and_borrowed_positions`).
+     (`every_budget_prefix_preserves_errors_work_and_borrowed_positions`). The
+     amount needed is stated in both tests and not read from the run.
    - Zero leaked bytes across 100 repeated runs per case under the counting
      allocator (`checks/allocation/src/main.rs`), with one case for each of
      the five collection kinds.

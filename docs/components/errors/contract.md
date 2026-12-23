@@ -253,7 +253,8 @@ requirement.
   iteration positions), `InvalidEncoding` (malformed or non-canonical encoded
   bytes) and `VerificationFailure` (a decoded value failed structural or
   certificate verification) are appended ahead of their first producers (see
-  the [table below](#kinds-of-the-earlier-implementation)). `ErrorKind` and
+  the [table below](#kinds-of-the-earlier-implementation)), of which that of
+  `DimensionMismatch`, controlled iteration, is implemented. `ErrorKind` and
   `FaultKind` are `#[non_exhaustive]`, so code outside the library matches
   them with a wildcard arm.
 - `class()` sorts every kind into one of three classes: `Context` for the
