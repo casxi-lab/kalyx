@@ -127,17 +127,23 @@ exceptions are listed here:
   while its first production caller is ideals and polynomial systems in
   release 0.4; `MonomialOrder` and `Block` are `#[non_exhaustive]` so general
   within-block orders can follow there.
-- **Shared release-0.3 fault kinds and `Guarantee` land ahead of their first
-  producers.** `FaultKind::StaleEnvironment`, `FaultKind::DimensionMismatch`,
-  `FaultKind::InvalidEncoding`, `FaultKind::VerificationFailure` and
-  `Guarantee` are delivered together in `src/error.rs` and `src/shared.rs`
-  ahead of their first producers in release 0.3 (`StaleEnvironment`: session
-  environment receiver re-validation; `DimensionMismatch`: the check of the
-  positions of an enumeration in controlled iteration; `InvalidEncoding`: the
-  value model; `VerificationFailure`: value encoding decoding; `Guarantee`:
-  `approx`), so downstream components build against fixed shared fault and
-  guarantee types from the start of the release. All of these producers but
-  that of `StaleEnvironment` are implemented.
+- **One shared release-0.3 fault kind lands ahead of its first producer.** Four
+  fault kinds and `Guarantee` were delivered together in `src/error.rs` and
+  `src/shared.rs`, ahead of their first producers, so downstream components
+  build against fixed shared fault and guarantee types from the start of
+  release 0.3. No operation produces `FaultKind::StaleEnvironment` yet; its
+  first producer, the session environment receiver re-validation, comes later
+  in the release. The others have producers: controlled iteration, which no
+  public operation calls yet, returns `FaultKind::DimensionMismatch` from the
+  check of the positions of an enumeration; the value model returns
+  `FaultKind::InvalidEncoding` for a binary64 bit pattern that is not finite,
+  for an unassigned wire tag, for an extension kind whose wire tag is outside
+  `0x60..=0xBF` and for registering a kind that is not an extension as one,
+  and the value encoding, which no public operation calls yet either, for
+  bytes that are not canonical; the value encoding returns
+  `FaultKind::VerificationFailure` for a decoded value that fails a check of
+  its receiver; and the results of the numerical kernel and the answers of
+  `ball` and `approx` carry a `Guarantee`.
 - **The Taylor-model eligibility slot lands with the release-0.3 numerical
   registry slots.** `FunctionTaylorModel` (`Eligible` for `sin`, `cos`, `exp`
   and `log`, `NotEligible` for the remaining seven records) is filled in
@@ -2178,9 +2184,9 @@ entry adds.
   `InvalidInterval`, the assumption system `ContradictoryAssumptions`, and
   multivariate polynomial substitution (`msubs`) `InvalidBinding`. In 0.3,
   `StaleEnvironment`, `DimensionMismatch`, `InvalidEncoding` and
-  `VerificationFailure` are appended ahead of their first producers (see
-  [Components](#components)), which are implemented but for that of
-  `StaleEnvironment`; `InvalidMatrix` and `SingularMatrix` remain planned for
+  `VerificationFailure` were appended together, ahead of their first producers
+  (see [Components](#components)), which are implemented but for that of
+  `StaleEnvironment`. `InvalidMatrix` and `SingularMatrix` remain planned for
   0.4.
 - Both enums are `#[non_exhaustive]`, and `class()` sorts every kind into
   one of three classes: `Context` for the request failures, `Input` and
