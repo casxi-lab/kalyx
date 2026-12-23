@@ -419,6 +419,54 @@ with a fixed text, in the release that brings it.
   If that is a state, which carries no text, the fixed text is the diagnostic
   text, `Cap::message`, of the cap variant at which the fit stops.
 
+### Requirements and statements
+
+The Lean specification of the result-state core, the functions `settle`,
+`evaluation_stop`, `Cap::message` and `From<Error> for Halt`, is
+[`verification/Kalyx/Spec/ResultStates/Core.lean`](../../../verification/Kalyx/Spec/ResultStates/Core.lean).
+It is written from the rules of this contract, not from code. An error there
+has the five parts that the [boundary rule](#mathematical-states) names, and
+offsets, operand indices and amounts are natural numbers without a machine
+width. The propositions of
+[`verification/Kalyx/Statements/ResultStates/Core.lean`](../../../verification/Kalyx/Statements/ResultStates/Core.lean)
+state the rules about the specification:
+
+| Rule | Statement |
+| --- | --- |
+| The parts of an error, [boundary rule](#mathematical-states) | `SameErrorHasFiveParts` |
+| [Boundary rule](#mathematical-states) | `BoundaryRule` |
+| [CTX-R09](#ctx-r09), `settle` | `SettleOutcomes` |
+| [CTX-R09](#ctx-r09), `evaluation_stop` | `EvaluationStopOutcomes` |
+| [CTX-R09](#ctx-r09) for inner computations, and the precedence of [NUM-R10](#num-r10) | `FirstHaltEndsComputation` |
+| `?` on a computation without states, [mathematical states](#mathematical-states) | `ErrorEntersUnchanged` |
+| [Caps in this release](#caps-in-this-release) | `CapTextAndState` |
+
+The propositions of
+[`verification/Kalyx/Statements/ResultStates/Refinement.lean`](../../../verification/Kalyx/Statements/ResultStates/Refinement.lean)
+relate the code to the specification, for the four functions as Charon and
+Aeneas translate them from `src/error.rs`:
+
+| Statement | Content |
+| --- | --- |
+| `SettleRefines`, `EvaluationStopRefines` | The two boundaries return normally on every run, for every type of its values, with the outcome that the specification gives |
+| `HaltFromRefines` | `From<Error> for Halt` returns normally for every error, with the halt that holds the same error |
+| `CapMessageRefines` | The text that `Cap::message` passes to `String::from` is the fixed text of the cap |
+| `ErrorAbstractionFaithful` | The reading of the extracted types as types of the specification keeps the five parts of an error, the five states and the caps apart |
+| `FrozenVectorWitnesses` | The four functions on 13 written-out inputs |
+
+The extraction leaves `String::from` without a definition, and nothing is
+assumed about it, so that it returns the text that it is given is trusted, not
+proved. That `?` runs nothing after a halt is stated about the specification
+alone, since it concerns no function of the core. `verification/statements.json`
+registers all statements with their theorems, which are in
+[`verification/Kalyx/Proofs/ResultStates/`](../../../verification/Kalyx/Proofs/ResultStates),
+and records the state of each: those about the specification are proved, and
+those of the refinement are planned, so the four functions stay
+[open obligations](#open-obligations). The modules of
+[`verification/Kalyx/SpecTests/ResultStates/`](../../../verification/Kalyx/SpecTests/ResultStates)
+hold 26 tests of the specification and check the extracted functions on the 13
+inputs of the witnesses, all when they are built.
+
 ## Kinds of the earlier implementation
 
 The earlier implementation had one enum of 25 error kinds that mixed request
@@ -524,8 +572,10 @@ subset of Rust that Charon and Aeneas translate into Lean 4. `settle`,
 by value, and `From<Error> for Halt` is one constructor. None has a loop,
 closure, combinator, function value, borrow or `?`, and the only allocation is
 the owned string of `Cap::message`, built by `String::from`. In a trial run the
-pinned tools translate all four without a change of the source; no proof target
-is registered for them yet, so the gate does not extract them.
+pinned tools translate all four without a change of the source. The proof target
+`result-states` of `verification/targets.json` is registered for them as
+planned, with the statements that
+[Requirements and statements](#requirements-and-statements) names.
 
 The cause frames are written for the subset as well, and the qualification
 cases of the proof tooling cover part of their shapes. A frame stores its

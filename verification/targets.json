@@ -444,6 +444,182 @@
           ]
         }
       ]
+    },
+    {
+      "name": "result-states",
+      "state": "planned",
+      "budget": 1800,
+      "module": "ResultStates",
+      "feature": null,
+      "description": "The result-state core (src/error.rs): settle and evaluation_stop, which end an internal computation at the boundary of a method, From<Error> for Halt and Cap::message. The first three return normally on every input, with the result that Kalyx.Spec.ResultStates gives for it, for every type of the values of a run and under a representation that keeps the five parts of an error, the five states and the cap apart. The one unconstrained item, String::from, builds the owned string that Cap::message returns, and no other function of the target calls it: the statement says that Cap::message is String::from applied to the text that the specification fixes, and nothing about the result. Planned: the refinement statements and source mutants are registered and their proofs are planned.",
+      "start_from": [
+        "crate::error::Cap::message",
+        "{impl core::convert::From for crate::error::Halt}::from",
+        "crate::error::settle",
+        "crate::error::evaluation_stop"
+      ],
+      "opaque": [],
+      "models": null,
+      "unconstrained": [
+        "alloc::string::{impl core::convert::From<&'_0 str> for alloc::string::String}::from"
+      ],
+      "proves": [
+        "src/error.rs#Cap::message",
+        "src/error.rs#Halt::from",
+        "src/error.rs#settle",
+        "src/error.rs#evaluation_stop"
+      ],
+      "unclosed": [],
+      "derived": [],
+      "trusted_axioms": [],
+      "proof_modules": [
+        "Kalyx.Proofs.ResultStates.Refinement"
+      ],
+      "obligations": [
+        {
+          "id": "error-abstraction-faithful",
+          "statement": "Kalyx.Statements.ResultStates.ErrorAbstractionFaithful",
+          "theorems": [
+            "Kalyx.Proofs.ResultStates.Refinement.errorAbstractionFaithful"
+          ]
+        },
+        {
+          "id": "settle-refines",
+          "statement": "Kalyx.Statements.ResultStates.SettleRefines",
+          "theorems": [
+            "Kalyx.Proofs.ResultStates.Refinement.settleRefines"
+          ]
+        },
+        {
+          "id": "evaluation-stop-refines",
+          "statement": "Kalyx.Statements.ResultStates.EvaluationStopRefines",
+          "theorems": [
+            "Kalyx.Proofs.ResultStates.Refinement.evaluationStopRefines"
+          ]
+        },
+        {
+          "id": "halt-from-refines",
+          "statement": "Kalyx.Statements.ResultStates.HaltFromRefines",
+          "theorems": [
+            "Kalyx.Proofs.ResultStates.Refinement.haltFromRefines"
+          ]
+        },
+        {
+          "id": "cap-message-refines",
+          "statement": "Kalyx.Statements.ResultStates.CapMessageRefines",
+          "theorems": [
+            "Kalyx.Proofs.ResultStates.Refinement.capMessageRefines"
+          ]
+        },
+        {
+          "id": "frozen-vector-witnesses",
+          "statement": "Kalyx.Statements.ResultStates.FrozenVectorWitnesses",
+          "theorems": [
+            "Kalyx.Proofs.ResultStates.Refinement.frozenVectorWitnesses"
+          ]
+        }
+      ],
+      "mutants": [
+        {
+          "name": "settle-cap-is-error",
+          "file": "src/error.rs",
+          "find": "Err(Halt::Stop(state, _)) => Ok(Settled::State(state)),",
+          "replace": "Err(Halt::Stop(_, cap)) => Err(Error::new(FaultKind::Internal, None, cap.message())),",
+          "fails": [
+            "Kalyx.Proofs.ResultStates.Refinement.settleRefines"
+          ]
+        },
+        {
+          "name": "evaluation-stop-cap-is-error",
+          "file": "src/error.rs",
+          "find": "Err(Halt::Stop(_, _)) => Ok(capped),",
+          "replace": "Err(Halt::Stop(_, cap)) => Err(Error::new(FaultKind::Internal, None, cap.message())),",
+          "fails": [
+            "Kalyx.Proofs.ResultStates.Refinement.evaluationStopRefines"
+          ]
+        },
+        {
+          "name": "cap-message-differs",
+          "file": "src/error.rs",
+          "find": "\"elementary series did not reach its error target within the iteration bound\",\n            ),",
+          "replace": "\"elementary series reached its iteration bound\",\n            ),",
+          "fails": [
+            "Kalyx.Proofs.ResultStates.Refinement.capMessageRefines"
+          ]
+        },
+        {
+          "name": "settle-error-loses-span",
+          "file": "src/error.rs",
+          "find": "Ok(Settled::State(state)),\n        Err(Halt::Error(error)) => Err(error),",
+          "replace": "Ok(Settled::State(state)),\n        Err(Halt::Error(error)) => Err(Error { span: None, ..error }),",
+          "fails": [
+            "Kalyx.Proofs.ResultStates.Refinement.settleRefines"
+          ]
+        },
+        {
+          "name": "halt-from-stops",
+          "file": "src/error.rs",
+          "find": "Self::Error(error)\n    }",
+          "replace": "let _ = error;\n        Self::Stop(MathState::IterationLimit, Cap::ElementarySeries)\n    }",
+          "fails": [
+            "Kalyx.Proofs.ResultStates.Refinement.haltFromRefines"
+          ]
+        },
+        {
+          "name": "settle-value-is-state",
+          "file": "src/error.rs",
+          "find": "Ok(value) => Ok(Settled::Value(value)),",
+          "replace": "Ok(_) => Ok(Settled::State(MathState::NotConverged)),",
+          "fails": [
+            "Kalyx.Proofs.ResultStates.Refinement.settleRefines"
+          ]
+        },
+        {
+          "name": "settle-state-fixed",
+          "file": "src/error.rs",
+          "find": "Err(Halt::Stop(state, _)) => Ok(Settled::State(state)),",
+          "replace": "Err(Halt::Stop(_, _)) => Ok(Settled::State(MathState::IterationLimit)),",
+          "fails": [
+            "Kalyx.Proofs.ResultStates.Refinement.settleRefines"
+          ]
+        },
+        {
+          "name": "settle-error-is-state",
+          "file": "src/error.rs",
+          "find": "Ok(Settled::State(state)),\n        Err(Halt::Error(error)) => Err(error),",
+          "replace": "Ok(Settled::State(state)),\n        Err(Halt::Error(_)) => Ok(Settled::State(MathState::Undecided)),",
+          "fails": [
+            "Kalyx.Proofs.ResultStates.Refinement.settleRefines"
+          ]
+        },
+        {
+          "name": "evaluation-stop-value-is-capped",
+          "file": "src/error.rs",
+          "find": "Ok(stop) => Ok(stop),",
+          "replace": "Ok(_) => Ok(capped),",
+          "fails": [
+            "Kalyx.Proofs.ResultStates.Refinement.evaluationStopRefines"
+          ]
+        },
+        {
+          "name": "evaluation-stop-error-is-capped",
+          "file": "src/error.rs",
+          "find": "Ok(capped),\n        Err(Halt::Error(error)) => Err(error),",
+          "replace": "Ok(capped),\n        Err(Halt::Error(_)) => Ok(capped),",
+          "fails": [
+            "Kalyx.Proofs.ResultStates.Refinement.evaluationStopRefines"
+          ]
+        },
+        {
+          "name": "evaluation-stop-error-loses-span",
+          "file": "src/error.rs",
+          "find": "Ok(capped),\n        Err(Halt::Error(error)) => Err(error),",
+          "replace": "Ok(capped),\n        Err(Halt::Error(error)) => Err(Error { span: None, ..error }),",
+          "fails": [
+            "Kalyx.Proofs.ResultStates.Refinement.evaluationStopRefines"
+          ]
+        }
+      ]
     }
   ]
 }
