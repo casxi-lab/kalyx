@@ -178,10 +178,12 @@
 //!   with that operation's own roles, and binds its value to the required
 //!   `name` of the session, returning that value;
 //! - `session-get` returns the value bound to the required `name`;
+//! - `session-vars` returns the bound names in their byte order as
+//!   [`Answer::List`];
 //! - `session-clear` removes the binding of the optional `name`, or every
 //!   binding, and returns the number removed as [`Answer::Term`].
 //!
-//! The last three need a session and run only through
+//! The last four need a session and run only through
 //! [`Session::execute`](crate::session::Session::execute), which also reads
 //! the operands of the other operations with the names that its session binds.
 //!
@@ -228,6 +230,7 @@ mod operands;
 mod session;
 #[cfg(test)]
 mod tests;
+mod values;
 
 pub use line::serialize;
 pub use metadata::{OperationMeta, RoleMeta, RolePresence, operation, operations};
@@ -249,6 +252,7 @@ use crate::real_roots::{
 };
 use crate::real_sets::{RealRelation, RealSet};
 use crate::term::Term;
+use crate::value::Value;
 use crate::{Context, Error, Evidence, FaultKind, Guarantee, Result, Settled, Truth};
 
 /// The settings of a request: the choices that change the meaning of a
@@ -1309,6 +1313,9 @@ pub enum Answer {
     ComplexBall(ComplexBallAnswer),
     /// A dyadically rounded rational with exact rounding relation (`round`).
     RoundedReal(RoundedReal),
+    /// A value of the kind `list`, whose elements [`Value::as_list`] gives: the
+    /// names of a session, each a value of the kind `text` (`session-vars`).
+    List(Value),
 }
 
 /// The outcome of a request: the versions of the request and its result.

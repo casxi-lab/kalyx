@@ -296,7 +296,7 @@ const REQUIRED_ROLES: [(&str, &[&str]); 42] = [
 ];
 
 /// The operations that read no input.
-const WITHOUT_INPUT: [&str; 3] = ["poly-ring", "session-get", "session-clear"];
+const WITHOUT_INPUT: [&str; 4] = ["poly-ring", "session-get", "session-vars", "session-clear"];
 
 // Every operation of the dispatch table that requires an operand by its role
 // gives a usage error without it: no request runs, the diagnostic names each

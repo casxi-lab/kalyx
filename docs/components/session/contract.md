@@ -31,16 +31,15 @@ handling to [standalone interactive REPL](../repl/contract.md).
 
 **Status.** Implemented in part, at tier A1 (tested with a written contract), in
 `src/session.rs` and `src/session/bindings.rs`, with the session operations in
-`src/command/session.rs` and the reading of operands in
+`src/command/session.rs`, the conversions between an answer and a stored value
+in `src/command/values.rs` and the reading of operands in
 `src/command/operands.rs`. `Session` has all the methods of
-[the interface](#interface); the operations `session-set`, `session-get` and
-`session-clear`, the `committed` line and the storage pool are there, for
-bindings that hold an expression (the value kind `term`). `session-set` of an
-operation whose value is of another kind fails with `FaultKind::Unsupported`.
-The operations `session-vars`, `assume`, `assumptions`, `fn` and `call`, the
-bindings of the other value kinds and the session-scoped assumptions are
-planned for release 0.3. The code is written anew for kalyx; the environment
-of the earlier implementation served as a
+[the interface](#interface); the operations `session-set`, `session-get`,
+`session-vars` and `session-clear`, the `committed` line and the storage pool
+are there, and a binding holds a value of any kind that an operation returns.
+The operations `assume`, `assumptions`, `fn` and `call` and the session-scoped
+assumptions are planned for release 0.3. The code is written anew for kalyx; the
+environment of the earlier implementation served as a
 [reference](../../../PORTING.md#read-as-a-reference-not-ported). The co-signed
 `Session` execution signatures, step 2b and step 9 rules,
 `Outcome::committed_context_version()`, and `committed` output line are fixed
@@ -269,6 +268,7 @@ and are never registered in the dispatch table.
 | --- | --- | --- |
 | `session-set` | `name`, required: the name to bind; `operation`, required: the name of the operation that computes the value; the roles of that operation | the input, and the variable when that operation reads it |
 | `session-get` | `name`, required | none |
+| `session-vars` | none | none |
 | `session-clear` | `name`, optional: without it every binding is removed | none |
 
 - **What `session-set` runs.** `operation` names an operation of the dispatch
@@ -304,6 +304,11 @@ and are never registered in the dispatch table.
   the operand index of `name`; `Session::get` returns `Ok(None)`.
   `session-clear` of a name without a binding commits with the count 0, as
   `Session::remove` commits with `false`.
+- **What `session-vars` returns.** A value of the kind `list` whose elements
+  are the bound names, each of the kind `text`, in ascending UTF-8 byte order,
+  and the empty list in a session without bindings. The operation reads neither
+  the input nor the variable, whatever they hold, and rejects the first entry
+  of a table with `FaultKind::Unsupported` at the operand index 1.
 
 ### Bound names in operands
 
@@ -370,11 +375,28 @@ without bindings, reading charges and returns what the parser does.
   index 0, and the amount is the exact sum. When nothing is reserved, that
   check counts the number alone, so under a `max_nodes` of 0 the amount is
   `Required(1)` and leaves out the bindings that stay. `remove` and `clear`
-  check no storage.
-- **Reading a value back.** `session-get` counts its copy with the bindings of
-  the session, as every value of a request. `Session::get` checks the storage
-  of the copy alone, so it can read a value that `session-get` cannot under the
-  same limits.
+  check no storage. `session-clear`, with or without `name`, `remove` and
+  `clear` remove bindings only: the planned session-scoped assumptions are not
+  bindings, so they stay and still count against the storage, and the number of
+  removed bindings counts bindings only.
+- **Binding a value and reading it back.** A term is reference-counted, so the
+  answer of a request and the binding share it. The payload of every other kind
+  is copied once when `session-set` binds it and once when `session-get` reads
+  it back. The storage of the value is checked and its nodes and bytes are
+  charged before each copy, so when a limit, cancellation or the deadline stops
+  the charge nothing is copied, the bindings, the version and the retained
+  storage stay as they were, and no part of a line is written. The copy of
+  `session-get` is charged once: it is the one of the row "Reading a value back"
+  under [Complexity](#complexity).
+  `session-get` counts its copy with the bindings of the session, as every value
+  of a request. `Session::get` returns the stored value itself, which is shared,
+  and checks its storage alone, so it can read a value that `session-get` cannot
+  under the same limits.
+- **The list of names.** `session-vars` counts its list with the bindings of
+  the session: one node and eight bytes for the list, and for each name one
+  node, eight bytes and the bytes of the name. The storage of the whole list is
+  checked before any of it is built. `list_names` returns no value of the value
+  model, and counts one node and the bytes of each name.
 - **Library dependency-closure boundary.** Both standard-library surface audits
   and disallowed-interface scans (OS threads, hash containers, `RandomState`,
   `SystemTime`, `thread_local!`, `catch_unwind`, and host `libm` transcendental
@@ -397,8 +419,10 @@ operand. A comparison of two names reads at most $m + 1$ bytes.
 | Holding the bindings, the checks of step 9 | constant for the total, which is kept with the bindings, and one lookup; uncharged | one lookup |
 | Finding a name (`get`, `session-get`, each distinct free symbol of an operand) | $m + 1$ units | $O(\log n)$ comparisons |
 | Replacing the names of an operand | the walk of its $t$ nodes, then `substitute_term` | only through the lookups |
-| Reading a value back | one unit: the value is shared, and its storage is cached | no |
+| Binding a value | one unit; for a kind other than `term` also the nodes and bytes of the value, before its payload is copied | no |
+| Reading a value back | `Session::get`, and `session-get` of a term: one unit, since the value is shared and its storage is cached; `session-get` of another kind also the nodes and bytes of the value, before its payload is copied | no |
 | `list_names` | $n$ and the bytes of all names | yes, the size of the result |
+| `session-vars` | $n$, and a multiple of the storage of the list, for its texts and for the list | yes, the size of the result |
 | `remove`, `session-clear` with `name` | one lookup and one removal | $O(\log n)$ comparisons |
 | `clear`, `session-clear` without `name` | one unit; dropping the values was paid for when they were built | yes, the values dropped |
 
@@ -409,10 +433,12 @@ each read, which made a session quadratic in its size.
 
 ## Testing obligations
 
-`src/session/tests.rs` holds the tests of the implemented part, and
-`operands_are_read_in_one_place` and
+`src/session/tests.rs` holds the tests of the implemented part,
+`tests/session.rs` the requests that a session runs one after another through
+the public interface, `operands_are_read_in_one_place` and
 `a_second_place_that_reads_operands_is_found` in `src/command/tests.rs` the
-check that every operand is read in one place. The test suites of the component
+check that every operand is read in one place, and `checks/allocation/` the
+check that a session leaves no memory behind. The test suites of the component
 must cover, with the operations and value kinds that are still planned:
 
 1. **Versioning and `StaleEnvironment`.** `Session::new()` starts at version
@@ -447,14 +473,14 @@ must cover, with the operations and value kinds that are still planned:
 ## Extractability
 
 The component is at tier A1 (tested with a written contract) with no upgrade to
-tier A3 planned, so its files, `src/session.rs`, `src/session/bindings.rs` and
-`src/command/session.rs`, are no proof targets and this contract has no `paths`
-block. The provable subset of Rust is not required of them: the bindings are a
-`BTreeMap`, which a proof target would need a model of.
+tier A3 planned, so its files, `src/session.rs`, `src/session/bindings.rs`,
+`src/command/session.rs` and `src/command/values.rs`, are no proof targets and
+this contract has no `paths` block. The provable subset of Rust is not required
+of them: the bindings are a `BTreeMap`, which a proof target would need a model
+of.
 
 ## Current deviations
 
-- Session-scoped assumptions, the session operations other than `session-set`,
-  `session-get` and `session-clear`, and bindings of value kinds other than
-  `term` have no implementation yet, as the Status says; they are planned for
-  release 0.3.
+- Session-scoped assumptions and the session operations `assume`,
+  `assumptions`, `fn` and `call` have no implementation yet, as the Status says;
+  they are planned for release 0.3.

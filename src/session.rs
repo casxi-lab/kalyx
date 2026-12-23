@@ -198,7 +198,8 @@ impl Session {
 
     /// Removes the binding of `name` and returns whether there was one. A
     /// success is a commit, also when there was none: it advances the version
-    /// by one.
+    /// by one. It removes a binding only: the session-scoped assumptions that are
+    /// planned are not bindings, so they will stay.
     ///
     /// # Errors
     ///
@@ -219,7 +220,9 @@ impl Session {
     }
 
     /// Removes every binding and returns their number. A success is a commit,
-    /// also on a session without bindings: it advances the version by one.
+    /// also on a session without bindings: it advances the version by one. It
+    /// removes and counts bindings only: the session-scoped assumptions that are
+    /// planned are not bindings, so they will stay.
     ///
     /// # Errors
     ///
