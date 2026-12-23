@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "hash": "fe31dc0cefb12ffd78a8fec598979d736dca12eb",
+  "hash": "34407f0ad4ffa829a25d7c0621ece4ad7c4ab714",
   "statements": [
     {
       "name": "Kalyx.Statements.Fields.RingAxioms",
@@ -1429,6 +1429,78 @@
       "theorem": "Kalyx.Proofs.Binary64.DoubleDoubleWitnesses.doubleDoubleWitnesses",
       "module": "Kalyx.Proofs.Binary64.DoubleDoubleWitnesses",
       "state": "proved"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.PremisesSatisfiable",
+      "theorem": "Kalyx.Proofs.Binary64.EftRefinement.premisesSatisfiable",
+      "module": "Kalyx.Proofs.Binary64.EftRefinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.TwoSumRefines",
+      "theorem": "Kalyx.Proofs.Binary64.EftRefinement.twoSumRefines",
+      "module": "Kalyx.Proofs.Binary64.EftRefinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.TwoProductRefines",
+      "theorem": "Kalyx.Proofs.Binary64.EftRefinement.twoProductRefines",
+      "module": "Kalyx.Proofs.Binary64.EftRefinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.TwoSumExactHolds",
+      "theorem": "Kalyx.Proofs.Binary64.EftRefinement.twoSumExactHolds",
+      "module": "Kalyx.Proofs.Binary64.EftRefinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.TwoProductExactHolds",
+      "theorem": "Kalyx.Proofs.Binary64.EftRefinement.twoProductExactHolds",
+      "module": "Kalyx.Proofs.Binary64.EftRefinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.RoundingBounds",
+      "theorem": "Kalyx.Proofs.Binary64.RoundingBounds.roundingBounds",
+      "module": "Kalyx.Proofs.Binary64.RoundingBounds",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.BitOperationsRefine",
+      "theorem": "Kalyx.Proofs.Binary64.BitsRefinement.bitOperationsRefine",
+      "module": "Kalyx.Proofs.Binary64.BitsRefinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.ComparisonsRefine",
+      "theorem": "Kalyx.Proofs.Binary64.BitsRefinement.comparisonsRefine",
+      "module": "Kalyx.Proofs.Binary64.BitsRefinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.NeighboursRefine",
+      "theorem": "Kalyx.Proofs.Binary64.BitsRefinement.neighboursRefine",
+      "module": "Kalyx.Proofs.Binary64.BitsRefinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.EftVectorWitnesses",
+      "theorem": "Kalyx.Proofs.Binary64.EftVectors.eftVectorWitnesses",
+      "module": "Kalyx.Proofs.Binary64.EftVectors",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.NormalizePositiveRefines",
+      "theorem": "Kalyx.Proofs.Binary64.NormalizeRefinement.normalizePositiveRefines",
+      "module": "Kalyx.Proofs.Binary64.NormalizeRefinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Binary64.NormalizationVectorWitnesses",
+      "theorem": "Kalyx.Proofs.Binary64.NormalizeRefinement.normalizationVectorWitnesses",
+      "module": "Kalyx.Proofs.Binary64.NormalizeRefinement",
+      "state": "planned"
     },
     {
       "name": "Kalyx.Statements.Encoding.Base255VarintCodec",
