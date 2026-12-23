@@ -20,7 +20,7 @@ use crate::term::Term;
 use crate::{Context, Evidence, Result, Truth};
 
 use super::binary64::Binary64Value;
-use super::collection::{self, Collection};
+use super::collection::{self, Collection, IteratorValue};
 use super::polynomial::{ErasedPolynomial, push_charged};
 use super::{TRUTH_STORAGE, truth_equal, truth_from_bool, truth_stored_eq};
 
@@ -339,7 +339,7 @@ atom_payload!(
 );
 atom_payload!(Evidence, same_evidence, Truth::False, evidence_text);
 
-// The others hold terms, and different terms can have equal values.
+// The next five hold terms, and different terms can have equal values.
 atom_payload!(
     FunctionValue,
     FunctionValue::equals,
@@ -369,6 +369,14 @@ atom_payload!(
     QueryAnswer::same_parts,
     Truth::Unknown,
     QueryAnswer::format_display
+);
+
+// Two iterators in different states can yield the same sequence.
+atom_payload!(
+    IteratorValue,
+    IteratorValue::equals,
+    Truth::Unknown,
+    IteratorValue::format_display
 );
 
 /// Whether two complex algebraic numbers are equal, which always decides.
