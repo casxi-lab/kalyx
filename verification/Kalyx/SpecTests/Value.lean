@@ -205,6 +205,89 @@ meta def valOutcomeEq : ValueOutcome (Val SampleAtom) -> ValueOutcome (Val Sampl
 #guard checkStorage { Limits.default with maxNodes := 10, maxStorageBytes := 10 }
   (Storage.mk 1 8) (Storage.mk 2 8) == .resourceLimit .storageBytes
 
+/-! ## Session assignment: order of the checks and unchanged environment on failure
+
+`Env.assignChecked` models the checks of the name and those of the commit, and
+the tests fix their order and the error of each. A limit that a request reaches
+earlier, while it evaluates the value to bind, is reported before the checks of
+the commit and is not covered here.
+
+Each test assigns an atom of cost `(1, 8)` to a name in an environment that
+binds only `x`, with storage `(1, 9)`. The storage after the assignment is
+`(2, 17 + b)`, where `b` is the UTF-8 byte length of the name. -/
+
+/-- The environment of the tests: `x` bound to an atom, at `version`. -/
+meta def assignEnv (version : Nat) : Env SampleAtom :=
+  Env.mk [("x", .atom (.num 1))] version
+
+/-- The default limits but for the three that a session assignment checks. -/
+meta def assignLimits (inputBytes nodes storageBytes : Nat) : Limits :=
+  { Limits.default with
+    maxInputBytes := inputBytes, maxNodes := nodes, maxStorageBytes := storageBytes }
+
+/-- Whether two environments have the same version and the same bindings, by
+stored-form equality of the values. -/
+meta def envEq (a b : Env SampleAtom) : Bool :=
+  a.version == b.version &&
+    storedEq sampleAtomEq (.record a.bindings) (.record b.bindings)
+
+/-- Whether assigning the atom `2` to `name` in `assignEnv version` gives
+`expected` from both `Env.assignChecked` and `Env.defineAtomic`, and
+`Env.defineAtomic` returns the environment `after`. -/
+meta def assignGives (version : Nat) (lim : Limits) (name : String)
+    (expected : ValueOutcome Unit) (after : Env SampleAtom) : Bool :=
+  let e := assignEnv version
+  let v : Val SampleAtom := .atom (.num 2)
+  let r := e.defineAtomic sampleCosting lim storageZero name v
+  (e.assignChecked sampleCosting lim storageZero name v).map (fun _ => ()) == expected &&
+    r.1 == expected && envEq r.2 after
+
+/-- Whether the assignment fails with `failure` and returns the original
+environment. -/
+meta def assignFails (version : Nat) (lim : Limits) (name : String)
+    (failure : ValueOutcome Unit) : Bool :=
+  assignGives version lim name failure (assignEnv version)
+
+/-- Whether the assignment succeeds: `name` is bound to the new value, `x` keeps
+its own, and the version advances by one. -/
+meta def assignBinds (version : Nat) (lim : Limits) (name : String) : Bool :=
+  assignGives version lim name (.value ())
+    (Env.mk [(name, .atom (.num 2)), ("x", .atom (.num 1))] (version + 1))
+
+-- Length of the name: before the identifier syntax; a name of exactly
+-- `maxInputBytes` bytes passes; UTF-8 bytes count, not characters; before a
+-- reserved name, the version bound and the storage pool, which all fail here
+#guard assignFails 0 (assignLimits 3 8 64) "1abc" (.resourceLimit .inputBytes)
+#guard assignBinds 0 (assignLimits 2 8 64) "ab"
+#guard assignFails 0 (assignLimits 1 8 64) "\u00e9" (.resourceLimit .inputBytes)
+#guard assignFails u64Max (assignLimits 1 1 17) "pi" (.resourceLimit .inputBytes)
+
+-- Identifier syntax: four texts that are no identifier; before the version bound
+-- and the storage pool
+#guard ["", "1x", "a b", "\u00e9"].all fun name =>
+  assignFails 0 (assignLimits 16 8 64) name (.fault .invalidBinding)
+#guard assignFails u64Max (assignLimits 16 1 17) "1x" (.fault .invalidBinding)
+
+-- Reserved names: each of the three; before the version bound and the storage
+-- pool; other names that contain one or differ in case are bound
+#guard assignFails 0 (assignLimits 16 8 64) "pi" (.fault .unsupported)
+#guard assignFails 0 (assignLimits 16 8 64) "i" (.fault .unsupported)
+#guard assignFails 0 (assignLimits 16 8 64) "undefined" (.fault .unsupported)
+#guard assignFails u64Max (assignLimits 16 1 17) "pi" (.fault .unsupported)
+#guard ["Pi", "pi2", "undefined_"].all fun name => assignBinds 0 (assignLimits 16 8 64) name
+
+-- Version bound: before the storage pool, which fails here as well; with storage to
+-- spare; one below the bound still commits, at exactly the limits of the pool
+#guard assignFails u64Max (assignLimits 16 1 17) "y" (.fault .internal)
+#guard assignFails u64Max (assignLimits 16 8 64) "y" (.fault .internal)
+#guard assignBinds (u64Max - 1) (assignLimits 16 2 18) "y"
+
+-- Storage pool: only the nodes exceed; only the bytes exceed; both exceed, and the
+-- nodes are reported
+#guard assignFails 0 (assignLimits 16 1 18) "y" (.resourceLimit .nodes)
+#guard assignFails 0 (assignLimits 16 2 17) "y" (.resourceLimit .storageBytes)
+#guard assignFails 0 (assignLimits 16 1 17) "y" (.resourceLimit .nodes)
+
 /-! ## Collection tree and text core (all 10 refinement functions) -/
 
 -- 1. starts_character
