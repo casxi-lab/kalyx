@@ -127,15 +127,15 @@ exceptions are listed here:
   while its first production caller is ideals and polynomial systems in
   release 0.4; `MonomialOrder` and `Block` are `#[non_exhaustive]` so general
   within-block orders can follow there.
-- **One shared release-0.3 fault kind lands ahead of its first producer.** Four
-  fault kinds and `Guarantee` were delivered together in `src/error.rs` and
-  `src/shared.rs`, ahead of their first producers, so downstream components
-  build against fixed shared fault and guarantee types from the start of
-  release 0.3. No operation produces `FaultKind::StaleEnvironment` yet; its
-  first producer, the session environment receiver re-validation, comes later
-  in the release. The others have producers: controlled iteration, which no
-  public operation calls yet, returns `FaultKind::DimensionMismatch` from the
-  check of the positions of an enumeration; the value model returns
+- **Four release-0.3 fault kinds and `Guarantee` landed ahead of their first
+  producers.** They were delivered together in `src/error.rs` and
+  `src/shared.rs`, so downstream components build against fixed shared fault
+  and guarantee types from the start of release 0.3. All of them have
+  producers now: the session environment returns
+  `FaultKind::StaleEnvironment` for a request, or a call of one of its typed
+  methods, that names another version of the session; controlled iteration,
+  which no public operation calls yet, returns `FaultKind::DimensionMismatch`
+  from the check of the positions of an enumeration; the value model returns
   `FaultKind::InvalidEncoding` for a binary64 bit pattern that is not finite,
   for an unassigned wire tag, for an extension kind whose wire tag is outside
   `0x60..=0xBF` and for registering a kind that is not an extension as one,
@@ -2185,9 +2185,8 @@ entry adds.
   multivariate polynomial substitution (`msubs`) `InvalidBinding`. In 0.3,
   `StaleEnvironment`, `DimensionMismatch`, `InvalidEncoding` and
   `VerificationFailure` were appended together, ahead of their first producers
-  (see [Components](#components)), which are implemented but for that of
-  `StaleEnvironment`. `InvalidMatrix` and `SingularMatrix` remain planned for
-  0.4.
+  (see [Components](#components)), which are all implemented now.
+  `InvalidMatrix` and `SingularMatrix` remain planned for 0.4.
 - Both enums are `#[non_exhaustive]`, and `class()` sorts every kind into
   one of three classes: `Context` for the request failures, `Input` and
   `Internal`.
