@@ -16,6 +16,17 @@ use super::*;
 use crate::context::CancelFlag;
 use crate::{ErrorKind, Limits};
 
+impl Integer {
+    /// General truncated quotient and remainder by a positive `divisor`,
+    /// without the power-of-two shift fast path, for differential tests.
+    pub(crate) fn div_rem_general(&self, divisor: &Self) -> Result<(Self, Self)> {
+        if divisor.is_zero() {
+            return Err(arithmetic::internal(None, "zero rounding denominator"));
+        }
+        Ok((Self(&self.0 / &divisor.0), Self(&self.0 % &divisor.0)))
+    }
+}
+
 fn context() -> Context {
     Context::new(Limits::default(), CancelFlag::new())
 }

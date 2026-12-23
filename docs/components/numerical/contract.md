@@ -20,11 +20,12 @@ and charging, the [errors contract](../errors/contract.md) states `Settled`,
 **Status.** Public module (`pub mod numerical;`) covering exact dyadic rounding
 (`Rounding`, `RoundedReal`, `round_rational`), precision configuration
 (`Precision`), rational-endpoint real and complex enclosures (`RealBall`,
-`ComplexBall`), the shared series summer (`Series`, `PartialSum`, `sum_series`,
-`small`), elementary real and complex enclosure kernels (`RealBall::{abs, root,
-pi, enclose_exp, enclose_log, enclose_atan, enclose_asin, enclose_acos,
-enclose_sin, enclose_cos, enclose_tan}` and `ComplexBall::{abs, argument, root,
-power, enclose_exp, enclose_log, enclose_sin, enclose_cos, enclose_tan}`), the
+`ComplexBall`), the shared series summer (`Series`, `SummationContext`,
+`PartialSum`, `sum_series`, `small`), elementary real and complex enclosure
+kernels (`RealBall::{abs, root, pi, enclose_exp, enclose_log, enclose_atan,
+enclose_asin, enclose_acos, enclose_sin, enclose_cos, enclose_tan}` and
+`ComplexBall::{abs, argument, root, power, enclose_exp, enclose_log,
+enclose_sin, enclose_cos, enclose_tan}`), the
 evaluation target trait and elementary kernel dispatch (`EvalTarget`,
 `RealBallTarget`, `ComplexBallTarget`, `RealKernel`, `ComplexKernel`,
 `dispatch_real`, `dispatch_real_pi`, `dispatch_complex`,
@@ -85,7 +86,8 @@ decimal approximation for `precision`, `real-ball`, `complex-ball`, and
   `Halt::Stop(MathState::IterationLimit, Cap::ElementarySeries)`, which
   `settle` maps to `Settled::State(MathState::IterationLimit)`. On any stop or
   error, `sum_series` restores open frames and temporary reservations via
-  `Context::mark` and `Context::restore`. Iteration-bound and rollback tests:
+  `Context::mark` and `Context::restore`, which it calls through
+  `SummationContext`. Iteration-bound and rollback tests:
   - `precision_accepts_5000_iterations_verbatim_and_bounds_working_bits`
     (`src/numerical/interval/tests.rs`)
   - `maximum_of_5000_runs_verbatim_without_clamping_to_4096`
@@ -652,10 +654,17 @@ non-recursive `atan_unit`/`atan_positive`, `match` on `Ordering`, `Option`, and
 `Result` instead of `Ordering` equality or closure combinators, overflow-free
 `magnitude` and `floor_div_pos` in place of `i64::unsigned_abs` and
 `div_euclid`, bound checks and lossless `as` casts in place of `try_from`, and
-exact `Storage` accounting without `div_ceil`. The tier A1 evaluation framework
-(`src/numerical/framework.rs`), numerical result types
-(`src/numerical/result.rs`), and single precision-escalation driver
-(`src/numerical/driver.rs`) remain outside the module list below.
+exact `Storage` accounting without `div_ceil`. The summation loop
+(`sum_series`, `sum_series_steps`) is generic over the enclosure, the bound and
+the context, and reaches them only through the traits `Series` and
+`SummationContext`. For the series kernels, private functions gather the
+conversions of numbers (`integer`, `natural`, `whole`, `half` and `fraction` in
+`src/numerical/elementary.rs`) and the construction of errors (`fault` in
+`src/numerical.rs`), so that a proof target can cut its boundary at these
+functions. The tier A1 evaluation framework (`src/numerical/framework.rs`),
+numerical result types (`src/numerical/result.rs`), and single
+precision-escalation driver (`src/numerical/driver.rs`) remain outside the
+module list below.
 
 The module list of the component checked by the `subset` step of
 `cargo xtask check` holds the four numerical kernel modules:
