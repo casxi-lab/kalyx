@@ -479,9 +479,9 @@ to none:
 | `max_symbolic_depth` | 128 | `max_depth` | 128 | renamed | One depth for syntax, terms and values. |
 | `max_symbolic_bytes` | 262144 | `max_storage_bytes` | 262144 | derived | Measured by kalyx's byte formulas; the bytes of an output, which the earlier field also bounded, are bounded by `max_output_bytes`. The earlier integer functions compared the bytes of their operands, and those of each result of several integers, with this field as a bound on one value; kalyx admits each value that the integer kernel returns with `check_storage` at `LimitScope::Value`, together with the open frames and the reserved temporaries, and does not check the operands, so the bound on one value is the case of `max_storage_bytes` in which nothing else is retained. |
 | `max_domain_conditions` | 64 | `max_nodes` | 8192 | derived | A condition is at least one node. Under the defaults up to 8192 one-node conditions are admitted where 64 were. |
-| `max_environment_bindings` | 128 | none | | cannot map | Bindings of a session; no kalyx request holds a session yet. |
+| `max_environment_bindings` | 128 | `max_nodes` | 8192 | derived | A binding of a session is at least one node, and kalyx has no separate limit on their number. Under the defaults up to 8192 bindings of one node each are admitted where 128 were, as far as `max_storage_bytes` has room for them. |
 | `max_call_depth` | 32 | `max_frames` | 32 | renamed | The earlier field was also capped at 64. |
-| `max_environment_nodes` | 65536 | `max_nodes` | 8192 | derived | The nodes of open frames and temporaries; the nodes of a stored session have no counterpart yet. Under the defaults kalyx admits 8192 nodes in all where the earlier field admitted 65536 nodes, so a request that fitted before can end with `ResourceLimit` on `max_nodes`. |
+| `max_environment_nodes` | 65536 | `max_nodes` | 8192 | derived | The nodes of open frames and temporaries, and those of the bindings of a session, which count in every request that the session runs. Under the defaults kalyx admits 8192 nodes in all where the earlier field admitted 65536 nodes, so a request that fitted before can end with `ResourceLimit` on `max_nodes`. |
 | `max_environment_bytes` | 1048576 | `max_storage_bytes` | 262144 | derived | As `max_environment_nodes`, in bytes. Under the defaults kalyx admits 262144 bytes in all where the earlier field admitted 1048576 bytes, so a request that fitted before can end with `ResourceLimit` on `max_storage_bytes`. |
 | `max_factor_cells` | 65536 | `max_nodes` | 8192 | derived | Temporaries of factorization. Under the defaults kalyx admits 8192 nodes in all where the earlier field admitted 65536 cells, so a request that fitted before can end with `ResourceLimit` on `max_nodes`. |
 | `max_root_cells` | 65536 | `max_nodes` | 8192 | derived | Temporaries of real root isolation. Under the defaults kalyx admits 8192 nodes in all where the earlier field admitted 65536 cells, so a request that fitted before can end with `ResourceLimit` on `max_nodes`. |
@@ -684,7 +684,8 @@ The slice `command_line` also covers 8 rows of `integration_tests.tsv`,
 check; `COMMAND_LINE_TESTS` names the tests of each row. The answers of
 `ex5_options_select_the_variable_and_the_work_budget` and
 `ex6_the_command_module_serves_the_library` that need `igcd`, an operation of
-a later release, or a session have no counterpart yet. The first of the two
+a later release, have no counterpart yet; the tests in `src/session/tests.rs`
+cover what the second does with a session. The first of the two
 also has its options after the operation. Two of the six usage errors of
 `ex4_usage_errors_exit_with_status_2` are the two cases of the interface
 above.

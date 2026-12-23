@@ -67,11 +67,14 @@ the command-line program `kalyx`:
   and frames, with cooperative deadlines and cancellation; exceeding a limit
   returns `ResourceLimit` naming the limit. Results serialize through
   `kalyx::command::serialize` as one tab-separated line per request (`value`,
-  `answer`, `state`, `error` or `error-at`), specified byte for byte in
+  `answer`, `state`, `error`, `error-at` or, for a request that commits in a
+  session, `committed`), specified byte for byte in
   [output lines](docs/semantics.md#output-lines).
 
-The command-line program `kalyx` reaches every operation of the dispatch
-table. An operation name, an optional variable and one input expression make a
+The command-line program `kalyx` runs every operation of the dispatch table
+except the four that need a session, `session-set`, `session-get`,
+`session-vars` and `session-clear`, which fail with `Unsupported` there. An
+operation name, an optional variable and one input expression make a
 request; operations that take additional operands (such as scopes, properties,
 bindings, second polynomials, multivariate ring specifications, root indices
 or interval bounds) take each by its role with the option `--operand`, as the
