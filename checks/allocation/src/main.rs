@@ -65,6 +65,7 @@ use kalyx::numerical::{
     dispatch_complex, dispatch_complex_power, dispatch_real, dispatch_real_pi,
 };
 use kalyx::polynomial::PolynomialRing;
+use kalyx::session::Session;
 use kalyx::value::{
     Binary64Value, ErasedPolynomial, List, Map, MapKey, Record, Text, Tuple, Value, truth_from_bool,
 };
@@ -664,8 +665,8 @@ fn numeric_cases() -> [NumericCase; 10] {
     ]
 }
 
-/// One run of a library-level numerical or value-model allocation case under
-/// its limits.
+/// One run of a library-level numerical, value-model or session allocation
+/// case under its limits.
 fn run_numeric(case: &NumericCase, baseline: u64) -> Run {
     measure(baseline, || {
         let mut context = Context::new(case.limits, CancelFlag::new());
@@ -1060,6 +1061,135 @@ fn value_model_cases() -> [NumericCase; 9] {
     ]
 }
 
+/// One request of a session case with its limits and the result kind that it
+/// must end with. The case gives it the version of its session.
+type SessionStep = (Request, Limits, &'static str);
+
+/// The request of `session-set` that binds `name` to the value of `operation`
+/// on `input` in the variable `x`.
+fn assign(name: &str, operation: &str, input: &str) -> Request {
+    Request::new("session-set", "x", input)
+        .with_operand("name", name)
+        .with_operand("operation", operation)
+}
+
+/// Runs `steps` one after another in a new session, each in a context of its
+/// own, and returns the lines that a host publishes, `no line` for a value
+/// whose line does not fit. The session, which must end with `bindings`
+/// bindings, is dropped with them.
+fn session_case(steps: &[SessionStep], bindings: usize) -> (&'static str, Option<Vec<u8>>) {
+    let mut session = Session::new();
+    let mut lines = Vec::new();
+    for (request, limits, expected) in steps {
+        let request = request.clone().with_context_version(session.version());
+        let mut context = Context::new(*limits, CancelFlag::new());
+        let outcome = session.execute(&request, &mut context);
+        if result_kind(&outcome) != *expected {
+            return ("mismatch", None);
+        }
+        match publish(&outcome, &mut context) {
+            Some(line) => lines.extend_from_slice(&line),
+            None => lines.extend_from_slice(b"no line\n"),
+        }
+    }
+    if session.len() != bindings {
+        return ("mismatch", None);
+    }
+    ("ok", Some(lines))
+}
+
+/// A session that assigns, replaces, reads, lists, exceeds a limit and clears.
+fn session_sequence(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let limits = *context.limits();
+    let read = |name| Request::new("session-get", "", "").with_operand("name", name);
+    session_case(
+        &[
+            (assign("a", "eval", "1/3"), limits, "ok"),
+            (assign("a", "simplify", "(a + x)^2"), limits, "ok"),
+            (assign("p", "factor", "x^2 - 1"), limits, "ok"),
+            (read("a"), limits, "ok"),
+            (read("p"), limits, "ok"),
+            (read("q"), limits, "UnknownSymbol"),
+            (Request::new("eval", "x", "a + 1"), limits, "ok"),
+            (Request::new("eval", "x", "p + 1"), limits, "Unsupported"),
+            (Request::new("session-vars", "", ""), limits, "ok"),
+            (
+                assign("b", "eval", "1"),
+                limits.with_max_nodes(2),
+                "ResourceLimit",
+            ),
+            (
+                Request::new("session-clear", "", "").with_operand("name", "p"),
+                limits,
+                "ok",
+            ),
+            (Request::new("session-clear", "", ""), limits, "ok"),
+        ],
+        0,
+    )
+}
+
+/// A commit whose line does not fit its limits: the binding stays, and the
+/// session is dropped with it.
+fn session_line_failure(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let limits = *context.limits();
+    let small = limits.with_max_output_bytes(20);
+    session_case(
+        &[
+            (assign("p", "factor", "x^2 - 1"), small, "ok"),
+            (
+                Request::new("session-get", "", "").with_operand("name", "p"),
+                limits,
+                "ok",
+            ),
+        ],
+        1,
+    )
+}
+
+/// An assignment that fails at the commit, where the byte of the name does
+/// not fit next to the 5 bytes of the number 1.
+fn session_commit_failure(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let limits = context.limits().with_max_storage_bytes(5);
+    session_case(
+        &[
+            (assign("a", "eval", "1"), limits, "ResourceLimit"),
+            (
+                assign("a", "eval", "1"),
+                limits.with_max_storage_bytes(6),
+                "ok",
+            ),
+        ],
+        1,
+    )
+}
+
+/// The session cases checked for zero leaked bytes across `RUNS` repeated
+/// runs.
+fn session_cases() -> [NumericCase; 3] {
+    let limits = Limits::new();
+    [
+        NumericCase {
+            id: "session_sequence",
+            expected: "ok",
+            limits,
+            job: session_sequence,
+        },
+        NumericCase {
+            id: "session_line_failure",
+            expected: "ok",
+            limits,
+            job: session_line_failure,
+        },
+        NumericCase {
+            id: "session_commit_failure",
+            expected: "ok",
+            limits,
+            job: session_commit_failure,
+        },
+    ]
+}
+
 /// The answer vectors, embedded when the program is built.
 const VECTORS: &str = include_str!("../../../vectors/r02.tsv");
 
@@ -1379,6 +1509,7 @@ fn check() -> ExitCode {
     let num_cmd_cases = numerical_command_cases();
     let num_cases = numeric_cases();
     let val_cases = value_model_cases();
+    let session_cases = session_cases();
     if !self_test() {
         eprintln!("allocation: the leak self-test failed");
         return ExitCode::from(1);
@@ -1390,6 +1521,7 @@ fn check() -> ExitCode {
     let mut num_cmd_runs: Vec<Run> = Vec::with_capacity(num_cmd_cases.len() * RUNS);
     let mut num_runs: Vec<Run> = Vec::with_capacity(num_cases.len() * RUNS);
     let mut val_runs: Vec<Run> = Vec::with_capacity(val_cases.len() * RUNS);
+    let mut session_runs: Vec<Run> = Vec::with_capacity(session_cases.len() * RUNS);
     let baseline = LIVE.load(Ordering::SeqCst);
     let blocks = BLOCKS.load(Ordering::SeqCst);
     for case in &cases {
@@ -1415,6 +1547,11 @@ fn check() -> ExitCode {
     for case in &val_cases {
         for _ in 0..RUNS {
             val_runs.push(run_numeric(case, baseline));
+        }
+    }
+    for case in &session_cases {
+        for _ in 0..RUNS {
+            session_runs.push(run_numeric(case, baseline));
         }
     }
     let allocated = BLOCKS.load(Ordering::SeqCst) - blocks;
@@ -1457,6 +1594,12 @@ fn check() -> ExitCode {
                 .zip(val_runs.chunks(RUNS))
                 .map(|(c, r)| (c.id, c.expected, r)),
         )
+        .chain(
+            session_cases
+                .iter()
+                .zip(session_runs.chunks(RUNS))
+                .map(|(c, r)| (c.id, c.expected, r)),
+        )
     {
         for index in failures(found, expected) {
             let run = found[index];
@@ -1476,14 +1619,20 @@ fn check() -> ExitCode {
             }
         }
     }
-    let total = runs.len() + nf_runs.len() + num_cmd_runs.len() + num_runs.len() + val_runs.len();
+    let total = runs.len()
+        + nf_runs.len()
+        + num_cmd_runs.len()
+        + num_runs.len()
+        + val_runs.len()
+        + session_runs.len();
     println!(
-        "allocation: {} cases of vectors/r02.tsv, 1 with an operand table, {} number-field cases, {} numerical command cases, {} numerical result cases, and {} value-model cases, {RUNS} runs each, {total} runs, {allocated} blocks",
+        "allocation: {} cases of vectors/r02.tsv, 1 with an operand table, {} number-field cases, {} numerical command cases, {} numerical result cases, {} value-model cases, and {} session cases, {RUNS} runs each, {total} runs, {allocated} blocks",
         runs.len() / RUNS - 1,
         nf_cases.len(),
         num_cmd_cases.len(),
         num_cases.len(),
-        val_cases.len()
+        val_cases.len(),
+        session_cases.len()
     );
     println!(
         "allocation: the largest peak {} bytes above the baseline of {baseline} bytes, in {}",
@@ -2310,6 +2459,26 @@ mod tests {
                 (second.length, second.checksum),
                 (first.length, first.checksum),
                 "{} non-deterministic summary",
+                case.id
+            );
+        }
+    }
+
+    // Verifies the session cases end as each of their requests must and publish
+    // the same lines in every run (zero-leak accounting runs in the
+    // single-threaded `kalyx-allocation-check` binary).
+    #[test]
+    fn checks_allocation_session_cases_are_deterministic() {
+        for case in super::session_cases() {
+            let first = super::run_numeric(&case, 0);
+            assert_eq!(first.result, case.expected, "{}", case.id);
+            assert!(first.length.is_some(), "{}", case.id);
+            let second = super::run_numeric(&case, 0);
+            assert_eq!(second.result, case.expected, "{}", case.id);
+            assert_eq!(
+                (second.length, second.checksum),
+                (first.length, first.checksum),
+                "{} non-deterministic lines",
                 case.id
             );
         }
