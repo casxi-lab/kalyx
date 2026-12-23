@@ -1,10 +1,11 @@
 //! The command-line program, run as a process: argument mode for each
 //! operation and with each option, line mode with and without a line feed
 //! after the last line, the exit statuses, usage errors, missing operands of
-//! every operation, the help, a closed standard output, a standard input that cannot be read, `--version`, and the replay
-//! of every case of `vectors/r02.tsv` through line mode, compared byte for
-//! byte with the lines of the command entry. The forms, the line format and
-//! the exit statuses are those of `docs/semantics.md`.
+//! every operation, the help, a closed standard output, a standard input that
+//! cannot be read, `--version`, and the replay of every case of
+//! `vectors/r02.tsv` through line mode, compared byte for byte with the lines
+//! of the command entry. The forms, the line format and the exit statuses are
+//! those of `docs/semantics.md`.
 
 #![allow(
     clippy::expect_used,

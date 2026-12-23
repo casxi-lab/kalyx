@@ -58,11 +58,11 @@ Usage: kalyx [OPTIONS] OPERATION [VARIABLE] INPUT
        kalyx --help
 
 With an operation, such as eval INPUT or diff VARIABLE INPUT, runs that one
-request; the help lists the operations. Without arguments, reads one request
-from each line of standard input: OPERATION, VARIABLE, INPUT and optionally
-LIMITS, separated by tabs. LIMITS is - or field=value settings separated
-by ;, such as max_work=1000;max_depth=32, with work as another name of
-max_work. Writes one result line per request to standard output.
+request; kalyx --help lists the operations. Without arguments, reads one
+request from each line of standard input: OPERATION, VARIABLE, INPUT and
+optionally LIMITS, separated by tabs. LIMITS is - or field=value settings
+separated by ;, such as max_work=1000;max_depth=32, with work as another name
+of max_work. Writes one result line per request to standard output.
 
 Options, all before the operation; every argument after it is an operand:
   --limits LIMITS      the limits of the request
@@ -380,7 +380,7 @@ fn check_roles(operation: &OperationMeta, operands: &[(&str, &str)]) -> Result<(
     }
     let mut problem = String::from("the operation ");
     problem.push_str(operation.name());
-    problem.push_str(" needs an --operand ROLE=TEXT for each of its roles:");
+    problem.push_str(" needs an --operand ROLE=TEXT for each of these roles:");
     problem.push_str(&missing);
     Err(problem)
 }

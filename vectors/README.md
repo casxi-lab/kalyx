@@ -561,7 +561,7 @@ the three requests `limit 0+`, `limit +inf` and `integral`. The integration
 test inventory (`integration_tests.tsv`) and the two terminal session
 transcripts (`terminal_session.tsv` and `terminal_collections.tsv`) are not
 selected by the three-file replay table; their release 0.3 subsets are tracked
-by the pending slices below. A test checks these numbers.
+by the slices below. A test checks these numbers.
 
 A slice is enabled when its entry in `SLICES` is marked enabled and the
 dispatch table of the command entry registers every command that it selects by
@@ -571,7 +571,9 @@ before any work. The other slices are marked pending (so slices with no
 dispatch commands or row-id subsets remain pending until explicitly enabled):
 the test counts their rows, prints the counts and checks them, and replays
 none of them. The test reads the three files once and replays the rows of an
-enabled slice, each row that it runs as one request through `execute`:
+enabled slice, each row that it runs as one request through `execute`, but
+for the rows about the command line, which run through the program
+([below](#rows-that-run-through-the-program)):
 
 - A command-line case takes the input of the request from its arguments,
   the variable from `--var NAME`, or `x` without it, and runs under the
@@ -584,8 +586,9 @@ enabled slice, each row that it runs as one request through `execute`:
   command map to its roles by its signature, which the change that delivers
   the command states. Its expectation is its `kind` and, for `ok`, its
   standard output without the final line feed. A case with the kind `usage`
-  is not compared, since the library entry has no usage error, and neither
-  is a case with `--work N` for an `N` other than 0.
+  runs through the program, since the library entry has no usage error. A
+  case with `--work N` for an `N` other than 0 is not compared, but for five
+  that run through the program.
 - **Frozen algebraic literal rewrites (replay harness only).** The earlier
   command-line vectors are never edited; when a slice replays an expression
   operand or expected answer written with an earlier literal head,
@@ -656,39 +659,69 @@ command is pending; and another checks the requests of a ring and of a scope
 argument, a case that stays a difference, and the split of a condition and of
 a scope.
 
+#### Rows that run through the program
+
+29 command-line cases test the command line itself, not a request:
+`PROGRAM_CASES` in `tests/slices.rs` names them, and the replay runs the
+program `kalyx` on each, with an empty standard input, and checks its exit
+status and what it writes. 14 of them are usage errors with the same
+arguments in both programs. The other 15 differ, for one of three reasons,
+and the file keeps them as they are:
+
+| Reason | Cases | What kalyx does |
+| --- | --- | --- |
+| Options are read only before the operation; every argument after it is an operand. | the three `algebra/mfactor-...` cases with `--work 1000000`, `algebra/complex-equal-principal-square-root`, `algebra/field-value-with-named-variable` | The replay writes the options before the operation and the operands of the roles as `--operand ROLE=TEXT`. The status is 0, the answer is that of the case, and the line is the one that `execute` and `serialize` give for the same request under the same `max_work`. |
+| The same | `algebra/factor-missing-variable-name-is-a-usage-error` | `factor x --var` factors the input `--var` in the variable `x` and fails with `UnknownSymbol`, status 1. |
+| The help is written from the dispatch table and lists only the operations of this release. | the six `interface/help-lists-...` cases | The help has status 0 and does not name the matrix operation of the case. |
+| The [contract of the command line](../docs/components/cli/contract.md) states another behavior. | `equations/count-roots-missing-bound-is-a-usage-error` | The bounds of `count-roots` are optional roles, so `count-roots x 0` counts the roots of the polynomial 0 and fails with `OutsideDomain`, status 1. |
+| The same | `interface/missing-command-is-a-usage-error` | Without arguments the program reads requests from its standard input, which is empty here: status 0 and no output. |
+| The same | `interface/unknown-command-is-a-usage-error` | An unknown operation with an input is a request, which fails with `Unsupported`, status 1. |
+
+The slice `command_line` also covers 8 rows of `integration_tests.tsv`,
+`interface::cases::command_line_cases` and the seven rows of
+`interface::cli`, whose behavior tests in `tests/cli.rs` and `tests/slices.rs`
+check; `COMMAND_LINE_TESTS` names the tests of each row. The answers of
+`ex5_options_select_the_variable_and_the_work_budget` and
+`ex6_the_command_module_serves_the_library` that need `igcd`, an operation of
+a later release, or a session have no counterpart yet, and two of the six
+usage errors of `ex4_usage_errors_exit_with_status_2` are the two cases of
+the interface above.
+
+#### The slices
+
 | Slice | Commands | Root-call requests | Library operations | Rows: cases, observations, root calls | State |
 | --- | --- | --- | --- | --- | --- |
-| `exact_numbers` | `eval` | | | 9, 0, 0 | enabled: 7 compared, 2 usage errors |
+| `exact_numbers` | `eval` | | | 9, 0, 0 | enabled: 7 compared, 2 through the program |
 | `polynomials` | `expand`, `diff` | | `expand` on the eight inputs of [Library observations](#library-observations) | 5, 256, 0 | enabled: 101 compared, 160 under other budgets |
-| `function_expressions` | `fexpr`, `simplify` | `parse` | `parse`, `simplify` | 7, 3,645, 162 | enabled: 1,563 compared, 1 usage error, 2,250 under other budgets |
+| `function_expressions` | `fexpr`, `simplify` | `parse` | `parse`, `simplify` | 7, 3,645, 162 | enabled: 1,563 compared, 1 through the program, 2,250 under other budgets |
 | `questions_and_refinement` | `f-refine`, `ask`, `f-ask` | `refine positive`, `ask real` | `ask` | 3, 2,976, 324 | enabled: 1,443 compared, 1,860 under other budgets |
-| `substitution` | `f-subs`, `subs`, `at` | `substitute -8` | | 20, 0, 162 | enabled: 177 compared, 5 usage errors |
-| `function_derivatives` | `f-diff`, `rat-diff` | `differentiate` | `diff` | 6, 2,976, 162 | enabled: 1,283 compared, 1 usage error, 1,860 under other budgets |
+| `substitution` | `f-subs`, `subs`, `at` | `substitute -8` | | 20, 0, 162 | enabled: 177 compared, 5 through the program |
+| `function_derivatives` | `f-diff`, `rat-diff` | `differentiate` | `diff` | 6, 2,976, 162 | enabled: 1,283 compared, 1 through the program, 1,860 under other budgets |
 | `series` | `f-series` | `series` | | 2, 0, 162 | enabled: 164 compared |
-| `univariate_polynomials` | `compose`, `discriminant`, `divrem`, `gcd`, `gcdex`, `resultant`, `squarefree` | | | 16, 0, 0 | enabled: 13 compared, 3 usage errors |
-| `univariate_factorization` | `factor`, `apart` | | | 7, 0, 0 | enabled: 6 compared, 1 usage error |
-| `multivariate_polynomials` | `mdiff`, `mdiv`, `mfactor`, `mgcd`, `mp-at`, `mpoly`, `msubs`, `poly-ring` | | | 17, 0, 0 | enabled: 14 compared, 3 under other budgets |
-| `real_roots` | `roots`, `count-roots`, `refine` | | | 12, 0, 0 | enabled: 11 compared, 1 usage error |
+| `univariate_polynomials` | `compose`, `discriminant`, `divrem`, `gcd`, `gcdex`, `resultant`, `squarefree` | | | 16, 0, 0 | enabled: 13 compared, 3 through the program |
+| `univariate_factorization` | `factor`, `apart` | | | 7, 0, 0 | enabled: 6 compared, 1 through the program |
+| `multivariate_polynomials` | `mdiff`, `mdiv`, `mfactor`, `mgcd`, `mp-at`, `mpoly`, `msubs`, `poly-ring` | | | 17, 0, 0 | enabled: 14 compared, 3 through the program |
+| `real_roots` | `roots`, `count-roots`, `refine` | | | 12, 0, 0 | enabled: 11 compared, 1 through the program |
 | `real_algebraic_numbers` | `alg`, `alg-root`, `radical`, `alg-compare`, `minpoly`, `alg-at` | | | 12, 0, 0 | enabled: 12 compared |
-| `complex_algebraic_numbers` | `complex`, `complex-at`, `complex-equal`, `complex-imag`, `complex-minpoly`, `complex-real`, `complex-root`, `complex-roots`, `conjugate`, `norm2`, `principal-root` | | | 19, 0, 0 | enabled: 16 compared, 2 usage errors, 1 under other budgets |
-| `number_fields` | `field-element`, `field-value`, `number-field` | | | 6, 0, 0 | enabled: 5 compared, 1 under other budgets |
+| `complex_algebraic_numbers` | `complex`, `complex-at`, `complex-equal`, `complex-imag`, `complex-minpoly`, `complex-real`, `complex-root`, `complex-roots`, `conjugate`, `norm2`, `principal-root` | | | 19, 0, 0 | enabled: 16 compared, 3 through the program |
+| `number_fields` | `field-element`, `field-value`, `number-field` | | | 6, 0, 0 | enabled: 5 compared, 1 through the program |
 | `real_sets_and_inequalities` | `contains`, `ineq`, `interval`, `rel-and`, `rel-not`, `rel-or`, `set`, `set-complement`, `set-difference`, `set-intersect`, `set-union` | | | 19, 0, 0 | enabled: 19 compared |
 | `numerical_rounding` | `round` | | | 1, 0, 0 | enabled: 0 compared, 1 under other budgets |
 | `numerical_evaluation` | `approx` | `approximate 2`, `approximate -8` | | 3, 0, 324 | enabled: 326 compared, 1 under other budgets |
 | `binary64_scalar_fixtures` | | | | 0, 0, 0 | enabled: 0 compared (6 external fixture files, 1,053 rows) |
 | `collections` | `col-concat`, `col-contains`, `col-elem`, `col-equal`, `col-field`, `col-len`, `col-lookup`, `col-slice` | | | 15, 0, 0 | pending |
 | `session_environment` | `assume`, `assumptions` | | | 4, 0, 0 | pending |
-| `command_line` | `-`, `--help`, `unknown` (8 by id) | | | 8, 0, 0 | pending |
+| `command_line` | `-`, `--help`, `unknown` (8 by id) | | | 8, 0, 0 | enabled: 0 compared, 8 through the program |
 | `programs` | `program` (7 by id) | | | 7, 0, 0 | pending |
 | `terminal_session` | `program`, `repl` (10 by id) | | | 10, 0, 0 | pending |
 
-The 18 enabled slices hold 164 command-line cases, 9,853 library observations
-and 1,296 root calls in `vectors/` (11,313 rows total, plus 6 external scalar
+The 19 enabled slices hold 172 command-line cases, 9,853 library observations
+and 1,296 root calls in `vectors/` (11,321 rows total, plus 6 external scalar
 fixture files totaling 1,053 rows for `binary64_scalar_fixtures` replayed
 bit-exact on host in `tests/binary64.rs`), and replay with all specification
-differences accounted for in `tests/slices.rs`. The 5 pending slices hold 44
+differences accounted for in `tests/slices.rs`. The 4 pending slices hold 36
 command-line cases, 0 library observations and 0 root calls in `vectors/`
-(44 rows total; the pending slices also cover 170 integration test inventory
+(36 rows total; the pending slices also cover 162 integration test inventory
 rows, 222 rows of `terminal_session.tsv` and 28 rows of
 `terminal_collections.tsv`). A test in `tests/slices.rs` parses the table above
 and asserts that it matches `SLICES` row for row.
