@@ -175,11 +175,11 @@ fn a_wrong_row_fails_the_replay() {
         assert!(report.starts_with(&rows[index].label), "{report}");
         assert!(report.contains(": version "), "{report}");
     }
-    // The second row reads the name that the first one binds.
+    // The third row reads the name that the second one binds.
     let mut swapped = rows.clone();
-    swapped.swap(0, 1);
+    swapped.swap(1, 2);
     let report = failure(&swapped);
-    assert!(report.starts_with(&rows[1].label), "{report}");
+    assert!(report.starts_with(&rows[2].label), "{report}");
     assert!(report.contains("UnknownSymbol"), "{report}");
 }
 
@@ -495,10 +495,27 @@ fn reused_values_and_resolution_growth_are_checked_before_simplification() {
     let request = at(&session, "simplify", "1");
     let outcome = session.execute(&request, &mut context(limits));
     assert_eq!(text(&outcome), "1");
-    let request = at(&session, "simplify", "0*(big + big + big)");
-    let limits = Limits::new().with_max_nodes(15);
-    let found = error(session.execute(&request, &mut context(limits)));
-    assert_limit(&found, LimitField::Nodes);
+    // The least `max_nodes` under which `input` is simplified; one node less
+    // is an error of that limit.
+    let mut least = |input: &str| {
+        let request = at(&session, "simplify", input);
+        let mut run = |nodes| {
+            let limits = Limits::new().with_max_nodes(nodes);
+            session.execute(&request, &mut context(limits))
+        };
+        let nodes = (1..100).find(|nodes| run(*nodes).result().is_ok()).unwrap();
+        assert_limit(&error(run(nodes - 1)), LimitField::Nodes);
+        nodes
+    };
+    // The nodes of the text count next to those of the binding, although the
+    // value is the one node of 0; and a sum in the bound name needs more nodes
+    // than the same sum in a name without a binding.
+    let vanishing = least("0*(big + big + big)");
+    let replaced = least("big*y + big*z + big*t");
+    let unbound = least("bag*y + bag*z + bag*t");
+    let big = storage(&session, "big").nodes;
+    assert!(vanishing > big + 1, "{vanishing}");
+    assert!(replaced > unbound && unbound > big, "{replaced} {unbound}");
     assert_eq!(value(&mut session, "simplify", "0*(big + big + big)"), "0");
     assert_eq!(session.version(), 1);
 }
@@ -584,7 +601,7 @@ fn aggregate_quota_boundaries_include_all_bindings_and_replacement_credit() {
     assert_limit(&found, LimitField::StorageBytes);
     let outcome = session.define("a", &request, &mut context(limits));
     assert_eq!(outcome.committed_context_version(), Some(3));
-    let request = at(&session, "simplify", "10^30");
+    let request = at(&session, "simplify", &format!("1{}", "0".repeat(30)));
     let found = error(session.define("a", &request, &mut context(limits)));
     assert_limit(&found, LimitField::StorageBytes);
     assert_eq!(stored(&session, "a").as_deref(), Some("1"));
