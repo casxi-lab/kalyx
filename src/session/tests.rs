@@ -308,11 +308,11 @@ fn list_names_checks_storage_before_it_allocates() {
     }
     let exact = Limits::new().with_max_nodes(3).with_max_storage_bytes(6);
     assert_eq!(
-        session.list_names(3, &mut context(exact.clone())).unwrap(),
+        session.list_names(3, &mut context(exact)).unwrap(),
         ["ab", "c", "def"]
     );
     for (limits, field, required) in [
-        (exact.clone().with_max_nodes(2), LimitField::Nodes, 3),
+        (exact.with_max_nodes(2), LimitField::Nodes, 3),
         (exact.with_max_storage_bytes(5), LimitField::StorageBytes, 6),
     ] {
         let found = session.list_names(3, &mut context(limits)).unwrap_err();
@@ -609,7 +609,7 @@ fn a_version_at_the_maximum_fails_as_internal_before_storage() {
         let limits = Limits::new().with_max_storage_bytes(bytes);
         let version = session.version();
         let before = state(&session);
-        let found = error(session.execute(&request, &mut context(limits.clone())));
+        let found = error(session.execute(&request, &mut context(limits)));
         assert_eq!(exceeded(&found).0, LimitField::StorageBytes, "{request:?}");
         assert!(found.frames().is_empty(), "at step 9: {found:?}");
         assert_eq!(state(&session), before);
@@ -866,6 +866,9 @@ fn list_and_tuple_are_names_of_bindings() {
     assert_eq!(value(&mut session, "eval", "tuple*list"), "15");
 }
 
+/// The operation, the input and the operands by role of a request.
+type RequestTexts<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
+
 #[test]
 fn every_operand_that_reads_an_expression_reads_the_bindings() {
     let mut session = Session::new();
@@ -874,7 +877,7 @@ fn every_operand_that_reads_an_expression_reads_the_bindings() {
     // Each request with the operand texts that hold bound names, and the same
     // request with these names written out.
     let precision = "bits: 30; rounding: nearest; abs: E; rel: E; guards: 0..16; iterations: 100";
-    let cases: [(&str, &str, &[(&str, &str)]); 26] = [
+    let cases: [RequestTexts; 26] = [
         ("expand", "y^2", &[]),
         ("divrem", "x^2", &[("divisor", "y")]),
         (
@@ -1102,14 +1105,9 @@ fn a_read_checks_no_binding_it_does_not_name() {
     bind(&mut session, "p", "simplify", "x^200");
     let limits = Limits::new().with_max_exponent(10);
     let request = at(&session, "eval", "1 + a");
-    let outcome = session.execute(&request, &mut context(limits.clone()));
+    let outcome = session.execute(&request, &mut context(limits));
     assert_eq!(line(&outcome), "value\t0\t2\t0\t4/3");
-    assert!(
-        session
-            .get("a", 2, &mut context(limits.clone()))
-            .unwrap()
-            .is_some()
-    );
+    assert!(session.get("a", 2, &mut context(limits)).unwrap().is_some());
     // The limit does reject the exponent in a request that computes with it.
     let request = at(&session, "simplify", "p*x");
     let found = error(session.execute(&request, &mut context(limits)));
@@ -1244,19 +1242,15 @@ fn a_session_over_the_limits_can_be_cleared() {
 
     let mut session = build();
     let request = at(&session, "session-clear", "");
-    let outcome = session.execute(&request, &mut context(limits.clone()));
+    let outcome = session.execute(&request, &mut context(limits));
     assert_eq!(line(&outcome), "committed\t0\t2\t0\t3\tterm\t2\t-\t-");
     assert!(session.is_empty());
 
     let mut session = build();
-    assert_eq!(session.clear(2, &mut context(limits.clone())).unwrap(), 2);
+    assert_eq!(session.clear(2, &mut context(limits)).unwrap(), 2);
 
     let mut session = build();
-    assert!(
-        session
-            .remove("a", 2, &mut context(limits.clone()))
-            .unwrap()
-    );
+    assert!(session.remove("a", 2, &mut context(limits)).unwrap());
     assert_eq!(session.len(), 1);
 
     // What is left still exceeds the limit, which step 9 reports.
@@ -1289,7 +1283,7 @@ fn stored_bindings_count_in_every_request() {
         .with_operand("name", "a")
         .with_operand("operation", "eval");
     for request in [read, replace] {
-        let found = error(session.execute(&request, &mut context(limits.clone())));
+        let found = error(session.execute(&request, &mut context(limits)));
         assert_eq!(
             exceeded(&found),
             (
@@ -1328,11 +1322,11 @@ fn the_number_of_bindings_is_bounded_by_max_nodes() {
     let limits = Limits::new().with_max_nodes(2);
     for name in ["a", "b"] {
         let request = at(&session, "eval", "1");
-        let outcome = session.define(name, &request, &mut context(limits.clone()));
+        let outcome = session.define(name, &request, &mut context(limits));
         assert!(outcome.committed_context_version().is_some(), "{outcome:?}");
     }
     let request = at(&session, "eval", "1");
-    let found = error(session.define("c", &request, &mut context(limits.clone())));
+    let found = error(session.define("c", &request, &mut context(limits)));
     assert_eq!(
         exceeded(&found),
         (
@@ -1352,7 +1346,7 @@ fn a_name_longer_than_max_input_bytes_is_refused() {
     let limits = Limits::new().with_max_input_bytes(63);
     let mut session = Session::new();
     let request = Request::new("eval", "x", "1");
-    let found = error(session.define(LONG_NAME, &request, &mut context(limits.clone())));
+    let found = error(session.define(LONG_NAME, &request, &mut context(limits)));
     // The request reads the name, the operation and the input: 64 + 4 + 1.
     assert_eq!(
         exceeded(&found),
@@ -1360,9 +1354,7 @@ fn a_name_longer_than_max_input_bytes_is_refused() {
     );
     assert_eq!((session.version(), session.len()), (0, 0));
     for result in [
-        session
-            .get(LONG_NAME, 0, &mut context(limits.clone()))
-            .map(|_| ()),
+        session.get(LONG_NAME, 0, &mut context(limits)).map(|_| ()),
         session
             .remove(LONG_NAME, 0, &mut context(limits))
             .map(|_| ()),
@@ -1422,7 +1414,7 @@ fn session_get_counts_the_binding_and_the_copy() {
     let nodes = session.bindings.total().nodes;
     let limits = Limits::new().with_max_nodes(2 * nodes - 1);
     let request = at(&session, "session-get", "").with_operand("name", "a");
-    let found = error(session.execute(&request, &mut context(limits.clone())));
+    let found = error(session.execute(&request, &mut context(limits)));
     assert_eq!(
         exceeded(&found),
         (

@@ -151,12 +151,11 @@ impl Session {
     ///
     /// # Errors
     ///
-    /// The request failures of the unit charged first;
-    /// `Fault(StaleEnvironment)` when `expected_version` is not the version of
-    /// the session; `ResourceLimit` for a name longer than `max_input_bytes`;
-    /// `Fault(Unsupported)` for a reserved name and `Fault(InvalidBinding)` for
-    /// any other name that cannot be bound; and `ResourceLimit` for a value
-    /// that exceeds `max_nodes` or `max_storage_bytes`.
+    /// In this order: the request failures of the charge;
+    /// `Fault(StaleEnvironment)` for another `expected_version`;
+    /// `ResourceLimit` for a name beyond `max_input_bytes`; `Fault(Unsupported)`
+    /// for a reserved name and `Fault(InvalidBinding)` for any other name that
+    /// cannot be bound; and `ResourceLimit` for a value beyond the storage limits.
     pub fn get(
         &self,
         name: &str,
@@ -177,9 +176,8 @@ impl Session {
     ///
     /// # Errors
     ///
-    /// The request failures of the charge and the version in the order of
-    /// [`get`](Session::get), and `ResourceLimit` when the list exceeds
-    /// `max_nodes` or `max_storage_bytes`.
+    /// Those of [`get`](Session::get) up to the version, and `ResourceLimit`
+    /// when the list exceeds `max_nodes` or `max_storage_bytes`.
     pub fn list_names(&self, expected_version: u64, context: &mut Context) -> Result<Vec<String>> {
         self.check_version(expected_version, context)?;
         let count = self.bindings.len();
@@ -204,9 +202,8 @@ impl Session {
     ///
     /// # Errors
     ///
-    /// The errors of the charge, the version and the name in the order of
-    /// [`get`](Session::get), then `Fault(Internal)` on a session whose version
-    /// is `u64::MAX`; the session stays unchanged.
+    /// Those of [`get`](Session::get) up to the name, then `Fault(Internal)` on
+    /// a session whose version is `u64::MAX`; the session stays unchanged.
     pub fn remove(
         &mut self,
         name: &str,
@@ -350,9 +347,8 @@ fn hold(total: Storage, context: &mut Context) -> Storage {
     }
 }
 
-/// `error` with the storage `unheld` that [`hold`] found no room for added to
-/// the storage that it reports as required, or `Bound(u64::MAX)` for a sum
-/// that does not fit in a `u64`. Any other error stays as it is.
+/// `error` with `unheld`, what [`hold`] found no room for, added to the storage
+/// that it requires, `Bound(u64::MAX)` for a sum beyond a `u64`.
 fn with_unheld(error: Error, unheld: Storage) -> Error {
     let Some(exceeded) = error.exceeded() else {
         return error;

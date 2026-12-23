@@ -226,16 +226,9 @@ pub(super) fn msubs(
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     let mut bindings = BTreeMap::new();
     for &entry in binding_entries {
-        parse_and_insert_binding(
-            name,
-            table,
-            &ring,
-            &ring_vars,
-            entry,
-            &mut seen,
-            &mut bindings,
-            context,
-        )?;
+        let (variable, value) =
+            read_ring_binding(name, table, &ring, &ring_vars, entry, &mut seen, context)?;
+        bindings.insert(variable, value);
     }
     let substituted = operands::in_operand(ring.substitute(&poly, &bindings, context), name, 0)?;
     Ok(Settled::Value(Answer::MultivariatePolynomial(
@@ -330,16 +323,15 @@ fn read_and_expand_input(
 
 /// Parses one `binding` operand (`name = expr`) via the shared binding parser,
 /// then checks ring membership and expands the right-hand term into `ring`.
-fn parse_and_insert_binding<'a>(
+fn read_ring_binding<'a>(
     name: &'static str,
     table: &Table<'_>,
     ring: &MultivariateRing<Rationals>,
     ring_vars: &BTreeSet<&str>,
     entry: Entry<'a>,
     seen: &mut BTreeSet<&'a str>,
-    bindings: &mut BTreeMap<String, MultivariatePolynomial<Rationals>>,
     context: &mut Context,
-) -> Result<()> {
+) -> Result<(String, MultivariatePolynomial<Rationals>)> {
     let (lhs, rhs_term) = parse_term_binding(name, table, entry, seen, context)?;
     if !ring_vars.contains(lhs.as_str()) {
         return Err(operands::at_operand(
@@ -353,8 +345,7 @@ fn parse_and_insert_binding<'a>(
         ));
     }
     let rhs_poly = operands::in_operand(ring.expand(&rhs_term, context), name, entry.index)?;
-    bindings.insert(lhs, rhs_poly);
-    Ok(())
+    Ok((lhs, rhs_poly))
 }
 
 /// Returns the single required entry at `role_index`.

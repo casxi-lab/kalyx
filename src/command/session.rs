@@ -166,9 +166,8 @@ fn wrapped_operation(text: &str) -> Result<CommandOperation> {
     Ok(operation)
 }
 
-/// `session-get`: the value bound to the name of the role `name`. The name
-/// is checked before it is looked up, and the copy of the value counts
-/// against the limits together with the bindings of the session.
+/// `session-get`: the value bound to the name of the role `name`, whose copy
+/// counts against the limits together with the bindings of the session.
 fn get(
     name: &'static str,
     request: &Request,
@@ -209,8 +208,7 @@ fn get(
 
 /// `session-clear`: removes the binding of the name of the role `name`, or
 /// every binding without that role; the answer is the number of bindings
-/// removed. A name that is not bound removes nothing and commits all the
-/// same, as [`Session::remove`](crate::session::Session::remove) does.
+/// removed. A name that is not bound removes nothing and commits all the same.
 ///
 /// Only what the session keeps is held against the limits while the answer
 /// is built, and nothing when even that does not fit, which step 9 reports.
