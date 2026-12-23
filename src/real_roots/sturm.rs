@@ -610,8 +610,12 @@ fn check_worklist_storage(
 
 /// Logical storage cost of `polynomial` without a variable name (`var_len = 0`).
 pub(super) fn polynomial_storage_no_var(polynomial: &Polynomial<Rationals>) -> Storage {
-    let degrees = polynomial.degrees();
-    let coeffs = polynomial.coefficients();
+    sparse_storage_no_var(polynomial.degrees(), polynomial.coefficients())
+}
+
+/// [`polynomial_storage_no_var`] of the polynomial with these degrees and
+/// coefficients.
+pub(super) fn sparse_storage_no_var(degrees: &[u64], coeffs: &[Rational]) -> Storage {
     if coeffs.is_empty() {
         return Storage::new(1, 4);
     }

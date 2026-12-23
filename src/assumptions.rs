@@ -270,6 +270,39 @@ impl Assumptions {
         self.masks.iter().map(|(name, &mask)| (name.as_str(), mask))
     }
 
+    /// The entries `(name, class mask)` as a list, in strictly ascending order
+    /// of the names.
+    pub(crate) fn entry_list(&self) -> Vec<(String, u8)> {
+        self.entries()
+            .map(|(name, mask)| (String::from(name), mask))
+            .collect()
+    }
+
+    /// The scope of the entries `(name, class mask)`, whose names are
+    /// distinct. Charges one unit per entry.
+    ///
+    /// # Errors
+    ///
+    /// The faults of a name that is not a symbol name; `Fault(Internal)` for a
+    /// mask that no scope holds or a repeated name; `ResourceLimit` when the
+    /// scope does not fit; and the request failures of the charges.
+    pub(crate) fn from_entries(entries: &[(String, u8)], context: &mut Context) -> Result<Self> {
+        let mut masks = BTreeMap::new();
+        for (name, mask) in entries {
+            context.charge(1)?;
+            crate::term::check_name(name)?;
+            if Self::mask_basis(*mask).is_none() {
+                return Err(internal("a class mask that no assumption scope holds"));
+            }
+            if masks.insert(name.clone(), *mask).is_some() {
+                return Err(internal("a name with two entries in an assumption scope"));
+            }
+        }
+        let scope = Self { masks };
+        context.check_storage(scope.storage(), LimitScope::Value)?;
+        Ok(scope)
+    }
+
     /// Returns a new scope equal to `self` with every symbol in `removed` dropped.
     ///
     /// Charges one header unit plus one unit per symbol entry in `self`, and
