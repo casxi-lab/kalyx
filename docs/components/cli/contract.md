@@ -21,11 +21,18 @@ signal handling to [standalone interactive REPL](../repl/contract.md), and
 limits, deadlines, and cancellation to [context](../context/contract.md).
 
 **Status.** Release 0.1 and 0.2 argument mode and line mode are implemented in
-`src/main.rs`. The release 0.3 extensions specified in this contract (single
-pre-operation option parser, `--work`, `--var`, `--deadline`, repeatable
-`--operand`, fifth line-mode field `OPERANDS`, `kalyx repl` subcommand
-dispatch, and the read-only `kalyx::command` metadata API) are planned for
-release 0.3; no release 0.3 Rust implementation exists for them yet.
+`src/main.rs`, and so are the
+[pre-operation options](#pre-operation-options) of release 0.3: one function,
+`invocation`, reads `--limits` with the alias `work`, `--work`, `--var`,
+`--deadline` and repeatable `--operand`, with their conflicts and errors, and
+the deadline runs on an injected clock. The unit tests of `src/main.rs` and
+`tests/cli.rs` cover them, and `one_function_of_the_program_reads_the_options`
+in `tests/root_names.rs` checks that no other item under `src/` names an
+option. The other extensions specified in this contract have no
+implementation yet and are planned for release 0.3: the fifth line-mode field
+`OPERANDS`, `kalyx repl` subcommand dispatch, the usage error for a missing
+required role, the help generated from the dispatch table, and the read-only
+`kalyx::command` metadata API.
 
 ## Scope
 
