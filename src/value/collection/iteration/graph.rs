@@ -11,11 +11,11 @@
 //!
 //! The worklists of the equality and of the nesting hold a position in every
 //! open container and not its elements, so their length follows the nesting and
-//! not the number of siblings. The release drops the values of a stage before the iterators in
-//! them, so an entry of its worklist holds a reference to each of these
-//! iterators: the number of entries follows the nesting, but the size of an
-//! entry follows the number of iterators side by side. The loop that finds the
-//! iterators in a value holds positions again.
+//! not the number of siblings. The release drops the values of a stage before
+//! the iterators in them, so an entry of its worklist holds a reference to each
+//! of these iterators: the number of entries follows the nesting, but the size
+//! of an entry follows the number of iterators side by side. The loop that finds
+//! the iterators in a value holds positions again.
 
 use std::cmp::Ordering;
 use std::rc::Rc;

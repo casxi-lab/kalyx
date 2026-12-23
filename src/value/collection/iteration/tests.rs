@@ -719,6 +719,31 @@ fn steps() -> Vec<StepBounds> {
             "tuple(tuple(tuple(0, 1), 0), \"é\")",
         ),
         (
+            "zip(list, zip(counter, repeat))",
+            Box::new(|| {
+                let inner = zip(&counter(0, 1), &repeat(&text("é")));
+                zip(&elements(&first(3)), &inner)
+            }),
+            2,
+            [
+                1 + 2 * 3
+                    + ((1 + 10) + 17)
+                    // tuple(0, "é") in the inner zip, whose forecast has no byte.
+                    + ((2 + (3 + 22) + 3 + 1) + 17)
+                    // tuple(1, tuple(0, "é")) in the outer one: the copy of the
+                    // inner tuple, and the walk of the cost of both.
+                    + ((2 + (5 + 35) + 3 + 6 + 1) + 1 + 18),
+                1 + 2 * 3 + (1 + 1) + (2 + 1 + 3 + 1 + 1 + 1) + (2 + 1 + 3 + 6 + 1 + 1 + 1),
+            ],
+            // The iterator without the 1 and the 0 that waited, and the outer
+            // tuple: (1, 8), two zips (1, 17) and (1, 16), the list
+            // (1 + 4, 17 + 25), the counter (3, 16 + 10) and the string
+            // (2, 16 + 10). Before the step it is (15, 144), and at the inner
+            // tuple (14, 140) beside (3, 22).
+            Storage::new(13 + 5, 135 + 35),
+            "tuple(1, tuple(0, \"é\"))",
+        ),
+        (
             "permutations(3 elements, 3)",
             Box::new(|| permutations(&first(3), 3)),
             5,
@@ -1249,6 +1274,38 @@ fn a_step_computes_the_cost_of_the_nodes_on_its_path_only() {
     };
     let found: Vec<_> = (0..5).map(|n| calls(&after(&nested, n))).collect();
     assert_eq!(found, [(4, 1), (4, 0), (3, 0), (2, 0), (0, 0)]);
+}
+
+/// The last of the steps for one element completes a pair at every `zip` whose
+/// left element waits: at all of them when they nest through the right sides,
+/// and at the outermost one alone through the left sides.
+#[test]
+fn one_step_completes_a_pair_at_every_zip_whose_left_element_waits() {
+    let count = counter(0, 1);
+    for d in [1, 2, 50, 100] {
+        let (mut left, mut right) = (count.clone(), count.clone());
+        for _ in 0..d {
+            left = zip(&left, &count);
+            right = zip(&count, &right);
+        }
+        // By hand, for the call, the path, the 0 of the leaf with 2 + 5 units,
+        // the next integer, the counter (3, 16 + 5 + 5) and each zip (1, 16) on
+        // the path. The tuple around j zeros and one more costs
+        // (2j + 1, 12j + 4); its pair takes 2, that cost, 3(j - 1) for the copy of
+        // the inner one, 3j for the walk and 1, which is 20j + 5.
+        let pair = |j: u64| 2 + (2 * j + 1 + 12 * j + 4) + 3 * (j - 1) + 3 * j + 1;
+        let leaf = 7 + 1 + 29;
+        let once = 1 + 2 * 2 + leaf + 17 + pair(d);
+        let all = 1 + 2 * (d + 1) + leaf + 17 * d + (1..=d).map(pair).sum::<u64>();
+        assert_eq!((once, all), (20 * d + 64, 10 * d * d + 34 * d + 40));
+        for (iterator, work) in [(left, once), (right, all)] {
+            let last = after(&iterator, d as usize);
+            let mut context = wide();
+            let advance = step(&last, &mut context).unwrap();
+            assert!(matches!(advance.outcome, IteratorStep::Yield(_)), "{d}");
+            assert_eq!(context.work_used(), work, "{d}");
+        }
+    }
 }
 
 #[test]
@@ -2078,6 +2135,17 @@ fn one_level_beyond_max_depth_is_refused() {
         &tuples,
         &list_of(&[tuple_of(&[four_levels()])]),
     );
+
+    // What a step makes is checked by its own constructor: an integer is a term
+    // of depth 1, and an element that is read or repeated is not looked into.
+    for integers in [range(0, 1, 1), counter(0, 1)] {
+        let error = step(&integers, &mut tight(roomy().with_max_depth(0))).unwrap_err();
+        assert_eq!(limit_of(&error), LimitField::Depth);
+        assert!(step(&integers, &mut tight(roomy().with_max_depth(1))).is_ok());
+    }
+    for values in [elements(&deeper), repeat(&deeper)] {
+        assert!(step(&values, &mut tight(roomy().with_max_depth(0))).is_ok());
+    }
 
     // The walk ends at the first level beyond the limit: the value, then a step
     // for each stage and one for its value, up to the fifth stage.

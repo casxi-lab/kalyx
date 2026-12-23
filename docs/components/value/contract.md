@@ -306,8 +306,12 @@ the other rows and `a_comparison_reads_every_part_of_a_result`.
 - **Runtime exemption bounded by storage and work.** Runtime construction and
   traversal (collection operations, repeated nested bindings, `zip`/`map`/
   `filter` iterator chains, stepping, materialization, and `Drop`, `Clone`,
-  `PartialEq`, `Eq`, `Debug`, and `Display`) do not enforce `max_depth`. They
-  are bounded instead by `max_nodes`, `max_storage_bytes`, and `max_work`.
+  `PartialEq`, `Eq`, `Debug`, and `Display`) do not enforce `max_depth` on the
+  values that they build or read. They are bounded instead by `max_nodes`,
+  `max_storage_bytes`, and `max_work`. The constructor of an atom keeps its own
+  check: an integer that a range or a count yields is a term of depth 1, which
+  `Term::number` compares with `max_depth`
+  (`one_level_beyond_max_depth_is_refused`).
 - **Constant native stack.** Every runtime traversal and destructor uses an
   explicit heap stack so native call-stack usage is constant with respect to
   nesting depth. On a 2 MiB debug thread stack, an 8,191-deep nested list under
@@ -736,10 +740,10 @@ The tables follow the rules of the tables of the
 [collection values](#constructors-and-accessors). Their tests are in
 `src/value/collection/iteration/tests.rs`;
 `constructors_store_the_first_state_with_its_forecast_and_cost` and
-`iterators_are_built_and_stepped_within_their_exact_bounds` cover every constructor of
-`IteratorValue`, the latter with exactly the work, nodes and bytes that it needs
-and with one unit less of each, cancelled at every charge and with an expired
-deadline.
+`iterators_are_built_and_stepped_within_their_exact_bounds` cover every
+constructor of `IteratorValue`, the latter with exactly the work, nodes and bytes
+that it needs and with one unit less of each, cancelled at every charge and with
+an expired deadline.
 
 | Constructor | Result | Fault | Tests |
 | --- | --- | --- | --- |
@@ -804,6 +808,12 @@ predicate.
   stores its end in the place of an integer at or past it, so its state never has
   more bits than its arguments
   (`signed_big_ranges_have_exact_remaining_forecasts_and_no_sentinel_overflow`).
+- **Depth.** Neither operation checks the nesting of the iterator or of a result
+  against `max_depth`. Each value that a step makes is checked by its own
+  constructor, and only `Term::number` reads that limit: the step of a range or a
+  count that yields an integer fails when `max_depth` is 0, and the elements of a
+  list are yielded under that limit too, however deep they are
+  (`one_level_beyond_max_depth_is_refused`).
 - **Errors.** Both fail with `ResourceLimit`, `Cancelled` or `DeadlineExceeded`
   only; `materialize` refuses an iterator that never ends with `ResourceLimit`
   naming `max_nodes`. A failure gives no part of the result, and it leaves the
@@ -844,8 +854,8 @@ the stage that answers. The own cost of a stage is what the
 [cost formulas](#storage-cost-formulas) give for the stage and for the integers in
 it: its node, its forecast, its integers and its positions, without the stages
 and values that it holds. A step adds up these charges, and
-`iterators_are_built_and_stepped_within_their_exact_bounds` states their sums for
-steps and lists of six iterators each, worked out by hand:
+`iterators_are_built_and_stepped_within_their_exact_bounds` states their sums,
+worked out by hand, for seven steps of four iterators and for the lists of six:
 
 | Part | Work |
 | --- | --- |
@@ -860,14 +870,14 @@ steps and lists of six iterators each, worked out by hand:
 | Enumeration that has not ended | one unit for each source, whether or not the stage is shared; the nodes and bytes of the tuple, the walks that compute the costs of the chosen elements and copy them, and `Value::from_tuple`; and the move to the next positions |
 | Forecast of any of these stages that is a number | one unit |
 | Forecast of a `zip` | one unit when an element waits beside a number, one to compare two numbers, and the bytes of the result |
-| Pair of a `zip` | as `Tuple::from_values` and `Value::from_tuple` |
+| Each pair that a `zip` on the path completes | as `Tuple::from_values` and `Value::from_tuple` |
 | List of `materialize` | the nodes and bytes of the empty list; for each element, its nodes and bytes and the steps of its copy; and `Value::from_list` at the end |
 
 The work of one step, for a path of $d$ stages:
 
 | Step | Computed costs of a stage | Work | Test |
 | --- | --- | --- | --- |
-| Any that yields or skips | $d$ | $O(d)$, the bytes of the integers and forecasts in the stages on the path, the value that the leaf yields, and the tuple of the `zip` that completes a pair, with copies of its two parts | `a_step_computes_the_cost_of_the_nodes_on_its_path_only`, `iterators_are_built_and_stepped_within_their_exact_bounds` |
+| Any that yields or skips | $d$ | $O(d)$, the bytes of the integers and forecasts in the stages on the path, the value that the leaf yields, and the tuple of every `zip` that completes a pair, with copies of its two parts; one step can complete a pair at every `zip` on the path | `a_step_computes_the_cost_of_the_nodes_on_its_path_only`, `iterators_are_built_and_stepped_within_their_exact_bounds`, `one_step_completes_a_pair_at_every_zip_whose_left_element_waits` |
 | That ends the iterator | 0 | $O(d)$ | `a_step_computes_the_cost_of_the_nodes_on_its_path_only` |
 | Of a list | $d$ | as above, whatever the length of the list | `doubling_the_steps_multiplies_the_cost_calls_by_at_most_two_and_a_half` |
 | Of a product of $m$ sources | $d$ | $O(m)$ more | `iterators_are_built_and_stepped_within_their_exact_bounds` |
@@ -882,10 +892,18 @@ The work of `materialize`:
 | Steps | the sum of the steps above; no step computes the cost of a source again or copies a stage beside its path | `doubling_a_list_multiplies_the_cost_calls_of_its_materialization_by_at_most_two_and_a_half` |
 | Result | $O(N + b)$ of the list, whose elements are copied into it once | `iterators_are_built_and_stepped_within_their_exact_bounds` |
 
-A `zip` nested $d$ deep therefore takes $O(d)$ steps of $O(d)$ work each for
-one element. A step, a comparison, a copy, the display and the release of
-100,000 nested `zip` stages, and of 100,000 lists and iterators in turn, run on a
-native stack of 256 KiB (`a_hundred_thousand_nested_zips_use_a_fixed_stack`,
+A chain of $d$ `zip` stages over leaves that yield values of a bounded cost
+therefore takes $d + 1$ steps and $O(d^2)$ work for one element. Nested through
+the left sides, each of these steps completes at most one pair and takes $O(d)$
+work. Nested through the right sides, the last step completes all $d$ pairs, each
+of which copies the ones inside it, and takes $O(d^2)$ work by itself; with
+counts from 0 as the leaves it takes $10d^2 + 34d + 40$ units, against $20d + 64$
+through the left sides
+(`one_step_completes_a_pair_at_every_zip_whose_left_element_waits`).
+
+A step, a comparison, a copy, the display and the release of 100,000 nested `zip`
+stages, and of 100,000 lists and iterators in turn, run on a native stack of
+256 KiB (`a_hundred_thousand_nested_zips_use_a_fixed_stack`,
 `a_hundred_thousand_alternating_lists_and_iterators_use_a_fixed_stack`); so does
 the list of the elements when the innermost left side is empty.
 
@@ -1086,8 +1104,9 @@ Every public type, constant, and function of the implemented value-model core
 values and iterators (`src/value/collection.rs`,
 `src/value/collection/key.rs`, `src/value/collection/operation.rs`,
 `src/value/collection/iteration.rs` and
-`src/value/collection/iteration/driver.rs`) maps to the formal specification in `verification/Kalyx/Spec/Value/` (`Kinds.lean`,
-`Truth.lean`, `Collections.lean`, `TreeText.lean`, and `Cost.lean`) as follows:
+`src/value/collection/iteration/driver.rs`) maps to the formal specification in
+`verification/Kalyx/Spec/Value/` (`Kinds.lean`, `Truth.lean`,
+`Collections.lean`, `TreeText.lean`, and `Cost.lean`) as follows:
 
 | Rust item (`src/value*`) | Formal specification counterpart (`verification/Kalyx/Spec/Value/`) | Notes |
 | --- | --- | --- |
@@ -1475,8 +1494,10 @@ The value-model test suites (`src/value/tests.rs`,
    - Zero leaked bytes across 100 repeated runs per case under the counting
      allocator (`checks/allocation/src/main.rs`), with one case for each of
      the five collection kinds and three for iterators: the steps, copies,
-     comparisons, lists and displays of one iterator of each constructor, the same
-     for 1,000 nested levels, and lists that fail on the way.
+     comparisons, lists and displays of one iterator of each constructor; a step,
+     a copy, a comparison of the stored forms and the display of 1,000 nested
+     `zip` stages, and of lists and iterators in turn at 1,000 levels; and lists
+     that fail on the way.
    - Construction, copies, comparisons, operations, display and release of
      lists nested 8,191 and 100,000 deep, and reads of such lists as the field
      of a record and the entry of a map, on a 64 KiB stack.
@@ -1487,8 +1508,11 @@ The value-model test suites (`src/value/tests.rs`,
      nested 100,000 deep, through the left sides of `zip` and through lists and
      repeated values in turn, on a 256 KiB stack.
    - `max_depth` at parse and encode boundaries only: the check of the levels of a
-     value has a test at its limit and one a level beyond it, and construction and
-     steps do not read the depth (`one_level_beyond_max_depth_is_refused`).
+     value has a test at its limit and one a level beyond it. The constructors of
+     iterators and the steps do not check the depth of an iterator; the values
+     that a step makes are checked by their own constructors, so with a limit of 0
+     the integer of a range or a count is refused and an element of a list is not
+     (`one_level_beyond_max_depth_is_refused`).
 5. **Canonical `binary64` display and zero float formatting.** Exact 28-byte
    integer-formatted output for `+0.0`, `-0.0`, normal, and subnormal values,
    bit-pattern equality distinguishing `+0.0` from `-0.0`, rejection of NaN and
