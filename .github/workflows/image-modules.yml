@@ -1,0 +1,195 @@
+# One check of the proof-tool image, on this branch alone, which is not
+# merged. Lake takes the hash of a built file from a `.hash` file of 16
+# hexadecimal digits; it computes any other hash again and writes the file,
+# which fails in the gate, whose installation is read-only. The check counts
+# the hash files of the installation and those with 16 digits, compares the
+# seven whose hash starts with a zero with their values, and builds a Lean
+# file that imports their seven Mathlib modules with `lake build`, with the
+# container flags and the user of the workflow `formal`.
+#
+# The job of the new image passes when every part of the check does. The job
+# of the earlier image, whose seven files lack the leading zeros, passes when
+# the check fails in the known way: the seven files are short, and the build
+# stops at a read-only file system.
+name: image modules
+
+on:
+  push:
+    branches: [check/image-modules]
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # The flags of the workflow `formal`.
+  GATE_FLAGS: "--pull never --init --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --network none"
+
+jobs:
+  modules:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: new image
+            image: ghcr.io/casxi-lab/krepi-formal@sha256:a8a4b903a5a388407a4c04b9fc8ba87fe16c67607a4e70c5971c28d5548b01fb
+            short: 0
+            equal: 7
+            build: passes
+          - name: earlier image
+            image: ghcr.io/casxi-lab/krepi-formal@sha256:cd3bd69b780538593e4cfe247c45145d82a0c351048bcc21882062537300f013
+            short: 7
+            equal: 0
+            build: fails
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - name: Check out the commit
+        timeout-minutes: 2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Pull the image
+        timeout-minutes: 10
+        run: |
+          mkdir -p out
+          {
+            echo "commit $GITHUB_SHA, run $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT"
+            echo "user: $(id)"
+            [ "$(id -u)" != 0 ]
+            docker pull "$IMAGE"
+            docker image inspect --format 'pulled {{json .RepoDigests}}, {{.Size}} bytes' "$IMAGE"
+          } 2>&1 | tee out/check.txt
+
+      # A Lake project as the gate sets it up: the Lake files of the
+      # repository, the links to the installation, and the one Lean file.
+      # `modules.tsv` holds a module, its hash file and the value of it.
+      - name: Write the Lake project
+        timeout-minutes: 1
+        run: |
+          backend=/opt/krepi-formal/backend
+          mathlib=$backend/.lake/packages/mathlib/.lake/build
+          mkdir -p stage/verification/Kalyx stage/artifacts/formal/lake stage/home stage/tmp
+          cp verification/lakefile.toml verification/lean-toolchain verification/lake-manifest.json stage/verification/
+          ln -s "$backend" stage/artifacts/formal/lake/aeneas
+          ln -s "$backend/.lake/packages" stage/artifacts/formal/lake/packages
+          while read -r module file hash; do
+            printf '%s\t%s\t%s\n' "$module" "$mathlib/$file" "$hash"
+          done > stage/modules.tsv <<'MODULES'
+          Mathlib.Topology.Algebra.Module.Equiv.Pi lib/lean/Mathlib/Topology/Algebra/Module/Equiv/Pi.olean.private.hash 0052969465956927
+          Mathlib.Analysis.Complex.UpperHalfPlane.Manifold lib/lean/Mathlib/Analysis/Complex/UpperHalfPlane/Manifold.ir.hash 0516172364145211
+          Mathlib.CategoryTheory.Limits.Constructions.Equalizers lib/lean/Mathlib/CategoryTheory/Limits/Constructions/Equalizers.ir.sig.hash 0764610314295490
+          Mathlib.CategoryTheory.Monoidal.Rigid.Braided lib/lean/Mathlib/CategoryTheory/Monoidal/Rigid/Braided.olean.server.hash 0182803112570500
+          Mathlib.CategoryTheory.SmallObject.TransfiniteCompositionLifting lib/lean/Mathlib/CategoryTheory/SmallObject/TransfiniteCompositionLifting.ir.hash 0193462397056109
+          Mathlib.Data.Set.Opposite lib/lean/Mathlib/Data/Set/Opposite.olean.private.hash 0202189694898125
+          Mathlib.RingTheory.Ideal.Basis ir/Mathlib/RingTheory/Ideal/Basis.c.hash 0862738888366786
+          MODULES
+          cut -f1 stage/modules.tsv | sed 's/^/import /' > stage/verification/Kalyx/ImportCheck.lean
+          [ "$(wc -l < stage/verification/Kalyx/ImportCheck.lean)" = 7 ]
+          cat stage/verification/Kalyx/ImportCheck.lean
+
+      - name: Check the image
+        id: image
+        timeout-minutes: 25
+        run: |
+          read -r -a gate_flags <<< "$GATE_FLAGS"
+          echo "== docker run $GATE_FLAGS --user $(id -u):$(id -g)" | tee -a out/check.txt
+          docker run --rm -i "${gate_flags[@]}" --user "$(id -u):$(id -g)" \
+            --volume "$GITHUB_WORKSPACE/stage:$GITHUB_WORKSPACE/stage" --workdir "$GITHUB_WORKSPACE/stage" \
+            "$IMAGE" bash -euo pipefail -s 2>&1 <<'CHECK' | tee -a out/check.txt
+          prefix=/opt/krepi-formal
+          backend=$prefix/backend
+          stage=$PWD
+          echo "user: $(id)"
+          if touch "$backend/.probe"; then
+            echo "the installation can be written" >&2
+            exit 1
+          fi
+
+          total=$(find "$backend" -type f -name '*.hash' | wc -l)
+          short=$(find "$backend" -type f -name '*.hash' ! -size 16c | wc -l)
+          whole=$(find "$backend" -type f -name '*.hash' -size 16c -exec grep -lxE '[0-9a-f]{16}' {} + | wc -l)
+          echo "== $total hash files, $short of another size than 16 bytes, $whole of 16 hexadecimal digits"
+          find "$backend" -type f -name '*.hash' ! -size 16c | sort
+
+          echo "== the seven hash files"
+          equal=0
+          zeros=0
+          while IFS=$'\t' read -r module file hash; do
+            found=$(< "$file")
+            if [ "$found" = "$hash" ]; then
+              equal=$((equal + 1))
+              echo "equal: $module: $file holds $found"
+            else
+              if [[ "$hash" =~ ^0+"$found"$ ]]; then
+                zeros=$((zeros + 1))
+              fi
+              echo "other: $module: $file holds $found, not $hash"
+            fi
+          done < modules.tsv
+
+          echo "== lake build --no-cache Kalyx.ImportCheck"
+          status=0
+          (
+            cd verification
+            env -i LAKE_ARTIFACT_CACHE=false LANG=C.UTF-8 LC_ALL=C.UTF-8 \
+              GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+              GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*' \
+              PATH="$prefix/lean/bin:$prefix/bin:$prefix/cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+              HOME="$stage/home" TMPDIR="$stage/tmp" \
+              lake build --no-cache Kalyx.ImportCheck
+          ) > build.txt 2>&1 || status=$?
+          cat build.txt
+          echo "== lake build ended with $status"
+          erofs=$(grep -c 'read-only file system' build.txt) || true
+          olean=0
+          if [ -s verification/.lake/build/lib/lean/Kalyx/ImportCheck.olean ]; then olean=1; fi
+          echo "total=$total short=$short whole=$whole equal=$equal zeros=$zeros status=$status erofs=$erofs olean=$olean" | tee result.txt
+          CHECK
+
+      - name: Judge the check
+        timeout-minutes: 1
+        env:
+          SHORT: ${{ matrix.short }}
+          EQUAL: ${{ matrix.equal }}
+          BUILD: ${{ matrix.build }}
+        run: |
+          read -r -a result < stage/result.txt
+          declare "${result[@]}"
+          fail() { echo "FAILED: $*" | tee -a out/check.txt; bad=1; }
+          bad=0
+          [ "$total" = 65302 ] || fail "the image has $total hash files"
+          [ "$short" = "$SHORT" ] || fail "$short hash files have another size than 16 bytes, not $SHORT"
+          [ "$whole" = "$((total - SHORT))" ] || fail "$whole hash files have 16 hexadecimal digits"
+          [ "$equal" = "$EQUAL" ] || fail "$equal of the seven hash files have their value, not $EQUAL"
+          [ "$zeros" = "$SHORT" ] || fail "$zeros of the seven hash files lack their leading zeros, not $SHORT"
+          if [ "$BUILD" = passes ]; then
+            [ "$status" = 0 ] && [ "$olean" = 1 ] && [ "$erofs" = 0 ] || fail "the build does not pass"
+          else
+            [ "$status" != 0 ] && [ "$olean" = 0 ] && [ "$erofs" != 0 ] || fail "the build does not stop at a read-only file system"
+          fi
+          if [ "$bad" = 0 ]; then
+            echo "PASSED: the check of this image ends as expected; its build $BUILD" | tee -a out/check.txt
+          fi
+          exit "$bad"
+
+      - name: Upload the output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-modules-${{ matrix.build }}
+          path: |
+            out/check.txt
+            stage/build.txt
+            stage/result.txt
+            stage/modules.tsv
+            stage/verification/Kalyx/ImportCheck.lean
+          retention-days: 90
