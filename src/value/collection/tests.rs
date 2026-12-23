@@ -2128,12 +2128,19 @@ mod operations {
     }
 
     /// Operates on a value nested `depth` deep, at least two, under `limits`,
-    /// displays it, and drops every result on this thread. Texts are compared
-    /// with `assert!`, so a failure does not print them.
+    /// reads its element also as the field of a record and as the entry of a
+    /// map, displays it, and drops every result on this thread. Texts are
+    /// compared with `assert!`, so a failure does not print them.
     fn operate_on_deep_value(depth: usize, limits: Limits) {
         let value = nested(depth);
         let c = &mut Context::new(limits, CancelFlag::new());
-        assert!(same(&value.element(0, c).unwrap(), &nested(depth - 1)));
+        let inner = nested(depth - 1);
+        assert!(same(&value.element(0, c).unwrap(), &inner));
+        let fields = record(&[("a", inner.clone())]);
+        assert!(same(&fields.field("a", c).unwrap(), &inner));
+        let key = MapKey::Bool(true);
+        let entries = map(&[(key.clone(), inner.clone())]);
+        assert!(same(&entries.lookup(&key, c).unwrap(), &inner));
         assert!(same(&value.slice(0, 1, c).unwrap(), &value));
         let joined = value.concatenate(&list(&[]), c).unwrap();
         assert!(same(&joined, &value));

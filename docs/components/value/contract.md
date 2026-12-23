@@ -1056,7 +1056,8 @@ The value-model test suites (`src/value/tests.rs`,
      allocator (`checks/allocation/src/main.rs`), with one case for each of
      the five collection kinds.
    - Construction, copies, comparisons, operations, display and release of
-     lists nested 8,191 and 100,000 deep on a 64 KiB stack.
+     lists nested 8,191 and 100,000 deep, and reads of such lists as the field
+     of a record and the entry of a map, on a 64 KiB stack.
    - `max_depth` at parse and encode boundaries only, and 2 MiB debug stack
      tests for 100,000-deep iterator chains (when iteration lands).
 5. **Canonical `binary64` display and zero float formatting.** Exact 28-byte
