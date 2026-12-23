@@ -1,6 +1,6 @@
 //! Public integration tests for `kalyx::value`:
 //! - P0 display determinism, output-byte bounds, and display-grammar read-back
-//!   for `binary64` (`0x4C`) and `polynomial` (`0x4E`).
+//!   for `iterator` (`0x49`), `binary64` (`0x4C`) and `polynomial` (`0x4E`).
 //! - Shared resource-bounding tests covering the 6 representative inputs
 //!   (`Term`, `Truth`, `ErasedPolynomial` over `Q[x]`, `ErasedPolynomial` over
 //!   `F_p[x]`, `Binary64Value`, and a deep wrapped value) across `construct`,
@@ -31,8 +31,8 @@ use kalyx::polynomial::PolynomialRing;
 use kalyx::term::Term;
 use kalyx::value::{
     AtomPayload, BINARY64_DISPLAY_BYTES, BINARY64_STORAGE, Binary64Value, ErasedPolynomial,
-    KIND_BINARY64, KIND_POLYNOMIAL, KindDescriptor, List, Map, MapKey, Record, Text, Tuple, Value,
-    is_finite_bits, truth_from_bool,
+    IteratorValue, KIND_BINARY64, KIND_POLYNOMIAL, KindDescriptor, List, Map, MapKey, Record, Text,
+    Tuple, Value, is_finite_bits, truth_from_bool,
 };
 use kalyx::{
     Context, ErrorKind, FaultKind, LimitField, LimitId, LimitScope, Limits, Settled, Truth, parse,
@@ -461,6 +461,273 @@ fn map_value_display_determinism_and_output_bounds() {
         error.exceeded().unwrap().id(),
         &LimitId::Field(LimitField::IntegerBits)
     );
+}
+
+/// One iterator for each of the six stages, and one for each kind of an
+/// enumeration, all in their first state, with their texts.
+fn first_iterators(c: &mut Context) -> [(Value, &'static str); 8] {
+    let integer = |n: i64| Integer::from(n);
+    let list = |length: i64, c: &mut Context| {
+        let items: Vec<Value> = (0..length).map(|n| integer_value(n, c)).collect();
+        let list = List::from_values(&items, c).unwrap();
+        Value::from_list(list, c).unwrap()
+    };
+    let (two, three) = (list(2, c), list(3, c));
+    let range = IteratorValue::range(integer(0), integer(5), integer(1), c).unwrap();
+    let count = IteratorValue::counter(integer(0), integer(1), c).unwrap();
+    [
+        (range.zip(&count, c).unwrap(), "iterator(zip, pending=none)"),
+        (range, "iterator(range, next=0, end=5, step=1)"),
+        (count, "iterator(count, next=0, step=1)"),
+        (
+            IteratorValue::repeat(&three, c).unwrap(),
+            "iterator(repeat, value=list)",
+        ),
+        (
+            IteratorValue::list(&three, c).unwrap(),
+            "iterator(list, position=0, length=3)",
+        ),
+        (
+            IteratorValue::product(&[two, three.clone()], c).unwrap(),
+            "iterator(enumeration, kind=product, lengths=[2, 3], positions=[0, 0], done=false)",
+        ),
+        (
+            IteratorValue::permutations(&three, 2, c).unwrap(),
+            "iterator(enumeration, kind=permutation, lengths=[3], positions=[0, 1], done=false)",
+        ),
+        (
+            IteratorValue::combinations(&three, 2, c).unwrap(),
+            "iterator(enumeration, kind=combination, lengths=[3], positions=[0, 1], done=false)",
+        ),
+    ]
+    .map(|(iterator, text)| (Value::from_iterator(iterator, c).unwrap(), text))
+}
+
+#[test]
+fn iterator_display_determinism_and_output_bounds() {
+    let c = &mut ctx(Limits::new());
+    let (first, second) = (first_iterators(c), first_iterators(c));
+    for ((value, expected), (again, _)) in first.iter().zip(&second) {
+        check_value_display(value, again, expected);
+    }
+
+    // An iterator writes the same text as an element of a container.
+    let [(zip, text), (range, _), ..] = first;
+    let list = List::from_values(&[zip, integer_value(1, c)], c).unwrap();
+    let list = Value::from_list(list, c).unwrap();
+    assert_eq!(list.display(c).unwrap(), format!("list({text}, 1)"));
+
+    // The bits of an integer are checked before its decimal conversion.
+    let mut narrow = ctx(Limits::new().with_max_integer_bits(2));
+    let error = range.display(&mut narrow).unwrap_err();
+    assert_eq!(
+        error.exceeded().unwrap().id(),
+        &LimitId::Field(LimitField::IntegerBits)
+    );
+}
+
+/// The display of an iterator read back: its root stage and the fields of the
+/// text. The parts that the text leaves out are the values behind the kind names
+/// and the lengths, and the sides of a zip.
+#[derive(Debug, PartialEq)]
+enum ShownIterator {
+    Range {
+        next: i64,
+        end: i64,
+        step: i64,
+    },
+    Count {
+        next: i64,
+        step: i64,
+    },
+    Repeat(String),
+    List {
+        position: usize,
+        length: usize,
+    },
+    /// The kind of the waiting element, unless none waits.
+    Zip(Option<String>),
+    Enumeration {
+        kind: String,
+        lengths: Vec<usize>,
+        positions: Vec<usize>,
+        done: bool,
+    },
+}
+
+impl ShownIterator {
+    /// Reads the text by the grammar of the contract, or answers `None` for any
+    /// other text and for a state that no iterator has.
+    fn parse(text: &str) -> Option<Self> {
+        let body = text.strip_prefix("iterator(")?.strip_suffix(')')?;
+        let (stage, mut rest) = body.split_once(", ")?;
+        // The text of the field `name`, up to the next field.
+        let mut field = |name: &str, last: bool| {
+            let value = rest.strip_prefix(name)?.strip_prefix('=')?;
+            let (value, after) = if last {
+                (value, "")
+            } else if value.starts_with('[') {
+                value.split_once("], ")?
+            } else {
+                value.split_once(", ")?
+            };
+            rest = after;
+            Some(value)
+        };
+        let kind_name = |name: &str| {
+            let valid = kalyx::value::is_kind_name(name);
+            valid.then(|| name.to_owned())
+        };
+        let places = |text: &str| -> Option<Vec<usize>> {
+            match text.strip_prefix('[')? {
+                "" => Some(Vec::new()),
+                items => items.split(", ").map(|item| item.parse().ok()).collect(),
+            }
+        };
+        let shown = match stage {
+            "range" => Self::Range {
+                next: field("next", false)?.parse().ok()?,
+                end: field("end", false)?.parse().ok()?,
+                step: field("step", true)?.parse().ok()?,
+            },
+            "count" => Self::Count {
+                next: field("next", false)?.parse().ok()?,
+                step: field("step", true)?.parse().ok()?,
+            },
+            "repeat" => Self::Repeat(kind_name(field("value", true)?)?),
+            "list" => Self::List {
+                position: field("position", false)?.parse().ok()?,
+                length: field("length", true)?.parse().ok()?,
+            },
+            "zip" => Self::Zip(match field("pending", true)? {
+                "none" => None,
+                kind => Some(kind_name(kind)?),
+            }),
+            "enumeration" => Self::Enumeration {
+                kind: field("kind", false)?.to_owned(),
+                lengths: places(field("lengths", false)?)?,
+                positions: places(field("positions", false)?)?,
+                done: field("done", true)?.parse().ok()?,
+            },
+            _ => return None,
+        };
+        let is_state = match &shown {
+            Self::Range { step, .. } | Self::Count { step, .. } => *step != 0,
+            Self::Repeat(_) | Self::Zip(_) => true,
+            Self::List { position, length } => position <= length,
+            Self::Enumeration {
+                kind,
+                lengths,
+                positions,
+                ..
+            } => match (kind.as_str(), lengths.as_slice()) {
+                ("product", _) => {
+                    positions.len() == lengths.len()
+                        && positions
+                            .iter()
+                            .zip(lengths)
+                            .all(|(at, length)| at < length)
+                }
+                ("permutation" | "combination", [length]) => {
+                    !positions.is_empty() && positions.iter().all(|at| at < length)
+                }
+                _ => false,
+            },
+        };
+        is_state.then_some(shown)
+    }
+
+    fn write(&self) -> String {
+        match self {
+            Self::Range { next, end, step } => {
+                format!("iterator(range, next={next}, end={end}, step={step})")
+            }
+            Self::Count { next, step } => format!("iterator(count, next={next}, step={step})"),
+            Self::Repeat(kind) => format!("iterator(repeat, value={kind})"),
+            Self::List { position, length } => {
+                format!("iterator(list, position={position}, length={length})")
+            }
+            Self::Zip(pending) => {
+                let pending = pending.as_deref().unwrap_or("none");
+                format!("iterator(zip, pending={pending})")
+            }
+            Self::Enumeration {
+                kind,
+                lengths,
+                positions,
+                done,
+            } => format!(
+                "iterator(enumeration, kind={kind}, lengths={lengths:?}, positions={positions:?}, done={done})"
+            ),
+        }
+    }
+
+    /// The iterator, for the stages whose text shows everything.
+    fn rebuild(&self, context: &mut Context) -> Option<Value> {
+        let iterator = match *self {
+            Self::Range { next, end, step } => {
+                IteratorValue::range(next.into(), end.into(), step.into(), context)
+            }
+            Self::Count { next, step } => IteratorValue::counter(next.into(), step.into(), context),
+            _ => return None,
+        };
+        Some(Value::from_iterator(iterator.unwrap(), context).unwrap())
+    }
+}
+
+#[test]
+fn iterator_display_grammar_parses_back() {
+    let c = &mut ctx(Limits::new());
+    let integer = |n: i64| Integer::from(n);
+    let mut values: Vec<Value> = first_iterators(c).map(|(value, _)| value).into();
+    // Empty and negative ranges, large integers, and no lengths at all.
+    for (start, end, step) in [
+        (3, 3, 1),
+        (4, -4, 7),
+        (5, -20, -3),
+        (i64::MIN, i64::MAX, 9),
+        (0, 0, i64::MIN),
+    ] {
+        let count = IteratorValue::counter(integer(start), integer(step), c).unwrap();
+        values.push(Value::from_iterator(count, c).unwrap());
+        let range = IteratorValue::range(integer(start), integer(end), integer(step), c).unwrap();
+        values.push(Value::from_iterator(range, c).unwrap());
+    }
+    let no_factors = IteratorValue::product(&[], c).unwrap();
+    values.push(Value::from_iterator(no_factors, c).unwrap());
+
+    let mut rebuilt = 0;
+    for value in &values {
+        let text = value.display(c).unwrap();
+        let shown = ShownIterator::parse(&text).unwrap_or_else(|| panic!("{text}"));
+        assert_eq!(shown.write(), text);
+        if let Some(copy) = shown.rebuild(c) {
+            assert!(copy.stored_eq(value, c).unwrap(), "{text}");
+            assert_eq!(copy.storage(), value.storage(), "{text}");
+            rebuilt += 1;
+        }
+    }
+    assert_eq!(rebuilt, 2 + 10);
+
+    // Texts with a missing, renamed or misplaced field and impossible states.
+    for text in [
+        "iterator()",
+        "iterator(range, next=0, end=5)",
+        "iterator(range, end=5, next=0, step=1)",
+        "iterator(range, next=0, end=5, step=0)",
+        "iterator(range, next=0, end=5, step=1",
+        "iterator(count, next=0, step=1, end=5)",
+        "iterator(repeat, value=List)",
+        "iterator(list, position=4, length=3)",
+        "iterator(zip)",
+        "iterator(map, source=range)",
+        "iterator(enumeration, kind=choice, lengths=[2], positions=[0], done=false)",
+        "iterator(enumeration, kind=product, lengths=[2, 3], positions=[0], done=false)",
+        "iterator(enumeration, kind=combination, lengths=[2], positions=[2], done=false)",
+        "iterator(enumeration, kind=permutation, lengths=[2, 2], positions=[0, 1], done=false)",
+    ] {
+        assert_eq!(ShownIterator::parse(text), None, "{text}");
+    }
 }
 
 fn build_five_ring_polynomials(context: &mut Context) -> [ErasedPolynomial; 5] {

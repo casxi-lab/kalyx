@@ -27,6 +27,17 @@ pub(super) enum EnumerationKind {
     Combination,
 }
 
+impl EnumerationKind {
+    /// The name in the display of an iterator.
+    pub(super) const fn name(self) -> &'static str {
+        match self {
+            Self::Product => "product",
+            Self::Permutation => "permutation",
+            Self::Combination => "combination",
+        }
+    }
+}
+
 /// The exact number of choices, without making any. `k` does not apply to a
 /// product; the other kinds take the length of exactly one source.
 pub(super) fn count(
