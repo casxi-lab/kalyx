@@ -2254,7 +2254,8 @@ Two rules are not followed everywhere by the tests:
   does not fit its limits, and none cancels one.
 
 The deviations that [the fallback line](#the-fallback-line) asks for here are
-the examples and the generated requests that an operation of its list of nested
-categories lacks. None: each of the six operations of the list has both.
-`session-set`, which is not in the list, has neither for the categories that it
-enters through them.
+the examples and the generated requests that an operation entering a listed
+category lacks. `session-set`, which enters the categories through the six
+operations of the list, lacks both, and they are due before the tag `v0.3.0`,
+as that section states. For the six operations themselves, the answer is None:
+each of them has both.
