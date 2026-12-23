@@ -23,6 +23,30 @@
 //! unless the list marks it as one of the exceptions that the public API
 //! conventions name, of which `ZeroTest` is the only one. An enum that a
 //! macro generates is not seen; no file under `src/` has such a macro.
+//!
+//! Two last checks hold the reading of the command-line options in one
+//! function of `src/main.rs`. The first reads the same files with their
+//! string literals. A literal without white space that is exactly `--`, or
+//! starts with `--` and a letter or `{`, is taken for the name of an option,
+//! whether or not the program has that option: `--work`, `--work=`, `--wor`, the
+//! `--` that a parser strips from an argument or puts before a name, and the
+//! format `--{name}`. So is `-h`, alone or before `=`. No other item under
+//! `src/` holds such a literal, and the names that the function holds are
+//! exactly those that `OPTIONS` lists, so an option is added to both or the
+//! check fails. A message or a usage text has white space and does not count.
+//!
+//! The first check does not see a parser that removes the dashes without a
+//! literal `--`, by the character as in `trim_start_matches('-')`, by one dash
+//! at a time or by a slice of the bytes from the third on; a name written with
+//! escapes, put together from parts without `--` or handed over by the caller;
+//! a name inside a text with white space; or a short option other than `-h`.
+//!
+//! The second looks for `args_os` and `args` of `std::env` by name: only `main`
+//! reads the arguments of the process, so another function gets them only when
+//! it is handed them. It sees the glob `env::*` but not one in braces or
+//! through another name of the module. Neither check follows the arguments
+//! from `main` through the program, and a function inside another item counts
+//! as part of that item. Both skip the items that only tests compile.
 
 #![allow(
     clippy::expect_used,
@@ -45,16 +69,39 @@ const ENUMS: &str = include_str!("../api/public-enums.txt");
 /// convention 3 of the public API conventions lists with their reasons.
 const EXCEPTIONS: [&str; 1] = ["ZeroTest"];
 
-/// A token of Rust source: an identifier or a punctuation character.
+/// The names of the options of the command-line program, in byte order.
+const OPTIONS: [&str; 8] = [
+    "--deadline",
+    "--help",
+    "--limits",
+    "--operand",
+    "--var",
+    "--version",
+    "--work",
+    "-h",
+];
+
+/// A token of Rust source: an identifier, a punctuation character or the
+/// text of a string literal, between its quotes and with its escapes as
+/// written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Token {
     Identifier(String),
     Punct(char),
+    Text(String),
 }
 
 /// The tokens of `source`, without comments and literals; a literal is
 /// left out entirely, since no name of the crate root is one.
 fn tokens(source: &str) -> Result<Vec<Token>, String> {
+    let mut tokens = tokens_with_text(source)?;
+    tokens.retain(|token| !matches!(token, Token::Text(_)));
+    Ok(tokens)
+}
+
+/// The tokens of `source` with its string literals, raw strings and byte
+/// strings included, and without comments and the other literals.
+fn tokens_with_text(source: &str) -> Result<Vec<Token>, String> {
     let characters: Vec<char> = source.chars().collect();
     let mut tokens = Vec::new();
     let mut index = 0;
@@ -70,10 +117,13 @@ fn tokens(source: &str) -> Result<Vec<Token>, String> {
         } else if character == '/' && next == Some('*') {
             index = block_comment_end(&characters, index)?;
         } else if character == '"' {
-            index = string_end(&characters, index + 1)?;
+            let end = string_end(&characters, index + 1)?;
+            tokens.extend(literal_text(&characters[index..end]));
+            index = end;
         } else if (character == 'r' || character == 'b')
             && let Some(end) = raw_or_byte_literal_end(&characters, index)?
         {
+            tokens.extend(literal_text(&characters[index..end]));
             index = end;
         } else if character == '\'' {
             index = quote_end(&characters, index, &mut tokens);
@@ -97,6 +147,14 @@ fn tokens(source: &str) -> Result<Vec<Token>, String> {
         }
     }
     Ok(tokens)
+}
+
+/// The text between the first and the last `"` of `literal`; `None` for a
+/// byte character, which is no string.
+fn literal_text(literal: &[char]) -> Option<Token> {
+    let start = literal.iter().position(|&character| character == '"')?;
+    let end = literal.iter().rposition(|&character| character == '"')?;
+    (start < end).then(|| Token::Text(literal[start + 1..end].iter().collect()))
 }
 
 /// The index after the block comment that starts at `start`; block
@@ -665,6 +723,167 @@ fn compare_enums(files: &[(String, String)], list: &str) -> Result<usize, String
     }
 }
 
+/// The top-level items of `source` with their tokens, string literals
+/// included. A function is given by its name and any other item by its first
+/// word, such as `const`. Items marked `#[cfg(test)]` are skipped; the file of
+/// a module that only tests declare is read as every other file.
+fn items(source: &str) -> Result<Vec<(String, Vec<Token>)>, String> {
+    let word = |name: &str| Token::Identifier(name.to_owned());
+    let test_only = [
+        word("cfg"),
+        Token::Punct('('),
+        word("test"),
+        Token::Punct(')'),
+    ];
+    let mut reader = Reader {
+        tokens: tokens_with_text(source)?,
+        index: 0,
+    };
+    let mut items = Vec::new();
+    while reader.peek().is_some() {
+        let mut skipped = false;
+        while reader.is_punct('#') {
+            reader.next();
+            if reader.is_punct('!') {
+                reader.next();
+            }
+            skipped |= reader.group()? == test_only;
+        }
+        if reader.peek().is_none() {
+            break;
+        }
+        let start = reader.index;
+        reader.skip_item()?;
+        if skipped {
+            continue;
+        }
+        let item = &reader.tokens[start..reader.index];
+        let body = item
+            .iter()
+            .position(|token| *token == Token::Punct('{'))
+            .unwrap_or(item.len());
+        let function = item[..body].windows(2).find_map(|pair| match pair {
+            [Token::Identifier(keyword), Token::Identifier(name)] if keyword == "fn" => {
+                Some(format!("fn {name}"))
+            }
+            _ => None,
+        });
+        let name = match (function, &item[0]) {
+            (Some(function), _) => function,
+            (None, Token::Identifier(first)) => first.clone(),
+            (None, token) => return Err(format!("an item that starts with {token:?}")),
+        };
+        items.push((name, item.to_vec()));
+    }
+    Ok(items)
+}
+
+/// Whether the string literal `text` names an option, of the program or not,
+/// or serves to take a name apart or to build one: it has no white space and
+/// is exactly `--` or starts with `--` and a letter or `{`, or it is `-h`, alone
+/// or before `=`. A message or a usage text that mentions an option has white
+/// space and does not count.
+fn names_option(text: &str) -> bool {
+    let long = text.strip_prefix("--").is_some_and(|rest| {
+        rest.is_empty() || rest.starts_with(|first: char| first == '{' || first.is_alphabetic())
+    });
+    (long && !text.contains(char::is_whitespace)) || text == "-h" || text.starts_with("-h=")
+}
+
+/// Checks that one function of `src/main.rs` holds the option names, that they
+/// are exactly those of `OPTIONS`, and that no other item of `files` holds a
+/// literal that names an option; returns the name of the function. Of the
+/// literals of the function, `--` and those with `=` or `{` are no names of
+/// their own and are not compared.
+fn option_function(files: &[(String, String)]) -> Result<String, String> {
+    let mut places = Vec::new();
+    for (file, source) in files {
+        for (item, tokens) in items(source).map_err(|error| format!("{file}: {error}"))? {
+            let options: BTreeSet<String> = tokens
+                .into_iter()
+                .filter_map(|token| match token {
+                    Token::Text(text) if names_option(&text) => Some(text),
+                    _ => None,
+                })
+                .collect();
+            if !options.is_empty() {
+                places.push((file.as_str(), item, options));
+            }
+        }
+    }
+    let [(file, item, options)] = places.as_slice() else {
+        return Err(format!("option names not in exactly one item: {places:?}"));
+    };
+    let names = options
+        .iter()
+        .filter(|text| *text != "--" && !text.contains(['=', '{']));
+    match item.strip_prefix("fn ") {
+        Some(name) if *file == "src/main.rs" && names.eq(OPTIONS) => Ok(name.to_owned()),
+        _ => Err(format!("option names in the wrong place: {places:?}")),
+    }
+}
+
+/// Whether `item` names one of the functions of `std::env` that read the
+/// arguments of the process. `args_os` counts wherever it stands. `args` is
+/// also a common name of variables and methods, so it counts as the last name
+/// of a path, such as `env::args`, in a `use` declaration, and in a call that
+/// is not a method call. The glob `env::*` brings both into scope and counts.
+fn reads_arguments(item: &[Token]) -> bool {
+    let punct =
+        |index: usize, punct: char| matches!(item.get(index), Some(Token::Punct(c)) if *c == punct);
+    let glob = [':', ':', '*'].map(Token::Punct);
+    let mut in_use = false;
+    for (index, token) in item.iter().enumerate() {
+        match token {
+            Token::Punct(';') => in_use = false,
+            Token::Identifier(word) => match word.as_str() {
+                // `use<...>` in a type is no declaration.
+                "use" => in_use = !punct(index + 1, '<'),
+                "args_os" => return true,
+                "env" if item[index + 1..].starts_with(&glob) => return true,
+                "args" => {
+                    let path = index >= 2 && punct(index - 1, ':') && punct(index - 2, ':');
+                    let method = index >= 1 && punct(index - 1, '.');
+                    let definition = index >= 1
+                        && matches!(&item[index - 1], Token::Identifier(word) if word == "fn");
+                    let module = punct(index + 1, ':');
+                    let call = punct(index + 1, '(') && !method && !definition;
+                    if ((path || in_use) && !module) || call {
+                        return true;
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Checks that `main` of `src/main.rs` reads the arguments of the process and
+/// that no other item of `files` does. The one other item that may name such a
+/// function is the import `use std::env::args_os;` of `src/main.rs`, without a
+/// new name.
+fn only_main_reads_the_arguments(files: &[(String, String)]) -> Result<(), String> {
+    let import = tokens("use std::env::args_os;")?;
+    let mut places = Vec::new();
+    for (file, source) in files {
+        for (item, tokens) in items(source).map_err(|error| format!("{file}: {error}"))? {
+            let imports = file == "src/main.rs" && tokens == import;
+            if reads_arguments(&tokens) && !imports {
+                places.push(format!("{file}: {item}"));
+            }
+        }
+    }
+    if places == ["src/main.rs: fn main"] {
+        Ok(())
+    } else {
+        Err(format!(
+            "the arguments of the process are not read in `main` alone: {places:?}"
+        ))
+    }
+}
+
 /// Compares the public names of the crate root in `source` with `list`, and
 /// names every difference.
 fn compare(source: &str, list: &str) -> Result<(), String> {
@@ -980,4 +1199,201 @@ fn body() { let r#type = 1; }
             .unwrap_err()
             .contains("under src/")
     );
+}
+
+// The options of the command-line program are read in one function.
+#[test]
+fn one_function_of_the_program_reads_the_options() {
+    assert_eq!(option_function(&source_files()).unwrap(), "invocation");
+}
+
+// A second place with an option name fails the check, in the program or in
+// the library and whatever item it is in, and so does an option that the
+// function no longer names or that `OPTIONS` does not list. A name with `=` after
+// it, the prefix of a parser of `--work=5`, counts as the name, and so do an
+// option that the program does not have, `--` alone and a format that starts with
+// it and a placeholder. Test code, comments and texts with white space, such as
+// messages and usage texts, do not count.
+#[test]
+fn a_second_place_with_an_option_name_fails_the_check() {
+    // One file of the program and one of the library stand for all.
+    let mut files = source_files();
+    files.retain(|(path, _)| path == "src/main.rs" || path == "src/command.rs");
+    assert_eq!(option_function(&files).unwrap(), "invocation");
+    let with = |file: &str, addition: &str| -> Result<String, String> {
+        let mut changed = files.clone();
+        let (_, source) = changed.iter_mut().find(|(path, _)| path == file).unwrap();
+        source.push_str(addition);
+        option_function(&changed)
+    };
+    for option in OPTIONS {
+        for addition in [
+            format!("\nfn second(text: &str) -> bool {{ text == \"{option}\" }}\n"),
+            format!("\nfn second(text: &str) -> bool {{ text.starts_with(\"{option}=\") }}\n"),
+        ] {
+            for file in ["src/main.rs", "src/command.rs"] {
+                let error = with(file, &addition).unwrap_err();
+                assert!(error.contains("fn second"), "{file} {addition}: {error}");
+            }
+        }
+    }
+    for addition in [
+        "\nfn second(text: &str) -> bool { text.strip_prefix(\"--\") == Some(\"work\") }\n",
+        "\nfn second(text: &[u8]) -> bool { text.strip_prefix(b\"--\") == Some(b\"work\") }\n",
+        "\nfn second(text: &str) -> bool { text == concat!(\"--\", \"work\") }\n",
+        "\nfn second(text: &str, name: &str) -> bool { text == format!(\"--{name}\") }\n",
+        "\nfn second(text: &str, name: &str) -> bool { text == format!(\"--{}\", name) }\n",
+        "\nfn second(text: &str) -> bool { text == \"--seed\" }\n",
+        "\nfn second(text: &str) -> bool { text.starts_with(\"--seed=\") }\n",
+        "\nfn second(text: &str) -> bool { text.starts_with(\"--wor\") }\n",
+    ] {
+        for file in ["src/main.rs", "src/command.rs"] {
+            let error = with(file, addition).unwrap_err();
+            assert!(error.contains("fn second"), "{file} {addition}: {error}");
+        }
+    }
+    for addition in [
+        "\nconst WORK: &str = \"--work\";\n",
+        "\nstatic NAMES: [&str; 1] = [r#\"--var\"#];\n",
+        "\nimpl Reply { fn is(text: &[u8]) -> bool { text == b\"-h\" } }\n",
+        "\npub(crate) const fn second() -> &'static str { \"--limits\" }\n",
+        "\n#[cfg(not(test))]\nfn second() -> &'static str { \"--deadline\" }\n",
+        "\nconst WORK: &str = \"--limits=work=\";\n",
+        "\nstatic NAMES: [&[u8]; 1] = [br#\"--var=\"#];\n",
+    ] {
+        assert!(with("src/main.rs", addition).is_err(), "{addition}");
+    }
+    for addition in [
+        "\n#[cfg(test)]\nfn second() -> &'static str { \"--work\" }\n",
+        "\n// \"--work\"\n/* \"--var\" */\n",
+        "\nconst PROBLEM: &str = \"--work needs a value\";\n",
+        "\nconst PROBLEM: &str = \"write --work 5, not --work=5\";\n",
+        "\nconst USAGE: &str = \"Usage: kalyx --work=N\\n  --work N  a limit\";\n",
+        "\n#[cfg(test)]\nfn second() -> &'static str { \"--work=\" }\n",
+        "\n#[cfg(test)]\nfn second() -> &'static str { \"--\" }\n",
+        "\nfn second(name: &str) -> String { format!(\"write --{name}, not -- alone\") }\n",
+        "\nfn second(n: &str) -> String { format!(\"--{n} needs a value\") }\n",
+        "\nconst RULES: [&str; 3] = [\"-\", \"---\", \"-- \"];\n",
+    ] {
+        assert_eq!(
+            with("src/main.rs", addition).unwrap(),
+            "invocation",
+            "{addition}"
+        );
+    }
+
+    let replaced = |from: &str, to: &str| -> Result<String, String> {
+        let mut changed = files.clone();
+        let (_, source) = changed
+            .iter_mut()
+            .find(|(path, _)| path == "src/main.rs")
+            .unwrap();
+        assert_eq!(source.matches(from).count(), 1, "{from}");
+        *source = source.replace(from, to);
+        option_function(&changed)
+    };
+    // The same function may read more forms of an option.
+    assert_eq!(
+        replaced("\"--work\" =>", "\"--work\" | \"--work=\" =>").unwrap(),
+        "invocation"
+    );
+    // An option that it reads without `OPTIONS` listing it fails the check.
+    let error = replaced("\"--work\" =>", "\"--seed\" => {}\n\"--work\" =>").unwrap_err();
+    assert!(error.contains("--seed"), "{error}");
+    // So does an option that the caller of the function reads.
+    let error = replaced(
+        "match invocation(arguments) {",
+        "if arguments.first().is_some_and(|a| a == \"--seed\") { return 0; }\n\
+         match invocation(arguments) {",
+    )
+    .unwrap_err();
+    assert!(error.contains("fn run"), "{error}");
+
+    let mut renamed = files.clone();
+    let (_, source) = renamed
+        .iter_mut()
+        .find(|(path, _)| path == "src/main.rs")
+        .unwrap();
+    *source = source.replace("\"--deadline\"", "\"--timeout\"");
+    assert!(option_function(&renamed).is_err());
+}
+
+// Only `main` reads the arguments of the process.
+#[test]
+fn main_alone_reads_the_arguments_of_the_process() {
+    only_main_reads_the_arguments(&source_files()).unwrap();
+}
+
+// A second place that reads the arguments of the process fails the check, by
+// an import, a renamed import or a full path, and so does a program whose
+// `main` no longer reads them; test code, comments, texts and other things
+// named `args` do not count.
+#[test]
+fn a_second_place_that_reads_the_arguments_fails_the_check() {
+    let mut files = source_files();
+    files.retain(|(path, _)| path == "src/main.rs" || path == "src/command.rs");
+    only_main_reads_the_arguments(&files).unwrap();
+    let with = |file: &str, addition: &str| -> Result<(), String> {
+        let mut changed = files.clone();
+        let (_, source) = changed.iter_mut().find(|(path, _)| path == file).unwrap();
+        source.push_str(addition);
+        only_main_reads_the_arguments(&changed)
+    };
+    for addition in [
+        "\nfn second() -> usize { args_os().count() }\n",
+        "\nfn second() -> usize { std::env::args_os().count() }\n",
+        "\nfn second() -> usize { ::std::env::args().count() }\n",
+        "\nfn second() -> usize { args().count() }\n",
+        "\nfn second() -> usize { let read = std::env::args; read().count() }\n",
+        "\nfn second() -> usize { use std::env::args as read; read().count() }\n",
+        "\nfn second() -> usize { use std::env as e; e::args().count() }\n",
+    ] {
+        for file in ["src/main.rs", "src/command.rs"] {
+            let error = with(file, addition).unwrap_err();
+            assert!(
+                error.contains(&format!("{file}: fn second")),
+                "{file} {addition}: {error}"
+            );
+        }
+    }
+    for addition in [
+        "\nuse std::env::args;\n",
+        "\nuse std::env::args_os as read;\n",
+        "\nuse std::{env::{self, args as read}, fmt};\n",
+        "\npub(crate) use std::env::{args_os};\n",
+        "\nuse std::env::*;\n",
+        "\nconst READ: fn() -> std::env::Args = std::env::args;\n",
+        "\nmod inner { pub fn main() -> usize { std::env::args_os().count() } }\n",
+        "\nimpl Reply { fn read() -> usize { std::env::args().count() } }\n",
+        "\nmacro_rules! read { () => { std::env::args_os() }; }\n",
+        "\n#[cfg(not(test))]\nfn second() -> usize { std::env::args_os().count() }\n",
+    ] {
+        for file in ["src/main.rs", "src/command.rs"] {
+            assert!(with(file, addition).is_err(), "{file} {addition}");
+        }
+    }
+    // The import that the program has is allowed in the program alone.
+    assert!(with("src/command.rs", "\nuse std::env::args_os;\n").is_err());
+    for addition in [
+        "\n#[cfg(test)]\nfn second() -> usize { std::env::args_os().count() }\n",
+        "\n// std::env::args_os()\n/* std::env::args() */\n",
+        "\nconst TEXT: &str = \"std::env::args_os()\";\n",
+        "\nfn second(args: &[u8]) -> usize { let call = Call { args: args }; call.args().len() }\n",
+        "\nuse crate::args::Call;\n",
+        "\nimpl Reply { fn args(&self) -> usize { 0 } }\n",
+    ] {
+        for file in ["src/main.rs", "src/command.rs"] {
+            assert_eq!(with(file, addition), Ok(()), "{file} {addition}");
+        }
+    }
+
+    let mut unread = files.clone();
+    let (_, source) = unread
+        .iter_mut()
+        .find(|(path, _)| path == "src/main.rs")
+        .unwrap();
+    let read = "args_os().skip(1).collect()";
+    assert_eq!(source.matches(read).count(), 1);
+    *source = source.replace(read, "Vec::new()");
+    assert!(only_main_reads_the_arguments(&unread).is_err());
 }

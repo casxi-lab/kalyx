@@ -1113,7 +1113,9 @@ request, and the input is read by the grammar alone.
 **Forms.** The arguments after the program name take one of these forms,
 where `[OPTS]` stands for zero or more pre-operation options
 `[--limits LIMITS]`, `[--work N]`, `[--deadline DURATION]`, `[--var NAME]`,
-and repeatable `[--operand ROLE=TEXT]`:
+and repeatable `[--operand ROLE=TEXT]`. The
+[status of the command-line interface](components/cli/contract.md) says which
+of the forms and rules of this section are not implemented yet:
 
 | Arguments | What the program does |
 | --- | --- |
@@ -1130,14 +1132,23 @@ or `field=value` settings separated by `;`, applied on top of the defaults,
 where `field` is a field of `Limits` (or `work` as an alias for `max_work`,
 rejecting duplicate `work` and `max_work`) and `value` the decimal digits
 of a `u64`, without a sign; no field may be set twice. The empty text is
-the default limits as well. `--work N` is a shorthand for `max_work=N`;
+the default limits as well. `--work N` is a shorthand for `max_work=N`, and
+the other settings of a `--limits` beside it apply as well, in either order;
 combining `--work` with `--limits` setting `work=` or `max_work=` in either
 order is a usage error, and every invalid `--work` value reports one
-unified usage error. Combining `--var NAME` with a positional `VARIABLE` is
-a usage error. `--deadline` requires an explicit unsigned integer and unit
-suffix (`ns`, `us`, `ms` or `s`; a bare integer is a usage error) and is
-applied via an injected `Clock`/`MonotonicClock`. Repeatable
-`--operand ROLE=TEXT` supplies role operands in argument mode.
+unified usage error. `--var NAME` gives the variable of the request exactly
+as a positional `VARIABLE` does: an operation that does not read the
+variable ignores it, and a name that is not valid is an error of the
+request, not of the usage. Combining `--var NAME` with a positional
+`VARIABLE` is a usage error. `--deadline` requires an explicit unsigned
+integer and unit suffix (`ns`, `us`, `ms` or `s`, such as `500ms`; a bare
+integer is a usage error, and so is a duration beyond the range of a `u64`
+in nanoseconds) and is applied via an injected `Clock`/`MonotonicClock`: the
+time counts from the creation of the context of the request, and a request
+that reaches its deadline fails with `DeadlineExceeded` at the next charge
+that reads the clock, with `0s` at its first charge. Repeatable
+`--operand ROLE=TEXT` supplies role operands in argument mode, in the order
+given; every other option may be given only once.
 
 Options are read only before the operation (or `repl`): every argument
 after the operation is an operand, so `kalyx eval -2` evaluates $-2$. Here
@@ -1199,10 +1210,11 @@ number to standard error, writes no line for it on standard output, and
 goes on with the next line.
 
 **Requests, lines and the REPL.** For every request in argument mode and
-line mode, the program creates a context with the limits (and optional
-deadline) of the request and a cancellation flag of its own, runs stateless
-`execute` under it, and builds the line of the outcome with `serialize`
-under the same context. In the interactive REPL (`kalyx repl` /
+line mode, the program creates a context with the limits of the request, a
+cancellation flag of its own and, in argument mode with `--deadline`, the
+deadline, runs stateless `execute` under it, and builds the line of the
+outcome with `serialize` under the same context. Line mode takes no option,
+so its requests have no deadline. In the interactive REPL (`kalyx repl` /
 `kalyx-repl`), the program holds a `Session` across lines, creates a fresh
 context per request (wiring Ctrl-C to its `CancelProbe`), runs each request
 through `Session::execute` passing `session.version()` as
@@ -1213,13 +1225,14 @@ again under a fresh context with the default limits, a fresh flag and no
 deadline, the
 [fallback step](components/command/contract.md#the-fallback-line) of the
 command entry. A value or a state whose line fails under the context of its
-request has no line: the program writes a diagnostic to standard error
-instead. The line is complete before its first byte is written, and the
-program writes it with one `write!` to the locked standard output and then
-flushes it, so a cancellation or a limit leaves the whole line or nothing,
-and a reader sees each line as soon as its request is done. The versions of
-every argument-mode and line-mode request are `0`. Line mode answers its
-lines in order, one at a time; each request is independent of the others.
+request has no line, also when only the deadline passes while the line is
+built: the program writes a diagnostic to standard error instead. The line
+is complete before its first byte is written, and the program writes it
+with one `write!` to the locked standard output and then flushes it, so a
+cancellation, a limit or a deadline leaves the whole line or nothing, and a
+reader sees each line as soon as its request is done. The versions of every
+argument-mode and line-mode request are `0`. Line mode answers its lines in
+order, one at a time; each request is independent of the others.
 
 **Terminals.** When standard input is a terminal, line mode writes one
 line of guidance to standard error before it reads; standard output is the
