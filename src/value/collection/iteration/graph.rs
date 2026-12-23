@@ -5,10 +5,16 @@
 //! iterators: the value that a stage repeats, the element that waits in a
 //! zip, and the elements of a list, tuple, record or map at any depth; the
 //! two sides of a zip are nodes themselves. A walk that entered such a value
-//! through [`Value`] would recurse once for every level. Each walk here is one
-//! loop over one worklist instead, and the worklist holds a position in every
-//! open container and not its elements, so its length follows the nesting and
-//! not the number of siblings.
+//! through [`Value`] would recurse once for every level. The walks here are
+//! loops over worklists instead.
+//!
+//! The worklist of the equality holds a position in every open container and
+//! not its elements, so its length follows the nesting and not the number of
+//! siblings. The release drops the values of a stage before the iterators in
+//! them, so an entry of its worklist holds a reference to each of these
+//! iterators: the number of entries follows the nesting, but the size of an
+//! entry follows the number of iterators side by side. The loop that finds the
+//! iterators in a value holds positions again.
 
 use std::cmp::Ordering;
 use std::rc::Rc;
@@ -314,6 +320,8 @@ fn drop_value(value: Value, roots: &mut Vec<Rc<Node>>) {
 fn keep_roots(items: &[Tree<Value>], roots: &mut Vec<Rc<Node>>) {
     let mut open = vec![(items, 0)];
     while let Some((items, next)) = open.pop() {
+        #[cfg(test)]
+        record_work_peak(open.len() + 1);
         if next < items.len() {
             open.push((items, next + 1));
             match &items[next] {

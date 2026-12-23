@@ -923,6 +923,7 @@ fn forms() -> Vec<IteratorValue> {
         repeat(&list_of(&[list(&[1])])),
         repeat(&list_of(&[tuple_of(&[number(1)])])),
         repeat(&list_of(&[record_of("a", &one)])),
+        repeat(&list_of(&[record_of("b", &one)])),
         repeat(&list_of(&[map_of(1, &one)])),
         repeat(&list_of(&[map_of(2, &one)])),
         repeat(&tuple_of(&[number(1)])),
@@ -1166,29 +1167,40 @@ fn iterator_worklists_follow_depth_instead_of_sibling_width() {
 type Wrap = fn(&Value) -> Value;
 
 /// One way for every place where an iterator can hold another one: in a value
-/// that a stage holds directly, in the elements of a container, in the
-/// sources of an enumeration and on either side of a zip.
-const CHAINS: [(&str, Wrap); 10] = [
-    ("a list", |v| valued(repeat(&list_of(slice::from_ref(v))))),
-    ("the value repeated", |v| valued(repeat(v))),
-    ("the left side of a zip", |v| {
+/// that a stage holds directly, in the elements of a container, in those of
+/// containers inside containers, in the sources of an enumeration and on
+/// either side of a zip. The number counts the entries that the worklist of
+/// the equality keeps for every level: a position in each container and among
+/// the sources, and the sides of a zip that are still to come.
+const CHAINS: [(&str, usize, Wrap); 11] = [
+    ("a list", 1, |v| {
+        valued(repeat(&list_of(slice::from_ref(v))))
+    }),
+    ("the value repeated", 0, |v| valued(repeat(v))),
+    ("the left side of a zip", 1, |v| {
         valued(zip(v.as_iterator().unwrap(), &counter(0, 1)))
     }),
-    ("the right side of a zip", |v| {
+    ("the right side of a zip", 0, |v| {
         valued(zip(&counter(0, 1), v.as_iterator().unwrap()))
     }),
-    ("a waiting element", |v| {
+    ("a waiting element", 2, |v| {
         valued(waiting(&range(0, 0, 1), &counter(0, 1), v))
     }),
-    ("a list cursor", |v| {
+    ("a list cursor", 1, |v| {
         valued(elements(&list_of(slice::from_ref(v))))
     }),
-    ("a source", |v| {
+    ("a source", 2, |v| {
         valued(product(&[list_of(slice::from_ref(v))]))
     }),
-    ("a tuple", |v| valued(repeat(&tuple_of(slice::from_ref(v))))),
-    ("a record", |v| valued(repeat(&record_of("a", v)))),
-    ("a map", |v| valued(repeat(&map_of(1, v)))),
+    ("a tuple", 1, |v| {
+        valued(repeat(&tuple_of(slice::from_ref(v))))
+    }),
+    ("a record", 1, |v| valued(repeat(&record_of("a", v)))),
+    ("a map", 1, |v| valued(repeat(&map_of(1, v)))),
+    ("each container inside a container", 5, |v| {
+        let record = record_of("a", &map_of(1, v));
+        valued(repeat(&list_of(&[list_of(&[tuple_of(&[record])])])))
+    }),
 ];
 
 fn nested(wrap: Wrap, depth: usize, leaf: i64) -> Value {
@@ -1202,10 +1214,10 @@ fn nested(wrap: Wrap, depth: usize, leaf: i64) -> Value {
 #[test]
 fn iterator_worklists_bound_deep_shared_and_final_owner_paths() {
     on_small_stack(|| {
-        for (label, wrap) in CHAINS {
+        for (label, kept, wrap) in CHAINS {
             for depth in [1, 100, 5_000] {
                 let label = format!("{label}, depth {depth}");
-                let bound = 2 * depth + 8;
+                let bound = kept * depth + 8;
                 let left = nested(wrap, depth, 7);
                 let right = nested(wrap, depth, 7);
                 let shared = left.clone();
@@ -1215,9 +1227,9 @@ fn iterator_worklists_bound_deep_shared_and_final_owner_paths() {
                 assert!(left.display(&mut wide()).unwrap().starts_with("iterator("));
 
                 // Only a reference goes away, and what it shares stays whole.
-                assert!(dropped(left) <= 1, "{label}, shared");
+                assert_eq!(dropped(left), 0, "{label}, shared");
                 let outer = wrap(&shared);
-                assert!(dropped(outer) <= 2, "{label}, shared inside");
+                assert!(dropped(outer) <= kept.max(2), "{label}, shared inside");
                 assert!(compared(&shared, &right).0, "{label}");
 
                 for value in [shared, right] {
@@ -1232,7 +1244,7 @@ fn iterator_worklists_bound_deep_shared_and_final_owner_paths() {
 #[test]
 fn iterator_leaf_fallback_keeps_deep_mixed_captures_on_a_fixed_stack() {
     on_small_stack(|| {
-        let (_, wrap) = CHAINS[0];
+        let (_, _, wrap) = CHAINS[0];
         let deep = |leaf| capture_in_repeated_list(&nested(wrap, 5_000, leaf));
         let (left, right, unequal) = (deep(17), deep(17), deep(18));
         let shared = left.clone();
@@ -1287,7 +1299,7 @@ fn parts_held_twice_are_released_with_their_last_holder() {
 /// position.
 #[test]
 fn iterators_are_displayed_within_their_exact_bounds() {
-    let deep = nested(CHAINS[0].1, 100, 7);
+    let deep = nested(CHAINS[0].2, 100, 7);
     let rows = [
         (
             range(-5, 5, 4),
