@@ -5,7 +5,7 @@
 //! They stand beside the module because they set the version of a session and
 //! count the bindings that a read looks at.
 
-use crate::command::{Answer, Operand, serialize};
+use crate::command::{Answer, serialize};
 use crate::context::{CancelFlag, Storage, StorageCost};
 use crate::{
     Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, LimitScope, Limits,
@@ -121,6 +121,19 @@ fn storage_of(session: &Session, name: &str) -> Storage {
     session.bindings.get(name).unwrap().storage()
 }
 
+/// Asserts that `session` binds `names` and no other, and that it counts the
+/// storage of their values and the bytes of the names, and nothing else.
+fn assert_total(session: &Session, names: &[&str]) {
+    assert_eq!(session.len(), names.len());
+    let mut total = Storage::ZERO;
+    for name in names {
+        total = total
+            .saturating_add(storage_of(session, name))
+            .saturating_add(Storage::new(0, name.len() as u64));
+    }
+    assert_eq!(session.bindings.total(), total);
+}
+
 /// The four typed methods as runs that give only their error.
 type Typed = fn(&mut Session, u64, &mut Context) -> Result<()>;
 const TYPED: [Typed; 4] = [
@@ -219,7 +232,8 @@ fn session_clear_removes_one_binding() {
         run(&mut session, &request),
         "committed\t0\t2\t0\t3\tterm\t1\t-\t-"
     );
-    assert_eq!((session.version(), session.len()), (3, 1));
+    assert_eq!(session.version(), 3);
+    assert_total(&session, &["b"]);
     assert_eq!(value(&mut session, "eval", "b"), "2");
     // A name without a binding removes nothing, and commits as `remove` does.
     let request = at(&session, "session-clear", "").with_operand("name", "a");
@@ -227,7 +241,8 @@ fn session_clear_removes_one_binding() {
         run(&mut session, &request),
         "committed\t0\t3\t0\t4\tterm\t0\t-\t-"
     );
-    assert_eq!((session.version(), session.len()), (4, 1));
+    assert_eq!(session.version(), 4);
+    assert_total(&session, &["b"]);
 }
 
 #[test]
@@ -333,7 +348,8 @@ fn remove_commits_one_removal() {
     bind(&mut session, "a", "eval", "1");
     bind(&mut session, "b", "eval", "2");
     assert!(session.remove("a", 2, &mut fresh()).unwrap());
-    assert_eq!((session.version(), session.len()), (3, 1));
+    assert_eq!(session.version(), 3);
+    assert_total(&session, &["b"]);
     assert!(session.get("a", 3, &mut fresh()).unwrap().is_none());
     assert_eq!(value(&mut session, "eval", "b"), "2");
 }
@@ -588,16 +604,11 @@ fn a_version_at_the_maximum_fails_as_internal_before_storage() {
     // `session-set` computes its value within these limits, and the bindings
     // after it do not fit; what `session-clear` keeps does not fit either.
     let total = session.bindings.total();
+    let other_name = "m".repeat(64);
     let set = |session: &Session| {
         at(session, "session-set", "1")
-            .with_operand("name", &LONG_NAME[1..])
+            .with_operand("name", &other_name)
             .with_operand("operation", "eval")
-    };
-    assert!(!LONG_NAME.starts_with("123"));
-    let set = |session: &Session| {
-        let mut request = set(session);
-        request.operands[0] = Operand::new("name", &format!("m{}", &LONG_NAME[1..]));
-        request
     };
     let clear =
         |session: &Session| at(session, "session-clear", "").with_operand("name", LONG_NAME);
@@ -734,8 +745,22 @@ fn session_set_does_not_depend_on_the_order_of_the_table() {
         .with_operand("divisor", "3")
         .with_operand("operation", "at")
         .with_operand("point", "3");
-    let found = error(session.execute(&request, &mut fresh()));
+    let c = &mut fresh();
+    let found = error(session.execute(&request, c));
     assert_fault(&found, FaultKind::Unsupported, &[("session-set", 2)]);
+    // The order does decide what a request pays before an entry fails: the
+    // version and the entries up to `operation` here, and up to the wrong
+    // entry when `operation` comes first.
+    assert_eq!(c.work_used(), 1 + 3);
+    let request = Request::new("session-set", "x", "x^2")
+        .with_operand("operation", "at")
+        .with_operand("divisor", "3")
+        .with_operand("name", "a")
+        .with_operand("point", "3");
+    let c = &mut fresh();
+    let found = error(session.execute(&request, c));
+    assert_fault(&found, FaultKind::Unsupported, &[("session-set", 2)]);
+    assert_eq!(c.work_used(), 1 + 2);
     // A role of the operation that cannot repeat is reported at its second
     // entry, also when both come before the operation.
     let request = Request::new("session-set", "x", "x^2")
@@ -904,7 +929,7 @@ fn every_operand_that_reads_an_expression_reads_the_bindings() {
             "exp(two*x)",
             &[("center", "two - 2"), ("order", "two")],
         ),
-        ("f-subs", "log(z)", &[("binding", "z = y^2")]),
+        ("f-subs", "log(z) + two", &[("binding", "z = y^2")]),
         ("subs", "z + two", &[("binding", "z = y")]),
         ("contains", "Ioo(0, 3)", &[("point", "two")]),
         ("ineq", "x^2 < two", &[]),
@@ -1073,29 +1098,84 @@ fn a_read_does_not_grow_with_the_bindings() {
     let mut work = Vec::new();
     for count in [1_024, 2_048] {
         let mut session = Session::new();
+        // The first and the last of the names in their byte order, so that a
+        // search from either end looks at all of them once.
         bind(&mut session, "a", "eval", "1/3");
+        bind(&mut session, "z", "eval", "1/3");
         let shared = session.bindings.get("a").unwrap().clone();
-        for index in 1..count {
+        for index in 2..count {
             let name = format!("b{index}");
             session
                 .bindings
                 .apply(super::Change::Bind(name, shared.clone()));
         }
         assert_eq!(session.len(), count);
-        visits::take();
         let c = &mut fresh();
-        session.get("a", 1, c).unwrap().unwrap();
-        let get = visits::take();
-        let request = at(&session, "eval", "1 + a");
-        let outcome = session.execute(&request, c);
-        assert_eq!(line(&outcome), "value\t0\t1\t0\t4/3");
-        let eval = visits::take();
-        assert!(get > 0 && eval > 0);
-        looked_at.push(get + eval);
+        let mut visited = Vec::new();
+        for name in ["a", "z"] {
+            visits::take();
+            session.get(name, 2, c).unwrap().unwrap();
+            visited.push(visits::take());
+            let request = at(&session, "eval", &format!("1 + {name}"));
+            let outcome = session.execute(&request, c);
+            assert_eq!(line(&outcome), "value\t0\t2\t0\t4/3");
+            visited.push(visits::take());
+        }
+        assert!(visited.iter().all(|count| *count > 0), "{visited:?}");
+        looked_at.push(visited);
         work.push(c.work_used());
     }
-    assert!(looked_at[1] * 5 <= looked_at[0] * 6, "{looked_at:?}");
+    for (small, large) in looked_at[0].iter().zip(&looked_at[1]) {
+        assert!(large * 5 <= small * 6, "{looked_at:?}");
+    }
     assert_eq!(work[0], work[1]);
+}
+
+#[test]
+fn a_name_is_charged_by_its_bytes() {
+    let mut session = Session::new();
+    bind(&mut session, "ab", "eval", "1/3");
+    bind(&mut session, "cde", "eval", "2");
+
+    // `get`: the version, the bytes of the name and one unit, and the copy
+    // of the value that it finds.
+    for (name, work) in [("ab", 1 + 3 + 1), ("cde", 1 + 4 + 1), ("fghij", 1 + 6)] {
+        let c = &mut fresh();
+        let found = session.get(name, 2, c).unwrap();
+        assert_eq!(found.is_some(), name != "fghij");
+        assert_eq!(c.work_used(), work, "{name}");
+    }
+    // `list_names`: the version, one unit for each name, and their bytes.
+    let c = &mut fresh();
+    assert_eq!(session.list_names(2, c).unwrap(), ["ab", "cde"]);
+    assert_eq!(c.work_used(), 1 + 2 + 5);
+
+    // An operand: what the stateless entry charges, the version, the walk for
+    // the free symbols, the bytes of each of them and one unit, bound or not,
+    // and the replacement of those that are bound.
+    let third = session.bindings.get("ab").unwrap().as_term().unwrap();
+    let third = [(String::from("ab"), third.clone())];
+    for (input, names, replaced, value) in [
+        ("fghij + uv", 6 + 3, false, "fghij + uv"),
+        ("ab + fghij", 3 + 6, true, "1/3 + fghij"),
+    ] {
+        let mut request = Request::new("simplify", "x", input);
+        let c = &mut fresh();
+        assert!(execute(&request, c).result().is_ok());
+        let stateless = c.work_used();
+        let term = crate::syntax::parse(input, &mut fresh()).unwrap();
+        let c = &mut fresh();
+        assert_eq!(term.free_symbols(c).unwrap().len(), 2);
+        if replaced {
+            crate::functions::substitute_operand(&term, &third, c).unwrap();
+        }
+        let reading = c.work_used();
+        request.context_version = 2;
+        let c = &mut fresh();
+        let outcome = session.execute(&request, c);
+        assert_eq!(line(&outcome), format!("value\t0\t2\t0\t{value}"));
+        assert_eq!(c.work_used(), stateless + 1 + reading + names, "{input}");
+    }
 }
 
 #[test]
@@ -1251,7 +1331,7 @@ fn a_session_over_the_limits_can_be_cleared() {
 
     let mut session = build();
     assert!(session.remove("a", 2, &mut context(limits)).unwrap());
-    assert_eq!(session.len(), 1);
+    assert_total(&session, &["b"]);
 
     // What is left still exceeds the limit, which step 9 reports.
     let mut session = build();
@@ -1269,6 +1349,42 @@ fn a_session_over_the_limits_can_be_cleared() {
     );
     assert_eq!((found.span(), found.frames().len()), (None, 0));
     assert_eq!(state(&session), before);
+}
+
+#[test]
+fn session_clear_counts_what_it_keeps_with_its_answer() {
+    let mut session = Session::new();
+    bind(&mut session, "a", "eval", "1");
+    bind(&mut session, "b", "simplify", "x^3 + 5*x + 1");
+    let kept = storage_of(&session, "b").nodes;
+    let before = state(&session);
+    let request = at(&session, "session-clear", "").with_operand("name", "a");
+    // The binding that stays fits exactly, but not together with the count.
+    // Where the binding does not fit, the amount is that of the count alone.
+    for (nodes, required) in [(kept, kept + 1), (0, 1)] {
+        let limits = Limits::new().with_max_nodes(nodes);
+        let found = error(session.execute(&request, &mut context(limits)));
+        assert_eq!(
+            exceeded(&found),
+            (
+                LimitField::Nodes,
+                Some(LimitScope::Value),
+                LimitAmount::Required(required)
+            )
+        );
+        assert_eq!(found.span(), None);
+        let frames = found.frames();
+        assert_eq!(frames.len(), 1, "{found:?}");
+        assert_eq!(
+            (frames[0].name(), frames[0].operand_index()),
+            ("session-clear", 0)
+        );
+        assert_eq!(state(&session), before);
+    }
+    let limits = Limits::new().with_max_nodes(kept + 1);
+    let outcome = session.execute(&request, &mut context(limits));
+    assert_eq!(line(&outcome), "committed\t0\t2\t0\t3\tterm\t1\t-\t-");
+    assert_total(&session, &["b"]);
 }
 
 #[test]

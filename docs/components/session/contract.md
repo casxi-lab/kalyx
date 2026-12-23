@@ -278,15 +278,20 @@ and are never registered in the dispatch table.
   roles from the `session-set` request, and an error in it has the entry frame
   `session-set`, the operation of the request, with the operand index in that
   request.
-- **The order of the table does not matter.** Step 3 charges one unit for each
-  entry in the order of the table before it compares the role. An entry before
+- **The order of the table.** Step 3 charges one unit for each entry in the
+  order of the table before it compares the role. An entry before
   `operation` whose role is not `name` or `operation` is kept, and judged when
   `operation` is read, in the order of the table and before the entries that
-  follow; an error in it names its own operand index. So neither the result nor
-  the charge depends on where the entries stand, except for the order of the
-  entries of one repeatable role. Step 4 requires `name`, then `operation`,
-  then the required roles of the operation, one unit each: without
-  `operation`, that is the error, whatever the kept entries are.
+  follow; an error in it names its own operand index. Step 4 requires `name`,
+  then `operation`, then the required roles of the operation, one unit each:
+  without `operation`, that is the error, whatever the kept entries are. So
+  neither the result nor the charge of a request that succeeds depends on where
+  the entries stand, except for the order of the entries of one repeatable role.
+  When a request fails, the operand index in the error is the place of its entry
+  in the table. Where step 3 rejects an entry, the order also decides which of
+  several such entries is reported and how many are charged before that: with
+  `operation` = `at`, the table `name`, `divisor`, `operation` fails at
+  `divisor` after three entries, and `operation`, `divisor`, `name` after two.
 - **Names.** `name` is the text of its entry, white space included. It is
   checked at the start of step 7, after the variable and the byte sum and before
   any operand is read: a reserved name fails with `FaultKind::Unsupported` and
@@ -359,7 +364,13 @@ without bindings, reading charges and returns what the parser does.
 - **Clearing.** `session-clear` reserves only the bindings that it keeps, and
   nothing when these alone exceed the limits; step 9 then reports that. So a
   session that exceeds the limits of a request can still be cleared by it.
-  `remove` and `clear` check no storage.
+  The number of removed bindings, which the request returns, counts with what
+  is reserved: when the bindings that stay fit and that number does not fit
+  beside them, the request fails with `ErrorKind::ResourceLimit` at the operand
+  index 0, and the amount is the exact sum. When nothing is reserved, that
+  check counts the number alone, so under a `max_nodes` of 0 the amount is
+  `Required(1)` and leaves out the bindings that stay. `remove` and `clear`
+  check no storage.
 - **Reading a value back.** `session-get` counts its copy with the bindings of
   the session, as every value of a request. `Session::get` checks the storage
   of the copy alone, so it can read a value that `session-get` cannot under the
