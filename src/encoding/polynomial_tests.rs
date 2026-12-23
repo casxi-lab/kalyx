@@ -188,7 +188,7 @@ pub(super) fn random_value(name: &str, random: &mut Sequence) -> Value {
     match name {
         "polynomial" => {
             let ring = *random.pick(&BaseScalarRing::ALL);
-            polynomial(ring, *random.pick(&["x", "y_1", "gamma"]), &pairs)
+            polynomial(ring, random.pick(&["x", "y_1", "gamma"]), &pairs)
         }
         "number-field" => field_value(cubic),
         "field-element" => {
