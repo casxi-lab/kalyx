@@ -297,10 +297,11 @@ deeper than its syntax: `x/y + 1` has the syntax depth 2, and its product
 $x y^{-1}$ the depth 3. For a term in a literal, the builder checks the
 containers around it and the depth of the term together, as
 [the values of literals](#the-values-of-literals) state: `[x/y]` has the syntax
-depth 3 and needs a `max_depth` of 4. Depth tests therefore set `max_depth` to at least the
-depth that they test, as
-[convention 15](../../conventions/public-api.md#15-depth) asks. The syntax
-depth and the syntax nodes do not follow
+depth 3 and needs a `max_depth` of 4. Depth tests therefore set `max_depth` to
+at least the depth that they test, as
+[convention 15](../../conventions/public-api.md#15-depth) asks. A term can have
+more nodes than its syntax too: `[x/y]` has four syntax nodes, and its value
+needs a `max_nodes` of 5. The syntax depth and the syntax nodes do not follow
 [convention 17](../../conventions/public-api.md#17-no-implicit-conventions):
 the parser states how it counts levels and nodes only in its documentation,
 and the amount of its error names neither measure.
@@ -713,8 +714,9 @@ model give for the same elements, by these rules:
   the container is closed.
 - **One construction.** An element is built once and moved into its container,
   never copied, and only the finished form goes through a checked constructor
-  of `Value`. The work therefore grows linearly with the number of elements,
-  whatever their nesting, beside the terms and the ordering of the keys.
+  of `Value`. The work therefore grows linearly with the storage cost of the
+  value, whatever its nesting, beside the building of the terms and the
+  ordering of the keys.
 - **Failure without a partial result.** After a success and after a failure,
   `Context::retained()` is what it was before the call, and a failure returns
   the error alone.
@@ -1139,12 +1141,14 @@ and the returned term does not name the grammar.
   `the_depth_of_a_term_is_checked_at_the_term_and_before_its_cost`,
   `literals_are_bounded_by_the_parser_limits`,
   `every_growth_step_is_admitted_against_the_value_budget`,
+  `a_quotient_that_the_reading_admits_can_exceed_max_nodes_in_the_value`,
   `reading_charges_every_byte_before_it_starts`,
   `representative_literals_have_their_costs_and_charges`,
   `exact_limits_admit_a_literal_and_one_less_names_the_limit`,
-  `a_literal_is_cancelled_at_every_charge` and
-  `a_deadline_ends_the_reading_and_the_building`; and the work and the stack
-  in `the_work_of_nested_lists_is_linear_in_their_depth`,
+  `a_literal_is_cancelled_at_every_charge`,
+  `a_deadline_ends_the_reading_and_the_building` and
+  `a_failed_charge_of_the_building_names_the_place_of_its_step`; and the work
+  and the stack in `the_work_of_nested_lists_is_linear_in_their_depth`,
   `deep_literals_are_read_without_native_recursion` and
   `wide_literals_are_sorted_and_need_no_depth`. In
   `tests/literal_properties.rs`: `displays_read_back_as_the_same_values`,
@@ -1339,7 +1343,8 @@ depend on the limits.
   `real_set_parser_enforces_limits_cancellation_and_2mib_stack`,
   `parse_number_field_and_parse_field_element_accept_valid_inputs`,
   `tokens_cover_the_input_and_charge_its_bytes` in `src/syntax/tests.rs`, and
-  `representative_literals_have_their_costs_and_charges` in
+  `representative_literals_have_their_costs_and_charges` and
+  `a_failed_charge_of_the_building_names_the_place_of_its_step` in
   `tests/literals.rs`.
 
 ### Arbitrary input
@@ -1435,11 +1440,12 @@ list, and never a panic.
     each container give the same value; representative literals have pinned
     costs and charges, succeed with exactly the work, nodes and bytes that they
     need, fail with one unit less of each, and are cancelled at every charge;
-    the depth is checked at its bound; the work of nested lists is at most 2.5
-    times as much for twice the depth, and so are the comparisons for twice as
-    many keys; and 12,000 inputs from fixed seeds give a value or a listed error
-    in the text without a panic, with every production in at least 300 of the
-    2,000 that the productions make.
+    every part of a value that does not fit, and every charge of the building
+    that fails, is reported at its place; the depth is checked at its bound; the
+    work of nested lists is at most 2.5 times as much for twice the depth, and
+    so are the comparisons for twice as many keys; and 12,000 inputs from fixed
+    seeds give a value or a listed error in the text without a panic, with every
+    production in at least 300 of the 2,000 that the productions make.
 11. **Unchanged input.** An extension of the grammar changes no outcome and no
     work of the 28,971 operands of `tests/syntax_corpus.rs`; the pinned
     constants of that file never change.
