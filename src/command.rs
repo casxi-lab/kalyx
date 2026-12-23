@@ -175,6 +175,9 @@
 //!   (arity >= 3), returning [`Answer::RealBall`], [`Answer::ComplexBall`], or
 //!   [`Settled::State`].
 //!
+//! [`operations`] lists these operations with what each reads of a request,
+//! and [`operation`] finds one by its name.
+//!
 //! An unknown operation, settings other than the default and an entry
 //! of the table with a role that the operation does not read fail with
 //! `Unsupported`, and a missing operand, an input that is empty or holds
@@ -208,6 +211,7 @@
 mod bindings;
 mod dispatch;
 mod line;
+mod metadata;
 mod multivariate;
 mod numerical;
 mod operands;
@@ -215,6 +219,7 @@ mod operands;
 mod tests;
 
 pub use line::serialize;
+pub use metadata::{OperationMeta, RoleMeta, RolePresence, operation, operations};
 
 use crate::algebra::{
     Factorization, MultivariateDivision, MultivariateFactorization, PartialFractions,

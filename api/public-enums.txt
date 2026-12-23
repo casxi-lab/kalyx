@@ -49,6 +49,7 @@ RealKernel src/numerical/framework.rs
 Relation src/term.rs
 RingInverse src/coefficient.rs
 RingQuotient src/coefficient.rs
+RolePresence src/command/metadata.rs
 Rounding src/numerical.rs
 ScalarStatus src/binary64/elementary.rs
 Settled src/error.rs

@@ -974,8 +974,8 @@ tests in `tests/command.rs`, `tests/slices.rs`, `tests/random_requests.rs`,
   `complex_rb_deep_nesting_passes_on_2_mib_stack` in `tests/command.rs`;
 - `complex_algebraic_numbers_slice_replays_19_cli_cases_without_pending` in
   `tests/slices.rs` (19 CLI cases: 16 compared with 15 exact matches and 1
-  accounted `complex-root` 0.2 error-kind difference, 2 CLI usage errors, and
-  1 non-zero `--work` budget case);
+  accounted `complex-root` 0.2 error-kind difference, and 3 run through the
+  command-line program: 2 usage errors and 1 case with a `--work` budget);
 - `seeded_1000_random_complex_requests_never_panic` in
   `tests/random_requests.rs`;
 - `command_entry_positive_examples_for_all_six_real_algebraic_commands`,
