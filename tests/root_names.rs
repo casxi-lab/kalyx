@@ -23,6 +23,12 @@
 //! unless the list marks it as one of the exceptions that the public API
 //! conventions name, of which `ZeroTest` is the only one. An enum that a
 //! macro generates is not seen; no file under `src/` has such a macro.
+//!
+//! A last test reads the same files with their string literals: the
+//! command-line options are read in one function of `src/main.rs`, so a
+//! literal that is exactly the name of an option stands in no other item
+//! under `src/`. An option name that is put together from parts or written
+//! with escapes is not seen.
 
 #![allow(
     clippy::expect_used,
@@ -45,16 +51,39 @@ const ENUMS: &str = include_str!("../api/public-enums.txt");
 /// convention 3 of the public API conventions lists with their reasons.
 const EXCEPTIONS: [&str; 1] = ["ZeroTest"];
 
-/// A token of Rust source: an identifier or a punctuation character.
+/// The names of the options of the command-line program.
+const OPTIONS: [&str; 8] = [
+    "--deadline",
+    "--help",
+    "--limits",
+    "--operand",
+    "--var",
+    "--version",
+    "--work",
+    "-h",
+];
+
+/// A token of Rust source: an identifier, a punctuation character or the
+/// text of a string literal, between its quotes and with its escapes as
+/// written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Token {
     Identifier(String),
     Punct(char),
+    Text(String),
 }
 
 /// The tokens of `source`, without comments and literals; a literal is
 /// left out entirely, since no name of the crate root is one.
 fn tokens(source: &str) -> Result<Vec<Token>, String> {
+    let mut tokens = tokens_with_text(source)?;
+    tokens.retain(|token| !matches!(token, Token::Text(_)));
+    Ok(tokens)
+}
+
+/// The tokens of `source` with its string literals, raw strings and byte
+/// strings included, and without comments and the other literals.
+fn tokens_with_text(source: &str) -> Result<Vec<Token>, String> {
     let characters: Vec<char> = source.chars().collect();
     let mut tokens = Vec::new();
     let mut index = 0;
@@ -70,10 +99,13 @@ fn tokens(source: &str) -> Result<Vec<Token>, String> {
         } else if character == '/' && next == Some('*') {
             index = block_comment_end(&characters, index)?;
         } else if character == '"' {
-            index = string_end(&characters, index + 1)?;
+            let end = string_end(&characters, index + 1)?;
+            tokens.extend(literal_text(&characters[index..end]));
+            index = end;
         } else if (character == 'r' || character == 'b')
             && let Some(end) = raw_or_byte_literal_end(&characters, index)?
         {
+            tokens.extend(literal_text(&characters[index..end]));
             index = end;
         } else if character == '\'' {
             index = quote_end(&characters, index, &mut tokens);
@@ -97,6 +129,14 @@ fn tokens(source: &str) -> Result<Vec<Token>, String> {
         }
     }
     Ok(tokens)
+}
+
+/// The text between the first and the last `"` of `literal`; `None` for a
+/// byte character, which is no string.
+fn literal_text(literal: &[char]) -> Option<Token> {
+    let start = literal.iter().position(|&character| character == '"')?;
+    let end = literal.iter().rposition(|&character| character == '"')?;
+    (start < end).then(|| Token::Text(literal[start + 1..end].iter().collect()))
 }
 
 /// The index after the block comment that starts at `start`; block
@@ -665,6 +705,91 @@ fn compare_enums(files: &[(String, String)], list: &str) -> Result<usize, String
     }
 }
 
+/// The top-level items of `source` that hold a string literal that is
+/// exactly the name of an option, each with those names. A function is given
+/// by its name and any other item by its first word, such as `const`. Items
+/// marked `#[cfg(test)]` are skipped; the file of a module that only tests
+/// declare is read as every other file.
+fn items_with_options(source: &str) -> Result<Vec<(String, BTreeSet<String>)>, String> {
+    let word = |name: &str| Token::Identifier(name.to_owned());
+    let test_only = [
+        word("cfg"),
+        Token::Punct('('),
+        word("test"),
+        Token::Punct(')'),
+    ];
+    let mut reader = Reader {
+        tokens: tokens_with_text(source)?,
+        index: 0,
+    };
+    let mut items = Vec::new();
+    while reader.peek().is_some() {
+        let mut skipped = false;
+        while reader.is_punct('#') {
+            reader.next();
+            if reader.is_punct('!') {
+                reader.next();
+            }
+            skipped |= reader.group()? == test_only;
+        }
+        if reader.peek().is_none() {
+            break;
+        }
+        let start = reader.index;
+        reader.skip_item()?;
+        if skipped {
+            continue;
+        }
+        let item = &reader.tokens[start..reader.index];
+        let options: BTreeSet<String> = item
+            .iter()
+            .filter_map(|token| match token {
+                Token::Text(text) if OPTIONS.contains(&text.as_str()) => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        if options.is_empty() {
+            continue;
+        }
+        let body = item
+            .iter()
+            .position(|token| *token == Token::Punct('{'))
+            .unwrap_or(item.len());
+        let function = item[..body].windows(2).find_map(|pair| match pair {
+            [Token::Identifier(keyword), Token::Identifier(name)] if keyword == "fn" => {
+                Some(format!("fn {name}"))
+            }
+            _ => None,
+        });
+        let name = match (function, &item[0]) {
+            (Some(function), _) => function,
+            (None, Token::Identifier(first)) => first.clone(),
+            (None, token) => return Err(format!("an item that starts with {token:?}")),
+        };
+        items.push((name, options));
+    }
+    Ok(items)
+}
+
+/// Checks that one function of `src/main.rs` holds every option name, and
+/// that no other item of `files` holds one; returns the name of the function.
+fn option_function(files: &[(String, String)]) -> Result<String, String> {
+    let mut places = Vec::new();
+    for (file, source) in files {
+        let items = items_with_options(source).map_err(|error| format!("{file}: {error}"))?;
+        for (item, options) in items {
+            places.push((file.as_str(), item, options));
+        }
+    }
+    let [(file, item, options)] = places.as_slice() else {
+        return Err(format!("option names not in exactly one item: {places:?}"));
+    };
+    match item.strip_prefix("fn ") {
+        Some(name) if *file == "src/main.rs" && options.iter().eq(OPTIONS) => Ok(name.to_owned()),
+        _ => Err(format!("option names in the wrong place: {places:?}")),
+    }
+}
+
 /// Compares the public names of the crate root in `source` with `list`, and
 /// names every difference.
 fn compare(source: &str, list: &str) -> Result<(), String> {
@@ -980,4 +1105,62 @@ fn body() { let r#type = 1; }
             .unwrap_err()
             .contains("under src/")
     );
+}
+
+// The options of the command-line program are read in one function.
+#[test]
+fn one_function_of_the_program_reads_the_options() {
+    assert_eq!(option_function(&source_files()).unwrap(), "invocation");
+}
+
+// A second place with an option name fails the check, in the program or in
+// the library and whatever item it is in, and so does an option that the
+// function no longer names; test code, comments and longer texts do not count.
+#[test]
+fn a_second_place_with_an_option_name_fails_the_check() {
+    // One file of the program and one of the library stand for all.
+    let mut files = source_files();
+    files.retain(|(path, _)| path == "src/main.rs" || path == "src/command.rs");
+    assert_eq!(option_function(&files).unwrap(), "invocation");
+    let with = |file: &str, addition: &str| -> Result<String, String> {
+        let mut changed = files.clone();
+        let (_, source) = changed.iter_mut().find(|(path, _)| path == file).unwrap();
+        source.push_str(addition);
+        option_function(&changed)
+    };
+    for option in OPTIONS {
+        let addition = format!("\nfn second(text: &str) -> bool {{ text == \"{option}\" }}\n");
+        for file in ["src/main.rs", "src/command.rs"] {
+            let error = with(file, &addition).unwrap_err();
+            assert!(error.contains("fn second"), "{file} {option}: {error}");
+        }
+    }
+    for addition in [
+        "\nconst WORK: &str = \"--work\";\n",
+        "\nstatic NAMES: [&str; 1] = [r#\"--var\"#];\n",
+        "\nimpl Reply { fn is(text: &[u8]) -> bool { text == b\"-h\" } }\n",
+        "\npub(crate) const fn second() -> &'static str { \"--limits\" }\n",
+        "\n#[cfg(not(test))]\nfn second() -> &'static str { \"--deadline\" }\n",
+    ] {
+        assert!(with("src/main.rs", addition).is_err(), "{addition}");
+    }
+    for addition in [
+        "\n#[cfg(test)]\nfn second() -> &'static str { \"--work\" }\n",
+        "\n// \"--work\"\n/* \"--var\" */\n",
+        "\nconst PROBLEM: &str = \"--work needs a value\";\n",
+    ] {
+        assert_eq!(
+            with("src/main.rs", addition).unwrap(),
+            "invocation",
+            "{addition}"
+        );
+    }
+
+    let mut renamed = files.clone();
+    let (_, source) = renamed
+        .iter_mut()
+        .find(|(path, _)| path == "src/main.rs")
+        .unwrap();
+    *source = source.replace("\"--deadline\"", "\"--timeout\"");
+    assert!(option_function(&renamed).is_err());
 }

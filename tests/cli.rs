@@ -1,10 +1,10 @@
 //! The command-line program, run as a process: argument mode for each
-//! operation, line mode with and without a line feed after the last line,
-//! the exit statuses, usage errors, a closed standard output, a standard
-//! input that cannot be read, `--version`, and the replay of every case of
-//! `vectors/r02.tsv` through line mode, compared byte for byte with the
-//! lines of the command entry. The forms, the line format and the exit
-//! statuses are those of `docs/semantics.md`.
+//! operation and with each option, line mode with and without a line feed
+//! after the last line, the exit statuses, usage errors, a closed standard
+//! output, a standard input that cannot be read, `--version`, and the replay
+//! of every case of `vectors/r02.tsv` through line mode, compared byte for
+//! byte with the lines of the command entry. The forms, the line format and
+//! the exit statuses are those of `docs/semantics.md`.
 
 #![allow(
     clippy::expect_used,
@@ -164,6 +164,53 @@ fn argument_mode_takes_limits() {
 }
 
 #[test]
+fn argument_mode_takes_work_variable_and_deadline() {
+    let limited = b"error\t0\t0\t0\tResourceLimit\t";
+    for options in [
+        &["--work", "1"][..],
+        &["--limits", "work=1"],
+        &["--limits", "max_depth=32", "--work", "1"],
+        &["--work", "1", "--limits", "max_depth=32"],
+    ] {
+        let output = run(&[options, &["expand", "x", "(x + 1)^3"]].concat(), b"");
+        assert_eq!(status(&output), 1, "{options:?}");
+        assert!(output.stdout.starts_with(limited), "{options:?}");
+        let line = String::from_utf8(output.stdout).unwrap();
+        assert!(line.contains("\tField(max_work)\t"), "{line}");
+        assert!(output.stderr.is_empty(), "{options:?}");
+    }
+
+    let output = run(&["--var", "t", "diff", "t^3 - 2*t"], b"");
+    assert_eq!(status(&output), 0);
+    assert_eq!(output.stdout, b"value\t0\t0\t0\t-2 + 3*t^2\n");
+    // `eval` does not read the variable, and a name that is none is an error
+    // of the request, both as for a variable before the input.
+    let output = run(&["--var", "t", "eval", "1/3 + 1/6"], b"");
+    assert_eq!(status(&output), 0);
+    assert_eq!(output.stdout, b"value\t0\t0\t0\t1/2\n");
+    for name in ["", "1x"] {
+        let output = run(&["--var", name, "diff", "t^2"], b"");
+        assert_eq!(status(&output), 1, "{name}");
+        assert!(output.stdout.starts_with(b"error\t"), "{name}");
+        assert_eq!(output.stdout, run(&["diff", name, "t^2"], b"").stdout);
+    }
+
+    // The deadline 0 has passed at the first reading of the clock; a day
+    // does not pass.
+    let output = run(&["--deadline", "0ns", "eval", "1/3 + 1/6"], b"");
+    assert_eq!(status(&output), 1);
+    assert!(
+        output
+            .stdout
+            .starts_with(b"error\t0\t0\t0\tDeadlineExceeded\t")
+    );
+    assert!(output.stderr.is_empty());
+    let output = run(&["--deadline", "86400s", "eval", "1/3 + 1/6"], b"");
+    assert_eq!(status(&output), 0);
+    assert_eq!(output.stdout, b"value\t0\t0\t0\t1/2\n");
+}
+
+#[test]
 fn usage_errors_exit_with_2_and_write_no_line() {
     for arguments in [
         &["eval"][..],
@@ -173,6 +220,14 @@ fn usage_errors_exit_with_2_and_write_no_line() {
         &["--limits", "max_work=1"],
         &["--limits", "max_wrk=1", "eval", "1"],
         &["--version", "extra"],
+        &["--limits", "work=1;max_work=1", "eval", "1"],
+        &["--work", "5x", "eval", "1"],
+        &["--work", "5", "--limits", "work=5", "eval", "1"],
+        &["--limits", "max_work=5", "--work", "5", "eval", "1"],
+        &["eval", "1", "--work", "5"],
+        &["--var", "x", "diff", "x", "x^2"],
+        &["--deadline", "5", "eval", "1"],
+        &["--deadline", "1s"],
     ] {
         let output = run(arguments, b"");
         assert_eq!(status(&output), 2, "{arguments:?}");
@@ -188,6 +243,13 @@ fn help_writes_the_usage_to_standard_output() {
     let output = run(&["--help"], b"");
     assert_eq!(status(&output), 0);
     assert!(output.stdout.starts_with(b"Usage: kalyx"));
+    let text = String::from_utf8(output.stdout.clone()).unwrap();
+    for option in ["--limits", "--work", "--deadline", "--var", "--operand"] {
+        assert!(text.contains(option), "{option}");
+    }
+    let short = run(&["-h"], b"");
+    assert_eq!(status(&short), 0);
+    assert_eq!(short.stdout, output.stdout);
 }
 
 #[test]
