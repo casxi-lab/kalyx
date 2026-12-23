@@ -1130,8 +1130,10 @@ a rewrite; none of its code has been extracted.
   mutable borrow of an element is held across a write to another value (R5).
   The enumerations have names that are unique in kalyx: `SyntaxTokenKind`,
   `SyntaxOperator`, `SyntaxShape`, `SyntaxIntervalKind`, `SyntaxSetShape`,
-  `SyntaxChainKind`, `SyntaxCallKind`, `SyntaxArgRole`, `SyntaxFrame`,
-  `SyntaxStep` and `SyntaxBuildStep` (R6).
+  `SyntaxChainKind`, `SyntaxCallKind`, `SyntaxArgRole`, `SyntaxFrame` and
+  `SyntaxBuildStep` (R6). The name of `SyntaxStep` is not unique:
+  `src/functions/build.rs` has a private enumeration of the same name. No
+  proof target extracts either of the two.
   R7 concerns Lean code, which the component does not have.
 - **Loop shapes.** A function has at most one loop, at the top level of its
   body, and no function with a loop returns early before the loop while

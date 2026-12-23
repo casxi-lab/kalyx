@@ -287,6 +287,13 @@ reference of the image that the job names with the pin before any tool
 runs, and refuses to run as a user that is root or can write the
 installation.
 
+After a change of the pin is merged, a pull request runs the workflow of its
+merge with `main`, and so the new image, while the gate compares that image
+with the pin of the pull request's head. On a pull request that does not yet
+contain the change, the gate stops as a tool failure, `image: the snapshot
+pins no image or another than the job's`, until the pull request is updated
+from `main`.
+
 `cargo xtask formal toolchain-check --aeneas DIR --charon DIR` checks
 checkouts of Aeneas and Charon and the Aeneas patch against the manifest:
 the Lean toolchain that Aeneas names, the Charon commit of its `charon-pin`,
@@ -839,8 +846,11 @@ Code of a proof-target module is written in the subset of Rust that Charon
 and Aeneas translate, by the constructs, loop shapes and design rules of the
 [provable Rust subset convention](conventions/provable-subset.md)
 that the contracts cite; the `subset` step checks the parts of it that a
-scan of the source can check, and review checks the rest. Two of its design
-rules are met as follows:
+scan of the source can check, and review checks the rest. Several targets may
+extract the same enumeration, but no two targets may both reach one external
+item, as
+[rule R6](conventions/provable-subset.md#enumeration-names-across-targets-r6)
+states. Two of the design rules are met as follows:
 
 - **Rule 2, no allocation at run time.** The context is an accepted
   deviation: its accounting core allocates its frame table at run time, as
