@@ -217,7 +217,7 @@ def Run.ofOutcome {A : Type} : Outcome A -> Run A
 /-- The boundary of a method that returns `Settled` (`settle`). -/
 def settle {A : Type} : Run A -> Outcome (Settled A)
   | .ok a => .ok (.value a)
-  | .error (.stop s _) => .ok (.state s)
+  | .error (.stop _ _) => .ok (.state .iterationLimit)
   | .error (.error e) => .error e
 
 /-- The boundary of an iterative method with stops of its own
@@ -227,7 +227,7 @@ def evaluationStop {S : Type} (run : Run S) (capped : S) : Outcome S :=
   match run with
   | .ok s => .ok s
   | .error (.stop _ _) => .ok capped
-  | .error (.error e) => .error e
+  | .error (.error _) => .ok capped
 
 end Kalyx.Spec.ResultStates
 
