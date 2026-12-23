@@ -1983,7 +1983,8 @@ fn a_copy_is_charged_before_it_is_made() {
     let mut session = Session::new();
     let request = at(&session, "factor", "x^2 - 1");
     let c = &mut fresh();
-    session.define("f", &request, c).into_result().unwrap();
+    let outcome = session.define("f", &request, c);
+    assert_eq!(outcome.committed_context_version(), Some(1));
     let bound = c.work_used();
     let cost = storage_of(&session, "f");
     let cost = cost.nodes + cost.bytes;
@@ -2001,7 +2002,7 @@ fn a_copy_is_charged_before_it_is_made() {
     let read = at(&session, "session-get", "").with_operand("name", "f");
     let before = state(&session);
     let c = &mut fresh();
-    session.execute(&read, c).into_result().unwrap();
+    assert!(session.execute(&read, c).result().is_ok());
     let total = c.work_used();
     let c = &mut context(Limits::new().with_max_work(total - 1));
     let found = error(session.execute(&read, c));
@@ -2018,7 +2019,7 @@ fn a_copy_is_charged_before_it_is_made() {
     bind(&mut session, "f", "eval", "1/3");
     let read = session_version(read, &session);
     let c = &mut fresh();
-    session.execute(&read, c).into_result().unwrap();
+    assert!(session.execute(&read, c).result().is_ok());
     assert_eq!(c.work_used(), total - cost);
 }
 
