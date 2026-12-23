@@ -274,7 +274,26 @@ fn samples() -> Vec<Vec<u8>> {
     ] {
         samples.push(hex(bytes));
     }
+    samples.push(sized("01 01", &format!("{UNORDERED_SUM} {}", long_name())));
     samples
+}
+
+/// The node of $x + y$, which needs an exponent of 1 when it is built again.
+const SUM: &str = "21 00 FF 01 FF 02 FF 00 01 FF 01 FF 00 01 FF 01 FF 1B 01 FF 78 1B 01 FF 79";
+
+/// The node of $x + y$ with its cores out of order.
+const UNORDERED_SUM: &str =
+    "21 00 FF 01 FF 02 FF 00 01 FF 01 FF 00 01 FF 01 FF 1B 01 FF 79 1B 01 FF 78";
+
+/// A `piecewise` with a literal condition, which becomes its first branch.
+const DECIDED_PIECEWISE: &str = "1D 22 01 1B 01 FF 78 1B 01 FF 79";
+
+/// The sine of [`DECIDED_PIECEWISE`], whose own data come back as they were.
+const SINE_OF_DECIDED: &str = "1C 03 FF 73 69 6E 01 FF 1D 22 01 1B 01 FF 78 1B 01 FF 79";
+
+/// The node of a symbol of 100 bytes, which its constructor charges at once.
+fn long_name() -> String {
+    format!("1B 64 FF {}", "61 ".repeat(100))
 }
 
 /// The outcome of decoding `bytes` under `limits`: the exceeded field, or the
@@ -339,6 +358,49 @@ fn the_work_that_is_left_changes_no_other_check() {
     }
 }
 
+/// The least work with which decoding `bytes`, which no limit accepts, finds
+/// that under `limits`, or `None` when another limit is exceeded first. Tries
+/// every amount of work up to one that is ample for the inputs here.
+fn least_work_to_reject(bytes: &[u8], limits: Limits) -> Option<u64> {
+    let rejected = Outcome::Settled(Err(ErrorKind::Fault(FaultKind::InvalidEncoding)));
+    let mut least = None;
+    for work in 0..=1_000 {
+        let result = outcome(bytes, limits.with_max_work(work));
+        if result == rejected {
+            least = least.or(Some(work));
+        } else {
+            assert!(matches!(result, Outcome::Exceeded(_)), "{bytes:02X?}");
+            assert_eq!(least, None, "{result:?} with {work}: {bytes:02X?}");
+        }
+    }
+    least
+}
+
+#[test]
+fn more_work_never_turns_a_rejected_term_into_an_exceeded_limit() {
+    // A charge that fails uses no work, so a large one after the rejected part,
+    // that of the long name, must not leave room for finding the part.
+    for rejected in [UNORDERED_SUM, DECIDED_PIECEWISE, SINE_OF_DECIDED] {
+        for next in [long_name(), String::from(SUM)] {
+            let bytes = sized("01 01", &format!("{rejected} {next}"));
+            let least = least_work_to_reject(&bytes, Limits::new());
+            assert!(least > Some(bytes.len() as u64), "{bytes:02X?}");
+        }
+    }
+}
+
+#[test]
+fn a_rejected_term_needs_the_same_work_whatever_exponent_the_next_one_needs() {
+    for rejected in [DECIDED_PIECEWISE, SINE_OF_DECIDED] {
+        let bytes = sized("01 01", &format!("{rejected} {SUM}"));
+        let [tight, ample] = [0, 1]
+            .map(|exponent| Limits::new().with_max_exponent(exponent))
+            .map(|limits| least_work_to_reject(&bytes, limits));
+        assert!(tight.is_some(), "{bytes:02X?}");
+        assert_eq!(tight, ample, "{bytes:02X?}");
+    }
+}
+
 #[test]
 fn the_fields_of_a_payload_cost_and_reach_what_their_value_does() {
     for kind in KINDS {
@@ -393,18 +455,16 @@ fn depth_of(value: &Value) -> u64 {
 
 #[test]
 fn validation_ends_at_the_first_part_that_no_value_has() {
-    // x + y needs an exponent of 1 when it is built again. The symbol `pi` is
-    // rejected by its constructor, and the piecewise with a literal condition
-    // becomes its first branch.
-    let sum = "21 00 FF 01 FF 02 FF 00 01 FF 01 FF 00 01 FF 01 FF 1B 01 FF 78 1B 01 FF 79";
+    // The symbol `pi` is rejected by its constructor, and the others by the
+    // comparison with the bytes.
     let exponents = Limits::new().with_max_exponent(0);
-    for rejected in ["1B 02 FF 70 69", "1D 22 01 1B 01 FF 78 1B 01 FF 79"] {
+    for rejected in ["1B 02 FF 70 69", DECIDED_PIECEWISE, SINE_OF_DECIDED] {
         for limits in [Limits::new(), exponents] {
-            let bytes = sized("01 01", &format!("{rejected} {sum}"));
+            let bytes = sized("01 01", &format!("{rejected} {SUM}"));
             let result = decode_value(&bytes, &mut context_with(limits));
             assert_eq!(fault(result), FaultKind::InvalidEncoding);
         }
-        let bytes = sized("01 01", &format!("{sum} {rejected}"));
+        let bytes = sized("01 01", &format!("{SUM} {rejected}"));
         let result = decode_value(&bytes, &mut context_with(exponents));
         assert_eq!(exceeded_field(result), LimitField::Exponent);
     }

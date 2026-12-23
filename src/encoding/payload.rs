@@ -7,10 +7,10 @@
 //! checks the depth and adds the storage cost, so a payload that exceeds a
 //! limit ends at the node that exceeds it, before anything of the size that the
 //! rest declares is allocated. [`rebuild`] then gives the nodes to the
-//! constructors of the terms, a node after its children, and compares the
-//! result with the bytes. The encoder writes the fields with [`write_payload`]
-//! and reads them once with [`read_payload`], so both sides make the same
-//! checks in the same order.
+//! constructors of the terms, a node after its children, and compares each term
+//! with the bytes before it begins the next one. The encoder writes the fields
+//! with [`write_payload`] and reads them once with [`read_payload`], so both
+//! sides make the same checks in the same order.
 
 use crate::assumptions::Assumptions;
 use crate::context::Storage;
@@ -186,12 +186,7 @@ pub(super) fn write_payload(
     if !fits {
         return Ok(None);
     }
-    let schema = payload_fields(kind);
-    let mut index = 0;
-    while index < schema.len() {
-        write_field(schema[index], fields, &mut terms, &mut writer, context)?;
-        index += 1;
-    }
+    write_fields(kind, fields, &mut terms, &mut writer, context)?;
     let payload = writer.into_bytes();
     context.charge(payload.len() as u64)?;
     read_payload(kind, &payload, context)?;
@@ -204,6 +199,23 @@ fn next_term(terms: &mut Vec<Term>) -> Result<Term> {
         Some(term) => Ok(term),
         None => Err(broken("a payload with too few terms")),
     }
+}
+
+/// Writes the fields of the payload of `kind` in the order of the wire.
+fn write_fields(
+    kind: StructuredKind,
+    fields: &PlainFields,
+    terms: &mut Vec<Term>,
+    writer: &mut Writer,
+    context: &mut Context,
+) -> Result<()> {
+    let schema = payload_fields(kind);
+    let mut index = 0;
+    while index < schema.len() {
+        write_field(schema[index], fields, terms, writer, context)?;
+        index += 1;
+    }
+    Ok(())
 }
 
 /// Writes `field`, whose terms are the next ones of `terms`.
@@ -564,8 +576,6 @@ pub(super) fn read_leaf(
 struct TermStack {
     /// The finished terms, each the root of a subtree of the payload.
     terms: Vec<Term>,
-    /// The position among the nodes of the root of each finished term.
-    origins: Vec<usize>,
     /// The nodes that wait for their children, the innermost last.
     open: Vec<OpenNode>,
 }
@@ -579,49 +589,40 @@ struct OpenNode {
     first: usize,
 }
 
-/// The terms of `nodes`, which were read from `payload`, or `None` when a node
-/// is not that of a canonical term.
+/// The terms of `nodes`, which were read from `payload`, or `None` when one of
+/// them is not canonical.
 ///
-/// The constructors of the library build each node after its children. The
-/// result is compared with the bytes by writing it again: a canonical term
-/// consists of canonical terms, so the outermost node is as it was read exactly
-/// when every node below it was. The comparison takes one pass, whatever the
-/// depth.
+/// The constructors of the library build each node after its children. As soon
+/// as the outermost node of a term is built, the term is compared with the
+/// bytes by writing it again, and the first term that differs ends the
+/// validation. A canonical term consists of canonical terms, so the outermost
+/// node is as it was read exactly when every node below it was, and one pass
+/// over the term compares them all, whatever the depth.
+///
+/// Every step follows from the bytes and from the steps before it, never from
+/// a limit, and the first one that fails decides the outcome. So a larger limit
+/// never turns `None` or terms into an exceeded limit.
 ///
 /// # Errors
 ///
-/// `ResourceLimit` when a constructor exceeds a limit after canonical nodes
-/// only; `Fault(Internal)` for a broken invariant; and the request failures of
-/// the charges, which are those of the constructors, one unit per node, and
-/// those of the writer.
+/// `ResourceLimit` when a constructor or the comparison exceeds a limit;
+/// `Fault(Internal)` for a broken invariant; and the request failures of the
+/// charges, which are those of the constructors, one unit per node, and those
+/// of the writer.
 pub(super) fn rebuild(
     nodes: &[WireNode],
     payload: &[u8],
     context: &mut Context,
 ) -> Result<Option<Vec<Term>>> {
-    let mut stack = TermStack {
-        terms: Vec::new(),
-        origins: Vec::new(),
-        open: Vec::new(),
-    };
-    let built = match settled(build_nodes(nodes, &mut stack, context)) {
-        Ok(Some(())) => Ok(()),
-        Ok(None) => return Ok(None),
-        // A node before the failure that is not canonical ends the validation
-        // there, so the limit was not reached.
-        Err(error) if error.kind() == ErrorKind::ResourceLimit => Err(error),
-        Err(error) => return Err(error),
-    };
-    if are_as_read(&stack, nodes, payload, context)? {
-        built?;
-        Ok(Some(stack.terms))
-    } else {
-        Ok(None)
-    }
+    settled(build_terms(nodes, payload, context))
 }
 
-/// Builds the terms of `nodes`, each as soon as its children are complete.
-fn build_nodes(nodes: &[WireNode], stack: &mut TermStack, context: &mut Context) -> Result<()> {
+/// The terms of `nodes`, each node built as soon as its children are complete.
+fn build_terms(nodes: &[WireNode], payload: &[u8], context: &mut Context) -> Result<Vec<Term>> {
+    let mut stack = TermStack {
+        terms: Vec::new(),
+        open: Vec::new(),
+    };
     let mut index = 0;
     while index < nodes.len() {
         context.charge(1)?;
@@ -629,26 +630,32 @@ fn build_nodes(nodes: &[WireNode], stack: &mut TermStack, context: &mut Context)
             node: index,
             first: stack.terms.len(),
         });
-        close_finished(nodes, stack, context)?;
+        close_finished(nodes, payload, &mut stack, context)?;
         index += 1;
     }
-    Ok(())
+    Ok(stack.terms)
 }
 
-/// Builds the innermost open nodes whose children are complete.
-fn close_finished(nodes: &[WireNode], stack: &mut TermStack, context: &mut Context) -> Result<()> {
+/// Builds the innermost open nodes whose children are complete, and compares a
+/// term with the bytes when its outermost node is built.
+fn close_finished(
+    nodes: &[WireNode],
+    payload: &[u8],
+    stack: &mut TermStack,
+    context: &mut Context,
+) -> Result<()> {
     while let Some(open) = finished_node(nodes, stack) {
-        let part = &nodes[open.node].part;
-        match part.join(&stack.terms[open.first..], context)? {
-            Some(term) => {
-                stack.open.pop();
-                stack.terms.truncate(open.first);
-                stack.origins.truncate(open.first);
-                stack.terms.push(term);
-                stack.origins.push(open.node);
-            }
+        let node = &nodes[open.node];
+        let term = match node.part.join(&stack.terms[open.first..], context)? {
+            Some(term) => term,
             None => return Err(invalid("no root of an irreducible polynomial")),
+        };
+        stack.open.pop();
+        if stack.open.is_empty() {
+            check_as_read(&term, node, payload, context)?;
         }
+        stack.terms.truncate(open.first);
+        stack.terms.push(term);
     }
     Ok(())
 }
@@ -663,29 +670,22 @@ fn finished_node(nodes: &[WireNode], stack: &TermStack) -> Option<OpenNode> {
     }
 }
 
-/// Whether every finished term of `stack` has the bytes that were read for it.
-fn are_as_read(
-    stack: &TermStack,
-    nodes: &[WireNode],
+/// Rejects a `term` that does not have the shape of `node` and the bytes that
+/// start there: a term says where it ends, so no other term begins with its
+/// bytes.
+fn check_as_read(
+    term: &Term,
+    node: &WireNode,
     payload: &[u8],
     context: &mut Context,
-) -> Result<bool> {
-    let mut same = true;
-    let mut index = 0;
-    while same && index < stack.terms.len() {
-        let node = &nodes[stack.origins[index]];
-        same = is_as_read(&stack.terms[index], node, payload, context)?;
-        index += 1;
-    }
-    Ok(same)
-}
-
-/// Whether `term` has the shape of `node` and the bytes that start there: a
-/// term says where it ends, so no other term begins with its bytes.
-fn is_as_read(term: &Term, node: &WireNode, payload: &[u8], context: &mut Context) -> Result<bool> {
+) -> Result<()> {
     let mut writer = Writer::scratch();
     let same = write_shape(shape_byte(&node.part), term, &mut writer, context)?;
-    Ok(same && payload[node.start..].starts_with(&writer.into_bytes()))
+    if same && payload[node.start..].starts_with(&writer.into_bytes()) {
+        Ok(())
+    } else {
+        Err(invalid("a term that is not canonical"))
+    }
 }
 
 /// `result`, with `None` for a fault that says that the library has no such

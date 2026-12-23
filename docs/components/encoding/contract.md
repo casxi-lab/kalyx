@@ -570,20 +570,30 @@ add their cost in step 6 only.
    `InvalidEncoding`.
 5. The value is [validated again](#receiving-checks-limits-and-error-mapping).
    Its nodes are rebuilt by the constructors of the library, a node after its
-   children and otherwise in wire order, and each result is compared with the
-   fields that were read. The minimal polynomial of an algebraic number is
-   factored, and then the root is isolated. This can need more than the value
-   itself: rebuilding $x + y$ needs a `max_exponent` of at least 1
-   ([TRM-R02](../terms/contract.md#trm-r02)).
-   - An exceeded limit fails with `ResourceLimit`.
+   children and otherwise in wire order. As soon as the outermost node of a term
+   is rebuilt, and before the next term of the payload begins, the term is compared
+   with the fields that were read. A canonical term consists of canonical terms, so
+   this one pass over the term finds a difference at any node. The minimal
+   polynomial of an algebraic number is factored, and then the root is isolated.
+   This can need more than the value itself: rebuilding $x + y$ needs a
+   `max_exponent` of at least 1 ([TRM-R02](../terms/contract.md#trm-r02)).
+   - The bytes alone decide which nodes are rebuilt and compared and in which
+     order, and the first step that fails decides the outcome. So a larger limit
+     never turns a rejected input into one that exceeds a limit.
+   - An exceeded limit, that of the work included, fails with `ResourceLimit` at
+     once.
    - `Cancelled` and `DeadlineExceeded` are returned at once, here as in every
      step. So is `FaultKind::Internal`: it reports a defect of the library,
      which no input is meant to reach, and is not turned into `InvalidEncoding`.
-   - Any other fault of a constructor, a node that differs from the one that was
-     read, a reducible polynomial and an index that names no root end step 5. No
-     node above the failed one could be built, so nothing else is validated
-     again, and step 7 reports the failure. A limit that only the skipped rest
-     would exceed is not reached.
+   - Any other fault of a constructor, a term that differs from the one that was
+     read, a reducible polynomial and an index that names no root end step 5.
+     Nothing else is validated again, and step 7 reports the failure. A limit that
+     only the skipped rest would exceed is not reached; one that a node of the
+     differing term exceeds is.
+   - Comparing every node as soon as it is built would read its children again at
+     each level above them, since a charge must not depend on [pointer
+     identity](../../conventions/public-api.md#8-determinism). Comparing whole terms
+     reads each node once.
 6. The storage cost of the decoded value and trailing bytes after the payload
    are checked. A number that step 5 rejected has no isolating data and counts
    with the fields that were read.
@@ -645,7 +655,7 @@ stops), also with `InvalidEncoding`:
   collected, a product inside a product, a sum inside a sum, a coefficient that
   the constructor would merge, the exponent 1, a double negation, a `piecewise`
   with a literal condition and every other spelling that is not canonical show
-  as a node that differs from the one that was read;
+  as a term that differs from the one that was read;
 - a symbol, a variable, a bound name or a name of a scope that is `pi`, `i` or
   `undefined`, also in the scope of a `function-value`, a `query` or a `series`;
 - a function name that the registry does not hold, a wrong number of arguments,
@@ -1084,10 +1094,10 @@ the [order for every kind](#receiving-checks-limits-and-error-mapping):
   - A kind of [terms, algebraic numbers and term results](#checks-of-these-payloads)
     follows the steps listed there. Reading its fields charges one unit for the
     reduction of each fraction. Validating charges one unit per node, the charges of
-    the constructor of the node, and, for comparing the terms with the bytes, those
-    of writing them. A scope charges one unit per entry. An algebraic number or
-    constant charges the factorization of its polynomial and the isolation of its
-    root.
+    the constructor of the node, and, for comparing each term with the bytes when it
+    is complete, those of writing it. A scope charges one unit per entry. An
+    algebraic number or constant charges the factorization of its polynomial and the
+    isolation of its root.
 
   Then bytes after the payload are rejected. The last step compares a given
   digest, for one more unit per byte, or verifies a verifiable result; an error
@@ -1132,7 +1142,7 @@ functions of `src/encoding.rs` and `src/encoding/`:
 | Specification | Rust | Notes |
 | --- | --- | --- |
 | `Rejection.invalid`, `.unverified`, `.unsupported`, `.resourceLimit` | `FaultKind::InvalidEncoding`, `VerificationFailure`, `Unsupported`; `ErrorKind::ResourceLimit` with its `LimitField` | |
-| `charge` | `Context::check_storage` in `Term::number`, `Binary64Value::from_bits` and `Value::from_atom` | The nodes are reported before the bytes. |
+| `charge` | `Context::check_storage` in `Term::number`, `Binary64Value::from_bits`, `Value::from_atom` and `PayloadReader::add`, at the start of `read_payload`, and in `rejected_number` and `join_leaf` | The nodes are reported before the bytes. `read_payload` starts with the least cost of a value, and `PayloadReader::add` compares the sum of what was read. The last two serve a leaf that no value has. |
 | `sentinel`, `digitBase` | `TERMINATOR`, `RADIX` | |
 | `encodeNat` | `Writer::natural`, `Writer::size`, `Integer::to_base255_digits` | |
 | `digitCount`, `bitCap` | `digit_count`, `digit_cap` | |
@@ -1205,6 +1215,7 @@ one test per condition that is checked last.
 `src/encoding/term_boundary_tests.rs` holds the boundaries of a term with every
 compound shape, of a sum of the largest depth, of a real and a complex root and of
 a series; the [laws of `Reval`](#parameter-for-the-parts-outside-the-specification);
+inputs with a term that is not canonical under every amount of work;
 decoding while a frame is open; and 256 fixed-seed random values of these kinds with
 mutated encodings.
 
@@ -1281,7 +1292,7 @@ laws on one value of each kind and on rejected inputs:
 | Law | Test |
 | --- | --- |
 | `cost_pos`, and the cost and the depth of a payload are those of its value | `the_fields_of_a_payload_cost_and_reach_what_their_value_does` |
-| `over_mono`, `recheck_mono` | `outcomes_are_monotone_in_every_limit` |
+| `over_mono`, `recheck_mono` | `outcomes_are_monotone_in_every_limit`, `a_rejected_term_needs_the_same_work_whatever_exponent_the_next_one_needs` |
 | `over_work`, `recheck_work` | `the_work_that_is_left_changes_no_other_check` |
 
 `Kalyx.Spec.Encoding.Acceptance` defines
