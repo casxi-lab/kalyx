@@ -11539,3 +11539,640 @@ pub mod align_attribute {
         aligned.sp % 16 == 0 && aligned.sp <= top
     }
 }
+
+/// The saved user context of a thread as a frame in the C layout, aligned to
+/// 16 bytes: a `Copy` structure of 816 bytes whose fields are 31 general
+/// registers, five words, 32 vector registers of 128 bits and two words, in
+/// that order, with constant assertions of its size, its alignment and the
+/// offset of each field; built from its arguments, repeat expressions of
+/// `u64` and `u128` zeros and two constants, read through an element of 128
+/// bits and a word, and written through `&mut` at two constant indices. The
+/// extraction starts from the three functions, as a kernel target starts
+/// from its roots, so the compiler checks the assertions and the tools do
+/// not translate them.
+pub mod saved_context_frame {
+    use core::mem::{align_of, offset_of, size_of};
+
+    /// The status word of a new frame.
+    pub const STATUS: u64 = 0x340;
+
+    /// The control word of a new frame.
+    pub const CONTROL: u64 = 0;
+
+    /// The general registers, the stack pointer, the return address, the
+    /// status word, two thread words, the vector registers and the control
+    /// and status words of the vector unit, in the order of the layout.
+    #[derive(Clone, Copy)]
+    #[repr(C, align(16))]
+    pub struct Frame {
+        pub x: [u64; 31],
+        pub sp: u64,
+        pub elr: u64,
+        pub spsr: u64,
+        pub tpidr: u64,
+        pub tpidrro: u64,
+        pub q: [u128; 32],
+        pub fpcr: u64,
+        pub fpsr: u64,
+    }
+
+    const _: () = assert!(size_of::<Frame>() == 816);
+    const _: () = assert!(align_of::<Frame>() == 16);
+    const _: () = assert!(offset_of!(Frame, x) == 0);
+    const _: () = assert!(offset_of!(Frame, sp) == 248);
+    const _: () = assert!(offset_of!(Frame, elr) == 256);
+    const _: () = assert!(offset_of!(Frame, spsr) == 264);
+    const _: () = assert!(offset_of!(Frame, tpidr) == 272);
+    const _: () = assert!(offset_of!(Frame, tpidrro) == 280);
+    const _: () = assert!(offset_of!(Frame, q) == 288);
+    const _: () = assert!(offset_of!(Frame, fpcr) == 800);
+    const _: () = assert!(offset_of!(Frame, fpsr) == 808);
+
+    /// The frame of a new thread: `entry` as the return address, `sp` as the
+    /// stack pointer, the two constants as the status and control words and
+    /// every other field 0.
+    pub fn new(entry: u64, sp: u64) -> Frame {
+        Frame {
+            x: [0; 31],
+            sp,
+            elr: entry,
+            spsr: STATUS,
+            tpidr: 0,
+            tpidrro: 0,
+            q: [0; 32],
+            fpcr: CONTROL,
+            fpsr: 0,
+        }
+    }
+
+    /// The vector register `q1` and the stack pointer.
+    pub fn vector_and_stack(frame: &Frame) -> (u128, u64) {
+        (frame.q[1], frame.sp)
+    }
+
+    /// Writes `first` and `second` into `x0` and `x1`.
+    pub fn set_results(frame: &mut Frame, first: u64, second: u64) {
+        frame.x[0] = first;
+        frame.x[1] = second;
+    }
+}
+
+/// A check propagated with `?` before writes by constant index, as a write
+/// entry of the saved user context writes the results of a call: a `Copy`
+/// structure of an array of words and a word; a method by `&self` that
+/// returns `Result` with an enumeration of errors; and a method by
+/// `&mut self` that calls it with `?` before its first write and then
+/// writes the words of an array taken by value to three constant indices of
+/// the array field, so that a refused call writes nothing.
+pub mod try_then_indexed_writes {
+    /// The error of the check.
+    #[derive(Clone, Copy)]
+    pub enum Error {
+        Above,
+    }
+
+    /// Eight registers and the word that the check reads.
+    #[derive(Clone, Copy)]
+    pub struct Registers {
+        pub x: [u64; 8],
+        pub top: u64,
+    }
+
+    impl Registers {
+        /// `Above` when `top` is above `limit`. It writes nothing.
+        pub fn check(&self, limit: u64) -> Result<(), Error> {
+            if self.top > limit {
+                return Err(Error::Above);
+            }
+            Ok(())
+        }
+
+        /// Writes the three `values` to `x0` to `x2` after the check with
+        /// `limit` passed; when it fails, its error, and nothing changes.
+        pub fn write(&mut self, limit: u64, values: [u64; 3]) -> Result<(), Error> {
+            self.check(limit)?;
+            self.x[0] = values[0];
+            self.x[1] = values[1];
+            self.x[2] = values[2];
+            Ok(())
+        }
+    }
+}
+
+/// A count of 64 bits scaled by a rate of 64 bits in `u128`, as the budget
+/// ledger converts a platform parameter in microseconds into ticks of the
+/// counter: both widened with `as u128`, multiplied and divided by a `u128`
+/// constant, rounded down, or up by adding the divisor less one before the
+/// division; the result compared with a constant of `u64::MAX` widened with
+/// `as u128`, and narrowed with `as u64` after the comparison.
+pub mod u128_scaled_conversion {
+    /// The divisor, the microseconds of a second.
+    const MICROS: u128 = 1_000_000;
+
+    /// The largest value of 64 bits, widened.
+    const WORD: u128 = u64::MAX as u128;
+
+    /// `count * rate / 10^6`, rounded down, which fits `u128`.
+    pub fn down(count: u64, rate: u64) -> u128 {
+        count as u128 * rate as u128 / MICROS
+    }
+
+    /// `count * rate / 10^6`, rounded up, which fits `u128`.
+    pub fn up(count: u64, rate: u64) -> u128 {
+        (count as u128 * rate as u128 + (MICROS - 1)) / MICROS
+    }
+
+    /// The scaled count narrowed to 64 bits, or none when it does not fit.
+    pub fn narrowed(count: u64, rate: u64) -> Option<u64> {
+        let wide = down(count, rate);
+        if wide > WORD {
+            return None;
+        }
+        Some(wide as u64)
+    }
+}
+
+/// The walk of the links between the entries of several tables that lie in
+/// one slice, as the capability tables find the live ancestors of an entry:
+/// the entries take a table that holds a `&'a mut` slice by `&`, have no
+/// branch and pass the slice, reborrowed shared, with the number of the
+/// slots of a table in a `Copy` structure by value. The functions that take
+/// that structure place a link by `process * slots + slot`, read its entry
+/// from the copy of a buffer taken by `&` when it holds one and from the
+/// slice otherwise, compare its generation, and walk the links of an array
+/// by index loops: one returns at the first marked entry, one gathers the
+/// live links in a structure of an array and its length.
+/// `shared-table-loop` holds the table itself in such a loop.
+pub mod link_walk_through_tables {
+    /// The links of a path.
+    pub const DEPTH: usize = 4;
+
+    /// A link to an entry; the generation 0 is no link.
+    #[derive(Clone, Copy)]
+    pub struct Link {
+        pub process: u32,
+        pub slot: u32,
+        pub generation: u64,
+    }
+
+    /// An entry: its generation and its mark.
+    #[derive(Clone, Copy)]
+    pub struct Entry {
+        pub generation: u64,
+        pub marked: bool,
+    }
+
+    /// The tables of all processes in one slice, `slots` entries for each.
+    pub struct Tables<'a> {
+        pub slots: u32,
+        pub entries: &'a mut [Entry],
+    }
+
+    /// The tables as the functions that branch read them.
+    #[derive(Clone, Copy)]
+    struct Stored<'b> {
+        slots: u32,
+        entries: &'b [Entry],
+    }
+
+    /// The changed copy of the entry of a slot, or none.
+    pub struct Buffer {
+        pub place: Link,
+        pub copy: Option<Entry>,
+    }
+
+    /// The live links of a path, with their number.
+    #[derive(Clone, Copy)]
+    pub struct Live {
+        pub links: [Link; DEPTH],
+        pub len: usize,
+    }
+
+    impl<'a> Tables<'a> {
+        /// The entries with the number of the slots of a table.
+        fn stored(&self) -> Stored<'_> {
+            Stored {
+                slots: self.slots,
+                entries: self.entries,
+            }
+        }
+    }
+
+    /// Whether a live link of the path names a marked entry of the tables.
+    pub fn is_marked(tables: &Tables<'_>, path: &[Link; DEPTH]) -> bool {
+        marked(tables.stored(), path)
+    }
+
+    /// The live links of the path through the copy of the buffer.
+    pub fn live_links(tables: &Tables<'_>, buffer: &Buffer, path: &[Link; DEPTH]) -> Live {
+        live(tables.stored(), buffer, path)
+    }
+
+    /// The entry that a link names, or none beyond the tables.
+    fn named(stored: Stored<'_>, link: Link) -> Option<Entry> {
+        if link.slot >= stored.slots {
+            return None;
+        }
+        let index = link.process as usize * stored.slots as usize + link.slot as usize;
+        if index < stored.entries.len() {
+            Some(stored.entries[index])
+        } else {
+            None
+        }
+    }
+
+    /// The entry that a link names, its copy when the buffer holds one.
+    fn named_copy(stored: Stored<'_>, buffer: &Buffer, link: Link) -> Option<Entry> {
+        if buffer.place.process != link.process || buffer.place.slot != link.slot {
+            return named(stored, link);
+        }
+        match buffer.copy {
+            Some(copy) => Some(copy),
+            None => named(stored, link),
+        }
+    }
+
+    /// Whether the link names the entry at its generation, and with a mark
+    /// when `marked` asks for one.
+    fn is_live(link: Link, entry: Option<Entry>, marked: bool) -> bool {
+        match entry {
+            Some(entry) => {
+                link.generation != 0
+                    && entry.generation == link.generation
+                    && (entry.marked || !marked)
+            }
+            None => false,
+        }
+    }
+
+    /// The body of [`is_marked`].
+    fn marked(stored: Stored<'_>, path: &[Link; DEPTH]) -> bool {
+        let mut index = 0;
+        while index < DEPTH {
+            if is_live(path[index], named(stored, path[index]), true) {
+                return true;
+            }
+            index += 1;
+        }
+        false
+    }
+
+    /// The body of [`live_links`].
+    fn live(stored: Stored<'_>, buffer: &Buffer, path: &[Link; DEPTH]) -> Live {
+        let mut found = Live {
+            links: *path,
+            len: 0,
+        };
+        let mut index = 0;
+        while index < DEPTH {
+            let entry = named_copy(stored, buffer, path[index]);
+            if is_live(path[index], entry, false) {
+                found.links[found.len] = path[index];
+                found.len += 1;
+            }
+            index += 1;
+        }
+        found
+    }
+}
+
+/// A loop that holds a table by `&`: the table holds a `&'a mut` slice, and
+/// each turn reads an element through a method that takes the table by `&`
+/// and has no branch. Aeneas rejects it; in `link-walk-through-tables` the
+/// function that loops takes the slice, reborrowed shared.
+pub mod shared_table_loop {
+    /// The slots that the loop reads.
+    pub const COUNT: usize = 4;
+
+    /// The marks of the slots, on storage that the caller gives.
+    pub struct Table<'a> {
+        pub marks: &'a mut [bool],
+    }
+
+    impl<'a> Table<'a> {
+        /// The mark of slot `index`, or `found` when it has none.
+        fn mark(&self, index: usize, found: bool) -> bool {
+            read(self.marks, index, found)
+        }
+    }
+
+    /// The mark of slot `index`, or `found` when it has none.
+    fn read(marks: &[bool], index: usize, found: bool) -> bool {
+        if index < marks.len() && marks[index] {
+            true
+        } else {
+            found
+        }
+    }
+
+    /// Whether one of the slots is marked.
+    pub fn marked(table: &Table<'_>, slots: &[usize; COUNT]) -> bool {
+        let mut found = false;
+        let mut index = 0;
+        while index < COUNT {
+            found = table.mark(slots[index], found);
+            index += 1;
+        }
+        found
+    }
+}
+
+/// A plan in the place of branches, as the write entries of the capability
+/// tables take the object table by `&` beside the write-set buffer by
+/// `&mut`: a method by `&mut self` without a branch takes the `Result` of
+/// the checks, a plan or an error, from a function; derives from it, by a
+/// `match` through `&Result`, an array of keys, which for an error repeats
+/// one key; stages each key by its constant index in an array literal of
+/// calls that return `Result<(), StageError>`; and lends the plan and the
+/// slice of results, with a field of `self` by `&mut`, to a function that
+/// returns the error of the plan by `*error`, walks the results with `?` and
+/// then writes the copies.
+pub mod staged_plan_results {
+    /// The keys of a plan, and the slots of the buffer.
+    pub const KEYS: usize = 2;
+
+    /// The error of a stage.
+    #[derive(Clone, Copy)]
+    pub enum StageError {
+        Full,
+        Beyond,
+    }
+
+    /// The error of the entry, which carries that of a stage.
+    #[derive(Clone, Copy)]
+    pub enum PlanError {
+        Refused,
+        Stage(StageError),
+    }
+
+    /// The plan: the slot to write, with the next one, and the value.
+    #[derive(Clone, Copy)]
+    struct Plan {
+        slot: u32,
+        value: u64,
+    }
+
+    /// The values of the slots, on storage that the caller gives.
+    pub struct Table<'a> {
+        pub values: &'a mut [u64],
+    }
+
+    /// The copies of a write set with their count.
+    pub struct Buffer {
+        pub copies: [u64; KEYS],
+        pub len: usize,
+    }
+
+    impl Buffer {
+        /// Copies the value of the slot.
+        fn stage(&mut self, table: &Table<'_>, slot: u32) -> Result<(), StageError> {
+            self.stage_in(table.values, slot)
+        }
+
+        /// The body of [`Buffer::stage`] on the values.
+        fn stage_in(&mut self, values: &[u64], slot: u32) -> Result<(), StageError> {
+            if self.len >= KEYS {
+                return Err(StageError::Full);
+            }
+            if slot as usize >= values.len() {
+                return Err(StageError::Beyond);
+            }
+            self.copies[self.len] = values[slot as usize];
+            self.len += 1;
+            Ok(())
+        }
+    }
+
+    /// The entries, with the number of the plans that they carried out.
+    pub struct Entries {
+        pub limit: u64,
+        pub done: u64,
+    }
+
+    impl Entries {
+        /// Writes the value into the copies of the slot and of the next one,
+        /// and gives the number of the plans carried out.
+        pub fn write(
+            &mut self,
+            table: &Table<'_>,
+            buffer: &mut Buffer,
+            slot: u32,
+            value: u64,
+        ) -> Result<u64, PlanError> {
+            let plan = plan(self.limit, slot, value);
+            let keys = keys(&plan);
+            let staged = [buffer.stage(table, keys[0]), buffer.stage(table, keys[1])];
+            carry_out(buffer, &mut self.done, &plan, &staged)
+        }
+    }
+
+    /// The checks of a write, and its plan.
+    fn plan(limit: u64, slot: u32, value: u64) -> Result<Plan, PlanError> {
+        if value >= limit || slot == u32::MAX {
+            return Err(PlanError::Refused);
+        }
+        Ok(Plan { slot, value })
+    }
+
+    /// The slots that the plan stages; for a refused write, slot 0 alone.
+    fn keys(plan: &Result<Plan, PlanError>) -> [u32; KEYS] {
+        match plan {
+            Ok(plan) => [plan.slot, plan.slot + 1],
+            Err(_) => [0; KEYS],
+        }
+    }
+
+    /// The writes of the plan on the copies, once every key is staged.
+    fn carry_out(
+        buffer: &mut Buffer,
+        done: &mut u64,
+        plan: &Result<Plan, PlanError>,
+        staged: &[Result<(), StageError>],
+    ) -> Result<u64, PlanError> {
+        let plan = match plan {
+            Ok(plan) => plan,
+            Err(error) => return Err(*error),
+        };
+        all_staged(staged)?;
+        buffer.copies[0] = plan.value;
+        buffer.copies[1] = plan.value;
+        *done = done.wrapping_add(1);
+        Ok(*done)
+    }
+
+    /// Whether every key was staged, or the first error.
+    fn all_staged(staged: &[Result<(), StageError>]) -> Result<(), PlanError> {
+        let mut index = 0;
+        while index < staged.len() {
+            carried(staged[index])?;
+            index += 1;
+        }
+        Ok(())
+    }
+
+    /// The result of a stage with its error as the entry returns it.
+    fn carried(result: Result<(), StageError>) -> Result<(), PlanError> {
+        match result {
+            Ok(()) => Ok(()),
+            Err(error) => Err(PlanError::Stage(error)),
+        }
+    }
+}
+
+/// A record in the words of its storage, as an entry of a capability table
+/// lies in the words that the object table holds: two bytes packed into a
+/// word with `<<` and `|` and taken out with `>>` and `as u8`; a field
+/// narrower than a word widened and narrowed with `as`; an array of
+/// references written and read by index loops at places computed from
+/// constants, through helpers that take the array of words by `&` and by
+/// `&mut`; and one reference replaced in a storage structure taken by
+/// `&mut`.
+pub mod record_in_words {
+    /// The references of a record.
+    pub const LINKS: usize = 3;
+
+    /// The words of a record: one of its two bytes, then two for each
+    /// reference.
+    const WORDS: usize = 7;
+
+    /// A reference: a slot and its generation.
+    #[derive(Clone, Copy)]
+    pub struct Link {
+        pub slot: u16,
+        pub generation: u64,
+    }
+
+    /// A record by its fields.
+    #[derive(Clone, Copy)]
+    pub struct Record {
+        pub kind: u8,
+        pub mask: u8,
+        pub links: [Link; LINKS],
+    }
+
+    /// A record in its words.
+    #[derive(Clone, Copy)]
+    pub struct Words {
+        words: [u64; WORDS],
+    }
+
+    /// The words of a record.
+    pub fn encode(record: &Record) -> Words {
+        let mut words = [0; WORDS];
+        words[0] = record.kind as u64 | ((record.mask as u64) << 8);
+        let mut index = 0;
+        while index < LINKS {
+            put(&mut words, 1 + 2 * index, record.links[index]);
+            index += 1;
+        }
+        Words { words }
+    }
+
+    /// The record of the words.
+    pub fn decode(stored: &Words) -> Record {
+        let words = &stored.words;
+        Record {
+            kind: words[0] as u8,
+            mask: (words[0] >> 8) as u8,
+            links: links(words),
+        }
+    }
+
+    /// Makes `link` the first reference in the words.
+    pub fn relink(stored: &mut Words, link: Link) {
+        put(&mut stored.words, 1, link);
+    }
+
+    /// The references of the words.
+    fn links(words: &[u64; WORDS]) -> [Link; LINKS] {
+        let mut links = [link(words, 1); LINKS];
+        let mut index = 0;
+        while index < LINKS {
+            links[index] = link(words, 1 + 2 * index);
+            index += 1;
+        }
+        links
+    }
+
+    /// The reference in the two words from `word` on.
+    fn link(words: &[u64; WORDS], word: usize) -> Link {
+        Link {
+            slot: words[word] as u16,
+            generation: words[word + 1],
+        }
+    }
+
+    /// Writes the reference into the two words from `word` on.
+    fn put(words: &mut [u64; WORDS], word: usize, link: Link) {
+        words[word] = link.slot as u64;
+        words[word + 1] = link.generation;
+    }
+}
+
+/// The places of a plan carried out one after another in place of a loop, as
+/// a step of a revocation of the capability tables makes its deletions: a
+/// method by `&mut self` without a branch, which takes a table by `&`, calls
+/// another one for each place, and the `Result` of each call goes by value
+/// into the function that gives the next place, which returns an error of it
+/// with `?`; the method of a place lends the place to a function that matches
+/// it through `&Result<Option<_>, _>` with the nested pattern `Ok(Some(_))`.
+pub mod chained_plan_steps {
+    /// The error of a plan, or of a slot beyond the table.
+    #[derive(Clone, Copy)]
+    pub enum Error {
+        Refused,
+        Beyond,
+    }
+
+    /// A place of a plan, its slot or none, or the error of the plan.
+    pub type Place = Result<Option<usize>, Error>;
+    /// The places of a plan, or its error.
+    pub type Plan = Result<[Option<usize>; 3], Error>;
+
+    /// The values of the slots, on storage that the caller gives.
+    pub struct Table<'a> {
+        pub values: &'a mut [u64],
+    }
+
+    /// The sum of the values taken.
+    pub struct Taken {
+        pub sum: u64,
+    }
+
+    impl Taken {
+        /// Takes the value of each place of the plan, up to the first error.
+        pub fn step(&mut self, table: &Table<'_>, plan: &Plan) -> Result<(), Error> {
+            let taken = self.take(table, place(plan, 0, Ok(())));
+            let taken = self.take(table, place(plan, 1, taken));
+            self.take(table, place(plan, 2, taken))
+        }
+
+        /// Takes the value of one place.
+        fn take(&mut self, table: &Table<'_>, place: Place) -> Result<(), Error> {
+            add(&mut self.sum, table.values, &place)
+        }
+    }
+
+    /// The place `index` of the plan, or the error of `before` or of the plan.
+    fn place(plan: &Plan, index: usize, before: Result<(), Error>) -> Place {
+        before?;
+        match plan {
+            Ok(places) => Ok(places[index]),
+            Err(error) => Err(*error),
+        }
+    }
+
+    /// Adds the value of the place, when it has a slot.
+    fn add(sum: &mut u64, values: &[u64], place: &Place) -> Result<(), Error> {
+        let slot = match place {
+            Ok(Some(slot)) => *slot,
+            Ok(None) => return Ok(()),
+            Err(error) => return Err(*error),
+        };
+        if slot >= values.len() {
+            return Err(Error::Beyond);
+        }
+        *sum = sum.wrapping_add(values[slot]);
+        Ok(())
+    }
+}
