@@ -86,6 +86,7 @@ mod formal;
 mod free;
 mod node;
 mod order;
+mod part;
 mod power;
 mod product;
 mod root;
@@ -106,6 +107,10 @@ use crate::real_roots::{ComplexAlgebraic, RealAlgebraic};
 use crate::{Context, Result};
 use node::{ConstantShape, TermNode, TermShape};
 
+// The encoding of values takes a term apart and builds it again through these.
+pub(crate) use exponent::EXPONENT_WIDTH;
+pub(crate) use node::NamedConstant;
+pub(crate) use part::TermPart;
 // The parser reads identifiers by the rule of symbol names, rejects the
 // reserved names and reads the exponent of a power through these; the
 // polynomial rings check the name of their variable with `check_name`.

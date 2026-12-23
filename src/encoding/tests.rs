@@ -82,7 +82,7 @@ pub(super) fn assert_same(left: &Value, right: &Value) {
     assert!(left.stored_eq(right, &mut default_context()).unwrap());
 }
 
-fn fault<T>(result: Result<T>) -> FaultKind {
+pub(super) fn fault<T>(result: Result<T>) -> FaultKind {
     match result.err().map(|error| error.kind()) {
         Some(ErrorKind::Fault(kind)) => kind,
         other => panic!("expected a fault, got {other:?}"),
@@ -118,7 +118,7 @@ impl ResultVerifier for Verdict {
 }
 
 /// `bytes` are rejected with `kind` under the default limits.
-fn assert_rejected(bytes: &[u8], kind: FaultKind) {
+pub(super) fn assert_rejected(bytes: &[u8], kind: FaultKind) {
     let context = &mut default_context();
     assert_eq!(fault(decode_value(bytes, context)), kind, "{bytes:02X?}");
 }
@@ -392,7 +392,10 @@ fn binary64_decodes_with_integer_operations_only_and_so_on_every_host() {
     let sources = [
         include_str!("../encoding.rs"),
         include_str!("codes.rs"),
+        include_str!("payload.rs"),
         include_str!("reader.rs"),
+        include_str!("results.rs"),
+        include_str!("terms.rs"),
         include_str!("writer.rs"),
     ];
     for source in sources {
@@ -419,22 +422,25 @@ fn decoded_values_cost_what_constructed_ones_do() {
     assert_eq!(scalar.storage(), binary64(NEGATIVE_ZERO).storage());
 }
 
+/// Whether the encoding covers the kind of `tag`.
+fn is_covered(tag: u8) -> bool {
+    matches!(tag, 0x00..=0x02 | 0x06 | 0x0A | 0x0F..=0x11 | 0x17..=0x24 | 0x4C)
+}
+
 #[test]
 fn kinds_without_an_encoding_are_unsupported_in_both_directions() {
+    let covered = VALUE_KINDS.iter().filter(|kind| is_covered(kind.tag()));
+    assert_eq!(covered.count(), 23);
     for kind in VALUE_KINDS {
-        if kind.tag() != 0x17 && kind.tag() != 0x4C {
+        if !is_covered(kind.tag()) {
             assert_header_rejected(&[0x01, kind.tag()], FaultKind::Unsupported);
         }
     }
     let context = &mut default_context();
-    let term = parse("x + 1", context).unwrap();
     let extension = KindDescriptor::extension("test-extension", 0x60, false).unwrap();
-    let values = [
-        Value::from_truth(Truth::True, context).unwrap(),
-        Value::from_term(term, context).unwrap(),
-        Value::from_atom(extension, Truth::True, context).unwrap(),
-    ];
-    for value in values {
+    let relation = find_kind_by_tag(0x14).unwrap();
+    for kind in [extension, relation] {
+        let value = Value::from_atom(kind, Truth::True, context).unwrap();
         let result = encode_value(&value, &mut context_with(uniform(0)));
         assert_eq!(fault(result), FaultKind::Unsupported, "{value:?}");
     }
@@ -461,9 +467,10 @@ fn the_byte_after_the_version_has_one_meaning() {
     for tag in 0..=u8::MAX {
         let expected = if VALUE_KINDS.iter().any(|kind| kind.tag() == tag) {
             // A covered kind without its payload is truncated.
-            match tag {
-                0x17 | 0x4C => FaultKind::InvalidEncoding,
-                _ => FaultKind::Unsupported,
+            if is_covered(tag) {
+                FaultKind::InvalidEncoding
+            } else {
+                FaultKind::Unsupported
             }
         } else if RESERVED_SLOTS.iter().any(|slot| slot.tag() == tag) {
             FaultKind::Unsupported
@@ -805,20 +812,21 @@ fn malformed_stored_values_are_rejected_before_verification() {
         let result = decode_stored(bytes, &mut verdict, &mut default_context());
         fault(result)
     };
-    let malformed: [&[u8]; 7] = [
+    let malformed: [&[u8]; 8] = [
         &[],
         &[0x01],
         &[0x01, 0xD1],
         &[0x02, 0xD1, 0x17, 0x00, 0xFF, 0x01, 0xFF],
         &[0x01, 0xD1, 0xD1, 0x17, 0x00, 0xFF, 0x01, 0xFF],
         &[0x01, 0xD1, 0x17, 0x00, 0xFF, 0x01, 0xFF, 0x00],
+        &[0x01, 0xD1, 0x00],
         &HALF,
     ];
     for bytes in malformed {
         assert_eq!(read(bytes), FaultKind::InvalidEncoding, "{bytes:02X?}");
     }
     assert_eq!(read(&[0x01, 0xD0, 0xC0]), FaultKind::Unsupported);
-    assert_eq!(read(&[0x01, 0xD1, 0x00]), FaultKind::Unsupported);
+    assert_eq!(read(&[0x01, 0xD1, 0x14]), FaultKind::Unsupported);
     assert_eq!(verdict.asked, 0);
 }
 
