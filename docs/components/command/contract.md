@@ -652,7 +652,9 @@ request with several errors has. These operations take another order, and
   - `approx` checks the whole of `precision`, its limits included, and builds
     each ball in a `binding`: the end points are numbers, the lower one is
     not above the upper one, and rounding them to the bits of `precision`
-    stays within the limits, such as `max_integer_bits`.
+    stays within the limits, such as `max_integer_bits`. An expression in a
+    `binding` is built as it is read, so `x = 1/0` fails at the operand of
+    that `binding`; whether its symbols have values waits for step 8.
   - `round` checks that `input` is a number, and `precision` and `ball` that
     each tolerance and each bound is one. They leave to step 8 whether
     `bits`, which they read as a `u32`, is positive and within
