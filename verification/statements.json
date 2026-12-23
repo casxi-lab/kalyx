@@ -1794,37 +1794,37 @@
       "name": "Kalyx.Statements.ResultStates.ErrorAbstractionFaithful",
       "theorem": "Kalyx.Proofs.ResultStates.Refinement.errorAbstractionFaithful",
       "module": "Kalyx.Proofs.ResultStates.Refinement",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.ResultStates.SettleRefines",
       "theorem": "Kalyx.Proofs.ResultStates.Refinement.settleRefines",
       "module": "Kalyx.Proofs.ResultStates.Refinement",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.ResultStates.EvaluationStopRefines",
       "theorem": "Kalyx.Proofs.ResultStates.Refinement.evaluationStopRefines",
       "module": "Kalyx.Proofs.ResultStates.Refinement",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.ResultStates.HaltFromRefines",
       "theorem": "Kalyx.Proofs.ResultStates.Refinement.haltFromRefines",
       "module": "Kalyx.Proofs.ResultStates.Refinement",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.ResultStates.CapMessageRefines",
       "theorem": "Kalyx.Proofs.ResultStates.Refinement.capMessageRefines",
       "module": "Kalyx.Proofs.ResultStates.Refinement",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.ResultStates.FrozenVectorWitnesses",
       "theorem": "Kalyx.Proofs.ResultStates.Refinement.frozenVectorWitnesses",
       "module": "Kalyx.Proofs.ResultStates.Refinement",
-      "state": "planned"
+      "state": "proved"
     }
   ]
 }

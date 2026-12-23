@@ -1,20 +1,22 @@
-//! The operations that need a session: `session-set`, `session-get` and
-//! `session-clear`.
+//! The operations that need a session: `session-set`, `session-get`,
+//! `session-vars` and `session-clear`.
 //!
 //! [`run`] runs steps 3 to 8 of the order of a request on the bindings of a
 //! session, which it only reads. A mutating operation returns its change with
 //! its answer, and [`Session::execute`](crate::session::Session::execute)
 //! commits it at step 9.
 
+use crate::context::Storage;
 use crate::number::{Integer, Rational};
 use crate::session::{Bindings, Change};
 use crate::term::Term;
-use crate::value::Value;
-use crate::{Context, Error, FaultKind, Result, Settled};
+use crate::value::{List, Text, Value};
+use crate::{Context, Error, FaultKind, LimitScope, Result, Settled};
 
 use super::dispatch::{self, CommandOperation, signature};
 use super::metadata::{RoleMeta, RolePresence};
 use super::operands::{self, Entry, Signature, Table};
+use super::values::{answer_of, value_of};
 use super::{Answer, Found, Request};
 
 /// The position of the role `name` in the signatures of this module.
@@ -33,6 +35,9 @@ pub(super) const SET_SIGNATURE: Signature = Signature {
 pub(super) const GET_SIGNATURE: Signature = Signature {
     roles: &[RoleMeta::new("name", RolePresence::Required, "symbol")],
 };
+
+/// The signature of `session-vars`, which reads no role and not the input.
+pub(super) const VARS_SIGNATURE: Signature = Signature { roles: &[] };
 
 /// The signature of `session-clear`: optional `"name"`.
 pub(super) const CLEAR_SIGNATURE: Signature = Signature {
@@ -59,6 +64,10 @@ pub(crate) fn run(
             let answer = get(name, request, bindings, context)?;
             Ok((Settled::Value(answer), None))
         }
+        CommandOperation::SessionVars => {
+            let answer = vars(name, request, bindings, context)?;
+            Ok((Settled::Value(answer), None))
+        }
         CommandOperation::SessionClear => clear(name, request, bindings, context),
         _ => {
             let settled = dispatch::run(name, operation, request, Some(bindings), context)?;
@@ -68,8 +77,9 @@ pub(crate) fn run(
 }
 
 /// `session-set`: the value of the operation that the role `operation`
-/// names, bound to the name of the role `name`. The errors of the operation
-/// carry the entry frame of `session-set`, the operation of the request.
+/// names, of any kind, bound to the name of the role `name`. The errors of the
+/// operation carry the entry frame of `session-set`, the operation of the
+/// request.
 fn set(
     name: &'static str,
     request: &Request,
@@ -77,24 +87,13 @@ fn set(
     context: &mut Context,
 ) -> Result<(Settled<Answer>, Option<Change>)> {
     let (target, operation, table) = check_set_table(name, request, bindings, context)?;
-    let term = match dispatch::run_checked(name, operation, table, request, context)? {
-        Settled::Value(Answer::Term(term)) => term,
-        Settled::Value(_) => {
-            return Err(operands::at_operand(
-                Error::new(
-                    FaultKind::Unsupported,
-                    None,
-                    "a session binds only expressions in this release, and the operation gives another kind of value",
-                ),
-                name,
-                0,
-            ));
-        }
+    let answer = match dispatch::run_checked(name, operation, table, request, context)? {
+        Settled::Value(answer) => answer,
         Settled::State(state) => return Ok((Settled::State(state), None)),
     };
-    let value = operands::in_operand(Value::from_term(term.clone(), context), name, 0)?;
+    let value = operands::in_operand(value_of(&answer, context), name, 0)?;
     let change = Change::Bind(String::from(target), value);
-    Ok((Settled::Value(Answer::Term(term)), Some(change)))
+    Ok((Settled::Value(answer), Some(change)))
 }
 
 /// Steps 3 and 4 of `session-set`: the name to bind, the operation to run
@@ -192,18 +191,45 @@ fn get(
         ));
     };
     let copy = operands::in_operand(value.clone_checked(context), name, entry.index)?;
-    match copy.as_term() {
-        Some(term) => Ok(Answer::Term(term.clone())),
-        None => Err(operands::at_operand(
-            Error::new(
-                FaultKind::Unsupported,
-                None,
-                "this release reads back only a binding that holds an expression",
-            ),
-            name,
-            entry.index,
-        )),
+    operands::in_operand(answer_of(copy, context), name, entry.index)
+}
+
+/// `session-vars`: the bound names in their byte order, as a list of texts;
+/// the operation reads nothing of the request but its table, which must be
+/// empty.
+fn vars(
+    name: &'static str,
+    request: &Request,
+    bindings: &Bindings,
+    context: &mut Context,
+) -> Result<Answer> {
+    operands::check_table(name, &VARS_SIGNATURE, &request.operands, context)?;
+    let list = operands::in_operand(name_list(bindings, context), name, 0)?;
+    Ok(Answer::List(list))
+}
+
+/// The names of `bindings` as a value of the kind `list`. One unit is charged
+/// for each name, and the storage of the whole list is checked before any of
+/// it is built.
+fn name_list(bindings: &Bindings, context: &mut Context) -> Result<Value> {
+    let count = bindings.len();
+    // `usize` is 64 bits wide on every target of the library.
+    context.charge(count as u64)?;
+    // A list costs one node and eight bytes, and so does each text, with its
+    // bytes.
+    let mut storage = Storage::new(1, 8);
+    for name in bindings.names() {
+        let text = Storage::new(1, (name.len() as u64).saturating_add(8));
+        storage = storage.saturating_add(text);
     }
+    context.check_storage(storage, LimitScope::Value)?;
+    let mut names = Vec::with_capacity(count);
+    for name in bindings.names() {
+        let text = Text::new(name, context)?;
+        names.push(Value::from_text(text, context)?);
+    }
+    let list = List::from_values(&names, context)?;
+    Value::from_list(list, context)
 }
 
 /// `session-clear`: removes the binding of the name of the role `name`, or

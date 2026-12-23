@@ -447,11 +447,11 @@
     },
     {
       "name": "result-states",
-      "state": "planned",
+      "state": "formal",
       "budget": 1800,
       "module": "ResultStates",
       "feature": null,
-      "description": "The result-state core (src/error.rs): settle and evaluation_stop, which end an internal computation at the boundary of a method, From<Error> for Halt and Cap::message. The first three return normally on every input, with the result that Kalyx.Spec.ResultStates gives for it, for every type of the values of a run and under a representation that keeps the five parts of an error and the five states apart. The one unconstrained item, String::from, builds the owned string that Cap::message returns, and no other function of the target calls it: the statement says that Cap::message is String::from applied to the text that the specification fixes, and nothing about the result; that String::from returns normally, with the text that it is given, is trusted, not proved. Planned: the refinement statements and source mutants are registered and their proofs are planned.",
+      "description": "The result-state core (src/error.rs): settle and evaluation_stop, which end an internal computation at the boundary of a method, From<Error> for Halt and Cap::message. The first three return normally on every input, with the result that Kalyx.Spec.ResultStates gives for it, for every type of the values of a run and under a representation that keeps the five parts of an error and the five states apart. The one unconstrained item, String::from, builds the owned string that Cap::message returns, and no other function of the target calls it: the statement says that Cap::message is String::from applied to the text that the specification fixes, and nothing about the result; that String::from returns normally, with the text that it is given, is trusted, not proved.",
       "start_from": [
         "crate::error::Cap::message",
         "{impl core::convert::From for crate::error::Halt}::from",
