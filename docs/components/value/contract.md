@@ -1416,13 +1416,35 @@ that.
 
 The assumptions say that comparing and copying always return, so the result
 alone does not show that a function charges before it compares or copies, as the
-[work of the operations](#work-and-complexity) requires. Four clauses say it: the
-first clause of `CompareKeysRefines` is the equation of the whole function, which
-charges before it calls `order`; the first clauses of `CopyItemsRefines` and
-`EqualWalkRefines` give the error of a first charge that fails, whatever copying
-and comparing do; and the second clause of `EqualWalkRefines` does so for the
-charge of two strings at the front of the lists. The order of the later steps of
-a traversal has no clause of its own.
+[work of the operations](#work-and-complexity) requires. Other clauses show it
+and take no assumption on comparing or copying: if a charge fails, the function
+returns that error and the context after it, whatever comparing and copying do.
+
+- The first clause of `CompareKeysRefines` is the equation of the whole of
+  `compare_keys`, which charges before it calls `order`.
+- By `SameKeysRefines` an error of `compare_keys` on the first pair of keys ends
+  `same_keys`, and one on any pair ends its loop.
+- By `CopyItemsRefines` a charge that fails ends `copy_items` at its first step
+  and its loop at every step, and ends `copy_keys` at every key; an error of
+  `copy_keys` ends the loop of `copy_items`.
+- By `EqualWalkRefines` a charge that fails ends `equal_walk` at its first step
+  and its loop at every step, the charge for two strings included; an error of
+  `same_keys` ends the loop. `equal_items` compares the two lengths, charges
+  nothing for it and calls `equal_walk`, so its statement needs no such clause.
+
+The clauses about a loop hold from every state of it, so they speak of every step
+and not only of the first. Three questions of order stay open:
+
+- What a step does once its last charge has succeeded is fixed by the result
+  alone. A step that then also read the strings or keys of the next step, whose
+  charge is still to come, would meet the statements. The code does not: a step
+  reads only the entry, or the pair of entries, at its own position.
+- Whether `copy_items` copies the keys of a container before its entries: every
+  charge of the copy is of one unit and the copies are the same, so the result
+  is the same in either order. This contract asks for neither.
+- Whether `char_count` and `char_offset` read a byte before its charge: reading
+  a byte of a slice calls no declared function and always succeeds, so the
+  translated code does not show it. This contract asks for one unit for each byte.
 
 The extraction leaves eleven functions without a body. The generated code
 declares them with the keyword `axiom` of Lean, with a type and no property, so
@@ -1431,14 +1453,17 @@ the functions have one assumption each, which the table lists; `Vec::append`,
 which only the `drop` of a tree calls, has none, and no statement mentions it.
 The assumptions are part of what the target trusts: nothing in the proof checks
 them against the code, and the last column gives the reason to accept them.
+Exhausted memory has no model: wherever the code allocates, for a copied string or
+key, for a vector that grows or for the message of a failed charge, the statements
+take for granted that the allocation succeeds.
 
 | Function | Assumption | Called by | Why the code meets it |
 | --- | --- | --- | --- |
-| `Vec::pop` | `PopsLast`: it returns; it takes the last element off a vector that has one and leaves the others in their order; on an empty vector it returns `None` and leaves the vector empty | `copy_items`, `equal_walk` | The documentation of the standard library |
+| `Vec::pop` | `PopsLast`: it returns; it takes the last element off a vector that has one and leaves the others in their order; on an empty vector it returns `None` and leaves the vector empty | `copy_items`, `equal_walk`; also the `drop` of a tree, which no statement covers | The documentation of the standard library |
 | `String::len` | `StringLen`: for a string of at most `isize::MAX` bytes it returns the number of its UTF-8 bytes | `equal_walk` for texts, `logical_bytes` of `Key` for `String` for record keys | A `String` is a `Vec<u8>`, and no allocation of Rust has more than `isize::MAX` bytes |
 | `PartialEq::eq` of `String` | `StringEq`: it returns `true` exactly for equal strings, without normalization | `equal_walk` for texts, whose `a != b` is the negation of `eq` | It compares the bytes, and two strings are equal exactly when their UTF-8 bytes are |
 | `Ord::cmp` of `String` | `StringCmp`: it returns `compareString` of the specification | `order` of `Key` for `String`, for record keys | The documentation of the standard library: strings are ordered by their bytes. `compareString` compares characters; that it gives the order of the UTF-8 bytes is a part of the proved statement `Kalyx.Statements.Encoding.MapKeyTagAndCanonicalOrder` |
-| `Clone::clone` of `String` | `StringClone`: it returns the same string | `copy_items` for texts, `copy` of `Key` for `String` for record keys | The documentation of the standard library; exhausted memory has no model |
+| `Clone::clone` of `String` | `StringClone`: it returns the same string | `copy_items` for texts, `copy` of `Key` for `String` for record keys | The documentation of the standard library |
 | `str::as_bytes` | `BytesOf`: it returns some list of bytes, of which the statement then speaks | `char_count`, `char_offset` | The documentation of the standard library. That the list is the UTF-8 encoding of the text is trusted and not stated |
 | `charge` of `tree.rs` | `ChargeRefines`: on every context that the statement speaks of it returns, and a charge function of the specification gives its success or error, and the context after it in both cases | `char_count`, `char_offset`, `compare_keys`, `copy_items`, `copy_keys`, `equal_walk` | It only calls `Context::charge`, whose own code has no panicking path; that the clock and the probe of the caller return is assumed. See the remark on the clock below |
 | `logical_bytes` of `Key` for `MapKey` | `MapKeyCompares`: for a key whose text has at most `isize::MAX` bytes it returns a number less than `u64::MAX` that depends only on the value of the key | `equal_walk`, for map keys | One byte for a truth value, the bytes of a text, and four bytes more than the bits of an integer, added with saturation. An integer that reaches the bound does not fit in memory |
@@ -1461,16 +1486,24 @@ integers included, and this is what `TreeAbstractionFaithful` says.
   the specification for which `ChargeRefines` holds. With the relation of
   equality the conclusion is about the context itself. With the charge function
   that only counts work, `workChargeModel`, the relation leaves out the requests
-  with a deadline and those that are cancelled, and the conclusion gives the
-  exact work.
+  with a deadline and those that are cancelled before they end, and the
+  conclusion gives the exact work.
 - **The clock and the cancellation.** `Context::charge` calls the `Clock` and the
   `CancelProbe` of the request, which the caller may implement: they have to
   return without a panic, and a clock or a probe that does not is outside the
   statements. Their answers change while a request runs, and the statements treat
-  the outcome of a charge as a function of the context and of the units. Every
-  charge of these functions is of at least one unit, and a charge that succeeds
-  increases the work of the context, so one run never charges twice from the same
-  context, and some function gives the outcomes of that run.
+  the outcome of a charge as a function of the context and of the units. A single
+  run allows this, since it never charges twice from the same context: every
+  charge of these functions is of at least one unit, a charge that succeeds
+  increases the work of the context, and at the first charge that fails the
+  function returns and charges nothing more. Between two charges `same` of an atom
+  also holds the context. No operation of `Context` makes its work smaller,
+  `Context::restore` included, and the `same` of a `Value` does not put another
+  context in its place, so the work still never falls. That `same` charges the
+  context itself, and its outcome is a function of the context and the two atoms
+  for the same reason. So some function gives the outcomes of the run. This is an
+  argument about one run and no theorem, and it does not say that two runs of a
+  request end alike.
 - **Conditions on the caller.** `AtomReturns` asks of the implementation of `Atom`
   that `duplicate` returns (`AtomDuplicates`, for `copy_items`) and that `same`
   returns with an outcome that the context and the two atoms determine
