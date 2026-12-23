@@ -9,13 +9,15 @@ import Mathlib.Util.CountHeartbeats
 # Stable value encoding Part 1: receiving-limit monotonicity proofs
 
 Proves `DecMono` / `StateDecMono` combinators and receiving-limit monotonicity
-under `LimitsLe L L'` for the primitive readers and the polynomial readers.
+under `LimitsLe L L'`, or `WireLe W W'` where a reader takes the fixed widths, for
+the primitive readers, the readers of every kind, `decodeValue`, `decodeBody`,
+`decode`, and `decodeStored`.
 -/
 
 namespace Kalyx.Proofs.Encoding.Monotonicity
 
 open Kalyx.Spec.Fields (LimitField Storage)
-open Kalyx.Spec.Value (Limits storageAdd storageZero)
+open Kalyx.Spec.Value (Limits)
 open Kalyx.Spec.Encoding
 open Kalyx.Proofs.Encoding.Primitives
 open Kalyx.Proofs.Encoding.Values
@@ -178,6 +180,29 @@ private theorem need_resourceLimit_mono {P Q : Prop} [Decidable P] [Decidable Q]
   { rw [need_pos hp, need_pos (h hp)]; exact decMono_refl _ }
   { rw [need_neg hp]; exact decMono_rl }
 
+private theorem decMono_ite {A : Type} (P : Prop) [Decidable P] {a a' b b' : Dec A}
+    (ha : DecMono a a') (hb : DecMono b b') :
+    DecMono (if P then a else b) (if P then a' else b') := by
+  split <;> assumption
+
+private theorem decMono_dite {A : Type} (P : Prop) [Decidable P] {f f' : P -> Dec A}
+    {g : Not P -> Dec A} (hf : forall h, DecMono (f h) (f' h)) :
+    DecMono (if h : P then f h else g h) (if h : P then f' h else g h) := by
+  split; exact hf _; exact decMono_refl _
+
+private theorem stateDecMono_dite {A : Type} (P : Prop) [Decidable P]
+    {f f' : P -> Dec (Prod A (Prod Storage (List Byte)))}
+    {g : Not P -> Dec (Prod A (Prod Storage (List Byte)))}
+    (hf : forall h, StateDecMono (f h) (f' h)) :
+    StateDecMono (if h : P then f h else g h) (if h : P then f' h else g h) := by
+  split; exact hf _; exact stateDecMono_refl _
+
+private theorem within_mono {o o' : Option LimitField} (h : o = none -> o' = none) :
+    DecMono (within o) (within o') := by
+  cases o with
+  | some _ => exact decMono_rl
+  | none => rw [h rfl]; exact decMono_refl _
+
 /-! ## Primitive decoder monotonicity wrappers -/
 
 private theorem readDigits_never_unv_uns (field : LimitField) :
@@ -316,5 +341,329 @@ private theorem decodePolyTail_mono {C : Type} {L L' : Limits} (hL : LimitsLe L 
 private theorem decodeModCoeff_mono {B1 B2 : Nat} (hB : B1 <= B2) (m : Nat) (bs : List Byte) :
     DecMono (decodeModCoeff B1 m bs) (decodeModCoeff B2 m bs) :=
   decMono_bind (readNatBits_decMono hB bs) (fun _ => decMono_refl _)
+
+private theorem decodeAlgMinPoly_mono {L L' : Limits} (hL : LimitsLe L L') (field : LimitField)
+    {n1 n2 : Nat} (hn : n1 <= n2) (bs : List Byte) :
+    DecMono (decodeAlgMinPoly L field n1 bs) (decodeAlgMinPoly L' field n2 bs) :=
+  decMono_bind (readSize_decMono .exponent hL.exponent bs) (fun pdeg =>
+    decMono_dite _ (fun _ =>
+      decMono_bind (readSize_decMono field hn pdeg.2) (fun pn =>
+        decMono_bind (decodeNfTerms_mono hL pdeg.1 none pn.1 pn.2) (fun _ => decMono_refl _))))
+
+private theorem decodeEmbedding_mono {L L' : Limits} (hL : LimitsLe L L') :
+    forall bs, DecMono (decodeEmbedding L bs) (decodeEmbedding L' bs)
+  | 0x01 :: rest => decMono_map _ (readSize_decMono .exponent hL.exponent rest)
+  | [] | 0x00 :: _ | (_ + 2) :: _ => decMono_refl _
+
+private theorem decodeScopeEntries_mono {L L' : Limits} (hL : LimitsLe L L') :
+    forall (prev : Option Ident) (n : Nat) (bs : List Byte),
+      DecMono (decodeScopeEntries L prev n bs) (decodeScopeEntries L' prev n bs)
+  | _, 0, _ => decMono_refl _
+  | _, n + 1, bs =>
+    decMono_bind (decodeIdent_decMono .inputBytes hL.inputBytes bs) (fun px =>
+      decMono_bind (decMono_refl _) (fun _ =>
+        decMono_bind (decMono_refl _) (fun pm =>
+          decMono_map _ (decodeScopeEntries_mono hL (some px.1) n pm.2))))
+
+/-! ## Wire limits -/
+
+/-- Componentwise order on `WireLimits`: `LimitsLe` and the five fixed widths. -/
+public structure WireLe (W W' : WireLimits) : Prop where
+  limits : LimitsLe W.toLimits W'.toLimits
+  degree : W.degree <= W'.degree
+  bitCount : W.bitCount <= W'.bitCount
+  primeBits : W.primeBits <= W'.primeBits
+  guardBits : W.guardBits <= W'.guardBits
+  iterations : W.iterations <= W'.iterations
+
+public theorem wireLimits_mono {L L' : Limits} (hL : LimitsLe L L') :
+    WireLe (wireLimits L) (wireLimits L') := by
+  have he := hL.exponent
+  have hi := hL.integerBits
+  refine WireLe.mk hL ?_ ?_ ?_ (Nat.le_refl _) (Nat.le_refl _) <;>
+    (simp only [wireLimits]; omega)
+
+private theorem fields_mono {W W' : WireLimits} (hW : WireLe W W') :
+    LimitsLe W.fields W'.fields :=
+  { hW.limits with exponent := hW.degree }
+
+/-! ## Monotonicity of the class checks
+
+Each lemma says that a check which passes under smaller limits passes under larger
+ones. -/
+
+private theorem exceeds_mono (f : LimitField) {l1 l2 : Nat} (hl : l1 <= l2) (n : Nat) :
+    exceeds f l1 n = none -> exceeds f l2 n = none := by
+  simp only [exceeds_eq_none_iff]; exact fun h => Nat.le_trans h hl
+
+private theorem firstExceeded_cons_mono {c c' : Option LimitField}
+    {cs cs' : List (Option LimitField)} (h : c = none -> c' = none)
+    (hs : firstExceeded cs = none -> firstExceeded cs' = none) :
+    firstExceeded (c :: cs) = none -> firstExceeded (c' :: cs') = none := by
+  simp only [firstExceeded_cons]; exact And.imp h hs
+
+private theorem firstLimitFailure_mono {A : Type} {check check' : A -> Option LimitField}
+    (h : forall x, check x = none -> check' x = none) (xs : List A) :
+    firstLimitFailure check xs = none -> firstLimitFailure check' xs = none := by
+  simp only [firstLimitFailure_eq_none_iff]; exact fun hc x hx => h x (hc x hx)
+
+private theorem checkFracFits_mono {L L' : Limits} (hL : LimitsLe L L') (f : RawFraction) :
+    checkFracFits L f = none -> checkFracFits L' f = none := by
+  simp only [checkFracFits_eq_none_iff, FractionFits]
+  exact And.imp (Nat.le_trans . hL.integerBits) (Nat.le_trans . hL.integerBits)
+
+private theorem checkAlgMinPolyFits_mono {L L' : Limits} (hL : LimitsLe L L') (p : AlgMinPoly) :
+    checkAlgMinPolyFits L p = none -> checkAlgMinPolyFits L' p = none := by
+  simp only [checkAlgMinPolyFits_eq_none_iff, <- checkFracFits_eq_none_iff]
+  exact fun h => And.intro (Nat.le_trans h.1 hL.exponent) (fun t ht =>
+    And.intro (Nat.le_trans (h.2 t ht).1 hL.exponent) (checkFracFits_mono hL t.2 (h.2 t ht).2))
+
+/-- Splits a check into its parts and closes each with the lemmas above, from
+`hW : WireLe W W'` and `hF : LimitsLe W.fields W'.fields`. -/
+local macro "check_mono" hW:ident hF:ident : tactic => `(tactic| repeat' with_reducible first
+  | exact id
+  | refine firstExceeded_cons_mono ?_ ?_
+  | refine firstLimitFailure_mono (fun _ => ?_) _
+  | exact checkFracFits_mono $hF _
+  | exact checkAlgMinPolyFits_mono $hF _
+  | exact exceeds_mono _ (LimitsLe.inputBytes $hF) _
+  | exact exceeds_mono _ (LimitsLe.integerBits $hF) _
+  | exact exceeds_mono _ (LimitsLe.exponent $hF) _
+  | exact exceeds_mono _ (WireLe.bitCount $hW) _
+  | exact exceeds_mono _ (WireLe.primeBits $hW) _
+  | exact exceeds_mono _ (WireLe.guardBits $hW) _
+  | exact exceeds_mono _ (WireLe.iterations $hW) _
+  | exact Reval.over_mono _ _ _ _ _ (WireLe.limits $hW))
+
+private theorem erasedPoly_checkClassFits_mono {W W' : WireLimits} (hW : WireLe W W')
+    (p : ErasedPoly) : p.checkClassFits W = none -> p.checkClassFits W' = none := by
+  have hF := fields_mono hW
+  cases p with
+  | numberField mp emb =>
+    cases emb <;> (dsimp only [ErasedPoly.checkClassFits, Option.bind]; check_mono hW hF)
+  | _ => dsimp only [ErasedPoly.checkClassFits]; check_mono hW hF
+
+private theorem checkClassFits_mono (M : Reval) {W W' : WireLimits} (hW : WireLe W W')
+    (v : Part1Value) : v.checkClassFits M W = none -> v.checkClassFits M W' = none := by
+  have hF := fields_mono hW
+  refine firstExceeded_cons_mono ?_
+    (firstExceeded_cons_mono (exceeds_mono _ hW.limits.depth _) id)
+  cases v with
+  | polynomial p => exact erasedPoly_checkClassFits_mono hW p
+  | algebraic fl _ => cases fl <;> (dsimp only [Part1Value.checkFields]; check_mono hW hF)
+  | _ => dsimp only [Part1Value.checkFields]; check_mono hW hF
+
+private theorem checkRecheck_mono (M : Reval) {L L' : Limits} (hL : LimitsLe L L')
+    (v : Part1Value) : v.checkRecheck M L = none -> v.checkRecheck M L' = none := by
+  unfold Part1Value.checkRecheck
+  cases v.revalItem with
+  | none => exact id
+  | some x => exact M.recheck_mono L L' x hL
+
+/-! ## Whole-value monotonicity -/
+
+private theorem decodeErasedPoly_mono (M : Reval) {W W' : WireLimits} (hW : WireLe W W')
+    {b b' : Storage} (hb : BudgetLe b b') (bs : List Byte) :
+    StateDecMono (decodeErasedPoly M W b bs) (decodeErasedPoly M W' b' bs) := by
+  have hF := fields_mono hW
+  refine decMono_bind_state (decMono_refl _) (fun pr => ?_)
+  cases pr.1 with
+  | rationals =>
+    exact stateDecMono_map (fun x => ErasedPoly.rationals x.1 x.2.1 x.2.2)
+      (decodePolyTail_mono hF _ _ (fun _ _ r _ => decodeFraction_decMono hF.integerBits true r)
+        ratCost hb pr.2)
+  | primeField =>
+    exact decMono_bind_state (readNatBits_decMono hW.primeBits pr.2) (fun pm =>
+      stateDecMono_dite _ (fun hm =>
+        decMono_bind_state (within_mono (M.recheck_mono _ _ _ hW.limits)) (fun _ =>
+          charge_bind_state_mono _ hb (fun _ _ hb0 =>
+            stateDecMono_map (fun x => ErasedPoly.primeField pm.1 hm x.1 x.2.1 x.2.2)
+              (decodePolyTail_mono hF _ _
+                (fun _ _ r _ => decodeModCoeff_mono hF.integerBits pm.1 r) _ hb0 pm.2)))))
+  | numberField =>
+    exact decMono_bind_state (decodeAlgMinPoly_mono hF .nodes hb.1 pr.2) (fun pmp =>
+      decMono_bind_state (decodeEmbedding_mono hF pmp.2) (fun pe =>
+        decMono_bind_state (within_mono (M.recheck_mono _ _ _ hW.limits)) (fun _ =>
+          charge_bind_state_mono _ hb (fun _ _ hb0 =>
+            stateDecMono_map (fun x => ErasedPoly.numberField pmp.1 pe.1 x.1 x.2.1 x.2.2)
+              (decodePolyTail_mono hF _ _ (fun _ _ r hn => decodeNfCoeff_mono hF hn pmp.1.deg r)
+                nfCoeffCost hb0 pe.2)))))
+  | integers =>
+    exact stateDecMono_map (fun x => ErasedPoly.integers x.1 x.2.1 x.2.2)
+      (decodePolyTail_mono hF _ _ (fun _ _ r _ => decodeInt_decMono hF.integerBits true r)
+        _ hb pr.2)
+  | residueRing =>
+    exact decMono_bind_state (readNatBits_decMono hF.integerBits pr.2) (fun pm =>
+      stateDecMono_dite _ (fun hm =>
+        charge_bind_state_mono _ hb (fun _ _ hb0 =>
+          stateDecMono_map (fun x => ErasedPoly.residueRing pm.1 hm x.1 x.2.1 x.2.2)
+            (decodePolyTail_mono hF _ _
+              (fun _ _ r _ => decodeModCoeff_mono hF.integerBits pm.1 r) _ hb0 pm.2))))
+
+private theorem readAlgebraic_mono {W W' : WireLimits} (hW : WireLe W W') {n1 n2 : Nat}
+    (hn : n1 <= n2) (fl : AlgFlavor) (bs : List Byte) :
+    DecMono (readAlgebraic W n1 fl bs) (readAlgebraic W' n2 fl bs) := by
+  have hF := fields_mono hW
+  refine decMono_bind ?_ (fun pmp => decMono_map _ (readSize_decMono .exponent hF.exponent pmp.2))
+  cases fl
+  { exact decodeAlgMinPoly_mono hF .nodes hn bs }
+  { exact decodeAlgMinPoly_mono hF .nodes hn bs }
+  { exact decodeAlgMinPoly_mono hF .inputBytes hF.inputBytes bs }
+  { exact decodeAlgMinPoly_mono hF .inputBytes hF.inputBytes bs }
+
+private theorem readBits_mono {W W' : WireLimits} (hW : WireLe W W') (bs : List Byte) :
+    DecMono (readBits W bs) (readBits W' bs) :=
+  decMono_bind (readSize_decMono .integerBits hW.bitCount bs) (fun _ => decMono_refl _)
+
+private theorem readPrecision_mono {W W' : WireLimits} (hW : WireLe W W') (bs : List Byte) :
+    DecMono (readPrecision W bs) (readPrecision W' bs) :=
+  have hB := hW.limits.integerBits
+  decMono_bind (readBits_mono hW bs) (fun pb =>
+    decMono_bind (decMono_refl _) (fun pm =>
+      decMono_bind (decodeFraction_decMono hB false pm.2) (fun pa =>
+        decMono_bind (decodeFraction_decMono hB false pa.2) (fun pr =>
+          decMono_bind (readSize_decMono .integerBits hW.guardBits pr.2) (fun pig =>
+            decMono_bind (readSize_decMono .integerBits
+              (Nat.sub_le_sub_right hW.bitCount pb.1.1) pig.2) (fun pmg =>
+                decMono_map _ (readSize_decMono .integerBits hW.iterations pmg.2)))))))
+
+private theorem readRealBall_mono {W W' : WireLimits} (hW : WireLe W W') (bs : List Byte) :
+    DecMono (readRealBall W bs) (readRealBall W' bs) :=
+  have hB := hW.limits.integerBits
+  decMono_bind (decodeFraction_decMono hB false bs) (fun plo =>
+    decMono_bind (decodeFraction_decMono hB false plo.2) (fun _ =>
+      decMono_dite _ (fun _ =>
+        decMono_bind (decMono_refl _) (fun pg =>
+          decMono_bind (readBits_mono hW pg.2) (fun pb =>
+            decMono_bind (readSize_decMono .integerBits hW.bitCount pb.2) (fun pw =>
+              decMono_dite _ (fun _ =>
+                decMono_bind (readSize_decMono .integerBits hW.bitCount pw.2) (fun _ =>
+                  decMono_refl _))))))))
+
+private theorem readComplexBall_mono {W W' : WireLimits} (hW : WireLe W W') (bs : List Byte) :
+    DecMono (readComplexBall W bs) (readComplexBall W' bs) :=
+  have hB := hW.limits.integerBits
+  decMono_bind (decodeFraction_decMono hB false bs) (fun prlo =>
+    decMono_bind (decodeFraction_decMono hB false prlo.2) (fun prhi =>
+      decMono_bind (decodeFraction_decMono hB false prhi.2) (fun pilo =>
+        decMono_bind (decodeFraction_decMono hB false pilo.2) (fun _ =>
+          decMono_dite _ (fun _ =>
+            decMono_bind (decMono_refl _) (fun pg =>
+              decMono_bind (readBits_mono hW pg.2) (fun pb =>
+                decMono_bind (readSize_decMono .integerBits hW.bitCount pb.2) (fun pw =>
+                  decMono_dite _ (fun _ =>
+                    decMono_bind (readSize_decMono .integerBits hW.bitCount pw.2) (fun prb =>
+                      decMono_bind (readSize_decMono .integerBits hW.bitCount prb.2) (fun _ =>
+                        decMono_refl _)))))))))))
+
+private theorem readRoundedReal_mono {W W' : WireLimits} (hW : WireLe W W') (bs : List Byte) :
+    DecMono (readRoundedReal W bs) (readRoundedReal W' bs) :=
+  decMono_bind (decodeFraction_decMono hW.limits.integerBits false bs) (fun _ =>
+    decMono_bind (decMono_refl _) (fun pm =>
+      decMono_bind (readBits_mono hW pm.2) (fun _ => decMono_refl _)))
+
+private theorem readScope_mono {W W' : WireLimits} (hW : WireLe W W') {n1 n2 : Nat}
+    (hn : n1 <= n2) (bs : List Byte) :
+    DecMono (readScope W n1 bs) (readScope W' n2 bs) :=
+  decMono_bind (readSize_decMono .nodes hn bs) (fun pn =>
+    decMono_bind (decodeScopeEntries_mono (fields_mono hW) none pn.1 pn.2) (fun _ =>
+      decMono_refl _))
+
+private theorem readFields_mono {W W' : WireLimits} (hW : WireLe W W') {n1 n2 : Nat}
+    (hn : n1 <= n2) (tag : Byte) (bs : List Byte) :
+    DecMono (readFields W n1 tag bs) (readFields W' n2 tag bs) := by
+  have hin := decodeByteSeq_decMono .inputBytes hW.limits.inputBytes
+  refine decMono_ite _ (decMono_map _ (decodeFraction_decMono hW.limits.integerBits false bs)) <|
+    decMono_ite _ (decMono_refl _) <|
+    decMono_ite _ (decMono_map _ (decodeIdent_decMono .inputBytes hW.limits.inputBytes bs)) <|
+    decMono_ite _ (decMono_refl _) <| decMono_ite _ (decMono_refl _) <|
+    decMono_ite _ (decMono_refl _) <|
+    decMono_ite _ (decMono_bind (decMono_refl _) (fun _ =>
+      decMono_bind (decMono_refl _) (fun pe => decMono_map _ (hin pe.2)))) <|
+    decMono_ite _ (decMono_bind (decMono_refl _) (fun pc => decMono_map _ (hin pc.2))) <|
+    decMono_ite _ (readPrecision_mono hW bs) <| decMono_ite _ (readRealBall_mono hW bs) <|
+    decMono_ite _ (readComplexBall_mono hW bs) <| decMono_ite _ (readRoundedReal_mono hW bs) <|
+    decMono_ite _ (readScope_mono hW hn bs) ?_
+  cases AlgFlavor.ofTag? tag with
+  | some fl => exact readAlgebraic_mono hW hn fl bs
+  | none =>
+    cases StructuredKind.ofTag? tag with
+    | some _ => exact decMono_map _ (hin bs)
+    | none => exact decMono_refl _
+
+private theorem admit_mono (M : Reval) {W W' : WireLimits} (hW : WireLe W W')
+    {b b' : Storage} (hb : BudgetLe b b') (v : Part1Value) (rem : List Byte) :
+    StateDecMono ((admit M W b v).map fun b1 => (v, b1, rem))
+      ((admit M W' b' v).map fun b1 => (v, b1, rem)) := by
+  unfold admit
+  cases hc : v.checkClassFits M W with
+  | some _ => exact stateDecMono_rl
+  | none =>
+    cases hr : v.checkRecheck M W.toLimits with
+    | some _ => exact stateDecMono_rl
+    | none =>
+      rw [checkClassFits_mono M hW v hc, checkRecheck_mono M hW.limits v hr]
+      exact charge_map_state_mono _ v rem hb
+
+public theorem decodeValue_mono (M : Reval) {W W' : WireLimits} (hW : WireLe W W')
+    {b b' : Storage} (hb : BudgetLe b b') (bs : List Byte) :
+    StateDecMono (decodeValue M W b bs) (decodeValue M W' b' bs) := by
+  cases bs with
+  | nil => exact stateDecMono_refl _
+  | cons tag rest =>
+    dsimp only [decodeValue]
+    cases ReservedSlot.ofTag? tag with
+    | some _ => exact stateDecMono_refl _
+    | none =>
+      dsimp only
+      split
+      { exact stateDecMono_map Part1Value.polynomial (decodeErasedPoly_mono M hW hb rest) }
+      { exact decMono_bind_state (readFields_mono hW hb.1 tag rest)
+          (fun p => admit_mono M hW hb p.1 p.2) }
+
+public theorem decodeBody_mono (M : Reval) {L L' : Limits} (hL : LimitsLe L L')
+    (bs : List Byte) : DecMono (decodeBody M L bs) (decodeBody M L' bs) := by
+  unfold decodeBody
+  have hbud : BudgetLe (Storage.mk L.maxNodes L.maxStorageBytes)
+      (Storage.mk L'.maxNodes L'.maxStorageBytes) := And.intro hL.nodes hL.storageBytes
+  have hv := decodeValue_mono M (wireLimits_mono hL) hbud bs
+  cases h : decodeValue M (wireLimits L) (Storage.mk L.maxNodes L.maxStorageBytes) bs with
+  | ok p => cases hv.1 p.1 p.2.1 p.2.2 h with | intro _ h1 => rw [h1.1]; exact decMono_refl _
+  | error e =>
+    cases e with
+    | invalid => rw [hv.2.1 h]; exact decMono_refl _
+    | unverified => rw [hv.2.2.1 h]; exact decMono_refl _
+    | unsupported => rw [hv.2.2.2 h]; exact decMono_refl _
+    | resourceLimit _ => exact decMono_rl
+
+public theorem decode_mono (M : Reval) {L L' : Limits} (hL : LimitsLe L L') (bs : List Byte) :
+    DecMono (decode M L bs) (decode M L' bs) := by
+  match bs with
+  | [] | [_] => exact decMono_refl _
+  | _ :: tag :: rest =>
+    refine decMono_bind (decMono_refl _) (fun _ => ?_)
+    cases ReservedSlot.ofTag? tag with
+    | some _ => exact decMono_refl _
+    | none =>
+      exact decMono_bind (decMono_refl _) (fun _ =>
+        decMono_bind (need_resourceLimit_mono (Nat.le_trans . hL.inputBytes) .inputBytes)
+          (fun _ => decodeBody_mono M hL (tag :: rest)))
+
+public theorem decodeStored_mono (M : Reval) {L L' : Limits} (hL : LimitsLe L L')
+    (verify : Part1Value -> Bool) (bs : List Byte) :
+    DecMono (decodeStored M L verify bs) (decodeStored M L' verify bs) := by
+  match bs with
+  | [] | [_] | [_, _] => exact decMono_refl _
+  | _ :: k :: tag :: rest =>
+    refine decMono_bind (decMono_refl _) (fun _ => ?_)
+    cases StoredKind.ofByte k with
+    | none => exact decMono_refl _
+    | some _ =>
+      cases ReservedSlot.ofTag? tag with
+      | some _ => exact decMono_refl _
+      | none =>
+        exact decMono_bind (decMono_refl _) (fun _ =>
+          decMono_bind (need_resourceLimit_mono (Nat.le_trans . hL.inputBytes) .inputBytes)
+            (fun _ => decMono_bind (decodeBody_mono M hL (tag :: rest)) (fun _ => decMono_refl _)))
 
 end Kalyx.Proofs.Encoding.Monotonicity
