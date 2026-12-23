@@ -1591,10 +1591,11 @@ the [order for every kind](#receiving-checks-limits-and-error-mapping):
   into a buffer of its own, which `max_input_bytes` bounds when the payload has a
   length, and reads the fields once as the decoder does, so both sides make the same
   checks in the same order. There are two exceptions. The code of a `truth` and an
-  `evidence` is neither read again nor charged here. The fields of a
-  `complex-algebraic` are written and read twice, with the charges of both passes, and
-  between the two a real irrational one isolates all roots of its polynomial to find
-  the index of the wire, for two units for the ring and the charges of the isolation.
+  `evidence`, and the codes that a `query` and a `relation` have before the length, are
+  neither read again nor charged here. The fields of a `complex-algebraic` are written
+  and read twice, with the charges of both passes, and between the two a real
+  irrational one isolates all roots of its polynomial to find the index of the wire,
+  for two units for the ring and the charges of the isolation.
   Writing charges one unit per node and per entry of a scope, one per variable of the
   ring for each term of a polynomial in several variables, and $W(x)$, stated below,
   for each integer. For a real irrational root of `complex-roots` the index is counted
@@ -1603,7 +1604,8 @@ the [order for every kind](#receiving-checks-limits-and-error-mapping):
   Taking the minimal polynomial out of an irrational algebraic number charges one unit
   per term with the leading one; a rational one charges one unit for a negation, and
   none when it is 0. Reading charges one unit per byte and what the decoder charges
-  for the fractions and the endpoints.
+  for the fractions, for the terms of polynomials in several variables and for the
+  endpoints.
   A `polynomial` is not written twice: each field is compared with its limit in the
   order of the wire, for one unit per written term, also in a minimal polynomial and
   in a coefficient over a number field. Encoding validates no modulus and no minimal
