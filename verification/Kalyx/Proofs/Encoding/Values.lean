@@ -9,12 +9,12 @@ import Mathlib.Util.CountHeartbeats
 
 Exports reusable proofs for:
 * `Storage` algebra and `charge` budget accounting;
-* canonicalization completeness, idempotence, and fixed points across
-  `AlgMinPoly`, `NfCoeff`, `ErasedPoly`, and `Part1Value`;
-* cost positivity, `foldl` cost shift laws, and `0x4E` `ErasedPoly`
-  variable-name costing for zero and constant polynomials;
-* `firstLimitFailure` / `classFits` equivalence lemmas and generous-limit
-  existence (`exists_fits`).
+* canonicalization completeness and fixed points across `AlgMinPoly`, `NfCoeff`
+  and the term lists of `ErasedPoly`;
+* bounds and `foldl` cost shift laws of polynomial term lists with their
+  variable name;
+* `firstLimitFailure` equivalence lemmas and generous limits for fractions and
+  minimal polynomials.
 -/
 
 namespace Kalyx.Proofs.Encoding.Values
@@ -334,96 +334,6 @@ private theorem canonNfTerms_of_canonical {deg : Nat} (ts : List (Prod Nat (NfCo
     unfold canonNfTerms at hih; unfold canonNfTerms
     simp [hcan, hne, hih]
 
-public theorem erasedPoly_canonical_canonicalize (p : ErasedPoly) : p.canonicalize.Canonical := by
-  cases p with
-  | rationals v ts hs => exact canonRatTerms_canonical ts
-  | primeField m hm v ts hs => exact canonModTerms_canonical m hm ts
-  | numberField g mp ri v ts hs =>
-    exact And.intro (algMinPoly_canonical_canonicalize mp) (canonNfTerms_canonical ts)
-  | integers v ts hs => exact canonIntTerms_canonical ts
-  | residueRing m hm v ts hs => exact canonModTerms_canonical m hm ts
-
-public theorem erasedPoly_canonicalize_eq_self (p : ErasedPoly) (h : p.Canonical) :
-    p.canonicalize = p := by
-  cases p with
-  | rationals v ts hs =>
-    dsimp only [ErasedPoly.canonicalize]
-    have ht := canonRatTerms_of_canonical ts h
-    congr
-  | primeField m hm v ts hs =>
-    dsimp only [ErasedPoly.canonicalize]
-    have ht := canonModTerms_of_canonical m ts h
-    congr
-  | numberField g mp ri v ts hs =>
-    cases mp with
-    | mk deg hpos lower hsorted hbd =>
-      dsimp only [ErasedPoly.canonicalize, AlgMinPoly.canonicalize]
-      have hlow : canonRatTerms lower = lower := canonRatTerms_of_canonical lower h.1
-      have ht : canonNfTerms ts = ts := canonNfTerms_of_canonical ts h.2
-      have hfn : forall (l1 l2 : List (Prod Nat RawFraction)) (hl : l1 = l2) (s1 s2) (b1 b2)
-          (t1 t2 : List (Prod Nat (NfCoeff deg))) (ht' : t1 = t2) (st1 st2),
-          ErasedPoly.numberField g (AlgMinPoly.mk deg hpos l1 s1 b1) ri v t1 st1 =
-          ErasedPoly.numberField g (AlgMinPoly.mk deg hpos l2 s2 b2) ri v t2 st2 := by
-        intro _ _ hl; subst hl; intro _ _ _ _ _ _ ht'; subst ht'; intro _ _; rfl
-      exact hfn _ _ hlow _ _ _ _ _ _ ht _ _
-  | integers v ts hs =>
-    dsimp only [ErasedPoly.canonicalize]
-    have ht := canonIntTerms_of_canonical ts h
-    congr
-  | residueRing m hm v ts hs =>
-    dsimp only [ErasedPoly.canonicalize]
-    have ht := canonModTerms_of_canonical m ts h
-    congr
-
-public theorem part1Value_canonical_canonicalize (v : Part1Value) : v.canonicalize.Canonical := by
-  cases v with
-  | number f => exact f.reduced_reduce
-  | polynomial p => exact erasedPoly_canonical_canonicalize p
-  | algebraic fl a => exact And.intro (algMinPoly_canonical_canonicalize a.minPoly) rfl
-  | realBall lo hi _ _ _ _ _ _ => exact And.intro lo.reduced_reduce hi.reduced_reduce
-  | complexBall rlo rhi ilo ihi _ _ _ _ _ _ _ =>
-    exact And.intro rlo.reduced_reduce (And.intro rhi.reduced_reduce
-      (And.intro ilo.reduced_reduce ihi.reduced_reduce))
-  | roundedReal val _ _ _ => exact val.reduced_reduce
-  | _ => trivial
-
-public theorem part1Value_canonicalize_eq_self (v : Part1Value) (h : v.Canonical) :
-    v.canonicalize = v := by
-  cases v with
-  | number f =>
-    dsimp only [Part1Value.canonicalize]
-    rw [RawFraction.reduce_eq_self f h]
-  | polynomial p =>
-    dsimp only [Part1Value.canonicalize]
-    rw [erasedPoly_canonicalize_eq_self p h]
-  | algebraic fl a =>
-    cases a with
-    | mk mp ri hint =>
-      dsimp only [Part1Value.canonicalize, AlgNumber.canonicalize]
-      have hmp := algMinPoly_canonicalize_eq_self mp h.1
-      have hhi : hint = none := h.2
-      rw [hmp, hhi]
-  | realBall lo hi _ _ _ _ _ _ =>
-    dsimp only [Part1Value.canonicalize]
-    have h1 := RawFraction.reduce_eq_self lo h.1
-    have h2 := RawFraction.reduce_eq_self hi h.2
-    congr
-  | complexBall rlo rhi ilo ihi _ _ _ _ _ _ _ =>
-    dsimp only [Part1Value.canonicalize]
-    have h1 := RawFraction.reduce_eq_self rlo h.1
-    have h2 := RawFraction.reduce_eq_self rhi h.2.1
-    have h3 := RawFraction.reduce_eq_self ilo h.2.2.1
-    have h4 := RawFraction.reduce_eq_self ihi h.2.2.2
-    congr
-  | roundedReal val _ _ _ =>
-    dsimp only [Part1Value.canonicalize]
-    rw [RawFraction.reduce_eq_self val h]
-  | _ => rfl
-
-public theorem part1Value_canonicalize_idem (v : Part1Value) :
-    v.canonicalize.canonicalize = v.canonicalize :=
-  part1Value_canonicalize_eq_self v.canonicalize (part1Value_canonical_canonicalize v)
-
 public theorem part1Value_kind_canonicalize (v : Part1Value) :
     v.canonicalize.kind = v.kind := by
   cases v <;> rfl
@@ -433,7 +343,7 @@ public theorem part1Value_tag_canonicalize (v : Part1Value) :
   unfold Part1Value.tag
   rw [part1Value_kind_canonicalize]
 
-/-! ## Cost positivity and ErasedPoly variable-name costing -/
+/-! ## Cost positivity and variable-name costing of term lists -/
 
 public theorem ratBytes_ge_four (f : RawFraction) : 4 <= ratBytes f := by
   unfold ratBytes
@@ -490,12 +400,6 @@ public theorem polyTermsCost_bounds {C : Type} (len : Nat) (costC : C -> Storage
       simp only [storageAdd, polyTermCost, List.length_cons]
       exact And.intro (by omega) (And.intro (by omega) (by omega))
 
-public theorem nfCoeffCost_bounds {deg : Nat} (c : NfCoeff deg) :
-    1 <= (nfCoeffCost c).nodes /\
-    4 <= (nfCoeffCost c).bytes /\
-    c.terms.length <= (nfCoeffCost c).nodes :=
-  polyTermsCost_bounds 1 ratCost (fun f => And.intro (Nat.le_refl 1) (ratBytes_ge_four f)) c.terms
-
 private theorem storageAdd_nodes (a b : Storage) : (storageAdd a b).nodes = a.nodes + b.nodes := rfl
 private theorem storageAdd_bytes (a b : Storage) : (storageAdd a b).bytes = a.bytes + b.bytes := rfl
 
@@ -547,43 +451,6 @@ public theorem len_le_polyTermsCost_add_nameCost {C : Type} (len : Nat) (costC :
         have htail := foldl_term_bytes_ge_len len costC rest (Exists.intro u (And.intro htl hu.2))
         omega }
 
-public theorem algMinPolyCost_bounds (p : AlgMinPoly) :
-    1 <= (algMinPolyCost p).nodes /\
-    4 <= (algMinPolyCost p).bytes /\
-    p.lower.length <= (algMinPolyCost p).nodes - (polyTermCost 1 (Storage.mk 1 5) p.deg).nodes := by
-  have hlower : forall (ts : List (Prod Nat RawFraction)),
-      ts.length <= (ts.foldl (fun acc t =>
-        storageAdd acc (storageAdd (polyTermCost 1 (ratCost t.2) t.1) (Storage.mk 1 4)))
-        storageZero).nodes := by
-    intro ts
-    induction ts with
-    | nil => simp [storageZero]
-    | cons t rest ih =>
-      simp only [List.foldl_cons, storageAdd_zero_left, List.length_cons]
-      rw [foldl_storageAdd_shift, storageAdd_nodes, storageAdd_nodes]
-      have h1 : (Storage.mk 1 4).nodes = 1 := rfl
-      omega
-  unfold algMinPolyCost
-  rw [foldl_storageAdd_shift, storageAdd_nodes, storageAdd_bytes, storageAdd_zero_left]
-  have hl := hlower p.lower
-  have h1 : 1 <= (polyTermCost 1 (Storage.mk 1 5) p.deg).nodes := by
-    simp [polyTermCost, storageAdd]
-  have h2 : 4 <= (polyTermCost 1 (Storage.mk 1 5) p.deg).bytes := by
-    simp [polyTermCost, storageAdd]
-  exact And.intro (by omega) (And.intro (by omega) (by omega))
-
-public theorem ringHeaderCost_nodes_pos (p : ErasedPoly) :
-    1 <= (ringHeaderCost p).nodes /\ 4 <= (ringHeaderCost p).bytes := by
-  cases p with
-  | rationals _ _ _ => dsimp only [ringHeaderCost]; decide
-  | primeField m _ _ _ _ => simp [ringHeaderCost, natBytes]
-  | numberField g mp ri _ _ _ =>
-    have hmp := algMinPolyCost_bounds mp
-    simp only [ringHeaderCost, storageAdd]
-    exact And.intro (by omega) (by omega)
-  | integers _ _ _ => dsimp only [ringHeaderCost]; decide
-  | residueRing m _ _ _ _ => simp [ringHeaderCost, natBytes]
-
 private theorem poly_cost_from_parts {C : Type} (hdr : Storage) (len : Nat)
     (costC : C -> Storage) (ts : List (Prod Nat C))
     (hh : 1 <= hdr.nodes /\ 4 <= hdr.bytes)
@@ -595,65 +462,6 @@ private theorem poly_cost_from_parts {C : Type} (hdr : Storage) (len : Nat)
   simp only [storageAdd] at hln
   simp only [storageAdd]
   exact And.intro (by omega) (And.intro (by omega) (by omega))
-
-public theorem erasedPoly_cost_bounds (p : ErasedPoly) :
-    2 <= p.cost.nodes /\ p.var.bytes.length <= p.cost.bytes /\ 4 <= p.cost.bytes := by
-  have hh := ringHeaderCost_nodes_pos p
-  cases p with
-  | rationals v ts _ => exact poly_cost_from_parts _ v.bytes.length ratCost ts hh (fun f => And.intro (Nat.le_refl 1) (ratBytes_ge_four f))
-  | primeField m _ v ts _ => exact poly_cost_from_parts _ v.bytes.length (fun r => Storage.mk 1 (natBytes r)) ts hh (fun r => And.intro (Nat.le_refl 1) (by simp [natBytes]))
-  | numberField g mp ri v ts _ => exact poly_cost_from_parts _ v.bytes.length nfCoeffCost ts hh (fun c => And.intro (nfCoeffCost_bounds c).1 (nfCoeffCost_bounds c).2.1)
-  | integers v ts _ => exact poly_cost_from_parts _ v.bytes.length (fun z => Storage.mk 1 (intBytes z)) ts hh (fun z => And.intro (Nat.le_refl 1) (by simp [intBytes]))
-  | residueRing m _ v ts _ => exact poly_cost_from_parts _ v.bytes.length (fun r => Storage.mk 1 (natBytes r)) ts hh (fun r => And.intro (Nat.le_refl 1) (by simp [natBytes]))
-
-public theorem scopeCost_bounds (es : List (Prod Ident (List UInt8))) :
-    1 <= (scopeCost es).nodes /\ 8 <= (scopeCost es).bytes /\
-    es.length + 1 = (scopeCost es).nodes := by
-  unfold scopeCost
-  rw [foldl_storageAdd_shift, storageAdd_nodes, storageAdd_bytes]
-  have hlen : forall xs : List (Prod Ident (List UInt8)),
-      (xs.foldl (fun acc e => storageAdd acc (Storage.mk 1 (8 + e.1.bytes.length + e.2.length)))
-        storageZero).nodes = xs.length := by
-    intro xs
-    induction xs with
-    | nil => rfl
-    | cons e rest ih =>
-      simp only [List.foldl_cons, storageAdd_zero_left, List.length_cons]
-      rw [foldl_storageAdd_shift, storageAdd_nodes, ih]
-      change 1 + rest.length = rest.length + 1
-      omega
-  rw [hlen]
-  dsimp only
-  exact And.intro (by omega) (And.intro (by omega) (by omega))
-
-public theorem part1Value_cost_pos (v : Part1Value) :
-    1 <= v.cost.nodes /\ 4 <= v.cost.bytes := by
-  cases v with
-  | number f => exact And.intro (Nat.le_refl 1) (ratBytes_ge_four f)
-  | polynomial p =>
-    have hp := erasedPoly_cost_bounds p
-    dsimp only [Part1Value.cost]
-    exact And.intro (by omega) hp.2.2
-  | binary64 _ => dsimp only [Part1Value.cost]; decide
-  | algebraic _ a =>
-    have hmp := algMinPolyCost_bounds a.minPoly
-    simp only [Part1Value.cost, storageAdd]
-    exact And.intro (by omega) (by omega)
-  | symbol x => simp [Part1Value.cost]; omega
-  | constant _ => dsimp only [Part1Value.cost]; decide
-  | truth _ => dsimp only [Part1Value.cost]; decide
-  | evidence _ => dsimp only [Part1Value.cost]; decide
-  | query _ _ bs => simp [Part1Value.cost]; omega
-  | relation _ bs => simp [Part1Value.cost]; omega
-  | precision bits _ _ gb => simp [Part1Value.cost]; omega
-  | realBall lo hi _ _ _ _ _ _ => simp [Part1Value.cost, storageAdd]; omega
-  | complexBall rlo rhi ilo ihi _ _ _ _ _ _ _ => simp [Part1Value.cost, storageAdd]; omega
-  | roundedReal val _ _ _ => simp [Part1Value.cost, storageAdd]; omega
-  | assumptionScope es _ =>
-    have hs := scopeCost_bounds es
-    dsimp only [Part1Value.cost]
-    exact And.intro hs.1 (by omega)
-  | structured _ bs => simp [Part1Value.cost]; omega
 
 /-! ## Per-field `classFits` characterization and generous limits -/
 
@@ -753,128 +561,5 @@ private theorem checkAlgMinPolyFits_generous (p : AlgMinPoly) (n : Nat)
   have hf : fracBound t.2 <= n := by omega
   have hcf := (checkFracFits_eq_none_iff (limitsGenerous n) t.2).mp (checkFracFits_generous t.2 n hf)
   exact And.intro (by simp [limitsGenerous]; omega) hcf
-
-private def erasedPolyBound : ErasedPoly -> Nat
-  | .rationals v ts _ =>
-    max v.bytes.length (listMax (fun t => max t.1 (fracBound t.2)) ts)
-  | .primeField p _ v ts _ =>
-    max p.size (max v.bytes.length (listMax (fun t => max t.1 t.2.size) ts))
-  | .numberField g mp ri v ts _ =>
-    max g.bytes.length (max (algMinPolyBound mp) (max ri (max v.bytes.length
-      (listMax (fun t => max t.1 (listMax (fun u => max u.1 (fracBound u.2)) t.2.terms)) ts))))
-  | .integers v ts _ =>
-    max v.bytes.length (listMax (fun t => max t.1 t.2.natAbs.size) ts)
-  | .residueRing m _ v ts _ =>
-    max m.size (max v.bytes.length (listMax (fun t => max t.1 t.2.size) ts))
-
-private theorem erasedPoly_checkClassFits_generous (p : ErasedPoly) (n : Nat)
-    (h : erasedPolyBound p <= n) :
-    p.checkClassFits (limitsGenerous n) = none := by
-  cases p with
-  | rationals v ts _ =>
-    dsimp only [erasedPolyBound] at h
-    dsimp only [ErasedPoly.checkClassFits, limitsGenerous]
-    simp only [Nat.not_lt.mpr (by omega : v.bytes.length <= n), ite_false, firstLimitFailure_eq_none_iff]
-    intro t ht; have hm := le_listMax (fun u => max u.1 (fracBound u.2)) ts t ht
-    simp only [Nat.not_lt.mpr (by omega : t.1 <= n), ite_false]
-    exact checkFracFits_generous t.2 n (by omega)
-  | primeField m _ v ts _ =>
-    dsimp only [erasedPolyBound] at h
-    dsimp only [ErasedPoly.checkClassFits, limitsGenerous]
-    simp only [Nat.not_lt.mpr (by omega : m.size <= n), Nat.not_lt.mpr (by omega : v.bytes.length <= n),
-      ite_false, firstLimitFailure_eq_none_iff]
-    intro t ht; have hm := le_listMax (fun u => max u.1 u.2.size) ts t ht
-    simp [Nat.not_lt.mpr (by omega : t.1 <= n), Nat.not_lt.mpr (by omega : t.2.size <= n)]
-  | numberField g mp ri v ts _ =>
-    dsimp only [erasedPolyBound] at h
-    dsimp only [ErasedPoly.checkClassFits]
-    rw [checkAlgMinPolyFits_generous mp n (by omega)]
-    dsimp only [limitsGenerous]
-    simp only [Nat.not_lt.mpr (by omega : g.bytes.length <= n), Nat.not_lt.mpr (by omega : ri <= n),
-      Nat.not_lt.mpr (by omega : v.bytes.length <= n), ite_false, firstLimitFailure_eq_none_iff]
-    intro t ht
-    have hm1 := le_listMax (fun x => max x.1 (listMax (fun u => max u.1 (fracBound u.2)) x.2.terms)) ts t ht
-    simp only [Nat.not_lt.mpr (by omega : t.1 <= n), ite_false, firstLimitFailure_eq_none_iff]
-    intro u hu; have hm2 := le_listMax (fun x => max x.1 (fracBound x.2)) t.2.terms u hu
-    simp only [Nat.not_lt.mpr (by omega : u.1 <= n), ite_false]
-    exact checkFracFits_generous u.2 n (by omega)
-  | integers v ts _ =>
-    dsimp only [erasedPolyBound] at h
-    dsimp only [ErasedPoly.checkClassFits, limitsGenerous]
-    simp only [Nat.not_lt.mpr (by omega : v.bytes.length <= n), ite_false, firstLimitFailure_eq_none_iff]
-    intro t ht; have hm := le_listMax (fun u => max u.1 u.2.natAbs.size) ts t ht
-    simp [Nat.not_lt.mpr (by omega : t.1 <= n), Nat.not_lt.mpr (by omega : t.2.natAbs.size <= n)]
-  | residueRing m _ v ts _ =>
-    dsimp only [erasedPolyBound] at h
-    dsimp only [ErasedPoly.checkClassFits, limitsGenerous]
-    simp only [Nat.not_lt.mpr (by omega : m.size <= n), Nat.not_lt.mpr (by omega : v.bytes.length <= n),
-      ite_false, firstLimitFailure_eq_none_iff]
-    intro t ht; have hm := le_listMax (fun u => max u.1 u.2.size) ts t ht
-    simp [Nat.not_lt.mpr (by omega : t.1 <= n), Nat.not_lt.mpr (by omega : t.2.size <= n)]
-
-private def part1ValueBound : Part1Value -> Nat
-  | .number f => fracBound f
-  | .polynomial p => erasedPolyBound p
-  | .binary64 _ => 0
-  | .algebraic _ a => max (algMinPolyBound a.minPoly) a.rootIndex
-  | .symbol x => x.bytes.length
-  | .constant _ => 0
-  | .truth _ => 0
-  | .evidence _ => 0
-  | .query _ _ bs => bs.length
-  | .relation _ bs => bs.length
-  | .precision bits _ _ gb => max bits gb
-  | .realBall lo hi _ _ bits wb _ _ => max (fracBound lo) (max (fracBound hi) (max bits wb))
-  | .complexBall rlo rhi ilo ihi _ _ _ bits wb _ _ =>
-    max (fracBound rlo) (max (fracBound rhi) (max (fracBound ilo) (max (fracBound ihi) (max bits wb))))
-  | .roundedReal val _ bits _ => max (fracBound val) bits
-  | .assumptionScope es _ => listMax (fun e => max e.1.bytes.length e.2.length) es
-  | .structured _ bs => bs.length
-
-public theorem exists_fits (v : Part1Value) : exists L : Limits, Fits L v := by
-  let n := max (part1ValueBound v) (max v.cost.nodes (max v.cost.bytes ((encodeBody v).length + 1)))
-  refine Exists.intro (limitsGenerous n) (And.intro (And.intro ?_ (And.intro ?_ ?_)) ?_)
-  { unfold Part1Value.classFits
-    have hnone : v.checkClassFits (limitsGenerous n) = none := by
-      have hb : part1ValueBound v <= n := Nat.le_max_left _ _
-      cases v with
-      | number f => exact checkFracFits_generous f n hb
-      | polynomial p => exact erasedPoly_checkClassFits_generous p n hb
-      | binary64 _ | constant _ | truth _ | evidence _ => rfl
-      | algebraic _ a =>
-        dsimp only [part1ValueBound] at hb; dsimp only [Part1Value.checkClassFits]
-        rw [checkAlgMinPolyFits_generous a.minPoly n (by omega)]
-        dsimp only [limitsGenerous]; simp [Nat.not_lt.mpr (by omega : a.rootIndex <= n)]
-      | symbol x =>
-        dsimp only [part1ValueBound] at hb; dsimp only [Part1Value.checkClassFits, limitsGenerous]
-        simp [Nat.not_lt.mpr (by omega : x.bytes.length <= n)]
-      | query _ _ bs | relation _ bs | structured _ bs =>
-        dsimp only [part1ValueBound] at hb; dsimp only [Part1Value.checkClassFits, limitsGenerous]
-        simp [Nat.not_lt.mpr (by omega : bs.length <= n)]
-      | precision bits _ _ gb =>
-        dsimp only [part1ValueBound] at hb; dsimp only [Part1Value.checkClassFits, limitsGenerous]
-        simp [Nat.not_lt.mpr (by omega : bits <= n), Nat.not_lt.mpr (by omega : gb <= n)]
-      | realBall lo hi _ _ bits wb _ _ =>
-        dsimp only [part1ValueBound] at hb; dsimp only [Part1Value.checkClassFits]
-        rw [checkFracFits_generous lo n (by omega), checkFracFits_generous hi n (by omega)]
-        dsimp only [limitsGenerous]; simp [Nat.not_lt.mpr (by omega : bits <= n), Nat.not_lt.mpr (by omega : wb <= n)]
-      | complexBall rlo rhi ilo ihi _ _ _ bits wb _ _ =>
-        dsimp only [part1ValueBound] at hb; dsimp only [Part1Value.checkClassFits]
-        rw [checkFracFits_generous rlo n (by omega), checkFracFits_generous rhi n (by omega),
-          checkFracFits_generous ilo n (by omega), checkFracFits_generous ihi n (by omega)]
-        dsimp only [limitsGenerous]; simp [Nat.not_lt.mpr (by omega : bits <= n), Nat.not_lt.mpr (by omega : wb <= n)]
-      | roundedReal val _ bits _ =>
-        dsimp only [part1ValueBound] at hb; dsimp only [Part1Value.checkClassFits]
-        rw [checkFracFits_generous val n (by omega)]
-        dsimp only [limitsGenerous]; simp [Nat.not_lt.mpr (by omega : bits <= n)]
-      | assumptionScope es _ =>
-        dsimp only [part1ValueBound] at hb; dsimp only [Part1Value.checkClassFits, limitsGenerous]
-        rw [firstLimitFailure_eq_none_iff]; intro e he
-        have hm := le_listMax (fun x => max x.1.bytes.length x.2.length) es e he
-        simp [Nat.not_lt.mpr (by omega : e.1.bytes.length <= n), Nat.not_lt.mpr (by omega : e.2.length <= n)]
-    rw [hnone]; rfl }
-  { simp [limitsGenerous, n] }
-  { simp [limitsGenerous, n] }
-  { simp [limitsGenerous, n] }
 
 end Kalyx.Proofs.Encoding.Values

@@ -146,6 +146,15 @@ storage via `Context::check_storage` at `LimitScope::Value`:
 | `RealBall::enclose_sin` / `enclose_cos` / `enclose_tan` | `storage_cost` + `width` + wide check (`above`); otherwise `2 * pi_run` + midpoint division + `1` unit for rounding `k` + range reduction + `TrigSeries` + `enclose` + `[-1, 1]` clamp + `from_bounds` (`enclose_tan` runs `sin_run`, `cos_run`, and `RealBall::divide`). |
 | `ComplexBall` elementary kernels | Operand `storage_cost` plus the exact charges of the real and complex interval and elementary sub-kernels invoked along the branch. |
 
+A numerical value costs what its rational fields cost plus a constant: the bits,
+guards, iteration cap, rounding mode, relation, guarantee and method have a fixed
+width and are not charged. `Precision` costs $(1, 1)$ plus its two tolerances, and
+`RoundedReal` $(1, 1)$ plus its value. The answers of the numerical commands stored
+as values cost $(1, 1)$ plus their ball, as `NumericResult` does: a `real-ball`
+(wire tag `0x41`) $(2, 2)$ plus two endpoints and a `complex-ball` (`0x42`) $(3, 3)$
+plus four endpoints. The formulas of these two are fixed ahead of the encoding of
+values; the answer types have no `StorageCost` yet.
+
 ## Evaluation framework and result types
 
 The evaluation framework (`src/numerical/framework.rs`) and numerical result

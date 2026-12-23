@@ -168,6 +168,28 @@ and are never renumbered or reused.
     unchanged at `(1, 4)` for the zero polynomial (preserving the release 0.2
     polynomial contract formula for bare polynomials without an embedded
     value-layer parent header).
+- **Storage cost of the other kinds.** A `Value` costs what its payload costs,
+  without an envelope of its own. Each formula has its home in the contract of the
+  component that owns the payload: the term kinds, `number`, `constant` and
+  `symbol` in the [architecture](../../architecture.md#storage-bytes) and the
+  [terms contract](../terms/contract.md); the results of the
+  [algebra](../algebra/contract.md#storage-cost-of-a-stored-result); the root kinds,
+  `field-element` and the algebraic numbers in the
+  [real-roots contract](../real-roots/contract.md) and `number-field` in the
+  [numbers contract](../numbers/contract.md); `real-set` and `relation` in the
+  [real-sets contract](../real-sets/contract.md); `function-value` and `series` in
+  the [functions contract](../functions/contract.md); `query` and
+  `assumption-scope` in the
+  [assumptions contract](../assumptions/contract.md#storage-cost-and-work-charging);
+  the multivariate ring and polynomial in the
+  [multivariate contract](../multivariate/contract.md#rules); `evidence` in the
+  [shared result types](../shared-results/contract.md#values); and the numerical
+  kinds in the [numerical contract](../numerical/contract.md#charging-formulas).
+  `truth` costs `(1, 1)` and `binary64` `(1, 8)`, and the collection kinds have
+  their [formulas](#storage-cost-formulas) below. The
+  [specification of the encoding](../encoding/contract.md#formal-specification-partition)
+  states the formulas of 16 kinds and takes those of the kinds with an opaque
+  payload as a parameter.
 - **No nested polynomial rings in 0.3.** No value kind in release 0.3 uses
   `PolynomialRing<K>` or `MultivariateRing<K>` as its coefficient ring
   (`multivariate-ring` and `multivariate-polynomial` are over `Rationals`, and
