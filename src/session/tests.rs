@@ -2532,6 +2532,18 @@ struct Drawn {
     fails: bool,
 }
 
+/// A session with the bindings and the version of `session`.
+fn copy_of(session: &Session) -> Session {
+    let mut copy = Session::new();
+    for name in session.bindings.names() {
+        let value = session.bindings.get(name).unwrap().clone();
+        let change = super::Change::Bind(String::from(name), value);
+        copy.bindings.apply(change);
+    }
+    copy.version = session.version;
+    copy
+}
+
 /// The operations without a session that a random session runs, by themselves
 /// or in `session-set`: `eval` and `simplify`, two on expressions in `x`, and
 /// one for each nested category. Each comes with the names that `session-set`
@@ -2543,7 +2555,7 @@ fn draw_stateless(rng: &mut SplitMix64) -> (RequestTexts<'static>, &'static [&'s
     const NUMBER: &[&str] = &["a", "b"];
     const TERM: &[&str] = &["c"];
     const OTHER: &[&str] = &["p", "q"];
-    match rng.below(10) {
+    match rng.below(11) {
         0..3 => {
             // One in 24 names a value that is no expression.
             let named = rng.below(24) == 0;
@@ -2571,16 +2583,16 @@ fn draw_stateless(rng: &mut SplitMix64) -> (RequestTexts<'static>, &'static [&'s
                 OTHER,
             )
         }
+        9 => {
+            let input = rng.pick(&["Ico(0, 3)", "Icc(0, root(t^2 - 2, 1))", "Ioo(-1, 4)"]);
+            let operands: &[_] = rng.pick(&[
+                &[("point", "a")],
+                &[("point", "1")],
+                &[("point", "root(t^2 - 2, 1)")],
+            ]);
+            (("contains", input, operands), OTHER)
+        }
         _ => {
-            if rng.below(2) == 0 {
-                let input = rng.pick(&["Ico(0, 3)", "Icc(0, root(t^2 - 2, 1))", "Ioo(-1, 4)"]);
-                let operands: &[_] = rng.pick(&[
-                    &[("point", "a")],
-                    &[("point", "1")],
-                    &[("point", "root(t^2 - 2, 1)")],
-                ]);
-                return (("contains", input, operands), OTHER);
-            }
             let input = rng.pick(&["x > 0", "x < a", "x^2 < 2", "1/0 > 0"]);
             let operands: &[_] = rng.pick(&[&[("right", "x < 2")], &[("right", "x > b")]]);
             (("rel-and", input, operands), OTHER)
@@ -2588,11 +2600,11 @@ fn draw_stateless(rng: &mut SplitMix64) -> (RequestTexts<'static>, &'static [&'s
     }
 }
 
-/// The request of index `index` of a random session at `version`: three in
-/// eight assign, the first two always, to `a` and `b`, and about a quarter
+/// The request of index `index` of a random session, for `session` as it is:
+/// three in eight assign, the first two always, to `a` and `b`, and a quarter
 /// carry an error on purpose, besides those of the names and the expressions
 /// themselves.
-fn draw(rng: &mut SplitMix64, index: u64, version: u64) -> Drawn {
+fn draw(rng: &mut SplitMix64, index: u64, session: &Session) -> Drawn {
     const NAMES: [&str; 5] = ["a", "b", "c", "p", "q"];
     let set = |name: &str, (operation, input, operands): RequestTexts| {
         let mut request = Request::new("session-set", "x", input)
@@ -2635,28 +2647,36 @@ fn draw(rng: &mut SplitMix64, index: u64, version: u64) -> Drawn {
             request
         }
     }
-    .with_context_version(version);
+    .with_context_version(session.version());
     let limits = Limits::new()
         .with_max_work(100_000)
         .with_max_nodes(2_000)
         .with_max_exponent(64);
     let mut context = context(limits);
-    let mut fails = false;
-    if rng.below(4) == 0 {
-        fails = true;
-        match rng.below(6) {
-            0 => request = request.with_context_version(version + 1 + rng.below(3)),
+    let fails = rng.below(4) == 0;
+    if fails {
+        match rng.below(8) {
+            0 => {
+                let version = session.version() + 1 + rng.below(3);
+                request = request.with_context_version(version);
+            }
             1 => request = request.with_operand("other", "1"),
             2 => context = self::context(limits.with_max_work(rng.below(2))),
             3 => request.operation = String::from("solve"),
             4 => context = context.with_deadline(0),
             _ => {
-                // Fails unless the request ends before this charge point.
-                let polls = rng.below(400);
-                let probe = CountingProbe::after(polls);
+                // Cancelled at one of the charge points that the request has in
+                // this session, half of the time at one of the last eight.
                 let clock = CountingClock::after(u64::MAX);
-                context = observed(limits, &probe, &clock);
-                fails = polls == 0;
+                let probe = CountingProbe::after(u64::MAX);
+                let _ = copy_of(session).execute(&request, &mut observed(limits, &probe, &clock));
+                let points = probe.polls();
+                let polls = if rng.below(2) == 0 {
+                    rng.below(points)
+                } else {
+                    points - 1 - rng.below(points.min(8))
+                };
+                context = observed(limits, &CountingProbe::after(polls), &clock);
             }
         }
     }
@@ -2685,7 +2705,7 @@ fn random_session(seed: u64, requests: u64, entered: &mut BTreeSet<String>) -> V
             request,
             mut context,
             fails,
-        } = draw(&mut rng, index, session.version());
+        } = draw(&mut rng, index, &session);
         let outcome = session.execute(&request, &mut context);
         let label = format!("request {index}: {request:?}: {outcome:?}");
         assert_eq!(context.retained(), Storage::ZERO, "{label}");
