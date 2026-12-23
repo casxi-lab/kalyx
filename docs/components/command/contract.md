@@ -1284,6 +1284,15 @@ clock.
   a cancelled flag the request fails with `Cancelled` there: the operand
   table and the required roles add no entry to the list of requests that
   fail before their first charge point.
+
+  The outcome of a request that fails before its first charge point holds
+  its own error, also under a cancelled flag or after the deadline. Its line
+  then fails under the context of the request, at the first charge of
+  `serialize`, with `Cancelled` or `DeadlineExceeded`, which is one of the
+  errors of the request, as
+  [a job of several requests](#a-job-of-several-requests) states. So the job
+  still stops and ends `cancelled` or `resource_exhausted`, not `failed`,
+  and publishes the fallback line of the request's own error.
 - **The deadline of a job** belongs to the job, not to one request. A
   deadline is a reading of the clock of the context, and `Context::new`
   creates a `MonotonicClock` whose origin is the creation of the context, so
