@@ -393,7 +393,7 @@ pub(super) fn read_unbound_term(text: &str, context: &mut Context) -> Result<Ter
 }
 
 /// Reads `text` as a real set with the start symbol `set_input`, whose end
-/// points are closed and hold no name.
+/// points the parser evaluates, so a name in them is not replaced.
 ///
 /// # Errors
 ///

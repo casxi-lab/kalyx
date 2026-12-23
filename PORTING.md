@@ -62,6 +62,20 @@ and the notation `krepi@` of a source.
   substitutions and to estimate storage; it writes no bytes. No code of it is
   in `src/encoding.rs` or `src/encoding/`, which are written anew from the
   [encoding contract](docs/components/encoding/contract.md).
+- `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment.rs`
+  (lines 346 to 559 and 947 to 997: the environment with its bindings, its
+  version and its methods, the copy of a binding, the rule of its names and the
+  removal of spans; and the unit test in lines 1119 to 1168) and lines 290 to
+  324 of `src/environment/encode.rs` of that commit (the replacement of bound
+  names in one pass) are the reference of `src/session.rs`,
+  `src/session/bindings.rs`, `src/command/session.rs` and the reading of
+  operands in `src/command/operands.rs`, which are written anew from the
+  [session contract](docs/components/session/contract.md). Unlike the
+  reference, a read checks no other binding, an overflow of the version is
+  `FaultKind::Internal` and comes before the storage, a removal of nothing
+  commits, and the storage of the bindings counts in every request. The rest of
+  both files, the operations and value kinds of the earlier command layer, has
+  its counterpart in the command entry and in the value model.
 
 ## Modules
 

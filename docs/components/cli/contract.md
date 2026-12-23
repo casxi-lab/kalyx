@@ -262,7 +262,7 @@ pub fn operation(name: &str) -> Option<&'static OperationMeta>;
   that the grammar reads, it is the
   [start symbol](../../semantics.md#grammar) (`input`, `scope_input`,
   `condition_input`, `set_input` or `field_input`). For any other text it is one
-  of eight names, which are not start symbols:
+  of ten names, which are not start symbols:
 
   | Name | What the text is |
   | --- | --- |
@@ -273,12 +273,16 @@ pub fn operation(name: &str) -> Option<&'static OperationMeta>;
   | `u32`, `usize` | the decimal digits of a number of that Rust type, without a sign |
   | `rounding` | `nearest`, `down`, `up`, `zero` or `away` |
   | `precision` | a number of bits, or the display text of a `precision` value |
+  | `symbol` | one symbol name, without white space |
+  | `operation` | the name of an operation that needs no session |
 
   The role `scope` of `approx` is `scope_input` and takes `-` for the empty
   scope as well.
-- `requires_session()` is `false` for every operation of the table today: no
-  [session-only operation](../command/contract.md#the-dispatch-table) is
-  implemented yet.
+- `requires_session()` is `true` exactly for the
+  [session-only operations](../command/contract.md#the-dispatch-table) of the
+  table, today `session-set`, `session-get` and `session-clear`. The roles of
+  `session-set` are its own, `name` and `operation`; its table also holds the
+  roles of the operation that it runs.
 - `operations()` returns one entry per operation in the single dispatch table
   in canonical dispatch-table order, with zero heap allocation and zero global
   mutable state.
