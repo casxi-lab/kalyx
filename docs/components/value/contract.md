@@ -260,7 +260,7 @@ and are never renumbered or reused.
 - **Boundary enforcement of `max_depth`.** Literal parsing and wire encoding
   and decoding ([stable value encoding](../encoding/contract.md#receiving-checks-limits-and-error-mapping))
   enforce `Limits::max_depth` (default `128`). Each nested collection
-  container, iterator stage link, or closure capture layer increments the
+  container, iterator stage, or closure capture layer increments the
   nesting depth by 1; exceeding `max_depth` fails with
   `ErrorKind::ResourceLimit` naming `LimitField::Depth`.
 - **Runtime exemption bounded by storage and work.** Runtime construction and
