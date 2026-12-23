@@ -287,6 +287,9 @@ fn both_ways_of_writing_a_container_give_the_same_value() {
         ("()", "tuple()", "tuple()"),
         ("(1, 2)", "tuple(1, 2)", "tuple(1, 2)"),
         ("{b: 2, a: 1}", "record(a: 1, b: 2)", "record(a: 1, b: 2)"),
+        // The key `true` between braces is that of a map; `record(true: 1)`,
+        // one of the examples, is a record.
+        ("{true: 1}", "map(true: 1)", "map(true: 1)"),
         (
             r#"{"k": 3, -2: "a", true: 1}"#,
             r#"map(true: 1, -2: "a", "k": 3)"#,
@@ -303,7 +306,7 @@ fn both_ways_of_writing_a_container_give_the_same_value() {
 }
 
 #[test]
-fn names_are_symbols_and_only_true_and_false_are_truth_values() {
+fn names_are_truth_values_named_constants_or_symbols() {
     let value = read("[x + 1, unknown, true]");
     let expected = list(&[term("x + 1"), term("unknown"), truth(true)]);
     assert!(same(&value, &expected));
@@ -316,6 +319,17 @@ fn names_are_symbols_and_only_true_and_false_are_truth_values() {
         &read("[list, map]"),
         &list(&[term("list"), term("map")])
     ));
+    let value = read("[pi, i, x]");
+    let items = value.as_list().unwrap();
+    for (index, constant, symbol) in [
+        (0, Some("pi"), None),
+        (1, Some("i"), None),
+        (2, None, Some("x")),
+    ] {
+        let item = made(|c| items.get(index, c));
+        let term = item.as_term().unwrap();
+        assert_eq!((term.as_constant(), term.as_symbol()), (constant, symbol));
+    }
 }
 
 #[test]
@@ -373,6 +387,9 @@ fn elements_are_built_from_left_to_right_after_the_whole_input_is_read() {
         ("[undefined]", FaultKind::OutsideDomain, 1, 10),
         ("[1/0, undefined]", FaultKind::DivisionByZero, 1, 4),
         ("[(undefined,), 1/0]", FaultKind::OutsideDomain, 2, 11),
+        // The polynomial of a root has one symbol.
+        ("[root(x + y, 0)]", FaultKind::UnknownSymbol, 1, 15),
+        ("[croot(x + y, 0)]", FaultKind::UnknownSymbol, 1, 16),
         // An error of reading comes before any of building.
         (r#"[1/0, "a\qb"]"#, FaultKind::Syntax, 8, 10),
         ("{a: 1/0, a: 1}", FaultKind::InvalidBinding, 9, 10),
@@ -780,6 +797,15 @@ fn exact_limits_admit_a_literal_and_one_less_names_the_limit() {
         let (stop, _, _) = fails(source, limits(nodes, bytes - 1, work));
         assert_eq!(stop, Stop::Limit(LimitField::StorageBytes), "{source}");
     }
+    // Factoring the polynomial of a root opens one frame at a time.
+    let source = "[root(x^2 - 2, 0)]";
+    let frames = |count| Limits::new().with_max_frames(count);
+    let value = request(source, &mut context(frames(1))).unwrap();
+    assert!(same(&value, &read(source)));
+    assert_eq!(
+        fails(source, frames(0)),
+        (Stop::Limit(LimitField::Frames), 1, 17)
+    );
 }
 
 // `request` checks after every run that what the request retains is unchanged.

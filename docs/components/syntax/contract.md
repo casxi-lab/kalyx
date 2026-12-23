@@ -1141,10 +1141,11 @@ and the returned term does not name the grammar.
   `literals_build_the_values_they_display`; the two ways of writing a
   container in `both_ways_of_writing_a_container_give_the_same_value`; names,
   strings and operands in
-  `names_are_symbols_and_only_true_and_false_are_truth_values`,
+  `names_are_truth_values_named_constants_or_symbols`,
   `escapes_read_back_as_their_characters`,
   `the_text_of_a_string_is_never_parsed` and
-  `a_literal_is_no_operand_or_argument_of_a_term`; the order in
+  `a_literal_is_no_operand_or_argument_of_a_term`; the order, and the faults of
+  the terms at their places, in
   `elements_are_built_from_left_to_right_after_the_whole_input_is_read` and
   `a_key_needs_its_colon_and_an_operation_is_complete_at_the_next_token`; the
   limits, the charges and their places in
@@ -1447,16 +1448,18 @@ list, and never a panic.
     of 10,000 inputs made from the same productions, with one character
     replaced or with repeated keys and reserved names, panics. Through
     `parse_literal`, every positive example, but for the one that needs
-    `UserCallTable`, has its value; both ways of writing
-    each container give the same value; representative literals have pinned
-    costs and charges, succeed with exactly the work, nodes and bytes that they
-    need, fail with one unit less of each, and are cancelled at every charge;
-    every part of a value that does not fit, and every charge of the building
-    that fails, is reported at its place; the depth is checked at its bound; the
-    work of nested lists is at most 2.5 times as much for twice the depth, and
-    so are the comparisons for twice as many keys; and 12,000 inputs from fixed
-    seeds give a value or a listed error in the text without a panic, with every
-    production in at least 300 of the 2,000 that the productions make.
+    `UserCallTable`, has its value; both ways of writing each container give
+    the same value; a bare name is a truth value, a named constant or a symbol,
+    and `undefined` fails; representative literals have pinned costs and
+    charges, succeed with exactly the work, nodes and bytes that they need, fail
+    with one unit less of each, and are cancelled at every charge; a root of a
+    quadratic polynomial needs one frame; every part of a value that does not
+    fit, and every charge of the building that fails, is reported at its place;
+    the depth is checked at its bound; the work of nested lists is at most 2.5
+    times as much for twice the depth, and so are the comparisons for twice as
+    many keys; and 12,000 inputs from fixed seeds give a value or a listed error
+    in the text without a panic, with every production in at least 300 of the
+    2,000 that the productions make.
 11. **Unchanged input.** An extension of the grammar changes no outcome and no
     work of the 28,971 operands of `tests/syntax_corpus.rs`; the pinned
     constants of that file never change.
