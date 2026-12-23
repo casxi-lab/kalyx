@@ -404,8 +404,8 @@ fn conditions_that_show_in_the_fields_come_before_the_limits_of_later_fields() {
 
 #[test]
 fn all_four_endpoints_are_read_before_their_order_is_checked() {
-    // The real endpoints 1 and 0 are out of order, and the denominator 4 of the
-    // imaginary part has 3 bits.
+    // The real endpoints 1 and 0 are out of order, and the numerator 4 of the
+    // lower imaginary endpoint has 3 bits.
     let bytes = hex("01 42 00 01 FF 01 FF 00 FF 01 FF 00 04 FF 01 FF");
     let context = &mut context_with(Limits::new().with_max_integer_bits(2));
     let result = decode_value(&bytes, context);

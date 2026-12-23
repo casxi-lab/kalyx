@@ -80,8 +80,8 @@ enum CoefficientView<'a> {
 // Writing
 
 /// Compares the fields of `polynomial` with their limits in the order in which
-/// a receiver reads them, for one work unit per term, also of a minimal
-/// polynomial and of a coefficient.
+/// a receiver reads them, for one work unit per written term, also in a minimal
+/// polynomial, whose leading term is not written, and in a coefficient.
 ///
 /// # Errors
 ///
