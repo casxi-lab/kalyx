@@ -897,6 +897,20 @@ mod tests {
     }
 
     #[test]
+    fn a_deadline_keeps_the_limits_of_the_request() {
+        let request = Request::new("expand", "x", "(x + 1)^3");
+        let limits = Limits::new().with_max_work(1);
+        let clock = TestClock::new(5_000, 1);
+        let mut context = context_of(limits, Some(u64::MAX), Box::new(clock));
+        let mut out = Recorder::default();
+        let reply = respond(&request, &mut context, &mut out);
+        assert_eq!(reply, Reply::Failed);
+        let expected = library_line(&request, limits).unwrap();
+        assert!(expected.starts_with(b"error\t0\t0\t0\tResourceLimit\t"));
+        assert_eq!(out.writes, [expected]);
+    }
+
+    #[test]
     fn a_value_whose_deadline_passes_while_its_line_is_written_has_no_line() {
         let request = Request::new("expand", "x", "(x + 1)^20");
         // The readings, counted from 0, that setting the deadline and the
@@ -1225,6 +1239,34 @@ mod tests {
             assert_eq!(
                 invocation(arguments(&texts)),
                 single_request(request(), limits, None),
+                "{options:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_option_keeps_its_effect_beside_the_others() {
+        let bits = ["--operand", "bits=2"];
+        let rounding = ["--operand", "rounding=nearest"];
+        let var = ["--var", "t"];
+        let deadline = ["--deadline", "3us"];
+        let limits = ["--limits", "max_depth=3"];
+        let work = ["--work", "9"];
+        for options in [
+            [bits, deadline, work, var, limits, rounding],
+            [limits, var, bits, rounding, work, deadline],
+            [deadline, bits, limits, rounding, var, work],
+        ] {
+            let texts = [&options.concat()[..], &["round", "7/4"]].concat();
+            assert_eq!(
+                invocation(arguments(&texts)),
+                single_request(
+                    Request::new("round", "t", "7/4")
+                        .with_operand("bits", "2")
+                        .with_operand("rounding", "nearest"),
+                    Limits::new().with_max_depth(3).with_max_work(9),
+                    Some(3_000)
+                ),
                 "{options:?}"
             );
         }

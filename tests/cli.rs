@@ -156,11 +156,16 @@ fn argument_mode_takes_limits() {
         b"error\t0\t0\t0\tResourceLimit\t2..3\tField(max_exponent)\t-\t4\tRequired(5)\t"
     ));
 
-    // A value line that does not fit its limits is not written.
+    // A value line that does not fit its limits is not written, and the
+    // diagnostic names both causes of a missing line.
     let output = run(&["--limits", "max_output_bytes=5", "eval", "1"], b"");
     assert_eq!(status(&output), 1);
     assert!(output.stdout.is_empty());
-    assert!(stderr(&output).starts_with("kalyx: "));
+    let text = stderr(&output);
+    assert!(text.starts_with("kalyx: "), "{text}");
+    for part in ["has no line", "limits", "deadline"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
 }
 
 #[test]
@@ -171,6 +176,7 @@ fn argument_mode_takes_work_variable_and_deadline() {
         &["--limits", "work=1"],
         &["--limits", "max_depth=32", "--work", "1"],
         &["--work", "1", "--limits", "max_depth=32"],
+        &["--deadline", "86400s", "--work", "1"],
     ] {
         let output = run(&[options, &["expand", "x", "(x + 1)^3"]].concat(), b"");
         assert_eq!(status(&output), 1, "{options:?}");
