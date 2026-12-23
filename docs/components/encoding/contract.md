@@ -1002,7 +1002,7 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
     exponents/degrees against `max_exponent`, and retained storage against
     `max_nodes` and `max_storage_bytes` before allocating variable-length
     containers.
-  - Nesting depth across terms, collection containers, iterator stage links, and
+  - Nesting depth across terms, collection containers, iterator stages, and
     closure capture layers is enforced at the encode/decode boundary against
     `max_depth` (default `128`), failing with
     `ErrorKind::ResourceLimit` naming `LimitField::Depth`. A leaf term (a number,
